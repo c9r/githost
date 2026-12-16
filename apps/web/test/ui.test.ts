@@ -4788,6 +4788,76 @@ void describe("server rendering", () => {
     );
   });
 
+  void test("an org's issue types are listed to its owners, and each form is one Tenant write", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const get = async (path: string) =>
+      (await fetch(`${base}${path}`, { headers: { cookie } })).text();
+    const post = (path: string, form: Record<string, string>) =>
+      fetch(`${base}${path}`, {
+        method: "POST",
+        body: new URLSearchParams(form),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const where = (r: Response) =>
+      decodeURIComponent(
+        (r.headers.get("location") ?? "").replaceAll("+", " "),
+      );
+    const page = await get("/orgs/acceptance/settings/issue-types");
+    assert.match(page, /<h2 class="it-h"[^>]*>Issue types<\/h2>/);
+    assert.match(page, /Task[\s\S]*A specific piece of work/);
+    assert.match(page, /Bug<\/span>\s*<span[^>]*>Disabled<\/span>/);
+    assert.match(page, /aria-label="Enable Bug"/);
+    assert.match(page, /Create type/);
+    assert.match(
+      await get("/orgs/acceptance/settings"),
+      /href="\/orgs\/acceptance\/settings\/issue-types"/,
+    );
+    const made = where(
+      await post("/orgs/acceptance/settings/issue-types", {
+        action: "create",
+        name: "Feature",
+        description: "",
+        color: "blue",
+      }),
+    );
+    assert.match(made, /done=Feature added\./);
+    const refused = where(
+      await post("/orgs/acceptance/settings/issue-types", {
+        action: "create",
+        name: "Task",
+        color: "",
+      }),
+    );
+    assert.match(refused, /failed=an issue type named Task exists/);
+    assert.match(
+      where(
+        await post("/orgs/acceptance/settings/issue-types", {
+          action: "enable",
+          id: "2",
+          name: "Bug",
+          description: "",
+          color: "red",
+        }),
+      ),
+      /done=Bug enabled\./,
+    );
+    assert.match(
+      where(
+        await post("/orgs/acceptance/settings/issue-types", {
+          action: "delete",
+          id: "1",
+          name: "Task",
+        }),
+      ),
+      /done=Task deleted\./,
+    );
+  });
+
   void test("a branch rule reads and writes the Repo object's protection, keeping the rest of the rule", async () => {
     const cookie = `githost_session=${SESSION}`;
     const get = async (path: string) =>

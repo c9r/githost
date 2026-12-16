@@ -213,7 +213,7 @@ function isMeter(value: unknown): value is Rate.Meter {
 /** POST /verify's body: 422 on anything malformed (the caller's error, never a 401). */
 function parseVerifyBody(body: unknown): Credential.VerifyBody {
   if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
-  const { aud, rid, meter } = body;
+  const { aud, rid, meter, page } = body;
   if (
     !Array.isArray(aud) ||
     aud.length === 0 ||
@@ -225,7 +225,9 @@ function parseVerifyBody(body: unknown): Credential.VerifyBody {
   if (typeof rid !== "string" || rid.length === 0 || rid.length > 128)
     throw invalid("rid: the request's id");
   if (meter !== null && !isMeter(meter)) throw invalid("meter");
-  return { aud, rid, meter };
+  if (page !== undefined && page !== true)
+    throw invalid("page: true or absent");
+  return { aud, rid, meter, ...(page === true ? { page } : {}) };
 }
 
 /** A credential's text is at most this long: a token is far shorter, and anything longer is junk. */
@@ -276,6 +278,8 @@ async function verify(
     return await verifyConnector(context, params);
   if (Credential.verifiable(params.credential)?.kind === "a")
     return await verifySessionToken(context, params);
+  if (Credential.verifiable(params.credential)?.kind === "w")
+    return await verifyBrowser(context, params);
   const token = await liveToken(context, params.credential, params.now);
   const entity = context.entity;
   // Before anything is charged: a backup's token asked for by anyone but api is refused.
@@ -467,6 +471,258 @@ async function verifySessionToken(
     },
     params,
     token.expiresAt,
+  );
+  return { seal, ...answer };
+}
+
+// ---- An agent's session in its browser (docs/api/runners.md)
+
+/** A browser sign-in code lives this long, and is used once. */
+const BROWSER_CODE_MS = 60_000;
+/** A browser session lasts at most this long; it ends sooner with its session (Session.mayBrowse). */
+const BROWSER_SESSION_MS = 12 * 3_600_000;
+/** `next` is at most this long. */
+const MAX_NEXT = 2_048;
+
+/** Whether `text` holds a control character (U+0000 to U+001F, or U+007F). */
+function hasControl(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c < 0x20 || c === 0x7f) return true;
+  }
+  return false;
+}
+
+/**
+ * Where a browser goes once signed in: a path on this site, so the sign-in can't send it elsewhere.
+ * One leading `/`, never `//` (another host) or a backslash (which browsers read as `/`), and no
+ * control characters. "/" when absent.
+ */
+function browserNext(value: unknown): string {
+  if (value === undefined || value === null) return "/";
+  if (
+    typeof value !== "string" ||
+    !value.startsWith("/") ||
+    value.startsWith("//") ||
+    value.includes("\\") ||
+    value.length > MAX_NEXT ||
+    hasControl(value)
+  )
+    throw invalid("next: a path on this site, starting with one /");
+  return value;
+}
+
+/** POST /browser/code's body: 422 on anything malformed. */
+function parseBrowserCodeBody(body: unknown): Credential.BrowserCodeBody {
+  if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
+  const { session, next } = body;
+  if (typeof session !== "string" || session === "" || session.length > 128)
+    throw invalid("session: the caller's own session");
+  return { session, next: browserNext(next) };
+}
+
+/** POST /browser/sessions's body: 422 on anything malformed. */
+function parseBrowserSignInBody(body: unknown): Credential.BrowserSignInBody {
+  if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
+  const { code } = body;
+  if (
+    typeof code !== "string" ||
+    code === "" ||
+    code.length > MAX_CREDENTIAL_LENGTH
+  )
+    throw invalid("code: the sign-in code");
+  return { code };
+}
+
+const notRunning = (): HttpError =>
+  new HttpError({
+    status: 409,
+    type: "session-not-running",
+    message: "The session isn't running",
+  });
+
+/** A code that's unknown, used, expired, another account's, or whose session has stopped: one answer. */
+const codeRefused = (): HttpError =>
+  new HttpError({
+    status: 401,
+    type: "code-refused",
+    message:
+      "This sign-in code was used, has expired, or its session has stopped",
+  });
+
+/**
+ * POST /browser/code: a one-time code (60 s) for the caller's own session to sign its browser in
+ * with. Only the agent itself, on that session's own token (credential `session`): not a token it
+ * was given, not a browser already signed in, not anyone above it. The session must be running.
+ * Only the code's hash is kept, beside the session and the page to go on to.
+ */
+async function mintBrowserCode(
+  access: Account.ContextAccess,
+  body: Credential.BrowserCodeBody,
+  now: number,
+): Promise<Credential.BrowserCode> {
+  const { context } = access;
+  const principal = AccountOps.principalOf(access);
+  if (
+    context.entity.type !== "Bot" ||
+    principal === undefined ||
+    !AccountOps.isSelf(access) ||
+    principal.credential.kind !== "session" ||
+    principal.session !== body.session
+  )
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message:
+        "Only an agent's session token signs a browser in, and only for its own session",
+    });
+  const accountId = context.entity.accountId;
+  const code = Credential.mint("b", accountId);
+  const hash = await Credential.hash(code);
+  // After the await: the session and the agent as they stand now.
+  const entity = refreshEntity(context);
+  const session = SessionSql.select(context.sql, {
+    accountId,
+    id: body.session,
+  });
+  if (!Session.mayBrowse(entity, session, now)) throw notRunning();
+  const expiresAt = now + BROWSER_CODE_MS;
+  CredentialSql.insertBrowser(context.sql, "BrowserCode", {
+    accountId,
+    hash,
+    session: body.session,
+    next: body.next,
+    createdAt: now,
+    expiresAt,
+  });
+  return { code, expiresAt };
+}
+
+/**
+ * POST /browser/sessions: auth's sign-in (service `sign-in`) trades a code for a browser session.
+ * The code is taken (read and deleted in one statement) and its session checked and the browser
+ * session kept, all in one transaction with no await between, so a code signs in one browser once.
+ * Refused alike when it's unknown, used, expired, or its session has stopped since it was made.
+ */
+async function openBrowser(
+  context: Account.Context,
+  body: Credential.BrowserSignInBody,
+  now: number,
+): Promise<Credential.BrowserOpened> {
+  const accountId = context.entity.accountId;
+  const parsed = Credential.parse(body.code);
+  if (
+    parsed === undefined ||
+    parsed.kind !== "b" ||
+    parsed.version !== Credential.VERSION ||
+    parsed.accountId !== accountId
+  )
+    throw codeRefused();
+  const hash = await Credential.hash(body.code);
+  const token = Credential.mint("w", accountId);
+  const tokenHash = await Credential.hash(token);
+  const opened = context.storage.transactionSync(
+    (): Credential.BrowserOpened | undefined => {
+      const code = CredentialSql.takeBrowserCode(context.sql, accountId, hash);
+      if (code === undefined || code.expiresAt <= now) return undefined;
+      const session = SessionSql.select(context.sql, {
+        accountId,
+        id: code.session,
+      });
+      if (!Session.mayBrowse(refreshEntity(context), session, now))
+        return undefined;
+      const expiresAt = now + BROWSER_SESSION_MS;
+      CredentialSql.insertBrowser(context.sql, "BrowserSession", {
+        accountId,
+        hash: tokenHash,
+        session: code.session,
+        next: null,
+        createdAt: now,
+        expiresAt,
+      });
+      return { token, expiresAt, next: code.next ?? "/" };
+    },
+  );
+  // A refused code stays taken: it was used, whatever came of it.
+  if (opened === undefined) throw codeRefused();
+  return opened;
+}
+
+/**
+ * Verify an agent's browser session (kind `w`, the page cookie): only for web's pages (`page`,
+ * at the raw /verify, never a front's), while its session runs (Session.mayBrowse: this is the live
+ * check each page makes, at no call of its own) and within its 12 hours. Its seal is the session
+ * token's identity and authority, and its limits: `session` names the session, so whatever outlasts
+ * a session is refused it (AccountOps.requireNotSession), and its credential is `browser`.
+ */
+async function verifyBrowser(
+  context: Account.Context,
+  params: CredentialVerifyParams,
+): Promise<Credential.Verified> {
+  const parsed = Credential.verifiable(params.credential);
+  if (
+    params.page !== true ||
+    params.via !== undefined ||
+    parsed === null ||
+    parsed.kind !== "w" ||
+    parsed.accountId !== context.entity.accountId
+  )
+    throw badCredentials();
+  const hash = await Credential.hash(params.credential);
+  const entity = refreshEntity(context);
+  const row = CredentialSql.selectBrowserSession(
+    context.sql,
+    entity.accountId,
+    hash,
+  );
+  if (row === undefined || row.expiresAt <= params.now) throw badCredentials();
+  const session = SessionSql.select(context.sql, {
+    accountId: entity.accountId,
+    id: row.session,
+  });
+  if (!Session.mayBrowse(entity, session, params.now)) throw badCredentials();
+  const grantVersion = AgentsOps.sealGrantVersion(context, params.now);
+  const chain =
+    AgentsSql.selectTree(context.sql, entity.accountId)?.chain ?? [];
+  const rate =
+    params.meter === null
+      ? null
+      : await RateLimitOps.chargeShared(context, params.rid, {
+          accountId: entity.accountId,
+          meter: params.meter,
+          tokenId: null,
+          now: params.now,
+        });
+  const answer = {
+    principal: {
+      accountId: entity.accountId,
+      login: entity.login,
+      type: entity.type,
+      ownerId: entity.ownerId,
+    },
+    kind: "w" as const,
+    limits: null,
+    scopes: null,
+    expiresAt: row.expiresAt,
+    rate,
+    viewer: null,
+  };
+  if (rate !== null && rate.refused !== null) return { seal: null, ...answer };
+  const seal = await signPrincipal(
+    context,
+    {
+      kind: "agent",
+      id: entity.accountId,
+      login: entity.login,
+      owner: entity.ownerId,
+      chain,
+      grantVersion,
+      token: null,
+      credential: { kind: "browser" },
+      session: row.session,
+    },
+    params,
+    row.expiresAt,
   );
   return { seal, ...answer };
 }
@@ -1296,10 +1552,19 @@ async function endSession(
   credential: string,
 ): Promise<void> {
   const parsed = Credential.verifiable(credential);
-  if (parsed?.kind !== "s" || parsed.accountId !== context.entity.accountId)
+  if (
+    (parsed?.kind !== "s" && parsed?.kind !== "w") ||
+    parsed.accountId !== context.entity.accountId
+  )
     return;
   const hash = await Credential.hash(credential);
-  CredentialSql.deleteSession(context.sql, context.entity.accountId, hash);
+  if (parsed.kind === "w")
+    CredentialSql.deleteBrowserSession(
+      context.sql,
+      context.entity.accountId,
+      hash,
+    );
+  else CredentialSql.deleteSession(context.sql, context.entity.accountId, hash);
 }
 
 const noSuchToken = (): HttpError =>
@@ -1602,6 +1867,10 @@ function standsByHash(
 }
 
 export {
+  mintBrowserCode,
+  openBrowser,
+  parseBrowserCodeBody,
+  parseBrowserSignInBody,
   recordExport,
   standsByHash,
   endCredentials,
