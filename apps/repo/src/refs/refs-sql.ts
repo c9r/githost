@@ -2,7 +2,6 @@
 // transactionSync that also lists the pack (or writes the merge), so a ref never names an object the
 // repository doesn't hold. All-or-nothing, as git's atomic push: one stale `old` refuses every
 // command, and nothing moves.
-import { pastCounting } from "@githost/lib/page-skip";
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -780,13 +779,23 @@ function selectLogSeq(sql: SqlStorage): number {
 function movedAwaySince(
   sql: SqlStorage,
   seq: number,
+  prefixes: readonly string[] = [""],
 ): { readonly ref: string; readonly how: string } | undefined {
+  // Only refs under `prefixes` (a clone's cover: the branches and tags a clone is given), each a
+  // range of names, so the ref_log rows of other refs (land.ts's queue refs, review refs) don't count.
+  const within = prefixes
+    .map(
+      (_, i) =>
+        `(ref >= ?${String(4 + 2 * i)} AND ref < ?${String(5 + 2 * i)})`,
+    )
+    .join(" OR ");
   const row = sql
     .exec<{ ref: string; new: string; replaced: number }>(
-      "SELECT ref, new, replaced FROM ref_log WHERE seq > ? AND (replaced = 1 OR (ref LIKE ? AND old != ?)) ORDER BY seq LIMIT 1",
+      `SELECT ref, new, replaced FROM ref_log WHERE seq > ?1 AND (replaced = 1 OR (ref LIKE ?2 AND old != ?3)) AND (${within}) ORDER BY seq LIMIT 1`,
       seq,
       QUEUE_REFS + "%",
       ZERO_OID,
+      ...prefixes.flatMap((p) => [p, p + TOP]),
     )
     .toArray()[0];
   if (row === undefined) return undefined;
