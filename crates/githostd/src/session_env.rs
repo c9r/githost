@@ -84,9 +84,19 @@ pub fn vars(
     std::fs::write(&envf, b"")?;
     set("CLAUDE_ENV_FILE", envf.display().to_string());
     // git's global config: the session's own. A plain `git push` pushes the current branch, so
-    // agents don't need `-u`, which writes .git/config (refused in the sandbox).
+    // agents don't need `-u`, which writes .git/config (refused in the sandbox). The XDG folders
+    // below sit in the agent's folder, which is often its repository, so git ignores them there:
+    // an agent's `git add -A` committed them otherwise.
+    let ignore = p.files.join("gitignore");
+    std::fs::write(&ignore, b"/.xdg/\n")?;
     let gitconfig = p.files.join("gitconfig");
-    std::fs::write(&gitconfig, b"[push]\n\tdefault = current\n")?;
+    std::fs::write(
+        &gitconfig,
+        format!(
+            "[push]\n\tdefault = current\n[core]\n\texcludesFile = {}\n",
+            ignore.display()
+        ),
+    )?;
     set("GIT_CONFIG_GLOBAL", gitconfig.display().to_string());
     set("GIT_CONFIG_NOSYSTEM", "1".into());
     // XDG folders inside the agent's folder, where its tools may write.
@@ -151,6 +161,20 @@ mod tests {
                 .contains("default = current")
         );
         assert!(work.join(".xdg/cache").is_dir());
+        // An agent working at the top of its folder never commits the XDG folders.
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(args)
+                .current_dir(&work)
+                .env("GIT_CONFIG_GLOBAL", get("GIT_CONFIG_GLOBAL").unwrap())
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+                .unwrap()
+        };
+        assert!(git(&["init", "-q"]).status.success());
+        std::fs::write(work.join("README.md"), b"hello").unwrap();
+        let listed = git(&["status", "--porcelain", "--untracked-files=all"]);
+        assert_eq!(String::from_utf8_lossy(&listed.stdout), "?? README.md\n");
         assert_eq!(get("PATH"), Some("/usr/bin:/bin".into()));
         assert_eq!(get("CARGO_HOME"), None, "unset for the person: left alone");
         assert_eq!(get("AI_AGENT"), Some(String::new()));
