@@ -1545,10 +1545,12 @@ describe("the issue tools", () => {
 
   it("comment and review_pull_request send whom the text mentions and how they hear it", async () => {
     const w = fakeWorld({ repo: repoAnswer });
+    // `@owner/name` may be the owner's team as well as an agent: the Repo asks its Tenant which.
     const said = {
-      markdown: "@mona/scout, look",
+      markdown: "@mona/scout and @mona/core, look",
       reach: { "mona/scout": "now" },
     };
+    const teams = { mentionedTeams: ["scout", "core"] };
     await callTool(w, w.accounts.person.token, "comment", {
       repo: "mona/kiosk",
       number: 7,
@@ -1567,8 +1569,8 @@ describe("the issue tools", () => {
         .filter((s) => s.to === "repo")
         .map((s) => s.body),
     ).toMatchObject([
-      { mentions: [SCOUT], reach: { [String(SCOUT)]: "now" } },
-      { mentions: [SCOUT], reach: { [String(SCOUT)]: "now" } },
+      { mentions: [SCOUT], ...teams, reach: { [String(SCOUT)]: "now" } },
+      { mentions: [SCOUT], ...teams, reach: { [String(SCOUT)]: "now" } },
     ]);
     const bad = await callTool(w, w.accounts.person.token, "comment", {
       repo: "mona/kiosk",
@@ -1915,6 +1917,7 @@ describe("comments on a pull request's lines", () => {
           side: "LEFT",
           body: "@mona/scout, why did this go?",
           mentions: [SCOUT],
+          mentionedTeams: ["scout"],
           reach: { [String(SCOUT)]: "now" },
         },
       ],

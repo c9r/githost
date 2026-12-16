@@ -58,6 +58,40 @@ describe("REST v3 pulls", () => {
     ).toEqual({ path: "", line: 1, body: "Because.", inReplyTo: 7 });
   });
 
+  it("sends whom each text mentions, the owner's teams by slug, and a pending review's when it's submitted", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const said = "@mona and @acceptance/core, look";
+    for (const [method, path, body] of [
+      ["POST", "/issues", { title: "Wrap", body: said }],
+      ["POST", "/issues/1/comments", { body: said }],
+      ["PATCH", "/pulls/5", { body: said }],
+      ["POST", "/pulls/5/reviews", { event: "COMMENT", body: said }],
+      ["POST", "/pulls/5/comments", { body: said, path: "a", line: 1 }],
+      ["POST", "/pulls/5/comments/7/replies", { body: said }],
+    ] as const) {
+      const before = w.sent.length;
+      await call(w, method, PIN + path, { auth, body });
+      const wrote = w.sent
+        .slice(before)
+        .find((s) => s.to === "repo" && s.method !== "GET");
+      expect([path, wrote?.body]).toMatchObject([
+        path,
+        { body: said, mentions: [101], mentionedTeams: ["core"] },
+      ]);
+    }
+    const before = w.sent.length;
+    await call(w, "POST", PIN + "/pulls/5/reviews", {
+      auth,
+      body: { comments: [{ body: said, path: "a", line: 1 }] },
+    });
+    const draft = w.sent
+      .slice(before)
+      .find((s) => s.to === "repo" && s.method === "POST");
+    expect(draft?.body).toBeDefined();
+    expect(JSON.stringify(draft?.body)).not.toContain("mention");
+  });
+
   it("refuses a stranger's write 401 before any Domain, a non-number 404, and other methods 405", async () => {
     const w = fakeWorld();
     const merge = await call(w, "PUT", PIN + "/pulls/5/merge", { body: {} });

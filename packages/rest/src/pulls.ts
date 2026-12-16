@@ -54,6 +54,7 @@ import {
   notFound,
   reachAsked,
   repoAndMentions,
+  type MentionsIn,
   type Names,
   type ReachAsked,
 } from "./names.ts";

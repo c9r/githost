@@ -21,7 +21,7 @@ Mark a thread read, or **Done** to clear it.
 You hear of a thread when you wrote it, are assigned, are mentioned (`@you`, or a team you're on),
 commented or reviewed, are asked for your view, or are invited to a repository or organization. You
 don't hear of your own acts. A mention of a retired agent reaches the user or agent that started
-it.
+it. A team's mention reaches its first 50 members, when a member of its organization writes it there.
 
 ## How an agent hears
 

@@ -456,6 +456,97 @@ describe("team mentions over HTTP", () => {
     ]);
   });
 
+  it("tells a team from an edit that adds it, a pull request, a review's parts and a line comment, never from a draft", async () => {
+    const f = fakes(new Map([[MEMBER, "write"]]), new Map([["core", [OTHER]]]));
+    const { stub, repoId } = await repo("public", f);
+    /** One write by `who`, the team's expansions it asked for, and how many it told. */
+    const tells = async (
+      who: number,
+      method: string,
+      path: string,
+      body: unknown,
+    ) => {
+      f.calls.length = 0;
+      f.told.length = 0;
+      const { status } = await call(stub, who, method, path, body);
+      // Bounded: a pull's mergeability, with no engine here, is asked again and again.
+      for (let i = 0; i < 4; i++) await runDurableObjectAlarm(stub);
+      return {
+        status,
+        asked: f.calls.filter((c) => c.startsWith("expandTeams")),
+        told: f.told.filter((t) => t.endsWith("team_mention")),
+      };
+    };
+    const once = {
+      asked: ["expandTeams core"],
+      told: [`${String(OTHER)} team_mention`],
+    };
+    const none = { asked: [], told: [] };
+    const named = { body: "@acme/core, look", mentionedTeams: ["core"] };
+
+    expect(
+      await tells(OWNER, "POST", "/issues", { title: "Wrap", body: "Later" }),
+    ).toEqual({ status: 201, ...none });
+    expect(await tells(OWNER, "PATCH", "/issues/1", named)).toEqual({
+      status: 200,
+      ...once,
+    });
+    // Already mentioned there: touching the text again tells no one twice.
+    expect(
+      await tells(OWNER, "PATCH", "/issues/1", {
+        ...named,
+        body: "@acme/core, look again",
+      }),
+    ).toEqual({ status: 200, ...none });
+
+    expect(
+      await tells(OWNER, "POST", "/pulls", {
+        title: "Wrap the header",
+        head: { ref: "wrap", oid: B, repoId },
+        base: { ref: "main", oid: A, repoId },
+        ...named,
+      }),
+    ).toEqual({ status: 201, ...once });
+    expect(
+      await tells(OWNER, "POST", "/pulls", {
+        title: "Wrap the footer",
+        head: { ref: "wrap2", oid: B, repoId },
+        base: { ref: "main", oid: A, repoId },
+      }),
+    ).toEqual({ status: 201, ...none });
+    expect(await tells(OWNER, "PATCH", "/pulls/3", named)).toEqual({
+      status: 200,
+      ...once,
+    });
+
+    const line = { path: "a.ts", line: 1, ...named };
+    // A team named in the summary and a comment is asked for, and told, once.
+    expect(
+      await tells(MEMBER, "POST", "/pulls/2/reviews", {
+        event: "COMMENT",
+        ...named,
+        comments: [line],
+      }),
+    ).toEqual({ status: 201, ...once });
+    expect(await tells(MEMBER, "POST", "/pulls/2/comments", line)).toEqual({
+      status: 201,
+      ...once,
+    });
+
+    // A draft tells no one until it's submitted.
+    expect(
+      await tells(MEMBER, "POST", "/pulls/2/reviews", {
+        comments: [{ path: "a.ts", line: 1, body: named.body }],
+      }),
+    ).toEqual({ status: 201, ...none });
+    expect(
+      await tells(MEMBER, "POST", "/pulls/2/reviews/pending/events", {
+        event: "COMMENT",
+        mentionedTeams: ["core"],
+      }),
+    ).toEqual({ status: 200, ...once });
+  });
+
   it("goes ahead without team mentions when they can't be expanded, and asks nothing in an agent's repository", async () => {
     const f = fakes(new Map([[OWNER, "admin"]]), new Map([["core", [OTHER]]]));
     const { stub } = await repo("public", f);

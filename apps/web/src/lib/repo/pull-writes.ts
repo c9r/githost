@@ -1,8 +1,9 @@
 // The pull request forms' writes (collab-forms.ts PullWrites) on repo's typed clients: reviews and
 // line comments on the pulls client, the merge on the merge client, the queue on the merge-queue
 // client, and decisions on the decisions client. Each write is one call with the viewer's seal
-// (onRepo); naming someone (a decision handed on) adds one directory read for their id.
-import { noOne } from "./collab-writes";
+// (onRepo); naming someone (a decision handed on, a review's @mentions) adds one directory read for
+// their ids, and submitting a pending review one more for its drafts, which tell no one until then.
+import { mentionsOf, noOne } from "./collab-writes";
 import { HttpError } from "@githost/lib/http-error";
 import * as DecisionsClient from "@githost/repo/decisions-client";
 import * as MergeClient from "@githost/repo/merge-client";
@@ -59,12 +60,13 @@ function headMoved(e: unknown): never {
   throw e;
 }
 
-/** Pull request `number`'s writes in repository `repoId`, as the viewer. */
+/** Pull request `number`'s writes in `repo`, as the viewer. */
 export function repoPullWrites(
   s: Services,
-  repoId: number,
+  repo: { readonly repoId: number; readonly full: string },
   number: number,
 ): PullWrites {
+  const { repoId, full } = repo;
   /** Whom a form names, as an account id: a 422 for no one by that name. */
   const idFor = async (login: string): Promise<number> => {
     const id = (await accountIds(s, [login])).get(login.toLowerCase());
@@ -103,21 +105,31 @@ export function repoPullWrites(
     },
     submitReview: async (r) => {
       const commitOid = sha40(r.head);
+      const told = await mentionsOf(s, full, [r.body]);
       const out = await onRepo(s, "repo review", (a) =>
         PullsClient.submitReview(a, repoId, number, {
           event: r.event,
           ...(r.body !== undefined ? { body: r.body } : {}),
           ...(commitOid !== undefined ? { commitOid } : {}),
+          ...told,
         }),
       ).catch(headMoved);
       return { id: out.reviewId };
     },
     // Repo keeps one pending review per reviewer: the form's id names it, and needn't be sent.
     submitPending: async (_draft, r) => {
+      const pending = await onRepo(s, "repo pending review", (a) =>
+        PullsClient.pendingReview(a, repoId, number),
+      );
+      const told = await mentionsOf(s, full, [
+        r.body,
+        ...pending.comments.map((c) => c.body),
+      ]);
       const out = await onRepo(s, "repo review submit", (a) =>
         PullsClient.submitPending(a, repoId, number, {
           event: r.event,
           ...(r.body !== undefined ? { body: r.body } : {}),
+          ...told,
         }),
       );
       return { id: out.reviewId };
@@ -157,20 +169,23 @@ export function repoPullWrites(
       );
     },
     lineComment: async (c) => {
+      const told = await mentionsOf(s, full, [c.body]);
       const out = await onRepo(s, "repo line comment", (a) =>
-        PullsClient.commentOnLine(a, repoId, number, lineOf(c)),
+        PullsClient.commentOnLine(a, repoId, number, { ...lineOf(c), ...told }),
       ).catch(headMoved);
       return { id: out.commentId };
     },
     // A reply takes its parent's path and line.
     reply: async (comment, body) => {
       const inReplyTo = idOf(comment, "comment");
+      const told = await mentionsOf(s, full, [body]);
       const out = await onRepo(s, "repo line reply", (a) =>
         PullsClient.commentOnLine(a, repoId, number, {
           path: "",
           line: 1,
           body,
           inReplyTo,
+          ...told,
         }),
       );
       return { id: out.commentId };

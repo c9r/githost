@@ -29,6 +29,7 @@ import {
   type ReadableAnswer,
 } from "@githost/repo/reads";
 import type { Deps } from "@githost/rest/deps";
+import * as RestNames from "@githost/rest/names";
 import { namesOf, type Names } from "@githost/rest/names";
 import * as RestPulls from "@githost/rest/pulls";
 import * as RestRepos from "@githost/rest/repos";

@@ -80,7 +80,7 @@ const filesPage = (k: number) => (k > 1 ? `${path}?page=${k}` : path);
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
   try {
-    const r = (await pullAction(repoPullWrites(s, found.repoId, num), form)) ?? (await issueAction(repoIssueWrites(s, { repoId: found.repoId, full: name }, num), form, "pull request"));
+    const r = (await pullAction(repoPullWrites(s, { repoId: found.repoId, full: name }, num), form)) ?? (await issueAction(repoIssueWrites(s, { repoId: found.repoId, full: name }, num), form, "pull request"));
     return Astro.redirect(after(here, r ?? { failed: "Unknown action." }), 303);
   } catch (e) {
     return Astro.redirect(after(here, { failed: failure(e) }), 303);

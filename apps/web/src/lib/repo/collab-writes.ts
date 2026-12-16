@@ -5,6 +5,7 @@
 // rest's candidates (MAX_MENTIONS, MAX_SLASHED), and assignees at repo's 10, so a lookup never
 // passes the directory's MAX_LOOKUP.
 
+import { MAX_LOOKUP } from "@githost/directory/read";
 import { candidates } from "@githost/rest/bodies";
 import { HttpError } from "@githost/lib/http-error";
 import * as IssuesClient from "@githost/repo/issues-client";
@@ -35,22 +36,41 @@ function idOf(raw: string, what: string): number {
   return n;
 }
 
+/**
+ * Whom `texts` mention together, as Repo's writes take it: people and agents as ids in one directory
+ * batch (none asked when they name no one), and the owner's teams by slug, whose members Repo finds.
+ */
+export async function mentionsOf(
+  s: Services,
+  full: string,
+  texts: readonly (string | undefined)[],
+): Promise<{
+  readonly mentions: readonly number[];
+  readonly mentionedTeams: readonly string[];
+}> {
+  const found = texts.map((t) => candidates(t ?? "", full));
+  const logins = [...new Set(found.flatMap((c) => c.logins))].slice(
+    0,
+    MAX_LOOKUP,
+  );
+  const ids =
+    logins.length === 0 ? [] : [...(await accountIds(s, logins)).values()];
+  return {
+    mentions: [...new Set(ids)],
+    mentionedTeams: [...new Set(found.flatMap((c) => c.teams))],
+  };
+}
+
 export function repoIssueWrites(
   s: Services,
   repo: { readonly repoId: number; readonly full: string },
   number: number,
 ): IssueWrites {
-  // The ids a body mentions: none asked when it names no one.
-  const mentions = async (text: string): Promise<number[]> => {
-    const logins = candidates(text, repo.full).logins;
-    if (logins.length === 0) return [];
-    return [...(await accountIds(s, logins)).values()];
-  };
   return {
     async comment(body, reach) {
       // The mentions and the reach line's choices (by login) as account ids, in one directory
       // read; the Repo judges the choices against the mentions (issues-reach.ts).
-      const logins = candidates(body, repo.full).logins;
+      const { logins, teams } = candidates(body, repo.full);
       const asked = Object.keys(reach);
       const found =
         logins.length === 0 && asked.length === 0
@@ -61,6 +81,7 @@ export function repoIssueWrites(
         IssuesClient.commentOn(a, repo.repoId, number, {
           body,
           mentions: ids,
+          mentionedTeams: teams,
           ...(Object.keys(chosen).length === 0 ? {} : { reach: chosen }),
         }),
       );
@@ -75,8 +96,7 @@ export function repoIssueWrites(
       ];
       if (logins.length > MAX_ASSIGNEES)
         throw refused(`At most ${MAX_ASSIGNEES} people can be assigned`);
-      const named =
-        u.body === undefined ? [] : candidates(u.body, repo.full).logins;
+      const { logins: named, teams } = candidates(u.body ?? "", repo.full);
       const asked = [...new Set([...logins, ...named])];
       const ids =
         asked.length === 0
@@ -87,7 +107,9 @@ export function repoIssueWrites(
       const mentioned = named.flatMap((l) => ids.get(l.toLowerCase()) ?? []);
       const patch: Issues.Patch & IssuesClient.Mentions = {
         ...(u.title === undefined ? {} : { title: u.title }),
-        ...(u.body === undefined ? {} : { body: u.body, mentions: mentioned }),
+        ...(u.body === undefined
+          ? {}
+          : { body: u.body, mentions: mentioned, mentionedTeams: teams }),
         ...(u.state === undefined ? {} : { state: u.state }),
         ...(u.state_reason === undefined
           ? {}
@@ -112,11 +134,11 @@ export function repoIssueWrites(
         );
         return;
       }
-      const ids = await mentions(markdown);
+      const told = await mentionsOf(s, repo.full, [markdown]);
       await onRepo(s, "repo comment edit", (a) =>
         IssuesClient.editComment(a, repo.repoId, id, {
           body: markdown,
-          mentions: ids,
+          ...told,
         }),
       );
     },
@@ -159,7 +181,7 @@ export async function openIssue(
   ];
   if (assignees.length > MAX_ASSIGNEES)
     throw refused(`At most ${MAX_ASSIGNEES} people can be assigned`);
-  const mentioned = candidates(o.body, repo.full).logins;
+  const { logins: mentioned, teams } = candidates(o.body, repo.full);
   const asked = [...new Set([...assignees, ...mentioned])];
   const ids =
     asked.length === 0 ? new Map<string, number>() : await accountIds(s, asked);
@@ -169,6 +191,7 @@ export async function openIssue(
     title: o.title,
     body: o.body,
     mentions: mentioned.flatMap((l) => ids.get(l.toLowerCase()) ?? []),
+    mentionedTeams: teams,
     ...(o.labels.length > 0 ? { labels: o.labels } : {}),
     ...(assignees.length > 0
       ? {
@@ -203,17 +226,13 @@ export async function openPull(
   repo: { readonly repoId: number; readonly full: string },
   o: PullOpening,
 ): Promise<number> {
-  const mentioned = candidates(o.body, repo.full).logins;
-  const ids =
-    mentioned.length === 0
-      ? new Map<string, number>()
-      : await accountIds(s, mentioned);
+  const told = await mentionsOf(s, repo.full, [o.body]);
   const create: Pulls.Create & IssuesClient.Mentions = {
     title: o.title,
     body: o.body,
     head: { ref: o.head, repoId: repo.repoId },
     base: { ref: o.base, repoId: repo.repoId },
-    mentions: mentioned.flatMap((l) => ids.get(l.toLowerCase()) ?? []),
+    ...told,
     ...(o.draft ? { draft: true } : {}),
   };
   const p = await onRepo(s, "repo pull open", (a) =>

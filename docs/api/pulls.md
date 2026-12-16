@@ -115,12 +115,14 @@ review_requested, review_request_removed, and the issue actions), `issue_comment
 edited, deleted), `label`, `milestone`, `reaction`. Each carries `number`, `title`, `pull`,
 action-specific fields, and `notify: {"subject": {"type": "Issue"|"PullRequest", "number",
 "title"}, "participants": [{"login", "reason", "reach"?}]}` (reason: `author`, `assign`, `mention` for
-`@login` in a body, `team_mention` for `@org/team` (the participant's `login` is `org/team`;
-the notify consumer expands it to every member who reads the repository), `comment`,
-`review_requested`, `state_change`; the actor is left out). Every participant and every member of
-a mentioned team is notified, however many: the consumer delivers them in pages of 50 recipients and
-50 of each team's members, in login order, each page a moment after the last. One text mentions at
-most 10 teams.
+`@login` in a body, `team_mention` for `@org/team`, `comment`, `review_requested`, `state_change`;
+the actor is left out).
+
+**Mentioning a team.** `@org/team` tells the team's members, as they stand when it's written, when
+the repository is the organization's and the writer is its member. It counts in an issue's or a pull
+request's body, a comment, a review and its line comments; a pending review tells no one until it's
+submitted. An edited body tells only the teams it adds, and an edited comment tells no one. One text
+tells at most 10 teams, and 50 members of each: in a bigger team, the rest aren't told yet.
 
 ### Issues
 
