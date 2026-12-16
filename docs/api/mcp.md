@@ -364,7 +364,7 @@ repository.
 
 **`brief`** on `record` and `project` keeps the page's top: `config`, the project and its
 sub-projects (path, name, status line, last change's date, branch ahead and behind), the status
-and plan files' paths, `for_you`, `issues` and `decisions`; no status document, notes, branches or
+and plan files' paths, `issues` (those assigned to you) and `decisions`; no status document, notes, branches or
 activity. It's cut from the route's answer, so it costs the same.
 
 `repo` is `owner/name`. A result's text is at most 90,000 characters; past it the tool asks for
