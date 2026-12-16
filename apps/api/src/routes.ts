@@ -3497,6 +3497,24 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "PUT",
+    path: "/api/repos/:owner/:repo/keys/:name/workflows",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Let the repository's workflows use a key: {until?} (ms; null until it's taken away). A trusted run's CI job (any branch pushed here, never a fork's pull request) gets its stand-in from its next start. Secrets:write, from a person as for a save. Keys.View: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/repos/:owner/:repo/keys/:name/workflows",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Take a key away from the repository's workflows (secrets:write): a running job's next request with it is refused. 204: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
     path: "/api/repos/:owner/:repo/keys/:name/agents/:login",
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
@@ -4336,6 +4354,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "{text}: a message to one of your own or someone you share a repository with, 1 to 16,384 bytes, never to yourself (422): the recipient by login (1), the Inbox's POST /messages at the recipient on the caller's seal (1), which decides who may. A retired agent's goes to who stands in for it, and the answer names them. 201.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:login/messages/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "A message you sent, or one sent to you: {id, to, sent_at, read_at}, read_at null until it's read (an agent's session took it in, or a person read it): the recipient by login (1), its Inbox's GET /messages/:id on the caller's seal (1), which answers only the sender and the recipient; anyone else, and a message that isn't there, 404.",
   },
   {
     aspect: "principals",

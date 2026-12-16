@@ -1,4 +1,4 @@
-// The file a person's answer to an assumption is kept in (lib/repo/assumption.ts): one belief, one
+// The file a person's answer to an assumption is kept in (@githost/lib/assumption): one belief, one
 // path; the belief and the sentence read back as they were written.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -10,7 +10,7 @@ import {
   assumptionPath,
   beliefKey,
   beliefRefOf,
-} from "../src/lib/repo/assumption.ts";
+} from "@githost/lib/assumption";
 
 const ref = { agent: "Ines/Wren", status: 41, n: 2 };
 const BELIEF = "Nobody outside calls v1: I searched this repository only.";

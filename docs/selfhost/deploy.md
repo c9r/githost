@@ -106,8 +106,10 @@ cost, and plans and billing.
    It reads the account (the zone holding the host, then each database, bucket, namespace, queue and
    image), says what a deploy would create, writes the instance file it would deploy with
    (`.cloudflare/selfhost-system-plan/<host>/instance.json`, with placeholder ids for what doesn't
-   exist yet), builds the WebAssembly modules and then every Worker for production, and ends with
-   "Plan complete". If an image isn't in the registry yet and this machine couldn't build it (Docker
+   exist yet), and builds the WebAssembly modules and then every Worker for production. On an
+   instance that's already deployed, it then checks that Cloudflare will accept each Worker's upload
+   over what's live ([upgrading.md](upgrading.md#durable-object-classes)). It ends with "Plan
+   complete". If an image isn't in the registry yet and this machine couldn't build it (Docker
    not running, no buildx, or uncommitted changes to what it's made from), the plan fails after the
    builds and says why. The first run takes some minutes, most of it the WebAssembly build.
 

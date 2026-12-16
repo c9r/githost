@@ -2238,6 +2238,47 @@ describe("who used it and when", () => {
   });
 });
 
+describe("a use that ended", () => {
+  it("is on the key's view: whose, by whom and when, the workflows' too, and a transfer's by nobody", async () => {
+    const repoId = await makeRepo();
+    const key = await save(repoId);
+    const path = "/keys/" + String(key.number);
+    expect(key.taken).toBeNull();
+    const agent = await makeAgent(repoId);
+    await ok(give(repoId, key, agent));
+    expect(
+      (await ok(asPerson<Keys.View>(repoId, "GET", path))).taken,
+    ).toBeNull();
+    await ok(asPerson(repoId, "DELETE", path + "/users/" + String(agent.id)));
+    const taken = (await ok(asPerson<Keys.View>(repoId, "GET", path))).taken;
+    expect(taken).toMatchObject({
+      who: { kind: "agent", id: agent.id },
+      by: OWNER,
+      why: null,
+    });
+    expect(taken?.at).toBeTypeOf("number");
+    // The workflows' use, given and taken: the latest is theirs.
+    await ok(asPerson(repoId, "PUT", path + "/workflows", {}));
+    await ok(asPerson(repoId, "DELETE", path + "/workflows"));
+    expect(
+      (await ok(asPerson<Keys.View>(repoId, "GET", path))).taken,
+    ).toMatchObject({ who: { kind: "workflows" }, by: OWNER });
+    // Given again and ended by a transfer: nobody took it; the repository changed hands.
+    await ok(give(repoId, key, agent));
+    await transfer(repoId, OWNER, WRITER, 1);
+    expect(
+      (
+        await ok(
+          asPerson<Keys.View>(repoId, "GET", path, undefined, person(WRITER)),
+        )
+      ).taken,
+    ).toMatchObject({
+      who: { kind: "agent", id: agent.id },
+      why: "repository-transferred",
+    });
+  });
+});
+
 describe("a CI job", () => {
   /** Repo's ci/pump, as it starts or ends a job. */
   const pump = async (
@@ -2278,7 +2319,7 @@ describe("a CI job", () => {
 
   it("is in the record of use by its job's id", async () => {
     const repoId = await makeRepo();
-    const key = await save(repoId);
+    const key = await save(repoId, { workflows: true });
     await ok(
       pump(repoId, "PUT", 41, {
         names: ["SITE_TOKEN"],
@@ -2303,9 +2344,9 @@ describe("a CI job", () => {
 
   it("uses only what its workflow names, a workflow secret winning, until it ends", async () => {
     const repoId = await makeRepo();
-    const named = await save(repoId);
-    const shadowed = await save(repoId, { name: "NPM_TOKEN" });
-    const unnamed = await save(repoId, { name: "NOT_NAMED" });
+    const named = await save(repoId, { workflows: true });
+    const shadowed = await save(repoId, { name: "NPM_TOKEN", workflows: true });
+    const unnamed = await save(repoId, { name: "NOT_NAMED", workflows: true });
     const start = {
       names: ["SITE_TOKEN", "NPM_TOKEN", "MISSING"],
       secrets: ["NPM_TOKEN"],
@@ -2337,7 +2378,7 @@ describe("a CI job", () => {
 
   it("has nothing past its time, once the key is removed, or once the repository changes hands", async () => {
     const repoId = await makeRepo();
-    const key = await save(repoId);
+    const key = await save(repoId, { workflows: true });
     const start = (endsAt: number) => ({
       names: null,
       secrets: [],
@@ -2350,10 +2391,99 @@ describe("a CI job", () => {
     await transfer(repoId, OWNER, WRITER, 1);
     expect(await jobAsks(repoId, 2, [useOf(key)])).toEqual([false]);
     const other = await makeRepo();
-    const gone = await save(other);
+    const gone = await save(other, { workflows: true });
     await ok(pump(other, "PUT", 3, start(Date.now() + HOUR)));
     await ok(asPerson(other, "DELETE", "/keys/" + String(gone.number)));
     expect(await jobAsks(other, 3, [useOf(gone)])).toEqual([false]);
+  });
+
+  it("reaches only keys a person gave to workflows, until they take it away", async () => {
+    const repoId = await makeRepo();
+    // Given to one agent only, as an ask's answer gives it: no workflow reaches it, whatever it names.
+    const agents = await save(repoId);
+    const agent = await makeAgent(repoId);
+    await give(repoId, agents, agent);
+    const ci = await save(repoId, { name: "CI_TOKEN" });
+    const every = { names: null, secrets: [], endsAt: Date.now() + HOUR };
+    expect(await ok(pump(repoId, "PUT", 1, every))).toEqual({
+      keys: [],
+      shadowed: [],
+    });
+    expect(await jobAsks(repoId, 1, [useOf(agents), useOf(ci)])).toEqual([
+      false,
+      false,
+    ]);
+    const path = "/keys/" + String(ci.number) + "/workflows";
+    // Giving it takes someone who may give a key: not a token its person didn't make signed in.
+    expect(
+      (
+        await asPerson<{ type: string }>(
+          repoId,
+          "PUT",
+          path,
+          {},
+          person(OWNER, { kind: "token", id: "t1", expiresAt: null }),
+        )
+      ).body.type,
+    ).toBe("sign-in-needed");
+    const given = await ok(asPerson<Keys.View>(repoId, "PUT", path, {}));
+    expect(given.workflows).toMatchObject({
+      givenBy: OWNER,
+      until: null,
+      lastUsedAt: null,
+    });
+    const listed = await ok(asPerson<Keys.Answer>(repoId, "GET", "/keys"));
+    expect(
+      listed.keys.map((k) => [k.name, k.workflows?.givenBy ?? null]),
+    ).toEqual([
+      ["CI_TOKEN", OWNER],
+      ["SITE_TOKEN", null],
+    ]);
+    // A job started now has it; one started before doesn't, since it was told what it may use as it started.
+    const started = await ok(pump(repoId, "PUT", 2, every));
+    expect(started.keys.map((k) => k.name)).toEqual(["CI_TOKEN"]);
+    expect(await jobAsks(repoId, 2, [useOf(ci)])).toEqual([true]);
+    expect(await jobAsks(repoId, 1, [useOf(ci)])).toEqual([false]);
+    expect(
+      (
+        await ok(
+          asPerson<Keys.View>(repoId, "GET", "/keys/" + String(ci.number)),
+        )
+      ).workflows?.lastUsedAt,
+    ).toBeTypeOf("number");
+    // Taken away: the running job's next use fails.
+    expect((await asPerson(repoId, "DELETE", path)).status).toBe(204);
+    expect(await jobAsks(repoId, 2, [useOf(ci)])).toEqual([false]);
+    expect((await asPerson(repoId, "DELETE", path)).status).toBe(404);
+    // By name too; and saved with it given, in one write.
+    await ok(asPerson(repoId, "PUT", "/keys/named/CI_TOKEN/workflows", {}));
+    expect(
+      (await ok(asPerson<Keys.View>(repoId, "GET", "/keys/named/CI_TOKEN")))
+        .workflows,
+    ).not.toBeNull();
+    const both = await save(repoId, { name: "BOTH_TOKEN", workflows: true });
+    expect(both.workflows).toMatchObject({ givenBy: OWNER });
+    // Each give and take is in the audit log, as a use given to the repository's workflows.
+    const entries = await runInDurableObject(
+      keysOf(repoId) as DurableObjectStub<KeysDomain>,
+      (_held: KeysDomain, state: DurableObjectState) =>
+        AuditSql.selectAfter(state.storage.sql, 0, 100)
+          .map((r) => r.entry)
+          .filter((e) => e.who?.kind === "workflows"),
+    );
+    expect(
+      entries.map((e) => [e.on.id, e.before === null, e.after === null]),
+    ).toEqual([
+      [ci.id, true, false],
+      [ci.id, false, true],
+      [ci.id, true, false],
+      [both.id, true, false],
+    ]);
+    // A transfer ends it: the last owner's people gave it.
+    await transfer(repoId, OWNER, WRITER, 1);
+    expect(await ok(pump(repoId, "PUT", 3, every))).toMatchObject({
+      keys: [],
+    });
   });
 
   it("is refused to anyone but Repo and the engine, and an agent's claim can't ask as a job", async () => {

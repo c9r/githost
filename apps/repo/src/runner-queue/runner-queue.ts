@@ -75,6 +75,8 @@ interface JobAgent {
 /** One repository's work at a session's end, as the runner kept it (or couldn't). */
 interface KeptWork {
   readonly repo: string;
+  /** The repository on githost, `owner/name`: from the URL the runner pushed to. */
+  readonly repository?: string | undefined;
   readonly ref?: string | undefined;
   readonly sha?: string | undefined;
   readonly result?: "nothing" | "skipped" | "failed" | undefined;
