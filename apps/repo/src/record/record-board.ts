@@ -885,8 +885,11 @@ function gatherQueried(
     list.sort((a, b) =>
       a.num === null
         ? b.num === null
-          ? (b.r.added_at ?? -Infinity) - (a.r.added_at ?? -Infinity) ||
-            (a.r.path < b.r.path ? -1 : 1)
+          ? (a.r.added_at ?? null) !== (b.r.added_at ?? null)
+            ? (b.r.added_at ?? -Infinity) - (a.r.added_at ?? -Infinity)
+            : a.r.path < b.r.path
+              ? -1
+              : 1
           : 1
         : b.num === null
           ? -1
