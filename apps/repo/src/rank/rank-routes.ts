@@ -9,6 +9,7 @@ const RANK_ROUTES: readonly Route[] = [
     aspect: "rank",
     method: "POST",
     path: "/rank/search",
+    whileStopped: true,
     accepts: [service(["repo"], "rank")],
     subrequests: 8,
     summary:

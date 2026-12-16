@@ -73,7 +73,7 @@ interface AccountRevokedEvent extends StreamEventBase {
   readonly accountId: number;
 }
 
-/** An agent retired (retire's hand-back follows). Applied as a no-op for now, never refused. */
+/** An agent retired (retire's hand-back follows): no list names it as its maker's. Never refused. */
 interface AccountRetiredEvent extends StreamEventBase {
   readonly type: "account/retired";
   readonly accountId: number;

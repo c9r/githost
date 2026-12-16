@@ -72,6 +72,8 @@ type EventRow = {
   readonly subjectId: string | null;
   readonly title: string | null;
   readonly rank: number;
+  /** 1 where anyone reads the repository. */
+  readonly open: number;
 };
 
 /**
@@ -108,7 +110,9 @@ function eventsPage(
         "f.subject_kind AS subjectKind, f.subject_id AS subjectId, f.title, " +
         "COALESCE((SELECT " +
         q.rank.sql +
-        " FROM repos AS r WHERE r.repo_id = f.repo_id), 0) AS rank FROM feed_events AS f" +
+        " FROM repos AS r WHERE r.repo_id = f.repo_id), 0) AS rank, " +
+        "COALESCE((SELECT r.visibility = 'public' FROM repos AS r WHERE r.repo_id = f.repo_id), 0) AS open " +
+        "FROM feed_events AS f" +
         (where.length === 0 ? "" : " WHERE " + where.join(" AND ")) +
         " ORDER BY f.seq DESC LIMIT ?",
       ...q.rank.args,
@@ -145,7 +149,9 @@ function eventsAfter(
         "f.subject_kind AS subjectKind, f.subject_id AS subjectId, f.title, " +
         "COALESCE((SELECT " +
         q.rank.sql +
-        " FROM repos AS r WHERE r.repo_id = f.repo_id), 0) AS rank FROM feed_events AS f" +
+        " FROM repos AS r WHERE r.repo_id = f.repo_id), 0) AS rank, " +
+        "COALESCE((SELECT r.visibility = 'public' FROM repos AS r WHERE r.repo_id = f.repo_id), 0) AS open " +
+        "FROM feed_events AS f" +
         " WHERE " +
         where.join(" AND ") +
         " ORDER BY f.seq ASC LIMIT ?",
@@ -178,15 +184,26 @@ function selectLowSeq(sql: SqlStorage): number {
   );
 }
 
-/** The repositories here an account holds a grant on, directly or through a team, each once. */
-function grantedRepos(sql: SqlStorage, accountId: number): number {
+/**
+ * The repositories here an account holds a grant on, directly or through a team, each once: those
+ * `only` names (null: every one).
+ */
+function grantedRepos(
+  sql: SqlStorage,
+  accountId: number,
+  only: readonly number[] | null,
+): number {
   return sql
     .exec<{ readonly n: number }>(
       "SELECT COUNT(*) AS n FROM (SELECT repo_id FROM access WHERE account_id = ? " +
         "UNION SELECT g.repo_id FROM team_members AS m " +
-        "JOIN team_grants AS g ON g.team_id = m.team_id WHERE m.account_id = ?)",
+        "JOIN team_grants AS g ON g.team_id = m.team_id WHERE m.account_id = ?)" +
+        (only === null
+          ? ""
+          : " WHERE repo_id IN (SELECT value FROM json_each(?))"),
       accountId,
       accountId,
+      ...(only === null ? [] : [JSON.stringify(only)]),
     )
     .one().n;
 }

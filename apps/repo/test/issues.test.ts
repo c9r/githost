@@ -567,6 +567,7 @@ describe("actingOf", () => {
         subject: subject(accountId),
         pushes: true,
         bypass: null,
+        act: actOf(accountId, null, { role }),
         refs: [],
         paths: pathGate([], role, () => false, false),
       });
@@ -594,6 +595,7 @@ describe("actingOf", () => {
           },
           pushes: true,
           bypass: null,
+          act: Acts.nobody,
           refs: [],
           paths: pathGate([], "write", () => false, false),
         });

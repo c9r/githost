@@ -2021,6 +2021,15 @@ async function routeApi(routing: ApiRouting): Promise<Response> {
           url: routing.url,
         })
       : notAllowed();
+  // What happened in the repositories the caller reads, followed by a cursor (docs/api/events.md).
+  if (v3 === "events" && isPathEnd(rest))
+    return routing.request.method === "GET" || routing.request.method === "HEAD"
+      ? await ReposOps.getFeed({
+          env: routing.env,
+          request: routing.request,
+          url: routing.url,
+        })
+      : notAllowed();
   if (v3 === "runner") return await routeRunner({ ...routing, path: rest });
   if (v3 === "orgs") return await routeOrgs({ ...routing, path: rest });
   if (v3 === "repos") return await routeRepos({ ...routing, path: rest });

@@ -340,6 +340,14 @@ void test("a download's token: any credential the API takes, charged to core; re
   const bad = world(refuse);
   assert.deepEqual(
     await identify(page(token, undefined, "GET", true), bad.deps),
-    { kind: "refused" },
+    { kind: "refused", message: "Bad credentials" },
+  );
+  const message = "This agent was revoked at 2026-12-15T22:40:04Z";
+  const ended = world(() =>
+    Response.json({ type: "agent-revoked", message }, { status: 401 }),
+  );
+  assert.deepEqual(
+    await identify(page(token, undefined, "GET", true), ended.deps),
+    { kind: "refused", message },
   );
 });

@@ -35,6 +35,7 @@ import { allows, type Answer as CanAnswer } from "../src/repo/can.ts";
 import { pathGate } from "../src/repo/path-gate.ts";
 import { handleRepoService } from "../src/service.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
+import { ALARM_BUDGETS } from "../src/routes.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import type * as Tenant from "../src/repo/tenant-port.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
@@ -121,7 +122,12 @@ async function world(): Promise<World> {
     reserves: [],
     reserve: { ok: true, reservationId: "res-1" },
     onDispatch: null,
-    files: [{ path: ".github/workflows/ci.yml", content: "on: push" }],
+    files: [
+      {
+        path: ".github/workflows/ci.yml",
+        content: "on: [push, pull_request, merge_group]",
+      },
+    ],
   };
   await runInDurableObject(stub, (instance: RepoDomain) => {
     instance.ports = {
@@ -145,6 +151,7 @@ async function world(): Promise<World> {
                 refs: [],
                 paths: [],
                 hooks: false,
+                countsAs: null,
                 grantVersion: w.versions.get(q.accountId) ?? null,
                 grant: null,
                 teams: [],
@@ -398,6 +405,8 @@ describe("dispatchFor", () => {
       { ref: "refs/pull/1/head", old: A, new: B },
       { ref: "refs/for/main", old: ZERO, new: B },
       { ref: "refs/heads/gh-readonly-queue/main/pr-1-" + A, old: ZERO, new: B },
+      // Saved work: a stopped agent could have changed a workflow in it.
+      { ref: "refs/heads/ended/helper/20261215T2315Z", old: ZERO, new: B },
       { ref: "refs/heads/main", old: A, new: "not-an-oid" },
     ])
       expect(CiDispatchOps.dispatchFor(event(p)), p.ref).toBeUndefined();
@@ -767,6 +776,7 @@ describe("ci/dispatch", () => {
             waitingOn: { kind: "reviewers", accounts: [] },
             authorChain: [],
             topic: null,
+            countsAs: null,
           });
           return number;
         };
@@ -872,7 +882,7 @@ describe("ci/dispatch", () => {
     const ok = await read(first, await claims(first));
     expect(ok.status).toBe(200);
     expect(await ok.json()).toEqual({
-      files: [{ path: ".github/workflows/ci.yml", content: "on: push" }],
+      files: w.files,
       truncated: false,
     });
     // The commit is the dispatch's own.
@@ -971,8 +981,18 @@ describe("ci/dispatch", () => {
     expect((await register(body, other)).status).toBe(403);
   });
 
-  it("keeps the step within the Repo's alarm budget", () => {
-    expect(1 + CiDispatchOps.DISPATCH_BATCH * 2).toBeLessThanOrEqual(12);
+  it("declares what a full step calls, within the Repo's alarm budget", async () => {
+    const w = await world();
+    for (let i = 0; i < CiDispatchOps.DISPATCH_BATCH; i++)
+      await pushed(w, "refs/heads/b" + String(i), ZERO, A);
+    await step(w);
+    // One logins read, and the calls of each dispatch on its first try.
+    expect(1 + w.admits.length + w.engineCalls.length + w.sent.length).toBe(
+      CiDispatchOps.DISPATCH_COST,
+    );
+    expect(CiDispatchOps.DISPATCH_COST).toBeLessThanOrEqual(
+      ALARM_BUDGETS.RepoDomain,
+    );
   });
 
   it("only moves a pending dispatch", async () => {
@@ -1439,6 +1459,7 @@ const ownerAnswer: CanAnswer = {
   },
   pushes: true,
   bypass: null,
+  countsAs: null,
   refs: [],
   paths: pathGate([], "admin", () => false, false),
 };
@@ -1725,6 +1746,8 @@ describe("run control", () => {
       ["refs/heads/d", "d".repeat(40)],
     ] as const)
       await pushed(w, ref, ZERO, at);
+    // One more than a step sends.
+    await step(w);
     await step(w);
     const ids = await withAccess(w, (a) =>
       a.context.sql
@@ -2736,6 +2759,7 @@ describe("a fork's runs", () => {
             waitingOn: { kind: "reviewers", accounts: [] },
             authorChain: chain,
             topic: null,
+            countsAs: null,
           });
           RecordEvent.event(
             context,
@@ -2783,6 +2807,7 @@ describe("a fork's runs", () => {
     actor,
     role: "write",
     relation: "collaborator",
+    countsAs: null,
     refs: [],
   });
 
@@ -3697,6 +3722,55 @@ describe("a dispatch's runs, queued before any runner takes it", () => {
         "suites.completed",
       ]);
     }
+  });
+
+  it("starts no runner for a push none of whose workflows start, and frees its place at once", async () => {
+    for (const files of [
+      [],
+      [
+        { path: ".github/workflows/pr.yml", content: "on: pull_request" },
+        {
+          path: ".github/workflows/rel.yml",
+          content: "on:\n  push:\n    tags: ['v*']\n",
+        },
+      ],
+    ]) {
+      const w = await world();
+      w.files = files;
+      await pushed(w, "refs/heads/main", ZERO, A);
+      const t0 = Date.now();
+      await step(w, t0);
+      await step(w, t0 + 60_000);
+      expect(w.sent).toEqual([]);
+      expect(w.engineCalls).toHaveLength(1);
+      expect(await allRuns(w)).toEqual([]);
+      expect(await eventTypes(w)).toEqual([]);
+      const d = await runInDurableObject(
+        w.stub,
+        (_i: RepoDomain, state: DurableObjectState) => ({
+          row: state.storage.sql
+            .exec("SELECT state, next_at, error FROM ci_dispatches")
+            .one(),
+          inFlight: CiDispatchSql.countInFlight(state.storage.sql, 0, 20),
+        }),
+      );
+      expect(d).toEqual({
+        row: {
+          state: "cancelled",
+          next_at: null,
+          error: "None of the commit's workflows start on this event",
+        },
+        inFlight: 0,
+      });
+    }
+  });
+
+  it("still sends a push whose workflow file can't be read, for the runner to say why", async () => {
+    const w = await world();
+    w.files = [{ path: ".github/workflows/ci.yml", content: "on: [push" }];
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await step(w);
+    expect(w.sent).toHaveLength(1);
   });
 
   it("makes none when the engine can't read the files, and reads again on the next try", async () => {

@@ -9,6 +9,7 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import { excerptIn } from "../../events/excerpt.ts";
 import { mintRepoSeal } from "../../repo/mint.ts";
 import * as DirectorySql from "../directory/directory-sql.ts";
+import * as MadeOps from "../reach/made-ops.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
 import type * as Feed from "../feed/feed.ts";
 import type * as Ingest from "../ingest/ingest.ts";
@@ -593,8 +594,10 @@ function sources(
   context: Tenant.Context,
   accountId: number,
 ): Views.SourcesAnswer {
+  // An agent another agent made reaches what the agent above it that a person made is given.
+  const from = MadeOps.of(context, accountId)?.anchorId ?? accountId;
   return {
-    sources: ViewsSql.selectSources(context.sql, accountId, MAX_SOURCES).map(
+    sources: ViewsSql.selectSources(context.sql, from, MAX_SOURCES).map(
       (s) => ({
         sourceId: s.sourceId,
         role: s.role,
@@ -602,7 +605,7 @@ function sources(
         epoch: s.epoch,
       }),
     ),
-    total: ViewsSql.countSources(context.sql, accountId),
+    total: ViewsSql.countSources(context.sql, from),
   };
 }
 
@@ -821,7 +824,8 @@ function reposReader(
  * `GET /views/repos`: an agent's or the Tenant's person's repositories, at the home, by id: the
  * home's own it ranks on by its own standing, with the role it acts with (an agent's capped by the
  * chain the home keeps), and its direct grants at other Tenants, with the role as granted
- * (`effective` false: the cap there isn't known here). Repositories it reaches through an org's
+ * (`effective` false: the cap there isn't known here). An agent another agent made has the standing
+ * and the grants of the agent above it that a person made, within its own grant. Repositories it reaches through an org's
  * membership aren't here: they're on the org's page (listing them would read every org). Readers
  * and what they see: reposReader. One window of AGENT_REPOS_WINDOW of the home's repositories a
  * page, so a page may be short, even empty, with `next` to follow. No calls.
@@ -838,11 +842,23 @@ function agentRepos(
   if (!Number.isSafeInteger(after) || after < 0)
     contract("after is not one this list gave");
   const through = ReachSql.repoWindowEnd(sql, after, AGENT_REPOS_WINDOW);
+  // Only what the viewer's token and grant reach, whoever it reads as (main's tokenHandles and
+  // grantIds), and for an agent another agent made, what its own grant does.
+  const within = TenantAuth.reposWithin(access, TenantAuth.principalOf(access));
+  const made = MadeOps.of(context, q.accountId);
+  const granted = made?.repos ?? null;
+  const only =
+    within === null
+      ? granted
+      : granted === null
+        ? within
+        : within.filter((id) => granted.includes(id));
   const home: Views.AgentRepo[] = ReachSql.rankedRepos(
     sql,
     q.accountId,
     reader.chain,
     reader.seen,
+    only,
     after,
     through,
     q.limit + 1,
@@ -854,18 +870,14 @@ function agentRepos(
   });
   const elsewhere: Views.AgentRepo[] = ViewsSql.selectGrants(
     sql,
-    q.accountId,
+    made?.anchorId ?? q.accountId,
     after,
     through,
     q.limit + 1,
     reader.elsewhere === "public",
+    only,
   ).map((g) => ({ ...g, effective: false }));
-  // Only what the viewer's token and grant reach, whoever it reads as (main's tokenHandles and
-  // grantIds): a page may come out short, with `next` to follow.
-  const within = TenantAuth.reposWithin(access, TenantAuth.principalOf(access));
-  const merged = [...home, ...elsewhere]
-    .filter((r) => within === null || within.includes(r.repoId))
-    .sort((a, b) => a.repoId - b.repoId);
+  const merged = [...home, ...elsewhere].sort((a, b) => a.repoId - b.repoId);
   const page = merged.slice(0, q.limit);
   const last = page.at(-1);
   return {
