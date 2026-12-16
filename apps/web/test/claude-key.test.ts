@@ -11,11 +11,14 @@ const me = { login: "ines", org: false };
 
 void test("each of auth's refusals is said, and only Anthropic being away is no fault", () => {
   const said = (e: HttpError) => claudeRefusal(e, me);
-  ok(said(refused(422, "subscription-token"))?.why.includes("subscription"));
+  ok(
+    said(refused(422, "subscription-token"))?.why.includes("subscription") ===
+      true,
+  );
   ok(
     said(refused(422, "key-refused"))?.why.startsWith(
       "Anthropic doesn’t accept",
-    ),
+    ) === true,
   );
   const away = said(refused(503, "anthropic-away"));
   strictEqual(away?.away, true);
@@ -34,13 +37,13 @@ void test("a stand-in's refusal names what it takes; any other shape asks for an
     claudeRefusal(
       refused(422, "invalid", "key: … starting sk-ant-stand-in-"),
       me,
-    )?.why.includes("sk-ant-stand-in-"),
+    )?.why.includes("sk-ant-stand-in-") === true,
   );
   ok(
     claudeRefusal(
       refused(422, "invalid", "key: an Anthropic API key"),
       me,
-    )?.why.includes("start sk-ant-"),
+    )?.why.includes("start sk-ant-") === true,
   );
 });
 
@@ -49,7 +52,7 @@ void test("someone who may not give it is told who may; anything else isn't a re
     claudeRefusal(refused(403, "forbidden"), {
       login: "geo",
       org: true,
-    })?.why.includes("geo’s owners"),
+    })?.why.includes("geo’s owners") === true,
   );
   strictEqual(claudeRefusal(refused(500, "internal"), me), undefined);
   strictEqual(claudeRefusal(new Error("not an HttpError"), me), undefined);

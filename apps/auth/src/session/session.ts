@@ -46,6 +46,32 @@ type SessionGoal =
   | { readonly repo: string; readonly number: number }
   | { readonly repo: string; readonly path: string };
 
+/**
+ * What started a session when no one asked by hand: a mod, a repository's register.ts hook that called
+ * `$.start`, as its run and what set it off. Its words are the session's message.
+ */
+interface SessionCause {
+  readonly kind: "mod";
+  /** The repository the hook ran in, `name` as owner/name. */
+  readonly repo: { readonly repoId: number; readonly name: string };
+  /** The hook's run there (its push-hooks runs). */
+  readonly run: number;
+  readonly hook: string;
+  /** What set it off: GitHub's event name, its subject, and whose act it was. */
+  readonly event: string;
+  readonly subject: { readonly type: string; readonly id: string };
+  readonly by: { readonly accountId: number; readonly login: string };
+  /** It came by git, whose author lines can name anyone. */
+  readonly brought: boolean;
+}
+
+/** What a mod's start was answered, kept by its key: the session started, or why not. */
+interface SessionModStart {
+  readonly key: string;
+  readonly session: string | null;
+  readonly why: string | null;
+}
+
 /** A role's guide, read from a program repository at a commit. */
 interface SessionGuide {
   readonly role: string;
@@ -106,6 +132,8 @@ interface SessionView {
   readonly goalSetBy: number;
   readonly goalVersion: number;
   readonly endedBy: number | null;
+  /** A mod's start: which, and what set it off. Null for a start by hand. */
+  readonly cause: SessionCause | null;
   /** Who last woke it, and when ("Woken by …"); null until something does. */
   readonly wokenBy: number | null;
   readonly wokenAt: number | null;
@@ -450,6 +478,10 @@ interface SessionDef extends SessionRef {
   readonly message: string | null;
   readonly renews: string | null;
   readonly resumes: string | null;
+  /** A mod's start; left out, by hand. */
+  readonly cause?: SessionCause | null | undefined;
+  /** githost's own door counts its calls to Claude. */
+  readonly metered: boolean;
 }
 
 /** The SQL row (migrations/session/0001-initial.sql), its guide's columns joined, `g`-prefixed. */
@@ -483,6 +515,7 @@ type SessionRow = {
   readonly kept: string | null;
   readonly lastMoveSeq: number;
   readonly wakeRefused: string | null;
+  readonly cause: string | null;
   readonly gRole: string | null;
   readonly gProgram: string | null;
   readonly gCommit: string | null;
@@ -685,6 +718,18 @@ function fromSessionRow(row: SessionRow): SessionVal {
     kept: row.kept === null ? null : decodeKept(row.kept),
     guide: guideOfRow(row),
     lastMoveSeq: row.lastMoveSeq,
+    doing:
+      (row.activity === "working" || row.activity === "idle") &&
+      row.activitySince !== null &&
+      row.activityAt !== null
+        ? {
+            activity: row.activity,
+            activitySince: row.activitySince,
+            activityAt: row.activityAt,
+          }
+        : null,
+    metered: row.metered === 1,
+    cause: row.cause === null ? null : (JSON.parse(row.cause) as SessionCause),
   };
 }
 
@@ -719,6 +764,7 @@ function viewOfSession(session: SessionVal): SessionView {
     wokenAt: session.wokenAt,
     kept: session.kept,
     guide: session.guide,
+    cause: session.cause,
   };
 }
 
@@ -812,6 +858,8 @@ export type {
   SessionCompactRow as CompactRow,
   SessionState as State,
   SessionGoal as Goal,
+  SessionCause as Cause,
+  SessionModStart as ModStart,
   SessionGuide as Guide,
   SessionStopped as Stopped,
   SessionView as View,

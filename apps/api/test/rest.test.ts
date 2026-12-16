@@ -6,6 +6,7 @@ import {
   pageQueryOf,
   pageResponse,
 } from "../src/rest/rest-http.ts";
+import { expirationOf } from "../src/rest/credential-http.ts";
 import { forStranger } from "../src/rest/strangers.ts";
 import {
   REPO_VIEW,
@@ -1018,5 +1019,74 @@ describe("a pull request's files and commits", () => {
       pull: 5,
       params: { files: false },
     });
+  });
+});
+
+describe("what the caller's credential may do", () => {
+  const PIN = "/api/v3/repos/acceptance/pin";
+  const told = (h: Headers) => ({
+    scopes: h.get("x-oauth-scopes"),
+    asked: h.get("x-accepted-oauth-scopes"),
+    permissions: h.get("x-githost-token-permissions"),
+    accepted: h.get("x-accepted-github-permissions"),
+  });
+
+  it("tells a person's full credential its classic scopes, a fine-grained token its permissions, and an agent neither", async () => {
+    const w = fakeWorld();
+    const as = async (token: string) =>
+      told((await call(w, "GET", PIN, { auth: "Bearer " + token })).headers);
+    expect(await as(w.accounts.person.token)).toEqual({
+      scopes:
+        "admin:org, admin:repo_hook, delete_repo, notifications, repo, user, workflow",
+      asked: "",
+      permissions: null,
+      accepted: null,
+    });
+    expect(await as(w.accounts.narrow.token)).toEqual({
+      scopes: null,
+      asked: null,
+      permissions: "issues=write,metadata=read",
+      accepted: null,
+    });
+    expect(await as(w.accounts.manager.token)).toEqual({
+      scopes: null,
+      asked: null,
+      permissions: "issues=write,metadata=read,agents=write",
+      accepted: null,
+    });
+    expect(await as(w.accounts.agent.token)).toEqual({
+      scopes: null,
+      asked: null,
+      permissions: null,
+      accepted: null,
+    });
+    // A stranger is told nothing of a credential.
+    expect(told((await call(w, "GET", PIN)).headers)).toEqual({
+      scopes: null,
+      asked: null,
+      permissions: null,
+      accepted: null,
+    });
+  });
+
+  it("names what a refused request takes, beside what the token has", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "POST", "/api/v3/user/repos", {
+      auth: "Bearer " + w.accounts.narrow.token,
+      body: { name: "kiosk" },
+    });
+    expect(r.status).toBe(403);
+    expect(told(r.headers)).toEqual({
+      scopes: null,
+      asked: null,
+      permissions: "issues=write,metadata=read",
+      accepted: "administration=write",
+    });
+  });
+
+  it("writes a token's end as GitHub does", () => {
+    expect(expirationOf(Date.UTC(2026, 11, 31, 23, 59, 59, 250))).toBe(
+      "2026-12-31 23:59:59 UTC",
+    );
   });
 });
