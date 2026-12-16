@@ -130,6 +130,57 @@ export function ordered<C extends Card>(cards: C[]): C[] {
     ...cards.filter((c) => rankNumber(c.rank) === undefined),
   ];
 }
+/** What an order across columns reads of a card. */
+type Placeable = {
+  readonly path: string;
+  /** The project whose issue folder holds it; "" the root's. */
+  readonly project: string;
+  readonly rank: string | null;
+};
+
+/** Comparisons in turn, for a sort: the first that tells the two apart, else 0. */
+export const firstDifference = (...by: readonly number[]): number =>
+  by.find((n) => n !== 0) ?? 0;
+
+/** How deep a project sits: the root 0. */
+const depth = (project: string): number =>
+  project === "" ? 0 : project.split("/").length;
+
+/**
+ * The open cards with a rank, in one order across the columns: by number; then, since each project
+ * numbers its own issues from 1, the project nearer the root, whose order is the wider one; then path.
+ */
+export function inRankOrder<C extends Placeable>(open: readonly C[]): C[] {
+  return open
+    .flatMap((card) => {
+      const n = rankNumber(card.rank);
+      return n === undefined ? [] : [{ card, n }];
+    })
+    .sort((a, b) =>
+      firstDifference(
+        a.n - b.n,
+        depth(a.card.project) - depth(b.card.project),
+        a.card.path < b.card.path ? -1 : 1,
+      ),
+    )
+    .map((x) => x.card);
+}
+
+/**
+ * The cards nothing puts ahead of each other at the top of the order: one, when somebody's order
+ * says so; more when only their paths differ (two projects' own first cards), and then no one put
+ * either first. None when no open card has a rank.
+ */
+export function firstsOf<C extends Placeable>(order: readonly C[]): C[] {
+  const [top] = order;
+  if (top === undefined) return [];
+  return order.filter(
+    (c) =>
+      rankNumber(c.rank) === rankNumber(top.rank) &&
+      depth(c.project) === depth(top.project),
+  );
+}
+
 const numberedOf = <C extends Card>(cards: C[]) =>
   ordered(cards).filter((c) => rankNumber(c.rank) !== undefined);
 
