@@ -393,15 +393,22 @@ async function receiveEvent(
     );
     for (const [i, r] of taken.entries()) {
       const run = seqs[i];
-      if (run === undefined || about === null || r.effects.length === 0)
-        continue;
+      if (run === undefined || about === null) continue;
+      const effects = r.effects.flatMap((x) => (x.kind === "start" ? [] : [x]));
+      if (effects.length < r.effects.length)
+        PushHooksSql.failRun(
+          sql,
+          run,
+          "couldn't start an agent: githost doesn't do this yet",
+        );
+      if (effects.length === 0) continue;
       QueueSql.enqueue<PushHooksEffects.EffectsMessage>(
         sql,
         {
           type: "pushhooks/effects",
           run,
           hook: r.hook,
-          effects: r.effects,
+          effects,
           cause: about.build === null ? key : `build:${about.build}`,
           url: `/repos/${String(context.entity.repoId)}${about.path}`,
           credit: about.credit,

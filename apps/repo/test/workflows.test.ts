@@ -30,6 +30,7 @@ import type * as Issues from "../src/issues/issues.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import { applyAspectMigrations } from "@githost/lib/migrate";
 import {
+  checkReactions,
   checkRegistered,
   registrationProblem,
 } from "../src/pushhooks/pushhooks-check.ts";
@@ -954,6 +955,53 @@ describe("an event's name", () => {
     ]);
   });
 
+  it("names the agent a hook starts in its matcher, and never from inside it", async () => {
+    const starts = (matcher: object, ask: unknown): Register =>
+      ((on) => {
+        on("issues.labeled", matcher, function go($: Starts) {
+          $.start(ask);
+        });
+      }) satisfies Register;
+    interface Starts {
+      start(ask: unknown): void;
+    }
+    const listed = async (matcher: object) =>
+      checkRegistered(
+        await sandboxRuntime(EVENTS).register({
+          register: starts(matcher, {}),
+        }),
+      );
+    expect(await listed({ start: "ines/fixer" })).toMatchObject([
+      { name: "go", start: "ines/fixer" },
+    ]);
+    expect(JSON.stringify(await listed({}))).not.toContain("start");
+    for (const start of ["fixer", "", 7, ["ines/fixer"]])
+      expect(JSON.stringify(await listed({ start }))).toContain("whole login");
+    const asked = async (matcher: object, ask: unknown) => {
+      const got = await sandboxRuntime(EVENTS).event(
+        { register: starts(matcher, ask) },
+        { event: "issues.labeled", key: "#7", payload: {}, hooks: [0] },
+      );
+      const [run] = checkReactions(got, ["go"], 1_000).runs;
+      return run?.outcome === "pass" ? run.effects : run?.message;
+    };
+    const named = { start: "ines/fixer" };
+    expect(await asked(named, { goal: 7, message: "Fix it" })).toEqual([
+      { kind: "start", goal: 7, message: "Fix it" },
+    ]);
+    // An agent named inside is nobody's: it isn't read.
+    expect(
+      await asked(named, { message: "Fix it", agent: "ada/other" }),
+    ).toEqual([{ kind: "start", goal: null, message: "Fix it" }]);
+    expect(await asked({}, { message: "Fix it" })).toContain(
+      "name the agent in the matcher",
+    );
+    expect(await asked(named, { goal: "7", message: "Fix it" })).toContain(
+      "an issue's number",
+    );
+    expect(await asked(named, {})).toContain("the message");
+  });
+
   it("says what a matcher for it can have", async () => {
     const said = async (register: Register) =>
       checkRegistered(await sandboxRuntime(EVENTS).register({ register }));
@@ -969,7 +1017,8 @@ describe("an event's name", () => {
         on("issues.labeled", { paths: ["**"] }, () => {});
       }),
     ).toEqual({
-      error: 'matcher key "paths": a matcher for issues.labeled has from, name',
+      error:
+        'matcher key "paths": a matcher for issues.labeled has from, start, name',
     });
     expect(
       await said((on) => {
