@@ -8401,6 +8401,23 @@ try {
           one.html.includes(">ada/ada-bot<"),
         "the key's page doesn't say who may use it",
       );
+      // Nothing has used it: said on its page, beside the agent, and in the list; asking for the
+      // record loads nothing.
+      expect(
+        text(one.html).includes("Nothing has used it yet") &&
+          text(one.html).includes("Not used yet"),
+        "the key's page doesn't say nothing has used it",
+      );
+      const record = await get(`${page}?uses=1`);
+      expect(
+        record.status === 200 &&
+          text(record.html).includes("Nothing has used it yet"),
+        `the record of a key nothing used: ${record.status}`,
+      );
+      expect(
+        text((await get(list)).html).includes("Never used"),
+        "the list doesn't say the key was never used",
+      );
       await audited(page, one.html);
 
       // Someone who can open the repository (it's public by now) but not manage it: told so, and
