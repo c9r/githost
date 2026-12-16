@@ -324,12 +324,10 @@ type Shown = Pick<
     Pick<TenantClient.Status.Val, "session" | "sessionNow" | "agentNow">
   > & {
     /** What it was last assuming on the same issue, when it no longer says. */
-    readonly earlier?:
-      | ({
-          readonly at: number;
-          readonly assuming: readonly string[];
-        })
-      | null;
+    readonly earlier?: {
+      readonly at: number;
+      readonly assuming: readonly string[];
+    } | null;
   };
 
 /** A page with its agents named (1 read). */

@@ -115,7 +115,12 @@ describe("/repos/:owner/:repo/decisions", () => {
     const before = w.subrequests();
     const made = await call(w, "POST", PIN, {
       auth,
-      body: { kind: "merge", subject: 3, asked_of: "mona", question: "Ship it?" },
+      body: {
+        kind: "merge",
+        subject: 3,
+        asked_of: "mona",
+        question: "Ship it?",
+      },
     });
     expect(made.status).toBe(201);
     expect(repoCalls(w.sent).at(-1)?.body).toEqual({
@@ -221,9 +226,7 @@ describe("GET /api/user/decisions", () => {
       total: 1,
       incomplete_results: true,
     });
-    expect(JSON.stringify(r.body)).toContain(
-      '/acceptance/pin/pull/3"',
-    );
+    expect(JSON.stringify(r.body)).toContain('/acceptance/pin/pull/3"');
     const page = w.sent.find(
       (s) =>
         s.to === "inbox" &&
