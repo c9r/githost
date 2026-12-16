@@ -134,7 +134,7 @@ function step(i: Plan.Step): Plan.Stepped {
       const j = jobs[n];
       if (j === undefined || j.state !== "waiting") continue;
       const def = w.jobs?.[j.id] ?? {};
-      const needs = jobs.filter((q) => def.needs?.includes(q.id));
+      const needs = jobs.filter((q) => def.needs?.includes(q.id) === true);
       const end = (conclusion: "cancelled" | "skipped"): void => {
         jobs[n] = { ...j, state: "done", conclusion };
         out.end.push({ key: j.key, conclusion });
