@@ -704,7 +704,6 @@ const RECORD = {
   branchesTotal: 3,
   branchesTruncated: true,
   activity: [{ ...RECORD_COMMIT, branch: "refs/heads/main", project: "web" }],
-  forYou: [],
   project: null,
   projects: [RECORD_PROJECT],
   projectsTotal: 1,
@@ -740,7 +739,7 @@ const RECORD = {
     decided: [],
     decidedMore: false,
   },
-  issues: { forYou: [], forYouMore: false },
+  issues: { assigned: [], assignedMore: false },
 };
 
 /** Status 4 of mona/scout's, as mona/kiosk keeps it: one belief, about issue 7 there. */
@@ -3517,7 +3516,7 @@ describe("the merge tools", () => {
         open_total: 1,
         decided_more: false,
       },
-      issues: { for_you: [], for_you_more: false },
+      issues: { assigned: [], assigned_more: false },
     });
     expect(
       w

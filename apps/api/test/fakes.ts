@@ -2655,7 +2655,6 @@ const RECORD_SUMMARY: RecordPage.Summary = {
   branchesTotal: 2,
   branchesTruncated: true,
   activity: [{ ...RECORD_COMMIT, branch: "refs/heads/main", project: "" }],
-  forYou: [],
   project: null,
   projects: [],
   projectsTotal: 0,

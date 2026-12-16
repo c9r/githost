@@ -1,6 +1,6 @@
 ---
 /**
- * A project's page: where it stands, For you, its sub-projects, latest changes (who did what),
+ * A project's page: where it stands, what is assigned to you, its sub-projects, latest changes (who did what),
  * notes. A project is any directory holding a status or plan file; the root's parts are on the
  * repository's Overview, and every project directory renders the same page scoped to
  * its path (`record.project`). Who is always the commit's author, never whoever pushed it.
@@ -17,7 +17,7 @@ import Time from "../Time.astro";
 import Who from "../Who.astro";
 import Unset from "./Unset.astro";
 import WatchButton from "../WatchButton.astro";
-import ForYou from "./ForYou.astro";
+import Assigned from "./Assigned.astro";
 import Changes from "./Changes.astro";
 import ProjectRow from "./ProjectRow.astro";
 import ProjectMap from "./ProjectMap.astro";
@@ -44,8 +44,8 @@ interface Props {
   canWrite?: boolean;
 }
 const { repo: name, record, statusHtml, seenAt = null, watches = [], planHtml = null, board = null, canWrite = false } = Astro.props;
-// Open issues assigned to this viewer, at the top of For you.
-const assigned = record.issues?.for_you ?? [];
+// Open issues assigned to this viewer, at the top of the page.
+const assigned = record.issues?.assigned ?? [];
 const project = record.project;
 /** The page's project directory; "" is the root. */
 const path = project?.path ?? "";
@@ -56,11 +56,6 @@ const at = (c: { date: string }) => Date.parse(c.date);
 const long = (record.status?.markdown?.length ?? 0) > 1400;
 // Where a change was: its project, and the default branch is the root project, named for the repository.
 const rootName = name.split("/").pop() ?? name;
-// For you leaves out the lines of the status shown whole on this page: they're read there, in its
-// own words. A status cut to a reading height keeps them (some may be out of sight).
-const statusWhole = record.status !== null && record.status.markdown != null && !long;
-const forYou = record.for_you.filter((r) => !(statusWhole && r.path === record.status?.path && r.branch === record.status.branch));
-const hasForYou = forYou.length > 0 || assigned.length > 0;
 const notes = record.notes.slice(0, 6);
 const projects = record.projects;
 // The root's side column is the map: its projects, a line each. A project's page is one column, so
@@ -157,8 +152,7 @@ const crumbs = path
   <div class:list={["cols", { solo: !side }]}>
     <div class="stack-lg main">
       <slot name="before" />
-      {hasForYou ? <ForYou repo={name} rows={forYou} issues={assigned} project={path} id="foryou-h" />
-        : !path && (record.status !== null || record.plan !== null) && <p class="small muted nothing">Nothing in the status or plans mentions you.</p>}
+      {assigned.length > 0 && <Assigned repo={name} issues={assigned} project={path} id="assigned-h" />}
       {config.status.length > 0 ? (<section class="stack" aria-labelledby="stands-h">
         <div class="section-head">
           <h2 id="stands-h">Status</h2>
@@ -327,7 +321,6 @@ const crumbs = path
   .more > .rec-list { margin-top: var(--space-3); }
   .box-pad { padding: var(--space-4) var(--sheet-inset); }
   .more-body { margin-top: var(--space-4); }
-  .nothing { margin: 0; }
   /* Nothing for the side: the page is one column. */
   .cols.solo { grid-template-columns: minmax(0, 1fr); }
 </style>

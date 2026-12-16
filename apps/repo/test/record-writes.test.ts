@@ -315,7 +315,6 @@ function first(
     branches: [],
     branches_total: 1,
     activity: [],
-    for_you: [],
     issues,
   };
 }

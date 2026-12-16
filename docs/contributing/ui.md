@@ -72,7 +72,7 @@ each page shows what's there, with a blank slate that says how it starts when no
 - `/<owner>/<repo>`: the Overview. It rolls up the repository's own parts, the most important of
   each: description and README, getting started (empty: the way to a first push, `RepoStart`;
   otherwise a quiet Clone in About), access, recent ref updates and pull requests, and, where the
-  files hold them, For you, the status, projects, latest changes and notes. `?ref=` answers 301
+  files hold them, the issues assigned to you, the status, projects, latest changes and notes. `?ref=` answers 301
   to `/tree?ref=`.
 - `/<owner>/<repo>/tree`: Code's front page, README and all (`CodeHome`).
 - `/projects`: every project's issues as a board (`?view=list` for the list), the project chosen
