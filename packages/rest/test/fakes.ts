@@ -1129,6 +1129,20 @@ function collabHandler(calls: CollabCall[]): Handler {
     // The caller's watches: one, `agents`, on the default branch; `none` isn't one.
     if (url.pathname === "/watches" && method === "GET")
       return { watches: [REPO_WATCH] };
+    if (url.pathname === "/watches/fix/once" && method === "PUT") {
+      const ask = body as { thing: string; why: string };
+      return ask.thing === "issue/1"
+        ? { done: { what: "closed as completed", how: "", by: null } }
+        : {
+            watch: {
+              ...REPO_WATCH,
+              watchId: "fix",
+              paths: [],
+              once: { ...ask, expiresAt: 0 },
+            },
+            waitsFor: "build 41 to finish",
+          };
+    }
     const watch = /^\/watches\/([^/]+)$/.exec(url.pathname);
     if (watch !== null) {
       const id = decodeURIComponent(watch[1] ?? "");

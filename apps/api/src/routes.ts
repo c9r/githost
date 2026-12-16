@@ -8,6 +8,7 @@ import {
   dispatch,
   maxSubrequests,
   raw,
+  service,
   type Route,
 } from "@githost/lib/route-table";
 
@@ -3848,6 +3849,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
  * no call, and goes to repo's service. No caller step: the claims are repo's, not a credential.
  */
 const RUNNER_ROUTES: readonly Route[] = [
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/keys/use",
+    accepts: [service(["engine"], "key")],
+    subrequests: 1,
+    summary:
+      "May the request an agent's container is about to make carry this saved key now: {key, host, method, path, headers}, to the repository's keys object (1; its own 1). {may: true, box, where} or {may: false, message}.",
+  },
   {
     aspect: "runner",
     method: "GET",

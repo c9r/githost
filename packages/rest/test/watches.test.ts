@@ -9,6 +9,7 @@ import {
   listMutes,
   deleteRepoWatch,
   listWatches,
+  putRepoOnce,
   putRepoWatch,
   readRepoWatch,
   repoWatches,
@@ -245,6 +246,28 @@ void describe("a repository's watches (the Repo object's)", () => {
       "DELETE /watches/agents",
     );
     within(del.counts, BOUNDS.deleteRepoWatch, 2);
+  });
+
+  void it("waits for one thing, saying what for, or answers that it's done", async () => {
+    const put = world(mona);
+    const kept = await putRepoOnce(put.deps, "hubber", "web", "fix", {
+      thing: "run/41",
+      why: "then merge",
+    });
+    within(put.counts, BOUNDS.putRepoOnce, 2);
+    assert.ok("waits_for" in kept);
+    assert.equal(kept.waits_for, "build 41 to finish");
+    assert.equal("run" in kept ? kept.run : undefined, 41);
+    const done = await putRepoOnce(world(mona).deps, "hubber", "web", "fix", {
+      thing: "issue/1",
+      why: "then merge",
+    });
+    assert.deepEqual(done, {
+      id: "fix",
+      issue: 1,
+      why: "then merge",
+      done: "closed as completed",
+    });
   });
 
   void it("refuses an anonymous caller before any call, and answers 404 for no such repository or watch", async () => {
