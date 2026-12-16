@@ -45,6 +45,8 @@ import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
 import { HttpError } from "@githost/lib/http-error";
 import type { read as codeRead } from "@githost/repo/code-client";
 import type {
+  CheckStarted,
+  CheckState,
   CodeFailed,
   CodeReadRequest,
   ReclaimState,
@@ -60,6 +62,10 @@ import type * as ExportClient from "@githost/repo/export-client";
 import type * as Forks from "@githost/repo/forks";
 import type * as ImportsClient from "@githost/repo/imports-client";
 import type * as Reads from "@githost/repo/reads";
+import type * as Commits from "@githost/repo/commits";
+import type * as RecordPage from "@githost/repo/record";
+import type * as Said from "@githost/repo/said";
+import type * as Webhooks from "@githost/repo/webhooks";
 import type {
   Feed,
   Places,
@@ -2553,14 +2559,57 @@ const REPO_VIEW: Repo.View = {
   usage: null,
 };
 
+/** PATCH /'s answer: REPO_VIEW's repository with what `asked` changes, as the Repo edits it. */
+function editedRepo(asked: unknown): Repo.Val {
+  const was = REPO_VIEW.repo;
+  const text = (name: string, kept: string): string => {
+    const v = field(asked, name);
+    return typeof v === "string" ? v : kept;
+  };
+  const textOrNull = (name: string, kept: string | null): string | null => {
+    const v = field(asked, name);
+    return typeof v === "string" || v === null ? v : kept;
+  };
+  const visibility = field(asked, "visibility");
+  const settings = field(asked, "settings");
+  const flag = (name: keyof Repo.Settings): boolean => {
+    const v = field(settings, name);
+    return typeof v === "boolean" ? v : was.settings[name];
+  };
+  return {
+    ...was,
+    name: text("name", was.name),
+    description: textOrNull("description", was.description),
+    homepage: textOrNull("homepage", was.homepage),
+    defaultBranch: text("defaultBranch", was.defaultBranch),
+    visibility:
+      visibility === "public" ||
+      visibility === "private" ||
+      visibility === "internal"
+        ? visibility
+        : was.visibility,
+    settings: {
+      hasIssues: flag("hasIssues"),
+      hasProjects: flag("hasProjects"),
+      hasWiki: flag("hasWiki"),
+      archived: flag("archived"),
+      allowMergeCommit: flag("allowMergeCommit"),
+      allowSquashMerge: flag("allowSquashMerge"),
+      allowRebaseMerge: flag("allowRebaseMerge"),
+      allowAutoMerge: flag("allowAutoMerge"),
+      deleteBranchOnMerge: flag("deleteBranchOnMerge"),
+    },
+  };
+}
+
 /** A record page as the Repo object answers it: one branch listed of two, one project. */
-const RECORD_COMMIT = {
+const RECORD_COMMIT: RecordPage.Commit = {
   sha: "a".repeat(40),
   subject: "Plan the header",
   at: Date.UTC(2026, 11, 3),
   author: { accountId: 101, name: "Mona" },
 };
-const RECORD_SUMMARY = {
+const RECORD_SUMMARY: RecordPage.Summary = {
   pending: false,
   computedAt: Date.UTC(2026, 11, 3),
   config: {
@@ -2608,7 +2657,7 @@ const RECORD_SUMMARY = {
 
 /** The Repo's projects list: the root and one project below it, a page with more past it. */
 /** A check's answer as repo's GET /packs/check/:id gives it once the check has ended. */
-const CHECKED = {
+const CHECKED: Omit<Extract<CheckState, { objects: number }>, "id"> = {
   objects: 7,
   roots: 1,
   missing_total: 1,
@@ -2646,11 +2695,12 @@ const RECLAIM_STATE: ReclaimState = {
   why: "next rewrites r7/1700000000000-a.pack: it holds unreachable bytes",
 };
 
-const RECORD_PROJECTS = {
+const RECORD_PROJECTS: RecordPage.ProjectList = {
   projects: [
     {
       path: "",
       name: "pin",
+      title: null,
       parent: null,
       statusPath: "STATUS.md",
       statusLine: null,
@@ -2663,6 +2713,7 @@ const RECORD_PROJECTS = {
     {
       path: "web",
       name: "web",
+      title: null,
       parent: "",
       statusPath: "web/STATUS.md",
       statusLine: "Shipping the header.",
@@ -2691,16 +2742,16 @@ async function fakeRepo(
     return hidden ? NOT_FOUND : { status: 200, body: REPO_VIEW };
   // The repository edited (the row as edited) or deleted, as the Repo answers them.
   if (s.method === "PATCH" && s.path === "/")
-    return {
-      status: 200,
-      body: { ...REPO_VIEW.repo, ...(s.body as Record<string, unknown>) },
-    };
+    return { status: 200, body: editedRepo(s.body) };
   if (s.method === "DELETE" && s.path === "/")
     return { status: 204, body: null };
   // What agents said about its issues (statuses-ops.ts).
   if (s.path.startsWith("/statuses")) {
     if (s.method === "POST")
-      return { status: 201, body: { visibility: "public" } };
+      return {
+        status: 201,
+        body: { visibility: "public" } satisfies Said.Readers,
+      };
     if (s.method === "DELETE") return { status: 204, body: null };
     return {
       status: 200,
@@ -2719,7 +2770,7 @@ async function fakeRepo(
           },
         ],
         next: 4,
-      },
+      } satisfies Said.List,
     };
   }
   if (s.method === "GET" && s.path === "/issues/7")
@@ -2740,7 +2791,23 @@ async function fakeRepo(
       ? NOT_FOUND
       : {
           status: 200,
-          body: { project: "", source: "issues/schema.yaml", text: "" },
+          body: {
+            project: "",
+            source: "issues/schema.yaml",
+            text: "",
+            writeTo: "issues",
+            state: {
+              key: "state",
+              values: ["open", "closed"],
+              closed: "closed",
+            },
+            rank: "rank",
+            parent: "parent",
+            due: "due",
+            start: "start",
+            sums: [],
+            warnings: [],
+          } satisfies RecordPage.Schema,
         };
   if (s.method === "GET" && s.path.startsWith("/record/counts"))
     return {
@@ -2752,7 +2819,7 @@ async function fakeRepo(
         keys_complete: true,
         issues_complete: true,
         pending: false,
-      },
+      } satisfies RecordPage.ValueCounts,
     };
   if (s.method === "POST" && s.path === "/pulls")
     return { status: 201, body: COLLAB_FIXTURES.anAgentOpensAPull.answer };
@@ -2761,11 +2828,20 @@ async function fakeRepo(
     return { status: 200, body: RECLAIM_STATE };
   // An administrator's connectivity check: started, then read by id (`done` has ended).
   if (s.method === "POST" && s.path === "/packs/check")
-    return { status: 202, body: { id: "c-1", running: true } };
+    return {
+      status: 202,
+      body: { id: "c-1", running: true } satisfies CheckStarted,
+    };
   if (s.method === "GET" && s.path === "/packs/check/c-1")
-    return { status: 202, body: { id: "c-1", running: true } };
+    return {
+      status: 202,
+      body: { id: "c-1", running: true } satisfies CheckState,
+    };
   if (s.method === "GET" && s.path === "/packs/check/done")
-    return { status: 200, body: { id: "done", ...CHECKED } };
+    return {
+      status: 200,
+      body: { id: "done", ...CHECKED } satisfies CheckState,
+    };
   // An administrator's expiry: what repo's route answers, the cutoff echoed.
   if (s.method === "POST" && s.path === "/refs/kept/expire") {
     const before = field(s.body, "before");
@@ -2774,7 +2850,7 @@ async function fakeRepo(
       body: {
         before: new Date(typeof before === "number" ? before : 0).toISOString(),
         kept: 2,
-      },
+      } satisfies Refs.KeptExpired,
     };
   }
   const pulls = fakePulls(s);
@@ -2790,9 +2866,9 @@ async function fakeRepo(
       status: 200,
       body: {
         mergeType: "none",
-        branch: field(s.body, "branch"),
+        branch: textOf(field(s.body, "branch")),
         parentId: 501,
-      },
+      } satisfies Forks.MergedUpstream,
     };
   // A parent's forks: one public fork of the caller's (its owner the pin's org), and no more.
   if (s.method === "GET" && path === "/forks")
@@ -2809,7 +2885,7 @@ async function fakeRepo(
           },
         ],
         next: null,
-      },
+      } satisfies Forks.List,
     };
   // The ref log's pages (acceptance's whole-log format is answered elsewhere).
   if (
@@ -2833,10 +2909,11 @@ async function fakeRepo(
             chain: [],
             at: 0,
             kept: false,
+            replaced: false,
           },
         ],
         next: "6",
-      },
+      } satisfies Repo.Page<Repo.RefUpdate>,
     };
   if (s.method === "GET" && path === "/refs/kept/removed")
     return {
@@ -2853,10 +2930,10 @@ async function fakeRepo(
           },
         ],
         next: null,
-      },
+      } satisfies Repo.Page<Refs.KeptRemoval>,
     };
   if (s.method === "DELETE" && /^\/refs\/kept(\/\d+)?$/.test(path))
-    return { status: 202, body: { removed: 1 } };
+    return { status: 202, body: { removed: 1 } satisfies Refs.KeptRemoved };
   if (s.method === "GET" && path === "/refs/kept")
     return {
       status: 200,
@@ -2875,7 +2952,7 @@ async function fakeRepo(
           },
         ],
         next: null,
-      },
+      } satisfies Repo.Page<Refs.KeptVal>,
     };
   // DELETE /refs?ref=: refs/heads/topic exists; any other ref doesn't.
   if (s.method === "DELETE" && path === "/refs") {
@@ -2883,7 +2960,7 @@ async function fakeRepo(
     return ref === "refs/heads/topic"
       ? {
           status: 200,
-          body: { ref, oid: "c".repeat(40), kept: 42 },
+          body: { ref, oid: "c".repeat(40), kept: 42 } satisfies Refs.Deleted,
         }
       : {
           status: 422,
@@ -2893,7 +2970,10 @@ async function fakeRepo(
   if (s.method === "POST" && /^\/refs\/kept\/\d+\/restore$/.test(path))
     return {
       status: 200,
-      body: { ref: field(s.body, "ref"), oid: "c".repeat(40) },
+      body: {
+        ref: textOf(field(s.body, "ref")),
+        oid: "c".repeat(40),
+      } satisfies Refs.KeptRestored,
     };
   // A commit (commits-http.ts): a path named gone.md isn't there; changed.md changed since its base.
   if (s.method === "POST" && s.path === "/commits") {
@@ -2921,7 +3001,7 @@ async function fakeRepo(
         tree: "d".repeat(40),
         old: "a".repeat(40),
         blobs: Object.fromEntries(paths.map((p) => [p, "b".repeat(40)])),
-      },
+      } satisfies Commits.Committed,
     };
   }
   const issues = fakeIssues(s);
@@ -2935,7 +3015,7 @@ function fakeWebhooks(s: Sent): Answer | undefined {
   if (!path.startsWith("/webhooks")) return undefined;
   const asked: unknown = s.body;
   const url = field(asked, "url");
-  const hook = {
+  const hook: Webhooks.Val = {
     repoId: 501,
     webhookId: 1,
     name: "web",
@@ -2952,7 +3032,7 @@ function fakeWebhooks(s: Sent): Answer | undefined {
     updatedAt: 0,
     version: "1",
   };
-  const summary = {
+  const summary: Webhooks.DeliverySummary = {
     repoId: 501,
     deliveryId: 1,
     guid: "0b1c2d3e-0000-4000-8000-000000000001",
@@ -2979,7 +3059,13 @@ function fakeWebhooks(s: Sent): Answer | undefined {
       : { status: 200, body: hook };
   if (path === "/webhooks/1/pings") return { status: 204, body: null };
   if (path === "/webhooks/1/deliveries")
-    return { status: 200, body: { items: [summary], next: "1" } };
+    return {
+      status: 200,
+      body: {
+        items: [summary],
+        next: "1",
+      } satisfies Repo.Page<Webhooks.DeliverySummary>,
+    };
   if (path === "/webhooks/1/deliveries/1")
     return {
       status: 200,
@@ -2992,7 +3078,7 @@ function fakeWebhooks(s: Sent): Answer | undefined {
         },
         response: { headers: {}, payload: "ok", cut: null },
         redeliverable: true,
-      },
+      } satisfies Webhooks.DeliveryVal,
     };
   if (path === "/webhooks/1/deliveries/1/attempts")
     return { status: 202, body: {} };
