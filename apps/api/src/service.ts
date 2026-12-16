@@ -826,6 +826,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
         : await get(() => RestOps.getOrgRepos(call, b));
     if (s.length === 3 && c === "members")
       return await get(() => RestOps.getOrgMembers(call, b));
+    if (s.length === 3 && c === "audit-log")
+      return await get(() => OrgPeopleOps.getAuditLog(call, b));
     if (s.length === 3 && c === "teams")
       return method === "POST"
         ? await OrgV3Ops.postTeam(call, b)

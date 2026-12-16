@@ -201,6 +201,33 @@ async function keepTenantAudit(
   await callTenant(access, ref, "POST", "/audit/copies", body);
 }
 
+/** `GET /audit`: a page of the audit log, newest first (an owner, or api's `admin`). */
+async function listTenantAudit(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: {
+    readonly before: number | null;
+    readonly limit: number;
+    readonly what: string | null;
+    readonly why: string | null;
+  },
+): Promise<Audit.Page> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/audit" +
+        query({
+          before: q.before,
+          limit: q.limit,
+          what: q.what,
+          why: q.why,
+        }),
+    )
+  ).json<Audit.Page>();
+}
+
 /** `POST /directory/accounts/which` (repo `accounts` only: it answers who's held here). */
 async function tenantAccountsWhich(
   access: Tenant.DomainAccess,
@@ -1612,6 +1639,7 @@ export {
   tenantViewSources as viewSources,
   unlistTenantRepo as unlist,
   keepTenantAudit as audit,
+  listTenantAudit as auditLog,
 };
 
 export type { TenantTimelineAsk as TimelineAsk };
