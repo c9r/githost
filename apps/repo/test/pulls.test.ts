@@ -2342,6 +2342,78 @@ describe("pulls: reach on reviews and line comments", () => {
   });
 });
 
+describe("pulls: a pending review's comments added together", () => {
+  it("adds them all in one write, or none when one is refused or they'd pass the review's limit", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      const count = (): number =>
+        PullsOps.pendingReview(access, owner, n)?.comments.length ?? -1;
+      PullsOps.submitReview(access, owner, n, { body: "draft" }, T0);
+      PullsOps.addPendingComments(
+        access,
+        owner,
+        n,
+        [
+          { path: "a.ts", body: "one", line: 1 },
+          { path: "a.ts", body: "two", line: 2 },
+        ],
+        undefined,
+        T0 + 1,
+      );
+      const two = count();
+      // The second carries a mention, which waits for the submission: neither is added.
+      const mixed = thrown(() =>
+        PullsOps.addPendingComments(
+          access,
+          owner,
+          n,
+          [
+            { path: "a.ts", body: "three", line: 3 },
+            { path: "a.ts", body: "@a", line: 4, mentions: [21] },
+          ],
+          undefined,
+          T0 + 2,
+        ),
+      ).status;
+      const afterMixed = count();
+      const many = thrown(() =>
+        PullsOps.addPendingComments(
+          access,
+          owner,
+          n,
+          Array.from({ length: 99 }, (_, i) => ({
+            path: "a.ts",
+            body: "n" + String(i),
+            line: 1,
+          })),
+          undefined,
+          T0 + 3,
+        ),
+      ).status;
+      // Another review's id: refused, nothing added.
+      const other = thrown(() =>
+        PullsOps.addPendingComments(
+          access,
+          owner,
+          n,
+          [{ path: "a.ts", body: "four", line: 1 }],
+          987_654,
+          T0 + 4,
+        ),
+      ).status;
+      return { two, mixed, afterMixed, many, other, after: count() };
+    });
+    expect(out).toEqual({
+      two: 2,
+      mixed: 422,
+      afterMixed: 2,
+      many: 422,
+      other: 404,
+      after: 2,
+    });
+  });
+});
+
 describe("pulls: whose move it is, as the Tenant hears it", () => {
   it("sends the review entry again when a comment hands the turn to the author", async () => {
     const out = await withCollab((access) => {

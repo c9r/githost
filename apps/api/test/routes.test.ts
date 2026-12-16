@@ -731,6 +731,12 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     undefined,
   ],
   [
+    "POST",
+    R_ + "/actions/jobs/:job_id/rerun",
+    PIN_ + "/actions/jobs/7/rerun",
+    {},
+  ],
+  [
     "GET",
     R_ + "/actions/jobs/:job_id/summary",
     PIN_ + "/actions/jobs/7/summary",
@@ -3639,6 +3645,7 @@ describe("each route's subrequest bound", () => {
         3 + Actions.BOUNDS.rerunRun,
       "POST /actions/runs/:run_id/cancel": 3 + Actions.BOUNDS.cancelRun,
       "POST /actions/runs/:run_id/approve": 3 + Actions.BOUNDS.approveRun,
+      "POST /actions/jobs/:job_id/rerun": 3 + Actions.BOUNDS.rerunJob,
       "GET /check-suites/:check_suite_id": 3 + Ci.BOUNDS.getCheckSuite,
       "GET /check-runs/:check_run_id": 3 + Ci.BOUNDS.getCheckRun,
       "PATCH /check-runs/:check_run_id": 3 + Ci.BOUNDS.updateCheckRun,
