@@ -425,7 +425,13 @@ function insertOpened(
     createdAt: now,
   });
   IssuesSql.insertMentions(sql, number, mentions);
-  IssuesXref.outgoing(context, { number, title, isPull: true }, body, now);
+  IssuesXref.outgoing(
+    context,
+    acting.actor,
+    { number, title, isPull: true },
+    body,
+    now,
+  );
   PullsSql.insert(sql, {
     number,
     head,

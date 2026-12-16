@@ -511,14 +511,17 @@ class RepoDomain extends DurableObject<Env> {
     return json(await RepoOps.transferRepo(access, t, bytes, Date.now()));
   }
 
-  /** `/events?after=&limit=`: the repository's recent events. */
+  /**
+   * `/events?after=&limit=`: the repository's recent events as recorded, for who may write here
+   * (they name commits a forced push or a deletion took back). Readers read the feed's.
+   */
   async routeEvents(
     access: Repo.ContextAccess,
     routing: Routing<Env>,
   ): Promise<Response> {
     if (!isPathEnd(routing.path)) return notFound();
     if (routing.request.method !== "GET") return methodNotAllowed();
-    await can(access, "metadata:read");
+    await can(access, "contents:write");
     const after = Number(routing.url.searchParams.get("after") ?? "0");
     const limit = Math.min(
       100,
