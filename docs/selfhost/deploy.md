@@ -264,6 +264,41 @@ Beside them:
 | Work between Workers                                             | Queues, with one dead-letter queue, `<prefix>-dead`                           |
 | The git engine, and what runs workflows                          | Containers                                                                    |
 
+### What's left in R2, and the bucket's rules
+
+githost deletes what it writes once it has been used. It also aborts every multipart upload it
+starts that fails or is abandoned. Each one has an owner that ends it:
+
+- **The engine's uploads** (packs, archives, search segments, CI logs ZIPs) belong to the
+  repository's EngineDomain from start to finish. Its alarm aborts any upload still open once the
+  egress token that started it has expired. If the owner can't be recorded, the upload is aborted
+  at once (`apps/engine/src/uploads.ts`).
+- **An import's upload** belongs to its row in the repository's RepoDomain. `imports/expire` aborts
+  it a day after it starts. A completed import's object is deleted at once, and again by a queued
+  delete that retries (`apps/repo/src/imports/imports-ops.ts`).
+- **A restore's uploads** belong to its staging, which holds at most 8 open. It aborts them when it
+  is dropped, expires, commits or is replaced (`apps/repo/src/export/restore-ops.ts`).
+- **A CI artifact's or cache entry's upload** belongs to its row. `ci/abandon-artifact` or
+  `ci/abandon-cache` is queued when it's reserved, and aborts the upload once every claim of the job
+  that could finish it is dead (`apps/repo/src/ci/`).
+- **A fetch stores nothing.** The engine streams its pack, and EngineEgress refuses a fetch pack's
+  key.
+
+The packs bucket's lifecycle rules are the backstop. They catch an abort that R2 refused, and the
+uploads of a deleted repository. `pnpm selfhost` puts them on the bucket and keeps whatever other
+rules it already has:
+
+- **`expire-fetch-tmp`** expires `tmp/` after 1 day. That covers archives the engine builds (a
+  cache it rebuilds when one is gone) and an import's object whose delete failed. The name is
+  older than streamed fetches.
+- **`expire-ci`** expires `ci/` after 90 days. That is the longest retention a repository may set,
+  so this only catches what a missed sweep left behind.
+- **A rule that aborts incomplete multipart uploads** after 7 days. R2 gives every new bucket one
+  of these. `pnpm selfhost` puts it back (`abort-multipart`) if it's gone.
+
+Cloudflare's lifecycle API replaces the whole rule set at once. A bucket set up or changed by hand
+needs all three rules, and above all the multipart abort rule.
+
 ## Containers
 
 **The git engine** has one Container for each repository in use. It starts at the first call that

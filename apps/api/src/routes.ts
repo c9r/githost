@@ -211,12 +211,21 @@ const ADMIN_ROUTES: readonly Route[] = [
   },
   {
     aspect: "admin",
+    method: "POST",
+    path: "/api/admin/repos/:repo/reclaim",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Reclaim's next step due now and nothing else changed, for operators (a scan looks at every pack again, and a rewrite follows where one is due), after the caller and auth's site-admin (1): the directory's repository (1), repo's POST /packs/reclaim with S(api, reclaim-due) for the caller (1). 202 with reclaim's state; 404 for no such repository.",
+  },
+  {
+    aspect: "admin",
     method: "GET",
     path: "/api/admin/repos/:repo/check",
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "The read-only connectivity check, after the caller and auth's site-admin (1): ?id= must match ^[A-Za-z0-9-]{1,64}$ (400); the directory's repository (1); repo's POST /packs/check (no id: starts one) or GET /packs/check/:id with S(api, check) for the caller (1). 202 {id, running} while it runs; 200 {objects, roots, missing_total, complete, missing} or {id, error} once it ends; 200 {id: null, empty} for a repository storing nothing; 404 for no such repository or check; 409 while another pack job runs.",
+      "The read-only connectivity check, after the caller and auth's site-admin (1): ?id= must match ^[A-Za-z0-9-]{1,64}$ (400); the directory's repository (1); repo's POST /packs/check (no id: starts one) or GET /packs/check/:id with S(api, check) for the caller (1). 202 {id, running} while it runs; 200 {objects, roots, missing_total, complete, missing, set_apart_total, set_apart} or {id, error} once it ends; 200 {id: null, empty} for a repository storing nothing; 404 for no such repository or check; 409 while another pack job runs.",
   },
   {
     aspect: "admin",
@@ -619,6 +628,15 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 4,
     summary:
       "The organization's members (`?role=all|admin|member`), Link-paged: rest orgMembers (≤4).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/orgs/:org/audit-log",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "GitHub's org audit log, newest first (`?per_page=≤100&before=&what=&why=`), Link-paged: for its owners and site administrators, 404 outside, 403 for a member (rest-org-people getAuditLog: the org from the directory 1, the caller's standing 1, auth's site-admin 1 for someone not an owner, the Tenant's GET /audit 1).",
   },
   {
     aspect: "rest",

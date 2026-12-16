@@ -1451,7 +1451,11 @@ describe("reclaim's state (GET /packs/reclaim)", () => {
         },
       });
     expect((await read("kept-expire")).status, "only its own seal").toBe(403);
-    expect((await read("reclaim-state", "POST")).status).toBe(405);
+    expect(
+      (await read("reclaim-state", "POST")).status,
+      "a POST takes reclaim-due's seal",
+    ).toBe(403);
+    expect((await read("reclaim-state", "PUT")).status).toBe(405);
 
     // Never scanned: nothing to go on.
     const before = await read("reclaim-state");
@@ -1492,6 +1496,40 @@ describe("reclaim's state (GET /packs/reclaim)", () => {
       live_total: 1600,
       scanned_at: "2026-12-15T00:00:00.000Z",
       why: `next rewrites ${p1}: it holds unreachable bytes`,
+    });
+  });
+
+  it("makes reclaim due now for an administrator, through api's reclaim-due seal alone, and changes nothing else", async () => {
+    const started: JobRequest[] = [];
+    const [p0, p1] = await repository(9232, 2, started);
+    if (p0 === undefined || p1 === undefined) throw new Error("two packs");
+    const ask = async (purpose: string): Promise<Response> =>
+      stub(9232).fetch("https://repo/packs/reclaim", {
+        method: "POST",
+        headers: {
+          authorization:
+            "Bearer " +
+            (await testSeal({
+              iss: "api",
+              key: TEST_KEYS.apiPrivate,
+              sub: { kind: "service", purpose, anonymous: true },
+            })),
+        },
+      });
+    await inRepo(9232, (c) => {
+      PacksSql.clearWork(c.sql, "reclaim");
+    });
+    expect((await ask("kept-expire")).status, "only its own seal").toBe(403);
+    const before = Date.now();
+    const r = await ask("reclaim-due");
+    expect(r.status).toBe(202);
+    expect(await r.json()).toMatchObject({ packs_total: 2 });
+    await inRepo(9232, (c) => {
+      const due = PacksSql.selectWork(c.sql, "reclaim");
+      expect(due).toBeDefined();
+      expect(due ?? Infinity).toBeLessThanOrEqual(Date.now());
+      expect(due ?? 0).toBeGreaterThanOrEqual(before - 1);
+      expect(PacksSql.select(c.sql).map((p) => p.key)).toEqual([p0, p1]);
     });
   });
 });

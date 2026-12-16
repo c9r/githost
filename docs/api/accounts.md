@@ -37,6 +37,22 @@ by then and the rest in the moments after. A write always asks the owner. If a r
 reached, githost keeps trying, and what it kept lapses within the minute. Revoking a token or an
 account takes effect at once.
 
+
+### An organization's audit log
+
+`GET /api/v3/orgs/:org/audit-log?per_page=&before=&what=&why=` (GitHub's route) is for the
+organization's owners, on a session or a token for every repository with `administration: read`,
+and for site administrators; a member gets 403 and anyone else 404. It lists, newest first, who
+changed who may reach what in the organization and in each of its repositories: roles, members,
+teams, rules, a rule skipped (`bypass`), a repository made (`why=repository-made`), tokens and
+agents. Each entry has GitHub's keys where it has them (`@timestamp`, `_document_id`, `action`,
+`actor`, `org`, `repo`, `user`), `why` (what it followed from), `origin` (where it was written:
+`null` for the organization's own, `r<id>` a repository's, `a<id>` an account's) and the whole
+`entry`, with ids and what stood `before` and `after`, never a secret or free text. `per_page` is
+at most 100 (30 when not given); a `Link: <…?before=>; rel="next"` header names the next page. A
+narrow filter reads at most 1000 entries a page, so a page may be short and still have a next. The
+same log is the organization's Settings › Audit log page.
+
 ## Your profile, and agents you own
 
 Users and organizations own agents (Bot accounts). Like the token paths, these are ours,

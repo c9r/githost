@@ -8,6 +8,9 @@ const PACK_JOBS = { iss: ["repo"], purpose: "pack-jobs" } as const;
 /** An administrator's read of reclaim's state: api's, once auth has said they're a site administrator. */
 const RECLAIM_STATE = { iss: ["api"], purpose: "reclaim-state" } as const;
 
+/** An administrator's ask for reclaim's next scan: api's, once auth has said they're a site administrator. */
+const RECLAIM_DUE = { iss: ["api"], purpose: "reclaim-due" } as const;
+
 /** An administrator's connectivity check: api's, once auth has said they're a site administrator. */
 const CHECK = { iss: ["api"], purpose: "check" } as const;
 
@@ -34,6 +37,15 @@ const PACKS_OBJECT_ROUTES: readonly Route[] = [
   {
     aspect: "packs",
     method: "POST",
+    path: "/packs/reclaim",
+    accepts: [service(RECLAIM_DUE.iss, RECLAIM_DUE.purpose)],
+    subrequests: 0,
+    summary:
+      "An administrator's ask for reclaim's next step now, through api's `reclaim-due` seal: it marks reclaim due and changes nothing else, so the next scan looks at every pack, and a rewrite follows when the scan finds one due. 202 with reclaim's state (Packs.ReclaimState) as it then stands.",
+  },
+  {
+    aspect: "packs",
+    method: "POST",
     path: "/packs/check",
     accepts: [service(CHECK.iss, CHECK.purpose)],
     subrequests: 0,
@@ -47,7 +59,7 @@ const PACKS_OBJECT_ROUTES: readonly Route[] = [
     accepts: [service(CHECK.iss, CHECK.purpose)],
     subrequests: 0,
     summary:
-      "A check's state (Packs.CheckState): 202 {id, running} until its report swaps, then 200 with the engine's answer {objects, roots, missing_total, complete, missing}, or {id, error}. 404 for an id that isn't a check of this repository.",
+      "A check's state (Packs.CheckState): 202 {id, running} until its report swaps, then 200 with the engine's answer {objects, roots, missing_total, complete, missing, set_apart_total, set_apart}, or {id, error}. 404 for an id that isn't a check of this repository.",
   },
 ];
 
@@ -67,5 +79,6 @@ export {
   PACK_JOBS,
   PACKS_CONSUMERS,
   PACKS_OBJECT_ROUTES,
+  RECLAIM_DUE,
   RECLAIM_STATE,
 };
