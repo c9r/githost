@@ -20,7 +20,8 @@
     "brand",
     "config",
     "apps/*/resources.ts",
-    "crates/githostd/tests"
+    "crates/githostd/tests",
+    "crates/githostd/browsers"
   ],
   "exclude": ["tests/ui"]
 }

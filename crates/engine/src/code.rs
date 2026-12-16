@@ -1510,6 +1510,35 @@ fn base64(data: &[u8]) -> String {
     s
 }
 
+/// Most documents one `markdown` call renders, and the most bytes of each (longer ones are cut).
+/// A pull request's page is its body, a page of 100 reviews and one of 100 review comments, each
+/// cut where it suggests a change (apps/gateway/src/bodies.ts): 512 leaves room for that.
+const MAX_DOCS: usize = 512;
+/// Most commit id prefixes one `markdown` call resolves.
+const MAX_SHAS: usize = 100;
+const MAX_DOC: usize = 128 * 1024;
+
+/// `{docs: [markdown]}` → `{html: [html]}`: each rendered as a README is (CommonMark plus GitHub's
+/// extensions, sanitized), relative links left as written. At most MAX_DOCS, each cut at MAX_DOC.
+fn markdown_docs(o: &Value, refs: Option<&markdown::Refs>) -> Value {
+    let html: Vec<String> = o
+        .get("docs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .take(MAX_DOCS)
+        .map(|d| {
+            let s = d.as_str().unwrap_or("");
+            let mut end = s.len().min(MAX_DOC);
+            while !s.is_char_boundary(end) {
+                end -= 1;
+            }
+            markdown::render_with(&s[..end], &|_, _| None, refs)
+        })
+        .collect();
+    json!({ "html": html })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2121,33 +2150,4 @@ mod tests {
         assert!(!valid_repo(""));
         assert!(!valid_repo("a/"));
     }
-}
-
-/// Most documents one `markdown` call renders, and the most bytes of each (longer ones are cut).
-/// A pull request's page is its body, a page of 100 reviews and one of 100 review comments, each
-/// cut where it suggests a change (apps/gateway/src/bodies.ts): 512 leaves room for that.
-const MAX_DOCS: usize = 512;
-/// Most commit id prefixes one `markdown` call resolves.
-const MAX_SHAS: usize = 100;
-const MAX_DOC: usize = 128 * 1024;
-
-/// `{docs: [markdown]}` → `{html: [html]}`: each rendered as a README is (CommonMark plus GitHub's
-/// extensions, sanitized), relative links left as written. At most MAX_DOCS, each cut at MAX_DOC.
-fn markdown_docs(o: &Value, refs: Option<&markdown::Refs>) -> Value {
-    let html: Vec<String> = o
-        .get("docs")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .take(MAX_DOCS)
-        .map(|d| {
-            let s = d.as_str().unwrap_or("");
-            let mut end = s.len().min(MAX_DOC);
-            while !s.is_char_boundary(end) {
-                end -= 1;
-            }
-            markdown::render_with(&s[..end], &|_, _| None, refs)
-        })
-        .collect();
-    json!({ "html": html })
 }

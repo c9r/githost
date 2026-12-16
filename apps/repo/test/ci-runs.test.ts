@@ -37,7 +37,7 @@ const MINUTE = 60_000;
 /** While on, the keys object can't be reached to end a job's keys. */
 const keysAway = vi.hoisted(() => ({ on: false }));
 vi.mock("../src/keys/keys-client.ts", async (original) => {
-  const real = await original<typeof import("../src/keys/keys-client.ts")>();
+  const real = await original<typeof KeysClient>();
   return {
     ...real,
     endJob: (...args: Parameters<typeof real.endJob>) =>

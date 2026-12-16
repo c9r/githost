@@ -14,10 +14,10 @@ import Transcript from "../../../../islands/Transcript.tsx";
 import Layout from "../../../../layouts/Layout.astro";
 import { HttpError } from "@githost/lib/http-error";
 import { sessionPage, type SessionPage } from "../../../../lib/account/sessions";
-import { agentPath, agentsPath, blobPath, loginParam, issuePath, treePath, runnersPath, sessionPath, sessionsPath, span } from "../../../../lib/format";
+import { agentPath, agentsPath, blobPath, commitPath, loginParam, issuePath, repoPath, treePath, runnersPath, sessionPath, sessionsPath, span } from "../../../../lib/format";
 import { flash } from "../../../../lib/page";
 import { issueFilePath } from "../../../../lib/record";
-import { endedWords, failedWhy, budgetWords, goalWords, usageWords, shownState } from "../../../../lib/sessions";
+import { endedWords, failedWhy, budgetWords, goalWords, keptWords, usageWords, shownState } from "../../../../lib/sessions";
 import { anchor, parse } from "../../../../lib/transcript";
 import { sessionActs } from "../../../../lib/acts";
 import Icon from "../../../../components/Icon.astro";
@@ -84,6 +84,24 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
       <dl class="summary panel ss-sum ink-links">
         <div><dt>{isLive ? "State" : "Ended"}</dt><dd><span>{isLive ? <>{state === "exhausted" ? <span>Waiting for budget since <Time at={budget !== null && budget.exhaustedAt !== null ? budget.exhaustedAt : s.since} /></span> : <span>{state === "unheard" ? "Unreachable" : state[0]!.toUpperCase() + state.slice(1)} since <Time at={s.since} /></span>}{state === "running" && s.usage !== null && s.usage.activity !== null && <span class="muted"> · {s.usage.activity === "working" ? "working" : "idle"}{s.usage.activitySince !== null && <> since <Time at={s.usage.activitySince} /></>}</span>}</> : <>{endedWords(s, newer?.startedBy ?? null)}{failedWhy(s) !== null && <>: {failedWhy(s)}</>}{s.endedAt !== null && <> <Time at={s.endedAt} /></>}</>}</span></dd></div>
         {!isLive && <div><dt>Ran</dt><dd>{state === "failed" ? "didn't start" : span(iso(s.startedAt), iso(s.endedAt))}</dd></div>}
+        {s.kept !== null && s.kept.length > 0 && (
+          <div><dt>Its work</dt><dd><ul class="ss-kept">
+            {s.kept.map((k) => {
+              const where = k.repository ?? (k.folder === "." ? "its folder" : k.folder);
+              return (
+                <li>
+                  {k.repository !== null ? <a href={repoPath(k.repository)}>{where}</a> : <span class="mono">{where}</span>}{" "}
+                  <span class:list={{ muted: k.result === "nothing", "ss-out": k.result === "failed" || k.result === "skipped" }}>{keptWords(k)}</span>
+                  {k.ref !== null && (k.repository !== null
+                    ? <> <a class="mono" href={treePath(k.repository, k.ref)}>{k.ref}</a></>
+                    : <> <span class="mono">{k.ref}</span></>)}
+                  {k.sha !== null && k.repository !== null && <> at <a class="mono" href={commitPath(k.repository, k.sha)}>{k.sha.slice(0, 7)}</a></>}
+                  {k.result !== null && k.result !== "nothing" && k.notes[0] !== undefined && <span class="muted">: {k.notes[0]}</span>}
+                </li>
+              );
+            })}
+          </ul></dd></div>
+        )}
         <div><dt>Started</dt><dd><span><Time at={s.startedAt} /> by {s.startedBy}</span></dd></div>
         <div><dt>Goal</dt><dd>{s.goal !== null && goalHref !== null ? <><a href={goalHref}>{goalWords(s.goal)}</a>{s.goalSetBy !== null && s.goalSetAt !== null && s.goalSetAt > s.startedAt + 1000 && <span class="muted"> · set by {s.goalSetBy} <Time at={s.goalSetAt} /></span>}</> : <span class="muted">none</span>}</dd></div>
         {s.role !== null && <div><dt>Role</dt><dd><span>{s.role.role} <span class="muted">from</span> <a href={s.role.files[0] !== undefined ? blobPath(s.role.program, s.role.commit, s.role.files[0]) : treePath(s.role.program, s.role.commit)} title={`The guide as read at ${s.role.commit}`}>{s.role.program}@<span class="mono">{s.role.commit.slice(0, 7)}</span></a></span></dd></div>}
@@ -128,6 +146,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
   .ss-path { min-width: 0; max-width: 36ch; overflow: clip; text-overflow: ellipsis; white-space: nowrap; }
   .ss-inline { display: contents; }
   .ss-out { color: var(--fg-attention); }
+  .ss-kept { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.25rem; min-width: 0; overflow-wrap: anywhere; }
   /* The transcript's island sits between its head and its sheet: the head takes the sheet's inset itself. */
   .ss-tx-h { padding-inline: var(--head-inset); }
   .ss-acts { list-style: none; margin: 0; padding: 0; }

@@ -1,5 +1,6 @@
 // The RunnerQueue Domain's state for one invocation (backend-types), and its ports: what it reaches
 // outside its own storage. Kept apart from the contract (runner-queue.ts), which callers import.
+import type * as Places from "../tenant/places/places.ts";
 import type * as Usage from "../tenant/usage/usage.ts";
 import type * as Inbound from "@githost/lib/inbound";
 import type {
@@ -41,6 +42,20 @@ interface RunnerQueuePorts {
   sendMoves(messages: readonly Inbound.SessionMovedMessage[]): Promise<void>;
   /** Which of `ids` are owners of the organization `orgId` (its Tenant's members/which). */
   orgOwners(orgId: number, ids: readonly number[]): Promise<readonly number[]>;
+  /**
+   * Whether the payer `tenantId` may start an agent's container: null, or why not, in its words
+   * (its Tenant's usage/minutes/admit). No answer is no refusal: it never throws.
+   */
+  admitMinutes(tenantId: number): Promise<string | null>;
+  /**
+   * The container `holder`'s place among the payer's agents running at once (its Tenant's places, kind
+   * "session"): `holds` it already, `wants` one. undefined when the Tenant doesn't answer. Never throws.
+   */
+  askPlace(
+    tenantId: number,
+    holder: string,
+    ask: { readonly holds: boolean; readonly wants: boolean },
+  ): Promise<Places.Answer | undefined>;
   /** Charge the payer `tenantId` minutes, once by the charge's key (its Tenant's usage/ci/charge). */
   chargeMinutes(tenantId: number, body: Usage.CiChargeBody): Promise<void>;
 }

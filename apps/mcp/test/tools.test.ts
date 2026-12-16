@@ -105,6 +105,7 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     send: { to: ["hubot", "mona/scout"], text: "the build is green" },
     whoami: {},
     report_usage: { session: "0123456789abcdef0123", turns: [] },
+    status_since: {},
     watches: {},
     watch: { repo: "mona/kiosk", id: "agents", paths: ["**/AGENTS.md"] },
     unwatch: { repo: "mona/kiosk", id: "agents" },
@@ -1127,8 +1128,34 @@ const SAID = {
   removed: null,
 };
 
+/** What the home answers `status_since`: the status above, and a push and an issue opened since. */
+const SINCE = {
+  own: SAID,
+  acted: [
+    {
+      at: Date.UTC(2026, 11, 3, 1),
+      repoId: 501,
+      kind: "refs.pushed",
+      subject: { kind: "ref", id: "refs/heads/carriers" },
+      title: null,
+      head: "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+    },
+    {
+      at: Date.UTC(2026, 11, 3, 2),
+      repoId: 501,
+      kind: "issues.opened",
+      subject: { kind: "issue", id: "9" },
+      title: "Carriers drop on retry",
+      head: null,
+    },
+  ],
+  more: false,
+  retainedSince: 0,
+};
+
 function tenantAnswer(s: Sent): Answer {
   if (s.method === "DELETE") return { status: 204, body: null };
+  if (s.path === "/statuses/since") return { status: 200, body: SINCE };
   return s.method === "POST"
     ? { status: 201, body: { ...SAID, issue: at(s.body, "issue") } }
     : { status: 200, body: { statuses: [SAID], next: 4 } };
@@ -1355,7 +1382,7 @@ function codeAnswer(action: string): Answer {
 /** Whose token a tool runs with here: only an agent says what it's on. */
 function callerOf(t: (typeof ALL_TOOLS)[number]) {
   if (CONNECTOR_TOOLS.includes(t)) return "connector";
-  return t.name === "status" ? "agent" : "person";
+  return t.name === "status" || t.name === "status_since" ? "agent" : "person";
 }
 
 describe("the tool table", () => {
@@ -1396,7 +1423,7 @@ describe("the tool table", () => {
         const claim = await claimAt(c, c.to === "account" ? "auth" : "repo");
         expect([claim.iss, claim.on.id], t.name).toEqual([
           "mcp",
-          t.name === "status" ? SCOUT : PERSON.id,
+          t.name === "status" || t.name === "status_since" ? SCOUT : PERSON.id,
         ]);
         expect([t.purpose, ...(t.otherPurposes ?? [])], t.name).toContain(
           claim.purpose,
@@ -3882,6 +3909,54 @@ describe("what an agent sees of those around it", () => {
   });
 });
 
+describe("status_since", () => {
+  it("gives the plugin the agent's status and what it did since, named by repository", async () => {
+    const w = fakeWorld({ tenant: tenantAnswer });
+    const r = await callTool(w, w.accounts.agent.token, "status_since", {});
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      agent: true,
+      status: {
+        id: 4,
+        text: "Moving the carriers",
+        issue: "mona/kiosk#7",
+        assuming: ["One server runs it; I haven't checked."],
+        at: "2026-12-03T00:00:00.000Z",
+      },
+      since: [
+        {
+          at: "2026-12-03T01:00:00.000Z",
+          repo: "mona/kiosk",
+          kind: "refs.pushed",
+          ref: "refs/heads/carriers",
+          head: "0a1b2c3",
+        },
+        {
+          at: "2026-12-03T02:00:00.000Z",
+          repo: "mona/kiosk",
+          kind: "issues.opened",
+          number: 9,
+          title: "Carriers drop on retry",
+        },
+      ],
+      more: false,
+    });
+    expect(w.repoCalls().map((c) => c.to)).toEqual(["tenant", "directory"]);
+    expect(w.repoCalls()[0]?.path).toBe("/statuses/since");
+  });
+
+  it("asks nothing for a person: they say what they're on nowhere", async () => {
+    const w = fakeWorld({ tenant: tenantAnswer });
+    const r = await callTool(w, w.accounts.person.token, "status_since", {});
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      agent: false,
+      status: null,
+      since: [],
+      more: false,
+    });
+    expect(w.repoCalls()).toEqual([]);
+  });
+});
+
 describe("report_usage", () => {
   it("sends the plugin's turns in auth's terms with S(mcp, session), and says a spent budget", async () => {
     const w = fakeWorld({ account: accountAnswer });
@@ -4593,7 +4668,7 @@ describe("the decision tools", () => {
     // The file is the one the repo says it wrote: it names it for one who can't push.
     const answer = at(r.body, "result", "structuredContent");
     expect(at(answer, "path")).toBe("decisions/named.md");
-    expect(at(answer, "page")).toMatch(/\/decisions\/decisions\/named\.md$/);
+    expect(at(answer, "page")).toMatch(/\/mona\/kiosk\/decisions\/named\.md$/);
     const bad = await callTool(w, w.accounts.agent.token, "ask_decision", {
       repo: "mona/kiosk",
       path: "notes/x.txt",
@@ -4628,6 +4703,51 @@ describe("the decision tools", () => {
       },
     ]);
   });
+
+  it("decide waits for the record to read the answer, so reading it back straight after finds it", async () => {
+    const BLOB = "e".repeat(40);
+    let reads = 0;
+    const w = fakeWorld({
+      repo: (q) => {
+        if (q.path === "/commits")
+          return {
+            status: 201,
+            body: {
+              commit: "f".repeat(40),
+              tree: "a".repeat(40),
+              old: HEAD,
+              blobs: { "decisions/ship.md": BLOB },
+            },
+          };
+        if (q.path.startsWith("/record/file?path=decisions")) {
+          reads += 1;
+          const c = decisionConversation("decisions/ship.md") as {
+            file: object;
+          };
+          // Before the commit, and on the first read after it, the record hasn't caught up.
+          return reads < 3
+            ? { status: 200, body: c }
+            : {
+                status: 200,
+                body: {
+                  ...c,
+                  file: { ...c.file, oid: BLOB },
+                  after: { told: [], replies: [] },
+                },
+              };
+        }
+        return repoAnswer(q);
+      },
+      reads: answerFor,
+    });
+    const r = await callTool(w, w.accounts.person.token, "decide", {
+      repo: "mona/kiosk",
+      path: "decisions/ship.md",
+      option: "yes",
+    });
+    expect(at(r.body, "result", "structuredContent", "recorded")).toBe(true);
+    expect(reads).toBe(3);
+  }, 15_000);
 
   it("decide refuses whom the file doesn't ask, and an answer that isn't an option, before writing", async () => {
     const w = fakeWorld({ repo: repoAnswer, reads: answerFor });
@@ -4755,7 +4875,7 @@ describe("the decision tools", () => {
       accountId: 101,
     });
     expect(String(at(sent(w2)[2]?.body, "body"))).toMatch(
-      /^\[An answer\]\(\S+\/mona\/kiosk\/decisions\/decisions\/ship\.md\) may reach here: It ships on Friday\.$/,
+      /^\[An answer\]\(\S+\/mona\/kiosk\/decisions\/ship\.md\) may reach here: It ships on Friday\.$/,
     );
     // From a repository not everyone reads, the comment names neither it nor the question.
     const w3 = fakeWorld({

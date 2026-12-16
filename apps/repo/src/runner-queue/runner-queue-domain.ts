@@ -281,7 +281,20 @@ class RunnerQueueDomain extends DurableObject<Env> {
           SessionsOps.reconcile(context, report, now),
         );
         if (out.moved.length > 0) this.ready(context);
+        if (context.entity.kind === "container")
+          await BootActor.renewPlace(context, now);
         return json(out.answer);
+      }
+      case "POST /ran": {
+        const ran = Parse.parseRan(
+          Reflect.get(await readObject(request), "ran"),
+        );
+        if (context.entity.agentId !== null)
+          await context.ports.chargeMinutes(
+            context.entity.ownerId,
+            Minutes.minutesCharge(context.entity.runnerId, ran, false),
+          );
+        return noContent();
       }
       case "POST /ended": {
         const { cut, ran } = Parse.parseEnded(await readObject(request));
@@ -290,7 +303,7 @@ class RunnerQueueDomain extends DurableObject<Env> {
         if (ran !== undefined && context.entity.agentId !== null)
           await context.ports.chargeMinutes(
             context.entity.ownerId,
-            Minutes.minutesCharge(context.entity.runnerId, ran),
+            Minutes.minutesCharge(context.entity.runnerId, ran, true),
           );
         const moved = storage.transactionSync(() => [
           // Before the reconcile, which would put them to sleep as if they'd finished.
@@ -307,6 +320,8 @@ class RunnerQueueDomain extends DurableObject<Env> {
           ).moved,
         ]);
         if (moved.length > 0) this.ready(context);
+        if (context.entity.kind === "container")
+          await BootActor.givePlaceBack(context);
         return noContent();
       }
       default:
