@@ -7,7 +7,6 @@
  * @example <AgentTreeList nodes={page.roots} owner="ada" />
  */
 import StateLabel from "./StateLabel.astro";
-import Time from "./Time.astro";
 import { accountPath, agentShown, issuePath, sessionPath, sessionsPath } from "../lib/format";
 import { issueFilePath } from "../lib/record";
 import { goalWords } from "../lib/sessions";
@@ -19,8 +18,10 @@ interface Props {
   owner: string;
   /** The outermost list. */
   top?: boolean;
+  /** How many more its agent started than `nodes` holds: the list's last item says so. */
+  more?: number;
 }
-const { nodes, owner, top = false } = Astro.props;
+const { nodes, owner, top = false, more = 0 } = Astro.props;
 ---
 <ul class:list={["tree", { "tree-top": top }]}>
   {nodes.map((n) => {
@@ -29,6 +30,7 @@ const { nodes, owner, top = false } = Astro.props;
     return (
       <li class="tree-item">
         <div class="tree-row">
+          <p class="tree-main">
           <a class="tree-name" href={accountPath(n.login, "agent")}>{agentShown(n.login, owner)}</a>
           {n.revoked ? (
             <span class="tree-quiet">revoked</span>
@@ -41,45 +43,78 @@ const { nodes, owner, top = false } = Astro.props;
           ) : (
             <span class="tree-quiet">not running</span>
           )}
-          {live && n.session.since !== null && <span class="tree-since"><Time at={n.session.since} format="words" /></span>}
           {n.on !== null && (
             <span class="tree-on">on <a href={"number" in n.on ? issuePath(n.on.repo, n.on.number) : issueFilePath(n.on.repo, n.on.path)}>{goalWords(n.on)}</a></span>
           )}
           {notShown > 0 && n.below.length === 0 && (
             <span class="tree-quiet">started {notShown}</span>
           )}
+          </p>
         </div>
-        {n.below.length > 0 && <Astro.self nodes={n.below} owner={owner} />}
-        {notShown > 0 && n.below.length > 0 && (
-          <p class="tree-more">and {notShown} more it started</p>
-        )}
+        {n.below.length > 0 && <Astro.self nodes={n.below} owner={owner} more={notShown} />}
       </li>
     );
   })}
+  {more > 0 && <li class="tree-item"><p class="tree-more">and {more} more it started</p></li>}
 </ul>
 <style>
   .tree {
     list-style: none;
     margin: 0;
-    padding: 0 0 0 var(--space-5);
-    border-left: 1px solid var(--border-muted);
-    margin-left: var(--space-2);
+    padding: 0;
   }
   .tree-top {
     padding: var(--space-2) var(--card-pad);
-    margin: 0;
     border: 1px solid var(--border-surface);
     border-radius: var(--radius-container);
     background: var(--bg-canvas);
     box-shadow: var(--shadow-card);
   }
-  .tree-item { padding-top: var(--space-1); }
+  /* Each level in by one fixed step, however deep; a row wraps under its name rather than squeeze it. */
+  .tree .tree {
+    margin-left: 0.5rem;
+    padding-left: 1rem;
+  }
+  /* The line from a parent down to each of its children, and a tick to each: it stops at the last. */
+  .tree .tree > .tree-item {
+    position: relative;
+  }
+  .tree .tree > .tree-item::before {
+    content: "";
+    position: absolute;
+    left: -1rem;
+    top: 0;
+    bottom: 0;
+    border-left: 1px solid var(--border-default);
+  }
+  .tree .tree > .tree-item:last-child::before {
+    bottom: auto;
+    height: 1.125rem;
+  }
+  .tree .tree > .tree-item::after {
+    content: "";
+    position: absolute;
+    left: -1rem;
+    top: 1.125rem;
+    width: 0.75rem;
+    border-top: 1px solid var(--border-default);
+  }
+  /* Two columns: who it is and what it's on, then its end, where a budget joins (design-head's
+     picture/pages/budget.html); on a phone the end goes under the row. */
   .tree-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--space-1) var(--space-4);
+    align-items: baseline;
+    padding-block: var(--space-1);
+  }
+  .tree-main {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
-    gap: var(--space-1) var(--space-3);
-    padding-block: var(--space-1);
+    gap: 0 var(--space-3);
+    min-width: 0;
+    margin: 0;
     font-size: var(--text-sm);
   }
   /* A standalone link: a 24px line, the least target (WCAG 2.5.8). */
@@ -94,14 +129,16 @@ const { nodes, owner, top = false } = Astro.props;
   }
   .tree-name:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
   .tree-state { line-height: 24px; text-decoration: none; }
-  .tree-since, .tree-quiet { color: var(--fg-muted); }
-  .tree-on { color: var(--fg-muted); }
+  .tree-quiet, .tree-on { color: var(--fg-muted); }
   .tree-on a { color: var(--fg-default); line-height: 24px; }
   .tree-more {
     margin: 0;
-    padding: var(--space-1) 0 var(--space-1) var(--space-5);
-    margin-left: var(--space-2);
+    padding-block: var(--space-1);
+    line-height: 24px;
     font-size: var(--text-sm);
     color: var(--fg-muted);
+  }
+  @media (max-width: 39.99rem) {
+    .tree-row { grid-template-columns: minmax(0, 1fr); }
   }
 </style>

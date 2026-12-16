@@ -382,12 +382,14 @@ function agents(): {
       ),
     },
     // builder-1 on atlas#3, which ada reads; helper on a file in a repository she doesn't, which
-    // the page leaves out; ledger-bot started two below the depth read.
+    // the page leaves out, and below it one with a long name on an issue file in atlas; ledger-bot
+    // started two below the depth read.
     trees: {
       a101: {
         agents: [
-          { ...listed(AGENT + 1, 101, "ada/builder-1", false, "Builder"), depth: 0, children: 3, goal: "acceptance/atlas#3" },
-          { ...listed(AGENT + 4, 101, "ada/helper", false, "helper"), creatorId: AGENT + 1, depth: 1, children: 0, goal: "secret/vault:projects/x/issues/hidden.md" },
+          { ...listed(AGENT + 1, 101, "ada/builder-1", false, "Builder"), session: { state: "running", since: Date.UTC(2026, 11, 16, 8), session: "s1" }, depth: 0, children: 3, goal: "acceptance/atlas#3" },
+          { ...listed(AGENT + 4, 101, "ada/helper", false, "helper"), creatorId: AGENT + 1, depth: 1, children: 1, goal: "secret/vault:projects/x/issues/hidden.md" },
+          { ...listed(AGENT + 6, 101, "ada/fold-diacritics-in-lookups", false, "fold"), creatorId: AGENT + 4, depth: 2, children: 0, goal: "acceptance/atlas:projects/search/issues/reload.md" },
           { ...listed(AGENT + 5, 101, "ada/ledger-bot", false, "ledger-bot"), creatorId: AGENT + 1, depth: 1, children: 2, goal: null },
           { ...listed(AGENT + 3, 101, "ada/old-bot", true, "old-bot"), depth: 0, children: 0, goal: null },
         ],

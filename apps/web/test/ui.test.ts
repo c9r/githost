@@ -692,12 +692,14 @@ void describe("server rendering", () => {
     assert.ok(Number(res.headers.get("x-githost-web-subrequests")) <= 6);
     const page = await res.text();
     assert.match(page, /<h1[^>]*>Who started whom</);
-    // helper and ledger-bot in a list inside builder-1's item; old-bot after it, at the top.
-    const item = /<li class="tree-item"[^>]*>[\s\S]*?>builder-1<\/a>[\s\S]*?<ul[^>]*>([\s\S]*?)<\/ul>/.exec(page);
-    assert.ok(item !== null, "builder-1 holds no list");
-    assert.match(item[1]!, />helper</);
-    assert.match(item[1]!, />ledger-bot</);
-    assert.ok(page.indexOf(">old-bot<") > page.indexOf(">ledger-bot<"));
+    // Depth first, each under the one that started it: helper and ledger-bot in a list inside
+    // builder-1's item, fold-diacritics-in-lookups in one inside helper's; old-bot at the top.
+    const at = (name: string) => page.indexOf(`>${name}</a>`);
+    const order = ["builder-1", "helper", "fold-diacritics-in-lookups", "ledger-bot", "old-bot"].map(at);
+    assert.ok(order.every((n, i) => n > 0 && (i === 0 || n > order[i - 1]!)), `not depth first: ${order.join(",")}`);
+    assert.equal(page.match(/<ul class="tree"/g)?.length, 2);
+    // builder-1 is running.
+    assert.match(page, />builder-1<\/a>[\s\S]*?class="tree-state"/);
     // What it's on: atlas#3, which ada reads; nothing of the repository she doesn't.
     assert.match(page, /on <a href="\/acceptance\/atlas\/issues\/3"[^>]*>atlas#3<\/a>/);
     // old-bot's access is revoked.
