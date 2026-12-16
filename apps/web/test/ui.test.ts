@@ -4252,7 +4252,10 @@ void describe("server rendering", () => {
       live,
       /<form method="post" action="\/agents\/ada\/builder-1\/sessions\/s2"/,
     );
-    assert.match(live, /Its owner, and the people and agents above it, can read this too\./);
+    assert.match(
+      live,
+      /Its owner, and the people and agents above it, can read this too\./,
+    );
     const ended = await (await get("/agents/ada/builder-1/sessions/s1")).text();
     assert.doesNotMatch(ended, /id="note-to-h"/);
     assert.match(

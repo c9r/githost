@@ -989,6 +989,7 @@ function issuePage(path: string): Issues.PageRead {
         react: ALLOWED,
       },
       reactions: [],
+      subscription: null,
     },
     timeline: {
       total: 1,
