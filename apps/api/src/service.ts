@@ -808,6 +808,18 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     }
     if (s.length === 3 && c === "plan")
       return await get(() => OrgV3Ops.getOrgPlan(call, b));
+    if (s.length === 3 && c === "issue-types")
+      return method === "POST"
+        ? await OrgV3Ops.postIssueType(call, b)
+        : await get(() => OrgV3Ops.getIssueTypes(call, b));
+    if (s.length === 4 && c === "issue-types" && s[3] !== undefined) {
+      const id = s[3];
+      return method === "PUT"
+        ? await OrgV3Ops.putIssueType(call, b, id)
+        : method === "DELETE"
+          ? await OrgV3Ops.deleteIssueType(call, b, id)
+          : notAllowed();
+    }
     if (s.length === 3 && c === "repos")
       return routing.request.method === "POST"
         ? await ReposOps.postOrgRepo(call, b)

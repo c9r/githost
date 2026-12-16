@@ -30,6 +30,8 @@ import {
   guideSection,
   parseBudget,
   parseSession,
+  renderLow,
+  renderSpent,
   renderGoal,
   mark,
   parseDelivery,
@@ -1727,6 +1729,39 @@ void describe("the budget", () => {
       null,
     );
     assert.equal(parseBudget({ recorded: 1 }), undefined);
+  });
+
+  void test("names who lowered the budget in its warning, while that's recent", () => {
+    const at = Date.parse("2026-12-15T10:00:00Z");
+    const b = parseBudget({
+      budget: {
+        budget_usd: 1.6,
+        spent_usd: 1.2,
+        headroom_usd: 0.4,
+        lowered_by: "ines",
+        lowered_at: new Date(at).toISOString(),
+      },
+    });
+    assert.deepEqual(b, {
+      budget: 1.6,
+      spent: 1.2,
+      headroom: 0.4,
+      lowered: { by: "ines", at },
+    });
+    assert.match(
+      renderLow(b, 0.4, at + 5_000),
+      /^githost budget: ines lowered your budget to \$1\.60\. About \$0\.40 of your \$1\.60 is left/,
+    );
+    assert.equal(
+      renderSpent(b, at + 5_000),
+      SPENT + " ines lowered its budget to $1.60.",
+    );
+    assert.equal(renderSpent(b, at + 3_600_000), SPENT);
+    // An hour on, the end is near for the spending, not the lowering.
+    assert.match(
+      renderLow(b, 0.4, at + 3_600_000),
+      /^githost budget: about \$0\.40 of your \$1\.60 is left/,
+    );
   });
 });
 

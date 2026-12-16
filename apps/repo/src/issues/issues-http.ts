@@ -31,6 +31,7 @@ import * as Parse from "./issues-parse.ts";
 import { ISSUES_ROUTES } from "./issues-routes.ts";
 import * as IssuesSql from "./issues-sql.ts";
 import * as IssuesSubs from "./issues-subs.ts";
+import * as IssuesTypes from "./issues-types.ts";
 import * as IssuesXref from "./issues-xref.ts";
 
 /** How many items a page answers when the caller doesn't say. */
@@ -408,6 +409,7 @@ async function routeIssues(
   switch (key) {
     case "GET /issues": {
       await allows(access, "issues:read");
+      await IssuesTypes.freshTypes(access, now);
       const query = Parse.parseIssueQuery(url);
       if (query.files === true)
         return json(
@@ -434,6 +436,7 @@ async function routeIssues(
       const acting = actingWithJob(access, answer);
       await mustAssign(access, "assignees", open.create.assignees);
       const filed = await RecordNumbers.open(access, answer, open.create, now);
+      await IssuesTypes.typesFor(access, open.create.type, now);
       if (!("kept" in filed))
         return json(
           { ...filed, kept: "file", refused: null } satisfies Issues.Opened,
@@ -460,6 +463,7 @@ async function routeIssues(
     }
     case "GET /issues/:number(\\d+)": {
       await can(access, issueAction("issues:read", "pulls:read"));
+      await IssuesTypes.freshTypes(access, now);
       return json(IssuesOps.mustIssue(access, number()));
     }
     case "GET /issues/:number(\\d+)/page": {
@@ -467,6 +471,7 @@ async function routeIssues(
         access,
         issueAction("issues:read", "pulls:read"),
       );
+      await IssuesTypes.freshTypes(access, now);
       return json(
         IssuesOps.withholdPage(
           access,
@@ -500,6 +505,7 @@ async function routeIssues(
         issueAction("issues:write", "pulls:write"),
       );
       await mustAssign(access, "assignees", patch.assignees);
+      await IssuesTypes.typesFor(access, patch.type, now);
       const teamMentions = await NotifyTeams.expand(
         access.context,
         NotifyTeams.newlyMentioned(
@@ -681,6 +687,7 @@ async function routeIssues(
     }
     case "GET /issues/:number(\\d+)/sub_issues": {
       await can(access, issueAction("issues:read", "pulls:read"));
+      await IssuesTypes.freshTypes(access, now);
       IssuesOps.mustIssue(access, number());
       const limit = Parse.queryLimit(url, DEFAULT_LIMIT);
       const skip = skipParam(url);
@@ -703,6 +710,7 @@ async function routeIssues(
     }
     case "GET /issues/:number(\\d+)/parent": {
       await can(access, issueAction("issues:read", "pulls:read"));
+      await IssuesTypes.freshTypes(access, now);
       const { parent } = IssuesOps.mustIssue(access, number());
       if (parent === null)
         throw new HttpError({

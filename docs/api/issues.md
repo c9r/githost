@@ -318,6 +318,19 @@ loop, and never a pull request. Writing them takes triage. A sub-issue is in the
 its parent: an `id` names an issue only within its repository. An issue file's parent is its front
 matter's, as above, and it is no sub-issue.
 
+**Issue types.** An organization's issue types are GitHub's: `GET /orgs/{org}/issue-types`
+(anyone it answers, since a public repository's issues show theirs), and for its owners `POST`,
+`PUT /orgs/{org}/issue-types/{id}` (replaced whole) and `DELETE`, with the body `{name, is_enabled,
+description?, color?}` and GitHub's eight colors. A new organization starts with Task, Bug and
+Feature; it keeps at most 25, names unique regardless of case. An issue carries one as `type` (the
+type's object, or null), set by name with `type` on `POST …/issues` and `PATCH …/issues/{n}` (null
+takes it off; triage; a pull request has none; an unknown or disabled name is 422), and listed with
+`?type=` (a name, `none` or `*`). Setting, changing and removing one are the timeline's
+`issue_type_added`, `issue_type_changed` and `issue_type_removed`. A person's repositories have no
+types, as on GitHub. Each repository holds a copy of its owner's list and reads it again at most a
+minute after it changes, so a rename or a deletion shows within a minute; an issue whose type was
+deleted has none.
+
 **Due dates.** `due:` (the schema's due key) is the date someone needs the work by: an ISO
 calendar date, `2026-12-20`. Anything else reads as no date. A milestone is a parent with a
 `due`. An issue answers `due` (null without one) and `past_due`: open, and its date is before

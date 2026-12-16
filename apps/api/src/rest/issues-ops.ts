@@ -225,6 +225,7 @@ async function listIssues(
     assignee: p.get("assignee"),
     creator: p.get("creator"),
     mentioned: p.get("mentioned"),
+    type: p.get("type"),
     milestone: p.get("milestone"),
     since: p.get("since"),
     sort: p.get("sort"),

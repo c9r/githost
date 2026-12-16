@@ -60,6 +60,7 @@ const pullIssue = (
   closedBy: state === "closed" ? OWNER : null,
   parent: null,
   subIssues: { total: 0, completed: 0 },
+  type: null,
 });
 const draftPull: PullFacts = {
   number: 2,

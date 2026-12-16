@@ -84,6 +84,15 @@ function milestoneOf(b: Body): number | null | undefined {
   throw invalid("milestone must be a number or null");
 }
 
+/** `type`: an issue type's name, or null to take it off; undefined when absent. */
+function typeOf(b: Body): string | null | undefined {
+  const v = b["type"];
+  if (v === undefined) return undefined;
+  if (v === null) return null;
+  if (typeof v === "string" && v.trim() !== "") return v.trim();
+  throw invalid("type must be an issue type's name or null");
+}
+
 /** The assignees a body names, GitHub's `assignees` or its older single `assignee`. */
 function assigneeLogins(b: Body): string[] | undefined {
   const list = texts(b, "assignees");
@@ -136,7 +145,7 @@ const commentIds = (c: Issues.CommentVal): number[] => [
 const collab = (deps: Deps) => deps.collab;
 
 /**
- * `POST /repos/:owner/:repo/issues {title, body?, labels?, assignees?, milestone?}`: an issue,
+ * `POST /repos/:owner/:repo/issues {title, body?, labels?, assignees?, milestone?, type?}`: an issue,
  * opened on the caller's seal. 3 calls.
  */
 export async function createIssue(
@@ -163,6 +172,7 @@ export async function createIssue(
     labels: texts(b, "labels"),
     assignees: idsOf(assignees, ids),
     milestone: milestoneOf(b),
+    type: typeOf(b),
     ...mentionsIn(body),
   });
   return issueShape(await shaping(deps, repo, issueIds(issue)), issue);
@@ -186,7 +196,7 @@ const REASONS = ["completed", "not_planned", "reopened", "duplicate"] as const;
 
 /**
  * `PATCH /repos/:owner/:repo/issues/:number {title?, body?, state?, state_reason?, labels?,
- * assignees?, milestone?}`. 3 calls.
+ * assignees?, milestone?, type?}`. 3 calls.
  */
 export async function editIssue(
   deps: Deps,
@@ -214,6 +224,7 @@ export async function editIssue(
     labels: texts(b, "labels"),
     assignees: idsOf(assignees, ids),
     milestone: milestoneOf(b),
+    type: typeOf(b),
   });
   return issueShape(await shaping(deps, repo, issueIds(issue)), issue);
 }
@@ -352,6 +363,8 @@ export interface IssueListQuery extends PageQuery {
   readonly creator: string | null;
   readonly mentioned: string | null;
   readonly milestone: string | null;
+  /** An issue type's name, `none` or `*`. */
+  readonly type: string | null;
   readonly since: string | null;
   readonly sort: string | null;
   readonly direction: string | null;
@@ -432,6 +445,7 @@ export async function listIssues(
     author: q.creator === null ? undefined : idOf(q.creator),
     mentioned: q.mentioned === null ? undefined : idOf(q.mentioned),
     milestone,
+    type: q.type === null ? undefined : q.type,
     since,
     sort,
     direction,
@@ -925,6 +939,14 @@ function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
       ? { milestone: { title: d.milestone.title } }
       : {}),
     ...(d.event === "renamed" ? { rename: { from: d.from, to: d.to } } : {}),
+    ...(d.event === "issue_type_added" ||
+    d.event === "issue_type_changed" ||
+    d.event === "issue_type_removed"
+      ? {
+          issue_type: d.typeName === null ? null : { name: d.typeName },
+          prev_issue_type: d.fromName === null ? null : { name: d.fromName },
+        }
+      : {}),
     ...(d.event === "locked" ? { lock_reason: d.lockReason } : {}),
     ...(d.event === "closed"
       ? {

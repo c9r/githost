@@ -1059,6 +1059,66 @@ describe("an object nobody constructed", () => {
   });
 });
 
+describe("issue types", () => {
+  beforeEach(buildWorld);
+  const t = (): string => tenantName("org");
+
+  it("starts an org with GitHub's three, and only its owners make, replace and delete them", async () => {
+    const seeded = (await ok(t(), "GET", "/issue-types", as("member"))) as {
+      readonly name: string;
+    }[];
+    expect(seeded.map((x) => x.name)).toEqual(["Task", "Bug", "Feature"]);
+    const byMember = await call(t(), "POST", "/issue-types", as("member"), {
+      name: "Epic",
+      is_enabled: true,
+    });
+    expect(byMember.status).toBe(403);
+    await byMember.text();
+    const made = (await ok(t(), "POST", "/issue-types", as("person"), {
+      name: "Epic",
+      is_enabled: true,
+      color: "purple",
+    })) as { readonly typeId: number; readonly color: string };
+    expect(made.color).toBe("purple");
+    const taken = await call(t(), "POST", "/issue-types", as("person"), {
+      name: "epic",
+      is_enabled: true,
+    });
+    expect(taken.status).toBe(422);
+    await taken.text();
+    const badColor = await call(t(), "POST", "/issue-types", as("person"), {
+      name: "Spike",
+      is_enabled: true,
+      color: "teal",
+    });
+    expect(badColor.status).toBeGreaterThanOrEqual(400);
+    await badColor.text();
+    expect(
+      await ok(
+        t(),
+        "PUT",
+        "/issue-types/" + String(made.typeId),
+        as("person"),
+        { name: "Initiative", is_enabled: false },
+      ),
+    ).toMatchObject({ name: "Initiative", isEnabled: false, color: null });
+    await ok(
+      t(),
+      "DELETE",
+      "/issue-types/" + String(made.typeId),
+      as("person"),
+    );
+    const after = (await ok(t(), "GET", "/issue-types", as("member"))) as {
+      readonly name: string;
+    }[];
+    expect(after.map((x) => x.name)).toEqual(["Task", "Bug", "Feature"]);
+    // A person's Tenant has none, and keeps none.
+    expect(
+      await ok(tenantName("person"), "GET", "/issue-types", as("person")),
+    ).toEqual([]);
+  });
+});
+
 describe("membership", () => {
   beforeEach(buildWorld);
   const t = (): string => tenantName("org");
@@ -8826,6 +8886,24 @@ describe("the feed and reviews, as a reader sees them", () => {
     expect((await call(t, "GET", "/feed/agents", as("stranger"))).status).toBe(
       404,
     );
+    // The person through their Claude connector reads it as they do: a connector acts as them.
+    const connector = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: {
+        ...principal("person"),
+        kind: "connector",
+        credential: { kind: "connector", app: "Claude (claude.ai)" },
+      },
+    });
+    const viaConnector = await env.TenantDomain.getByName(t).fetch(
+      "https://tenant.local/feed/agents",
+      { headers: { Authorization: "Bearer " + connector } },
+    );
+    expect(viaConnector.status).toBe(200);
+    expect(await viaConnector.json()).toMatchObject({
+      agents: [{ agentId: A.agent }],
+    });
     // An org's members read its agents' page, as they read its people; outside it, nothing.
     const org = tenantName("org");
     expect(await ok(org, "GET", "/feed/agents", as("member"))).toMatchObject({

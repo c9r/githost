@@ -196,6 +196,10 @@ export interface Issue {
   labels: Label[];
   assignees: User[];
   milestone: Milestone | null;
+  /** Its organization's issue type; absent for none. */
+  type?:
+    | { name: string; description: string | null; color: string | null }
+    | undefined;
   locked: boolean;
   comments: number;
   pull_request?: { merged_at: string | null };
@@ -249,6 +253,8 @@ export interface IssueEvent {
   milestone?: { number: number; title?: string };
   /** sub_issue_added and _removed: the sub-issue; parent_issue_added and _removed: the parent. */
   related?: { number: number };
+  /** issue_type_added, _changed and _removed: the type's name now, and before. */
+  issue_type?: { name: string | null; from: string | null };
   state_reason?: string | null;
   /** closed by a merged pull request ("Fixes #n"): which one. */
   pull_request?: { number: number; url: string };

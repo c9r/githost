@@ -191,9 +191,10 @@ async function isNear(
   const top = ends.rootIsOrg
     ? topOf(ChainSql.select(context.sql)?.chain)
     : senderTop;
-  // The person themself at one end, rather than another agent of theirs.
+  // The person themself at one end (by hand or through their connector), rather than another
+  // agent of theirs.
   const inPerson = ends.rootIsOrg
-    ? sender.kind === "user"
+    ? sender.kind !== "agent"
     : root === context.entity.accountId;
   if (person === undefined || (!inPerson && person !== top)) return false;
   const standing = await context.ports.tenant.standing(org, person);

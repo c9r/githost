@@ -985,8 +985,15 @@ async function startAs(
       : current?.id === held?.id && current?.guide?.setAt === held?.guide?.setAt
         ? read
         : (renewed?.guide ?? null);
-  // A renew keeps its session's goal unless given one; a role likewise.
-  const goal = body.goal ?? renewed?.goal ?? null;
+  // Given none, a start goes on with the goal its last session had: a renew's, a resumed
+  // conversation's, or a stopped or failed one's started again (a restart from the Agents page or a
+  // person's connector names none). Saying it once is enough. A role likewise, for a renew.
+  const goal =
+    body.goal ??
+    renewed?.goal ??
+    resumes?.goal ??
+    SessionSql.list(sql, accountId, null, 1)[0]?.goal ??
+    null;
   // A goal's repository says how long the transcript is kept; without one, a renewed or resumed
   // session's setting carries over. A resumed conversation's log holds what was said before, so
   // one that kept none still keeps none.
