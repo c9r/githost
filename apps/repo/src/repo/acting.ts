@@ -2,6 +2,7 @@
 // The issues and pulls ops decide their per-field rules from it inside one transaction (issues-ops.ts
 // says why they don't call can() themselves), so their trust in Acting is trust in can(): no route
 // assembles a role by hand.
+import { JOB_ID } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
@@ -47,9 +48,15 @@ function actingOf(
   answer: CanAnswer,
 ): Issues.Acting {
   const id = answer.subject.accountId;
-  // A caller with no account (a job's claim) may be let through can(), but writes are someone's:
-  // refused as main's needUser refused it, never a 500. A good credential that only reads here as a
-  // visitor is 403, so its client isn't sent for another.
+  // A CI job's token has no account to do this as: refused in GitHub's words for it, 403, so its
+  // client isn't sent for another credential. So is one that only reads here as a visitor.
+  if (answer.subject.kind === "job")
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message:
+        "Resource not accessible by integration: a workflow's GITHUB_TOKEN can't do this",
+    });
   if (answer.visitor === true)
     throw new HttpError({
       status: 403,
@@ -68,10 +75,47 @@ function actingOf(
     act: answer.act,
     role: answer.role,
     relation: relationOf(access, answer),
-    chain: answer.subject.chain,
+  };
+}
+
+/**
+ * Who a row says did something: the account can() answered, or, for a CI job's token, the author that
+ * is no account (JOB_ID). 401 for no one.
+ */
+function authorOf(answer: CanAnswer): Repo.Actor {
+  const { accountId, ownerId, kind } = answer.subject;
+  if (accountId !== null) return { accountId, ownerId };
+  if (kind === "job") return { accountId: JOB_ID, ownerId: null };
+  throw new HttpError({
+    status: 401,
+    type: "unauthenticated",
+    message: "authentication required",
+  });
+}
+
+/**
+ * actingOf for a route a CI job's token may write too, within its `permissions`: opening, editing
+ * and labeling issues and pull requests, comments, checks and statuses. A route opts in by calling
+ * this; every other refuses a job (actingOf), so a job approves nothing, decides nothing, reacts to
+ * nothing and watches nothing. A job acts as JOB_ID: its comments are any job's of this
+ * repository to edit, as GitHub's are.
+ */
+function actingWithJob(
+  access: Repo.ContextAccess,
+  answer: CanAnswer,
+): Issues.Acting {
+  if (answer.subject.kind !== "job") return actingOf(access, answer);
+  return {
+    [judged]: true,
+    actor: authorOf(answer),
+    act: answer.act,
+    role: answer.role,
+    relation: "none",
+    chain: [],
     pushes: answer.pushes,
-    countsAs: answer.countsAs,
-    refs: answer.refs,
+    // A job approves nothing, so it gives no verdict.
+    refs: null,
+    countsAs: null,
   };
 }
 
@@ -104,8 +148,8 @@ function pusherOf(
         : "collaborator",
     chain: write.chain,
     countsAs: write.countsAs,
-    refs: null,
+    refs: write.refs ?? null,
   };
 }
 
-export { actingOf, pusherOf, readerOf, relationOf };
+export { actingOf, actingWithJob, authorOf, pusherOf, readerOf, relationOf };

@@ -190,6 +190,8 @@ async function postTokens(
       await CredentialOps.createToken(access.context, first, now, {
         madeBy,
         madeWith,
+        // As its body says: whoever asked has worked it out from the token they're on.
+        end: null,
       }),
       201,
     );
@@ -204,7 +206,7 @@ async function postTokens(
       access.context,
       body,
       now,
-      CredentialOps.makerOf(access),
+      CredentialOps.giverOf(access),
     ),
     201,
   );
@@ -410,7 +412,7 @@ async function postTokenRotate(
     access.context,
     tokenId,
     Date.now(),
-    CredentialOps.makerOf(access),
+    CredentialOps.giverOf(access),
     AccountOps.isSelf(access) || (await AccountOps.isSiteAdmin(access)),
   );
   // The new token is shown either way: a 503 here would lose it, and the old one is already over.

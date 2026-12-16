@@ -21,8 +21,6 @@ function cardOf(c: Record_.Card): Card {
     state: c.state,
     rank: c.rank,
     assignees: [...c.assignees],
-    // No board page draws when each assignee last pushed.
-    assignees_active: {},
     labels: [...c.labels],
     updated: c.changedAt === null ? null : iso(c.changedAt),
     branch: c.branch,

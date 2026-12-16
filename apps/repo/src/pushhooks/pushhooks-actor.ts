@@ -10,15 +10,11 @@
 // hand (the merge queue's): ≤ 8. A transient engine failure schedules the update
 // again, up to PUSHED_TRIES; the last records the runs as failed, so the hook's owner sees it.
 //
-// Effects: a notice goes to each named reader's Inbox (subject Hook, reason `hook`); a comment on
-// a pull request or database issue is written as the pusher, ending with a line naming the hook.
-// A comment on an issue file is a commit, `pushhooks/comment-file` (≤ 11), at most FILE_COMMENTS a
-// push. Nothing a hook does sets off a `pushed` hook (Refs.Write.hook).
-import * as ActorRef from "../inbox/actor-ref.ts";
+// Its effects are pushhooks-effects.ts's, written as the pusher. Nothing a hook does sets off a
+// `pushed` hook (Refs.Write.hook).
 import { react as leafReact } from "@githost/hooks/client";
 import { HOOKS_WALL_MS } from "@githost/hooks/contract";
 import type {
-  Effect,
   EngineChange,
   PushedPull,
   Registration,
@@ -31,30 +27,22 @@ import { HttpError } from "@githost/lib/http-error";
 import { grantWith } from "../code/code-ops.ts";
 import * as CommitsOps from "../commits/commits-ops.ts";
 import { storageKey } from "../git/git-fetch.ts";
-import type * as Inbox from "../inbox/inbox.ts";
-import * as IssuesOps from "../issues/issues-ops.ts";
-import * as IssuesSql from "../issues/issues-sql.ts";
-import * as Notify from "../notify/notify.ts";
 import type * as Refs from "../refs/refs.ts";
 import { isEnded, ZERO_OID } from "../refs/refs.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import * as RecordWrites from "../record/record-writes.ts";
-import * as ReplicationOps from "../replication/replication-ops.ts";
-import * as RepoSql from "../repo/repo-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import { type CheckedReaction, checkPushed } from "./pushhooks-check.ts";
+import * as PushHooksEffects from "./pushhooks-effects.ts";
+import * as PushHooksEvents from "./pushhooks-events.ts";
+import * as PushHooksLanding from "./pushhooks-landing.ts";
 import * as PushHooksJudge from "./pushhooks-judge.ts";
 import * as PushHooksSql from "./pushhooks-sql.ts";
 import { hooksService } from "@githost/hooks/client";
-import type { Run } from "@githost/hooks/types";
 
 const HEADS = "refs/heads/";
 /** Tries of one update's reaction when the engine can't read the push. */
 const PUSHED_TRIES = 11;
-/** The Tenant's roles, accounts a call (reach.ts MAX_ROLES_ACCOUNTS). */
-const ROLES_PAGE = 64;
-/** Comments on issue files a push, over all its hooks: each a commit, its own message. */
-const FILE_COMMENTS = 3;
 
 interface PushedMessage {
   readonly type: "pushhooks/pushed";
@@ -80,19 +68,10 @@ type NamedUpdate = PushedMessage & {
   readonly pusher: { readonly name: string };
 };
 
-interface CommentFileMessage {
-  readonly type: "pushhooks/comment-file";
-  readonly hook: string;
-  /** The hook's run (push_hook_runs.seq) a failure marks; null: its run wasn't kept. */
-  readonly run: number | null;
-  readonly number: number;
-  /** The issue file, as it was when the hook ran. */
-  readonly path: string;
-  readonly body: string;
-  readonly pusher: NamedUpdate["pusher"];
-}
-
-type PushHooksMessage = PushedMessage | CommentFileMessage;
+type PushHooksMessage =
+  | PushedMessage
+  | PushHooksEffects.CommentFileMessage
+  | PushHooksEvents.EventMessage;
 
 /** The `pushed` hooks of `reg` that react to an update of `ref`, by index. */
 function pushedHooks(reg: Registration, ref: string): number[] {
@@ -310,117 +289,12 @@ async function react(
   return [...outcomes, ...runs];
 }
 
-/** The notices' recipients who may read this repository, by login: the directory, then the Tenant's roles. */
-async function readersOf(
-  context: Repo.Context,
-  logins: readonly string[],
-  pusher: string,
-): Promise<ReadonlyMap<string, number>> {
-  const wanted = [...new Set(logins.map((l) => l.toLowerCase()))].filter(
-    (l) => l !== pusher.toLowerCase(),
-  );
-  if (wanted.length === 0) return new Map();
-  const ids = await context.ports.directory.ids(wanted);
-  const accounts = [...new Set(ids.values())];
-  const readers = new Set<number>();
-  const repo = context.entity;
-  for (let i = 0; i < accounts.length; i += ROLES_PAGE) {
-    const got = await context.ports.tenant.roles(repo.tenantId, {
-      repos: [repo.repoId],
-      accounts: accounts.slice(i, i + ROLES_PAGE),
-    });
-    for (const r of got.roles)
-      if (r.repoId === repo.repoId) readers.add(r.accountId);
-  }
-  return new Map([...ids].filter(([, id]) => readers.has(id)));
-}
-
-/** An issue file's comment a hook asked for: a commit, its own message (pushhooks/comment-file). */
-interface FileComment {
-  readonly number: number;
-  readonly path: string;
-  readonly body: string;
-}
-
-/**
- * Take the hooks (each at most once per update), apply what's local (notices, and comments on pulls
- * and database issues), record their runs, and queue the issue files' comments, at most
- * FILE_COMMENTS a push over all its hooks: one transaction.
- */
-function apply(
-  access: Repo.ContextAccess,
-  m: NamedUpdate,
-  runs: readonly CheckedReaction[],
-  readers: ReadonlyMap<string, number>,
-  bundle: string | null,
-): void {
-  const { context } = access;
-  const { sql } = context;
-  const now = Date.now();
-  context.storage.transactionSync(() => {
-    const witnessed: Run[] = [];
-    const files: (FileComment & {
-      readonly run: number;
-      readonly hook: string;
-    })[] = [];
-    const repo = RepoSql.select(sql);
-    const outbox =
-      repo === undefined
-        ? null
-        : ReplicationOps.inboxOutbox(context, repo, now);
-    for (const r of runs) {
-      if (!PushHooksSql.takePushed(sql, m.event, r.hook, now)) continue;
-      const failed: string[] = [];
-      for (const [i, e] of r.effects.entries()) {
-        const got = applyEffect(access, m, r.hook, i, e, readers, outbox, now);
-        if (typeof got === "string") failed.push(got);
-        else if (got === null) continue;
-        else if (files.length < FILE_COMMENTS)
-          files.push({ ...got, run: witnessed.length, hook: r.hook });
-        else
-          failed.push(
-            `#${String(got.number)}: at most ${String(FILE_COMMENTS)} comments on issue files a push`,
-          );
-      }
-      witnessed.push({
-        ref: m.ref,
-        old: m.old,
-        new: m.new,
-        hook: r.hook,
-        event: "pushed",
-        outcome:
-          failed.length > 0 && r.outcome === "pass" ? "threw" : r.outcome,
-        message:
-          failed.length > 0
-            ? `couldn't comment on ${failed.join("; ")}`.slice(0, 2000)
-            : r.message,
-        ms: r.ms,
-        bundle,
-      });
-    }
-    const seqs = PushHooksSql.insertRuns(sql, m.pusher.name, witnessed, now);
-    for (const f of files)
-      QueueSql.enqueue<CommentFileMessage>(
-        sql,
-        {
-          type: "pushhooks/comment-file",
-          hook: f.hook,
-          run: seqs[f.run] ?? null,
-          number: f.number,
-          path: f.path,
-          body: f.body,
-          pusher: m.pusher,
-        },
-        { priority: Queue.PRIORITY_BACKGROUND, scheduled: now },
-      );
-  });
-}
-
 async function receiveCommentFile(
   access: Repo.ContextAccess,
-  m: CommentFileMessage,
+  m: PushHooksEffects.CommentFileMessage,
 ): Promise<void> {
   const { context } = access;
+  const { writer } = m;
   const fail = (why: string) => {
     if (m.run !== null)
       context.storage.transactionSync(() =>
@@ -431,10 +305,6 @@ async function receiveCommentFile(
         ),
       );
   };
-  if (m.pusher.accountId === null) {
-    fail("no pusher to write as");
-    return;
-  }
   try {
     await RecordWrites.comment(
       access,
@@ -452,96 +322,32 @@ async function receiveCommentFile(
   }
 }
 
-/** One effect; null when it applied, else what couldn't be done. */
-function applyEffect(
-  access: Repo.ContextAccess,
+/** The update as its hooks' effects are written: as the pusher, who could have written them. */
+function reactionOf(
+  context: Repo.Context,
   m: NamedUpdate,
-  hook: string,
-  i: number,
-  e: Effect,
-  readers: ReadonlyMap<string, number>,
-  outbox: Notify.Outbox | null,
-  now: number,
-): string | null | Omit<FileComment, "run"> {
-  const { entity, sql } = access.context;
-  if (e.kind === "notify") {
-    if (outbox === null) return null;
-    const delivery: Inbox.Delivery = {
-      event: `r${String(entity.repoId)}.hook.${m.event}.${hook}.${String(i)}`,
-      repo: {
-        repoId: entity.repoId,
-        tenantId: entity.tenantId,
-        visibility: entity.visibility,
-      },
-      subject: {
-        type: "Hook",
-        path: `${hook}|${e.key}`,
-        title: e.text,
-        url: `/repos/${String(entity.repoId)}/commits/${m.new}`,
-      },
-      reason: "hook",
-      involved: null,
-      actor:
-        m.pusher.accountId === null
-          ? null
-          : ActorRef.actorRef(m.pusher.accountId, m.pusher.ownerId),
-      retiredMentionId: null,
-      watch: null,
-      state: {
-        v: now,
-        now: { [`said:${hook}`]: e.text },
-        was: { [`said:${hook}`]: "" },
-      },
-      look: false,
-      admin: false,
-      at: now,
-    };
-    for (const login of e.to) {
-      const id = readers.get(login.toLowerCase());
-      if (id === undefined) continue;
-      outbox.put(Notify.inboxDest(id), {
-        type: "inbox/delivery",
-        at: now,
-        delivery,
-      });
-    }
-    return null;
-  }
-  const n = "pull" in e.on ? e.on.pull : e.on.issue;
-  const body = `${e.body}\n\n<sub>register.ts's hook ${hook}, on ${m.pusher.name}'s push</sub>`;
-  const file = "issue" in e.on ? IssuesSql.selectFilePath(sql, n) : undefined;
-  if (file !== undefined) return { number: n, path: file, body };
-  const row = IssuesSql.selectRow(sql, n);
-  if (row === undefined)
-    return `#${String(n)}: ${"pull" in e.on ? "not a pull request" : "not an issue"}`;
-  if ("pull" in e.on && row.isPull === 0)
-    return `#${String(n)}: not a pull request`;
-  if (m.pusher.accountId === null)
-    return `#${String(n)}: no pusher to write as`;
-  try {
-    IssuesOps.commentOn(
-      access,
-      {
-        actor: { accountId: m.pusher.accountId, ownerId: m.pusher.ownerId },
-        role: "write",
-        relation: "none",
-        // A comment is nothing a review counts.
-        countsAs: null,
-        refs: null,
-      },
-      {
-        number: n,
-        body,
-        mentions: [],
-      },
-      now,
-    );
-    return null;
-  } catch (error) {
-    if (error instanceof HttpError && error.status < 500)
-      return `#${String(n)}: ${error.message}`;
-    throw error;
-  }
+): PushHooksEffects.Reaction {
+  const { accountId, ownerId, name, grantVersion } = m.pusher;
+  return {
+    event: m.event,
+    url: `/repos/${String(context.entity.repoId)}/commits/${m.new}`,
+    by: {
+      login: name,
+      actor: accountId === null ? null : { accountId, ownerId },
+    },
+    credit: `on ${name}'s push`,
+    writer:
+      accountId === null
+        ? { refused: "no pusher to write as" }
+        : {
+            accountId,
+            ownerId,
+            role: "write",
+            grantVersion: grantVersion ?? null,
+          },
+    also: [],
+    run: { ref: m.ref, old: m.old, new: m.new, event: "pushed" },
+  };
 }
 
 /** pushhooks/pushed: never lets a throw out (must-not-be-lost). */
@@ -591,17 +397,18 @@ async function receivePushed(
       effects: [],
     }));
   }
-  let readers: ReadonlyMap<string, number> = new Map();
-  const logins = runs.flatMap((r) =>
-    r.effects.flatMap((e) => (e.kind === "notify" ? e.to : [])),
+  const readers = await PushHooksEffects.readersFor(
+    context,
+    runs,
+    update.pusher.name,
   );
-  try {
-    readers = await readersOf(context, logins, update.pusher.name);
-  } catch (error) {
-    // Notices to people githost couldn't check go to no one; the rest still applies.
-    console.error("pushhooks/pushed: readers", error);
-  }
-  apply(access, update, runs, readers, reg.bundle);
+  PushHooksEffects.apply(
+    access,
+    reactionOf(context, update),
+    runs,
+    readers,
+    reg.bundle,
+  );
 }
 
 function receivePushHooksMessage(
@@ -613,12 +420,15 @@ function receivePushHooksMessage(
     claims: undefined,
     iss: undefined,
   };
-  return message.type === "pushhooks/pushed"
-    ? receivePushed(access, message)
-    : receiveCommentFile(access, message);
+  switch (message.type) {
+    case "pushhooks/comment-file":
+    case "pushhooks/event":
+      return PushHooksEvents.receiveEvent(access, message);
+  }
 }
 
 const pushHooksPolicies: Queue.Policies<PushHooksMessage> = {
+  ...PushHooksEvents.policies,
   "pushhooks/pushed": {
     kind: "must-not-be-lost",
     why: "A `pushed` hook's reaction to one ref update, off the write that moved it: the engine's change lists, the leaf's /pushed, the notices' readers, then its effects applied once per hook. Records a failure on the hook's runs and schedules its own retry; never throws.",
@@ -626,12 +436,11 @@ const pushHooksPolicies: Queue.Policies<PushHooksMessage> = {
   },
   "pushhooks/comment-file": {
     kind: "must-not-be-lost",
-    why: "A `pushed` hook's comment on an issue file: a commit as the pusher, too costly to share the reaction's alarm. Taken with its hook, so it's made at most once; a refusal marks the hook's run. Never throws.",
-    cost: 2 + CommitsOps.COMMIT_CALLS,
+    why: "A hook's comment on an issue file: a commit as the pusher, or as whoever landed the hook, too costly to share the reaction's alarm. Taken with its hook, so it's made at most once; a refusal marks the hook's run. Never throws.",
   },
 };
 
-export type { CommentFileMessage, PushHooksMessage as Message, PushedMessage };
+export type { PushHooksMessage as Message, PushedMessage };
 export {
   pushedHooks,
   pushHooksPolicies as policies,

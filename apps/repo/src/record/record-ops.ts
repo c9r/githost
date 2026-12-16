@@ -40,6 +40,7 @@ import type * as Repo from "../repo/repo.ts";
 import * as RecordBoard from "./record-board.ts";
 import {
   configOf,
+  rolesOf,
   settingWarnings,
   transcriptDaysOf,
 } from "./record-config.ts";
@@ -283,6 +284,7 @@ function shape(
     body: {
       config: configOf(parsed),
       transcriptDays: transcriptDaysOf(parsed),
+      roles: rolesOf(parsed),
       marked: raw.config.tree !== null,
       ref: raw.ref,
       builtFrom: raw.built_from,
@@ -961,6 +963,29 @@ interface Told {
   readonly reason: Inbox.Reason;
   /** How a mentioned agent hears it, when a comment githost wrote chose (issues-reach.ts). */
   readonly reach?: Issues.ReachChoice;
+  /** The actor, told of an act a connected app made as them. */
+  readonly mine?: true;
+}
+
+/** A person's answer a connected app recorded: the app, and who it answered as. */
+interface AppAnswer {
+  readonly app: string;
+  readonly as: Repo.AccountId;
+}
+
+/**
+ * How the commit `sha` came, when it was through a connected app: provenance's record of the
+ * caller, never the commit message. One read by key.
+ */
+function appAnswerOf(
+  sql: SqlStorage,
+  sha: string | null | undefined,
+): AppAnswer | undefined {
+  if (sha == null) return undefined;
+  const push = ProvenanceSql.selectCommitPushes(sql, [sha]).get(sha);
+  return push === undefined || push.app === null || push.agentId === null
+    ? undefined
+    : { app: push.app, as: push.agentId };
 }
 
 /** Whom one file's event tells, and what it changed, as facets (notify-state.ts). */
@@ -1011,8 +1036,12 @@ function tellsOf(
     readonly tell: Map<number, Inbox.Reason>;
     readonly reach: Map<number, Issues.ReachChoice>;
     readonly own: Map<number, NotifyState.Change>;
+    /** Told only by hooks' comments, which wait (IssuesReach.WAITS), so far. */
+    readonly waiting: Set<number>;
     comments: number;
     change: NotifyState.Change;
+    /** The actor is told too: a connected app acted as them. */
+    mine: boolean;
   }
   const out = new Map<string, Entry>();
   const entryOf = (path: string, actor: Repo.AccountId | null): Entry => {
@@ -1023,8 +1052,10 @@ function tellsOf(
       tell: new Map(),
       reach: new Map(),
       own: new Map(),
+      waiting: new Set(),
       comments: 0,
       change: NotifyState.UNCHANGED,
+      mine: false,
     };
     out.set(path, entry);
     return entry;
@@ -1081,6 +1112,42 @@ function tellsOf(
           wasDecided ? "decided" : "open",
           isDecided ? "decided" : "open",
         );
+      // Answered from a connected app: said to everyone told, and to the one it answered as, who is
+      // otherwise never told of their own act, so an answer they didn't give is noticed. One taken
+      // back, or given again on the page, takes both facets with it.
+      const through = isDecided
+        ? appAnswerOf(sql, f.decided_by?.sha)
+        : undefined;
+      const before = wasDecided
+        ? appAnswerOf(sql, was?.decided_sha)
+        : undefined;
+      if (through?.app !== before?.app)
+        entry.change = NotifyState.both(
+          entry.change,
+          NotifyState.facet("through", before?.app ?? "", through?.app ?? ""),
+        );
+      const as = through?.as ?? before?.as;
+      if (as !== undefined) {
+        const said =
+          through === undefined ? "" : (firstOf(f.front["decided"]) ?? "");
+        const prior =
+          before?.as !== as
+            ? ""
+            : (firstOf(frontOf(was?.front)?.["decided"]) ?? "");
+        if (said !== prior) {
+          own.set(
+            as,
+            NotifyState.both(
+              own.get(as) ?? NotifyState.UNCHANGED,
+              NotifyState.facet("answered", prior, said),
+            ),
+          );
+          if (said !== "") {
+            tell.set(as, "decision");
+            entry.mine = as === entry.actor;
+          }
+        }
+      }
       if (f.feedback_added === true)
         entry.change = NotifyState.both(
           entry.change,
@@ -1120,8 +1187,19 @@ function tellsOf(
         ? null
         : people.who(f.changed_by.author).accountId;
     const entry = entryOf(subject, actor);
+    // A hook's comment waits for each agent's next pause, until something else is told with it.
+    const waits =
+      f.kind === "comment" &&
+      IssuesReach.waitsFor(RecordSql.selectCommentReach(sql, f.path));
     const tell = (ids: readonly number[], reason: Inbox.Reason) => {
-      for (const id of ids) if (!entry.tell.has(id)) entry.tell.set(id, reason);
+      for (const id of ids) {
+        if (!waits && entry.waiting.delete(id)) entry.reach.delete(id);
+        if (entry.tell.has(id)) continue;
+        entry.tell.set(id, reason);
+        if (!waits) continue;
+        entry.waiting.add(id);
+        entry.reach.set(id, "send");
+      }
     };
     const was = prior(f.path);
     const before = new Set(mentionsOf(was?.body ?? ""));
@@ -1205,12 +1283,15 @@ function tellsOf(
   }
   const result = new Map<string, FileTells>();
   for (const [path, e] of out) {
-    const look = e.actor !== null && e.tell.delete(e.actor);
+    const look = e.actor !== null && !e.mine && e.tell.delete(e.actor);
     const tell = [...e.tell].slice(0, TELL_MAX).map(([accountId, reason]) => {
       const reach = e.reach.get(accountId);
-      return reach === undefined
-        ? { accountId, reason }
-        : { accountId, reason, reach };
+      return {
+        accountId,
+        reason,
+        ...(reach === undefined ? {} : { reach }),
+        ...(e.mine && accountId === e.actor ? { mine: true as const } : {}),
+      };
     });
     if (tell.length > 0 || look)
       result.set(path, {
@@ -1294,7 +1375,15 @@ function nextTells(
       ...e,
       own,
       look: e.look || (e.actor !== null && ids.includes(e.actor)),
-      tell: [...e.tell, ...more].slice(0, TELL_MAX),
+      // Their turn doesn't wait, though a hook's comment on the same card would have.
+      tell: [
+        ...e.tell.map((t) =>
+          t.reach === "send" && ids.includes(t.accountId)
+            ? { accountId: t.accountId, reason: t.reason }
+            : t,
+        ),
+        ...more,
+      ].slice(0, TELL_MAX),
     });
   };
   for (const key of new Set([...before.keys(), ...after.keys()])) {
@@ -1423,6 +1512,7 @@ function applyIssues(
               accountId: x.accountId,
               reason: x.reason,
               ...(x.reach === undefined ? {} : { reach: x.reach }),
+              ...(x.mine === undefined ? {} : { mine: true }),
             })),
             // What it changed, for notify's lines (notify-state.ts changesOf).
             change: NotifyState.payloadOf(change),
@@ -1701,6 +1791,7 @@ function factsOf(
               push === undefined || push.agentId === null
                 ? null
                 : { accountId: push.agentId, ownerId: push.ownerId },
+            app: push?.app ?? null,
           },
     known: r.known !== 0,
     feedback: signedOf(r.feedback_sha, r.feedback_at, r.feedback_by),
@@ -1813,6 +1904,8 @@ function assignedOf(
         due,
         // A due that isn't a date (`next week`) is never past: only YYYY-MM-DD compares as text.
         pastDue: due !== null && DATE.test(due) && due < today,
+        rank: text(k.rank),
+        comments: RecordSql.countComments(sql, r.path),
       };
     });
   return {

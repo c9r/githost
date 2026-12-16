@@ -39,7 +39,12 @@ import {
   rank,
   type Role,
 } from "./actions.ts";
-import { pathGate, type PathGate, type PathScope } from "./path-gate.ts";
+import {
+  JOB_SCOPE,
+  pathGate,
+  type PathGate,
+  type PathScope,
+} from "./path-gate.ts";
 import { matchesAny, mostSpecific, normalizePattern } from "./patterns.ts";
 import type * as Repo from "./repo.ts";
 
@@ -71,6 +76,8 @@ interface CanSubject {
   readonly login: string | null;
   readonly kind: CanSubjectKind;
   readonly chain: readonly Repo.AccountId[];
+  /** The app a person's connection acts through, by the name they approved; null for anyone else. */
+  readonly app: string | null;
 }
 
 /** What can() answers on success. */
@@ -164,6 +171,7 @@ const NO_ONE: CanSubject = {
   login: null,
   kind: "anonymous",
   chain: [],
+  app: null,
 };
 
 /**
@@ -188,6 +196,7 @@ function subjectOf(access: Repo.ContextAccess): CanSubject {
         login: c.login,
         kind: c.kind,
         chain: c.chain,
+        app: c.credential.kind === "connector" ? c.credential.app : null,
       };
     case "service":
       // Acting for an id, or for a signed-out caller (a service claim on a seal was unwrapped).
@@ -594,6 +603,8 @@ function pathScopes(f: CanFacts): PathScope[] {
     out.push({ source: "this token", paths: f.token.paths });
   if (f.grant !== null && f.grant.paths !== null)
     out.push({ source: `${me}'s agent grant`, paths: f.grant.paths });
+  if (f.jobPerms !== null) out.push(JOB_SCOPE);
+  if (f.arranged !== null) out.push(...Acts.pathScopesOf(f.arranged));
   return out;
 }
 
@@ -897,6 +908,7 @@ function canStill(
       // By its id: an owner missing from a row never makes an agent a person.
       kind:
         isAgentId(actor.accountId) || actor.ownerId !== null ? "agent" : "user",
+      app: null,
       chain,
     },
     action,
@@ -1117,6 +1129,7 @@ export type {
   CanFacts as Facts,
 };
 export {
+  actOfMaker,
   allows,
   forgetRoles,
   callerOf,

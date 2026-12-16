@@ -1209,6 +1209,10 @@ try {
         "the page doesn't say why a token can't link",
       );
       expect(
+        !why.includes('value="link"'),
+        "the page offers a link button a token's session can't use",
+      );
+      expect(
         (await ids(jar)).every((i) => i.provider === "oidc"),
         "a token's session linked GitHub",
       );

@@ -21,6 +21,15 @@ These are GitHub's routes, in GitHub's shapes ([Creating repositories](v3.md#cre
 
 Acceptance repositories stay private.
 
+**The default branch** is `main` until the first push. If the first branches to arrive don't include it,
+the default becomes `master` if that's among them, otherwise the first one named. Later pushes never
+change it. Setting it is an administrator's, so it stays `main` when:
+
+- the pusher isn't a repository administrator, or is held to some branches or folders;
+- a ref of that push was refused;
+- a protection rule covers `main`. Rules name branches, and they don't follow the default;
+- what arrived is only an agent's saved work, under `ended/`.
+
 ### `PUT /api/repos/:repo/teams/:slug` (repository admins; org repositories)
 `{"role"}` grants a team of the owning org a role; `DELETE` removes it. `404` if the org has no
 such team.
