@@ -237,6 +237,23 @@ function selectAutoMergeAct(sql: SqlStorage, number: number): Acts.Val {
   return ActsSql.select(sql, row?.act ?? Acts.NOBODY);
 }
 
+function selectArmedBy(
+  sql: SqlStorage,
+  accountId: number,
+  version: number,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ number: number }>(
+      "SELECT number FROM auto_merge WHERE enabled_by_id = ? " +
+      accountId,
+      version,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.number);
+}
+
 /** The merge decision that turned pull `number`'s auto-merge on, or null (on directly, or off). */
 function selectAutoMergeDecision(
   sql: SqlStorage,
@@ -414,6 +431,7 @@ export {
   selectCheck,
   putCheck,
   selectAutoMerge,
+  selectArmedBy,
   putAutoMerge,
   selectAutoMergeAct,
   deleteAutoMerge,

@@ -22,6 +22,8 @@ interface RoleQuery {
   readonly chain: readonly number[];
   /** For an agent, its home Tenant (its owner's id, from the seal); null for a person. */
   readonly homeId: number | null;
+  /** It's asked for a write. */
+  readonly writes: boolean;
 }
 
 const MAX_CHAIN = 8;

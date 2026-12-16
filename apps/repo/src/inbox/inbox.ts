@@ -142,6 +142,12 @@ type Change =
     }
   | { readonly kind: "asked"; readonly on: boolean }
   | { readonly kind: "feedback" }
+  /** A merge the agent had arranged here was put down when `by` stopped it. */
+  | {
+      readonly kind: "merge_off";
+      readonly what: "auto_merge" | "queue";
+      readonly by: string;
+    }
   | {
       readonly kind: "head";
       readonly from: string;

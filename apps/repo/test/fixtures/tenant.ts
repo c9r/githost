@@ -643,6 +643,18 @@ const TENANT_FIXTURES = {
     },
     match: ["role", "grantVersion", "grant"],
   } satisfies Fixture<null, Reach.RoleAnswer>,
+  aWorkingAgentLeftNothing: {
+    name: "its owner asks what stopping an agent put down, and it isn't stopped",
+    method: "GET",
+    route: "/stops/:accountId",
+    path: "/stops/" + String(ACCOUNTS.agent),
+    object: tenant("person"),
+    caller: { kind: "seal", as: "person" },
+    body: null,
+    status: 404,
+    answer: { type: "not-found", message: "This agent isn't stopped" },
+    match: ["type", "message"],
+  } satisfies Fixture<null, unknown>,
   repoReadsAnAgentsGrant: {
     name: "Repo reads an agent's grant at its home",
     method: "GET",

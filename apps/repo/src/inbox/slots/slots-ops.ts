@@ -678,6 +678,10 @@ function changeFor(
       return { kind: "asked", on: to === "1" };
     case "feedback":
       return { kind: "feedback" };
+    case "merge_off:auto_merge":
+      return { kind: "merge_off", what: "auto_merge", by: to };
+    case "merge_off:queue":
+      return { kind: "merge_off", what: "queue", by: to };
     case "head":
       return { kind: "head", from, to };
     case "range":
@@ -755,6 +759,10 @@ function say(c: Inbox.Change): string {
       return c.on ? "decision asked of you" : "no longer asked of you";
     case "feedback":
       return "feedback";
+    case "merge_off":
+      return c.what === "auto_merge"
+        ? "auto-merge turned off when " + c.by + " stopped you"
+        : "taken out of the merge queue when " + c.by + " stopped you";
     case "head":
       return "new commits " + short(c.from) + ".." + short(c.to);
     case "range":

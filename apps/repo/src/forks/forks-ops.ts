@@ -633,6 +633,7 @@ async function pusherRoleFrom(
     accountId,
     chain,
     homeId: null,
+    writes: false,
   });
   return answer.countsAs;
 }

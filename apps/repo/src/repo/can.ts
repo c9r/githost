@@ -427,6 +427,7 @@ async function reachOf(
     accountId,
     chain: subject.chain,
     homeId: subject.ownerId,
+    writes: seal === undefined,
   });
   if (answer.role === null && !open) {
     held.delete(key);

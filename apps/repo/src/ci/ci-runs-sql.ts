@@ -541,6 +541,38 @@ function jobLive(
       };
 }
 
+/**
+ * The runs `accountId` set going that haven't finished: how many, and the newest `limit` by name. An
+ * index range a status, over what's unfinished now.
+ */
+function selectUnfinishedOf(
+  sql: SqlStorage,
+  accountId: number,
+  limit: number,
+): {
+  readonly running: number;
+  readonly runs: { readonly runId: number; readonly name: string }[];
+} {
+  const unfinished =
+    "FROM ci_runs r WHERE r.triggering_actor_id = ? AND r.status IN (" +
+    "'queued', 'in_progress', 'waiting', 'requested', 'pending')";
+  return {
+    running: sql
+      .exec<{ n: number }>("SELECT count(*) AS n " + unfinished, accountId)
+      .one().n,
+    runs: sql
+      .exec<{ runId: number; name: string }>(
+        "SELECT r.run_id AS runId, (SELECT w.name FROM ci_workflows w " +
+          "WHERE w.workflow_id = r.workflow_id) AS name " +
+          unfinished +
+          " ORDER BY r.run_id DESC LIMIT ?",
+        accountId,
+        limit,
+      )
+      .toArray(),
+  };
+}
+
 /** What a runner's report sets on a job: its state, its steps, and when it started and ended. */
 interface JobUpdate {
   readonly status: Ci.Status;
@@ -761,6 +793,7 @@ export {
   countJobs,
   selectJob,
   jobLive,
+  selectUnfinishedOf,
   updateJob,
   selectJobPerms,
   selectJobStates,

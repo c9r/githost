@@ -154,7 +154,9 @@ function roleOnce(access: Repo.ContextAccess): Repo.ContextAccess {
   let asked: ReturnType<typeof ports.tenant.role> | undefined;
   const tenant: typeof ports.tenant = {
     ...ports.tenant,
-    role: (tenantId, q) => (asked ??= ports.tenant.role(tenantId, q)),
+    // A push writes, whatever can() is asked first.
+    role: (tenantId, q) =>
+      (asked ??= ports.tenant.role(tenantId, { ...q, writes: true })),
   };
   return {
     ...access,

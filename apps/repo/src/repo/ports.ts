@@ -70,6 +70,7 @@ function tenantPort(env: Env): Tenant.Port {
         await tenantAccess(env, ref, "authorize"),
         ref,
         accountId,
+        null,
       );
     },
     async reserve(tenantId, r) {

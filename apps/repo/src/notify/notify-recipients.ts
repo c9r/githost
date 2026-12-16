@@ -74,10 +74,20 @@ const TELLS_BY_NAME: ReadonlySet<Events.Type> = new Set<Events.Type>([
   "decisions.reopened",
   "decisions.withdrawn",
   "record.file_changed",
+  // Its agent's, when stopping it turned this off; anyone else's doing tells nobody.
+  "merge.auto_merge_disabled",
+  "merge_queue.removed",
 ]);
 
-/** Does this event type notify anyone? */
-function notifies(type: Events.Type): boolean {
+/** Of those, the types that are nobody's news when they tell nobody: not even their actor's look. */
+const ONLY_WHEN_TOLD: ReadonlySet<Events.Type> = new Set<Events.Type>([
+  "merge.auto_merge_disabled",
+  "merge_queue.removed",
+]);
+
+/** Does an event of this type, which names `told`, notify anyone? */
+function notifies(type: Events.Type, told: number): boolean {
+  if (ONLY_WHEN_TOLD.has(type) && told === 0) return false;
   return (
     AUTHOR_REASON[type] !== undefined ||
     NAMED_REASON[type] !== undefined ||

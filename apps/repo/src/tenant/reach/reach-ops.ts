@@ -173,7 +173,12 @@ async function role(
   const home =
     q.homeId === null
       ? null
-      : await TenantAuth.homeGrant(context, q.accountId, q.homeId);
+      : await TenantAuth.homeGrant(
+          context,
+          q.accountId,
+          q.homeId,
+          q.writes ? q.repoId : null,
+        );
   if (home !== null && q.homeId !== context.entity.tenantId)
     MadeOps.visited(context, q.repoId, q.accountId, q.chain, home, Date.now());
   return {
@@ -199,8 +204,13 @@ async function role(
 /**
  * `GET /reach/grants/:accountId`: an agent homed here, its grant and version. 404 for any other
  * account, and for an agent whose grant hasn't arrived: the caller refuses it (fail closed).
+ * `writes`: the repository it's asked for a write in; null for a read.
  */
-function grantOf(context: Tenant.Context, accountId: number): GrantAnswer {
+function grantOf(
+  context: Tenant.Context,
+  accountId: number,
+  writes: number | null,
+): GrantAnswer {
   const a = DirectorySql.selectAccount(context.sql, accountId);
   const row =
     a === undefined || a.kind !== "Bot"
@@ -242,13 +252,14 @@ function putGrant(
   // A grant that replaces one: the repositories here that hold the old one forget it.
   if (old !== undefined && version > old.version)
     ReachAskersOps.changed(context);
-  const began =
+  const wasCutOff =
     old !== undefined &&
-    isCutOff({ grant: storedGrant(old.limits), stopped: old.stopped }) &&
-    !isCutOff({
-      grant: next.grant === "unreadable" ? undefined : next.grant,
-      stopped,
-    });
+    isCutOff({ grant: storedGrant(old.limits), stopped: old.stopped });
+  const isNow = isCutOff({
+    grant: next.grant === "unreadable" ? undefined : next.grant,
+    stopped,
+  });
+  const began = wasCutOff && !isNow;
   ReachSql.putGrant(sql, accountId, {
     version,
     // An unreadable grant keeps its version with limits that read as no grant, so the agent is
