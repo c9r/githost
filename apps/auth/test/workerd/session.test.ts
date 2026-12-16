@@ -2150,12 +2150,15 @@ describe("moves", () => {
         why: "stopped",
         kept: [
           {
-            repo: "mona/site",
+            repo: ".",
+            repository: "mona/site",
             ref: "scout/wip",
             sha: "abc",
             result: null,
             notes: [],
           },
+          // From a RunnerQueue before the repository was carried.
+          { repo: "docs", ref: null, sha: null, result: "nothing", notes: [] },
         ],
       }),
     );
@@ -2164,10 +2167,19 @@ describe("moves", () => {
       endedWhy: "stopped",
       kept: [
         {
-          repo: "mona/site",
+          repo: ".",
+          repository: "mona/site",
           ref: "scout/wip",
           sha: "abc",
           result: null,
+          notes: [],
+        },
+        {
+          repo: "docs",
+          repository: null,
+          ref: null,
+          sha: null,
+          result: "nothing",
           notes: [],
         },
       ],
