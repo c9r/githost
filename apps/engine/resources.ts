@@ -32,6 +32,15 @@ export const resources: ResourcesOf = (mode) => ({
             buildContext: "../..",
           },
           {
+            // The readers (engine-reader.ts): the engine's image, a pool of `reader-<i>`, as many as
+            // repo's ENGINE_READERS names.
+            name: "githost-engine-reader",
+            className: "EngineReader",
+            key: "engine",
+            dockerfile: "../../crates/engine/Dockerfile",
+            buildContext: "../..",
+          },
+          {
             // Retired (runner-domain.ts): kept, as it was, for the one release that ends it.
             name: "githost-runner",
             className: "RunnerDomain",

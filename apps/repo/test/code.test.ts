@@ -215,6 +215,9 @@ function serviceEngine(calls: CodeRequest[]): EnginePort {
       },
     },
     service: { concat: unused },
+    reader: {
+      uploadPack: () => Promise.reject(new Error("not a reader call")),
+    },
   };
 }
 

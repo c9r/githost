@@ -18,6 +18,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import type { EngineEnv } from "./cloudflare.ts";
 import * as Uploads from "./uploads.ts";
+import type { EgressProps } from "./egress.ts";
 import {
   type EngineSecrets,
   engineInbound,
@@ -31,6 +32,7 @@ import {
 } from "./egress-auth.ts";
 import {
   JOB_DEADLINE_MS,
+  LAST_CHOICE,
   SEARCH_MAX_SEGMENTS,
 } from "./engine.ts";
 import type {
@@ -739,7 +741,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     if (set === null || set > at) await this.ctx.storage.setAlarm(at);
   }
 
-  private async route(req: Request): Promise<Response> {
+  protected async route(req: Request): Promise<Response> {
     const url = new URL(req.url);
     if (req.method !== "POST")
       throw new HttpError({ status: 405, message: "POST only" });
@@ -781,7 +783,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
   }
 
   /** `body`'s grant verified for `route`, for this Domain's repository. */
-  private async verified(
+  protected async verified(
     body: unknown,
     keys: IssuerKeys,
     route: string,
@@ -793,14 +795,22 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         : undefined;
     if (typeof grant !== "string")
       throw new HttpError({ status: 401, message: "No grant" });
-    // A grant serves only its own repository's Domain: another's Container never sees its packs.
+    this.servesGrant(v);
+    return { ...v, grant };
+  }
+
+  /**
+   * Whether this object serves `v`'s grant, thrown if not. A grant serves only its own repository's
+   * Domain: another's Container never sees its packs. (A reader serves any repository's reads:
+   * engine-reader.ts.)
+   */
+  protected servesGrant(v: Verified): void {
     if (v.claim.repo !== this.ctx.id.name)
       throw new HttpError({
         status: 403,
         type: "grant-repo",
         message: "The grant is for another repository",
       });
-    return { ...v, grant };
   }
 
   /** POST /code/:action: the action's parameters, with the packs and the egress grants added. */
@@ -1623,12 +1633,35 @@ export class EngineDomain extends DurableObject<EngineEnv> {
   }
 
   /** POST /upload-pack: framed (UploadPackHead, then the client's request, untouched). */
-  private async uploadPack(req: Request, keys: IssuerKeys): Promise<Response> {
+  protected async uploadPack(
+    req: Request,
+    keys: IssuerKeys,
+  ): Promise<Response> {
     if (req.body === null)
       throw new HttpError({ status: 400, message: "No body" });
     const { head, rest } = await readFramed(req.body);
     const v = await this.verified(head, keys, "upload-pack");
-    const h = head as UploadPackHead;
+    return await this.uploadPackVerified(v, head as UploadPackHead, rest, req);
+  }
+
+  /**
+   * How long the engine's gate may queue this build (eng-flight): a repository's own engine is
+   * always the last choice, nothing spills from it, so it queues rather than answer busy.
+   */
+  protected waitHeaders(
+    _v: Verified & { grant: string },
+    _req: Request,
+  ): Record<string, string> {
+    return { [LAST_CHOICE]: "1" };
+  }
+
+  /** An upload-pack whose grant verified: forwarded to the engine. */
+  protected async uploadPackVerified(
+    v: Verified & { grant: string },
+    h: UploadPackHead,
+    rest: ReadableStream<Uint8Array> | null,
+    req: Request,
+  ): Promise<Response> {
     const egress = await this.egressFor(v, false);
     const headers = new Headers({
       "x-githost-framed": "1",
@@ -1638,6 +1671,8 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     });
     if (h.deepenNot.length > 0)
       headers.set("x-githost-deepen-not", h.deepenNot.join(","));
+    for (const [k, val] of Object.entries(this.waitHeaders(v, req)))
+      headers.set(k, val);
     const body = joined(
       [nativeHead(v.scope.keys, egress.grants, h.readable)],
       rest,
@@ -1717,7 +1752,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
   // ---- The Container's lifecycle (container.ts, copied), or the native stand-in ----
 
   /** The largest size this repository has been said to have (engine-size.ts). */
-  private size(): EngineSize {
+  protected size(): EngineSize {
     return this.ctx.storage.kv.get<EngineSize>("size") ?? {};
   }
 
@@ -1731,6 +1766,11 @@ export class EngineDomain extends DurableObject<EngineEnv> {
   /** The Container, or undefined where none runs (the native stand-in). */
   private container(): Container | undefined {
     return this.ctx.container;
+  }
+
+  /** What this object's Container's egress is told at its start (egress.ts EgressProps). */
+  protected egressProps(): EgressProps {
+    return { repo: this.ctx.id.name };
   }
 
   /** One request to the engine: sized, started, counted in flight until its body is read. */
@@ -1896,10 +1936,10 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         // The Container's only way out: EngineEgress, with this repository in its props.
         egress: () => {
           const egress: unknown = Reflect.get(this.ctx.exports, "EngineEgress");
-          const repo = this.ctx.id.name;
+          const props = this.egressProps();
           const fetcher: unknown =
             typeof egress === "function"
-              ? Reflect.apply(egress, undefined, [{ props: { repo } }])
+              ? Reflect.apply(egress, undefined, [{ props }])
               : egress;
           if (!isFetcher(fetcher))
             throw new Error("EngineDomain: no EngineEgress in ctx.exports");
