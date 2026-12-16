@@ -287,6 +287,19 @@ void describe("the summary", () => {
       s("reply", [reply(7, null), reply(8, "Should the totals change too?")]),
       "Replies to your answer · 1 asks you: Should the totals change too?",
     );
+    // Named where names are at hand, and the repliers' list left off, so the question isn't
+    // taken for another's.
+    assert.equal(
+      notificationSummary({
+        reason: "reply",
+        change: {
+          by: ["octo", "ana"],
+          items: [reply(7, null), reply(8, "Should the totals change too?")],
+        },
+        nameOf: (id) => (id === 8 ? "ana" : "octo"),
+      }),
+      "Replies to your answer · ana asks you: Should the totals change too?",
+    );
     assert.equal(
       s("state_change", [{ kind: "state", to: "closed" }]),
       "You closed or reopened it · closed",
