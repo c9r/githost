@@ -265,9 +265,20 @@ async function built(
   ];
 }
 
-/** Whether a head call failed in a way another try might not: a cut or the engine's 5xx. */
+/**
+ * Whether a head call failed in a way another try might not: the engine's 5xx, or a cut, which the
+ * runtime marks retryable (a Durable Object reset) or names as a lost connection. Anything else
+ * is a bug, which another try would only repeat.
+ */
 function cutHead(e: unknown): boolean {
-  if (!(e instanceof HttpError)) return true;
+  if (!(e instanceof HttpError))
+    return (
+      e instanceof Error &&
+      (Reflect.get(e, "retryable") === true ||
+        /connection|network|disconnected|reset|broken|cut short/i.test(
+          e.message,
+        ))
+    );
   return (
     e.status === 500 ||
     e.status === 502 ||

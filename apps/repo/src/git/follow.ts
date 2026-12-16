@@ -7,10 +7,10 @@
 // and when the pack ended, a few hundred bytes a minute. A follow cut, or silent past
 // FOLLOW_SILENCE_MS, is opened again from the first part not yet seen stored, at most
 // FOLLOW_REOPENS times. An engine that no longer knows the flight is asked no more: R2 is, part by
-// part, at most PART_LOOKS times.
+// part, with each part's own GET, and at most PART_LOOKS GETs of a part not there yet.
 //
 // Bounded by construction (tests/api/budget.ts): per clone, 1 + FOLLOW_REOPENS follow calls, one
-// GET per part (at most PARTS_MAX), and at most PART_LOOKS HEADs, however large the
+// GET per part (at most PARTS_MAX), and at most PART_LOOKS GETs that find nothing, however large the
 // pack or long the build. A part read is streamed, never held: the memory is one part's stream
 // being relayed and the next one's opened.
 //
@@ -19,7 +19,6 @@
 // failed build, the follow lost, or past FOLLOW_CAP_MS. Never a short pack that looks whole.
 import type {
   R2Bucket,
-  R2Object,
   R2ObjectBody,
   ReadableStream as CfReadableStream,
 } from "@cloudflare/workers-types";
@@ -39,7 +38,7 @@ const FOLLOW_REOPENS = FOLLOW_OPENS - 1;
 /** Silence that counts as a cut: the engine says something every 5 s, if only `{}`. */
 export const FOLLOW_SILENCE_MS = 20_000;
 
-/** Between those HEADs. */
+/** Between GETs that found nothing, once the engine forgot the flight. */
 export const LAST_RESORT_EVERY_MS = 3_000;
 
 /** A follow's longest line: an inline pack (at most part 0, 1 MiB) in base64, and its words. */
@@ -53,7 +52,7 @@ export class FollowError extends Error {}
 
 export interface Follow {
   /** The packs bucket: parts are read from it, nothing written. */
-  bucket: Pick<R2Bucket, "get" | "head">;
+  bucket: Pick<R2Bucket, "get">;
   /** The repository's storage key (`r7`): its flights are under `flights/<repo>/`. */
   repo: string;
   plan: FlightPlan;
@@ -110,7 +109,8 @@ async function* follow(f: Follow): AsyncGenerator<Uint8Array, void> {
   let relayed = 0;
   let tail = new Uint8Array(0);
   let reopens = 0;
-  let heads = 0;
+  /** GETs of a part R2 didn't have yet, once the engine forgot the flight. */
+  let misses = 0;
   let events: Lines | "unknown" | "cut" = await opened(f, 0);
   let ahead: { n: number; got: Promise<R2ObjectBody | null> } | undefined;
 
@@ -139,22 +139,25 @@ async function* follow(f: Follow): AsyncGenerator<Uint8Array, void> {
     return eventOf(read.value, stored);
   };
 
-  /** The engine forgot the flight (it restarted): the next part, or its end, from R2 itself. */
+  /**
+   * The engine forgot the flight (an eviction, a restart): R2 itself, the next part's GET as the
+   * look. A part found is the GET the relay makes anyway, kept for it, and its end is in its own
+   * metadata; only a part not there yet counts against PART_LOOKS, each after a wait. So a finished
+   * flight, all of it stored, is relayed whole however many parts are left.
+   */
   const fromR2 = async (): Promise<Event> => {
-    if (heads >= PART_LOOKS)
-      throw new FollowError("the engine no longer has this pack's build");
-    if (heads > 0) await sleep(LAST_RESORT_EVERY_MS);
-    heads++;
-    const head: R2Object | null = await f.bucket.head(key(stored + 1));
-    if (head === null) return { kind: "quiet" };
-    const meta = head.customMetadata ?? {};
-    const total = Number(meta.total);
-    if (meta.total !== undefined && meta.trailer !== undefined)
-      return {
-        kind: "end",
-        end: { total, trailer: meta.trailer, parts: stored + 2 },
-      };
-    return { kind: "stored", n: stored + 1 };
+    const n = stored + 1;
+    const got = await f.bucket.get(key(n));
+    if (got === null) {
+      misses++;
+      if (misses >= PART_LOOKS)
+        throw new FollowError("the engine no longer has this pack's build");
+      await sleep(LAST_RESORT_EVERY_MS);
+      return { kind: "quiet" };
+    }
+    if (ahead === undefined) ahead = { n, got: Promise.resolve(got) };
+    else await got.body.cancel().catch(() => undefined);
+    return { kind: "stored", n };
   };
 
   const apply = (e: Event): Uint8Array | undefined => {
@@ -191,8 +194,13 @@ async function* follow(f: Follow): AsyncGenerator<Uint8Array, void> {
     ahead = { n, got };
   };
 
+  /** The bytes relayed, and the last TRAILER_BYTES of them, copied only from a chunk's end. */
   const counted = (bytes: Uint8Array): void => {
     relayed += bytes.byteLength;
+    if (bytes.byteLength >= TRAILER_BYTES) {
+      tail = bytes.slice(bytes.byteLength - TRAILER_BYTES);
+      return;
+    }
     const joined = new Uint8Array(tail.byteLength + bytes.byteLength);
     joined.set(tail);
     joined.set(bytes, tail.byteLength);
@@ -224,6 +232,18 @@ async function* follow(f: Follow): AsyncGenerator<Uint8Array, void> {
       const got = await part(next);
       if (got === null)
         throw new FollowError(`part ${String(next)} of the pack is missing`);
+      // The last part says the pack's end itself (the engine's put), whatever the follow said.
+      const meta = got.customMetadata ?? {};
+      if (
+        end === undefined &&
+        meta.total !== undefined &&
+        meta.trailer !== undefined
+      )
+        end = {
+          total: Number(meta.total),
+          trailer: meta.trailer,
+          parts: next + 1,
+        };
       prefetch();
       const planned = flightPartSize(f.plan, next);
       if (got.size !== planned) {

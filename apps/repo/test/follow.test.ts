@@ -4,7 +4,7 @@ import { env } from "cloudflare:workers";
 import type { ReadableStream as CfReadableStream } from "@cloudflare/workers-types";
 import { describe, expect, it, onTestFinished } from "vitest";
 import type { FlightPlan } from "@githost/engine/contract";
-import { FOLLOW_OPENS, PART_LOOKS } from "@githost/engine/flights";
+import { FOLLOW_OPENS, PART_LOOKS, PARTS_MAX } from "@githost/engine/flights";
 import { followPack } from "../src/git/follow.ts";
 
 const encoder = new TextEncoder();
@@ -191,7 +191,35 @@ describe("followPack", () => {
         }),
       ),
     ).rejects.toThrow(/no longer has this pack's build/);
-    expect(PART_LOOKS).toBeGreaterThan(3);
+  });
+
+  it("relays a finished flight the engine forgot whole from R2, however many parts are left, within PARTS_MAX + PART_LOOKS GETs", async () => {
+    const f = await stored(8 + 21 * 16, { meta: true });
+    expect(f.parts).toBe(22);
+    let gets = 0;
+    const bucket = {
+      get: (key: string) => {
+        gets++;
+        return env.packs.get(key);
+      },
+    };
+    let opens = 0;
+    const out = await read(
+      followPack({
+        bucket,
+        repo: f.repo,
+        plan: { ...f.plan, count: 22 },
+        sleep: soon,
+        open: async () => {
+          opens++;
+          return opens === 1
+            ? events([{ stored: 0 }, { stored: 1 }], "cut")
+            : "unknown";
+        },
+      }),
+    );
+    expect(out).toEqual(f.pack);
+    expect(gets).toBeLessThanOrEqual(PARTS_MAX + PART_LOOKS);
   });
 
   it("refuses a part shorter than planned, a missing one, a wrong total or trailer, and a failed build", async () => {
