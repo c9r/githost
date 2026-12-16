@@ -24,9 +24,9 @@ agents and repositories; its base role is `none`.
 | `GET /api/orgs/:org/teams/:slug/members?after=&limit=`, `PUT …/members/:login`| members / owners                                                                                                                 | `[{"login"}]`, paged as teams are; members of the org only. `DELETE /api/v3/orgs/:org/teams/:team_slug/memberships/:username` takes one out                                                                                                                                                    |
 | `GET /api/v3/orgs/:org/teams/:team_slug/repos`                                                  | members                                                                                                                          | GitHub's repositories, each with the team's `role_name`                                                                                                                                                                        |
 
-**Deleting a team** isn't in the API yet: an owner does it in the organization's settings. Its members'
-roles through it and its repository grants go with it, and a team made later under the same slug starts
-with none.
+**Deleting a team** is an owner's: `DELETE /api/v3/orgs/:org/teams/:team_slug`, or the organization's
+settings. Its members' roles through it and its repository grants go with it, and a team made later
+under the same slug starts with none.
 
 **When a change of access takes effect.** At once, over the API and git, whether it adds or takes
 away: a collaborator added or removed, a role raised or lowered, a member, a team member, a team or
