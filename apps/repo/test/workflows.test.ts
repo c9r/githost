@@ -1127,6 +1127,11 @@ const HAPPENINGS: readonly (readonly [
     ...each("jobs", "job", WEBHOOK_EVENTS.workflow_job),
     ...each("suites", "suite", WEBHOOK_EVENTS.check_suite),
     ...each("checks", "check", WEBHOOK_EVENTS.check_run),
+    [
+      "provenance.session_attached",
+      "commit",
+      { session: "https://claude.ai/code/session_01Hook", commits: [NEW] },
+    ],
   ];
 })();
 

@@ -151,6 +151,7 @@ an issue, `"issues.labeled"` that one.
 | `workflow_run`, `workflow_job`       | A workflow's run, and each of its jobs: `requested` (a job: `queued`, `waiting`), `in_progress`, `completed`                                                                                                                                                            |
 | `check_suite`, `check_run`, `status` | A commit's checks: a suite's `requested` and `completed`, a check's `created`, `rerequested` and `completed`; a status has no actions                                                                                                                                   |
 | `repository`, `fork`                 | The repository: `edited`, `renamed`, `publicized`, `privatized`, `deleted`; someone forked it                                                                                                                                                                           |
+| `provenance`                         | Ours: a session attached to commits through the API, `session_attached`                                                                                                                                                                                                 |
 
 - **`e`** is the body that webhook carries, as [GitHub documents it](https://docs.github.com/en/webhooks/webhook-events-and-payloads):
   `action`, `sender`, `repository`, and what it's about (`issue`, `pull_request`, `comment`,
@@ -377,8 +378,7 @@ export function register(on) {
   it was due; `sender` is whoever landed `register.ts`, as whom it acts (see "Who it acts as"),
   and whose standing `start` needs.
 - **It runs only while whoever landed `register.ts` can push here.** Nobody acted, so nobody's act
-  vouches for it. Once they can't, its runs are `skipped`, saying who; someone who can push lands the
-  file again.
+  vouches for it. Once they can't, its runs are `skipped`, saying who; someone who can push lands the file again.
 - **It runs at most once each time it's due,** a little after `due_at`. A run githost missed (the
   repository's object was busy, or githost was down) isn't caught up: the hook runs once, and next at
   its next due time.
