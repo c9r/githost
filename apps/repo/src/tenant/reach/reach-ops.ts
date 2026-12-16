@@ -64,6 +64,7 @@ import {
   type LimitedBy,
   type Person,
   type Role,
+  type CappedBy,
   type CountsAs,
   type RoleAnswer,
   type RoleQuery,
@@ -123,6 +124,42 @@ function countsAs(
 }
 
 /**
+ * RoleAnswer.cappedBy: of the principal's chain (`accounts`, the principal first), who holds
+ * `lowest` here where the principal alone would hold more; the furthest up of equals. At most one
+ * read a link.
+ */
+function cappedBy(
+  context: Tenant.Context,
+  repoId: number,
+  accounts: readonly number[],
+  lowest: number,
+): CappedBy | null {
+  const [principal] = accounts;
+  if (principal === undefined || accounts.length < 2) return null;
+  const own = ReachSql.rankOn(context.sql, repoId, principal, {
+    public: false,
+    direct: true,
+  });
+  if (lowest >= own) return null;
+  for (let i = accounts.length - 1; i >= 1; i--) {
+    const id = accounts[i];
+    if (
+      id !== undefined &&
+      ReachSql.chainRankOn(context.sql, repoId, accounts.slice(i), {
+        public: false,
+        direct: true,
+      }) === lowest
+    )
+      return {
+        accountId: id,
+        login: loginOf(context, id),
+        role: ReachSql.roleAt(lowest),
+      };
+  }
+  return null;
+}
+
+/**
  * What a direct grant keeps its holder's writes to: nothing (null) where another source gives write,
  * since grants add.
  */
@@ -166,10 +203,17 @@ async function role(
     );
   const sql = context.sql;
   const accounts = [q.accountId, ...q.chain];
-  const lowest = ReachSql.chainRankOn(sql, q.repoId, accounts, {
-    public: false,
-    direct: true,
-  });
+  // An organization's agent ranks by its grant here, which a person in its chain caps: one with no
+  // person in its chain (none is made so: a person starts every chain) has nothing (rev-authority).
+  const unrooted =
+    accounts.every((id) => isAgentId(id)) &&
+    ReachSql.grantRankOn(sql, q.repoId, q.accountId) !== undefined;
+  const lowest = unrooted
+    ? 0
+    : ReachSql.chainRankOn(sql, q.repoId, accounts, {
+        public: false,
+        direct: true,
+      });
   const refs: GrantScope[] = [];
   const paths: GrantScope[] = [];
   for (const id of accounts) {
@@ -198,6 +242,7 @@ async function role(
     refs,
     paths,
     countsAs: countsAs(context, q.repoId, accounts),
+    cappedBy: cappedBy(context, q.repoId, accounts, lowest),
     grantVersion: home?.version ?? null,
     grant:
       home === null || home.grant === null
@@ -1557,6 +1602,27 @@ async function people(
   const out: Person[] = [];
   for (const k of page) {
     const sources: Source[] = [];
+    // An organization's agent here holds its grant's role, and nothing else gives it one.
+    const granted = ReachSql.grantRankOn(sql, q.repoId, k.accountId);
+    if (granted !== undefined) {
+      if (ReachSql.isShutOut(sql, q.repoId, k.accountId)) {
+        const maker = MadeOps.of(context, k.accountId)?.chain[0];
+        if (administers && maker !== undefined)
+          shutOut.push({ accountId: k.accountId, maker });
+        continue;
+      }
+      const role = ReachSql.roleAt(granted);
+      if (role === null) continue;
+      out.push({
+        accountId: k.accountId,
+        role,
+        sources: [{ kind: "grant", role }],
+        refs: null,
+        paths: null,
+        limitedBy: null,
+      });
+      continue;
+    }
     if (isOwner.has(k.accountId))
       sources.push({ kind: "owner", role: "admin" });
     if (orgOwned && !trimmed) {
@@ -1620,7 +1686,7 @@ async function people(
   const limited = out.map((p): Person => {
     const made = MadeOps.of(context, p.accountId);
     if (made !== undefined)
-      return { ...p, limitedBy: limitOf(sql, q.repoId, made.chain, p.role) };
+      return capped(p, limitOf(sql, q.repoId, made.chain, p.role));
     const ownerId = agentOwners.get(p.accountId);
     if (ownerId === undefined) return p;
     // As GET /reach/role ranks a chain's link: every source, public reach included.
@@ -1629,10 +1695,26 @@ async function people(
       direct: true,
     });
     return rank < ReachSql.rankOf(p.role)
-      ? { ...p, limitedBy: { accountId: ownerId, role: ReachSql.roleAt(rank) } }
+      ? capped(p, { accountId: ownerId, role: ReachSql.roleAt(rank) })
       : p;
   });
   return { people: limited, shutOut, next, trimmed };
+}
+
+/**
+ * The person as it acts here: its role at most what `limit` leaves it, so the list says what GET
+ * /reach/role and a write say (one answer), and who caps it.
+ */
+function capped(p: Person, limit: LimitedBy | null): Person {
+  if (limit === null) return p;
+  return {
+    ...p,
+    role:
+      ReachSql.rankOf(limit.role) < ReachSql.rankOf(p.role)
+        ? limit.role
+        : p.role,
+    limitedBy: limit,
+  };
 }
 
 /**
@@ -1643,7 +1725,7 @@ function limitOf(
   sql: SqlStorage,
   repoId: number,
   chain: readonly number[],
-  role: Role,
+  role: Role | null,
 ): LimitedBy | null {
   const at = (i: number): number =>
     ReachSql.chainRankOn(sql, repoId, chain.slice(i), {

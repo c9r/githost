@@ -385,6 +385,18 @@ async function requireSetGoing(
   });
 }
 
+/** "githost/pd-tryall is capped by githost/sh-sysdog, who has no role here" (RoleAnswer.cappedBy). */
+function cappedWords(subject: CanSubject, capped: Reach.CappedBy): string {
+  return (
+    (subject.login ?? "this agent") +
+    " is capped by " +
+    capped.login +
+    ", who has " +
+    (capped.role === null ? "no role" : "only " + capped.role) +
+    " here"
+  );
+}
+
 /**
  * How long a read may use the owner's Tenant's answer for one caller; a write always asks. The
  * Tenant counts on it to know who may still hold one (tenant/reach/reach-askers-ops.ts).
@@ -1205,7 +1217,26 @@ async function canAs(
       refuse(403, "forbidden", outside.message, undefined, outside.code);
     return notFound(role === null ? undefined : outside);
   }
-  if (role === null) return notFound();
+  const capped = f.reach?.cappedBy ?? null;
+  // An agent its chain leaves nothing here is told who, not that there's no such repository, only
+  // where its grant names this one: it was told of it. Any wider grant (all, or none) would let it
+  // probe for private names its chain can't see (rev-authority), so that stays a 404.
+  if (role === null) {
+    if (
+      capped !== null &&
+      f.grant !== null &&
+      f.grant.repos !== "all" &&
+      f.grant.repos.includes(repo.repoId)
+    )
+      refuse(
+        403,
+        "forbidden",
+        cappedWords(subject, capped),
+        "whoever gives " + capped.login + " a role here unblocks it",
+        "role_required",
+      );
+    return notFound();
+  }
   // Anonymous callers (public repositories) only read.
   if (subject.kind === "anonymous" && !action.endsWith(":read"))
     refuse(401, "unauthenticated", "authentication required");
@@ -1226,7 +1257,8 @@ async function canAs(
     refuse(
       403,
       "forbidden",
-      `${rule.does} needs the ${rule.min} role (you have ${role})`,
+      `${rule.does} needs the ${rule.min} role (you have ${role})` +
+        (capped === null ? "" : ": " + cappedWords(subject, capped)),
       readOnly
         ? "open a pull request or ask an admin for write access"
         : undefined,
