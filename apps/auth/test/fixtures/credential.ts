@@ -451,6 +451,18 @@ const CREDENTIAL_FIXTURES = {
     answer: { agents: [], more: false },
     match: ["agents", "more"],
   } satisfies Fixture<null, Credential.EndingList>,
+  aPersonForgetsAnAgentsEnd: {
+    name: "a person's account forgets an agent whose tokens end at another time",
+    method: "DELETE",
+    route: "/tokens/ending/:id",
+    path: "/tokens/ending/" + String(ACCOUNTS.agent),
+    account: "person",
+    caller: { kind: "service", iss: "auth", purpose: "tree", for: "person" },
+    body: null,
+    status: 204,
+    answer: null,
+    match: [],
+  } satisfies Fixture<null, null>,
   aPersonCarriesAgentsOn: {
     name: "a person signed in carries on agents of their list",
     method: "PUT",
@@ -488,6 +500,7 @@ const CREDENTIAL_FIXTURES = {
     body: {
       agentId: ACCOUNTS.agent,
       login: "octocat/worker",
+      chain: [],
       endsAt: 4_102_444_800_000,
       madeAt: 0,
       usedAt: null,

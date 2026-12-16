@@ -7,9 +7,11 @@ type EndingWake = {
   readonly accountId: number;
   readonly dueAt: number;
   readonly generation: number;
+  /** The end its person's list has for it; null: it isn't in the list. */
+  readonly toldEnd: number | null;
 };
 
-const WAKE_COLUMNS = "accountId, dueAt, generation";
+const WAKE_COLUMNS = "accountId, dueAt, generation, toldEnd";
 
 function selectWake(
   sql: SqlStorage,
@@ -27,29 +29,25 @@ function upsertWake(sql: SqlStorage, wake: EndingWake): void {
   sql.exec(
     "INSERT INTO TokenEndingWake (" +
       WAKE_COLUMNS +
-      ") VALUES (?, ?, ?) ON CONFLICT (accountId) DO UPDATE SET " +
-      "dueAt = excluded.dueAt, generation = excluded.generation",
+      ") VALUES (?, ?, ?, ?) ON CONFLICT (accountId) DO UPDATE SET " +
+      "dueAt = excluded.dueAt, generation = excluded.generation, toldEnd = excluded.toldEnd",
     wake.accountId,
     wake.dueAt,
     wake.generation,
+    wake.toldEnd,
   );
 }
 
 /**
- * When the last of the account's live personal tokens ends; null when one never does, or none is live.
- * At most MAX_LIVE_TOKENS live rows, and the ended ones kept 90 days.
+ * When the account's personal tokens end, the last of them, run out or not; null when one never does,
+ * or all are revoked. At most MAX_LIVE_TOKENS live rows, and the ended ones kept 90 days.
  */
-function selectLastEnd(
-  sql: SqlStorage,
-  accountId: number,
-  now: number,
-): number | null {
+function selectLastEnd(sql: SqlStorage, accountId: number): number | null {
   const row = sql
     .exec<{ lastEnd: number | null; endless: number | null }>(
       "SELECT max(expiresAt) AS lastEnd, sum(expiresAt IS NULL) AS endless FROM Token " +
-        "WHERE accountId = ? AND kind = 'p' AND revokedAt IS NULL AND (expiresAt IS NULL OR expiresAt > ?)",
+        "WHERE accountId = ? AND kind = 'p' AND revokedAt IS NULL",
       accountId,
-      now,
     )
     .one();
   return (row.endless ?? 0) > 0 ? null : row.lastEnd;
@@ -97,12 +95,13 @@ function upsertEnding(sql: SqlStorage, body: Credential.EndingBody): boolean {
   return (
     sql
       .exec(
-        "INSERT INTO EndingAgent (agentId, login, endsAt, warning, madeAt, usedAt, told) VALUES (?, ?, ?, ?, ?, ?, 0) " +
-          "ON CONFLICT (agentId) DO UPDATE SET login = excluded.login, endsAt = excluded.endsAt, " +
+        "INSERT INTO EndingAgent (agentId, login, chain, endsAt, warning, madeAt, usedAt, told) VALUES (?, ?, ?, ?, ?, ?, ?, 0) " +
+          "ON CONFLICT (agentId) DO UPDATE SET login = excluded.login, chain = excluded.chain, endsAt = excluded.endsAt, " +
           "warning = excluded.warning, usedAt = excluded.usedAt, told = 0, refused = NULL " +
           "WHERE endsAt <> excluded.endsAt OR warning <> excluded.warning RETURNING agentId",
         body.agentId,
         body.login,
+        JSON.stringify(body.chain),
         body.endsAt,
         body.warning,
         body.madeAt,
@@ -112,7 +111,7 @@ function upsertEnding(sql: SqlStorage, body: Credential.EndingBody): boolean {
   );
 }
 
-/** Forget an agent whose tokens last longer now. */
+/** Forget an agent: its tokens end at another time now, or never. */
 function deleteEnding(sql: SqlStorage, agentId: number): void {
   sql.exec("DELETE FROM EndingAgent WHERE agentId = ?", agentId);
 }
@@ -125,7 +124,18 @@ type EndingAgentRow = {
   readonly usedAt: number | null;
   readonly until: number | null;
   readonly refused: string | null;
+  readonly madeWith: "revoked" | "gone" | null;
 };
+
+/**
+ * Whether a token of this account's that made the agent, or one above it, or gave one a token, was
+ * revoked since, or is gone (an ended token's row is kept 90 days). What a stolen token made reads so.
+ */
+const MADE_WITH =
+  "(SELECT CASE WHEN sum(t.revokedAt IS NOT NULL) > 0 THEN 'revoked' " +
+  "WHEN sum(t.tokenId IS NULL) > 0 THEN 'gone' END FROM TokenAgent AS a " +
+  "LEFT JOIN Token AS t ON t.tokenId = a.tokenId " +
+  "WHERE a.agentId = e.agentId OR a.agentId IN (SELECT value FROM json_each(e.chain)))";
 
 /** The agents whose tokens end or have ended, soonest first, the never used first in each group. */
 function selectEnding(
@@ -134,8 +144,9 @@ function selectEnding(
 ): readonly Credential.EndingListed[] {
   return sql
     .exec<EndingAgentRow>(
-      "SELECT agentId, login, endsAt, madeAt, usedAt, until, refused FROM EndingAgent " +
-        "ORDER BY endsAt, usedAt IS NOT NULL, login LIMIT ?",
+      "SELECT agentId, login, endsAt, madeAt, usedAt, until, refused, " +
+        MADE_WITH +
+        " AS madeWith FROM EndingAgent AS e ORDER BY endsAt, madeWith IS NULL, usedAt IS NOT NULL, login LIMIT ?",
       limit,
     )
     .toArray();
@@ -154,14 +165,16 @@ function markCarried(sql: SqlStorage, agentId: number, until: number): boolean {
   );
 }
 
-/** The next agents to carry on. */
+/** The next agents to carry on, with ids past `after`, by id. */
 function selectCarried(
   sql: SqlStorage,
+  after: number,
   limit: number,
 ): readonly { readonly agentId: number; readonly until: number }[] {
   return sql
     .exec<{ agentId: number; until: number }>(
-      "SELECT agentId, until FROM EndingAgent WHERE until IS NOT NULL ORDER BY agentId LIMIT ?",
+      "SELECT agentId, until FROM EndingAgent WHERE until IS NOT NULL AND agentId > ? ORDER BY agentId LIMIT ?",
+      after,
       limit,
     )
     .toArray();

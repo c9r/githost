@@ -252,6 +252,8 @@ class AccountDomain extends DurableObject<Env> {
         return await CredentialDomain.putTokensEnd(access, request);
       case "GET /tokens/ending":
         return CredentialDomain.getTokensEnding(access);
+      case "DELETE /tokens/ending/:id":
+        return CredentialDomain.deleteTokensEnding(access, params["id"] ?? "");
       case "PUT /tokens/ending":
         return await CredentialDomain.putTokensEnding(access, request);
       case "POST /tokens/ending":

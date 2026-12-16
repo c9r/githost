@@ -451,6 +451,8 @@ interface CredentialEndingAgent {
 
 /** POST /tokens/ending, at the person an agent answers to: the last of its tokens ends at `endsAt`. */
 interface CredentialEndingBody extends CredentialEndingAgent {
+  /** The agents above it, up to the person, who isn't in it. */
+  readonly chain: readonly number[];
   readonly warning: CredentialEndingWarning;
 }
 
@@ -458,6 +460,11 @@ interface CredentialEndingBody extends CredentialEndingAgent {
 interface CredentialEndingListed extends CredentialEndingAgent {
   readonly until: number | null;
   readonly refused: string | null;
+  /**
+   * A token of this person's that made it, or one above it, or gave one a token, was revoked since, or
+   * is gone: it may be what a stolen token left. Null: none was.
+   */
+  readonly madeWith: "revoked" | "gone" | null;
 }
 
 /** GET /tokens/ending: the agents whose tokens end within a week or have, soonest first. */

@@ -265,6 +265,14 @@ const CREDENTIAL_CASES: Readonly<Record<keyof typeof CredentialF, Case>> = {
     call: (sent) =>
       CALLS["GET /tokens/ending"](CredentialF.theAgentsWhoseTokensEnd, sent),
   },
+  aPersonForgetsAnAgentsEnd: {
+    f: CredentialF.aPersonForgetsAnAgentsEnd,
+    call: (sent) =>
+      CALLS["DELETE /tokens/ending/:id"](
+        CredentialF.aPersonForgetsAnAgentsEnd,
+        sent,
+      ),
+  },
   aPersonCarriesAgentsOn: {
     f: CredentialF.aPersonCarriesAgentsOn,
     call: (sent) =>

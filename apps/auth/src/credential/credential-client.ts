@@ -144,6 +144,21 @@ async function tellEnding(
   });
 }
 
+/** `DELETE /tokens/ending/:id`: the person forgets an agent whose tokens end at another time (auth `tree`). */
+async function forgetEnding(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  agentId: number,
+): Promise<void> {
+  await Client.callAccount(
+    access,
+    ref,
+    "DELETE",
+    "/tokens/ending/" + String(agentId),
+    null,
+  );
+}
+
 /** `PUT /tokens/ending`: carry on these agents of the person's list, the queue does each; signed in. */
 async function carryListed(
   access: Client.AccountAccess,
@@ -304,6 +319,7 @@ export {
   listTokenAgents,
   addTokenAgent,
   tellEnding,
+  forgetEnding,
   carryListed,
   listEnding,
   carryOn,

@@ -732,48 +732,99 @@ describe("carrying an agent on", () => {
     expect(await live(id, token)).toBe(true);
   });
 
-  it("takes one press for the whole list, and keeps one that can't go on, with why", async () => {
+  /** The person's list, as their page reads it. */
+  const listed = async (): Promise<unknown> =>
+    field(
+      (
+        await call(
+          ACCOUNTS.person,
+          await signedIn("person"),
+          "GET",
+          "/tokens/ending",
+        )
+      ).body,
+      "agents",
+    );
+  /** The agent wakes at `now`, and tells its person what its tokens' end calls for. */
+  const wakes = async (id: number, now: number): Promise<void> => {
+    await runInDurableObject(
+      stubOfId(id),
+      async (instance: AccountDomain): Promise<void> => {
+        const context = instance.initContext();
+        if (context === undefined) throw new Error("no account");
+        const held = EndingSql.selectWake(context.sql, id);
+        await EndingOps.wake(context, held?.generation ?? 0, now);
+      },
+    );
+  };
+  const press = async (by: string, agents: readonly number[], until: number) =>
+    (
+      await call(ACCOUNTS.person, by, "PUT", "/tokens/ending", {
+        agents,
+        expiresAt: until,
+      })
+    ).status;
+
+  it("takes one press for the whole list, and no token's", async () => {
     const at = Date.now() + 2 * DAY;
     const { seal } = await makeToken("person", { expires: { kind: "at", at } });
     const ids: number[] = [];
-    for (const name of ["a", "b", "c", "d", "e", "f", "g", "h", "i", "gone"])
+    for (const name of ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"])
       ids.push((await makeAgent(seal, name)).id);
-    for (const agentId of ids)
-      await call(
-        ACCOUNTS.person,
-        await serviceSeal("auth", "tree", { for: ACCOUNTS.person }),
-        "POST",
-        "/tokens/ending",
-        {
-          agentId,
-          login: "org/a" + String(agentId),
-          endsAt: at,
-          madeAt: 0,
-          usedAt: null,
-          warning: "week",
-        },
-      );
-    const gone = ids.at(-1) ?? 0;
+    for (const id of ids) await wakes(id, Date.now());
+    expect(await listed()).toHaveLength(ids.length);
     const session = await signedIn("person");
+    // Revoked since: nothing to carry on, so it leaves the list.
+    const gone = ids.at(-1) ?? 0;
     expect((await call(gone, session, "POST", "/revoke")).status).toBe(200);
-    const press = (by: string) =>
-      call(ACCOUNTS.person, by, "PUT", "/tokens/ending", {
-        agents: ids,
-        expiresAt: at + 90 * DAY,
-      });
     const { token } = await fullToken();
-    expect((await press(await sealFor(ACCOUNTS.person, token))).status).toBe(
-      403,
-    );
-    expect((await press(session)).status).toBe(202);
+    const full = await sealFor(ACCOUNTS.person, token);
+    expect(await press(full, ids, at + 90 * DAY)).toBe(403);
+    expect(await press(session, ids, at + 90 * DAY)).toBe(202);
     for (let i = 0; i < 4; i++)
       await runDurableObjectAlarm(stubOfId(ACCOUNTS.person));
-    const left = await call(ACCOUNTS.person, session, "GET", "/tokens/ending");
-    expect(left.body).toMatchObject({
-      agents: [{ agentId: gone, until: null }],
-      more: false,
-    });
-    expect(text(left.body, "agents", "0", "refused")).toContain("revoked");
+    expect(await listed()).toEqual([]);
+  });
+
+  it("forgets an agent that's given a token that lasts longer", async () => {
+    const at = Date.now() + 2 * DAY;
+    const { seal } = await makeToken("person", { expires: { kind: "at", at } });
+    const { id } = await makeAgent(seal, "worker");
+    await wakes(id, Date.now());
+    expect(await listed()).toMatchObject([{ agentId: id, madeWith: null }]);
+    const session = await signedIn("person");
+    expect((await call(id, session, "POST", "/tokens/replace")).status).toBe(
+      201,
+    );
+    await wakes(id, Date.now());
+    expect(await listed()).toEqual([]);
+  });
+
+  it("marks what a token revoked since made, and what those agents made, and puts it first", async () => {
+    const at = Date.now() + 2 * DAY;
+    const ends = { expires: { kind: "at", at } };
+    const kept = await makeToken("person", ends);
+    const stolen = await makeToken("person", ends);
+    const mine = await makeAgent(kept.seal, "a-mine");
+    const theirs = await makeAgent(stolen.seal, "theirs");
+    const child = await makeAgent(
+      await sealFor(theirs.id, theirs.token),
+      "theirs-too",
+    );
+    for (const { id } of [mine, theirs, child]) await wakes(id, Date.now());
+    const revoked = await call(
+      ACCOUNTS.person,
+      await signedIn("person"),
+      "DELETE",
+      "/tokens/" + stolen.tokenId,
+    );
+    expect(revoked.status).toBe(204);
+    expect(await listed()).toMatchObject([
+      // Among the marked, by login.
+      { agentId: child.id, madeWith: "revoked" },
+      { agentId: theirs.id, madeWith: "revoked" },
+      { agentId: mine.id, madeWith: null },
+    ]);
   });
 
   it("is refused to every token, a session one opened, the agent and a stranger", async () => {

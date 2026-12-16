@@ -51,11 +51,11 @@ const CARRY_PAGE = 8;
 /** A carry's subrequests at most: a call to each agent's Account. */
 const CARRY_COST = CARRY_PAGE;
 
-/** After an agent's Account didn't answer, the rest are tried again this much later. */
+/** Agents whose Accounts didn't answer are asked again this much later, after the rest. */
 const CARRY_RETRY_MS = 30_000;
 
-/** A wake's subrequests at most: telling the person's Account. */
-const WAKE_COST = 1;
+/** A wake's subrequests at most: the person's Account forgets the old end, and hears the new one. */
+const WAKE_COST = 2;
 
 /** When the next warning about tokens that end at `end` is due; null when none is left. */
 function nextWarning(end: number, now: number): number | null {
@@ -73,6 +73,7 @@ function wakeAt(context: Account.Context, dueAt: number, now: number): void {
     accountId: entity.accountId,
     dueAt,
     generation,
+    toldEnd: held?.toldEnd ?? null,
   });
   QueueSql.enqueue(
     sql,
@@ -81,12 +82,21 @@ function wakeAt(context: Account.Context, dueAt: number, now: number): void {
   );
 }
 
-/** Schedule the next warning about an agent's tokens as they now stand, after any change to them. */
+/**
+ * Schedule what an agent's tokens as they now stand call for, after any change to them: the next
+ * warning, or at once, telling its person that the end in their list isn't so any more.
+ */
 function schedule(context: Account.Context, now: number): void {
   const { sql, entity } = context;
   if (entity.type !== "Bot") return;
-  const end = EndingSql.selectLastEnd(sql, entity.accountId, now);
-  const due = end === null ? null : nextWarning(end, now);
+  const end = EndingSql.selectLastEnd(sql, entity.accountId);
+  const told = EndingSql.selectWake(sql, entity.accountId)?.toldEnd ?? null;
+  const due =
+    told !== null && told !== end
+      ? now
+      : end === null
+        ? null
+        : nextWarning(end, now);
   if (due !== null) wakeAt(context, due, now);
 }
 
@@ -95,16 +105,20 @@ const personOf = (context: Account.Context, agent: Account.BotDef): number =>
   AgentsSql.selectTree(context.sql, agent.accountId)?.chain.at(-1) ??
   agent.ownerId;
 
-/** auth's own claim at that person's Account. */
-async function personAccess(
+/**
+ * auth's own claim acting for that person: `tree` for what it records at their Account, `carry` at an
+ * agent's for what they pressed, signed in, which no other claim may say.
+ */
+async function ownAccess(
   { env }: Account.Context,
+  purpose: "tree" | "carry",
   personId: number,
 ): Promise<Client.AccountAccess> {
   return {
     AccountDomain: env.AccountDomain,
     token: await signService({
       keys: env.SERVICE_KEYS,
-      purpose: "tree",
+      purpose,
       aud: ["auth"],
       acting: { for: personId },
       rid: crypto.randomUUID(),
@@ -113,8 +127,9 @@ async function personAccess(
 }
 
 /**
- * The wake: when the agent's last token ends within a week and it would be paused then, its person's
- * Account is told (1). A call that fails is made again later, until the token has ended. Never throws.
+ * The wake. An end its person's list has that isn't so any more is taken out of it (1). Then, when the
+ * agent's last token ends within a week and it would be paused, they're told (1). A call that fails is
+ * made again later. Never throws.
  */
 async function wake(
   context: Account.Context,
@@ -122,41 +137,60 @@ async function wake(
   now: number,
 ): Promise<void> {
   const { sql, entity } = context;
-  if (EndingSql.selectWake(sql, entity.accountId)?.generation !== generation)
-    return;
+  const held = EndingSql.selectWake(sql, entity.accountId);
+  if (held?.generation !== generation) return;
   if (
     entity.type !== "Bot" ||
     entity.revokedAt !== null ||
     entity.retiredAt !== null
   )
     return;
-  const end = EndingSql.selectLastEnd(sql, entity.accountId, now);
-  if (end === null) return;
-  const passed = WARNINGS.filter(({ before }) => now >= end - before).at(-1);
-  if (
+  const end = EndingSql.selectLastEnd(sql, entity.accountId);
+  const person = { accountId: personOf(context, entity) };
+  const passed =
+    end === null || end <= now
+      ? undefined
+      : WARNINGS.filter(({ before }) => now >= end - before).at(-1);
+  const saysEnd =
     passed !== undefined &&
     SessionSql.selectOpen(sql, entity.accountId) === undefined &&
-    StopOps.factOf(context) === null
-  ) {
-    const personId = personOf(context, entity);
-    try {
+    StopOps.factOf(context) === null;
+  /** What the person's list has for it now, kept with the wake as it stands after the call. */
+  const told = (toldEnd: number | null): void => {
+    const wake = EndingSql.selectWake(sql, entity.accountId);
+    if (wake !== undefined) EndingSql.upsertWake(sql, { ...wake, toldEnd });
+  };
+  try {
+    if (held.toldEnd !== null && held.toldEnd !== end) {
+      await CredentialClient.forgetEnding(
+        await ownAccess(context, "tree", person.accountId),
+        person,
+        entity.accountId,
+      );
+      told(null);
+    }
+    if (end !== null && passed !== undefined && saysEnd) {
       await CredentialClient.tellEnding(
-        await personAccess(context, personId),
-        { accountId: personId },
+        await ownAccess(context, "tree", person.accountId),
+        person,
         {
           agentId: entity.accountId,
           login: entity.login,
+          chain: (
+            AgentsSql.selectTree(sql, entity.accountId)?.chain ?? []
+          ).filter((id) => id !== person.accountId),
           endsAt: end,
           madeAt: entity.createdAt,
           usedAt: EndingSql.selectLastUsed(sql, entity.accountId, now),
           warning: passed.warning,
         },
       );
-    } catch (error) {
-      console.error("tokens ending: the person wasn't told", personId, error);
-      wakeAt(context, now + RETRY_MS, now);
-      return;
+      told(end);
     }
+  } catch (error) {
+    console.error("tokens ending: the person wasn't told", person, error);
+    wakeAt(context, now + RETRY_MS, now);
+    return;
   }
   schedule(context, now);
 }
@@ -245,10 +279,14 @@ function requireWithinAYear(expiresAt: number, now: number): void {
     });
 }
 
-function queueCarry(context: Account.Context, scheduled: number): void {
+function queueCarry(
+  context: Account.Context,
+  after: number,
+  scheduled: number,
+): void {
   QueueSql.enqueue(
     context.sql,
-    { type: "credential/carry" },
+    { type: "credential/carry", after },
     { priority: Queue.PRIORITY_FOREGROUND, scheduled },
   );
 }
@@ -267,24 +305,26 @@ function carryListed(
   requireWithinAYear(expiresAt, now);
   const { sql, storage } = context;
   storage.transactionSync(() => {
-    const waiting = EndingSql.selectCarried(sql, 1).length > 0;
+    const waiting = EndingSql.selectCarried(sql, 0, 1).length > 0;
     const marked = agents.filter((id) =>
       EndingSql.markCarried(sql, id, expiresAt),
     );
-    if (marked.length > 0 && !waiting) queueCarry(context, now);
+    if (marked.length > 0 && !waiting) queueCarry(context, 0, now);
   });
 }
 
 /**
- * Carry on the next CARRY_PAGE of the agents pressed for (1 each, and what each asks). One whose
- * Account refuses keeps its place in the list, with what it said. One that doesn't answer is asked
- * again later. Never throws.
+ * Carry on the next CARRY_PAGE of the agents pressed for, with ids past `after` (1 each). One whose
+ * Account refuses keeps its place in the list, with what it said; one with nothing to carry on leaves
+ * it. One that doesn't answer is passed, and asked again after the rest. Never throws.
  */
-async function carryStep(context: Account.Context): Promise<void> {
+async function carryStep(
+  context: Account.Context,
+  after: number,
+): Promise<void> {
   const { sql, entity } = context;
-  const page = EndingSql.selectCarried(sql, CARRY_PAGE);
-  if (page.length === 0) return;
-  const access = await personAccess(context, entity.accountId);
+  const page = EndingSql.selectCarried(sql, after, CARRY_PAGE);
+  const access = await ownAccess(context, "carry", entity.accountId);
   for (const { agentId, until } of page) {
     try {
       await CredentialClient.carryOn(
@@ -294,16 +334,18 @@ async function carryStep(context: Account.Context): Promise<void> {
       );
       EndingSql.deleteEnding(sql, agentId);
     } catch (error) {
-      if (!(error instanceof HttpError) || error.status >= 500) {
+      if (!(error instanceof HttpError) || error.status >= 500)
         console.error("carry on: an agent didn't answer", agentId, error);
-        queueCarry(context, Date.now() + CARRY_RETRY_MS);
-        return;
-      }
-      EndingSql.markRefused(sql, agentId, error.message);
+      else if (error.status === 409) EndingSql.deleteEnding(sql, agentId);
+      else EndingSql.markRefused(sql, agentId, error.message);
     }
   }
-  if (EndingSql.selectCarried(sql, 1).length > 0)
-    queueCarry(context, Date.now());
+  const last = page.at(-1)?.agentId ?? after;
+  if (EndingSql.selectCarried(sql, last, 1).length > 0)
+    queueCarry(context, last, Date.now());
+  // Those that didn't answer, and any pressed for behind the cursor meanwhile.
+  else if (EndingSql.selectCarried(sql, 0, 1).length > 0)
+    queueCarry(context, 0, Date.now() + CARRY_RETRY_MS);
 }
 
 /**

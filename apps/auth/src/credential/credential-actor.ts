@@ -30,6 +30,8 @@ interface CredentialEndingNoticeMessage {
 /** A person's press to carry agents on: the next of them (ending-ops.ts carryStep). */
 interface CredentialCarryMessage {
   readonly type: "credential/carry";
+  /** The last agent this pass asked. */
+  readonly after: number;
 }
 
 type CredentialMessage =
@@ -72,7 +74,7 @@ async function receiveCredentialMessage(
       CredentialOps.retain(context, message.generation, now);
       return;
     case "credential/carry":
-      await EndingOps.carryStep(context);
+      await EndingOps.carryStep(context, message.after);
       return;
     case "credential/ending":
       await EndingOps.wake(context, message.generation, now);
