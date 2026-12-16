@@ -156,7 +156,9 @@ export interface CollabRepo {
   olga: Principal;
   /** The working clone. */
   work: string;
-  /** `/api/repos/<R><path>`. */
+  /** The repository's admin (it can set protection, which the site administrator can't on acceptance's repositories). */
+  keeper: Principal;
+  /** `/api/v3/repos/acceptance/<R><path>`. */
   api: (path: string) => string;
   /** The first pull request's number. */
   n1: number;

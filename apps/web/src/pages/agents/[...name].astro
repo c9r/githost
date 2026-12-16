@@ -188,6 +188,13 @@ if (Astro.request.method === "POST") {
     return Astro.redirect(`${here}?${new URLSearchParams({ failed: `That didn't work: ${e.message}.` })}`, 303);
   }
 }
+// A session moment in the stream, plainly (githost/stream-ux words it on the page it draws).
+const momentWords = (moment: string, why: string | null): string =>
+  moment === "started" ? "Started a session"
+  : moment === "resumed" ? "Back at work"
+  : moment === "waiting" ? "Waiting on its owner's Claude limit"
+  : moment === "failed" ? (why === "start" ? "Couldn't start" : why === "wake-refused" ? "Its runner wouldn't wake it" : "A turn failed")
+  : why === "stopped" ? "Stopped" : why === "budget" ? "Out of budget" : why === "runner-lost" ? "Its runner was lost" : why === "renewed" ? "Ended for a fresh session" : why === "retired" ? "Retired" : why === "revoked" ? "Revoked" : "Its session ended";
 const tabParam = Astro.url.searchParams.get("tab");
 const tab: ProfileTab = tabParam === "repositories" || tabParam === "activity" || (tabParam === "sessions" && isAgent) ? tabParam : "overview";
 const note = flash(Astro.url);
@@ -375,6 +382,42 @@ const haltRunner = live === undefined ? null : (() => {
           {noteRefused !== null && <Flash variant="danger" title="Not sent." focus>{noteRefused.why}</Flash>}
           <NoteBox to={login} short={short} action={here} draft={noteRefused?.text ?? ""} />
         </>
+      )}
+      {a !== null && a.stream !== null && a.stream.entries.length > 0 && (
+        <section aria-labelledby="stream-h" class="pf-sec">
+          <div class="pf-head"><h2 id="stream-h">Stream</h2>{a.stream.unheard > 0 && <span class="pf-sub">{a.stream.unheard === 1 ? "1 note" : `${a.stream.unheard} notes`} not heard yet</span>}</div>
+          <ol class="sheet sheet-rows st-list ink-links">
+            {a.stream.entries.map((e) => (
+              <li class="st-row">
+                {e.kind === "note" ? (
+                  <>
+                    <span class="st-what"><b>{e.from === me?.name ? "You" : e.from}</b> to {short}</span>
+                    <p class="st-text">{e.text}</p>
+                    <span class="st-meta"><Time at={e.at} /> · {e.heard === null ? <span class="st-unheard">not heard yet</span> : <>heard {e.heard.session !== null ? <a href={sessionPath(login, e.heard.session)}>in its session</a> : null} <Time at={e.heard.at} /></>}</span>
+                  </>
+                ) : e.kind === "said" ? (
+                  <>
+                    <span class="st-what"><b>{short}</b> to {e.to === me?.name ? "you" : e.to}</span>
+                    <p class="st-text">{e.text}</p>
+                    <span class="st-meta"><Time at={e.at} /></span>
+                  </>
+                ) : e.kind === "status" ? (
+                  <>
+                    <span class="st-what"><b>{short}</b> is on{e.issue !== null && <> <a href={"number" in e.issue ? issuePath(e.issue.repo, e.issue.number) : issueFilePath(e.issue.repo, e.issue.path)}>{"number" in e.issue ? `${e.issue.repo}#${e.issue.number}` : `${e.issue.repo}/${e.issue.path}`}</a></>}</span>
+                    <p class="st-text">{e.text}</p>
+                    <span class="st-meta"><Time at={e.at} /></span>
+                  </>
+                ) : (
+                  <>
+                    <span class="st-what"><a href={sessionPath(login, e.session)}>{momentWords(e.moment, e.why)}</a></span>
+                    {e.detail !== null && <p class="st-text muted">{e.detail}</p>}
+                    <span class="st-meta"><Time at={e.at} /></span>
+                  </>
+                )}
+              </li>
+            ))}
+          </ol>
+        </section>
       )}
       <section aria-labelledby="work-h" class="pf-sec">
         <div class="pf-head"><h2 id="work-h">Recent work</h2>{counts.size > 0 && <span class="pf-sub">in {who}'s latest {events.length === 1 ? "event" : `${events.length} events`}</span>}</div>
@@ -679,6 +722,13 @@ const haltRunner = live === undefined ? null : (() => {
   .halt-at { display: flex; flex-direction: column; gap: var(--space-3); }
   .pf { display: flex; flex-direction: column; gap: var(--space-6); }
   .pf-sec { display: flex; flex-direction: column; gap: var(--space-3); }
+  /* The stream, plainly, until githost/stream-ux draws it (program#384). */
+  .st-list { list-style: none; margin: 0; padding: 0; }
+  .st-row { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-3) var(--card-pad); font-size: var(--text-sm); min-width: 0; }
+  .st-row + .st-row { border-top: 1px solid var(--border-muted); }
+  .st-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; line-clamp: 6; overflow: hidden; }
+  .st-meta { font-size: var(--text-meta); color: var(--fg-muted); }
+  .st-unheard { color: var(--fg-default); font-weight: var(--fw-medium); }
   .pf-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
   .pf-head h2 { margin: 0; font-size: var(--text-md); }
   /* The live feed's island has no box, so section-head.css can't see the sheet after the head. */

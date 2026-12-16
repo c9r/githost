@@ -8,10 +8,6 @@ import type { Delivery } from "./hookserver.ts";
 import type { Helpers } from "./types.ts";
 import { NOTIFIED_MS } from "./waits.ts";
 
-interface User {
-  name: string;
-  token: string;
-}
 interface Author {
   login: string;
   type: string;
@@ -76,7 +72,7 @@ const peek = (d: Delivery): Partial<CommentHook> | null => d.payload;
 
 export async function run(t: Helpers) {
   const expect: Helpers["expect"] = t.expect;
-  const { check, eq, ok, git, tmp, bearer, R } = t;
+  const { check, eq, ok, git, tmp, bearer, mk, remote, R } = t;
   const as = (u: { token: string }) => ({ auth: bearer(u) });
   const poll = async <T>(
     f: () => Promise<T>,
@@ -97,33 +93,24 @@ export async function run(t: Helpers) {
     }
   };
   // An org with a team of two; a member off the team; a writer outside the org.
-  const own = await ok<User>("POST", "/api/users", {
-    body: { login: `cv-own-${R}` },
-  });
-  const tm1 = await ok<User>("POST", "/api/users", {
-    body: { login: `cv-tm1-${R}` },
-  });
-  const tm2 = await ok<User>("POST", "/api/users", {
-    body: { login: `cv-tm2-${R}` },
-  });
-  const mem = await ok<User>("POST", "/api/users", {
-    body: { login: `cv-mem-${R}` },
-  });
-  const out = await ok<User>("POST", "/api/users", {
-    body: { login: `cv-out-${R}` },
-  });
+  const own = await mk("cv-own", "user");
+  const tm1 = await mk("cv-tm1", "user");
+  const tm2 = await mk("cv-tm2", "user");
+  const mem = await mk("cv-mem", "user");
+  const out = await mk("cv-out", "user");
   const org = `cv-org-${R}`;
   await ok("POST", "/api/orgs", {
     ...as(own),
     body: { login: org, baseRole: "read" },
   });
   for (const u of [tm1, tm2, mem]) {
-    await ok("PUT", `/api/orgs/${org}/members/${u.name}`, {
+    await ok("PUT", `/api/v3/orgs/${org}/memberships/${u.name}`, {
       ...as(own),
       body: { role: "member" },
     });
+    // Accepting an invitation takes the person's session, not a token.
     await ok("PATCH", `/api/v3/user/memberships/orgs/${org}`, {
-      ...as(u),
+      auth: `Bearer ${u.session}`,
       body: { state: "active" },
     });
   }
@@ -137,17 +124,19 @@ export async function run(t: Helpers) {
       `/api/v3/orgs/${org}/teams/docs/memberships/${u.name}`,
       as(own),
     );
-  const made = await ok<{ url: string }>("POST", "/api/repos", {
+  await ok("POST", `/api/v3/orgs/${org}/repos`, {
     ...as(own),
-    body: { owner: org, name: "conv" },
+    body: { name: "conv", private: true },
   });
   const V = `/api/v3/repos/${org}/conv`;
-  const inv = await ok<{ id: number }>(
-    "PUT",
-    `${V}/collaborators/${out.name}`,
-    { ...as(own), body: { permission: "push" } },
-  );
-  await ok("PATCH", `/api/v3/user/repository_invitations/${inv.id}`, as(out));
+  // Grants come from the administrator: how an invitation is answered is another suite's.
+  const grant = (login: string, role: string) =>
+    ok(
+      "PUT",
+      `/api/admin/repos/${encodeURIComponent(`${org}/conv`)}/grants/${encodeURIComponent(login)}`,
+      { body: { role } },
+    );
+  await grant(out.name, "write");
 
   const inbox = (u: { token: string }) =>
     ok<Thread[]>("GET", "/api/v3/notifications?all=true", as(u));
@@ -362,11 +351,11 @@ export async function run(t: Helpers) {
         writeFileSync(join(work, "a.txt"), "one\ntwo\n");
         await git(work, "add", ".");
         await git(work, "commit", "-qm", "one");
-        const remote = `http://${own.name}:${encodeURIComponent(own.token)}@127.0.0.1:${new URL(made.url).port}${new URL(made.url).pathname}`;
-        await git(work, "push", "-q", remote, "HEAD:refs/heads/main");
+        const ownRemote = remote(`${org}/conv`, own);
+        await git(work, "push", "-q", ownRemote, "HEAD:refs/heads/main");
         writeFileSync(join(work, "a.txt"), "one\nTWO\n");
         await git(work, "commit", "-qam", "two");
-        await git(work, "push", "-q", remote, "HEAD:refs/heads/topic");
+        await git(work, "push", "-q", ownRemote, "HEAD:refs/heads/topic");
         pr = await ok<Pull>("POST", `${V}/pulls`, {
           ...as(own),
           body: {
@@ -463,55 +452,17 @@ export async function run(t: Helpers) {
     "conversation: a Bot's comments, reviews and review comments name its owner (user.agent_owner); people's don't",
     async () => {
       const botName = `cv-tm1bot-${R}`;
-      const { login: botLogin } = await ok<{ login: string }>(
+      const made = await ok<{ login: string; token: string }>(
         "POST",
         "/api/v3/user/agents",
-        { ...as(tm1), body: { login: botName } },
+        { ...as(tm1), body: { name: botName } },
       );
+      const botLogin = made.login;
       eq(botLogin, `${tm1.name}/${botName}`, "the agent's full login");
-      // Invited (tm1 owns it, not the inviter or the org); tm1 accepts for it.
-      const inv = await ok<{ id: number }>(
-        "PUT",
-        `${V}/collaborators/${encodeURIComponent(botLogin)}`,
-        { ...as(own), body: { permission: "push" } },
-      );
-      await ok(
-        "PATCH",
-        `/api/v3/users/${encodeURIComponent(botLogin)}/repository_invitations/${inv.id}`,
-        as(tm1),
-      );
-      // tm1 writes too: an agent does at most what its person can (V2), and the bot pushes below.
-      // 201 with the invitation to accept, or 204 (no body: null) when added at once.
-      const inv1 = await ok<{ id: number } | null>(
-        "PUT",
-        `${V}/collaborators/${tm1.name}`,
-        { ...as(own), body: { permission: "push" } },
-      );
-      if (inv1 !== null)
-        await ok(
-          "PATCH",
-          `/api/v3/user/repository_invitations/${inv1.id}`,
-          as(tm1),
-        );
-      const minted = await ok<{ token: string }>(
-        "POST",
-        `/api/v3/users/${encodeURIComponent(botLogin)}/tokens`,
-        {
-          ...as(tm1),
-          body: {
-            name: "cv",
-            permissions: {
-              contents: "write",
-              pull_requests: "write",
-              issues: "write",
-              metadata: "read",
-            },
-            repositories: [`${org}/conv`],
-            expires_at: null,
-          },
-        },
-      );
-      const bot = { name: botLogin, token: minted.token };
+      // An agent does at most what its person can (V2): both write.
+      await grant(botLogin, "write");
+      await grant(tm1.name, "write");
+      const bot = { name: botLogin, token: made.token };
       // agent_owner is {login, type}: tm1 is a person.
       const O = { login: tm1.name, type: "User" };
       const c = await ok<Comment>("POST", `${V}/issues/${pr.number}/comments`, {
@@ -609,12 +560,11 @@ export async function run(t: Helpers) {
       writeFileSync(join(work, "b.txt"), "from the bot\n");
       await git(work, "add", ".");
       await git(work, "commit", "-qm", "bot change");
-      const u = new URL(made.url);
       await git(
         work,
         "push",
         "-q",
-        `http://${botName}:${encodeURIComponent(bot.token)}@127.0.0.1:${u.port}${u.pathname}`,
+        remote(`${org}/conv`, bot),
         "HEAD:refs/for/main%topic=bot-change",
       );
       const pulls = await ok<Pull[]>(

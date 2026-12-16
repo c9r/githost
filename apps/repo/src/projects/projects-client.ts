@@ -31,6 +31,42 @@ async function callProject(
   return response;
 }
 
+/**
+ * An item write's answer: what it changed, or, when githost's web's `expect` found the item changed
+ * meanwhile, the item as it is now (the Domain's 409 `conflict`). Without `expect` it's always `changed`.
+ */
+type ItemWrite =
+  | { readonly changed: Projects.ChangedItem }
+  | { readonly conflict: Projects.FramedItem };
+
+async function writeItem(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  method: Method,
+  path: string,
+  body: Projects.ItemPatch | Projects.ItemMove,
+): Promise<ItemWrite> {
+  const stub = access.ProjectDomain.getByName(Projects.projectName(projectId));
+  const response = await fetchDomain(stub, "https://project.local" + path, {
+    method,
+    headers: {
+      ...formatAuthorization(access.token),
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  if (response.status === 409)
+    return { conflict: await response.json<Projects.FramedItem>() };
+  if (!response.ok) throw await fromHttpErrorResponse(response);
+  return { changed: await response.json<Projects.ChangedItem>() };
+}
+
+/** A write sent without `expect` (GitHub's shapes): always changed; a conflict is a bug. */
+function changed(w: ItemWrite): Projects.ChangedItem {
+  if ("changed" in w) return w.changed;
+  throw new Error("projects: a conflict on a write without expect");
+}
+
 /** `POST /` (the owner's Tenant, under repo's `projects` seal). */
 async function createProject(
   access: Projects.ProjectAccess,
@@ -190,27 +226,29 @@ async function patchItem(
   projectId: number,
   itemId: number,
   p: Projects.ItemPatch,
-): Promise<Projects.FramedItem> {
-  return (
-    await callProject(access, projectId, "PATCH", "/items/" + seg(itemId), p)
-  ).json<Projects.FramedItem>();
+): Promise<ItemWrite> {
+  return await writeItem(
+    access,
+    projectId,
+    "PATCH",
+    "/items/" + seg(itemId),
+    p,
+  );
 }
 
 async function moveItem(
   access: Projects.ProjectAccess,
   projectId: number,
   itemId: number,
-  after: number | undefined,
-): Promise<Projects.FramedItem> {
-  return (
-    await callProject(
-      access,
-      projectId,
-      "PUT",
-      "/items/" + seg(itemId) + "/position",
-      { after: after ?? null },
-    )
-  ).json<Projects.FramedItem>();
+  move: Projects.ItemMove,
+): Promise<ItemWrite> {
+  return await writeItem(
+    access,
+    projectId,
+    "PUT",
+    "/items/" + seg(itemId) + "/position",
+    move,
+  );
 }
 
 async function deleteItem(
@@ -223,9 +261,11 @@ async function deleteItem(
   ).text();
 }
 
+export type { ItemWrite };
 export {
   addDraft,
   addItem,
+  changed,
   createField,
   createProject as create,
   deleteField,
