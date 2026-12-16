@@ -186,7 +186,7 @@ export const area: Area = {
       main: "apps/gateway/src/ci/store.ts:3461",
       check:
         "A job's GITHUB_TOKEN writes only while its job is its run's current attempt and neither job nor run has completed.",
-      system: "apps/repo/src/ci/ci-runs-sql.ts:564",
+      system: "apps/repo/src/ci/ci-runs-sql.ts:583",
       anchor: "function jobLive(",
       status: "same",
       how: "",
@@ -380,7 +380,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1706",
       check:
         "Resolving a thread or applying a suggestion on a locked conversation is refused below the locked-conversation role.",
-      system: "apps/repo/src/pulls/pulls-ops.ts:1951",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1956",
       anchor: 'forbidden("this conversation is locked");',
       status: "same",
       how: "",
@@ -440,7 +440,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1381",
       check:
         "A pull's approvers are capped at MAX_REVIEWERS, and a review names the current head.",
-      system: "apps/repo/src/pulls/pulls-ops.ts:1528",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1533",
       anchor: "PullsSql.verdictsFull(sql, number, acting.actor.accountId)",
       status: "different",
       how: "The cap is the same: a new verdict-giver past MAX_VERDICTS is refused (422) and told to comment. A review naming an older head is kept, as GitHub keeps it, and counts at that head's revision, so it never decides the current one (collab-lead's call).",
@@ -5133,7 +5133,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1372",
       check:
         "A verdict (approve/request changes) is refused (422) when the reviewer is the pull's author OR a Bot the author owns or whose chain includes the author (canDecide/isAuthorish), on every review path including pending submit.",
-      system: "apps/repo/src/pulls/pulls-ops.ts:1522",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1527",
       anchor:
         'if (state !== "COMMENTED" && authorish(acting, authorOf(issue, row)))',
       status: "different",
@@ -5168,7 +5168,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1408",
       check:
         "At most MAX_REVIEWERS (100) distinct people approve or request changes on one pull; a new verdict-giver past it is refused (422) so the gate never leaves a verdict unread.",
-      system: "apps/repo/src/merge/merge-gate.ts:257",
+      system: "apps/repo/src/merge/merge-gate.ts:278",
       anchor: "if (input.verdictsCut)",
       status: "different",
       how: "System accepts the verdict but the gate, reading a capped number of verdicts, adds an unbypassable-by-review 'too many reviews' blocker when verdicts are cut (verdictsCut), so the merge fails closed rather than ignoring a verdict: as strong for the merge decision.",
@@ -5193,7 +5193,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1539",
       check:
         "Only APPROVED or CHANGES_REQUESTED reviews can be dismissed (422 otherwise).",
-      system: "apps/repo/src/pulls/pulls-ops.ts:1908",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1913",
       anchor: 'invalid("only approvals and change requests can be dismissed");',
       status: "same",
       how: "",
@@ -5205,7 +5205,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1514",
       check:
         "PUT /pulls/:n/reviews/:id edits a submitted review only for its author (403); a pending one only for its owner (pendingReview by actor).",
-      system: "apps/repo/src/pulls/pulls-ops.ts:1863",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1868",
       anchor: 'forbidden("only the review\'s author can edit it");',
       status: "same",
       how: "",
@@ -5229,7 +5229,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/pending.ts:194",
       check:
         "A pending review holds at most MAX_PENDING_COMMENTS (100) comments, at start (pending.ts:261) and on each add.",
-      system: "apps/repo/src/pulls/pulls-ops.ts:1668",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1673",
       anchor:
         "PullsSql.selectPendingCommentIds(context.sql, p.reviewId).length >=",
       status: "same",
@@ -5264,7 +5264,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/pulls/store.ts:431",
       check: "The pull's author cannot be requested as a reviewer (422).",
-      system: "apps/repo/src/pulls/pulls-ops.ts:1028",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1033",
       anchor:
         'invalid("review cannot be requested from the pull request\'s author");',
       status: "same",
@@ -5277,7 +5277,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:443",
       check:
         "A pull holds at most MAX_REVIEW_REQUESTS (100) requested reviewers (422 past it); a request names at most 100 logins of ≤100 chars (strList, issues/http.ts:282).",
-      system: "apps/repo/src/pulls/pulls-ops.ts:1070",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1075",
       anchor:
         "PullsSql.countReviewers(sql, change.number) > Pulls.MAX_REQUESTED",
       status: "same",
@@ -5388,7 +5388,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1057",
       check:
         "PATCH/DELETE /pulls/comments/:id on a submitted review comment: only its author or pulls:triage (403).",
-      system: "apps/repo/src/pulls/pulls-ops.ts:2104",
+      system: "apps/repo/src/pulls/pulls-ops.ts:2109",
       anchor:
         'forbidden("only the comment\'s author or someone with triage access");',
       status: "same",
@@ -5401,7 +5401,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1081",
       check:
         "Reactions on /pulls/comments/:id require the id to be an existing review (line) comment (404 otherwise).",
-      system: "apps/repo/src/pulls/pulls-ops.ts:1985",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1990",
       anchor: "function mustReviewComment(",
       status: "same",
       how: "",
@@ -5424,7 +5424,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1591",
       check:
         "A reply's in_reply_to must name a review comment on the same pull (404 otherwise); replies anchor to the thread root.",
-      system: "apps/repo/src/pulls/pulls-ops.ts:1287",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1292",
       anchor: 'invalid("in_reply_to names no comment on this pull request");',
       status: "same",
       how: "",
@@ -5436,7 +5436,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/threads.ts:110",
       check:
         "PUT/DELETE /pulls/:n/threads/:id/resolution: only the pull's author, the thread's author, or pulls:triage; on a locked conversation only pulls:triage.",
-      system: "apps/repo/src/pulls/pulls-ops.ts:1950",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1955",
       anchor: 'if (issue.locked !== 0 && !IssuesOps.atLeast(acting, "write"))',
       status: "different",
       how: "On a locked conversation resolving needs write, not main's triage; otherwise the pull's author or a writer resolves, where main also let a thread's author and triage. collab-lead kept the port's rule for the unlocked case.",
@@ -5576,7 +5576,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1261",
       check:
         "GET /pulls/:n/page includes the base's required checks only when the caller has checks:read.",
-      system: "apps/repo/src/pulls/pulls-ops.ts:2826",
+      system: "apps/repo/src/pulls/pulls-ops.ts:2831",
       anchor:
         "* GET /pulls/:n/page: the pull, what the caller may do, the issue part's timeline window with the",
       status: "different",
@@ -5661,7 +5661,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:769",
       check:
         "PUT /pulls/:n/merge refuses a draft pull (405), and the gate's draft blocker is unskippable.",
-      system: "apps/repo/src/merge/merge-gate.ts:173",
+      system: "apps/repo/src/merge/merge-gate.ts:182",
       anchor: "if (pull.draft)",
       status: "same",
       how: "",
@@ -5710,7 +5710,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/merge.ts:247",
       check:
         "A merge into a base with no branch yet fast-forwards only after the path check with an empty, incomplete list (fails closed for path-limited callers).",
-      system: "apps/repo/src/merge/merge-gate.ts:180",
+      system: "apps/repo/src/merge/merge-gate.ts:189",
       anchor: "if (!checked)",
       status: "different",
       how: "The system never merges into a missing base: the gate's unskippable 'unknown' blocker ('no base branch') refuses it, so nothing reaches the base unchecked; stronger than main.",
@@ -5770,8 +5770,8 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:226",
       check:
         "Approvals that count exclude the author, the author's own Bots and any agent whose chain holds the author (isAuthorish via reviewCheck/legacyVerdictCounts).",
-      system: "apps/repo/src/merge/merge-gate.ts:235",
-      anchor: "return side !== author && side !== pusher;",
+      system: "apps/repo/src/merge/merge-gate.ts:256",
+      anchor: "return !authors.has(side) && !pushers.has(side);",
       status: "different",
       how: "By whom each counts as: an agent an agent made counts as the nearest agent above it that somebody gave a role here (Reach.RoleAnswer.countsAs), so its maker's approval and its siblings' don't count either, approvers who count as one count once, and given a role of its own it may approve what an agent above it wrote. platform-lead, 2026-12-15.",
       owner: "collab-port",
@@ -5782,7 +5782,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:245",
       check:
         "With dismiss_stale_reviews, only approvals of the current revision count.",
-      system: "apps/repo/src/merge/merge-gate.ts:231",
+      system: "apps/repo/src/merge/merge-gate.ts:252",
       anchor:
         "(reviews?.dismissStale !== true || v.revision === pull.revision),",
       status: "same",
@@ -5795,8 +5795,8 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:246",
       check:
         "With require_last_push_approval, the last pusher's approval doesn't count.",
-      system: "apps/repo/src/merge/merge-gate.ts:235",
-      anchor: "return side !== author && side !== pusher;",
+      system: "apps/repo/src/merge/merge-gate.ts:256",
+      anchor: "return !authors.has(side) && !pushers.has(side);",
       status: "different",
       how: "By whom each counts as: an agent an agent made counts as the nearest agent above it that somebody gave a role here (Reach.RoleAnswer.countsAs), so the last pusher's maker and siblings don't count either. platform-lead, 2026-12-15.",
       owner: "collab-port",
@@ -5807,7 +5807,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:262",
       check:
         "Any reviewer's latest CHANGES_REQUESTED verdict blocks the merge (required_pull_request_reviews).",
-      system: "apps/repo/src/merge/merge-gate.ts:267",
+      system: "apps/repo/src/merge/merge-gate.ts:288",
       anchor: "if (changes > 0)",
       status: "same",
       how: "",
@@ -5819,7 +5819,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:269",
       check:
         "Fewer counted approvals than required_approving_review_count blocks the merge.",
-      system: "apps/repo/src/merge/merge-gate.ts:274",
+      system: "apps/repo/src/merge/merge-gate.ts:295",
       anchor: "if (approvals.length < required) {",
       status: "same",
       how: "",
@@ -5831,7 +5831,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:287",
       check:
         "require_code_owner_reviews: owners unknown for this head and tip, CODEOWNERS unreadable, more than 50 owner sets, or any owner set (login or org/team as the approver's recorded teams) without a counted approval blocks the merge.",
-      system: "apps/repo/src/merge/merge-gate.ts:283",
+      system: "apps/repo/src/merge/merge-gate.ts:304",
       anchor: "if (reviews.codeOwners) {",
       status: "same",
       how: "",
@@ -5843,7 +5843,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:324",
       check:
         "required_conversation_resolution: any unresolved review thread blocks the merge.",
-      system: "apps/repo/src/merge/merge-gate.ts:324",
+      system: "apps/repo/src/merge/merge-gate.ts:345",
       anchor:
         "if (rule?.conversationResolution === true && input.unresolvedThreads > 0) {",
       status: "same",
@@ -5856,7 +5856,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:342",
       check:
         "Required status checks failing, pending or missing at the head block the merge.",
-      system: "apps/repo/src/merge/merge-gate.ts:336",
+      system: "apps/repo/src/merge/merge-gate.ts:357",
       anchor: "if (c.failing.length > 0)",
       status: "same",
       how: "",
@@ -5868,7 +5868,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:360",
       check:
         "A required check that must come from githost's runner (app_id 15368) but was only reported through the API doesn't count and blocks (required_check_source).",
-      system: "apps/repo/src/merge/merge-gate.ts:352",
+      system: "apps/repo/src/merge/merge-gate.ts:373",
       anchor: "if (c.failing.length === 0 && c.reported.length > 0)",
       status: "same",
       how: "",
@@ -5880,7 +5880,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:378",
       check:
         "strict status checks: a head behind the base tip blocks the merge.",
-      system: "apps/repo/src/merge/merge-gate.ts:367",
+      system: "apps/repo/src/merge/merge-gate.ts:388",
       anchor: "if (checks?.strict === true && behind)",
       status: "same",
       how: "",
@@ -5892,7 +5892,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:387",
       check:
         "require_merger_approval: the merger must be one of the counted approvers (so never the author).",
-      system: "apps/repo/src/merge/merge-gate.ts:376",
+      system: "apps/repo/src/merge/merge-gate.ts:397",
       anchor: "const me = who.acting?.actor.accountId ?? null;",
       status: "same",
       how: "",
@@ -5904,7 +5904,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:411",
       check:
         "A base whose rule has a merge queue refuses direct merges (merge_queue blocker) except for admins where admins aren't enforced.",
-      system: "apps/repo/src/merge/merge-gate.ts:404",
+      system: "apps/repo/src/merge/merge-gate.ts:432",
       anchor: "if (rule?.mergeQueue != null)",
       status: "same",
       how: "",
@@ -5916,7 +5916,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:420",
       check:
         "Bypass: a repository admin skips every blocker but draft/conflict/lock only when the rule doesn't enforce admins; a listed bypass user or team skips only the review blockers.",
-      system: "apps/repo/src/merge/merge-gate.ts:417",
+      system: "apps/repo/src/merge/merge-gate.ts:445",
       anchor: "const adminSkips =",
       status: "same",
       how: "",
@@ -6013,7 +6013,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1148",
       check:
         "Converting a pull to a draft turns its auto-merge off, so it needs re-enabling after it is ready again.",
-      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:1206",
+      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:1210",
       anchor: '"the pull request was converted to a draft",',
       status: "same",
       how: "",

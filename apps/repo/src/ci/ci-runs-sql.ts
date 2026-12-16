@@ -316,6 +316,25 @@ function insertRun(
   return made;
 }
 
+/**
+ * The people a run acts for: its actor (who pushed, dispatched, or last set its schedule) and
+ * whoever set it off or ran it again. What its jobs write counts as theirs where a required review
+ * asks for someone else (merge-gate.ts). [] for a run not here.
+ */
+function selectPeople(sql: SqlStorage, runId: number): Repo.AccountId[] {
+  const row = sql
+    .exec<{ actorId: number | null; triggeringActorId: number | null }>(
+      "SELECT actor_id AS actorId, triggering_actor_id AS triggeringActorId FROM ci_runs WHERE run_id = ?",
+      runId,
+    )
+    .toArray()[0];
+  if (row === undefined) return [];
+  const ids = [row.actorId, row.triggeringActorId].filter(
+    (id): id is number => id !== null,
+  );
+  return [...new Set(ids)];
+}
+
 function selectRun(
   sql: SqlStorage,
   repoId: number,
@@ -782,6 +801,7 @@ function setApproved(
 }
 
 export {
+  selectPeople,
   setApproved,
   RUN_WINDOW,
   setJobLog,

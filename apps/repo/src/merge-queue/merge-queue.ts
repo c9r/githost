@@ -111,6 +111,8 @@ interface HeadPush {
   readonly before: Repo.Oid;
   readonly after: Repo.Oid;
   readonly forced: boolean;
+  /** The push's act. */
+  readonly act: Acts.Def;
 }
 
 export type {

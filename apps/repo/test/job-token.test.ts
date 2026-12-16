@@ -39,8 +39,11 @@ const inSql = <T>(w: World, fn: (sql: SqlStorage) => T): Promise<T> =>
 
 let made = 0;
 
-/** A private repository with one run and its one running job. */
-async function world(): Promise<World> {
+/**
+ * A private repository with one run and its one running job. `rerunBy`: someone other than the
+ * owner, whose push the run is for, ran it again.
+ */
+async function world(rerunBy?: number): Promise<World> {
   const repoId = 7_000 + made++;
   const stub = env.RepoDomain.getByName(
     "r" + String(repoId),
@@ -84,7 +87,10 @@ async function world(): Promise<World> {
             headOid: HEAD,
             headBranch: "main",
             actor: person,
-            triggeringActor: person,
+            triggeringActor:
+              rerunBy === undefined
+                ? person
+                : { accountId: rerunBy, ownerId: null },
             status: "in_progress",
             noSecrets: null,
             pulls: [],
@@ -293,6 +299,34 @@ describe("what a job's token writes", () => {
         path,
         403,
       ]);
+  });
+
+  it("opens a pull request that keeps the people its run acts for", async () => {
+    const RERUN_BY = 12;
+    const w = await world(RERUN_BY);
+    const seal = await token(w, WRITES);
+    const pull = await ask(w, seal, "POST", "/pulls", {
+      title: "Bump",
+      head: { ref: "bump", oid: "b".repeat(40), repoId: w.repoId },
+      base: { ref: "main", oid: HEAD, repoId: w.repoId },
+    });
+    expect(pull.status, JSON.stringify(pull.body)).toBe(201);
+    const kept = await inSql(w, (sql) =>
+      ["pulls", "pull_revisions"].map((table) =>
+        sql
+          .exec<{ act: number }>(`SELECT act FROM ${table}`)
+          .toArray()
+          .map((row) => {
+            const act = ActsSql.select(sql, row.act);
+            return {
+              by: act.accountId,
+              people: ActsSql.peopleOf(sql, act).toSorted((a, b) => a - b),
+            };
+          }),
+      ),
+    );
+    const of = { by: JOB_ID, people: [OWNER, RERUN_BY] };
+    expect(kept).toEqual([[of], [of]]);
   });
 
   it("does nothing that takes an account: no reaction, no approval of a run", async () => {

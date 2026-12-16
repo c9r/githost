@@ -114,6 +114,8 @@ interface RefWrite {
    * that forgot it would count an agent nobody gave a role as itself.
    */
   readonly countsAs: Reach.CountsAs | null;
+  /** A CI job's write: the people its run acts for (Issues.Acting's `runPeople`). Absent: none. */
+  readonly runPeople?: readonly Repo.AccountId[] | undefined;
   /**
    * can()'s `refs`: the branches `by` is held to, [] for any. A push to a pull's head by someone held
    * to branches without its base turns its auto-merge off; so does one where this is absent.

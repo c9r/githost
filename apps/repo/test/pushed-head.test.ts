@@ -11,7 +11,9 @@ import type {
   CodeActions,
   Granted,
 } from "@githost/engine/contract";
+import { JOB_ID } from "@githost/directory/read";
 import { describe, expect, it } from "vitest";
+import * as MergeOps from "../src/merge/merge-ops.ts";
 import * as ProtectionSql from "../src/protection/protection-sql.ts";
 import * as Protection from "../src/protection/protection.ts";
 import * as PullsActor from "../src/pulls/pulls-actor.ts";
@@ -20,10 +22,12 @@ import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
 import type * as Refs from "../src/refs/refs.ts";
 import { ZERO_OID } from "../src/refs/refs.ts";
+import type * as Issues from "../src/issues/issues.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import {
   AGENT,
+  OTHER,
   OWNER,
   PERSON,
   T0,
@@ -358,5 +362,145 @@ describe("a push to a pull's head", () => {
     expect(out.tries).toEqual([0, 1, 2, 3, 4]);
     expect(out.left).toBe(0);
     expect(out.current).toEqual([]);
+  });
+
+  it("keeps a workflow job's people on the pull it opens and the revision it pushes, and the gate weighs them", async () => {
+    // P pushed the commit the run is for; Q ran it again.
+    const P = PERSON;
+    const Q = OTHER;
+    const runPeople = [P, Q];
+    const job: Issues.Acting = {
+      actor: { accountId: JOB_ID, ownerId: null },
+      role: "write",
+      relation: "none",
+      chain: [],
+      countsAs: null,
+      refs: null,
+      runPeople,
+    };
+    const approve = (
+      access: Repo.ContextAccess,
+      number: number,
+      reviewer: number,
+      revision: number,
+    ): void =>
+      PullsSql.insertReview(access.context.sql, {
+        reviewId: 1000 + reviewer * 10 + revision + number * 1000,
+        number,
+        author: { accountId: reviewer, ownerId: null },
+        authorRelation: "collaborator",
+        state: "APPROVED",
+        body: "",
+        revision,
+        commitOid: revision === 1 ? H1 : H2,
+        teams: [],
+        chain: [],
+        countsAs: null,
+        refs: [],
+        delegatedBy: [],
+        at: T0 + revision,
+        reach: null,
+      });
+    const out = await withCollab(async (access) => {
+      const { sql } = access.context;
+      const who = { acting: null, bypass: false };
+      const rule = (lastPush: boolean) =>
+        ProtectionSql.put(
+          sql,
+          "main",
+          {
+            ...Protection.MIGRATED,
+            reviews: {
+              count: 1,
+              dismissStale: false,
+              lastPush,
+              codeOwners: false,
+            },
+            checks: null,
+            mergeQueue: null,
+          },
+          OWNER,
+          T0,
+        );
+      rule(false);
+      // The job opens one pull; the people its run acts for approve it, and so does the owner.
+      sql.exec("INSERT INTO refs (name, oid) VALUES ('refs/heads/main', ?)", A);
+      sql.exec("INSERT INTO refs (name, oid) VALUES ('refs/heads/bot', ?)", H3);
+      const opened = PullsOps.openPull(
+        access,
+        job,
+        {
+          create: {
+            title: "Bump",
+            head: { ref: "bot", oid: H3, repoId: 1001 },
+            base: { ref: "main", oid: A, repoId: 1001 },
+          },
+          mentions: [],
+        },
+        T0,
+      ).number;
+      approve(access, opened, P, 1);
+      approve(access, opened, Q, 1);
+      const byTheRun = MergeOps.gate(access, who, opened).approvals;
+      approve(access, opened, OWNER, 1);
+      const withOwner = MergeOps.gate(access, who, opened).approvals;
+      // Someone else's pull, whose head the job pushes: with the last push held to it, its people
+      // don't approve it either.
+      rule(true);
+      sql.exec(
+        "INSERT INTO refs (name, oid) VALUES ('refs/heads/topic', ?)",
+        H1,
+      );
+      const theirs = PullsOps.openPull(
+        access,
+        acting(AGENT, "write", OWNER),
+        {
+          create: {
+            title: "Topic",
+            head: { ref: "topic", oid: H1, repoId: 1001 },
+            base: { ref: "main", oid: A, repoId: 1001 },
+          },
+          mentions: [],
+        },
+        T0,
+      ).number;
+      access.context.storage.transactionSync(() => {
+        const [r] = RefsOps.apply(
+          access,
+          [{ name: "refs/heads/topic", old: H1, new: H2, forced: false }],
+          T0 + 5,
+          true,
+        );
+        expect(r?.ok).toBe(true);
+      });
+      approve(access, theirs, P, 2);
+      approve(access, theirs, Q, 2);
+      const pushedByTheRun = MergeOps.gate(access, who, theirs).approvals;
+      approve(access, theirs, OWNER, 2);
+      return {
+        opened: PullsSql.selectRow(sql, opened)?.runPeople,
+        openedBy: PullsSql.selectPusher(sql, opened, 1),
+        pushedBy: PullsSql.selectPusher(sql, theirs, 2),
+        byTheRun,
+        withOwner,
+        pushedByTheRun,
+        pushedWithOwner: MergeOps.gate(access, who, theirs).approvals,
+      };
+    });
+    expect(out.opened).toBe(JSON.stringify(runPeople));
+    expect(out.openedBy).toEqual({
+      accountId: JOB_ID,
+      countsAs: null,
+      runPeople,
+    });
+    expect(out.pushedBy).toEqual({
+      accountId: null,
+      countsAs: null,
+      runPeople,
+    });
+    expect(out.byTheRun).toEqual([]);
+    expect(out.withOwner).toEqual([OWNER]);
+    expect(out.pushedByTheRun).toEqual([]);
+    expect(out.pushedWithOwner).toEqual([OWNER]);
   });
 });

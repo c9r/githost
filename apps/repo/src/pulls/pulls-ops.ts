@@ -444,6 +444,7 @@ function insertOpened(
     maintainerCanModify: pull.maintainerCanModify,
     topic: pull.topic,
     act: acting.act,
+    runPeople: acting.runPeople,
     waitingOn: draft
       ? { kind: "author", accounts: [acting.actor.accountId] }
       : { kind: "reviewers", accounts: [] },
@@ -457,6 +458,7 @@ function insertOpened(
     acting.actor,
     acting.countsAs,
     now,
+    acting.runPeople,
   );
   IssuesOps.emit(
     access,
@@ -739,6 +741,8 @@ interface HeadMove {
   readonly base: Repo.Oid;
   /** The head was rewritten, not fast-forwarded. */
   readonly forced: boolean;
+  /** A CI job's push: the people its run acts for, kept on the revision. Absent: none. */
+  readonly runPeople?: readonly Repo.AccountId[] | undefined;
   /**
    * Files whose comments go stale now. A push passes none: it can't read the engine in its
    * transaction, so pulls/outdate reads the pushed paths after it (PullsActor).
@@ -773,6 +777,7 @@ function moveHead(
       move.base,
       move.act,
       now,
+      move.runPeople,
     );
     PullsSql.update(sql, {
       number: move.number,

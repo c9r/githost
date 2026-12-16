@@ -50,7 +50,7 @@ import type * as Refs from "../refs/refs.ts";
 import { isRefName, ZERO_OID } from "../refs/refs.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
-import { authorOf } from "../repo/acting.ts";
+import { authorOf, runPeopleOf } from "../repo/acting.ts";
 import type { Answer as CanAnswer } from "../repo/can.ts";
 import { REQUEST_GRANT_MS } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -470,6 +470,7 @@ async function commitFiles(
           session: null,
           chain: answer.subject.chain,
           countsAs: answer.countsAs,
+          runPeople: runPeopleOf(access),
           refs: answer.refs,
           choosesDefault: RefsOps.mayChoose(answer),
           ...(req.as === undefined ? {} : { as: req.as }),
