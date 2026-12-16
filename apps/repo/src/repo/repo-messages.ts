@@ -2,6 +2,7 @@
 // the union here, with its receiver and policies: a type without a policy doesn't compile
 // (Queue.Policies). And the request bodies the composing routes read, parsed once at the edge: a
 // body this deploy can't read is a 400 contract error, never a guess.
+import * as Audit from "@githost/lib/audit";
 import { HttpError } from "@githost/lib/http-error";
 import type * as Queue from "@githost/lib/queue";
 import * as AuditActor from "../audit/audit-actor.ts";
@@ -225,6 +226,8 @@ interface RepoConstruct {
   readonly act: Acts.Def;
   /** The agents that made it, whom the payer's Tenant makes its admins (creator.ts); none for a person. */
   readonly makers: readonly number[];
+  /** The act that makes it, for the audit log. */
+  readonly cause: Audit.Cause | null;
   /** The site administrator who made it to restore a backup into (creator.ts); null otherwise. */
   readonly restorer: number | null;
 }
@@ -305,6 +308,7 @@ function parseConstruct(body: unknown): RepoConstruct {
     fork: body["fork"] === undefined ? null : parseForkInit(body["fork"]),
     act: parseAct(body["act"]),
     makers: body["makers"] === undefined ? [] : parseMakers(body["makers"]),
+    cause: Audit.parseCause(body["cause"]),
     restorer:
       body["restorer"] === undefined ? null : int(body["restorer"], "restorer"),
   };

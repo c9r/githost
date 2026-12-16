@@ -7,6 +7,7 @@
 // - await can() (view, edit, remove, transfer): one Tenant call; requests and the alarm may run
 //   meanwhile. After: the transaction re-reads the row and refuses a deleting repository.
 // - await tenant.reserve (transfer): the same; the transaction re-checks owner and generation.
+import * as AuditActor from "../audit/audit-actor.ts";
 import * as AuditActs from "../audit/audit-acts.ts";
 import type * as Forks from "../forks/forks.ts";
 import * as ForksOps from "../forks/forks-ops.ts";
@@ -21,6 +22,8 @@ import * as ReplicationOps from "../replication/replication-ops.ts";
 import type * as Usage from "../tenant/usage/usage.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import * as WatchesOps from "../watches/watches-ops.ts";
+import type * as Audit from "@githost/lib/audit";
+import * as AuditSql from "@githost/lib/audit-sql";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -73,7 +76,8 @@ const validName = (name: string): boolean =>
  * POST /: construct. The caller (RepoService's create) has reserved the slot and claimed the name;
  * the slot's settle (`reservationId`) is queued in the same transaction, so it's counted once the
  * repository exists, however late the Tenant answers. `restorer`, a site administrator making it for a backup
- * under someone else's name, is recorded, so its owner can see who did.
+ * under someone else's name, is recorded, so its owner can see who did. `cause` is who made it, and how,
+ * for the audit log, which begins with whose it was and who could see it.
  */
 function constructRepo(
   context: ConstructContext,
@@ -82,10 +86,22 @@ function constructRepo(
   now: number,
   fork: ForkPart | null = null,
   makers: readonly number[] = [],
+  cause: Audit.Cause | null = null,
   restorer: number | null = null,
 ): Repo.Val {
   if (!validName(def.name)) return invalid("name", "Invalid repository name");
-  return context.storage.transactionSync(() => {
+  const act: AuditSql.ActParams = {
+    actor: {
+      by: cause?.by ?? null,
+      through: cause?.through ?? null,
+      login: null,
+    },
+    admin: cause?.admin,
+    act: cause?.act,
+    now,
+    homes: [def.tenantId],
+  };
+  return AuditSql.act(context.storage, act, () => {
     if (RepoSql.select(context.sql) !== undefined)
       throw new HttpError({
         status: 409,
@@ -93,6 +109,18 @@ function constructRepo(
         message: "Already constructed",
       });
     const made = RepoSql.insert(context.sql, def, now);
+    AuditSql.entry(context.sql, {
+      what: "repository",
+      who: null,
+      on: { kind: "repository", id: made.repoId },
+      before: null,
+      after: {
+        state: made.state,
+        visibility: made.visibility,
+        ownerId: made.ownerId,
+      },
+    });
+    AuditActor.queue(context.sql, now);
     RecordEvent.event(
       context,
       {

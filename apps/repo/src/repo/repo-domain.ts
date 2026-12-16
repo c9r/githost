@@ -420,7 +420,7 @@ class RepoDomain extends DurableObject<Env> {
       requireService(opened, CONSTRUCT);
       applyAspectMigrations(this.ctx.storage, MIGRATIONS);
       const body = await readJson(routing.request);
-      const { def, reservationId, fork, by, makers, restorer } =
+      const { def, reservationId, fork, by, makers, cause, restorer } =
         Messages.parseConstruct(body);
       const made = RepoOps.constructRepo(
         { storage: this.ctx.storage, sql: this.ctx.storage.sql },
@@ -429,6 +429,7 @@ class RepoDomain extends DurableObject<Env> {
         now,
         fork === null ? null : { init: fork, act },
         makers,
+        cause,
         restorer,
       );
       const context = this.initContext();

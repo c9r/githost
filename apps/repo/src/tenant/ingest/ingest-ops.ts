@@ -281,7 +281,13 @@ function parseEvent(v: unknown): StreamEvent | null {
       return isInt(v.repoId) &&
         isIds(v.makers) &&
         v.makers.length <= 1 + Reach.MAX_CHAIN
-        ? { ...base, type: v.type, repoId: v.repoId, makers: v.makers }
+        ? {
+            ...base,
+            type: v.type,
+            repoId: v.repoId,
+            makers: v.makers,
+            cause: Audit.parseCause(v.cause),
+          }
         : null;
     case "repo/renamed":
       return isInt(v.repoId) && isStr(v.name)
@@ -559,7 +565,7 @@ function applyEvent(
       });
       return true;
     case "repo/made":
-      ReachOps.made(context, e.repoId, e.makers, Date.now());
+      ReachOps.made(context, e.repoId, e.makers, e.cause, Date.now());
       return true;
     case "repo/renamed":
       DirectorySql.renameRepo(sql, e.repoId, e.name);

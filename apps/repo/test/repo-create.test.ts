@@ -8,6 +8,7 @@ import type {
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
+import * as AuditSql from "@githost/lib/audit-sql";
 import type { Principal } from "@githost/lib/claims";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type { Created } from "../src/repo/repo.ts";
@@ -343,6 +344,25 @@ describe("POST /repos", () => {
       expect.objectContaining({
         type: "repo/made",
         makers: [2 ** 40 + 4201, PERSON],
+      }),
+    );
+    // Its audit log begins with who made it, whose it is and who could see it, in the same act the
+    // makers' roles are given in.
+    const [first] = await runInDurableObject(
+      domain(repoId),
+      (_: RepoDomain, state: DurableObjectState) =>
+        AuditSql.selectAfter(state.storage.sql, 0, 10),
+    );
+    expect(first?.entry).toMatchObject({
+      by: { kind: "agent", id: 2 ** 40 + 4201, owner: PERSON },
+      what: "repository",
+      before: null,
+      after: { state: "live", visibility: "private", ownerId: PERSON },
+    });
+    expect(told).toContainEqual(
+      expect.objectContaining({
+        type: "repo/made",
+        cause: expect.objectContaining({ act: first?.entry.act }),
       }),
     );
     const theirs = await create(

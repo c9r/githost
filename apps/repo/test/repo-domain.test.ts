@@ -1081,8 +1081,11 @@ describe("the record of who changed whether a repository can be reached", () => 
     await res.text();
     return res.status;
   };
+  // Each repository's log begins with its making (repo-create.test.ts): what follows is each test's.
   const short = (f: Fakes): unknown[] =>
-    f.audited.map((e) => [e.home, e.what, e.by?.id ?? null, e.before, e.after]);
+    f.audited
+      .slice(1)
+      .map((e) => [e.home, e.what, e.by?.id ?? null, e.before, e.after]);
 
   it("says who made it public, and nothing for an edit that leaves that alone", async () => {
     const f = fakes();
@@ -1093,7 +1096,13 @@ describe("the record of who changed whether a repository can be reached", () => 
     expect(await patch({ visibility: "public" })).toBe(200);
     expect(await patch({ visibility: "public" })).toBe(200);
     await drain(stub);
-    expect(f.audited).toEqual([
+    expect(f.audited[0]).toMatchObject({
+      by: null,
+      what: "repository",
+      before: null,
+      after: { state: "live", visibility: "private", ownerId: OWNER },
+    });
+    expect(f.audited.slice(1)).toEqual([
       {
         v: 1,
         act: expect.any(String) as string,
@@ -1139,7 +1148,7 @@ describe("the record of who changed whether a repository can be reached", () => 
     const removed = f.sent.find((e) => e.type === "repo/removed");
     expect(removed).toMatchObject({
       why: "repository-transferred",
-      cause: { act: f.audited[0]?.act, by: { id: OWNER } },
+      cause: { act: f.audited[1]?.act, by: { id: OWNER } },
     });
   });
 
