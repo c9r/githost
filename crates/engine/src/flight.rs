@@ -1117,18 +1117,20 @@ fn tail(flight: &Flight, out: &mut (dyn Write + Send)) -> Res<()> {
 }
 
 /// With its last reader gone: the repository's other finished flights no one reads go, so it keeps
-/// one on the disk, the latest to finish.
+/// one on the disk, the latest to finish. Only those whose readers went before this one's: two
+/// whose last readers go at once would otherwise each drop the other, and none would stay.
 fn settle(flight: &Flight) {
     let mut map = lock(&flights().map);
     if flight.r2 {
         return;
     }
+    let mine = lock(&flight.state).idle.unwrap_or_else(Instant::now);
     map.retain(|_, fl| {
         if std::ptr::eq(Arc::as_ptr(fl), flight) || fl.repo != flight.repo || fl.r2 {
             return true;
         }
         let s = lock(&fl.state);
-        let drop = s.readers == 0 && s.done.is_some();
+        let drop = s.readers == 0 && s.done.is_some() && s.idle.is_some_and(|t| t <= mine);
         if drop {
             std::fs::remove_file(&fl.path).ok();
         }
