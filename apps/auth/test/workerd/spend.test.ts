@@ -2329,4 +2329,35 @@ describe("a call to Claude in githost's container", () => {
     });
     expect(await ask(ACCOUNTS.agent)).toEqual({ kind: "spent" });
   });
+
+  it("is refused once the agent is stopped, whatever is left, and goes again once it's started", async () => {
+    await world();
+    await funded(1e6);
+    const stop = async (method: "PUT" | "DELETE"): Promise<void> => {
+      const { status } = await call(
+        ACCOUNTS.agent,
+        await seal("person"),
+        method,
+        "/stop",
+        null,
+      );
+      expect(status).toBeLessThan(300);
+    };
+    await stop("PUT");
+    expect(await ask(ACCOUNTS.agent)).toEqual({ kind: "ended", by: "stop" });
+    await stop("DELETE");
+    expect(await ask(ACCOUNTS.agent)).toMatchObject({ kind: "go" });
+  });
+
+  it("is asked for auth's own word alone", async () => {
+    await world();
+    const { status } = await call(
+      ACCOUNTS.agent,
+      await seal("person"),
+      "POST",
+      "/budget/ask",
+      null,
+    );
+    expect(status).toBe(403);
+  });
 });
