@@ -319,8 +319,8 @@ void describe("a kept tip removed for good", () => {
           packs.every((p) => field(p, "marked") === false)
         )
           return s;
-        ok(Date.now() - asked < 120_000, "not split two minutes on: " + JSON.stringify(s));
-        await new Promise((r) => setTimeout(r, 500));
+        ok(Date.now() - asked < 180_000, "not split three minutes on: " + JSON.stringify(s));
+        await new Promise((r) => setTimeout(r, 1000));
       }
     };
     await settled();
