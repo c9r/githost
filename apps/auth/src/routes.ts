@@ -715,7 +715,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["engine"], "container")],
     subrequests: 1,
     summary:
-      "May the agent the engine's claim names call Claude now, and with what key (sealed to the engine). Its budget is read at the agent (GET /session/ends, 1): a spent one, its own or the one above it spends from, refuses with `budget`, unless it's stopping or retiring to keep its work.",
+      "May the agent the engine's claim names call Claude now, and with what key (sealed to the engine). Read at the agent (GET /session/ends, 1). With a message call in the body ({call}), the agent asks the budget it spends from instead (POST /budget/ask, 1): `ended` once it was stopped or retired, `budget` when nothing is left, else `budgetId`, the budget that takes what the call costs (POST /usage/claude).",
   },
   {
     aspect: "runner",

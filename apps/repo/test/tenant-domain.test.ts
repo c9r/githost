@@ -6525,9 +6525,17 @@ describe("the feed and reviews, as a reader sees them", () => {
     await say("Older", issue, "One server.");
     await say("Starting", issue, "Nobody calls it.");
     expect(await earlier()).toBeNull();
+    // Dropped in its very next status on the issue: the agent was asked how it turned out, and says so
+    // in its own words, so the guess isn't shown as still assumed (back-page's walk, 2026-12-16).
     await say("Halfway", issue);
+    expect(await earlier()).toBeNull();
     await say("Done", issue);
-    expect(await earlier()).toBe("Starting");
+    expect(await earlier()).toBeNull();
+    // Dropped after speaking of other work in between: never asked about, so it's still shown.
+    await say("Back again", issue, "The cache is cold.");
+    await say("A detour", { ...issue, number: 9 });
+    await say("Done here", issue);
+    expect(await earlier()).toBe("Back again");
     // Other work, or none named: what was guessed there isn't about this.
     await say("Next", { ...issue, number: 8 });
     expect(await earlier()).toBeNull();
@@ -6539,6 +6547,7 @@ describe("the feed and reviews, as a reader sees them", () => {
       path: "issues/x.md",
     };
     await say("On a file", file, "It's the only one.");
+    await say("Elsewhere", issue);
     await say("Done there", file);
     expect(await earlier()).toBe("On a file");
   });
@@ -6733,7 +6742,13 @@ describe("the feed and reviews, as a reader sees them", () => {
     expect(await read(third)).toMatchObject({
       answered: [{ ...marked, n: 2 }],
     });
-    // One guess is still open, so it isn't settled when the agent speaks again.
+    // One guess is still open, so it isn't settled when the agent speaks again. (It speaks of another
+    // issue first, so the drop isn't asked about: a drop asked about leaves `earlier` by itself.)
+    await ok(home, "POST", "/statuses", as("agent"), {
+      text: "Elsewhere",
+      issue: { ...issue, number: 8 },
+      assuming: [],
+    });
     await say();
     expect(await earlier()).toMatchObject({ id: third });
     expect(await put(third, 1)).toBe(204);
