@@ -28,6 +28,8 @@ import * as AgentsSql from "../../src/agents/agents-sql.ts";
 import * as Ledger from "../../src/budget/ledger.ts";
 import * as LedgerSql from "../../src/budget/ledger-sql.ts";
 import * as Money from "./money.ts";
+import * as Credential from "../../src/credential/credential.ts";
+import * as CredentialOps from "../../src/credential/credential-ops.ts";
 import type { Env } from "../../src/cloudflare.ts";
 import type { Caller } from "../../src/route-guard.ts";
 import { ACCOUNT_ROUTES } from "../../src/routes.ts";
@@ -61,6 +63,7 @@ import {
 
 /** Matchers, typed (vitest types them `any`). */
 const anyNumber: unknown = expect.any(Number);
+const anyString: unknown = expect.any(String);
 const matching = (pattern: RegExp): unknown => expect.stringMatching(pattern);
 const AGENT = ACCOUNTS.agent;
 
@@ -665,6 +668,157 @@ describe("stopping", () => {
         .status,
     ).toBe(204);
     expect(await newest()).toMatchObject({ id: next, state: "ended" });
+  });
+});
+
+describe("an agent revoked or retired while its session runs", () => {
+  /** The agent running a session on r1, and a token its runner holds for it. */
+  const running = async (): Promise<{ id: string; held: string }> => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    return { id, held: text(await runnersToken(id), "token") };
+  };
+  const runnersToken = async (id: string): Promise<unknown> =>
+    (
+      await call(
+        AGENT,
+        await runnerSeal("r1", "person"),
+        "GET",
+        "/session/token?session=" + id,
+        null,
+      )
+    ).body;
+  const stands = async (token: string): Promise<boolean> => {
+    const hash = await Credential.hash(token);
+    return await inAccount(AGENT, (c) =>
+      CredentialOps.standsByHash(c, hash, Date.now()),
+    );
+  };
+  const verify = (token: string): Promise<{ status: number; body: unknown }> =>
+    call(AGENT, token, "POST", "/verify", {
+      aud: ["auth"],
+      rid: "test",
+      meter: null,
+    });
+  const grantTold = async (): Promise<unknown> =>
+    (await sentTo(env.TenantDomain, "t" + String(ACCOUNTS.person)))
+      .flatMap((s) => {
+        const events = field(s.body, "events");
+        const list: readonly unknown[] = Array.isArray(events) ? events : [];
+        return list.filter((e) => field(e, "type") === "account/grant");
+      })
+      .at(-1);
+  const stopJob = (id: string, by: string): unknown =>
+    expect.objectContaining({
+      spec: expect.objectContaining({ kind: "stop", session: id, by }),
+    });
+
+  it("revoked, is stopped on its runner, and its token is done at once", async () => {
+    const { id, held } = await running();
+    expect(await stands(held)).toBe(true);
+    const answer = await call(
+      AGENT,
+      await seal("person"),
+      "POST",
+      "/revoke",
+      null,
+    );
+    expect(answer.status).toBe(200);
+    expect(await newest()).toMatchObject({ id, state: "stopping" });
+    expect(await stands(held)).toBe(false);
+    expect((await verify(held)).status).toBe(401);
+    expect(await runnersToken(id)).toEqual({ refused: "ended" });
+    expect(await grantTold()).toMatchObject({
+      grant: { repos: [] },
+      stopped: null,
+    });
+    await runDurableObjectAlarm(stubOf("agent"));
+    expect((await jobs()).at(-1)).toEqual(stopJob(id, "mona"));
+    await move(moveOf(id, 2, "ended", { why: "stopped" }));
+    expect(await newest()).toMatchObject({ id, state: "ended" });
+  });
+
+  it("retired, is stopped on its runner, and until then its token may only save its work", async () => {
+    const { id, held } = await running();
+    const own = await rawToken("agent", "personal", "agent");
+    const before = await grantTold();
+    const answer = await call(
+      AGENT,
+      await seal("person"),
+      "POST",
+      "/retire",
+      {},
+    );
+    expect(answer.status, JSON.stringify(answer.body)).toBeLessThan(300);
+    const by = { by: "mona", at: anyNumber };
+    expect(await stands(held)).toBe(true);
+    const verified = await verify(held);
+    expect(verified.status).toBe(200);
+    expect((await principalIn(text(verified.body, "seal"))).stopped).toEqual(
+      by,
+    );
+    expect(await runnersToken(id)).toMatchObject({ token: anyString });
+    // Any other token of its own is done.
+    expect((await verify(own)).status).toBe(401);
+    // Its home admits what the stop does, which an empty grant wouldn't.
+    expect(await grantTold()).toMatchObject({
+      grant: field(before, "grant") ?? null,
+      stopped: by,
+    });
+    await runDurableObjectAlarm(stubOf("agent"));
+    expect(await jobs()).toContainEqual(stopJob(id, "mona"));
+    await move(moveOf(id, 2, "ended", { why: "stopped" }));
+    expect(await stands(held)).toBe(false);
+    expect((await verify(held)).status).toBe(401);
+  });
+
+  it("is stopped when the agent that made it is revoked, by a runner that answers late", async () => {
+    const { id } = await running();
+    await inAccount(AGENT, async (c) => {
+      const queued = (): unknown[] =>
+        c.sql
+          .exec<{ payload: string }>(
+            "SELECT payload FROM actor_queue WHERE type = 'session/stop' ORDER BY messageId",
+          )
+          .toArray()
+          .map((r) => JSON.parse(r.payload) as unknown);
+      c.storage.transactionSync(() => {
+        expect(
+          SessionOps.stopEnded(c, { id: 7, login: undefined }, Date.now()),
+        ).toBe(true);
+      });
+      expect(queued()).toEqual([{ type: "session/stop", session: id }]);
+      c.sql
+        .exec(
+          "DELETE FROM actor_queue WHERE type = 'session/stop' RETURNING messageId",
+        )
+        .toArray();
+      await SessionOps.tellStop(
+        {
+          ...c,
+          env: {
+            ...c.env,
+            RunnerQueueDomain: answering(c.env.RunnerQueueDomain, 503),
+          },
+        },
+        { session: id, attempt: 2 },
+      );
+      expect(queued()).toEqual([
+        { type: "session/stop", session: id, attempt: 3 },
+      ]);
+      // Once the session ended there's nothing left to tell.
+      SessionSql.move(c.sql, { accountId: AGENT, id }, "ended", Date.now(), {
+        why: "stopped",
+      });
+      c.sql
+        .exec(
+          "DELETE FROM actor_queue WHERE type = 'session/stop' RETURNING messageId",
+        )
+        .toArray();
+      await SessionOps.tellStop(c, { session: id, attempt: 3 });
+      expect(queued()).toEqual([]);
+    });
   });
 });
 

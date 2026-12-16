@@ -35,7 +35,9 @@ import * as BudgetOps from "../budget/budget-ops.ts";
 import * as CredentialOps from "../credential/credential-ops.ts";
 import * as CredentialSql from "../credential/credential-sql.ts";
 import type * as Credential from "../credential/credential.ts";
+import * as SessionOps from "../session/session-ops.ts";
 import { signService } from "../sign.ts";
+import * as StopOps from "../stop/stop-ops.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
 import * as TreeSql from "./tree-sql.ts";
 
@@ -146,7 +148,9 @@ function queueStep(context: Account.Context, scheduled: number): void {
 
 /**
  * POST /revoke: this account's credentials end, it stays revoked until a restore, and everything
- * below it follows (the tree/step saga). Repeating it changes nothing but makes sure the saga runs.
+ * below it follows (the tree/step saga). An agent's session is stopped on its runner, from its own
+ * queue; its token ended here, so what it hadn't pushed stays in its folder there. Repeating it changes
+ * nothing but makes sure the saga runs.
  */
 async function revoke(
   access: Account.ContextAccess,
@@ -162,6 +166,8 @@ async function revoke(
     if (admin) TreeSql.setRevokedByAdmin(context.sql, true);
     if (already === null) {
       AccountOps.endAccountIn(context, { revokedAt }, now);
+      if (context.entity.type === "Bot")
+        SessionOps.stopEnded(context, enderOf(access), now);
       // An agent's seals from before are refused at repo from here (grant-stale).
       bumped = AgentsOps.bumpGrantVersion(context, now);
       TreeSql.markListed(context.sql, now);
@@ -173,6 +179,21 @@ async function revoke(
   if (bumped)
     await AgentsOps.deliverGrantChange(access, "The agent is revoked");
   return { accountId: context.entity.accountId, revokedAt };
+}
+
+/** Who ends this account: the caller, or in a cascade the agent that made this one, by its id. */
+function enderOf(access: Account.ContextAccess): {
+  readonly id: number | undefined;
+  readonly login: string | undefined;
+} {
+  const principal = AccountOps.principalOf(access);
+  return {
+    id:
+      principal?.id ??
+      actingFor(access, "cascade") ??
+      actingFor(access, "cascade-admin"),
+    login: principal?.login,
+  };
 }
 
 /**
@@ -301,8 +322,9 @@ async function requireRetirer(access: Account.ContextAccess): Promise<void> {
 /**
  * POST /retire: the agent ends for good. Its credentials end at once and its grant version goes up,
  * reaching its home Tenant (1) before the answer; the tree/step saga then frees its name, moves its
- * children up to its creator and hands its repositories to its owner. Repeating it changes nothing
- * but makes sure the saga runs.
+ * children up to its creator and hands its repositories to its owner. Its session is stopped on its
+ * runner, from its own queue, and until that ends its session token may save its work and nothing else
+ * (StopOps.putRetired). Repeating it changes nothing but makes sure the saga runs.
  */
 async function retire(
   access: Account.ContextAccess,
@@ -322,6 +344,12 @@ async function retire(
     let bumped = false;
     if (already === null) {
       AccountOps.endAccountIn(context, { retiredAt }, now);
+      const by = AccountOps.principalOf(access);
+      if (
+        SessionOps.stopEnded(context, enderOf(access), now) &&
+        by !== undefined
+      )
+        StopOps.putRetired(context, by, now);
       bumped = AgentsOps.bumpGrantVersion(context, now);
       TreeSql.markListed(context.sql, now);
     }
