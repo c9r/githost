@@ -198,9 +198,18 @@ function readersOf(
     if (q.with !== null) return contract("with is for one agent's timeline");
     if (q.of.accountIds.length > Timeline.MAX_AGENTS)
       return contract("agentIds names at most " + String(Timeline.MAX_AGENTS));
-    // Each as one agent's: whoever asks for a set must read every one of them.
-    const ids = [...new Set(q.of.accountIds)];
-    for (const id of ids) StatusOps.requireAgent(access, id);
+    // Each as one agent's, and those the caller doesn't read are left out rather than refusing the
+    // set: a supervisor's tree comes from auth, and an agent made a moment ago may not have reached
+    // this directory yet. Left out says nothing: it reads the same as an agent with no events.
+    const ids = [...new Set(q.of.accountIds)].filter((id) => {
+      try {
+        StatusOps.requireAgent(access, id);
+        return true;
+      } catch (error) {
+        if (error instanceof HttpError && error.status === 404) return false;
+        throw error;
+      }
+    });
     return { ids, with: null };
   }
   if (q.of.kind !== "agent") {

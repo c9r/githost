@@ -164,7 +164,7 @@ export const FEATURES: readonly Section[] = [
         "front",
       ],
       [
-        "See who pushed every commit, and from which session",
+        "See who pushed every commit, and the session it came from where there was one",
         "using/provenance",
       ],
     ],
