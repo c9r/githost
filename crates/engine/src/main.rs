@@ -3969,43 +3969,80 @@ fn upload_pack(view: &View, repo: &str, body: &[u8], v2: bool, tags: &str, not: 
     // before the pack, where this request's time went (`Opening`).
     let line = (max > 0).then(|| {
         let alone = match &start {
-            flight::Start::Alone(_, flight::Alone::Unshared) if judge.is_some() => "alone (a restricted reader)".to_owned(),
-            flight::Start::Alone(_, flight::Alone::Unshared) => "alone (not a whole clone)".to_owned(),
+            flight::Start::Alone(_, flight::Alone::Unshared) => format!("alone ({})", unshared_because(&spec, judge.is_some())),
             flight::Start::Alone(_, why) => format!("alone ({why})"),
             flight::Start::Lead(..) => "led".to_owned(),
             flight::Start::Follow(_) => "joined".to_owned(),
         };
-        let cache = if view.fetched == 0 { "warm".to_owned() } else { format!("filled {} of its packs in {:.1} s", view.fetched, view.took.as_secs_f64()) };
+        let took = view.took.as_secs_f64();
+        let cache = match view.fetched {
+            // Waited on another request's fill of the same packs (their fill locks).
+            0 if took >= 0.5 => format!("filled by another request, waited {took:.1} s"),
+            0 => "warm".to_owned(),
+            n => format!("filled {n} of its packs in {took:.1} s"),
+        };
         format!("githost engine {}: cache {cache}; gate {:.1} s; flight {alone}", engine_label(), waited.as_secs_f64())
     });
-    let mut out = Tally(Opening { socket: Some(writer(req)), out: None, head, max, line, admitted: waiting + waited }, 0);
-    // Run even when the answer can't be written: a flight this request leads has readers of its own.
-    let ran = start.run(&mut out, |w| write_pack(&db, &spec, shallow.as_ref(), w, &mut built));
-    let sent = ran.and_then(|()| Ok(out.flush()?)).and_then(|()| Ok(out.0.open()?));
+    let opening = Opening::new(writer(req), head, max, line, waiting + waited);
+    let (ran, bytes) = std::thread::scope(|s| {
+        // Past OPEN_AFTER with no pack byte (a long count, a leader still in the gate), the answer
+        // opens anyway: nothing between git and here waits on a head that waits on the count.
+        s.spawn(|| opening.open_after(OPEN_AFTER));
+        let mut out = Tally(&opening, 0);
+        // Run even when the answer can't be written: a flight this request leads has readers of its own.
+        let ran = start.run(&mut out, |w| write_pack(&db, &spec, shallow.as_ref(), w, &mut built)).and_then(|()| Ok(out.flush()?));
+        opening.finish();
+        (ran, out.1)
+    });
+    let sent = ran.and_then(|()| Ok(opening.open(false)?));
     // One line a pack, sent or not, with where its time went: the view (the fill, on a cold
     // engine), the walk, the count and the write. A clone that stalls is otherwise silent until it
     // fails (githost.ai, 2026-12-16: githost/program's clones queued for minutes with no line at
     // all), and a slow one says which part was slow.
-    let (wants, common, bytes) = (spec.wants.len(), spec.common.len(), out.1);
+    let (wants, common) = (spec.wants.len(), spec.common.len());
     let phases = format!("view {:?}, gate {waited:?}, {how}, shallow {shallow_walked:?}, {built}, {bytes} bytes; {}", view.took, flight::line());
-    let Tally(mut out, _) = out;
     match sent {
         Ok(()) => {
             eprintln!("upload-pack {repo}: sent, {wants} wants, {common} common, in {:?}: {phases}", timer.elapsed());
-            out.end(true);
+            opening.end(true);
         }
         Err(e) => {
             eprintln!("engine: upload-pack {repo}: {e} ({wants} wants, {common} common, after {:?}: {phases})", timer.elapsed());
-            out.end(false);
+            opening.end(false);
         }
     }
 }
 
-/// An upload-pack's answer, opened at the pack's first byte: the status and headers, the protocol
-/// lines (`head`), and with side-band (`max` > 0) one progress line (band 2, which git prints as
-/// "remote: ...") saying where this request's time went: the fill, the gate, the flight, and the
-/// build to the first byte. Only this request's own: anyone cloning a public repository reads it.
+/// Why a pack isn't one a flight shares (`shares_a_flight`), in the progress line's words.
+fn unshared_because(spec: &FetchSpec, restricted: bool) -> &'static str {
+    if restricted {
+        "a restricted reader"
+    } else if !spec.common.is_empty() {
+        "a fetch with haves"
+    } else if !spec.client_shallow.is_empty() || spec.deepen.is_some() {
+        "shallow"
+    } else if !spec.filter.is_none() {
+        "a filter"
+    } else {
+        "not shared"
+    }
+}
+
+/// How long an answer waits for its pack's first byte before it opens without it (`Opening`).
+const OPEN_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// An upload-pack's answer, opened at the pack's first byte, or at OPEN_AFTER without one: the
+/// status and headers, the protocol lines (`head`), and with side-band (`max` > 0) one progress
+/// line (band 2, which git prints as "remote: ...") saying where this request's time went: the
+/// fill, the gate, the flight, and the build to the first byte. Only this request's own: anyone
+/// cloning a public repository reads it.
 struct Opening {
+    state: Mutex<OpeningState>,
+    /// Told when the pack is done (`finish`), so `open_after` stops waiting.
+    done: std::sync::Condvar,
+}
+
+struct OpeningState {
     socket: Option<Box<dyn Write + Send>>,
     out: Option<std::io::BufWriter<Chunked<Box<dyn Write + Send>>>>,
     head: Vec<u8>,
@@ -4013,16 +4050,19 @@ struct Opening {
     line: Option<String>,
     /// When the gate let the build (or the flight) go.
     admitted: std::time::Instant,
+    finished: bool,
 }
 
-impl Opening {
-    /// Write the status, headers and head, once.
-    fn open(&mut self) -> std::io::Result<()> {
+impl OpeningState {
+    /// Write the status, headers and head, once; `early`: before the pack's first byte.
+    fn open(&mut self, early: bool) -> std::io::Result<()> {
         let Some(mut socket) = self.socket.take() else { return Ok(()) };
         let mut head = std::mem::take(&mut self.head);
         if let Some(line) = self.line.take() {
+            let after = self.admitted.elapsed().as_secs_f64();
+            let first = if early { format!("no pack byte yet {after:.1} s after it") } else { format!("first pack byte {after:.1} s after it") };
             let mut band = vec![2u8];
-            band.extend_from_slice(format!("{line}; first pack byte {:.1} s after it\n", self.admitted.elapsed().as_secs_f64()).as_bytes());
+            band.extend_from_slice(format!("{line}; {first}\n").as_bytes());
             githost_wire::push_pkt(&mut head, &band);
         }
         let max = self.max;
@@ -4036,24 +4076,61 @@ impl Opening {
         self.out = Some(out);
         wrote
     }
+}
+
+impl Opening {
+    fn new(socket: Box<dyn Write + Send>, head: Vec<u8>, max: usize, line: Option<String>, admitted: std::time::Instant) -> Opening {
+        let state = OpeningState { socket: Some(socket), out: None, head, max, line, admitted, finished: false };
+        Opening { state: Mutex::new(state), done: std::sync::Condvar::new() }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, OpeningState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Open it, if it isn't yet.
+    fn open(&self, early: bool) -> std::io::Result<()> {
+        self.lock().open(early)
+    }
+
+    /// Wait until the pack is done or `after` has passed; then, if no pack byte has opened it, open.
+    fn open_after(&self, after: std::time::Duration) {
+        let t = std::time::Instant::now();
+        let mut s = self.lock();
+        while !s.finished && t.elapsed() < after {
+            s = self.done.wait_timeout(s, after.saturating_sub(t.elapsed())).unwrap_or_else(|e| e.into_inner()).0;
+        }
+        if !s.finished {
+            // A failed write is the pack's to find: its next write fails the same way.
+            s.open(true).ok();
+        }
+    }
+
+    /// The pack is done, sent or not: `open_after` stops waiting.
+    fn finish(&self) {
+        self.lock().finished = true;
+        self.done.notify_all();
+    }
 
     /// End the body (`Chunked::end`), opened first if nothing was written.
-    fn end(&mut self, whole: bool) {
-        let opened = self.open().is_ok();
-        if let Some(out) = self.out.take() {
+    fn end(&self, whole: bool) {
+        let mut s = self.lock();
+        let opened = s.open(false).is_ok();
+        if let Some(out) = s.out.take() {
             Chunked::end(out, whole && opened);
         }
     }
 }
 
-impl Write for Opening {
+impl Write for &Opening {
     fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-        self.open()?;
-        self.out.as_mut().map_or(Ok(0), |o| o.write(b))
+        let mut s = self.lock();
+        s.open(false)?;
+        s.out.as_mut().map_or(Ok(0), |o| o.write(b))
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
-        match self.out.as_mut() {
+        match self.lock().out.as_mut() {
             Some(o) => o.flush(),
             None => Ok(()),
         }
@@ -4341,6 +4418,42 @@ mod drop_merged_tests {
             }
         }
         std::fs::remove_dir_all(data).ok();
+    }
+
+    /// An answer whose pack has no byte by its deadline opens without it, its line saying so, and
+    /// the pack follows; one whose pack comes first opens at that byte, once.
+    #[test]
+    fn an_answer_opens_by_its_deadline_whatever_the_count_takes() {
+        #[derive(Clone, Default)]
+        struct Shared(Arc<Mutex<Vec<u8>>>);
+        impl Write for Shared {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        for late in [true, false] {
+            let wire = Shared::default();
+            let opening = Opening::new(Box::new(wire.clone()), b"0008NAK\n".to_vec(), 65515, Some("githost engine t: cache warm".into()), std::time::Instant::now());
+            std::thread::scope(|s| {
+                s.spawn(|| opening.open_after(std::time::Duration::from_millis(if late { 50 } else { 5000 })));
+                if late {
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                    let text = String::from_utf8_lossy(&wire.0.lock().unwrap()).into_owned();
+                    assert!(text.contains("no pack byte yet") && text.contains("0008NAK"), "opened by its deadline: {text:?}");
+                }
+                (&opening).write_all(b"PACK").unwrap();
+                opening.finish();
+            });
+            opening.end(true);
+            let text = String::from_utf8_lossy(&wire.0.lock().unwrap()).into_owned();
+            assert_eq!(text.matches("HTTP/1.1 200").count(), 1, "{text:?}");
+            assert_eq!(text.contains("no pack byte yet"), late, "{text:?}");
+            assert!(text.find("githost engine t").unwrap() < text.find("PACK").unwrap() && text.ends_with("0\r\n\r\n"), "{text:?}");
+        }
     }
 
     /// A pack that fails while it streams breaks the body, so its reader knows at once; one written
