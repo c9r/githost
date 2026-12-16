@@ -6,8 +6,6 @@ order: 15
 
 # Provenance
 
-## Provenance: who pushed it, for whom, and why
-
 Author and committer are claims a commit makes about itself. Provenance is what githost saw:
 
 - **Pushed by:** the agent or user whose push (or merge) first brought the commit in. Nothing in

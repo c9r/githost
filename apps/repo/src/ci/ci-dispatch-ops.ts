@@ -12,11 +12,13 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import { isEnded } from "../refs/refs.ts";
 import { codeGrant } from "../code/code-ops.ts";
 import * as DecisionsOps from "../decisions/decisions-ops.ts";
+import type * as Decisions from "../decisions/decisions.ts";
 import type * as Events from "../events/events.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as Pulls from "../pulls/pulls.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
+import type * as Refs from "../refs/refs.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
 import type * as Dispatch from "./ci-dispatch.ts";
@@ -239,6 +241,62 @@ async function ownFiles(
     ),
     outside: false,
   };
+}
+
+/**
+ * Why a run of `path` gets no secrets and a read-only token, in a sentence for its page; null when it
+ * has the secrets and the token its workflow asks for. The one place this is settled, once for each
+ * registration.
+ *
+ * `run`: the run it starts again, if any. One that needed approval stays as it was approved, without
+ * secrets: its approver was told so.
+ */
+function noSecretsWhy(
+  body: Dispatch.Body,
+  path: string,
+  own: Own,
+  run: Pick<Ci.RunVal, "approved"> | undefined,
+): string | null {
+  if (body.pr?.fork === true)
+    return "Pull request #" + String(body.pr.number) + " comes from a fork";
+  if (run !== undefined && run.approved !== null)
+    return "This run needed approval to start";
+  if (own.paths.has(path)) return null;
+  return own.outside
+    ? "This proposal changes files whoever pushed it may not"
+    : "Its workflow file isn't the default branch's, and whoever pushed the commit may not change workflows";
+}
+
+/**
+ * Whether a run of `body` is the repository's own code, which may have its secrets and the token its
+ * workflow asks for; `why` not, a sentence. A fork's never is. The one place this is asked, once for
+ * each registration.
+ *
+ * `run`: the run it starts again, if any. One that needed approval stays as it was approved, without
+ * secrets.
+ */
+function trustOf(
+  body: Dispatch.Body,
+  run: Pick<Ci.RunVal, "approved"> | undefined,
+): { readonly ok: true } | { readonly ok: false; readonly why: string } {
+  if (body.pr?.fork === true)
+    return {
+      ok: false,
+      why:
+        "Pull request #" +
+        String(body.pr.number) +
+        " comes from a fork, and its author can't write to this repository.",
+    };
+  if (run !== undefined && run.approved !== null)
+    return { ok: false, why: "This run needed approval to start." };
+  return { ok: true };
+}
+
+/** A registration's answer: `made` now or before, and whether its jobs may have secrets (trustOf). */
+interface Registration {
+  readonly made: boolean;
+  readonly trusted: boolean;
+  readonly registered: Dispatch.Registered;
 }
 
 /** A fork's job permissions: whatever the workflow asks, read at most (as GitHub's). */
@@ -1041,17 +1099,18 @@ function registerRun(
   access: Repo.ContextAccess,
   ref: Dispatch.Ref,
   reg: Dispatch.RegisterBody,
-  hold: boolean,
+  own: Own,
+  forkWaits: boolean,
   now: number,
-): { readonly made: boolean; readonly registered: Dispatch.Registered } {
+): Registration {
   return access.context.storage.transactionSync(() => {
-    const r = registerInTransaction(access, ref, reg, hold, now);
+    const r = registerInTransaction(access, ref, reg, forkWaits, now);
     const g = reg.concurrency;
     if (g === undefined || r.registered.cancelled === true) return r;
     const concurrency = r.made
       ? CiConcurrencyOps.acquireForRun(access, r.registered.runId, g, now)
       : CiConcurrencyOps.registeredAgain(access, r.registered.runId, now);
-    return { made: r.made, registered: { ...r.registered, concurrency } };
+    return { ...r, registered: { ...r.registered, concurrency } };
   });
 }
 
@@ -1060,9 +1119,9 @@ function registerInTransaction(
   access: Repo.ContextAccess,
   ref: Dispatch.Ref,
   reg: Dispatch.RegisterBody,
-  hold: boolean,
+  forkWaits: boolean,
   now: number,
-): { readonly made: boolean; readonly registered: Dispatch.Registered } {
+): Registration {
   const { context } = access;
   const { sql } = context;
   const repoId = context.entity.repoId;
@@ -1095,6 +1154,7 @@ function registerInTransaction(
     const held = awaitsApproval(run, jobs);
     return {
       made: false,
+      trusted: trustOf(d.body, run).ok,
       registered: {
         runId: known,
         runNumber: run.runNumber,
@@ -1108,7 +1168,7 @@ function registerInTransaction(
   }
   const actor: Repo.Actor = { accountId: d.actorId, ownerId: d.actorOwnerId };
   if (d.body.rerun !== undefined)
-    return registerRerun(context, ref, d.body.rerun, reg, actor, now);
+    return registerRerun(context, ref, d.body, d.body.rerun, reg, actor, now);
   const headBranch = headBranchOf(d.body);
   const workflow = CiRunsSql.registerWorkflow(
     sql,
@@ -1142,9 +1202,10 @@ function registerInTransaction(
       },
       now,
     );
-  if (hold && d.body.pr !== undefined)
-    return holdRun(access, ref, reg.workflowPath, run, d.body.pr, now);
-  const fork = d.body.pr?.fork === true;
+  const trust = trustOf(d.body, undefined);
+  // A fork's waits unless its author writes here.
+  if (!trust.ok && forkWaits)
+    return holdRun(access, ref, reg.workflowPath, run, d.body, trust.why, now);
   CiJobsOps.recordRequested(context, run, now);
   const jobs = reg.jobs.map((j) => {
     const job = CiSql.insertCheck(
@@ -1169,7 +1230,7 @@ function registerInTransaction(
           attempt: 1,
           key: j.key,
           needs: j.needs,
-          perms: fork ? readOnly(j.perms) : j.perms,
+          perms: trust.ok ? j.perms : readOnly(j.perms),
         },
       },
       now,
@@ -1187,6 +1248,7 @@ function registerInTransaction(
   );
   return {
     made: true,
+    trusted: trust.ok,
     registered: {
       runId: run.runId,
       runNumber: run.runNumber,
@@ -1205,11 +1267,12 @@ function registerInTransaction(
 function registerRerun(
   context: Repo.Context,
   ref: Dispatch.Ref,
+  body: Dispatch.Body,
   rerun: Dispatch.Rerun,
   reg: Dispatch.RegisterBody,
   actor: Repo.Actor,
   now: number,
-): { readonly made: boolean; readonly registered: Dispatch.Registered } {
+): Registration {
   const { sql } = context;
   const repoId = context.entity.repoId;
   const run = CiRunsSql.selectRun(sql, repoId, rerun.runId);
@@ -1236,7 +1299,7 @@ function registerRerun(
     ),
   );
   const attempt = run.attempt + 1;
-  const fork = CiDispatchSql.select(sql, ref)?.body.pr?.fork === true;
+  const trusted = trustOf(body, run).ok;
   CiRunsSql.startAttempt(sql, run.runId, attempt, actor, now);
   const next: Ci.RunVal = {
     ...run,
@@ -1273,7 +1336,7 @@ function registerRerun(
           attempt,
           key: j.key,
           needs: j.needs,
-          perms: fork ? readOnly(j.perms) : j.perms,
+          perms: trusted ? j.perms : readOnly(j.perms),
         },
       },
       now,
@@ -1291,6 +1354,7 @@ function registerRerun(
   );
   return {
     made: true,
+    trusted,
     registered: {
       runId: run.runId,
       runNumber: run.runNumber,
@@ -1313,7 +1377,8 @@ function awaitsApproval(
 }
 
 /**
- * A fork's run whose author can't write here waits for a writer's approval: no jobs, nothing started.
+ * A run of a fork's pull whose author can't write here waits for a writer's approval: no jobs, nothing
+ * started.
  * One stand-in check ("Approval required", completed, action_required) shows it on the pull and the
  * run; the run reads completed and action_required; the owner is asked (a run_approval decision);
  * and the runner hears `cancelled`, so it starts nothing. Approving it (CiControlOps.approve) makes
@@ -1324,9 +1389,9 @@ function holdRun(
   ref: Dispatch.Ref,
   workflowPath: string,
   run: Ci.RunVal,
-  pr: Dispatch.Pull,
+  body: Dispatch.Body,
   now: number,
-): { readonly made: boolean; readonly registered: Dispatch.Registered } {
+): Registration {
   const { context } = access;
   const { sql } = context;
   const repoId = context.entity.repoId;
@@ -1346,11 +1411,13 @@ function holdRun(
       startedAt: now,
       completedAt: now,
       output: {
-        title: "This run is from a fork and hasn't started",
+        title: "This run needs approval and hasn't started",
         summary:
           "Pull request #" +
-          String(pr.number) +
-          " comes from a fork, and its author can't write to this repository, so its workflows run once someone with write access approves them: Approve on this run or the pull request, or POST /repos/{owner}/{repo}/actions/runs/" +
+          String(body.pr?.number) +
+          " comes from a fork, and its author can't write to this repository." +
+          " The run starts once someone who can write the whole repository approves it: Approve and run on its page or the pull request" +
+          ", or POST /repos/{owner}/{repo}/actions/runs/" +
           String(run.runId) +
           "/approve.",
         text: null,
@@ -1383,12 +1450,13 @@ function holdRun(
   DecisionsOps.askRunApproval(
     access,
     { id: run.runId, title: run.title ?? workflowPath },
-    pr.number,
+    changeOf(sql, body, run),
     context.entity.ownerId,
     now,
   );
   return {
     made: true,
+    trusted: false,
     registered: {
       runId: run.runId,
       runNumber: run.runNumber,
@@ -1396,6 +1464,30 @@ function holdRun(
       jobs: [],
       cancelled: true,
     },
+  };
+}
+
+/**
+ * What an approval of a held run is about: the ref, who asks for it, and whose change it is, who
+ * can't approve it. A pull's is its author's; a push's, whoever pushed the commit. A run started by
+ * hand has no author: starting it doesn't make the commit theirs, and a repository's only writer
+ * could otherwise never approve a run they started.
+ */
+function changeOf(
+  sql: Repo.Context["sql"],
+  { pr }: Dispatch.Body,
+  run: Pick<Ci.RunVal, "actor" | "runId">,
+): Decisions.RunChange {
+  const issue =
+    pr === undefined ? undefined : IssuesSql.selectRow(sql, pr.number);
+  const author =
+    issue === undefined
+      ? run.actor
+      : { accountId: issue.authorId, ownerId: issue.authorOwnerId };
+  return {
+    ref: body.ref,
+    askedBy: run.actor,
+    author: body.event === "workflow_dispatch" ? null : run.actor,
   };
 }
 
@@ -1418,6 +1510,7 @@ export {
   APPROVAL_JOB,
   awaitsApproval,
   forkAuthorOf,
+  changeOf,
   DISPATCH_BATCH,
   DISPATCH_COST,
   DISPATCH_HORIZON_MS,

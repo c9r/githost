@@ -161,11 +161,11 @@ function said(
         kind: d.kind,
         holder: d.holder,
         askedBy: d.askedBy.accountId,
-        chain: d.chain.map((h) => ({ from: h.from, to: h.to, note: h.note })),
+        // Never a note: the decision is read for its words (events/words.ts).
+        chain: d.chain.map((h) => ({ from: h.from, to: h.to })),
         from,
         outcome,
         counts: d.counts,
-        note: d.note,
         tell: tell.map((t) => ({ accountId: t.accountId, reason: t.reason })),
       },
     },
@@ -185,7 +185,6 @@ function said(
         holder: d.holder,
         from,
         outcome,
-        note: d.note,
       },
       now,
     );
@@ -726,53 +725,47 @@ function autoMergeHolds(access: Repo.ContextAccess, number: number): boolean {
 
 // ---- run approvals (ci calls these in its transaction) ----
 
-/** A fork's run waits for approval: ask `askedOf` (ci picks whom). */
+/** A run waits for approval: ask `askedOf` (ci picks whom, and says whose change it is). */
 function askRunApproval(
   access: Repo.ContextAccess,
   run: { readonly id: number; readonly title: string },
-  pull: number,
+  change: Decisions.RunChange,
   askedOf: Repo.AccountId,
   now: number,
 ): void {
-  const { sql } = access.context;
-  const issue = IssuesSql.selectRow(sql, pull);
-  if (issue === undefined) return;
-  const author = { accountId: issue.authorId, ownerId: issue.authorOwnerId };
   askAt(
     access,
     {
       kind: "run_approval",
       subject: run.id,
-      ref: PullsSql.selectRow(sql, pull)?.baseRef ?? null,
+      ref: change.ref,
       title: run.title,
       question: null,
-      askedBy: author,
+      askedBy: change.askedBy,
       act: change.act,
       askedOf,
-      author,
+      author: change.author,
     },
     now,
   );
 }
 
 /**
- * Someone approves a fork's run (ci's approve route; it checked write). Refused for the pull's
- * author's side, delegated or not; otherwise the run's open approval decisions are settled by
+ * Someone approves a held run (ci's approve route; it checked write). Refused for the side of the
+ * change's `author` (null: no one's), delegated or not; otherwise the run's open approval decisions are settled by
  * them. The refusal's reason, or null.
  */
 function approveRun(
   access: Repo.ContextAccess,
   acting: Issues.Acting,
   runId: number,
-  pull: number | null,
+  author: Repo.AccountId | null,
   now: number,
 ): string | null {
   const { sql } = access.context;
   const who = deciderOf(acting);
-  const author =
-    pull === null ? null : (IssuesSql.selectRow(sql, pull)?.authorId ?? null);
   if (DecisionsRules.isAuthorish(who, author))
-    return "the pull request's author (or its own agent) can't approve its own run";
+    return "whoever made the change (or their own agent) can't approve its run";
   for (const d of DecisionsSql.selectOpen(sql, runId, {
     kinds: ["run_approval"],
   })) {
