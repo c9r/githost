@@ -1737,8 +1737,9 @@ describe("RepoService POST /git/receive", () => {
     ]);
     await sql(r.repoId, (s) =>
       s.exec(
-        "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES ('refs/heads/maps', 'src/map.ts', ?, NULL, 1)",
+        "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES ('refs/heads/maps', 'src/map.ts', ?, NULL, ?)",
         OTHER_ID,
+        Date.now() - 60_000, // pushed within the week: open work
       ),
     );
     const { engine } = fakeEngine((h) =>
@@ -1786,7 +1787,7 @@ describe("RepoService POST /git/receive", () => {
           "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES (?, 'src/map.ts', ?, NULL, ?)",
           `refs/heads/${n}`,
           OTHER_ID,
-          i + 1,
+          Date.now() - 60_000 + i, // within the week, o24 the newest
         ),
       );
     });

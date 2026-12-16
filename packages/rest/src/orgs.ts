@@ -102,6 +102,7 @@ export async function getOrg(deps: Deps, login: string) {
       id: org.id,
       login: org.login,
       name: view.name,
+      description: view.bio,
       createdAt: view.createdAt,
     },
     { ...s, baseRole: s.member ? base : null },

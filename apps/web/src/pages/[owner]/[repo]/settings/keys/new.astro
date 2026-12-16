@@ -74,7 +74,7 @@ const focus = firstProblem(problems);
       <KeyFields typed={typed} problems={problems} focus={focus} />
       <fieldset class="key-choice">
         <legend>Who may use it?</legend>
-        <label class="key-opt"><input type="checkbox" name="workflows" value="1" checked={workflows} /><span><b>Workflows in this repository</b><span>Any workflow in {repo} can use it, on any branch pushed here, but not a fork’s pull request.</span></span></label>
+        <label class="key-opt"><input type="checkbox" name="workflows" value="1" checked={workflows} /><span><b>Workflows in this repository</b><span>Any workflow in {repo} can use it, on any branch pushed here, but not a fork’s pull request’s, except the default branch’s pull_request_target workflows, which run for anyone’s pull request.</span></span></label>
         <p class="hint">You let agents use it on the key’s page, once it’s saved.</p>
       </fieldset>
       <KeyWhy id="key-form-why" why={problems.form} />

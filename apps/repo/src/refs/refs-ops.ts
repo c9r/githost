@@ -21,6 +21,7 @@ import * as ReplicationOps from "../replication/replication-ops.ts";
 import { pusherOf } from "../repo/acting.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
 import * as SearchOps from "../search/search-ops.ts";
+import * as MirrorOps from "../mirror/mirror-ops.ts";
 import { can, decidingClaims } from "../repo/can.ts";
 import type { Answer as CanAnswer } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -200,6 +201,13 @@ function applyRefs(
     results.some((r) => r.ok && r.name === head)
   )
     SearchOps.noteTip(access.context.sql, now);
+  // The default branch or a v* tag moved: the mirror follows it (MirrorOps.noteRefs, a push a little later).
+  MirrorOps.noteRefs(
+    access.context.sql,
+    access.context.entity.defaultBranch,
+    results.filter((r) => r.ok).map((r) => r.name),
+    now,
+  );
   const defaultRef = HEADS + access.context.entity.defaultBranch;
   // And the open pulls it heads follow it (MergeQueueOps.pushedHead): a new revision each, as the
   // ref's author. Each branch heads at most PullsOps.MAX_TRACKING open pulls.

@@ -89,6 +89,7 @@ async function refusedOf(
 const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
   {
     repos: { limit: 30 },
+    create_repository: { name: "atlas", owner: "hubot" },
     status: {
       text: "Moving the carriers",
       issue: "mona/kiosk#7",
@@ -458,6 +459,17 @@ const WHO: Account.WhoAmI = {
     allotted: 1_000_000,
     unpriced: [],
     exhaustedAt: null,
+  },
+  grant: {
+    version: 3,
+    grant: {
+      scopes: { contents: "write", issues: "write" },
+      repos: "all",
+      refs: ["refs/heads/scout/**"],
+      paths: null,
+      expiresAt: null,
+      makesRepos: false,
+    },
   },
 };
 
@@ -1268,6 +1280,15 @@ function tenantAnswer(s: Sent): Answer {
 }
 
 function answerFor(s: Sent): Answer {
+  if (s.method === "POST" && s.path === "/repos")
+    return {
+      status: 201,
+      body: {
+        repoId: 503,
+        name: String(at(s.body, "name")),
+        owner: { id: Number(at(s.body, "owner", "id")) },
+      },
+    };
   if (s.path === "/reads/readable")
     return {
       status: 200,
@@ -3935,7 +3956,17 @@ describe("whoami", () => {
     const out = at(r.body, "result", "structuredContent");
     expect(at(out, "owner")).toBe("mona");
     expect(at(out, "chain")).toEqual(["mona"]);
-    expect(at(out, "credential")).toEqual({ kind: "full" });
+    // Its grant bounds the full credential it acts on: the wall, before it meets it.
+    expect(at(out, "credential")).toEqual({
+      kind: "full",
+      grant: {
+        permissions: { contents: "write", issues: "write" },
+        repositories: "all",
+        refs: ["refs/heads/scout/**"],
+        paths: null,
+        expires_at: null,
+      },
+    });
     expect(at(out, "git", "email")).toMatch(
       new RegExp("^" + String(SCOUT) + "\\+mona\\.scout@noreply\\."),
     );
@@ -4641,6 +4672,67 @@ describe("commit_files' replace", () => {
   });
 });
 
+describe("create_repository", () => {
+  it("makes it under the caller's home, an agent's owner's, or a named account, and answers how to start", async () => {
+    const w = fakeWorld({ reads: answerFor });
+    const made = (token: string, args: Record<string, unknown>) =>
+      callTool(w, token, "create_repository", args);
+    const sentRepos = () =>
+      w.sent
+        .filter((c) => c.to === "reads" && c.path === "/repos")
+        .map((c) => c.body);
+    // A person's own, private unless asked: no directory read.
+    const mine = await made(w.accounts.person.token, { name: "atlas" });
+    const out = at(mine.body, "result", "structuredContent");
+    expect([at(out, "full_name"), at(out, "visibility")]).toEqual([
+      "mona/atlas",
+      "private",
+    ]);
+    expect(at(out, "clone_url")).toMatch(/\/mona\/atlas\.git$/);
+    expect(JSON.stringify(at(out, "first_steps"))).toContain("commit_files");
+    // An agent's goes to its owner, with the purpose REST's create carries.
+    await made(w.accounts.agent.token, {
+      name: "notes",
+      visibility: "public",
+      description: "Notes",
+    });
+    // A named account: found in the directory; who may make it there is the service's to judge.
+    const theirs = await made(w.accounts.person.token, {
+      name: "atlas",
+      owner: "hubot",
+    });
+    expect(at(theirs.body, "result", "structuredContent", "full_name")).toBe(
+      "hubot/atlas",
+    );
+    expect(sentRepos()).toEqual([
+      { owner: { id: 101 }, name: "atlas", visibility: "private" },
+      {
+        owner: { id: 101 },
+        name: "notes",
+        visibility: "public",
+        description: "Notes",
+      },
+      { owner: { id: 102 }, name: "atlas", visibility: "private" },
+    ]);
+    // Refused before any call: a bad name, a bad visibility, an owner nobody has.
+    for (const args of [
+      { name: "a b" },
+      { name: ".." },
+      { name: "x", visibility: "internal" },
+      { name: "x", owner: "nobody-here" },
+    ])
+      expect(
+        at(
+          (await made(w.accounts.person.token, args)).body,
+          "result",
+          "isError",
+        ),
+        JSON.stringify(args),
+      ).toBe(true);
+    expect(sentRepos()).toHaveLength(3);
+  });
+});
+
 describe("board, schema, promote, overlaps, session", () => {
   const repoSent = (w: ReturnType<typeof fakeWorld>) =>
     w.repoCalls().filter((c) => c.to === "repo");
@@ -4894,6 +4986,41 @@ describe("the decision tools", () => {
     ]).toEqual([["yes", "no"], "yes", null]);
     expect(at(out, "viewer")).toEqual({ can_decide: true, reason: null });
     expect(at(out, "asked_by", "login")).toBe("mona");
+  });
+
+  it("decision names no asker for an answer to an assumption, and the agent that assumed instead", async () => {
+    const c = decisionConversation("decisions/one-server-scout-4-1.md") as {
+      file: { front: object };
+    };
+    const w = fakeWorld({
+      repo: (q) =>
+        q.path.startsWith("/record/file?path=decisions")
+          ? {
+              status: 200,
+              body: {
+                ...c,
+                file: {
+                  ...c.file,
+                  front: {
+                    assumed_by: "mona/scout",
+                    status: "4.1",
+                    for: ["mona"],
+                    decided: "Two servers.",
+                  },
+                },
+              },
+            }
+          : repoAnswer(q),
+    });
+    const r = await callTool(w, w.accounts.person.token, "decision", {
+      repo: "mona/kiosk",
+      path: "decisions/one-server-scout-4-1.md",
+    });
+    const out = at(r.body, "result", "structuredContent");
+    expect([at(out, "asked_by"), at(out, "assumed_by")]).toEqual([
+      null,
+      "mona/scout",
+    ]);
   });
 
   it("decision lists who was told about work in the repositories you can read", async () => {

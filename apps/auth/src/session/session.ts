@@ -64,6 +64,10 @@ interface SessionCause {
   readonly by: { readonly accountId: number; readonly login: string };
   /** It came by git, whose author lines can name anyone. */
   readonly brought: boolean;
+  /** It was about a pull request from a fork. Absent: it wasn't. */
+  readonly fork?: boolean;
+  /** Who chose the agent, when the event named it (start: {assignee} or {reviewer}). */
+  readonly picker?: { readonly accountId: number; readonly login: string };
 }
 
 /** What a mod's start was answered, kept by its key: the session started, or why not. */

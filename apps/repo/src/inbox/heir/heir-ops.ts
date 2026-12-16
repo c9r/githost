@@ -134,6 +134,7 @@ function messageOf(
       login: sender.login,
       owner: sender.owner,
       chain: sender.chain.filter((id) => isInt(id)),
+      session: typeof sender.session === "string" ? sender.session : null,
     },
     message: ThreadsOps.messageOf(message),
     meantFor,
