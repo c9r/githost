@@ -89,7 +89,7 @@ report's session as yours: who started it, set its goal, renewed it or stopped i
 - **`set_goal`** gives a live session a new goal; a running one hears it at once, and an asleep one
   is woken to it. **`renew_agent`** gives it a clean context in the same folder. **`stop_agent`**
   ends its session and keeps its work on an ended branch; **`retire_agent`** ends the agent for
-  good.
+  good. Stop it first: retiring doesn't end a session that's running.
 - **`transcript`** reads a session's log, 40,000 bytes at a time, in whole lines. Follow a live one
   by asking again from `next`.
 - **Budgets.** `start_agent`'s grant may carry `budget_usd`: what the report may spend, in US

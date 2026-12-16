@@ -1,0 +1,79 @@
+// The engine's question on every request of a container's that would carry a saved key:
+//
+//   POST /api/runner/keys/use   Keys.UseBody, on the engine's `key` claim for the agent, with aud [api, repo]
+//     → the keys object of the repository the key's id names (1), on the same claim: Keys.UseAnswer.
+//
+// The engine has no binding to repo, so it asks here as its Containers do. api opens the claim only to
+// refuse a stranger before any call; the keys object opens it again and decides.
+import {
+  getAuthClaims,
+  importIssuerKeys,
+  requireService,
+} from "@githost/lib/claims";
+import { HttpError } from "@githost/lib/http-error";
+import * as KeyPlace from "@githost/lib/key-place";
+import type * as Keys from "@githost/repo/keys";
+import * as KeysClient from "@githost/repo/keys-client";
+import type { Bindings } from "../cloudflare.ts";
+
+/** A question's most bytes: a request's path and where its headers had the stand-in. */
+const MAX_QUESTION = 64 * 1024;
+
+async function questionOf(request: Request): Promise<Keys.UseBody> {
+  const text = await request.text();
+  if (text.length > MAX_QUESTION)
+    throw new HttpError({
+      status: 413,
+      type: "too-large",
+      message: "A question about a key is at most 64 KiB",
+    });
+  try {
+    // Only `key` is read here: the keys object checks the whole.
+    return JSON.parse(text) as Keys.UseBody;
+  } catch {
+    throw new HttpError({
+      status: 400,
+      type: "contract",
+      message: "The body is not JSON",
+    });
+  }
+}
+
+async function postKeyUse(call: {
+  readonly env: Bindings;
+  readonly request: Request;
+}): Promise<Response> {
+  const { env, request } = call;
+  const keys = await importIssuerKeys(
+    env.PRINCIPAL_PUBLIC_KEYS,
+    env.SERVICE_PUBLIC_KEYS,
+  );
+  const opened = await getAuthClaims(request, { keys, self: "api" });
+  requireService(opened, { iss: ["engine"], purpose: "key" });
+  const question = await questionOf(request);
+  const given: unknown = Reflect.get(Object(question), "key");
+  const id = typeof given === "string" ? KeyPlace.parseKeyId(given) : undefined;
+  if (id === undefined || !id.scope.startsWith("r"))
+    throw new HttpError({
+      status: 400,
+      type: "contract",
+      message: "key must be a repository's key's id",
+    });
+  const token = (request.headers.get("authorization") ?? "").slice(
+    "Bearer ".length,
+  );
+  const answer = await KeysClient.use(
+    { KeysDomain: env.KeysDomain, token },
+    { repoId: Number(id.scope.slice(1)) },
+    question,
+  );
+  return new Response(JSON.stringify(answer), {
+    status: 200,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
+export { postKeyUse };
