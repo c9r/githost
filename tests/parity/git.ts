@@ -558,7 +558,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:643",
     check:
       "`-o session=<url>` validated; an invalid one refuses the whole push before anything changes.",
-    system: "apps/repo/src/git/git-service.ts:452",
+    system: "apps/repo/src/git/git-service.ts:458",
     anchor: "const session = pushSession(head.options.pushOptions);",
     status: "same",
     how: "[G-git-47] ",
@@ -703,7 +703,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/push-deadline.ts:15",
     check:
       "The push's engine call is held to progress: 10 min with no body chunk taken and no answer ends it with git's report-status \"stalled\", before any ref moves.",
-    system: "apps/repo/src/git/git-service.ts:634",
+    system: "apps/repo/src/git/git-service.ts:640",
     anchor: "const answer = await watched(",
     status: "same",
     how: '[G-git-59] Same since receive-stall-1 (c4dea32f9): the engine call is watched for 10 minutes without a body chunk taken or an answer (ENGINE_STALL_MS), its body then cancelled, and the commit refuses every ref "stalled" in report-status before any ref moves (git-receive.ts). Since push-r2, a pack over 256 KiB is written to R2 under the same watch, and each engine call (up to 3) is watched in turn.',
@@ -1329,7 +1329,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:216",
     check:
       "A fork of a private repo can't be made public; the parent is asked as it is now.",
-    system: "apps/repo/src/repo/repo-ops.ts:231",
+    system: "apps/repo/src/repo/repo-ops.ts:234",
     anchor: "const { context } = access;",
     status: "different",
     how: "[G-fork-12] Stricter: a fork's visibility can't change at all, so it can't be made public whatever the parent is; main allowed it while the parent is public.",
@@ -2568,7 +2568,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/dispatchtoken.ts:24",
     check:
       "Runner door: dispatch token covers only its repository and its dispatchId (221)",
-    system: "packages/lib/src/claims.ts:1792",
+    system: "packages/lib/src/claims.ts:1815",
     anchor: 'type: "report-other",',
     status: "same",
     how: "[G-ci-46] Narrower: a job's own report claims, for its repository and that one job. No credential speaks for a dispatch.",
@@ -3399,11 +3399,10 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/authorize.ts:149",
     check: "Refresh tokens and OAuth codes are not credentials.",
-    system: "apps/auth/src/credential/credential.ts:41",
-    anchor:
-      'const VERIFIED_KINDS: ReadonlySet<TokenKind> = new Set(["p", "s", "u", "a"]);',
+    system: "apps/auth/src/credential/credential.ts:46",
+    anchor: "const VERIFIED_KINDS: ReadonlySet<TokenKind> = new Set([",
     status: "same",
-    how: "[G-rest-5] VERIFIED_KINDS is p,s,u,a only.",
+    how: "[G-rest-5] VERIFIED_KINDS is p,s,u,a,w only (w, an agent's browser session, for a page alone); r, c and b (the browser sign-in code) never verify.",
     owner: "plat-retire",
   },
   {
@@ -3411,7 +3410,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/authorize.ts:179",
     check: "A connector (`ghu_`) token verifies only inside /mcp.",
-    system: "apps/auth/src/credential/credential-ops.ts:519",
+    system: "apps/auth/src/credential/credential-ops.ts:775",
     anchor: 'params.via !== "mcp" ||',
     status: "same",
     how: "[G-rest-6] It must come via mcp with mcp in aud, else 401.",
@@ -3458,7 +3457,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:1330",
     check:
       'Expired/revoked PAT refused, and a fine-grained token\'s expiry rechecked in can() -> 401 "token expired".',
-    system: "apps/auth/src/credential/credential-ops.ts:1324",
+    system: "apps/auth/src/credential/credential-ops.ts:1279",
     anchor: "Credential.isLive(token, now)",
     status: "same",
     how: "[G-rest-10] Same since api-parity-1 (6b6718728): each api request on a cached seal asks auth whether the token is still live (revoked, expired), so it is refused 401 on its next request.",
@@ -4129,8 +4128,8 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-repos.ts:923",
     check: "PATCH /repos/:o/:r requires members:admin.",
-    system: "apps/repo/src/repo/repo-ops.ts:226",
-    anchor: 'const { subject } = await can(access, "members:admin");',
+    system: "apps/repo/src/repo/repo-ops.ts:229",
+    anchor: 'const { subject, act } = await can(access, "members:admin");',
     status: "same",
     how: "",
     owner: "plat-fetch",
@@ -4172,7 +4171,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-repos.ts:215",
     check: "PATCH repo: acceptance repos always private.",
-    system: "apps/repo/src/repo/repo-ops.ts:259",
+    system: "apps/repo/src/repo/repo-ops.ts:262",
     anchor: "acceptance repositories are always private",
     status: "same",
     how: "",
@@ -4184,7 +4183,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:225",
     check:
       "PATCH repo: fork of a private parent can't be made public (parent asked live)",
-    system: "apps/repo/src/repo/repo-ops.ts:252",
+    system: "apps/repo/src/repo/repo-ops.ts:255",
     anchor: "a fork's visibility can't be changed",
     status: "different",
     how: '[G-rest-72] Stricter: a fork keeps the visibility it was made with, its parent\'s, whatever the parent is now (forks.md, "Visibility"), so a fork of a private parent can never be made public, without asking the parent live.',
@@ -4196,7 +4195,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:239",
     check:
       "PATCH repo: default_branch a non-empty, non-`refs/` name that is an existing branch.",
-    system: "apps/repo/src/repo/repo-ops.ts:243",
+    system: "apps/repo/src/repo/repo-ops.ts:246",
     anchor: "`${edit.defaultBranch} is not a branch of this repository`,",
     status: "different",
     how: "[G-rest-73] As strong since authority-rows-1 (5de72bcbb): the Repo's editRepo refuses an empty, `refs/`-prefixed or nonexistent default_branch for every front that edits (web, mcp), as authority's A-337. One request main refused passes: naming the current default when that branch doesn't exist (an empty repository) is a no-op 200 where main answered 422; nothing changes. REST PATCH /repos/:o/:r itself is still not served (405, G-342).",
@@ -4218,8 +4217,8 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-repos.ts:927",
     check: "DELETE /repos/:o/:r requires members:admin.",
-    system: "apps/repo/src/repo/repo-ops.ts:325",
-    anchor: 'const { subject } = await can(access, "members:admin");',
+    system: "apps/repo/src/repo/repo-ops.ts:229",
+    anchor: 'const { subject, act } = await can(access, "members:admin");',
     status: "same",
     how: "",
     owner: "plat-fetch",
@@ -4229,7 +4228,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-repos.ts:274",
     check: "DELETE repo: acceptance repositories can't be deleted.",
-    system: "apps/repo/src/repo/repo-ops.ts:328",
+    system: "apps/repo/src/repo/repo-ops.ts:332",
     anchor: "if (context.entity.ownerId === ACCEPTANCE_ORG_ID)",
     status: "same",
     how: "[G-rest-76] Fixed in 5de72bcbb (authority-rows-1): Repo's DELETE refuses the acceptance org's repositories (directory id 1) whatever front routes it; 422 after members:admin, where main's v3 answered 403 (REST DELETE itself is still 405).",
@@ -4502,7 +4501,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:553",
     check:
       "Legacy DELETE /api/repos/:name: members:admin; acceptance repos 422.",
-    system: "apps/repo/src/repo/repo-ops.ts:328",
+    system: "apps/repo/src/repo/repo-ops.ts:332",
     anchor: "if (context.entity.ownerId === ACCEPTANCE_ORG_ID)",
     status: "same",
     how: "[G-rest-99] Fixed in 5de72bcbb (authority-rows-1): Repo's DELETE asks members:admin (:253) then refuses acceptance repositories with 422, main's legacy order and answer, whatever front routes it (the legacy route itself is still 404).",
@@ -4514,7 +4513,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:572",
     check:
       "Legacy PATCH /api/repos/:name: members:admin; visibility enum 400; acceptance always private.",
-    system: "apps/repo/src/repo/repo-ops.ts:259",
+    system: "apps/repo/src/repo/repo-ops.ts:262",
     anchor:
       'return invalid("visibility", "acceptance repositories are always private");',
     status: "different",
@@ -5697,7 +5696,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/pulls/protection.ts:928",
     check:
       "Branch/pattern path parameter: `*rest` captures slashes, so `branches/release/*/protection` names pattern release/*.",
-    system: "apps/api/src/service.ts:1629",
+    system: "apps/api/src/service.ts:1637",
     anchor:
       "// A branch may hold slashes, plain or encoded: …/branches/<b…>/protection, …/branches/<b…>.",
     status: "same",

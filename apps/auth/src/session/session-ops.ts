@@ -2631,6 +2631,9 @@ async function sessionMoved(
         },
         now,
       );
+    // Delivered to its home off this request (1, from the queue): recorded alone, a moment waited for
+    // whatever else of the agent's was next delivered, and most never reached its timeline.
+    if (moment !== undefined) StreamOps.scheduleDelivery(context, now, 0);
     if (after?.state === "asleep" && until !== null)
       QueueSql.enqueue(
         context.sql,
