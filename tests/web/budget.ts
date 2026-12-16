@@ -208,6 +208,7 @@ export const CEILINGS: Record<string, number> = {
   // Signing up (auth's own /signin/* sends people here): the shell's 2, and what the page shows.
   "join/claim.astro": 3,
   "join/refused.astro": 2,
+  "orgs/[org]/settings/audit-log.astro": 8,
   "orgs/[org]/settings/repositories.astro": 8,
   "settings/repositories.astro": 6,
   // Downloads, and deleted repositories to restore: the shell's 2, then what each file's header says.

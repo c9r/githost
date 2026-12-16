@@ -118,6 +118,8 @@ function parseReview(v: unknown): Reviews.Entry | null {
     !isIds(v.requested) ||
     !isIds(v.labelIds) ||
     v.labelIds.length > Reviews.MAX_LABELS ||
+    !isIntOrNull(v.parent) ||
+    !isIntOrNull(v.typeId) ||
     !isInt(v.createdAt) ||
     !isInt(v.updatedAt) ||
     !isIntOrNull(v.closedAt) ||
@@ -139,6 +141,8 @@ function parseReview(v: unknown): Reviews.Entry | null {
     assignees: v.assignees,
     requested: v.requested,
     labelIds: v.labelIds,
+    parent: v.parent,
+    typeId: v.typeId,
     createdAt: v.createdAt,
     updatedAt: v.updatedAt,
     closedAt: v.closedAt,

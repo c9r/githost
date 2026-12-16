@@ -2027,6 +2027,39 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
         state: "active",
       } satisfies Reach.Member,
     };
+  // The org's audit log: one repository made by mona, and more before it.
+  if (
+    s.method === "GET" &&
+    (s.path === "/audit" || s.path.startsWith("/audit?"))
+  )
+    return {
+      status: 200,
+      body: {
+        entries: [
+          {
+            seq: 9,
+            origin: "r501",
+            entry: {
+              v: 1,
+              act: "act-1",
+              at: 1_700_000_000_000,
+              by: { kind: "user", id: 101, owner: null, chain: [] },
+              admin: false,
+              through: { kind: "signed-in", id: null, session: null },
+              from: { act: null, why: "repository-made" },
+              what: "role",
+              who: { kind: "account", id: 101 },
+              on: { kind: "repository", id: 501 },
+              before: null,
+              after: { role: "admin" },
+            },
+            names: [{ id: 101, name: "mona" }],
+            repository: "pin",
+          },
+        ],
+        next: 9,
+      },
+    };
   if (s.method === "GET" && s.path.startsWith("/reach/teams?"))
     return {
       status: 200,

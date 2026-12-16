@@ -1598,6 +1598,12 @@ const ORG_PEOPLE_CASES: readonly Case[] = (
       { role: "member" },
     ],
     [
+      "GET",
+      "/api/v3/orgs/:org/audit-log",
+      "/api/v3/orgs/acceptance/audit-log?what=role&why=repository-made",
+      undefined,
+    ],
+    [
       "PUT",
       "/api/repos/:repo/teams/:slug",
       "/api/repos/acceptance%2Fpin/teams/core",
@@ -3769,6 +3775,7 @@ describe("each route's subrequest bound", () => {
       ),
     ).toEqual({
       "/api/v3": 3,
+      "/api/v3/orgs/:org/audit-log": 3 + OrgPeople.ROUTE_CALLS.auditLog,
       "/api/v3/user": 3 + Users.BOUNDS.getViewer,
       "/api/v3/user/plan": 3 + Plans.BOUNDS.viewerPlan,
       "/api/v3/users/:username": 3 + Users.BOUNDS.getUser,
