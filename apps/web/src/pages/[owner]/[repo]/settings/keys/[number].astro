@@ -256,7 +256,7 @@ const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${String(n
             </div>
             {wfConfirm === "give" && (
               <Confirm id="wf" title={`Let workflows in ${repo} use ${key.name}?`} action={here} value="workflows" confirm="Let them use it" cancel={`${here}#who`} neutral>
-                {wfReach} {where.calls === null ? "Any request is allowed, so a workflow may be able to get the key itself." : "Its jobs never get the key."}
+                {wfReach}{" "}{where.calls === null ? "Any request is allowed, so a workflow may be able to get the key itself." : "Its jobs never get the key."}
                 <Fragment slot="fields"><input type="hidden" name="was" value={key.name} /></Fragment>
               </Confirm>
             )}
