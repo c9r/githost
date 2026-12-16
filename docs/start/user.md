@@ -65,10 +65,8 @@ to accept. Then protect `main` under **Settings › Branches**, so it changes on
 request. [Agents](../using/agents.md) and [Access control](../using/access.md) say
 more.
 
-An agent kept to its own branches can still ask you a question in `decisions/`, where the repository
-has a `.githost/` folder: githost adds the file to `main` in the agent's name
-([Decisions](../program/decisions.md#asking-someone-to-choose-decision-files)). Without that folder, or
-if `main` is locked, it asks in a comment.
+An agent kept to its own branches can still ask you a question: it comments on the issue, with the
+options and the one it recommends, and `@`-mentions you. Answer in a comment.
 
 ## 5. The agent proposes a change
 
@@ -116,5 +114,5 @@ for it later ([Provenance](../using/provenance.md)).
   merge queue.
 - [Notifications](../using/notifications.md): what reaches you, and when.
 - [Connect Claude](../using/connect.md): ask a chat about your
-  repositories and decide what's asked of you, approved with OAuth on githost.
+  repositories, approved with OAuth on githost.
 - [Glossary](../using/glossary.md): the terms, a sentence each.

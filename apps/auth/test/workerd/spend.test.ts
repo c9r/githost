@@ -669,6 +669,7 @@ describe("the engine's count, for an agent in githost's container", () => {
     await metered();
     expect((await door(used("c1", 10))).status).toBe(200);
     expect((await stateOf(ACCOUNTS.agent)).exhaustedAt).toEqual(anyNumber);
+    await tells(ACCOUNTS.agent);
     expect(await deliveries(ACCOUNTS.person)).toHaveLength(1);
   });
 
@@ -719,6 +720,9 @@ describe("the engine's count, for an agent in githost's container", () => {
   });
 });
 
+/** Who's told that `id`'s money is running low or spent, told. */
+const tells = (id: number): Promise<void> => runs(id, "budget/low");
+
 describe("a budget running low", () => {
   const LOW = 1_099_511_700_001;
   const LOWER = 1_099_511_700_002;
@@ -726,28 +730,6 @@ describe("a budget running low", () => {
   /** `id`'s session spends `dollars`. */
   const spends = async (id: number, dollars: number): Promise<void> => {
     await spendMicros(id, dollars * 1e6);
-  };
-  /** Run what `id` queued about its money until none is left. */
-  const tells = async (id: number): Promise<void> => {
-    const stub = env.AccountDomain.getByName(
-      Account.objectName({ accountId: id }),
-    );
-    // Any request sets the alarm for what is queued, as a usage report would.
-    await call(id, await seal("person"), "GET", "/budget", null);
-    for (let i = 0; i < 12; i++) {
-      const left = await runInDurableObject(
-        stub,
-        (_instance, state) =>
-          state.storage.sql
-            .exec(
-              "UPDATE actor_queue SET scheduled = 0 WHERE type = 'budget/low' RETURNING messageId",
-            )
-            .toArray().length,
-      );
-      if (left === 0) return;
-      await runDurableObjectAlarm(stub);
-    }
-    throw new Error("it never settles");
   };
   /** What it was told of its money running low: what each fund says is the funding tests'. */
   const titles = async (id: number): Promise<unknown[]> =>
@@ -857,6 +839,32 @@ describe("a budget running low", () => {
       "mona/child" +
         String(LOWER) +
         " has $2.00 left, about 5 minutes at its pace. " +
+        maker +
+        " can't cover it: add to " +
+        maker +
+        "'s budget so it can",
+    ]);
+    expect(await titles(LOW)).toEqual([]);
+    expect(await titles(ACCOUNTS.person)).toEqual([]);
+  });
+
+  it("spent, is told up its chain the same way: past a maker that's spent itself", async () => {
+    await world();
+    await funded(1000e6);
+    await child(LOW, ACCOUNTS.agent);
+    await child(LOWER, LOW, [ACCOUNTS.agent]);
+    await given(LOW, 20);
+    await given(LOWER, 10);
+    await spends(LOW, 20);
+    await tells(LOW);
+    await spends(LOWER, 10);
+    await tells(LOWER);
+    const maker = "mona/child" + String(LOW);
+    expect(await titles(ACCOUNTS.agent)).toEqual([
+      maker + " used up its budget of $20.00: fund it to let it go on",
+      "mona/child" +
+        String(LOWER) +
+        " used up its budget of $10.00. " +
         maker +
         " can't cover it: add to " +
         maker +
@@ -1190,6 +1198,7 @@ describe("budget", () => {
       expect.any(Number),
     );
     await report([turn("t3", 3, 1)]);
+    await tells(ACCOUNTS.agent);
     const news = await deliveries(ACCOUNTS.person);
     expect(news).toHaveLength(1);
     expect(news[0]).toMatchObject({
@@ -1763,7 +1772,7 @@ describe("setting a budget to a number", () => {
   const titles = async (id: number): Promise<unknown[]> =>
     (await deliveries(id)).map((d) => field(d, "subject", "title"));
 
-  it("tells it of a raise it didn't run out for: its plugin may have stopped it just under", async () => {
+  it("tells it of a raise it didn't run out for: its plugin may have stopped it on its own count", async () => {
     await world();
     await funded(5e6);
     await spendMicros(ACCOUNTS.agent, 4.9e6);
@@ -2027,7 +2036,7 @@ describe("the owner's list", () => {
 });
 
 describe("each route's calls, within its row", () => {
-  it("POST /session/usage: the exhausting turn's one delivery", async () => {
+  it("POST /session/usage: the exhausting turn queues its telling, and calls nothing", async () => {
     await world();
     await funded(100);
     const calls = await counted(
@@ -2040,8 +2049,7 @@ describe("each route's calls, within its row", () => {
           Date.now(),
         ),
     );
-    expect(calls).toEqual(["i" + String(ACCOUNTS.person)]);
-    expect(calls.length).toBeLessThanOrEqual(ceiling("POST /session/usage"));
+    expect(calls).toEqual([]);
   });
 
   it("POST /session and /session/wake: the one budget an agent spends from, however far above, and the way to it once", async () => {

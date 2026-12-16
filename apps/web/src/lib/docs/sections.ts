@@ -37,6 +37,8 @@ export const MOVED: Readonly<Record<string, string>> = {
   "using/record": "using/overview",
   // A repository's mod and its hooks, named for what a mod is rather than one thing a hook does (2026-12-16).
   "using/hooks": "using/mods",
+  // Decision files gone: an agent asks on the issue, and a person answers in a comment (2026-12-16).
+  "program/decisions": "using/agents#talk-to-it",
 };
 
 /**

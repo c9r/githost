@@ -1602,48 +1602,42 @@ void describe("the budget", () => {
     assert.ok(g.spent <= 12, `spent ${g.spent}`);
   });
 
-  void test("a crowd that starts together takes its share before it's sent, and leaves enough to save with", async () => {
-    const { g, ask, done, run } = purse(12);
-    await ask(false);
-    done(false, 0.25);
-    const went = (
-      await Promise.all(Array.from({ length: 500 }, () => ask(true)))
-    ).filter((no) => no === undefined).length;
-    assert.ok(went > 0);
-    // Four times what the session's own requests cost: as dear as the guess allows for.
-    for (let i = 0; i < went; i++) done(true, 1);
+  void test("helpers go while anything is left and stop once it's spent, as the session does", async () => {
+    const { g, ask, done } = purse(2);
+    let went = 0;
+    for (; went < 100 && (await ask(true)) === undefined; went++)
+      done(true, 0.5);
+    assert.equal(went, 4);
+    assert.equal(g.spent, 2);
     assert.equal(await ask(true), HELPER_STOPPED);
-    await run(0.25);
-    assert.ok(g.spent <= 12, `spent ${g.spent}`);
+    assert.equal(await ask(false), SPENT);
+  });
+
+  void test("a crowd that starts together with something left all goes: it passes the number by what's out", async () => {
+    const { g, ask, done } = purse(12);
+    await ask(false);
+    done(false, 11.5);
+    const crowd = await Promise.all(Array.from({ length: 4 }, () => ask(true)));
+    assert.ok(crowd.every((no) => no === undefined));
+    for (const _ of crowd) done(true, 0.25);
+    assert.equal(await ask(true), HELPER_STOPPED);
+    assert.equal(g.spent, 12.5);
   });
 
   void test("helpers that start before the request that asked for them has ended wait for its price", async () => {
-    const { g, ask, done } = purse(12);
+    const { ask, done } = purse(12);
     await ask(false);
-    const crowd = Promise.all(Array.from({ length: 100 }, () => ask(true)));
+    let answered = false;
+    const crowd = Promise.all(Array.from({ length: 3 }, () => ask(true))).then(
+      (r) => {
+        answered = true;
+        return r;
+      },
+    );
     await sleep(1);
+    assert.equal(answered, false);
     done(false, 1);
-    const went = (await crowd).filter((no) => no === undefined).length;
-    for (let i = 0; i < went; i++) done(true, 1);
-    await ask(false);
-    assert.ok(g.spent <= 12, `spent ${g.spent}`);
-  });
-
-  void test("a helper priced before the session's own request ends still leaves room for that one", async () => {
-    const { g, ask, done } = purse(12);
-    await ask(false);
-    // Nothing ends for longer than anyone waits: only a few go.
-    const first = (
-      await Promise.all(Array.from({ length: 100 }, () => ask(true)))
-    ).filter((no) => no === undefined).length;
-    assert.equal(first, 3);
-    done(true, 0.5);
-    let out = first - 1;
-    for (let i = 0; i < 100; i++) if ((await ask(true)) === undefined) out++;
-    for (; out > 0; out--) done(true, 0.5);
-    done(false, 2);
-    await ask(false);
-    assert.ok(g.spent <= 12, `spent ${g.spent}`);
+    assert.ok((await crowd).every((no) => no === undefined));
   });
 
   void test("no budget, no limit: nothing is refused, held or said", async () => {
@@ -1664,14 +1658,13 @@ void describe("the budget", () => {
     assert.equal(await run(0.5), 16);
   });
 
-  void test("stops under its number, not over, when its requests don't divide it", async () => {
-    // $0.40 at 3 cents a request: 13 go ($0.39), and the 14th, which would pass it, doesn't.
+  void test("goes while anything is left, so the last request may take it a little over", async () => {
+    // $0.40 at 3 cents a request: 14 go, the last with a cent left, and it ends at $0.42.
     const { g, ask, run } = purse(0.4);
-    assert.equal(await run(0.03), 13);
-    assert.ok(g.spent <= 0.4, `spent $${String(g.spent)}`);
+    assert.equal(await run(0.03), 14);
+    assert.ok(Math.abs(g.spent - 0.42) < 1e-9, `spent $${String(g.spent)}`);
     assert.equal(await ask(false), SPENT);
-    // Raised while it waits with a few cents left, which githost never counted as spent: the next
-    // request hears it before it's refused, and goes.
+    // Raised while it waits: the next request hears it before it's refused, and goes.
     g.budget = 1;
     assert.equal(await ask(false), undefined);
   });

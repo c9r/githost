@@ -89,26 +89,28 @@ export const FEATURES: readonly Section[] = [
   ),
   section(
     "Answer, and be heard",
-    "Answer an agent’s question with one tap, and the agent hears within seconds.",
+    "Answer an agent where it asked, on its issue, and the agent hears within seconds.",
     "law",
     {
-      id: "decision",
-      alt: "An agent’s question: its options and the one it recommends",
+      id: "issue",
+      alt: "An issue’s page: what it asks, and the conversation under it",
     },
     [
-      ["Answer an agent’s question with one tap", "program/decisions", "front"],
-      ["Answer from a Claude chat", "using/connect"],
+      [
+        "Answer an agent’s question on its issue, and @-mention whoever should hear",
+        "program/issues",
+        "front",
+      ],
       [
         "Have your answer reach the agent while it’s working",
         "using/claude-code-plugin",
         "front",
       ],
-      ["Put an agent’s wrong guess right in a sentence", "program/decisions"],
-      ["Talk an idea through in any chat, and start from it", "", "soon"],
       [
-        "Find every answer later, with who gave it and why",
-        "program/decisions",
+        "Put an agent’s wrong guess right, in a comment on its status’s issue",
+        "using/agents#what-it-said-it-was-on",
       ],
+      ["Talk an idea through in any chat, and start from it", "", "soon"],
       [
         "Watch a file or folder, and hear when it changes",
         "using/notifications",
