@@ -51,6 +51,8 @@ type AuditWhy =
   | "budget-spent"
   /** An agent's reports passed up to its creator, because it was stopped; `act` is the stop's. */
   | "supervisor-stopped"
+  /** An agent handed by its creator to another of that one's agents; `act` is the reassign's. */
+  | "reassigned"
   /** An agent's start undone (its runner refused it): the stop it lifted stands again. */
   | "start-undone";
 
@@ -170,7 +172,7 @@ type AuditWhat =
    * and the repository (its id) or the accounts (null). A read, not a change of access, written so
    * whoever sees an export can tell which token did it and revoke that one.
    */
-  | "export";
+  | "export"
 
 /** Whose access it is. `everyone` in the organization `id`. */
 interface AuditWho {

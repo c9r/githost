@@ -166,6 +166,7 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     },
     renew_agent: { agent: "scout" },
     retire_agent: { agent: "scout" },
+    reassign: { agent: "scout", to: "mona/lookout" },
     transcript: { agent: "scout" },
     budget: { agent: "scout" },
     fund: { agent: "scout", amount_usd: 2 },
@@ -602,6 +603,8 @@ const SCOUT_IN_TREE: Agents.TreePage["agents"][number] = {
 
 function accountAnswer(s: Sent): Answer {
   if (s.path === "/whoami") return { status: 200, body: WHO };
+  if (s.path.endsWith("/reassign"))
+    return { status: 202, body: { agent: SCOUT, to: SCOUT + 1 } };
   if (s.path.startsWith("/agents?"))
     return {
       status: 200,
@@ -989,6 +992,7 @@ function issuePage(path: string): Issues.PageRead {
         react: ALLOWED,
       },
       reactions: [],
+      subscription: null,
     },
     timeline: {
       total: 1,
@@ -1613,6 +1617,7 @@ function tenantAnswer(s: Sent): Answer {
           ...SAID,
           issue: statusIssueOf(at(s.body, "issue")),
           dropped: [],
+          notDropped: [],
         } satisfies Tenant.Status.Said,
       }
     : {
@@ -1662,7 +1667,20 @@ const inboxThread = (
 
 /** The caller's Inbox's threads: a watch's, a mention off any repository, and two in mona/kiosk. */
 const THREADS: readonly Inbox.Thread[] = [
-  inboxThread({ threadId: 1, reason: "watch" }),
+  inboxThread({
+    threadId: 1,
+    reason: "watch",
+    repo: { repoId: 501, tenantId: 1, visibility: "public" },
+    watch: {
+      watchId: "agents-md",
+      ref: "refs/heads/main",
+      before: "a".repeat(40),
+      after: "b".repeat(40),
+      paths: ["AGENTS.md"],
+      total: 1,
+    },
+    updatedAt: Date.UTC(2026, 11, 3),
+  }),
   inboxThread({ threadId: 2, reason: "mention" }),
   inboxThread({
     threadId: 3,
@@ -1786,7 +1804,20 @@ function answerFor(s: Sent): Answer {
   if (s.path.startsWith("/watches"))
     return {
       status: 200,
-      body: { watches: [], next: null } satisfies Inbox.WatchesAnswer,
+      body: {
+        watches: [
+          {
+            repoId: 501,
+            watchId: "agents-md",
+            ref: null,
+            paths: ["AGENTS.md"],
+            createdAt: Date.UTC(2026, 11, 1),
+            updatedAt: Date.UTC(2026, 11, 2),
+            lastRangAt: Date.UTC(2026, 11, 3),
+          },
+        ],
+        next: null,
+      } satisfies Inbox.WatchesAnswer,
     };
   if (s.path === "/deliveries/take")
     return {
@@ -2038,6 +2069,7 @@ describe("each tool", () => {
     const dropped: Tenant.Status.Said["dropped"] = [
       { status: 3, n: 2, belief: "Nobody calls it." },
     ];
+    const notDropped: Tenant.Status.Said["notDropped"] = [{ status: 2, n: 1 }];
     const w = fakeWorld({
       reads: answerFor,
       tenant: (s) =>
@@ -2048,6 +2080,7 @@ describe("each tool", () => {
                 ...SAID,
                 issue: null,
                 dropped,
+                notDropped,
               } satisfies Tenant.Status.Said,
             }
           : tenantAnswer(s),
@@ -2062,8 +2095,36 @@ describe("each tool", () => {
       dropped,
     });
     expect(String(at(r.body, "result", "structuredContent", "ask"))).toContain(
-      'You no longer say "Nobody calls it." (status 3, belief 2). Was it confirmed, found wrong, or no longer relevant? Say so in your next status',
+      "You no longer say \"Nobody calls it.\" (status 3, belief 2). Was it confirmed, found wrong, or no longer relevant? If this status doesn't already say, say so in your next one, with how you know, and name it in that one's answers.",
     );
+    // A belief named as answered that the status doesn't drop is said back, so a typo shows.
+    const answered = await callTool(w, agent, "status", {
+      text: "Moving the carriers",
+      answers: [{ status: 2, n: 1 }],
+    });
+    expect(w.repoCalls().at(-1)?.body).toMatchObject({
+      answers: [{ status: 2, n: 1 }],
+    });
+    expect(at(answered.body, "result", "structuredContent")).toMatchObject({
+      not_dropped: [{ status: 2, n: 1 }],
+    });
+    expect(
+      String(at(answered.body, "result", "structuredContent", "note")),
+    ).toContain(
+      "answers named status 2 belief 1, which this status doesn't drop",
+    );
+    for (const answers of [
+      [{ status: 2 }],
+      [{ status: 2, n: 0 }],
+      [{ status: "2", n: 1 }],
+      "2.1",
+    ]) {
+      const refused = await callTool(w, agent, "status", {
+        text: "Moving the carriers",
+        answers,
+      });
+      expect(at(refused.body, "result", "isError")).toBe(true);
+    }
     // There's nothing to settle with: an argument the tool doesn't take is refused.
     const bad = await callTool(w, agent, "status", {
       text: "Moving the carriers",
@@ -2106,6 +2167,7 @@ describe("each tool", () => {
           text: "Moving the carriers",
           issue: { repoId: 501, repo: "mona/kiosk", number: 7 },
           assuming: ["One server runs it; I haven't checked."],
+          answers: [],
         },
       ],
       [
@@ -2129,6 +2191,7 @@ describe("each tool", () => {
       text: "On it",
       issue: null,
       assuming: [],
+      answers: [],
     });
   });
 
@@ -2365,13 +2428,38 @@ describe("each tool", () => {
       reason: "watch",
       all: true,
     });
+    // The Inbox's page, then one directory batch for the names in it.
     expect(w.repoCalls().map((s) => [s.name, s.method, s.path])).toEqual([
       ["i101", "GET", "/threads?all=true&limit=50"],
+      ["", "BATCH", "1"],
     ]);
-    expect(at(r.body, "result", "structuredContent")).toEqual({
-      threads: THREADS.filter((t) => t.reason === "watch"),
+    // As docs/api/v3.md's GET /notifications names them (`id`, `updated_at`, `watch.id`), with the
+    // repository by its full name, as every tool names one.
+    const out = at(r.body, "result", "structuredContent");
+    expect(out).toMatchObject({
+      threads: [
+        {
+          id: "1",
+          repo: "mona/kiosk",
+          reason: "watch",
+          unread: false,
+          updated_at: "2026-12-03T00:00:00Z",
+          last_read_at: null,
+          watch: {
+            id: "agents-md",
+            ref: "refs/heads/main",
+            before: "a".repeat(40),
+            after: "b".repeat(40),
+            paths: ["AGENTS.md"],
+            total: 1,
+          },
+        },
+      ],
       next: "n",
     });
+    expect(Object.keys(at(out, "threads", 0) as object)).not.toContain(
+      "threadId",
+    );
     // What the Inbox kept back is passed on.
     const held = fakeWorld({
       inbox: () => ({
@@ -2399,12 +2487,13 @@ describe("each tool", () => {
       cursor: "n",
       limit: 10,
     });
-    expect(w.repoCalls().at(-1)?.path).toBe("/threads?cursor=n&limit=10");
+    const inboxCalls = () => w.repoCalls().filter((s) => s.to === "inbox");
+    expect(inboxCalls().at(-1)?.path).toBe("/threads?cursor=n&limit=10");
     const later = await callTool(w, w.accounts.person.token, "notifications", {
       page: 2,
     });
     expect(at(later.body, "result", "isError")).toBe(true);
-    expect(w.repoCalls()).toHaveLength(2);
+    expect(inboxCalls()).toHaveLength(2);
   });
 
   it("read_notification marks one thread read, and refuses an id that isn't one", async () => {
@@ -2650,13 +2739,28 @@ describe("each tool", () => {
       acked: true,
     });
     const listed = await callTool(w, w.accounts.agent.token, "watches", {});
+    // As docs/api/v3.md's GET /user/watches names them (`id`, `last_rang_at`), with the repository
+    // by its full name.
     expect(at(listed.body, "result", "structuredContent")).toEqual({
-      watches: [],
+      watches: [
+        {
+          repo: "mona/kiosk",
+          id: "agents-md",
+          url: "http://localhost:7800/api/v3/repos/mona/kiosk/watches/agents-md",
+          paths: ["AGENTS.md"],
+          ref: null,
+          branch: null,
+          created_at: "2026-12-01T00:00:00Z",
+          updated_at: "2026-12-02T00:00:00Z",
+          last_rang_at: "2026-12-03T00:00:00Z",
+        },
+      ],
       next: false,
     });
     expect(w.repoCalls().map((s) => [s.method, s.path])).toEqual([
       ["POST", "/deliveries/d-1/ack"],
       ["GET", "/watches?limit=100"],
+      ["BATCH", "1"],
     ]);
   });
 
@@ -2769,6 +2873,8 @@ describe("the issue tools", () => {
           state: null,
           draft: null,
           mergedAt: null,
+          sentence:
+            repoId === 501 ? "It runs on two servers, so #7 is wrong." : null,
         },
       },
     });
@@ -2831,7 +2937,14 @@ describe("the issue tools", () => {
         ) as unknown[]
       ).map((i) => at(i, "source")),
     ).toEqual([
-      { repo: "mona/kiosk", number: 3, title: "From 501", pull_request: false },
+      {
+        repo: "mona/kiosk",
+        number: 3,
+        title: "From 501",
+        pull_request: false,
+        // What it said of this one, as its subscribers heard it.
+        sentence: "It runs on two servers, so #7 is wrong.",
+      },
       {
         repo: "hubot/kiosk",
         number: 4,
@@ -4692,6 +4805,39 @@ describe("the supervisor tools", () => {
     expect(none.repoCalls().filter((c) => c.to === "account")).toEqual([]);
   });
 
+  it("reassign hands the report on at the caller's own Account, and names nobody it can't find", async () => {
+    const w = fakeWorld({ account: accountAnswer });
+    const r = await callTool(w, w.accounts.agent.token, "reassign", {
+      agent: "mona/scout",
+      to: "mona/lookout",
+    });
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      agent: "mona/scout",
+      to: "mona/lookout",
+    });
+    const calls = w.repoCalls();
+    expect(calls.filter((c) => c.to === "directory")).toHaveLength(1);
+    expect(
+      calls
+        .filter((c) => c.to === "account")
+        .map((c) => [c.name, c.method, c.path, c.body]),
+    ).toEqual([
+      [
+        "a" + String(AGENT.id),
+        "POST",
+        "/tree/children/" + String(SCOUT) + "/reassign",
+        { to: SCOUT + 1 },
+      ],
+    ]);
+    const none = fakeWorld({ account: accountAnswer });
+    const missing = await callTool(none, w.accounts.agent.token, "reassign", {
+      agent: "mona/scout",
+      to: "mona/nobody",
+    });
+    expect(at(missing.body, "result", "isError")).toBe(true);
+    expect(none.repoCalls().filter((c) => c.to === "account")).toEqual([]);
+  });
+
   it("transcript reads the newest session's page from the offset", async () => {
     const w = fakeWorld({ account: accountAnswer });
     const r = await callTool(w, w.accounts.person.token, "transcript", {
@@ -4968,6 +5114,62 @@ describe("whoami", () => {
       commit: null,
       deployed_at: null,
     });
+  });
+
+  it("reads a Tenant still on the previous release, which sends no session moments nor dropped beliefs, as having none", async () => {
+    // What a Durable Object not yet moved to new code answers, for a few minutes after a deploy.
+    const previous = (body: object): unknown =>
+      JSON.parse(
+        JSON.stringify(body, (k, v: unknown) =>
+          k === "sessionNow" ||
+          k === "agentNow" ||
+          k === "dropped" ||
+          k === "notDropped"
+            ? undefined
+            : v,
+        ),
+      );
+    const own = { ...SAID, agentId: SCOUT };
+    const w = fakeWorld({
+      account: accountAnswer,
+      repo: repoAnswer,
+      reads: answerFor,
+      tenant: (s) => ({
+        status: s.method === "POST" ? 201 : 200,
+        body: previous(
+          s.method === "POST"
+            ? ({
+                ...own,
+                dropped: [],
+                notDropped: [],
+              } satisfies Tenant.Status.Said)
+            : ({
+                readsIssues: true,
+                own,
+                earlier: null,
+                maker: { accountId: 101, status: null },
+                beside: {
+                  agents: [{ agentId: 32, status: { ...SAID, agentId: 32 } }],
+                  total: 1,
+                  capped: false,
+                },
+                made: { agents: [], total: 0, capped: false },
+              } satisfies Tenant.Status.Around),
+        ),
+      }),
+    });
+    const who = await callTool(w, w.accounts.agent.token, "whoami", {});
+    expect(at(who.body, "result", "isError")).toBeUndefined();
+    expect(
+      at(who.body, "result", "structuredContent", "beside", "agents"),
+    ).toMatchObject([{ session_now: null }]);
+    const said = await callTool(w, w.accounts.agent.token, "status", {
+      text: "Landing the fix",
+    });
+    expect(at(said.body, "result", "isError")).toBeUndefined();
+    expect(
+      at(said.body, "result", "structuredContent", "dropped"),
+    ).toBeUndefined();
   });
 
   it("says what the agent is on and those around it, without what it can't read or when that was said", async () => {

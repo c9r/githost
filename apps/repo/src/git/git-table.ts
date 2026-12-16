@@ -34,9 +34,9 @@ const GIT_SERVICE_ROUTES: readonly Route[] = [
     path: "/git/receive",
     whileStopped: true,
     accepts: [service(["git"], "push")],
-    subrequests: 6,
+    subrequests: 31,
     summary:
-      "A push (framed ReceiveHead, then the pack → one ReceiveLine): the directory D1, RepoDomain /git/receive/start, EngineDomain receive-pack with the pack piped, RepoDomain /git/receive/commit. Push hooks add up to two: the leaf's /register for a push that changes the hooks, and its /push when the repository has some.",
+      "A push (framed ReceiveHead, then the pack → one ReceiveLine): the directory D1 (1), RepoDomain /git/receive/start (1); a pack of at most 256 KiB is held, a larger one staged: RepoDomain /git/receive/stage (1), its 5 MiB parts to R2 (at most 20 under git's 100 MB body cap, MAX_PUSH_BODY) and the complete, or the abort (1); EngineDomain receive-pack, up to 3 times after a cut (3); push hooks, the leaf's /register and /push (≤ 2); RepoDomain /git/receive/commit (1). 31 at most, whatever the repository.",
   },
 ];
 
@@ -75,10 +75,20 @@ const GIT_OBJECT_ROUTES: readonly Route[] = [
   {
     aspect: "git",
     method: "POST",
+    path: "/git/receive/stage",
+    whileStopped: true,
+    accepts: [service(["git"], "push")],
+    subrequests: 1,
+    summary:
+      "A push's pack outgrew what RepoService holds (ReceiveStage → {uploadId}): its R2 multipart upload made, and recorded on the receive, which owns it until the commit (its expiry aborts it). 410 once the receive has ended.",
+  },
+  {
+    aspect: "git",
+    method: "POST",
     path: "/git/receive/commit",
     whileStopped: true,
     accepts: [service(["git"], "push")],
-    subrequests: 10,
+    subrequests: 3,
     summary:
       "A push's commit (ReceiveCommit → {report}): when the engine found githost credentials, the owner's login (the directory, 1) and their hashes on githost-credential-leaked (one sendBatch, 1); the rest of the bytes reserved when the pack is bigger than its start reserved (the Tenant, ≤1); then the engine's answer checked, the refs applied with their CAS, the pack recorded and the settle enqueued, in one transaction.",
   },

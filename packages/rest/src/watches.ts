@@ -21,6 +21,7 @@ import {
   putMute,
   watches as inboxWatches,
   type MuteKind,
+  type Watch as InboxWatch,
 } from "@githost/repo/inbox";
 import { repoByName, type DirectoryRepo } from "@githost/directory/read";
 import type * as Watches from "@githost/repo/watches";
@@ -204,8 +205,31 @@ export async function listWatches(
   };
 }
 
+/**
+ * The Inbox's watches as GET /user/watches answers them, for MCP's `watches`: the directory batch
+ * of their repositories' names (1); one whose repository has left the directory is left out.
+ */
+export async function shapeWatches(
+  deps: Pick<Deps, "origin" | "directory">,
+  watches: readonly InboxWatch[],
+) {
+  const { repos } = await namesOf(
+    deps,
+    watches.map((w) => w.repoId),
+    [],
+  );
+  return watches.flatMap((w) => {
+    const d = repos.get(w.repoId);
+    if (d === undefined) return [];
+    const shaped = shapedRepo(deps, d);
+    return [
+      watchShape(deps.origin, w, { owner: d.owner, name: d.name, shaped }),
+    ];
+  });
+}
+
 /** A repository's names, as a watch's answer shows it. */
-function shapedRepo(deps: Deps, d: DirectoryRepo) {
+function shapedRepo(deps: Pick<Deps, "origin">, d: DirectoryRepo) {
   return repoNamedShape(
     { repoId: d.id, name: d.name },
     {

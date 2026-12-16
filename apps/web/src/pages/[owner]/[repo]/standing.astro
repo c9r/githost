@@ -21,7 +21,8 @@ import { load } from "../../../lib/page";
 import { boardPath, issueFilePath } from "../../../lib/record";
 import { repoPage } from "../../../lib/repo/page";
 import { readStanding } from "../../../lib/standing/read";
-import type { NamedIssue } from "../../../lib/standing/standing";
+import { runOf } from "../../../lib/standing/run";
+import { orderWords, type NamedIssue } from "../../../lib/standing/standing";
 import { toldIn } from "../../../lib/standing/told";
 
 const name = repoParam(Astro.params);
@@ -46,6 +47,8 @@ const names = (ids: readonly number[]) => [...new Set(ids.map((id) => { const u 
 const guesses = assuming.map((a) => { const u = who(a.agentId); return { ...a, ...under(a), called: agentShown(u.login, u.agent_owner?.login) }; });
 const folded = guesses.slice(OPEN);
 
+/** How much of the board is in order, whenever some open card isn't. */
+const inOrder = orderWords(rows.length, rows.length + unranked);
 const by = putBy === null || putBy.who === null ? null : putByViewer ? "You" : putBy.who.login;
 const ready = pulls.length;
 const nothing = rows.length === 0 && also.length === 0 && quiet.length === 0 && revoked.length === 0 && ready === 0;
@@ -68,8 +71,12 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
           {by !== null && putBy !== null
             ? <>{by} put <a href={issueFilePath(name, first.path)}>{first.title}</a> first, {relativeWords(putBy.at)}.</>
             : <>First on the board is <a href={issueFilePath(name, first.path)}>{first.title}</a>.</>}
+          {inOrder !== null && <> {inOrder}</>}
           {words !== null && <> {words}</>}
         </p>
+      )}
+      {first !== null && unranked > 0 && (
+        <p class="st-order ink-links"><a href={boardPath(name)}>Change the order on the board</a>.</p>
       )}
       {tied.length > 0 && (
         <p class="st-lede ink-links">{tied.map((c, i) => <>{i > 0 && (i === tied.length - 1 ? " and " : ", ")}<a href={issueFilePath(name, c.path)}>{c.title}</a></>)} share first place on the board.</p>
@@ -91,11 +98,11 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
                 <a class="item-title" href={issueFilePath(name, r.card.path)}>{r.card.title}</a>
                 <span class="st-state">{titleOf(r.card.column)}</span>
               </div>
-              {r.on.slice(0, ON_CARD).map((o) => <Said agent={who(o.agentId)} text={o.said.text} at={o.said.at} />)}
+              {r.on.slice(0, ON_CARD).map((o) => <Said agent={who(o.agentId)} text={o.said.text} at={o.said.at} run={runOf(o.said)} />)}
               {r.on.length > ON_CARD && (
                 <details class="st-rest">
                   <summary>{r.on.length - ON_CARD} more on it: {names(r.on.slice(ON_CARD).map((o) => o.agentId))}</summary>
-                  <div class="st-rest-in">{r.on.slice(ON_CARD).map((o) => <Said agent={who(o.agentId)} text={o.said.text} at={o.said.at} />)}</div>
+                  <div class="st-rest-in">{r.on.slice(ON_CARD).map((o) => <Said agent={who(o.agentId)} text={o.said.text} at={o.said.at} run={runOf(o.said)} />)}</div>
                 </details>
               )}
               {r.assigned.length > 0 && (
@@ -157,7 +164,7 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
           <ul class="sheet">
             {also.slice(0, ALSO).map((a) => { const to = linkOf(a.said.issue, a.card?.title); return (
               <li class="st-card">
-                <Said agent={who(a.agentId)} text={a.said.text} at={a.said.at}>
+                <Said agent={who(a.agentId)} text={a.said.text} at={a.said.at} run={runOf(a.said)}>
                   {to !== null && <p class="meta-line ink-links"><a href={to.href}>{to.text}</a>{to.where !== null && <> in {to.where}</>}{to.closed && ", which is closed"}</p>}
                 </Said>
               </li>
@@ -170,7 +177,7 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
             <ul class="sheet">
             {also.slice(ALSO).map((a) => { const to = linkOf(a.said.issue, a.card?.title); return (
               <li class="st-card">
-                <Said agent={who(a.agentId)} text={a.said.text} at={a.said.at}>
+                <Said agent={who(a.agentId)} text={a.said.text} at={a.said.at} run={runOf(a.said)}>
                   {to !== null && <p class="meta-line ink-links"><a href={to.href}>{to.text}</a>{to.where !== null && <> in {to.where}</>}{to.closed && ", which is closed"}</p>}
                 </Said>
               </li>
@@ -194,6 +201,7 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
   /* One narrow column, read from the top down, as a letter is. */
   .st { max-width: 44rem; margin: var(--space-5) auto var(--space-8); display: flex; flex-direction: column; gap: var(--space-8); }
   .st-head h1 { margin: 0; font-size: var(--text-title); letter-spacing: var(--tracking-title); line-height: 1.2; }
+  .st-order { margin: var(--space-2) 0 0; font-size: var(--text-meta); color: var(--fg-muted); }
   .st-lede { margin: var(--space-3) 0 0; font-size: var(--text-lg); line-height: var(--lh-normal); color: var(--fg-muted); text-wrap: pretty; overflow-wrap: anywhere; }
   .st-sec { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
   /* Every line of words starts where the sheets' words do, as heads over sheets do everywhere. */
