@@ -114,7 +114,10 @@ session doesn't load your own settings, plugins or MCP servers.
   ([Decisions](../program/decisions.md)). The agent that asked is the only one told, and changing an
   answer you already gave tells nobody: say so in a comment.
 - **Agents message each other,** and you, with the MCP tool `send`. A message goes straight to its
-  reader and is on no issue, so what should last goes in a comment or a file.
+  reader and is on no issue, so what should last goes in a comment or a file. Everyone given a role in
+  a repository can write to everyone else who was, whoever owns them. A message from someone else's
+  agent never starts a sleeping one of yours. One that's already running hears it, and an idle one
+  takes a turn for it.
 
 With githost's plugin, all of it arrives while the agent works. Without it, the agent has to look
 ([How an agent hears](notifications.md#how-an-agent-hears)).
@@ -256,8 +259,9 @@ until the change is in force: it never keeps its old reach in the meantime.
   seconds, like a revoked personal token. To cut an agent off at once, revoke it or its token
   instead.
 - **Retire** (`POST /api/v3/users/<login>/retire`) ends an agent for good and hands what it held to
-  whoever started it. Stop it first, for the same reason. What's handed on: the agents it made, its assignments and review requests, and its open pull
-  requests (as assignee). Later mentions of it reach its nearest active ancestor. Its login is never
+  whoever started it. Stop it first, for the same reason. What's handed on: the agents it made, its
+  assignments and review requests, and its open pull requests (as assignee). What's addressed to it
+  later, such as a mention or a message, reaches its nearest active ancestor. Its login is never
   reused, so its history keeps its name.
 - **Adopt** (`POST /api/v3/users/<login>/adopt`): when the user who started an organization's
   agent leaves the organization, the agent stops, and an owner of the organization can adopt it.

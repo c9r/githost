@@ -34,6 +34,7 @@ import {
   loginOf,
   mentionIds,
   mentionLogins,
+  retiredIn,
   pageOf,
   positive,
   repoName,
@@ -391,10 +392,16 @@ const openIssue: Tool = {
       }),
     );
     const url = pageOf(ctx, names, opened.number, false);
+    const gone = retiredIn(names, body, full);
     return toolResult(
       false,
-      { number: opened.number, url, ...fileView(opened.file) },
-      "opened #" + String(opened.number),
+      {
+        number: opened.number,
+        url,
+        ...fileView(opened.file),
+        ...gone.fields,
+      },
+      "opened #" + String(opened.number) + gone.words,
     );
   },
 };
@@ -632,10 +639,16 @@ const comment: Tool = {
         ...mentionsAmong(names, body, full, reach),
       }),
     );
+    const gone = retiredIn(names, body, full);
     return toolResult(
       false,
-      { id: made.commentId, number, created_at: iso(made.createdAt) },
-      "commented",
+      {
+        id: made.commentId,
+        number,
+        created_at: iso(made.createdAt),
+        ...gone.fields,
+      },
+      "commented" + gone.words,
     );
   },
 };
