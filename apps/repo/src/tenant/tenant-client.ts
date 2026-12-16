@@ -19,6 +19,7 @@ import type * as Directory from "./directory/directory.ts";
 import type * as Feed from "./feed/feed.ts";
 import type * as Ingest from "./ingest/ingest.ts";
 import type * as IssueTypes from "./issue-types/issue-types.ts";
+import type * as Projects from "../projects/projects.ts";
 import type * as Reach from "./reach/reach.ts";
 import * as DirectoryNarrow from "./directory/directory-narrow.ts";
 import * as ReviewsNarrow from "./reviews/reviews-narrow.ts";
@@ -1298,6 +1299,27 @@ async function putTenantViewSource(
   await callTenant(access, ref, "PUT", "/views/sources/" + seg(sourceId), body);
 }
 
+/** `GET /projects/standing` (a principal's seal): who the caller is to this owner. */
+async function getStanding(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<{ readonly standing: Projects.ProjectStanding }> {
+  return (await callTenant(access, ref, "GET", "/projects/standing")).json<{
+    readonly standing: Projects.ProjectStanding;
+  }>();
+}
+
+/** `POST /projects` (a principal's seal): createProjectV2, numbered and made. */
+async function createProject(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: { readonly title: string; readonly ownerLogin: string },
+): Promise<Projects.ProjectVal> {
+  return (
+    await callTenant(access, ref, "POST", "/projects", body)
+  ).json<Projects.ProjectVal>();
+}
+
 /** `GET /issue-types`: the organization's issue types, oldest first; [] for a person. */
 async function listIssueTypes(
   access: Tenant.DomainAccess,
@@ -1516,6 +1538,8 @@ async function listTenantShutOut(
 }
 
 export {
+  getStanding as standing,
+  createProject,
   listIssueTypes as issueTypes,
   createIssueType,
   putIssueType,

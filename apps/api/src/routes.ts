@@ -692,6 +692,198 @@ const REST_ROUTES: readonly Route[] = [
       "The org's plan and this month's usage (billing.md), for those auth's reader rule lets read it (others, and plans off, 404): org-v3 getOrgPlan (≤2: the org from the directory, auth's GET /plan/usage on the caller's seal).",
   },
   {
+    aspect: "projects",
+    method: "GET",
+    path: "/api/v3/orgs/:org/projectsV2",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "The owner's Projects, newest first, private ones to its people only (projects-ops getProjects: the owner and the page from the directory (2), the owner's Tenant on the caller's seal (1)).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/api/v3/orgs/:org/projectsV2/:project_number",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "A Project (projects-ops getProject: the directory (1), the Project's GET / (1)).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/api/v3/orgs/:org/projectsV2/:project_number/fields",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Its fields in order: the directory (1), the Project's GET /fields (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/api/v3/orgs/:org/projectsV2/:project_number/fields",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{name, data_type, single_select_options?, iteration_configuration?}: 201 the field (a writer's): the directory (1), the Project's POST /fields (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/api/v3/orgs/:org/projectsV2/:project_number/fields/:field_id",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary: "A field: the directory (1), the Project (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/api/v3/orgs/:org/projectsV2/:project_number/items",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "A page of its items (?fields, ?per_page ≤ 100, ?after; ?q is refused until views): the directory (1), the Project's GET /items (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/api/v3/orgs/:org/projectsV2/:project_number/items",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{type, owner, repo, number}: 201 the item (a writer's, for an issue the caller reads): the repository and the Project from the directory (2), the Project's POST /items (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/api/v3/orgs/:org/projectsV2/:project_number/items/:item_id",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary: "An item (?fields): the directory (1), the Project (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PATCH",
+    path: "/api/v3/orgs/:org/projectsV2/:project_number/items/:item_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{fields: [{id, value}]}: the item's values set (a writer's): the directory (1), the Project (1).",
+  },
+  {
+    aspect: "projects",
+    method: "DELETE",
+    path: "/api/v3/orgs/:org/projectsV2/:project_number/items/:item_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary: "204 (a writer's): the directory (1), the Project (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/api/v3/users/:username/projectsV2",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "The owner's Projects, newest first, private ones to its people only (projects-ops getProjects: the owner and the page from the directory (2), the owner's Tenant on the caller's seal (1)).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/api/v3/users/:username/projectsV2/:project_number",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "A Project (projects-ops getProject: the directory (1), the Project's GET / (1)).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/api/v3/users/:username/projectsV2/:project_number/fields",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Its fields in order: the directory (1), the Project's GET /fields (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/api/v3/users/:username/projectsV2/:project_number/fields",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{name, data_type, single_select_options?, iteration_configuration?}: 201 the field (a writer's): the directory (1), the Project's POST /fields (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/api/v3/users/:username/projectsV2/:project_number/fields/:field_id",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary: "A field: the directory (1), the Project (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/api/v3/users/:username/projectsV2/:project_number/items",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "A page of its items (?fields, ?per_page ≤ 100, ?after; ?q is refused until views): the directory (1), the Project's GET /items (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/api/v3/users/:username/projectsV2/:project_number/items",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{type, owner, repo, number}: 201 the item (a writer's, for an issue the caller reads): the repository and the Project from the directory (2), the Project's POST /items (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/api/v3/users/:username/projectsV2/:project_number/items/:item_id",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary: "An item (?fields): the directory (1), the Project (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PATCH",
+    path: "/api/v3/users/:username/projectsV2/:project_number/items/:item_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{fields: [{id, value}]}: the item's values set (a writer's): the directory (1), the Project (1).",
+  },
+  {
+    aspect: "projects",
+    method: "DELETE",
+    path: "/api/v3/users/:username/projectsV2/:project_number/items/:item_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary: "204 (a writer's): the directory (1), the Project (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/api/v3/orgs/:org/projectsV2/:project_number/drafts",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{title, body?}: 201 the draft's item (a writer's): the directory (1), the Project's POST /drafts (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/api/v3/user/:user_id/projectsV2/:project_number/drafts",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{title, body?}: 201 the draft's item, the owner named by id as GitHub's path does: the owner's login and the Project from the directory (2), the Project (1).",
+  },
+  {
     aspect: "rest",
     method: "GET",
     path: "/api/v3/orgs/:org/issue-types",

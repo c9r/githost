@@ -43,6 +43,7 @@ import * as Collaborator from "../src/rest/collaborator-ops.ts";
 import * as Reach from "../src/rest/reach-ops.ts";
 import * as OrgPeople from "../src/rest/org-people-ops.ts";
 import * as OrgV3 from "../src/rest/org-v3-ops.ts";
+import * as ProjectsOps from "../src/rest/projects-ops.ts";
 import * as RepoTeamGrant from "../src/rest/repo-team-grant-ops.ts";
 import * as Credential from "@githost/auth/credential";
 import { nodeId } from "@githost/github-shapes/ids";
@@ -1828,8 +1829,92 @@ const ORG_V3: readonly (readonly [string, string, string, unknown, number])[] =
 
 const ORG_V3_KEYS = new Set(ORG_V3.map(([m, route]) => m + " " + route));
 
+/** GitHub's Projects REST (rest/projects-ops.ts): each route and a path for it. */
+const PROJECTS: readonly (readonly [string, string, string, unknown])[] = (
+  [
+    ["orgs", ":org", "acceptance"],
+    ["users", ":username", "mona"],
+  ] as const
+)
+  .flatMap(([kind, who, login]) => {
+    const route = "/api/v3/" + kind + "/" + who + "/projectsV2";
+    const path = "/api/v3/" + kind + "/" + login + "/projectsV2";
+    return [
+      ["GET", route, path, undefined],
+      ["GET", route + "/:project_number", path + "/1", undefined],
+      ["GET", route + "/:project_number/fields", path + "/1/fields", undefined],
+      [
+        "POST",
+        route + "/:project_number/fields",
+        path + "/1/fields",
+        { name: "Due", data_type: "date" },
+      ],
+      [
+        "GET",
+        route + "/:project_number/fields/:field_id",
+        path + "/1/fields/3",
+        undefined,
+      ],
+      ["GET", route + "/:project_number/items", path + "/1/items", undefined],
+      [
+        "POST",
+        route + "/:project_number/items",
+        path + "/1/items",
+        { type: "Issue", owner: "acme", repo: "pin", number: 1 },
+      ],
+      [
+        "GET",
+        route + "/:project_number/items/:item_id",
+        path + "/1/items/1",
+        undefined,
+      ],
+      [
+        "PATCH",
+        route + "/:project_number/items/:item_id",
+        path + "/1/items/1",
+        { fields: [] },
+      ],
+      [
+        "DELETE",
+        route + "/:project_number/items/:item_id",
+        path + "/1/items/1",
+        undefined,
+      ],
+    ] as const;
+  })
+  .concat([
+    [
+      "POST",
+      "/api/v3/orgs/:org/projectsV2/:project_number/drafts",
+      "/api/v3/orgs/acceptance/projectsV2/1/drafts",
+      { title: "T" },
+    ],
+    [
+      "POST",
+      "/api/v3/user/:user_id/projectsV2/:project_number/drafts",
+      "/api/v3/user/1/projectsV2/1/drafts",
+      { title: "T" },
+    ],
+  ]);
+
+const projectsRoute = (path: string): boolean => path.includes("/projectsV2");
+
 const CASES: readonly Case[] = [
   ...ORG_PEOPLE_CASES,
+  ...PROJECTS.map(([method, route, path, body]): Case => ({
+    method,
+    route,
+    name: "a person's call",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, method, path, {
+        auth: "Bearer " + w.accounts.person.token,
+        body,
+      });
+      return w;
+    },
+  })),
   ...ORG_V3.map(([method, route, path, body]): Case => ({
     method,
     route,
@@ -3751,6 +3836,21 @@ describe("each route's subrequest bound", () => {
       expect(boundOf(method, route), method + " " + route).toBe(3 + bound);
   });
 
+  it("Projects' bounds are the caller's 3 and projects-ops' BOUNDS", () => {
+    const B = ProjectsOps.BOUNDS;
+    for (const r of REST_ROUTES.filter((x) => projectsRoute(x.path)))
+      expect(r.subrequests, r.method + " " + r.path).toBe(
+        3 +
+          (r.method === "GET" && r.path.endsWith("/projectsV2")
+            ? B.list
+            : r.method === "POST" && r.path.endsWith("/items")
+              ? B.addItem
+              : r.path.startsWith("/api/v3/user/")
+                ? B.userDraft
+                : B.one),
+      );
+  });
+
   it("REST's bounds are the caller's 3 and rest's own BOUNDS", () => {
     expect(
       Object.fromEntries(
@@ -3770,7 +3870,8 @@ describe("each route's subrequest bound", () => {
             !userAgentsRoute(r.method + " " + r.path) &&
             !deletedRoute(r.path) &&
             !accountRoute(r.method + " " + r.path) &&
-            !notificationsRoute(r.path),
+            !notificationsRoute(r.path) &&
+            !projectsRoute(r.path),
         ).map((r) => [r.path, r.subrequests]),
       ),
     ).toEqual({

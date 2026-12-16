@@ -26,6 +26,7 @@ import { MERGE_ROUTES } from "./merge/merge-routes.ts";
 import { KEYS_ROUTES, REPO_KEYS_ROUTES } from "./keys/keys-routes.ts";
 import { MIRROR_ROUTES } from "./mirror/mirror-routes.ts";
 import { NETWORK_ROUTES } from "./network/network-routes.ts";
+import { PROJECTS_ROUTES } from "./projects/projects-routes.ts";
 import { DEAD_CONSUMERS } from "./dead/dead-table.ts";
 import { PACKS_CONSUMERS, PACKS_OBJECT_ROUTES } from "./packs/jobs-table.ts";
 import { MERGE_QUEUE_ROUTES } from "./merge-queue/merge-queue-routes.ts";
@@ -83,6 +84,7 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
   RunnerQueueDomain: RUNNER_QUEUE_ROUTES,
   NetworkDomain: NETWORK_ROUTES,
   KeysDomain: KEYS_ROUTES,
+  ProjectDomain: PROJECTS_ROUTES,
 };
 
 /** The Worker's service-scope routes (no Domain entered). */
