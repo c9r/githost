@@ -798,6 +798,18 @@ const CALLS = {
       sessions: params.get("sessions"),
     });
   },
+  "POST /budget/fundable": (
+    f: Fixture<Budget.FundableBody, Budget.Fundable>,
+    sent: Sent[],
+  ) => BudgetClient.fundable(account(f, sent), refOf(f), f.body),
+  "POST /budget/give": (
+    f: Fixture<Budget.GiveBody, Budget.Given>,
+    sent: Sent[],
+  ) => BudgetClient.give(account(f, sent), refOf(f), f.body),
+  "POST /budget/land": (
+    f: Fixture<Budget.LandBody, Budget.Landed>,
+    sent: Sent[],
+  ) => BudgetClient.land(account(f, sent), refOf(f), f.body),
   "PUT /budget": (
     f: Fixture<Budget.SetBody, Budget.SetAnswer>,
     sent: Sent[],
