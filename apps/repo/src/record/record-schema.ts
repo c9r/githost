@@ -420,7 +420,7 @@ function withLook(
     readonly limit?: number | null;
   } | null,
 ): string | undefined {
-  const changes = Object.entries(set ?? {}).filter(([, v]) => v !== undefined);
+  const changes = Object.entries(set ?? {});
   if (path.endsWith(".json")) {
     const r = parseSchema(path, text);
     if ("error" in r) return undefined;
@@ -430,7 +430,7 @@ function withLook(
     const look: JsonObject = { ...was };
     for (const [k, v] of changes)
       if (v === null) delete look[k];
-      else look[k] = v as string | number;
+      else look[k] = v;
     const { [column]: _, ...rest } = cols;
     const columns =
       set === null || Object.keys(look).length === 0
