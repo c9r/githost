@@ -65,6 +65,7 @@ entries, or 7 MB of them.
 application/vnd.github.raw` returns the bytes. Above 100 MB, either way, 403 `too_large`.
 
 ### Making a commit from its parts (writers)
+
 GitHub's git database, for clients that write without git: Octokit, release tools, most bots. Make
 the blobs, a tree over the branch's, and a commit, then point a ref at it:
 
@@ -272,7 +273,9 @@ titles. Qualifiers:
 `label:` (repeat for all of several), `no:label|assignee`,
 `comments:` (`>3`, `1..5`), `created:`, `updated:`, `closed:`, `merged:` (date syntax as
 above), and `repo:` (at most one; without it, every repository you can read). Any other qualifier is ignored.
-Only the first 100 results are available (422 past that). Without
+Only the first 100 results are available (422 past that). `sort=created` or `comments`, or
+`order=asc`, orders the 100 most recently updated matches, so `incomplete_results` is `true` when
+more matched. Without
 `is:issue` or `is:pr` it answers both (GitHub now asks for one; we don't).
 
 In a private repository, a token or an agent's grant finds issues only with its `issues`

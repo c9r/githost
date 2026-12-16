@@ -538,10 +538,13 @@ const CALLS = {
     const ref = refOf(f);
     return SessionClient.startSession(access, ref, f.body);
   },
-  "PUT /stop": (f: AnyFixture, sent: Sent[]) => {
+  "PUT /stop": (
+    f: Fixture<{ readonly why: string | null }, unknown>,
+    sent: Sent[],
+  ) => {
     const access = account(f, sent);
     const ref = refOf(f);
-    return SessionClient.stopAgent(access, ref);
+    return SessionClient.stopAgent(access, ref, f.body);
   },
   "DELETE /stop": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
@@ -672,6 +675,14 @@ const CALLS = {
     f: Fixture<Readonly<Record<string, unknown>>, unknown>,
     sent: Sent[],
   ) => SessionClient.claudeUsed(account(f, sent), refOf(f), f.body),
+  "GET /usage/goals": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    const params = paramsOf(f);
+    return SessionClient.getUsageGoals(access, ref, {
+      limit: num(params, "limit"),
+    });
+  },
   "GET /usage/days": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);

@@ -890,7 +890,7 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
         creatorId: 101,
         chain: [101],
         ownerId: 101,
-        retiredAt: null,
+        retired: null,
         cascade: null,
         stopped: null,
       },
@@ -3873,6 +3873,7 @@ interface FakeWorld {
   readonly accounts: Readonly<Record<AccountName, FakeAccount>>;
   readonly sent: Sent[];
   readonly anon: FakeLimiter;
+  readonly verify: FakeLimiter;
   readonly credentials: FakeLimiter;
   /** Every subrequest made: the calls the fakes received and the limiters' charges. */
   subrequests(): number;
@@ -3888,6 +3889,8 @@ interface FakeOptions {
   /** ACCEPTANCE_TOKEN; the pool's by default. */
   readonly acceptanceToken?: string | undefined;
   readonly anonAllow?: number | undefined;
+  /** What VerifyLimiter allows each key: credentials checked from one address. */
+  readonly verifyAllow?: number | undefined;
   /** People who already hold a direct grant on the repository (the Tenant changes theirs at once). */
   readonly granted?: readonly number[] | undefined;
   /** Whether the Repo hides the repository from the caller (its GET / answers 404). */
@@ -4053,6 +4056,7 @@ async function fakeTenantRoles(s: Sent, reach: FakeReach): Promise<Answer> {
 function fakeWorld(options: FakeOptions = {}): FakeWorld {
   const sent: Sent[] = [];
   const anon = new FakeLimiter(options.anonAllow);
+  const verify = new FakeLimiter(options.verifyAllow);
   const credentials = new FakeLimiter();
   const accounts = newAccounts();
   const known = Object.values(accounts);
@@ -4143,6 +4147,7 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       directory: fakeDirectory(sent, options.repos ?? []),
       AnonLimiter: anon,
       CredentialLimiter: credentials,
+      VerifyLimiter: verify,
       SERVICE_KEYS: env.SERVICE_KEYS,
       ACCEPTANCE_TOKEN: options.acceptanceToken ?? env.ACCEPTANCE_TOKEN,
       PRINCIPAL_PUBLIC_KEYS: env.PRINCIPAL_PUBLIC_KEYS,
@@ -4154,8 +4159,13 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
     },
     sent,
     anon,
+    verify,
     credentials,
-    subrequests: () => sent.length + anon.keys.length + credentials.keys.length,
+    subrequests: () =>
+      sent.length +
+      anon.keys.length +
+      verify.keys.length +
+      credentials.keys.length,
     writes: () =>
       sent.filter(
         (s) =>

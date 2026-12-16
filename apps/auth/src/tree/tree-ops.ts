@@ -28,6 +28,7 @@ import * as AccountOps from "../account/account-ops.ts";
 import * as AccountSql from "../account/account-sql.ts";
 import * as AgentsClient from "../agents/agents-client.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
+import * as DeputyOps from "../agents/deputy-ops.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as InboxClient from "@githost/repo/inbox";
 import * as RepoClient from "@githost/repo/repo-client";
@@ -345,12 +346,16 @@ async function restore(
 
 /**
  * Who may retire an agent: its person owner, an account in its chain (its creator first), an owner
- * of its organization (its Tenant, 1) or a site administrator (their own Account, 1), each asked
- * only when nothing nearer settles it. A session's
+ * of its organization (its Tenant, 1), an agent of the organization outside the chain whose grant
+ * covers this one's (DeputyOps, 2; 403 when it doesn't) or a site administrator (their own Account,
+ * 1), each asked only when nothing nearer settles it. A session's
  * principal may: retiring ends things and mints nothing that outlasts the session, and an agent
  * retiring the helpers it made is the usual case.
  */
-async function requireRetirer(access: Account.ContextAccess): Promise<void> {
+async function requireRetirer(
+  access: Account.ContextAccess,
+  now: number,
+): Promise<void> {
   AccountOps.requireFullCredential(access);
   if (AccountOps.isPersonOwner(access)) return;
   const chain =
@@ -358,6 +363,15 @@ async function requireRetirer(access: Account.ContextAccess): Promise<void> {
       ?.chain ?? [];
   if (await AccountOps.isChainMember(access, chain)) return;
   if (await AccountOps.isOrgOwner(access)) return;
+  const deputy = await DeputyOps.deputyOf(access, now);
+  if (deputy !== undefined) {
+    DeputyOps.requireWithin(
+      deputy,
+      DeputyOps.grantHere(access.context),
+      "retire",
+    );
+    return;
+  }
   if (await AccountOps.isSiteAdmin(access)) return;
   throw forbidden(
     "Only an agent's owner, its chain or a site administrator retires it",
@@ -382,7 +396,7 @@ async function retire(
       type: "invalid",
       message: "Only an agent is retired",
     });
-  await requireRetirer(access);
+  await requireRetirer(access, now);
   const already = context.entity.retiredAt;
   const retiredAt = already ?? now;
   const actor = AuditActs.actorOf(access);
