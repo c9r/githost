@@ -43,8 +43,9 @@ interface Fakes {
   /** What the payer's Tenant says to a container's start: null, or why not. */
   minutesRefused: string | null;
   admits: number[];
-  /** Whether the payer's places are all taken; each ask, as it came. */
+  /** Whether the payer's places are all taken, or its Tenant doesn't answer; each ask, as it came. */
   placesFull: boolean;
+  placesAway: boolean;
   placeAsks: { holds: boolean; wants: boolean }[];
 }
 
@@ -62,6 +63,7 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
     minutesRefused: null,
     admits: [],
     placesFull: false,
+    placesAway: false,
     placeAsks: [],
   };
   return {
@@ -80,6 +82,12 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
     },
     get booted() {
       return f.booted;
+    },
+    get placesAway() {
+      return f.placesAway;
+    },
+    set placesAway(v: boolean) {
+      f.placesAway = v;
     },
     get placesFull() {
       return f.placesFull;
@@ -116,6 +124,7 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
       },
       async askPlace(_tenantId, holder, ask) {
         f.placeAsks.push(ask);
+        if (f.placesAway) return undefined;
         return {
           granted: ask.wants && !f.placesFull ? [holder] : [],
           places: 2,
@@ -1053,7 +1062,11 @@ describe("a container runner", () => {
           "UPDATE actor_queue SET scheduled = scheduled - ?",
           ms,
         );
-        state.storage.sql.exec("UPDATE boot SET since = since - ?", ms);
+        state.storage.sql.exec(
+          "UPDATE boot SET since = since - ?, place_until = place_until - ?",
+          ms,
+          ms,
+        );
         state.storage.sql.exec(
           "UPDATE jobs SET lease_until = lease_until - ? WHERE lease_until IS NOT NULL",
           ms,
@@ -1218,7 +1231,12 @@ describe("a container runner", () => {
     for (let i = 0; i < 60; i++) await later(60_000);
     expect(f.boots).toEqual([]);
     expect(JSON.stringify(f.sent)).not.toContain("couldn't run it");
+    // A Tenant that doesn't answer is waited out too, so nothing boots past the cap meanwhile.
     f.placesFull = false;
+    f.placesAway = true;
+    for (let i = 0; i < 5; i++) await later(60_000);
+    expect(f.boots).toEqual([]);
+    f.placesAway = false;
     await later(60_000);
     expect(f.boots).toHaveLength(1);
     expect(f.placeAsks.at(-1)).toEqual({ holds: false, wants: true });
@@ -1232,6 +1250,41 @@ describe("a container runner", () => {
     expect(f.placeAsks).toHaveLength(asks);
     await ok(CN, "POST", "/ended", seal, {});
     expect(f.placeAsks.at(-1)).toEqual({ holds: false, wants: false });
+  });
+
+  it("takes no place past the cap for a container that runs without one, and renews only one it has", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await later(0);
+    expect(f.boots).toHaveLength(1);
+    expect(f.placeAsks.at(-1)).toEqual({ holds: false, wants: true });
+    const report = { sessions: [], folders: [], budgets: true };
+    // Near its end, a place it has is renewed.
+    await later(6 * 60_000);
+    await ok(CN, "POST", "/report", seal, report);
+    expect(f.placeAsks.at(-1)).toEqual({ holds: true, wants: false });
+    // Its lease lapses unrenewed while the Tenant doesn't answer: the place is gone, and the
+    // container runs on without one. Its reports may then only take a free place, never claim one,
+    // since the Tenant keeps whatever is claimed.
+    f.placesAway = true;
+    await later(16 * 60_000);
+    await ok(CN, "POST", "/report", seal, report);
+    f.placesAway = false;
+    f.placesFull = true;
+    const asks = f.placeAsks.length;
+    await ok(CN, "POST", "/report", seal, report);
+    await ok(CN, "POST", "/report", seal, report);
+    expect(f.placeAsks.slice(asks)).toEqual([
+      { holds: false, wants: true },
+      { holds: false, wants: true },
+    ]);
+    // Once one is free it has it, and from then on renews it.
+    f.placesFull = false;
+    await ok(CN, "POST", "/report", seal, report);
+    expect(f.placeAsks.at(-1)).toEqual({ holds: false, wants: true });
+    await later(6 * 60_000);
+    await ok(CN, "POST", "/report", seal, report);
+    expect(f.placeAsks.at(-1)).toEqual({ holds: true, wants: false });
   });
 
   it("is made by auth only, and never registered", async () => {
