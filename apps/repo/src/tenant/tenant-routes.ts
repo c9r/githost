@@ -591,6 +591,15 @@ const TENANT_ROUTES: readonly Route[] = [
   {
     aspect: "usage",
     method: "POST",
+    path: "/usage/minutes/admit",
+    accepts: [service(["repo"], "admit")],
+    subrequests: 0,
+    summary:
+      "May an agent's container start: 403 over-limit past the period's minutes, which it shares with CI. One running is never stopped.",
+  },
+  {
+    aspect: "usage",
+    method: "POST",
     path: "/usage/ci/charge",
     accepts: [service(["repo"], "usage")],
     subrequests: 0,

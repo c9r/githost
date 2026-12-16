@@ -182,7 +182,7 @@ impl<D: Find + Copy> Walk<'_, D> {
                 continue; // unchanged by this push (or, with one side, the same as it)
             }
             let set_back = !back && oe.len() == 2 && oe[1] == ne;
-            if oe.iter().any(|o| *o == ne) && !set_back {
+            if oe.contains(&ne) && !set_back {
                 continue;
             }
             if !prefix.is_empty() {

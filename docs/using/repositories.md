@@ -66,10 +66,11 @@ The repository's pages show files, history, blame, branches, tags and comparison
 
 ## Large pushes
 
-One push is one HTTP request of at most 100 MB, and updates at most 5,000 refs. This host doesn't
-accept a push request over that: it's refused whole with HTTP 413, and nothing is stored. On a host
-behind Cloudflare, such as githost.ai, Cloudflare's edge refuses it before githost sees it, so git
-shows `error: RPC failed; HTTP 413`.
+One push is one HTTP request of at most 100 MB, and updates at most 5,000 refs. On githost.ai the
+100 MB is Cloudflare's limit on a request's body for the plan githost.ai is on. A push over it is
+refused whole, and nothing is stored. Cloudflare refuses it before githost sees it, so git shows
+`error: RPC failed; HTTP 413`, and may then print `Everything up-to-date`. That line is wrong:
+nothing arrived. Bring a history that large as an [import](#imports), which has no such limit.
 
 ## Imports
 

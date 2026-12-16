@@ -6,6 +6,7 @@
 import type * as Answers from "../answers/answers.ts";
 import type * as Issues from "../issues/issues.ts";
 import type * as Repo from "../repo/repo.ts";
+import type { JobKit } from "../runner-queue/runner-queue.ts";
 import type * as ViewsFile from "./record-views-file.ts";
 
 /** Front matter as the index reads it: top-level strings and lists. */
@@ -155,6 +156,8 @@ interface Guide {
   /** It was longer than the limit, and cut. */
   readonly cut: boolean;
   readonly text: string;
+  /** What the program gives its agents beyond githost's own, read at the same commit; null for nothing. */
+  readonly kit: JobKit | null;
 }
 
 /** GET /record/transcripts: days kept, 0 for none, null for githost's default. */
@@ -530,6 +533,11 @@ interface Card {
   /** Why not, as a sentence to show, where the viewer writes here but not to this file: its branch is locked, protected or gone, or their access doesn't reach it. */
   readonly held: string | null;
   /**
+   * A numbered issue's assignees as account ids, which the board's route names into `assignees` and
+   * leaves out of what it answers (the repository holds ids, the directory their names).
+   */
+  readonly accounts?: readonly number[];
+  /**
    * Its own project's schema, when a project below the page has one that isn't the page's: the
    * keys a move writes. Null when the page's schema applies.
    */
@@ -868,6 +876,13 @@ interface Written {
   readonly number: number | null;
 }
 
+/** PATCH /record/cards: a move's first card; `commit` null for numbered issues alone, which commit nothing. */
+interface Moved {
+  readonly path: string;
+  readonly commit: string | null;
+  readonly number: number | null;
+}
+
 /** POST /record/issues with `issues`: the files opened, in order, by one commit. */
 interface IssuesWritten {
   readonly commit: string;
@@ -980,6 +995,7 @@ const COUNTS_VALUE_CHARS = 100;
 
 export type {
   CardMove,
+  Moved,
   CardMoves,
   Asked,
   Question,

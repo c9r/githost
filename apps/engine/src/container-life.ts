@@ -30,6 +30,8 @@ import * as AgentGithost from "./agent-githost.ts";
 
 /** How often a running container's work is checked. */
 const CHECK_MS = 60_000;
+/** How often a running container's minutes are charged, so its owner sees them as they go. */
+const CHARGE_MS = 60 * 60_000;
 /** Checks finding no work before it's asked to stop: more than githostd needs to see it itself. */
 const IDLE_CHECKS = 5;
 /** Checks after that before it's ended: githostd tries its last save for up to eight minutes. */
@@ -72,6 +74,8 @@ interface LifeRecord {
   readonly failed: string | null;
   /** When it was seen to end, ms; absent until it is, or when the alarm found it gone. */
   readonly endedAt?: number | undefined;
+  /** Its minutes are charged up to here, ms; absent: none yet, from its start. */
+  readonly chargedTo?: number | undefined;
 }
 
 /** What it needs of the Durable Object and the platform. */
@@ -326,7 +330,8 @@ class ContainerLife {
               // When it ran: its minutes, charged to its owner's once.
               {
                 ...(cut ? { cut: how } : {}),
-                ran_from: record.at,
+                ran_start: record.at,
+                ran_from: record.chargedTo ?? record.at,
                 ran_to: record.endedAt ?? ports.now(),
               },
             );
@@ -343,6 +348,33 @@ class ContainerLife {
     ports.write({ ...now, up: !heard, refused });
     await ports.alarmAt(heard ? null : ports.now() + TELL_AGAIN_MS);
     return heard;
+  }
+
+  /**
+   * Charge a running container's minutes so far, each CHARGE_MS: its owner sees them as they go, and
+   * its end charges only the rest. One call. A charge githost doesn't take is charged with the next.
+   */
+  async #charge(record: LifeRecord): Promise<void> {
+    const ports = this.#ports;
+    const from = record.chargedTo ?? record.at;
+    const to = ports.now();
+    if (to - from < CHARGE_MS) return;
+    try {
+      const response = await AgentGithost.callAs(
+        ports.githost,
+        record.of,
+        "POST",
+        "/api/runner/ran",
+        { ran_start: record.at, ran_from: from, ran_to: to },
+      );
+      await response.body?.cancel();
+      if (!response.ok) return;
+    } catch (error) {
+      console.error("container minutes", record.of.agentId, error);
+      return;
+    }
+    const after = ports.read();
+    if (after?.start === record.start) ports.write({ ...after, chargedTo: to });
   }
 
   /** The alarm: the container gone unseen is told, and one that runs is checked. */
@@ -386,6 +418,7 @@ class ContainerLife {
     const stopping = ask ? 0 : now.stopping === null ? null : now.stopping + 1;
     ports.write({ ...now, idle, stopping, refused });
     await ports.alarmAt(ports.now() + CHECK_MS);
+    await this.#charge(now);
     if (!running()) return;
     if (ask) {
       console.log(
@@ -447,6 +480,7 @@ class ContainerLife {
 
 export type { LifeBooted as Booted, LifePorts as Ports, LifeRecord as Record };
 export {
+  CHARGE_MS,
   CHECK_MS,
   FINISH_MS,
   ContainerLife,

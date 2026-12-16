@@ -12,6 +12,7 @@ import {
 import {
   JOB_KINDS,
   MAX_CAPACITY,
+  MAX_KIT,
   REPORT_MAX_FOLDERS,
   REPORT_MAX_SESSIONS,
   type ContainerDef,
@@ -19,10 +20,12 @@ import {
   type EnqueueBody,
   type Goal,
   type JobKind,
+  type JobKit,
   type JobResult,
   type JobSpec,
   type KeptWork,
   type EndedBody,
+  type Ran,
   type Report,
   type StateBody,
 } from "./runner-queue.ts";
@@ -131,6 +134,21 @@ function reposOf(
   });
 }
 
+function kitOf(v: unknown): JobKit | undefined {
+  if (v === undefined) return undefined;
+  if (
+    !isObject(v) ||
+    (v.settings !== undefined && !isObject(v.settings)) ||
+    (v.mcpServers !== undefined && !isObject(v.mcpServers))
+  )
+    return contract(
+      "spec.kit must be {settings?, mcpServers?}, each an object",
+    );
+  if (new TextEncoder().encode(JSON.stringify(v)).length > MAX_KIT)
+    return contract("spec.kit must be at most " + String(MAX_KIT) + " bytes");
+  return { settings: v.settings, mcpServers: v.mcpServers };
+}
+
 function specOf(v: unknown): JobSpec {
   if (!isObject(v)) return contract("spec must be an object");
   if (!isJobKind(v.kind))
@@ -162,6 +180,7 @@ function specOf(v: unknown): JobSpec {
     by: optStr(v, "by"),
     transcripts: v.transcripts === false ? false : undefined,
     cut: optStr(v, "cut"),
+    kit: kitOf(v.kit),
   };
 }
 
@@ -343,18 +362,30 @@ const MAX_RUN_MS = 25 * 60 * 60 * 1000;
 
 function parseEnded(body: Json): EndedBody {
   const cut = cutStr(body, "cut", MAX_WHY);
-  const { ran } = body;
-  if (ran === undefined) return { cut };
+  return body.ran === undefined ? { cut } : { cut, ran: parseRan(body.ran) };
+}
+
+/** A stretch of a container's run: `start` ≤ `from` ≤ `to`, all within a day and an hour. */
+function parseRan(ran: unknown): Ran {
   const from: unknown = Reflect.get(Object(ran), "from");
   const to: unknown = Reflect.get(Object(ran), "to");
-  if (!isCount(from) || !isCount(to) || to < from || to - from > MAX_RUN_MS)
+  const start: unknown = Reflect.get(Object(ran), "start") ?? from;
+  if (
+    !isCount(start) ||
+    !isCount(from) ||
+    !isCount(to) ||
+    from < start ||
+    to < from ||
+    to - start > MAX_RUN_MS
+  )
     return contract(
-      "ran must be {from, to}, times in ms at most a day and an hour apart",
+      "ran must be {start?, from, to}: times in ms, in that order, at most a day and an hour apart",
     );
-  return { cut, ran: { from, to } };
+  return { start, from, to };
 }
 
 export {
+  parseRan,
   keptOf,
   parseCapacity,
   parseDef,
