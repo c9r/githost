@@ -14,7 +14,7 @@ import type { FetchHead } from "../packs/packs.ts";
 import * as CoverOps from "../packs/cover-ops.ts";
 import * as ForksSql from "../forks/forks-sql.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
-import { objectsOf, planClone, planStream } from "../packs/plan.ts";
+import { cloneDeclined, objectsOf, planStream } from "../packs/plan.ts";
 import type * as Repo from "../repo/repo.ts";
 import {
   JOB_GRANT_MS,
@@ -71,18 +71,31 @@ async function planFetch(
 
   // A full clone never needs delta search: the stored packs back to back. A clone wants every ref,
   // so include-tag adds nothing the stream lacks.
+  // Each clone's path is logged, one line, with why it wasn't streamed from the stored packs: a slow
+  // first byte on githost.ai then says whether it waited on a build or on something after the plan.
+  const clonePath = (path: string): void => {
+    console.info(
+      `packs: clone of r${String(context.entity.repoId)} ${path} (${String(packs.length)} packs listed)`,
+    );
+  };
+  if (head.haves.length === 0 && !(complete && head.done))
+    clonePath(
+      `built by the engine: ${complete ? "not done" : "shallow, a filter, a deepen, a want to check or a fork's"}`,
+    );
   if (complete && head.done && head.haves.length === 0) {
-    const clone = planClone(packs);
-    if (clone !== undefined) {
-      const keys = clone.packs.map((p) => p.key);
+    const declined = cloneDeclined(packs);
+    if (declined === undefined) {
+      const streamed = packs.filter((p) => !p.hidden);
+      const keys = streamed.map((p) => p.key);
+      clonePath(`streamed from ${String(keys.length)} stored packs`);
       return {
         stream: { acks: [], ready: true, shallowInfo: NO_SHALLOW },
         concat: {
           ...(await grant()),
           packs: keys,
-          objects: objectsOf(clone.packs),
+          objects: objectsOf(streamed),
         },
-        bytes: CoverOps.concatBytes(clone.packs.map((p) => p.bytes)),
+        bytes: CoverOps.concatBytes(streamed.map((p) => p.bytes)),
       };
     }
     // Else the cover, one stored pack of what the advertised refs reach, and the packs listed since
@@ -91,15 +104,20 @@ async function planFetch(
     const c = context.storage.transactionSync(() =>
       CoverOps.covered(sql, packs, head.wants, now),
     );
-    if (c !== undefined)
+    if (c !== undefined) {
+      clonePath(`streamed from the cover, not the stored packs: ${declined}`);
       return {
         stream: { acks: [], ready: true, shallowInfo: NO_SHALLOW },
         ...(await CoverOps.concatOf(context, forId, packs, c)),
       };
+    }
     // None: one is asked for, so the clones after this one stream it. A caller that takes lines
     // waits for a rest beside a base, a fetch's work, told how it goes; for a base, or with any
     // other caller, the engine builds this one, as before.
     const asked = CoverOps.ask(context, now);
+    clonePath(
+      `${asked?.waits === true && canWait ? "waits for a cover" : "built by the engine"}, no cover ready: ${declined}`,
+    );
     if (asked?.waits === true && canWait)
       return {
         wait: {

@@ -16,7 +16,7 @@
  */
 import type { Can, Issue, Label as L, Milestone, Pull, User } from "../../lib/collab";
 import { kindOf } from "../../lib/collab";
-import { repoIssuesPath, repoPullsPath } from "../../lib/format";
+import { issuePath, repoIssuesPath, repoPullsPath } from "../../lib/format";
 import Who from "../Who.astro";
 import MenuFilter from "../MenuFilter.astro";
 import IssueLabel from "./IssueLabel.astro";
@@ -26,6 +26,8 @@ interface Props {
   issue: Issue | Pull;
   labels: L[];
   milestones: Milestone[];
+  /** Where its sub-issues are kept: the issue page's (a numbered issue's), and nowhere else. */
+  family?: boolean;
   /** The owner's issue types that can be set (an organization's; none for a person's repository). */
   types?: { name: string; description: string | null }[];
   assignees: User[];
@@ -36,7 +38,7 @@ interface Props {
    *  page gets a MenuFilter that searches the server, and opens when a filter is set. */
   menus?: Partial<Record<"labels" | "milestones" | "assignees", { total: Tally; q: string }>>;
 }
-const { repo, issue, labels, milestones, types = [], assignees, can, pull = false, place = "side", menus = {} } = Astro.props;
+const { repo, issue, labels, milestones, types = [], family = false, assignees, can, pull = false, place = "side", menus = {} } = Astro.props;
 const top = place === "top";
 const id = (s: string) => (top ? `top-${s}` : s);
 // A menu filters on the server once it has more than one page, or while a filter is in force.
@@ -51,6 +53,9 @@ const Tag = top ? "div" : "aside";
 // Under the title the facts repeat the sidebar's: plain groups there, so each landmark is named once.
 const Sec = top ? "div" : "section";
 const list = (f: Parameters<typeof repoIssuesPath>[1]) => (pull ? repoPullsPath(repo, { state: "all", ...f }) : repoIssuesPath(repo, { state: "all", ...f }));
+// Its parent and sub-issues (GitHub's): a numbered issue's.
+const parent = "parent" in issue ? issue.parent : undefined;
+const subs = "sub_issues" in issue ? issue.sub_issues : undefined;
 // An issue's type (a pull request has none).
 const type = "type" in issue ? issue.type : undefined;
 const has = new Set(issue.labels.map((l) => l.name));
@@ -105,6 +110,33 @@ const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((
       </details>
     )}
   </Sec>
+  {family && !pull && (parent !== undefined || subs !== undefined || can.ok) && (
+    <Sec class="side-sec facts-sec" aria-labelledby={top ? undefined : id("side-parent")}>
+      <h2 id={id("side-parent")} class="side-h">Relationships</h2>
+      {parent !== undefined ? <p class="small">Sub-issue of <a href={issuePath(repo, parent)}>#{parent}</a></p> : <p class="muted small">No parent</p>}
+      {subs !== undefined && <p class="small">{subs.completed} of {subs.total} sub-issues done</p>}
+      {can.ok && (
+        <details class="side-edit">
+          <summary>Edit<span class="sr-only"> parent</span></summary>
+          <form method="post" class="stack-sm">
+            <input type="hidden" name="action" value="parent" />
+            <input type="hidden" name="from" value={parent === undefined ? "" : String(parent)} />
+            <label for={id("parent-number")} class="small">Parent issue number</label>
+            <input id={id("parent-number")} name="parent" type="text" inputmode="numeric" pattern="#?[0-9]+" autocomplete="off" value={parent === undefined ? "" : String(parent)} />
+            <button type="submit" class="btn btn-sm">Set parent</button>
+          </form>
+          {parent !== undefined && (
+            <form method="post">
+              <input type="hidden" name="action" value="parent" />
+              <input type="hidden" name="from" value={String(parent)} />
+              <input type="hidden" name="parent" value="" />
+              <button type="submit" class="btn btn-sm">Remove from #{parent}</button>
+            </form>
+          )}
+        </details>
+      )}
+    </Sec>
+  )}
   {!pull && (type !== undefined || types.length > 0) && (
     <Sec class="side-sec facts-sec" aria-labelledby={top ? undefined : id("side-type")}>
       <h2 id={id("side-type")} class="side-h">Type</h2>
