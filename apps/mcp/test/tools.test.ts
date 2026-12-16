@@ -599,6 +599,7 @@ const RECORD = {
   projectsTotal: 1,
   projectActivity: [],
   activityMore: false,
+  workers: [],
   decisions: {
     open: [
       {
@@ -714,6 +715,11 @@ function repoAnswer(s: Sent): Answer {
         ],
         more: true,
       },
+    };
+  if (s.path === "/record/decisions" && s.method === "POST")
+    return {
+      status: 201,
+      body: { path: "decisions/named.md", commit: "c".repeat(40) },
     };
   if (s.path === "/commits" && s.method === "POST")
     return {
@@ -897,6 +903,31 @@ function repoAnswer(s: Sent): Answer {
   if (s.path === "/issues")
     return { status: 201, body: { ...ISSUE, number: 8 } };
   if (s.path === "/issues/7") return { status: 200, body: ISSUE };
+  if (s.path === "/watches/fix/once")
+    return at(s.body, "thing") === "issue/7"
+      ? {
+          status: 200,
+          body: { done: { what: "closed as completed", how: "", by: null } },
+        }
+      : {
+          status: 201,
+          body: {
+            watch: {
+              accountId: PERSON.id,
+              watchId: "fix",
+              ref: null,
+              paths: [],
+              once: {
+                thing: at(s.body, "thing"),
+                why: at(s.body, "why"),
+                expiresAt: 0,
+              },
+              createdAt: 0,
+              updatedAt: 0,
+            },
+            waitsFor: "2 builds of the commit to finish",
+          },
+        };
   if (s.path === "/watches/agents")
     return s.method === "DELETE"
       ? { status: 204, body: null }
@@ -1685,6 +1716,61 @@ describe("the watch tools", () => {
         .filter((s) => s.to === "repo")
         .map((s) => s.method),
     ).toEqual(["DELETE"]);
+  });
+
+  it("watch waits for one thing, or says it's done already", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const sha = "a".repeat(40);
+    const r = await callTool(w, w.accounts.agent.token, "watch", {
+      repo: "mona/kiosk",
+      id: "fix",
+      commit: sha,
+      why: "then merge #7",
+    });
+    const sent = w.repoCalls().filter((s) => s.to === "repo");
+    expect(sent.map((s) => [s.method, s.path, s.body])).toEqual([
+      [
+        "PUT",
+        "/watches/fix/once",
+        { thing: "commit/" + sha, why: "then merge #7" },
+      ],
+    ]);
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      id: "fix",
+      commit: sha,
+      why: "then merge #7",
+      expires_at: "1970-01-01T00:00:00.000Z",
+      waits_for: "2 builds of the commit to finish",
+    });
+    const done = await callTool(w, w.accounts.agent.token, "watch", {
+      repo: "mona/kiosk",
+      id: "fix",
+      issue: 7,
+      why: "then merge #7",
+    });
+    expect(at(done.body, "result", "structuredContent")).toEqual({
+      id: "fix",
+      issue: 7,
+      done: "closed as completed",
+    });
+  });
+
+  it("refuses to wait without a why, on two things, or on a short sha, before any call", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    for (const args of [
+      { issue: 7 },
+      { issue: 7, run: 1, why: "x" },
+      { commit: "abc1234", why: "x" },
+      { issue: 7, paths: ["docs/**"], why: "x" },
+    ]) {
+      const r = await callTool(w, w.accounts.agent.token, "watch", {
+        repo: "mona/kiosk",
+        id: "fix",
+        ...args,
+      });
+      expect(at(r.body, "result", "isError"), JSON.stringify(args)).toBe(true);
+    }
+    expect(w.repoCalls()).toEqual([]);
   });
 
   it("refuses a watch without paths before any call", async () => {
@@ -3061,9 +3147,9 @@ describe("the decision tools", () => {
     expect(at(out, "asked_by", "login")).toBe("mona");
   });
 
-  it("ask_decision commits the file as new (base null), front matter and sections", async () => {
+  it("ask_decision sends the question's parts, which the repo writes as a new file", async () => {
     const w = fakeWorld({ repo: repoAnswer });
-    await callTool(w, w.accounts.agent.token, "ask_decision", {
+    const r = await callTool(w, w.accounts.agent.token, "ask_decision", {
       repo: "mona/kiosk",
       path: "decisions/new.md",
       title: "Ship it?",
@@ -3073,16 +3159,21 @@ describe("the decision tools", () => {
       for: ["mona"],
       means: { no: "Wait a week." },
     });
-    const commit = sent(w).find((c) => c.path === "/commits");
-    expect(at(commit?.body, "message")).toBe("Ask: Ship it?");
-    expect(at(commit?.body, "edits")).toEqual([
-      {
-        path: "decisions/new.md",
-        content:
-          "---\noptions:\n  - yes\n  - no\nrecommend: yes\nfor:\n  - mona\n---\n# Ship it?\n\nWhy.\n\n## no\n\nWait a week.\n",
-        base: null,
-      },
-    ]);
+    const asked = sent(w).find((c) => c.path === "/record/decisions");
+    expect(asked?.body).toEqual({
+      path: "decisions/new.md",
+      title: "Ship it?",
+      question: "Why.",
+      options: ["yes", "no"],
+      recommend: "yes",
+      for: ["mona"],
+      means: { no: "Wait a week." },
+    });
+    expect(sent(w).some((c) => c.path === "/commits")).toBe(false);
+    // The file is the one the repo says it wrote: it names it for one who can't push.
+    const answer = at(r.body, "result", "structuredContent");
+    expect(at(answer, "path")).toBe("decisions/named.md");
+    expect(at(answer, "page")).toMatch(/\/decisions\/decisions\/named\.md$/);
     const bad = await callTool(w, w.accounts.agent.token, "ask_decision", {
       repo: "mona/kiosk",
       path: "notes/x.txt",

@@ -207,12 +207,14 @@ async function startReceive(
   let paths;
   let admin;
   let countsAs;
+  let choosesDefault;
   try {
     requireService(opened(access), GIT_PUSH);
     const answer = await can(once, "contents:write");
     paths = answer.paths;
     admin = answer.role === "admin";
     countsAs = answer.countsAs;
+    choosesDefault = RefsOps.mayChoose(answer);
   } catch (error) {
     const refusal = refusalOf(error, anonymous(access));
     if (refusal === undefined) throw error;
@@ -362,6 +364,7 @@ async function startReceive(
       hooksRule: hooksRuled(paths, allowed),
       admin,
       countsAs,
+      choosesDefault,
       hooks,
     },
   };
@@ -615,6 +618,10 @@ function applyReceive(
       session,
       chain: subject.chain,
       countsAs: req.countsAs,
+      // Not when a ref was refused: it may be the one that would have been chosen, and the engine
+      // looked for the hooks there.
+      choosesDefault:
+        req.choosesDefault && req.refused.length + refusals.length === 0,
       login: subject.login,
       // Every ref going was checked whole against its pusher's paths (updateRefusal).
       accepted: true,

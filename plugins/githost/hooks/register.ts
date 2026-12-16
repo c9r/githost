@@ -230,6 +230,7 @@ const WHY: Record<string, string> = {
   ci_activity: "your CI run",
   decision: "asks you to decide",
   watch: "your watch",
+  watch_done: "you asked to be told",
   next: "you're next",
   goal_closed: "a goal you set was closed: confirm it",
   goal: "your goal changed",
@@ -315,9 +316,13 @@ function unbroken(line: string): string {
   return out;
 }
 
+/** A watch's answer at most: what happened, and a reason of up to 500 characters. */
+const MAX_ANSWER = 900;
+
 export function renderLine(l: Line): string {
   if (l.message !== undefined) return renderMessage(l.message, l.meantFor);
-  const change = flat(l.change, 120);
+  // A watch's answer carries the agent's own reason, which it may have forgotten: kept whole.
+  const change = flat(l.change, l.reason === "watch_done" ? MAX_ANSWER : 120);
   const reason =
     why(l.reason) +
     (l.reach === "now"

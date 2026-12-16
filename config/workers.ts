@@ -109,7 +109,11 @@ export const WORKERS: readonly WorkerSpec[] = [
     apex: ["/api", "/api/*"],
     // The acceptance interface is the local serve's alone.
     local: ["/acceptance/agents", "/acceptance/repos", "/acceptance/repos/*"],
-    binds: [edge("auth", ["AccountDomain"]), edge("repo", REPO_DOMAINS)],
+    // KeysDomain: the engine's question on each use of a key comes in here (/api/runner/keys/use).
+    binds: [
+      edge("auth", ["AccountDomain"]),
+      edge("repo", [...REPO_DOMAINS, "KeysDomain"]),
+    ],
   },
   {
     role: "mcp",

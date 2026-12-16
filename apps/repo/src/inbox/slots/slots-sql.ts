@@ -176,6 +176,7 @@ function readSlots(sql: SqlStorage, keys: readonly string[]): void {
 
 type DueRow = {
   readonly key: string;
+  readonly reason: string;
   readonly repo: string | null;
   readonly actor: string | null;
   readonly admin: number;
@@ -186,7 +187,7 @@ type DueRow = {
 function dueSlots(sql: SqlStorage, t: number, limit: number): DueRow[] {
   return sql
     .exec<DueRow>(
-      "SELECT key, repo, actor, admin, attempts FROM slots WHERE due IS NOT NULL AND due <= ? ORDER BY due, key LIMIT ?",
+      "SELECT key, reason, repo, actor, admin, attempts FROM slots WHERE due IS NOT NULL AND due <= ? ORDER BY due, key LIMIT ?",
       t,
       limit,
     )
@@ -229,10 +230,13 @@ function dropSlot(sql: SqlStorage, key: string): void {
   sql.exec("DELETE FROM slots WHERE key = ? RETURNING key", key).toArray();
 }
 
-/** Every slot in one repository (muting it). */
+/** Every slot in one repository (muting it), but a watch's answer: that was asked for by name. */
 function dropRepoSlots(sql: SqlStorage, repoId: number): void {
   sql
-    .exec("DELETE FROM slots WHERE repo_id = ? RETURNING key", repoId)
+    .exec(
+      "DELETE FROM slots WHERE repo_id = ? AND reason <> 'watch_done' RETURNING key",
+      repoId,
+    )
     .toArray();
 }
 
@@ -394,6 +398,7 @@ function leaseSlot(
 
 type AckedRow = {
   readonly key: string;
+  readonly reason: string;
   readonly repoId: number | null;
   readonly acked: number;
   /** What the delivery said (leased_facets), and what the slot holds. */
@@ -420,7 +425,7 @@ function ackSlots(
       "UPDATE slots SET delivered = CASE WHEN fired = substr(lease, ?) THEN fired ELSE delivered END, " +
         "lease = NULL, lease_until = NULL WHERE substr(lease, 1, ?) = ? AND " +
         scoped.sql +
-        " RETURNING key, repo_id AS repoId, CASE WHEN delivered = fired THEN 1 ELSE 0 END AS acked, " +
+        " RETURNING key, reason, repo_id AS repoId, CASE WHEN delivered = fired THEN 1 ELSE 0 END AS acked, " +
         "leased_facets AS leased, seen_facets AS seen, now_facets AS now, due",
       prefix.length + 1,
       prefix.length,

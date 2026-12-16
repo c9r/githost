@@ -37,6 +37,7 @@ const ADDRESSED: Readonly<Record<Inbox.Reason, boolean>> = {
   invitation: false,
   subscribed: false,
   watch: false,
+  watch_done: false,
   hook: false,
   goal: false,
   budget: false,

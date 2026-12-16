@@ -318,6 +318,36 @@ void describe("the message", () => {
     );
   });
 
+  void test("a watch's answer keeps the agent's whole reason, on one line", () => {
+    const why = "x".repeat(490) + "\nlast";
+    const d = parseDelivery({
+      delivery: {
+        id: "w",
+        lines: [
+          {
+            thread: "9",
+            reason: "watch_done",
+            subject: {
+              type: "build",
+              repo: "acme/web",
+              title: "Build 41",
+              url: "https://git.example.com/acme/web/actions/runs/41",
+            },
+            change: `finished: success, started by bo. You asked at 2026-12-15 22:10 UTC, and your reason was: "${why}"`,
+          },
+        ],
+        more: 0,
+      },
+    });
+    assert.ok(d !== null && d !== undefined);
+    const lines = render(d).split("\n");
+    assert.equal(lines.length, 2);
+    assert.equal(
+      lines[1],
+      `- acme/web build "Build 41": you asked to be told; finished: success, started by bo. You asked at 2026-12-15 22:10 UTC, and your reason was: "${why.replace("\n", " ")}". Read: https://git.example.com/acme/web/actions/runs/41`,
+    );
+  });
+
   void test("a change that already says why it's yours says it once", () => {
     const d = parseDelivery({
       delivery: {
