@@ -958,6 +958,7 @@ const PULL_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     { body: "b" },
   ],
   ["PUT", R_ + "/pulls/:number/queue", PIN_ + "/pulls/5/queue", {}],
+  ["DELETE", R_ + "/pulls/:number/queue", PIN_ + "/pulls/5/queue", undefined],
   ["GET", R_ + "/pulls/comments", PIN_ + "/pulls/comments", undefined],
   [
     "GET",
@@ -3179,6 +3180,7 @@ describe("each route's subrequest bound", () => {
       "POST /pulls/:number/comments/:comment_id/replies":
         3 + Pulls.BOUNDS.createReply,
       "PUT /pulls/:number/queue": 3 + Pulls.BOUNDS.enqueuePull,
+      "DELETE /pulls/:number/queue": 3 + Pulls.BOUNDS.dequeuePull,
       "GET /pulls/comments": 3 + Pulls.BOUNDS.listRepoReviewComments,
       "GET /pulls/comments/:comment_id": 3 + Pulls.BOUNDS.getReviewComment,
       "GET /pulls/:number/merge": 3 + Pulls.BOUNDS.isMerged,

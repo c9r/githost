@@ -21,7 +21,7 @@ import type { Team } from "@githost/github-shapes/orgs";
 import type { Account } from "@githost/github-shapes/users";
 import { mergePull as merge, readMergeBox } from "@githost/repo/merge-client";
 import { branchTip } from "@githost/repo/refs-client";
-import { enqueue, readQueue } from "@githost/repo/merge-queue-client";
+import { dequeue, enqueue, readQueue } from "@githost/repo/merge-queue-client";
 import type * as Merge from "@githost/repo/merge";
 import type * as MergeQueue from "@githost/repo/merge-queue";
 import {
@@ -81,6 +81,7 @@ export const BOUNDS = {
   getThread: 3,
   isMerged: 2,
   enqueuePull: 3,
+  dequeuePull: 2,
   mergeQueue: 3,
 } as const;
 

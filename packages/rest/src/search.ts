@@ -467,7 +467,7 @@ function itemShape(
     ...(textMatch
       ? {
           // Ours: matching lines past those listed.
-          ...(it.match_lines > it.matches.length
+          ...(it.match_lines !== undefined && it.match_lines > it.matches.length
             ? { text_matches_omitted: it.match_lines - it.matches.length }
             : {}),
           text_matches: it.matches.map((m) => ({

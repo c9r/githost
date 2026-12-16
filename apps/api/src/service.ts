@@ -1450,8 +1450,12 @@ async function routePulls(
     return await only("GET", () => PullsOps.listFiles(call, owner, name, n));
   if (s.length === 3 && c === "commits")
     return await only("GET", () => PullsOps.listCommits(call, owner, name, n));
-  if (s.length === 3 && c === "queue")
-    return await only("PUT", () => PullsOps.putQueue(call, owner, name, n));
+  if (s.length === 3 && c === "queue") {
+    if (method === "PUT") return await PullsOps.putQueue(call, owner, name, n);
+    if (method === "DELETE")
+      return await PullsOps.deleteQueue(call, owner, name, n);
+    return notAllowed();
+  }
   if (s.length === 3 && c === "reviews") {
     if (method === "GET")
       return await PullsOps.listReviews(call, owner, name, n);

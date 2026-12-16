@@ -34,6 +34,7 @@ describe("REST v3 pulls", () => {
       ["POST", "/pulls/5/comments", { body: "b", path: "a", line: 1 }, 201],
       ["POST", "/pulls/5/comments/7/replies", { body: "Because." }, 201],
       ["PUT", "/pulls/5/queue", {}, 201],
+      ["DELETE", "/pulls/5/queue", undefined, 204],
       ["GET", "/merge-queue?branch=main", undefined, 200],
     ];
     const statuses: number[] = [];

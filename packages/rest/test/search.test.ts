@@ -104,6 +104,7 @@ void describe("search code", () => {
         object_type: "FileContent",
         property: "content",
         fragment: "export function wrap() {",
+        line: 3,
         matches: [{ text: "wrap", indices: [16, 20] }],
       },
     ]);

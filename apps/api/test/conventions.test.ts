@@ -1,9 +1,13 @@
 // What every /api/v3 answer has in common (rest/conventions.ts): a tag on each JSON read and its
 // 304, HEAD, a 405's Allow, and an error's shape.
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { allowedAt } from "../src/rest/conventions.ts";
 import { fakeWorld, field } from "./fakes.ts";
 import { call } from "./http.ts";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 const PIN = "/api/v3/repos/acceptance/pin";
 
@@ -47,6 +51,8 @@ describe("a read's tag", () => {
   });
 
   it("comes with how often to poll, on a feed, its 304 too", async () => {
+    // The fake's events are as old as the clock says.
+    vi.spyOn(Date, "now").mockReturnValue(Date.now());
     const w = fakeWorld();
     const auth = "Bearer " + w.accounts.person.token;
     const r = await call(w, "GET", PIN + "/events", { auth });

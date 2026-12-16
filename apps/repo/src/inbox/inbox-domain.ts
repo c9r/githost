@@ -54,7 +54,12 @@ import * as ChainSql from "./chain/chain-sql.ts";
 import * as DecisionsSql from "./decisions/decisions-sql.ts";
 import * as InboxActor from "./inbox-actor.ts";
 import type * as Ctx from "./inbox-context.ts";
-import { decisionEntryOf, deliveryOf, isIdList } from "./inbox-json.ts";
+import {
+  decisionEntryOf,
+  deliveryOf,
+  isIdList,
+  REASONS,
+} from "./inbox-json.ts";
 import { portsFromEnv } from "./inbox-ports.ts";
 import { INBOX_ROUTES, STATS_PURPOSE } from "./inbox-routes.ts";
 import * as InboxSql from "./inbox-sql.ts";

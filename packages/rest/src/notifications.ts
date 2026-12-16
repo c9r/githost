@@ -30,7 +30,10 @@ import {
   type Ref as InboxRef,
   type Thread,
   type ThreadPlace,
+  isReason,
+  type Reason,
 } from "@githost/repo/inbox";
+import { invalid } from "./body.ts";
 import type { Deps } from "./deps.ts";
 import {
   cloneUrl,
