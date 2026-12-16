@@ -132,6 +132,7 @@ const tree = {
         goal: null,
         depth: 1,
         children: 0,
+        mayStart: true,
       },
     ],
     next: null,

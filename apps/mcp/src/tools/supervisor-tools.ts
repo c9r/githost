@@ -32,6 +32,7 @@ import {
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as ReadsClient from "@githost/repo/reads";
+import * as TenantClient from "@githost/repo/tenant";
 import { parseGrant, withGrant, type GrantBody } from "@githost/rest/limits";
 import { iso, loginOf } from "./collab-kit.ts";
 import { budgetView } from "./session-tools.ts";
@@ -465,7 +466,7 @@ const agents: Tool = {
   name: "agents",
   title: "Your reports",
   description:
-    "The agents below you, nested: those you made (a person: from the top, all of yours; `org`: an organization's, if you're a member), those they made, and so on, depth first by name. Each with its `depth` below where you asked, `creator`, `children` (how many it made: past `depth`, ask again with `under` it), its session's `state` (`starting`, `running`, `asleep`, `unheard`: running, but its deliveries go untaken; `stopping`, or `none`) and since when, and what it's `on`. `under` starts at another agent below you; `depth` 1 to 8 (default 4). A page of 50; `next` continues.",
+    "The agents below you, nested: those you made (a person: from the top, all of yours; `org`: an organization's, if you're a member), those they made, and so on, depth first by name. Each with its `depth` below where you asked, `creator`, `children` (how many it made: past `depth`, ask again with `under` it), its session's `state` (`starting`, `running`, `asleep`, `unheard`: running, but its deliveries go untaken; `stopping`, or `none`) and since when; `now`, where its newest session stands (`moment`: `started`, `resumed`, `waiting` `until` a time, `failed` or `ended`; `why`, such as `start`, `turn`, `budget`, `stopped` or `runner-lost`; and `detail`, the runner's or Claude Code's own words), null when none is known; `may_start`, whether you may start it (`start_agent`); and what it's `on`. `under` starts at another agent below you; `depth` 1 to 8 (default 4). A page of 50; `next` continues.",
   inputSchema: object(
     {
       org: ORG,
@@ -489,10 +490,10 @@ const agents: Tool = {
   ),
   annotations: { title: "Your reports", ...READ },
   purpose: "agents",
-  otherPurposes: ["reads"],
+  otherPurposes: ["reads", "status"],
   // The directory read for `under` or `org`, the tree, its creators' names, which goals' repositories the
-  // caller reads.
-  bound: 4,
+  // caller reads, and where each one's newest session stands (its owner's Tenant).
+  bound: 5,
   write: false,
   async handler(a, ctx) {
     const after = str(a, "after") ?? null;
@@ -512,6 +513,11 @@ const agents: Tool = {
       page.agents.flatMap((g) => (g.creatorId === null ? [] : [g.creatorId])),
     );
     const reads = await goalsRead(ctx, page.agents);
+    const now = await sessionsNow(
+      ctx,
+      tree.home,
+      page.agents.map((g) => g.key.accountId),
+    );
     return toolResult(false, {
       agents: page.agents.map((g) => ({
         login: g.key.login,
@@ -521,6 +527,8 @@ const agents: Tool = {
         children: g.children,
         state: g.session.state,
         since: iso(g.session.since),
+        now: nowOut(now.get(g.key.accountId)),
+        may_start: g.mayStart,
         // A goal on a repository the caller can't read says nothing of it.
         on: g.goal !== null && reads.has(goalRepo(g.goal)) ? g.goal : null,
         ...(g.usage === null ? {} : { reported_usage: g.usage }),
@@ -530,6 +538,52 @@ const agents: Tool = {
     });
   },
 };
+
+/**
+ * Where each of `ids` stands now, from its owner's Tenant (1 call): its newest session moment, with
+ * the runner's or Claude Code's words when it failed. None where the Tenant won't say.
+ */
+async function sessionsNow(
+  ctx: ToolContext,
+  owner: number,
+  ids: readonly number[],
+): Promise<ReadonlyMap<number, TenantClient.Status.AgentNow>> {
+  if (ids.length === 0) return new Map();
+  try {
+    const answer = await ctx.call(
+      "repo",
+      (token) =>
+        TenantClient.feedAgents(
+          { TenantDomain: ctx.bindings.TenantDomain, token },
+          { tenantId: owner },
+          ids,
+        ),
+      "status",
+    );
+    return new Map(
+      answer.agents.flatMap((s) =>
+        s.now === null ? [] : [[s.agentId, s.now]],
+      ),
+    );
+  } catch (error) {
+    // The list stands without it: refused, or the Tenant down, each is "none known".
+    if (error instanceof HttpError) return new Map();
+    throw error;
+  }
+}
+
+/** A session moment as `agents` answers it: why it isn't running, in the runner's words too. */
+function nowOut(n: TenantClient.Status.AgentNow | undefined) {
+  return n === undefined
+    ? null
+    : {
+        moment: n.moment,
+        why: n.why,
+        until: n.until === null ? null : new Date(n.until).toISOString(),
+        detail: n.detail,
+        at: new Date(n.at).toISOString(),
+      };
+}
 
 /** A goal key's repository, lower-cased: `owner/name` of `owner/name#12` or `owner/name:path`. */
 function goalRepo(goal: string): string {

@@ -516,6 +516,25 @@ async function listedUse(
   };
 }
 
+/**
+ * What the session is doing, as its plugin last said, unless it isn't up: then it isn't
+ * working, whatever that said. A turn's end that never reached githost (it slept, stopped or was
+ * held at its budget meanwhile) would otherwise read as busy for good.
+ */
+function activityOf(doing: Session.Doing, session: Session.Val): Session.Doing {
+  if (
+    doing.activity !== "working" ||
+    session.state === "running" ||
+    session.state === "starting"
+  )
+    return doing;
+  return {
+    ...doing,
+    activity: "idle",
+    activitySince: Math.max(doing.activitySince, session.since),
+  };
+}
+
 /** The agent's compact state, as kept. */
 function compactOf(context: Account.Context): Session.Compact {
   const row = SessionSql.selectState(context.sql, context.entity.accountId);
@@ -966,8 +985,15 @@ async function startAs(
       : current?.id === held?.id && current?.guide?.setAt === held?.guide?.setAt
         ? read
         : (renewed?.guide ?? null);
-  // A renew keeps its session's goal unless given one; a role likewise.
-  const goal = body.goal ?? renewed?.goal ?? null;
+  // Given none, a start goes on with the goal its last session had: a renew's, a resumed
+  // conversation's, or a stopped or failed one's started again (a restart from the Agents page or a
+  // person's connector names none). Saying it once is enough. A role likewise, for a renew.
+  const goal =
+    body.goal ??
+    renewed?.goal ??
+    resumes?.goal ??
+    SessionSql.list(sql, accountId, null, 1)[0]?.goal ??
+    null;
   // A goal's repository says how long the transcript is kept; without one, a renewed or resumed
   // session's setting carries over. A resumed conversation's log holds what was said before, so
   // one that kept none still keeps none.

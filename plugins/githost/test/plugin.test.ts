@@ -399,7 +399,7 @@ void describe("the message", () => {
     );
   });
 
-  void test("an issue file is named by its path; a goal closed asks you to confirm it", () => {
+  void test("an issue file is named by its path; a goal closed says so", () => {
     const d = parseDelivery({
       delivery: {
         id: "f",
@@ -423,7 +423,7 @@ void describe("the message", () => {
     assert.ok(d !== null && d !== undefined);
     assert.equal(
       render(d).split("\n")[1],
-      `- acme/web:issues/tabs.md "Tabs": a goal you set was closed: confirm it; closed by ana. Read: https://git.example.com/acme/web/blob?path=issues%2Ftabs.md`,
+      `- acme/web:issues/tabs.md "Tabs": a goal you set was closed; closed by ana. Read: https://git.example.com/acme/web/blob?path=issues%2Ftabs.md`,
     );
   });
 
@@ -1667,6 +1667,28 @@ void describe("the budget", () => {
     // Raised while it waits: the next request hears it before it's refused, and goes.
     g.budget = 1;
     assert.equal(await ask(false), undefined);
+  });
+
+  void test("refused at its number, githost has already counted it spent, though a report was left over from a blip", async () => {
+    // sh-sysdog's break-it run: an agent on $0.15, held by its plugin for 92 s while githost
+    // showed it running with $0.023 left, because what took it over was never sent.
+    const { g, p, ask, done } = purse(0.15);
+    for (let i = 0; i < 3; i++) {
+      assert.equal(await ask(false), undefined);
+      done(false, 0.03);
+    }
+    // githost misses two reports: the first turn waits, and the next request's use stays open.
+    g.down = true;
+    assert.equal(await ask(false), undefined);
+    done(false, 0.03);
+    assert.equal(await ask(false), undefined);
+    done(false, 0.03);
+    // Back, with $0.06 it hasn't heard of: the waiting turn goes, and the open one must go too.
+    g.down = false;
+    assert.equal(await ask(false), SPENT);
+    // The refusal came after githost heard all of it: spent, so it says so and tells the funder.
+    assert.ok(g.spent >= 0.15 - 1e-9, `githost counted $${String(g.spent)}`);
+    assert.equal(p.meter.unreported, 0);
   });
 
   void test("by its own count too, the last cent is the last: what rounding leaves over buys nothing", async () => {

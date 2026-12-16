@@ -1914,6 +1914,31 @@ describe("goal and role", () => {
     expect(await guideText()).toBe("Lead it better.");
   });
 
+  it("a start keeps its last session's goal unless given one, resumed or afresh", async () => {
+    await world();
+    const stopped = async (): Promise<void> => {
+      const live = await inAccount(
+        AGENT,
+        (c) => SessionSql.selectLive(c.sql, AGENT)?.id ?? "",
+      );
+      await move(moveOf(live, 1, "running"));
+      await move(moveOf(live, 2, "ended", { why: "stopped" }));
+    };
+    const goalNow = async (): Promise<unknown> =>
+      await inAccount(AGENT, (c) => SessionSql.selectLive(c.sql, AGENT)?.goal);
+    await started({ goal: { repo: "mona/site", number: 7 } });
+    await stopped();
+    await started({ resume: true, goal: null });
+    expect(await goalNow()).toEqual({ repo: "mona/site", number: 7 });
+    await stopped();
+    await started({ resume: true, goal: { repo: "mona/site", number: 9 } });
+    expect(await goalNow()).toEqual({ repo: "mona/site", number: 9 });
+    await stopped();
+    // Started again afresh, as a failed start is restarted: the goal it had.
+    await started({ goal: null });
+    expect(await goalNow()).toEqual({ repo: "mona/site", number: 9 });
+  });
+
   it("a resumed session keeps its role, read again; a start afresh has none", async () => {
     await world();
     const stopped = async (): Promise<void> => {
@@ -3355,6 +3380,22 @@ describe("retention", () => {
     expect(await counted()).toBe(200);
     // A later session's own token reports it late too.
     expect(await fromSession("later", "old")).toBe(200);
+    // Its last word was "working", but it has ended: it isn't working (sh-sysdog's break-it run).
+    await inAccount(AGENT, (c) => {
+      c.sql.exec(
+        "UPDATE Session SET activity = 'working', activitySince = 0 WHERE accountId = ? AND id = ?",
+        AGENT,
+        "old",
+      );
+    });
+    const ended = await call(
+      AGENT,
+      await seal("person"),
+      "GET",
+      "/session/old",
+      null,
+    );
+    expect(field(ended.body, "usage")).toMatchObject({ activity: "idle" });
     await inAccount(AGENT, (c) => {
       for (let i = 0; i < Session.KEEP_SESSIONS; i++)
         endedSession(c, "kept-" + String(i), 10 + i);

@@ -47,6 +47,8 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
     author_owner_id: "account",
     closed_by_id: "account",
     closed_by_owner_id: "account",
+    // ? type_id is the owner org's issue type id, which IdKind doesn't cover: types are the org's,
+    //   matched by name on the target (issue_types_held names them at the moment of the export).
   },
   labels: {},
   issue_labels: {},
@@ -219,6 +221,11 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "when each schedule hook runs next, and its last run: planned again from the registration on the target",
   push_hook_starts:
     "the agents hooks asked to start lately: a limit's count, and answers awaited from the source's auth",
+
+  // A copy of the owner's: the org's issue types, read again from the target's Tenant.
+  issue_types_held:
+    "the owner organization's issue types as last read: read again from the target's Tenant",
+  issue_types_read: "when issue_types_held was read: read again on the target",
 
   // Repository state that is the source's alone: its delete, restore and transfer sagas.
   repo_deletion: "a deletion in progress",

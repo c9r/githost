@@ -59,8 +59,9 @@ import {
 import { commitFiles } from "./commit-tools.ts";
 import { board, promote, schema } from "./board-tools.ts";
 import { overlaps } from "./overlap-tool.ts";
-import { showForYou, showProject, viewMarkSeen } from "./view-tools.ts";
+import { showOpen, showProject, viewMarkSeen } from "./view-tools.ts";
 import { unwatch, watch } from "./watch-tools.ts";
+import { personSend, restartAgent } from "./connector-tools.ts";
 
 /** The agents' tools that are ported, in the gateway's AGENT_TOOLS order. */
 const AGENT_TOOLS: readonly Tool[] = [
@@ -127,7 +128,10 @@ const SUPERVISOR_TOOLS: readonly Tool[] = [
   setBudget,
 ];
 
-/** What a person's own connection sees, in the gateway's CONNECTOR_TOOLS order. */
+/**
+ * What a person's own connection sees: the record, then their agents (program#379): how each
+ * stands and what it said, talking to it, answering on an issue, and restarting one that stopped.
+ */
 const CONNECTOR_TOOLS: readonly Tool[] = [
   repos,
   programStatus,
@@ -135,14 +139,24 @@ const CONNECTOR_TOOLS: readonly Tool[] = [
   project,
   board,
   search,
+  issue,
+  comment,
+  agents,
+  agent,
+  statuses,
+  timeline,
+  personSend,
+  receipts,
+  restartAgent,
 ];
 
 /** The views' tools: listed only to a person's connection whose client draws views. */
-const VIEW_TOOLS: readonly Tool[] = [showForYou, showProject, viewMarkSeen];
+const VIEW_TOOLS: readonly Tool[] = [showOpen, showProject, viewMarkSeen];
 
 /**
- * Every registered tool, once each: what the table's own test walks. `record` is two tools of one
- * name, an agent's and a connection's: no caller is listed both.
+ * Every registered tool, once each: what the table's own test walks. `record`, `send` and
+ * `start_agent` are each two tools of one name, an agent's and a connection's: no caller is listed
+ * both.
  */
 const ALL_TOOLS: readonly Tool[] = [
   ...new Set([

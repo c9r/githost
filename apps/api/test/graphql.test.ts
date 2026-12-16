@@ -4,7 +4,7 @@
 // refused before any call. What each Domain answers is its own, tested in repo.
 import { describe, expect, it } from "vitest";
 import { getOperationAST, parse } from "graphql";
-import { nodeId } from "@githost/github-shapes/ids";
+import { issueTypeNodeId, nodeId } from "@githost/github-shapes/ids";
 import * as RestPulls from "@githost/rest/pulls";
 import * as RestRepos from "@githost/rest/repos";
 import type * as Ci from "@githost/repo/ci";
@@ -202,8 +202,21 @@ function graphqlRepo(s: Sent): Answer | undefined {
     const title = fieldOf(s.body, "title");
     const assignees = fieldOf(s.body, "assignees");
     const milestone = fieldOf(s.body, "milestone");
+    const type = fieldOf(s.body, "type");
     const issue: Issues.Val = {
       ...ISSUE,
+      type:
+        typeof type === "number"
+          ? {
+              typeId: type,
+              name: "Bug",
+              description: null,
+              color: "red",
+              isEnabled: true,
+              createdAt: 0,
+              updatedAt: 0,
+            }
+          : null,
       title: typeof title === "string" ? title : ISSUE.title,
       labels: fieldOf(s.body, "labels") === undefined ? ISSUE.labels : [LABEL],
       assignees: Array.isArray(assignees)
@@ -896,6 +909,44 @@ describe("labels, milestones and assignees (gh issue create and edit)", () => {
         .map((s) => s.body),
     ).toEqual([{ milestone: null }]);
     bounded(r);
+  });
+
+  it("sets an issue's type by its node id, and takes it off with null, one PATCH each (updateIssueIssueType)", async () => {
+    const w = world();
+    const q =
+      "mutation($i:UpdateIssueIssueTypeInput!){ updateIssueIssueType(input:$i){ issue{ issueType{ id name color isEnabled } } } }";
+    const set = await gql(w, q, {
+      i: { issueId: ISSUE_ID, issueTypeId: issueTypeNodeId("acceptance", 2) },
+    });
+    expect(answerOf(set)).toEqual({
+      data: {
+        updateIssueIssueType: {
+          issue: {
+            issueType: {
+              id: issueTypeNodeId("acceptance", 2),
+              name: "Bug",
+              color: "RED",
+              isEnabled: true,
+            },
+          },
+        },
+      },
+      errors: [],
+    });
+    bounded(set);
+    const off = await gql(w, q, {
+      i: { issueId: ISSUE_ID, issueTypeId: null },
+    });
+    expect(answerOf(off).errors).toEqual([]);
+    const other = await gql(w, q, {
+      i: { issueId: ISSUE_ID, issueTypeId: issueTypeNodeId("elsewhere", 2) },
+    });
+    expect(JSON.stringify(answerOf(other).errors)).toContain("NOT_FOUND");
+    expect(
+      w.sent
+        .filter((s) => s.to === "repo" && s.method === "PATCH")
+        .map((s) => s.body),
+    ).toEqual([{ type: 2 }, { type: null }]);
   });
 
   it("refuses another repository's label, and an id that names no account, before any write", async () => {

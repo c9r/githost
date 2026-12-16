@@ -43,7 +43,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/issues",
     accepts: read,
-    subrequests: 5,
+    subrequests: 6,
     summary:
       "A page of issues (and pull requests with `pulls=true`), with open and closed counts under the same filters (Issues.List): state, labels, assignee, author, mentioned, milestone, since, sort, direction, cursor, limit (at most 100). With `files=true`, the numbered issue files too, for a caller who may read the contents.",
   },
@@ -53,7 +53,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     path: "/issues",
     accepts: write,
     // can() 2, whom it assigns 1, their logins 1, the writer's 1, the commit 8 (FEW_CALLS), the people it names 2.
-    subrequests: 15,
+    subrequests: 16,
     summary:
       "Open an issue (issues:write). Where the repository keeps issues as files and the caller may commit to the default branch, an issue file in `project`'s folder (the repository's own when left out), by one commit of theirs; a milestone is a 422 there. Else a numbered issue: labels, assignees and a milestone are set for triage and up, and dropped for others, as GitHub does. 201 with Issues.Val, whose `file` names the file.",
   },
@@ -62,7 +62,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/issues/:number(\\d+)",
     accepts: read,
-    subrequests: 3,
+    subrequests: 4,
     summary: "An issue, or a pull request's issue part.",
   },
   {
@@ -70,7 +70,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/issues/:number(\\d+)/page",
     accepts: read,
-    subrequests: 4,
+    subrequests: 5,
     summary:
       "The issue page's one read (Issues.PageRead): the issue, the viewer's allowances with reasons and hints and own reactions, the timeline window (head, tail, and a middle slice from `timeline_from`, their bodies within Issues.TIMELINE_BYTES, the tail first), and the label and milestone pickers (the first 100 and totals).",
   },
@@ -88,7 +88,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     method: "PATCH",
     path: "/issues/:number(\\d+)",
     accepts: write,
-    subrequests: 16,
+    subrequests: 17,
     summary:
       "Edit: title, body and state for the author or triage; labels, assignees and milestone for triage. Each changed field keeps its prior value. An issue file: state, labels and assignees, one commit; 422 for its title, body or a milestone.",
   },
@@ -199,7 +199,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/issues/:number(\\d+)/sub_issues",
     accepts: read,
-    subrequests: 3,
+    subrequests: 4,
     summary:
       "The issue's sub-issues in their order (GitHub's sub-issues): `limit` of them (at most 100) past `skip`. An issue file has none here.",
   },
@@ -244,7 +244,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/issues/:number(\\d+)/parent",
     accepts: read,
-    subrequests: 3,
+    subrequests: 4,
     summary: "The issue's parent, as an issue; 404 when it has none.",
   },
   {

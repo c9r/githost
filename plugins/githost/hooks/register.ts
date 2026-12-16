@@ -1,7 +1,7 @@
 // githost's plugin for Claude Code: githost inside an agent's session.
 //
-// It long-polls githost for what has settled for this agent (asked of you, said
-// to you, watched, you're next) through the session's own `githost` MCP
+// It long-polls githost for what has settled for this agent (requests, what's said
+// to it, watches, you're next) through the session's own `githost` MCP
 // connection, and submits each delivery into the session as one message. The
 // engine labels it "The githost plugin sent a message", so it never reads as the
 // person's words. Each line is a pointer: the subject, why it's yours, the net
@@ -316,7 +316,7 @@ const WHY: Record<string, string> = {
   watch: "your watch",
   watch_done: "you asked to be told",
   next: "you're next",
-  goal_closed: "a goal you set was closed: confirm it",
+  goal_closed: "a goal you set was closed",
   goal: "your goal changed",
 };
 
@@ -925,10 +925,12 @@ export class Meter {
 
   /**
    * Report what the turn has used so far, without waiting for its end, and hear the budget as it
-   * stands. While an earlier report is still unsent, the sums stay here: nothing used is dropped.
+   * stands: an earlier report still unsent first, then this one's sums with it. While githost
+   * still hasn't taken the earlier one, the sums stay here: nothing used is dropped.
    */
   async flush(): Promise<void> {
-    if (this.pending.some(used)) return await this.send();
+    if (this.pending.some(used)) await this.send();
+    if (this.pending.some(used)) return;
     const usage = [...this.sums.values()];
     this.sums = new Map();
     await this.close("working", usage);
