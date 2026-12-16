@@ -9,6 +9,7 @@ import type {
 import type { Env } from "../cloudflare.ts";
 import type { OpenedClaims } from "@githost/lib/claims";
 import type * as RunnerQueue from "./runner-queue.ts";
+import type * as Places from "../tenant/places/places.ts";
 
 /** The runner whose container is wanted, and whose it is. */
 interface RunnerQueueBoot {
@@ -38,6 +39,8 @@ interface RunnerQueuePorts {
   sendMoves(messages: readonly Inbound.SessionMovedMessage[]): Promise<void>;
   /** Which of `ids` are owners of the organization `orgId` (its Tenant's members/which). */
   orgOwners(orgId: number, ids: readonly number[]): Promise<readonly number[]>;
+  /** Ask the payer `tenantId`'s Tenant for places (its places aspect). Throws when it can't. */
+  places(tenantId: number, ask: Places.Ask): Promise<Places.Answer>;
 }
 
 interface RunnerQueueContext {

@@ -1,9 +1,14 @@
 // The places aspect's contract (program notebooks/what-runs.md, "The cap"): how much runs at once for
-// one payer, jobs and agents' sessions counted apart. Nothing is refused for being over the number:
-// it waits, and asks again when it's told a place is free, or on its own a few minutes later.
+// one payer, jobs, agents' sessions and agents' containers counted apart. Nothing is refused for being
+// over the number: it waits, and asks again when it's told a place is free, or on its own a few
+// minutes later. A kind may also have hours a day (UTC): once they're spent, nothing of that kind is
+// given a place or renewed until the next day, and whoever asks is told so rather than kept waiting.
 
-/** What takes a place: a CI job, or an agent's session that's awake. Each kind has its own number. */
-type PlaceKind = "job" | "session";
+/**
+ * What takes a place: a CI job, an agent's session that's awake, or an agent's container (which costs
+ * the operator's own account by the second). Each kind has its own numbers.
+ */
+type PlaceKind = "job" | "session" | "container";
 
 /**
  * A holder's whole truth, every time it asks: what it has running and what it wants to start. So one
@@ -26,22 +31,36 @@ interface PlacesAnswer {
   readonly places: number;
   /** How many have a place now, every holder's together. */
   readonly taken: number;
-  /** When the places just answered for run out unless they're renewed. */
+  /** How many places those ahead of this holder in line want: what it waits behind. */
+  readonly ahead: number;
+  /**
+   * When the places just answered for run out unless they're renewed. With the day's hours spent,
+   * `holds` weren't renewed, and this is when the next day's hours begin.
+   */
   readonly until: number;
+  /** The kind's hours a day are spent: nothing was given or renewed, and nothing waits. */
+  readonly spent: boolean;
+  /** The kind's hours a day; null for none. */
+  readonly hours: number | null;
 }
 
-/** The operator's number for a kind; null goes back to the default. */
+/** The operator's numbers for a kind: one left out stays as it is, and null goes back to the default. */
 interface PlacesSet {
   readonly kind: PlaceKind;
-  readonly places: number | null;
+  readonly places?: number | null | undefined;
+  readonly hours?: number | null | undefined;
 }
 
-/** Both kinds' numbers and what's taken and waiting, for whoever may see the payer's usage. */
+/** Each kind's numbers and what's taken, waiting and used today, for whoever may see the payer's usage. */
 type PlacesState = {
   readonly [K in PlaceKind]: {
     readonly places: number;
     readonly taken: number;
     readonly waiting: number;
+    /** Hours a day (UTC); null for none. */
+    readonly hours: number | null;
+    /** The ms held today, every holder's together. */
+    readonly usedMs: number;
   };
 };
 

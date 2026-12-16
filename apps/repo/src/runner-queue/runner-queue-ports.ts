@@ -89,6 +89,13 @@ function portsFromEnv(env: Env): Ctx.Ports {
         )
       ).owners;
     },
+    async places(tenantId, ask) {
+      return await TenantClient.askPlaces(
+        await tenantAccess(env, tenantId, "places", null),
+        { tenantId },
+        ask,
+      );
+    },
   };
 }
 

@@ -330,16 +330,16 @@ const ADMIN_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{account, jobs, sessions}, each {places, taken, waiting}: what runs at once for a paying account. The caller, auth's site-admin check (1), the directory (1), the Tenant's GET /places with S(api, places) (1). 404 for anyone not a site administrator; 422 for an agent, whose work counts against its owner.",
+      "{account, jobs, sessions, containers}, each {places, taken, waiting, hours, used_hours}: what runs at once, and hours a day, for a paying account. The caller, auth's site-admin check (1), the directory (1), the Tenant's GET /places with S(api, places) (1). 404 for anyone not a site administrator; 422 for an agent, whose work counts against its owner.",
   },
   {
     aspect: "admin",
     method: "PUT",
     path: "/api/v3/admin/accounts/:login/places",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 4,
+    subrequests: CALLER_CALLS + 5,
     summary:
-      "{jobs?, sessions?}, each 0 to 10,000 or null for the default: the caller, the site-admin check (1), the directory (1), the Tenant's PUT /places with S(api, places), once for each number given (≤2). Answers as GET. 404 for anyone not a site administrator; 422 a bad number, or neither.",
+      "{jobs?, sessions?, containers?, container_hours?}, places 0 to 10,000 and hours 0 to 24,000, or null for the default: the caller, the site-admin check (1), the directory (1), the Tenant's PUT /places with S(api, places), once for each kind given (≤3). Answers as GET. 404 for anyone not a site administrator; 422 a bad number, or none.",
   },
   {
     aspect: "admin",

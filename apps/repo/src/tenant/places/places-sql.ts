@@ -2,38 +2,112 @@
 // statement names its kind, so jobs and sessions never count against each other.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/places/0001-places.sql";
+import migration0002 from "../../../migrations/places/0002-containers.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Places from "./places.ts";
 
 const migrations: readonly Migration[] = [
   { aspect: "places", version: 1, name: "places", sql: migration0001 },
+  { aspect: "places", version: 2, name: "containers", sql: migration0002 },
 ];
 
-/** The operator's number for `kind`; undefined while it's the default. */
-function selectLimit(sql: SqlStorage, kind: Places.Kind): number | undefined {
-  return sql
-    .exec<{ places: number }>(
-      "SELECT places FROM place_limits WHERE kind = ?",
-      kind,
-    )
-    .toArray()[0]?.places;
+/** The operator's numbers for `kind`, each null while it's the default. */
+function selectLimit(
+  sql: SqlStorage,
+  kind: Places.Kind,
+): { readonly places: number | null; readonly hours: number | null } {
+  return (
+    sql
+      .exec<{ places: number | null; hours: number | null }>(
+        "SELECT places, hours FROM place_limits WHERE kind = ?",
+        kind,
+      )
+      .toArray()[0] ?? { places: null, hours: null }
+  );
 }
 
+/** Sets what `set` gives (undefined leaves it); a row with both back at the default goes. */
 function putLimit(sql: SqlStorage, set: Places.Set): void {
-  if (set.places === null)
+  const was = selectLimit(sql, set.kind);
+  const places = set.places === undefined ? was.places : set.places;
+  const hours = set.hours === undefined ? was.hours : set.hours;
+  if (places === null && hours === null)
     sql.exec("DELETE FROM place_limits WHERE kind = ?", set.kind);
   else
     sql.exec(
-      "INSERT INTO place_limits (kind, places) VALUES (?, ?) " +
-        "ON CONFLICT (kind) DO UPDATE SET places = excluded.places",
+      "INSERT INTO place_limits (kind, places, hours) VALUES (?, ?, ?) " +
+        "ON CONFLICT (kind) DO UPDATE SET places = excluded.places, hours = excluded.hours",
       set.kind,
-      set.places,
+      places,
+      hours,
     );
 }
 
-/** Places nobody renewed in time go. */
-function dropLapsed(sql: SqlStorage, kind: Places.Kind, now: number): void {
-  sql.exec("DELETE FROM places WHERE kind = ? AND until <= ?", kind, now);
+/** Add `ms` held to `kind`'s use on `day`, and drop days before the one before it. */
+function addUse(
+  sql: SqlStorage,
+  kind: Places.Kind,
+  day: number,
+  ms: number,
+): void {
+  if (ms <= 0) return;
+  sql.exec(
+    "INSERT INTO place_use (kind, day, ms) VALUES (?, ?, ?) " +
+      "ON CONFLICT (kind, day) DO UPDATE SET ms = ms + excluded.ms",
+    kind,
+    day,
+    ms,
+  );
+  sql.exec("DELETE FROM place_use WHERE kind = ? AND day < ?", kind, day - 1);
+}
+
+/** The ms `kind`'s places were held on `day`. */
+function selectUse(sql: SqlStorage, kind: Places.Kind, day: number): number {
+  return (
+    sql
+      .exec<{ ms: number }>(
+        "SELECT ms FROM place_use WHERE kind = ? AND day = ?",
+        kind,
+        day,
+      )
+      .toArray()[0]?.ms ?? 0
+  );
+}
+
+/**
+ * Places nobody renewed in time go, and how long they were held since their last renewal, together:
+ * a place's last renewal was `lease` before its `until`, and it's taken to have run to its end.
+ */
+function dropLapsed(
+  sql: SqlStorage,
+  kind: Places.Kind,
+  now: number,
+  lease: number,
+): number {
+  return sql
+    .exec<{ ms: number }>(
+      "DELETE FROM places WHERE kind = ? AND until <= ? RETURNING ? AS ms",
+      kind,
+      now,
+      lease,
+    )
+    .toArray()
+    .reduce((sum, r) => sum + r.ms, 0);
+}
+
+/** Each of `holder`'s places with when it runs out. */
+function selectHeldUntil(
+  sql: SqlStorage,
+  kind: Places.Kind,
+  holder: string,
+): { readonly name: string; readonly until: number }[] {
+  return sql
+    .exec<{ name: string; until: number }>(
+      "SELECT name, until FROM places WHERE kind = ? AND holder = ?",
+      kind,
+      holder,
+    )
+    .toArray();
 }
 
 /** The names `holder` has places for. */
@@ -203,6 +277,7 @@ function countWaiting(sql: SqlStorage, kind: Places.Kind): number {
 
 export type { PlaceWait as Wait };
 export {
+  addUse,
   countTaken,
   countWaiting,
   dropLapsed,
@@ -213,7 +288,9 @@ export {
   putLimit,
   putWait,
   selectHeld,
+  selectHeldUntil,
   selectLimit,
+  selectUse,
   selectWait,
   takeUntold,
   wantedBefore,

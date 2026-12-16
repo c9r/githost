@@ -2141,8 +2141,9 @@ const CHECKED = {
 /** Reclaim's state as repo's GET /packs/reclaim answers it (Packs.ReclaimState). */
 /** A payer's places as its Tenant answers them. */
 const PLACES_STATE = {
-  job: { places: 20, taken: 3, waiting: 1 },
-  session: { places: 20, taken: 0, waiting: 0 },
+  job: { places: 20, taken: 3, waiting: 1, hours: null, usedMs: 0 },
+  session: { places: 20, taken: 0, waiting: 0, hours: null, usedMs: 0 },
+  container: { places: 2, taken: 1, waiting: 0, hours: 8, usedMs: 5_400_000 },
 };
 const RECLAIM_STATE: ReclaimState = {
   packs: [

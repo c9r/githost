@@ -1349,7 +1349,7 @@ describe("an account as a backup carries it (B-17..B-20)", () => {
     });
   });
 
-  it("reads and sets how much runs at once for an account, jobs and sessions apart", async () => {
+  it("reads and sets how much runs at once for an account, jobs, sessions and containers apart", async () => {
     const w = fakeWorld();
     const PLACES = "/api/v3/admin/accounts/mona/places";
     const auth = "Bearer " + w.accounts.admin.token;
@@ -1357,8 +1357,21 @@ describe("an account as a backup carries it (B-17..B-20)", () => {
     const got = await call(w, "GET", PLACES, { auth });
     expect(got.body).toEqual({
       account: "mona",
-      jobs: { places: 20, taken: 3, waiting: 1 },
-      sessions: { places: 20, taken: 0, waiting: 0 },
+      jobs: { places: 20, taken: 3, waiting: 1, hours: null, used_hours: 0 },
+      sessions: {
+        places: 20,
+        taken: 0,
+        waiting: 0,
+        hours: null,
+        used_hours: 0,
+      },
+      containers: {
+        places: 2,
+        taken: 1,
+        waiting: 0,
+        hours: 8,
+        used_hours: 1.5,
+      },
     });
     const read = asked()[0];
     if (read === undefined) throw new Error("no call");
@@ -1377,12 +1390,23 @@ describe("an account as a backup carries it (B-17..B-20)", () => {
       ["PUT", { kind: "job", places: 100 }],
       ["PUT", { kind: "session", places: null }],
     ]);
+    // The owner's own account, say: many containers, all day.
+    await call(w, "PUT", PLACES, {
+      auth,
+      body: { containers: 100, container_hours: 2400 },
+    });
+    await call(w, "PUT", PLACES, { auth, body: { container_hours: null } });
+    expect(asked().slice(3).map((s) => s.body)).toEqual([
+      { kind: "container", places: 100, hours: 2400 },
+      { kind: "container", hours: null },
+    ]);
     // Neither is set when one is wrong.
     for (const body of [
       {},
       { jobs: 100, sessions: -1 },
       { jobs: 10_001 },
       { jobs: "100" },
+      { containers: 2, container_hours: 24_001 },
     ])
       expect([
         body,
@@ -1392,7 +1416,7 @@ describe("an account as a backup carries it (B-17..B-20)", () => {
       const other = "Bearer " + w.accounts[who].token;
       expect((await call(w, "GET", PLACES, { auth: other })).status).toBe(404);
     }
-    expect(asked()).toHaveLength(3);
+    expect(asked()).toHaveLength(5);
   });
 
   it("sets rate caps, and refuses a malformed one before asking", async () => {

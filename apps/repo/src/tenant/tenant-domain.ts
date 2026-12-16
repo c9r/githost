@@ -417,16 +417,22 @@ function placesAskOf(body: Json): Places.Ask {
 }
 
 function placesSetOf(body: Json): Places.Set {
-  const { kind, places } = body;
-  if (!isPlaceKind(kind)) return contract("kind must be job or session");
-  if (
-    places !== null &&
-    (!isInt(places) || places < 0 || places > PlacesOps.MAX_PLACES)
-  )
+  const { kind, places, hours } = body;
+  if (!isPlaceKind(kind))
+    return contract("kind must be job, session or container");
+  const within = (v: unknown, most: number): v is number | null | undefined =>
+    v === undefined || v === null || (isInt(v) && v >= 0 && v <= most);
+  if (!within(places, PlacesOps.MAX_PLACES))
     return contract(
       "places must be 0 to " + String(PlacesOps.MAX_PLACES) + ", or null",
     );
-  return { kind, places };
+  if (!within(hours, PlacesOps.MAX_HOURS))
+    return contract(
+      "hours must be 0 to " + String(PlacesOps.MAX_HOURS) + ", or null",
+    );
+  if (places === undefined && hours === undefined)
+    return contract("give places, hours or both");
+  return { kind, places, hours };
 }
 
 function makingAgentOf(v: unknown): Usage.MakingAgent {
@@ -1565,7 +1571,7 @@ class TenantDomain extends DurableObject<Env> {
   ): Promise<Response> {
     const { sql, storage } = access.context;
     const now = Date.now();
-    /** Tell the repositories waiting; a session asks by itself every minute. */
+    /** Tell the repositories waiting; a session, and a container's start, asks by itself every minute. */
     const tell = (kind: Places.Kind, holders: readonly string[]): void => {
       if (kind !== "job") return;
       for (const holder of holders)
