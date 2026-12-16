@@ -26,6 +26,12 @@ on:
 permissions:
   contents: read
 
+# On main, the newest push is what matters: it cancels the run of the one before, so a busy day
+# doesn't queue a run per landing. A run started by hand is never cancelled by another.
+concurrency:
+  group: ${{ github.event_name == 'push' && format('suites-{0}', github.ref) || format('suites-{0}', github.run_id) }}
+  cancel-in-progress: true
+
 jobs:
   suite:
     name: ${{ matrix.command }}
