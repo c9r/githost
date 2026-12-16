@@ -2,7 +2,7 @@
 // file of theirs (docs/program/decisions.md): the belief is its heading, their sentence its answer,
 // and `assumed_by:` and `status:` say whose belief it was and where it was said. So it has a page, a
 // history and a place in the project like any other answer, and reaches the agent the same way.
-import { BECAUSE_MAX, yamlValue } from "@githost/lib/front-matter";
+import { BECAUSE_MAX, yamlValue } from "./front-matter.ts";
 
 /** One belief: the agent (`owner/name`), its status, and which of that status's beliefs, from 1. */
 export interface BeliefRef {
@@ -22,7 +22,7 @@ const AGENT =
  * the person picks one.
  */
 export const assumptionPath = (repo: string | null, ref: BeliefRef): string =>
-  `${repo === null ? "/agents" : `/${repo}/decisions`}/assumption?${new URLSearchParams({ agent: ref.agent, status: String(ref.status), belief: String(ref.n) })}`;
+  `${repo === null ? "/agents" : `/${repo}/decisions`}/assumption?${String(new URLSearchParams({ agent: ref.agent, status: String(ref.status), belief: String(ref.n) }))}`;
 
 /** The belief an address names; undefined when it doesn't name one. */
 export function beliefRefOf(q: URLSearchParams): BeliefRef | undefined {
