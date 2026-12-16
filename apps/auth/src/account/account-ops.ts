@@ -345,10 +345,16 @@ function publicView(entity: Account.Val): Account.PublicView {
   };
 }
 
-/** A profile change: 422 on a field that isn't a string within its bound. */
+/**
+ * A profile change: 422 on a field that isn't a string within its bound. Each is kept trimmed: a
+ * space typed at either end isn't part of the name or the bio.
+ */
 function parseProfileChange(body: unknown): Account.ProfileChange {
   if (!isRecord(body)) throw invalid("Expected an object");
-  const { name, bio } = body;
+  const name =
+    typeof body["name"] === "string" ? body["name"].trim() : body["name"];
+  const bio =
+    typeof body["bio"] === "string" ? body["bio"].trim() : body["bio"];
   if (
     name !== undefined &&
     (typeof name !== "string" || name.length > MAX_NAME)

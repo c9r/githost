@@ -706,6 +706,23 @@ describe("a fine-grained token", () => {
     ).toBe(200);
   });
 
+  it("keeps a profile's name and bio trimmed", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    const response = await stubOf("person").fetch("https://auth/", {
+      method: "PATCH",
+      headers: {
+        Authorization: "Bearer " + (await principalSeal("person", "session")),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ name: " Pia P ", bio: " builds things\n" }),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      name: "Pia P",
+      bio: "builds things",
+    });
+  });
+
   it("keeps a token to main's limits: known permissions, 100 repositories, 20 refs and 64 relative paths, in bytes", async () => {
     await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
     const mint = async (change: Record<string, unknown>): Promise<number> => {

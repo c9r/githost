@@ -816,6 +816,29 @@ describe("pulls over HTTP", () => {
     ).toBe(201);
   });
 
+  it("lets a reader comment in a review, pending or sent, and give no verdict", async () => {
+    const f = fakes(new Map([[MEMBER, "read"]]));
+    const { stub, repoId } = await repo("private", f);
+    const opened = await call(stub, OWNER, "POST", "/pulls", {
+      title: "Wrap the header",
+      head: { ref: "wrap", oid: B, repoId },
+      base: { ref: "main", oid: A, repoId },
+    });
+    const reviews =
+      "/pulls/" +
+      String((opened.body as Pulls.Stored).issue.number) +
+      "/reviews";
+    const statusOf = async (path: string, body: unknown) =>
+      (await call(stub, MEMBER, "POST", path, body)).status;
+    expect(await statusOf(reviews, { event: "COMMENT", body: "Hm." })).toBe(
+      201,
+    );
+    expect(await statusOf(reviews, { event: "APPROVE" })).toBe(403);
+    expect(
+      await statusOf(reviews, { event: "REQUEST_CHANGES", body: "No." }),
+    ).toBe(403);
+  });
+
   it("pages reviews and threads newest first on ?order=desc, each once", async () => {
     const f = fakes(new Map([[MEMBER, "write"]]));
     const { stub, repoId } = await repo("public", f);

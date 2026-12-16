@@ -19,7 +19,11 @@ import {
 } from "@githost/github-shapes/pulls";
 import type { Team } from "@githost/github-shapes/orgs";
 import type { Account } from "@githost/github-shapes/users";
-import { mergePull as merge, readMergeBox } from "@githost/repo/merge-client";
+import {
+  mergePull as merge,
+  MergeRefusedError,
+  readMergeBox,
+} from "@githost/repo/merge-client";
 import { branchTip } from "@githost/repo/refs-client";
 import { dequeue, enqueue, readQueue } from "@githost/repo/merge-queue-client";
 import type * as Merge from "@githost/repo/merge";
@@ -642,8 +646,9 @@ function loginList(v: unknown, field: string): readonly string[] {
 
 /**
  * `PUT /repos/:owner/:repo/pulls/:number/merge {merge_method?, sha?, commit_title?,
- * commit_message?}`: GitHub's `{sha, merged, message}`. Repo answers a refusal with its status
- * (405 not mergeable, 409 the head moved). 2 calls.
+ * commit_message?}`: GitHub's `{sha, merged, message}`, 200. Refused as not mergeable, 405 with
+ * what blocks it (`merge_blockers`, as GET …/pulls/:n shows them) and the conflicting paths
+ * (`conflicts`); any other refusal is thrown with its status (409 the head moved). 2 calls.
  */
 export async function mergePull(
   deps: Deps,
@@ -655,16 +660,39 @@ export async function mergePull(
   const method =
     oneOf(b, "merge_method", ["merge", "squash", "rebase"] as const) ?? "merge";
   const d = await repoNamed(deps, owner, name);
-  const done = await merge(deps.collab, d.id, number, {
-    method,
-    sha: text(b, "sha"),
-    commitTitle: text(b, "commit_title"),
-    commitMessage: text(b, "commit_message"),
-  });
+  let done: Merge.Done;
+  try {
+    done = await merge(deps.collab, d.id, number, {
+      method,
+      sha: text(b, "sha"),
+      commitTitle: text(b, "commit_title"),
+      commitMessage: text(b, "commit_message"),
+    });
+  } catch (error) {
+    if (!(error instanceof MergeRefusedError)) throw error;
+    return {
+      status: error.status,
+      body: {
+        message: error.message,
+        merge_blockers: error.blockers.map((x) => ({
+          rule: x.rule,
+          reason: x.reason,
+          hint: x.hint,
+          scope: x.scope,
+        })),
+        ...(error.conflicts === undefined
+          ? {}
+          : { conflicts: error.conflicts }),
+      },
+    };
+  }
   return {
-    sha: done.oid,
-    merged: done.merged,
-    message: "Pull Request successfully merged",
+    status: 200,
+    body: {
+      sha: done.oid,
+      merged: done.merged,
+      message: "Pull Request successfully merged",
+    },
   };
 }
 

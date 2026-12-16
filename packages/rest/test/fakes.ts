@@ -1427,6 +1427,24 @@ function collabHandler(calls: CollabCall[]): Handler {
           ],
         },
       };
+    // Pull 9 is refused as merge-http.ts mergeAnswer refuses one: its blockers and conflicts.
+    if (method === "PUT" && url.pathname === "/pulls/9/merge")
+      return new Response(
+        JSON.stringify({
+          type: "not-mergeable",
+          message: "protected branch",
+          blockers: [
+            {
+              rule: "required_pull_request_reviews",
+              reason: "approval required",
+              hint: "someone with write access approves its head",
+              scope: "pull",
+            },
+          ],
+          conflicts: ["src/a.ts"],
+        }),
+        { status: 405, headers: { "Content-Type": "application/json" } },
+      );
     if (method === "PUT" && /^\/pulls\/\d+\/merge$/.test(url.pathname))
       return { ok: true, oid: "f".repeat(40), method: "rebase", merged: true };
     if (method === "POST" && /^\/pulls\/\d+\/reviews$/.test(url.pathname))
