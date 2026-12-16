@@ -59,6 +59,7 @@ import {
 import { startClaudeKeyStandIn } from "./claude-key-stand-in.ts";
 import { missingFrom } from "./prebuild.ts";
 import { vapidKeysIn } from "./vapid-keys.ts";
+import { listenFree } from "../tests/port.ts";
 import { ghLocalWorker, startWorkers, testReceivers } from "./workers.ts";
 
 const port = Number(env("PORT") ?? 8787);
@@ -147,18 +148,20 @@ function forward(stream: Readable, prefix: string): void {
 
 // ---- ports: $PORT must be free (else a stranger would answer the probe), and two of our own ----
 
+/** `at` if it's free, else an error; with no `at`, a free port from below the ephemeral range (tests/port.ts says why). */
 async function freePort(at = 0): Promise<number> {
-  return await new Promise((resolve, reject) => {
-    const s = createServer();
-    s.once("error", reject);
-    s.listen(at, "127.0.0.1", () => {
-      const a = s.address();
-      const p = typeof a === "object" && a !== null ? a.port : 0;
-      s.close(() => {
-        resolve(p);
-      });
-    });
-  });
+  const s = createServer();
+  const p =
+    at === 0
+      ? await listenFree(s)
+      : await new Promise<number>((resolve, reject) => {
+          s.once("error", reject);
+          s.listen(at, "127.0.0.1", () => {
+            resolve(at);
+          });
+        });
+  await new Promise<void>((resolve) => s.close(() => resolve()));
+  return p;
 }
 try {
   await freePort(port);
