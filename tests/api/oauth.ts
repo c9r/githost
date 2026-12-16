@@ -1096,7 +1096,7 @@ export async function run(t: Helpers): Promise<void> {
   );
 
   await check(
-    "oauth: show_for_you lists what asks the owner, each decision answerable in place; show_project reads a project, and only view_mark_seen marks it seen",
+    "oauth: show_open lists what asks the owner, each decision answerable in place; show_project reads a project, and only view_mark_seen marks it seen",
     async () => {
       expect(live !== undefined, "a live pair");
       const as = `Bearer ${live.access_token}`;
@@ -1139,7 +1139,7 @@ export async function run(t: Helpers): Promise<void> {
         });
       const listed = (await rpc("tools/list", {})).json.result?.tools ?? [];
       for (const [name, uri] of [
-        ["show_for_you", "ui://githost/for-you"],
+        ["show_open", "ui://githost/open"],
         ["show_project", "ui://githost/project"],
         ["view_mark_seen", "ui://githost/project"],
       ] as const) {
@@ -1150,7 +1150,7 @@ export async function run(t: Helpers): Promise<void> {
           `${name} is listed with its view: ${JSON.stringify(t ?? null).slice(0, 200)}`,
         );
       }
-      for (const uri of ["ui://githost/for-you", "ui://githost/project"]) {
+      for (const uri of ["ui://githost/open", "ui://githost/project"]) {
         const doc = (await rpc("resources/read", { uri })).json.result
           ?.contents?.[0];
         expect(
@@ -1188,7 +1188,7 @@ export async function run(t: Helpers): Promise<void> {
         path?: string;
         binding?: string;
       };
-      const fy = await toolCall(as, "show_for_you", {}, session);
+      const fy = await toolCall(as, "show_open", {}, session);
       const sc = (fy.result?.structuredContent ?? {}) as {
         items?: Row[];
         page?: number;
@@ -1201,7 +1201,7 @@ export async function run(t: Helpers): Promise<void> {
           items.length <= 3 &&
           sc.page === 1 &&
           (sc.total ?? 0) >= items.length,
-        `show_for_you: ${JSON.stringify(sc).slice(0, 300)}`,
+        `show_open: ${JSON.stringify(sc).slice(0, 300)}`,
       );
       const row = items.find((i) => i.path === "decisions/for-you.md");
       expect(
@@ -1223,8 +1223,8 @@ export async function run(t: Helpers): Promise<void> {
           decided.result?.structuredContent.decided === "a",
         `deciding from the For you row: ${decided.result?.content[0]?.text}`,
       );
-      const byAgent = await toolCall(bearer(agent), "show_for_you", {});
-      eq(byAgent.error?.code, -32602, "an agent's token has no show_for_you");
+      const byAgent = await toolCall(bearer(agent), "show_open", {});
+      eq(byAgent.error?.code, -32602, "an agent's token has no show_open");
 
       // The row's options are the file's, read with its oid, not the feed's card, which may lag.
       const opts = "decisions/for-you-options.md";
@@ -1276,7 +1276,7 @@ export async function run(t: Helpers): Promise<void> {
         `the record has ${opts}'s new options`,
       );
       const moved = (
-        ((await toolCall(as, "show_for_you", {}, session)).result
+        ((await toolCall(as, "show_open", {}, session)).result
           ?.structuredContent.items ?? []) as (Row & {
           options?: string[];
         })[]
@@ -1954,7 +1954,7 @@ export async function run(t: Helpers): Promise<void> {
               (r) => r.status === 200,
               `the record holds ${fyItem}`,
             );
-            await open("show_for_you", {}, "ui://githost/for-you");
+            await open("show_open", {}, "ui://githost/open");
             const row = view.locator("li", { hasText: `Measure in ${name}?` });
             await row.waitFor({ timeout: 15_000 });
             await frame(name, page, context, "for-you");

@@ -3,10 +3,10 @@
 // listed only to a person's connection whose client draws views. Moved as they were: the mime, and
 // a CSP that lets a view fetch nothing itself (everything comes from its tool's result or the
 // host's tools/call).
-import forYouView from "../views/for-you.html";
+import openView from "../views/open.html";
 import projectView from "../views/project.html";
 
-const FOR_YOU_VIEW = "ui://githost/for-you";
+const OPEN_VIEW = "ui://githost/open";
 const PROJECT_VIEW = "ui://githost/project";
 
 /** The MCP Apps page type. */
@@ -49,7 +49,7 @@ const view = (
 });
 
 const VIEWS: readonly View[] = [
-  view(FOR_YOU_VIEW, "for-you", "What needs you", forYouView),
+  view(OPEN_VIEW, "open", "What's open", openView),
   view(PROJECT_VIEW, "project", "A project", projectView),
 ];
 
@@ -70,11 +70,4 @@ function viewAt(uri: string): View | undefined {
 }
 
 export type { View, ViewResource };
-export {
-  FOR_YOU_VIEW,
-  PROJECT_VIEW,
-  VIEW_META,
-  VIEW_MIME,
-  viewAt,
-  viewResources,
-};
+export { OPEN_VIEW, PROJECT_VIEW, VIEW_META, VIEW_MIME, viewAt, viewResources };

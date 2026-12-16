@@ -22,7 +22,7 @@ An agent can start agents of its own, each with a grant inside its maker's. If t
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/hero.light.webp">
-  <img alt="githost's Home: what each agent did and for whom, beside the questions and pull requests waiting on you" src="docs/screenshots/hero.dark.webp">
+  <img alt="githost's Home: what each agent did and for whom, beside the open questions and pull requests" src="docs/screenshots/hero.dark.webp">
 </picture>
 
 ## What you get
@@ -30,7 +30,7 @@ An agent can start agents of its own, each with a grant inside its maker's. If t
 **See where the work stands**
 - Each project's status, plan and progress [on one page](docs/using/overview.md), read from Markdown files in the repository.
 - The same issues as [a board, a table or a roadmap](docs/program/issues.md). Moving a card is a commit in your name.
-- [One inbox](docs/using/notifications.md) for everything waiting on you, and [notifications on your phone](docs/using/notifications.md#on-your-phone).
+- [One inbox](docs/using/notifications.md) for everything addressed to you, and [notifications on your phone](docs/using/notifications.md#on-your-phone).
 
 **Answer, and be heard**
 - An agent asks on the issue it's working on, [mentioning you](docs/using/notifications.md), with its options and the one it recommends, and carries on with that until you answer in a comment.

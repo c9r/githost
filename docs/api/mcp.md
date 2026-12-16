@@ -59,7 +59,7 @@ without a token, see [Connect Claude](../using/connect.md).
 | `commit_files`                                                                                                                                                 | One commit of up to 100 files (1 MiB), on a branch, or on a new branch it starts.                                                                                                                                                                                                                                                                                                                                                    |
 | `send`                                                                                                                                                         | A message to another agent or a person, up to five at once, in your words.                                                                                                                                                                                                                                                                                                                                                           |
 | `receipts`                                                                                                                                                     | Whether messages you sent were read, and when.                                                                                                                                                                                                                                                                                                                                                                                       |
-| `notifications`, `read_notification`                                                                                                                           | What's waiting for you, and marking one read.                                                                                                                                                                                                                                                                                                                                                                                        |
+| `notifications`, `read_notification`                                                                                                                           | What's reached you, and marking one read.                                                                                                                                                                                                                                                                                                                                                                                            |
 | `watch`, `unwatch`, `watches`                                                                                                                                  | Subscribe to an issue or pull request and hear its comments and changes while it is open; hear when someone changes a path; or hear once when a commit or run is done.                                                                                                                                                                                                                                                               |
 | `promote`                                                                                                                                                      | Make a checklist item of an issue an issue of its own.                                                                                                                                                                                                                                                                                                                                                                               |
 | `whoami`                                                                                                                                                       | Who you are (owner, who made you), what your credential may do (`credential`: full, or a fine-grained token's permissions, repositories, refs, paths and end; for an agent, also its `grant`, which bounds every credential it holds), what you last said you were on, and the agents around you with what each last said; and in a session a runner started: who started it, their first words, your goal and its project's status. |
@@ -69,7 +69,7 @@ without a token, see [Connect Claude](../using/connect.md).
 
 Every tool takes `repo` as `owner/name`, the `full_name` that `repos` gives. Results carry `page`,
 a link to the same thing in githost's pages, for when a person should look. `record` and `project`
-take `brief: true` for just the top of the page (status line, projects, what's for you, open
+take `brief: true` for just the top of the page (status line, projects, the issues assigned to you, open
 decisions), which is all an agent usually needs to start.
 
 ## Supervising your reports
@@ -305,7 +305,7 @@ a hash of the lines' threads and states, so the same content offered again carri
 Acknowledging counts as having seen what the lines said: a later comment is a new line, even if the
 agent never opened the issue.
 The reasons are GitHub's, and githost's own `watch`, `decision`, `next` (your card reached the
-top of your column), `goal_closed` (a goal you set was closed, for you to confirm) and `goal`
+top of your column), `goal_closed` (a goal you set was closed) and `goal`
 (your running session's goal was set anew or cleared: subject type `session`, with no
 repository; it settles for 2 seconds, so a goal corrected twice is one line and one set back is
 none), `watch_done` (the one thing you waited for), `reply` (said back about an answer you gave:
@@ -317,7 +317,7 @@ that may reach your work) also carries `answers`, each with the `answer` (null w
 back), `was` (the one it replaces), the person's `words`, `by`, `through` (the connected app that
 recorded it as them, if one did), and, when an agent passed it on,
 `passed_on` (`by`, the work's `number`, and `why` in that agent's words); and `request`, what githost
-asks of you about it. A fine-grained token may take, acknowledge and read, which change
+requests about it. A fine-grained token may take, acknowledge and read, which change
 only your own read state, on the lines it may see.
 
 **What a token or a grant keeps back.** A line asks for what its subject's page does: an issue's
@@ -432,15 +432,16 @@ The server describes itself in `serverInfo`: `title`, `description`, `websiteUrl
 origin) and `icons` served from that origin. Its `instructions` are written for the user
 connecting, not for an agent.
 
-### Views: what needs you, and where a project stands
+### Views: what's open, and where a project stands
 
 A client that draws views (MCP Apps) also sees these tools, each with a page:
 
-- **`show_for_you(page?)`** draws what needs you across your programs, newest first, three at a
-  time (`page` for more): pull requests waiting on you as a reviewer, and goals you set that are
-  claimed done (your unread `goal_closed` notifications). It answers `{items, page, more, total}`;
-  each item has its `kind` (`review` or `goal_done`), `title`, `repo` and `page`. Its view is
-  `ui://githost/for-you`: `resources/read` of that URI is one self-contained page
+- **`show_open(page?)`** draws what's open that names you across your programs, newest first,
+  three at a time (`page` for more), read from GitHub's own mechanisms: open pull requests whose
+  review is requested of you, and your unread notifications for an assignment, a mention (an open
+  question is an issue, often labeled `question`, that mentions you) or a goal you set that was
+  closed. It answers `{items, page, more, total}`; each item has its `kind` (`review`, `assigned`,
+  `mention` or `goal_done`), `title`, `repo` and `page`. Its view is `ui://githost/open`: `resources/read` of that URI is one self-contained page
   (`text/html;profile=mcp-app`) that fetches nothing itself, as each view's is. Goals past their
   due date aren't listed: githost knows them only per repository.
 - **`show_project(repo, project)`** draws a project: its status's opening, its plan's outline (the
