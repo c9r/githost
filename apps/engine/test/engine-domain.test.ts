@@ -813,7 +813,9 @@ void describe("engine clients", () => {
         ).status,
         400,
       );
-    await bucket.delete(`packs/${cover}`);
+    // Every cover's index is stored beside it, and goes with it.
+    assert.ok((await bucket.head(`packs/${indexOf(cover)}`)) !== null);
+    for (const k of [cover, indexOf(cover)]) await bucket.delete(`packs/${k}`);
 
     // A base of the first tip, its index beside it, and a rest of the second beyond it: concat
     // streams the two as one pack that git's strict index-pack takes, nothing in it twice.
@@ -895,12 +897,11 @@ void describe("engine clients", () => {
         ).status,
         400,
       );
-    for (const k of [
-      base,
-      rest,
-      baseRoots,
-      `${REPO}/cover-1700000000005-base.idx`,
-    ])
+    assert.ok(
+      (await bucket.head(`packs/${indexOf(rest)}`)) !== null,
+      "a rest's index is stored beside it too",
+    );
+    for (const k of [base, rest, baseRoots, indexOf(base), indexOf(rest)])
       await bucket.delete(`packs/${k}`);
 
     const merged = `${REPO}/1700000000002-merged.pack`;
