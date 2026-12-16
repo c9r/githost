@@ -38,7 +38,13 @@ export type RotatingRing = "principal" | IssuerName;
 /** Where a rotation stands between deploys: kept in the key set. */
 export interface Rotation {
   readonly step: "published" | "switched";
+  /** When the step's deploy was confirmed: every Worker wholly on it (confirmRotations). */
   readonly at: number;
+  /**
+   * The step is in the key set but no deploy has been confirmed to carry it yet: a run that failed
+   * after keeping it, or one still deploying. Its wait starts once a run's end check passes.
+   */
+  readonly pending?: boolean;
   readonly old: string;
   readonly next: string;
 }
@@ -198,6 +204,10 @@ export function rotateKey(
     throw new Error(`${ring} can't be rotated yet: ${notYet}`);
   const { priv, pub } = ringOf(keys, ring);
   const rotation = keys.rotations?.[ring];
+  if (rotation?.pending === true)
+    throw new Error(
+      `${ring}: its last step (${rotation.step} ${rotation.next}) isn't confirmed deployed yet; run again without --rotate-key to finish that deploy, and its wait starts then`,
+    );
   const iss: IssuerName = ring === "principal" ? "auth" : ring;
   const kind = ring === "principal" ? "principal" : "service";
   const rotations = (r: Rotation | undefined) => {
@@ -226,6 +236,7 @@ export function rotateKey(
         rotations: rotations({
           step: "published",
           at: now,
+          pending: true,
           old: signing.kid,
           next: kid,
         }),
@@ -254,7 +265,12 @@ export function rotateKey(
           [entry, ...priv.filter((e) => e.kid !== rotation.next)],
           pub,
         ),
-        rotations: rotations({ ...rotation, step: "switched", at: now }),
+        rotations: rotations({
+          ...rotation,
+          step: "switched",
+          at: now,
+          pending: true,
+        }),
       },
       did: `${ring}: ${rotation.next} signs; ${rotation.old} stays second until it's retired`,
       next: `retire ${rotation.old} with --rotate-key ${ring}, ${notBefore(retireAt, now)}`,
@@ -274,4 +290,22 @@ export function rotateKey(
     did: `${ring}: retired ${rotation.old}; ${rotation.next} alone`,
     next: "nothing: the rotation is done",
   };
+}
+
+/**
+ * Every pending step confirmed at `now`: a run's end check found every Worker wholly on the deploy
+ * that carries it, so its wait starts here. Returns the rings confirmed.
+ */
+export function confirmRotations(
+  keys: RotatingKeySet,
+  now: number,
+): { keys: RotatingKeySet; confirmed: RotatingRing[] } {
+  const all: Partial<Record<RotatingRing, Rotation>> = { ...keys.rotations };
+  const confirmed: RotatingRing[] = [];
+  for (const [ring, r] of Object.entries(all))
+    if (isRotatingRing(ring) && r.pending === true) {
+      all[ring] = { ...r, at: now, pending: false };
+      confirmed.push(ring);
+    }
+  return { keys: { ...keys, rotations: all }, confirmed };
 }

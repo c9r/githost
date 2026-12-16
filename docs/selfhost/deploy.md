@@ -80,6 +80,9 @@ and so on) for its calls.
 The engine's key can't be rotated this way yet. Its pack containers take secrets derived from it when they
 start, and a switch would shut out every one already running.
 
+A step's wait counts from the end of its run, once every Worker is on the deploy that carries it. If a run
+fails before then, run it again without `--rotate-key` to finish it; the next step waits until you have.
+
 Each run says what it did and when the next step may be taken, and it refuses a step that comes too soon.
 Where the rotation stands is kept with the instance's keys, so the next run picks up from there.
 

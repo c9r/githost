@@ -47,6 +47,7 @@ import { RESOURCES } from "../config/all-resources.ts";
 import { keyFor, makeKeys, type KeySet } from "../config/keys.ts";
 import { ISSUER_NAMES } from "../packages/lib/src/claims.ts";
 import {
+  confirmRotations,
   isRotatingRing,
   rotateKey,
   type RotatingKeySet,
@@ -622,7 +623,8 @@ if (packsBucket !== undefined) {
   }
 }
 
-if (!plan) {
+/** Keep the key set and the instance's own values in the secrets folder. */
+const keepAll = (): void => {
   const keepValues: Record<string, string> = {
     HOST: host,
     PREFIX: prefix,
@@ -637,6 +639,9 @@ if (!plan) {
     if (own[k] !== undefined) keepValues[k] = own[k];
   writeEnvFile(keptFile, keepValues);
   refreshReadme(secretsDir);
+};
+if (!plan) {
+  keepAll();
   say(`  kept in ${keptFile}`);
 }
 
@@ -889,6 +894,15 @@ if (notServing.length > 0)
     ].join("\n"),
   );
 say(`  ${order.length} Workers, each wholly on ${commit}`);
+// A rotation's step counts from here, when every Worker carries it, not from when it was kept.
+const confirmedNow = confirmRotations(keys, Date.now());
+if (confirmedNow.confirmed.length > 0) {
+  keys = confirmedNow.keys;
+  keepAll();
+  say(
+    `  key rotation confirmed for ${confirmedNow.confirmed.join(", ")}: its next step counts from now`,
+  );
+}
 // That's what Cloudflare reports, not what every request meets: for some minutes yet, isolates and
 // Durable Objects still on the earlier code answer beside the new. Only versions that read each
 // other's seals and wire keep that window from failing requests.
