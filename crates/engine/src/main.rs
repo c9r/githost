@@ -3462,6 +3462,13 @@ fn parse_oids(list: &[String]) -> Vec<ObjectId> {
     list.iter().filter_map(|h| ObjectId::from_hex(h.as_bytes()).ok()).collect()
 }
 
+/// The client's shallow commits that are here. upload-pack.c's receive_needs skips a shallow line
+/// for an object it doesn't have, never an error: a clone made before a rewrite whose old commits
+/// this request's packs don't list (the hidden ones, unless a want or a shallow may need them).
+fn client_shallows(db: &gix::odb::Handle, lines: &[String]) -> HashSet<ObjectId> {
+    parse_oids(lines).into_iter().filter(|id| db.exists(id)).collect()
+}
+
 /// Serve one stateless upload-pack round, protocol v0/v1 or v2 (`v2`: the request is the
 /// arguments of a v2 `fetch`). `tags` lists the server's annotated tags for `include-tag`;
 /// `not`, the oids the request's `deepen-not` refs name (the gateway resolves them), in order.
@@ -3551,7 +3558,7 @@ fn upload_pack(view: &View, repo: &str, body: &[u8], v2: bool, tags: &str, not: 
     let spec = FetchSpec {
         wants,
         common: parse_oids(&parsed.haves).into_iter().filter(|id| db.exists(id)).collect(),
-        client_shallow: parse_oids(&parsed.shallow).into_iter().collect(),
+        client_shallow: client_shallows(&db, &parsed.shallow),
         deepen,
         filter,
         tags,
@@ -4894,6 +4901,33 @@ mod merge_fetch_tests {
         // Holding only main's side: the side's commit, its trees and the large file come too.
         let (objects, bytes) = pack(&[a]);
         assert!(objects >= 5 && bytes > 20_000, "{objects} objects, {bytes} bytes");
+    }
+
+    /// A shallow clone deepened after a rewrite set its old boundary apart: the boundary isn't in the
+    /// packs this request lists, and git's upload-pack skips such a line, so the deepen goes on from
+    /// the wants as if the client weren't shallow there.
+    #[test]
+    fn a_deepen_from_a_shallow_commit_not_here_skips_it() {
+        let r = crate::merge::tests::Repo::new("deepen-gone");
+        r.commit("README.md", "hi\n", "one");
+        r.commit("README.md", "hi again\n", "two");
+        let tip = r.head();
+        let db = crate::odb_at(&r.dir.join(".git/objects")).unwrap();
+        let gone = "9".repeat(40);
+        let spec = |client_shallow: HashSet<ObjectId>| FetchSpec {
+            wants: vec![tip],
+            common: Vec::new(),
+            client_shallow,
+            deepen: None,
+            filter: filter::Filter::default(),
+            tags: Vec::new(),
+        };
+        let raw: HashSet<ObjectId> = parse_oids(std::slice::from_ref(&gone)).into_iter().collect();
+        assert!(shallow_walk(&db, &spec(raw), &Deepen::Relative(1)).is_err(), "walking from it fails");
+        let known = client_shallows(&db, &[gone, tip.to_string()]);
+        assert_eq!(known, HashSet::from([tip]), "only what's here");
+        let walked = shallow_walk(&db, &spec(client_shallows(&db, &["9".repeat(40)])), &Deepen::Relative(1)).unwrap();
+        assert_eq!(walked.commits.len(), 2, "the history from the wants");
     }
 
     /// 150's shape (reclaim.rs `reach_tests`): `entries/` is just `.keep`, then `.keep` and `foo`,
