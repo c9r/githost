@@ -237,6 +237,62 @@ async function getGrant(
   return view;
 }
 
+/** Another agent's grant as it stands, at its own Account (1). */
+async function grantAt(
+  access: Account.ContextAccess,
+  accountId: number,
+): Promise<Agents.GrantView> {
+  const { env, entity } = access.context;
+  const token = await signService({
+    keys: env.SERVICE_KEYS,
+    purpose: "grant",
+    aud: ["auth"],
+    acting: { for: entity.accountId },
+    rid: access.rid,
+  });
+  return await AgentsClient.getGrant(
+    { AccountDomain: env.AccountDomain, token },
+    { accountId },
+  );
+}
+
+/**
+ * 403 unless an agent with this grant makes agents and starts them: its grant has `agents: "write"`
+ * and hasn't ended, or it has no grant, so it may do all its owner may.
+ */
+function requireAgentsWrite(
+  login: string,
+  grant: Agents.Grant | null,
+  now: number,
+): void {
+  if (grant === null) return;
+  if (grant.expiresAt !== null && grant.expiresAt <= now)
+    throw forbidden(
+      login + "'s grant has ended, so it can't make agents or start them",
+    );
+  if (grant.scopes["agents"] !== "write")
+    throw forbidden(
+      login +
+        "'s grant doesn't include agents: write, so it can't make agents or start them. Its owner can add it: PUT /api/v3/agents/" +
+        login +
+        "/grant",
+    );
+}
+
+/**
+ * 403 unless the agent `agentId` may start agents (requireAgentsWrite), by its grant as it stands at
+ * its own Account (1). For whatever starts a session on an agent's say: a start by hand, or a file it
+ * wrote. Grants are read there, never from a seal, which carries the version alone.
+ */
+async function requireStartsAgents(
+  access: Account.ContextAccess,
+  agent: { readonly id: number; readonly login: string },
+  now: number,
+): Promise<void> {
+  const held = await grantAt(access, agent.id);
+  requireAgentsWrite(agent.login, held.grant, now);
+}
+
 /** An agent's creator, and its grant as of this read when it's an agent: a person's bounds nothing. */
 interface CreatorGrant {
   readonly creatorId: number | undefined;
@@ -247,22 +303,11 @@ interface CreatorGrant {
 async function creatorGrant(
   access: Account.ContextAccess,
 ): Promise<CreatorGrant> {
-  const { env, sql, entity } = access.context;
+  const { sql, entity } = access.context;
   const creatorId = AgentsSql.selectTree(sql, entity.accountId)?.creatorId;
   if (creatorId === undefined || creatorId < AGENT_IDS)
     return { creatorId, held: undefined };
-  const token = await signService({
-    keys: env.SERVICE_KEYS,
-    purpose: "grant",
-    aud: ["auth"],
-    acting: { for: entity.accountId },
-    rid: access.rid,
-  });
-  const held = await AgentsClient.getGrant(
-    { AccountDomain: env.AccountDomain, token },
-    { accountId: creatorId },
-  );
-  return { creatorId, held };
+  return { creatorId, held: await grantAt(access, creatorId) };
 }
 
 /**
@@ -685,8 +730,8 @@ async function getTree(access: Account.ContextAccess): Promise<Agents.Tree> {
 // Interleaving: the awaits are the directory's block, the agent's construction and its token. The
 // name is checked and held in one synchronous stretch, and re-checked after the block's await.
 
-const forbidden = (): HttpError =>
-  new HttpError({ status: 403, message: "Forbidden" });
+const forbidden = (message = "Forbidden"): HttpError =>
+  new HttpError({ status: 403, type: "forbidden", message });
 
 /** Most agents one page lists, and the page when none is asked. */
 const MAX_PAGE = 100;
@@ -1637,7 +1682,9 @@ async function markListed(
 export {
   recordTokenAgent,
   replaceTokens,
+  requireAgentsWrite,
   requireInReach,
+  requireStartsAgents,
   selfKey,
   tokenUsed,
   bumpGrantVersion,

@@ -126,6 +126,10 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
   The grant may also carry `"budget_usd"`: what the agent may spend, which narrows the same way
   ([Budgets](runners.md#budgets)); the answer shows it as `budget`. An agent that has a budget must give
   one, at most what it has left.
+- **Making agents is a permission: `"agents": "write"`.** An agent whose grant leaves it out can't make
+  an agent, or start, resume or renew a session of one: `403`, naming what's missing. It can't give it
+  either. Taking it away ends nothing: the agents it made stay, their sessions go on, and it can still
+  steer, stop and retire them. An agent with no grant has it. `"read"` isn't a level of it (`422`).
 - **Narrowing carries down.** When an agent's grant is narrowed, each agent it made keeps only what
   still lies within it, and theirs after them, typically within seconds. Their budgets stay.
   An agent's `GET /api/v3/user/agents` lists the agents it made. For how each stands
@@ -149,7 +153,7 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
   outside it: `403 "outside this agent's grant: …"`). A public repository outside the grant, it
   reads as a signed-out visitor does, and every write there is `403`
   ([Fine-grained tokens](auth.md#fine-grained-tokens)). What it lists matches: `/user/repos`,
-  The activity feeds show an agent only the repositories in its grant, and
+  and the activity feeds show an agent only the repositories in its grant, and
   repository search shows it those and every public one. Nothing is silent: a refusal the chain
   causes says `"limited to what <login> can do (<role> here)"`, and in the collaborators list a
   Bot has `limited_by`: `{"login", "role_name"}` (the lowest link, `role_name` null for no
@@ -183,6 +187,7 @@ own agents, any owner of the organization for its agents.
   `grant` is `{"permissions", "repositories", "refs", "paths", "expires_at"}`, or `null` for an agent
   limited only by its roles. `repositories` names those you can read; `unlisted_repositories` counts
   the rest. The agent itself, its chain and site administrators can read it too.
+  `"agents": "write"` among the permissions means it can make agents and start them.
 - `PUT` the same path with `{"version", "grant"}` replaces the whole grant and answers the same shape.
   `version` is the one you read. If someone changed the grant since, it's `409` `grant-changed` and
   nothing is written: read it again. A repository you leave out is dropped, including one you can't
