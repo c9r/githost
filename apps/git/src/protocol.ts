@@ -253,6 +253,8 @@ export function renderFetch(
   // The pack's length when repo said it, and how much of it has gone to git.
   let expected: number | null = null;
   let relayed = 0;
+  // Whether the packfile section has begun: what follows the negotiation is sideband, not pkt-lines.
+  let sectioned = false;
   /** The pack broke after it started: said on band 3, git prints why and stops. */
   const cutShort = (
     c: { enqueue(chunk: Uint8Array): void; close(): void },
@@ -311,7 +313,12 @@ export function renderFetch(
           if (line === null) return c.close();
           if ("refused" in line || "error" in line) {
             const text = "refused" in line ? line.message : line.error;
-            c.enqueue(pkt(`ERR ${oneLine(text)}\n`));
+            // Inside the packfile section (a clone that waited for its pack), git reads sideband
+            // packets, where an ERR line is a bad band: said on band 3, git prints it and stops.
+            if (!sectioned) c.enqueue(pkt(`ERR ${oneLine(text)}\n`));
+            else if (max > 0)
+              c.enqueue(sideband(encoder.encode(`${oneLine(text)}\n`), max, 3));
+            else throw new Error(text);
             return c.close();
           }
           if ("progress" in line) {
@@ -329,6 +336,7 @@ export function renderFetch(
             c.enqueue(shallowInfo(call.v2, line.stream.shallowInfo));
             c.enqueue(n.lines);
             if (!n.pack) return c.close();
+            sectioned = true;
             return;
           }
           if ("engine" in line) {

@@ -334,7 +334,7 @@ describe("RepoService POST /git/fetch", () => {
     );
     expect(got).toEqual({
       status: 200,
-      lines: [NEGOTIATED, { pack: true }, "PACK streamed"],
+      lines: [NEGOTIATED, { pack: true, bytes: 2968 }, "PACK streamed"],
     });
     expect(calls.uploadPack).toEqual([]);
     const [concat] = calls.concat;
@@ -367,7 +367,7 @@ describe("RepoService POST /git/fetch", () => {
     );
     expect(got.lines).toEqual([
       { stream: { ...NEGOTIATED.stream, acks: [BASE] } },
-      { pack: true },
+      { pack: true, bytes: 2000 },
       "PACK streamed",
     ]);
     expect(calls.concat.map((c) => c.packs)).toEqual([
@@ -423,7 +423,7 @@ describe("RepoService POST /git/fetch", () => {
     const { engine, calls } = fakeEngine("whole");
     const got = await postFetch(
       await gitClaim(true),
-      fetchHead("messy"),
+      fetchHead("widgets", { deepen: 1 }),
       engine,
     );
     expect(got.lines).toEqual([
