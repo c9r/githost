@@ -9,6 +9,7 @@ import {
 } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
+import * as TreeSql from "../../src/tree/tree-sql.ts";
 import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
 import {
   ACCOUNTS,
@@ -744,6 +745,36 @@ describe("retiring an agent", () => {
         (await call(agentStub(lead.id), "person", "GET", path)).status,
         path,
       ).toBe(200);
+  });
+
+  it("moves up a child that joins while a page of its children is being moved, whatever its id", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    const lead = await makeAgent("lead");
+    // The interleaving, built in the order the step's awaits allow it: the page reads its children
+    // (ids 105 and 110), and while it awaits their moves a child that keeps its own lower id (107)
+    // joins the retired account and rewinds the cursor. The page's own write must keep that.
+    await runInDurableObject(agentStub(lead.id), (_instance, state) => {
+      const sql = state.storage.sql;
+      TreeSql.insertChild(sql, 105, 1);
+      TreeSql.insertChild(sql, 110, 1);
+      TreeSql.startRetire(sql);
+      const page = TreeSql.selectState(sql);
+      expect(TreeSql.pageChildren(sql, page.retireAfter, 10)).toEqual([
+        105, 110,
+      ]);
+
+      TreeSql.insertChild(sql, 107, 2);
+      TreeSql.rewindRetire(sql, 107);
+
+      TreeSql.advanceRetireChildren(sql, {
+        after: 110,
+        gen: page.retireGen,
+        moved: 2,
+      });
+      const after = TreeSql.selectState(sql);
+      expect(after.retirePhase).toBe("children");
+      expect(TreeSql.pageChildren(sql, after.retireAfter, 10)).toContain(107);
+    });
   });
 });
 
