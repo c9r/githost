@@ -1004,6 +1004,7 @@ function issuePage(path: string): Issues.PageRead {
     },
     labels: { items: [], total: 0 },
     milestones: { items: [], total: 0 },
+    types: [],
   };
 }
 
