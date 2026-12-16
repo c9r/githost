@@ -465,6 +465,8 @@ export const engineDomain: Pick<
       duplicates: v.duplicates === undefined ? 1 : n(v.duplicates),
       commits: isStrings(v.commits) ? v.commits : [],
       fastForward: v.fastForward === true,
+      tooLarge: v.tooLarge === true,
+      headMissing: v.headMissing === true,
       forgotten: forgottenOf(res),
     };
   },
