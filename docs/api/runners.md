@@ -423,6 +423,11 @@ whether the session is now `working` or `idle`. githost prices them at Anthropic
 counts them against the agent's [budget](#budgets). They're the harness's own count, which githost
 can't check.
 
+A session reports for itself, and late for one of its agent's sessions that has ended, while githost
+still keeps that session: what an earlier session used and couldn't report before it ended. A
+session's token never reports for another session that's still going. Each turn counts once, under
+the session it was used in.
+
 ```json
 {"turns": [{"turn": "4f1c…", "state": "idle", "at": "2026-12-14T10:01:00Z",
             "usage": [{"model": "claude-opus-5-5", "input_tokens": 1000,
@@ -490,8 +495,10 @@ or narrow its grant.
 - **What it doesn't cover.** It holds an honest agent, not one that sets out to get round it. A
   session whose plugin died isn't stopped, and what it spends isn't counted. If githost can't be
   reached, a session a runner started keeps its own count from what githost last said, and waits if
-  githost never said. That count is in the session's memory: if the session dies before githost is
-  back, githost never hears of it.
+  githost never said. What it couldn't report is kept on disk, in the plugin's store, and the next
+  session on that computer sends it, so a session that dies meanwhile loses none of it. githost takes
+  each set only for its own agent, and what it never takes in a week is dropped. A revoked agent
+  can't report, so what it kept is lost: it's counted short, never over.
 - **No plugin, no run.** A runner says in its report whether it can keep a budget (`budgets`): githostd
   can when `plugin_dir` in its `config.json` is an absolute path to githost's `plugins/githost`. An
   agent with a budget, or made by another agent (so it may spend from a budget above it), isn't
