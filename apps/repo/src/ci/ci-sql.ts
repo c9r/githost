@@ -290,6 +290,24 @@ function suiteFor(
     .one().suiteId;
 }
 
+/** Keep `(oid, context)`'s newest status and its rank. */
+function keepStatusLatest(
+  sql: SqlStorage,
+  oid: string,
+  context: string,
+  statusId: number,
+  rank: Rank,
+): void {
+  sql.exec(
+    "INSERT INTO ci_status_latest (oid, context, status_id, rank) VALUES (?, ?, ?, ?) " +
+      "ON CONFLICT (oid, context) DO UPDATE SET status_id = excluded.status_id, rank = excluded.rank",
+    oid,
+    context,
+    statusId,
+    rank,
+  );
+}
+
 /** Keep `(head, name)`'s newest check run and its rank. */
 function keepCheckLatest(
   sql: SqlStorage,
@@ -639,14 +657,7 @@ function insertStatus(
       now,
     )
     .one();
-  sql.exec(
-    "INSERT INTO ci_status_latest (oid, context, status_id, rank) VALUES (?, ?, ?, ?) " +
-      "ON CONFLICT (oid, context) DO UPDATE SET status_id = excluded.status_id, rank = excluded.rank",
-    s.oid,
-    s.context,
-    row.statusId,
-    statusRank(s.state),
-  );
+  keepStatusLatest(sql, s.oid, s.context, row.statusId, statusRank(s.state));
   return fromStatusRow(repoId, row);
 }
 
@@ -1299,7 +1310,46 @@ function countSuiteChecks(sql: SqlStorage, suiteId: number): number {
     .one().n;
 }
 
+/**
+ * What counts at each commit, built again from the check runs and statuses a restore brought: an
+ * export leaves ci_check_latest and ci_status_latest out as derived. Into empty tables.
+ */
+function rebuildLatest(sql: SqlStorage): void {
+  // MAX's row gives the other columns, which SQLite promises for a lone MAX.
+  for (const c of sql
+    .exec<{
+      head: string;
+      name: string;
+      checkId: number;
+      status: Ci.Status;
+      conclusion: Ci.Conclusion | null;
+    }>(
+      "SELECT head_oid AS head, name, MAX(check_id) AS checkId, status, conclusion FROM ci_checks GROUP BY head_oid, name",
+    )
+    // Read whole first: a cursor isn't written under.
+    .toArray())
+    keepCheckLatest(
+      sql,
+      c.head,
+      c.name,
+      c.checkId,
+      checkRank(c.status, c.conclusion),
+    );
+  for (const s of sql
+    .exec<{
+      oid: string;
+      context: string;
+      statusId: number;
+      state: Ci.StatusState;
+    }>(
+      "SELECT oid, context, MAX(status_id) AS statusId, state FROM ci_statuses GROUP BY oid, context",
+    )
+    .toArray())
+    keepStatusLatest(sql, s.oid, s.context, s.statusId, statusRank(s.state));
+}
+
 export {
+  rebuildLatest,
   countSuiteChecks,
   failingLink,
   failingReports,
