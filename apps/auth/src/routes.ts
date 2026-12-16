@@ -456,7 +456,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "tree")],
     subrequests: 0,
     summary:
-      "A creator records a child (a saga's step); one moving up from an agent that retired brings what that agent allotted it, and once it's rechained (`arrived`) hears this account's grant.",
+      "A creator records a child (a saga's step), one moving here from another creator too. Once it's rechained (`arrived`) it hears this account's grant (204).",
   },
   {
     aspect: "tree",
@@ -484,6 +484,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "At the maker: the child wasn't made, so its record goes and any budget it was given comes back, from the queue (budget/land). 404 when it isn't recorded.",
+  },
+  {
+    aspect: "tree",
+    method: "POST",
+    path: "/tree/children/:id/reassign",
+    accepts: [principal, service(FRONTS, "agents")],
+    subrequests: 4,
+    summary:
+      "{to}: this account hands one of the agents it made to `to`, another of them, which then answers for it, its creator heading its chain (202 {agent, to}). The account itself (an agent's session may), its person owner or an owner of its organization (1), never on a fine-grained token. 404 not one of its agents; 422 `to` not one either, the same one, or a chain too deep; 409 a retired agent, a `to` revoked or retired (each one's profile, 2), or one with an allotment to a `to` with no budget of its own. It's narrowed to `to`'s grant (its GET /grant, 1) before `to` is its creator. Its allotment goes with it: this account's totals and headroom stay as they are. The `tree/step` saga moves it; a repeat while it's moving answers the same.",
   },
   {
     aspect: "tree",
@@ -723,7 +732,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 4,
     summary:
-      "Stop the agent, with a session or without one (its person owner, its chain, an owner of its organization, or an administrator: its organization's Tenant 1, their own Account 1). Until it's started again every token of its own may read and save its work, and nothing else. Its grant version and the stop reach its home Tenant (1) first, so it bites on the agent's next request; then RunnerQueue's stop job (1).",
+      "Stop the agent, with a session or without one (its person owner, its chain, an owner of its organization, or an administrator: its organization's Tenant 1, their own Account 1). Until it's started again every token of its own may read and save its work, and nothing else. Its grant version and the stop reach its home Tenant (1) first, so it bites on the agent's next request; then RunnerQueue's stop job (1). The agents it made pass up to its creator, from its `tree/step` saga; starting it again doesn't bring them back.",
   },
   {
     aspect: "stop",

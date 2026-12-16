@@ -166,6 +166,7 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     },
     renew_agent: { agent: "scout" },
     retire_agent: { agent: "scout" },
+    reassign: { agent: "scout", to: "mona/lookout" },
     transcript: { agent: "scout" },
     budget: { agent: "scout" },
     fund: { agent: "scout", amount_usd: 2 },
@@ -602,6 +603,8 @@ const SCOUT_IN_TREE: Agents.TreePage["agents"][number] = {
 
 function accountAnswer(s: Sent): Answer {
   if (s.path === "/whoami") return { status: 200, body: WHO };
+  if (s.path.endsWith("/reassign"))
+    return { status: 202, body: { agent: SCOUT, to: SCOUT + 1 } };
   if (s.path.startsWith("/agents?"))
     return {
       status: 200,
@@ -989,6 +992,7 @@ function issuePage(path: string): Issues.PageRead {
         react: ALLOWED,
       },
       reactions: [],
+      subscription: null,
     },
     timeline: {
       total: 1,
@@ -2062,7 +2066,7 @@ describe("each tool", () => {
       dropped,
     });
     expect(String(at(r.body, "result", "structuredContent", "ask"))).toContain(
-      'You no longer say "Nobody calls it." (status 3, belief 2). Was it confirmed, found wrong, or no longer relevant? Say so in your next status',
+      'You no longer say "Nobody calls it." (status 3, belief 2). Was it confirmed, found wrong, or no longer relevant? If this status doesn\'t already say, say so in your next one',
     );
     // There's nothing to settle with: an argument the tool doesn't take is refused.
     const bad = await callTool(w, agent, "status", {
@@ -2769,6 +2773,8 @@ describe("the issue tools", () => {
           state: null,
           draft: null,
           mergedAt: null,
+          sentence:
+            repoId === 501 ? "It runs on two servers, so #7 is wrong." : null,
         },
       },
     });
@@ -2831,7 +2837,14 @@ describe("the issue tools", () => {
         ) as unknown[]
       ).map((i) => at(i, "source")),
     ).toEqual([
-      { repo: "mona/kiosk", number: 3, title: "From 501", pull_request: false },
+      {
+        repo: "mona/kiosk",
+        number: 3,
+        title: "From 501",
+        pull_request: false,
+        // What it said of this one, as its subscribers heard it.
+        sentence: "It runs on two servers, so #7 is wrong.",
+      },
       {
         repo: "hubot/kiosk",
         number: 4,
@@ -4692,6 +4705,39 @@ describe("the supervisor tools", () => {
     expect(none.repoCalls().filter((c) => c.to === "account")).toEqual([]);
   });
 
+  it("reassign hands the report on at the caller's own Account, and names nobody it can't find", async () => {
+    const w = fakeWorld({ account: accountAnswer });
+    const r = await callTool(w, w.accounts.agent.token, "reassign", {
+      agent: "mona/scout",
+      to: "mona/lookout",
+    });
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      agent: "mona/scout",
+      to: "mona/lookout",
+    });
+    const calls = w.repoCalls();
+    expect(calls.filter((c) => c.to === "directory")).toHaveLength(1);
+    expect(
+      calls
+        .filter((c) => c.to === "account")
+        .map((c) => [c.name, c.method, c.path, c.body]),
+    ).toEqual([
+      [
+        "a" + String(AGENT.id),
+        "POST",
+        "/tree/children/" + String(SCOUT) + "/reassign",
+        { to: SCOUT + 1 },
+      ],
+    ]);
+    const none = fakeWorld({ account: accountAnswer });
+    const missing = await callTool(none, w.accounts.agent.token, "reassign", {
+      agent: "mona/scout",
+      to: "mona/nobody",
+    });
+    expect(at(missing.body, "result", "isError")).toBe(true);
+    expect(none.repoCalls().filter((c) => c.to === "account")).toEqual([]);
+  });
+
   it("transcript reads the newest session's page from the offset", async () => {
     const w = fakeWorld({ account: accountAnswer });
     const r = await callTool(w, w.accounts.person.token, "transcript", {
@@ -4968,6 +5014,55 @@ describe("whoami", () => {
       commit: null,
       deployed_at: null,
     });
+  });
+
+  it("reads a Tenant still on the previous release, which sends no session moments nor dropped beliefs, as having none", async () => {
+    // What a Durable Object not yet moved to new code answers, for a few minutes after a deploy.
+    const previous = (body: object): unknown =>
+      JSON.parse(
+        JSON.stringify(body, (k, v: unknown) =>
+          k === "sessionNow" || k === "agentNow" || k === "dropped"
+            ? undefined
+            : v,
+        ),
+      );
+    const own = { ...SAID, agentId: SCOUT };
+    const w = fakeWorld({
+      account: accountAnswer,
+      repo: repoAnswer,
+      reads: answerFor,
+      tenant: (s) => ({
+        status: s.method === "POST" ? 201 : 200,
+        body: previous(
+          s.method === "POST"
+            ? ({ ...own, dropped: [] } satisfies Tenant.Status.Said)
+            : ({
+                readsIssues: true,
+                own,
+                earlier: null,
+                maker: { accountId: 101, status: null },
+                beside: {
+                  agents: [{ agentId: 32, status: { ...SAID, agentId: 32 } }],
+                  total: 1,
+                  capped: false,
+                },
+                made: { agents: [], total: 0, capped: false },
+              } satisfies Tenant.Status.Around),
+        ),
+      }),
+    });
+    const who = await callTool(w, w.accounts.agent.token, "whoami", {});
+    expect(at(who.body, "result", "isError")).toBeUndefined();
+    expect(
+      at(who.body, "result", "structuredContent", "beside", "agents"),
+    ).toMatchObject([{ session_now: null }]);
+    const said = await callTool(w, w.accounts.agent.token, "status", {
+      text: "Landing the fix",
+    });
+    expect(at(said.body, "result", "isError")).toBeUndefined();
+    expect(
+      at(said.body, "result", "structuredContent", "dropped"),
+    ).toBeUndefined();
   });
 
   it("says what the agent is on and those around it, without what it can't read or when that was said", async () => {

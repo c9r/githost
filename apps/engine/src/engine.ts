@@ -1952,10 +1952,11 @@ export interface LogsZipResult {
 export interface ListRequest extends Granted {
   cursor: string | null;
   /**
-   * What it lists under the grant's write prefix: its packs (absent), or its code search segments,
-   * whose keys come back whole (`search/<repo>/<name>.seg`, as delete takes them).
+   * What it lists under the grant's write prefix: its packs (absent), its code search segments,
+   * whose keys come back whole (`search/<repo>/<name>.seg`, as delete takes them), or its flights'
+   * parts (`flights/<repo>/<flight>/<part>`, whole too: clone-via-r2.md).
    */
-  area?: "search" | undefined;
+  area?: "search" | "flights" | undefined;
 }
 export interface ListPage {
   objects: { key: string; uploaded: number; size: number }[];
