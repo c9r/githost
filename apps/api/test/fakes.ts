@@ -3718,6 +3718,7 @@ function fakePulls(s: Sent): Answer | undefined {
         oid: "f".repeat(40),
         method: "squash",
         merged: true,
+        bypass: null,
       } satisfies Merge.Done,
     };
   if (s.method === "GET" && /^\/pulls\/\d+\/reviews(\?|$)/.test(path))
