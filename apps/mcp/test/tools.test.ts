@@ -897,6 +897,31 @@ function repoAnswer(s: Sent): Answer {
   if (s.path === "/issues")
     return { status: 201, body: { ...ISSUE, number: 8 } };
   if (s.path === "/issues/7") return { status: 200, body: ISSUE };
+  if (s.path === "/watches/fix/once")
+    return at(s.body, "thing") === "issue/7"
+      ? {
+          status: 200,
+          body: { done: { what: "closed as completed", how: "", by: null } },
+        }
+      : {
+          status: 201,
+          body: {
+            watch: {
+              accountId: PERSON.id,
+              watchId: "fix",
+              ref: null,
+              paths: [],
+              once: {
+                thing: at(s.body, "thing"),
+                why: at(s.body, "why"),
+                expiresAt: 0,
+              },
+              createdAt: 0,
+              updatedAt: 0,
+            },
+            waitsFor: "2 builds of the commit to finish",
+          },
+        };
   if (s.path === "/watches/agents")
     return s.method === "DELETE"
       ? { status: 204, body: null }
@@ -1685,6 +1710,61 @@ describe("the watch tools", () => {
         .filter((s) => s.to === "repo")
         .map((s) => s.method),
     ).toEqual(["DELETE"]);
+  });
+
+  it("watch waits for one thing, or says it's done already", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const sha = "a".repeat(40);
+    const r = await callTool(w, w.accounts.agent.token, "watch", {
+      repo: "mona/kiosk",
+      id: "fix",
+      commit: sha,
+      why: "then merge #7",
+    });
+    const sent = w.repoCalls().filter((s) => s.to === "repo");
+    expect(sent.map((s) => [s.method, s.path, s.body])).toEqual([
+      [
+        "PUT",
+        "/watches/fix/once",
+        { thing: "commit/" + sha, why: "then merge #7" },
+      ],
+    ]);
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      id: "fix",
+      commit: sha,
+      why: "then merge #7",
+      expires_at: "1970-01-01T00:00:00.000Z",
+      waits_for: "2 builds of the commit to finish",
+    });
+    const done = await callTool(w, w.accounts.agent.token, "watch", {
+      repo: "mona/kiosk",
+      id: "fix",
+      issue: 7,
+      why: "then merge #7",
+    });
+    expect(at(done.body, "result", "structuredContent")).toEqual({
+      id: "fix",
+      issue: 7,
+      done: "closed as completed",
+    });
+  });
+
+  it("refuses to wait without a why, on two things, or on a short sha, before any call", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    for (const args of [
+      { issue: 7 },
+      { issue: 7, run: 1, why: "x" },
+      { commit: "abc1234", why: "x" },
+      { issue: 7, paths: ["docs/**"], why: "x" },
+    ]) {
+      const r = await callTool(w, w.accounts.agent.token, "watch", {
+        repo: "mona/kiosk",
+        id: "fix",
+        ...args,
+      });
+      expect(at(r.body, "result", "isError"), JSON.stringify(args)).toBe(true);
+    }
+    expect(w.repoCalls()).toEqual([]);
   });
 
   it("refuses a watch without paths before any call", async () => {

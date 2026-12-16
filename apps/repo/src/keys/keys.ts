@@ -87,6 +87,8 @@ interface KeyView {
   readonly name: string;
   readonly about: string;
   readonly where: KeyPlace.Place;
+  /** Up with every change: a change names the one it was made from. */
+  readonly version: number;
   readonly savedBy: number;
   readonly savedAt: number;
   /** Who last changed where it may go, or the key itself, and when. */
@@ -109,6 +111,8 @@ interface KeyRow {
 
 /** GET /keys: every key here, by name. */
 interface KeysAnswer {
+  /** False on an instance that was given nothing to seal a key with: it can keep none. */
+  readonly canSave: boolean;
   readonly keys: readonly KeyRow[];
 }
 
@@ -130,6 +134,11 @@ interface SaveBody extends KeysOwner {
 
 /** PUT /keys/:number, from Repo: what's to be different; null for what isn't. */
 interface ChangeBody extends KeysOwner {
+  /**
+   * The key's version that whoever asks was looking at. Required: a change made from an older one could
+   * put back what someone narrowed meanwhile, with neither of them knowing.
+   */
+  readonly version: number;
   readonly about: string | null;
   readonly value: string | null;
   readonly where: KeyPlace.Place | null;

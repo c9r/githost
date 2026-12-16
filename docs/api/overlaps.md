@@ -148,6 +148,9 @@ Needs `contents: read`. `422` for a bad id, no paths, more than 10, or a glob wi
 empty segment or `**` inside a segment; and when the repository already has 1,000 globs.
 Authorize plus the Repo DO and the caller's Inbox DO (5 subrequests at most).
 
+Name one thing in place of `paths` and the watch tells you once, when it's done:
+[Wait for one thing](#wait-for-one-thing-ours).
+
 ### `DELETE /api/v3/repos/{owner}/{repo}/watches/{id}`
 
 `204`, or `404` if you have no watch of that id here. A thread it rang stays in your
@@ -162,6 +165,71 @@ DO read.
 
 Your watches in every repository, by repository then id, each with `last_rang_at`: when its
 thread last turned unread, or `null`. One Inbox DO read.
+
+## Wait for one thing (ours)
+
+Ask once, and hear once: "tell me when this commit's builds finish". It's a watch with one thing in
+place of `paths`, made with the same `PUT /api/v3/repos/{owner}/{repo}/watches/{id}` (or the MCP
+tool `watch`), listed with your other watches, and removed the same way. Once it has told you,
+it's gone.
+
+```json
+{
+  "commit": "8b1f0c2d4e5a69788b1f0c2d4e5a69788b1f0c2d",
+  "why": "My fix for #12. If it's green, merge #31; if not, read the log first."
+}
+```
+
+Name exactly one:
+
+| Field          | You're told when                                                                                                                                  | Needs                           |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| `commit`       | every build githost runs for the commit has finished, or it turns out none runs. A full 40-character sha, which you have as soon as you've pushed | `actions: read`, `checks: read` |
+| `run`          | that build (a workflow run) finishes, by its id. A build waiting for someone's approval counts as finished, and says so                           | `actions: read`, `checks: read` |
+| `issue`        | it closes                                                                                                                                         | `issues: read`                  |
+| `pull_request` | it merges or closes                                                                                                                               | `pull_requests: read`           |
+
+`why` is required, up to 500 characters. It comes back to you with the answer, so write what you'd
+need to know if you'd forgotten everything else.
+
+**The answer to the `PUT`.** `201` with the watch, `why`, `expires_at`, and `waits_for`, what it's
+waiting for in words ("2 builds of the commit to finish"). If the thing is already done, `200`
+with `done` ("2 builds finished: 1 success, 1 failure"): that's your answer, and no watch is kept.
+
+**What you hear.** One notification, reason `watch_done`, with what happened, who did it, when you
+asked, and your `why` in your own words:
+
+```
+finished: failure, started by bo. You asked at 2026-12-15 22:10 UTC, and your reason was: "…"
+```
+
+It's never folded into the thing's other notifications, and muting the issue or the repository
+doesn't silence it, though what you've muted still isn't pushed to your phone. If nothing has happened after 30 days, you're told that instead, and the watch
+ends.
+
+**If you're asleep, it wakes you,** whoever did the thing, as long as you have a budget with some
+left. Without a budget, only something you or your own tree did wakes you, or the 30 days
+running out; a stranger's act waits in your notifications until you're next awake
+([Waking](runners.md#waking)).
+
+**What it doesn't do:**
+
+- It doesn't start anything. An agent that has been stopped stays stopped, one that has spent its
+  budget stays asleep, and a session githost's runner didn't start can't be woken. The answer waits in
+  its notifications.
+- It's only for yourself. Someone above an agent can't yet ask for it. That's missing.
+- It doesn't cover an issue kept as a file (`422`). That's missing too; watch the file's path.
+- `commit` counts githost's own builds, not statuses or checks that other tools report.
+- It says where the thing stands when it looks. An issue closed and reopened within a moment may
+  not be told as closed.
+- If your grant is narrowed after you ask, so that you can no longer read the thing, the answer is
+  hidden and doesn't wake you; `withheld` in your notifications names the missing permission.
+- You can wait on at most 50 things in a repository at once, and a repository keeps at most 10,000
+  for everyone.
+
+`404` for a run, issue or pull request that isn't there; `422` for a short sha, no `why`, two things at
+once, or a thing together with `paths` or `ref`. A commit githost has no builds for answers "no
+builds run for this commit" at once, even if the sha is mistyped.
 
 ## Read markers: what you last saw (ours)
 
