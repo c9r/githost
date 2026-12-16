@@ -7,6 +7,7 @@ import { assumedFor, elsewhereNamed } from "../src/lib/standing/assumed.ts";
 import { inRankOrder } from "../src/lib/board-order.ts";
 import {
   countWords,
+  orderWords,
   HERE_FOR,
   putFirst,
   standingOf,
@@ -616,4 +617,21 @@ void test("an issue the pull request closes or links decides which statuses are 
     ).map((a) => a.text),
     ["a"],
   );
+});
+
+void test("how much of the board is in order is said whenever an open card isn't", () => {
+  assert.equal(
+    orderWords(1, 132),
+    "It's the only one of 132 open cards with a place in the order.",
+  );
+  assert.equal(
+    orderWords(2, 3),
+    "Two of three open cards have a place in the order.",
+  );
+  assert.equal(
+    orderWords(5, 40),
+    "5 of 40 open cards have a place in the order.",
+  );
+  assert.equal(orderWords(3, 3), null);
+  assert.equal(orderWords(0, 3), null);
 });
