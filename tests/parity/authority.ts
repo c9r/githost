@@ -2504,7 +2504,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4232",
       check:
         "A session start/renew is refused (422) for a revoked or retired agent.",
-      system: "apps/auth/src/session/session-ops.ts:1304",
+      system: "apps/auth/src/session/session-ops.ts:1344",
       anchor: "function requireRunnable(",
       status: "same",
       how: "",
@@ -2756,7 +2756,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/accounts/account.ts:4580",
       check: "Reach answers 404 for a revoked or retired agent or a non-agent.",
-      system: "apps/auth/src/session/session-ops.ts:2091",
+      system: "apps/auth/src/session/session-ops.ts:2131",
       anchor: "const viewer = AccountOps.principalOf(access);",
       status: "same",
       how: "",
@@ -8173,7 +8173,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:189",
       check:
         "The tools a caller may list and call depend on its credential: an agent/person token gets AGENT_TOOLS + SUPERVISOR_TOOLS; a connector only CONNECTOR_TOOLS, plus VIEW_TOOLS when its client draws views; tools/call of any other name is 'unknown tool' (mcp.ts:479-489).",
-      system: "apps/mcp/src/tools/tools.ts:187",
+      system: "apps/mcp/src/tools/tools.ts:157",
       anchor:
         "function toolsFor(connector: boolean, views: boolean): readonly Tool[] {",
       status: "same",
@@ -8607,10 +8607,9 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:1631",
       check:
         "MCP `decision` acts as the caller through GET /api/repos/:repo/decisions/:path, so that route's authorization applies to the tool.",
-      system: "apps/mcp/src/tools/decision-tools.ts:158",
-      anchor: "RecordClient.readRecordFile(collab(ctx, token), repoId, path)",
-      status: "same",
-      how: "decision reads the file from the Repo's GET /record/file as the caller (S(mcp, collab)), so the route's contents:read is the tool's; a file that isn't a decision answers 404. viewer.can_decide is the gateway's rule as web's page keeps it: asked by for: (an administrator when it names nobody, from the record's viewer.admin) and able to write.",
+      system: null,
+      status: "declined",
+      how: "The `decision` tool is gone: the system writes no decision file and shows none (back-word, the decision files' removal, landing 1 of 2); a person who should choose is asked in a comment on the issue or pull request, which the issue's authorization covers.",
       owner: "plat-record",
     },
     {
@@ -8667,10 +8666,9 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:1908",
       check:
         "MCP `decide` (agent) and the connector's `decide` (tools.ts:3353) first read the decision and refuse unless its viewer.can_decide is true (the decision asks the caller and the caller can write), so the tool, the page and `decision` agree; only then is decided: committed against the blob read (409 on change).",
-      system: "apps/mcp/src/tools/decision-tools.ts:607",
-      anchor: "if (!viewer.can_decide) {",
-      status: "same",
-      how: "decide reads the decision first and refuses (403, with not_asked or no_write) unless viewer.can_decide, before anything is written; then it reads the file's text and blob (S(mcp, code)) and commits decided: through POST /commits against that blob as the caller, so a concurrent change is refused (409). The connector's decide is the same tool with two things more: it needs the oid the chat read (409, stale, when the file has changed since) and its refusals carry the decision's page. record_reported_decision skips the asked check, as main's did.",
+      system: null,
+      status: "declined",
+      how: "`decide` (the agent's and the connector's) is gone with the decision files (back-word, landing 1 of 2): nothing answers a decision file through MCP. An answer is a comment on the issue or pull request, under that route's authorization.",
       owner: "plat-record",
     },
     {
@@ -8679,10 +8677,9 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:1672",
       check:
         "Decision-writing tools (ask_decision, decide, record_reported_decision) refuse a path that isn't a relative .md file or has empty/./.. segments, and an option/answer that is empty, multi-line or over 200 chars (choiceError, tools.ts:1664).",
-      system: "apps/mcp/src/tools/decision-tools.ts:94",
-      anchor: "function decisionPathError(path: string): string | null {",
-      status: "same",
-      how: "The three decision-writing tools refuse a path that isn't a relative .md file or has empty, . or .. segments, and an option or answer that is empty, multi-line or over 200 characters, before anything is written (ask_decision's options in the Repo, record-ask.ts optionOf).",
+      system: null,
+      status: "declined",
+      how: "The decision-writing tools (ask_decision, decide, record_reported_decision) are gone with the decision files (back-word, landing 1 of 2), so no MCP tool takes a decision path or option. The Repo's own checks on a question's file (record-ask.ts, A-716) go with its store in landing 2.",
       owner: "plat-record",
     },
     {
@@ -8703,10 +8700,9 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:1846",
       check:
         "A connector's decision commit carries Via:/Via-Client: trailers with the client name's control characters replaced and cut to 100 chars, so a client name can't forge a trailer; the connector's decide takes no message of its own.",
-      system: "apps/mcp/src/tools/decision-tools.ts:490",
-      anchor: "function viaTrailers(",
-      status: "different",
-      how: "viaTrailers ends the connector's decide and view_decide commits with Via: and Via-Client:. The name is the one the person approved, from the connection's own seal, where main took what the client said at initialize: auth cleans it to one line and adds its document's host (appLabel), so it can't forge a trailer. The connector's decide takes no message. Pages don't read the trailers, which anyone can write: the Repo keeps the app beside the commit's caller (commit_pushes.app), and decided_by.app is that.",
+      system: null,
+      status: "declined",
+      how: "The connector's decide and view_decide are gone with the decision files (back-word, landing 1 of 2), so the system makes no decision commit with Via: trailers.",
       owner: "plat-record",
     },
     {
@@ -8715,10 +8711,9 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:3459",
       check:
         "show_decision issues a view binding (sealed with AUTH_SECRET, purpose 'githost view-decide v1', 15 minutes, bound to the connection's grant id, the repo, path, blob and options) only when viewer.can_decide is true; show_for_you seals one per decision row (tools.ts:3825).",
-      system: "apps/mcp/src/tools/view-tools.ts:266",
-      anchor: 'viewer["can_decide"] === true &&',
-      status: "different",
-      how: "show_decision keeps a binding in the connection's own MCP session (program design/mcp.md, \"SessionDomain\") only when decision's viewer.can_decide is true, for the repo, path, blob and options shown, live 15 minutes; where main sealed a token under AUTH_SECRET, a row in a session that is its principal's alone is not_yours to anyone else by construction. show_for_you keeps one binding per page of rows, not one per row: each row's options are bound with no blob, so view_decide refuses it (stale) unless the file is still open and asks the same options, read at the tap rather than at the show.",
+      system: null,
+      status: "declined",
+      how: "show_decision is gone with the decision files (back-word, landing 1 of 2), and show_for_you no longer lists decisions, so no decide binding is issued; the only view binding left is view_mark_seen's (A-720).",
       owner: "plat-record",
     },
     {
@@ -8727,11 +8722,9 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:3507",
       check:
         "view_decide refuses a binding not sealed by githost in the last 15 minutes, an option not among those shown, a binding of another connection's grant (not_yours, tools.ts:3526), and a file whose blob changed since it was shown (stale, tools.ts:3537).",
-      system: "apps/mcp/src/tools/view-tools.ts:322",
-      anchor:
-        "b.oid === null ? !openWith(read.text, b.options) : read.oid !== b.oid",
-      status: "same",
-      how: "view_decide acts only on a binding in the connection's own MCP session (program design/mcp.md, \"SessionDomain\": a row, where main sealed it under AUTH_SECRET), live for 15 minutes; a session is its principal's alone, so another connection's binding or an expired one isn't found (not_yours). An option not among those shown is refused, and a file whose blob changed since it was shown is refused (stale) before the commit, which is the caller's through POST /commits against the blob shown, labeled Via: view and the app's name from the connection's seal (A-717).",
+      system: null,
+      status: "declined",
+      how: "view_decide is gone with the decision files (back-word, landing 1 of 2): no binding decides anything, so there's nothing to refuse.",
       owner: "plat-record",
     },
     {
@@ -8740,7 +8733,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:4206",
       check:
         "view_mark_seen refuses a binding not sealed by githost in the last 15 minutes or sealed for another connection's grant (tools.ts:4227-4235), and moves the mark no further than the newest change the view showed.",
-      system: "apps/mcp/src/tools/view-tools.ts:567",
+      system: "apps/mcp/src/tools/view-tools.ts:327",
       anchor: "seenBindingOf(payload)",
       status: "same",
       how: "view_mark_seen acts only on a binding in the connection's own MCP session (a row, live 15 minutes, where main sealed one under AUTH_SECRET): another connection's or an expired one isn't found (not_yours). It moves the caller's own marker (the Inbox's POST /marks/:thing for the principal, S(mcp, inbox)) to the newest change show_project showed, which the binding holds, and the Inbox never moves a marker back.",

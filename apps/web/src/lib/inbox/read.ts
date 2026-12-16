@@ -21,10 +21,9 @@ import {
   runPath,
 } from "../format";
 import { FEED_MARK } from "../page";
-import { decisionPath } from "../record";
-import { decisionPathOf } from "./subject";
+import { filePathOf } from "./subject";
 
-export { decisionPathOf };
+export { filePathOf };
 import type { Services } from "../services/request";
 
 export type Thread = Notifications.NotificationThread;
@@ -71,8 +70,6 @@ export function pageOf(
   // An issue file with its number opens as the issue it is (its subject URL is the issue's).
   if (n !== null && (t.subject.type === "Issue" || t.subject.type === "File"))
     return issuePath(r, n);
-  const decision = decisionPathOf(t.subject);
-  if (decision !== null) return decisionPath(r, decision);
   if (t.subject.type === "Hook")
     return hookPage(r, t.subject.url) ?? repoPath(r);
   // GitHub's URL for accepting or declining (design-pages builds the page).
@@ -330,43 +327,37 @@ export async function decisionsAsked(
 }
 
 /**
- * A decision's card, as the record writes it: a decision file's (kind "file"), or one the
- * Decisions aspect holds for the viewer (a review, a merge, an ask or a run approval), which names
- * its subject and its asker by id (collab-watches-port's decisions-feed).
+ * A decision's card: one the Decisions aspect holds for the viewer (a review, a merge, an ask or a
+ * run approval), which names its subject and its asker by id (collab-watches-port's
+ * decisions-feed). The Inbox may still hold a decision file's (kind "file"): it isn't shown.
  */
 export interface DecisionCard {
-  readonly kind: "file" | "review" | "merge" | "ask" | "run";
+  readonly kind: "review" | "merge" | "ask" | "run";
   readonly title: string;
   /** What's asked, beside the title (a held decision's question); null when it says none. */
   readonly question: string | null;
   readonly project: string;
   readonly options: readonly string[];
   readonly recommend: string | null;
-  /** Who asked: an account (by id; its login from the directory, or a file's login) or a name. */
+  /** Who asked: an account (by id; its login from the directory) or a name. */
   readonly askedBy: {
     readonly accountId: number | null;
     readonly login: string | null;
     readonly name: string | null;
   } | null;
-  /** Where a held decision is decided; null for a decision file. */
+  /** Where it's decided. */
   readonly subject: {
     readonly kind: "pull" | "issue" | "run";
     readonly number: number;
-  } | null;
+  };
   readonly updatedAt: number | null;
 }
 
 const text = (v: unknown): string | null => (typeof v === "string" ? v : null);
-const KINDS: ReadonlySet<unknown> = new Set([
-  "file",
-  "review",
-  "merge",
-  "ask",
-  "run",
-]);
+const KINDS: ReadonlySet<unknown> = new Set(["review", "merge", "ask", "run"]);
 const isKind = (v: unknown): v is DecisionCard["kind"] => KINDS.has(v);
 
-function subjectOf(v: unknown): DecisionCard["subject"] {
+function subjectOf(v: unknown): DecisionCard["subject"] | null {
   if (typeof v !== "object" || v === null) return null;
   const kind: unknown = Reflect.get(v, "kind");
   const number: unknown = Reflect.get(v, "number");
@@ -384,7 +375,7 @@ function askedByOf(v: unknown): DecisionCard["askedBy"] {
   if (accountId === null && (name === null || name === "")) return null;
   return {
     accountId,
-    // A file's account is named by its login; a held decision's by id alone.
+    // A held decision names its asker by id; a name given with the id is their login.
     login: accountId !== null && name !== null && name !== "" ? name : null,
     name: name === "" ? null : name,
   };
@@ -398,8 +389,9 @@ export function cardOf(entry: DecisionEntry): DecisionCard | null {
   const title = text(c.title);
   if (title === null || title === "") return null;
   const subject = subjectOf(c.subject);
-  // A held decision is decided where its subject is: without one, there's nowhere to send you.
-  if (kind !== "file" && subject === null) return null;
+  // A held decision is decided where its subject is: without one, there's nowhere to send you. A
+  // decision file's card (kind "file") isn't one Home shows.
+  if (subject === null) return null;
   const options = Array.isArray(c.options)
     ? c.options.flatMap((o) => (typeof o === "string" && o !== "" ? [o] : []))
     : [];

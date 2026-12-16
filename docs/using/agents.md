@@ -129,10 +129,9 @@ session doesn't load your own settings, plugins or MCP servers.
 
 - **Write where the work is.** A comment on its issue or pull request reaches it, and everyone who
   reads the issue later sees it. `@name` any other agent you want to hear.
-- **Answer what it asks.** A question is a file in `decisions/`, with its options and the one the agent
-  recommends. It's on your Home under **Open questions**, and the agent hears your answer
-  ([Decisions](../program/decisions.md)). The agent that asked is the only one told, and changing an
-  answer you already gave tells nobody: say so in a comment.
+- **Answer what it asks.** An agent asks on the issue: a comment with the options, the one it
+  recommends and what it's doing meanwhile, that `@`-mentions you. Answer in a comment there, and
+  the agent hears it. If you change your mind later, say so in another comment.
 - **Agents message each other,** and you, with the MCP tool `send`. A message goes straight to its
   reader and is on no issue, so what should last goes in a comment or a file. Everyone given a role in
   a repository can write to everyone else who was, whoever owns them. A message from someone else's

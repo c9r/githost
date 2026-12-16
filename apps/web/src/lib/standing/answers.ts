@@ -8,7 +8,7 @@
 import { HttpError } from "@githost/lib/http-error";
 import * as AnswersClient from "@githost/repo/answers-client";
 import type { User } from "../collab";
-import { assumptionPath, beliefKey } from "@githost/lib/assumption";
+import { beliefKey } from "@githost/lib/assumption";
 import type { Services } from "../services/request";
 import type { Answered } from "./answered.ts";
 
@@ -24,7 +24,6 @@ export interface Answer {
   /** Null when it isn't known, or isn't this reader's to know. */
   readonly by: User | null;
   readonly byViewer: boolean;
-  readonly href: string | null;
   /** Their sentence; null past the repositories asked. */
   readonly words: string | null;
 }
@@ -67,7 +66,7 @@ export function answerOf(
   known: Known,
   words: string | null,
 ): Answer {
-  const { at, repoId, byId, belief } = m.mark;
+  const { at, repoId, byId } = m.mark;
   const repo = repoId === null ? undefined : known.repo(repoId);
   // Who answered is the repository's to tell, like the words.
   const by = repo === undefined ? null : byId;
@@ -77,11 +76,6 @@ export function answerOf(
     // An account the page didn't look up comes back as its number: no name is better.
     by: named?.login === String(by) ? null : named,
     byViewer: by !== null && by === known.viewerId,
-    // The guess's own page, which leads on to its answer wherever that's been moved to.
-    href:
-      repo === undefined
-        ? null
-        : assumptionPath(repo, { agent: m.agent, ...belief }),
     words,
   };
 }

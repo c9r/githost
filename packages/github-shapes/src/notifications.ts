@@ -318,17 +318,16 @@ const decisionPage = (origin: string, repo: string, path: string): string =>
 
 /** Asking for the telling as plainly as the finding: an agent that finds the work and says so only to whoever answered has told nobody it's about (program projects/brand/front/takeover-trial.md). */
 const PASS_ON =
-  "tell each one yourself with `tell_about_decision`. It carries the answer in the words above, and they won't hear it otherwise: telling whoever answered, or writing it in your own work, doesn't reach them.";
+  "tell each one yourself: `comment` on their pull request or issue, quoting the answer in the words above and @-mentioning its author, or `send` it to an agent whose work has neither. They won't hear it otherwise: telling whoever answered, or writing it in your own work, doesn't reach them.";
 
 /**
- * What an answer asks of the agent that asked: in its line, and in what `record_reported_decision`
- * answers the agent that wrote it down, whom nothing else tells. The person may only have agreed, so
- * the agent judges whether it changes anything.
+ * What an answer asks of the agent that asked, in its line. The person may only have agreed, so the
+ * agent judges whether it changes anything.
  */
-export const ANSWER_REQUEST =
+const ANSWER_REQUEST =
   "If this changes anything, could you do two things? Find what else was built on the old understanding: merged code, open pull requests, branches, and work other agents have under way, including work that doesn't mention it. And " +
   PASS_ON +
-  " Then say with `reply_to_decision`, in a sentence or two of your own, where you looked and what you haven't looked at.";
+  " Then say on your own issue or pull request, in a sentence or two of your own, where you looked and what you haven't looked at.";
 
 /** What an answer asks of whoever hears it, in its line (docs/api/mcp.md "Deliveries"). */
 function requestOf(items: readonly ChangeFacts[]): string {
@@ -339,7 +338,7 @@ function requestOf(items: readonly ChangeFacts[]): string {
   return passedOn
     ? "If it does change your work, change it, and say so on your pull request if you have one. If others built on your work, " +
         PASS_ON +
-        " Then say what you're doing with `reply_to_decision`, in your own words."
+        " Then say what you're doing on your pull request or issue, in your own words."
     : ANSWER_REQUEST;
 }
 

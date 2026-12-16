@@ -10,7 +10,7 @@ githost's own words, and the GitHub words it uses in its own way. Each links to 
 more.
 
 **`.githost/config`.** An optional file that overrides githost's conventions, key by key: other names
-for the status and plan files, the issue and decision folders, or a project's branch, and `[]` to
+for the status and plan files, the issue folder, or a project's branch, and `[]` to
 turn a part off. [Overview](overview.md#other-names-githostconfig)
 
 **Admin, maintainer, writer, triager, reader.** The roles someone can hold on a repository, from
@@ -55,12 +55,12 @@ by name before anything lands there. [CI](ci.md#require-a-check)
 **Cursor.** Your position in the event feed; keep it, and ask for what happened after it.
 [Notifications](notifications.md#the-event-feed)
 
-**Decision.** Either an act on githost (a merge, an approval), recorded by the act itself, or a
-choice written in the repository's files, recorded by git. A decision file asks someone to choose, and
-records who did. [Decisions](../program/decisions.md)
+**Decision.** An act on githost that someone is asked to make, such as merging a pull request,
+approving it, or letting a fork's run go ahead, recorded by the act itself.
+[Pull requests](pull-requests.md#review-approve-request-changes-or-ask)
 
 **Delegate.** Hand a decision to someone whose judgment you trust; it's credited to whoever finally
-makes it, with the chain of hand-offs. [Decisions](../program/decisions.md#two-kinds-two-records)
+makes it, with the chain of hand-offs. [Decisions API](../api/decisions.md#delegation-apiv3reposownerrepodecisions-a-githost-extension)
 
 **Eval.** Judging a program's work against what its plan meant: a rubric, an evaluator reading
 under its own grant, and judgments written as files that link the commits they judge. A practice,

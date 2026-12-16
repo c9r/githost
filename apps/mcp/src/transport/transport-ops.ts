@@ -91,7 +91,7 @@ function meterOf(rpc: RpcRequest): Meter | null {
     return { resource: "core", cost: 1, write: false, conditional: false };
   if (rpc.method !== "tools/call") return null;
   const name = rpc.params.name;
-  // Before the caller is known, so a name both kinds of caller have (`decide`) goes by either's.
+  // Before the caller is known, so a name both kinds of caller have (`record`) goes by either's.
   const write = ALL_TOOLS.some((t) => t.name === name && t.write);
   return {
     resource: "core",
