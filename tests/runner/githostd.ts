@@ -528,6 +528,10 @@ async function main(): Promise<void> {
   await check(
     "wake (the act): resumed with its conversation, then asleep again",
     async () => {
+      // The conversation it was in before the wake (Claude Code's own session id).
+      const before =
+        (await state()).sessions.find((x) => x.id === session)?.native_id ?? "";
+      must(before !== "", "the session has no native id before the wake");
       const r = await call(
         "POST",
         `${sessionsPath}/${session}/wake`,
@@ -540,10 +544,15 @@ async function main(): Promise<void> {
       await until("asleep again", 90, async () =>
         (await state()).state === "asleep" ? true : undefined,
       );
+      // A wake with nothing to say takes no turn and writes nothing: what shows it resumed is the
+      // same conversation afterwards, with the first turn's lines still in its transcript.
+      const after =
+        (await state()).sessions.find((x) => x.id === session)?.native_id ?? "";
+      must(after === before, `woke into ${after}, not ${before}`);
       const t = await transcript();
       must(
-        t.text.includes("(resumed)"),
-        "the transcript doesn't show a resume",
+        t.text.includes("done for now"),
+        "the transcript lost the first turn's lines",
       );
     },
   );
