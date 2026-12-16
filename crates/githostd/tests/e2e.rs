@@ -1130,3 +1130,42 @@ fn a_slow_clone_holds_up_no_other_agents_stop_or_credential() {
     assert_eq!(a["ok"], true, "{a}");
     assert!(r.home.join("agents/gus/slow/README.md").exists());
 }
+
+#[test]
+fn a_wake_given_its_flags_again_goes_on_in_the_copy_claude_code_makes() {
+    let fake = Fake::start();
+    fake.agent("cy", "x");
+    let r = start_runner(
+        &fake,
+        json!({ "resume_repeats_flags": true }),
+        json!({ "resumeCopy": true, "copyQuietly": true }),
+    );
+    std::fs::create_dir_all(r.home.join("agents/cy")).unwrap();
+    std::fs::write(
+        r.home.join("agents/cy/.fake-claude.json"),
+        json!({ "idleMs": 800 }).to_string(),
+    )
+    .unwrap();
+    fake.push_job(
+        json!({ "id": "c1", "kind": "start", "agent": { "login": "cy" }, "session": "s-cy-1", "transcripts": false }),
+    );
+    let a = ack_of(&fake, "c1", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    let first = a["native_id"].as_str().unwrap().to_string();
+    fake.wait_call(30, |c| {
+        c.1 == "/api/runner/sessions/s-cy-1/state" && c.2["state"] == "asleep"
+    });
+    fake.push_job(
+        json!({ "id": "c2", "kind": "wake", "agent": { "login": "cy" }, "session": "s-cy-1" }),
+    );
+    let a = ack_of(&fake, "c2", 60);
+    assert_eq!(
+        a["ok"], true,
+        "a copy made with githost's flags is the session: {a}"
+    );
+    assert_ne!(
+        a["native_id"].as_str().unwrap(),
+        first,
+        "the copy's id is followed"
+    );
+}
