@@ -5706,7 +5706,8 @@ jobs:
       expect(
         home.html.includes("Decide: Ship on Friday?") &&
           home.html.includes(
-            'href="/acceptance/dec/decisions/decisions/ship.md"',
+            // A decision's link leaves the root's decisions folder out (back-word, 08144c0c2).
+            'href="/acceptance/dec/decisions/ship.md"',
           ),
         "For you lists the open decision asking ada",
       );
