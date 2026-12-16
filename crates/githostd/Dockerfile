@@ -19,7 +19,7 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 RUN cargo build --release --locked -p githostd
 
-FROM node:24-trixie-slim
+FROM node:24-trixie-slim AS agent
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       bash build-essential ca-certificates curl git jq less openssh-client pkg-config procps \
@@ -35,9 +35,8 @@ RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
  && rm -rf /var/lib/apt/lists/* && gh --version
 # Headless Chrome for web work, from Playwright at the workspace catalog's version, with the
 # libraries it needs; browsers.ts serves it on loopback, a browser per connection (githostd starts
-# it). Playwright's protocol changes between minor versions, so a session is told this one. WebKit
-# (another ~770 MB of libraries) waits on measuring what image size costs a cold start
-# (program projects/runner/notebooks/kit.md); added here, Playwright's server serves it as is.
+# it). Playwright's protocol changes between minor versions, so a session is told this one. WebKit is
+# the `web` image's (below).
 ARG PLAYWRIGHT=1.66.0
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/githost/browsers/ms-playwright \
     GITHOSTD_BROWSERS=/opt/githost/browsers/browsers.ts \
@@ -83,3 +82,15 @@ WORKDIR /home/agent
 RUN pnpm config set --global store-dir /home/agent/.cache/pnpm/store
 # tini: githostd isn't written to be process 1, which must reap every orphan the agent leaves.
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/githost-trust-intercept", "/usr/local/bin/githostd", "container"]
+
+# The `web` image: this one and WebKit, Safari's engine, which Playwright's server gives as it gives
+# Chrome. Its libraries are ~770 MB and cost every cold start tens of seconds, so only an agent started
+# with image "web" has them (lib's agent-image.ts; program projects/runner/notebooks/kit.md).
+FROM agent AS web
+USER root
+RUN cd /opt/githost/browsers && node node_modules/playwright-core/cli.js install --with-deps webkit \
+ && rm -rf /var/lib/apt/lists/*
+USER agent
+
+# What's built without a target is everyone's.
+FROM agent

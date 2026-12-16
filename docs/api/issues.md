@@ -27,7 +27,7 @@ root's (the project tree, not directories), else the default below. The nearest 
 nothing merges. Subfolders of an issue folder use their project's schema. A file that doesn't read
 (not YAML or JSON, not a mapping, over 64 KiB) is a warning, and the next one up applies.
 
-**The default.** `text` hands it out, and committing it at `writeTo` makes it the project's own file:
+**The default.** `text` hands it out, and committing it at `write_to` makes it the project's own file:
 
 ```yaml
 $schema: https://json-schema.org/draft/2020-12/schema
@@ -85,7 +85,7 @@ type IssueSchema = {
   project: string;
   source: string;              // the file it was read from, or "default"
   text: string;                // the file's text, or the default's bytes: commit it as it is
-  writeTo: string;             // <this project's issue folder>/schema.yaml
+  write_to: string;            // <this project's issue folder>/schema.yaml
   state: { key: string; values: string[]; closed: string | null };   // the columns, in order; the last is closed
   rank: string;                // the key cards are ordered by
   parent: string; due: string; start: string;   // the keys for each

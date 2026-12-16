@@ -464,10 +464,29 @@ async function behalfOf(
     );
   return RecordWrites.writerOf(
     access.context,
-    { ...answer, paths, behalf: true },
+    { ...answer, paths: narrowed(answer.paths, paths), behalf: true },
     to,
   );
 }
+
+/**
+ * What githost may write for someone, inside what they may write themselves: a write passes the
+ * caller's own limits (a grant's, a token's or a role's paths) first, refused as they'd refuse it,
+ * then githost's. Committing for someone never reaches past their own limits.
+ */
+const narrowed = (
+  own: CanAnswer["paths"],
+  githost: CanAnswer["paths"],
+): CanAnswer["paths"] => ({
+  limited: own.limited,
+  scopes: own.scopes,
+  check: (changed, complete) => {
+    const theirs = own.limited
+      ? own.check(changed, complete)
+      : { ok: true as const };
+    return theirs.ok ? githost.check(changed, complete) : theirs;
+  },
+});
 
 /**
  * Who asks the question to be filed at `path`: one who may push it, or anyone with a role here and

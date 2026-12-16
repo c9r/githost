@@ -50,6 +50,9 @@ const REVIEWS_SHOWN = 5;
 const reviews = pulls ? openPulls.items.slice(0, REVIEWS_SHOWN) : [];
 const moreReviews = openPulls.items.length > REVIEWS_SHOWN;
 const signedIn = Astro.locals.me !== null;
+// The sidebar names the first few grants; Everyone with access (People) has the rest, so a
+// repository sixty agents work in doesn't fill the side with them.
+const ACCESS_SHOWN = 8;
 ---
 <slot />
 <section class="panel panel-pad stack" aria-labelledby="about-h">
@@ -87,7 +90,7 @@ const signedIn = Astro.locals.me !== null;
   {added.grants.length === 0 && !added.more ? <p class="muted">No one is added directly.</p> : (<>
     <p class="muted small">Added directly to {(repo.full_name ?? repo.name).split("/").pop()}:</p>
     <ul class="grants access">
-      {added.grants.map((g) => (
+      {added.grants.slice(0, ACCESS_SHOWN).map((g) => (
         <li>
           <span class="grant"><Who name={g.name} kind={g.kind} /><Badge value={g.role} plain /></span>
           {g.refs && <div class="small muted">limited to {g.refs.map((p, i) => <>{i > 0 && ", "}<span title={p}>{refLimitWords(p)}</span></>)}</div>}
@@ -95,7 +98,7 @@ const signedIn = Astro.locals.me !== null;
         </li>
       ))}
     </ul>
-    {added.more && <p class="muted small">There are more than these.</p>}
+    {(added.grants.length > ACCESS_SHOWN || added.more) && <p class="small"><a href={peoplePath(name)}>{added.grants.length > ACCESS_SHOWN ? `${added.grants.length - ACCESS_SHOWN}${added.more ? "+" : ""} more added directly` : "More added directly"}</a></p>}
   </>)}
 </section>}
 {reviews.length > 0 && (

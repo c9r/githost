@@ -141,8 +141,9 @@ describe("revoking and restoring an agent", () => {
     const again = await call(agentStub(id), "person", "POST", "/revoke");
     expect(field(again.body, "revokedAt")).toBe(revokedAt);
 
-    // The saga tells the owner's list, which still lists it, revoked.
-    expect(await listed(id)).toBeNull();
+    // The owner's list hears before the revoke answers, so a read straight after shows it revoked;
+    // it still lists it.
+    expect(typeof (await listed(id))).toBe("number");
     await runDurableObjectAlarm(agentStub(id));
     expect(typeof (await listed(id))).toBe("number");
     const page = await call(stubOf("person"), "person", "GET", "/agents");

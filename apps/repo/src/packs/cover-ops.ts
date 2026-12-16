@@ -16,7 +16,11 @@
 //    live (so the packs listed since were counted against them: no object twice) and no ref has
 //    moved away since its roots were read (so it holds nothing no ref reaches: clone-carries.md).
 //    Otherwise it's dropped, its key garbage, and the next clone asks for another.
-import type { Job, PackJobReport } from "@githost/engine/contract";
+import {
+  concatBytes,
+  type Job,
+  type PackJobReport,
+} from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -74,13 +78,15 @@ function covered(
     return undefined;
   const live = new Set(packs.map((p) => p.key));
   const gone = cover.packs.find((k) => !live.has(k));
-  if (gone !== undefined || RefsSql.movedAwaySince(sql, cover.logSeq)) {
+  const moved =
+    gone === undefined ? RefsSql.movedAwaySince(sql, cover.logSeq) : undefined;
+  if (gone !== undefined || moved !== undefined) {
     drop(
       sql,
       cover,
       gone !== undefined
         ? `a pack it was built from (${gone}) left the list`
-        : "a ref moved away from what it holds",
+        : `a ref moved away from what it holds: ${moved?.ref ?? "?"} ${moved?.how ?? "moved"}`,
       now,
     );
     return undefined;
@@ -95,14 +101,16 @@ function covered(
     wants,
     heads,
   );
-  if (stream === undefined || stream.packs.length + 1 > MAX_STREAM_PACKS)
+  if (stream === undefined || stream.packs.length + 1 > MAX_STREAM_PACKS) {
+    // Kept, and another built beside it: say why, since a busy repository that does this on every
+    // clone builds a whole-history pack each time.
+    console.info(
+      `packs: cover ${cover.key} not served: ${stream === undefined ? `the ${String(packs.length - built.size)} packs since don't stream from its heads` : `${String(stream.packs.length)} packs since it, more than a clone streams beside it`}`,
+    );
     return undefined;
+  }
   return { cover: ready, since: stream.packs };
 }
-
-/** The concatenated pack's length: one header and trailer for all, each pack's entries. */
-const concatBytes = (sizes: readonly number[]): number =>
-  12 + sizes.reduce((n, b) => n + b - 32, 0) + 20;
 
 /** A cover's concat plan: the grant, the keys, the summed count and the length. */
 async function concatOf(
@@ -386,6 +394,7 @@ function drop(
 ): void {
   PacksSql.insertGarbage(sql, cover.key, "a cover dropped: " + why, now);
   CoverSql.endCover(sql, cover.id, "dropped", why);
+  console.info(`packs: cover ${cover.key} dropped: ${why}`);
 }
 
 /**

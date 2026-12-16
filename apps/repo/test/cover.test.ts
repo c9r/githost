@@ -6,14 +6,22 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type { DurableObjectStub } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
-import type { JobRequest, PackJobReport } from "@githost/engine/contract";
+import type {
+  ConcatRequest,
+  JobRequest,
+  PackJobReport,
+} from "@githost/engine/contract";
 import type { Principal } from "@githost/lib/claims";
+import type { EnginePort } from "../src/packs/engine-port.ts";
+import { frame } from "../src/packs/packs-client.ts";
 import * as CoverOps from "../src/packs/cover-ops.ts";
 import * as CoverSql from "../src/packs/cover-sql.ts";
+import * as JobsOps from "../src/packs/jobs-ops.ts";
 import type { FetchHead } from "../src/packs/packs.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
+import { handleRepoService } from "../src/service.ts";
 import { addRepo } from "./directory.ts";
 import { listPack, type Listed } from "./fixtures/packs.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
@@ -338,7 +346,10 @@ describe("a clone's cover", () => {
           .exec("SELECT reason FROM pack_garbage WHERE key = ?", key)
           .toArray(),
       ).toEqual([
-        { reason: "a cover dropped: a ref moved away from what it holds" },
+        {
+          reason:
+            "a cover dropped: a ref moved away from what it holds: refs/heads/base forced",
+        },
       ]);
       expect(CoverSql.selectCoverBuilding(c.sql)?.jobId).not.toBe(jobId);
     });
@@ -363,6 +374,55 @@ describe("a clone's cover", () => {
       expect(CoverOps.covered(c.sql, live, [MAIN], 4)).toBeUndefined();
       expect(CoverSql.selectCoverByJob(c.sql, jobId)?.state).toBe("dropped");
     });
+  });
+
+  it("repacks beside a cover, ready or being built, without the packs it was built from", async () => {
+    for (const [repoId, ready] of [
+      [957, false],
+      [958, true],
+    ] as const) {
+      const started: JobRequest[] = [];
+      await messy(repoId, started);
+      const jobId = await inRepo(repoId, (c) => CoverOps.ask(c, Date.now()));
+      if (jobId === undefined) throw new Error("no cover");
+      const built = await inRepo(
+        repoId,
+        (c) => CoverSql.selectCoverByJob(c.sql, jobId)?.packs ?? [],
+      );
+      expect(built).toHaveLength(2);
+      if (ready) {
+        const key = await inRepo(
+          repoId,
+          (c) => CoverSql.selectCoverByJob(c.sql, jobId)?.key ?? "",
+        );
+        await finish(repoId, jobId, {
+          ok: true,
+          kind: "cover",
+          value: { key, objects: 25, bytes: 2500 },
+        });
+      }
+      // Pushes since: more packs than a clone streams, so a repack is due.
+      await inRepo(repoId, async (c) => {
+        c.storage.transactionSync(() => {
+          for (let n = 3; n <= 12; n++)
+            listPack(
+              c.sql,
+              pack(repoId, n, { bottom: [MAIN], heads: [NEXT] }),
+              n,
+            );
+          PacksSql.markWork(c.sql, "repack", 1);
+        });
+        await JobsOps.repack(c);
+      });
+      const repack = started.find((r) => r.job.kind === "repack");
+      if (repack?.job.kind !== "repack") throw new Error("no repack");
+      expect(repack.job.merge.length).toBeGreaterThan(1);
+      expect(repack.job.merge.some((k) => built.includes(k))).toBe(false);
+      await inRepo(repoId, (c) => {
+        const cover = CoverSql.selectCoverByJob(c.sql, jobId);
+        expect(cover?.state).toBe(ready ? "ready" : "running");
+      });
+    }
   });
 
   it("tells a waiting clone why when the engine couldn't build the cover", async () => {
@@ -451,5 +511,138 @@ describe("a clone's cover", () => {
     expect(await next()).toEqual({
       progress: "githost: building one pack for this repository's clones",
     });
+  });
+});
+
+const encoder = new TextEncoder();
+
+function streamOf(text: string): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    start(c) {
+      c.enqueue(encoder.encode(text));
+      c.close();
+    },
+  });
+}
+
+/** An engine whose concat answers `PACK the cover`, its requests kept in `concats`. */
+function concatOnly(concats: ConcatRequest[]): EnginePort {
+  const no = (): Promise<never> => Promise.reject(new Error("not a concat"));
+  return {
+    domain: { receivePack: no, uploadPack: no, code: no, importPack: no },
+    service: {
+      concat: (_, req) => {
+        concats.push(req);
+        return Promise.resolve(streamOf("PACK the cover"));
+      },
+    },
+  };
+}
+
+function bytesOf(chunk: unknown): Uint8Array {
+  if (!(chunk instanceof Uint8Array))
+    throw new Error("a chunk that isn't bytes");
+  return chunk;
+}
+
+/** RepoService's answer to git, read as it comes: its lines, then the pack's bytes as text. */
+function answerReader(res: Response): {
+  line: () => Promise<unknown>;
+  rest: () => Promise<string>;
+} {
+  if (res.body === null) throw new Error("no body");
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffered = "";
+  return {
+    async line() {
+      for (;;) {
+        const at = buffered.indexOf("\n");
+        if (at >= 0) {
+          const line = buffered.slice(0, at);
+          buffered = buffered.slice(at + 1);
+          const parsed: unknown = JSON.parse(line);
+          return parsed;
+        }
+        const read: { done: boolean; value?: unknown } = await reader.read();
+        if (read.done) throw new Error("the answer ended: " + buffered);
+        buffered += decoder.decode(bytesOf(read.value), { stream: true });
+      }
+    },
+    async rest() {
+      for (;;) {
+        const read: { done: boolean; value?: unknown } = await reader.read();
+        if (read.done) return buffered + decoder.decode();
+        buffered += decoder.decode(bytesOf(read.value), { stream: true });
+      }
+    },
+  };
+}
+
+/** git's POST /git/fetch to RepoService, for a full clone of `repoId`. */
+async function relayed(repoId: number, engine: EnginePort): Promise<Response> {
+  const { body } = frame(cloneHead(repoId), streamOf("the client's request"));
+  return handleRepoService(
+    new Request("https://repo/git/fetch", {
+      method: "POST",
+      headers: { authorization: "Bearer " + (await gitClaim()) },
+      body: await new Response(body).arrayBuffer(),
+    }),
+    env,
+    { engine },
+  );
+}
+
+async function building(
+  repoId: number,
+): Promise<{ jobId: string; key: string }> {
+  const cover = await inRepo(repoId, (c) =>
+    CoverSql.selectCoverBuilding(c.sql),
+  );
+  if (cover === undefined) throw new Error("no cover asked for");
+  return cover;
+}
+
+describe("RepoService, a clone with no cover ready", () => {
+  it("has the engine build it while a cover is asked for, then streams the cover once it's ready", async () => {
+    await messy(971, []);
+    const concats: ConcatRequest[] = [];
+    const engine = concatOnly(concats);
+    const uploads: unknown[] = [];
+    const withUpload: EnginePort = {
+      ...engine,
+      domain: {
+        ...engine.domain,
+        uploadPack: (_, head) => {
+          uploads.push(head);
+          return Promise.resolve({
+            kind: "whole",
+            body: streamOf("the engine's clone"),
+            forgotten: [],
+          });
+        },
+      },
+    };
+    // RepoService asks for no lines: a clone never waits on a cover (a repository pushed to faster
+    // than one is built would never be served), so the engine builds this one, as before covers.
+    const first = answerReader(await relayed(971, withUpload));
+    expect(await first.line()).toEqual({ engine: { bytes: 0, sideband: 0 } });
+    expect(await first.line()).toEqual({ pack: true });
+    expect(await first.rest()).toBe("the engine's clone");
+    expect(uploads).toHaveLength(1);
+    expect(concats).toEqual([]);
+    // The cover it asked for, built: the next clone streams it, with its length.
+    const cover = await building(971);
+    await finish(971, cover.jobId, {
+      ok: true,
+      kind: "cover",
+      value: { key: cover.key, objects: 25, bytes: 2500 },
+    });
+    const next = answerReader(await relayed(971, withUpload));
+    expect(await next.line()).toEqual({ stream: NEGOTIATED });
+    expect(await next.line()).toEqual({ pack: true, bytes: 2500 });
+    expect(await next.rest()).toBe("PACK the cover");
+    expect(concats.map((c) => c.packs)).toEqual([[cover.key]]);
+    expect(uploads).toHaveLength(1);
   });
 });

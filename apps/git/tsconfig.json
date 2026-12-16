@@ -11,5 +11,7 @@
     "allowImportingTsExtensions": true,
     "resolveJsonModule": true
   },
-  "include": ["src", "test"]
+  "include": ["src", "test"],
+  // Node's, typed by test/node/tsconfig.json.
+  "exclude": ["test/node"]
 }

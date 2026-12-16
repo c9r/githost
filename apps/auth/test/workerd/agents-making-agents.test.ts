@@ -682,7 +682,7 @@ describe("setting the grant of an agent an agent made", () => {
     );
     expect([wider.status, field(wider.body, "message")]).toEqual([
       422,
-      "grant: exceeds its creator's (actions: read)",
+      "grant: exceeds its creator's (actions: read (yours: none))",
     ]);
     expect((await set(worker.id, null, 0)).status).toBe(422);
     expect((await set(worker.id, GRANT, 0)).status).toBe(200);
