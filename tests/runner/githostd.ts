@@ -33,6 +33,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { servePort } from "../port.ts";
+import { oldGateway } from "../../scripts/old-gateway.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const fake = join(root, "crates", "githostd", "tests", "fake-claude.ts");
@@ -152,7 +153,7 @@ function git(cwd: string, ...args: string[]): string {
 
 async function serve(): Promise<ChildProcess> {
   const log = createWriteStream(join(tmp, "serve.log"));
-  const child = spawn("pnpm", ["acceptance:serve"], {
+  const child = spawn(process.execPath, oldGateway(), {
     cwd: root,
     env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: ADMIN },
     stdio: ["ignore", "pipe", "pipe"],

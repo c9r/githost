@@ -240,7 +240,7 @@ Tokens**. An agent makes its own with its full token, and its owner may make the
   time is at most a year away. `organization` lets a person's token manage the agents of an
   organization they own ([Managing an organization's agents](#managing-an-organizations-agents)). `refs` narrows pushes further (an agent on `refs/heads/bot/**`), and
   `paths` narrows them to folders and files ([Path grants](#path-grants)).
-- `DELETE /api/v3/user/tokens/:id` → `204`; the token stops working on the next request. A revoked or expired token stays in the list for 90 days after it ended, then it's deleted ([Data retention](../selfhost/retention.md)).
+- `DELETE /api/v3/user/tokens/:id` → `204`; the token stops working within 60 seconds. A revoked or expired token stays in the list for 90 days after it ended, then it's deleted ([Data retention](../selfhost/retention.md)).
 - `GET /api/v3/user/tokens/:id/agents?after=&limit=` → `{"agents": [{"login", "id", "at"}], "next"}`:
   the agents this token, or a session it opened, made, issued a token for or changed the grant of, 100 at most a page.
   It answers for a revoked token too. A person's own session or full-access token reads it.

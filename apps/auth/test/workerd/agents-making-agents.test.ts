@@ -586,14 +586,63 @@ describe("the budget an agent is made with", () => {
       budget: 5_000_000,
       allotted: 2_000_000,
     });
-    for (const [budget, said] of [
-      [null, "what it has left ($3.00)"],
-      [4_000_000, "more than this agent has left ($3.00)"],
-    ] as const) {
-      const answer = await makes(maker, body("more", READ, budget));
-      expect(answer.status).toBe(422);
-      expect(String(field(answer.body, "message"))).toContain(said);
-    }
+    const more = await makes(maker, body("more", READ, 4_000_000));
+    expect(more.status).toBe(422);
+    expect(String(field(more.body, "message"))).toContain("at most $3.00 now");
+  });
+
+  it("with no number, spends from its maker's, which may make it so or not", async () => {
+    await world();
+    const maker = await lead(GRANT, 5_000_000);
+    const worker = madeOf(await makes(maker, body("worker", READ)));
+    expect(await stateOf(worker.id)).toMatchObject({ budget: null });
+    expect(await stateOf(maker.id)).toMatchObject({
+      budget: 5_000_000,
+      allotted: 0,
+    });
+    // And one it makes, from the same one at once.
+    const helper = madeOf(await makes(worker, body("helper", READ)));
+    for (const { id } of [worker, helper])
+      expect(await within(id, (c) => LedgerSql.from(c))).toBe(maker.id);
+    // One it gives a share, out of the budget it spends from itself.
+    const shared = madeOf(await makes(worker, body("shared", READ, 1_000_000)));
+    expect(await stateOf(shared.id)).toMatchObject({ budget: 1_000_000 });
+    expect(await stateOf(maker.id)).toMatchObject({ allotted: 1_000_000 });
+  });
+
+  it("takes back the share of one that couldn't be made", async () => {
+    await world();
+    const maker = await lead(GRANT, 5_000_000);
+    const id = 1_099_511_799_000;
+    await within(maker.id, (c) =>
+      c.storage.transactionSync(() => {
+        LedgerSql.append(
+          c,
+          Ledger.moneyEntry({
+            id: "open:" + String(id),
+            kind: "open",
+            at: Date.now(),
+            microUsd: -2_000_000,
+            agentId: id,
+            otherId: id,
+            byId: maker.id,
+          }),
+        );
+        BudgetMoneyOps.unshareMaking(c, id, Date.now());
+        // Twice, as a retry would: it comes back once.
+        BudgetMoneyOps.unshareMaking(c, id, Date.now());
+        // And one that never was given any changes nothing.
+        BudgetMoneyOps.unshareMaking(c, id + 1, Date.now());
+      }),
+    );
+    expect(await stateOf(maker.id)).toMatchObject({ allotted: 2_000_000 });
+    for (let i = 0; i < 4; i++)
+      if (!(await runDurableObjectAlarm(stub(maker.id)))) break;
+    expect(await stateOf(maker.id)).toMatchObject({
+      budget: 5_000_000,
+      spent: 0,
+      allotted: 0,
+    });
   });
 
   it("a half-made agent is finished with the same budget, allotted once, and refused with another", async () => {
