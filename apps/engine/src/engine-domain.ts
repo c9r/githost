@@ -793,7 +793,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
    * prefix; the engine checks both again (code.rs), from the `write` this passes and no other code
    * call carries.
    */
-  private writing(
+  private async writing(
     v: Verified,
     action: "merge" | "make",
     own: Record<string, unknown>,
@@ -1064,21 +1064,6 @@ export class EngineDomain extends DurableObject<EngineEnv> {
                     };
     const kv = this.ctx.storage.kv;
     // A start repeated (repo's lost answer): the job runs once, and is answered the same.
-    if (kv.get<JobRecord>(jobKey(jobId)) === undefined) {
-      const now = Date.now();
-      const record: JobRecord = {
-        jobId,
-        repo: v.claim.repo,
-        kind: job.kind,
-        startedAt: now,
-        launched: false,
-        polls: 0,
-        due: now + LAUNCH_MS,
-      };
-      kv.put(jobKey(jobId), record);
-      await this.armAt(record.due);
-      this.ctx.waitUntil(this.launch(v, record, headers, native));
-    }
     // The forget list is retired when the job runs, after this answer: nothing is confirmed yet.
     return Response.json(
       { job_id: jobId, forgotten: [] } satisfies JobAccepted,
@@ -1284,12 +1269,6 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       });
       return;
     }
-    await this.endJob(
-      record,
-      collected.status >= 200 && collected.status < 300
-        ? jobResult(record.kind, collected.answer)
-        : { ok: false, error: errorOf(collected.answer, collected.status) },
-    );
   }
 
   /**

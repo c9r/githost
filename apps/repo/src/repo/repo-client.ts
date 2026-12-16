@@ -144,8 +144,7 @@ async function forgetRoles(
   await callRepo(access, repoId, "POST", "/roles/forget");
 }
 
-/** `GET /agent-work/:agentId` (S(repo, agent-work)): the merges it set to happen by themselves there, and its unfinished runs. */
-async function agentWorkOf(
+async function stopAgent(
   access: CollabAccess,
   repoId: number,
   agentId: number,

@@ -393,4 +393,5 @@ export {
   parseReceiveStart,
   parseRefsRequest,
   repoName,
+  termsOf,
 };

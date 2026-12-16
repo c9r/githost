@@ -7,6 +7,7 @@
 // - await can() (view, edit, remove, transfer): one Tenant call; requests and the alarm may run
 //   meanwhile. After: the transaction re-reads the row and refuses a deleting repository.
 // - await tenant.reserve (transfer): the same; the transaction re-checks owner and generation.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import * as AuditActor from "../audit/audit-actor.ts";
 import * as AuditActs from "../audit/audit-acts.ts";
 import type * as Forks from "../forks/forks.ts";

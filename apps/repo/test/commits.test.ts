@@ -53,7 +53,7 @@ function world(
   const strangers = new Set<string>();
   const engine: Engine.Port = {
     ...noEngine,
-    code<T>(_granted: Granted, action: CodeAction, params: Engine.Params) {
+    code<T>(granted: Granted, action: CodeAction, params: Engine.Params) {
       if (action === "reach") {
         const oid = String(params["oid"]);
         const found: CodeActions["reach"]["answer"] = {
