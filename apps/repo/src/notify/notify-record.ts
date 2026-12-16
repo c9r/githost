@@ -241,7 +241,8 @@ function record(
   event: Events.Val,
   outbox: Notify.Outbox,
 ): void {
-  if (!NotifyRecipients.notifies(event.type)) return;
+  const told = toldOf(event);
+  if (!NotifyRecipients.notifies(event.type, told.length)) return;
   const rest = event.teamMentions?.rest ?? null;
   if (rest !== null)
     enqueueTeamPage(context.sql, {
@@ -282,6 +283,7 @@ function deliver(
   const row = IssuesSql.selectRow(sql, number);
   if (row === undefined) return;
   const named = namedOf(event);
+  const told = toldOf(event);
   const recipients = NotifyRecipients.recipients({
     type: event.type,
     actorId: event.actor?.accountId ?? null,
@@ -290,7 +292,7 @@ function deliver(
     mentions: mentionsOf(event),
     teamMentions,
     named,
-    told: toldOf(event),
+    told,
   });
   const isPull = row.isPull !== 0;
   const base: Inbox.Delivery = {
