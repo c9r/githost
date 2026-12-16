@@ -2754,9 +2754,9 @@ const CI: readonly Row[] = [
     check:
       "a runner credential that fails to verify counts against the caller's IP limit (limitIp); 429 past it.",
     system: "apps/api/src/runner/runner-protocol.ts:124",
-    anchor: "return (await chargeVerify(call.env.AnonLimiter, ip))",
+    anchor: "return (await chargeVerify(call.env.VerifyLimiter, ip))",
     status: "same",
-    how: "[G-ci-62] A runner credential that doesn't verify charges the address's verify key on AnonLimiter; past it, 429.",
+    how: "[G-ci-62] A runner credential that doesn't verify charges the address's verify key on VerifyLimiter; past it, 429.",
     owner: "plat-mainfix",
   },
   {
