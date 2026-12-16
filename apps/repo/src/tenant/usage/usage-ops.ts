@@ -53,7 +53,7 @@ const MONTHS = [
   "December",
 ];
 
-/** A repository the refusal may name: its full name now (the directory's) and its stored bytes. */
+/** A repository the refusal may name: its name now, under the account the refusal names, and its stored bytes. */
 interface LargestRepo {
   readonly name: string;
   readonly bytes: number;

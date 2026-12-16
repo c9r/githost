@@ -506,7 +506,7 @@ async function main(system: System): Promise<void> {
         /would add .* past 330 kB, where the Free plan \(300 kB\) refuses new storage/.test(
           big.stderr,
         ) &&
-          /largest: .*\/s /.test(big.stderr) &&
+          /\(largest: s \d+ kB; a deleted one counts/.test(big.stderr) &&
           big.stderr.includes(PAGE),
         `the refusal's words: ${big.stderr}`,
       );
