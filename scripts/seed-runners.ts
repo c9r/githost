@@ -214,14 +214,36 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
   const scoutDir = "/srv/githostd/agents/scout";
 
   // builder-7: stopped, started again in its role, and renewed.
-  const ended = await start(a.builder, {
-    goal,
-    message: "Start with the failing lookups in the issue.",
-  });
-  await answer(ended, {
-    native_id: "4c1d0e8a-0b7f-4a52-9a43-1e7f5c2b9d10",
-    workdir: builderDir,
-  });
+  const endedBegan = Date.now();
+  const first = "Start with the failing lookups in the issue.";
+  const ended = await start(a.builder, { goal, message: first });
+  const endedNative = "4c1d0e8a-0b7f-4a52-9a43-1e7f5c2b9d10";
+  await answer(ended, { native_id: endedNative, workdir: builderDir });
+  // A few minutes' work before ines stops it, so the stopped session has an account of its own.
+  const e = transcript(endedNative, builderDir);
+  const eAt = into(endedBegan, 4);
+  e.heard(eAt(4), first);
+  e.ran(
+    eAt(3.5),
+    "Bash",
+    {
+      command: "gh issue view 6 --repo geo/atlas",
+      description: "Read the issue",
+    },
+    "title:\tDiacritics break lookups\nstate:\tOPEN",
+  );
+  e.said(
+    eAt(3),
+    "Zürich misses and Zurich finds the place, so the query isn't folded before the lookup. I'll find where the fallback folds.",
+  );
+  e.ran(
+    eAt(2),
+    "Bash",
+    { command: "rg -n 'fold' atlas/src", description: "Find the fold" },
+    "atlas/src/lookup.ts:41:  return index.get(fold(q)) ?? null;",
+  );
+  await asRunner("PUT", `/sessions/${ended}/transcript?offset=0`, e.take());
+  await after(eAt(2));
   await call("POST", `${users(a.builder)}/sessions/${ended}/stop`, a.person);
   await answer(ended, { kept: [] });
   await settled(a.builder);

@@ -698,7 +698,7 @@ export function shots(s: Seed): Shot[] {
     {
       id: "agent-session-start",
       title: "Start a session (the form)",
-      path: "/agents/ines/old-indexer?tab=sessions&start=1",
+      path: "/agents/ines/auditor?tab=sessions&start=1",
     },
     {
       id: "agent-session-stop",
