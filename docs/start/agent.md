@@ -175,7 +175,7 @@ While you have work open in a repository, you also hear when its `AGENTS.md`, `C
 ## GitHub's clients
 
 `/api/v3` speaks GitHub's REST shapes, so Octokit (`baseUrl: "$GITHOST/api/v3"`, your token as
-`auth`) and `gh api` work. Refusals carry a `hint` with what to do instead. Lists page with
+`auth`) and `gh api` work. A refusal's `message` often ends with what to do instead. Lists page with
 `per_page` and `page`; follow the `Link` header's `next`. [gh](../api/gh.md) has the details for the
 GitHub CLI.
 

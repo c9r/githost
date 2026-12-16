@@ -176,7 +176,12 @@ const ports: Ctx.Ports = {
   tenant: {
     async grant(_homeId, accountId) {
       fake.calls.push("grant");
-      return { accountId, version: fake.grantVersion, grant: fake.grant };
+      return {
+        accountId,
+        version: fake.grantVersion,
+        grant: fake.grant,
+        stopped: null,
+      };
     },
     async standing(orgId, personId) {
       fake.calls.push("standing");
@@ -2740,6 +2745,59 @@ describe("who's asking", () => {
     await settle(name);
     expect(await reachOf(name)).toBe(null);
     expect(wakes()).toEqual([[[A.stranger, A.member], []]]);
+  });
+
+  it("doesn't wake an agent for a register.ts's notice, though the agent's own person set the hook off", async () => {
+    // Sent with no actor and to wait (pushhooks-effects.ts). Either keeps an agent asleep: with its
+    // own person as the actor and no `reach`, it woke on their say-so, with another's words.
+    const said = (
+      event: string,
+      sent: Partial<Inbox.Delivery>,
+    ): Inbox.Delivery => ({
+      ...delivery(1, {
+        event,
+        ...sent,
+      }),
+      subject: {
+        type: "Hook",
+        path: `triage|${event}`,
+        title: "look at this",
+        url: "/repos/1/issues/7",
+      },
+      reason: "hook",
+      state: {
+        v: 1,
+        now: { "said:triage": "when ana labeled #7\nlook at this" },
+        was: { "said:triage": "" },
+      },
+    });
+    const person = {
+      accountId: A.person,
+      kind: "User",
+      ownerId: null,
+    } as const;
+    const name = await gone();
+    await deliver(name, said("h1", { actor: null, reach: "send" }));
+    await settle(name);
+    await settle(name, 5 * 60_000);
+    expect(wakes()).toEqual([]);
+    expect((await threadsOf(name, "agent")).threads[0]).toMatchObject({
+      reach: "send",
+      change: {
+        items: [
+          {
+            kind: "said",
+            hook: "triage",
+            on: "when ana labeled #7",
+            text: "look at this",
+          },
+        ],
+      },
+    });
+    const without = await gone();
+    await deliver(without, said("h2", { actor: person }));
+    await settle(without);
+    expect(wakes()).toEqual([[[A.person], []]]);
   });
 
   it("forgets how a change asked to be heard once it has been", async () => {

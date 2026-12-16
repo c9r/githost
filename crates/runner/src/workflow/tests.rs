@@ -189,8 +189,12 @@ fn errors_name_file_and_line() {
 
 #[test]
 fn unsupported_and_ignored() {
-    let w = ok("on: push\njobs:\n  a:\n    runs-on: x\n    container: node:20\n    steps: [{run: x}]\n  b:\n    uses: ./.github/workflows/other.yml\n");
-    assert!(w.jobs[0].unsupported.as_ref().unwrap().contains("container"));
+    let w = ok("on: push\njobs:\n  a:\n    runs-on: x\n    container: node:20\n    services:\n      db: {image: 'postgres:${{ matrix.v }}', ports: [5432]}\n    steps: [{run: x}]\n  b:\n    uses: ./.github/workflows/other.yml\n");
+    assert_eq!(w.jobs[0].unsupported, None);
+    assert_eq!(w.jobs[0].container, Some(json!("node:20")));
+    assert_eq!(w.jobs[0].services, [("db".to_string(), json!({"image": "postgres:${{ matrix.v }}", "ports": [5432]}))]);
+    let e = errs("on: push\njobs:\n  a:\n    runs-on: x\n    services: {db: {ports: 5432, img: x}}\n    steps: [{run: x}]\n");
+    assert!(e.contains("ports must be a list") && e.contains("unknown key jobs.a.services.db.img") && e.contains("needs an image"), "{e}");
     assert!(w.jobs[1].unsupported.as_ref().unwrap().contains("reusable"));
     let w = ok("on: push\npermissions: read-all\nconcurrency: x\njobs:\n  a:\n    runs-on: x\n    environment: prod\n    concurrency: y\n    steps: [{uses: actions/setup-node@v4}]\n");
     assert_eq!(w.jobs[0].ignored, vec!["environment".to_string()]);

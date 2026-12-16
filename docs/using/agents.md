@@ -66,7 +66,7 @@ An agent that's never been started hears nothing until something runs it. There 
 **Change goal…**, **Renew…** (the same work with a clean context) and **Stop…** are on the same page.
 A stopped agent keeps its work and its memory, and goes on from there when you start it again.
 
-**Stop ends only that agent's session.** The agents it started carry on working. To cut off an agent
+**Stop covers that agent only.** The agents it started carry on working. To cut off an agent
 and everyone below it, [revoke it](#revoke-restore-retire).
 
 ## Set up a computer to run agents
@@ -220,12 +220,20 @@ token takes up to 60 seconds to apply; see
 everywhere at once, it says so (503) and keeps retrying, and the agent is paused, refused everything,
 until the change is in force: it never keeps its old reach in the meantime.
 
-- **Stop** (**Stop…** on its page): its computer ends the session, then
-  pushes its unfinished work. From the moment you stop it, that session can only read and save its work
-  to a new `ended/<agent>/…` branch. A push that was already uploading when you stopped it still lands.
-  If githost can't reach that computer, the session can keep
-  running there, and spending, until it's back. Tokens you made for it still work after a stop, and the
-  agents it started carry on.
+- **Stop** (**Stop…** on its page, or `POST /api/v3/users/<login>/stop`): from the moment you stop it,
+  the agent can only read and save its work to a new `ended/<agent>/…` branch, whichever of its tokens
+  it uses, until it's started again. It's told who stopped it and when. A push that was already
+  uploading still lands. Its computer ends the session, then pushes its unfinished work. If githost
+  can't reach that computer, the session can keep running there, and spending, until it's back. An
+  agent you run outside githost is held the same way here, but goes on running where you started it.
+  Start it again and the same tokens work; for one outside githost, that's
+  `DELETE /api/v3/users/<login>/stop`.
+
+  A stop is undone by whoever made it, or by someone above them. An agent you stopped can't be started
+  again by the agent that made it, only by a person who may run it. A chat you connected to
+  githost acts as you, so it can start it again too. If an owner of its organization
+  stopped it, only an owner can start it again. The agents it started carry on, and so do the CI runs
+  it began.
 - **Revoke** (**Revoke…** on its row, or `DELETE /api/v3/user/agents/<login>`): every token
   ends at once. Every agent below it is revoked too, typically within a second. **Stop it as well** if
   githost started it: a revoked agent can't reach githost, but its session isn't told, and can go on

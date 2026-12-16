@@ -233,7 +233,9 @@ fn entry_at(commit: &gix::Commit<'_>, path: &str) -> Res<EntryId> {
 
 /// History, optionally limited to a path, newest first by commit time.
 ///
-/// `{start: [oid], path?, limit?, skip?, cursor?, maxScan?}` → `{commits, next, scanned}`.
+/// `{start: [oid], hide?: [oid], path?, limit?, skip?, cursor?, maxScan?}` → `{commits, next, scanned}`.
+/// With `hide`, only commits those don't reach: what moving a branch from one to the other brought.
+/// More of them than `maxScan` answers none, with `next` "" (no cursor goes on from it).
 /// With a path, a commit is listed if the path's entry differs from every parent's; when it
 /// matches some parent's (TREESAME), only that parent is followed (git's default history
 /// simplification). At most `maxScan` commits are walked per request; `next` is an opaque
@@ -251,13 +253,28 @@ fn history(g: &gix::Repository, o: &Value) -> Res<Value> {
         Some(_) => return Ok(json!({"commits": [], "next": null, "scanned": 0})),
         None => api::oids(o, "start")?,
     };
+    // `hide`: only commits these don't reach, so a landing's own (old..new).
+    let inside: Option<HashSet<ObjectId>> = match o.get("hide") {
+        None | Some(Value::Null) => None,
+        Some(_) => {
+            let mut s = HashSet::new();
+            for info in g.rev_walk(start.iter().copied()).with_hidden(api::oids(o, "hide")?).all()? {
+                if s.len() >= max_scan {
+                    return Ok(json!({"commits": [], "next": "", "scanned": s.len(), "skipped": skip}));
+                }
+                s.insert(info?.id);
+            }
+            Some(s)
+        }
+    };
+    let walks = |id: &ObjectId| inside.as_ref().is_none_or(|s| s.contains(id));
     // Newest first; equal times leave in the order they were queued (git's commit_list_insert_by_date).
     let mut queue: BinaryHeap<(i64, Reverse<u64>, ObjectId)> = BinaryHeap::new();
     let mut seq = 0u64;
     let mut seen: HashSet<ObjectId> = HashSet::new();
     let mut entries: HashMap<ObjectId, EntryId> = HashMap::new();
     for id in start {
-        if seen.insert(id) {
+        if walks(&id) && seen.insert(id) {
             let c = g.find_commit(id)?;
             queue.push((commit_time(&c), Reverse(seq), id));
             seq += 1;
@@ -306,7 +323,7 @@ fn history(g: &gix::Repository, o: &Value) -> Res<Value> {
             }
         };
         for p in follow {
-            if seen.insert(p) {
+            if walks(&p) && seen.insert(p) {
                 let pc = g.find_commit(p)?;
                 queue.push((commit_time(&pc), Reverse(seq), p));
                 seq += 1;
@@ -1577,6 +1594,38 @@ mod tests {
         assert_eq!(rows["x.txt"], logged.trim());
         let logged_y = r.git(&["log", "-1", "--format=%H", "--", "y.txt"]);
         assert_eq!(rows["y.txt"], logged_y.trim());
+    }
+
+    /// `hide`: a landing's own commits, through a merge, without what the branch already had; and no
+    /// answer rather than a part of one when there are more than the walk's cap.
+    #[test]
+    fn history_hides_what_the_old_tip_reaches() {
+        let r = crate::merge::tests::Repo::new("history-hide");
+        r.commit("x.txt", "0", "base");
+        let old = r.commit("x.txt", "1", "main x");
+        r.git(&["checkout", "-q", "-b", "side", "HEAD~1"]);
+        r.commit("y.txt", "side", "side y");
+        let side_x = r.commit("x.txt", "1", "side x, the same");
+        let side_x2 = r.commit("x.txt", "2", "side x again");
+        r.git(&["checkout", "-q", "main"]);
+        // Both sides changed x.txt: the merge takes the side's.
+        r.git(&["merge", "-q", "--no-ff", "--no-edit", "-X", "theirs", "side"]);
+        let new = r.head();
+        let g = r.open();
+        let ask = |more: Value| {
+            let mut o = json!({"start": [new.to_string()], "path": "x.txt"});
+            o.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            let v = history(&g, &o).unwrap();
+            let oids: Vec<String> = v["commits"].as_array().unwrap().iter().map(|c| c["oid"].as_str().unwrap().to_owned()).collect();
+            (oids, v["next"].clone())
+        };
+        let hide = json!([old.to_string()]);
+        let (got, next) = ask(json!({"hide": hide}));
+        assert_eq!((got, next), (vec![side_x2.to_string(), side_x.to_string()], Value::Null));
+        let (all, _) = ask(json!({}));
+        assert!(all.len() > 2, "{all:?}");
+        let (none, next) = ask(json!({"hide": hide, "maxScan": 2}));
+        assert_eq!((none.len(), next), (0, json!("")));
     }
 
     #[test]
