@@ -125,7 +125,7 @@ function answer(
       history === undefined
         ? { ...base, mode: "page", next: null, truncated: false }
         : { ...base, mode: "diff", history },
-  } as CodeRecordAnswer;
+  };
 }
 
 interface World {
@@ -279,15 +279,12 @@ async function raised(
         .exec<{ body: string }>("SELECT event AS body FROM replication_out")
         .toArray()
         .map((r) => r.body),
-      events: events.map(
-        ({ event, standing }) =>
-          (event satisfies Events.Def) && [
-            event.type,
-            event.actor?.accountId ?? null,
-            standing,
-            aboutOf(event),
-          ],
-      ),
+      events: events.map(({ event, by }) => [
+        event.type,
+        event.actor?.accountId ?? null,
+        EventsSql.standingOf(sql, by),
+        aboutOf(event),
+      ]),
       payloads: events.map(({ event }) => event.payload),
     };
   });

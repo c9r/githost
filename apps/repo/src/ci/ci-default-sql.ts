@@ -47,6 +47,9 @@ interface Unread {
   readonly commit: string | null;
   /** Whose its new schedules are; null for a job, or when nobody knows. */
   readonly by: Repo.Actor | null;
+  /** Whom a required review counted `by` as, at their push; null, itself. */
+  /** Its act; Acts.NOBODY where `by` is null. */
+  readonly act: Acts.Id;
 }
 
 /** What to read next of `ref`, the default branch; undefined when it's all read. */
@@ -79,8 +82,13 @@ function unread(sql: SqlStorage, ref: string): Unread | undefined {
       by: Acts.actorOf(ActsSql.select(sql, s.startAct)),
     };
   const first = sql
-    .exec<{ seq: number; by: number | null; owner: number | null }>(
-      "SELECT seq, agent_id AS by, agent_owner_id AS owner FROM ref_log WHERE ref = ? AND seq > ? ORDER BY seq LIMIT 1",
+    .exec<{
+      seq: number;
+      by: number | null;
+      owner: number | null;
+    }>(
+      "SELECT seq, agent_id AS by, agent_owner_id AS owner FROM ref_log " +
+        "WHERE ref = ? AND seq > ? ORDER BY seq LIMIT 1",
       ref,
       s.readTo,
     )
@@ -106,10 +114,8 @@ function unread(sql: SqlStorage, ref: string): Unread | undefined {
   return {
     seq: last.seq,
     commit: at(last.oid),
-    by:
-      first.by === null || first.by === JOB_ID
-        ? null
-        : { accountId: first.by, ownerId: first.owner },
+    act: by === null ? Acts.NOBODY : last.act,
+    by,
   };
 }
 
@@ -200,6 +206,8 @@ interface ScheduleVal extends Schedule {
   readonly path: string;
   /** Null for one nobody can answer for: it never has a next run. */
   readonly actor: Repo.Actor | null;
+  /** The push that set it (Acts.NOBODY where `actor` is null): its runs are that act's. */
+  readonly act: Acts.Id;
   readonly nextAt: number | null;
 }
 
@@ -209,11 +217,13 @@ type ScheduleRow = {
   readonly timezone: string;
   readonly actorId: number | null;
   readonly actorOwnerId: number | null;
+  readonly act: number;
   readonly nextAt: number | null;
 };
 
 const COLUMNS =
-  "path, cron, timezone, actor_id AS actorId, actor_owner_id AS actorOwnerId, next_at AS nextAt";
+  "path, cron, timezone, actor_id AS actorId, actor_owner_id AS actorOwnerId, " +
+  "act, next_at AS nextAt";
 
 const fromRow = (r: ScheduleRow): ScheduleVal => ({
   path: r.path,
@@ -223,6 +233,7 @@ const fromRow = (r: ScheduleRow): ScheduleVal => ({
     r.actorId === null
       ? null
       : { accountId: r.actorId, ownerId: r.actorOwnerId },
+  act: r.act,
   nextAt: r.nextAt,
 });
 
@@ -267,13 +278,15 @@ function nextDue(sql: SqlStorage): number | null {
 
 function insertSchedule(sql: SqlStorage, s: ScheduleVal): void {
   sql.exec(
-    "INSERT INTO ci_schedules (path, cron, timezone, actor_id, actor_owner_id, next_at) VALUES (?, ?, ?, ?, ?, ?)",
+    "INSERT INTO ci_schedules (path, cron, timezone, actor_id, actor_owner_id, next_at, act) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?)",
     s.path,
     s.cron,
     s.timezone ?? "",
     s.actor?.accountId ?? null,
     s.actor?.ownerId ?? null,
     s.nextAt,
+    s.act,
   );
 }
 

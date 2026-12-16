@@ -292,6 +292,26 @@ async function factsOf(
     return noGrant();
   if (subject.kind === "user" && subject.accountId === repo.ownerId)
     return { ...base, role: "admin", reach: null, grant: null, latest: null };
+  // A deleted repository is unlisted at its Tenant, its grants waiting there for a restore, so the
+  // Tenant has no role to answer for it: its owner's people reach it, as admin, to restore it or
+  // delete it for good. That's the account that pays for it (a person whose agent owns it), or an
+  // owner of the organization that does (one call). Nobody else.
+  if (repo.state === "deleted") {
+    const owner =
+      subject.kind === "user" &&
+      (subject.accountId === repo.tenantId ||
+        (await access.context.ports.tenant.owns(
+          repo.tenantId,
+          subject.accountId,
+        )));
+    return {
+      ...base,
+      role: owner ? "admin" : null,
+      reach: null,
+      grant: null,
+      latest: null,
+    };
+  }
   // Only allowed, not the role (allows()): the floor already gives what the action needs, and the
   // action checks no ref, so the owner's Tenant can't change the yes (a role here is the higher of
   // its answer and the floor, and its refs, paths and teams only narrow ref writes): it isn't

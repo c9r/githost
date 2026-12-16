@@ -210,6 +210,17 @@ interface EventDef {
   readonly teamMentions?: Notify.TeamMentions | undefined;
 }
 
+/** Whose act an event was, for what it sets off: a workflow, a register.ts's hooks. */
+interface EventBy {
+  /** The act's row (acts.ts): Acts.NOBODY for work done for no one. */
+  readonly act: Acts.Id;
+  /**
+   * What it's about isn't the actor's: a fork's code, a commit someone else brought, words from
+   * another repository. A hook hears it as a stranger's, whoever the actor is.
+   */
+  readonly foreign?: boolean | undefined;
+}
+
 /**
  * Whose act an event was, as they stood when they did it, for register.ts's hooks: `writer`, someone
  * who could write here; `stranger`, someone who couldn't, whom a hook hears only when it says so;
