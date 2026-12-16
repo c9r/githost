@@ -80,6 +80,11 @@ const page = read.transcript;
 // The line each act follows, where the first page reaches it (the island places the rest).
 const lineOf = new Map<string, number>();
 if (offset === 0) for (const [n, as] of anchor(parse(page.text).rows, acts)) for (const a of as) lineOf.set(a.key, n);
+// The top says what it did last where people read, and, asleep, that it's done for now and what
+// wakes it: a person watching only this page read "Asleep" as stuck when the agent had answered
+// them on the issue (agent-programs' staffing trial; design-head).
+const latest = acts.at(-1);
+const asleep = state === "asleep";
 const title = s.goal !== null ? goalWords(s.goal) : (s.message?.split("\n")[0] ?? "Session");
 const goalHref = s.goal === null ? null : "number" in s.goal ? issuePath(s.goal.repo, s.goal.number) : issueFilePath(s.goal.repo, s.goal.path);
 const note = flash(Astro.url);
@@ -103,6 +108,12 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
         )}
         <Fragment slot="description"><a href={agentPath(name)}>{name.slice(name.indexOf("/") + 1)}</a>'s session on {runner ?? <span class="mono">{s.runner.slice(0, 8)}</span>}</Fragment>
       </PageHeader>
+      {(asleep || latest !== undefined) && (
+        <p class="ss-latest ink-links">
+          {asleep && <span>Asleep: nothing for it to do now. A comment, a message or an assignment wakes it.</span>}
+          {latest !== undefined && <span>{asleep ? "Last" : "Latest"}, it {latest.verb} <a href={latest.href}>{latest.what}{latest.code !== undefined && <> <span class="mono">{latest.code}</span></>}</a> <Time at={latest.at} />{latest.said !== undefined && <>: <q>{latest.said}</q></>}</span>}
+        </p>
+      )}
       {state === "unheard" && (
         <Flash variant="danger" title="Unreachable.">
           It's running, but nothing has taken its messages{s.unheardSince !== null ? <> since <Time at={s.unheardSince} /></> : null}, so it doesn't hear its goal or anyone writing to it. Its githost plugin is usually missing or has stopped. Renewing starts a fresh session with it.
@@ -150,7 +161,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
           {acts.map((a) => (
             <li class="ss-act">
               <span class="disc tone-done" aria-hidden="true"><Icon name={a.icon} size={14} /></span>
-              <span class="ss-act-what">{a.verb} <a href={a.href}>{a.what}{a.code !== undefined && <> <span class="mono">{a.code}</span></>}</a></span>
+              <span class="ss-act-what">{a.verb} <a href={a.href}>{a.what}{a.code !== undefined && <> <span class="mono">{a.code}</span></>}</a>{a.said !== undefined && <span class="ss-said">“{a.said}”</span>}</span>
               <span class="ss-act-meta"><a class="ss-act-line" href={`#${a.code !== undefined ? `c-${a.code}` : `act-${a.key}`}`}>{lineOf.has(a.key) ? `after line ${lineOf.get(a.key)}` : "in the transcript"}</a> <span class="ss-act-when"><Time at={a.at} /></span></span>
             </li>
           ))}
@@ -241,7 +252,11 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
   .tx-thought .tx-text { margin-top: var(--space-1); font-size: var(--text-sm); color: var(--fg-muted); }
   .tx-note .tx-text { font-size: var(--text-meta); color: var(--fg-muted); font-style: italic; }
   /* An act: the record's event, where it happened in the conversation. */
-  .tx-act .tx-body { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
+  .tx-act .tx-body { display: flex; align-items: flex-start; gap: var(--space-2); font-size: var(--text-sm); }
+  .ss-latest { margin: 0; display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-body); color: var(--fg-muted); }
+  .ss-latest q { color: var(--fg-default); }
+  /* What it said there, quoted under the act: an answer reads as one, not as a bare "commented". */
+  .tx-said, .ss-said { display: block; margin-top: 2px; color: var(--fg-muted); font-weight: var(--fw-normal); overflow-wrap: anywhere; }
   .tx-act .disc { flex: none; }
   .tx-act a { color: var(--fg-default); font-weight: var(--fw-medium); text-decoration: underline; text-decoration-color: var(--border-default); }
   .tx-act a:hover { color: var(--fg-accent); text-decoration-color: currentColor; }

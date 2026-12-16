@@ -115,11 +115,17 @@ class RunnerQueueDomain extends DurableObject<Env> {
   context: Ctx.Context | undefined;
   /** The ports the context carries: built once from env, or given by a test. */
   ports: Ctx.Ports | undefined;
+  /**
+   * When the runner last asked for work, ms: held in memory, not stored, since it asks every
+   * minute or less. Evidence that its githostd is alive even when its reports can't be written.
+   */
+  askedAt: number | undefined;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.context = undefined;
     this.ports = undefined;
+    this.askedAt = undefined;
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -249,6 +255,7 @@ class RunnerQueueDomain extends DurableObject<Env> {
       case "GET /channel":
         return this.channel(request, context);
       case "POST /jobs/take":
+        this.askedAt = now;
         return json(
           storage.transactionSync(() => {
             // It asked for work, so its container is up: the boot is settled.
@@ -472,6 +479,7 @@ class RunnerQueueDomain extends DurableObject<Env> {
       jobs: JobsSql.selectRecent(sql, 20).map(JobsSql.stored),
       openJobs: JobsSql.countOpen(sql),
       jobsPrunedBefore: JobsSql.selectPrunedBefore(sql),
+      askedAt: this.askedAt,
     };
   }
 
