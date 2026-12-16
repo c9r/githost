@@ -129,7 +129,15 @@ test("heardOf keeps one entry for each account: what each was told about, and wh
           work: { ...work, state: "open" },
         },
       ],
-      replies: [{ replyId: 1, accountId: AGENT, text: "I looked.", at: 3 }],
+      replies: [
+        {
+          replyId: 1,
+          accountId: AGENT,
+          text: "I looked.",
+          question: "Change the totals too?",
+          at: 3,
+        },
+      ],
     },
     who,
     new Set(),
@@ -143,7 +151,9 @@ test("heardOf keeps one entry for each account: what each was told about, and wh
       [4, "ines"],
     ],
   );
-  assert.deepEqual(heard[0]?.replies, [{ at: 3, text: "I looked." }]);
+  assert.deepEqual(heard[0]?.replies, [
+    { at: 3, text: "I looked.", question: "Change the totals too?" },
+  ]);
 });
 
 test("heardOf lists work in another repository, and what was said back, only to a viewer who reads it", () => {
@@ -162,8 +172,20 @@ test("heardOf lists work in another repository, and what was said back, only to 
       },
     ],
     replies: [
-      { replyId: 1, accountId: AUTHOR, text: "I looked here.", at: 3 },
-      { replyId: 2, accountId: AGENT, text: "It changes my export.", at: 4 },
+      {
+        replyId: 1,
+        accountId: AUTHOR,
+        text: "I looked here.",
+        question: null,
+        at: 3,
+      },
+      {
+        replyId: 2,
+        accountId: AGENT,
+        text: "It changes my export.",
+        question: null,
+        at: 4,
+      },
     ],
   };
   assert.deepEqual(reposElsewhere(after, 100), ["acme/secret"]);

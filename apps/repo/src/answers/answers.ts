@@ -70,6 +70,8 @@ interface ReplyVal {
   readonly replyId: number;
   readonly accountId: Repo.AccountId;
   readonly text: string;
+  /** What they asked whoever answered, apart from the report; null when they asked nothing. */
+  readonly question: string | null;
   readonly at: Repo.Millis;
 }
 
@@ -106,6 +108,7 @@ interface AnswerTold {
 /** `POST /answers/reply`. */
 interface AnswerReply extends AnswerRef {
   readonly text: string;
+  readonly question: string | null;
 }
 
 /** Which guess a belief names, as `assumed_by:` and `status:` put it: `owner/agent#<status>.<n>`. */
@@ -146,6 +149,8 @@ const WHY_MAX = 500;
 /** Beliefs one read asks about. */
 const BELIEFS_MAX = 50;
 const REPLY_MAX = 2000;
+/** A question in a reply is a sentence or two, so it reads at a glance among the others. */
+const QUESTION_MAX = 500;
 /** Accounts told, and replies kept, for one answer: past them a write is refused, never dropped. */
 const TOLD_MAX = 100;
 const REPLIES_MAX = 200;
@@ -193,6 +198,7 @@ export {
   BELIEFS_MAX,
   REPLIES_MAX,
   REPLY_MAX,
+  QUESTION_MAX,
   TOLD_MAX,
   WHY_MAX,
   parseBelief,

@@ -419,7 +419,8 @@ export type Heard = {
     /** False: a retired agent, with nobody there to tell. */
     reached: boolean;
   }[];
-  replies: { at: number; text: string }[];
+  /** `question`: what the reply asks whoever answered, apart from the rest; null when nothing. */
+  replies: { at: number; text: string; question: string | null }[];
 };
 /** A decision's page: /<owner>/<repo>/decisions/<path>. */
 export const decisionPath = (repo: string, path: string) =>

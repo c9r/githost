@@ -3736,6 +3736,7 @@ describe("the decision tools", () => {
                       replyId: 1,
                       accountId: SCOUT,
                       text: "It changes my export.",
+                      question: null,
                       at: told.at + 1,
                     },
                   ],

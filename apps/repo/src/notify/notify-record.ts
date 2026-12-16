@@ -53,6 +53,7 @@ const TOLD_REASONS: readonly Inbox.Reason[] = [
   "comment",
   "decision",
   "answer",
+  "reply",
   "state_change",
   "goal_closed",
   "next",

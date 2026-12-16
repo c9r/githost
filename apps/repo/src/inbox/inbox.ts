@@ -85,6 +85,8 @@ type Reason =
   | "decision"
   // A question you asked was answered, or an answer may reach your work (answers-ops.ts).
   | "answer"
+  // Someone said something back about an answer you gave (answers-ops.ts reply).
+  | "reply"
   | "goal"
   | "message"
   | "budget"
@@ -166,6 +168,16 @@ type Change =
       /** The repository `number` is in, when it isn't the answer's. */
       readonly repo: string | null;
       readonly why: string;
+    }
+  /**
+   * Said back about an answer you gave; `question`: what it asks you, apart from the report. `text`
+   * null: it may be about work you can't read, so it's on the decision's page, shown if you may.
+   */
+  | {
+      readonly kind: "replied";
+      readonly byId: number;
+      readonly text: string | null;
+      readonly question: string | null;
     }
   /** A connected app recorded this answer as you. */
   | { readonly kind: "recorded"; readonly to: string }

@@ -125,6 +125,8 @@ function kindOf(reason: string): SettleKind {
     reason === "mention" ||
     reason === "team_mention" ||
     reason === "hook" ||
+    // Replies to an answer gather while they come in: one thread, read together.
+    reason === "reply" ||
     // An overlap, or the repository's guidance changed: the work under way may be wrong already.
     reason === "subscribed"
   )
@@ -168,6 +170,7 @@ const PRIORITY: readonly string[] = [
   "next",
   "mention",
   "team_mention",
+  "reply",
   "comment",
   "hook",
   "watch",
@@ -633,6 +636,8 @@ function netChange(
     );
     if (c !== undefined) items.push(c);
   }
+  // A reply that asks something comes before those that only report, so it isn't lost among them.
+  items.sort((a, b) => Number(asks(b)) - Number(asks(a)));
   const words = items.map(say);
   return {
     by,
@@ -651,6 +656,29 @@ function answerChange(
   return typeof v === "object" && v !== null && !Array.isArray(v)
     ? changeOf({ ...v, kind, was })
     : undefined;
+}
+
+/** A reply's facet (AnswersOps.reply) as its change. */
+function repliedChange(facet: string): Inbox.Change | undefined {
+  const v = parseText(facet);
+  return typeof v === "object" && v !== null && !Array.isArray(v)
+    ? changeOf({ ...v, kind: "replied" })
+    : undefined;
+}
+
+/** A reply that asks whoever answered something. */
+const asks = (c: Inbox.Change): boolean =>
+  c.kind === "replied" && c.question !== null;
+
+/** The longest a reply's words run in the plain line: the rest is on the decision's page. */
+const REPLY_SAID = 200;
+
+/** Words on one line, cut to fit the plain line. */
+function flatWords(s: string): string {
+  const one = s.replace(/\s+/g, " ").trim();
+  return one.length <= REPLY_SAID
+    ? '"' + one + '"'
+    : '"' + one.slice(0, REPLY_SAID - 1).trimEnd() + '…"';
 }
 
 /** The choice an answer's facet holds; null for none. */
@@ -742,6 +770,7 @@ function changeFor(
     default:
       if (k.startsWith("said:")) return saidOf(k.slice("said:".length), to);
       if (k.startsWith("told:")) return answerChange("told", to);
+      if (k.startsWith("replied:")) return repliedChange(to);
       // A mention with no state of its own (its event is its facet) says what a mention facet does.
       if (reason === "mention" || reason === "team_mention")
         return { kind: "mentioned" };
@@ -815,6 +844,12 @@ function say(c: Inbox.Change): string {
         ", " +
         quoted(c.choice, c.words)
       );
+    case "replied":
+      return c.question !== null
+        ? "asks you: " + flatWords(c.question)
+        : c.text === null
+          ? "replied; read it on the decision's page"
+          : "replied: " + flatWords(c.text);
     case "recorded":
       return "recorded as your answer: " + c.to;
     case "through":

@@ -1,6 +1,6 @@
 // The answers aspect over real DO SQL: an answer passed on about one piece of work (what the work's
-// author hears, the comment left there, twice, retired, their own), who may, what's said back, and an
-// answer that replaces another.
+// author hears, the comment left there, twice, retired, their own), who may, what's said back and whom
+// it reaches, and an answer that replaces another.
 import { describe, expect, it } from "vitest";
 import * as AnswersActor from "../src/answers/answers-actor.ts";
 import * as AnswersOps from "../src/answers/answers-ops.ts";
@@ -8,6 +8,7 @@ import * as AnswersSql from "../src/answers/answers-sql.ts";
 import type * as Answers from "../src/answers/answers.ts";
 import * as EventsSql from "../src/events/events-sql.ts";
 import type * as Inbox from "../src/inbox/inbox.ts";
+import type * as Issues from "../src/issues/issues.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as NotifyRecord from "../src/notify/notify-record.ts";
 import * as RecordSql from "../src/record/record-sql.ts";
@@ -328,7 +329,11 @@ describe("answers: what's said back", () => {
         AnswersOps.reply(
           access,
           acting(accountId, "read"),
-          { path: PATH, text: "I searched src/ and haven't read the scripts." },
+          {
+            path: PATH,
+            text: "I searched src/ and haven't read the scripts.",
+            question: null,
+          },
           T0 + 2,
         );
       reply(OTHER);
@@ -351,7 +356,12 @@ describe("answers: what's said back", () => {
     const out = await withCollab((access) => {
       decide(access, { decided: "sqlite" });
       pass(access, { number: null, accountId: OTHER });
-      AnswersOps.reply(access, asker, { path: PATH, text: "Done." }, T0 + 2);
+      AnswersOps.reply(
+        access,
+        asker,
+        { path: PATH, text: "Done.", question: null },
+        T0 + 2,
+      );
       decide(access, postgres);
       const changed = AnswersOps.after(access.context.sql, { path: PATH });
       decide(access, {});
@@ -362,6 +372,114 @@ describe("answers: what's said back", () => {
       };
     });
     expect(out).toEqual({ told: [AGENT, OTHER], replies: [], open: null });
+  });
+});
+
+describe("answers: your own work", () => {
+  it("comments on your own pull request so whoever opens it sees the answer, and sends you nothing", async () => {
+    const out = await withCollab((access) => {
+      decide(access, postgres);
+      const mine = IssuesOps.openIssue(
+        access,
+        asker,
+        { create: { title: "The results API" }, mentions: [] },
+        T0,
+      ).number;
+      const after = EventsSql.lastSeq(access.context.sql);
+      return {
+        told: pass(access, { number: mine, why: "It writes to one file." }),
+        heard: heard(access, after),
+        comments: access.context.sql
+          .exec<{ body: string }>("SELECT body FROM issue_comments")
+          .toArray()
+          .map((c) =>
+            c.body.endsWith("This may reach here: It writes to one file."),
+          ),
+        told2: AnswersOps.after(access.context.sql, { path: PATH })?.told.map(
+          (t) => [t.accountId, t.number, t.byId],
+        ),
+      };
+    });
+    expect(out).toEqual({
+      told: { how: "told", accountId: AGENT, number: 1, open: true },
+      heard: [],
+      comments: [true],
+      told2: [
+        [AGENT, null, null],
+        [AGENT, 1, AGENT],
+      ],
+    });
+  });
+});
+
+describe("answers: a reply reaches whoever answered", () => {
+  const say = (
+    access: Repo.ContextAccess,
+    by: Issues.Acting,
+    question: string | null,
+    at: number,
+  ): Answers.ReplyVal =>
+    AnswersOps.reply(
+      access,
+      by,
+      { path: PATH, text: "I looked through this repository.", question },
+      at,
+    );
+
+  it("sends each reply to whoever gave the answer, with what it asks apart", async () => {
+    const out = await withCollab((access) => {
+      decide(access, postgres);
+      pass(access, { number: null, accountId: OTHER });
+      const after = EventsSql.lastSeq(access.context.sql);
+      const report = say(access, asker, null, T0 + 2);
+      const asks = say(
+        access,
+        acting(OTHER, "read"),
+        "Should the monthly totals change too?",
+        T0 + 3,
+      );
+      return {
+        kept: [report.question, asks.question],
+        heard: heard(access, after).map((h) => ({
+          to: h.to,
+          reason: h.delivery.reason,
+          reach: h.delivery.reach,
+          state: JSON.stringify(h.delivery.state),
+        })),
+      };
+    });
+    expect(out.kept).toEqual([null, "Should the monthly totals change too?"]);
+    expect(out.heard.map((h) => [h.to, h.reason, h.reach])).toEqual([
+      ["inbox:" + String(PERSON), "reply", "now"],
+      ["inbox:" + String(PERSON), "reply", "send"],
+    ]);
+    expect(out.heard[1]?.state).toContain(
+      "Should the monthly totals change too?",
+    );
+  });
+
+  it("sends nothing when whoever answered replies", async () => {
+    const out = await withCollab((access) => {
+      decide(access, postgres);
+      const after = EventsSql.lastSeq(access.context.sql);
+      say(access, acting(PERSON, "write"), null, T0 + 2);
+      return heard(access, after).length;
+    });
+    expect(out).toBe(0);
+  });
+
+  it("sends a reply about work in another repository without its words: the page shows them to whoever may read there", async () => {
+    const out = await withCollab((access) => {
+      decide(access, postgres);
+      pass(access, { repo: "acme/private", number: 3, accountId: OTHER });
+      const after = EventsSql.lastSeq(access.context.sql);
+      say(access, acting(OTHER, "read"), "Change it there too?", T0 + 3);
+      return heard(access, after).map((h) => JSON.stringify(h.delivery.state));
+    });
+    expect(out).toHaveLength(1);
+    expect(out[0]).toContain('\\"text\\":null');
+    expect(out[0]).not.toContain("Change it there too?");
+    expect(out[0]).not.toContain("I looked through this repository.");
   });
 });
 
@@ -429,8 +547,18 @@ describe("answers: something an agent was assuming", () => {
       const before = about();
       decide(access, said, "Nobody outside calls v1");
       pass(access, { number: null, accountId: OTHER });
-      AnswersOps.reply(access, asker, { path: PATH, text: "Looked." }, T0 + 2);
-      AnswersOps.reply(access, asker, { path: PATH, text: "Again." }, T0 + 3);
+      AnswersOps.reply(
+        access,
+        asker,
+        { path: PATH, text: "Looked.", question: null },
+        T0 + 2,
+      );
+      AnswersOps.reply(
+        access,
+        asker,
+        { path: PATH, text: "Again.", question: null },
+        T0 + 3,
+      );
       const after = about();
       decide(access, { ...said, decided: "" });
       return { before, after, takenBack: about() };
