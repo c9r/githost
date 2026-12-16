@@ -51,7 +51,7 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   labels: {},
   issue_labels: {},
   milestones: { creator_id: "account", creator_owner_id: "account" },
-  issue_assignees: { account_id: "account" },
+  issue_assignees: { account_id: "account", assigned_by: "account" },
   issue_mentions: { account_id: "account" },
   issue_comments: {
     author_id: "account",
@@ -129,6 +129,8 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   ci_workflows: {},
   // The repository's log retention, in days: a setting.
   ci_retention: {},
+  // Whether an admin allowed pull_request_target: a setting.
+  ci_pull_target: {},
   // Actions variables: settings, in plain text, with no account ids.
   ci_variables: {},
   // The repository's cache cap (its usage policy): a setting.

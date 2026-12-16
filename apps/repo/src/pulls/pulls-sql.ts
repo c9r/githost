@@ -1005,6 +1005,23 @@ function selectReviewers(sql: SqlStorage, number: number): Reviewers {
   return { accounts, teams };
 }
 
+/** Pull `number`'s requested reviewers that are accounts, with the act that asked each. */
+function selectRequested(
+  sql: SqlStorage,
+  number: number,
+): {
+  readonly accountId: Repo.AccountId;
+  readonly act: Acts.Id;
+}[] {
+  return sql
+    .exec<{ accountId: number; act: number }>(
+      "SELECT reviewer_id AS accountId, act FROM pull_reviewers WHERE number = ? AND kind = 'account' ORDER BY reviewer_id LIMIT ?",
+      number,
+      Pulls.MAX_REQUESTED,
+    )
+    .toArray();
+}
+
 /** How many reviewers and teams pull `number` has requested: a range of the primary key. */
 function countReviewers(sql: SqlStorage, number: number): number {
   return sql
@@ -1015,22 +1032,27 @@ function countReviewers(sql: SqlStorage, number: number): number {
     .one().n;
 }
 
+/**
+ * Request a review, keeping the act that asked: a hook's start: {reviewer} starts only an agent a
+ * writer asked.
+ */
 function insertReviewer(
   sql: SqlStorage,
   number: number,
   kind: "account" | "team",
   reviewerId: number,
-  by: Repo.AccountId | null,
+  act: Acts.Def,
   at: Repo.Millis,
 ): boolean {
   return (
     sql
       .exec(
-        "INSERT OR IGNORE INTO pull_reviewers (number, kind, reviewer_id, requested_by, at) VALUES (?, ?, ?, ?, ?) RETURNING number",
+        "INSERT OR IGNORE INTO pull_reviewers (number, kind, reviewer_id, requested_by, act, at) VALUES (?, ?, ?, ?, ?, ?) RETURNING number",
         number,
         kind,
         reviewerId,
-        by,
+        act.accountId,
+        ActsSql.put(sql, act),
         at,
       )
       .toArray().length > 0
@@ -2579,6 +2601,7 @@ export {
   selectReviewers,
   countReviewers,
   insertReviewer,
+  selectRequested,
   deleteReviewer,
   insertReview,
   selectReviewRow,

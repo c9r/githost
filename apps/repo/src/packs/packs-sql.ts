@@ -15,7 +15,8 @@ import migration0004 from "../../migrations/packs/0004-reclaim.sql";
 import migration0005 from "../../migrations/packs/0005-receive-reserved.sql";
 import migration0006 from "../../migrations/packs/0006-receive-listed.sql";
 import migration0007 from "../../migrations/packs/0007-stray.sql";
-import migration0008 from "../../migrations/packs/0008-commit-removals.sql";
+import migration0008 from "../../migrations/packs/0008-hidden.sql";
+import migration0009 from "../../migrations/packs/0009-commit-removals.sql";
 import type { ReclaimPack } from "./packs.ts";
 import type { PackLive } from "./plan.ts";
 
@@ -32,7 +33,8 @@ const packsMigrations: readonly Migration[] = [
     sql: migration0006,
   },
   { aspect: "packs", version: 7, name: "stray", sql: migration0007 },
-  { aspect: "packs", version: 8, name: "commit-removals", sql: migration0008 },
+  { aspect: "packs", version: 8, name: "hidden", sql: migration0008 },
+  { aspect: "packs", version: 9, name: "commit-removals", sql: migration0009 },
 ];
 
 /** A pack's cut: the commits it starts from and the tips it reaches (the stream plan's). */
@@ -52,6 +54,12 @@ interface PackVal {
   readonly merged: readonly string[] | null;
   /** Tips it holds that no ref reached when it was listed (UNKNOWN_TIP: some); absent: none. Never streamed. */
   readonly stray?: readonly string[] | undefined;
+  /**
+   * What only kept tips, drafts, decisions and the queue reach (migration 0008): never streamed,
+   * merged or given to a push's check. Marked stray while a ref move may have made a ref reach
+   * into it.
+   */
+  readonly hidden: boolean;
 }
 
 /** A stray tip nobody can name: only a scan or a rewrite clears it. */
@@ -89,6 +97,8 @@ interface PackDef {
    * lists a pack without moving a ref to all it was made for must say so, or clones hand it out.
    */
   readonly stray?: readonly string[] | undefined;
+  /** A rewrite's pack of what only kept roots reach (PackVal). */
+  readonly hidden?: boolean;
 }
 
 /** A push between start and commit. */
@@ -115,6 +125,7 @@ type PackRow = {
   readonly heads: string | null;
   readonly merged: string | null;
   readonly stray: string | null;
+  readonly hidden: number;
 };
 
 type ReceiveRow = {
@@ -142,6 +153,7 @@ function fromPackRow(r: PackRow): PackVal {
         : { bottom: split(r.bottom), heads: split(r.heads) },
     merged: r.merged === null ? null : split(r.merged),
     ...(r.stray === null ? {} : { stray: split(r.stray) }),
+    hidden: r.hidden !== 0,
   };
 }
 
@@ -149,7 +161,7 @@ function fromPackRow(r: PackRow): PackVal {
 function selectPacks(sql: SqlStorage): PackVal[] {
   return sql
     .exec<PackRow>(
-      "SELECT key, objects, bytes, duplicates, bottom, heads, merged, stray FROM packs ORDER BY seq",
+      "SELECT key, objects, bytes, duplicates, bottom, heads, merged, stray, hidden FROM packs ORDER BY seq",
     )
     .toArray()
     .map(fromPackRow);
@@ -170,9 +182,10 @@ function insertPack(
   now: number,
 ): void {
   const seen = new Set(overlap.kind === "counted" ? overlap.against : []);
+  // A hidden pack is never streamed beside this one, so sharing objects with it is no overlap.
   const others = sql
     .exec<{ key: string; merged: string | null }>(
-      "SELECT key, merged FROM packs",
+      "SELECT key, merged FROM packs WHERE hidden = 0",
     )
     .toArray();
   const unseen = others.some(
@@ -185,7 +198,7 @@ function insertPack(
   const cut = duplicates === 0 ? pack.cut : null;
   const stray = [...new Set(pack.stray)];
   sql.exec(
-    "INSERT INTO packs (key, objects, bytes, duplicates, agent, at, bottom, heads, merged, stray) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO packs (key, objects, bytes, duplicates, agent, at, bottom, heads, merged, stray, hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     pack.key,
     pack.objects,
     pack.bytes,
@@ -200,6 +213,27 @@ function insertPack(
       : stray.length > MAX_STRAY
         ? UNKNOWN_TIP
         : stray.join(","),
+    pack.hidden === true ? 1 : 0,
+  );
+}
+
+/**
+ * Mark packs as holding what a clone mustn't be given, until reclaim's scan says they don't
+ * (replaceLive) or its rewrite splits it off: every pack (`all`, after a deletion or a forced
+ * update), or the hidden ones (after a ref moved to something they may hold).
+ */
+function markUnknown(sql: SqlStorage, which: "all" | "hidden"): void {
+  sql.exec(
+    `UPDATE packs SET stray = CASE WHEN stray IS NULL THEN ?1 ELSE stray || ',' || ?1 END WHERE instr(',' || COALESCE(stray, '') || ',', ',' || ?1 || ',') = 0${which === "hidden" ? " AND hidden = 1" : ""}`,
+    UNKNOWN_TIP,
+  );
+}
+
+/** Whether the list has a hidden pack. */
+function hasHidden(sql: SqlStorage): boolean {
+  return (
+    sql.exec("SELECT 1 FROM packs WHERE hidden = 1 LIMIT 1").toArray().length >
+    0
   );
 }
 
@@ -748,12 +782,14 @@ function selectReclaimPacks(
       duplicates: number;
       live: number | null;
       unreachable: number | null;
+      hidden: number;
+      marked: number;
     }>(
-      "SELECT p.key, p.bytes, p.duplicates, l.live, l.unreachable FROM packs p LEFT JOIN pack_live l ON l.key = p.key ORDER BY p.seq LIMIT ?",
+      "SELECT p.key, p.bytes, p.duplicates, l.live, l.unreachable, p.hidden, p.stray IS NOT NULL AS marked FROM packs p LEFT JOIN pack_live l ON l.key = p.key ORDER BY p.seq LIMIT ?",
       limit,
     )
     .toArray()
-    .map((r) => ({ ...r }));
+    .map((r) => ({ ...r, hidden: r.hidden !== 0, marked: r.marked !== 0 }));
   const [t] = sql
     .exec<{
       n: number;
@@ -799,10 +835,11 @@ function selectRunningKind(sql: SqlStorage): Job["kind"] | undefined {
 /** The last scan's rows for the packs still listed, oldest first (reclaimPick's input). */
 function selectLive(sql: SqlStorage): PackLive[] {
   return sql
-    .exec<PackLive>(
-      "SELECT l.key, l.bytes, l.live, l.unreachable, l.duplicates FROM pack_live l JOIN packs p ON p.key = l.key ORDER BY p.seq",
+    .exec<Omit<PackLive, "apart"> & { apart: number }>(
+      "SELECT l.key, l.bytes, l.live, l.hidden, l.unreachable, l.duplicates, p.hidden AS apart FROM pack_live l JOIN packs p ON p.key = l.key ORDER BY p.seq",
     )
-    .toArray();
+    .toArray()
+    .map((r) => ({ ...r, apart: Number(r.apart) !== 0 }));
 }
 
 /**
@@ -811,24 +848,36 @@ function selectLive(sql: SqlStorage): PackLive[] {
  */
 function replaceLive(
   sql: SqlStorage,
-  scanned: readonly PackLive[],
+  scanned: readonly (Omit<PackLive, "apart" | "hidden"> & {
+    readonly hidden?: number;
+  })[],
   now: number,
+  clear = true,
 ): void {
   sql.exec("DELETE FROM pack_live");
   for (const p of scanned) {
     sql.exec(
-      "INSERT INTO pack_live (key, bytes, live, unreachable, duplicates, at) VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT INTO pack_live (key, bytes, live, hidden, unreachable, duplicates, at) VALUES (?, ?, ?, ?, ?, ?, ?)",
       p.key,
       p.bytes,
       p.live,
+      p.hidden ?? 0,
       p.unreachable,
       p.duplicates,
       now,
     );
+    // The mark clears when the pack holds only what it may: nothing unreachable, and nothing only
+    // kept roots reach (a pack that isn't hidden) or nothing a clone may (a hidden pack). Only when
+    // no mark was set after the scan's roots were copied (`clear`): a scan from older roots can't
+    // vouch for a pack a deletion or a move since marked.
     sql.exec(
-      "UPDATE packs SET duplicates = ?, stray = CASE WHEN ? = 0 THEN NULL ELSE stray END WHERE key = ?",
+      "UPDATE packs SET duplicates = ?, stray = CASE WHEN ? AND ? = 0 AND (CASE WHEN hidden = 1 THEN ? - ? ELSE ? END) = 0 THEN NULL ELSE stray END WHERE key = ?",
       p.duplicates,
+      clear ? 1 : 0,
       p.unreachable,
+      p.live,
+      p.hidden ?? 0,
+      p.hidden ?? 0,
       p.key,
     );
   }
@@ -864,6 +913,7 @@ function copyRootsPage(
   query: string,
   after: number,
   limit: number,
+  visible = false,
 ): number | undefined {
   const [row] = sql
     .exec<{ k: number | null }>(
@@ -875,17 +925,22 @@ function copyRootsPage(
   const last = row?.k ?? undefined;
   if (last === undefined) return undefined;
   sql.exec(
-    `INSERT OR IGNORE INTO pack_job_roots (oid) SELECT oid FROM (${query}) WHERE k > ? AND k <= ? AND ${IS_OID}`,
+    `INSERT OR IGNORE INTO pack_job_roots (oid, visible) SELECT oid, ? FROM (${query}) WHERE k > ? AND k <= ? AND ${IS_OID}`,
+    visible ? 1 : 0,
     after,
     last,
   );
   return last;
 }
 
-/** How many roots the job has, without repeats. */
-function countJobRoots(sql: SqlStorage): number {
+/** How many roots the job has, without repeats; `visible`: of those a clone may reach. */
+function countJobRoots(sql: SqlStorage, visible = false): number {
   const [row] = sql
-    .exec<{ n: number }>("SELECT COUNT(*) AS n FROM pack_job_roots")
+    .exec<{
+      n: number;
+    }>(
+      `SELECT COUNT(*) AS n FROM pack_job_roots${visible ? " WHERE visible = 1" : ""}`,
+    )
     .toArray();
   return row?.n ?? 0;
 }
@@ -918,20 +973,26 @@ function isRoot(
   );
 }
 
-/** A page of the job's roots after `after`, in order: what its roots object is written from. */
+/**
+ * A page of the job's roots after `after` (its last root, and whether that was visible), the
+ * visible first, each part in order: what its roots object is written from.
+ */
 function selectRootsPage(
   sql: SqlStorage,
-  after: string,
+  after: { readonly oid: string; readonly visible: boolean },
   limit: number,
-): string[] {
+): { oid: string; visible: boolean }[] {
+  const v = after.visible ? 1 : 0;
   return sql
-    .exec<{ oid: string }>(
-      "SELECT oid FROM pack_job_roots WHERE oid > ? ORDER BY oid LIMIT ?",
-      after,
+    .exec<{ oid: string; visible: number }>(
+      "SELECT oid, visible FROM pack_job_roots WHERE visible < ? OR (visible = ? AND oid > ?) ORDER BY visible DESC, oid LIMIT ?",
+      v,
+      v,
+      after.oid,
       limit,
     )
     .toArray()
-    .map((r) => r.oid);
+    .map((r) => ({ oid: r.oid, visible: r.visible !== 0 }));
 }
 
 /**
@@ -950,9 +1011,11 @@ function replaceInPlace(
     readonly bytes: number;
     readonly deduplicated: number;
   },
+  /** Whether some of it went into a hidden pack: a head among it may have, so the cut goes. */
+  split = false,
 ): void {
   sql.exec(
-    `UPDATE packs SET key = ?, objects = ?, bytes = ?, duplicates = 0, stray = NULL, merged = CASE WHEN merged IS NULL THEN ? ELSE merged || ',' || ? END${out.deduplicated > 0 ? ", bottom = NULL, heads = NULL" : ""} WHERE key = ?`,
+    `UPDATE packs SET key = ?, objects = ?, bytes = ?, duplicates = 0, stray = NULL, hidden = 0, merged = CASE WHEN merged IS NULL THEN ? ELSE merged || ',' || ? END${out.deduplicated > 0 || split ? ", bottom = NULL, heads = NULL" : ""} WHERE key = ?`,
     out.key,
     out.objects,
     out.bytes,
@@ -988,6 +1051,8 @@ interface CollectVal {
    * row written before this was kept, which is never good.
    */
   readonly older?: readonly string[] | undefined;
+  /** The key the job keeps apart what only kept roots reach under (engine.ts Job `kept`). */
+  readonly kept?: string | undefined;
 }
 
 function selectCollect(sql: SqlStorage): CollectVal | undefined {
@@ -1003,6 +1068,7 @@ function selectCollect(sql: SqlStorage): CollectVal | undefined {
   const key: unknown = "key" in v ? v.key : undefined;
   const extras: unknown = "extras" in v ? v.extras : undefined;
   const older: unknown = "older" in v ? v.older : undefined;
+  const kept: unknown = "kept" in v ? v.kept : undefined;
   return typeof pick === "string" &&
     typeof key === "string" &&
     Array.isArray(extras) &&
@@ -1015,6 +1081,7 @@ function selectCollect(sql: SqlStorage): CollectVal | undefined {
           Array.isArray(older) && older.every((x) => typeof x === "string")
             ? older
             : undefined,
+        ...(typeof kept === "string" ? { kept } : {}),
       }
     : undefined;
 }
@@ -1413,6 +1480,8 @@ export {
   REMOVAL_ROOTS,
   selectRootsPage,
   nameStray,
+  markUnknown,
+  hasHidden,
   reachStray,
   replaceInPlace,
   addForget,

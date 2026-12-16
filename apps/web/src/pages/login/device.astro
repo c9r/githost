@@ -1,0 +1,149 @@
+---
+// Approve a device: where `gh auth login` sends a person with the code it shows (auth's
+// /login/device/code names this page as its verification_uri, as GitHub's does). The middleware
+// signs them in first. They type the code; the page reads the request back from auth (lib/account/
+// device.ts) and shows who asked, from where and when, and in plain words what approving gives:
+// a token that acts as them for 90 days. Approve makes the token and holds it for gh's next poll;
+// Deny tells gh no. Both are as easy to reach, and the page says "says it's" of the client's name,
+// which nobody vouches for: a code someone else sent you is how a device-code phish works.
+//
+// Every step is a form POST to this page (Astro's origin check guards it), never a GET, so no link
+// approves anything. A token-opened session can't approve (auth refuses it), so it's told so and
+// shown only Deny. Each code tried is charged to the person and to the caller's address.
+import type { DeviceRequest } from "../../lib/account/device";
+import { approveCode, denyCode, lookCode } from "../../lib/account/device";
+import { HttpError } from "@githost/lib/http-error";
+import AuthSheet from "../../components/AuthSheet.astro";
+import Button from "../../components/Button.astro";
+import Flash from "../../components/Flash.astro";
+import Label from "../../components/Label.astro";
+import { moment, relativeWords, settingsPath } from "../../lib/format";
+
+const { services, me, session } = Astro.locals;
+Astro.response.headers.set("cache-control", "no-store");
+
+/** Most characters a typed code may have: eight letters with room for dashes and spaces. */
+const MAX_TYPED = 32;
+const mayApprove = me?.signedIn === true;
+let error: string | undefined;
+let typed = "";
+let request: DeviceRequest | undefined;
+let done: { approved: true; tokenName: string } | { approved: false } | undefined;
+let scope = "all";
+let repos = "";
+
+/** What a refusal says: auth's words (a wrong code is only "No such code"), with its status. */
+const said = (e: unknown): string => {
+  if (!(e instanceof HttpError) || e.status >= 500) throw e;
+  Astro.response.status = e.status;
+  if (e.status === 404) return "No such code. Check it against the one your terminal shows, or start again there: a code lasts 15 minutes.";
+  return e.message;
+};
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const action = String(form.get("action") ?? "");
+  typed = String(form.get("code") ?? "").slice(0, MAX_TYPED);
+  scope = String(form.get("repositories") ?? "all") === "selected" ? "selected" : "all";
+  repos = String(form.get("repos") ?? "");
+  try {
+    if (typed.trim() === "") error = "Type the code your terminal shows.";
+    else if (action === "approve") {
+      const names = repos.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+      if (scope === "selected" && names.length === 0) {
+        error = "List the repositories it may reach, as owner/name, or choose all of them.";
+        request = await lookCode(services, session, typed);
+      } else {
+        const out = await approveCode(services, session, typed, scope === "selected" ? names : "all");
+        if ("formError" in out) {
+          error = out.formError;
+          request = await lookCode(services, session, typed);
+        } else done = { approved: true, tokenName: out.tokenName };
+      }
+    } else if (action === "deny") {
+      await denyCode(services, session, typed);
+      done = { approved: false };
+    } else request = await lookCode(services, session, typed);
+  } catch (e) {
+    error = said(e);
+    request = undefined;
+  }
+}
+const now = Date.now();
+---
+<AuthSheet
+  title={done !== undefined ? (done.approved ? "Device approved" : "Device denied") : request !== undefined ? `Approve ${request.says}?` : "Approve a device"}
+  pageTitle="Approve a device"
+>
+  {done !== undefined ? (
+    done.approved ? (
+      <>
+        <p>Go back to your terminal: it signs in within a few seconds.</p>
+        <p>Its token is <strong>{done.tokenName}</strong>. You can see it, and revoke it, in <a href={settingsPath("tokens")}>Settings → Tokens</a>.</p>
+      </>
+    ) : (
+      <p>Nothing was given. Your terminal is told the request was denied.</p>
+    )
+  ) : request === undefined ? (
+    <form method="post" class="device">
+      {error !== undefined && <Flash variant="danger" title="Couldn't continue." focus>{error}</Flash>}
+      <label for="device-code">The code your terminal shows</label>
+      <input id="device-code" class="form-control device-code" name="code" value={typed} required maxlength={MAX_TYPED} autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX" autofocus />
+      <div class="device-foot">
+        <Button type="submit" variant="primary" name="action" value="look" size="lg" block>Continue</Button>
+      </div>
+    </form>
+  ) : (
+    <form method="post" class="device">
+      {error !== undefined && <Flash variant="danger" title="Not approved." focus>{error}</Flash>}
+      <p class="device-app">
+        Something that <strong>says it's {request.says}</strong> <Label size="sm" variant="attention" title="Any program can call itself this; githost can't check.">Unverified</Label> asked to act as <strong>{me?.name ?? "you"}</strong>.
+      </p>
+      <dl class="device-who">
+        <div><dt>Code</dt><dd><code>{request.code}</code></dd></div>
+        <div><dt>Asked</dt><dd><time datetime={new Date(request.requestedAt).toISOString()} title={moment(request.requestedAt)}>{relativeWords(request.requestedAt, now)}</time></dd></div>
+        <div><dt>From</dt><dd>{request.place !== "" ? `${request.place}, ` : ""}<code>{request.ip}</code></dd></div>
+        <div><dt>Program</dt><dd><code class="device-agent">{request.agent !== "" ? request.agent : "(it didn't say)"}</code></dd></div>
+      </dl>
+      <p>If you approve, it gets a token that, for 90 days, can:</p>
+      <ul class="device-what">
+        <li>read and push code, and change branches and releases;</li>
+        <li>open, change and close issues and pull requests;</li>
+        <li>change workflows, run, cancel and re-run Actions, and set Actions secrets;</li>
+        <li>in every repository you can reach, unless you pick some below.</li>
+      </ul>
+      <fieldset class="device-repos">
+        <legend>Repositories</legend>
+        <label class="device-choice"><input type="radio" name="repositories" value="all" checked={scope !== "selected"} /> All repositories you can reach, now and later</label>
+        <label class="device-choice"><input type="radio" name="repositories" value="selected" checked={scope === "selected"} /> Only these repositories</label>
+        <textarea class="form-control device-list" name="repos" rows="3" placeholder="owner/name, one a line" aria-label="Repositories, as owner/name">{repos}</textarea>
+      </fieldset>
+      {!mayApprove && <Flash variant="attention" title="You signed in with a token.">A token can't approve a device: the device would keep its access after the token is revoked. Sign out, sign in with a provider, then type the code again.</Flash>}
+      <p class="device-warn">Only approve a code you got from your own terminal, just now. If someone sent you this code, deny it.</p>
+      <input type="hidden" name="code" value={request.code} />
+      <div class="device-foot">
+        <Button type="submit" variant="danger" name="action" value="deny" size="lg">Deny</Button>
+        {mayApprove && <Button type="submit" variant="primary" name="action" value="approve" size="lg">Approve</Button>}
+      </div>
+    </form>
+  )}
+  <p slot="foot">gh and other programs that sign in to GitHub with a code sign in to githost here.</p>
+</AuthSheet>
+<style>
+  .device { display: grid; gap: var(--space-3); }
+  .device p { margin: 0; }
+  .device-code { font-family: var(--font-mono, monospace); font-size: var(--text-xl, 1.5rem); letter-spacing: 0.1em; text-transform: uppercase; text-align: center; }
+  .device-app { font-size: var(--text-lg, 1.125rem); }
+  .device-who { margin: 0; display: grid; gap: var(--space-1); }
+  .device-who div { display: grid; grid-template-columns: 6rem 1fr; gap: var(--space-2); }
+  .device-who dt { color: var(--fg-muted); }
+  .device-who dd { margin: 0; overflow-wrap: anywhere; }
+  .device-what { margin: 0; padding-left: var(--space-5, 1.25rem); display: grid; gap: var(--space-1); }
+  .device-repos { border: 0; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
+  .device-repos legend { font-weight: 600; padding: 0; margin-bottom: var(--space-1); }
+  /* The list is asked for only under "Only these repositories" (no script: the radio decides). */
+  .device-repos:not(:has(input[value="selected"]:checked)) .device-list { display: none; }
+  .device-warn { font-weight: 600; }
+  /* Deny and Approve side by side, the same size: neither is the easy way through. */
+  .device-foot { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: var(--space-2); margin-top: var(--space-2); }
+</style>

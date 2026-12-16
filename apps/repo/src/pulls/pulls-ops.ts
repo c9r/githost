@@ -990,7 +990,7 @@ function requestReviewers(
               change.number,
               kind,
               id,
-              acting.actor.accountId,
+              acting.act,
               now,
             )
           : PullsSql.deleteReviewer(sql, change.number, kind, id);
@@ -1064,7 +1064,7 @@ function swapReviewer(
     number,
     "account",
     to,
-    acting.actor.accountId,
+    requester(acting),
     now,
   );
   if (removed)
@@ -2590,23 +2590,9 @@ function restoreVersion(
         for (const t of before.teams)
           PullsSql.deleteReviewer(sql, id, "team", t);
         for (const a of want("accounts"))
-          PullsSql.insertReviewer(
-            sql,
-            id,
-            "account",
-            a,
-            acting.actor.accountId,
-            now,
-          );
+          PullsSql.insertReviewer(sql, id, "account", a, acting.act, now);
         for (const t of want("teams"))
-          PullsSql.insertReviewer(
-            sql,
-            id,
-            "team",
-            t,
-            acting.actor.accountId,
-            now,
-          );
+          PullsSql.insertReviewer(sql, id, "team", t, acting.act, now);
       } else if (part === "base")
         // Not a plain undo: approvals, auto-merge and the queue follow a base (editPull's callers).
         invalid("change the pull request's base instead of restoring it");

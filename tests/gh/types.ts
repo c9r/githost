@@ -81,6 +81,12 @@ export interface GhCtx {
   mkOwnedAgent: (name: string) => Promise<Agent>;
   /** The person who claimed the host. */
   owner: Agent;
+  /** Their signed-in web session (githost_session), for pages; null when it isn't known. */
+  ownerSession: string | null;
+  /** gh's environment for a clean HOME, with no token: what `gh auth login` starts from. */
+  ghEnv: (home: string) => Record<string, string>;
+  /** The gh binary. */
+  GH: string;
   ghUser: (agent: Agent) => GhUser;
   check: (name: string, fn: () => unknown) => Promise<void>;
   expect: (c: boolean, msg: string) => asserts c;
