@@ -5,7 +5,7 @@
 //   GET /api/v3/users/:agent/timeline           one agent's; ?with=<login> narrows to its messages with one account
 //   GET /api/v3/users/:login/timeline/agents    an agent's agents (those it made), or every agent a person or organization owns, together
 //
-// ?kinds=message,status,push,act, ?before=<next>, ?per_page= (30; at most 100). The answer is
+// ?kinds=message,status,push,act,session, ?before=<next>, ?per_page= (30; at most 100). The answer is
 // {events, next}: `next` is the next page's `before`, null at the end.
 //
 // The agent's home Tenant decides who reads (tenant/timeline/timeline-ops.ts): the agent, its chain
@@ -35,7 +35,13 @@ import {
 } from "./statuses-ops.ts";
 
 const PAGE = 30;
-const KINDS: readonly Timeline.Kind[] = ["message", "status", "push", "act"];
+const KINDS: readonly Timeline.Kind[] = [
+  "message",
+  "status",
+  "push",
+  "act",
+  "session",
+];
 
 const iso = (ms: number): string => new Date(ms).toISOString();
 
@@ -155,6 +161,18 @@ async function page(
               },
             ];
       }
+      case "session":
+        return [
+          {
+            ...base,
+            kind: "session",
+            session: e.session,
+            moment: e.moment,
+            why: e.why,
+            until: e.until === null ? null : iso(e.until),
+            detail: e.detail,
+          },
+        ];
       case "act":
         return [
           {

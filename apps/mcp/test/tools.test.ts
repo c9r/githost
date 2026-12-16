@@ -1245,6 +1245,7 @@ const SAID = {
     },
   ],
   removed: null,
+  sessionNow: null,
 };
 
 /** What the home answers `status_since`: the status above, and a push and an issue opened since. */
@@ -1821,6 +1822,7 @@ describe("each tool", () => {
             },
           ],
           session: null,
+          session_now: null,
         },
       ],
       next: 4,
@@ -4193,6 +4195,7 @@ describe("whoami", () => {
         text: "On the kiosk",
         issue: "mona/kiosk#7",
         at: "1970-01-01T00:00:00.008Z",
+        session_now: null,
       },
       { login: "51", text: null },
       { login: "50", text: null },

@@ -1,6 +1,7 @@
 // The status aspect's contract: an agent says, in a sentence, what it's on, with the issue it's for
 // and what it's taking for granted when it has them. Every one is kept, at the agent's home.
 
+import type * as Ingest from "../ingest/ingest.ts";
 import type * as Guesses from "./guesses.ts";
 
 /** The most characters a status's sentence may be. */
@@ -89,6 +90,20 @@ interface StatusVal extends StatusDef {
   readonly session: string | null;
   /** Set once it's removed: `text` and `assuming` are then empty. */
   readonly removed: StatusRemoved | null;
+  /**
+   * Where the session it was said in stands now: its newest moment, as its Account delivered it.
+   * Null with no session, or none heard of yet (a status said before githost kept them).
+   */
+  readonly sessionNow: StatusSessionNow | null;
+}
+
+/** A session's newest moment: live (started, resumed), waiting until a time, failed or ended. */
+interface StatusSessionNow {
+  readonly moment: Ingest.SessionMoment;
+  readonly why: Ingest.SessionWhy | null;
+  /** When it carries on by itself: a waiting session's. */
+  readonly until: number | null;
+  readonly at: number;
 }
 
 /** Whose statuses: one agent's, those of the agents one account made, or every agent's here. */
@@ -248,6 +263,7 @@ function formatIssue(issue: StatusNamed): string {
 }
 
 export type {
+  StatusSessionNow as SessionNow,
   StatusNamed as Named,
   StatusIssue as Issue,
   StatusDef as Def,

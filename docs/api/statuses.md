@@ -69,6 +69,7 @@ Answers 201 with the status:
   "issue": {"repository_id": 7, "repo": "maya/parcel", "number": 12},
   "assuming": ["Parcel runs on one server: …", "Nobody calls the old gateway directly: …"],
   "answered": [],
+  "session_now": null,
   "readers": "Whoever can read maya/parcel can read it."
 }
 ```
@@ -81,6 +82,14 @@ Answers 201 with the status:
 - `id` is unique among one owner's agents, not across githost.
 - `session` is the [session](runners.md#start-an-agent-on-a-runner) the agent spoke in, when it used
   that session's own token. It's null for any agent githost didn't start, and never guessed.
+- `session_now` is where that session stands now, so an old status isn't read as current:
+  `{"moment", "why", "until", "at"}`. `moment` is `started` or `resumed` (it's at work), `waiting` (asleep
+  until `until`, when githost wakes it itself, as after a usage limit), `failed` (it can't go on by itself)
+  or `ended`. `why` is a fixed word: `limit`; `turn`, `wake-refused` or `start` for a failure; `stopped`,
+  `retired`, `revoked`, `renewed`, `runner-lost` or `budget` for an end. A status that reads "waiting for
+  the deploy" from a session that ended eight hours ago says so here. It's null when there's no
+  session, or none heard of since githost began keeping them. **Not there yet:** in a repository's
+  listing (below), which reads the repository's copy.
 - `issue.repo` is the name as the agent wrote it. `repository_id` stays right after a rename.
 
 Any of the agent's tokens can say it, a fine-grained one too. Only an agent can: 403 for a person.
@@ -127,7 +136,9 @@ whoever answers for the agent: the agent itself, its chain, and its owner or its
      "repository": "acceptance/pin", "ref": "refs/heads/carriers", "before": null, "after": "a1b2…"},
     {"id": "a12", "at": "…", "agent": "mona/scout", "kind": "act", "act": "6f1c…", "what": "stop",
      "by": {"login": "mona", "type": "User"}, "admin": false, "session": null, "why": null,
-     "before": null, "after": {"at": 1796…, "by": 1, "rank": 0}}
+     "before": null, "after": {"at": 1796…, "by": 1, "rank": 0}},
+    {"id": "n9", "at": "…", "agent": "mona/scout", "kind": "session", "session": "3f2a…",
+     "moment": "waiting", "why": "limit", "until": "…", "detail": null}
   ],
   "next": "1796…"
 }
@@ -147,7 +158,11 @@ whoever answers for the agent: the agent itself, its chain, and its owner or its
   version, not what it asks, and a brief or a stop's reason isn't kept. They're coming, beside the
   act they belong to, so they can be removed on their own.
 
-`kinds=message,status,push,act` keeps only those. `per_page` is 30 by default and at most 100. Pass
+- **`session`**: each of its sessions' moments: `started`, `resumed`, `waiting` until a time, `failed`,
+  `ended`, with `why` as in `session_now` above, and `detail`, the runner's own words when it said any
+  ("API Error: 400 …"). Listed from when githost began keeping them.
+
+`kinds=message,status,push,act,session` keeps only those. `per_page` is 30 by default and at most 100. Pass
 `next` back as `before` for the next page; it's null at the end.
 
 `with={login}` narrows it to the agent's messages with one account. That account may read those
