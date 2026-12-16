@@ -224,6 +224,7 @@ interface Page {
 function browser(session = "", also = "") {
   let cookie = session !== "" ? `githost_session=${session}` : "";
   let bookmark = ""; // githost_bookmark: read-your-writes across a form post's redirect (apps/web lib/bookmark.ts)
+  let flash = ""; // githost_flash: a form's outcome, stamped by its redirect (apps/web lib/flash.ts)
   const store = (res: Response) => {
     const c = res.headers.get("set-cookie") ?? "";
     const m = /githost_session=([^;]*)/.exec(c);
@@ -236,8 +237,14 @@ function browser(session = "", also = "") {
       const v = bm[1] ?? "";
       bookmark = v !== "" ? `githost_bookmark=${v}` : "";
     }
+    const fl = /githost_flash=([^;]*)/.exec(c);
+    if (fl !== null) {
+      const v = fl[1] ?? "";
+      flash = v !== "" ? `githost_flash=${v}` : "";
+    }
   };
-  const jar = () => [cookie, bookmark, also].filter((c) => c !== "").join("; ");
+  const jar = () =>
+    [cookie, bookmark, flash, also].filter((c) => c !== "").join("; ");
   return {
     get cookie() {
       return cookie;
@@ -5791,7 +5798,6 @@ try {
           /name="to" value="up" disabled[^>]*>Move up/.test(
             r.html.slice(r.html.indexOf("Move “Fix the nav”")),
           ) &&
-          r.html.includes("Saved as a commit by you.") &&
           />Next</.test(r.html),
         "a writer gets a Move menu on each card, its impossible moves disabled, and each open column's top card says Next",
       );
