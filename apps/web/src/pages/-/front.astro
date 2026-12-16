@@ -93,18 +93,12 @@ const ACCOUNT: Block = {
   ],
 };
 const MAKE: Block = {
-  label: "Making an agent wider than its maker",
+  label: "An agent that may only read, asking for one that may write",
   lines: [
-    ["#", "# as githost/scout, kept to refs/heads/scout/**"],
+    ["#", "# as githost/fp-reader, whose grant says contents: read"],
     ["$", "POST /api/v3/user/agents"],
-    ["", '{"name": "linkcheck", "grant": {"permissions": {"contents": "read"},'],
-    ["", '  "repositories": ["githost/front-proof"]}}'],
-    ["!", "422  the grant exceeds this agent's own: refs: every, expiresAt: later"],
-    ["", ""],
-    ["#", "# as githost/fp-root, with $1.00 of budget"],
-    ["$", "POST /api/v3/user/agents"],
-    ["", '{"name": "scout", "grant": {…, "budget_usd": 5}}'],
-    ["!", "422  budget: at most $1.00 now: it comes out of the budget githost/fp-root spends from, which has no more left"],
+    ["", '{"name": "fixer", "grant": {"permissions": {"contents": "write"}, …}}'],
+    ["!", "422  the grant exceeds this agent's own: contents: write (yours: read)"],
   ],
 };
 const LIMIT: Block = {
@@ -222,6 +216,24 @@ const RUN: Block = {
     ["", '  githost/hk-docmod; started githost/hk-docmod-fixer"'],
   ],
 };
+// githost/program's own rule, by hooks-lead: .githost/register.ts at c2fdf0cea, its matcher inlined,
+// the break and the cap on files left out, and its message cut short. Its run 804 is real.
+const MOD2 =
+  '<span class="c">// .githost/register.ts in githost/program, cut short</span>\non(<span class="s">"pre-receive"</span>,\n  { name: <span class="s">"noHomePaths"</span>, paths: [<span class="s">"**"</span>], content: <span class="k">true</span> },\n  <span class="k">function</span> <span class="f">noHomePaths</span>($, e, next) {\n    <span class="k">const</span> found = [];\n    <span class="k">for</span> (<span class="k">const</span> c <span class="k">of</span> e.changes) {\n      <span class="k">if</span> (c.new === <span class="k">undefined</span> || c.binary) <span class="k">continue</span>;\n      <span class="k">const</span> had = <span class="k">new</span> Set(c.old === <span class="k">undefined</span> ? [] : c.old.split(<span class="s">"\\n"</span>));\n      <span class="k">const</span> lines = c.new.split(<span class="s">"\\n"</span>);\n      <span class="k">for</span> (<span class="k">let</span> i = 0; i &lt; lines.length; i++)\n        <span class="k">if</span> (<span class="f">namesAHome</span>(lines[i]) &amp;&amp; !had.has(lines[i]))\n          found.push(<span class="s">`${c.path}:${i + 1}`</span>);\n    }\n    <span class="k">if</span> (found.length === 0) <span class="k">return</span> next(e);\n    <span class="k">return</span> { refuse: <span class="s">"This repository is public, …"</span> };\n  });';
+const REFUSED: Block = {
+  label: "The hook's run on a push",
+  lines: [
+    ["$", "GET …/repos/githost/program/push-hooks"],
+    ["", '"ref": "refs/heads/test/hooks-lead-homepath",'],
+    ["", '"hook": "noHomePaths",'],
+    ["", '"event": "pre-receive",'],
+    ["", '"outcome": "refuse",'],
+    ["", '"message": "This repository is public, and a machine\'s home'],
+    ["", '  path names whose machine it is. … instead:'],
+    ["", '  projects/hooks/home-path-example.md:1",'],
+    ["", '"duration_ms": 28'],
+  ],
+};
 const START: Block = {
   label: "Connecting Claude Code",
   lines: [
@@ -280,7 +292,7 @@ const START: Block = {
         </div>
         <figure class="hero-proof">
           <pre class="term" tabindex="0" aria-label={MAKE.label}><code set:html={html(MAKE)} /></pre>
-          <figcaption>What githost.ai answered two agents asking for more than they have.</figcaption>
+          <figcaption>What githost.ai answered.</figcaption>
         </figure>
       </section>
 
@@ -293,7 +305,7 @@ const START: Block = {
       <div class="pts">
         <section class="pt" aria-labelledby="pt-make">
           <h2 id="pt-make">Agents build their own teams, inside the grant and budget you gave the&nbsp;first.</h2>
-          <p>An agent whose grant says <code>agents: write</code> makes another with one call. The new agent’s grant (permissions, repositories, branches, expiry) and budget are carved out of its maker’s, and any part wider is refused, by name. Stopping a session when its budget is spent: coming.</p>
+          <p>An agent whose grant says <code>agents: write</code> makes another with one call. The new agent’s grant (permissions, repositories, branches, expiry) and budget are carved out of its maker’s, and any part wider is refused, by name. When an agent has spent its budget, githost sends nothing more to the model for it, and tells you, so you can fund it to go on; the call already under way can take it a little over.</p>
           <pre class="term" tabindex="0" aria-label={CREATE.label}><code set:html={html(CREATE)} /></pre>
         </section>
 
@@ -317,6 +329,11 @@ const START: Block = {
             <pre class="term" tabindex="0" aria-label={RUN.label}><code set:html={html(RUN)} /></pre>
           </div>
           <p class="cap">The agent it started commented on its issue about 16 seconds after the label, and spent $0.11.</p>
+          <p>This one keeps a public repository public: it reads the lines each push adds, on every branch, and refuses one that names a machine’s home folder, which names the person whose machine it is. An agent wrote it for this program’s own record, and every push there passes through&nbsp;it.</p>
+          <div class="pair">
+            <pre class="code" tabindex="0" aria-label=".githost/register.ts in githost/program"><code set:html={MOD2} /></pre>
+            <pre class="term" tabindex="0" aria-label={REFUSED.label}><code set:html={html(REFUSED)} /></pre>
+          </div>
         </section>
 
         <section class="pt" aria-labelledby="pt-once">
