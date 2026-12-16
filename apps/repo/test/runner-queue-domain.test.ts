@@ -293,6 +293,7 @@ async function fresh(name: string): Promise<ReturnType<typeof fakes>> {
       await state.storage.deleteAll();
       instance.context = undefined;
       instance.ports = f.ports;
+      instance.askedAt = undefined;
     },
   );
   return f;
@@ -1197,6 +1198,16 @@ describe("a start no runner takes", () => {
     expect(ended[0]?.why).toMatch(
       /^failed: never started: no runner took it, and studio hasn't been in touch with githost since \d{4}-\d\d-\d\d \d\d:\d\d UTC$/,
     );
+  });
+
+  it("remembers when its runner last asked for work, for the engine's silence check", async () => {
+    await fresh(RN1);
+    await register(RN1, 1);
+    expect(await ok(RN1, "GET", "/", runnerSeal)).not.toHaveProperty("askedAt");
+    const before = Date.now();
+    await take();
+    const view: unknown = await ok(RN1, "GET", "/", runnerSeal);
+    expect(Reflect.get(Object(view), "askedAt")).toBeGreaterThanOrEqual(before);
   });
 
   it("leaves a start a runner took alone", async () => {
