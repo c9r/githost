@@ -6005,7 +6005,7 @@ export const area: Area = {
       anchor:
         "PullsOps.mayJudge(by, PullsOps.mustPull(access, move.number).base.ref)",
       status: "different",
-      how: "Stronger: the enabler's own push and a writer's who may land on the base keep it. Any other turns it off, including a writer held to other branches, and anyone but the enabler pushing from a fork, whose role here isn't read.",
+      how: "Stronger: the enabler's own push and a writer's who may land on the base keep it. Any other turns it off, including a writer held to other branches, a proposal past its pusher's paths, and anyone but the enabler pushing from a fork, whose role here isn't read.",
       owner: "collab-port",
     },
     {

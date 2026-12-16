@@ -694,8 +694,9 @@ describe("merge: the hooks", () => {
       const writer = acting(AGENT, "write", OWNER);
       let at = 0;
       /** Whether auto-merge, turned on by the owner, is still on after `by` pushes. */
-      const keeps = (by: Issues.Acting | null): boolean => {
+      const keeps = (by: Issues.Acting | null, pastPaths = false): boolean => {
         at += 1;
+        const head = at.toString(16).padStart(40, "c");
         MergeOps.enableAutoMerge(
           access,
           acting(OWNER, "admin"),
@@ -708,7 +709,7 @@ describe("merge: the hooks", () => {
           by,
           {
             number: n,
-            head: at.toString(16).padStart(40, "c"),
+            head,
             base: A,
             forced: false,
             pastPaths,

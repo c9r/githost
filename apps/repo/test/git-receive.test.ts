@@ -1977,10 +1977,12 @@ describe("RepoService POST /git/receive", () => {
     expect(await kept()).toEqual({ author: lead, pushers: [lead, null] });
   });
 
-  it("keeps another's auto-merge when the pusher may land on the base, and turns it off when their branches leave it out", async () => {
+  it("keeps another's auto-merge when the pusher may land the change, and turns it off past their branches or paths", async () => {
     const r = await repository("private", [["refs/heads/main", A]]);
+    let paths_outside: PathsOutside[] = [];
     const { engine } = fakeEngine((h) =>
       stored(h, {
+        paths_outside,
         tips: h.commands.map((c) => ({
           oid: c.new,
           kind: "commit",
@@ -2006,24 +2008,48 @@ describe("RepoService POST /git/receive", () => {
         on: MergeSql.selectAutoMerge(s, 1) !== null,
       }));
     };
+    const arm = () =>
+      sql(r.repoId, (s) => {
+        MergeSql.putAutoMerge(
+          s,
+          1,
+          {
+            enabledBy: { accountId: OWNER_ID, ownerId: null },
+            method: "merge",
+            commitTitle: null,
+            commitMessage: null,
+          },
+          null,
+          Date.now(),
+        );
+      });
     await keeps(B);
-    await sql(r.repoId, (s) => {
-      MergeSql.putAutoMerge(
-        s,
-        1,
-        {
-          enabledBy: { accountId: OWNER_ID, ownerId: null },
-          method: "merge",
-          commitTitle: null,
-          commitMessage: null,
-        },
-        null,
-        Date.now(),
-      );
-    });
+    await arm();
     expect(await keeps(C)).toEqual({ head: C, on: true });
     r.tenant.refs = ["refs/heads/agent/*"];
     expect(await keeps(D)).toEqual({ head: D, on: false });
+
+    // A proposal may hold anything, so a path-limited pusher's is judged by what it changes.
+    r.tenant.refs = [];
+    r.tenant.paths = ["docs/"];
+    await arm();
+    paths_outside = [{ ref: "refs/for/main" }];
+    expect(await keeps("e".repeat(40))).toEqual({
+      head: "e".repeat(40),
+      on: true,
+    });
+    paths_outside = [{ ref: "refs/for/main", outside: ["src/x.ts"], count: 1 }];
+    expect(await keeps("f".repeat(40))).toEqual({
+      head: "f".repeat(40),
+      on: false,
+    });
+    // Unread paths count as outside.
+    await arm();
+    paths_outside = [];
+    expect(await keeps("9".repeat(40))).toEqual({
+      head: "9".repeat(40),
+      on: false,
+    });
   });
 
   it("opens a pull request from a push to refs/for/<branch>, titled by the commit, and updates it on the next", async () => {

@@ -311,8 +311,9 @@ function merged(access: Repo.ContextAccess, number: number): void {
  * The push path's head move, in one transaction: the pull's new revision (PullsOps.moveHead), its
  * compute, and its auto-merge turned off when whoever pushed couldn't have landed it themselves
  * (GitHub's rule: someone without write access here), so nobody's commits ride another's merge past
- * what they may do. Ours besides: someone held to branches that leave the base out. Its enabler's
- * own push keeps it, since the merge asks what they may do again.
+ * what they may do. Ours besides: someone held to branches that leave the base out, and a proposal
+ * that changes files its pusher may not. Its enabler's own push keeps it, since the merge asks what
+ * they may do again.
  */
 function headMoved(
   access: Repo.ContextAccess,
@@ -332,7 +333,8 @@ function headMoved(
       !(
         by !== null &&
         IssuesOps.atLeast(by, "write") &&
-        PullsOps.mayJudge(by, PullsOps.mustPull(access, move.number).base.ref)
+        !move.pastPaths &&
+        PullsOps.mayJudge(by, pull.baseRef)
       )
     )
       disableAutoMerge(
