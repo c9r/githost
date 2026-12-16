@@ -801,6 +801,8 @@ export async function restoreAccounts(
               fullName: a.name,
               bio: a.bio,
               baseRole: a.baseRole,
+              // None yet: its members come back in a later step, its owners among them.
+              owners: [],
             })
           : await create(a, "/api/principals", {
               name: a.login,
