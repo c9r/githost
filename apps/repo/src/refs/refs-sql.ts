@@ -626,10 +626,9 @@ function expireKept(
 
 /**
  * An administrator's expiry: every kept tip kept at or before `before` goes on the next pass, now,
- * not when the window ends, ahead of background work: someone is waiting. Arms the pass at once (one
- * refs/expire-kept now; a later one queued meanwhile finds its due moved and does nothing). Recorded
- * as `by`'s removal (null: a site administrator's) when there's any to take. → how many kept tips
- * there are now.
+ * not when the window ends. Brings the pass forward to now, ahead of background work: someone is
+ * waiting. Recorded as `by`'s removal (null: a site administrator's) when there's any to take. → how
+ * many kept tips there are now.
  */
 function askExpireKept(
   sql: SqlStorage,
@@ -650,7 +649,7 @@ function askExpireKept(
     now,
     before,
   );
-  QueueSql.enqueue(
+  QueueSql.ensure(
     sql,
     { type: "refs/expire-kept" },
     { priority: Queue.PRIORITY_FOREGROUND, scheduled: now },
