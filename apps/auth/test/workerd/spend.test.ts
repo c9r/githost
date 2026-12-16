@@ -107,6 +107,7 @@ const turn = (id: string, at: number, output: number): Session.Turn => ({
       output,
       cacheCreation: 0,
       cacheRead: 0,
+      cacheCreation1h: 0,
     },
   ],
 });
@@ -302,15 +303,12 @@ describe("usage", () => {
     expect(await ledgerOf(ACCOUNTS.agent)).toMatchObject([
       { kind: "spend", amount: 300, session: "s1", output: 15 },
     ]);
-    expect(totals).toEqual([
-      {
-        model: "claude-opus-5-5",
-        requests: 2,
-        input: 0,
-        output: 15,
-        cacheCreation: 0,
-        cacheRead: 0,
-      },
+    const rows = await inAgent(ACCOUNTS.agent, (context) =>
+      context.sql.exec("SELECT id, microUsd FROM Ledger ORDER BY id").toArray(),
+    );
+    expect(rows).toEqual([
+      { id: "turn:s1:t1:claude-opus-5-5", microUsd: -200 },
+      { id: "turn:s1:t2:claude-opus-5-5", microUsd: -100 },
     ]);
   });
 
@@ -348,6 +346,7 @@ describe("usage", () => {
           output: 1,
           cacheCreation: 0,
           cacheRead: 0,
+          cacheCreation1h: 0,
         },
       ],
     }));
@@ -450,9 +449,23 @@ describe("budget", () => {
     expect(told).toHaveLength(1);
     expect(told[0]).toMatchObject({
       subject: { type: "Session" },
-      state: { now: { budget: "funded" }, was: { budget: "exhausted" } },
       actor: { accountId: ACCOUNTS.person, kind: "User" },
     });
+
+    // Spent and funded again: the agent last saw "funded", and its Inbox drops what's as it saw it.
+    await report([turn("t2", 1, 100)]);
+    await call(ACCOUNTS.agent, await seal("person"), "POST", "/budget/fund", {
+      amount: 5000,
+    });
+    const said = (await deliveries(ACCOUNTS.agent)).map((d) =>
+      ["state", "now", "budget"].reduce<unknown>(
+        (v, key) => Reflect.get(Object(v), key),
+        d,
+      ),
+    );
+    expect(said).toHaveLength(2);
+    expect(said[0]).toMatch(/^funded@/);
+    expect(said[1]).not.toBe(said[0]);
   });
 
   it("is funded from above it: never by itself or a stranger; by an administrator", async () => {

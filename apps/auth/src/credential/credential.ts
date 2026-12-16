@@ -18,6 +18,7 @@
 // so the refusal says nothing about whether a login exists.
 
 import type * as Account from "../account/account.ts";
+import { HttpError } from "@githost/lib/http-error";
 import type * as Rate from "@githost/lib/ratelimit";
 import type * as Routes from "../routes.ts";
 
@@ -219,11 +220,51 @@ function parseToken(token: string): ParsedToken | undefined {
   return { kind, version, accountId };
 }
 
-/** The one refusal of a credential: the same body whatever was wrong with it. */
+/**
+ * The refusal of a credential: the same body whatever was wrong with it, but for an ended agent's
+ * own token (endedAgent).
+ */
 const BAD_CREDENTIALS = {
   type: "bad_credentials",
   message: "Bad credentials",
 } as const;
+
+/** The types of endedAgent's refusals. */
+const AGENT_REVOKED = "agent-revoked";
+const AGENT_RETIRED = "agent-retired";
+
+/**
+ * The 401 for a token an ended agent really held, found by its hash: that the agent was revoked or
+ * retired, and when, so it can tell that from a broken token. Never who did it or why, nor that it
+ * followed an agent above it: whoever holds a leaked token reads this too.
+ */
+function endedAgent(entity: {
+  readonly revokedAt: number | null;
+  readonly retiredAt: number | null;
+}): HttpError {
+  const { revokedAt, retiredAt } = entity;
+  const at = new Date(retiredAt ?? revokedAt ?? 0)
+    .toISOString()
+    .replace(/\.\d+Z$/, "Z");
+  return new HttpError({
+    status: 401,
+    type: retiredAt === null ? AGENT_REVOKED : AGENT_RETIRED,
+    message:
+      "This agent was " +
+      (retiredAt === null ? "revoked" : "retired") +
+      " at " +
+      at,
+  });
+}
+
+/** What endedAgent's refusal says, for a front to answer in place of its "bad credentials"; undefined for any other error. */
+function endedAgentMessage(error: unknown): string | undefined {
+  return error instanceof HttpError &&
+    error.status === 401 &&
+    (error.type === AGENT_REVOKED || error.type === AGENT_RETIRED)
+    ? error.message
+    : undefined;
+}
 
 /**
  * What a bearer for POST /verify names, or null when its shape alone refuses it: not this format
@@ -479,6 +520,8 @@ export {
   hashToken as hash,
   verifiable,
   BAD_CREDENTIALS,
+  endedAgent,
+  endedAgentMessage,
   mintToken as mint,
   parseToken as parse,
   isLoginTailed,

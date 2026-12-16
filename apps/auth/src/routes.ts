@@ -222,6 +222,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "ratelimit",
     method: "POST",
     path: "/rate/charge",
+    whileStopped: true,
     accepts: [service(FRONTS, "rate")],
     subrequests: 0,
     summary:
@@ -231,6 +232,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "ratelimit",
     method: "POST",
     path: "/rate/late",
+    whileStopped: true,
     accepts: [service(FRONTS, "rate")],
     subrequests: 0,
     summary:
@@ -409,9 +411,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
       service(FRONTS, "tree"),
       service(["auth"], "inbox/wake"),
     ],
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "The agent's place in its tree, by id: its creator, its chain, its owner, retirement, a cascade under way, a stop. Its grant and the roles its chain narrowed only to the near (itself, its chain, its person owner, a site administrator, which is 1).",
+      "The agent's place in its tree, by id: its creator, its chain, its owner, retirement, a cascade under way, and a stop (an organization's agent whose chain starts from someone who left: its Tenant, 1). Its grant and the roles its chain narrowed only to the near (itself, its chain, 1 for an organization's, its person owner, a site administrator, 1).",
   },
   {
     aspect: "agents",
@@ -465,7 +467,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "agents")],
     subrequests: 2,
     summary:
-      "A page of the owner's agents with their session, usage and budget, to the owner and an organization's members (whichMembers, 1); for an org, whichMembers marks creators who left. ?creator= narrows it to one creator's, and a creator may read its own (an agent its children, a member what they made).",
+      "A page of the owner's agents with their session, usage and budget, to the owner and an organization's members (whichMembers, 1); for an org, whichMembers (1) marks the agents whose chain starts from someone who left. ?creator= narrows it to one creator's, and a creator may read its own (an agent its children, a member what they made).",
   },
   {
     aspect: "runner",
@@ -662,6 +664,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "usage",
     method: "POST",
     path: "/session/usage",
+    whileStopped: true,
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 1,
     summary:
@@ -843,7 +846,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "member-left")],
     subrequests: 0,
     summary:
-      "At an organization: a member left (the githost-member-left consumer). The tokens they made for its agents end on its queue, a page of agents a step (agents/member-left, 1 each).",
+      "At an organization: a member left (the githost-member-left consumer). The tokens they made for its agents end on its queue, a page of agents a step (agents/member-left, 1 each), and the first step tells its owners which agents stopped (1, the directory's name for who left).",
   },
   {
     aspect: "credential",

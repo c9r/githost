@@ -936,6 +936,8 @@ function queueWriteRefs(
       reason: "queue",
       session: null,
       chain: [],
+      // No pull request's head: the queue's refs alone.
+      countsAs: null,
     },
     Date.now(),
     true,

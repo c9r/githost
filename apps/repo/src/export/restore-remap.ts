@@ -10,6 +10,7 @@
 // JSON that embeds ids is rewritten by its column's shape (JSON_SHAPES), never guessed: an id left
 // as it was would name whoever has that id here, and in a protection rule's bypass list that grants.
 import * as Said from "../said/said.ts";
+import { withoutWords } from "../events/words.ts";
 import type { IdKind } from "./export.ts";
 
 /** What no account's id is: who a login the target doesn't have becomes (rendered "ghost"). */
@@ -190,6 +191,17 @@ function remapRow(
     const seq = out[at("seq")];
     if (typeof seq === "number") out[at("status_id")] = Said.RESTORED + seq;
   }
+  // An archive made while events still kept words doesn't bring them back.
+  const said = at(
+    table === "repo_events"
+      ? "payload"
+      : table === "issue_events"
+        ? "data"
+        : "",
+  );
+  const payload = said < 0 ? undefined : out[said];
+  if (typeof payload === "string")
+    out[said] = JSON.stringify(withoutWords(parse(payload)));
   // A watch's version names its watcher in its key: `watch/<account id>/<watch id>`.
   if (table === "watches_versions") {
     const i = at("thing_id");
