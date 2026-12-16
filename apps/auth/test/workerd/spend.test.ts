@@ -1264,6 +1264,22 @@ describe("each route's calls, within its row", () => {
     expect(calls.length).toBeLessThanOrEqual(ceiling("POST /session/usage"));
   });
 
+  it("POST /session/usage: never on a fine-grained token, though it's the agent's own", async () => {
+    await world();
+    const asked = async (token: "full" | "fine-grained"): Promise<number> =>
+      (
+        await call(
+          ACCOUNTS.agent,
+          await principalSeal("agent", token),
+          "POST",
+          "/session/usage",
+          { session: "s1", turns: [turn("t1", 1, 10)] },
+        )
+      ).status;
+    expect(await asked("fine-grained")).toBe(403);
+    expect(await asked("full")).toBe(200);
+  });
+
   it("POST /budget/fund: never on a fine-grained token, its owner's or an administrator's", async () => {
     await world();
     for (const as of ["person", "admin"] as const)

@@ -1007,6 +1007,27 @@ describe("pulls: threads and merging", () => {
     expect(out.resolved).toBe(T0 + 5);
   });
 
+  it("takes no line comment on a locked pull from someone who can't write here", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      IssuesOps.lockIssue(
+        access,
+        owner,
+        n,
+        { locked: true, reason: "too heated" },
+        T0 + 1,
+      );
+      const line = { path: "a.ts", line: 1, body: "And another thing" };
+      return {
+        reader: thrown(() =>
+          PullsOps.commentOnLine(access, reader, n, line, T0 + 2),
+        ).status,
+        writer: PullsOps.commentOnLine(access, agent, n, line, T0 + 3).body,
+      };
+    });
+    expect(out).toEqual({ reader: 403, writer: "And another thing" });
+  });
+
   it("resolves a thread, outdates its line on a push, and closes the issue part on merge", async () => {
     const out = await withCollab((access) => {
       const { sql } = access.context;
