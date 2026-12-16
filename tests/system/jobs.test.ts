@@ -254,6 +254,8 @@ void describe("a run's jobs on serve:system", () => {
         PORT: String(port),
         ACCEPTANCE_TOKEN: TOKEN,
         GITHOST_RUNNER_ALLOW_UNISOLATED: "1",
+        // Where bubblewrap works, a job's network is its own and empty: these jobs call githost.
+        GITHOST_RUNNER_NETWORK: "1",
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
