@@ -15,7 +15,6 @@ import {
   type SubjectKind,
   type WebhookEvent,
 } from "@githost/github-shapes/webhooks";
-import type * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
@@ -125,23 +124,6 @@ function record(
   );
 }
 
-/**
- * The hook as the audit log has it: where it sends what happens here, by host, since a hook's path may
- * be its receiver's secret. `version` climbs with every edit, so a new path or secret shows as one.
- */
-const audited = (h: Webhooks.Val | undefined): Audit.State | null =>
-  h === undefined
-    ? null
-    : {
-        webhookId: h.webhookId,
-        host: new URL(h.config.url).host,
-        events: h.events,
-        active: h.active,
-        insecureSsl: h.config.insecureSsl,
-        hasSecret: h.config.hasSecret,
-        version: h.version,
-      };
-
 /** Write the change to `webhookId` in the audit log: `before` it, and as it is now. */
 function audit(
   context: Repo.Context,
@@ -154,8 +136,8 @@ function audit(
     what: "webhook",
     who: null,
     on: { kind: "repository", id: repoId },
-    before: audited(before),
-    after: audited(after),
+    before: WebhooksSql.audited(before),
+    after: WebhooksSql.audited(after),
   });
 }
 

@@ -1,7 +1,12 @@
 // The webhooks tables: hooks, at most MAX_HOOKS, and their delivery log, newest first, at most
 // KEEP_DELIVERIES per hook and none older than DELIVERY_KEEP_MS (pruned as each delivery is
 // recorded, and never shown once past it). Every statement reads or writes a bounded set of rows.
-import type { SqlStorage } from "@cloudflare/workers-types";
+import type {
+  DurableObjectStorage,
+  SqlStorage,
+} from "@cloudflare/workers-types";
+import * as Audit from "@githost/lib/audit";
+import * as AuditSql from "@githost/lib/audit-sql";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/webhooks/0001-webhooks.sql";
 import type * as Repo from "../repo/repo.ts";
@@ -15,6 +20,7 @@ import {
 
 const webhooksMigrations: readonly Migration[] = [
   { aspect: "webhooks", version: 1, name: "webhooks", sql: migration0001 },
+  { aspect: "webhooks", version: 2, name: "audit", run: auditStanding },
 ];
 
 type WebhookRow = {
@@ -166,6 +172,53 @@ function deleteHook(sql: SqlStorage, webhookId: number): boolean {
   ).rowsWritten;
   sql.exec("DELETE FROM webhook_deliveries WHERE webhook_id = ?", webhookId);
   return n > 0;
+}
+
+/**
+ * The hook as the audit log has it: where it sends what happens here, by host, since a hook's path may
+ * be its receiver's secret. `version` climbs with every edit, so a new path or secret shows as one.
+ */
+const audited = (h: Webhooks.Val | undefined): Audit.State | null =>
+  h === undefined
+    ? null
+    : {
+        webhookId: h.webhookId,
+        host: new URL(h.config.url).host,
+        events: h.events,
+        active: h.active,
+        insecureSsl: h.config.insecureSsl,
+        hasSecret: h.config.hasSecret,
+        version: h.version,
+      };
+
+/**
+ * The audit log's first entries here (webhooks 2): the hooks that stood when it began, by nobody. In
+ * TypeScript for the host, which SQL can't read from a URL.
+ */
+function auditStanding(storage: DurableObjectStorage): void {
+  const { sql } = storage;
+  if (countHooks(sql) === 0) return;
+  const { repoId, tenantId } = sql
+    .exec<{ repoId: number; tenantId: number }>(
+      "SELECT repo_id AS repoId, tenant_id AS tenantId FROM repo",
+    )
+    .one();
+  const standing: AuditSql.ActParams = {
+    actor: Audit.NOBODY,
+    now: Date.now(),
+    from: { act: null, why: "already-there" },
+    homes: [tenantId],
+  };
+  AuditSql.act(storage, standing, () => {
+    for (const { val } of listHooks(sql, repoId))
+      AuditSql.entry(sql, {
+        what: "webhook",
+        who: null,
+        on: { kind: "repository", id: repoId },
+        before: null,
+        after: audited(val),
+      });
+  });
 }
 
 type DeliveryRow = {
@@ -345,6 +398,7 @@ function insertDelivery(
 export type { StoredHook, HookFields, WebhookRow as Row };
 export {
   webhooksMigrations as migrations,
+  audited,
   listHooks as list,
   selectHook as select,
   countHooks as count,

@@ -25,3 +25,14 @@ CREATE TRIGGER audit_protection_ad AFTER DELETE ON protection BEGIN
         FROM json_each(old.rule, '$.bypassTeams')))) END)), NULL
     FROM repo;
 END;
+
+-- The rules that stand already, said once, by nobody. A repository being restored has no row yet.
+INSERT OR IGNORE INTO audit_act (id, head, homes) SELECT 1, json_object('v', 1, 'act', lower(hex(randomblob(16))),
+  'at', CAST(unixepoch('subsec') * 1000 AS INTEGER), 'by', NULL, 'admin', json('false'),
+  'through', NULL, 'from', json_object('act', NULL, 'why', 'already-there')), json_array(tenant_id) FROM repo;
+INSERT INTO audit_entry SELECT 'rule', NULL, NULL, 'repository', r.repo_id, NULL,
+  json_object('pattern', p.pattern, 'rule', json(CASE WHEN p.rule IS NULL THEN NULL
+    ELSE json_set(p.rule, '$.bypassTeams', json((SELECT json_group_array(json_extract(value, '$.id'))
+      FROM json_each(p.rule, '$.bypassTeams')))) END))
+  FROM protection p, repo r;
+DELETE FROM audit_act WHERE json_extract(head, '$.from.why') = 'already-there';
