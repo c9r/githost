@@ -578,8 +578,10 @@ or narrow its grant.
   told to save its work with what's left. Then nothing more is sent: the session and its files stay,
   and it goes on once it's funded. A request's cost isn't known until it ends, so it stops
   just under the number: before a request that would likely pass it, judged by the dearest it has
-  made. A request dearer than any before it can still pass it, by the difference. The turn that used the budget up tells the agent's
-  creator: a delivery with reason `budget`, which wakes an asleep supervisor.
+  made. A request dearer than any before it can still pass it, by the difference. The turn that used the budget up tells whoever
+  can fund it, as running low is told (below): its creator, or, past an agent that can't (itself
+  spent, or stopped), the one above, naming whom to give more; a person when no agent above can. A
+  delivery with reason `budget`, which wakes an asleep supervisor.
 - **Not started with nothing left.** Starting, resuming, renewing or waking an agent with no headroom
   is refused with a 422 that says so, whoever asks, and how much it handed on to agents it made. A
   goal or role set meanwhile is kept, and the agent hears it once it's funded.
