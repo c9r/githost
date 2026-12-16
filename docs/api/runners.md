@@ -58,11 +58,20 @@ or the organization's.
   models, and can't read it.
 - **The container is the agent's alone,** with Claude Code, git, Node, Python and the internet. The agent
   may install what it likes. It has 4 GiB of memory and half a CPU.
+- **As many run at once as your account has places for,** 20 by default, which a site administrator
+  can change. Past that, a start or a wake waits, never failing, for the next of your agents to go to
+  sleep or stop. A stop or retire never waits.
 - **Its minutes are your account's minutes,** the same allowance CI's checks use: the time its
   container runs, rounded up to a whole minute each time it runs, counted each hour while it runs and
   the rest as it stops. An agent asleep has no container and uses none. Once they're used up, as for
   CI, no container starts or wakes for the month, and the session says why. One already running
   finishes its turn, and stopping or retiring an agent always works.
+- **It has a headless Chrome,** started fresh for each connection on the container's loopback: over
+  DevTools at `$GITHOST_BROWSER` (`ws://127.0.0.1:7700/chromium`; Playwright's `chromium.connectOverCDP`,
+  Puppeteer, any version), and through Playwright's own server at `$GITHOST_PLAYWRIGHT`
+  (`ws://127.0.0.1:7701/`; `chromium.connect`) for a client at `$GITHOST_PLAYWRIGHT_VERSION`, the
+  version the image carries, since Playwright's protocol changes between minor versions. WebKit is
+  missing.
 - **It stops when there's nothing to do,** and starts again when the agent wakes. The agent's home
   folder is saved and comes back; what it installed elsewhere, or left running, doesn't.
 - **Retiring the agent deletes its saved folder,** its conversation included, once its unpushed work is in
@@ -281,6 +290,34 @@ At most 64 KB: a longer guide is cut on a line and says so at the cut. A missing
 with no program to read it from, is a 422 naming what's missing, and nothing starts. The caller must
 be able to read the program's repository: one they can't is a 422 too, as is one whose
 `.githost/config` doesn't parse, since it may name another folder. One that doesn't answer is a 503.
+
+### What a program gives its agents
+
+With the role, githost reads the program's `.githost/settings.json` and `.githost/mcp.json` at the
+same commit, in Claude Code's own formats: settings, and `{"mcpServers": {…}}`. The session runs with
+them under githost's own:
+
+- githost's settings win: its environment, how the session signs in to Claude, its permissions and
+  sandbox. A program can't set `apiKeyHelper` or the login settings, `ANTHROPIC_*`, `GITHOST_*` or
+  `CLAUDE_CODE_OAUTH_TOKEN` in `env`, or a `permissions.defaultMode`; it may add to `permissions.allow`
+  and `deny`, and set anything else (more environment, `hooks`, `model`).
+- Its MCP servers join githost's, which a program can't replace, and their tools are allowed. A server
+  needing a key names it as `${NAME}` in its `headers`: Claude Code fills it from the environment, where
+  a key saved for the agent is a stand-in that githost's door replaces on the way out. Nothing in
+  these files is a secret, and the agent can read them.
+- In githost's containers, all of it. On a machine you register, only MCP servers reached over the
+  network (`http`, `sse`) without a `headersHelper`: settings, hooks and local servers run commands
+  outside the sandbox you set, so they're yours to give there.
+
+```json
+// .githost/mcp.json
+{ "mcpServers": { "cloudflare-docs": { "type": "http", "url": "https://docs.mcp.cloudflare.com/mcp" } } }
+```
+
+A file that isn't JSON, a server named `githost` or a name Claude Code can't take (letters, digits,
+`-` and `_`), or the two over 32 KB together, is a 422 saying which, and nothing starts. They're read
+when a session starts, renews or resumes; a role set anew on a live session takes the new program's
+files at its next start.
 
 Each session in `GET …/sessions` shows `role` and `guide` `{role, program, commit, files, cut,
 text, set_at, set_by}` (null without a role). A role set at the start has `set_at` equal to the

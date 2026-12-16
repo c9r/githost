@@ -17,13 +17,13 @@ optionally the refs a writer may push.
 
 ![A repository's access settings](../shots/repo-settings-access.webp)
 
-| Role     | May                                                                   |
-| -------- | --------------------------------------------------------------------- |
-| Read     | clone, fetch, read everything, open issues and pull requests, comment |
-| Triage   | also label, assign and close issues and pull requests                 |
-| Write    | also push, review and merge, within its ref patterns                  |
-| Maintain | also manage branch protection                                         |
-| Admin    | everything, including access and deleting the repository              |
+| Role     | May                                                                    |
+| -------- | ---------------------------------------------------------------------- |
+| Read     | clone, fetch, read everything, open issues and pull requests, comment  |
+| Triage   | also label, assign and close issues and pull requests                  |
+| Write    | also push, review and merge, within its ref patterns                   |
+| Maintain | also manage the repository's settings                                  |
+| Admin    | everything, including branch rules, access and deleting the repository |
 
 **Ref patterns** keep a writer to its own branches: `refs/heads/agents/builder-7/**` lets it push
 only there, and a push elsewhere is refused per ref with `not permitted`. Any writer may still

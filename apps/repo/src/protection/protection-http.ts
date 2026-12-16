@@ -1,5 +1,5 @@
 // The protection aspect's handlers: every route of PROTECTION_ROUTES, matched within its own table.
-// can(settings:write) once at the route; ProtectionOps writes, ProtectionSql reads. A body this
+// can(rules:admin) once at the route; ProtectionOps writes, ProtectionSql reads. A body this
 // deploy can't read is a 400 contract error; a value out of range is 422 validation.
 import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
@@ -146,10 +146,10 @@ function patternOf(params: Readonly<Record<string, string>>): string {
       );
 }
 
-/** Whether the caller may change the rules (settings:write): a refusal is a no, never an error. */
+/** Whether the caller may change the rules (rules:admin): a refusal is a no, never an error. */
 async function mayChange(access: Repo.ContextAccess): Promise<boolean> {
   try {
-    await can(access, "settings:write");
+    await can(access, "rules:admin");
     return true;
   } catch (error) {
     if (error instanceof HttpError && error.status < 500) return false;
@@ -181,12 +181,12 @@ async function routeProtection(
       return json(rules);
     }
     case "GET /protection": {
-      await can(access, "settings:write");
+      await can(access, "rules:admin");
       return json(ProtectionSql.list(sql));
     }
     case "GET /protection/:pattern": {
       const pattern = patternOf(params);
-      await can(access, "settings:write");
+      await can(access, "rules:admin");
       return json(
         ProtectionSql.select(sql, pattern) ??
           (() => {
@@ -201,14 +201,14 @@ async function routeProtection(
     case "PUT /protection/:pattern": {
       const pattern = patternOf(params);
       const write = parseRuleWrite(await readBody(request));
-      const acting = await writer(access, "settings:write");
+      const acting = await writer(access, "rules:admin");
       return json(
         await ProtectionOps.putRule(access, acting, pattern, write, now),
       );
     }
     case "DELETE /protection/:pattern": {
       const pattern = patternOf(params);
-      const acting = await writer(access, "settings:write");
+      const acting = await writer(access, "rules:admin");
       ProtectionOps.removeRule(access, acting, pattern, now);
       return new Response(null, { status: 204 });
     }

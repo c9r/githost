@@ -369,9 +369,17 @@ export type FileConversation = {
 };
 const segs = (path: string) =>
   path.split("/").map(encodeURIComponent).join("/");
-/** An issue file's page, under Issues at the file's own path, less a root issues/ folder: /<owner>/<repo>/issues/<path>.md. */
-export const issueFilePath = (repo: string, path: string) =>
-  `${repoPath(repo)}/issues/${segs(issueSlug(path))}`;
+/** A board card's path for a numbered issue, `#12` (the record's board), else null for an issue file. */
+export const numberedOf = (path: string): number | null =>
+  /^#\d+$/.test(path) ? Number(path.slice(1)) : null;
+/**
+ * An issue's page from a card's path: an issue file's under Issues at its own path, less a root
+ * issues/ folder (/<owner>/<repo>/issues/<path>.md), a numbered issue's (`#12`) at its number.
+ */
+export const issueFilePath = (repo: string, path: string) => {
+  const n = numberedOf(path);
+  return `${repoPath(repo)}/issues/${n === null ? segs(issueSlug(path)) : String(n)}`;
+};
 /** A project's own folder name is a page's word (`board`, `overview`): its pages take the word after it too. */
 const reserved = (project: string) => /(^|\/)(board|overview)$/.test(project);
 /**
