@@ -402,7 +402,17 @@ describe("a push to a pull's head", () => {
   });
 
   it("a comment on the branch moves the head and nothing else: revision, approval, checks and auto-merge stay, until code is pushed", async () => {
-    const out = await withCollab(async (access) => {
+    const out = await withCollab(async (plain) => {
+      const access = {
+        ...plain,
+        context: {
+          ...plain.context,
+          entity: {
+            ...plain.context.entity,
+            settings: { ...plain.context.entity.settings, allowAutoMerge: true },
+          },
+        },
+      };
       const { sql } = access.context;
       const n = world(access);
       ProtectionSql.put(

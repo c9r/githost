@@ -1088,7 +1088,6 @@ function roleRules(
     );
   let merge: Can = yes;
   if (pull !== null) {
-    const head = pull.head.sha;
     const iApproved =
       me !== null &&
       reviews.some(
