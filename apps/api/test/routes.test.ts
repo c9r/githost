@@ -2327,6 +2327,33 @@ const CASES: readonly Case[] = [
     },
   },
   {
+    method: "GET",
+    route: "/api/v3/admin/accounts/:login/places",
+    name: "a site administrator",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "GET", "/api/v3/admin/accounts/mona/places", {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
+    method: "PUT",
+    route: "/api/v3/admin/accounts/:login/places",
+    name: "a site administrator",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "PUT", "/api/v3/admin/accounts/mona/places", {
+        auth: "Bearer " + w.accounts.admin.token,
+        body: { jobs: 100, sessions: 100 },
+      });
+      return w;
+    },
+  },
+  {
     method: "PUT",
     route: "/api/v3/admin/accounts/:login/plan",
     name: "a site administrator",

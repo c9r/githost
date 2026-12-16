@@ -154,6 +154,11 @@ organization's, has one plan: the `default` until it's changed.
 A site administrator sets an account's plan with
 `PUT /api/v3/admin/accounts/<login>/plan {"plan": "paid"}`.
 
+**How much runs at once** is separate from plans: 20 workflow jobs and 20 agents' sessions for each
+account. A site administrator changes either with
+`PUT /api/v3/admin/accounts/<login>/places {"jobs": 100, "sessions": 100}`
+([Billing in the API](../api/billing.md)).
+
 ## Billing with Stripe (optional)
 
 Three things together turn billing on, all in the `auth` Worker, with your own Stripe account:

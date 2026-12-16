@@ -2139,6 +2139,11 @@ const CHECKED = {
 };
 
 /** Reclaim's state as repo's GET /packs/reclaim answers it (Packs.ReclaimState). */
+/** A payer's places as its Tenant answers them. */
+const PLACES_STATE = {
+  job: { places: 20, taken: 3, waiting: 1 },
+  session: { places: 20, taken: 0, waiting: 0 },
+};
 const RECLAIM_STATE: ReclaimState = {
   packs: [
     {
@@ -3827,12 +3832,14 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       TenantDomain: {
         getByName: (name: string) =>
           fakeStub("tenant", name, sent, async (s) =>
-            s.path === "/reach/roles"
-              ? await fakeTenantRoles(s, options.reach ?? REACH_DEFAULT)
-              : ((options.orgReads === true
-                  ? await fakeOrgReach(s)
-                  : undefined) ??
-                (await fakeTenant(s, grantFailures, options.granted))),
+            s.path === "/places"
+              ? { status: 200, body: PLACES_STATE }
+              : s.path === "/reach/roles"
+                ? await fakeTenantRoles(s, options.reach ?? REACH_DEFAULT)
+                : ((options.orgReads === true
+                    ? await fakeOrgReach(s)
+                    : undefined) ??
+                  (await fakeTenant(s, grantFailures, options.granted))),
           ),
       },
       RepoDomain: {

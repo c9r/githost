@@ -14,6 +14,7 @@ import * as AdminGrants from "./admin/admin-grants.ts";
 import * as AdminPitr from "./admin/admin-pitr.ts";
 import * as AdminAccountBackup from "./admin/admin-account-backup.ts";
 import * as AdminLists from "./admin/admin-lists.ts";
+import * as AdminPlaces from "./admin/admin-places.ts";
 import * as AdminSignIn from "./admin/admin-signin.ts";
 import * as AdminRepos from "./admin/admin-repos.ts";
 import { postRestoredRepo } from "./admin/admin-restored-repo.ts";
@@ -392,6 +393,20 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       ? await AdminAccountBackup.getAdminPlan(adminCall(routing), c)
       : m === "PUT"
         ? await AdminAccountBackup.putAdminPlan(adminCall(routing), c)
+        : notAllowed();
+  }
+  if (
+    s.length === 4 &&
+    a === "admin" &&
+    b === "accounts" &&
+    c !== undefined &&
+    s[3] === "places"
+  ) {
+    const m = routing.request.method;
+    return m === "GET"
+      ? await AdminPlaces.getAdminPlaces(adminCall(routing), c)
+      : m === "PUT"
+        ? await AdminPlaces.putAdminPlaces(adminCall(routing), c)
         : notAllowed();
   }
   if (

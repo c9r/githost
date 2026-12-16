@@ -738,5 +738,6 @@ tags, it starts none for tags, as GitHub does. Every ref still updates.
 
 An account runs at most 20 jobs at once, across all the repositories it pays for. More than that is
 never refused: each waits as `queued`, its page says it's waiting for a place, and it starts as
-another job's container stops. A job waiting for approval, for its group or for the jobs it needs
+another job's container stops. A site administrator can
+[change the number](../selfhost/deploy.md). A job waiting for approval, for its group or for the jobs it needs
 holds no place.
