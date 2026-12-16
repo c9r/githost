@@ -4593,6 +4593,12 @@ function directoryRows(
     )
   )
     return params[0] === 101 ? [{ ...FAKE_PROJECT_ROW, total: 1 }] : [];
+  if (
+    sql.includes(
+      "FROM projects p JOIN accounts a ON a.id = p.owner_id WHERE p.id IN (",
+    )
+  )
+    return params.includes(7) ? [FAKE_PROJECT_ROW] : [];
   if (sql.includes("FROM accounts a WHERE a.id IN")) {
     const ids = jsonParam(params);
     return DIRECTORY.accounts.filter((a) => ids.includes(a.id)).map(accountRow);

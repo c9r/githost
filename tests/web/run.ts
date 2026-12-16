@@ -8546,18 +8546,19 @@ jobs:
           tokens.html.includes("give=1"),
         `with a token: ${tokens.status}`,
       );
-      // An agent never saves or gives a key, even one that administers the repository: keeper
-      // administers atlas, and its token is refused at the key API, with nothing saved.
+      // An agent may save a key on its own token (keys-store/27): keeper administers atlas. The answer never
+      // holds the value, the key is the agent's own (savedByKind), and it can remove it again.
       const asKeeper = {
         authorization: `Bearer ${keeper.token}`,
         "content-type": "application/json",
       };
       const keyByAgent = `${BASE}/api/repos/acceptance/atlas/keys/E2E_AGENT_KEY`;
+      const agentValue = "made-up-" + randomBytes(12).toString("hex");
       const agentSave = await fetch(keyByAgent, {
         method: "PUT",
         headers: asKeeper,
         body: JSON.stringify({
-          value: "made-up-" + randomBytes(12).toString("hex"),
+          value: agentValue,
           where: {
             hosts: ["api.example.com"],
             headers: [{ header: "authorization", how: "bearer" }],
@@ -8567,14 +8568,61 @@ jobs:
       });
       const agentSaid = await agentSave.text();
       expect(
-        agentSave.status === 403 && agentSaid.includes("sign-in-needed"),
+        agentSave.status === 201 &&
+          agentSaid.includes('"savedByKind":"agent"') &&
+          !agentSaid.includes(agentValue),
         `an agent saving a key: ${agentSave.status} ${agentSaid.slice(0, 200)}`,
       );
-      const unsaved = await fetch(keyByAgent, { headers: asKeeper });
+      // An agent's key goes only below the agent: never to workflows, even from a person who may give them keys
+      // (422 agent-saved; an agent can't give workflows a key at all), not to itself (422 not-below; an
+      // agent not below it is refused the same way, once it has access here), and nobody else gives it to an agent, a person included (403 not-saver).
+      const agentGives = async (
+        path: string,
+        auth: string,
+      ): Promise<{ status: number; type: string }> => {
+        const r = await fetch(keyByAgent + path, {
+          method: "PUT",
+          headers: { authorization: auth, "content-type": "application/json" },
+          body: "{}",
+        });
+        const said = await r.text();
+        return {
+          status: r.status,
+          type: /"type":"([a-z-]+)"/.exec(said)?.[1] ?? said.slice(0, 80),
+        };
+      };
+      const toWorkflows = await agentGives(
+        "/workflows",
+        `Bearer ${adaClaimed.token}`,
+      );
+      expect(
+        toWorkflows.status === 422 && toWorkflows.type === "agent-saved",
+        `an agent's key given to workflows: ${toWorkflows.status} ${toWorkflows.type}`,
+      );
+      const toOther = await agentGives(
+        `/agents/${encodeURIComponent(AGENT_LOGIN("keeper"))}`,
+        asKeeper.authorization,
+      );
+      expect(
+        toOther.status === 422 && toOther.type === "not-below",
+        `an agent giving its key to itself: ${toOther.status} ${toOther.type}`,
+      );
+      const byPerson = await agentGives(
+        `/agents/${encodeURIComponent("ada/ada-bot")}`,
+        `Bearer ${adaClaimed.token}`,
+      );
+      expect(
+        byPerson.status === 403 && byPerson.type === "not-saver",
+        `a person giving an agent's key: ${byPerson.status} ${byPerson.type}`,
+      );
+      const unsaved = await fetch(keyByAgent, {
+        method: "DELETE",
+        headers: asKeeper,
+      });
       await unsaved.body?.cancel();
       expect(
-        unsaved.status === 404,
-        `the key an agent tried to save: ${unsaved.status}`,
+        unsaved.status === 204,
+        `the agent removing the key it saved: ${unsaved.status}`,
       );
       const give = { action: "give", agent: "ada/ada-bot", until: "" };
       const gave = clean("a token's give", await token.post(page, give));
@@ -8761,9 +8809,28 @@ jobs:
         "a stranger isn't asked to sign in",
       );
 
-      // Its mirror, with none yet: the form to set one up, offering its saved keys by name; an
-      // outsider is told it isn't theirs.
+      // Its mirror, with none yet: the form to set one up, offering only keys given to the mirror; with
+      // none given, it says where to give one. The key's page gives it, and the list says so. An outsider
+      // is told the mirror isn't theirs.
       const mirrorAt = "/ada/e2e-new/settings/mirror";
+      const ungiven = await get(mirrorAt);
+      expect(
+        ungiven.status === 200 &&
+          text(ungiven.html).includes(
+            "No key here is given to the mirror yet",
+          ) &&
+          !ungiven.html.includes('<option value="TIDEWATER_KEY"'),
+        `${mirrorAt} with no key given to it: ${ungiven.status}`,
+      );
+      const toMirror = await post(page, {
+        action: "mirror",
+        was: "TIDEWATER_KEY",
+      });
+      expect(
+        toMirror.status === 303 &&
+          (toMirror.location ?? "").includes("did=gave-mirror"),
+        `giving the mirror a key: ${toMirror.status} ${text(toMirror.html).slice(0, 300)}`,
+      );
       const noMirror = await get(mirrorAt);
       expect(
         noMirror.status === 200 &&
@@ -10052,6 +10119,7 @@ jobs:
       await asked("/settings/repositories", 200);
       await asked("/orgs/guild/settings/repositories", 200);
       await asked("/orgs/guild/settings/audit-log?why=repository-made", 200);
+      await asked("/orgs/guild/settings/issue-types", 200);
       await asked("/join", 303);
       // Their tails aren't ones these reads gave: refused, which costs the most.
       await asked("/-/read/events?after=none&wait=0", 410);

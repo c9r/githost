@@ -92,22 +92,6 @@ interface RegistrationWrite {
   readonly code: string | null;
 }
 
-/**
- * What a credential could do, kept for work that outlives the request it came with: a hook acts
- * within what its file was landed with.
- */
-interface Carried {
-  readonly kind: "signed-in" | "token" | "session" | "connector";
-  /** A token's id, so what a leaked one landed can be found. */
-  readonly id: string | null;
-  /** A fine-grained token's permissions; null: the account's own reach. */
-  readonly scopes: Readonly<Record<string, "read" | "write">> | null;
-  /** It writes only some branches or paths. */
-  readonly narrowed: boolean;
-  /** An agent's makers, each of whom caps what it may do; [] for a person. */
-  readonly chain: readonly Repo.AccountId[];
-}
-
 /** How the registered register.ts got onto the default branch. */
 interface Landing {
   /** The act that landed it: whom its hooks act for. */
