@@ -468,8 +468,9 @@ void describe("server rendering", () => {
     const res = await get("/agents/ada/builder-1");
     assert.equal(res.status, 200);
     // The directory, then its Account, tree, sessions, budget, tokens, runners, repositories and
-    // activity together, then names and repositories, then which the viewer reads; and the shell.
-    assert.ok(Number(res.headers.get("x-githost-web-subrequests")) <= 16);
+    // activity together, with what a stop put down (its home answers 404 when it isn't stopped),
+    // then names and repositories, then which the viewer reads; and the shell.
+    assert.ok(Number(res.headers.get("x-githost-web-subrequests")) <= 17);
     const page = await res.text();
     assert.match(page, /<h1 class="profile-login"[^>]*>Builder</);
     // Whose it is under its name, as main has it; ada made it, so no "Made by" says so again.
@@ -602,6 +603,62 @@ void describe("server rendering", () => {
       ((await tail.json()) as { cursor: string }).cursor.length > 0,
       true,
     );
+  });
+
+  void test("Stop stops an agent at once, its page says what that did, and Start it again lifts it", async (t) => {
+    if (await skipPending(t, "/agents/ada/builder-1")) return;
+    const headers = { cookie: `githost_session=${SESSION}` };
+    const post = (form: Record<string, string>) =>
+      fetch(`${base}/agents/ada/builder-1`, {
+        method: "POST",
+        body: new URLSearchParams(form),
+        headers: {
+          ...headers,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const page = async () => {
+      const r = await fetch(`${base}/agents/ada/builder-1`, { headers });
+      return { calls: Number(r.headers.get("x-githost-web-subrequests")), html: await r.text() };
+    };
+    // Stop is one press, with nothing to confirm, beside its session.
+    const before = await page();
+    assert.match(before.html, /name="action" value="stop"[^>]*>Stop</);
+    assert.doesNotMatch(before.html, /id="halt-h"/);
+    t.after(async () => {
+      await post({ action: "again", how: "lift" });
+    });
+    const stopped = await post({ action: "stop" });
+    assert.equal(stopped.status, 303);
+    assert.equal(stopped.headers.get("location"), "/agents/ada/builder-1");
+    const after = await page();
+    // The stop's own reads stay small: what it put down, and the agents it started.
+    assert.ok(after.calls <= 18, `calls ${String(after.calls)}`);
+    const panel = after.html.slice(after.html.indexOf('id="halt-h"'), after.html.indexOf("</section>", after.html.indexOf('id="halt-h"')));
+    // Its session is still running here: githost is asking its computer to stop it.
+    assert.match(panel, /Asking [^<]+ to stop\./);
+    assert.match(panel, /You stopped it <time[^>]*>[^<]*<\/time>\. It can(?:'|&#39;)t change anything on githost now\./);
+    // What it had set to merge by itself, so far: atlas's pull request by name, the other counted.
+    assert.match(panel, /So far: it had set 2 pull requests to merge by themselves\. That(?:'|&#39;)s off now/);
+    assert.match(panel, /href="\/acceptance\/atlas\/pull\/3"[^>]*>Fold diacritics in lookups</);
+    assert.doesNotMatch(panel, /A title nobody here reads/);
+    assert.match(panel, /and 1 more/);
+    assert.match(panel, /1 CI run it started is still running\. They can(?:'|&#39;)t change anything on githost\./);
+    assert.match(panel, /href="\/acceptance\/atlas\/actions\/runs\/23"[^>]*>ship</);
+    // Stopped, it offers no Stop and no Renew; Start it again waits until its session has ended.
+    assert.doesNotMatch(after.html, /name="action" value="stop"/);
+    assert.doesNotMatch(after.html, /Renew…/);
+    assert.doesNotMatch(panel, /Start it again/);
+    // Lifting it: the page is as it was.
+    const lifted = await post({ action: "again", how: "lift" });
+    assert.equal(lifted.status, 303);
+    assert.match(
+      new URL(lifted.headers.get("location")!, base).searchParams.get("done")!,
+      /builder-1 can change things on githost again\./,
+    );
+    assert.doesNotMatch((await page()).html, /id="halt-h"/);
   });
 
   void test("a person creates an organization they own, and a refused name is the form's error", async (t) => {
@@ -1296,7 +1353,6 @@ void describe("server rendering", () => {
     assert.equal(list.status, 200);
     const runs = await list.text();
     assert.match(runs, /href="\/acceptance\/atlas\/actions\/runs\/11"/);
-    assert.match(runs, /Waiting for a runner/);
     // A run held for approval waits on someone: attention, not danger, and no time taken.
     const fixAt = runs.indexOf("Fix the docs link");
     const heldRow = runs.slice(

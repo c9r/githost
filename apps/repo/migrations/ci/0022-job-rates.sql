@@ -1,4 +1,4 @@
--- The ci aspect, version 21: what a running job's GITHUB_TOKEN has used of the API this hour
+-- The ci aspect, version 22: what a running job's GITHUB_TOKEN has used of the API this hour
 -- (docs/api/rate-limits.md). Kept here, where the job is known to be live, rather than at an account:
 -- a job has none. A row is swept once its hour has passed, so the table holds only recent jobs.
 CREATE TABLE ci_job_rates (

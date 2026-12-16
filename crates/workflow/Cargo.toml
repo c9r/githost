@@ -1,0 +1,16 @@
+[package]
+name = "githost-workflow"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "What a workflow file says and what it asks for next: parsing, expressions, matrices, and planning a run's jobs. No network, no secret's value. Linked by the runner, and wasm in the engine Worker."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+saphyr = "0.4"
+regex = "1"
+sha2 = "0.10"
