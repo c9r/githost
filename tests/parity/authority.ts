@@ -5695,7 +5695,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/merge.ts:183",
       check:
         "A merge by a path-limited caller (or a non-admin into the default branch, the hooks rule) reads the change's paths (≤10,000; truncated fails closed) and refuses 403 when any lies outside their path grants or touches .githost/register.ts; a missing base fails closed.",
-      system: "apps/repo/src/merge/merge-path.ts:325",
+      system: "apps/repo/src/merge/merge-path.ts:339",
       anchor:
         "const paths = await pathsRefusal(access, as.paths, pre, borrowed);",
       status: "same",
@@ -5720,7 +5720,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/merge.ts:234",
       check:
         "PUT /merge refuses 405 with every blocker when the protection gate (evaluated for the merger) has any unbypassed blocker.",
-      system: "apps/repo/src/merge/merge-path.ts:320",
+      system: "apps/repo/src/merge/merge-path.ts:334",
       anchor: "const gate = blocked(access, as, number);",
       status: "same",
       how: "",
@@ -5732,7 +5732,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1833",
       check:
         "The gate is evaluated again inside the transaction that moves the base, together with the base-tip CAS (stale → 409) and head-unchanged check.",
-      system: "apps/repo/src/merge/merge-path.ts:536",
+      system: "apps/repo/src/merge/merge-path.ts:334",
       anchor: "const gate = blocked(access, as, number);",
       status: "same",
       how: "",
@@ -5744,7 +5744,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/merge.ts:309",
       check:
         "An engine conflict refuses the merge 405 with conflicts; an engine that made a merge commit for a squash/rebase request is refused 422.",
-      system: "apps/repo/src/merge/merge-path.ts:471",
+      system: "apps/repo/src/merge/merge-path.ts:485",
       anchor: "if (out.conflicts.length > 0 && out.pack === undefined)",
       status: "same",
       how: "",
@@ -5756,7 +5756,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/merge.ts:322",
       check:
         "A merge (PUT /merge and auto-merge) is judged by the repository's push hooks as a push of the merged tip by the merger (judgeWrite); a refusal 422s and deletes the pack.",
-      system: "apps/repo/src/merge/merge-path.ts:365",
+      system: "apps/repo/src/merge/merge-path.ts:379",
       anchor: "PushHooksWrite.judgeWrite(access, {",
       status: "same",
       how: "Judged by the merger from the change lists the engine's merge answered with (one call), before the transaction; a refusal is 422 `hooks` and the receive ends, its pack garbage. merge/auto turns auto-merge off with the hook's lines.",
@@ -5986,7 +5986,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1840",
       check:
         "An auto-merge turned on by a merge decision merges only while that decision holds for this head, checked inside the transaction that moves the base.",
-      system: "apps/repo/src/merge/merge-path.ts:540",
+      system: "apps/repo/src/merge/merge-path.ts:554",
       anchor:
         "if (as.auto === true && !DecisionsOps.autoMergeHolds(access, number))",
       status: "same",
@@ -6141,7 +6141,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/consumer.ts:495",
       check:
         "Landing a queue entry re-authorizes the enqueuer now (can(pulls:merge) on the base, fresh teams) and re-checks their path grants over the change; a refusal removes the entry (BRANCH_PROTECTIONS).",
-      system: "apps/repo/src/merge/merge-path.ts:900",
+      system: "apps/repo/src/merge/merge-path.ts:930",
       anchor: "async function queuePrepareLand(",
       status: "same",
       how: "queuePrepareLand re-asks can(pulls:merge) on the base as the enqueuer now (canStill, fresh teams) and their path grants over the change (queuePathsRefusal); a refusal is the verdict that removes the entry with BRANCH_PROTECTIONS (merge-queue-ops.ts land). The queue's path is wired (domainPath).",
@@ -6165,7 +6165,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/consumer.ts:592",
       check:
         "A queue group's build is judged by push hooks as the enqueuer, never as admin, and a .githost/ change through the queue is refused (adminOnly).",
-      system: "apps/repo/src/merge/merge-path.ts:696",
+      system: "apps/repo/src/merge/merge-path.ts:726",
       anchor: "async function queueGroup(",
       status: "different",
       how: "queueGroup judges the base moving to the group with the push hooks (PushHooksWrite.judgeWrite) as the enqueuer, never as admin; a refusal removes the entry (BRANCH_PROTECTIONS). A .githost/ change goes through the queue and is registered as it lands: By the owner's decision (2026-12-15) a register.ts is code in the repository, anyone's to change who may push to the branch: branch protection, path limits and the hooks already registered are what hold it.",
