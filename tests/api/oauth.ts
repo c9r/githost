@@ -186,8 +186,8 @@ export async function run(t: Helpers): Promise<void> {
   const owner = await mk("conn-owner", "user");
   const agent = await mk("conn-agent");
 
-  // The client: its metadata document and its redirect, on loopback (the host runs with
-  // OAUTH_CIMD_ALLOW_LOOPBACK=1, tests only).
+  // The client: its metadata document and its redirect, (fetched as https://r<port>.receiver.test by auth, which
+  // GITHOST_TEST_RECEIVERS=1 routes to this loopback server).
   const docs = new Map<string, unknown>();
   const server: Server = createServer((req, res) => {
     const doc = docs.get(req.url ?? "");
@@ -213,7 +213,8 @@ export async function run(t: Helpers): Promise<void> {
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const port = (server.address() as AddressInfo).port;
-  const cbase = `http://127.0.0.1:${port}`;
+  // A public https name the Workers' outbound fetch (GITHOST_TEST_RECEIVERS=1) sends to this server.
+  const cbase = `https://r${port}.receiver.test`;
   const clientId = `${cbase}/client.json`;
   const redirect = `${cbase}/callback`;
   docs.set("/client.json", {
@@ -347,7 +348,13 @@ export async function run(t: Helpers): Promise<void> {
       ] as const) {
         const r = await raw(authorizeUrl(q));
         await r.body?.cancel();
-        eq([r.status, r.headers.get("location")], [400, null], what);
+        // The system shows the error on its own page (web's /connect), never at the client's redirect.
+        const to = new URL(r.headers.get("location") ?? "http://x/", BASE);
+        eq(
+          [r.status, to.origin, to.pathname, to.searchParams.has("error")],
+          [303, new URL(BASE).origin, "/connect", true],
+          what,
+        );
       }
       // Beside the unsafe ones, the document's usable redirect still works.
       const mixed = await raw(
@@ -356,7 +363,7 @@ export async function run(t: Helpers): Promise<void> {
       await mixed.body?.cancel();
       expect(
         mixed.status === 303 &&
-          (mixed.headers.get("location") ?? "").includes("/oauth/consent?req="),
+          (mixed.headers.get("location") ?? "").includes("/connect?req="),
         `the mixed document's usable redirect: ${mixed.status} ${mixed.headers.get("location")}`,
       );
       // Trusted client and redirect: errors go back to it, with the state and the issuer.
@@ -421,7 +428,7 @@ export async function run(t: Helpers): Promise<void> {
     await r.body?.cancel();
     expect(r.status === 303, `authorize → ${r.status}`);
     const consent = new URL(r.headers.get("location") ?? "", BASE);
-    expect(consent.pathname === "/oauth/consent", `to ${consent.toString()}`);
+    expect(consent.pathname === "/connect", `to ${consent.toString()}`);
     const req = consent.searchParams.get("req") ?? "";
     const post = await raw(consent.pathname + consent.search, {
       method: "POST",

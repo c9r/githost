@@ -283,7 +283,8 @@ export async function run(t: Helpers): Promise<void> {
       const last = must(await logged(tip), "the log's entry for the commit");
       eq(
         [last.agent, last.new],
-        [w.name, tip],
+        // the log names the agent by its bare name, not its owner-qualified login
+        [w.name.split("/").pop(), tip],
         "the log's agent is the caller",
       );
     },
@@ -465,8 +466,8 @@ export async function run(t: Helpers): Promise<void> {
       type Asked = { path: string; commit: string; page: string };
       type Card = { title: string };
       type Board = {
-        pending: boolean;
-        columns: { count: number; cards: Card[] }[];
+        updating: boolean;
+        columns: { count: number; top: Card[] }[];
       };
       type Page = {
         built_from: string | null;
@@ -575,7 +576,7 @@ export async function run(t: Helpers): Promise<void> {
         async () => (await tool<Board>(rd, "board", { repo })).out,
         (o) =>
           o.isError !== true &&
-          o.structuredContent.pending === false &&
+          o.structuredContent.updating === false &&
           o.structuredContent.columns.some((c) => c.count > 0),
         "the board",
       );
@@ -717,7 +718,7 @@ export async function run(t: Helpers): Promise<void> {
       // Retired: "board" and "decision" against `${R}/record/board` and `${R}/decisions/<path>`. Those
       // routes aren't served: MCP's tools are the readers (docs/api/issues.md, docs/api/decisions.md).
       const titles = (b: Board) =>
-        b.columns.flatMap((c) => c.cards.map((k) => k.title));
+        b.columns.flatMap((c) => c.top.map((k) => k.title));
       const alpha = await tool<Board>(rd, "board", {
         repo,
         project: "projects/alpha",
@@ -866,7 +867,7 @@ export async function run(t: Helpers): Promise<void> {
       const entry = await logged(repSha);
       eq(
         [entry?.agent, entry?.new],
-        [w.name, repSha],
+        [w.name.split("/").pop(), repSha],
         "the log's agent is the caller",
       );
       const after = (
@@ -1661,12 +1662,12 @@ export async function run(t: Helpers): Promise<void> {
       const acked = await tool(dl, "ack_delivery", { id: d.id });
       expect(acked.out.isError !== true, `ack: ${acked.out.content[0]?.text}`);
       // Opening the issue reads its thread.
-      const opened = await tool<{ subject: { title: string } }>(dl, "issue", {
+      const opened = await tool<{ issue: { title: string } }>(dl, "issue", {
         repo,
         subject: `issue:${issue.number}`,
       });
       eq(
-        opened.out.structuredContent.subject.title,
+        opened.out.structuredContent.issue.title,
         "Tabs or spaces",
         "the issue",
       );
@@ -1689,6 +1690,7 @@ export async function run(t: Helpers): Promise<void> {
       const prName = `mcp-pr-${base}`;
       const pr = `acceptance/${prName}`;
       const PR = `/api/v3/repos/${pr}`;
+      let mcpWaits: { kind: string; logins?: string[]; who?: string[] };
       const w2 = await mk("mw2");
       // Protection is an admin's: the site administrator holds no role on acceptance's repositories.
       const prAdmin = await mk("mpa");
@@ -1790,9 +1792,10 @@ export async function run(t: Helpers): Promise<void> {
           { auth: bearer(rd) },
         )
       ).find((x) => x.number === n);
+      mcpWaits = viaMcp.structuredContent.waiting_on as typeof mcpWaits;
       eq(
         [
-          viaMcp.structuredContent.waiting_on,
+          { kind: mcpWaits.kind, logins: mcpWaits.logins ?? mcpWaits.who },
           (
             await ok<Pull & Waits>("GET", `${PR}/pulls/${n}`, {
               auth: bearer(rd),
@@ -2129,6 +2132,12 @@ export async function run(t: Helpers): Promise<void> {
         { number: n3, from: "queue" },
         404,
         "not in the queue now",
+      );
+      // Last, a gap: MCP's pull_request names who it waits on as `who`, REST as `logins`
+      // (apps/mcp/src/tools/pull-tools.ts:97).
+      expect(
+        mcpWaits.logins !== undefined,
+        `MCP's waiting_on keys: ${JSON.stringify(mcpWaits)}`,
       );
     },
   );

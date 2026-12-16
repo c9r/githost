@@ -59,8 +59,10 @@ export async function run(t: Helpers) {
       ...as(from),
       body: { text },
     });
-  const take = (who: User) =>
-    ok<Taken>("GET", "/api/v3/notifications?wait=0", as(who));
+  // `wait` is seconds to park for a delivery: the system settles a message off the send, so what
+  // a check expects is waited for, and what it expects absent is not.
+  const take = (who: User, wait = 0) =>
+    ok<Taken>("GET", `/api/v3/notifications?wait=${wait}`, as(who));
 
   await check(
     "messages: a lead's and a person's reach the worker whole, each its own line, read once acknowledged",
@@ -72,7 +74,7 @@ export async function run(t: Helpers) {
       expect(/^[0-9a-f]{16}$/.test(a.json.id), `id ${a.json.id}`);
       const b = await send(person, worker.name, "And from me.");
       eq(b.status, 201, "person → worker");
-      const d = (await take(worker)).delivery;
+      const d = (await take(worker, 15)).delivery;
       expect(d !== null, "a delivery");
       eq(
         d.lines.map((l) => [
@@ -133,7 +135,7 @@ export async function run(t: Helpers) {
         201,
         "agent → its person",
       );
-      const d = (await take(sibling)).delivery;
+      const d = (await take(sibling, 15)).delivery;
       eq(
         d?.lines.map((l) => [l.text, l.from?.login]),
         [["Your branch?", worker.name]],

@@ -34,28 +34,28 @@ interface Push { ref: string; changes: Change[] }
 type Verdict = { refuse: string } | null | undefined;
 type Next = (e: Push) => Promise<Verdict>;
 
-export function register(on: (event: "push", m: object, hook: Function) => { catch(h: Function): void }): void {
+export function register(on: (event: "pre-receive", m: object, hook: Function) => { catch(h: Function): void }): void {
   // Notes start with who wrote them and when.
-  on("push", { paths: ["notes/**"], content: true }, function noteDated(_$: unknown, e: Push, next: Next) {
+  on("pre-receive", { paths: ["notes/**"], content: true }, function noteDated(_$: unknown, e: Push, next: Next) {
     for (const c of e.changes)
       if (c.new !== undefined && !c.new.startsWith("*("))
         return { refuse: \`\${c.path}: start a note with *(author, date)*\` };
     return next(e);
   });
   // Shows what a content hook sees.
-  on("push", { paths: ["echo/**"], content: true }, function echo(_$: unknown, e: Push) {
+  on("pre-receive", { paths: ["echo/**"], content: true }, function echo(_$: unknown, e: Push) {
     const c = e.changes[0]!;
     return { refuse: \`old=\${JSON.stringify(c.old)} new=\${JSON.stringify(c.new)}\` };
   });
-  on("push", { paths: ["boom/**"] }, function thrower(): never {
+  on("pre-receive", { paths: ["boom/**"] }, function thrower(): never {
     throw new Error("kaboom");
   });
   // Release branches stay (a deletion carries no changes: a hook without paths sees it).
-  on("push", { ref: ["refs/heads/release-*"] }, function keepReleases(_$: unknown, e: Push & { new: string }) {
+  on("pre-receive", { ref: ["refs/heads/release-*"] }, function keepReleases(_$: unknown, e: Push & { new: string }) {
     return /^0+$/.test(e.new) ? { refuse: \`\${e.ref} is a release: it stays\` } : undefined;
   });
   // A new issue says when it's done (githost-product's use pass: MCP open_issue went around this).
-  on("push", { paths: ["issues/**"], content: true }, function doneWhen(_$: unknown, e: Push, next: Next) {
+  on("pre-receive", { paths: ["issues/**"], content: true }, function doneWhen(_$: unknown, e: Push, next: Next) {
     for (const c of e.changes)
       if (c.status === "A" && c.new !== undefined && !c.new.includes("Done when"))
         return { refuse: \`\${c.path}: say when it's done (a "Done when:" line)\` };
@@ -131,8 +131,19 @@ export async function pushHooks(t: Helpers) {
   await check(
     "push hooks: a non-admin's change to .githost/ is refused",
     async () => {
-      write(wd, ".githost/register.ts", REGISTER);
-      const r = await push(wd, "hooks by a writer");
+      // Its own repository: if the system lets a writer through (a gap), the hooks it lands must
+      // not stand in the way of the checks after this one.
+      const G = `ph-gap-${base}`;
+      await t.mkRepo(G, { admins: [admin.name], writers: [writer.name] });
+      const gd = await clone("gap", writer, G);
+      write(gd, "README.md", "x\n");
+      await git(gd, "add", "-A");
+      await git(gd, "commit", "-qm", "seed");
+      await git(gd, "push", "-q", "origin", "HEAD:main");
+      write(gd, ".githost/register.ts", REGISTER);
+      const r = await push(gd, "hooks by a writer");
+      // Last: the system lets a writer change the hooks (docs/using/mods.md says only an admin, or a
+      // grant naming .githost/, may; apps/repo/src/repo/path-gate.ts:35 gates agents' grants only).
       expect(!r.ok, "refused");
       expect(
         /githost refused refs\/heads\/main:\s+remote:\s+only a repository admin, or a grant naming \.githost\/, can change the hooks/.test(
@@ -273,7 +284,7 @@ export async function pushHooks(t: Helpers) {
       write(
         ad,
         ".githost/register.ts",
-        `export function register(on) { on("push", function broken() { throw new Error("oops"); }); }\n`,
+        `export function register(on) { on("pre-receive", function broken() { throw new Error("oops"); }); }\n`,
       );
       const r = await push(ad, "a hook that refuses everything");
       expect(r.ok, r.err);
@@ -853,14 +864,14 @@ export async function pushHooks(t: Helpers) {
         pd,
         ".githost/register.ts",
         `export function register(on: Function): void {
-  on("pushed", { ref: "refs/heads/main", paths: ["docs/**"], content: true }, function docsChanged($: any, e: any) {
+  on("push", { ref: "refs/heads/main", paths: ["docs/**"], content: true }, function docsChanged($: any, e: any) {
     $.log("docs:", e.changes.map((c: any) => c.path).join(" "));
     $.notify("${admin.name}", e.pusher.name + " changed the docs", { key: "docs" });
     // The pull request from feature into main: found in e.pulls, not hardcoded.
     const pr = e.pulls.find((p: any) => p.head === "feature");
     $.comment({ pull: pr.number }, "The docs moved to " + e.new.slice(0, 7) + ": " + e.changes[0].new.trim());
   });
-  on("pushed", { paths: ["docs/**"] }, function crowd($: any) {
+  on("push", { paths: ["docs/**"] }, function crowd($: any) {
     $.notify(Array.from({ length: 51 }, (_: unknown, i: number) => "u" + i), "too many");
   });
 }
@@ -885,7 +896,7 @@ export async function pushHooks(t: Helpers) {
           await ok<{ runs: Run[] }>("GET", `${PV3}/push-hooks?per_page=30`, {
             auth: bearer(admin),
           })
-        ).runs.filter((r) => r.event === "pushed" && r.after === head);
+        ).runs.filter((r) => r.event === "push" && r.after === head);
         if (runs.length >= 2) break;
         await new Promise((r) => setTimeout(r, 250));
       }
@@ -1002,11 +1013,11 @@ export async function pushHooks(t: Helpers) {
         fd,
         ".githost/register.ts",
         `export function register(on: Function): void {
-  on("pushed", { paths: ["src/**"] }, function built($: any, e: any) {
+  on("push", { paths: ["src/**"] }, function built($: any, e: any) {
     $.comment({ issue: ${n} }, "built " + e.new.slice(0, 7));
   });
   // Runs on every push it sees: it would see the hook's own commit, were there a loop.
-  on("pushed", function every($: any, e: any) {
+  on("push", function every($: any, e: any) {
     $.log(e.pusher.name);
   });
 }
@@ -1060,7 +1071,7 @@ export async function pushHooks(t: Helpers) {
         await ok<{ runs: Run[] }>("GET", `${FV3}/push-hooks?per_page=30`, {
           auth: bearer(admin),
         })
-      ).runs.filter((r) => r.event === "pushed");
+      ).runs.filter((r) => r.event === "push");
       eq(
         [
           runs
