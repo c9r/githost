@@ -63,6 +63,7 @@ mod ranged;
 mod record;
 mod config;
 mod mirror;
+mod push;
 mod reclaim;
 mod reaches;
 mod logzip;
@@ -728,7 +729,7 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
 fn job_of(cfg: &Cfg, repo: &str, action: &str, body: Vec<u8>) -> Option<impl FnOnce() -> (u16, serde_json::Value) + Send + 'static> {
     let err = |e: Box<dyn std::error::Error + Send + Sync>| (500, serde_json::json!({"error": e.to_string()}));
     let kind = match action {
-        "scan" | "rewrite" | "repack" | "check" | "reaches" => action.to_owned(),
+        "scan" | "rewrite" | "repack" | "check" | "reaches" | "mirror" => action.to_owned(),
         _ => return None,
     };
     let (cfg, repo) = (cfg.clone(), repo.to_owned());
@@ -736,6 +737,9 @@ fn job_of(cfg: &Cfg, repo: &str, action: &str, body: Vec<u8>) -> Option<impl FnO
         "scan" => reclaim::scan(&cfg, &repo, &body).map(|v| (200, serde_json::json!(v))).unwrap_or_else(err),
         "check" => reclaim::check(&cfg, &repo, &body).map(|v| (200, v)).unwrap_or_else(err),
         "reaches" => reaches::reaches(&cfg, &repo, &body).map(|v| (200, v)).unwrap_or_else(err),
+        // The mirror's push (push.rs): its own status inside the answer, so the job's status
+        // is the call's.
+        "mirror" => push::job(&cfg, &repo, &body).map(|v| (v["status"].as_u64().unwrap_or(200) as u16, v)).unwrap_or_else(err),
         // The rewrite's own job, waited for whatever it takes (`wait`): this thread is the caller.
         "rewrite" => match reclaim::rewrite(&cfg, &repo, &body) {
             Ok(Some(v)) => (200, v),
@@ -3319,6 +3323,8 @@ fn parse_oids(list: &[String]) -> Vec<ObjectId> {
 /// arguments of a v2 `fetch`). `tags` lists the server's annotated tags for `include-tag`;
 /// `not`, the oids the request's `deepen-not` refs name (the gateway resolves them), in order.
 fn upload_pack(view: &View, repo: &str, body: &[u8], v2: bool, tags: &str, not: Option<&str>, req: tiny_http::Request) {
+    // Timed from here, after the view's fill (logged by ensure_packs when it cost anything).
+    let timer = std::time::Instant::now();
     let fail = |req: tiny_http::Request, status: u16, e: String| respond_json(req, status, &serde_json::json!({"error": e}));
     // A request git's own server refuses gets its `ERR` line, which git prints as
     // "remote error: <msg>".
@@ -3503,10 +3509,16 @@ fn upload_pack(view: &View, repo: &str, body: &[u8], v2: bool, tags: &str, not: 
         .and_then(|()| Ok(out.flush()?))
         .and_then(|()| write_pack(&db, &spec, shallow.as_ref(), &mut out))
         .and_then(|()| Ok(out.flush()?));
+    // One line a pack, sent or not: a clone that stalls is otherwise silent until it fails
+    // (githost.ai, 2026-12-16: githost/program's clones queued for minutes with no line at all).
+    let (wants, common) = (spec.wants.len(), spec.common.len());
     match sent {
-        Ok(()) => Chunked::end(out, true),
+        Ok(()) => {
+            eprintln!("upload-pack {repo}: sent, {wants} wants, {common} common, in {:?}", timer.elapsed());
+            Chunked::end(out, true);
+        }
         Err(e) => {
-            eprintln!("engine: upload-pack {repo}: {e}");
+            eprintln!("engine: upload-pack {repo}: {e} ({wants} wants, {common} common, after {:?})", timer.elapsed());
             Chunked::end(out, false);
         }
     }
