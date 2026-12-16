@@ -930,6 +930,37 @@ describe("membership", () => {
     await gone.text();
   });
 
+  it("ends what someone reads of the agents they made there when they leave, though they stay in the chain", async () => {
+    await deliver(t(), { kind: "account", id: A.orgAgent }, [
+      {
+        type: "account/chain",
+        seq: 3,
+        at: 0,
+        accountId: A.orgAgent,
+        chain: [A.member],
+      },
+    ]);
+    const reads = async (who: Account): Promise<number[]> =>
+      Promise.all(
+        ["/views/activity", "/views/repos"].map(async (path) => {
+          const answer = await call(
+            t(),
+            "GET",
+            path + "?accountId=" + String(A.orgAgent),
+            as(who),
+          );
+          await answer.text();
+          return answer.status;
+        }),
+      );
+    expect(await reads("member")).toEqual([200, 200]);
+    await ok(t(), "DELETE", "/reach/members/" + String(A.member), as("person"));
+    expect(await reads("member")).toEqual([404, 404]);
+    // The organization's owner and the agent itself still do.
+    expect(await reads("person")).toEqual([200, 200]);
+    expect(await reads("orgAgent")).toEqual([200, 200]);
+  });
+
   it("lists a team's repositories by id with its role, to the org's members only", async () => {
     await ok(t(), "POST", "/reach/teams", as("person"), {
       slug: "docs",
@@ -2831,6 +2862,74 @@ describe("team slugs", () => {
 describe("roles for an Inbox's settle", () => {
   beforeEach(buildWorld);
 
+  it("says who works together: each given a role in one repository, not just able to read it", async () => {
+    const o = tenantName("org");
+    const together = async (a: number, b: number): Promise<unknown> =>
+      Reflect.get(
+        Object(
+          await ok(o, "POST", "/reach/together", repoSvc("authorize"), {
+            accounts: [a, b],
+          }),
+        ),
+        "together",
+      );
+    const write = (sql: string, ...args: (string | number)[]) =>
+      runInDurableObject(
+        env.TenantDomain.getByName(o),
+        (_: TenantDomain, state: DurableObjectState) => {
+          state.storage.sql.exec(sql, ...args);
+        },
+      );
+    const access = (repoId: number, id: number, role = "read") =>
+      write(
+        "INSERT OR REPLACE INTO access (repo_id, account_id, role, refs, paths) VALUES (?, ?, ?, NULL, NULL)",
+        repoId,
+        id,
+        role,
+      );
+    await access(REPOS.orgRepo, A.stranger);
+    // A member who reads by the organization's base role wasn't given anything; its owner runs it.
+    expect(await together(A.member, A.stranger)).toBe(false);
+    expect(await together(A.person, A.stranger)).toBe(true);
+    expect(await together(A.stranger, A.person)).toBe(true);
+    expect(await together(A.stranger, A.stranger)).toBe(false);
+    // Reading is enough, when it was given.
+    await access(REPOS.orgRepo, A.orgAgent);
+    expect(await together(A.orgAgent, A.stranger)).toBe(true);
+    // A public repository brings no one together.
+    await write(
+      "UPDATE repos SET visibility = 'public' WHERE repo_id = ?",
+      REPOS.orgRepo,
+    );
+    expect(await together(A.member, A.stranger)).toBe(false);
+    // By a team; and out of it, no longer.
+    await write(
+      "INSERT INTO teams (team_id, slug, name) VALUES (901, 't', 'T')",
+    );
+    await write(
+      "INSERT INTO team_grants (repo_id, team_id, role) VALUES (?, 901, 'read')",
+      REPOS.orgRepo,
+    );
+    await write(
+      "INSERT INTO team_members (team_id, account_id) VALUES (901, ?)",
+      A.member,
+    );
+    expect(await together(A.member, A.stranger)).toBe(true);
+    await write("DELETE FROM access WHERE account_id = ?", A.stranger);
+    expect(await together(A.member, A.stranger)).toBe(false);
+    for (const accounts of [[1], [1, 2, 3], "x"]) {
+      const bad = await call(
+        o,
+        "POST",
+        "/reach/together",
+        repoSvc("authorize"),
+        { accounts },
+      );
+      expect(bad.status).toBe(400);
+      await bad.text();
+    }
+  });
+
   it("answers only the assignable pairs when asked: no organization, a reader from outside not, a writer so", async () => {
     // Agents hold their owner's repositories by explicit grants (A-339).
     await ok(
@@ -3941,6 +4040,28 @@ describe("a repository's grants read for its export", () => {
     expect((await call(t, "GET", shut, as("person"))).status).toBe(200);
     expect((await call(t, "GET", shut, as("member"))).status).toBe(403);
     expect((await call(t, "GET", shut, as("stranger"))).status).toBe(404);
+  });
+
+  it("answers api asking for its caller, with that caller's role", async () => {
+    const t = tenantName("org");
+    const shut = "/reach/repos/" + repo + "/shut-out";
+    // api's S(api, reach) on the caller's seal: how it asks for anyone but a site administrator.
+    const status = async (path: string, on: Account): Promise<number> => {
+      const r = await call(t, "GET", path, {
+        kind: "service",
+        iss: "api",
+        purpose: "reach",
+        for: null,
+        on,
+      });
+      await r.text();
+      return r.status;
+    };
+    for (const path of [teams, grants, shut]) {
+      expect(await status(path, "person")).toBe(200);
+      expect(await status(path, "member")).toBe(403);
+      expect(await status(path, "stranger")).toBe(404);
+    }
   });
 
   it("gives them to the repository's admins, and to no one else", async () => {

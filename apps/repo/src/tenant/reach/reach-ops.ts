@@ -8,6 +8,7 @@ import type { Principal } from "@githost/lib/claims";
 import type * as Usage from "../usage/usage.ts";
 import { excessOfToken } from "@githost/lib/grant";
 import { HttpError } from "@githost/lib/http-error";
+import { pastCounting } from "@githost/lib/page-skip";
 import { reads } from "@githost/directory/d1";
 import {
   isAgentId,
@@ -1245,6 +1246,7 @@ async function people(
         ];
   const after = loginKeyOf(q.after);
   const through = ReachSql.loginsWindowEnd(sql, after, PEOPLE_WINDOW);
+  const skip = q.skip ?? 0;
   const found = ReachSql.peopleByLogin(
     sql,
     q.repoId,
@@ -1252,7 +1254,7 @@ async function people(
     !orgOwned ? "none" : base !== null ? "all" : "owners",
     after,
     through,
-    q.limit + 1,
+    skip + q.limit + 1,
   );
   const keys = new Map(found.map((k) => [k.accountId, k]));
   for (const o of owners)
@@ -1265,10 +1267,13 @@ async function people(
   const ordered = [...keys.values()].sort((a, b) =>
     keyAfter(a, b) ? 1 : keyAfter(b, a) ? -1 : 0,
   );
-  const page = ordered.slice(0, q.limit);
+  const page = ordered.slice(skip, skip + q.limit);
+  // A page asked by its number counts through the first page's window, so the two agree.
+  if (skip > 0 && page.length < q.limit && through !== null)
+    throw pastCounting();
   const last = page.at(-1);
   const next =
-    ordered.length > q.limit && last !== undefined
+    ordered.length > skip + q.limit && last !== undefined
       ? cursorOf(last)
       : through === null
         ? null

@@ -6,7 +6,12 @@ import type { DomainResponse, DomainStub } from "@githost/lib/domain-fetch";
 import { fetchDomain, formatAuthorization } from "@githost/lib/domain-fetch";
 import { fromHttpErrorResponse } from "@githost/lib/http-error";
 import type { VersionSummary } from "@githost/lib/versions";
-import { pathSegment as seg, queryString as query } from "../client-url.ts";
+import {
+  pageQuery,
+  pathSegment as seg,
+  queryString as query,
+  skipOf,
+} from "../client-url.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Issues from "./issues.ts";
 
@@ -78,6 +83,7 @@ async function listIssues(
       files: q.files === true ? true : null,
       cursor: q.cursor ?? null,
       limit: q.limit ?? null,
+      skip: skipOf(q),
     });
   return (await callRepo(access, repoId, "GET", path)).json<
     Issues.List<Issues.Val>
@@ -241,9 +247,7 @@ async function listComments(
       access,
       repoId,
       "GET",
-      issuePath(number) +
-        "/comments" +
-        query({ cursor: page.cursor ?? null, limit: page.limit ?? null }),
+      issuePath(number) + "/comments" + pageQuery(page),
     )
   ).json<Repo.Page<Issues.CommentVal>>();
 }
@@ -298,9 +302,7 @@ async function listTimeline(
       access,
       repoId,
       "GET",
-      issuePath(number) +
-        "/timeline" +
-        query({ cursor: page.cursor ?? null, limit: page.limit ?? null }),
+      issuePath(number) + "/timeline" + pageQuery(page),
     )
   ).json<Repo.Page<Issues.TimelineItem>>();
 }
@@ -312,13 +314,7 @@ async function listRepoComments(
   page: Repo.PageParams = {},
 ): Promise<Repo.Page<Issues.CommentVal>> {
   return (
-    await callRepo(
-      access,
-      repoId,
-      "GET",
-      "/issues/comments" +
-        query({ cursor: page.cursor ?? null, limit: page.limit ?? null }),
-    )
+    await callRepo(access, repoId, "GET", "/issues/comments" + pageQuery(page))
   ).json<Repo.Page<Issues.CommentVal>>();
 }
 
@@ -334,9 +330,7 @@ async function listEvents(
       access,
       repoId,
       "GET",
-      issuePath(number) +
-        "/events" +
-        query({ cursor: page.cursor ?? null, limit: page.limit ?? null }),
+      issuePath(number) + "/events" + pageQuery(page),
     )
   ).json<Repo.Page<Issues.EventVal>>();
 }
@@ -391,14 +385,20 @@ async function listReactions(
   repoId: number,
   subject: "issue" | "issue-comment",
   subjectId: number,
-  limit?: number,
+  page: Issues.ReactionsQuery = {},
 ): Promise<Repo.Page<Issues.ReactionVal>> {
   return (
     await callRepo(
       access,
       repoId,
       "GET",
-      reactionsPath(subject, subjectId) + query({ limit: limit ?? null }),
+      reactionsPath(subject, subjectId) +
+        query({
+          cursor: page.cursor ?? null,
+          limit: page.limit ?? null,
+          skip: skipOf(page),
+          content: page.content ?? null,
+        }),
     )
   ).json<Repo.Page<Issues.ReactionVal>>();
 }
@@ -443,13 +443,7 @@ async function listLabels(
   page: Repo.PageParams = {},
 ): Promise<Repo.Page<Issues.LabelVal>> {
   return (
-    await callRepo(
-      access,
-      repoId,
-      "GET",
-      "/labels" +
-        query({ cursor: page.cursor ?? null, limit: page.limit ?? null }),
-    )
+    await callRepo(access, repoId, "GET", "/labels" + pageQuery(page))
   ).json<Repo.Page<Issues.LabelVal>>();
 }
 
@@ -566,6 +560,7 @@ async function listMilestones(
           state,
           cursor: page.cursor ?? null,
           limit: page.limit ?? null,
+          skip: skipOf(page),
         }),
     )
   ).json<Repo.Page<Issues.MilestoneVal>>();

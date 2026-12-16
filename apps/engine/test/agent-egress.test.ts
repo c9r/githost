@@ -1,0 +1,387 @@
+// ContainerEgress (agent-egress.ts): what an agent's container reaches at gateway.internal. The
+// engine Worker built as it deploys and run in Miniflare, its egress called as the interception calls
+// it, with whose container it is in its props. One server stands in for githost's public origin and
+// another for Claude's API; no real key is used anywhere.
+import assert from "node:assert/strict";
+import { createServer, type IncomingMessage, type Server } from "node:http";
+import { resolve } from "node:path";
+import { after, before, beforeEach, describe, it } from "node:test";
+import { Miniflare } from "miniflare";
+import {
+  getAuthClaims,
+  importIssuerKeys,
+  requireService,
+} from "@githost/lib/claims";
+import { sealBox } from "@githost/lib/sealed-box";
+import { makeKeys } from "../../../config/keys.ts";
+import { workerOptions } from "../../../scripts/workers.ts";
+import { boxContext } from "../src/agent-githost.ts";
+import { builtWorker } from "./built-worker.ts";
+
+const DIR = resolve(import.meta.dirname, "..");
+const keys = makeKeys();
+const CLAUDE_KEYS = keys.shared["CLAUDE_KEYS"] ?? "";
+const CLAUDE_PUBLIC_KEYS = keys.shared["CLAUDE_PUBLIC_KEYS"] ?? "";
+const KEY = "sk-ant-stand-in-key";
+const TOKEN = "stand-in-token";
+const MINE = { runnerId: "runner-a", ownerId: 101, agentId: 7 };
+const OTHER = { runnerId: "runner-b", ownerId: 102, agentId: 8 };
+
+interface Seen {
+  method: string;
+  path: string;
+  headers: IncomingMessage["headers"];
+  body: string;
+}
+interface Answering {
+  status: number;
+  body: string;
+}
+const asked: Seen[] = [];
+const claude: Seen[] = [];
+/** What githost says to "may it spend", and what Claude's stand-in answers. */
+let spend: Answering = { status: 200, body: "{}" };
+let says: Answering = { status: 200, body: "hello" };
+let servers: Server[] = [];
+let mf: Miniflare;
+
+async function standIn(
+  seen: Seen[],
+  answer: (path: string) => Answering,
+): Promise<string> {
+  const server = createServer((req, res) => {
+    const parts: Buffer[] = [];
+    req.on("data", (c: Buffer) => parts.push(c));
+    req.on("end", () => {
+      const path = req.url ?? "";
+      seen.push({
+        method: req.method ?? "",
+        path,
+        headers: req.headers,
+        body: Buffer.concat(parts).toString("utf8"),
+      });
+      const { status, body } = answer(path);
+      res.writeHead(status, { "content-type": "text/plain" }).end(body);
+    });
+  });
+  servers = [...servers, server];
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+  const a = server.address();
+  assert.ok(typeof a === "object" && a !== null);
+  return `http://127.0.0.1:${String(a.port)}`;
+}
+
+before(async () => {
+  const githost = await standIn(asked, (path) =>
+    path === "/api/runner/claude" ? spend : { status: 200, body: "answer" },
+  );
+  const claudeApi = await standIn(claude, () => says);
+  const built = await builtWorker(DIR);
+  const ring = keys.service.engine;
+  assert.ok(ring !== undefined);
+  const egress = (of?: typeof MINE) => ({
+    type: "worker" as const,
+    worker: built.config.name,
+    exportName: "ContainerEgress",
+    props: of === undefined ? {} : { of },
+  });
+  mf = new Miniflare({
+    workers: [
+      {
+        config: {
+          name: "container",
+          compatibilityDate: built.config.compatibilityDate,
+          env: { Mine: egress(MINE), Other: egress(OTHER), Unnamed: egress() },
+          manifest: {
+            mainModule: "container.js",
+            modules: {
+              "container.js": {
+                type: "esm",
+                contents: `export default {
+                  async fetch(req, env) {
+                    const { to, url, init } = await req.json();
+                    const res = await env[to].fetch(url, { ...init, redirect: "manual" });
+                    return Response.json({ status: res.status, body: await res.text() });
+                  },
+                };`,
+              },
+            },
+          },
+        },
+      },
+      workerOptions(built, {
+        SERVICE_KEYS: ring,
+        SERVICE_PUBLIC_KEYS: keys.servicePublic,
+        PRINCIPAL_PUBLIC_KEYS: keys.principalPublic,
+        CLAUDE_KEYS,
+        CLAUDE_API: claudeApi,
+        // As a pipe into the secret leaves it.
+        CLAUDE_TOKEN: TOKEN + "\n",
+        CLAUDE_TOKEN_ACCOUNT: String(MINE.ownerId),
+        RUNNER_GATEWAY: githost,
+        RUNNER_SECRET: "s".repeat(40),
+      }),
+    ],
+    cf: false,
+    enableDevRegistry: false,
+  });
+  await mf.ready;
+});
+
+after(async () => {
+  await mf.dispose();
+  for (const server of servers) await new Promise((ok) => server.close(ok));
+});
+
+beforeEach(async () => {
+  asked.length = 0;
+  claude.length = 0;
+  says = { status: 200, body: "hello" };
+  spend = {
+    status: 200,
+    body: JSON.stringify({
+      may: true,
+      ownerId: MINE.ownerId,
+      box: await sealBox(CLAUDE_PUBLIC_KEYS, boxContext(MINE.ownerId), KEY),
+    }),
+  };
+});
+
+async function call(
+  method: string,
+  path: string,
+  init: { headers?: Record<string, string>; body?: string } = {},
+  to = "Mine",
+): Promise<Answering> {
+  const res = await mf.dispatchFetch("http://container/", {
+    method: "POST",
+    body: JSON.stringify({
+      to,
+      url: path.startsWith("http") ? path : `http://gateway.internal${path}`,
+      init: { method, ...init },
+    }),
+  });
+  const v: unknown = await res.json();
+  const status: unknown = Reflect.get(Object(v), "status");
+  const body: unknown = Reflect.get(Object(v), "body");
+  assert.ok(typeof status === "number" && typeof body === "string");
+  return { status, body };
+}
+
+/** Whom a call's claim acts for, checked as auth checks it. */
+async function claimOn(seen: Seen | undefined): Promise<unknown> {
+  const opened = await getAuthClaims(
+    new Request("https://auth/", {
+      headers: { authorization: seen?.headers.authorization ?? "" },
+    }),
+    {
+      keys: await importIssuerKeys(keys.principalPublic, keys.servicePublic),
+      self: "auth",
+    },
+  );
+  return requireService(opened, { iss: ["engine"], purpose: "container" })
+    .acting;
+}
+
+const CLAIM = { kind: "for", id: MINE.agentId };
+const SENT = {
+  headers: {
+    authorization: "Bearer added-outside",
+    "x-api-key": "added-outside",
+    "x-githost-owner": String(OTHER.ownerId),
+    cookie: "a=b",
+    "anthropic-version": "2023-06-01",
+    "content-type": "application/json",
+  },
+  body: "{}",
+};
+
+void describe("ContainerEgress", () => {
+  void it("passes the runner protocol on as this container's runner, whatever the call says it is", async () => {
+    for (const [method, path] of [
+      ["POST", "/api/runner/jobs/take"],
+      ["POST", "/api/runner/jobs/j_1/ack"],
+      ["POST", "/api/runner/report"],
+      ["POST", "/api/runner/sessions/s-1/token"],
+      ["PUT", "/api/runner/sessions/s-1/transcript"],
+    ] as const) {
+      const r = await call(method, path, SENT);
+      assert.deepEqual(r, { status: 200, body: "answer" }, path);
+      const last = asked.at(-1);
+      assert.ok(last !== undefined);
+      assert.deepEqual([last.method, last.path], [method, path]);
+      assert.deepEqual(await claimOn(last), CLAIM);
+      assert.equal(last.headers["x-githost-owner"], String(MINE.ownerId));
+      assert.equal(last.headers.cookie, undefined);
+      assert.equal(last.headers["x-api-key"], undefined);
+    }
+  });
+
+  void it("answers nothing else: CI's calls, the key's own question, the API, git", async () => {
+    for (const [method, path] of [
+      ["POST", "/api/runner/claude"],
+      ["POST", "/api/runner/ci/dispatches/d/runs"],
+      ["POST", "/api/runner/x/../claude"],
+      ["POST", "/api/runner/%2e%2e/runner/claude"],
+      ["POST", "/api/runner//claude"],
+      ["DELETE", "/api/runner"],
+      ["GET", "/api/v3/user/claude-key"],
+      ["POST", "/acme/widgets/git-upload-pack"],
+      ["GET", "/"],
+      ["GET", "http://elsewhere.example/api/runner"],
+    ] as const) {
+      const r = await call(method, path);
+      assert.equal(r.status, 404, `${method} ${path}`);
+    }
+    assert.equal(asked.length, 0);
+    assert.equal((await call("GET", "/api/runner", {}, "Unnamed")).status, 403);
+  });
+
+  void it("calls Claude with the owner's key, asking githost each time, and the container never sees it", async () => {
+    says = { status: 200, body: `you sent ${KEY}` };
+    const r = await call("POST", "/claude/v1/messages?beta=true", SENT);
+    assert.deepEqual(r, { status: 200, body: "you sent [hidden]" });
+    assert.equal(asked.length, 1);
+    assert.deepEqual(await claimOn(asked[0]), CLAIM);
+    const sent = claude.at(-1);
+    assert.ok(sent !== undefined);
+    assert.equal(sent.path, "/v1/messages?beta=true");
+    assert.equal(sent.headers["x-api-key"], KEY);
+    assert.equal(sent.headers.authorization, undefined);
+    assert.equal(sent.headers.cookie, undefined);
+    assert.equal(sent.headers["x-githost-owner"], undefined);
+    assert.equal(sent.headers["anthropic-version"], "2023-06-01");
+    assert.equal(sent.body, "{}");
+    await call("POST", "/claude/v1/messages", SENT);
+    assert.equal(asked.length, 2);
+  });
+
+  void it("keeps the key from every other Claude route", async () => {
+    for (const [method, path] of [
+      ["POST", "/claude/v1/messages/batches"],
+      ["GET", "/claude/v1/organizations/api_keys"],
+      ["POST", "/claude/v1/files"],
+      ["GET", "/claude/v1/messages"],
+      ["POST", "/claude/v1/models/../messages/batches"],
+      ["GET", "/claude/v1/models/%2e%2e%2ffiles"],
+    ] as const) {
+      const r = await call(method, path, method === "GET" ? {} : SENT);
+      assert.equal(r.status, 404, path);
+      assert.match(r.body, /"type":"error"/);
+    }
+    assert.equal(claude.length, 0);
+    assert.equal(asked.length, 0);
+  });
+
+  void it("says why when the agent may not spend, as Claude would say it, and asks to try again when githost is away", async () => {
+    spend = {
+      status: 200,
+      body: JSON.stringify({
+        may: false,
+        why: "no-key",
+        message: "Give a key",
+      }),
+    };
+    assert.deepEqual(await call("POST", "/claude/v1/messages", SENT), {
+      status: 403,
+      body: JSON.stringify({
+        type: "error",
+        error: { type: "permission_error", message: "Give a key" },
+      }),
+    });
+    for (const status of [401, 500]) {
+      spend = { status, body: "no" };
+      const r = await call("POST", "/claude/v1/messages", SENT);
+      assert.equal(r.status, 503);
+    }
+    assert.equal(claude.length, 0);
+  });
+
+  void it("refuses the next call once the key is removed", async () => {
+    assert.equal((await call("POST", "/claude/v1/messages", SENT)).status, 200);
+    spend = {
+      status: 200,
+      body: JSON.stringify({ may: false, why: "no-key", message: "No key" }),
+    };
+    assert.equal((await call("POST", "/claude/v1/messages", SENT)).status, 403);
+    assert.equal(claude.length, 1);
+  });
+
+  void it("calls Claude on the operator's own token for their account's agents, and for nobody else's", async () => {
+    const onToken = (ownerId: number) => ({
+      status: 200,
+      body: JSON.stringify({ may: true, ownerId, box: null }),
+    });
+    spend = onToken(MINE.ownerId);
+    says = { status: 400, body: `bad token ${TOKEN}` };
+    assert.deepEqual(await call("POST", "/claude/v1/messages", SENT), {
+      status: 400,
+      body: "bad token [hidden]",
+    });
+    assert.equal(claude.at(-1)?.headers.authorization, "Bearer " + TOKEN);
+    assert.equal(claude.at(-1)?.headers["x-api-key"], undefined);
+    claude.length = 0;
+    // Another account's agent, whatever auth's answer says.
+    for (const ownerId of [MINE.ownerId, OTHER.ownerId]) {
+      spend = onToken(ownerId);
+      const r = await call("POST", "/claude/v1/messages", SENT, "Other");
+      assert.equal(r.status, 403);
+      assert.match(r.body, /no Claude token for this account/);
+    }
+    assert.equal(claude.length, 0);
+  });
+
+  void it("sends nothing that could be a real key to anywhere but Anthropic", async () => {
+    // Made up, but not plainly so; CLAUDE_API here is a stand-in.
+    for (const key of [
+      "sk-ant-api03-abc",
+      "sk-ant-oat01-stand-in-",
+      "standin-token",
+    ]) {
+      spend = {
+        status: 200,
+        body: JSON.stringify({
+          may: true,
+          ownerId: MINE.ownerId,
+          box: await sealBox(CLAUDE_PUBLIC_KEYS, boxContext(MINE.ownerId), key),
+        }),
+      };
+      const r = await call("POST", "/claude/v1/messages", SENT);
+      assert.equal(r.status, 403, key);
+      assert.match(r.body, /won't send a real key/);
+      assert.ok(!r.body.includes(key));
+    }
+    assert.equal(claude.length, 0);
+  });
+
+  void it("opens no key sealed for another account", async () => {
+    const r = await call("POST", "/claude/v1/messages", SENT, "Other");
+    assert.equal(r.status, 403);
+    assert.match(r.body, /give it again/);
+    assert.equal(claude.length, 0);
+  });
+
+  void it("keeps each agent's folder under its own prefix", async () => {
+    assert.equal((await call("GET", "/disk/manifest")).status, 404);
+    const put = await call("PUT", "/disk/manifest", { body: "saved" });
+    assert.equal(put.status, 204);
+    assert.deepEqual(await call("GET", "/disk/manifest"), {
+      status: 200,
+      body: "saved",
+    });
+    assert.equal(
+      (await call("GET", "/disk/manifest", {}, "Other")).status,
+      404,
+    );
+    for (const path of [
+      "/disk/../runner-a/manifest",
+      "/disk/%2e%2e%2frunner-a%2fmanifest",
+      "/disk/runner-a/manifest",
+      "/disk/",
+      "/disk/..",
+    ])
+      assert.equal((await call("GET", path, {}, "Other")).status, 404, path);
+    assert.equal((await call("DELETE", "/disk/manifest")).status, 204);
+    assert.equal((await call("GET", "/disk/manifest")).status, 404);
+  });
+});

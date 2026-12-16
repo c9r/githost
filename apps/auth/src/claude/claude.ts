@@ -1,0 +1,71 @@
+// The claude aspect's wire types: the Claude API key a person or an organization gives githost, which
+// its agents run on in githost's containers. The account pays Anthropic for it directly. auth keeps
+// it sealed to the engine Worker and can't read it back, so nothing answers it: a view says only that
+// there is one, who gave it, and when.
+
+/** A key, at most, in characters: Anthropic's are about 110. */
+const MAX_CLAUDE_KEY = 512;
+/** An Anthropic API key: printable ASCII with no space, as a header carries it. */
+const CLAUDE_KEY = /^sk-ant-[\x21-\x7e]+$/;
+/** A Claude subscription's token, which api.anthropic.com doesn't take as an API key. */
+const CLAUDE_OAUTH = /^sk-ant-o[ar]t/;
+
+/** What a key's box is bound to (lib's sealed-box.ts): its use, and the account it's kept at. */
+function boxContext(accountId: number): string {
+  return "claude-key a" + String(accountId);
+}
+
+/**
+ * Whether `accountId` is the one whose agents run on the operator's own Claude sign-in token: an
+ * operator running their own agents on their own deployment (CLAUDE_TOKEN_ACCOUNT, unset otherwise).
+ * The engine Worker has the token as a secret; nothing here does.
+ */
+function runsOnToken(setting: string, accountId: number): boolean {
+  return setting !== "" && setting === String(accountId);
+}
+
+/** PUT /claude-key. */
+interface ClaudeKeyBody {
+  readonly key: string;
+}
+
+/** The key as its account sees it: never the key. */
+interface ClaudeKeyView {
+  readonly addedBy: number;
+  readonly addedAt: number;
+}
+
+/** GET /claude-key. */
+interface ClaudeKeyAnswer {
+  readonly key: ClaudeKeyView | null;
+}
+
+type ClaudeKeyRow = {
+  readonly accountId: number;
+  readonly box: string;
+  readonly addedBy: number;
+  readonly addedAt: number;
+};
+
+/**
+ * POST /claude/spend's answer: may this agent call Claude now, and with whose key. It's asked for
+ * every call, so a key removed, or an agent revoked, stops at its next. A refusal's `message` is what
+ * the agent's session shows. A spent budget is refused here too, once containers' spend is counted.
+ */
+type ClaudeSpend =
+  | {
+      readonly may: true;
+      readonly ownerId: number;
+      /** The key, sealed to the engine; null for the engine's own token (runsOnToken). */
+      readonly box: string | null;
+    }
+  | { readonly may: false; readonly why: string; readonly message: string };
+
+export type {
+  ClaudeKeyAnswer as KeyAnswer,
+  ClaudeKeyBody as KeyBody,
+  ClaudeKeyRow as KeyRow,
+  ClaudeKeyView as KeyView,
+  ClaudeSpend as Spend,
+};
+export { CLAUDE_KEY, CLAUDE_OAUTH, MAX_CLAUDE_KEY, boxContext, runsOnToken };

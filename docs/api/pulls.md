@@ -90,8 +90,10 @@ doesn't take or a merge that can't happen, `409` for a stale `sha` on merge, and
 invalid input. Readers may open issues and comment, as on GitHub; triage (labels, assignees,
 milestones, others' issues) needs the triage role or above.
 
-**Paging:** `?per_page=` (30, at most 100), and follow `Link: rel="next"`, which carries a cursor. There's
-no `last`, `first` or `prev`, and a `page` other than 1 is `422`.
+**Paging:** `?page=1&per_page=30` (`per_page` at most 100), with GitHub's `Link` header while
+there's more (`rel="next"`). Follow it, or count pages to at most 10,000 items in
+([lists](v3.md)); a number past that, or on a list without numbers (an issue's timeline, review
+threads), is a 422.
 
 **Who may do what** (today's grants; becomes `can()` actions): readers read, open issues and
 pull requests, comment, react, and edit or close their own; writers also triage (labels,

@@ -258,6 +258,18 @@ interface TeamsExpandAnswer {
   readonly next: number | null;
 }
 
+/** `POST /reach/together`: two accounts. */
+interface TogetherBody {
+  readonly accounts: readonly [number, number];
+}
+
+interface TogetherAnswer {
+  /** One repository here gave each of them a role. */
+  readonly together: boolean;
+  /** The other Tenants each stands in, in the body's order; empty for one not homed here. */
+  readonly elsewhere: readonly [readonly number[], readonly number[]];
+}
+
 interface WhichAnswer {
   readonly members: readonly number[];
   readonly owners: readonly number[];
@@ -431,6 +443,8 @@ interface PageQuery {
   readonly after: number;
   /** 1–100. */
   readonly limit: number;
+  /** Items to pass over first; 0 when absent. */
+  readonly skip?: number | undefined;
 }
 
 /** `GET /reach/members`: a page after an account id; with `role`, only owners or only members. */
@@ -468,6 +482,8 @@ interface PeopleQuery {
   readonly after: string | null;
   /** 1–100. */
   readonly limit: number;
+  /** People to pass over first; 0 when absent. */
+  readonly skip?: number | undefined;
 }
 
 /** `GET /reach/users`: the Users list, a page at a time by login. */
@@ -657,6 +673,8 @@ export type {
   GrantAnswer,
   RoleGrant,
   WhichBody,
+  TogetherAnswer,
+  TogetherBody,
   WhichAnswer,
   TeamsWhichBody,
   TeamsWhichAnswer,

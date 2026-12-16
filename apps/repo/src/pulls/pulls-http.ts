@@ -4,6 +4,7 @@
 import * as CiSql from "../ci/ci-sql.ts";
 import * as ForksOps from "../forks/forks-ops.ts";
 import { HttpError } from "@githost/lib/http-error";
+import { skipParam } from "@githost/lib/page-skip";
 import type { Routing } from "@githost/lib/routing";
 import { listVersions } from "@githost/lib/versions";
 import type { Env } from "../cloudflare.ts";
@@ -21,7 +22,7 @@ import * as Parse from "../issues/issues-parse.ts";
 import { MAX_MENTION_TEAMS } from "../tenant/reach/reach.ts";
 import * as IssuesOps from "../issues/issues-ops.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
-import type * as Issues from "../issues/issues.ts";
+import * as Issues from "../issues/issues.ts";
 import { actingOf, readerOf } from "../repo/acting.ts";
 import {
   allows,
@@ -224,6 +225,7 @@ async function routePulls(
         repoId,
         PullsParse.parsePullQuery(url, repoId),
         Parse.queryLimit(url, DEFAULT_LIMIT),
+        skipParam(url),
       );
       const queued = MergeQueueOps.listedEntries(
         access,
@@ -430,6 +432,7 @@ async function routePulls(
           Parse.queryAfter(url),
           Parse.queryLimit(url, DEFAULT_LIMIT),
           orderOf(url),
+          skipParam(url),
         ),
       );
     }
@@ -612,6 +615,7 @@ async function routePulls(
           reviewId(),
           Parse.queryAfter(url),
           Parse.queryLimit(url, DEFAULT_LIMIT),
+          skipParam(url),
         ),
       );
     }
@@ -656,6 +660,7 @@ async function routePulls(
           number(),
           Parse.queryAfter(url),
           Parse.queryLimit(url, DEFAULT_LIMIT),
+          skipParam(url),
         ),
       );
     }
@@ -712,6 +717,7 @@ async function routePulls(
           repoId,
           Parse.queryAfter(url),
           Parse.queryLimit(url, DEFAULT_LIMIT),
+          skipParam(url),
         ),
       );
     }
@@ -745,6 +751,10 @@ async function routePulls(
           commentId(),
           Parse.queryLimit(url, DEFAULT_LIMIT),
           Parse.reactionsCursor(url),
+          {
+            skip: skipParam(url),
+            content: Parse.queryOneOf(url, "content", Issues.REACTIONS),
+          },
         ),
       );
     }

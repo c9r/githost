@@ -8,6 +8,7 @@
 // asks can() for the pulls action instead (reading the row first costs no subrequest).
 import type { OpenedClaims } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
+import { skipParam } from "@githost/lib/page-skip";
 import { listVersions } from "@githost/lib/versions";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
@@ -20,7 +21,7 @@ import { MAX_PAGE } from "../repo/repo.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as RecordNumbers from "../record/record-numbers.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
-import type * as Issues from "./issues.ts";
+import * as Issues from "./issues.ts";
 import * as DecisionsOps from "../decisions/decisions-ops.ts";
 import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as Path from "../merge-queue/merge-queue-path.ts";
@@ -238,7 +239,10 @@ async function routeFile(
           access,
           f,
           last === undefined
-            ? { offset: Parse.queryAfter(url), limit: limit() }
+            ? {
+                offset: Parse.queryAfter(url) + skipParam(url),
+                limit: limit(),
+              }
             : { last },
         ),
       );
@@ -368,6 +372,7 @@ async function routeIssues(
             access,
             query,
             Parse.queryLimit(url, DEFAULT_LIMIT),
+            skipParam(url),
           ),
         );
       return json(
@@ -376,6 +381,7 @@ async function routeIssues(
           repoId,
           query,
           Parse.queryLimit(url, DEFAULT_LIMIT),
+          skipParam(url),
         ),
       );
     }
@@ -595,6 +601,7 @@ async function routeIssues(
           number(),
           Parse.queryAfter(url),
           Parse.queryLimit(url, DEFAULT_LIMIT),
+          skipParam(url),
         ),
       );
     }
@@ -654,6 +661,7 @@ async function routeIssues(
           repoId,
           Parse.queryAfter(url),
           Parse.queryLimit(url, DEFAULT_LIMIT),
+          skipParam(url),
         ),
       );
     }
@@ -669,6 +677,7 @@ async function routeIssues(
         number(),
         Parse.queryAfter(url),
         Parse.queryLimit(url, DEFAULT_LIMIT),
+        skipParam(url),
       );
       return json({
         ...page,
@@ -714,6 +723,10 @@ async function routeIssues(
           subjectId,
           Parse.queryLimit(url, DEFAULT_LIMIT),
           Parse.reactionsCursor(url),
+          {
+            skip: skipParam(url),
+            content: Parse.queryOneOf(url, "content", Issues.REACTIONS),
+          },
         ),
       );
     }
@@ -765,6 +778,7 @@ async function routeIssues(
           repoId,
           url.searchParams.get("cursor") ?? undefined,
           limit,
+          skipParam(url),
         ),
       );
     }
@@ -810,6 +824,7 @@ async function routeIssues(
           state,
           Parse.queryAfter(url),
           Parse.queryLimit(url, DEFAULT_LIMIT),
+          skipParam(url),
         ),
       );
     }
