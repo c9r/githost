@@ -142,16 +142,12 @@ async function routeDecisions(
     }
     case "POST /decisions/:id(\\d+)": {
       const input = parseAct(await readBody(request));
-      // Approving a merge decision turns auto-merge on, so it asks what the merge route asks:
-      // pulls:merge on the pull's base, as the deciding account stands there.
-      const base =
-        input.action === "approve"
-          ? DecisionsOps.mergeBaseOf(access, id())
-          : null;
-      const answer =
-        base === null
-          ? await can(access, "issues:write")
-          : await can(access, "pulls:merge", { ref: "refs/heads/" + base });
+      const asks = DecisionsOps.permissionOf(access, id(), input.action);
+      const answer = await can(
+        access,
+        asks.action,
+        asks.ref === undefined ? {} : { ref: asks.ref },
+      );
       // Handed on to an account: as an ask, someone who reads this repository, no organization.
       if (typeof input.to === "number") {
         await mustReach(access, "to", [input.to], "people");

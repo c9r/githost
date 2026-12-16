@@ -31,7 +31,7 @@ const READS_ROUTES: readonly Route[] = [
     accepts: [service(FRONTS, "reads")],
     subrequests: 8,
     summary:
-      "The reader's events, merged, newest first (?cursor=&limit=; &wait= with the tail): 4 for a page, and with the long-poll 2 per later probe (3 probes). With ?repoId=, that repository's from its own Tenant, as it ranks the reader (a stranger's first pages too). 410 cursor-gone outside the window.",
+      "The reader's events, merged, newest first (?cursor=&limit=; &wait= with the tail): 4 for a page, and with the long-poll 2 per later probe (3 probes). With ?repoId=, that repository's from its own Tenant, as it ranks the reader (a stranger too). 410 cursor-gone outside the window.",
   },
   {
     aspect: "reads",
@@ -55,6 +55,7 @@ const READS_ROUTES: readonly Route[] = [
     aspect: "reads",
     method: "POST",
     path: "/reads/readable",
+    whileStopped: true,
     accepts: [service(FRONTS, "reads")],
     subrequests: 6,
     summary:
@@ -64,6 +65,7 @@ const READS_ROUTES: readonly Route[] = [
     aspect: "reads",
     method: "POST",
     path: "/reads/readable/part",
+    whileStopped: true,
     accepts: [service(["repo"], "readable")],
     subrequests: 4,
     summary:
@@ -73,6 +75,7 @@ const READS_ROUTES: readonly Route[] = [
     aspect: "reads",
     method: "POST",
     path: "/reads/sources",
+    whileStopped: true,
     accepts: [service(["repo"], "sources")],
     subrequests: 8,
     summary:

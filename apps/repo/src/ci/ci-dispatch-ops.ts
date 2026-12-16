@@ -2,12 +2,14 @@
 // the transaction that records the event, and `ci/dispatch` hands what's due to the engine's Runner,
 // at most DISPATCH_BATCH a step. Each is admitted at the payer's Tenant first, so a payer over its CI
 // minutes is refused before a runner starts. A dispatch no runner takes is tried again with backoff,
-// and fails at DISPATCH_HORIZON_MS. The runner reads the workflow files at the commit and decides
-// which run: Repo never reads trees here.
+// and fails at DISPATCH_HORIZON_MS. The engine reads the workflow files at the commit: when none of
+// them starts on the event, the dispatch ends with no runner started. Otherwise the runner decides
+// which run, since it can tell more (changed paths, a file that's wrong).
 import { capPerms } from "@githost/lib/claims";
 import * as Queue from "@githost/lib/queue";
 import { HttpError } from "@githost/lib/http-error";
 import * as QueueSql from "@githost/lib/queue-sql";
+import { isEnded } from "../refs/refs.ts";
 import { codeGrant } from "../code/code-ops.ts";
 import * as DecisionsOps from "../decisions/decisions-ops.ts";
 import type * as Events from "../events/events.ts";
@@ -27,8 +29,13 @@ import * as CiRunsSql from "./ci-runs-sql.ts";
 import * as CiSql from "./ci-sql.ts";
 import * as CiTriggers from "./ci-triggers.ts";
 
-/** Dispatches sent per step: each is a Tenant admission and a Runner call (2), with one logins read. */
-const DISPATCH_BATCH = 4;
+/**
+ * Dispatches sent per step: each is a Tenant admission, a read of its workflow files on its first
+ * admitted try, and a Runner call, with one logins read for them all (DISPATCH_COST).
+ */
+const DISPATCH_BATCH = 3;
+/** The most subrequests a ci/dispatch step makes. */
+const DISPATCH_COST = 1 + DISPATCH_BATCH * 3;
 /** A dispatch no runner has taken for this long fails. */
 const DISPATCH_HORIZON_MS = 6 * 3600_000;
 /**
@@ -234,6 +241,14 @@ async function ownFiles(
   };
 }
 
+/**
+ * Whether the dispatch's code isn't the repository's own yet (a fork's): its runs get no secrets,
+ * and read-only tokens.
+ */
+function untrusted(body: Pick<Dispatch.Body, "pr"> | undefined): boolean {
+  return body?.pr?.fork === true;
+}
+
 /** A fork's job permissions: whatever the workflow asks, read at most (as GitHub's). */
 function readOnly(
   perms: Dispatch.RegisterJob["perms"],
@@ -254,6 +269,9 @@ function dispatchFor(event: Events.Def): Dispatch.Body | undefined {
   if (!/^refs\/(heads|tags)\//.test(ref)) return undefined;
   // The queue's own refs start theirs where the group is built (groupBuilt), not by an event.
   if (CiDispatchSql.isGroupRef(ref)) return undefined;
+  // Saved work isn't a push to build: a stopped agent could change a workflow there, and the run
+  // would hold the repository's secrets (rev-authority).
+  if (isEnded(ref)) return undefined;
   if (!OID.test(after) || after === ZERO_OID) return undefined;
   // Past the push's first MAX_PUSH_WORKFLOWS refs (git-receive.ts pushFanout): an event, no run.
   if (p.workflowsSkipped === true) return undefined;
@@ -340,6 +358,9 @@ function groupBuilt(
   armDispatch(sql, now);
 }
 
+/** Why a dispatch ended without a runner: nothing in it runs. */
+const NOTHING_STARTS = "None of the commit's workflows start on this event";
+
 /** Why a group's CI ended early. */
 const GROUP_GONE =
   "its merge queue group is gone: rebuilt, removed from the queue, or landed";
@@ -371,10 +392,10 @@ function groupIsGone(sql: Repo.Context["sql"], d: Dispatch.Val): boolean {
   );
 }
 
-/** Queue ci/dispatch for `due` unless one is queued for no later. */
+/** Queue ci/dispatch for `due`, in place of any waiting, unless one is queued for no later. */
 function armDispatch(sql: Repo.Context["sql"], due: number): void {
   if (CiDispatchSql.arm(sql, due))
-    QueueSql.enqueue(
+    QueueSql.replace(
       sql,
       { type: "ci/dispatch" },
       { priority: Queue.PRIORITY_BACKGROUND, scheduled: due },
@@ -388,6 +409,10 @@ function armDispatch(sql: Repo.Context["sql"], due: number): void {
  */
 async function sendDue(context: Repo.Context, now: number): Promise<void> {
   const { sql, ports } = context;
+  // Only the message the mark names goes on. Arming replaces the one waiting, but not one that threw
+  // and is held: that one ends here if a sooner step has run since.
+  const armed = CiDispatchSql.selectArmed(sql);
+  if (armed !== null && armed > now) return;
   const swept = sweep(context, now);
   const { due, room } = context.storage.transactionSync(() => {
     CiDispatchSql.disarm(sql);
@@ -458,7 +483,14 @@ async function sendDue(context: Repo.Context, now: number): Promise<void> {
         continue;
       }
       // Its runs show as queued from now, whether or not a runner takes it yet.
-      if (!CiPlaceholderSql.isPlaced(sql, d)) await placehold(context, d, now);
+      // None of its workflows start: it ends here, and no runner is started to find that out.
+      if (
+        !CiPlaceholderSql.isPlaced(sql, d) &&
+        (await placehold(context, d, now)) === "nothing"
+      ) {
+        CiDispatchSql.markEnded(sql, d, "cancelled", NOTHING_STARTS);
+        continue;
+      }
       // Cancelled while its workflows were read (a merge group that went): no runner starts.
       if (CiDispatchSql.select(sql, d)?.state !== "pending") continue;
       // Handed over before the call: the runner reads the dispatch (its workflows, its commit) as
@@ -500,20 +532,21 @@ async function sendDue(context: Repo.Context, now: number): Promise<void> {
     }
   }
   context.storage.transactionSync(() => {
+    const at: number[] = [];
     const next = CiDispatchSql.selectNextDue(sql);
     // At the cap (this step took the last room), look again in a while rather than at once.
     if (next !== null)
-      armDispatch(
-        sql,
+      at.push(
         Math.max(next, room > due.length ? now : now + IN_FLIGHT_WAIT_MS),
       );
     // And when the longest silent runner will have been silent too long (at once past a full batch).
     const seen = CiDispatchSql.selectFirstSeen(sql);
     if (seen !== null)
-      armDispatch(
-        sql,
+      at.push(
         swept ? now : Math.max(now, seen + CiDispatchSql.DISPATCH_GRACE_MS),
       );
+    // Once, for the sooner: armed for the later first, both would be queued.
+    if (at.length > 0) armDispatch(sql, Math.min(...at));
   });
 }
 
@@ -668,13 +701,17 @@ function triggerEventOf(body: Dispatch.Body): CiTriggers.TriggerEvent {
  * a re-run has its run already; any other event reads the commit's workflow files (one engine
  * call) and keeps those whose `on:` it passes (CiTriggers). Made once: when the engine can't read
  * them, the next try reads again.
+ *
+ * "nothing" when the files were all read and none of them starts: the dispatch needs no runner.
+ * "runner" otherwise, files that couldn't be read or judged included, since the runner says why.
  */
 async function placehold(
   context: Repo.Context,
   d: Dispatch.Val,
   now: number,
-): Promise<void> {
+): Promise<"runner" | "nothing"> {
   const { sql } = context;
+  let nothing = false;
   let found: { readonly path: string; readonly name: string | null }[];
   if (d.body.rerun !== undefined) found = [];
   else if (d.body.event === "workflow_dispatch")
@@ -695,10 +732,10 @@ async function placehold(
         "workflows",
         { commit: d.body.sha },
       );
-      if (!answer.ok) return;
+      if (!answer.ok) return "runner";
       files = answer.value;
     } catch {
-      return;
+      return "runner";
     }
     // Past the engine's caps the runner starts none, and says so: nothing to hold a place for.
     const e = triggerEventOf(d.body);
@@ -708,6 +745,7 @@ async function placehold(
           const t = CiTriggers.triggerOf(f.content, e);
           return t.starts ? [{ path: f.path, name: t.name }] : [];
         });
+    nothing = !files.truncated && found.length === 0;
   }
   context.storage.transactionSync(() => {
     const now2 = Math.max(now, Date.now());
@@ -719,6 +757,7 @@ async function placehold(
       }
     CiPlaceholderSql.markPlaced(sql, d);
   });
+  return nothing ? "nothing" : "runner";
 }
 
 /** A queued run, no jobs yet, of the dispatch's workflow: undefined for one made for no one. */
@@ -1113,7 +1152,7 @@ function registerInTransaction(
     );
   if (hold && d.body.pr !== undefined)
     return holdRun(access, ref, reg.workflowPath, run, d.body.pr, now);
-  const fork = d.body.pr?.fork === true;
+  const readonly = untrusted(d.body);
   CiJobsOps.recordRequested(context, run, now);
   const jobs = reg.jobs.map((j) => {
     const job = CiSql.insertCheck(
@@ -1138,7 +1177,7 @@ function registerInTransaction(
           attempt: 1,
           key: j.key,
           needs: j.needs,
-          perms: fork ? readOnly(j.perms) : j.perms,
+          perms: readonly ? readOnly(j.perms) : j.perms,
         },
       },
       now,
@@ -1205,7 +1244,7 @@ function registerRerun(
     ),
   );
   const attempt = run.attempt + 1;
-  const fork = CiDispatchSql.select(sql, ref)?.body.pr?.fork === true;
+  const readonly = untrusted(CiDispatchSql.select(sql, ref)?.body);
   CiRunsSql.startAttempt(sql, run.runId, attempt, actor, now);
   const next: Ci.RunVal = {
     ...run,
@@ -1242,7 +1281,7 @@ function registerRerun(
           attempt,
           key: j.key,
           needs: j.needs,
-          perms: fork ? readOnly(j.perms) : j.perms,
+          perms: readonly ? readOnly(j.perms) : j.perms,
         },
       },
       now,
@@ -1319,7 +1358,8 @@ function holdRun(
         summary:
           "Pull request #" +
           String(pr.number) +
-          " comes from a fork, and its author can't write to this repository, so its workflows run once someone with write access approves them: Approve on this run or the pull request, or POST /repos/{owner}/{repo}/actions/runs/" +
+          " comes from a fork, and its author can't write to this repository" +
+          ", so its workflows run once someone with write access approves them: Approve on this run or the pull request, or POST /repos/{owner}/{repo}/actions/runs/" +
           String(run.runId) +
           "/approve.",
         text: null,
@@ -1387,7 +1427,9 @@ export {
   APPROVAL_JOB,
   awaitsApproval,
   forkAuthorOf,
+  untrusted,
   DISPATCH_BATCH,
+  DISPATCH_COST,
   DISPATCH_HORIZON_MS,
   MAX_IN_FLIGHT,
   retryDelay,

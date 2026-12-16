@@ -11,6 +11,9 @@ import migration0005 from "../../../migrations/views/0005-actor-feed.sql";
 import migration0006 from "../../../migrations/views/0006-actor-kinds.sql";
 import migration0007 from "../../../migrations/views/0007-grants-public.sql";
 import migration0008 from "../../../migrations/views/0008-agent-reach.sql";
+import migration0009 from "../../../migrations/views/0009-agents-made.sql";
+import migration0010 from "../../../migrations/views/0010-words.sql";
+import { POSTED_SQL } from "../../events/excerpt.ts";
 import type * as Feed from "../feed/feed.ts";
 import type * as Reach from "../reach/reach.ts";
 import type * as Views from "./views.ts";
@@ -24,6 +27,8 @@ const viewsMigrations: readonly Migration[] = [
   { aspect: "views", version: 6, name: "actor-kinds", sql: migration0006 },
   { aspect: "views", version: 7, name: "grants-public", sql: migration0007 },
   { aspect: "views", version: 8, name: "agent-reach", sql: migration0008 },
+  { aspect: "views", version: 9, name: "agents-made", sql: migration0009 },
+  { aspect: "views", version: 10, name: "words", sql: migration0010 },
 ];
 
 // ---- a home's sources ----
@@ -416,7 +421,8 @@ type GrantRow = {
 
 /**
  * The account's received grants on repositories in (after, through], by id, at most `limit`: every
- * one, or (`publicOnly`) those on repositories public at their Tenant.
+ * one, or (`publicOnly`) those on repositories public at their Tenant, and of those only the ones
+ * `only` names (null: no filter).
  */
 function selectGrants(
   sql: SqlStorage,
@@ -425,6 +431,7 @@ function selectGrants(
   through: number | null,
   limit: number,
   publicOnly: boolean,
+  only: readonly number[] | null,
 ): GrantRow[] {
   return sql
     .exec<GrantRow>(
@@ -432,10 +439,14 @@ function selectGrants(
         "WHERE account_id = ? AND repo_id > ?" +
         (through === null ? "" : " AND repo_id <= ?") +
         (publicOnly ? " AND public = 1" : "") +
+        (only === null
+          ? ""
+          : " AND repo_id IN (SELECT value FROM json_each(?))") +
         " ORDER BY repo_id LIMIT ?",
       accountId,
       after,
       ...(through === null ? [] : [through]),
+      ...(only === null ? [] : [JSON.stringify(only)]),
       limit,
     )
     .toArray();
@@ -467,6 +478,23 @@ function putActed(
       e.title,
     )
     .toArray();
+}
+
+/**
+ * Replace the words on the account's one row that posted the item's subject, by its index. Found by
+ * repository and subject, not the sender's seq, so a repository transferred since still reaches it.
+ */
+function rewordActed(sql: SqlStorage, r: Omit<Views.Reworded, "kind">): void {
+  sql.exec(
+    "UPDATE actor_feed SET payload = json_set(payload, '$.excerpt', json(?)) " +
+      "WHERE account_id = ? AND repo_id = ? AND subject_kind = ? AND subject_id = ? AND " +
+      POSTED_SQL,
+    JSON.stringify(r.excerpt),
+    r.accountId,
+    r.repoId,
+    r.subject.kind,
+    r.subject.id,
+  );
 }
 
 type ActedRow = {
@@ -542,11 +570,21 @@ function actedSummary(
 }
 
 /** How many grants another Tenant told this home of, counted to at most `cap`. */
-function countGrants(sql: SqlStorage, accountId: number, cap: number): number {
+function countGrants(
+  sql: SqlStorage,
+  accountId: number,
+  only: readonly number[] | null,
+  cap: number,
+): number {
   return sql
     .exec<{ readonly n: number }>(
-      "SELECT COUNT(*) AS n FROM (SELECT 1 FROM received_grants WHERE account_id = ? LIMIT ?)",
+      "SELECT COUNT(*) AS n FROM (SELECT 1 FROM received_grants WHERE account_id = ?" +
+        (only === null
+          ? ""
+          : " AND repo_id IN (SELECT value FROM json_each(?))") +
+        " LIMIT ?)",
       accountId,
+      ...(only === null ? [] : [JSON.stringify(only)]),
       cap,
     )
     .one().n;
@@ -581,6 +619,7 @@ function patterns(stored: string | null): readonly string[] | null {
 export type { ActedRow, CursorRow, GrantRow, ReceivedRow, SourceRow };
 export {
   actedSummary,
+  rewordActed,
   countGrants,
   putActed,
   selectActed,
