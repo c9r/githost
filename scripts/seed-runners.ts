@@ -19,7 +19,8 @@ interface Agent {
 
 export interface SeedRunnersArgs {
   readonly base: string;
-  /** ines's token: the person the agents work for. */
+  /** ines: the person the agents work for, and the instance's site administrator. */
+  readonly personName: string;
   readonly person: string;
   readonly builder: Agent;
   readonly scout: Agent;
@@ -128,6 +129,17 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
       );
     return (t === "" ? {} : JSON.parse(t)) as J;
   }
+  // The story before this made most of its writes as ines, past the 500 an hour anyone may make
+  // (docs/api/rate-limits.md). As the site administrator she lifts her own caps for these, and puts
+  // the defaults back at the end.
+  const caps = (rate_limit: J | null) =>
+    call(
+      "PATCH",
+      `/api/v3/admin/users/${encodeURIComponent(a.personName)}/rate_limit`,
+      a.person,
+      { rate_limit },
+    );
+  await caps({ writes_per_minute: 1_000, writes_per_hour: 10_000 });
   const users = (who: Agent) => `/api/v3/users/${encodeURIComponent(who.name)}`;
 
   const studio = await call("POST", "/api/v3/user/runners", a.person, {
@@ -396,6 +408,7 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     disk_free: 182_400_000_000,
   });
 
+  await caps(null);
   return {
     runner,
     offline: String(buildBox["id"]),

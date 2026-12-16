@@ -2013,6 +2013,7 @@ orbit(
 // The agents at work: their computers, sessions and budgets.
 const runners = await seedRunners({
   base: BASE,
+  personName: ines.name,
   person: ines.token,
   builder,
   scout,
