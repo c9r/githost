@@ -11,7 +11,7 @@ is a file in the repository, `.githost/register.ts`. Commit it, and once it's on
 it works, like any other file there. There's nothing to register and no one to ask.
 
 The file is your repository's mod, and each function in it is a hook. A hook hears whatever a
-[webhook](../api/v3.md#webhooks) would be sent: pushes, issues, comments, pull requests, reviews,
+[webhook](notifications.md#webhooks) would be sent: pushes, issues, comments, pull requests, reviews,
 releases, builds and the rest. It can tell people, or comment on a pull request or an issue. One event
 is different: a `pre-receive` hook runs inside a push, before any ref moves, and can refuse it, with a message the
 pusher reads on git's `remote:` lines.
