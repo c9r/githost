@@ -4,7 +4,6 @@
 // it reaches every repository and holds administration: write, since a new repository is outside any
 // list it names.
 
-import { isAgentId } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import type { Token as ClaimsToken } from "@githost/lib/claims";
 import type * as Usage from "../tenant/usage/usage.ts";
@@ -30,7 +29,10 @@ interface Making {
   readonly creator: number | undefined;
   /** An owned agent creating under its owner, whose grant and chain the Tenant checks. */
   readonly agent: Usage.MakingAgent | undefined;
-  /** The agents the new repository's Tenant makes its admins as it lists it: the maker, then its chain's. */
+  /**
+   * An agent making it, then its whole chain as its seal has it (creator first, up to the person). The
+   * new repository's Tenant makes its own agents among them admins as it lists it, and records all.
+   */
   readonly makers: readonly number[];
   /** The site administrator restoring a backup under its owner: who `repo.created` says made it. */
   readonly restorer?: number | undefined;
@@ -69,7 +71,7 @@ function makingUnder(
         grantVersion: caller.grantVersion,
         chain: caller.chain,
       },
-      makers: [caller.id, ...caller.chain.filter(isAgentId)],
+      makers: [caller.id, ...caller.chain],
     };
   return { creator: caller.id, agent: undefined, makers: [] };
 }

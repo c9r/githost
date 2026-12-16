@@ -6,7 +6,7 @@
 // owners' to change, and any member may see that there is one. Nobody reads it back: it's sealed to
 // the engine as it arrives, and auth holds nothing that opens it.
 //
-// Interleaving: the awaits are the Tenant's answer and the seal. The account is read afresh after
+// Interleaving: the awaits are the Tenant's answer, Anthropic's word on the key, and the seal. The account is read afresh after
 // them, and the write follows in the same synchronous stretch.
 import { HttpError } from "@githost/lib/http-error";
 import { canSeal, sealBox } from "@githost/lib/sealed-box";
@@ -29,14 +29,73 @@ function parseKeyBody(body: unknown): Claude.KeyBody {
       ? body.key.trim()
       : "";
   if (Claude.CLAUDE_OAUTH.test(key))
-    throw invalid(
-      "key: that's a Claude subscription's token. Give an API key, from console.anthropic.com",
-    );
+    throw new HttpError({
+      status: 422,
+      type: "subscription-token",
+      message:
+        "key: that's a Claude subscription's sign-in, not an API key. Give an API key, from console.anthropic.com",
+    });
   if (key.length > Claude.MAX_CLAUDE_KEY || !Claude.CLAUDE_KEY.test(key))
     throw invalid(
       "key: an Anthropic API key, which starts sk-ant-, from console.anthropic.com",
     );
   return { key };
+}
+
+/** What Anthropic said of a key, in its own words, at most this long and never the key. */
+const MAX_SAID = 300;
+
+/**
+ * Ask Anthropic whether it takes the key (GET /v1/models, which costs nothing), so a key that doesn't
+ * work says so as it's given, not when an agent fails. Proves the key, not that its account has
+ * credit: only a real call shows that, and it would cost the person. 422 `key-refused` with
+ * Anthropic's words; 503 `anthropic-away` when it doesn't answer well, and nothing is kept. A test
+ * instance's stand-in is sent only a made-up key (Claude.MADE_UP).
+ */
+async function checkKey(api: string, key: string): Promise<void> {
+  const origin = api.trim().replace(/\/+$/, "");
+  if (origin !== Claude.ANTHROPIC && !Claude.MADE_UP.test(key))
+    throw invalid(
+      "key: this githost calls a stand-in for Claude, so it takes only a made-up key, starting sk-ant-stand-in-",
+    );
+  const away = (): HttpError =>
+    new HttpError({
+      status: 503,
+      type: "anthropic-away",
+      message:
+        "Anthropic didn't answer when githost checked the key, so it wasn't kept. Try again shortly",
+    });
+  let response: Response;
+  try {
+    response = await fetch(origin + "/v1/models?limit=1", {
+      headers: { "x-api-key": key, "anthropic-version": "2023-06-01" },
+      redirect: "manual",
+    });
+  } catch {
+    throw away();
+  }
+  if (response.ok) {
+    await response.body?.cancel();
+    return;
+  }
+  if (response.status !== 401 && response.status !== 403) {
+    await response.body?.cancel();
+    throw away();
+  }
+  const answer: unknown = await response.json().catch(() => null);
+  const said: unknown = Reflect.get(
+    Object(Reflect.get(Object(answer), "error")),
+    "message",
+  );
+  const words =
+    typeof said === "string"
+      ? said.split(key).join("[the key]").slice(0, MAX_SAID)
+      : "it refused it";
+  throw new HttpError({
+    status: 422,
+    type: "key-refused",
+    message: "key: Anthropic refused it: " + words,
+  });
 }
 
 const viewOf = (row: Claude.KeyRow): Claude.KeyView => ({
@@ -64,6 +123,7 @@ async function putKey(
       message:
         "This githost doesn't run agents in its own containers, so it takes no Claude key",
     });
+  await checkKey(context.env.CLAUDE_API, body.key);
   const accountId = context.entity.accountId;
   const box = await sealBox(publicKeys, Claude.boxContext(accountId), body.key);
   RunnerOps.requireLiveOwner(context);

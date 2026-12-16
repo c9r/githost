@@ -3454,6 +3454,12 @@ function directoryRows(
 ): unknown[] {
   const repos: readonly FakeRepoRow[] = [...DIRECTORY.repos, ...extra];
   const lc = (x: unknown) => (typeof x === "string" ? x.toLowerCase() : "");
+  // Every agent's block is the acceptance owner's (501).
+  if (sql.includes("FROM id_blocks WHERE b IN"))
+    return (JSON.parse(String(params[0])) as number[]).map((b) => ({
+      b,
+      owner_id: 501,
+    }));
   if (sql.includes("FROM repo_tenants WHERE id = ?"))
     return repos
       .filter((r) => r.id === params[0])
@@ -3661,6 +3667,8 @@ interface FakeOptions {
   readonly runnerQueue?: ((s: Sent) => Answer | undefined) | undefined;
   /** A repository's keys object's answers (undefined: 404). */
   readonly keys?: ((s: Sent) => Answer | undefined) | undefined;
+  /** A test's own Tenant answers, asked before the shared ones (undefined: not this test's). */
+  readonly tenant?: ((s: Sent) => Answer | undefined) | undefined;
 }
 
 /** The reach read's answers: scout's live session, whether it's spent, and roles on acceptance/pin. */
@@ -3854,13 +3862,18 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       },
       TenantDomain: {
         getByName: (name: string) =>
-          fakeStub("tenant", name, sent, async (s) =>
-            s.path === "/reach/roles"
-              ? await fakeTenantRoles(s, options.reach ?? REACH_DEFAULT)
-              : ((options.orgReads === true
-                  ? await fakeOrgReach(s)
-                  : undefined) ??
-                (await fakeTenant(s, grantFailures, options.granted))),
+          fakeStub(
+            "tenant",
+            name,
+            sent,
+            async (s) =>
+              options.tenant?.(s) ??
+              (s.path === "/reach/roles"
+                ? await fakeTenantRoles(s, options.reach ?? REACH_DEFAULT)
+                : ((options.orgReads === true
+                    ? await fakeOrgReach(s)
+                    : undefined) ??
+                  (await fakeTenant(s, grantFailures, options.granted)))),
           ),
       },
       RepoDomain: {
