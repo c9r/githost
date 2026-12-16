@@ -191,6 +191,11 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
       message: "Note",
       edits: [{ path: "NOTES.md", content: "hi", base: null }],
     },
+    archived_refs: { repo: "mona/kiosk", ref: "refs/heads/scratch" },
+    remove_archived: {
+      repo: "mona/kiosk",
+      archive: "refs/archive/heads/scratch/20261216T200000Z-7",
+    },
   };
 
 /** The connector's own `record`: an agent has another tool of that name. */
@@ -1013,6 +1018,13 @@ function issuePage(path: string): Issues.PageRead {
 }
 
 function repoAnswer(s: Sent): Answer {
+  if (s.path.startsWith("/refs/kept"))
+    return s.method === "DELETE"
+      ? { status: 202, body: { removed: 1 } satisfies Refs.KeptRemoved }
+      : {
+          status: 200,
+          body: { items: [], next: null } satisfies Repo.Page<Refs.KeptVal>,
+        };
   if (s.path === "/statuses/101/4" && s.method === "GET")
     return { status: 200, body: SCOUT_STATUS };
   if (s.path.startsWith("/answers/beliefs"))
@@ -1617,6 +1629,7 @@ function tenantAnswer(s: Sent): Answer {
           ...SAID,
           issue: statusIssueOf(at(s.body, "issue")),
           dropped: [],
+          notDropped: [],
         } satisfies Tenant.Status.Said,
       }
     : {
@@ -1666,7 +1679,20 @@ const inboxThread = (
 
 /** The caller's Inbox's threads: a watch's, a mention off any repository, and two in mona/kiosk. */
 const THREADS: readonly Inbox.Thread[] = [
-  inboxThread({ threadId: 1, reason: "watch" }),
+  inboxThread({
+    threadId: 1,
+    reason: "watch",
+    repo: { repoId: 501, tenantId: 1, visibility: "public" },
+    watch: {
+      watchId: "agents-md",
+      ref: "refs/heads/main",
+      before: "a".repeat(40),
+      after: "b".repeat(40),
+      paths: ["AGENTS.md"],
+      total: 1,
+    },
+    updatedAt: Date.UTC(2026, 11, 3),
+  }),
   inboxThread({ threadId: 2, reason: "mention" }),
   inboxThread({
     threadId: 3,
@@ -1790,7 +1816,20 @@ function answerFor(s: Sent): Answer {
   if (s.path.startsWith("/watches"))
     return {
       status: 200,
-      body: { watches: [], next: null } satisfies Inbox.WatchesAnswer,
+      body: {
+        watches: [
+          {
+            repoId: 501,
+            watchId: "agents-md",
+            ref: null,
+            paths: ["AGENTS.md"],
+            createdAt: Date.UTC(2026, 11, 1),
+            updatedAt: Date.UTC(2026, 11, 2),
+            lastRangAt: Date.UTC(2026, 11, 3),
+          },
+        ],
+        next: null,
+      } satisfies Inbox.WatchesAnswer,
     };
   if (s.path === "/deliveries/take")
     return {
@@ -2042,6 +2081,7 @@ describe("each tool", () => {
     const dropped: Tenant.Status.Said["dropped"] = [
       { status: 3, n: 2, belief: "Nobody calls it." },
     ];
+    const notDropped: Tenant.Status.Said["notDropped"] = [{ status: 2, n: 1 }];
     const w = fakeWorld({
       reads: answerFor,
       tenant: (s) =>
@@ -2052,6 +2092,7 @@ describe("each tool", () => {
                 ...SAID,
                 issue: null,
                 dropped,
+                notDropped,
               } satisfies Tenant.Status.Said,
             }
           : tenantAnswer(s),
@@ -2066,8 +2107,36 @@ describe("each tool", () => {
       dropped,
     });
     expect(String(at(r.body, "result", "structuredContent", "ask"))).toContain(
-      'You no longer say "Nobody calls it." (status 3, belief 2). Was it confirmed, found wrong, or no longer relevant? If this status doesn\'t already say, say so in your next one',
+      "You no longer say \"Nobody calls it.\" (status 3, belief 2). Was it confirmed, found wrong, or no longer relevant? If this status doesn't already say, say so in your next one, with how you know, and name it in that one's answers.",
     );
+    // A belief named as answered that the status doesn't drop is said back, so a typo shows.
+    const answered = await callTool(w, agent, "status", {
+      text: "Moving the carriers",
+      answers: [{ status: 2, n: 1 }],
+    });
+    expect(w.repoCalls().at(-1)?.body).toMatchObject({
+      answers: [{ status: 2, n: 1 }],
+    });
+    expect(at(answered.body, "result", "structuredContent")).toMatchObject({
+      not_dropped: [{ status: 2, n: 1 }],
+    });
+    expect(
+      String(at(answered.body, "result", "structuredContent", "note")),
+    ).toContain(
+      "answers named status 2 belief 1, which this status doesn't drop",
+    );
+    for (const answers of [
+      [{ status: 2 }],
+      [{ status: 2, n: 0 }],
+      [{ status: "2", n: 1 }],
+      "2.1",
+    ]) {
+      const refused = await callTool(w, agent, "status", {
+        text: "Moving the carriers",
+        answers,
+      });
+      expect(at(refused.body, "result", "isError")).toBe(true);
+    }
     // There's nothing to settle with: an argument the tool doesn't take is refused.
     const bad = await callTool(w, agent, "status", {
       text: "Moving the carriers",
@@ -2110,6 +2179,7 @@ describe("each tool", () => {
           text: "Moving the carriers",
           issue: { repoId: 501, repo: "mona/kiosk", number: 7 },
           assuming: ["One server runs it; I haven't checked."],
+          answers: [],
         },
       ],
       [
@@ -2133,6 +2203,7 @@ describe("each tool", () => {
       text: "On it",
       issue: null,
       assuming: [],
+      answers: [],
     });
   });
 
@@ -2369,13 +2440,38 @@ describe("each tool", () => {
       reason: "watch",
       all: true,
     });
+    // The Inbox's page, then one directory batch for the names in it.
     expect(w.repoCalls().map((s) => [s.name, s.method, s.path])).toEqual([
       ["i101", "GET", "/threads?all=true&limit=50"],
+      ["", "BATCH", "1"],
     ]);
-    expect(at(r.body, "result", "structuredContent")).toEqual({
-      threads: THREADS.filter((t) => t.reason === "watch"),
+    // As docs/api/v3.md's GET /notifications names them (`id`, `updated_at`, `watch.id`), with the
+    // repository by its full name, as every tool names one.
+    const out = at(r.body, "result", "structuredContent");
+    expect(out).toMatchObject({
+      threads: [
+        {
+          id: "1",
+          repo: "mona/kiosk",
+          reason: "watch",
+          unread: false,
+          updated_at: "2026-12-03T00:00:00Z",
+          last_read_at: null,
+          watch: {
+            id: "agents-md",
+            ref: "refs/heads/main",
+            before: "a".repeat(40),
+            after: "b".repeat(40),
+            paths: ["AGENTS.md"],
+            total: 1,
+          },
+        },
+      ],
       next: "n",
     });
+    expect(Object.keys(at(out, "threads", 0) as object)).not.toContain(
+      "threadId",
+    );
     // What the Inbox kept back is passed on.
     const held = fakeWorld({
       inbox: () => ({
@@ -2403,12 +2499,13 @@ describe("each tool", () => {
       cursor: "n",
       limit: 10,
     });
-    expect(w.repoCalls().at(-1)?.path).toBe("/threads?cursor=n&limit=10");
+    const inboxCalls = () => w.repoCalls().filter((s) => s.to === "inbox");
+    expect(inboxCalls().at(-1)?.path).toBe("/threads?cursor=n&limit=10");
     const later = await callTool(w, w.accounts.person.token, "notifications", {
       page: 2,
     });
     expect(at(later.body, "result", "isError")).toBe(true);
-    expect(w.repoCalls()).toHaveLength(2);
+    expect(inboxCalls()).toHaveLength(2);
   });
 
   it("read_notification marks one thread read, and refuses an id that isn't one", async () => {
@@ -2654,13 +2751,28 @@ describe("each tool", () => {
       acked: true,
     });
     const listed = await callTool(w, w.accounts.agent.token, "watches", {});
+    // As docs/api/v3.md's GET /user/watches names them (`id`, `last_rang_at`), with the repository
+    // by its full name.
     expect(at(listed.body, "result", "structuredContent")).toEqual({
-      watches: [],
+      watches: [
+        {
+          repo: "mona/kiosk",
+          id: "agents-md",
+          url: "http://localhost:7800/api/v3/repos/mona/kiosk/watches/agents-md",
+          paths: ["AGENTS.md"],
+          ref: null,
+          branch: null,
+          created_at: "2026-12-01T00:00:00Z",
+          updated_at: "2026-12-02T00:00:00Z",
+          last_rang_at: "2026-12-03T00:00:00Z",
+        },
+      ],
       next: false,
     });
     expect(w.repoCalls().map((s) => [s.method, s.path])).toEqual([
       ["POST", "/deliveries/d-1/ack"],
       ["GET", "/watches?limit=100"],
+      ["BATCH", "1"],
     ]);
   });
 
@@ -5021,7 +5133,10 @@ describe("whoami", () => {
     const previous = (body: object): unknown =>
       JSON.parse(
         JSON.stringify(body, (k, v: unknown) =>
-          k === "sessionNow" || k === "agentNow" || k === "dropped"
+          k === "sessionNow" ||
+          k === "agentNow" ||
+          k === "dropped" ||
+          k === "notDropped"
             ? undefined
             : v,
         ),
@@ -5035,7 +5150,11 @@ describe("whoami", () => {
         status: s.method === "POST" ? 201 : 200,
         body: previous(
           s.method === "POST"
-            ? ({ ...own, dropped: [] } satisfies Tenant.Status.Said)
+            ? ({
+                ...own,
+                dropped: [],
+                notDropped: [],
+              } satisfies Tenant.Status.Said)
             : ({
                 readsIssues: true,
                 own,
@@ -5632,6 +5751,91 @@ describe("commit_files", () => {
       expect(at(r.body, "result", "isError"), JSON.stringify(edits)).toBe(true);
       expect(w.repoCalls().filter((s) => s.to === "repo")).toEqual([]);
     }
+  });
+});
+
+describe("archived refs", () => {
+  const AT = Date.UTC(2026, 11, 16, 20);
+  const kept = (seq: number): Refs.KeptVal => ({
+    seq,
+    ref: "refs/heads/scratch",
+    oid: HEAD,
+    peeled: null,
+    at: AT,
+    expiresAt: AT + 86_400_000,
+    reason: "force_push",
+    by: null,
+    kind: "user",
+  });
+
+  it("lists every one kept for a ref, named as REST names them, with the next page", async () => {
+    const w = fakeWorld({
+      repo: (s) =>
+        s.path.startsWith("/refs/kept")
+          ? {
+              status: 200,
+              body: {
+                items: [kept(9), kept(7)],
+                next: "7",
+              } satisfies Repo.Page<Refs.KeptVal>,
+            }
+          : repoAnswer(s),
+    });
+    const r = await callTool(w, w.accounts.agent.token, "archived_refs", {
+      repo: "mona/kiosk",
+      ref: "refs/heads/scratch",
+    });
+    const sent = w.repoCalls().filter((s) => s.to === "repo");
+    expect(sent.map((s) => [s.method, s.path])).toEqual([
+      ["GET", "/refs/kept?ref=refs%2Fheads%2Fscratch&limit=30"],
+    ]);
+    const out = at(r.body, "result", "structuredContent");
+    expect(at(out, "next")).toBe(7);
+    expect(JSON.stringify(at(out, "archived"))).toContain(
+      "refs/archive/heads/scratch/20261216T200000Z-9",
+    );
+  });
+
+  it("removes one by its name, and passes on the Repo's refusal of a caller without administration", async () => {
+    const name = "refs/archive/heads/scratch/20261216T200000Z-7";
+    for (const [status, refused] of [
+      [202, false],
+      [403, true],
+    ] as const) {
+      const w = fakeWorld({
+        repo: (s) =>
+          s.method === "DELETE" && s.path.startsWith("/refs/kept/")
+            ? status === 202
+              ? { status, body: { removed: 1 } satisfies Refs.KeptRemoved }
+              : {
+                  status,
+                  body: {
+                    type: "forbidden",
+                    message: "Only an administrator removes kept tips",
+                  },
+                }
+            : repoAnswer(s),
+      });
+      const r = await callTool(w, w.accounts.agent.token, "remove_archived", {
+        repo: "mona/kiosk",
+        archive: name,
+      });
+      const sent = w.repoCalls().filter((s) => s.to === "repo");
+      expect(sent.map((s) => [s.method, s.path])).toEqual([
+        ["DELETE", "/refs/kept/7?name=" + encodeURIComponent(name)],
+      ]);
+      expect(at(r.body, "result", "isError") === true).toBe(refused);
+    }
+  });
+
+  it("refuses a name that isn't a kept tip's before sending", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(w, w.accounts.agent.token, "remove_archived", {
+      repo: "mona/kiosk",
+      archive: "refs/heads/scratch",
+    });
+    expect(at(r.body, "result", "isError")).toBe(true);
+    expect(w.repoCalls().filter((s) => s.to === "repo")).toEqual([]);
   });
 });
 

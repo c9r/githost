@@ -26,6 +26,7 @@ import {
 import { readPrefixes } from "../src/git/git-fetch.ts";
 import { readerChoices, SPILL_BYTES } from "../src/git/readers.ts";
 import { HttpError } from "@githost/lib/http-error";
+import { HEAD_CALLS } from "@githost/engine/flights";
 import type { EnginePort } from "../src/packs/engine-port.ts";
 import { frame } from "../src/packs/packs-client.ts";
 import type { FetchHead } from "../src/packs/packs.ts";
@@ -222,6 +223,7 @@ function fakeEngine(
       receivePack: () => Promise.reject(new Error("not a fetch")),
       importPack: () => Promise.reject(new Error("not a fetch")),
       code: () => Promise.reject(new Error("not a fetch")),
+      follow: async () => "unknown" as const,
       uploadPack: async (_, head, request) => {
         calls.uploadPack.push({
           head,
@@ -246,6 +248,7 @@ function fakeEngine(
       },
     },
     reader: {
+      follow: async () => "unknown" as const,
       uploadPack: async (_, reader, head, request, last) => {
         calls.reader.push({
           reader,
@@ -384,6 +387,17 @@ beforeAll(async () => {
       );
     },
   );
+  // Packs past what one clone streams (flight-bounds.ts): 2 GiB and 1 GiB, of no cut.
+  await repository(
+    925,
+    "huge",
+    "private",
+    [["refs/heads/main", MAIN, null]],
+    [
+      { ...pack(925, 1, null), bytes: 2 * 2 ** 30 },
+      { ...pack(925, 2, null), bytes: 2 ** 30 },
+    ],
+  );
   await repository(
     923,
     "messy",
@@ -470,6 +484,8 @@ describe("RepoService POST /git/fetch", () => {
       engine,
     );
     expect(got.lines).toEqual([
+      // Before the build: git's Worker answers git at once on it.
+      { progress: "" },
       { engine: { bytes: 13, sideband: 2 } },
       "000dpackfile\n",
       { pack: true },
@@ -569,6 +585,117 @@ describe("RepoService POST /git/fetch", () => {
     expect(await granted([MAIN])).toEqual([visible, hidden]);
   });
 
+  it("follows a flight's parts from R2 when the engine builds one, never its bytes through a Durable Object", async () => {
+    const PACK = "PACK the flight's bytes, whole";
+    const trailer = [...encoder.encode(PACK).slice(PACK.length - 20)]
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    const hash = "a".repeat(64);
+    const parts = ["PACK the", " flight's bytes,", " whole"];
+    const keys = parts.map((_, n) => `flights/r921/${hash}/${String(n)}`);
+    for (const [n, part] of parts.entries())
+      await env.packs.put(keys[n] ?? "", part);
+    const follows: number[] = [];
+    const { engine, calls } = fakeEngine();
+    const flying: EnginePort = {
+      ...engine,
+      domain: {
+        ...engine.domain,
+        uploadPack: async (_, head, request) => {
+          calls.uploadPack.push({
+            head,
+            request: await new Response(request).text(),
+          });
+          return {
+            kind: "flight",
+            lines: encoder.encode("000dpackfile\n"),
+            sideband: 2,
+            flight: { hash, part0: 8, size: 16, count: 2 },
+            forgotten: [],
+          };
+        },
+        follow: async (_, head, req) => {
+          expect(head.follow).toBe(true);
+          expect(req.hash).toBe(hash);
+          follows.push(req.from);
+          const lines = [
+            { stored: 0 },
+            { stored: 1 },
+            { stored: 2 },
+            { done: true, total: PACK.length, trailer, parts: 3 },
+          ];
+          return streamOf(lines.map((l) => JSON.stringify(l) + "\n").join(""));
+        },
+      },
+    };
+    const got = await postFetch(
+      await gitClaim(true),
+      fetchHead("widgets", { deepen: 1 }),
+      flying,
+    );
+    await env.packs.delete(keys);
+    expect(got.lines).toEqual([
+      { progress: "" },
+      { engine: { bytes: 13, sideband: 2 } },
+      "000dpackfile\n",
+      { pack: true },
+      PACK,
+    ]);
+    expect(calls.uploadPack[0]?.head.follow).toBe(true);
+    expect(follows).toEqual([0]);
+  });
+
+  it("tries a head cut on the way again with the same request, and says one that keeps failing as an error line", async () => {
+    const { engine, calls } = fakeEngine();
+    let cuts = 1;
+    const cut: EnginePort = {
+      ...engine,
+      domain: {
+        ...engine.domain,
+        uploadPack: async (access, head, request) => {
+          if (cuts > 0) {
+            cuts--;
+            calls.uploadPack.push({
+              head,
+              request: await new Response(request).text(),
+            });
+            throw new Error("Network connection lost.");
+          }
+          return await engine.domain.uploadPack(access, head, request);
+        },
+      },
+    };
+    const got = await postFetch(
+      await gitClaim(true),
+      fetchHead("widgets", { deepen: 1 }),
+      cut,
+    );
+    expect(got.lines).toEqual([
+      { progress: "" },
+      { engine: { bytes: 13, sideband: 2 } },
+      "000dpackfile\n",
+      { pack: true },
+      "PACK the engine's",
+    ]);
+    expect(calls.uploadPack.map((c) => c.request)).toEqual([
+      "the client's upload-pack request",
+      "the client's upload-pack request",
+    ]);
+
+    cuts = Infinity;
+    calls.uploadPack.length = 0;
+    const failed = await postFetch(
+      await gitClaim(true),
+      fetchHead("widgets", { deepen: 1 }),
+      cut,
+    );
+    expect(failed.lines).toEqual([
+      { progress: "" },
+      { error: "githost: the pack couldn't be built just now; fetch again" },
+    ]);
+    expect(calls.uploadPack).toHaveLength(HEAD_CALLS);
+  });
+
   it("passes the engine's whole answer through, bytes unframed", async () => {
     const { engine, calls } = fakeEngine("whole");
     const got = await postFetch(
@@ -577,6 +704,7 @@ describe("RepoService POST /git/fetch", () => {
       engine,
     );
     expect(got.lines).toEqual([
+      { progress: "" },
       { engine: { bytes: 0, sideband: 0 } },
       "",
       { pack: true },
@@ -640,6 +768,7 @@ describe("RepoService POST /git/fetch", () => {
 describe("RepoService POST /git/fetch, with readers (design/engine-reads.md)", () => {
   const shallow = (): FetchHead => fetchHead("widgets", { deepen: 1 });
   const pack = [
+    { progress: "" },
     { engine: { bytes: 13, sideband: 2 } },
     "000dpackfile\n",
     { pack: true },
@@ -711,6 +840,7 @@ describe("RepoService POST /git/fetch, with readers (design/engine-reads.md)", (
       "4",
     );
     expect(got.lines).toEqual([
+      { progress: "" },
       { error: "githost: githost's readers are full; try again in a minute" },
     ]);
     expect(calls.reader).toHaveLength(2);
@@ -724,6 +854,32 @@ describe("RepoService POST /git/fetch, with readers (design/engine-reads.md)", (
     expect(calls.reader.map((c) => [c.last, c.request.length])).toEqual([
       [true, big.length],
     ]);
+  });
+
+  it("refuses a whole clone the engine would build past FLIGHT_MAX_BYTES at once, and builds nothing", async () => {
+    const { engine, calls } = fakeEngine();
+    const got = await postFetch(
+      await gitClaim(true),
+      fetchHead("huge", { done: false }),
+      engine,
+    );
+    expect(got.lines).toEqual([
+      {
+        error:
+          "githost: a whole clone of this repository would be about 3.0 GiB, past the 2.5 GiB githost streams in one clone; clone with --depth or --filter, then fetch the rest",
+      },
+    ]);
+    expect(calls.uploadPack).toEqual([]);
+    // A shallow clone sends less than the packs hold: the engine's to judge.
+    const shallowGot = await postFetch(
+      await gitClaim(true),
+      fetchHead("huge", { done: false, deepen: 1 }),
+      engine,
+    );
+    expect(shallowGot.lines).not.toContainEqual(
+      expect.objectContaining({ error: expect.any(String) as unknown }),
+    );
+    expect(calls.uploadPack).toHaveLength(1);
   });
 
   it("goes to the repository's EngineDomain when there are no readers", async () => {

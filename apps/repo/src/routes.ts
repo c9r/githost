@@ -15,6 +15,7 @@ import {
   IMPORTS_SERVICE_ROUTES,
 } from "./imports/imports-table.ts";
 import { ISSUES_ROUTES } from "./issues/issues-routes.ts";
+import { PROJECT_ITEMS_ROUTES } from "./project-items/project-items-routes.ts";
 import { ANSWERS_ROUTES } from "./answers/answers-routes.ts";
 import { DECISIONS_ROUTES } from "./decisions/decisions-routes.ts";
 import { SAID_ROUTES } from "./said/said-routes.ts";
@@ -54,6 +55,7 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
   RepoDomain: [
     ...REPO_ROUTES,
     ...ISSUES_ROUTES,
+    ...PROJECT_ITEMS_ROUTES,
     ...PULLS_ROUTES,
     ...GIT_OBJECT_ROUTES,
     ...IMPORTS_OBJECT_ROUTES,
@@ -108,8 +110,11 @@ const SERVICE_ROUTES: readonly Route[] = [
  * message type (test/alarms.test.ts), or that message would never run.
  */
 const ALARM_BUDGETS = {
-  /** Its costliest message is a hook's comment on an issue file (17); the rest wait for the next alarm. */
-  RepoDomain: 17,
+  /**
+   * pushhooks/comment-file (25): whoever landed the hook (1) and a commit's calls
+   * (pushhooks-effects.ts). Then record/close and merge/auto; the rest wait for the next alarm.
+   */
+  RepoDomain: 35,
   /** Its views' deliveries (1 each). */
   TenantDomain: 4,
   /** Its outbox's sends (1 each). */
@@ -128,8 +133,14 @@ const CONSUMERS: readonly Consumer[] = [
   ...DEAD_CONSUMERS,
 ];
 
-/** The production subrequest limit every invocation stays comfortably within (charter). */
-const SUBREQUEST_CEILING = 17;
+/**
+ * The hard cap on any one invocation's declared subrequests: 1% of Workers Paid's 10,000 (Cloudflare's
+ * limits, 2026-02). What the gate catches is a count that grows: each route declares a fixed count,
+ * with its bound stated beside it (git-table.ts: /git/receive's 31, held by git's 100 MB body to 20
+ * parts), and a fixed count is fine at any size under this. It was 17, our own margin, never
+ * Cloudflare's.
+ */
+const SUBREQUEST_CEILING = 100;
 
 function maxSubrequests(): number {
   return Math.max(

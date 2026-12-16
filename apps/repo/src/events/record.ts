@@ -6,6 +6,7 @@
 import * as CiDispatchOps from "../ci/ci-dispatch-ops.ts";
 import * as CiDefaultOps from "../ci/ci-default-ops.ts";
 import * as NotifyRecord from "../notify/notify-record.ts";
+import * as ProjectItemsOps from "../project-items/project-items-ops.ts";
 import * as PushHooksOps from "../pushhooks/pushhooks-ops.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import { isEnded } from "../refs/refs.ts";
@@ -29,6 +30,8 @@ function recordEvent(
   if (repo === undefined) return seq;
   ReplicationOps.record(context, repo, event, now);
   RetentionOps.written(context, now);
+  // Projects holding the issue as an item: each told it changed (project-items/facts), queued.
+  ProjectItemsOps.recorded(context.sql, event, now);
   // Saved work (a stopped agent's ended/ branch) is kept and shown, and sets off nothing: no
   // workflow, mod, webhook or notification. A stopped agent's last push must not run code with the
   // repository's secrets or reach anyone's endpoint. The one place for it, before the fan-out.

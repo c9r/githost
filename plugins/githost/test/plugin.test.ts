@@ -1567,7 +1567,9 @@ void describe("the budget", () => {
     assert.equal(await ask(false), SPENT);
     assert.equal(said.length, 1);
     assert.match(said[0] ?? "", /about \$2\.00 of your \$10\.00 is left/);
-    assert.match(said[0] ?? "", /commit and push what you have/);
+    assert.match(said[0] ?? "", /Commit and push as you go/);
+    // Never "stop": agents do as it says (sh-sysdog's run 3 stopped with a third left).
+    assert.doesNotMatch(said[0] ?? "", /end your turn/i);
   });
 
   void test("githost away for the rest of it: the session's own count still stops it", async () => {

@@ -51,17 +51,20 @@ const READER_SIZE: EngineSize = { objects: Number.MAX_SAFE_INTEGER };
 export class EngineReader extends EngineDomain {
   private admission: Admission | undefined;
 
-  /** One route: POST /upload-pack. */
+  /** Two routes: POST /upload-pack, and POST /flight/follow for the flights it builds. */
   protected override async route(req: Request): Promise<Response> {
     if (req.method !== "POST")
       throw new HttpError({ status: 405, message: "POST only" });
-    if (new URL(req.url).pathname !== "/upload-pack")
+    const path = new URL(req.url).pathname;
+    if (path !== "/upload-pack" && path !== "/flight/follow")
       throw new HttpError({ status: 404, message: "Not found" });
     const keys = await importIssuerKeys(
       this.env.PRINCIPAL_PUBLIC_KEYS,
       this.env.SERVICE_PUBLIC_KEYS,
     );
-    return await this.uploadPack(req, keys);
+    return path === "/upload-pack"
+      ? await this.uploadPack(req, keys)
+      : await this.follow(req, keys);
   }
 
   /** Any repository's grant that writes nothing. */

@@ -338,7 +338,7 @@ fn made(cfg: &Cfg, repo: &str, g: &gix::Repository, o: &Value) -> Made<Value> {
     let g = &shown;
     let value = match kind {
         Kind::Commit => api::commit_json(&g.find_commit(id)?)?,
-        Kind::Tag => super::tags::tag(g, id).unwrap_or(Value::Null),
+        Kind::Tag => super::tags::tag(g, id)?.unwrap_or(Value::Null),
         Kind::Tree => serde_json::from_slice(&super::code::shallow_tree(g, id, o.get("api").and_then(Value::as_str).unwrap_or(""))?)?,
         Kind::Blob => Value::Null,
     };
