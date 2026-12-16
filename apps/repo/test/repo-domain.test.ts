@@ -24,7 +24,7 @@ import * as RefsSql from "../src/refs/refs-sql.ts";
 
 const ZERO = "0".repeat(40);
 import { enginePacks } from "./fixtures/engine-fake.ts";
-import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
+import { NO_CROSS_REFS, NO_PROJECTS } from "./fixtures/cross-refs-fake.ts";
 import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
 import { NO_JOBS } from "./fixtures/jobs-fake.ts";
 import { NO_PLANNER } from "./fixtures/planner-fake.ts";
@@ -95,6 +95,7 @@ function fakes(
         },
       },
       crossRefs: NO_CROSS_REFS,
+      projectFacts: NO_PROJECTS,
       webhooks: NO_WEBHOOKS,
       forks: unusedForks,
       jobs: NO_JOBS,
