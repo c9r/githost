@@ -694,7 +694,8 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "feed",
     method: "GET",
     path: "/feed/agents",
-    accepts: [principal],
+    // mcp's `agents`, for where each one's newest session stands.
+    accepts: [principal, service(["mcp"], "status")],
     subrequests: 1,
     summary:
       "Per-agent activity counts, for the agents page: the owner's, and an org's members' (read-only).",

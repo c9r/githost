@@ -1247,8 +1247,23 @@ const SINCE = {
   retainedSince: 0,
 };
 
+/** Scout's newest session, failed at its start clone, as its owner's Tenant has it. */
+const SCOUT_FAILED = {
+  agentId: 2 ** 40 + 1,
+  now: {
+    session: "0123456789abcdef0123",
+    moment: "failed",
+    why: "start",
+    until: null,
+    detail: "git clone: could not read from remote repository",
+    at: Date.UTC(2026, 11, 16, 9),
+  },
+};
+
 function tenantAnswer(s: Sent): Answer {
   if (s.method === "DELETE") return { status: 204, body: null };
+  if (s.path.startsWith("/feed/agents"))
+    return { status: 200, body: { agents: [SCOUT_FAILED] } };
   if (s.path === "/statuses/since") return { status: 200, body: SINCE };
   return s.method === "POST"
     ? {
@@ -3415,7 +3430,11 @@ describe("the merge tools", () => {
 
 describe("the supervisor tools", () => {
   it("agents reads the tree below the caller: a person's from the top, an agent's below it, or below `under`", async () => {
-    const w = fakeWorld({ account: accountAnswer, reads: answerFor });
+    const w = fakeWorld({
+      account: accountAnswer,
+      reads: answerFor,
+      tenant: tenantAnswer,
+    });
     const r = await callTool(w, w.accounts.person.token, "agents", {});
     expect(at(r.body, "result", "structuredContent")).toMatchObject({
       agents: [
@@ -3426,6 +3445,13 @@ describe("the supervisor tools", () => {
           children: 0,
           state: "running",
           on: "mona/kiosk#7",
+          // Why it isn't running, in the runner's own words, from its owner's Tenant.
+          now: {
+            moment: "failed",
+            why: "start",
+            detail: "git clone: could not read from remote repository",
+            at: "2026-12-16T09:00:00.000Z",
+          },
         },
       ],
       next: null,
@@ -3514,6 +3540,7 @@ describe("the supervisor tools", () => {
         };
       },
       reads: answerFor,
+      tenant: tenantAnswer,
     });
     const r = await callTool(w, w.accounts.person.token, "agents", {});
     expect(

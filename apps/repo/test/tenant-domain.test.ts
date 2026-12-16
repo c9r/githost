@@ -8722,6 +8722,24 @@ describe("the feed and reviews, as a reader sees them", () => {
     expect((await call(t, "GET", "/feed/agents", as("stranger"))).status).toBe(
       404,
     );
+    // The person through their Claude connector reads it as they do: a connector acts as them.
+    const connector = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: {
+        ...principal("person"),
+        kind: "connector",
+        credential: { kind: "connector", app: "Claude (claude.ai)" },
+      },
+    });
+    const viaConnector = await env.TenantDomain.getByName(t).fetch(
+      "https://tenant.local/feed/agents",
+      { headers: { Authorization: "Bearer " + connector } },
+    );
+    expect(viaConnector.status).toBe(200);
+    expect(await viaConnector.json()).toMatchObject({
+      agents: [{ agentId: A.agent }],
+    });
     // An org's members read its agents' page, as they read its people; outside it, nothing.
     const org = tenantName("org");
     expect(await ok(org, "GET", "/feed/agents", as("member"))).toMatchObject({
