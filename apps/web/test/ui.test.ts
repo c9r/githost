@@ -237,8 +237,13 @@ const PAGES: readonly (readonly [
   // An older address, with the root's decisions folder named twice, still reaches the decision.
   ["/acceptance/atlas/decisions/decisions/release.md", "Ship 0.2 this week?"],
   ["/acceptance/atlas/decisions/nope.md", "Page not found"],
+  ["/acceptance/atlas/issues/csv/quoting.md", "Quote-aware fields"],
+  // An older address, with the root's issues folder named twice, still reaches the issue.
   ["/acceptance/atlas/issues/issues/csv/quoting.md", "Quote-aware fields"],
-  ["/acceptance/atlas/issues/issues/csv/nope.md", "Page not found"],
+  ["/acceptance/atlas/issues/csv/nope.md", "Page not found"],
+  // A root issue file's address is one segment, which the numbered issue's page hands on.
+  ["/acceptance/atlas/issues/roadmap.md", "Plan the 0.3 roadmap"],
+  ["/acceptance/atlas/issues/nope.md", "Page not found"],
   ["/acceptance/atlas/projects", "Every project: board"],
   ["/acceptance/atlas/projects?layout=table", "Every project: table"],
   ["/acceptance/atlas/projects?layout=roadmap", "Every project: roadmap"],
@@ -2419,7 +2424,7 @@ void describe("server rendering", () => {
     // both states count them; the closed one is listed with the closed issues.
     assert.match(
       open,
-      /href="\/acceptance\/atlas\/issues\/issues\/csv\/quoting\.md"[^>]*>Quote-aware fields</,
+      /href="\/acceptance\/atlas\/issues\/csv\/quoting\.md"[^>]*>Quote-aware fields</,
     );
     assert.match(open, /Backslash escapes/);
     assert.doesNotMatch(open, /Skip a BOM/);
@@ -2691,8 +2696,26 @@ void describe("server rendering", () => {
     );
   });
 
+  void test("a root issue file's one-segment address takes its forms, through the numbered issue's page", async () => {
+    const r = await fetch(`${base}/acceptance/atlas/issues/roadmap.md`, {
+      method: "POST",
+      body: new URLSearchParams({ markdown: "Looks right." }),
+      headers: {
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+        cookie: `githost_session=${SESSION}`,
+      },
+      redirect: "manual",
+    });
+    assert.equal(r.status, 303);
+    assert.match(
+      decodeURIComponent(r.headers.get("location") ?? "").replace(/\+/g, " "),
+      /^\/acceptance\/atlas\/issues\/roadmap\.md\?done=Commented\.$/,
+    );
+  });
+
   void test("an issue file is repo's record conversation, and its forms commit against the blob the page showed", async () => {
-    const at = `${base}/acceptance/atlas/issues/issues/csv/quoting.md`;
+    const at = `${base}/acceptance/atlas/issues/csv/quoting.md`;
     const page = await (
       await fetch(at, { headers: { cookie: `githost_session=${SESSION}` } })
     ).text();
@@ -3055,7 +3078,7 @@ void describe("server rendering", () => {
     assert.equal(filed.status, 303);
     assert.match(
       filed.headers.get("location")!,
-      /^\/acceptance\/atlas\/issues\/issues\/csv\/trailing-commas\.md\?done=Opened\+%E2%80%9CTrailing\+commas%E2%80%9D\.$/,
+      /^\/acceptance\/atlas\/issues\/csv\/trailing-commas\.md\?done=Opened\+%E2%80%9CTrailing\+commas%E2%80%9D\.$/,
     );
     // A post without ?kind=file still opens a database issue.
     const posted = await fetch(`${base}/acceptance/atlas/issues/new`, {

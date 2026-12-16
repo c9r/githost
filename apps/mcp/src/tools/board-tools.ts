@@ -8,6 +8,7 @@
 // it reads the file first (its blob, the write's base), then promotes against it: a file changed in
 // between is refused (409).
 import { mentionsAmong } from "@githost/rest/names";
+import { issueSlug } from "@githost/lib/record-page";
 import * as IssuesClient from "@githost/repo/issues-client";
 import * as RecordClient from "@githost/repo/record-client";
 import type * as Record_ from "@githost/repo/record";
@@ -223,7 +224,7 @@ const promotedFile = (
       commit: made.commit,
       number: made.number,
       subject: "file:" + path,
-      page: repoPage(ctx, names) + "/issues/" + segments(path),
+      page: repoPage(ctx, names) + "/issues/" + segments(issueSlug(path)),
     },
     "opened file:" + path,
   );

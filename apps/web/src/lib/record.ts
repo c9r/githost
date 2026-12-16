@@ -4,7 +4,7 @@
  * by the engine after ref updates, read in one bounded request.
  */
 import type { ReachMark } from "./reach";
-import { decisionSlug } from "@githost/lib/decision-page";
+import { decisionSlug, issueSlug } from "@githost/lib/record-page";
 import { ApiError, type Api } from "./api";
 import { repoPath } from "./format";
 
@@ -369,9 +369,9 @@ export type FileConversation = {
 };
 const segs = (path: string) =>
   path.split("/").map(encodeURIComponent).join("/");
-/** An issue file's page, under Issues at the file's own path: /<owner>/<repo>/issues/<path>.md. */
+/** An issue file's page, under Issues at the file's own path, less a root issues/ folder: /<owner>/<repo>/issues/<path>.md. */
 export const issueFilePath = (repo: string, path: string) =>
-  `${repoPath(repo)}/issues/${segs(path)}`;
+  `${repoPath(repo)}/issues/${segs(issueSlug(path))}`;
 /** A project's own folder name is a page's word (`board`, `overview`): its pages take the word after it too. */
 const reserved = (project: string) => /(^|\/)(board|overview)$/.test(project);
 /**

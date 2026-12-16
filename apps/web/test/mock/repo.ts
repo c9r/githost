@@ -2984,10 +2984,12 @@ export class RepoDomain {
             409,
           );
     }
-    // The record: an issue file, open in "doing", with a comment, a parent and two children.
+    // The record: an issue file, open in "doing", with a comment, a parent and two children; and one
+    // at the root of issues/, whose address is one segment (/issues/roadmap.md), like it.
+    const roadmap = url.searchParams.get("path") === "issues/roadmap.md";
     if (
       url.pathname === "/record/file" &&
-      url.searchParams.get("path") === "issues/csv/quoting.md"
+      (url.searchParams.get("path") === "issues/csv/quoting.md" || roadmap)
     ) {
       const by = (who: number, name: string, at: number) => ({
         sha: oid(0xd2),
@@ -3031,9 +3033,9 @@ export class RepoDomain {
       });
       return json({
         file: file(
-          "issues/csv/quoting.md",
+          roadmap ? "issues/roadmap.md" : "issues/csv/quoting.md",
           "issue",
-          "Quote-aware fields",
+          roadmap ? "Plan the 0.3 roadmap" : "Quote-aware fields",
           "Commas inside quotes stay in their field.\n\n- [ ] Doubled quotes\n",
           by(ADA, "Ada", now - 4 * H),
           oid(0xc1),
