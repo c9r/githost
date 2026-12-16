@@ -31,6 +31,7 @@ import type * as Ctx from "../inbox-context.ts";
 import {
   actorOf,
   doneOf,
+  changeOf,
   isIdList,
   parseText,
   reachOf,
@@ -111,6 +112,7 @@ function kindOf(reason: string): SettleKind {
     reason === "review_requested" ||
     reason === "delegated" ||
     reason === "decision" ||
+    reason === "answer" ||
     reason === "goal" ||
     reason === "message" ||
     reason === "watch_done" ||
@@ -159,6 +161,7 @@ const PRIORITY: readonly string[] = [
   "watch_done",
   "delegated",
   "decision",
+  "answer",
   "review_requested",
   "assign",
   "goal_closed",
@@ -619,6 +622,8 @@ function netChange(
     });
   for (const k of keys) {
     if (k.startsWith("path:") || k === "rest") continue;
+    // The answer says it's decided, or open again.
+    if (k === "state" && keys.includes("answer")) continue;
     const c = changeFor(
       k,
       seen[k]?.[0] ?? "",
@@ -634,6 +639,24 @@ function netChange(
     items,
     text: words.join(", "),
   };
+}
+
+/** An answer's facet (AnswersOps.answerFacet, tell) as its change. */
+function answerChange(
+  kind: "answered" | "told",
+  facet: string,
+  was: string | null = null,
+): Inbox.Change | undefined {
+  const v = parseText(facet);
+  return typeof v === "object" && v !== null && !Array.isArray(v)
+    ? changeOf({ ...v, kind, was })
+    : undefined;
+}
+
+/** The choice an answer's facet holds; null for none. */
+function choiceIn(facet: string): string | null {
+  const c = facet === "" ? undefined : answerChange("answered", facet);
+  return c?.kind === "answered" ? c.choice : null;
 }
 
 function changeFor(
@@ -678,6 +701,17 @@ function changeFor(
       return { kind: "asked", on: to === "1" };
     case "feedback":
       return { kind: "feedback" };
+    case "answer":
+      return to === ""
+        ? {
+            kind: "answered",
+            choice: null,
+            was: choiceIn(from),
+            words: null,
+            byId: null,
+            belief: false,
+          }
+        : answerChange("answered", to, choiceIn(from));
     case "head":
       return { kind: "head", from, to };
     case "range":
@@ -703,6 +737,7 @@ function changeFor(
     default:
       if (k.startsWith("said:"))
         return { kind: "said", hook: k.slice("said:".length), text: to };
+      if (k.startsWith("told:")) return answerChange("told", to);
       // A mention with no state of its own (its event is its facet) says what a mention facet does.
       if (reason === "mention" || reason === "team_mention")
         return { kind: "mentioned" };
@@ -719,6 +754,9 @@ const VERDICT: Readonly<
   changes_requested: "changes requested",
   commented: "reviewed",
 };
+
+const quoted = (choice: string, words: string | null): string =>
+  '"' + choice + '"' + (words === null ? "" : ': "' + words + '"');
 
 /** One change as the agents' plain line says it. */
 function say(c: Inbox.Change): string {
@@ -743,6 +781,23 @@ function say(c: Inbox.Change): string {
       return c.on ? "decision asked of you" : "no longer asked of you";
     case "feedback":
       return "feedback";
+    case "answered":
+      return c.choice === null
+        ? "the answer was taken back"
+        : c.belief
+          ? "on what you were assuming: " + quoted(c.choice, c.words)
+          : "answered " + quoted(c.choice, c.words);
+    case "told":
+      return (
+        (c.belief
+          ? "something an agent was assuming may reach "
+          : "an answer that may reach ") +
+        (c.number === null
+          ? "your work"
+          : (c.repo ?? "") + "#" + String(c.number)) +
+        ", " +
+        quoted(c.choice, c.words)
+      );
     case "head":
       return "new commits " + short(c.from) + ".." + short(c.to);
     case "range":

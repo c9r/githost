@@ -6,7 +6,8 @@
 // the summary and the index's part), and at most two directory reads (the owner's login for the
 // status documents' links, then authors' logins), and stores both in one transaction: cost 3,
 // whatever the repository's size. The index is a diff from its
-// last tip, or a rebuild one page per compute (a rebuild tells no one).
+// last tip, or a rebuild one page per compute (a rebuild tells no one, but of an answer it finds changed:
+// AnswersOps.rebuilt).
 //
 // A repository's first build is taken at the tips of the push that armed it, not at whatever the
 // branches hold when it runs: an issue file committed in between (an open_issue right after the
@@ -27,6 +28,7 @@ import type {
 } from "@githost/engine/contract";
 import { isAgentId } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
+import * as AnswersOps from "../answers/answers-ops.ts";
 import * as NotifyState from "../notify/notify-state.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -526,6 +528,37 @@ function parentIn(sql: SqlStorage, from: string, value: string): string | null {
       );
 }
 
+/** Whoever a decision's answer goes to first: who asked, or whose assumption it answers. */
+function askerOf(
+  f: Extract<CodeRecordFile, { kind: "decision" }>,
+  was: RecordSql.FileRow | undefined,
+  people: RecordPeople.People,
+): Repo.AccountId | null {
+  const assumer = AnswersOps.assumerIn(f.front);
+  if (assumer !== null) return people.account(assumer);
+  const who =
+    f.asked_by === undefined || f.asked_by === null
+      ? parseWho(was?.added_by ?? null)
+      : people.who(f.asked_by.author);
+  return who?.accountId ?? null;
+}
+
+/** Who asked, for each question a diff answers: the ones to check are still at work. */
+function askersOf(
+  sql: SqlStorage,
+  i: CodeRecordIssues | null,
+  people: RecordPeople.People,
+): Repo.AccountId[] {
+  if (i === null || i.mode !== "diff") return [];
+  return i.files.flatMap((f) => {
+    if ("deleted" in f || f.kind !== "decision") return [];
+    const was = priorOf(sql, f.path);
+    const same = AnswersOps.sameAnswer(f.front, frontOf(was?.front));
+    const asker = same ? null : askerOf(f, was, people);
+    return asker === null ? [] : [asker];
+  });
+}
+
 /** Each project's parent key (its schema's), per pass: cleared as applyIssues starts. */
 const parentKeys = new WeakMap<SqlStorage, Map<string, string>>();
 
@@ -860,6 +893,9 @@ function namesOf(
         ...forOf(f.front),
         // And whom it asked before, who may be asked no longer.
         ...forOf(frontOf(priorOf(sql, f.path)?.front)),
+        ...[AnswersOps.assumerIn(f.front)].flatMap((n) =>
+          n === null ? [] : [n],
+        ),
       ])
         out.add(n);
     if ("deleted" in f) {
@@ -975,10 +1011,14 @@ interface FileTells {
   readonly own: ReadonlyMap<Repo.AccountId, NotifyState.Change>;
   /** The actor was among them: never told, but it saw what it did, so its thread moves past it. */
   readonly look: boolean;
+  /** A decision's answer changed: kept for its page once the rows are in (AnswersOps.answered). */
+  readonly answer: Omit<AnswersOps.Answered, "path" | "toldIds"> | null;
 }
 
 /** The most accounts one file's event tells (notify reads no more of a `tell`). */
 const TELL_MAX = 20;
+/** Of them, accounts told an earlier answer that hear a changed one: the rest go to whoever it asks. */
+const ANSWER_TOLD = 15;
 
 /**
  * Whom a diff tells, by issue file: each @name its body or a comment's names that it didn't before
@@ -1013,6 +1053,7 @@ function tellsOf(
     readonly own: Map<number, NotifyState.Change>;
     comments: number;
     change: NotifyState.Change;
+    answer: FileTells["answer"];
   }
   const out = new Map<string, Entry>();
   const entryOf = (path: string, actor: Repo.AccountId | null): Entry => {
@@ -1025,6 +1066,7 @@ function tellsOf(
       own: new Map(),
       comments: 0,
       change: NotifyState.UNCHANGED,
+      answer: null,
     };
     out.set(path, entry);
     return entry;
@@ -1046,8 +1088,9 @@ function tellsOf(
         : null;
   for (const f of files) {
     if (!("deleted" in f) && f.kind === "decision") {
-      // A decision file: whom `for:` newly names (decision), and its asker when it's decided or
-      // someone else's feedback grew (never the one who did it).
+      // A decision file: whom `for:` newly names (decision); its asker, and everyone told the answer
+      // it had, when the answer or its reason changes or is taken back (answer); its asker when
+      // someone else's feedback grew (comment). Never the one who did it.
       const was = prior(f.path);
       const by = f.changed_by ?? f.asked_by ?? null;
       const entry = entryOf(
@@ -1061,20 +1104,51 @@ function tellsOf(
         decidedOf(f.front),
         decidedOf(frontOf(was?.front)),
       ];
+      const asker = askerOf(f, was, people);
+      // Compared by what the file says, not by whether the walk found the commit: one it didn't
+      // (known: false) and finds later isn't a new answer.
+      const given = AnswersOps.givenIn(f.front);
+      const before = AnswersOps.givenIn(frontOf(was?.front));
+      if (!AnswersOps.sameAnswer(f.front, frontOf(was?.front))) {
+        const byId = AnswersOps.giverOf(sql, (f.decided_by ?? by)?.sha);
+        const belief = AnswersOps.beliefIn(f.front);
+        const askerGone = asker !== null && people.ended.has(asker);
+        entry.answer = { given, byId, askerId: asker, askerGone, belief };
+        const change = NotifyState.facet(
+          "answer",
+          AnswersOps.answerFacet(
+            before,
+            AnswersOps.giverOf(sql, was?.decided_sha),
+            belief !== null,
+          ),
+          AnswersOps.answerFacet(given, byId, belief !== null),
+        );
+        for (const id of [
+          ...(asker === null || askerGone ? [] : [asker]),
+          ...AnswersOps.toldOf(sql, f, ANSWER_TOLD),
+        ]) {
+          tell.set(id, "answer");
+          own.set(id, change);
+          // It's what they're waiting for, or building on: an agent that's asleep is woken for it.
+          entry.reach.set(id, "now");
+        }
+      }
       for (const name of new Set([...named, ...had])) {
         const id = people.account(name);
         if (id === null) continue;
         const asked = named.includes(name) && !isDecided;
-        const before = had.has(name) && !wasDecided;
-        if (asked !== before)
-          own.set(id, NotifyState.flag("asked", before, asked));
-        if (asked !== before || !had.has(name)) tell.set(id, "decision");
+        const wasAsked = had.has(name) && !wasDecided;
+        if (asked !== wasAsked)
+          own.set(
+            id,
+            NotifyState.both(
+              own.get(id) ?? NotifyState.UNCHANGED,
+              NotifyState.flag("asked", wasAsked, asked),
+            ),
+          );
+        if ((asked !== wasAsked || !had.has(name)) && !tell.has(id))
+          tell.set(id, "decision");
       }
-      const asker =
-        (f.asked_by === undefined || f.asked_by === null
-          ? parseWho(was?.added_by ?? null)
-          : people.who(f.asked_by.author)
-        )?.accountId ?? null;
       if (was !== undefined && isDecided !== wasDecided)
         entry.change = NotifyState.facet(
           "state",
@@ -1086,13 +1160,8 @@ function tellsOf(
           entry.change,
           NotifyState.facet("feedback", "", f.changed_by?.sha ?? "added"),
         );
-      if (asker !== null && !tell.has(asker)) {
-        // Decided by the file itself (`decided:`), not by whether the walk found the commit: one
-        // it didn't (known: false) and finds later isn't a new decision.
-        if (isDecided !== wasDecided && (isDecided || was !== undefined))
-          tell.set(asker, "state_change");
-        else if (f.feedback_added === true) tell.set(asker, "comment");
-      }
+      if (asker !== null && !tell.has(asker) && f.feedback_added === true)
+        tell.set(asker, "comment");
       continue;
     }
     if ("deleted" in f) {
@@ -1205,14 +1274,23 @@ function tellsOf(
   }
   const result = new Map<string, FileTells>();
   for (const [path, e] of out) {
-    const look = e.actor !== null && e.tell.delete(e.actor);
+    // An answer goes to whoever asked even when its commit names them as its author, if someone else
+    // pushed it: the author is only what the commit says.
+    const giver = e.answer?.byId ?? null;
+    const forged =
+      e.actor !== null &&
+      giver !== null &&
+      giver !== e.actor &&
+      e.tell.get(e.actor) === "answer";
+    if (giver !== null) e.tell.delete(giver);
+    const look = e.actor !== null && !forged && e.tell.delete(e.actor);
     const tell = [...e.tell].slice(0, TELL_MAX).map(([accountId, reason]) => {
       const reach = e.reach.get(accountId);
       return reach === undefined
         ? { accountId, reason }
         : { accountId, reason, reach };
     });
-    if (tell.length > 0 || look)
+    if (tell.length > 0 || look || e.answer !== null)
       result.set(path, {
         actor: e.actor,
         tell,
@@ -1220,6 +1298,7 @@ function tellsOf(
         change: e.change,
         own: e.own,
         look,
+        answer: e.answer,
       });
   }
   return result;
@@ -1269,6 +1348,7 @@ function nextTells(
       change: NotifyState.UNCHANGED,
       own: new Map(),
       look: false,
+      answer: null,
     };
     const own = new Map(e.own);
     // A card that led one column and leads another now led all along.
@@ -1390,6 +1470,8 @@ function applyIssues(
         comments: e.comments,
         created: e.created,
       });
+    for (const f of i.files)
+      if ("deleted" in f) AnswersOps.forgotten(sql, f, now);
     for (const [path, t] of tells) {
       const number = IssuesSql.selectFileNumber(sql, path) ?? null;
       const title =
@@ -1407,6 +1489,14 @@ function applyIssues(
               ),
             );
       const told = new Set(t.tell.map((x) => x.accountId));
+      if (t.answer !== null) {
+        AnswersOps.answered(
+          sql,
+          { path, ...t.answer, toldIds: new Set(told) },
+          now,
+        );
+        if (told.size === 0 && !t.look) continue;
+      }
       RecordEvent.event(
         context,
         {
@@ -1473,6 +1563,13 @@ function applyIssues(
     RecordSql.metaSet(sql, "issues_build_sources", sources);
     return;
   }
+  AnswersOps.rebuilt(
+    sql,
+    {
+      whole: RecordSql.metaGet(sql, "issues_build_truncated") === undefined,
+    },
+    now,
+  );
   RecordSql.swapNext(sql);
   RecordSql.settleParents(sql);
   RecordSql.pruneAssignedBy(sql);
@@ -1556,11 +1653,17 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
   );
   const people: RecordPeople.People =
     raw === null
-      ? { who: (a) => ({ accountId: null, name: a.name }), account: () => null }
+      ? {
+          who: (a) => ({ accountId: null, name: a.name }),
+          account: () => null,
+          ended: new Set(),
+        }
       : await RecordPeople.people(
           context,
           emailsOf(raw),
           raw.githost === true ? namesOf(sql, raw.issues, next, schemaOf) : [],
+          (found) =>
+            raw.githost === true ? askersOf(sql, raw.issues, found) : [],
         );
   const who = people.who;
   const workers = new Set(
@@ -2028,6 +2131,7 @@ function conversation(
     file: fullOf(r),
     decision:
       r.kind === "decision" ? factsOf(r, decidedPushes(sql, [r])) : null,
+    after: r.kind === "decision" ? AnswersOps.after(sql, r) : null,
     comments: comments.slice(0, Record_.PAGE_COMMENTS).map(fullOf),
     commentsMore: comments.length > Record_.PAGE_COMMENTS,
     // Counted only past a page: a page that isn't full is the whole thread.

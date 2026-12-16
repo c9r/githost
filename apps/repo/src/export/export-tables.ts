@@ -17,9 +17,6 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
     parent_id: "repo",
   },
 
-  // Who did each thing the rows below point at, and with what access (acts.ts).
-  acts: { account_id: "account", owner_id: "account", role_from: "account" },
-
   // Refs: the refs, their attributed log, kept tips (undo), and each commit's provenance.
   refs: {},
   ref_log: { agent_id: "account", agent_owner_id: "account" },
@@ -115,6 +112,11 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   decision_hops: { from_id: "account", to_id: "account" },
   decisions_versions: { actor: "account" },
 
+  // Answers: what followed a decision file's answer. The answer itself is in the file; who was told of
+  // it and what each said back is only here.
+  answers: { by_id: "account" },
+  answer_told: { account_id: "account", by_id: "account" },
+  answer_replies: { account_id: "account" },
   // What agents said they were on about the issues here: read as comments on them are, so carried as
   // they are, and renumbered by the restore (restore-remap.ts). One that was removed has no words left
   // to carry.
@@ -354,8 +356,12 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
 
 /** Columns holding JSON that names ids (account/repo/network) inside it: restore must rewrite them. */
 const JSON_IDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  acts: {
-    chain: "array of account ids (an agent's chain, its maker first)",
+  said: {
+    answered:
+      "array of {n, belief: {status, n}, at, path, byId}: byId an account, or null",
+  },
+  ref_log: {
+    chain: "array of account ids (an agent's chain, creator first), or null",
   },
   commit_pushes: {
     chain: "array of account ids (an agent's chain, creator first), or null",
@@ -387,10 +393,13 @@ const JSON_IDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   pulls: {
     waiting_on: "{kind, accounts: array of account ids}",
   },
+  pull_revisions: {
+  },
   // ? teams holds team ids, which IdKind doesn't cover (teams are the owner org's, by slug on the target).
   reviews: {
     teams: "array of team ids (the reviewer's teams, for code owners)",
     delegated_by: "array of account ids (who delegated it through a decision)",
+    refs: "array of ref pattern lists (the branches the reviewer was held to), or null",
     reach:
       'object keyed by account id: {"<account id>": "now" | "send"}, or null',
   },

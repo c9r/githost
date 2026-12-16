@@ -444,6 +444,18 @@ function selectIssueChanges(
     .toArray();
 }
 
+/** Every decision file in an index, with its front matter. */
+function selectDecisionFronts(
+  sql: SqlStorage,
+  table: "record_files" | "record_files_next",
+): { readonly path: string; readonly front: string }[] {
+  return sql
+    .exec<{ path: string; front: string }>(
+      "SELECT path, front FROM " + table + " WHERE kind = 'decision'",
+    )
+    .toArray();
+}
+
 function swapNext(sql: SqlStorage): void {
   sql.exec("DELETE FROM record_files");
   sql.exec(
@@ -1434,6 +1446,7 @@ export {
   deleteFile,
   selectFileRow,
   clearNext,
+  selectDecisionFronts,
   swapNext,
   clearFiles,
   pruneHistory,

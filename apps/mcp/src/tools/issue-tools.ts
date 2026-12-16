@@ -43,6 +43,7 @@ import {
   resolve,
   strings,
 } from "./collab-kit.ts";
+import { answeredOf } from "./status-tools.ts";
 import {
   READ,
   badArguments,
@@ -292,7 +293,7 @@ const issue: Tool = {
   name: "issue",
   title: "Read an issue",
   description:
-    "An issue and its timeline: its state, assignees and labels, its body, then its comments and events in order, with who wrote or did each. `statuses` is what agents said they were on here, newest first: what each was `assuming` was a guess when it was written. A long timeline answers its first and last 20 items and `total`; pass `from` (an offset) for the 50 from there. Reading it marks its notification read, if you have one.",
+    "An issue and its timeline: its state, assignees and labels, its body, then its comments and events in order, with who wrote or did each. `statuses` is what agents said they were on here, newest first: what each was `assuming` was a guess when it was written, and one in `answered` has had an answer since: the decision file it names says what. A long timeline answers its first and last 20 items and `total`; pass `from` (an offset) for the 50 from there. Reading it marks its notification read, if you have one.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -383,6 +384,7 @@ const issue: Tool = {
               at: iso(s.at),
               text: s.text,
               ...(s.assuming.length === 0 ? {} : { assuming: s.assuming }),
+              ...answeredOf(s),
             })),
           }),
       timeline: {

@@ -51,6 +51,7 @@ const REASONS: readonly Inbox.Reason[] = [
   "next",
   "goal_closed",
   "decision",
+  "answer",
   "goal",
   "message",
   "budget",
@@ -195,6 +196,26 @@ function onceOf(v: unknown): Inbox.WatchOnceCopy | undefined {
     : undefined;
 }
 
+const isStrOrNull = (v: unknown): v is string | null => v === null || isStr(v);
+
+/** An answer as a change carries it; a slot's facet holds the same without its kind (slots-ops.ts). */
+function answerOf(
+  kind: "answered" | "told",
+  v: Readonly<Record<string, unknown>>,
+): Inbox.Change | undefined {
+  const { choice, words, byId, number, why } = v;
+  if (!isStrOrNull(words) || !isIntOrNull(byId)) return undefined;
+  const belief = v.belief === true;
+  const repo = isStr(v.repo) ? v.repo : null;
+  if (kind === "answered")
+    return isStrOrNull(choice) && isStrOrNull(v.was)
+      ? { kind, choice, was: v.was, words, byId, belief }
+      : undefined;
+  return isStr(choice) && isIntOrNull(number) && isStr(why)
+    ? { kind, choice, words, byId, belief, number, repo, why }
+    : undefined;
+}
+
 function changeOf(v: unknown): Inbox.Change | undefined {
   if (!isObject(v)) return undefined;
   const on = typeof v.on === "boolean" ? v.on : undefined;
@@ -211,6 +232,9 @@ function changeOf(v: unknown): Inbox.Change | undefined {
       return { kind: "mentioned" };
     case "feedback":
       return { kind: "feedback" };
+    case "answered":
+    case "told":
+      return answerOf(v.kind, v);
     case "goal":
       return isStr(v.to) ? { kind: "goal", to: v.to } : undefined;
     case "message":

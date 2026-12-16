@@ -12,6 +12,7 @@ handing a decision you hold to someone else.
 ## Decision files (ours; GitHub has none)
 
 ### Decisions in files
+
 A project's decisions come with its page (`GET /api/repos/:owner/:repo/record`), and one is read whole
 with MCP's `decision` tool or on its page. A decision is a Markdown file in a project's `decisions/` folder, or the folder
 `.githost/config` names instead:
@@ -26,7 +27,10 @@ options: [friday, monday]   # at most 20 kept
 recommend: friday           # optional: the asker's recommendation
 for: [ana]                  # optional: whom it asks (logins); nobody named: the repository's administrators
 decided: friday             # the answer, written by whoever decides (a /files commit from its page)
+because: The fair is Monday.  # optional: why, in their words; one line, at most 500 characters
 reported: true              # optional: the answer was given in words and recorded by someone else
+assumed_by: ana/scribe      # only where the file answers something an agent was assuming: the agent
+status: 41.2                # and where it said so: its status's id, and which belief, from 1
 ---
 # Ship on Friday?
 
@@ -34,9 +38,13 @@ reported: true              # optional: the answer was given in words and record
 What choosing it means.
 ```
 
+With `assumed_by`, the heading is what the agent was assuming and `decided` what someone said to it:
+the answer goes to that agent, not to whoever wrote the file.
+
 A file without `decided` is open. Who decided and when are never front-matter keys: they are the
-commit that set `decided` (the commit whose file says it while none of its parents' does, so a
-merge that only carries the answer in isn't it), and who pushed that commit as githost saw it: the push, or a `/files` commit's caller (`pusher`, null where githost has no record of it, as
+commit that set `decided` and `because` as they stand (the commit whose file says both while none of
+its parents' does, so a merge that only carries the answer in isn't it, and nobody's later words are
+shown as the first decider's), and who pushed that commit as githost saw it: the push, or a `/files` commit's caller (`pusher`, null where githost has no record of it, as
 for history from before). Removing `decided` reopens a decision. The engine finds that commit in
 each push's range, else in history from the tip, walking at most 500 and 2000 commits; when
 neither reaches it, `decided_by` is null and `known` false. Decision files go into the issue
@@ -88,6 +96,7 @@ type DecisionPage = Decision & {
 ```
 
 ### Decisions asked of you: `GET /api/user/decisions?state=open&per_page=30&page=1`
+
 Signed in. Every open decision whose `for:` names the caller, in every repository the caller may
 read, oldest asked first (the adding commit's author time; when the asker isn't known, when the
 file last changed), then by repository and path. Home's Open questions reads it. A
@@ -123,6 +132,7 @@ and a renamed one keeps them.
 Wherever githost puts a decision to someone (a merge, a review, a fork run's approval, an agent's question), they have three equal answers: **approve**, **send feedback**, or **delegate** it to someone whose judgment they trust. "Let the asker decide" is one step (`"to": "@asker"`). The decision is attributed to whoever makes it, under the chain of delegations, and recorded everywhere.
 
 **Delegation never bypasses protection:**
+
 - Only the current **holder** acts, matched by account id (a re-registered login is someone else).
 - The final decider is checked against the **author rule** whatever the chain: the change's author, and Bots the author owns, can't approve it, delegated or not (a user doesn't approve their own work through their own agent). A Bot's owner is matched by account id where both ids are kept (a re-registered login is someone else), and by login only on rows from before. The same rule holds for direct reviews and fork-run approval.
 - **An agent's owner may approve the agent's work, and it counts** toward required approvals: a user's review of their agent's change is the review that matters most. Agents with the same owner may review each other; they are different principals. Whether a repository wants more than that (two approvals, a code owner, a merger who approved) is its protection's to say.
@@ -137,6 +147,7 @@ Wherever githost puts a decision to someone (a merge, a review, a fork run's app
 - There are no standing rules: to hand someone a kind of decision for good, request their review, name them in CODEOWNERS, or say so in AGENTS.md.
 
 **The Decision:**
+
 ```json
 { "id": 7, "kind": "merge", "subject": {"type": "PullRequest", "number": 12, "title": "…", "url": "…"}, "ref": "refs/heads/main",
   "question": null, "state": "open", "asked_by": {user}, "asked_of": {user}, "holder": {user},
@@ -146,14 +157,15 @@ Wherever githost puts a decision to someone (a merge, a review, a fork run's app
   "viewer": { "approve": {"allowed": true, "counts": true}, "feedback": {"allowed": true},
               "delegate": {"allowed": true, "asker": {user}, "suggested": [{user}, …≤5]}, "take_back": {"allowed": false} } }
 ```
+
 `kind`: `review`, `merge`, `run_approval`, `ask`. `state`: `open`, `approved`, `feedback`, `taken_back`. `viewer` is what the caller may do, so a UI can say before delegating whether the delegate's approval will count.
 
-| Method and path | What | Calls |
-|---|---|---|
-| `GET …/decisions?state=open\|closed\|all&for=@me\|<login>&kind=&subject=&per_page=&page=` | list (≤100 a page, newest first, `x-total-count`) | 4 |
-| `GET …/decisions/{id}` | one decision | 4 |
-| `POST …/decisions` `{kind: "merge"\|"ask", subject, asked_of, question?}` | ask (needs issues write). Approving a merge turns on auto-merge **as the decider**; the merge gate still applies. | 4 (+1 in the DO) |
-| `POST …/decisions/{id}` `{action: "approve"\|"feedback"\|"delegate"\|"take_back", to?, note?}` | act; `to` is a login or `"@asker"`; a `note` past 2,000 characters is refused with 422 | 4 (+≤1 in the DO) |
+| Method and path                                                                                | What                                                                                                              | Calls             |
+| ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ----------------- |
+| `GET …/decisions?state=open\|closed\|all&for=@me\|<login>&kind=&subject=&per_page=&page=`      | list (≤100 a page, newest first, `x-total-count`)                                                                 | 4                 |
+| `GET …/decisions/{id}`                                                                         | one decision                                                                                                      | 4                 |
+| `POST …/decisions` `{kind: "merge"\|"ask", subject, asked_of, question?}`                      | ask (needs issues write). Approving a merge turns on auto-merge **as the decider**; the merge gate still applies. | 4 (+1 in the DO)  |
+| `POST …/decisions/{id}` `{action: "approve"\|"feedback"\|"delegate"\|"take_back", to?, note?}` | act; `to` is a login or `"@asker"`; a `note` past 2,000 characters is refused with 422                            | 4 (+≤1 in the DO) |
 
 Errors: 403 (not yours to make, the author rule, a missing role), 409 (already decided), 422 (a cycle, a 4th hop, an unknown or revoked delegate). "+1 in the DO": naming someone new (a delegate, an addressee) makes one Account DO call inside the Repo DO, reported in `x-githost-do-subrequests`.
 
