@@ -835,17 +835,18 @@ describe("the one rule", () => {
       "/reach/people?repoId=" + String(REPOS.orgRepo),
       as("person"),
     );
-    expect(listed).toMatchObject({
-      people: expect.arrayContaining([
-        {
-          accountId: A.orgAgent,
-          role: "write",
-          sources: [{ kind: "grant", role: "write" }],
-          refs: null,
-          paths: null,
-          limitedBy: null,
-        },
-      ]),
+    const people: unknown = Reflect.get(Object(listed), "people");
+    expect(
+      Array.isArray(people)
+        ? people.find((p) => Reflect.get(Object(p), "accountId") === A.orgAgent)
+        : undefined,
+    ).toEqual({
+      accountId: A.orgAgent,
+      role: "write",
+      sources: [{ kind: "grant", role: "write" }],
+      refs: null,
+      paths: null,
+      limitedBy: null,
     });
   });
 });
