@@ -27,13 +27,6 @@ function projectSlug(name: string): string {
     .replace(/-+$/, "");
 }
 
-/** A project's title: its status heading, when its folder is named for it (start writes both). */
-function titleOf(name: string, heading: string | null): string | null {
-  return heading !== null && heading !== name && projectSlug(heading) === name
-    ? heading
-    : null;
-}
-
 function refuse(status: number, type: string, message: string): never {
   throw new HttpError({ status, type, message });
 }
@@ -113,6 +106,13 @@ async function createProject(
       );
     throw e;
   }
+}
+
+/** A project's title: its status heading, when its folder is named for it (start writes both). */
+function titleOf(name: string, heading: string | null): string | null {
+  return heading !== null && heading !== name && projectSlug(heading) === name
+    ? heading
+    : null;
 }
 
 export { createProject, projectSlug, titleOf };
