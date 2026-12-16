@@ -18,7 +18,7 @@ import * as InboxClient from "@githost/repo/inbox";
 import type * as Pulls from "@githost/repo/pulls";
 import * as PullsClient from "@githost/repo/pulls-client";
 import * as RefsClient from "@githost/repo/refs-client";
-import { loginsIn } from "@githost/rest/bodies";
+import { leftOutNotice, loginsIn } from "@githost/rest/bodies";
 import { mentionsAmong, reachAsked } from "@githost/rest/names";
 import {
   COLLAB_PURPOSE,
@@ -45,6 +45,7 @@ import {
   type Tool,
   type ToolArgs,
   type ToolContext,
+  type ToolResult,
 } from "./tool.ts";
 
 const VERDICTS = ["APPROVE", "REQUEST_CHANGES", "COMMENT"] as const;
@@ -548,12 +549,22 @@ const reviewPullRequest: Tool = {
   name: "review_pull_request",
   title: "Review a pull request",
   description:
-    "Reviews a pull request as you: `event` APPROVE, REQUEST_CHANGES or COMMENT, with a `body`, and `comments` on the lines they're about (REQUEST_CHANGES and COMMENT need one or the other). Point at the line wherever you can: whoever fixes it sees your words beside the code. Approving and requesting changes need review rights on the base branch, and the author can't approve their own. `commit_id` is the head you reviewed (pull_request's head.sha): a review of an older head is refused.",
+    "Reviews a pull request as you: `event` APPROVE, REQUEST_CHANGES or COMMENT, with a `body`, and `comments` on the lines they're about (REQUEST_CHANGES and COMMENT need one or the other). Without `event`, the review stays pending, yours alone to see: call again to add comments, then submit it with its `review` id and an `event`; nobody is told until then. Point at the line wherever you can: whoever fixes it sees your words beside the code. Approving and requesting changes need review rights on the base branch, and the author can't approve their own. `commit_id` is the head you reviewed (pull_request's head.sha): a review of an older head is refused.",
   inputSchema: object(
     {
       repo: S.repo,
       number: S.number,
-      event: { type: "string", enum: [...VERDICTS] },
+      event: {
+        type: "string",
+        enum: [...VERDICTS],
+        description: "The verdict. Leave it out to keep the review pending.",
+      },
+      review: {
+        type: "integer",
+        minimum: 1,
+        description:
+          "Your pending review's id, to submit it with `event` (and a `body`, in place of its own).",
+      },
       body: { type: "string" },
       comments: {
         type: "array",
@@ -596,32 +607,58 @@ const reviewPullRequest: Tool = {
       },
       reach: S.reach,
     },
-    ["repo", "number", "event"],
+    ["repo", "number"],
   ),
   annotations: { title: "Review a pull request", ...WRITE_ONCE },
   purpose: COLLAB_PURPOSE,
-  // The directory batch, the review.
-  bound: 2,
+  // Submitting a pending review: the repository, the draft, the directory batch for its names, the
+  // submission. Otherwise the directory batch and the review.
+  bound: 4,
   write: true,
-  tells: true,
   async handler(a, ctx) {
     const r = repoName(a);
     if (typeof r === "string") return badArguments(r);
     const number = positive(a, "number");
     if (typeof number === "string") return badArguments(number);
     const event = VERDICTS.find((v) => v === a.event);
-    if (event === undefined)
+    if (a.event !== undefined && event === undefined)
       return badArguments("event must be APPROVE, REQUEST_CHANGES or COMMENT");
     const body = str(a, "body");
     const lines = linesAsked(a["comments"]);
     if (typeof lines === "string") return badArguments(lines);
-    if (event !== "APPROVE" && body === undefined && lines.length === 0)
-      return badArguments(event + " needs a body, or comments on lines");
     const commit = str(a, "commit_id");
     if (commit !== undefined && !OID.test(commit))
       return badArguments("commit_id must be a full commit id");
     const reach = reachAsked(a.reach);
     const full = r.owner + "/" + r.name;
+    if (a.review !== undefined) {
+      const reviewId = positive(a, "review");
+      if (typeof reviewId === "string") return badArguments(reviewId);
+      if (event === undefined)
+        return badArguments("submitting a pending review needs an event");
+      if (lines.length > 0 || commit !== undefined)
+        return badArguments(
+          "a pending review takes its comments before it's submitted: send them without review and event, then submit",
+        );
+      return await submitPendingReview(ctx, r, number, reviewId, {
+        event,
+        body,
+        reach,
+      });
+    }
+    if (
+      event !== undefined &&
+      event !== "APPROVE" &&
+      body === undefined &&
+      lines.length === 0
+    )
+      return badArguments(event + " needs a body, or comments on lines");
+    if (event === undefined)
+      return await keepPending(ctx, r, number, {
+        body,
+        commit,
+        lines,
+      });
     const names = await resolve(
       ctx,
       r.owner,
@@ -646,19 +683,131 @@ const reviewPullRequest: Tool = {
             }),
       }),
     );
-    return toolResult(
-      false,
-      {
-        id: review.reviewId,
-        state: review.state,
-        commit_id: review.commitOid,
-        submitted_at: iso(review.submittedAt),
-        ...(lines.length === 0 ? {} : { line_comments: lines.length }),
-        url: pageOf(ctx, names, number, true),
-      },
-      "reviewed: " + review.state.toLowerCase().replace("_", " "),
+    return reviewed(
+      ctx,
+      names,
+      number,
+      review,
+      lines.length,
+      [body, ...lines.map((c) => c.body)],
+      full,
     );
   },
 };
+
+/** A review's answer, saying whom its texts name and don't tell (bodies.ts leftOutNotice). */
+function reviewed(
+  ctx: ToolContext,
+  names: Resolved,
+  number: number,
+  review: Pulls.ReviewVal,
+  lineComments: number,
+  said: readonly (string | undefined)[],
+  full: string,
+): ToolResult {
+  const result = toolResult(
+    false,
+    {
+      id: review.reviewId,
+      state: review.state,
+      commit_id: review.commitOid,
+      submitted_at: iso(review.submittedAt),
+      ...(lineComments === 0 ? {} : { line_comments: lineComments }),
+      url: pageOf(ctx, names, number, true),
+    },
+    review.state === "PENDING"
+      ? "pending review " +
+          String(review.reviewId) +
+          ": submit it with review and an event"
+      : "reviewed: " + review.state.toLowerCase().replace("_", " "),
+  );
+  const notice =
+    review.state === "PENDING"
+      ? undefined
+      : leftOutNotice(
+          said.flatMap((t) => (t === undefined ? [] : [t])),
+          full,
+        );
+  return notice === undefined
+    ? result
+    : {
+        ...result,
+        content: [...result.content, { type: "text", text: notice }],
+      };
+}
+
+/** A review kept pending, or added to: the caller's draft, which tells nobody until it's submitted. */
+async function keepPending(
+  ctx: ToolContext,
+  r: { readonly owner: string; readonly name: string },
+  number: number,
+  draft: {
+    readonly body: string | undefined;
+    readonly commit: string | undefined;
+    readonly lines: Exclude<ReturnType<typeof linesAsked>, string>;
+  },
+): Promise<ToolResult> {
+  const names = await resolve(ctx, r.owner, r.name, []);
+  if (isResult(names)) return names;
+  const review = await ctx.call("repo", (token) =>
+    PullsClient.submitReview(collab(ctx, token), names.repo.id, number, {
+      body: draft.body,
+      commitOid: draft.commit,
+      ...(draft.lines.length === 0 ? {} : { comments: draft.lines }),
+    }),
+  );
+  return reviewed(ctx, names, number, review, draft.lines.length, [], "");
+}
+
+/** The caller's pending review submitted, telling whom it and its comments name, as REST does. */
+async function submitPendingReview(
+  ctx: ToolContext,
+  r: { readonly owner: string; readonly name: string },
+  number: number,
+  reviewId: number,
+  submit: {
+    readonly event: Pulls.ReviewVerdict;
+    readonly body: string | undefined;
+    readonly reach: ReturnType<typeof reachAsked>;
+  },
+): Promise<ToolResult> {
+  const full = r.owner + "/" + r.name;
+  const repo = await resolve(ctx, r.owner, r.name, []);
+  if (isResult(repo)) return repo;
+  const draft = await ctx.call("repo", (token) =>
+    PullsClient.pendingReview(collab(ctx, token), repo.repo.id, number),
+  );
+  if (draft.review.reviewId !== reviewId)
+    return badArguments(
+      "review " +
+        String(reviewId) +
+        " isn't your pending review on #" +
+        String(number),
+    );
+  const said = [
+    submit.body ?? draft.review.body,
+    ...draft.comments.map((c) => c.body),
+  ];
+  const names = await resolve(ctx, r.owner, r.name, loginsIn(said, full));
+  if (isResult(names)) return names;
+  const told = said.map((t) => mentionsAmong(names, t, full, submit.reach));
+  const mentions = [...new Set(told.flatMap((m) => m.mentions ?? []))];
+  const mentionedTeams = [
+    ...new Set(told.flatMap((m) => m.mentionedTeams ?? [])),
+  ];
+  const asked = Object.fromEntries(
+    told.flatMap((m) => Object.entries(m.reach ?? {})),
+  );
+  const review = await ctx.call("repo", (token) =>
+    PullsClient.submitPending(collab(ctx, token), names.repo.id, number, {
+      event: submit.event,
+      ...(submit.body === undefined ? {} : { body: submit.body }),
+      ...(mentions.length === 0 ? {} : { mentions }),
+      ...(mentionedTeams.length === 0 ? {} : { mentionedTeams }),
+      ...(Object.keys(asked).length === 0 ? {} : { reach: asked }),
+    }),
+  );
+  return reviewed(ctx, names, number, review, 0, said, full);
+}
 
 export { openPullRequest, pullRequest, reviewPullRequest, updatePullRequest };

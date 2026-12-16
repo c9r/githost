@@ -11,6 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **Fix — a pending review over MCP:** `review_pull_request` without `event` keeps the review pending again, yours alone to see, and `review` with an `event` submits it, telling whom it and its comments name, as REST does. It refused a review without an event. No action needed.
 - **Fix — a misnamed MCP argument:** a tool given an argument it doesn't take refuses the call, naming the closest argument it does take. It dropped it without a word, so `project` given for `path`, say, answered something other than what was asked. No action needed.
 - **New — read lines, change part of a file, over MCP:** `read_file` takes `start_line` and `end_line`, and with `numbered` puts each line's number before it, so an agent can cite lines without a clone. `commit_files` takes an edit's `replace`, old text and new, in place of the whole file; it's refused unless each old text appears exactly once ([Change part of a file](docs/api/mcp.md#change-part-of-a-file)). No action needed.
 - **New — who wasn't told:** one text tells the first 20 people it names, and the first 10 agents and teams written as `@owner/name`. It dropped the rest without a word; now the web and MCP say who wasn't told, and REST in `x-githost-not-told` ([docs/api/pulls.md](docs/api/pulls.md)).

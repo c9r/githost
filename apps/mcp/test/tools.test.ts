@@ -2100,6 +2100,91 @@ describe("comments on a pull request's lines", () => {
     });
   });
 
+  it("review_pull_request keeps a review pending without an event, telling nobody, and submits it by its id", async () => {
+    const DRAFT = {
+      repoId: 501,
+      reviewId: 9,
+      pull: 7,
+      author: { accountId: 101, ownerId: null },
+      authorRelation: "owner",
+      state: "PENDING",
+      body: "@mona/scout, a look?",
+      commitOid: HEAD,
+      submittedAt: null,
+      version: "v1",
+    };
+    const w = fakeWorld({
+      repo: (s) => {
+        if (s.path === "/pulls/7/reviews" && at(s.body, "event") === undefined)
+          return { status: 200, body: DRAFT };
+        if (s.path === "/pulls/7/reviews/pending")
+          return {
+            status: 200,
+            body: {
+              review: DRAFT,
+              comments: [
+                {
+                  path: "src/a.ts",
+                  line: 4,
+                  side: "RIGHT",
+                  body: "@mona/scout again",
+                },
+              ],
+            },
+          };
+        if (s.path === "/pulls/7/reviews/pending/events")
+          return {
+            status: 200,
+            body: { ...DRAFT, state: "APPROVED", submittedAt: 1 },
+          };
+        return repoAnswer(s);
+      },
+    });
+    const call = (args: Readonly<Record<string, unknown>>) =>
+      callTool(w, w.accounts.person.token, "review_pull_request", {
+        ...at7,
+        ...args,
+      });
+    const kept = await call({
+      body: "@mona/scout, a look?",
+      comments: [{ path: "src/a.ts", line: 4, body: "@mona/scout again" }],
+    });
+    expect(at(kept.body, "result", "structuredContent", "state")).toBe(
+      "PENDING",
+    );
+    expect(
+      w.repoCalls().find((s) => s.path === "/pulls/7/reviews")?.body,
+    ).toEqual({
+      body: "@mona/scout, a look?",
+      comments: [
+        { path: "src/a.ts", line: 4, side: "RIGHT", body: "@mona/scout again" },
+      ],
+    });
+    // Submitting: the draft's own texts say whom it tells.
+    const done = await call({ review: 9, event: "APPROVE" });
+    expect(at(done.body, "result", "structuredContent", "state")).toBe(
+      "APPROVED",
+    );
+    expect(
+      w.repoCalls().find((s) => s.path === "/pulls/7/reviews/pending/events")
+        ?.body,
+    ).toEqual({ event: "APPROVE", mentions: [SCOUT] });
+    // Another review's id, no event, or line comments at submission: refused, nothing submitted.
+    for (const args of [
+      { review: 8, event: "APPROVE" },
+      { review: 9 },
+      {
+        review: 9,
+        event: "COMMENT",
+        comments: [{ path: "src/a.ts", line: 4, body: "late" }],
+      },
+    ])
+      expect(at((await call(args)).body, "result", "isError")).toBe(true);
+    expect(
+      w.repoCalls().filter((s) => s.path === "/pulls/7/reviews/pending/events"),
+    ).toHaveLength(1);
+  });
+
   it("review_pull_request finds each text's own people, and says which teams are past the review's ten", async () => {
     const w = fakeWorld({ repo: repoAnswer });
     const review = async (body: string, comments: readonly string[]) => {

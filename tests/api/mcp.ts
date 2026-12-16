@@ -562,111 +562,84 @@ export async function run(t: Helpers): Promise<void> {
       );
 
       // Conversations: list, comment as the agent (a file beside the issue), read it back; a reader can't.
-      const first = "file:projects/alpha/issues/first.md";
-      const { out: listed } = await tool<{ subjects: { id: string }[] }>(
-        w,
-        "issues",
-        { repo, state: "all" },
-      );
+      type Thread = {
+        issue: { comments: number };
+        timeline: { items: { kind: string; id?: number; body?: string }[] };
+      };
+      const { out: listed } = await tool<{
+        issues: { number: number; file?: string }[];
+      }>(w, "issues", { repo, state: "all" });
+      const first = listed.structuredContent.issues.find(
+        (i) => i.file === "projects/alpha/issues/first.md",
+      )?.number;
       expect(
-        listed.isError !== true &&
-          listed.structuredContent.subjects.some((x) => x.id === first),
+        listed.isError !== true && first !== undefined,
         `issues: ${listed.content[0]?.text}`,
       );
-      const { out: said } = await tool<{ entry: string }>(w, "comment", {
+      const number = first ?? 0;
+      const { out: said } = await tool<{ id: number }>(w, "comment", {
         repo,
-        subject: first,
+        number,
         markdown: "On it.",
       });
       expect(said.isError !== true, `comment: ${said.content[0]?.text}`);
-      expect(
-        /^projects\/alpha\/issues\/first\/\d{4}-\d{2}-\d{2}-/.test(
-          said.structuredContent.entry,
-        ),
-        `comment file ${said.structuredContent.entry}`,
-      );
+      const comment = said.structuredContent.id;
+      const thread = async () =>
+        (await tool<Thread>(rd, "issue", { repo, number })).out;
+      const comments = (o: Awaited<ReturnType<typeof thread>>) =>
+        o.isError === true
+          ? []
+          : o.structuredContent.timeline.items.filter(
+              (i) => i.kind === "comment",
+            );
       await poll(
-        async () =>
-          (
-            await tool<{ count: number }>(rd, "issue", {
-              repo,
-              subject: first,
-            })
-          ).out,
-        (o) => o.isError !== true && o.structuredContent.count === 1,
+        thread,
+        (o) => comments(o).length === 1,
         "the comment read back",
       );
-      // edit_comment, then delete_comment: the comment file, by the id `comment` answered.
-      const { out: edited } = await tool<{ entry: string; commit: string }>(
+      // edit_comment, then delete_comment, by the id `comment` answered.
+      const { out: edited } = await tool<{ id: number; updated_at: string }>(
         w,
         "edit_comment",
-        {
-          repo,
-          subject: first,
-          entry: said.structuredContent.entry,
-          markdown: "On it, today.",
-        },
+        { repo, comment, markdown: "On it, today." },
       );
       expect(
-        edited.isError !== true &&
-          edited.structuredContent.entry === said.structuredContent.entry &&
-          /^[0-9a-f]{40}$/.test(edited.structuredContent.commit),
+        edited.isError !== true && edited.structuredContent.id === comment,
         `edit_comment: ${edited.content[0]?.text}`,
       );
       await poll(
-        async () =>
-          (
-            await tool<{ entries: { id: string; markdown: string }[] }>(
-              rd,
-              "issue",
-              { repo, subject: first },
-            )
-          ).out,
+        thread,
         (o) =>
-          o.isError !== true &&
-          o.structuredContent.entries.some(
-            (e) =>
-              e.id === said.structuredContent.entry &&
-              e.markdown.includes("On it, today."),
+          comments(o).some(
+            (c) => c.id === comment && (c.body ?? "").includes("On it, today."),
           ),
         "the edit read back",
       );
       const { out: notYours } = await tool(rd, "delete_comment", {
         repo,
-        subject: first,
-        entry: said.structuredContent.entry,
+        comment,
       });
       expect(
         notYours.isError === true,
         "a reader may not delete a comment on a file",
       );
-      const { out: gone } = await tool(w, "delete_comment", {
-        repo,
-        subject: first,
-        entry: said.structuredContent.entry,
-      });
+      const { out: gone } = await tool(w, "delete_comment", { repo, comment });
       expect(gone.isError !== true, `delete_comment: ${gone.content[0]?.text}`);
       await poll(
-        async () =>
-          (
-            await tool<{ count: number }>(rd, "issue", {
-              repo,
-              subject: first,
-            })
-          ).out,
-        (o) => o.isError !== true && o.structuredContent.count === 0,
+        thread,
+        (o) => comments(o).length === 0,
         "the deletion read back",
       );
       const { out: refused } = await tool(rd, "comment", {
         repo,
-        subject: first,
+        number,
         markdown: "Me too.",
       });
       expect(refused.isError === true, "a reader may not comment on a file");
       // promote: a checklist item the issue doesn't have is refused, naming it.
       const { out: noItem } = await tool(w, "promote", {
         repo,
-        subject: first,
+        subject: "file:projects/alpha/issues/first.md",
         item: "No such item",
       });
       expect(
@@ -676,15 +649,15 @@ export async function run(t: Helpers): Promise<void> {
           ),
         `promote: ${noItem.content[0]?.text}`,
       );
-      const { out: opened } = await tool<{ subject: string }>(w, "open_issue", {
+      const { out: opened } = await tool<{ file: string }>(w, "open_issue", {
         repo,
         title: "Second card",
         project: "projects/alpha",
       });
       expect(
         opened.isError !== true &&
-          opened.structuredContent.subject ===
-            "file:projects/alpha/issues/second-card.md",
+          opened.structuredContent.file ===
+            "projects/alpha/issues/second-card.md",
         `open_issue: ${opened.content[0]?.text}`,
       );
 
@@ -1650,12 +1623,12 @@ export async function run(t: Helpers): Promise<void> {
       const acked = await tool(rd, "ack_delivery", { id: d.id });
       expect(acked.out.isError !== true, `ack: ${acked.out.content[0]?.text}`);
       // Opening the issue reads its thread.
-      const opened = await tool<{ subject: { title: string } }>(rd, "issue", {
+      const opened = await tool<{ issue: { title: string } }>(rd, "issue", {
         repo,
-        subject: `issue:${issue.number}`,
+        number: issue.number,
       });
       eq(
-        opened.out.structuredContent.subject.title,
+        opened.out.structuredContent.issue.title,
         "Tabs or spaces",
         "the issue",
       );
