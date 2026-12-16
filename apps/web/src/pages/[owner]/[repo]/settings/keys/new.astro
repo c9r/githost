@@ -11,11 +11,10 @@ import KeyWhy from "../../../../../components/keys/KeyWhy.astro";
 import { viewerCan } from "../../../../../lib/can";
 import { repoParam, repoSettingsPath } from "../../../../../lib/format";
 import { EMPTY_KEY, PASTE_AGAIN, firstProblem, nameProblem, readKey, readTyped, readWhere, refusal, type KeyProblems } from "../../../../../lib/keys-form";
-import { keyNumbered, keysOpen, saveKey } from "../../../../../lib/repo/keys";
+import { keyNumbered, saveKey } from "../../../../../lib/repo/keys";
 import { repoPage } from "../../../../../lib/repo/page";
 
 const { services } = Astro.locals;
-if (!(await keysOpen(services))) return Astro.rewrite("/404");
 const found = await repoPage(Astro, repoParam(Astro.params));
 if (found instanceof Response) return found;
 const repo = found.detail.name;
