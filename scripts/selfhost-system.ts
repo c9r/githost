@@ -103,6 +103,7 @@ import {
   readLiveVersion,
   type Live,
 } from "./selfhost/keep-live.ts";
+import { consumedQueues, startQueueNames } from "./selfhost/queue-names.ts";
 import { removeInstance, type Removal } from "./selfhost/remove.ts";
 import { imageTag, registry, root } from "./selfhost/images.ts";
 import { INSTANCE_ENV, type Instance } from "./selfhost/instance.ts";
@@ -628,19 +629,29 @@ for (const w of WORKERS) {
   }
 }
 const haveQueues = new Set<string>();
-/** Queues only a consumer names, which --keep-live can't see when the list is refused. */
+/** The list was refused (--keep-live): what's known comes from the live Workers. */
 let queuesUnseen = false;
 for (let page = 1; ; page++) {
   const args = ["queues", "list", "--page", String(page), "--per-page", "100"];
   const r = await run(args);
   // A deploy token may not list the account's queues (`/queues` itself, beside `/queues/**`). Then
   // --keep-live counts the queues the live Workers send to, which exist, and creates none.
+  // `cf deploy` needs that list too, for each consumer's queue id: a stand-in on loopback answers it
+  // from the live Workers' own consumers (scripts/selfhost/queue-names.ts).
   if (r.code !== 0 && keepLive && /\[403\]/.test(said(r))) {
+    const consumed = await consumedQueues(
+      accountId,
+      WORKERS.map((w) => workerName(w.role)),
+    );
+    const standIn = await startQueueNames(accountId, consumed);
+    process.env.CLOUDFLARE_API_BASE_URL = standIn.base;
+    process.on("exit", () => void standIn.close());
     for (const live of liveNow.values())
       for (const q of live.queues) haveQueues.add(q);
+    for (const q of consumed.keys()) haveQueues.add(q);
     queuesUnseen = true;
     say(
-      "  the token may not list queues: counting those the live Workers send to",
+      `  the token may not list queues: counting those the live Workers send to and consume (${consumed.size}), answered to cf from a stand-in on loopback`,
     );
     break;
   }
@@ -650,17 +661,17 @@ for (let page = 1; ; page++) {
   if (batch.length < 100) break;
 }
 let queuesExisting = 0;
-const consumedOnly: string[] = [];
+const unseen: string[] = [];
 for (const q of [...queueNames].sort())
   if (haveQueues.has(q)) queuesExisting++;
-  else if (queuesUnseen) consumedOnly.push(q);
+  else if (queuesUnseen) unseen.push(q);
   else await create(`queue ${q}`, ["queues", "create", "--queue-name", q]);
-if (consumedOnly.length > 0) {
-  // Unseen, not missing: only a consumer names these. One this commit adds fails its Worker's upload.
-  say(
-    `  unseen (only a consumer names them, and the token can't list queues): ${consumedOnly.join(", ")}`,
+// No live Worker sends to or consumes these, and the token can't list or make queues: a Worker that
+// binds one would be refused partway through the deploy, so stop before anything is uploaded.
+if (unseen.length > 0)
+  fail(
+    `this commit binds queues no live Worker uses, and the token can't list or create queues: ${unseen.join(", ")}. Deploy from the secrets folder with an account login, or add GET and POST /accounts/<id>/queues to the token.`,
   );
-}
 say(`  ${queueNames.size} queues; ${queuesExisting} existed`);
 
 step(

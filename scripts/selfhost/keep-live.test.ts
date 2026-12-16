@@ -95,6 +95,7 @@ void describe("readLiveVersion", () => {
       }),
       "g-web",
     );
-    assert.match(String(live), /isn't live: \[10007\]/);
+    assert.equal(typeof live, "string");
+    assert.match(typeof live === "string" ? live : "", /isn't live: \[10007\]/);
   });
 });
