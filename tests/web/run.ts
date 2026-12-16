@@ -8097,6 +8097,83 @@ try {
   );
 
   await check(
+    "Where agents run: a Claude key given, refused in words beside it, replaced and removed, and never in a page; axe-clean",
+    async () => {
+      const page = "/settings/runners";
+      const made = "sk-ant-stand-in-" + randomBytes(12).toString("hex");
+      const me = browser(adaClaimed.session);
+      const clean = (what: string, r: Page): Page => {
+        expect(!JSON.stringify(r).includes(made), `${what} has the key in it`);
+        return r;
+      };
+      const text = (html: string) =>
+        html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+      const give = async (key: string) =>
+        clean(
+          `give ${key.slice(0, 24)}`,
+          await me.post(page, { action: "claude-key", key }),
+        );
+      const none = clean(page, await me.get(page));
+      expect(
+        none.status === 200 &&
+          none.html.includes('id="claude-key"') &&
+          none.html.includes(">Where agents run<"),
+        `${page}: no Claude key asked for (${none.status})`,
+      );
+      expect(
+        !/id="claude-key"[^>]*type="password"/.test(none.html),
+        "the key field is a password field, which browsers offer to keep",
+      );
+      const v = await audit(page, none.html);
+      expect(v.length === 0, v.join("\n    "));
+      const sub = await give("sk-ant-oat01-" + randomBytes(8).toString("hex"));
+      expect(
+        sub.status === 422 &&
+          text(sub.html).includes("sign-in for a Claude subscription"),
+        `a subscription's sign-in: ${sub.status}`,
+      );
+      const refused = await give(made + "-refused");
+      expect(
+        refused.status === 422 &&
+          text(refused.html).includes("Anthropic doesn’t accept this key"),
+        `a key Anthropic refuses: ${refused.status}`,
+      );
+      const away = await give(made + "-away");
+      expect(
+        away.status === 503 &&
+          text(away.html).includes("Anthropic didn’t answer"),
+        `Anthropic away: ${away.status}`,
+      );
+      const saved = await give(made);
+      expect(
+        saved.status === 303 && saved.location!.includes("did=claude-saved"),
+        `a good key: ${saved.status} ${text(saved.html).slice(0, 200)}`,
+      );
+      const shown = clean(page, await me.get(page));
+      expect(
+        text(shown.html).includes("api.anthropic.com") &&
+          text(shown.html).includes("You added it on") &&
+          !shown.html.includes('id="claude-key"'),
+        "the saved key's page doesn't say who added it",
+      );
+      const again = await give(made + "-two");
+      expect(again.status === 303, `replace: ${again.status}`);
+      const gone = clean(
+        "remove",
+        await me.post(page, { action: "claude-remove" }),
+      );
+      expect(
+        gone.status === 303 && gone.location!.includes("did=claude-removed"),
+        `remove: ${gone.status}`,
+      );
+      expect(
+        (await me.get(page)).html.includes('id="claude-key"'),
+        "after removing, the key isn't asked for again",
+      );
+    },
+  );
+
+  await check(
     "keys: save one, let an agent use it, change where it goes, take it away and remove it; each refusal beside its field, a stale change saves nothing, a token's session can't give, and no page ever has a key; axe-clean",
     async () => {
       const list = "/ada/e2e-new/settings/keys";
