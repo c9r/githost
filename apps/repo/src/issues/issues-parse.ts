@@ -320,8 +320,8 @@ function parsePromotion(body: unknown): {
 }
 
 /** POST /issues/:n/cross-references: the source as another Repo sends it (issues-xref.ts). */
-/** The longest sentence a cross-reference carries (issues-xref.ts MAX_SENTENCE). */
-const MAX_SENTENCE = 300;
+/** The most a cross-reference's words may be (issues-xref.ts MAX_SENTENCE). */
+const MAX_SENTENCE = 400;
 
 function parseCrossReference(body: unknown): CrossRefsPort.Source {
   const b = record(body);

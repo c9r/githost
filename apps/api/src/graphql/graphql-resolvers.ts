@@ -1162,8 +1162,14 @@ abstract class Conversation {
       (c) => new CommentNode(this.ctx, this.scope, c, page.names),
     );
   }
-  projectItems(): Connection<never> {
-    return emptyConnection();
+  /** The Projects it's an item of (graphql-projects.ts issueProjectItems). */
+  projectItems(a: PageArgs) {
+    return GraphqlProjects.issueProjectItems(
+      this.ctx,
+      this.scope.dir,
+      this.number,
+      a,
+    );
   }
 }
 
