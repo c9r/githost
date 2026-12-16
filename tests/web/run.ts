@@ -9904,7 +9904,7 @@ jobs:
       const talk = `${home}/talk`;
       r = await b.get(`${talk}?before=stale`);
       expect(
-        r.status === 200 && r.html.includes("Talk with ada-runs"),
+        r.status === 200 && r.html.includes("Between you and ada-runs"),
         `${talk}: ${r.status}`,
       );
       v = await audit(talk, r.html);

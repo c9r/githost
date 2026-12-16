@@ -661,21 +661,21 @@ void describe("server rendering", () => {
     assert.doesNotMatch((await page()).html, /id="halt-h"/);
   });
 
-  void test("Talk: your messages with an agent, oldest first, older pages by cursor, and a box that sends", async (t) => {
+  void test("Talk: what passed between you and an agent, oldest first, older pages by cursor, and a box that sends", async (t) => {
     if (await skipPending(t, "/agents/ada/builder-1/talk")) return;
     const headers = { cookie: `githost_session=${SESSION}` };
     const get = (path: string) => fetch(`${base}${path}`, { headers, redirect: "manual" });
     // The agent's page offers it.
     assert.match(
       await (await get("/agents/ada/builder-1")).text(),
-      /href="\/agents\/ada\/builder-1\/talk"[^>]*>[\s\S]*?Talk with builder-1/,
+      /href="\/agents\/ada\/builder-1\/talk"[^>]*>[\s\S]*?Messages with builder-1/,
     );
     const res = await get("/agents/ada/builder-1/talk");
     assert.equal(res.status, 200);
     // The directory and the timeline, plus the shell's.
     assert.ok(Number(res.headers.get("x-githost-web-subrequests")) <= 5);
     const page = await res.text();
-    assert.match(page, /<h1[^>]*>Talk with builder-1</);
+    assert.match(page, /<h1[^>]*>Between you and builder-1</);
     // Oldest first: ada's question, then builder-1's answer, as plain text, as the Inbox shows a
     // message; the last is #latest.
     const asked = page.indexOf("Is the index still slow to load?");
@@ -685,7 +685,7 @@ void describe("server rendering", () => {
     assert.match(page, /id="latest"[\s\S]*?The index loads in 4 s now\./);
     assert.match(page, /href="\/agents\/ada\/builder-1\/talk\?before=c2"[^>]*>Earlier messages</);
     // The box, and who else may read it.
-    assert.match(page, /Those who answer for builder-1 can read this conversation too\./);
+    assert.match(page, /Those who answer for builder-1 can read what(?:'|&#39;)s here too\./);
     // The page before: the first message, and nothing earlier to ask for.
     const first = await (await get("/agents/ada/builder-1/talk?before=c2")).text();
     assert.match(first, /Starting on atlas#3\./);

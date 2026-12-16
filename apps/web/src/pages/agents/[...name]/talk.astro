@@ -1,8 +1,9 @@
 ---
-// Talk: your conversation with one agent, at its page plus "talk" (product-head's "The owner talking
-// to the lead", projects/product/notebooks/supervising-on-githost.md). Both sides are `send`'s
-// messages, oldest first, with a box to write; it's the agent's timeline read narrowed to you
-// (lib/account/talk.ts). Those who answer for the agent may read it too, and the box says so.
+// What passed between you and one agent, at its page plus "talk" (product-head's "The owner talking
+// to the lead", projects/product/notebooks/supervising-on-githost.md): the agent's timeline narrowed
+// to you (lib/account/talk.ts), oldest first, read when you come back, with `send` below it. A record
+// to scan, not a chat: nothing on it is live. Those who answer for the agent may read it too, and
+// the box says so.
 //
 // Calls: the directory and the timeline, 2 (3 for a refused cursor), plus the shell's. A POST 2
 // (the message: the directory, then the agent's Inbox), then the page again.
@@ -56,9 +57,9 @@ const them: User = { login: agent.login, type: "Bot", agent_owner: { login: agen
 const forWhom = agent.owner.toLowerCase() !== me.name.toLowerCase() ? agent.owner : undefined;
 const at = (ms: number) => new Date(ms).toISOString();
 ---
-<Layout title={`Talk with ${name}`} section="agents" crumbs={[{ label: "Agents", href: agentsPath() }, { label: name, href: agentPath(name) }, { label: "Talk" }]} narrow>
-  <PageHeader title={`Talk with ${short}`}>
-    <Fragment slot="description">Your messages with <a href={agentPath(name)}>{name}</a>, oldest first. It hears each one as you send it.</Fragment>
+<Layout title={`Between you and ${name}`} section="agents" crumbs={[{ label: "Agents", href: agentsPath() }, { label: name, href: agentPath(name) }, { label: "Messages" }]} narrow>
+  <PageHeader title={`Between you and ${short}`}>
+    <Fragment slot="description">What you and <a href={agentPath(name)}>{name}</a> have sent each other, oldest first.</Fragment>
   </PageHeader>
   {note && <div class="talk-note"><Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Sent." : "Not sent."} focus>{note.text}</Flash></div>}
   <div class="talk">
@@ -79,8 +80,8 @@ const at = (ms: number) => new Date(ms).toISOString();
       <form method="post" class="stack">
         <div class="field">
           <label for="talk-text" class="sr-only">Your message to {short}</label>
-          <textarea id="talk-text" name="text" rows="5" required maxlength="16384" aria-describedby="talk-hint" data-send>{draft}</textarea>
-          <span class="hint" id="talk-hint">{short} gets it whole. Those who answer for {short} can read this conversation too. Plain text; ⌘ or Ctrl + Enter sends.</span>
+          <textarea id="talk-text" name="text" rows="5" required maxlength="16384" aria-describedby="talk-hint">{draft}</textarea>
+          <span class="hint" id="talk-hint">{short} reads it when it next looks, whole and as plain text. Those who answer for {short} can read what's here too.</span>
         </div>
         <div class="talk-actions">
           <Button type="submit" name="action" value="send" variant="primary">Send</Button>
@@ -89,16 +90,6 @@ const at = (ms: number) => new Date(ms).toISOString();
     </section>
   </div>
 </Layout>
-<script>
-  // ⌘ or Ctrl + Enter sends, as in a chat; without JavaScript, the button does.
-  for (const ta of document.querySelectorAll<HTMLTextAreaElement>("textarea[data-send]")) {
-    ta.addEventListener("keydown", (e) => {
-      if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey)) return;
-      e.preventDefault();
-      ta.form?.requestSubmit(ta.form.querySelector<HTMLButtonElement>('button[value="send"]'));
-    });
-  }
-</script>
 <style>
   .talk-note { margin-bottom: var(--space-4); }
   .talk { display: grid; gap: var(--space-5); }
