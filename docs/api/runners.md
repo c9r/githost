@@ -610,8 +610,8 @@ or narrow its grant.
 - **Checked before each request to the model.** In a session githost runs with its plugin, every
   request asks first, subagents' and workflows' too. A request goes while anything is left, and none
   goes once it's spent: githost doesn't guess what the next request will cost, so the last one, and
-  any already out alongside it, can take it a little over. Whoever wants a margin sets a lower
-  budget. Near the end the session is told, once, to save its work. Then nothing more is sent: the
+  any already out alongside it, can take it over (in githost's own containers, by no more than what its input costs: below).
+  Whoever wants a margin sets a lower budget. Near the end the session is told, once, to save its work. Then nothing more is sent: the
   session and its files stay, and it goes on once it's funded. A budget is **spent** (`exhausted`,
   with `exhausted_at`) exactly when nothing is left: what's spent and handed on has reached it. The
   turn that used it up tells whoever can fund it, as running low is told (below): its creator, or,
@@ -626,10 +626,12 @@ or narrow its grant.
 - **Raised, and the team goes on.** When a spent budget is raised, every agent below that it stopped
   hears so (a delivery saying what's left between them), which wakes it. Nobody has to find which
   agents to start again.
-- **Checked outside githost's own containers too.** Before each call an agent in one of githost's
-  containers makes to Claude, githost reads its budget: once it's spent, its own or the one above it
-  spends from, the call isn't made, and Claude Code hears why. One stopping or retiring is let finish
-  keeping its work. What it spends is still counted from its plugin's reports.
+- **Asked at the door in githost's own containers.** Every call an agent in one of githost's
+  containers makes to Claude goes through githost, which asks the budget it spends from, its own or the
+  one above it, whether anything is left. If something is, the call goes as Claude Code wrote it, and
+  what it cost is counted once it's answered. Once nothing is, the call isn't made and Claude Code hears
+  the budget is spent. An agent that's stopped or retired is refused too. While the budget can't be
+  read, Claude Code hears a 503 and tries again.
 - **What it doesn't cover.** It holds an honest agent, not one that sets out to get round it. A
   session whose plugin died isn't stopped, and what it spends isn't counted. If githost can't be
   reached, a session a runner started keeps its own count from what githost last said, and waits if

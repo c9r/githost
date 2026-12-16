@@ -688,7 +688,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["engine"], "container")],
     subrequests: 1,
     summary:
-      "May the agent the engine's claim names call Claude now, and with what key (sealed to the engine). Its budget is read at the agent (GET /session/ends, 1): a spent one, its own or the one above it spends from, refuses with `budget`, unless it's stopping or retiring to keep its work.",
+      "May the agent the engine's claim names call Claude now, and with what key (sealed to the engine). Read at the agent (GET /session/ends, 1). With a message call in the body ({call}), the agent asks the budget it spends from instead (POST /budget/ask, 1): `ended` once it was stopped or retired, `budget` when nothing is left, else `budgetId`, the budget that takes what the call costs (POST /usage/claude).",
   },
   {
     aspect: "runner",
@@ -976,15 +976,11 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "budget",
     method: "POST",
-    path: "/budget/fund",
-    accepts: [
-      principal,
-      service(["auth"], "budget"),
-      service(FRONTS, "budget"),
-    ],
-    subrequests: 2,
+    path: "/budget/below/ask",
+    accepts: [service(["auth"], "budget")],
+    subrequests: 0,
     summary:
-      "Fund this agent: its person owner, a person in its chain or an owner of its organization (the organization's Tenant says, 1), an administrator (the caller's Account says it is one, 1), or its creator's allotment (auth `budget`, for the creator). Never itself. It's told on its own Inbox from its queue (budget/tell), after the answer, so its session goes on. The owner's list hears the change from the agent's queue (session/listed).",
+      "At the budget an agent below spends from (auth `budget`, for that agent, with its chain): how it stands, or `ask`: who takes its spending instead, when this account spends from another's budget itself, has retired, or gave a share of its own to the asker or to an agent between.",
   },
   {
     aspect: "budget",
@@ -997,12 +993,12 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "budget",
-    method: "PUT",
-    path: "/budget",
-    accepts: [principal, service(FRONTS, "budget")],
-    subrequests: 8,
+    method: "POST",
+    path: "/budget/fundable",
+    accepts: [principal, service(["auth"], "budget")],
+    subrequests: 3,
     summary:
-      "Set the budget to a number, from the one the caller saw (`was`; changed since, nothing moves): its person owner, an owner of its organization, a person in its chain or a site administrator (as POST /budget/fund, 2), or the agent that made it, lowering only. Never below what it spent and handed on, which a lower number is set to instead, stopping it. A lowering takes what people gave first, then what agents gave, newest first, each back to the budget it came from, from its queue (budget/land). The agent hears it on its Inbox, from its queue (budget/tell).",
+      "May the agent asking, on its own seal, hand this one money: it made it (or auth says so, for it), or it has agents: write in its organization and isn't under it (DeputyOps: its Tenant and Account, 2, and its chain, 1). Answers whether this one has a budget of its own. 409 when that isn't what the asker saw (`was`).",
   },
   {
     aspect: "budget",

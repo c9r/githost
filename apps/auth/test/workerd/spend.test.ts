@@ -2303,3 +2303,30 @@ describe("a funding named by its Idempotency-Key", () => {
     expect((await give(2_000_000)).status).toBe(422);
   });
 });
+
+describe("a call to Claude in githost's container", () => {
+  const ask = async (id: number): Promise<unknown> =>
+    (
+      await call(
+        id,
+        await serviceSeal("auth", "budget", { for: ACCOUNTS.person }),
+        "POST",
+        "/budget/ask",
+        null,
+      )
+    ).body;
+
+  it("goes while anything is left, however little, and stops once it's spent", async () => {
+    await world();
+    expect(await ask(ACCOUNTS.agent)).toEqual({
+      kind: "go",
+      budgetId: ACCOUNTS.agent,
+    });
+    await inAgent(ACCOUNTS.agent, (context) => {
+      context.storage.transactionSync(() =>
+        BudgetOps.spend(context, 4_000, [], "s1", Date.now()),
+      );
+    });
+    expect(await ask(ACCOUNTS.agent)).toEqual({ kind: "spent" });
+  });
+});

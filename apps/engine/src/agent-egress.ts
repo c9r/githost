@@ -139,12 +139,20 @@ async function claude(
       "githost passes on messages, token counts and models, and not this call",
     );
   }
+  // A message call names itself: githost says whose budget lets it go, and what it used is told there.
+  const call = crypto.randomUUID();
+  const message =
+    path === "/v1/messages" ? await messageOf(request) : undefined;
   let spend: AgentGithost.Spend;
   try {
-    spend = await AgentGithost.spendOf(egress.githost, egress.of);
+    spend = await AgentGithost.spendOf(
+      egress.githost,
+      egress.of,
+      message === undefined ? undefined : call,
+    );
   } catch (error) {
     console.error("agent-egress: may it spend", egress.of.agentId, error);
-    await request.body?.cancel();
+    if (!request.bodyUsed) await request.body?.cancel();
     // Claude Code tries again after a 503, and it's githost that's away, not the key.
     return claudeError(
       503,
@@ -153,12 +161,12 @@ async function claude(
     );
   }
   if (!spend.may) {
-    await request.body?.cancel();
+    if (!request.bodyUsed) await request.body?.cancel();
     return claudeError(400, "invalid_request_error", spend.message);
   }
   const answer = await Door.passOn(
     place,
-    request,
+    message === undefined ? request : resent(request, message),
     {
       who: "agent " + String(egress.of.agentId),
       path,
@@ -176,33 +184,89 @@ async function claude(
   // as a 400 (claudeError).
   if (answer.status === 401 || answer.status === 403)
     return new Response(answer.body, { status: 400, headers: answer.headers });
-  return path === "/v1/messages" && answer.ok
-    ? counted(answer, egress)
+  return message !== undefined && answer.ok
+    ? counted(answer, egress, { call, budgetId: spend.budgetId, message })
     : answer;
+}
+
+/** A message call's body, read whole: its text, and what it asks, when that can be read. */
+interface Message {
+  readonly text: string;
+  readonly asks:
+    | {
+        readonly model: string;
+        /** The most output tokens it may be answered with. */
+        readonly maxTokens: number;
+      }
+    | undefined;
+}
+
+/** The body of a POST /v1/messages; json undefined when it isn't an object (Anthropic refuses it). */
+async function messageOf(request: Request): Promise<Message> {
+  const text = await request.text();
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    return { text, asks: undefined };
+  }
+  const model: unknown = Reflect.get(Object(json), "model");
+  const maxTokens: unknown = Reflect.get(Object(json), "max_tokens");
+  return {
+    text,
+    asks:
+      typeof model === "string" &&
+      typeof maxTokens === "number" &&
+      Number.isSafeInteger(maxTokens) &&
+      maxTokens > 0
+        ? { model, maxTokens }
+        : undefined,
+  };
+}
+
+/** The call as it goes to Claude: its body as sent. */
+function resent(request: Request, { text }: Message): Request {
+  const headers = new Headers(request.headers);
+  headers.delete("content-length");
+  return new Request(request.url, {
+    method: request.method,
+    headers,
+    body: text,
+  });
+}
+
+/** A message call that went: its id, the budget that let it go, and what it asked. */
+interface Went {
+  readonly call: string;
+  readonly budgetId: number | undefined;
+  readonly message: Message;
 }
 
 /**
  * A message's answer passed on as it comes, and what Claude says it used told to githost once it
  * ends: the agent's spend. A failed tell is logged, and the call isn't counted.
  */
-function counted(answer: Response, egress: AgentEgress): Response {
+function counted(
+  answer: Response,
+  egress: AgentEgress,
+  { call, budgetId, message }: Went,
+): Response {
   if (answer.body === null) return answer;
-  const call = crypto.randomUUID();
   const { body, used } = ClaudeUsage.reading(
     answer.body,
     answer.headers.get("content-type") ?? "",
   );
   egress.afterwards(
     used.then(async (usage) => {
+      // It said nothing it used: nothing to count.
       if (usage === undefined) return;
       try {
-        await AgentGithost.used(
-          egress.githost,
-          egress.of,
+        await AgentGithost.used(egress.githost, egress.of, {
           call,
-          Date.now(),
+          budgetId,
+          at: Date.now(),
           usage,
-        );
+        });
       } catch (error) {
         console.error(
           JSON.stringify({

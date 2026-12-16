@@ -601,6 +601,19 @@ const standing: Budget.Standing = {
   lowered: null,
 };
 
+const belowAsk = {
+  name: "an agent asks the budget it spends from how it stands",
+  method: "POST",
+  route: "/budget/below/ask",
+  path: "/budget/below/ask",
+  account: "agent",
+  caller: { kind: "service", iss: "auth", purpose: "budget", for: "agent" },
+  body: { agentId: ACCOUNTS.agent, chain: [ACCOUNTS.person] },
+  status: 200,
+  answer: standing,
+  match: ["budgetId", "state", "spentAt", "used", "lowered"],
+} satisfies Fixture<Budget.BelowBody, Budget.BelowAnswer>;
+
 /** A person sets the world's agent, with no budget yet, to $5. */
 const setBudget = {
   name: "a person sets an agent's budget to a number",
@@ -808,6 +821,7 @@ const SESSION_FIXTURES = {
   allotShort,
   returned,
   below,
+  reserve,
   above,
   setBudget,
   budgetSpare,
