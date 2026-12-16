@@ -795,7 +795,7 @@ async function queueGroup(
           agent: String(by),
           cut: null,
           merged: null,
-          // The group's ref, or its base at the landing, reaches it; dropped before, nothing does.
+          // Its base reaches it at the landing; dropped before, nothing does.
           stray: [out.oid],
         },
         PacksSql.UNCOUNTED,
@@ -938,6 +938,8 @@ function queueWriteRefs(
       reason: "queue",
       session: null,
       chain: [],
+      // No pull request's head: the queue's refs alone.
+      countsAs: null,
     },
     Date.now(),
     true,

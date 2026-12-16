@@ -374,7 +374,6 @@ describe("replication: recording", () => {
         act: actOf(OWNER),
         reason,
         session: null,
-        chain: [],
       });
       const queueRef = "refs/heads/gh-readonly-queue/main/pr-2-" + A;
       RefsOps.apply(
@@ -422,6 +421,48 @@ describe("replication: recording", () => {
     });
   });
 
+  it("clears a pack's stray tip when a ref reaches it, but not for a merge queue group's own ref", async () => {
+    const G = "9".repeat(40);
+    const zero = "0".repeat(40);
+    const out = await withRepo((access) => {
+      const { sql } = access.context;
+      PacksSql.insert(
+        sql,
+        {
+          key: "r1/group.pack",
+          objects: 1,
+          bytes: 100,
+          agent: "x",
+          cut: null,
+          merged: null,
+          stray: [G],
+        },
+        PacksSql.UNCOUNTED,
+        T0,
+      );
+      const after = (name: string): readonly string[] | undefined => {
+        RefsOps.apply(
+          access,
+          [{ name, old: zero, new: G, forced: false }],
+          {
+            act: actOf(OWNER),
+            reason: "queue",
+            session: null,
+          },
+          T0 + 1,
+          true,
+        );
+        return PacksSql.select(sql)[0]?.stray;
+      };
+      return {
+        group: after("refs/heads/gh-readonly-queue/main/pr-2-" + G),
+        landed: after("refs/tags/landed"),
+      };
+    });
+    // The group's ref goes with the group, and may go before it lands.
+    expect(out).toEqual({ group: [G], landed: undefined });
+  });
+
   it("carries the row's last push and refs, leaving out review refs and writes that aren't pushes", async () => {
     const out = await withRepo((access) => {
       const { sql } = access.context;
@@ -434,7 +475,6 @@ describe("replication: recording", () => {
         act: actOf(accountId),
         reason,
         session: null,
-        chain: [],
       });
       const move = (
         name: string,

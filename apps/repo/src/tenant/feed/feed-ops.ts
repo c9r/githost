@@ -3,10 +3,13 @@
 // repositories, reviews or events for the merge, with the reader's role signature. Each is a bounded read: a page scans at most MAX_SCAN rows of the
 // feed's own index, and each row's repository is ranked for the reader by the one rule, so an event
 // shows only where its repository does.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
+import { ZERO_OID } from "../../refs/refs.ts";
 import * as DirectoryOps from "../directory/directory-ops.ts";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import type * as Directory from "../directory/directory.ts";
+import * as MadeOps from "../reach/made-ops.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
 import * as ReviewsOps from "../reviews/reviews-ops.ts";
 import type * as Tenant from "../tenant.ts";
@@ -36,7 +39,35 @@ function seqOf(cursor: string): number {
     : contract("cursor is not one this feed gave");
 }
 
-function itemOf(r: FeedSql.EventRow): Feed.Item {
+/**
+ * A push event without the ids its repository took back, for a reader who can't write there (`null`
+ * in their place): of one at or before the ref's last deletion or forced update, what it moved from,
+ * and unless it's that update itself, what it moved to. The feed can't ask whether a branch reaches
+ * them still, so it says less than the ref log might. It goes by the reader's role, where the ref log
+ * goes by can(): a writer's read-only token reads the ids here. At most two seeks.
+ */
+function withoutTakenBack(
+  sql: SqlStorage,
+  r: FeedSql.EventRow,
+  payload: Feed.Item["payload"],
+): Feed.Item["payload"] {
+  const ref = payload["ref"];
+  if (r.kind !== "refs.pushed" || typeof ref !== "string") return payload;
+  if (r.rank >= ReachSql.rankOf("write")) return payload;
+  const last = FeedSql.selectReplaced(sql, r.repoId, ref);
+  const all = ref.startsWith(FeedSql.ALL_TAGS)
+    ? FeedSql.selectReplaced(sql, r.repoId, FeedSql.ALL_TAGS)
+    : 0;
+  if (r.seq > last && r.seq > all) return payload;
+  const hide = (oid: unknown): unknown => (oid === ZERO_OID ? oid : null);
+  return {
+    ...payload,
+    old: hide(payload["old"]),
+    new: r.seq < last || r.seq <= all ? hide(payload["new"]) : payload["new"],
+  };
+}
+
+function itemOf(sql: SqlStorage, r: FeedSql.EventRow): Feed.Item {
   const payload: unknown = JSON.parse(r.payload);
   return {
     seq: r.seq,
@@ -46,7 +77,7 @@ function itemOf(r: FeedSql.EventRow): Feed.Item {
     kind: r.kind,
     payload:
       typeof payload === "object" && payload !== null && !Array.isArray(payload)
-        ? Object.fromEntries(Object.entries(payload))
+        ? withoutTakenBack(sql, r, Object.fromEntries(Object.entries(payload)))
         : {},
     subject:
       r.subjectKind !== null && r.subjectId !== null
@@ -61,12 +92,13 @@ function itemOf(r: FeedSql.EventRow): Feed.Item {
  * theirs too, by their token's and grant's permissions, unless any visitor reads it.
  */
 function shown(
+  sql: SqlStorage,
   r: FeedSql.EventRow,
   granted: readonly number[] | null,
   lacks: ReadonlySet<EventPermissions.ReadPermission>,
 ): Feed.Item | null {
   if (!DirectoryOps.readerSees(r, granted)) return null;
-  const item = itemOf(r);
+  const item = itemOf(sql, r);
   if (lacks.size === 0 || r.open === 1) return item;
   return EventPermissions.needed(item.kind, item.payload).some((p) =>
     lacks.has(p),
@@ -128,7 +160,7 @@ function events(
     for (const r of rows) {
       scanned++;
       before = r.seq;
-      const item = shown(r, granted, lacks);
+      const item = shown(context.sql, r, granted, lacks);
       if (item !== null) out.push(item);
       if (out.length === q.limit) break;
     }
@@ -182,7 +214,7 @@ function tail(
     for (const r of rows) {
       scanned++;
       head = r.seq;
-      const item = shown(r, granted, lacks);
+      const item = shown(context.sql, r, granted, lacks);
       if (item !== null) out.push(item);
       if (out.length === q.limit)
         return { events: out, cursor: String(head), head };
@@ -220,20 +252,48 @@ function agents(
   const granted = DirectoryOps.readerGrants(reader, now);
   const sharedOf = (
     agentId: number,
+    made: MadeOps.Made | undefined,
   ): Pick<Feed.AgentStats, "shared" | "sharedMore"> => {
+    const its = made?.repos ?? null;
     const rows = FeedSql.sharedRepos(
       context.sql,
-      agentId,
+      made?.anchorId ?? agentId,
       rank,
-      granted,
+      its === null
+        ? granted
+        : granted === null
+          ? its
+          : its.filter((id) => granted.includes(id)),
       SHARED_LISTED + 1,
     );
+    // An agent another agent made holds what's above it there, less where it's lowered or shut out.
+    const levelOf = (r: FeedSql.SharedRepoRow): number => {
+      if (made === undefined) return r.level;
+      const held = MadeOps.rankOn(context, r.repoId, agentId, {
+        public: false,
+        direct: true,
+      });
+      return held >= ReachSql.rankOf("admin")
+        ? 3
+        : held >= ReachSql.rankOf("write")
+          ? 2
+          : held > 0
+            ? 1
+            : 0;
+    };
     return {
-      shared: rows.slice(0, SHARED_LISTED).map((r) => ({
-        repoId: r.repoId,
-        name: r.owner + "/" + r.name,
-        role: r.level === 3 ? "admin" : r.level === 2 ? "writer" : "reader",
-      })),
+      shared: rows.slice(0, SHARED_LISTED).flatMap((r) => {
+        const level = levelOf(r);
+        return level === 0
+          ? []
+          : [
+              {
+                repoId: r.repoId,
+                name: r.owner + "/" + r.name,
+                role: level === 3 ? "admin" : level === 2 ? "writer" : "reader",
+              },
+            ];
+      }),
       sharedMore: rows.length > SHARED_LISTED,
     };
   };
@@ -244,14 +304,19 @@ function agents(
           (a) => a.kind === "Bot" && a.ownerId === owner,
         );
   return {
-    agents: rows.map((a) => ({
-      agentId: a.accountId,
-      ...ViewsSql.actedSummary(context.sql, a.accountId, AGENT_EVENTS_CAP),
-      repos:
-        FeedSql.grantedRepos(context.sql, a.accountId) +
-        ViewsSql.countGrants(context.sql, a.accountId, AGENT_EVENTS_CAP),
-      ...sharedOf(a.accountId),
-    })),
+    agents: rows.map((a) => {
+      const made = MadeOps.of(context, a.accountId);
+      const from = made?.anchorId ?? a.accountId;
+      const only = made?.repos ?? null;
+      return {
+        agentId: a.accountId,
+        ...ViewsSql.actedSummary(context.sql, a.accountId, AGENT_EVENTS_CAP),
+        repos:
+          FeedSql.grantedRepos(context.sql, from, only) +
+          ViewsSql.countGrants(context.sql, from, only, AGENT_EVENTS_CAP),
+        ...sharedOf(a.accountId, made),
+      };
+    }),
   };
 }
 
@@ -279,14 +344,21 @@ async function signature(
   }
   const { sql } = context;
   if (reader.grant !== null && reader.grant.expiresAt !== null) return NO_SIG;
-  const links: { readonly m: string | null; readonly t: readonly number[] }[] =
-    [];
-  for (const accountId of reader.accounts) {
+  const links: {
+    readonly maker?: true | undefined;
+    readonly m: string | null;
+    readonly t: readonly number[];
+  }[] = [];
+  for (const [i, accountId] of reader.accounts.entries()) {
     if (ReachSql.ownsHere(sql, accountId) || ReachSql.hasAccess(sql, accountId))
       return NO_SIG;
     const teams = ReachSql.teamsOf(sql, accountId);
     if (teams.length >= SIG_TEAMS) return NO_SIG;
+    const maker = ReachSql.inherits(reader.accounts, i);
+    // Shut out of a repository here: a fact about that one, as a direct grant is.
+    if (maker && ReachSql.isShutOutAnywhere(sql, accountId)) return NO_SIG;
     links.push({
+      ...(maker ? { maker } : {}),
       m: ReachSql.selectMember(sql, accountId)?.role ?? null,
       t: teams,
     });

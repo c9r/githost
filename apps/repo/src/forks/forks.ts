@@ -124,8 +124,8 @@ interface ForkSynchronized {
   readonly before: Repo.Oid;
   readonly after: Repo.Oid;
   readonly forced: boolean;
-  /** Who pushed, as the head's ref write recorded them; null for no one. */
-  readonly by: Repo.Actor | null;
+  /** Who pushed, as the head recorded them, and what set that off. */
+  readonly act: Acts.Told;
 }
 
 /** The most readers one POST /forks/readers asks about (the Tenant's MAX_ROLES_ACCOUNTS). */

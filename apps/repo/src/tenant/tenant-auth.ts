@@ -202,13 +202,12 @@ function rankWithin(
   opts: { readonly public: boolean; readonly direct: boolean },
 ): number {
   if (refusalWithin(access, p, repoId, "metadata", "read") !== null) return 0;
-  let rank = Number.POSITIVE_INFINITY;
-  for (const id of [p.id, ...p.chain])
-    rank = Math.min(
-      rank,
-      ReachSql.rankOn(access.context.sql, repoId, id, opts),
-    );
-  return rank;
+  return ReachSql.chainRankOn(
+    access.context.sql,
+    repoId,
+    [p.id, ...p.chain],
+    opts,
+  );
 }
 
 /**
@@ -287,15 +286,12 @@ function requireRepoRole(
   const p = principalOf(access);
   requireWithin(access, p, repoId, "administration", level);
   if (isOwner(access, p)) return p;
-  let rank = Number.POSITIVE_INFINITY;
-  for (const id of [p.id, ...p.chain])
-    rank = Math.min(
-      rank,
-      ReachSql.rankOn(access.context.sql, repoId, id, {
-        public: true,
-        direct: true,
-      }),
-    );
+  const rank = ReachSql.chainRankOn(
+    access.context.sql,
+    repoId,
+    [p.id, ...p.chain],
+    { public: true, direct: true },
+  );
   if (rank === 0) return notFound();
   if (rank < ReachSql.rankOf(role))
     return forbidden(

@@ -7,7 +7,8 @@ order: 105
 # Connect Claude
 
 You can connect an app such as a Claude chat to githost, so it reads your repositories as you
-(where a program stands, files, history and code) and decides what's asked of you. The app talks to githost's
+(where a program stands, its projects and boards, what's waiting on you) and lets you decide what's
+asked of you. The app talks to githost's
 [MCP server](../api/mcp.md), and you approve it on githost with OAuth, the same kind of "connect your
 account" step you've seen elsewhere. You never paste a token into the app.
 
@@ -47,10 +48,10 @@ cancel it.
   |---|---|
   | `repos` | The repositories you can reach. |
   | `program_status` | Where a program stands: its status, projects, open decisions and the ones asking you. |
-  | `record` | Reads a repository: a file, a directory, history, or the difference between two commits. |
-  | `project`, `board`, `decision` | One project, its board, one decision. |
-  | `search` | Searches code, commits, issues and pull requests. |
-  | `decide` | Decides a decision that asks you ([below](#decide-from-a-chat)). |
+  | `project`, `board` | One project, its board. |
+
+  An app that draws views also shows you a decision to [decide with a tap](#decide-from-a-chat).
+  **Not there yet:** reading a file, searching, and deciding in words. For those, open githost.
 
   So you can ask "where does the field-notes program stand?" or "what's waiting on me?", and the
   app answers from the repository, with links to the pages on githost.
@@ -66,31 +67,18 @@ cancel it.
 ## Decide from a chat
 
 When an agent asks you to choose (a [decision file](../program/decisions.md) whose `for:` names
-you), you can answer in the chat instead of opening githost. Ask the app "what decisions are
-waiting on me?", then tell it your choice.
+you), you can answer in the chat instead of opening githost. It takes an app that can show
+interactive views (MCP Apps), such as Claude. Deciding in words isn't there yet: in any other app, open
+the decision's page on githost.
 
-**In words.** The app calls `decide` with the decision and the option you chose. githost commits
-`decided: <option>` to the file as you, with the message `Decided: <option>` and two lines it
-writes itself:
-
-```
-Decided: hold
-
-Via: claude-chat
-Via-Client: Claude
-```
-
-`Via-Client` is the app's name, as the consent page showed it. The decision's page then shows it
-decided, by you, in that commit.
-
-**With a tap.** An app that can show interactive views (MCP Apps), such as Claude, shows the decision in the
-chat itself. You see whether it's open, whom it asks and who asked, the question, and each option
-as a button, the recommended one marked. Past four options, the recommended one shows with
+Ask the app "what decisions are waiting on me?" and it shows the decision in the chat itself. You see
+whether it's open, whom it asks and who asked, the question, and each option as a button, the recommended one marked. Past four options, the recommended one shows with
 **Other options…**. The reasons, and what each option means, are on the pages after it (‹ ›).
 **Feedback**, **Hand to…** and **Open in githost** open the decision's page on githost.
 
 Tap an option and it's decided: the view says, for example, "hold, committed as you (f41d801)". The
-commit is the same as above, labeled `Via: view`. To change your answer, ask the app to show the
+commit is yours, with the message `Decided: hold` and two lines githost adds: `Via: view`, and
+`Via-Client:` with the app's name. The decision's page then shows it decided, by you, in that commit. To change your answer, ask the app to show the
 decision again and tap another option, or open its page on githost.
 
 The view decides exactly what it showed you. It's good for 15 minutes, for the connection that drew
@@ -106,7 +94,7 @@ view says why:
 
 A decision that doesn't ask you shows its options as a list, with "This one isn't for you to
 decide." If it asks you but you can only read the repository, it says so: ask an admin for write
-access. `decide` refuses both, with the same reasons. [Troubleshooting](troubleshooting.md#the-mcp-server)
+access. The view refuses both, with the same reasons. [Troubleshooting](troubleshooting.md#the-mcp-server)
 has every message.
 
 ## See and end your connections
@@ -124,5 +112,4 @@ the app.
 - [Decisions](../program/decisions.md): how a program asks someone to choose.
 - [Access control](access.md): tokens for git and the API.
 - [Connecting as yourself in the API](../api/mcp.md#connecting-as-yourself-githost-as-an-oauth-authorization-server):
-  discovery, the client's metadata document, tokens, and `/api/user/connections`, for whoever builds
-  a client.
+  discovery, the client's metadata document and tokens, for whoever builds a client.
