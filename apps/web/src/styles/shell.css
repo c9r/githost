@@ -160,6 +160,21 @@
   align-items: baseline;
   gap: var(--space-4);
 }
+/* Phones, signed out, beside a repository's search: no room for Docs, which the foot of every page has. */
+@media (max-width: 25.99rem) {
+  .app-header-inner:has(.search-link) > .sections-out {
+    display: none;
+  }
+}
+/* The narrowest phones: no Docs on any page, and closer together, so the bar stays inside the screen. */
+@media (max-width: 21.99rem) {
+  .sections-out {
+    display: none;
+  }
+  .app-header-tools > .signed-out {
+    gap: var(--space-2);
+  }
+}
 /* The docs' header: the fallback's Sign in alone and the island's Sign in and Get started take the
    same width, right-aligned, so the swap moves nothing (Get started measured 104px, the gap 16). */
 .app-header-tools > .signed-out-reader {
@@ -169,6 +184,7 @@
 .signin-link {
   font-size: var(--text-sm);
   font-weight: var(--fw-medium);
+  white-space: nowrap;
   color: var(--fg-default);
   text-decoration: none;
 }

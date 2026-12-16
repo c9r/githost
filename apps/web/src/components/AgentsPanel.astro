@@ -146,7 +146,7 @@ const QUIET_MS = 90 * 86_400_000;
             </div>
             {target === a && confirm === "revoke" && !a.revoked && (
               <Confirm level={3} id="revoke" title={`Revoke ${a.login}?`} action={back} value="revoke" confirm="Yes, revoke it" cancel={back}>
-                Every token and session of {a.login} ends now, and it can't get new ones until it's restored.{mints && " Any agents it made are revoked with it, each restored on its own."} Its account, grants and history stay.
+                Every token of {a.login} ends now, and it can't get new ones until it's restored. If githost runs it, its session is stopped too, and work it hasn't pushed stays on that computer. Anywhere else, it's cut off from githost but may still be running.{mints && " Any agents it made are revoked with it, each restored on its own."} Its account, grants and history stay.
                 <input slot="fields" type="hidden" name="login" value={a.login} />
               </Confirm>
             )}

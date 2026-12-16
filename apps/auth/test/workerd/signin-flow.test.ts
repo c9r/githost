@@ -209,6 +209,26 @@ describe("signing in with GitHub", () => {
     );
   });
 
+  it("refuses someone new whose email another person signs in with, even where anyone may join", async () => {
+    await seed(
+      "INSERT INTO settings (key, value) VALUES ('join', '\"open\"') " +
+        "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+    );
+    const someone = newcomer();
+    const done = await signIn(
+      new Jar(),
+      fixtureCode(someone.id, someone.login, "mona@example.com"),
+    );
+    expect(done.location).toBe(
+      "/join/refused?" +
+        new URLSearchParams({
+          reason: "email_in_use",
+          provider: "github",
+          as: "mona@example.com",
+        }).toString(),
+    );
+  });
+
   it("refuses someone new whose GitHub account has no verified email, when the instance asks for one", async () => {
     await seed(
       "INSERT INTO settings (key, value) VALUES ('join', '\"open\"'), ('verifiedEmail', 'true') " +

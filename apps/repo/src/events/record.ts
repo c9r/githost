@@ -4,6 +4,7 @@
 // transaction of the write it records, after the write: everything it does is local and
 // synchronous, and delivery is queued.
 import * as CiDispatchOps from "../ci/ci-dispatch-ops.ts";
+import * as CiDefaultOps from "../ci/ci-default-ops.ts";
 import * as NotifyRecord from "../notify/notify-record.ts";
 import * as PushHooksOps from "../pushhooks/pushhooks-ops.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
@@ -36,6 +37,8 @@ function recordEvent(
   );
   // CI triggers on the event as recorded: a push to a branch or tag becomes a pending dispatch.
   CiDispatchOps.record(context, repo.repoId, { ...event, seq }, now);
+  // And what the default branch's workflows listen for besides: schedules, issues and comments.
+  CiDefaultOps.recorded(context, repo, { ...event, seq }, now);
   // Webhooks: a fan-out queued when an active hook subscribes to what it is on GitHub.
   WebhooksOps.recorded(context, seq, event, now);
   // register.ts's `issues` hooks: a reaction queued when one reacts to it.
