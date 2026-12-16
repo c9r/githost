@@ -1,0 +1,306 @@
+//! Clones in an agent's memory that keep only what githost lacks.
+//!
+//! A clone of a repository on githost is mostly history githost already holds: githost's own `.git`
+//! is over 300 MB against under 60 MB of working tree, and the memory (memory.rs) would send it out
+//! at the first save and bring it back at every wake. So for such a clone the memory keeps
+//! everything but `.git/objects`: the working tree as it is (untracked, ignored and uncommitted work
+//! included), the refs, the index, the config. In place of the objects it keeps one pack
+//! ([`UNPUSHED`]): every object any ref reaches (local branches, tags, the stash) that origin's
+//! remote-tracking refs don't, and what the index holds.
+//!
+//! At a wake the clone comes back without objects, and [`wake`] puts them back once a session can
+//! fetch: origin's history into a repository of its own beside the clone (the clone's refs name
+//! objects it doesn't have yet, which a fetch into it would refuse), then the unpushed pack. The
+//! agent's refs, remote-tracking ones included, stay exactly as it left them. Until a clone is whole
+//! again its saved pack is kept as it was.
+//!
+//! Lost at a wake: objects nothing references, and commits only a reflog holds. git's own gc drops
+//! both anyway.
+
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+type Res<T> = Result<T, String>;
+
+/// In `.git`: the objects origin lacks, as a pack.
+pub const UNPUSHED: &str = "githost-unpushed.pack";
+/// In `.git`: the hash of the list of objects in [`UNPUSHED`], so an unchanged list isn't packed
+/// again; and, being saved, what marks a clone kept this way.
+pub const LISTED: &str = "githost-unpushed.list";
+/// In `.git`, during a wake: where origin's history is fetched.
+const WAKING: &str = "githost-waking";
+
+/// git, quietly, in `git_dir`, with `env` added. Its output, or what it said on failing.
+fn git(
+    git_dir: &Path,
+    args: &[&str],
+    env: &[(String, String)],
+    input: Option<&[u8]>,
+) -> Res<Vec<u8>> {
+    let mut c = Command::new("git");
+    c.arg("--git-dir")
+        .arg(git_dir)
+        .args(args)
+        .envs(env.iter().map(|(k, v)| (k, v)))
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = c.spawn().map_err(|e| format!("git: {e}"))?;
+    let writer = input.map(|b| {
+        let b = b.to_vec();
+        let mut stdin = child.stdin.take();
+        std::thread::spawn(move || {
+            if let Some(s) = stdin.as_mut() {
+                let _ = s.write_all(&b);
+            }
+        })
+    });
+    let out = child.wait_with_output().map_err(|e| format!("git: {e}"))?;
+    if let Some(w) = writer {
+        let _ = w.join();
+    }
+    if !out.status.success() {
+        return Err(format!(
+            "git {}: {}",
+            args.first().copied().unwrap_or(""),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(out.stdout)
+}
+
+fn text(b: Vec<u8>) -> String {
+    String::from_utf8_lossy(&b).into_owned()
+}
+
+/// A setting of the clone's own, read from its file: git doesn't take a `.git` without `objects`
+/// for a repository.
+fn config(git_dir: &Path, key: &str) -> String {
+    Command::new("git")
+        .args(["config", "--file"])
+        .arg(git_dir.join("config"))
+        .args(["--get", key])
+        .output()
+        .map(|o| text(o.stdout).trim().to_string())
+        .unwrap_or_default()
+}
+
+/// Whether the folder `git_dir` (a `.git`) is a clone kept without its objects: its origin is at
+/// `from` (githost's address, with its trailing slash), and it isn't a partial clone, whose objects
+/// come and go on demand. A shallow one is: its `shallow` file is kept, and a wake fetches as deep.
+pub fn kept_lean(git_dir: &Path, from: &str) -> bool {
+    if git_dir.file_name().is_none_or(|n| n != ".git") {
+        return false;
+    }
+    config(git_dir, "remote.origin.url").starts_with(from)
+        && config(git_dir, "extensions.partialclone").is_empty()
+        && config(git_dir, "remote.origin.promisor").is_empty()
+}
+
+/// A clone that's waiting for its objects: they weren't kept, and no wake has put them back.
+pub fn waiting(git_dir: &Path) -> bool {
+    git_dir.join(LISTED).is_file() && !git_dir.join("objects").is_dir()
+}
+
+/// Before a save: [`UNPUSHED`] made anew, if what origin lacks changed since. An error (a clone
+/// that's waiting, or that git can't read) leaves the pack that's there, so the save keeps it.
+pub fn pack_unpushed(git_dir: &Path) -> Res<()> {
+    if waiting(git_dir) {
+        return Err("its objects aren't back yet".into());
+    }
+    // Every ref but origin's own, and what the index holds (its tree, which also covers the trees
+    // the index's cache names; or, mid-merge, where no tree can be written, its blobs).
+    let mut tips = String::new();
+    match git(git_dir, &["write-tree"], &[], None) {
+        Ok(tree) => tips.push_str(&text(tree)),
+        Err(_) => {
+            for line in text(git(git_dir, &["ls-files", "--stage"], &[], None)?).lines() {
+                let mut f = line.split_whitespace();
+                // A submodule's commit is the submodule's, not this repository's.
+                if let (Some(mode), Some(id)) = (f.next(), f.next())
+                    && mode != "160000"
+                {
+                    tips.push_str(id);
+                    tips.push('\n');
+                }
+            }
+        }
+    }
+    // Less what origin's branches reach: their commits, and their trees too, which a commit
+    // doesn't exclude from a tree given on its own (the index's).
+    let seen = seen_at_origin(git_dir, &[])?;
+    for id in &seen {
+        tips.push_str(&format!("^{id}\n^{id}^{{tree}}\n"));
+    }
+    let objects = git(
+        git_dir,
+        &["rev-list", "--objects", "--all", "--stdin"],
+        &[],
+        Some(tips.as_bytes()),
+    )?;
+    let mut listed = format!("{:x}\n", Sha256::digest(&objects));
+    // A shallow clone: how deep a wake fetches, the most commits any of origin's branches it saw
+    // has here, so it gets back at least what was here.
+    if git_dir.join("shallow").is_file() {
+        let mut depth = 1;
+        for id in &seen {
+            let n = text(git(git_dir, &["rev-list", "--count", id], &[], None)?);
+            depth = depth.max(n.trim().parse::<u64>().map_err(|e| e.to_string())?);
+        }
+        listed.push_str(&format!("depth {depth}\n"));
+    }
+    let pack = git_dir.join(UNPUSHED);
+    let list = git_dir.join(LISTED);
+    if pack.is_file() && fs::read_to_string(&list).is_ok_and(|l| l == listed) {
+        return Ok(());
+    }
+    let bytes = git(
+        git_dir,
+        &["pack-objects", "--stdout", "-q", "--threads=1"],
+        &[],
+        Some(&objects),
+    )?;
+    let at = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+    let tmp = git_dir.join(format!("{UNPUSHED}.tmp"));
+    fs::write(&tmp, &bytes).map_err(|e| at(&tmp, e))?;
+    fs::rename(&tmp, &pack).map_err(|e| at(&pack, e))?;
+    fs::write(&list, listed).map_err(|e| at(&list, e))
+}
+
+/// The commits of origin's branches as the clone last saw them, each once (origin/HEAD names one
+/// again).
+fn seen_at_origin(git_dir: &Path, env: &[(String, String)]) -> Res<Vec<String>> {
+    let refs = text(git(
+        git_dir,
+        &[
+            "for-each-ref",
+            "--format=%(objectname)",
+            "refs/remotes/origin/",
+        ],
+        env,
+        None,
+    )?);
+    let set: std::collections::BTreeSet<&str> = refs.lines().collect();
+    Ok(set.into_iter().map(String::from).collect())
+}
+
+/// The clones under `root` that are waiting for their objects, by their `.git`. Only folders the
+/// memory keeps are looked in: `known` is every path it restored, relative to `root`.
+pub fn waiting_in<'a>(root: &Path, known: impl Iterator<Item = &'a String>) -> Vec<PathBuf> {
+    let tail = format!(".git/{LISTED}");
+    known
+        .filter_map(|rel| rel.strip_suffix(&tail))
+        .map(|repo| root.join(repo).join(".git"))
+        .filter(|g| waiting(g))
+        .collect()
+}
+
+/// Put a waiting clone's objects back: origin's history up to the commits the clone saw there,
+/// fetched by their ids with `env` (the session's credential), as deep as the clone was if it's
+/// shallow; then the pack of what origin lacked. Whole, or an error saying what's missing, and the
+/// clone left waiting.
+pub fn wake(git_dir: &Path, env: &[(String, String)]) -> Res<()> {
+    let at = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+    let url = config(git_dir, "remote.origin.url");
+    let waking = git_dir.join(WAKING);
+    let _ = fs::remove_dir_all(&waking);
+    // A bare repository of its own: the clone's refs name objects it lacks, and a fetch into it
+    // would refuse them.
+    let init = Command::new("git")
+        .args(["init", "-q", "--bare"])
+        .arg(&waking)
+        .output()
+        .map_err(|e| format!("git init: {e}"))?;
+    if !init.status.success() {
+        return Err(format!(
+            "git init: {}",
+            String::from_utf8_lossy(&init.stderr).trim()
+        ));
+    }
+    let r = (|| {
+        let seen = seen_at_origin(
+            git_dir,
+            &[(
+                "GIT_OBJECT_DIRECTORY".into(),
+                waking.join("objects").display().to_string(),
+            )],
+        )?;
+        if seen.is_empty() {
+            return Ok(());
+        }
+        let depth = fs::read_to_string(git_dir.join(LISTED))
+            .unwrap_or_default()
+            .lines()
+            .find_map(|l| l.strip_prefix("depth ").map(|d| format!("--depth={d}")));
+        let mut args = vec!["fetch", "-q", "--no-tags", "--no-write-fetch-head"];
+        args.extend(depth.as_deref());
+        args.push(&url);
+        args.extend(seen.iter().map(String::as_str));
+        git(&waking, &args, env, None).map(|_| ()).map_err(|e| {
+            format!(
+                "fetching the {} commit(s) it had seen at origin failed (one pushed over and \
+                 gone, or no way to reach origin): {e}",
+                seen.len()
+            )
+        })
+    })();
+    if let Err(e) = r {
+        let _ = fs::remove_dir_all(&waking);
+        return Err(e);
+    }
+    // Origin's objects become the clone's, then what origin lacked joins them.
+    let objects = git_dir.join("objects");
+    let staged = git_dir.join("objects.waking");
+    let _ = fs::remove_dir_all(&staged);
+    fs::rename(waking.join("objects"), &staged).map_err(|e| at(&staged, e))?;
+    let _ = fs::remove_dir_all(&waking);
+    let pack = git_dir.join(UNPUSHED);
+    let whole = (|| {
+        let bytes = fs::read(&pack).map_err(|e| at(&pack, e))?;
+        // Indexed into the staged objects, so the clone has no `objects` (and is still waiting)
+        // until they're whole.
+        let env = [(
+            "GIT_OBJECT_DIRECTORY".to_string(),
+            staged.display().to_string(),
+        )];
+        if !bytes.is_empty() {
+            git(git_dir, &["index-pack", "--stdin"], &env, Some(&bytes))?;
+        }
+        git(
+            git_dir,
+            &["rev-list", "--objects", "--all", "--quiet"],
+            &env,
+            None,
+        )
+        .map_err(|e| format!("its history isn't whole: {e}"))?;
+        Ok::<(), String>(())
+    })();
+    if let Err(e) = whole {
+        let _ = fs::remove_dir_all(&staged);
+        return Err(e);
+    }
+    fs::rename(&staged, &objects).map_err(|e| at(&objects, e))
+}
+
+/// For the agent: a clone still waiting for its objects after a wake tried, why, and where what
+/// origin lacked is kept.
+pub fn still_waiting(git_dir: &Path, why: &str) -> String {
+    let repo = git_dir.parent().unwrap_or(git_dir).display().to_string();
+    let pack = git_dir.join(UNPUSHED).display().to_string();
+    format!(
+        "\n\nYour clone {repo} came back from your saved folder without its history, and git can't \
+         read it yet: {why}. Its files, branches and index are as you left them, and what its origin \
+         lacked (your unpushed commits, stash and staged files) is kept in {pack}. githost tries \
+         again each time you start. To work with it now, clone the repository afresh beside it and run \
+         `git index-pack --stdin < {pack}` in the new clone to bring those objects into it. Leave \
+         {repo} as it is: it's what's saved."
+    )
+}

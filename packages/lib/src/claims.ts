@@ -1587,7 +1587,7 @@ function stoppedRefusal(login: string, stopped: ClaimsStopped): HttpError {
       new Date(stopped.at).toISOString().replace(/\.\d+Z$/, "Z") +
       ". You can read, and save your work to a new branch under ended/" +
       login.toLowerCase() +
-      "/. Everything else waits until you're started again",
+      "/ in a repository you can write to. Everything else waits until you're started again",
   });
 }
 
