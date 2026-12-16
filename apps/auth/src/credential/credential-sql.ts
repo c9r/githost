@@ -125,6 +125,22 @@ function insertToken(
   return Credential.fromRow(row);
 }
 
+/** Record a use of the web session `ref` at `now`, and move its end to `expiresAt`. */
+function slideSession(
+  sql: SqlStorage,
+  ref: Credential.Ref,
+  now: number,
+  expiresAt: number,
+): void {
+  sql.exec(
+    "UPDATE Token SET lastUsedAt = ?, expiresAt = ? WHERE accountId = ? AND tokenId = ? AND kind = 's'",
+    now,
+    expiresAt,
+    ref.accountId,
+    ref.tokenId,
+  );
+}
+
 /** Record a use of `ref` at `now`. */
 function touchToken(
   sql: SqlStorage,
@@ -506,6 +522,7 @@ export {
   insertToken as insert,
   revokeTokensMadeBy,
   touchToken as touch,
+  slideSession as slide,
   countLiveTokens as countLive,
   listTokens as list,
   revokeToken as revoke,
