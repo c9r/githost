@@ -22,10 +22,17 @@ function receiveRefsMessage(
   const { context } = access;
   const now = Date.now();
   context.storage.transactionSync(() => {
-    // An administrator's ask (askExpireKept) moved the pass earlier and queued one for then: the
-    // one queued before it, or a pass's own next, finds the due moved and leaves the work to it.
     const armed = RefsSql.selectKeptExpiryDue(context.sql);
-    if (armed === undefined || armed > now) return;
+    if (armed === undefined) return;
+    if (armed > now) {
+      // Brought forward for an ask that another pass has answered: the next is still owed at its time.
+      QueueSql.ensure(
+        context.sql,
+        { type: "refs/expire-kept" },
+        { priority: Queue.PRIORITY_BACKGROUND, scheduled: armed },
+      );
+      return;
+    }
     const { due, expired, asked } = RefsSql.expireKept(context.sql, now);
     // What only the expired tips reached is unreachable now: reclaim's scan is due, a day after the
     // last at most, or now when an administrator asked. Its own mark, which a scan in flight
@@ -34,7 +41,7 @@ function receiveRefsMessage(
       if (asked) ReclaimOps.askReclaim(context.sql, now);
       else ReclaimOps.noteReclaim(context.sql, now);
     if (due !== null)
-      QueueSql.enqueue(
+      QueueSql.ensure(
         context.sql,
         { type: "refs/expire-kept" },
         {

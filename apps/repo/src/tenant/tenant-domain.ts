@@ -46,7 +46,9 @@ import * as IngestOps from "./ingest/ingest-ops.ts";
 import * as FeedOps from "./feed/feed-ops.ts";
 import * as IngestSql from "./ingest/ingest-sql.ts";
 import * as ReachAskersOps from "./reach/reach-askers-ops.ts";
+import * as ReachKeysOps from "./reach/reach-keys-ops.ts";
 import * as ReachOps from "./reach/reach-ops.ts";
+import type * as Reach from "./reach/reach.ts";
 import * as ReachSql from "./reach/reach-sql.ts";
 import {
   MAX_CHAIN,
@@ -141,6 +143,12 @@ function bulkGrantsOf(v: unknown): BulkAccessBody["grants"] | undefined {
   }
   return out;
 }
+
+const keyQueryOf = (url: URL): Reach.KeyQuery => ({
+  repoId: requiredIntParam(url, "repoId"),
+  accountId: requiredIntParam(url, "accountId"),
+  homeId: requiredIntParam(url, "homeId"),
+});
 
 /** A page of the feed or reviews: at most this many. */
 const PAGE_LIMIT = 100;
@@ -805,6 +813,14 @@ class TenantDomain extends DurableObject<Env> {
       }
       case "GET /reach/grants/:accountId":
         return json(ReachOps.grantOf(context, param(params, "accountId")));
+      case "GET /reach/key-standing":
+        return json(await ReachKeysOps.keyStanding(context, keyQueryOf(url)));
+      case "GET /reach/key-grant": {
+        const q = keyQueryOf(url);
+        return json(
+          ReachKeysOps.keyGrant(context, q.accountId, q.repoId, Date.now()),
+        );
+      }
       case "POST /reach/members/which": {
         if (!isService(access.opened)) TenantAuth.requireInside(access);
         return json(ReachOps.which(context, idsOf(await readObject(request))));

@@ -16,6 +16,7 @@ import migration0008 from "../../migrations/refs/0008-commit-push-ref.sql";
 import migration0009 from "../../migrations/refs/0009-kept-expiry-asked.sql";
 import migration0010 from "../../migrations/refs/0010-kept-removals.sql";
 import migration0011 from "../../migrations/refs/0011-ref-log-replaced.sql";
+import migration0012 from "../../migrations/refs/0012-commit-written-as.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -46,6 +47,12 @@ const refsMigrations: readonly Migration[] = [
   { aspect: "refs", version: 9, name: "kept-expiry-asked", sql: migration0009 },
   { aspect: "refs", version: 10, name: "kept-removals", sql: migration0010 },
   { aspect: "refs", version: 11, name: "ref-log-replaced", sql: migration0011 },
+  {
+    aspect: "refs",
+    version: 12,
+    name: "commit-written-as",
+    sql: migration0012,
+  },
 ];
 
 /** The merge queue's own branches: rebuilt as the queue moves, never anyone's work to restore. */
@@ -182,6 +189,33 @@ function selectFacts(sql: SqlStorage): RefFactsRow {
       "SELECT refs, last_push_ref AS lastPushRef, last_push_agent AS lastPushAgent FROM ref_facts WHERE one = 1",
     )
     .one();
+}
+
+/**
+ * Whether `oid` has been the tip of a branch or a tag here, so a writer limited to some paths may
+ * start at it: what's in it was checked against whoever put it there. `why` not, in a sentence. Two
+ * seeks (ref_log_new, refs_target).
+ */
+function wasTip(
+  sql: SqlStorage,
+  oid: string,
+): { readonly ok: true } | { readonly ok: false; readonly why: string } {
+  const found = sql
+    .exec(
+      "SELECT 1 FROM ref_log WHERE new = ?1 AND (ref GLOB 'refs/heads/*' OR ref GLOB 'refs/tags/*') " +
+        "UNION ALL SELECT 1 FROM refs WHERE COALESCE(peeled, oid) = ?1 LIMIT 1",
+      oid,
+    )
+    .toArray();
+  return found.length > 0
+    ? { ok: true }
+    : {
+        ok: false,
+        why:
+          "Commit " +
+          oid.slice(0, 7) +
+          " hasn't been the tip of a branch or a tag here, so nobody's access to what's in it was checked.",
+      };
 }
 
 /**
@@ -575,10 +609,9 @@ function expireKept(
 
 /**
  * An administrator's expiry: every kept tip kept at or before `before` goes on the next pass, now,
- * not when the window ends, ahead of background work: someone is waiting. Arms the pass at once (one
- * refs/expire-kept now; a later one queued meanwhile finds its due moved and does nothing). Recorded
- * as `by`'s removal (null: a site administrator's) when there's any to take. → how many kept tips
- * there are now.
+ * not when the window ends. Brings the pass forward to now, ahead of background work: someone is
+ * waiting. Recorded as `by`'s removal (null: a site administrator's) when there's any to take. → how
+ * many kept tips there are now.
  */
 function askExpireKept(
   sql: SqlStorage,
@@ -599,7 +632,7 @@ function askExpireKept(
     now,
     before,
   );
-  QueueSql.enqueue(
+  QueueSql.ensure(
     sql,
     { type: "refs/expire-kept" },
     { priority: Queue.PRIORITY_FOREGROUND, scheduled: now },
@@ -730,6 +763,8 @@ export {
   countRefs as count,
   selectFacts,
   applyRefCommands as apply,
+  wasTip,
+  selectPushAct,
   deleteKept,
   keeps,
   insertKeptRemoval,
