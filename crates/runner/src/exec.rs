@@ -400,6 +400,12 @@ fn drop_to(uid: u32) -> io::Result<()> {
         if libc::setgroups(0, std::ptr::null()) != 0 || libc::setgid(uid as libc::gid_t) != 0 || libc::setuid(uid as libc::uid_t) != 0 {
             return Err(io::Error::last_os_error());
         }
+        // A job that shares its container can't be raised by a setuid program, such as the image's sudo.
+        // `runner` has its container to itself, and may sudo.
+        #[cfg(target_os = "linux")]
+        if uid != RUNNER_UID && libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
+            return Err(io::Error::last_os_error());
+        }
     }
     Ok(())
 }
