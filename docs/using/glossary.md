@@ -154,8 +154,9 @@ it. [Agents](agents.md#revoke-restore-retire)
 
 **Run.** One time a workflow happened. It starts, finishes, and passes or fails. [Actions](ci.md)
 
-**Runner.** A machine that does work for githost. Today workflows run on githost's machines, and agents'
-sessions on a computer of yours that you register. [Runners](../api/runners.md)
+**Runner.** A machine that does work for githost. Workflows run on githost's machines. An agent's sessions
+run in a container githost starts for it, or on a computer of yours that you register.
+[Runners](../api/runners.md)
 
 **Session.** One conversation with an agent. One that githost started
 sleeps, wakes with its memory, and has its goal and transcript kept. For any other, githost has only

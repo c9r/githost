@@ -5,6 +5,7 @@ import migration0001 from "../../../migrations/slots/0001-slots.sql";
 import migration0002 from "../../../migrations/slots/0002-leased.sql";
 import migration0003 from "../../../migrations/slots/0003-reach.sql";
 import migration0004 from "../../../migrations/slots/0004-maker-out.sql";
+import migration0005 from "../../../migrations/slots/0005-held.sql";
 import type { Migration } from "@githost/lib/migrate";
 import { scopeTerm } from "../inbox-scope.ts";
 import type * as Inbox from "../inbox.ts";
@@ -17,6 +18,7 @@ const slotsMigrations: readonly Migration[] = [
   { aspect: "slots", version: 2, name: "leased", sql: migration0002 },
   { aspect: "slots", version: 3, name: "reach", sql: migration0003 },
   { aspect: "slots", version: 4, name: "maker-out", sql: migration0004 },
+  { aspect: "slots", version: 5, name: "held", sql: migration0005 },
 ];
 
 /** slots/settle's mark. */
@@ -103,7 +105,7 @@ function upsertSlot(sql: SqlStorage, w: SlotWrite): void {
         "ON CONFLICT (key) DO UPDATE SET repo_id = excluded.repo_id, repo = excluded.repo, subject = excluded.subject, " +
         "reason = excluded.reason, seen_facets = excluded.seen_facets, now_facets = excluded.now_facets, actor = excluded.actor, " +
         "by = excluded.by, watch = excluded.watch, retired_mention_id = excluded.retired_mention_id, admin = excluded.admin, " +
-        "reach = excluded.reach, askers = excluded.askers, first_at = excluded.first_at, due = excluded.due, at = MAX(slots.at, excluded.at), updated_at = excluded.updated_at " +
+        "reach = excluded.reach, askers = excluded.askers, first_at = excluded.first_at, due = excluded.due, held = 0, at = MAX(slots.at, excluded.at), updated_at = excluded.updated_at " +
         "RETURNING key",
       w.key,
       w.repoId,
@@ -152,7 +154,7 @@ function lookSlot(
       "UPDATE slots SET seen_facets = ?, now_facets = ?, updated_at = ?" +
         (open
           ? ""
-          : ", due = NULL, first_at = NULL, by = '[]', watch = NULL, attempts = 0, reach = NULL, askers = '[]'") +
+          : ", due = NULL, first_at = NULL, held = 0, by = '[]', watch = NULL, attempts = 0, reach = NULL, askers = '[]'") +
         " WHERE key = ? RETURNING key",
       JSON.stringify(seen),
       JSON.stringify(now),
@@ -167,7 +169,7 @@ function readSlots(sql: SqlStorage, keys: readonly string[]): void {
   for (const key of keys)
     sql
       .exec(
-        "UPDATE slots SET seen_facets = now_facets, due = NULL, first_at = NULL, by = '[]', watch = NULL, attempts = 0, reach = NULL, askers = '[]' " +
+        "UPDATE slots SET seen_facets = now_facets, due = NULL, first_at = NULL, held = 0, by = '[]', watch = NULL, attempts = 0, reach = NULL, askers = '[]' " +
           "WHERE key = ? RETURNING key",
         key,
       )
@@ -176,19 +178,45 @@ function readSlots(sql: SqlStorage, keys: readonly string[]): void {
 
 type DueRow = {
   readonly key: string;
-  readonly reason: string;
   readonly repo: string | null;
   readonly actor: string | null;
   readonly admin: number;
   readonly attempts: number;
+  readonly reason: string;
+  readonly firstAt: number | null;
 };
 
 /** The slots due by `t`, earliest first, at most `limit`. */
 function dueSlots(sql: SqlStorage, t: number, limit: number): DueRow[] {
   return sql
     .exec<DueRow>(
-      "SELECT key, reason, repo, actor, admin, attempts FROM slots WHERE due IS NOT NULL AND due <= ? ORDER BY due, key LIMIT ?",
+      "SELECT key, repo, actor, admin, attempts, reason, first_at AS firstAt FROM slots WHERE due IS NOT NULL AND due <= ? ORDER BY due, key LIMIT ?",
       t,
+      limit,
+    )
+    .toArray();
+}
+
+type UnheardRow = Pick<
+  SlotRow,
+  | "key"
+  | "repo"
+  | "subject"
+  | "seen"
+  | "now"
+  | "actor"
+  | "by"
+  | "retiredMentionId"
+  | "reach"
+> & { readonly repoId: number | null };
+
+/** The slots holding something not yet heard, settled or not, oldest first, at most `limit`. */
+function unheardSlots(sql: SqlStorage, limit: number): UnheardRow[] {
+  return sql
+    .exec<UnheardRow>(
+      "SELECT key, repo_id AS repoId, repo, subject, seen_facets AS seen, now_facets AS now, actor, by, " +
+        "retired_mention_id AS retiredMentionId, reach FROM slots " +
+        "WHERE seen_facets != now_facets ORDER BY at, key LIMIT ?",
       limit,
     )
     .toArray();
@@ -226,8 +254,33 @@ function retrySlot(sql: SqlStorage, key: string, due: number): void {
     .toArray();
 }
 
+/** The account can't read it yet: asked again at `due`. */
+function holdSlot(sql: SqlStorage, key: string, due: number): void {
+  sql
+    .exec(
+      "UPDATE slots SET due = ?, held = 1 WHERE key = ? RETURNING key",
+      due,
+      key,
+    )
+    .toArray();
+}
+
+/** How many slots but `key` are held, and how many of them in its repository (the caller bounds them). */
+function countHeld(
+  sql: SqlStorage,
+  key: string,
+): { readonly all: number; readonly here: number } {
+  return sql
+    .exec<{ all: number; here: number }>(
+      "SELECT COUNT(*) AS 'all', COUNT(CASE WHEN h.repo_id = s.repo_id THEN 1 END) AS here " +
+        "FROM slots h INDEXED BY slots_held, slots s WHERE h.held = 1 AND s.key = ? AND h.key != s.key",
+      key,
+    )
+    .one();
+}
+
 const SETTLED =
-  "due = NULL, first_at = NULL, watch = NULL, attempts = 0, updated_at = ?";
+  "due = NULL, first_at = NULL, held = 0, watch = NULL, attempts = 0, updated_at = ?";
 
 /** Fired to nothing: no change, no ring, nothing for the channel. */
 function settleNothing(sql: SqlStorage, key: string, t: number): void {
@@ -523,18 +576,28 @@ function oldestIdle(sql: SqlStorage): number | null {
   );
 }
 
-export type { AckedRow, DueRow, Held, ReadyRow, SlotRow, SlotWrite };
+export type {
+  AckedRow,
+  DueRow,
+  Held,
+  ReadyRow,
+  SlotRow,
+  SlotWrite,
+  UnheardRow,
+};
 export {
   oldestIdle,
   pruneSlots as prune,
   SETTLE_MARK,
   ackSlots as ack,
+  countHeld,
   countReady,
   dropRepoSlots as dropRepo,
   dropAskers,
   dropSlot as drop,
   dueSlots as due,
   heardSlot as heard,
+  holdSlot as hold,
   heardSoFar,
   heldOf,
   leaseSlot as lease,
@@ -551,6 +614,7 @@ export {
   settleRing,
   setMakerOut,
   slotsMigrations as migrations,
+  unheardSlots as unheard,
   updateSeen,
   upsertSlot as upsert,
   waitingSlots as waiting,

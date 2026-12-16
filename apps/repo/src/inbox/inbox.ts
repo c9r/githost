@@ -4,6 +4,8 @@
 // gateway's (apps/gateway/src/events/inbox.ts, slots.ts, emit.ts), keyed by account and
 // repository ids instead of logins. A front shows names by resolving the ids in one directory read.
 
+import type { Principal as ClaimsPrincipal } from "@githost/lib/claims";
+import type { StandIn } from "@githost/directory/read";
 import type { DomainStub } from "@githost/lib/domain-fetch";
 import type { Role } from "../repo/actions.ts";
 
@@ -14,6 +16,8 @@ interface InboxRef {
 
 interface InboxVal extends InboxRef {
   readonly createdAt: number;
+  /** When its agent was retired: what's addressed to it goes to who stands in for it (heir-ops.ts). */
+  readonly retiredAt: number | null;
 }
 
 function inboxObjectName(ref: InboxRef): string {
@@ -200,7 +204,7 @@ interface Delivery {
   readonly reason: Reason | null;
   readonly involved: Involved | null;
   readonly actor: ActorRef | null;
-  /** A mention of this retired agent, delivered to its nearest active ancestor. */
+  /** Meant for this retired agent, and delivered to its nearest active ancestor. */
   readonly retiredMentionId: number | null;
   readonly watch: WatchMatch | null;
   readonly state: SlotState | null;
@@ -208,6 +212,11 @@ interface Delivery {
   readonly look: boolean;
   /** The recipient reads the repository as a site administrator. */
   readonly admin: boolean;
+  /**
+   * A message's sender may wake the recipient; false for one who may write only because they share a
+   * repository: waking spends the recipient's owner's money, and that's for its own side to do.
+   */
+  readonly wakes?: boolean | undefined;
   /** How the comment that mentions the recipient asked to be heard; absent or null: no choice. */
   readonly reach?: ReachChoice | null | undefined;
   readonly at: number;
@@ -277,6 +286,8 @@ interface ThreadsQuery {
   readonly cursor: string | null;
   /** 1–100. */
   readonly limit: number;
+  /** Threads to pass over first; 0 when absent. */
+  readonly skip?: number | undefined;
 }
 
 /** Where a thread is: in a repository, or the account's own (no repository). */
@@ -569,6 +580,8 @@ interface PageQuery {
   readonly cursor: string | null;
   /** 1–100. */
   readonly limit: number;
+  /** Items to pass over first; 0 when absent. */
+  readonly skip?: number | undefined;
 }
 
 interface DecisionsQuery extends PageQuery {
@@ -612,6 +625,33 @@ interface MessageBody {
 
 interface MessageAnswer {
   readonly messageId: string;
+  /** Who has it, where the recipient is a retired agent; absent when the recipient does. */
+  readonly to?: StandIn;
+}
+
+/** Who sends a message, as their credential says. */
+type Sender = Pick<
+  ClaimsPrincipal,
+  "kind" | "id" | "login" | "owner" | "chain"
+>;
+
+/** `POST /forwarded/deliveries`: what was addressed to a retired agent, for who stands in for it. */
+interface ForwardedDeliveries {
+  readonly deliveries: readonly Delivery[];
+}
+
+/** `POST /forwarded/message`: a message sent to `meantFor`, a retired agent. */
+interface ForwardedMessage {
+  readonly sender: Sender;
+  readonly message: MessageBody;
+  readonly meantFor: number;
+  /** Its id, when it was already delivered to `meantFor`: heard once, however often it's sent. */
+  readonly id: string | null;
+}
+
+/** `PUT /retired`. */
+interface RetiredBody {
+  readonly at: number;
 }
 
 export type {
@@ -621,6 +661,10 @@ export type {
   MarkAnswer,
   MessageBody,
   MessageAnswer,
+  Sender,
+  ForwardedDeliveries,
+  ForwardedMessage,
+  RetiredBody,
   InboxDomainAccess as DomainAccess,
   PageQuery,
   DecisionsQuery,

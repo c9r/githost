@@ -375,6 +375,7 @@ export function deletedReposQuery(
   ownerId: number,
   before: DeletedCursor | undefined,
   limit: number,
+  skip = 0,
 ): Query<DeletedRepoRow[]> {
   const at = before?.at ?? Number.MAX_SAFE_INTEGER;
   const id = before?.id ?? Number.MAX_SAFE_INTEGER;
@@ -383,8 +384,8 @@ export function deletedReposQuery(
       "SELECT r.id, r.owner_id, r.name, r.created_at, r.at, r.deleted_by, a.login AS deleted_by_login " +
       "FROM repos r LEFT JOIN accounts a ON a.id = r.deleted_by " +
       "WHERE r.owner_id = ? AND r.state = 'deleted' AND (r.at < ? OR (r.at = ? AND r.id < ?)) " +
-      "ORDER BY r.at DESC, r.id DESC LIMIT ?",
-    params: [ownerId, at, at, id, Math.min(limit, MAX_LOOKUP) + 1],
+      "ORDER BY r.at DESC, r.id DESC LIMIT ? OFFSET ?",
+    params: [ownerId, at, at, id, Math.min(limit, MAX_LOOKUP) + 1, skip],
   };
 }
 
@@ -400,9 +401,10 @@ export async function deletedRepos(
   ownerId: number,
   before: DeletedCursor | undefined,
   limit: number,
+  skip = 0,
 ): Promise<DeletedPage> {
   const n = Math.min(limit, MAX_LOOKUP);
-  const rows = await query(r, deletedReposQuery(ownerId, before, n));
+  const rows = await query(r, deletedReposQuery(ownerId, before, n, skip));
   const items = rows.slice(0, n).map((x) => ({
     id: x.id,
     ownerId: x.owner_id,
@@ -579,7 +581,7 @@ export async function agentNamed(
 
 /** Where a message's two ends stand in the directory (messageEnds). */
 export interface MessageEnds {
-  /** The recipient's root: a person's is its own id, a live agent's its owner's. */
+  /** The recipient's root: a person's is its own id, an agent's its owner's. */
   readonly root: number;
   /** Whether the recipient's root, and the sender's owner, are organizations. */
   readonly rootIsOrg: boolean;
@@ -588,8 +590,8 @@ export interface MessageEnds {
 
 /**
  * Whom a message may reach: the account's root, and which of it and the sender's owner (null for a
- * person) are organizations. Undefined for an organization, a revoked or retired agent, or no such
- * account. One query.
+ * person) are organizations. Undefined for an organization, a revoked agent, or no such account. A
+ * retired agent has its root still: its Inbox passes a message on. One query.
  */
 export async function messageEnds(
   r: Reads,
@@ -613,7 +615,7 @@ export async function messageEnds(
       isOrg("?") +
       " AS senderOwnerIsOrg FROM " +
       (isAgentId(id)
-        ? "agents a WHERE a.id = ? AND a.revoked = 0 AND a.retired_at IS NULL"
+        ? "agents a WHERE a.id = ? AND (a.revoked = 0 OR a.retired_at IS NOT NULL)"
         : "accounts a WHERE a.id = ? AND a.type = 'User'"),
     params: [senderOwner, id],
   });
@@ -833,13 +835,118 @@ export async function namedByIdsWithRepos(
 }
 
 /**
+ * The furthest standIns climbs: past the longest chain a seal carries, as each step leaves a retired
+ * or revoked agent behind.
+ */
+const MAX_CLIMB = 64;
+
+/** Who made the agent `g`, an agent or a person; null when the directory doesn't say. */
+const MAKER =
+  // Before the directory kept makers, a person's agent was its owner's; an organization made none.
+  "COALESCE(g.maker_id, (SELECT o.id FROM accounts o WHERE o.id = g.owner_id AND o.type = 'User'))";
+
+/** Who stands in for a retired agent: an agent (`login` is `owner/name`) or a person. */
+export interface StandIn {
+  readonly id: number;
+  readonly login: string;
+}
+
+/**
+ * Who stands in for each of `ids` that's a retired agent: its nearest ancestor that's neither
+ * retired nor revoked, up through who made it, to the person its chain starts from. A live agent, a
+ * person, and an agent no one stands in for are left out. One query, however long the chains. It
+ * says who made an agent, so its answer is for the host's own use, or for someone who may see that.
+ */
+export async function standIns(
+  r: Reads,
+  ids: readonly number[],
+): Promise<Map<number, StandIn>> {
+  const owned = [...new Set(ids)].filter(isAgentId);
+  if (owned.length === 0) return new Map();
+  const rows = await query<{ id: number; heir: number; login: string }>(r, {
+    sql:
+      "WITH RECURSIVE up (id, at, depth) AS (" +
+      "SELECT g.id, " +
+      MAKER +
+      ", 1 FROM agents g WHERE g.id IN (SELECT value FROM json_each(?1)) AND g.retired_at IS NOT NULL " +
+      "UNION ALL SELECT up.id, " +
+      MAKER +
+      ", up.depth + 1 FROM up JOIN agents g ON g.id = up.at " +
+      "WHERE (g.retired_at IS NOT NULL OR g.revoked = 1) AND up.depth < ?2) " +
+      "SELECT up.id, up.at AS heir, COALESCE((SELECT a.login FROM accounts a WHERE a.id = up.at), " +
+      "(SELECT o.login || '/' || g.name FROM agents g JOIN accounts o ON o.id = g.owner_id WHERE g.id = up.at)) AS login " +
+      "FROM up WHERE " +
+      "EXISTS (SELECT 1 FROM agents g WHERE g.id = up.at AND g.retired_at IS NULL AND g.revoked = 0) OR " +
+      "EXISTS (SELECT 1 FROM accounts a WHERE a.id = up.at AND a.type = 'User' AND a.retired_at IS NULL AND a.revoked = 0)",
+    params: [JSON.stringify(capped(owned)), MAX_CLIMB],
+  });
+  return new Map(rows.map((x) => [x.id, { id: x.heir, login: x.login }]));
+}
+
+/** Who sent a message (messageSender): `chain` is only the person an agent's chain starts from. */
+export interface MessageSender {
+  readonly kind: "user" | "agent";
+  readonly id: number;
+  readonly login: string;
+  readonly owner: number | null;
+  readonly chain: readonly number[];
+}
+
+/**
+ * Where a message's sender stands now, for asking again whom it may reach: its login, its owner, and
+ * the person its chain starts from, whoever in between has been retired or revoked. Null for an
+ * organization, or no such account. One query.
+ */
+export async function messageSender(
+  r: Reads,
+  id: number,
+): Promise<MessageSender | null> {
+  if (!isAgentId(id)) {
+    const [person] = await query<{ login: string }>(r, {
+      sql: "SELECT login FROM accounts WHERE id = ? AND type = 'User'",
+      params: [id],
+    });
+    return person === undefined
+      ? null
+      : { kind: "user", id, login: person.login, owner: null, chain: [] };
+  }
+  const [row] = await query<{
+    login: string;
+    owner: number;
+    top: number | null;
+  }>(r, {
+    sql:
+      "WITH RECURSIVE up (at, depth) AS (SELECT " +
+      MAKER +
+      ", 1 FROM agents g WHERE g.id = ?1 UNION ALL SELECT " +
+      MAKER +
+      ", up.depth + 1 FROM up JOIN agents g ON g.id = up.at WHERE up.depth < ?2) " +
+      "SELECT o.login || '/' || g.name AS login, g.owner_id AS owner, " +
+      "(SELECT up.at FROM up JOIN accounts a ON a.id = up.at AND a.type = 'User') AS top " +
+      "FROM agents g JOIN accounts o ON o.id = g.owner_id WHERE g.id = ?1",
+    params: [id, MAX_CLIMB],
+  });
+  return row === undefined
+    ? null
+    : {
+        kind: "agent",
+        id,
+        login: row.login,
+        owner: row.owner,
+        chain: row.top === null ? [] : [row.top],
+      };
+}
+
+/**
  * Owned agents by `owner/name` login, any case: one query, for display (a mention's link). The
  * owner goes by its login or an old one; an agent's current name only. Retired agents are left
- * out: a new mention names a live agent. Resolving a name for anything but display goes to the
- * owner's object, which is the authority.
+ * out, unless they're asked for too: what's addressed to one goes to who stands in for it, which
+ * its Inbox settles. Resolving a name for anything but display goes to the owner's object, which is
+ * the authority.
  */
 export function agentsByLoginsQuery(
   logins: readonly string[],
+  which: "live" | "retired-too" = "live",
 ): Query<(AgentRow & { asked: string })[]> {
   const pairs = capped(logins).flatMap((l) => {
     const slash = l.indexOf("/");
@@ -855,7 +962,8 @@ export function agentsByLoginsQuery(
       "JOIN accounts a ON a.id = coalesce(" +
       "(SELECT id FROM accounts WHERE login_lc = p.value ->> 0), " +
       "(SELECT account_id FROM owner_redirects WHERE login_lc = p.value ->> 0)) " +
-      "JOIN agents g ON g.owner_id = a.id AND g.name_lc = p.value ->> 1 AND g.retired_at IS NULL",
+      "JOIN agents g ON g.owner_id = a.id AND g.name_lc = p.value ->> 1" +
+      (which === "live" ? " AND g.retired_at IS NULL" : ""),
     params: [JSON.stringify(pairs)],
   };
 }
@@ -864,9 +972,10 @@ export function agentsByLoginsQuery(
 export async function agentsByLogins(
   r: Reads,
   logins: readonly string[],
+  which: "live" | "retired-too" = "live",
 ): Promise<Map<string, DirectoryAgent>> {
   if (logins.length === 0) return new Map();
-  const rows = await query(r, agentsByLoginsQuery([...new Set(logins)]));
+  const rows = await query(r, agentsByLoginsQuery([...new Set(logins)], which));
   return new Map(rows.map((x) => [x.asked, agent(x)]));
 }
 
@@ -951,6 +1060,8 @@ export interface WriteNames {
   readonly accounts: Map<string, DirectoryAccount>;
   /** Owned agents (`owner/name`), keyed by the login asked, lowercased. */
   readonly agents: Map<string, DirectoryAgent>;
+  /** Retired ones, apart: a mention of one reaches who stands in for it; nothing else names one. */
+  readonly retired: Map<string, DirectoryAgent>;
 }
 
 /**
@@ -968,13 +1079,20 @@ export async function repoAndLogins(
   const [found, people, owned] = await batch(r, [
     repoByNameQuery(owner, name),
     accountsByLoginsQuery(unique),
-    agentsByLoginsQuery(unique),
+    agentsByLoginsQuery(unique, "retired-too"),
   ] as const);
   const row = found[0];
+  const named = (retired: boolean): Map<string, DirectoryAgent> =>
+    new Map(
+      owned
+        .filter((x) => (x.retired_at !== null) === retired)
+        .map((x) => [x.asked, agent(x)]),
+    );
   return {
     repo: row === undefined ? undefined : repo(row),
     accounts: new Map(people.map((x) => [x.asked, account(x)])),
-    agents: new Map(owned.map((x) => [x.asked, agent(x)])),
+    agents: named(false),
+    retired: named(true),
   };
 }
 

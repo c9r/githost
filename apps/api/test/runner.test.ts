@@ -325,6 +325,33 @@ describe("the runner protocol's calls", () => {
     expect(w.sent.at(-1)?.path).toBe("/transcripts/s-1?start=7&final=true");
   });
 
+  it("says where its sessions find MCP, a host apart from the API's", async () => {
+    const w = fakeWorld({
+      account: account(),
+      runnerQueue: () => ({
+        status: 200,
+        body: {
+          runner: {
+            runnerId: RUNNER,
+            ownerId: OWNER,
+            ownerType: "User",
+            name: "box",
+            kind: "local",
+            capacity: 2,
+          },
+          sessions: [],
+          openJobs: 0,
+        },
+      }),
+    });
+    const r = await call(w, "GET", "/api/runner", { auth: AUTH });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({
+      mcp_url: "http://mcp.localhost:7800/mcp",
+      open_jobs: 0,
+    });
+  });
+
   it("answers 404 for a path or method the protocol doesn't serve", async () => {
     const w = fakeWorld({ account: account() });
     for (const [m, p] of [

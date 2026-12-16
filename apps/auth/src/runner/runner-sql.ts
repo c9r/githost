@@ -1,18 +1,21 @@
-// The runner aspect's DO SQL (migrations/runner/0001-initial.sql), at an owner's object: its
-// runners, each with its credential's hash, and where its agents' live sessions run. Every
-// statement reads by a key or an index and touches at most MAX_RUNNERS live runners.
+// The runner aspect's DO SQL (migrations/runner/), at an owner's object: its computers, each with its
+// credential's hash, its agents' containers, one each, and where its agents' live sessions run. Every
+// statement reads by a key or an index and touches at most MAX_RUNNERS live runners: the lists and
+// counts are of computers, since there's a container for every agent that has run in one.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/runner/0001-initial.sql";
+import migration0002 from "../../migrations/runner/0002-container.sql";
 import * as Runner from "./runner.ts";
 
 /** The runner aspect's migrations, spread into the Domain's list. Append only. */
 const runnerMigrations: readonly Migration[] = [
   { aspect: "runner", version: 1, name: "initial", sql: migration0001 },
+  { aspect: "runner", version: 2, name: "container", sql: migration0002 },
 ];
 
 const RUNNER_COLUMNS =
-  "accountId, id, name, kind, capacity, hash, createdBy, createdAt, lastUsedAt, revokedAt";
+  "accountId, id, name, kind, capacity, hash, agentId, createdBy, createdAt, lastUsedAt, revokedAt";
 const PLACEMENT_COLUMNS = "accountId, agentId, runnerId, since";
 
 function selectRunner(
@@ -45,13 +48,31 @@ function selectRunnerByHash(
   return row === undefined ? undefined : Runner.fromRow(row);
 }
 
-/** The owner's runners not removed, by name. */
+/** An agent's container, if it has had one. */
+function selectRunnerByAgent(
+  sql: SqlStorage,
+  accountId: number,
+  agentId: number,
+): Runner.Val | undefined {
+  const row = sql
+    .exec<Runner.Row>(
+      "SELECT " +
+        RUNNER_COLUMNS +
+        " FROM Runner WHERE accountId = ? AND agentId = ?",
+      accountId,
+      agentId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : Runner.fromRow(row);
+}
+
+/** The owner's computers not removed, by name. */
 function listLiveRunners(sql: SqlStorage, accountId: number): Runner.Val[] {
   return sql
     .exec<Runner.Row>(
       "SELECT " +
         RUNNER_COLUMNS +
-        " FROM Runner WHERE accountId = ? AND revokedAt IS NULL ORDER BY name, id LIMIT ?",
+        " FROM Runner WHERE accountId = ? AND kind = 'local' AND revokedAt IS NULL ORDER BY name, id LIMIT ?",
       accountId,
       Runner.MAX_RUNNERS,
     )
@@ -59,11 +80,11 @@ function listLiveRunners(sql: SqlStorage, accountId: number): Runner.Val[] {
     .map(Runner.fromRow);
 }
 
-/** How many runners the owner has not removed. */
+/** How many computers the owner has not removed. */
 function countLiveRunners(sql: SqlStorage, accountId: number): number {
   return sql
     .exec<{ n: number }>(
-      "SELECT count(*) AS n FROM Runner WHERE accountId = ? AND revokedAt IS NULL",
+      "SELECT count(*) AS n FROM Runner WHERE accountId = ? AND kind = 'local' AND revokedAt IS NULL",
       accountId,
     )
     .one().n;
@@ -77,7 +98,7 @@ function insertRunner(
     .exec<Runner.Row>(
       "INSERT INTO Runner (" +
         RUNNER_COLUMNS +
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
         RUNNER_COLUMNS,
       params.accountId,
       params.id,
@@ -85,6 +106,7 @@ function insertRunner(
       params.kind,
       params.capacity,
       params.hash,
+      params.agentId,
       params.createdBy,
       params.createdAt ?? Date.now(),
       params.lastUsedAt ?? null,
@@ -148,14 +170,14 @@ function touchRunner(
   return row === undefined ? undefined : Runner.fromRow(row);
 }
 
-/** The owner's live runners, each with how many of its agents have a live session on it. */
+/** The owner's computers not removed, each with how many of its agents have a live session on it. */
 function selectRunnerLoads(sql: SqlStorage, accountId: number): Runner.Load[] {
   return sql
     .exec<Runner.Row & { live: number }>(
       "SELECT " +
         RUNNER_COLUMNS +
         ", (SELECT count(*) FROM RunnerPlacement p WHERE p.accountId = Runner.accountId " +
-        "AND p.runnerId = Runner.id) AS live FROM Runner WHERE accountId = ? AND revokedAt IS NULL " +
+        "AND p.runnerId = Runner.id) AS live FROM Runner WHERE accountId = ? AND kind = 'local' AND revokedAt IS NULL " +
         "LIMIT ?",
       accountId,
       Runner.MAX_RUNNERS,
@@ -204,6 +226,7 @@ export {
   runnerMigrations as migrations,
   selectRunner as select,
   selectRunnerByHash as selectByHash,
+  selectRunnerByAgent as selectByAgent,
   listLiveRunners as listLive,
   countLiveRunners as countLive,
   insertRunner as insert,
