@@ -959,16 +959,55 @@ describe("reclaim", () => {
         objects: 4,
         bytes: 400,
         deduplicated: 0,
-        kept: null,
+        kept:
+          first.kept === undefined
+            ? null
+            : { key: first.kept, objects: 2, bytes: 50 },
         extras: [],
       },
     });
     await inRepo(9202, (c) => {
-      expect(PacksSql.select(c.sql).map((p) => p.key)).toEqual([
+      const list = PacksSql.select(c.sql);
+      expect(list.map((p) => p.key)).toEqual([
         keys[0],
         first.key,
+        ...(first.kept === undefined ? [] : [first.kept]),
       ]);
       expect(garbage(c.sql)).toEqual([pick]);
+      // What was set apart is marked until a scan finds no visible root reaches into it: a ref
+      // that came to while the rewrite ran (a kept tip restored, a branch at its parent) would.
+      if (first.kept === undefined)
+        throw new Error("a rewrite that keeps apart");
+      expect(list.at(-1)).toMatchObject({ hidden: true, stray: ["unknown"] });
+    });
+  });
+
+  it("marks a hidden pack a visible root reaches into at a scan, and clears it only once none does", async () => {
+    const keys = await repository(9290, 2, []);
+    const [p0, p1] = keys;
+    if (p0 === undefined || p1 === undefined) throw new Error("two packs");
+    const row = (live: number, hidden: number) => ({
+      key: p1,
+      bytes: 1000,
+      live,
+      hidden,
+      unreachable: 0,
+      duplicates: 0,
+    });
+    const visible = { ...row(1000, 0), key: p0 };
+    await inRepo(9290, (c) => {
+      c.sql.exec("UPDATE packs SET hidden = 1 WHERE key = ?", p1);
+      const stray = () => PacksSql.select(c.sql).map((p) => p.stray ?? null);
+      // Listed unmarked, yet a visible root reaches 400 bytes of it: marked, even by a scan that
+      // may clear marks, so a fetch's grant lists the hidden packs again.
+      PacksSql.replaceLive(c.sql, [visible, row(1000, 600)], 1, true);
+      expect(stray()).toEqual([null, ["unknown"]]);
+      // Still reached: it stays.
+      PacksSql.replaceLive(c.sql, [visible, row(1000, 600)], 2, true);
+      expect(stray()).toEqual([null, ["unknown"]]);
+      // Only kept roots reach it now: the mark clears.
+      PacksSql.replaceLive(c.sql, [visible, row(1000, 1000)], 3, true);
+      expect(stray()).toEqual([null, null]);
     });
   });
 
