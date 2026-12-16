@@ -5313,7 +5313,12 @@ describe("the feed and reviews, as a reader sees them", () => {
       },
     ]);
     expect(await listed()).toEqual([1, 1]);
-    const grant = { refs: null, paths: null, expiresAt: null };
+    const grant = {
+      refs: null,
+      paths: null,
+      expiresAt: null,
+      makesRepos: false,
+    };
     // As auth tells it: nothing allowed while revoked, and its own grant again on a restore.
     await tell(4, { ...grant, scopes: {}, repos: [] });
     expect(await listed()).toEqual([0, 0]);
@@ -8798,6 +8803,7 @@ describe("a person's agent in their organization, on its own seal", () => {
         refs: null,
         paths: null,
         expiresAt: null,
+        makesRepos: false,
       }),
     ]);
     expect([
@@ -8840,13 +8846,15 @@ describe("a person's agent in their organization, on its own seal", () => {
 describe("roles given on agents: write", () => {
   beforeEach(buildWorld);
 
-  const LIMITS: Reach.AgentGrant = {
+  /** The token's limits: a grant's, but for makesRepos, which a token's are not given. */
+  const TOKEN_LIMITS: Omit<Reach.AgentGrant, "makesRepos"> = {
     scopes: { contents: "write", metadata: "read" },
     repos: [REPOS.orgRepo],
     refs: null,
     paths: null,
     expiresAt: null,
   };
+  const LIMITS: Reach.AgentGrant = { ...TOKEN_LIMITS, makesRepos: false };
 
   /** The person's token that manages org's agents, changed as the test needs. */
   async function managing(
@@ -8858,7 +8866,7 @@ describe("roles given on agents: write", () => {
       key: TEST_KEYS.authPrivate,
       sub: {
         ...principal(who),
-        token: { id: "t-enroll", ...LIMITS, agentsOrg: A.org, ...change },
+        token: { id: "t-enroll", ...TOKEN_LIMITS, agentsOrg: A.org, ...change },
         credential: { kind: "token", id: "t-enroll", expiresAt: null },
       },
     });

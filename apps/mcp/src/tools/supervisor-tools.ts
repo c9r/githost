@@ -57,7 +57,7 @@ const AGENT = {
 const GRANT = {
   type: "object",
   description:
-    'Make it first, with this grant, within your own: `{"permissions": {"contents": "write", …}, "repositories": ["owner/name", …] | "all", "refs"?, "paths"?, "expires_at"?, "budget_usd"?}`. `budget_usd` is what it may spend, out of your own headroom; when you have a budget, it needs one. Leave `grant` out to start an agent that exists.',
+    'Make it first, with this grant, within your own: `{"permissions": {"contents": "write", …}, "repositories": ["owner/name", …] | "all", "refs"?, "paths"?, "expires_at"?, "budget_usd"?, "make_repositories"?}`. `budget_usd` is what it may spend, out of your own headroom; when you have a budget, it needs one. Leave `grant` out to start an agent that exists.',
   properties: {
     permissions: {
       type: "object",
@@ -87,6 +87,11 @@ const GRANT = {
       description: "When it ends, ISO 8601. Default: never.",
     },
     budget_usd: { type: "number", exclusiveMinimum: 0 },
+    make_repositories: {
+      type: "boolean",
+      description:
+        "Whether it may make repositories under its owner, and reach each it makes besides those named. You can give it only if you may make them yourself. Default: false.",
+    },
   },
   required: ["permissions", "repositories"],
   additionalProperties: false,

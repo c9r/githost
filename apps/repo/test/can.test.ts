@@ -119,6 +119,7 @@ const grant = (over: Partial<Reach.AgentGrant> = {}): Reach.AgentGrant => ({
   refs: null,
   paths: null,
   expiresAt: null,
+  makesRepos: false,
   ...over,
 });
 

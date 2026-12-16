@@ -11,6 +11,7 @@ import {
   MAX_NORMALIZED_PATTERN,
   MAX_PATH,
 } from "@githost/lib/claims";
+import { tokenMakesRepos } from "@githost/lib/grant";
 import { HttpError } from "@githost/lib/http-error";
 import { isInt, isObject, isStr } from "../tenant-parse.ts";
 import type * as Reach from "./reach.ts";
@@ -30,10 +31,13 @@ function scopesOf(
   return out;
 }
 
-function reposOf(v: unknown): readonly number[] | "all" | undefined {
+function reposOf(
+  v: unknown,
+  most: number,
+): readonly number[] | "all" | undefined {
   if (v === "all") return "all";
   return Array.isArray(v) &&
-    v.length <= MAX_GRANT_REPOS &&
+    v.length <= most &&
     v.every((id) => isInt(id) && id > 0)
     ? v
     : undefined;
@@ -55,25 +59,43 @@ function listOf(
 
 /**
  * A grant from JSON: the grant, null for an unrestricted agent, or undefined when `v` is neither.
+ * `stored`: this home's own row, whose list holds the repositories the agent made besides what
+ * auth sent, so it isn't held to MAX_GRANT_REPOS.
  */
-function grantOf(v: unknown): Reach.AgentGrant | null | undefined {
+function grantOf(
+  v: unknown,
+  stored = false,
+): Reach.AgentGrant | null | undefined {
   if (v === null) return null;
   if (!isObject(v)) return undefined;
   const scopes = scopesOf(v.scopes);
-  const repos = reposOf(v.repos);
+  const repos = reposOf(
+    v.repos,
+    stored ? Number.MAX_SAFE_INTEGER : MAX_GRANT_REPOS,
+  );
   const refs = listOf(v.refs, MAX_GRANT_REFS, MAX_NORMALIZED_PATTERN);
   const paths = listOf(v.paths, MAX_GRANT_PATHS, MAX_PATH);
   const expiresAt =
     v.expiresAt === null || isInt(v.expiresAt) ? v.expiresAt : undefined;
+  // Left out by an auth from before it was a choice: what such a grant could do then.
+  const makesRepos =
+    v.makesRepos === undefined
+      ? repos !== undefined &&
+        scopes !== undefined &&
+        tokenMakesRepos({ repos, scopes })
+      : typeof v.makesRepos === "boolean"
+        ? v.makesRepos
+        : undefined;
   if (
     scopes === undefined ||
     repos === undefined ||
     refs === undefined ||
     paths === undefined ||
-    expiresAt === undefined
+    expiresAt === undefined ||
+    makesRepos === undefined
   )
     return undefined;
-  return { scopes, repos, refs, paths, expiresAt };
+  return { scopes, repos, refs, paths, expiresAt, makesRepos };
 }
 
 /**
@@ -104,7 +126,7 @@ function storedGrant(
   } catch {
     return undefined;
   }
-  return v === null ? undefined : grantOf(v);
+  return v === null ? undefined : grantOf(v, true);
 }
 
 /**
