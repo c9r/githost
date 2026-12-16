@@ -2,7 +2,7 @@
 // object its id names, on the engine's own claim, and refused before any call for anyone else. What the
 // object answers is repo's (apps/repo/test/keys-domain.test.ts).
 import { describe, expect, it } from "vitest";
-import { dispatchSeal, fakeWorld, jobKeySeal, keyUseSeal } from "./fakes.ts";
+import { fakeWorld, jobKeySeal, keyUseSeal, reportSeal } from "./fakes.ts";
 import { call } from "./http.ts";
 
 const PATH = "/api/runner/keys/use";
@@ -59,9 +59,7 @@ describe("the engine's question about a key", () => {
       ).status;
     const engine = "Bearer " + (await keyUseSeal(77));
     expect(await status(undefined)).toBe(401);
-    expect(await status("Bearer " + (await dispatchSeal(501, "d-1")))).toBe(
-      403,
-    );
+    expect(await status("Bearer " + (await reportSeal(501, 7)))).toBe(403);
     expect(
       await status("Bearer " + (await keyUseSeal(77, { iss: "repo" }))),
     ).toBe(403);
@@ -140,7 +138,6 @@ describe("the keys an agent may use, as its container starts", () => {
     const auth = "Bearer " + (await keyUseSeal(77));
     expect((await call(w, "GET", LIST, {})).status).toBe(401);
     for (const other of [
-      await dispatchSeal(501, "d-1"),
       await keyUseSeal(77, { iss: "repo" }),
       await keyUseSeal(77, { purpose: "packs" }),
     ])

@@ -13,7 +13,7 @@ import type {
   RefsRequest,
   RepoName,
 } from "../packs/packs.ts";
-import type { PathScope } from "../repo/path-gate.ts";
+import type { PathNeeds, PathScope } from "../repo/path-gate.ts";
 import { parseVerdict } from "../pushhooks/pushhooks-messages.ts";
 import type {
   ProposeOptions,
@@ -157,11 +157,26 @@ function refReports(v: unknown, name: string): RefReport[] {
   );
 }
 
+/** A limit's permission (path-gate.ts PathNeeds), so a refusal after the pack still names it. */
+function needs(v: unknown, at: string): PathNeeds {
+  if (!isRecord(v)) return contract(at + " must be an object");
+  const code = v.code;
+  if (code !== "token_limit" && code !== "agent_grant")
+    return contract(at + ".code must be token_limit or agent_grant");
+  return {
+    accepted: str(v.accepted, at + ".accepted"),
+    permission: str(v.permission, at + ".permission"),
+    hint: str(v.hint, at + ".hint"),
+    code,
+  };
+}
+
 function scopes(v: unknown): PathScope[] {
   return list(v, "scopes", (s, at) => ({
     source: str(s.source, at + ".source"),
     paths: strings(s.paths, at + ".paths"),
     ...(s.except === true ? { except: true } : {}),
+    ...(s.needs === undefined ? {} : { needs: needs(s.needs, at + ".needs") }),
   }));
 }
 

@@ -1851,6 +1851,7 @@ const ciCheck = (
   workflowName: "CI",
   runEvent: "push",
   summaryBytes: null,
+  waitsFor: null,
   createdAt: now - 4 * H,
   updatedAt: now - 4 * H,
   ...over,
@@ -4427,6 +4428,19 @@ const TENANTS: Record<
       return json({
         repos: [{ repoId: 10, tenantId: 101, role: "admin", effective: true }],
         next: null,
+      });
+    // What stopping builder-1 put down, at its home: a pull request in atlas, one in a repository
+    // nobody here can name, and a CI run (only asked while it's stopped).
+    if (method === "GET" && url.pathname === `/stops/${String(BUILDER)}`)
+      return json({
+        done: false,
+        merging: 2,
+        pulls: [
+          { repoId: 7, number: 3, title: "Fold diacritics in lookups" },
+          { repoId: 99_999, number: 8, title: "A title nobody here reads" },
+        ],
+        running: 1,
+        runs: [{ repoId: 7, runId: 23, name: "ship" }],
       });
     if (method === "GET" && url.pathname === "/views/repos")
       return url.searchParams.get("accountId") !== String(BUILDER)

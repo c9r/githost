@@ -2,7 +2,9 @@
 /**
  * The agent's session at a glance, in its profile card (ProfileLayout's `aside`), so every tab of
  * the agent's page answers "is it working, asleep or stuck" first, and offers what to do about it:
- * Stop… and Renew… while a session is live, Wake while it sleeps, Start a session when none is.
+ * Stop and Renew… while a session is live, Wake while it sleeps, Start a session when none is. Stop
+ * asks nothing, since Start it again undoes it, and holds with no session too: an agent working
+ * outside githost can't change anything on it once stopped.
  * Unreachable (running, but nothing takes its deliveries) says what that usually means.
  *
  * @example <SessionCard agent="builder-7" compact={c} live={s} runner="studio" canAct />
@@ -10,7 +12,7 @@
 import Button from "../Button.astro";
 import StateLabel from "../StateLabel.astro";
 import Time from "../Time.astro";
-import { issuePath, sessionPath, sessionsPath } from "../../lib/format";
+import { agentPath, issuePath, sessionPath, sessionsPath } from "../../lib/format";
 import { issueFilePath } from "../../lib/record";
 import { budgetWords, goalWords, usageWords, usd, type AgentSession, type Budget, type Compact, type Usage } from "../../lib/sessions";
 
@@ -32,8 +34,10 @@ interface Props {
   canFund?: boolean | undefined;
   /** The agent is revoked: no session can start until it's restored, at `restore` (its owner's Settings › Agents). */
   revoked?: { restore: string | null } | null | undefined;
+  /** Someone stopped it: the page's stop panel says so, and offers Start it again. */
+  halted?: boolean | undefined;
 }
-const { agent, compact, live, runner, canAct, starting = false, usage = null, budget = null, canFund = false, revoked = null } = Astro.props;
+const { agent, compact, live, runner, canAct, starting = false, usage = null, budget = null, canFund = false, revoked = null, halted = false } = Astro.props;
 const none = compact.state === "none" || live === undefined;
 // Out of budget is the agent's, seen through its live session: the cause a supervisor acts on.
 const exhausted = budget?.exhausted === true && !none && compact.state !== "stopping";
@@ -74,19 +78,21 @@ const words = budget !== null ? budgetWords(budget) : { spent: "", rest: "", ove
       <div class="sc-meter" aria-hidden="true"><span style={`--spent: ${Math.min(1, budget.budget > 0 ? (budget.spent + budget.allotted) / budget.budget : 1)}`} class:list={{ out: exhausted || words.over }}></span></div>
     </div>
   )}
-  {((canAct && !(none && (revoked !== null || starting))) || (canFund && limited)) && (
+  {((canAct && !(none && (revoked !== null || starting || halted))) || (canFund && limited)) && (
     <div class="sc-acts">
       {canFund && limited && <Button size="sm" variant={exhausted ? "primary" : "default"} href={`${sessionsPath(agent, { fund: "1" })}#fund`}>Fund…</Button>}
-      {!canAct ? null : none ? revoked !== null || starting ? null : (
+      {!canAct ? null : none ? revoked !== null || starting || halted ? null : (
         <Button size="sm" href={sessionsPath(agent, { start: "1" })}>Start a session…</Button>
       ) : (
         <>
           {state === "asleep" && live && (
             <form method="post" action={sessionsPath(agent)}><input type="hidden" name="session" value={live.id} /><Button size="sm" type="submit" name="action" value="wake">Wake</Button></form>
           )}
-          {state !== "stopping" && <Button size="sm" href={sessionsPath(agent, { confirm: "renew" })}>Renew…</Button>}
-          {state !== "stopping" && <Button size="sm" variant="outline-danger" href={sessionsPath(agent, { confirm: "stop" })}>Stop…</Button>}
+          {state !== "stopping" && !halted && <Button size="sm" href={sessionsPath(agent, { confirm: "renew" })}>Renew…</Button>}
         </>
+      )}
+      {canAct && revoked === null && !halted && state !== "stopping" && (
+        <form method="post" action={agentPath(agent)}><Button size="sm" variant="outline-danger" type="submit" name="action" value="stop">Stop</Button></form>
       )}
     </div>
   )}

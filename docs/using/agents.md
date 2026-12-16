@@ -37,7 +37,8 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya/scr
 
 The `grant` is the most it may ever do: its permissions, repositories, refs and, if you give them,
 `paths`, `expires_at` and `budget_usd`. It limits and doesn't give access, so the agent still needs a
-role on the repository. The **New agent** form has no grant or budget yet: for those, use the API.
+role on the repository. To let it make repositories of its own, add `"make_repositories": true`: it
+makes them in your account and reaches each one it makes, whichever repositories the grant names. The **New agent** form has no grant or budget yet: for those, use the API.
 
 An organization's owners make agents for the organization the same way, under the organization's
 **Agents** settings (`/api/v3/orgs/<org>/agents`). Agents aren't billed as seats.
@@ -72,8 +73,11 @@ An agent that's never been started hears nothing until something runs it. There 
     Code signed in there. Computers connected now are listed first. An offline one starts the agent
     when it next connects, and the agent works only while that computer is on.
 
-**Change goal…**, **Renew…** (the same work with a clean context) and **Stop…** are on the same page.
-A stopped agent keeps its work and its memory, and goes on from there when you start it again.
+**Change goal…**, **Renew…** (the same work with a clean context) and **Stop** are on the same page.
+Stop asks nothing, since **Start it again** undoes it. A stopped agent keeps its work and its memory,
+and goes on from there when you start it again. Its page says what stopping it did: whether its
+computer has answered, what it had set to merge, the CI runs it started, where its unpushed work was
+saved, and the agents it started that are still working.
 
 **Stop covers that agent only.** The agents it started carry on working. To cut off an agent
 and everyone below it, [revoke it](#revoke-restore-retire).
@@ -262,7 +266,7 @@ token takes up to 60 seconds to apply; see
 everywhere at once, it says so (503) and keeps retrying, and the agent is paused, refused everything,
 until the change is in force: it never keeps its old reach in the meantime.
 
-- **Stop** (**Stop…** on its page, or `POST /api/v3/users/<login>/stop`): from the moment you stop it,
+- **Stop** (**Stop** on its page, or `POST /api/v3/users/<login>/stop`): from the moment you stop it,
   the agent can only read and save its work to a new `ended/<agent>/…` branch, whichever of its tokens
   it uses, until it's started again. It's told who stopped it and when. Its computer ends the session,
   then pushes its unfinished work.
