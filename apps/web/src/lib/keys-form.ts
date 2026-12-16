@@ -1,6 +1,7 @@
 // The Keys pages' forms, read and put into words: where a key may go as someone types it, and what's
 // wrong beside the field it's about. Pure, so it's tested without a Worker. The key itself is read here
 // and goes to repo; it's never in what a form is filled with again (KeyTyped has no place for one).
+import { refusedName } from "@githost/lib/key-names";
 import * as KeyPlace from "@githost/lib/key-place";
 import { formText } from "./form.ts";
 
@@ -239,11 +240,16 @@ export function readKey(form: FormData): { key: string } | { problem: string } {
 }
 
 export function nameProblem(name: string): string | undefined {
-  if (/^[A-Za-z_][A-Za-z0-9_]{0,254}$/.test(name))
-    return /^github_/i.test(name)
-      ? "Names that start with GITHUB_ are taken."
-      : undefined;
-  return "Use letters, digits and underscores, and don’t start with a digit.";
+  if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name))
+    return name.length > 128
+      ? "A name has at most 128 characters."
+      : "Use letters, digits and underscores, and don’t start with a digit.";
+  if (/^github_/i.test(name)) return "Names that start with GITHUB_ are taken.";
+  // The one list repo refuses too (a key's name is a variable in an agent's container).
+  const refused = refusedName(name);
+  return refused === null
+    ? undefined
+    : `${refused.charAt(0).toUpperCase()}${refused.slice(1).replace(/'/g, "’")}.`;
 }
 
 /** The end of a day someone chose (YYYY-MM-DD, UTC as the pages say dates); null for none chosen. */
