@@ -176,6 +176,9 @@ const UNANSWERED: usize = 6;
 
 const UNSAVED: &str = "saving the agent's memory failed";
 
+/// The file in a session's folder where its plugin notes what githost hasn't counted (`settle_uncounted`).
+const UNCOUNTED: &str = "uncounted.json";
+
 /// How long a container's last save is tried for. githost ends a container that won't go about this
 /// long after it has no work (apps/engine container-life.ts).
 const LAST_SAVE: Duration = Duration::from_secs(8 * 60);
@@ -758,10 +761,7 @@ impl Runner {
     // ---- launching ----
 
     fn files(&self, s: &Session) -> Res<(PathBuf, PathBuf)> {
-        let dir = self
-            .home
-            .join("sessions")
-            .join(s.files_of.as_deref().unwrap_or(&s.session));
+        let dir = self.files_dir(s);
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let exe = quote(&self.exe.display().to_string());
         let addr = self.helper_addr();
@@ -775,6 +775,11 @@ impl Runner {
             ("GITHOST_URL", host.to_string()),
             ("GITHOST_AGENT", s.agent.login.clone()),
             ("GITHOST_SESSION", s.nonce.clone()),
+            // Where the plugin notes what githost hasn't counted (`settle_uncounted`).
+            (
+                "GITHOST_UNCOUNTED",
+                dir.join(UNCOUNTED).display().to_string(),
+            ),
             // Git asks the runner for the agent's credential on githost, and only there. The
             // empty helper first clears every helper configured before it (system, global, the
             // repository's), so nothing else, like the person's keychain, answers for githost.
@@ -1604,6 +1609,10 @@ impl Runner {
                 "error": format!("session {session} of {} is still running: {e}", s.agent.login),
             }));
         }
+        let uncounted = match &token {
+            Ok(t) => self.settle_uncounted(&s, &t.token),
+            Err(e) => json!({ "error": format!("no token to report with: {e}") }),
+        };
         // What it started while it was being ended: the first sweep had already looked.
         swept.extend(sweep::sweep(
             &s.nonce,
@@ -1669,7 +1678,64 @@ impl Runner {
             let _ = std::fs::remove_dir_all(self.home.join("sessions").join(dir));
             let _ = std::fs::remove_dir_all(self.home.join("tmp").join(dir));
         }
-        Ok(json!({ "ok": true, "kept": kept, "swept": swept }))
+        Ok(json!({ "ok": true, "kept": kept, "swept": swept, "uncounted": uncounted }))
+    }
+
+    /// Report what the session's plugin noted and githost never counted, once the session is gone.
+    /// The plugin reports its use in batches, from inside the session: one ended from outside (a
+    /// stop, a retire) or that died takes its last turns with it, and a retired agent has no next
+    /// session to send them. So the plugin notes, after each model request, everything not yet
+    /// counted, under the turn ids it would send (`GITHOST_UNCOUNTED`), and the runner sends that
+    /// here, with the session's own token. githost counts a turn once, so a turn the plugin did
+    /// send counts once. A note for another session (a resumed one's, which shares its folder) is
+    /// left alone: that token can't report it, and that session's own end sent it.
+    fn settle_uncounted(&self, s: &Session, token: &str) -> serde_json::Value {
+        let path = self.files_dir(s).join(UNCOUNTED);
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return json!({ "reports": 0 });
+        };
+        #[derive(serde::Deserialize)]
+        struct Note {
+            session: String,
+            reports: Vec<Vec<serde_json::Value>>,
+        }
+        let note: Note = match serde_json::from_str(&text) {
+            Ok(n) => n,
+            Err(e) => return json!({ "error": format!("{}: {e}", path.display()) }),
+        };
+        if note.session != s.session {
+            return json!({ "reports": 0, "other": note.session });
+        }
+        let reports: Vec<_> = note.reports.into_iter().filter(|r| !r.is_empty()).collect();
+        let client = Client::new(self.cfg.host(), token);
+        for (i, r) in reports.iter().enumerate() {
+            if let Err(e) = client.usage(&s.session, r) {
+                let w = format!(
+                    "session {} of {}: {} of {} reports of its uncounted use not sent: {e}",
+                    s.session,
+                    s.agent.login,
+                    reports.len() - i,
+                    reports.len()
+                );
+                record(&self.home, json!({ "warning": w }));
+                return json!({ "reports": i, "error": e });
+            }
+        }
+        let _ = std::fs::remove_file(&path);
+        if !reports.is_empty() {
+            record(
+                &self.home,
+                json!({ "session": s.session, "agent": s.agent.login, "uncounted_reports": reports.len() }),
+            );
+        }
+        json!({ "reports": reports.len() })
+    }
+
+    /// The session's own folder under the runner's home: its settings, and its plugin's notes.
+    fn files_dir(&self, s: &Session) -> PathBuf {
+        self.home
+            .join("sessions")
+            .join(s.files_of.as_deref().unwrap_or(&s.session))
     }
 
     /// Is the session's process gone, after `claude stop` answered `stopped`? One still there is
@@ -1770,6 +1836,10 @@ impl Runner {
                     || unheard_at.is_some_and(|at| at + BEGIN_LISTED_SECS > listed_at);
                 if s.state == "running" && !alive && !launching {
                     let swept = sweep::sweep(&s.nonce, &s.workdir, &[], Duration::from_secs(5));
+                    // Put to sleep, or died: what its plugin couldn't report goes now.
+                    if let Ok(t) = self.token_for(&s.session) {
+                        self.settle_uncounted(&s, &t.token);
+                    }
                     self.upload_transcript(&s, false);
                     // Before its state changes: the container ends when nothing runs and githost
                     // has been told so.

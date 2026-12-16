@@ -38,6 +38,8 @@ import {
   render,
   renderMessage,
   keeper,
+  journaler,
+  type Uncounted,
   resend,
   Nudge,
   STRETCH_MS,
@@ -104,6 +106,8 @@ class Session {
 function host(stub: Stub, session: Session, logs: string[] = []): Host {
   let n = 0;
   return {
+    // Nothing here names a journal (GITHOST_UNCOUNTED), so nothing is written.
+    fs: { write: async () => undefined, rename: async () => undefined },
     mcp: {
       async call(server, tool, args) {
         assert.equal(server, "githost");
@@ -1301,6 +1305,109 @@ void describe("metering", () => {
     assert.equal(counted.length, 1);
   });
 
+  void test("stopped from outside before it reported: the runner sends the journal, and every request counts once", async () => {
+    // githost as report_usage is: each turn id counted once, the first time it comes.
+    const counted = new Map<string, Turn>();
+    const githost = async (_session: string, turns: Turn[]) => {
+      for (const t of turns) if (!counted.has(t.turn)) counted.set(t.turn, t);
+      return undefined;
+    };
+    const notes: { session: string; turns: readonly Turn[] }[] = [];
+    const last = () => notes.at(-1);
+    // The report already out when the stop came never answers.
+    let cut = false;
+    const m = new Meter(
+      async (session, turns) => {
+        if (cut) return await new Promise<never>(() => undefined);
+        return await githost(session, turns);
+      },
+      () => "s1",
+      undefined,
+      undefined,
+      undefined,
+      (session, turns) => {
+        notes.push({ session, turns });
+      },
+    );
+    await m.started();
+    m.add(used("claude-opus-5-5"), undefined);
+    m.add(used("claude-opus-5-5"), undefined);
+    await m.flush();
+    // Reported mid-turn: nothing left to note.
+    assert.deepEqual(last()?.turns, []);
+    m.add(used("claude-opus-5-5"), undefined);
+    m.add(used("claude-haiku-5-5"), undefined);
+    // Noted after each request, under the id the turn will be sent with.
+    assert.equal(last()?.session, "s1");
+    assert.equal(last()?.turns.length, 1);
+    const open = last()?.turns[0]?.turn;
+    cut = true;
+    void m.flush();
+    // The stop comes now: the plugin's last report is lost, and what it noted is all there is.
+    assert.equal(last()?.turns[0]?.turn, open);
+    // The runner, once the session is gone, sends the journal; and a copy of a report that did
+    // land, sent again, counts once.
+    for (const t of last()?.turns ?? []) await githost("s1", [t]);
+    await githost("s1", [...counted.values()]);
+    const requests = [...counted.values()]
+      .flatMap((t) => t.usage)
+      .reduce((sum, u) => sum + u.input_tokens, 0);
+    assert.equal(requests, 4);
+  });
+
+  void test("the journal is written whole, beside the file and moved in, the newest note winning", async () => {
+    const files = new Map<string, string>();
+    const writes: string[] = [];
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const $ = {
+      fs: {
+        write: async (path: string, data: string) => {
+          writes.push(path);
+          if (writes.length === 1) await gate;
+          files.set(path, data);
+        },
+        rename: async (from: string, to: string) => {
+          const data = files.get(from);
+          assert.notEqual(data, undefined);
+          files.delete(from);
+          files.set(to, data ?? "");
+        },
+      },
+    };
+    const at = new Date("2026-12-16T09:00:00Z");
+    const { journal, settled } = journaler($, "/s/uncounted.json", () => at);
+    const turn = (id: string): Turn => ({
+      turn: id,
+      state: "working",
+      at: at.toISOString(),
+      usage: [used("claude-opus-5-5")],
+    });
+    journal("s1", [turn("a")]);
+    // While the first is being written, two more: only the newest is written after it.
+    journal("s1", [turn("a"), turn("b")]);
+    journal(
+      "s1",
+      Array.from({ length: MAX_TURNS + 3 }, (_, i) => turn(`t${i}`)),
+    );
+    release?.();
+    await settled();
+    assert.deepEqual(writes, [
+      "/s/uncounted.json.part",
+      "/s/uncounted.json.part",
+    ]);
+    assert.deepEqual([...files.keys()], ["/s/uncounted.json"]);
+    const note = JSON.parse(files.get("/s/uncounted.json") ?? "") as Uncounted;
+    assert.equal(note.session, "s1");
+    // Cut into reports githost takes whole.
+    assert.deepEqual(
+      note.reports.map((r) => r.length),
+      [MAX_TURNS, 3],
+    );
+  });
+
   void test("once githost counts a session's turns, its copy on disk goes", async () => {
     const store = memoryStore();
     let down = true;
@@ -1770,6 +1877,8 @@ void describe("in Claude Code", () => {
       const said: string[] = [];
       const ticks: (() => unknown)[] = [];
       const h: Host = {
+        // Nothing here names a journal (GITHOST_UNCOUNTED), so nothing is written.
+        fs: { write: async () => undefined, rename: async () => undefined },
         mcp: {
           call: (_server, tool) =>
             silent.has(tool)

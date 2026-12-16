@@ -225,6 +225,16 @@ impl Client {
             .map(|_| ())
     }
 
+    /// One report of a session's turns, as its plugin sends them (`POST /api/v3/user/sessions/:id/usage`),
+    /// on a client holding that session's own token. githost counts each turn once.
+    pub fn usage(&self, session: &str, turns: &[serde_json::Value]) -> Res<()> {
+        self.post(
+            &format!("/api/v3/user/sessions/{session}/usage"),
+            &serde_json::json!({ "turns": turns }),
+        )
+        .map(|_| ())
+    }
+
     pub fn report(&self, body: &serde_json::Value) -> Res<ReportAnswer> {
         let v = self.post("/api/runner/report", body)?;
         Ok(serde_json::from_value(v).unwrap_or_default())
