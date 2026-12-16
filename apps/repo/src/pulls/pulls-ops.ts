@@ -1048,11 +1048,12 @@ function requestReviewers(
  * A review decision changed hands (the decisions aspect, in its transaction), or a retired agent's
  * request was handed back (agent-work's handBack, which names it as `handedFrom`): the request moves
  * from `from` to `to`, each kept in the timeline as the request's removal and its new request. `to`
- * null: it's only taken off (one can't be asked to review one's own pull request).
+ * null, or `acting` null (githost itself, for one who may not be asked here): it's only taken off
+ * (one can't be asked to review one's own pull request).
  */
 function swapReviewer(
   access: Repo.ContextAccess,
-  acting: Issues.Acting,
+  acting: Issues.Acting | null,
   number: number,
   from: Repo.AccountId,
   to: Repo.AccountId | null,
@@ -1065,14 +1066,8 @@ function swapReviewer(
   const removed = PullsSql.deleteReviewer(sql, number, "account", from);
   const added =
     to !== null &&
-    PullsSql.insertReviewer(
-      sql,
-      number,
-      "account",
-      to,
-      requester(acting),
-      now,
-    );
+    acting !== null &&
+    PullsSql.insertReviewer(sql, number, "account", to, acting.act, now);
   if (removed)
     happened(
       access,

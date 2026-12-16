@@ -724,7 +724,7 @@ describe("retiring an agent", () => {
     const handBack = {
       agentId: lead.id,
       ownerId: person,
-      to: { accountId: person, ownerId: null },
+      to: { accountId: person, ownerId: null, chain: [] },
     };
     expect(await visits(21)).toEqual([handBack, handBack]);
     expect(await visits(22)).toEqual([handBack, handBack]);

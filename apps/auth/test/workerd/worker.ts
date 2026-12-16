@@ -259,7 +259,11 @@ class FakeRepoDomainBase extends DurableObject<Env> {
     if (request.method === "POST" && url.pathname === "/hand-back") {
       const left = (await this.ctx.storage.get<number>("work")) ?? 1;
       await this.ctx.storage.put("work", Math.max(left - 1, 0));
-      return Response.json({ handed: left > 0 ? 1 : 0, more: left > 1 });
+      return Response.json({
+        handed: left > 0 ? 1 : 0,
+        unreached: 0,
+        more: left > 1,
+      });
     }
     // A repository's transfer: the row, as Repo answers it (the fake keeps no row).
     if (request.method === "POST" && url.pathname === "/transfer")

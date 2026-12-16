@@ -453,12 +453,16 @@ function parseHandBack(body: unknown): AgentWork.HandBackBody {
   const to = body["to"];
   if (!isRecord(to)) return contract("to must be {accountId, ownerId}");
   const toOwner = to["ownerId"];
+  const chain = to["chain"];
+  if (!Array.isArray(chain) || chain.length > 64)
+    return contract("to.chain must be the creator's chain of account ids");
   return {
     agentId: int(body["agentId"], "agentId"),
     ownerId: int(body["ownerId"], "ownerId"),
     to: {
       accountId: int(to["accountId"], "to.accountId"),
       ownerId: toOwner === null ? null : int(toOwner, "to.ownerId"),
+      chain: chain.map((id: unknown) => int(id, "to.chain")),
     },
   };
 }

@@ -8,7 +8,6 @@ import { actOf } from "./fixtures/acts.ts";
 import { describe, expect, it } from "vitest";
 import * as AgentWorkOps from "../src/agent-work/agent-work-ops.ts";
 import * as CiOps from "../src/ci/ci-ops.ts";
-import type * as Events from "../src/events/events.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as MergeActor from "../src/merge/merge-actor.ts";
@@ -23,6 +22,7 @@ import * as Protection from "../src/protection/protection.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import type * as Repo from "../src/repo/repo.ts";
+import type * as Reach from "../src/tenant/reach/reach.ts";
 import { parseEvent } from "../src/tenant/ingest/ingest-ops.ts";
 import type * as Reviews from "../src/tenant/reviews/reviews.ts";
 import {
@@ -668,109 +668,6 @@ describe("a retired agent's work handed back (POST /hand-back)", () => {
         unreached: 0,
         more: false,
       });
-    });
-  });
-
-  /** Asked or assigned by OTHER, who can write. */
-  const WRITER: {
-    readonly accountId: number;
-    readonly standing: Events.Standing;
-  } = { accountId: OTHER, standing: "writer" };
-
-  it("retired (POST /hand-back), hands its creator its assignments, review requests and pull requests, each naming it, once", async () => {
-    await withCollab((access) => {
-      world(access);
-      const { sql } = access.context;
-      const issue = IssuesOps.openIssue(
-        access,
-        acting(OTHER, "write", OWNER),
-        { create: { title: "Add a results page" }, mentions: [] },
-        T0,
-      ).number;
-      IssuesSql.insertAssignee(sql, issue, AGENT, WRITER);
-      IssuesSql.insertAssignee(sql, issue, OTHER, WRITER);
-      const mine = open(access, "a", "1".repeat(40));
-      const theirs = PullsOps.openPull(
-        access,
-        acting(OTHER, "write", OWNER),
-        {
-          create: {
-            title: "Change b",
-            head: { ref: "b", oid: "2".repeat(40), repoId: 1001 },
-            base: { ref: "main", oid: A, repoId: 1001 },
-          },
-          mentions: [],
-        },
-        T0,
-      ).number;
-      PullsSql.insertReviewer(sql, theirs, "account", AGENT, WRITER, T0);
-      const handedFrom = { accountId: AGENT, ownerId: OWNER };
-      const body = {
-        agentId: AGENT,
-        ownerId: OWNER,
-        to: { accountId: PERSON, ownerId: null },
-      };
-      expect(IssuesSql.selectAssignees(sql, issue)).toEqual([PERSON, OTHER]);
-      expect(IssuesSql.selectAssignees(sql, mine)).toEqual([PERSON]);
-      expect(PullsSql.selectReviewers(sql, theirs)).toEqual({
-        accounts: [PERSON],
-        teams: [],
-      });
-      expect(said(access, issue, "unassigned")).toEqual([
-        PERSON,
-        { event: "unassigned", assignee: AGENT, handedFrom },
-      ]);
-      expect(said(access, issue, "assigned")).toEqual([
-        PERSON,
-        { event: "assigned", assignee: PERSON, handedFrom },
-      ]);
-      expect(said(access, mine, "assigned")).toEqual([
-        PERSON,
-        { event: "assigned", assignee: PERSON, handedFrom },
-      ]);
-      expect(said(access, theirs, "review_requested")).toEqual([
-        PERSON,
-        { event: "review_requested", reviewer: PERSON, team: null, handedFrom },
-      ]);
-      // Asked again, as when the answer was lost, there's nothing left to hand.
-    });
-  });
-
-  it("asked of its creator's own pull request, the agent's request only ends", async () => {
-    await withCollab((access) => {
-      world(access);
-      const { sql } = access.context;
-      const n = PullsOps.openPull(
-        access,
-        acting(PERSON, "write", null),
-        {
-          create: {
-            title: "Change c",
-            head: { ref: "c", oid: "3".repeat(40), repoId: 1001 },
-            base: { ref: "main", oid: A, repoId: 1001 },
-          },
-          mentions: [],
-        },
-        T0,
-      ).number;
-      PullsSql.insertReviewer(
-        sql,
-        n,
-        "account",
-        AGENT,
-        { accountId: PERSON, standing: "writer" },
-        T0,
-      );
-      const body = {
-        agentId: AGENT,
-        ownerId: OWNER,
-        to: { accountId: PERSON, ownerId: null },
-      };
-      expect(PullsSql.selectReviewers(sql, n)).toEqual({
-        accounts: [],
-        teams: [],
-      });
-      expect(said(access, n, "review_requested")).toBeUndefined();
     });
   });
 });

@@ -1033,8 +1033,8 @@ async function handPage(
  * that names the agent on each event; what's handed isn't found again, so a repeat hands only what's
  * left. The cursor moves past the page only when every repository on it is done (none says more,
  * or it refused for good); undefined after a failure, so the page is read again. Its creator is `to`:
- * an agent shares this agent's owner, and the timeline names a person by itself. A person's role in
- * each repository reaches the agent's (the chain caps it), and so does an agent creator's.
+ * an agent shares this agent's owner, and the timeline names a person by itself. Each Repo judges the
+ * creator's own role there and only takes the agent off where the creator may not be assigned.
  */
 async function workPage(
   context: Account.Context,
@@ -1043,7 +1043,11 @@ async function workPage(
   cursor: string | null,
   rid: string,
 ): Promise<
-  | { readonly done: boolean; readonly next: string | null; readonly handed: number }
+  | {
+      readonly done: boolean;
+      readonly next: string | null;
+      readonly handed: number;
+    }
   | undefined
 > {
   const { env, entity } = context;
@@ -1051,17 +1055,31 @@ async function workPage(
     const page = await InboxClient.openWork(
       {
         InboxDomain: env.InboxDomain,
-        token: await claimFor(context, "involved", "repo", entity.accountId, rid),
+        token: await claimFor(
+          context,
+          "involved",
+          "repo",
+          entity.accountId,
+          rid,
+        ),
       },
       { accountId: entity.accountId },
       { cursor, limit: WORK_PAGE },
     );
     const repoIds = [...new Set(page.items.map((i) => i.repoId))];
-    const token = await claimFor(context, "retire", "repo", entity.accountId, rid);
-    // The chain runs creator first up to the person at its root: longer than one, the creator is an agent.
+    const token = await claimFor(
+      context,
+      "retire",
+      "repo",
+      entity.accountId,
+      rid,
+    );
+    // The chain runs creator first up to the person at its root: longer than one, the creator is an
+    // agent, whose own chain is the rest. Repo judges its role there with it.
     const to = {
       accountId: tree.creatorId,
       ownerId: tree.chain.length > 1 ? ownerId : null,
+      chain: tree.chain.slice(1),
     };
     const visits = await Promise.all(
       repoIds.map(async (repoId) => {

@@ -69,9 +69,9 @@ const REPO_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/hand-back",
     accepts: [service(["auth"], "retire")],
-    subrequests: 0,
+    subrequests: 1,
     summary:
-      "auth's retire saga, for a retired agent ({agentId, ownerId, to: {accountId, ownerId}}): its assignments, review requests and its open pull requests go to `to`, its creator, at most 25 of each, each event naming the agent (handedFrom). {handed, more}: visit again while more.",
+      "auth's retire saga, for a retired agent ({agentId, ownerId, to: {accountId, ownerId, chain}}): its assignments, review requests and its open pull requests go to `to`, its creator, at most 25 of each, each event naming the agent (handedFrom), done with the role the Tenant gives `to` here (1). Where `to` may not be assigned here, the agent is only taken off. {handed, unreached, more}: visit again while more.",
   },
   {
     aspect: "repo",
