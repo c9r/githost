@@ -107,6 +107,11 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
    * a second and a half after `began`, counted from the story's `first` minute. */
   const into = (began: number, first: number) => (m: number) =>
     new Date(began + (first - m) * 1_500).toISOString();
+  /** Waits until just after a transcript line's time, so an act the host dates now follows that line. */
+  const after = (at: string) =>
+    new Promise((done) =>
+      setTimeout(done, Math.max(0, Date.parse(at) + 500 - Date.now())),
+    );
 
   async function call(
     method: string,
@@ -292,6 +297,7 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
 
   // What it does on githost while it works: a push whose commit names the session, and a comment.
   const branch = "agents/builder-7/fold-first";
+  await after(tAt(86));
   a.push(
     branch,
     `Fold before the index lookup\n\nAgent-Session: ${a.base}/agents/${a.builder.name}/sessions/${live}`,
@@ -311,6 +317,7 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     tAt(85),
     "Pushed. I'll say on the issue what changed and what's left: the index rebuild.",
   );
+  await after(tAt(84));
   const comment = `Lookups now fold the query before the index, on \`${branch}\`. The stored index still has unfolded names: rebuilding it is next.`;
   await call(
     "POST",
