@@ -18,6 +18,7 @@ import * as InboxClient from "@githost/repo/inbox";
 import type * as Pulls from "@githost/repo/pulls";
 import * as PullsClient from "@githost/repo/pulls-client";
 import * as RefsClient from "@githost/repo/refs-client";
+import { loginsIn } from "@githost/rest/bodies";
 import { mentionsAmong, reachAsked } from "@githost/rest/names";
 import {
   COLLAB_PURPOSE,
@@ -625,10 +626,7 @@ const reviewPullRequest: Tool = {
       ctx,
       r.owner,
       r.name,
-      mentionLogins(
-        [body ?? "", ...lines.map((c) => c.body)].join("\n\n"),
-        full,
-      ),
+      loginsIn([body, ...lines.map((c) => c.body)], full),
     );
     if (isResult(names)) return names;
     const repoId = names.repo.id;

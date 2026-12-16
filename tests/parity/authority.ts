@@ -7171,7 +7171,7 @@ export const area: Area = {
       main: "apps/gateway/src/bodies.ts:119",
       check:
         "A page of collab bodies looks up at most 100 logins and 100 commit ids in one render (3 calls).",
-      system: "packages/rest/src/bodies.ts:263",
+      system: "packages/rest/src/bodies.ts:291",
       anchor: "].slice(0, MAX_LOOKUP);",
       status: "same",
       how: "",

@@ -2034,6 +2034,47 @@ describe("comments on a pull request's lines", () => {
     });
   });
 
+  it("review_pull_request finds each text's own people, and says which teams are past the review's ten", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const review = async (body: string, comments: readonly string[]) => {
+      const r = await callTool(
+        w,
+        w.accounts.person.token,
+        "review_pull_request",
+        {
+          ...at7,
+          event: "COMMENT",
+          body,
+          comments: comments.map((text, i) => ({
+            path: "src/a.ts",
+            line: i + 1,
+            body: text,
+          })),
+        },
+      );
+      expect(at(r.body, "result", "isError")).toBeUndefined();
+      return JSON.stringify(at(r.body, "result", "content"));
+    };
+    const crowd = (from: number, to: number, of = "@p") =>
+      Array.from({ length: to - from + 1 }, (_, i) => of + String(from + i));
+    // 20 in the summary, whose fence is never closed, and one more person in a comment.
+    const said = await review(crowd(1, 20).join(" ") + "\n```\nlog", [
+      "@mona/scout, look",
+    ]);
+    expect(said).not.toContain("Not told");
+    const sent = w.repoCalls().find((s) => s.path === "/pulls/7/reviews");
+    expect(sent?.body).toMatchObject({ comments: [{ mentions: [SCOUT] }] });
+    // Sixteen teams between two comments: each text is inside its own limit, the review isn't.
+    expect(
+      await review("Two things.", [
+        crowd(1, 8, "@mona/t").join(" "),
+        crowd(9, 16, "@mona/t").join(" "),
+      ]),
+    ).toContain(
+      "Not told: @mona/t11, @mona/t12, @mona/t13, @mona/t14, @mona/t15, @mona/t16.",
+    );
+  });
+
   it("review_pull_request refuses one that isn't on a line, saying which, before anything is sent", async () => {
     const w = fakeWorld({ repo: repoAnswer });
     for (const [comments, why] of [

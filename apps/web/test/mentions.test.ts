@@ -21,7 +21,7 @@ const many = Array.from({ length: 22 }, (_, i) => `@p${String(i + 1)}`).join(
 void test("withLeftOut: says whom a text names past the first 20, and nothing when it tells them all", () => {
   assert.equal(
     withLeftOut("Comment posted.", "acme/vault", many),
-    "Comment posted. A text tells the first 20 people it names and the first 10 agents and teams written as @owner/name. Not told: @p21, @p22.",
+    "Comment posted. One write tells only so many people and teams. Not told: @p21, @p22.",
   );
   assert.equal(withLeftOut("Done.", "acme/vault", "@ines `@x`"), "Done.");
 });

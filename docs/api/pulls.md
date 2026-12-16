@@ -118,8 +118,10 @@ submitted. An edited body tells only the teams it adds, and an edited comment te
 on a team is told: the first 100 people with the write, the rest within moments.
 
 **How many one text tells.** The first 20 people it names, and the first 10 agents and teams written
-as `@owner/name`. A text naming more is still posted, and the answer says who wasn't told: REST in
-`x-githost-not-told` (their logins, comma-separated), MCP and the web in words. GraphQL doesn't say.
+as `@owner/name`. A review and its line comments share one limit of 10 teams. A text naming more is
+still posted, and the answer says who wasn't told: REST in `x-githost-not-told` (the first 50 of
+their logins, comma-separated), MCP and the web in words. GraphQL doesn't say. A review also tells at
+most 50 people by name in all, and no answer says who was past that yet.
 
 ### Issues
 

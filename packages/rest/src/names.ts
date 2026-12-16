@@ -17,7 +17,7 @@ import {
   type WriteNames,
 } from "@githost/directory/read";
 import type { Account } from "@githost/github-shapes/users";
-import { candidates } from "./bodies.ts";
+import { candidates, loginsIn } from "./bodies.ts";
 import { HttpError } from "@githost/lib/http-error";
 import { invalid } from "./body.ts";
 import type { Deps, Viewer } from "./deps.ts";
@@ -200,7 +200,7 @@ export async function writeNames(
   readonly mentionsIn: MentionsIn;
 }> {
   const full = owner + "/" + name;
-  const asked = mentionCandidates(texts, full, MAX_LOOKUP - logins.length);
+  const asked = loginsIn(texts, full, MAX_LOOKUP - logins.length);
   const found = await repoAndLogins(deps.directory, owner, name, [
     ...logins,
     ...asked,
@@ -252,11 +252,7 @@ export function mentionsAmong(
   const owner = full.slice(0, full.indexOf("/"));
   const { teams } = candidates(text, full);
   const told = teams.length === 0 ? {} : { mentionedTeams: teams };
-  const ids = mentionIds(
-    found,
-    mentionCandidates([text], full, MAX_LOOKUP),
-    owner,
-  );
+  const ids = mentionIds(found, loginsIn([text], full, MAX_LOOKUP), owner);
   if (ids.length === 0) return told;
   const reach = new Map<string, ReachChoice>();
   for (const [login, choice] of asked ?? [])
@@ -297,22 +293,6 @@ export function reachAsked(v: unknown): ReachAsked | undefined {
     out.set(login.replace(/^@/, "").toLowerCase(), choice);
   }
   return out;
-}
-
-/**
- * The logins `texts` might mention, lowercased (bodies.ts candidates, as web and mcp link them),
- * at most `room` of them so the directory batch stays within MAX_LOOKUP.
- */
-function mentionCandidates(
-  texts: readonly (string | undefined)[],
-  full: string,
-  room: number,
-): readonly string[] {
-  const logins = new Set<string>();
-  for (const t of texts)
-    if (t !== undefined && t !== "")
-      for (const l of candidates(t, full).logins) logins.add(l.toLowerCase());
-  return [...logins].slice(0, Math.max(0, room));
 }
 
 /**
@@ -361,7 +341,7 @@ export async function mentionsOf(
   texts: readonly (string | undefined)[],
 ): Promise<MentionsIn> {
   const full = owner + "/" + name;
-  const logins = mentionCandidates(texts, full, MAX_LOOKUP);
+  const logins = loginsIn(texts, full, MAX_LOOKUP);
   if (logins.length === 0) return () => ({});
   const found = await repoAndLogins(deps.directory, owner, name, logins);
   return (text, asked) => mentionsAmong(found, text, full, asked);

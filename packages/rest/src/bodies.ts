@@ -83,6 +83,8 @@ const SLASHED =
   /(?:^|[^\w`])@([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})/g;
 /** At most this many `@owner/name` mentions are taken from one text. */
 export const MAX_SLASHED = 10;
+/** The most of the owner's teams one write tells: the Repo's MAX_MENTION_TEAMS (reach.ts). */
+export const MAX_TEAMS = 10;
 /** Commit ids (7 to 40 hex digits) in prose. */
 const SHA = /(?<![\w@/&#.-])([0-9a-f]{7,40})(?![\w-])/g;
 
@@ -150,29 +152,58 @@ export function candidates(text: string, full: string): Candidates {
 const MAX_NAMED_LEFT = 10;
 
 /**
- * The names `texts` mention past what one text's mentions take (MAX_MENTIONS, MAX_SLASHED), each
- * once, as written: no one looks them up, so they aren't told. One another text names is.
+ * The names one write's `texts` mention and don't tell, each once, as written: past what one text's
+ * mentions take (MAX_MENTIONS, MAX_SLASHED), and past what they share, the names one directory
+ * batch looks up (MAX_LOOKUP) and the owner's teams one write tells (MAX_TEAMS). Whether
+ * `@owner/name` is an agent or a team isn't known here, so past MAX_TEAMS an agent may be named too.
  */
 export function leftOut(
   texts: readonly (string | undefined)[],
   full: string,
 ): readonly string[] {
-  const told = new Set<string>();
-  const past = new Map<string, string>();
-  for (const text of texts) {
-    if (text === undefined) continue;
-    for (const l of candidates(text, full).logins) told.add(l.toLowerCase());
+  const named = new Map<string, string>();
+  const found = texts.flatMap((text) => {
+    if (text === undefined) return [];
     const t = prose(text);
     for (const [, login] of t.matchAll(MENTION)) {
       const l = (login ?? "").replace(/[._-]+$/, "");
-      past.set(l.toLowerCase(), l);
+      named.set(l.toLowerCase(), l);
     }
     for (const [, o, name] of t.matchAll(SLASHED)) {
       const l = `${o ?? ""}/${(name ?? "").replace(/[._-]+$/, "")}`;
-      past.set(l.toLowerCase(), l);
+      named.set(l.toLowerCase(), l);
     }
-  }
-  return [...past].filter(([key]) => !told.has(key)).map(([, l]) => l);
+    return [candidates(text, full)];
+  });
+  const told = new Set(loginsOf(found));
+  const owner = full.slice(0, full.indexOf("/")).toLowerCase();
+  const teams = [...new Set(found.flatMap((c) => c.teams))];
+  for (const slug of teams.slice(MAX_TEAMS)) told.delete(`${owner}/${slug}`);
+  return [...named].filter(([key]) => !told.has(key)).map(([, l]) => l);
+}
+
+/**
+ * The logins `texts` might mention between them, lowercased, for a write's one directory batch:
+ * each text's own candidates, at most `room` in all.
+ */
+export function loginsIn(
+  texts: readonly (string | undefined)[],
+  full: string,
+  room = MAX_LOOKUP,
+): readonly string[] {
+  return loginsOf(
+    texts.map((t) => candidates(t ?? "", full)),
+    room,
+  );
+}
+
+function loginsOf(
+  found: readonly Candidates[],
+  room = MAX_LOOKUP,
+): readonly string[] {
+  return [
+    ...new Set(found.flatMap((c) => c.logins.map((l) => l.toLowerCase()))),
+  ].slice(0, Math.max(0, room));
 }
 
 /** What to say to whoever wrote `texts` when they name more than are told; undefined when all are. */
@@ -183,13 +214,10 @@ export function leftOutNotice(
   const names = leftOut(texts, full);
   if (names.length === 0) return undefined;
   const more = names.length - MAX_NAMED_LEFT;
-  return (
-    `A text tells the first ${String(MAX_MENTIONS)} people it names and the first ${String(MAX_SLASHED)} agents and teams ` +
-    `written as @owner/name. Not told: ${names
-      .slice(0, MAX_NAMED_LEFT)
-      .map((l) => "@" + l)
-      .join(", ")}${more > 0 ? ` and ${String(more)} more` : ""}.`
-  );
+  return `One write tells only so many people and teams. Not told: ${names
+    .slice(0, MAX_NAMED_LEFT)
+    .map((l) => "@" + l)
+    .join(", ")}${more > 0 ? ` and ${String(more)} more` : ""}.`;
 }
 
 /**
