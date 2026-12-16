@@ -156,6 +156,7 @@ const PAGES: readonly (readonly [
   ["/settings/tokens?new=1", "Tokens"],
   ["/settings/tokens?agents=t3", "Tokens"],
   ["/settings/tokens?for=ada/builder-1", "Tokens for ada/builder-1"],
+  ["/settings/tokens/ending", "Agents whose tokens end"],
   ["/orgs/acceptance/agents?new=1", "Acceptance"],
   ["/orgs/acceptance/settings/runners/r2", "Acceptance"],
   ["/settings/agents", "Agents"],
@@ -190,6 +191,7 @@ const PAGES: readonly (readonly [
   ["/acceptance/atlas/search?q=parse", "Search atlas"],
   ["/agents/ada/builder-1?confirm=revoke", "Builder"],
   ["/agents/ada/old-bot", "old-bot"],
+  ["/agents/ada/x-sync", "x-sync"],
   ["/acceptance/atlas", "atlas"],
   ["/acceptance/empty-repo", "empty-repo"],
   ["/acceptance/atlas/log", "Ref log"],
@@ -3215,6 +3217,79 @@ void describe("server rendering", () => {
     });
     assert.equal(restored.status, 200);
     assert.match(await restored.text(), /ghp_shownonce/);
+  });
+
+  void test("agents whose tokens end are carried on together, those to know first unticked; a paused one from its page", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const get = async (path: string) =>
+      (await fetch(`${base}${path}`, { headers: { cookie } })).text();
+    const post = (path: string, form: readonly (readonly string[])[]) =>
+      fetch(`${base}${path}`, {
+        method: "POST",
+        body: new URLSearchParams(form.map(([k = "", v = ""]) => [k, v])),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const page = await get("/settings/tokens/ending");
+    // One group for each day they end on: yesterday's, paused, then the rest.
+    assert.match(page, /The token of 1 agent ended on/);
+    assert.match(page, /The tokens of 5 agents end on/);
+    const row = (login: string): string => {
+      const of = page.split("<li").find((x) => x.includes(login));
+      assert.ok(of !== undefined, login);
+      return of;
+    };
+    const box = (login: string): string =>
+      /<input type="checkbox"[^>]*>/.exec(row(login))?.[0] ?? "";
+    for (const login of ["ada/builder-1", "acceptance/scout", "ada/x-sync"])
+      assert.match(box(login), /checked/, login);
+    // Made with a token since replaced, and never used: for her to know, and to tick.
+    assert.doesNotMatch(box("ada/y-sync"), /checked|disabled/);
+    assert.match(
+      row("ada/y-sync"),
+      /Made with a token you(&#39;|')ve since replaced or revoked\. Tick it only if you know it/,
+    );
+    assert.doesNotMatch(box("ada/z-sync"), /checked|disabled/);
+    assert.match(
+      row("ada/z-sync"),
+      /never used\.[\s\S]*Tick it only if you know it/,
+    );
+    // Another organization's: only its owner can, said before she presses.
+    assert.match(box("elsewhere/bot"), /disabled/);
+    assert.match(row("elsewhere/bot"), /An owner of elsewhere can keep it/);
+    const ends = /name="ends" value="(\d+)"/g;
+    const last = [...page.matchAll(ends)].at(-1)?.[1] ?? "";
+    const done = await post("/settings/tokens/ending", [
+      ["ends", last],
+      ["agent", "1"],
+      ["agent", "2"],
+    ]);
+    assert.equal(done.status, 303);
+    assert.match(
+      new URL(done.headers.get("location") ?? "", base).searchParams.get(
+        "done",
+      ) ?? "",
+      /^2 agents go on until \w+ \d+\. They keep the tokens they have\.$/,
+    );
+    const none = await post("/settings/tokens/ending", [["ends", last]]);
+    assert.match(none.headers.get("location") ?? "", /failed=Tick/);
+
+    const paused = await get("/agents/ada/x-sync");
+    assert.match(paused, /Paused\.<\/strong>[\s\S]*?Its token ended on/);
+    assert.match(paused, /Keep it going until/);
+    const on = await post("/agents/ada/x-sync", [["action", "carry"]]);
+    assert.match(
+      new URL(on.headers.get("location") ?? "", base).searchParams.get(
+        "done",
+      ) ?? "",
+      /^ada\/x-sync goes on until \w+ \d+, with the token it has\.$/,
+    );
+    // One whose token works isn't paused.
+    assert.doesNotMatch(await get("/agents/ada/builder-1"), /Paused\./);
   });
 
   void test("the tokens page reads and writes auth's tokens, an owned agent's too, and shows a new one once", async () => {

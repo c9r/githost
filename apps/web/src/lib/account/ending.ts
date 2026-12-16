@@ -11,7 +11,7 @@ import type { Services } from "../services/request";
 /** Carried on, an agent's tokens last this much longer than they would have, or than now. */
 const LONGER_MS = 90 * 86_400_000;
 
-/** Agents whose tokens end together, the never used ones first. */
+/** Agents whose tokens end together, those to look at first first (auth's order). */
 export interface EndingGroup {
   readonly endsAt: number;
   /** They've ended: these agents are paused. */
@@ -20,6 +20,19 @@ export interface EndingGroup {
   readonly until: number;
   readonly agents: readonly Credential.EndingListed[];
 }
+
+/** Whose agent a login names: the part before the slash. */
+export const ownerOf = (login: string): string => login.split("/")[0] ?? login;
+
+/**
+ * Whether an agent starts ticked: not one already being carried on, one refused, one never used, or
+ * one that a token since replaced, revoked or gone made. A person ticks those knowing them.
+ */
+export const startsTicked = (a: Credential.EndingListed): boolean =>
+  a.until === null &&
+  a.refused === null &&
+  a.usedAt !== null &&
+  a.madeWith === null;
 
 const self = async (s: Services, viewerId: number, on: string | null) =>
   [
@@ -31,7 +44,7 @@ const self = async (s: Services, viewerId: number, on: string | null) =>
   ] as const;
 
 /** Until when agents whose tokens end at `endsAt` go on, carried on at `now`. */
-const longer = (endsAt: number, now: number): number =>
+export const longer = (endsAt: number, now: number): number =>
   Math.max(endsAt, now) + LONGER_MS;
 
 /** The viewer's agents whose tokens end soon or have ended, soonest first; `more` than the list holds. */

@@ -1,8 +1,11 @@
 ---
 // Your agents whose tokens end within a week, or have ended (where the warning's notice leads): who
 // they are, and one press that carries on the ones ticked with the tokens they already have. An agent
-// whose token was never used comes first and unticked: it's the one a stolen token would have left.
-// Read and pressed at your own account (lib/account/ending.ts).
+// made with a token since replaced, revoked or gone comes first and unticked, then one whose token was
+// never used: those are what a stolen token would have left. Nothing here ticks them all. An organization's
+// agent is carried on by an owner of it, so one who isn't is told so before pressing.
+// Read and pressed at your own account (lib/account/ending.ts): 1 call, and 2 for the organizations
+// you own when one of the agents is an organization's.
 import Button from "../../../components/Button.astro";
 import Flash from "../../../components/Flash.astro";
 import Icon from "../../../components/Icon.astro";
@@ -11,7 +14,8 @@ import Time from "../../../components/Time.astro";
 import Who from "../../../components/Who.astro";
 import SettingsLayout from "../../../layouts/SettingsLayout.astro";
 import { HttpError } from "@githost/lib/http-error";
-import { carryAgentsOn, endingAgents } from "../../../lib/account/ending";
+import { carryAgentsOn, endingAgents, ownerOf, startsTicked } from "../../../lib/account/ending";
+import { myOrgs } from "../../../lib/account/orgs";
 import { settingsPath } from "../../../lib/format";
 import { flash } from "../../../lib/page";
 
@@ -37,6 +41,10 @@ if (Astro.request.method === "POST") {
 }
 const { groups, more } = await endingAgents(services, viewerId, now);
 const note = flash(Astro.url);
+// Who may carry each on: you, your own; an owner, an organization's.
+const all = groups.flatMap((g) => g.agents);
+const owned = new Set([me.name, ...(all.some((a) => ownerOf(a.login) !== me.name) ? (await myOrgs(services)).filter((o) => o.role === "owner").map((o) => o.org) : [])]);
+const mine = (login: string) => owned.has(ownerOf(login));
 /** An agent's own tokens: where one that can't be carried on is given a new one. */
 const tokensFor = (login: string) => `${settingsPath("tokens")}?${new URLSearchParams({ for: login })}`;
 ---
@@ -49,8 +57,7 @@ const tokensFor = (login: string) => `${settingsPath("tokens")}?${new URLSearchP
     {groups.length === 0 && <div class="set-sheet"><p class="set-empty"><Icon name="key" /> None of your agents' tokens end in the next week.</p></div>}
     {groups.map((g) => {
       const n = g.agents.length;
-      const waiting = g.agents.filter((a) => a.until === null);
-      const ticked = waiting.filter((a) => a.usedAt !== null && a.refused === null).length;
+      const waiting = g.agents.filter((a) => a.until === null && mine(a.login));
       const head = `ending-${g.endsAt}`;
       return (
         <section class="set-sec" aria-labelledby={head}>
@@ -63,13 +70,14 @@ const tokensFor = (login: string) => `${settingsPath("tokens")}?${new URLSearchP
                 <li>
                   <div class="set-row">
                     <label class="ending-pick">
-                      <input type="checkbox" name="agent" value={String(a.agentId)} checked={a.until === null && a.usedAt !== null && a.refused === null} disabled={a.until !== null} />
+                      <input type="checkbox" name="agent" value={String(a.agentId)} checked={mine(a.login) && startsTicked(a)} disabled={a.until !== null || !mine(a.login)} />
                       <Who name={a.login} kind="agent" link={false} />
                     </label>
                     <div class="ending-facts">
-                      <p class="set-row-d">Made <Time at={a.madeAt} format="long" />, {a.usedAt === null ? <>never used. Tick it only if you know it.</> : <>used <Time at={a.usedAt} format="words" /></>}</p>
+                      <p class="set-row-d">Made <Time at={a.madeAt} format="long" />, {a.usedAt === null ? "never used" : <>used <Time at={a.usedAt} format="words" /></>}.{a.madeWith === "revoked" ? " Made with a token you've since replaced or revoked." : a.madeWith === "gone" ? " Made with a token that's no longer listed." : ""}{mine(a.login) && a.until === null && (a.usedAt === null || a.madeWith !== null) && " Tick it only if you know it."}</p>
+                      {!mine(a.login) && a.until === null && <p class="set-row-d">An owner of {ownerOf(a.login)} can keep it going.</p>}
                       {a.until !== null && <p class="set-row-d">Being kept going until {day(a.until)}.</p>}
-                      {a.refused !== null && <p class="set-row-d">It couldn't go on: {a.refused}. <a href={tokensFor(a.login)}>Its tokens</a></p>}
+                      {a.refused !== null && mine(a.login) && <p class="set-row-d">It couldn't go on: {a.refused}. <a href={tokensFor(a.login)}>Its tokens</a></p>}
                     </div>
                   </div>
                 </li>
@@ -78,7 +86,7 @@ const tokensFor = (login: string) => `${settingsPath("tokens")}?${new URLSearchP
             <div class="set-foot">
               <p class="set-foot-note">They keep the tokens they have, so there's nothing to copy.</p>
               {me.signedIn === true ? (
-                <Button type="submit" variant="primary" disabled={waiting.length === 0} data-ending-go>{waiting.length === 1 && ticked === 1 ? "Keep it going" : "Keep the ticked ones going"} until {day(g.until)}</Button>
+                <Button type="submit" variant="primary" disabled={waiting.length === 0} data-ending-go>Keep the ticked ones going until {day(g.until)}</Button>
               ) : (
                 <p class="set-foot-note">To keep them going, sign out and sign in as yourself: you signed in with a token, which can't.</p>
               )}
