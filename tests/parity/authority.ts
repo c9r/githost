@@ -261,7 +261,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/api/v3-repos.ts:215",
       check: "Acceptance repositories stay private.",
-      system: "apps/repo/src/repo/repo-ops.ts:247",
+      system: "apps/repo/src/repo/repo-ops.ts:259",
       anchor:
         'return invalid("visibility", "acceptance repositories are always private");',
       status: "same",
@@ -4051,7 +4051,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:923",
       check:
         "PATCH /repos/:o/:r and DELETE /repos/:o/:r (and /api/repos/:repo PATCH/DELETE) require can(members:admin).",
-      system: "apps/repo/src/repo/repo-ops.ts:214",
+      system: "apps/repo/src/repo/repo-ops.ts:226",
       anchor: 'const { subject } = await can(access, "members:admin");',
       status: "same",
       how: "",
@@ -4074,7 +4074,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:215",
       check:
         "Acceptance-org repositories can't be made public (PATCH repo, /api/repos/:repo PATCH, create).",
-      system: "apps/repo/src/repo/repo-ops.ts:247",
+      system: "apps/repo/src/repo/repo-ops.ts:259",
       anchor:
         'return invalid("visibility", "acceptance repositories are always private");',
       status: "same",
@@ -4087,7 +4087,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:219",
       check:
         "A fork of a private repository can't be made public (its parent asked now).",
-      system: "apps/repo/src/repo/repo-ops.ts:240",
+      system: "apps/repo/src/repo/repo-ops.ts:252",
       anchor:
         'return invalid("visibility", "a fork\'s visibility can\'t be changed");',
       status: "different",
@@ -4111,7 +4111,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:257",
       check:
         "PATCH repo: default_branch must be an existing branch (not empty, not refs/...).",
-      system: "apps/repo/src/repo/repo-ops.ts:231",
+      system: "apps/repo/src/repo/repo-ops.ts:243",
       anchor: "`${edit.defaultBranch} is not a branch of this repository`,",
       status: "same",
       how: "",
@@ -4123,7 +4123,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:274",
       check:
         "DELETE repo: acceptance-org repositories can't be deleted (also api.ts:553).",
-      system: "apps/repo/src/repo/repo-ops.ts:317",
+      system: "apps/repo/src/repo/repo-ops.ts:329",
       anchor:
         'return invalid("repository", "acceptance repositories can\'t be deleted");',
       status: "same",
@@ -4650,7 +4650,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:509",
       check:
         "POST /user/repos and /orgs/:org/repos: a repository created without visibility or private:false is private (fail-closed default).",
-      system: "packages/rest/src/repos.ts:160",
+      system: "packages/rest/src/repos.ts:233",
       anchor: 'function visibilityOf(b: Body): "public" | "private" {',
       status: "same",
       how: "",
