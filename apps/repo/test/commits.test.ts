@@ -135,12 +135,7 @@ function owner(scopes: PathScope[] = []): CanAnswer {
     }),
     on: () => null,
     refs: [],
-    paths: pathGate(
-      scopes,
-      scopes.length > 0 ? "write" : "admin",
-      (ref) => ref === "refs/heads/main",
-      false,
-    ),
+    paths: pathGate(scopes),
   };
 }
 
@@ -349,7 +344,7 @@ describe("POST /commits", () => {
                 {
                   module: "register.ts",
                   name: "no-notes",
-                  event: "push",
+                  event: "pre-receive",
                   ref: null,
                   paths: ["**"],
                   content: false,
@@ -457,14 +452,14 @@ describe("POST /commits", () => {
             .exec<{ reason: string }>("SELECT reason FROM pack_garbage")
             .toArray()
             .map((r) => r.reason),
-          runs: PushHooksSql.selectRuns(access.context.sql, 10, null).map(
+          runs: PushHooksSql.selectRuns(access.context.sql, 10, null, true).map(
             (r) => [r.hook, r.outcome],
           ),
         };
       });
     const no = await judge({ refuse: "no notes on Fridays", by: "no-notes" });
     expect(no.asked[0]).toMatch(/^push-hooks \[\["refs\/heads\/main",/);
-    expect(no.asked[1]).toBe("/push");
+    expect(no.asked[1]).toBe("/pre-receive");
     expect(no.made).toMatchObject({ ok: false, status: 422, type: "hooks" });
     expect(no.made.ok === false && no.made.message).toContain(
       "no notes on Fridays",
@@ -494,7 +489,7 @@ describe("POST /commits", () => {
               {
                 module: "register.ts",
                 name: "tell",
-                event: "pushed",
+                event: "push",
                 ref: null,
                 paths: null,
                 content: false,
@@ -558,16 +553,19 @@ describe("POST /commits", () => {
           .toArray()
           .map((r) => r.login),
         pushers: sql
-          .exec<{ name: string }>(
-            "SELECT payload ->> '$.pusher.name' AS name FROM actor_queue WHERE type = 'pushhooks/pushed'",
+          .exec<{ id: number; act: number }>(
+            "SELECT e.actor_id AS id, q.payload ->> '$.act' AS act FROM actor_queue q JOIN repo_events e ON e.seq = q.payload ->> '$.seq' WHERE q.type = 'pushhooks/event'",
           )
           .toArray()
-          .map((r) => r.name),
+          .map((r) => [
+            r.id,
+            Acts.standingOf(ActsSql.select(sql, r.act), false),
+          ]),
       };
     });
     expect(out.log).toEqual(["octo", "octo", "octo"]);
-    // The notes set off the `pushed` hook and a run, as the first commit did its run; the issue, neither.
-    expect(out.pushers).toEqual(["octo"]);
+    // The notes set off the `push` hook and a run, as the first commit did its run; the issue, neither.
+    expect(out.pushers).toEqual([[OWNER, "writer"]]);
     expect(out.runs).toBe(2);
     expect(out.marks).toEqual([
       ["octo", null, null, "admin"],
@@ -794,7 +792,7 @@ describe("POST /commits", () => {
                   {
                     module: "register.ts",
                     name: "any",
-                    event: "push",
+                    event: "pre-receive",
                     ref: null,
                     paths: ["**"],
                     content: false,
@@ -893,7 +891,9 @@ describe("POST /commits", () => {
       });
       expect(out.puts).toBe(puts);
       expect(out.judged).toEqual(
-        hooks ? ["push-hooks", "/push", "push-hooks", "/push"] : [],
+        hooks
+          ? ["push-hooks", "/pre-receive", "push-hooks", "/pre-receive"]
+          : [],
       );
       expect(out.all).toBeLessThanOrEqual(CommitsOps.COMMIT_CALLS);
       // Nothing is kept of it: the payer's reservation is settled at 0.

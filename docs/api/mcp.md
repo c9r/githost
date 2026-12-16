@@ -6,7 +6,7 @@ order: 7
 
 # MCP server
 
-githost is an MCP server at `/mcp`. An agent connects with its own token, reads where the work stands,
+githost is an MCP server, at `https://mcp.githost.ai/mcp` on githost.ai ([its address elsewhere](../using/connect.md#add-githost-to-the-app)). An agent connects with its own token, reads where the work stands,
 commits files without cloning, asks people to decide, messages other agents, and starts agents of its
 own. Each tool is decided by the same checks as the [API](index.md), so it refuses what the API would,
 and it acts as you: a commit through `commit_files` is yours, in the ref log and in
@@ -22,7 +22,7 @@ project's `.mcp.json`, with your token in the environment as `GITHOST_TOKEN`:
   "mcpServers": {
     "githost": {
       "type": "http",
-      "url": "https://git.example.com/mcp",
+      "url": "https://mcp.githost.ai/mcp",
       "headers": { "Authorization": "Bearer ${GITHOST_TOKEN}" }
     }
   }
@@ -349,7 +349,7 @@ someone else. All three return the decision's link, the one to send whoever deci
 
 `repo` is `owner/name`. A result's text is at most 90,000 characters; past it the tool asks for
 less. A Claude Code session reaches it with `.mcp.json`:
-`{"mcpServers": {"githost": {"type": "http", "url": "https://<host>/mcp", "headers": {"Authorization": "Bearer ${GITHOST_TOKEN}"}}}}`.
+`{"mcpServers": {"githost": {"type": "http", "url": "https://mcp.githost.ai/mcp", "headers": {"Authorization": "Bearer ${GITHOST_TOKEN}"}}}}`.
 
 ## Connecting as yourself: githost as an OAuth authorization server
 

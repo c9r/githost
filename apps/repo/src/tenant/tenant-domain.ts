@@ -31,6 +31,9 @@ import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
 import * as Queue from "@githost/lib/queue";
+import type * as Audit from "@githost/lib/audit";
+import * as AuditSql from "@githost/lib/audit-sql";
+import * as AuditActs from "./audit-acts.ts";
 import * as QueueSql from "@githost/lib/queue-sql";
 import {
   actingAgent,
@@ -112,6 +115,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...QueueSql.migrations,
   ...TenantSql.migrations,
   ...DirectorySql.migrations,
+  ...AuditSql.migrations,
   ...ReachSql.migrations,
   ...IngestSql.migrations,
   ...FeedSql.migrations,
@@ -693,8 +697,22 @@ class TenantDomain extends DurableObject<Env> {
       // as on GitHub (and main); the built-in ownerless org grants nothing by membership.
       // (Only an organization has a first owner.)
       if (firstOwner !== null) {
-        ReachSql.putMember(storage.sql, firstOwner, "owner");
-        ReachSql.putBase(storage.sql, "read");
+        const by: Audit.By = {
+          kind: "user",
+          id: firstOwner,
+          owner: null,
+          chain: [],
+        };
+        AuditActs.following(
+          { storage },
+          Date.now(),
+          "organization-made",
+          () => {
+            ReachSql.putMember(storage.sql, firstOwner, "owner");
+            ReachSql.putBase(storage.sql, "read");
+          },
+          by,
+        );
       }
       return entity;
     });
@@ -832,6 +850,29 @@ class TenantDomain extends DurableObject<Env> {
           ReachKeysOps.keyGrant(context, q.accountId, q.repoId, Date.now()),
         );
       }
+      case "PUT /reach/agent-keys/:accountId": {
+        const { repoId } = await readObject(request);
+        ReachKeysOps.noteAgentKeys(
+          context,
+          param(params, "accountId"),
+          isInt(repoId) && repoId > 0
+            ? repoId
+            : contract("repoId must be an id"),
+        );
+        return new Response(null, { status: 204 });
+      }
+      case "GET /reach/agent-keys/:accountId/uses":
+        return json(
+          await ReachKeysOps.agentKeyUses(
+            access,
+            param(params, "accountId"),
+            intParam(url, "after", 0),
+          ),
+        );
+      case "GET /reach/agent-keys/:accountId":
+        return json(
+          ReachKeysOps.agentKeys(context, param(params, "accountId")),
+        );
       case "POST /reach/members/which": {
         if (!isService(access.opened)) TenantAuth.requireInside(access);
         return json(ReachOps.which(context, idsOf(await readObject(request))));
@@ -901,7 +942,7 @@ class TenantDomain extends DurableObject<Env> {
         if (!isMemberRole(body.role))
           return contract("role must be owner or member");
         const put = ReachOps.restoreMember(
-          context,
+          access,
           param(params, "accountId"),
           body.role,
           now,
@@ -1189,7 +1230,7 @@ class TenantDomain extends DurableObject<Env> {
         const grants = bulkGrantsOf(body.grants);
         if (grants === undefined)
           return contract("grants must be a list of {id, role: write or read}");
-        ReachOps.bulkAccess(context, repoId, grants);
+        ReachOps.bulkAccess(access, repoId, grants);
         return noContent();
       }
       case "PUT /reach/access/:repoId/:accountId": {
@@ -1210,21 +1251,22 @@ class TenantDomain extends DurableObject<Env> {
         const body = await readObject(request);
         if (body.base !== null && !isRole(body.base))
           return contract("base must be a repository role or null");
-        ReachOps.restoreBase(context, body.base);
+        ReachOps.restoreBase(access, body.base);
         return noContent();
       }
       case "PUT /reach/restore/:repoId/:accountId": {
         const body = await readObject(request);
         if (body.role === null) {
           ReachOps.restoreShutOut(
-            context,
+            access,
             param(params, "repoId"),
             param(params, "accountId"),
+            now,
           );
           return noContent();
         }
         await ReachOps.restoreAccess(
-          context,
+          access,
           param(params, "repoId"),
           param(params, "accountId"),
           {

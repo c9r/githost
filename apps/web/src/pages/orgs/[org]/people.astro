@@ -2,8 +2,9 @@
 // An organization's members (target URL `/orgs/<org>/people`): its Tenant's, to its members only,
 // in login order, each with their role (lib/account/orgs.ts).
 import Blankslate from "../../../components/Blankslate.astro";
+import Button from "../../../components/Button.astro";
 import IdentityMark from "../../../components/IdentityMark.astro";
-import { accountPath } from "../../../lib/format";
+import { accountPath, orgSettingsPath } from "../../../lib/format";
 import ProfileLayout from "../../../layouts/ProfileLayout.astro";
 import { orgTabs } from "../../../lib/nav";
 import { orgMembers, readOrg } from "../../../lib/account/orgs";
@@ -25,11 +26,17 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
 ---
 <ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Members · ${o.login}`} tabs={tabs}>
   <div class="stack">
-  {total !== null && total.n > 0 ? <div class="sec-head"><h2>Members <Count n={total} quiet /></h2></div> : <h2 class="sr-only">Members</h2>}
+  {/* Owners add people in the organization's settings: the way there starts here. */}
+  {(total !== null && total.n > 0) || o.viewerRole === "owner" ? (
+    <div class="sec-head">
+      <h2>Members {total !== null && total.n > 0 && <Count n={total} quiet />}</h2>
+      {o.viewerRole === "owner" && <div class="sec-acts"><Button size="sm" href={`${orgSettingsPath(o.login)}#people-h`} icon="person">Add a person</Button></div>}
+    </div>
+  ) : <h2 class="sr-only">Members</h2>}
   {!members?.length && o.viewerRole === null ? (
     <Blankslate icon="lock" title="Members only">Only members of {o.login} can see who belongs to it.</Blankslate>
   ) : !members?.length ? (
-    <Blankslate icon="person" title="No members yet">Users and agents who join {o.login} are listed here.</Blankslate>
+    <Blankslate icon="person" title="No members yet">People who join {o.login} are listed here.</Blankslate>
   ) : (
     <ul class="sheet op-sheet">
       {members.map((m) => (

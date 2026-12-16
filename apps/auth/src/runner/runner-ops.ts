@@ -464,7 +464,8 @@ function pickContainer(
 /**
  * POST /runners/pick: the runner an owned agent's session goes to, at its owner. The caller is auth
  * `session` acting for that agent, and the agent is this owner's, made and not revoked (404
- * otherwise). A named runner is answered as it stands if it's here and not removed. None named is the
+ * otherwise). A named runner is answered as it stands if it's here and not removed, and `by` may start
+ * agents on it (Runner.mayStartOn): a computer takes whoever registered it and those on its list. None named is the
  * agent's own container when this instance runs them (AGENT_CONTAINERS) and the owner has given a
  * Claude key for it to run on, and otherwise one of
  * the owner's computers (Runner.choose). A revoked owner, or one with neither, answers none.
@@ -501,15 +502,131 @@ function pickRunner(
       ))
   )
     return pickContainer(context, body, now);
-  const loads = RunnerSql.selectLoads(context.sql, context.entity.accountId);
-  if (body.runner === null) return Runner.choose(loads, now);
+  const { accountId } = context.entity;
+  const loads = RunnerSql.selectLoads(context.sql, accountId);
+  const listed = RunnerSql.selectAllowedRunners(
+    context.sql,
+    accountId,
+    body.by,
+  );
+  const may = (load: Runner.Load): boolean =>
+    Runner.mayStartOn(load.runner, body.by, (id) => listed.has(id));
+  if (body.runner === null) {
+    const allowed = loads.filter(may);
+    const first = loads[0];
+    return allowed.length === 0 && first !== undefined
+      ? notAllowed(context, first.runner)
+      : Runner.choose(allowed, now);
+  }
+  // A resumed or renewed session's runner may be the agent's own container.
+  const own = RunnerSql.selectByAgent(context.sql, accountId, body.agentId);
+  if (own !== undefined && own.id === body.runner && own.revokedAt === null)
+    return pickContainer(context, body, now);
   const named = loads.find((load) => load.runner.id === body.runner);
-  return named === undefined
-    ? { picked: false, why: "none" }
-    : Runner.pickedOf(named, now);
+  if (named === undefined) return { picked: false, why: "none" };
+  return may(named)
+    ? Runner.pickedOf(named, now)
+    : notAllowed(context, named.runner);
+}
+
+/** A start refused on a computer, saying whose it is and who can allow it. */
+function notAllowed(context: Account.Context, runner: Runner.Val): Runner.Pick {
+  const { login, type } = context.entity;
+  return {
+    picked: false,
+    why: "not-allowed",
+    name: runner.name,
+    // An organization's is whoever registered it, whose login this object doesn't hold.
+    owner: type === "Organization" ? null : login,
+  };
+}
+
+/** A computer of this account's, not removed; 404 otherwise, and 422 for a container. */
+function requireLiveComputer(context: Account.Context, id: string): Runner.Val {
+  const runner = RunnerSql.select(context.sql, {
+    accountId: context.entity.accountId,
+    id,
+  });
+  if (runner === undefined || runner.revokedAt !== null) throw noSuchRunner();
+  requireComputer(context, runner);
+  return runner;
+}
+
+/** GET /runners/:id/allowed: who may start agents on a computer. Its readers are the runners'. */
+async function listAllowed(
+  access: Account.ContextAccess,
+  id: string,
+): Promise<Runner.AllowedList> {
+  await requireRunnerRole(access, "member");
+  const runner = requireLiveComputer(access.context, id);
+  return {
+    createdBy: runner.createdBy,
+    allowed: RunnerSql.selectAllowed(access.context.sql, runner),
+  };
+}
+
+/**
+ * PUT and DELETE /runners/:id/allowed/:accountId: add someone to a computer's list, or take them off.
+ * Adding is only for whoever registered it, whatever their role now, since it's their machine. Taking off is theirs too, or an
+ * owner's of the organization whose computer it is, since it only narrows. What someone already
+ * started there goes on: a stop ends it.
+ */
+async function changeAllowed(
+  access: Account.ContextAccess,
+  id: string,
+  allowedId: number,
+  change: "added" | "removed",
+  now: number,
+): Promise<Runner.AllowedList> {
+  // Whoever registered it changes it, whatever their role at an organization now: it's their machine.
+  // As a person, on a full credential, as for changing a runner. An organization's owner may take
+  // someone off too, since that only narrows (a second Tenant call, only then).
+  const by = await requireRunnerRole(access, "member");
+  if (AccountOps.principalOf(access)?.kind !== "user")
+    throw forbidden("Runners are changed by a person, not a connector");
+  AccountOps.requireFullCredential(access);
+  const { context } = access;
+  const registeredBy = requireLiveComputer(context, id).createdBy;
+  if (change === "removed" && by !== registeredBy)
+    await requireRunnerRole(access, "owner");
+  requireLiveOwner(context);
+  const runner = requireLiveComputer(context, id);
+  if (change === "added" && by !== runner.createdBy)
+    throw forbidden(
+      "Only whoever registered a computer lets others start agents on it",
+    );
+  if (allowedId === runner.createdBy)
+    throw invalid(
+      "Whoever registered a computer may always start agents on it",
+    );
+  context.storage.transactionSync(() => {
+    if (
+      change === "added" &&
+      !RunnerSql.isAllowed(context.sql, runner, allowedId) &&
+      RunnerSql.countAllowed(context.sql, runner) >= Runner.MAX_ALLOWED
+    )
+      throw invalid(
+        "A computer lets at most " +
+          String(Runner.MAX_ALLOWED) +
+          " others start agents on it",
+      );
+    RunnerSql.changeAllowed(context.sql, runner, {
+      allowedId,
+      change,
+      changedBy: by,
+      through: AgentsOps.tokenUsed(access) ?? "session",
+      at: now,
+    });
+  });
+  return {
+    createdBy: runner.createdBy,
+    allowed: RunnerSql.selectAllowed(context.sql, runner),
+  };
 }
 
 export {
+  changeAllowed,
+  listAllowed,
   containerAgentOf,
   getRunner,
   listRunners,
