@@ -187,13 +187,16 @@ void describe("a connected chat on serve:system", () => {
       ? all.find((d: unknown) => field(d, "path") === FILE)
       : undefined;
   }
-  /** What an account's Inbox says of the decision: its thread's summary, as MCP gives it. */
+  /** What an account's Inbox says of the decision, in the words REST's notifications give it. */
   async function told(token: string): Promise<string> {
-    const inbox = await rpc(token, "tools/call", {
-      name: "notifications",
-      arguments: { all: true },
-    });
-    return JSON.stringify(field(inbox, "structuredContent"));
+    const inbox = await call(
+      "GET",
+      "/api/v3/notifications?all=true",
+      undefined,
+      token,
+    );
+    strictEqual(inbox.status, 200, JSON.stringify(inbox.body));
+    return JSON.stringify(inbox.body);
   }
 
   before(async () => {
@@ -359,7 +362,9 @@ void describe("a connected chat on serve:system", () => {
     const page = await (
       await asBrowser("GET", `/${REPO}/decisions/${FILE}`)
     ).text();
-    ok(page.includes(`through <strong>${label}</strong>`), "the page");
+    // Astro marks the tag for the page's own styles.
+    const through = /through <strong[^>]*>([^<]*)<\/strong>/.exec(page);
+    strictEqual(through?.[1], label, "the page");
     // Ines is told of her own answer, since an app gave it; the agent who asked, as ever.
     const hers = await until(
       "ines's notice",
