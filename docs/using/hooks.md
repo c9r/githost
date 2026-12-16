@@ -193,8 +193,8 @@ an issue, `"issues.labeled"` that one.
 | `pull_request_review_comment`        | A comment on a pull request's changes: `created`, `edited`, `deleted`                                                                                                                                                                                                   |
 | `pull_request_review_thread`         | A thread on them: `resolved`, `unresolved`                                                                                                                                                                                                                              |
 | `release`                            | A release: `created`, `published`, `edited`, `deleted`                                                                                                                                                                                                                  |
-| `workflow_run`, `workflow_job`       | A build, and each of its jobs: `requested` (a job: `queued`, `waiting`), `in_progress`, `completed`                                                                                                                                                                     |
-| `check_suite`, `check_run`, `status` | A commit's checks: a suite's `requested` and `completed`, a check's `created`, `rerequested` and `completed`; a status has no actions                                                                                                                                                                  |
+| `workflow_run`, `workflow_job`       | A workflow's run, and each of its jobs: `requested` (a job: `queued`, `waiting`), `in_progress`, `completed`                                                                                                                                                            |
+| `check_suite`, `check_run`, `status` | A commit's checks: a suite's `requested` and `completed`, a check's `created`, `rerequested` and `completed`; a status has no actions                                                                                                                                   |
 | `repository`, `fork`                 | The repository: `edited`, `renamed`, `publicized`, `privatized`, `deleted`; someone forked it                                                                                                                                                                           |
 
 - **`e`** is the body that webhook carries, as [GitHub documents it](https://docs.github.com/en/webhooks/webhook-events-and-payloads):
@@ -206,7 +206,8 @@ an issue, `"issues.labeled"` that one.
   newest first, at most 20: `[{number, title, head, base, draft}]`, with `head` and `base` branch
   names. A deleted branch changes no paths, so only hooks without `paths` hear of it.
 - **A draft release is heard only while whoever landed `register.ts` can write here,** since
-  only writers see drafts.
+  only writers see drafts. Its runs are listed only for people who can write here, and the words githost
+  adds don't name its tag. What your hook says about it is yours to judge.
 
 ### Whom a hook hears
 
@@ -215,6 +216,7 @@ an issue, `"issues.labeled"` that one.
   A hook that skips a stranger's event says so once in its runs.
 - **A build is heard as whoever began it.** One that runs a fork's code is a stranger's, whoever
   approved it or ran it again.
+- **A push to a fork is heard as a stranger's,** whoever pushed it, when it updates a pull request here.
 - **What githost itself or a CI job does sets no hook off.**
 - **No loops:** nothing a hook does sets any hook off, in this file or through it: its comments, its
   commits to issue files, or the builds those commits start (they start builds as any commit does). A
@@ -304,6 +306,7 @@ Anyone who may push to the default branch, as with the rest of its code. `.githo
 
   It judges merges as well, with whoever merges as the pusher. A repository admin still gets past it
   (below).
+
 - **A push that brings a new `register.ts` must compile and register** (and `.githost/config` must
   parse), or that push is refused with the error and its line.
 - **A broken hook can't lock you out.** If the registered `register.ts` no longer loads at all, anyone

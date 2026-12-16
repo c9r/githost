@@ -2329,7 +2329,7 @@ describe("push hooks on a push", () => {
     ]);
     const after = await sql(r.repoId, (s) => ({
       ref: RefsSql.select(s, "refs/heads/topic"),
-      runs: PushHooksSql.selectRuns(s, 10, null),
+      runs: PushHooksSql.selectRuns(s, 10, null, true),
     }));
     expect(after.ref).toBeUndefined();
     expect(after.runs.map((x) => [x.agent, x.hook, x.outcome])).toEqual([
@@ -2414,7 +2414,7 @@ describe("push hooks on a push", () => {
     );
     expect(calls).toHaveLength(0);
     const runs = await sql(r.repoId, (s) =>
-      PushHooksSql.selectRuns(s, 10, null),
+      PushHooksSql.selectRuns(s, 10, null, true),
     );
     expect(runs[0]?.outcome).toBe("skipped");
   });
@@ -2768,7 +2768,7 @@ describe("a push's hooks", () => {
       ]),
     ).toEqual([["Hook", "tell|k", "hook"]]);
     const after = await sql(r.repoId, (s) =>
-      PushHooksSql.selectRuns(s, 10, null),
+      PushHooksSql.selectRuns(s, 10, null, true),
     );
     expect(after.map((x) => [x.hook, x.event, x.outcome, x.new])).toEqual([
       ["tell", "push", "threw", B],

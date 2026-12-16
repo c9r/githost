@@ -1921,7 +1921,7 @@ describe("record: a hook's comment on an issue file", () => {
         loops,
         before,
         agents,
-        runs: PushHooksSql.selectRuns(sql, 10, null).map((r) => [
+        runs: PushHooksSql.selectRuns(sql, 10, null, true).map((r) => [
           r.hook,
           r.event,
           r.outcome,

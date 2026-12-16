@@ -930,15 +930,16 @@ function queueApplyLand(
     "push",
     fullRef(ask.base),
   );
+  // Before the push is recorded, as every other landing does: its own `push` hooks hear it.
+  const pull = PullsSql.selectRow(sql, ask.number);
+  if (hooks !== null)
+    PushHooksWrite.commitSwitch(access, hooks, write.act, now, ask.number);
   RefsOps.recordPushed(
     access,
     { ref: fullRef(ask.base), old: ask.groupBase, new: ask.groupHead },
     write,
     now,
   );
-  const pull = PullsSql.selectRow(sql, ask.number);
-  if (hooks !== null)
-    PushHooksWrite.commitSwitch(access, hooks, write.act, now, ask.number);
   PullsOps.recordMerged(access, acting, ask.number, {
     at: now,
     by: ask.enqueuer,

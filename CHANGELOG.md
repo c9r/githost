@@ -11,7 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
-- **New — a hook hears everything a webhook is sent:** `.githost/register.ts` can react to pull requests, reviews, comments, releases, builds, checks and the rest, by the names GitHub's webhooks give them ([React to what happens](docs/using/hooks.md#react-to-what-happens)). An issue closed by a commit or a merge now reaches `issues` hooks. A hook run's `cause` says what it was about as `subject: {type, id}`, in place of `issue: {number}`, and a hook's notice opens what it's about. **Action**, if you have a `register.ts`: an event `push` is now the webhook's, after the push has landed. A hook that refuses pushes is `on("pre-receive", …)`, and `on("pushed", …)` is `on("push", …)`, whose `e` is the webhook's body (`after` for `new`, `before` for `old`) with `changes` and `pulls`. A registered file that names `pushed` refuses pushes until it's changed, which a push that changes only `.githost/` can do. **Migrations:** the Repo adds a table and two columns. No other action needed.
+- **New — a hook hears everything a webhook is sent:** `.githost/register.ts` can react to pull requests, reviews, comments, releases, builds, checks and the rest, by the names GitHub's webhooks give them ([React to what happens](docs/using/hooks.md#react-to-what-happens)). An issue closed by a commit or a merge now reaches `issues` hooks. A hook run's `cause` says what it was about as `subject: {type, id}`, in place of `issue: {number}`, and a hook's notice opens what it's about. **Action**, if you have a `register.ts`: an event `push` is now the webhook's, after the push has landed. A hook that refuses pushes is `on("pre-receive", …)`, and `on("pushed", …)` is `on("push", …)`, whose `e` is the webhook's body (`after` for `new`, `before` for `old`) with `changes` and `pulls`. A file registered before this that uses either event refuses every push until it's changed, and says so; a push that changes only `.githost/` gets through. **Migrations:** the Repo adds a table and two columns. No other action needed.
 - **Change — hooks are ordinary files:** anyone who may push to the default branch may now change `.githost/register.ts` and `.githost/config`'s `builtins:`, where it took an admin or a grant naming `.githost/`. They go through merges, the merge queue, suggestions and a fork's sync like any file; path grants and branch protection still hold. A hook's comments are now written as whoever landed `register.ts`, not as the pusher ([Hooks](docs/using/hooks.md#who-may-change-hooks)). **Action**, if a `pre-receive` hook or keep-comments holds a rule on an unprotected `main`: any writer can now remove it, so protect the branch, or have the hook refuse changes to `.githost/`.
 - **Change — revocation timing:** stopping, narrowing, revoking or retiring an agent, or revoking one of its tokens, takes effect on the agent's next request; a change githost couldn't yet record everywhere pauses the agent until it's in force. A person's own revoked token can still work for up to 60 seconds, and widening an agent's grant takes as long, as do requests already begun with an agent's rotated token while its rotation is still being recorded ([Personal access tokens](docs/using/access.md#personal-access-tokens-pats), [Agents](docs/using/agents.md#revoke-restore-retire)). No action needed.
 - **New — sign-in links:** an administrator can give an existing person a one-time sign-in link (`POST /api/admin/signin/links`). Whoever opens it and continues with any enabled provider has that identity connected to the account and is signed in, whatever the join policy. It replaces issuing a token for recovery, and lets in accounts an administrator made ([Sign-in](docs/selfhost/signin.md#recovery)). Someone signed in is never signed in again: `/signin` says who they are and points to Settings → Sign-in methods, where providers are connected, and a provider's answer that reaches a signed-in browser changes nothing. The invite-only refusal tells existing account holders how to get in, and a sign-in started at another address for the instance (127.0.0.1 rather than its `PUBLIC_ORIGIN`) is sent to start again at its own address instead of ending in a state error. **Migrations:** the Registry adds a `SignInLink` table (signin v2). No action needed.
@@ -273,6 +273,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 - **Security — access:** a collaborator whose login is `constructor` (or another name an object inherits) is checked against its own grant; it used to read the object's prototype, which happened to come out right. No action needed.
 - **API — MCP:** `show_decision`, for hosts that show MCP Apps (such as Claude chats): the question with each option as a button, the recommendation marked as on the web, a tap that decides in place, in the host's theme. Relative times read forward for future moments ("in 30 d"). No action needed.
+
 ## v0.7.3 (2026-12-13, c9c755aa)
 
 - **API — MCP:** connect an app such as a Claude chat to githost's MCP server as yourself. githost is its own OAuth 2.1 authorization server: discovery metadata, clients identified by their metadata documents, a consent page, PKCE codes, rotating refresh tokens. A connection's tokens work only at `/mcp`, and you end one under Settings → Connections. **Migrations:** Account migration 9 (connections, their codes and tokens). Nothing else to do: `AUTH_SECRET`, which `pnpm selfhost` already sets, signs the consent request.
@@ -399,21 +400,21 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 The old review names, deprecated in v0.1.0 and still served through v0.2.0, are gone. Each has a
 pull request twin (`…/pulls…` is `/api/repos/:repo/pulls…` or `/api/v3/repos/:owner/:repo/pulls…`):
 
-| Removed | Use |
-|---|---|
-| `GET /api/reviews` | `GET /api/pulls` (same rows, under `pulls`, `source` `refs/pull/<n>/head`) |
-| `GET /api/repos/:repo/reviews` | `GET …/pulls` |
-| `POST /api/repos/:repo/reviews` | `POST …/pulls` from a branch, or a push to `refs/for/<branch>` |
-| `GET /api/repos/:repo/reviews/:id` | `GET …/pulls/:n`, `…/pulls/:n/commits`, `…/pulls/:n/files`, `…/pulls/:n/reviews`, `…/issues/:n/comments` |
-| `PATCH /api/repos/:repo/reviews/:id` | `PATCH …/pulls/:n` (`body` for `description`) |
-| `POST …/reviews/:id/comments` | `POST …/issues/:n/comments`, or `POST …/pulls/:n/comments` on a line |
-| `POST …/reviews/:id/verdicts` | `POST …/pulls/:n/reviews` with `event` `APPROVE` or `REQUEST_CHANGES` |
-| `POST …/reviews/:id/merge` | `PUT …/pulls/:n/merge` (the branch's protection rule decides; see docs/API.md, "Branch protection") |
-| `review.opened` | `pull_request` `opened` |
-| `review.updated`, `review.suggestions_applied` | `pull_request` `synchronize` |
-| `review.commented` | `pull_request_review_comment` (on a line) or `issue_comment` |
-| `review.verdict` | `pull_request_review` `submitted` |
-| `review.merged` | `pull_request` `closed` with `merged: true` and `merge_method` |
+| Removed                                        | Use                                                                                                      |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `GET /api/reviews`                             | `GET /api/pulls` (same rows, under `pulls`, `source` `refs/pull/<n>/head`)                               |
+| `GET /api/repos/:repo/reviews`                 | `GET …/pulls`                                                                                            |
+| `POST /api/repos/:repo/reviews`                | `POST …/pulls` from a branch, or a push to `refs/for/<branch>`                                           |
+| `GET /api/repos/:repo/reviews/:id`             | `GET …/pulls/:n`, `…/pulls/:n/commits`, `…/pulls/:n/files`, `…/pulls/:n/reviews`, `…/issues/:n/comments` |
+| `PATCH /api/repos/:repo/reviews/:id`           | `PATCH …/pulls/:n` (`body` for `description`)                                                            |
+| `POST …/reviews/:id/comments`                  | `POST …/issues/:n/comments`, or `POST …/pulls/:n/comments` on a line                                     |
+| `POST …/reviews/:id/verdicts`                  | `POST …/pulls/:n/reviews` with `event` `APPROVE` or `REQUEST_CHANGES`                                    |
+| `POST …/reviews/:id/merge`                     | `PUT …/pulls/:n/merge` (the branch's protection rule decides; see docs/API.md, "Branch protection")      |
+| `review.opened`                                | `pull_request` `opened`                                                                                  |
+| `review.updated`, `review.suggestions_applied` | `pull_request` `synchronize`                                                                             |
+| `review.commented`                             | `pull_request_review_comment` (on a line) or `issue_comment`                                             |
+| `review.verdict`                               | `pull_request_review` `submitted`                                                                        |
+| `review.merged`                                | `pull_request` `closed` with `merged: true` and `merge_method`                                           |
 
 - `/api/reviews` and `/api/repos/:repo/reviews…` answer `404` (and no longer carry
   `Deprecation`). Use `GET /api/pulls` and `/api/repos/:repo/pulls…` (or `/api/v3/…/pulls…`).
@@ -426,7 +427,7 @@ pull request twin (`…/pulls…` is `/api/repos/:repo/pulls…` or `/api/v3/rep
 
 ### Upgrades
 
-- **Upgrades:** `pnpm selfhost` records the latest contract an instance is past (its *floor*) alongside the version, and refuses to deploy a checkout below it, even one that doesn't list that contract. v0.3.0 and later protect a rollback across a contract they've never heard of. Setups from before it don't read the floor: never run `pnpm selfhost` from a checkout older than the instance's latest contract; restore from a point in time instead (docs/selfhost/upgrading.md, "If an upgrade goes wrong").
+- **Upgrades:** `pnpm selfhost` records the latest contract an instance is past (its _floor_) alongside the version, and refuses to deploy a checkout below it, even one that doesn't list that contract. v0.3.0 and later protect a rollback across a contract they've never heard of. Setups from before it don't read the floor: never run `pnpm selfhost` from a checkout older than the instance's latest contract; restore from a point in time instead (docs/selfhost/upgrading.md, "If an upgrade goes wrong").
 
 ## v0.2.0 (2026-12-12, 782f837b)
 
@@ -465,8 +466,8 @@ The first tagged release. It is a **required stop**: an existing instance runs v
 
 ### One name for a proposed change: pull request (API and agents)
 
-A proposed change used to be called a *review* in some places (Activity, the feed, the ref log,
-`refs/reviews/<n>`, `/api/reviews`) and a *pull request* in others. It is now a pull request
+A proposed change used to be called a _review_ in some places (Activity, the feed, the ref log,
+`refs/reviews/<n>`, `/api/reviews`) and a _pull request_ in others. It is now a pull request
 everywhere people and agents see it.
 
 - `git push origin HEAD:refs/for/<branch>` still opens or updates a pull request, and now
@@ -494,10 +495,10 @@ The first tagged release, **0.1.0**, deprecates these, and **0.2.0** removes the
 
 They keep working, unchanged, through 0.1.x. Move off them now.
 
-| Deprecated | Use instead |
-|---|---|
-| `GET /api/reviews` | `GET /api/pulls` |
-| `/api/repos/:repo/reviews` and everything under it | `/api/repos/:repo/pulls/…` (GitHub's shapes), or a push to `refs/for/<branch>`; the mapping is under Unreleased, above |
+| Deprecated                                                                                                                         | Use instead                                                                                                                   |
+| ---------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/reviews`                                                                                                                 | `GET /api/pulls`                                                                                                              |
+| `/api/repos/:repo/reviews` and everything under it                                                                                 | `/api/repos/:repo/pulls/…` (GitHub's shapes), or a push to `refs/for/<branch>`; the mapping is under Unreleased, above        |
 | `review.opened`, `review.updated`, `review.commented`, `review.verdict`, `review.merged`, `review.suggestions_applied` feed events | `pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment`; the mapping is under Unreleased, above |
 
 - The deprecated endpoints answer with `Deprecation: @1796947200` and a `Link` with

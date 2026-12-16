@@ -55,6 +55,9 @@ function hookProblem(h: unknown): string | null {
     RESERVED.has(h.name)
   )
     return `a hook's name is 1 to ${NAME_CHARS} characters, and not githost, keep-comments or register.ts`;
+  // Only one registered before the rename (migration 0004).
+  if (h.event === "pushed")
+    return `${h.name}: a hook that refuses pushes is now on("pre-receive", …), and one that reacts to them is on("push", …)`;
   if (!isHookEvent(h.event))
     return `${h.name}: githost has no such event for a hook`;
   // Absent from one registered before issues could be reacted to.

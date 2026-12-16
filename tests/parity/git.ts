@@ -5132,9 +5132,9 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-pushhooks.ts:69",
     check: "GET /repos/:o/:r/push-hooks needs contents:read.",
     system: "apps/repo/src/pushhooks/pushhooks-http.ts:64",
-    anchor: 'await can(access, "contents:read")',
+    anchor: "await readerMayWrite(access)",
     status: "same",
-    how: "",
+    how: "readerMayWrite asks contents:read, then whether the reader also writes, who alone sees a draft release's runs.",
     owner: "plat-actors",
   },
   {

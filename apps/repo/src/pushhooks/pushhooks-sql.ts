@@ -158,8 +158,8 @@ function insertRuns(
     seqs.push(
       sql
         .exec<{ seq: number }>(
-          `INSERT INTO push_hook_runs (agent, ref, old, new, hook, event, outcome, message, ms, bundle, at, cause)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`,
+          `INSERT INTO push_hook_runs (agent, ref, old, new, hook, event, outcome, message, ms, bundle, at, cause, draft)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`,
           agent,
           r.ref,
           r.old,
@@ -172,6 +172,7 @@ function insertRuns(
           r.bundle,
           now,
           r.cause === undefined ? null : JSON.stringify(r.cause),
+          r.draft === true ? 1 : 0,
         )
         .one().seq,
     );
@@ -222,12 +223,14 @@ function selectRuns(
   sql: SqlStorage,
   limit: number,
   before: number | null,
+  drafts: boolean,
 ): RunRow[] {
   return sql
     .exec<RunDbRow>(
       `SELECT seq, agent, ref, old, new, hook, event, outcome, message, ms, bundle, at, cause
-       FROM push_hook_runs WHERE seq < ? ORDER BY seq DESC LIMIT ?`,
+       FROM push_hook_runs WHERE seq < ? AND draft <= ? ORDER BY seq DESC LIMIT ?`,
       before ?? Number.MAX_SAFE_INTEGER,
+      drafts ? 1 : 0,
       Math.max(1, Math.min(RUNS_PAGE_MAX, limit)) + 1,
     )
     .toArray()

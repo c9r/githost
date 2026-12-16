@@ -1,9 +1,10 @@
-// The push hooks aspect's HTTP surface: can() once at the edge, then local SQL.
+// The push hooks aspect's HTTP surface: can() at the edge, over one Tenant answer
+// (readerMayWrite), then local SQL.
 import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
 import { json, openedOf } from "../issues/issues-http.ts";
-import { can } from "../repo/can.ts";
+import { readerMayWrite } from "../releases/releases-ops.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import { PUSH_HOOKS_ROUTES } from "./pushhooks-routes.ts";
@@ -50,14 +51,14 @@ async function routePushHooks(
   const { request, url } = routing;
   const { route } = matchRoute(PUSH_HOOKS_ROUTES, request.method, url.pathname);
   requireAccepted(route, openedOf(access));
-  await can(access, "contents:read");
+  const writes = await readerMayWrite(access);
   const { limit, before } = pageOf(url);
   const { sql } = access.context;
   const listing: Listing = {
     registration: PushHooksSql.selectRegistration(sql)?.registration ?? null,
     landed: landedOf(PushHooksSql.selectLanding(sql)),
     registering: PushHooksSql.selectRegistering(sql, Date.now()),
-    runs: PushHooksSql.selectRuns(sql, limit, before),
+    runs: PushHooksSql.selectRuns(sql, limit, before, writes),
     limit,
   };
   return json(listing, 200);

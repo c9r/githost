@@ -1108,7 +1108,7 @@ describe("refs", () => {
       (_instance: RepoDomain, s: DurableObjectState) => ({
         topic: RefsSql.select(s.storage.sql, "refs/heads/topic")?.oid,
         old: RefsSql.select(s.storage.sql, "refs/heads/old")?.oid,
-        runs: PushHooksSql.selectRuns(s.storage.sql, 10, null).map(
+        runs: PushHooksSql.selectRuns(s.storage.sql, 10, null, true).map(
           (r) => r.outcome,
         ),
       }),

@@ -86,7 +86,7 @@ const REPOSITORY_DID: Readonly<Record<string, string>> = {
 
 const short = (sha: string): string => sha.slice(0, 10);
 
-function aboutOf(w: WebhookEvent, body: Body): About {
+function aboutOf(w: WebhookEvent, body: Body, draft: boolean): About {
   const who = senderOf(body);
   const action = w.action ?? "";
   switch (w.event) {
@@ -113,6 +113,15 @@ function aboutOf(w: WebhookEvent, body: Body): About {
     }
     case "release": {
       const tag = at(body, "release", "tag_name");
+      // A draft's tag is its writers' to know, and these words go wherever the hook sends them.
+      if (draft)
+        return {
+          subject: { type: "release", id: tag },
+          path: "/releases",
+          key: "release",
+          credit: `when ${who} ${action} a draft release`,
+          build: null,
+        };
       return {
         subject: { type: "release", id: tag },
         path: `/releases/tags/${tag.split("/").map(encodeURIComponent).join("/")}`,

@@ -391,11 +391,9 @@ describe("MergePath", () => {
         asked,
         tip: tipOf(access),
         garbage: garbage(access),
-        runs: PushHooksSql.selectRuns(access.context.sql, 10, null).map((r) => [
-          r.hook,
-          r.outcome,
-          r.new,
-        ]),
+        runs: PushHooksSql.selectRuns(access.context.sql, 10, null, true).map(
+          (r) => [r.hook, r.outcome, r.new],
+        ),
         hooksParam: w.calls.find((c) => c.action === "merge")?.params["hooks"],
       };
     });
@@ -1183,7 +1181,24 @@ describe("MergePath", () => {
               fetch: async () => ({
                 ok: true,
                 status: 200,
-                json: async () => ({ ran: true, ms: 1, result: { hooks: [] } }),
+                json: async () => ({
+                  ran: true,
+                  ms: 1,
+                  result: {
+                    hooks: [
+                      {
+                        name: "landed",
+                        event: "push",
+                        ref: null,
+                        paths: null,
+                        content: false,
+                        partial: false,
+                        catches: false,
+                        from: null,
+                      },
+                    ],
+                  },
+                }),
               }),
             },
           },
@@ -1211,11 +1226,15 @@ describe("MergePath", () => {
         before,
         landed,
         after: registered(),
-        landing: PushHooksSql.selectLanding(context.sql)?.landing,
+        landing: PushHooksSql.selectLanding(context.sql),
+        queued: queued(access)
+          .map((m) => m.type)
+          .filter((t) => t.startsWith("pushhooks/")),
       };
     });
     expect(out).toMatchObject({
       verdict: true,
+      queued: ["pushhooks/event"],
       before: null,
       landed: "ok",
       after: D,

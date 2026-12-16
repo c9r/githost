@@ -413,7 +413,7 @@ describe("POST /commits", () => {
             .exec<{ reason: string }>("SELECT reason FROM pack_garbage")
             .toArray()
             .map((r) => r.reason),
-          runs: PushHooksSql.selectRuns(access.context.sql, 10, null).map(
+          runs: PushHooksSql.selectRuns(access.context.sql, 10, null, true).map(
             (r) => [r.hook, r.outcome],
           ),
         };

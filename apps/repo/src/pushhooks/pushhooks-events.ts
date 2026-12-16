@@ -1,5 +1,5 @@
 // register.ts's hooks on what happens in the repository (docs/using/hooks.md, "React to what happens";
-// program projects/hooks notebooks/workflows.md): each of the events a webhook could be sent sets off
+// program projects/hooks notebooks/mods.md): each of the events a webhook could be sent sets off
 // the registration's hooks that react to it, off the write that made it, from this Domain's actor
 // queue. A hook sees the body the webhook would have (webhooks-body.ts), so whatever githost can tell
 // a webhook it tells a hook, by the same names, and an event added for one reaches both.
@@ -304,7 +304,7 @@ async function receiveEvent(
       e.w,
     );
     sender = senderOf(payload);
-    about = aboutOf(e.w, payload);
+    about = aboutOf(e.w, payload, isDraft(e.ev));
     const stranger = skip(
       deaf,
       about.build === null
@@ -363,7 +363,7 @@ async function receiveEvent(
     );
   }
   const now = Date.now();
-  const of: Pick<Run, "ref" | "old" | "new" | "event" | "cause"> =
+  const of: Pick<Run, "ref" | "old" | "new" | "event" | "draft" | "cause"> =
     moved !== null
       ? { ...moved, event: "push" }
       : {
@@ -371,6 +371,7 @@ async function receiveEvent(
           old: "",
           new: "",
           event: name,
+          draft: isDraft(e.ev),
           cause: {
             event: name,
             subject: about?.subject ?? {

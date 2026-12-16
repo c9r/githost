@@ -15,7 +15,7 @@ export type HappenedName = WebhookEventName | WebhookActionName;
  * The events a hook can register for. `pre-receive`: before a ref moves; pass or refuse. The rest
  * are what githost's webhooks are sent, by the same names: something happened, and the hook acts
  * through `$`, off the queue, at least once, as whoever landed register.ts (program projects/hooks
- * notebooks/workflows.md). `issues` hears every action, `issues.labeled` that one.
+ * notebooks/mods.md). `issues` hears every action, `issues.labeled` that one.
  */
 export type HookEvent = "pre-receive" | HappenedName;
 export const EVENTS: readonly string[] = [
@@ -105,6 +105,8 @@ export interface Run {
   bundle: string | null;
   /** What set it off, when that's no ref update: then `ref`, `old` and `new` are empty. */
   cause?: RunCause | undefined;
+  /** About a release that was a draft: shown only to those who can write here. */
+  draft?: boolean | undefined;
 }
 
 /**
