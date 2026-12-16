@@ -374,7 +374,10 @@ export interface KeyAsk {
   readonly why: string;
   readonly askedAt: number;
   /** The service githost knows by this name, and the hosts its keys go to; null for a name it doesn't know. */
-  readonly usual: { readonly service: string; readonly hosts: readonly string[] } | null;
+  readonly usual: {
+    readonly service: string;
+    readonly hosts: readonly string[];
+  } | null;
   /** Every asked host is one of the usual ones, compared whole. */
   readonly usualHosts: boolean;
 }
@@ -419,6 +422,8 @@ export const answerAsk = (
     readonly value: string | null;
     readonly where: KeyPlace.Place | null;
     readonly until: number | null;
+    /** The person saw that the key looks like another service's and sends it there anyway. */
+    readonly sure?: boolean;
   },
 ): Promise<Keys.View> =>
   onRepo(s, "repo answer ask", (a) => KeysClient.answer(a, r.repoId, id, body));
@@ -430,7 +435,5 @@ export const declineAsk = (
   id: number,
 ): Promise<void> =>
   gone(
-    onRepo(s, "repo decline ask", (a) =>
-      KeysClient.decline(a, r.repoId, id),
-    ),
+    onRepo(s, "repo decline ask", (a) => KeysClient.decline(a, r.repoId, id)),
   );

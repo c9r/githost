@@ -8717,6 +8717,61 @@ try {
         text((await get(list)).html).includes("Never used"),
         "the list doesn't say the key was never used",
       );
+
+      // An agent asks for a key it lacks, at a host that isn't the service's own: the list shows the
+      // ask, and its page fills in the service's host and says so first, naming both; declining it is
+      // one press.
+      const asker = await principal(adaClaimed.session, {
+        kind: "agent",
+        name: "ada-asker",
+        ownerToken: ada.token,
+      });
+      await api(
+        "PUT",
+        `/api/v3/repos/ada/e2e-new/collaborators/${encodeURIComponent(asker.name)}`,
+        { auth: `Bearer ${adaClaimed.token}`, body: { permission: "push" } },
+      );
+      const asked = await api<{ id: number }>(
+        "POST",
+        "/api/repos/ada/e2e-new/keys/asks",
+        {
+          auth: `Bearer ${asker.token}`,
+          body: {
+            name: "CLOUDFLARE_API_TOKEN",
+            where: {
+              hosts: ["api.cloudflare.com.example.net"],
+              headers: [{ header: "authorization", how: "bearer" }],
+              calls: null,
+            },
+            why: "To purge the cache after a deploy.",
+          },
+        },
+      );
+      const withAsk = await get(list);
+      expect(
+        text(withAsk.html).includes("asks for CLOUDFLARE_API_TOKEN") &&
+          text(withAsk.html).includes("To purge the cache after a deploy."),
+        "the list doesn't show the ask",
+      );
+      const askPage = `${list}/asks/${String(asked.id)}`;
+      const answering = await get(askPage);
+      expect(
+        answering.status === 200 &&
+          text(answering.html).includes(
+            "asks to use it at api.cloudflare.com.example.net; this key is for api.cloudflare.com",
+          ) &&
+          /id="key-hosts"[^>]*(value="api\.cloudflare\.com"|>api\.cloudflare\.com<)/.test(
+            answering.html,
+          ),
+        `the answer page doesn't fill in the service's host first: ${answering.status}`,
+      );
+      await audited(askPage, answering.html);
+      const declined = await post(askPage, { action: "decline" });
+      expect(
+        declined.status === 303 &&
+          (declined.location ?? "").includes("did=declined"),
+        `decline: ${declined.status}`,
+      );
       await audited(page, one.html);
 
       // Someone who can open the repository (it's public by now) but not manage it: told so, and

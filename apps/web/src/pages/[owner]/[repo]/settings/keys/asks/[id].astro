@@ -43,6 +43,10 @@ const now = Date.now();
 
 let typed = startAt;
 let until = "";
+// Repo's warning that the pasted key looks like another service's than where it would go: asked once, then
+// the person may tick "Send it there anyway".
+let elsewhereKey: string | undefined;
+let sure = false;
 let problems: KeyProblems = {};
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
@@ -51,6 +55,7 @@ if (Astro.request.method === "POST") {
     return Astro.redirect(`${list}?${new URLSearchParams({ did: "declined", key: ask.name })}`, 303);
   }
   until = formText(form, "until");
+  sure = formText(form, "sure") === "1";
   const day = readUntil(until, now);
   if ("problem" in day) problems.until = day.problem;
   let body: Parameters<typeof answerAsk>[3] | undefined;
@@ -62,7 +67,7 @@ if (Astro.request.method === "POST") {
     const where = readWhere(typed);
     if ("problems" in where) problems = { ...problems, ...where.problems };
     if ("problem" in key) problems.key = key.problem;
-    else if ("place" in where && !("problem" in day)) body = { value: key.key, where: where.place, until: day.until };
+    else if ("place" in where && !("problem" in day)) body = { value: key.key, where: where.place, until: day.until, ...(sure ? { sure: true } : {}) };
   }
   if (body !== undefined) {
     try {
@@ -71,7 +76,8 @@ if (Astro.request.method === "POST") {
     } catch (e) {
       if (!(e instanceof HttpError) || (e.status >= 500 && e.type !== "unavailable")) throw e;
       if (e.status === 404) return Astro.redirect(`${list}?did=ask-gone`, 303);
-      problems = { ...problems, ...refusal(e, { repo, key: ask.name, agent }) };
+      if (e.type === "looks-elsewhere") elsewhereKey = e.message.replace(/\.?\s*Send it again with sure: true.*$/s, ".");
+      else problems = { ...problems, ...refusal(e, { repo, key: ask.name, agent }) };
     }
   }
   if (saved === undefined) problems.key ??= PASTE_AGAIN;
@@ -106,6 +112,12 @@ const hostList = (hosts: readonly string[]) => hosts.join(", ");
             {!elsewhere && <p class="key-plain">{agent} asks to use it at <span class="mono">{hostList(ask.place.hosts)}</span>{ask.usual === null ? ". githost doesn’t know this name, so check that address is the service’s own." : `, which is ${ask.usual.service}’s.`}</p>}
             <KeyPaste label="The key" why={problems.key} focus={focus === "key"} hint={`Once it’s saved, nobody can read it back here, you included, and ${agent} uses it without having it.`} />
             <KeyFields typed={typed} problems={problems} focus={focus} />
+            {elsewhereKey !== undefined && (
+              <div class="ask-sure" role="alert">
+                <p>{elsewhereKey} Check the address above. The key isn’t kept until you save again.</p>
+                <label class="ask-sure-box"><input type="checkbox" name="sure" value="1" /> Send it there anyway</label>
+              </div>
+            )}
           </>
         )}
         <div class="field">
@@ -117,7 +129,7 @@ const hostList = (hosts: readonly string[]) => hosts.join(", ");
         <KeyWhy id="key-form-why" why={problems.form ?? problems.agent} />
       </div>
       <div class="set-foot">
-        <Button type="submit" name="action" value="decline" formnovalidate>Decline</Button>
+        <button type="submit" class="btn" name="action" value="decline" formnovalidate>Decline</button>
         <Button type="submit" variant="primary" name="action" value="answer">{saved !== undefined ? `Let ${agent} use it` : `Save it and let ${agent} use it`}</Button>
       </div>
     </form>
@@ -127,4 +139,7 @@ const hostList = (hosts: readonly string[]) => hosts.join(", ");
 <style>
   .ask-why { margin: 0; padding: var(--space-3) var(--space-4); border-left: 3px solid var(--border-default); color: var(--fg-default); white-space: pre-wrap; overflow-wrap: anywhere; }
   .ask-h { margin: 0; font-size: var(--text-md); }
+  .ask-sure { display: grid; gap: var(--space-2); padding: var(--space-3); border-radius: var(--radius-container); background: var(--bg-attention-subtle); }
+  .ask-sure p { margin: 0; }
+  .ask-sure-box { display: flex; gap: var(--space-2); align-items: center; font-weight: 600; }
 </style>
