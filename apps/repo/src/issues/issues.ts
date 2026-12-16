@@ -674,7 +674,34 @@ interface ReactionCursor {
   readonly content: string;
 }
 
+/** What subscribed an account to an issue: the first thing it did, or its own watch (`manual`). */
+type SubscribedBy =
+  | "author"
+  | "comment"
+  | "assign"
+  | "mention"
+  | "status"
+  | "manual";
+const SUBSCRIBED_BY: readonly SubscribedBy[] = [
+  "author",
+  "comment",
+  "assign",
+  "mention",
+  "status",
+  "manual",
+];
+
+/** An account's subscription to an issue or pull request; `subscribed` false: it unsubscribed. */
+interface Subscription {
+  readonly number: number;
+  readonly subscribed: boolean;
+  readonly reason: SubscribedBy;
+  readonly at: number;
+}
+
 export type {
+  SubscribedBy,
+  Subscription,
   ReachChoice,
   ReachChoices,
   ReachMark,
@@ -737,6 +764,7 @@ export type {
   IssueRestore as Restore,
 };
 export {
+  SUBSCRIBED_BY,
   NOBODY,
   MAX_ASSIGNEES,
   MAX_BODY,

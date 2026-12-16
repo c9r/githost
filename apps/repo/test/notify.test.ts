@@ -195,24 +195,24 @@ describe("notify at ingest: the recorder", () => {
               if (item.type === "inbox/delivery") later.push({ dest, item });
             },
           },
-          1024,
+          1023,
         );
       return { first, pages, later };
     });
     const c = out.first.find((e) => e.type === "issues.comment_created");
     const firstTold = told(c?.puts ?? []);
     expect(firstTold["inbox:" + String(AGENT)]).toBe("comment");
-    // The first page is 25 by account: the owner's own new comment is one of them (11, the actor,
-    // never told), so it ends at 1024.
+    // The first page is 25 subscribers by account: the owner, by their own new comment (11, the actor,
+    // never told), and the author (44) are two of them, so it ends at 1023.
     expect(firstTold["inbox:1001"]).toBe("comment");
-    expect(firstTold["inbox:1024"]).toBe("comment");
-    expect(firstTold["inbox:1025"]).toBeUndefined();
+    expect(firstTold["inbox:1023"]).toBe("comment");
+    expect(firstTold["inbox:1024"]).toBeUndefined();
     expect(firstTold["inbox:" + String(OWNER)]).toBe("look");
     expect(out.pages).toBe(1);
-    // The second page: the six left, and nobody told already (the author, the actor).
+    // The second page: the seven left, and nobody told already (the author, the actor).
     expect(told(out.later)).toEqual(
       Object.fromEntries(
-        commenters.slice(24).map((id) => ["inbox:" + String(id), "comment"]),
+        commenters.slice(23).map((id) => ["inbox:" + String(id), "comment"]),
       ),
     );
   });
@@ -291,17 +291,46 @@ describe("notify at ingest: the rule", () => {
     assignees: [OTHER],
     mentions: [],
     participants: [],
+    unsubscribed: new Set(),
     teamMentions: [],
     told: [],
     named: AGENT,
   };
+
+  it("tells a subscriber by a status or a watch as subscribed, and one who unsubscribed only what names them", () => {
+    const thread = {
+      ...base,
+      type: "issues.comment_created" as const,
+      named: null,
+      actorId: 99,
+      participants: [
+        { accountId: AGENT, reason: "status" as const },
+        { accountId: 78, reason: "manual" as const },
+      ],
+    };
+    expect(Object.fromEntries(NotifyRecipients.recipients(thread))).toEqual({
+      [PERSON]: "comment",
+      [OTHER]: "assign",
+      [AGENT]: "subscribed",
+      78: "subscribed",
+    });
+    // The author unsubscribed: not told of a comment, but a mention still reaches them.
+    const quiet = { ...thread, unsubscribed: new Set([PERSON]) };
+    expect(NotifyRecipients.recipients(quiet).has(PERSON)).toBe(false);
+    expect(
+      NotifyRecipients.recipients({ ...quiet, mentions: [PERSON] }).get(PERSON),
+    ).toBe("mention");
+  });
 
   it("tells who commented before of a reply and a close, not of an edit, and never the actor", () => {
     const thread = {
       ...base,
       named: null,
       actorId: AGENT,
-      participants: [77, OTHER, AGENT],
+      participants: [77, OTHER, AGENT].map((accountId) => ({
+        accountId,
+        reason: "comment" as const,
+      })),
     };
     expect([
       ...NotifyRecipients.recipients({
