@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// `node tests/serve/run.ts`: the owner's contract for `pnpm acceptance:serve`, under conditions
+// `node tests/serve/run.ts`: what `pnpm serve:system` promises, under conditions
 // the other suites don't reach. "ready" means it accepts requests, all of them:
 //   1. Cold: with the engine binary gone (cargo must build it again), git operations that need
 //      the engine work at the moment "ready" is printed: a push, then a clone.
@@ -9,14 +9,14 @@
 //   3. gh's local hosts (scripts/gh-local.ts, docs/api/gh.md "gh"): an absolute-form request for
 //      api.github.localhost is the same as /api/v3, and github.localhost serves git; gh-local
 //      refuses those hosts on another port.
-//   4. Nothing reloads: changing a gateway source and the web UI's assets mid-run reloads
+//   4. Nothing reloads: changing a Worker's source and the web UI's assets mid-run reloads
 //      nothing, and every request in flight is answered.
 //   5. An engine built from other sources (scripts/build.ts staleBinary) is refused: serve exits
 //      and says to rebuild, rather than serving code that isn't this checkout's.
 //   6. Nothing watches: no process of the serve opens a file watcher (checked before 5, while the
 //      first serve still runs).
-//   7. Connections don't grow with requests: N and then 2N more requests, each logged by the gateway,
-//      leave the serve's sockets as they were and send nothing to Node per request.
+//   7. Connections don't grow with requests: N and then 2N more requests, each reaching a Durable
+//      Object, leave the serve's sockets as they were and send nothing to Node per request.
 // It starts its own serve on a free port (tests/port.ts). Node built-ins only.
 import { execFileSync, spawn } from "node:child_process";
 import http from "node:http";
@@ -37,7 +37,6 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { lock, targetDir } from "../../scripts/build.ts";
 import { servePort } from "../port.ts";
-import { oldGateway } from "../../scripts/old-gateway.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const PORT = await servePort();
@@ -122,11 +121,12 @@ if (existsSync(engineBin)) rmSync(engineBin);
 const log = createWriteStream(join(tmp, "serve.log"));
 const watchTrace = join(tmp, "watches");
 const loopbackTrace = join(tmp, "loopback");
-const child = spawn(process.execPath, oldGateway(), {
+const child = spawn(process.execPath, [join(root, "scripts/serve-system.ts")], {
   cwd: root,
-  // The bin cache off: cargo must build the engine, which is what this checks.
+  // The bin cache off and nothing prebuilt: cargo must build the engine, which is what this checks.
   env: {
     ...process.env,
+    GITHOST_PREBUILT: "",
     PORT: String(PORT),
     ACCEPTANCE_TOKEN: TOKEN,
     GITHOST_BIN_CACHE: "off",
@@ -136,8 +136,6 @@ const child = spawn(process.execPath, oldGateway(), {
     GITHOST_WATCH_TRACE: watchTrace,
     // Every request Miniflare's loopback server receives, by type (check 7).
     GITHOST_LOOPBACK_TRACE: loopbackTrace,
-    // The gateway logs a line per Durable Object call: check 7's requests make console output.
-    GITHOST_AUDIT: "1",
   },
   stdio: ["ignore", "pipe", "pipe"],
   detached: true,
@@ -171,6 +169,8 @@ interface Agent {
   name: string;
   token: string;
 }
+/** An acceptance agent's login: its owner is the acceptance interface's own account. */
+const loginOf = (a: Agent) => `acceptance-agents/${a.name}`;
 let cold: Agent | undefined;
 await check(
   "cold engine: a push and a clone work as soon as ready is printed",
@@ -185,7 +185,7 @@ await check(
     });
     const remote = url.replace(
       "://",
-      `://${a.name}:${encodeURIComponent(a.token)}@`,
+      `://${encodeURIComponent(loginOf(a))}:${encodeURIComponent(a.token)}@`,
     );
     const src = join(tmp, "src");
     git(["init", "-q", src]);
@@ -263,7 +263,7 @@ await check(
       "GET",
       "http://github.localhost/acceptance/cold.git/info/refs?service=git-upload-pack",
       {
-        authorization: `Basic ${btoa(`${cold.name}:${cold.token}`)}`,
+        authorization: `Basic ${btoa(`${loginOf(cold)}:${cold.token}`)}`,
         host: "github.localhost",
       },
     );
@@ -271,7 +271,7 @@ await check(
       refs.status === 200 && refs.body.includes("git-upload-pack"),
       `git via github.localhost: ${refs.status}`,
     );
-    // Other hosts aren't gh-local's: Miniflare routes them to the gateway, which answers them as
+    // Other hosts aren't gh-local's: Miniflare routes them to web, which answers them as
     // production would (tests/gh covers what gh itself sees). A port gh never uses is refused.
     // (An https absolute-form target isn't checked: workerd takes it over this plain listener as
     // the same http URL, so gh-local never sees the scheme.)
@@ -285,13 +285,13 @@ await check(
   },
 );
 
-// 4. No reload: serve serves one build for its whole life. A change to a gateway source or the
+// 4. No reload: serve serves one build for its whole life. A change to a Worker's source or the
 // web UI's assets directory reloads nothing, and no request in flight meets a reload (a reloading
 // dev server answers a POST it was forwarding with 503). The source is put back however this
 // process ends.
-const watchedSource = join(root, "apps/gateway/src/limits.ts");
+const watchedSource = join(root, "apps/api/src/service.ts");
 const sourceWas = readFileSync(watchedSource, "utf8");
-// The web UI's static assets, as its Build Output has them (serve.ts manifest).
+// The web UI's static assets, as its Build Output has them.
 const assetProbe = join(
   root,
   `apps/web/.cloudflare/output/v1/workers/default/assets/serve-test-${process.pid}.txt`,
@@ -307,12 +307,16 @@ await check(
   async () => {
     const statuses = new Map<number, number>();
     let writing = true;
+    // A POST that api answers itself: a name no agent may have is a 400.
     const client = async () => {
       while (writing) {
         const r = await fetch(`${BASE}/acceptance/agents`, {
           method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ name: "nobody" }),
+          headers: {
+            authorization: `Bearer ${TOKEN}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ name: "not a name" }),
         });
         await r.arrayBuffer();
         statuses.set(r.status, (statuses.get(r.status) ?? 0) + 1);
@@ -329,9 +333,8 @@ await check(
     };
     // A watcher that polls sees a change in about 2 s; each phase waits well past that.
     const phase = () => new Promise((r) => setTimeout(r, 8_000));
-    // The gateway's sources are also the web UI's build inputs (scripts/build.ts webInputs): a
-    // build that hashed them now would rebuild apps/web/dist under the suites reading it. The
-    // checkout's build lock keeps every build waiting until the source is back.
+    // A build that read the source now would bundle the change: the checkout's build lock keeps
+    // every build waiting until it's back.
     try {
       const unlock = await lock();
       try {
@@ -359,8 +362,8 @@ await check(
     expect(reloads.length === 0, `serve reloaded:\n${reloads.join("\n")}`);
     const seen = JSON.stringify(Object.fromEntries(statuses));
     expect(
-      statuses.size === 1 && (statuses.get(401) ?? 0) > 0,
-      `tokenless POST /acceptance/agents: ${seen}, want only 401`,
+      statuses.size === 1 && (statuses.get(400) ?? 0) > 0,
+      `POST /acceptance/agents with a bad name: ${seen}, want only 400`,
     );
   },
 );
@@ -368,11 +371,11 @@ await check(
 // 7. Connections don't grow with requests. A serve whose connections grew with what it handled ran
 // the machine out of loopback ports in long suites, twice: wrangler's dev proxy logged each request
 // to Node, and its devtools inspector forwarded each console line to Node, each over a loopback
-// connection of its own. So: requests that reach a Durable Object, each of which
-// the gateway logs (GITHOST_AUDIT), N and then 2N more; the serve's processes' TCP sockets stay as
+// connection of its own. So: requests that reach a Durable Object, N and then
+// 2N more; the serve's processes' TCP sockets stay as
 // they were, nothing piles up in CLOSE_WAIT, and Miniflare's loopback server hears nothing per request.
 await check(
-  "connections stay flat: N and then 2N more logged requests leave the serve's sockets as they were",
+  "connections stay flat: N and then 2N more requests leave the serve's sockets as they were",
   async () => {
     /** lsof's lines, with what it found when one of its lists is empty (it exits 1 then). */
     const lsof = (args: string[]): string[][] => {
@@ -392,7 +395,7 @@ await check(
         .map((l) => l.trim().split(/\s+/))
         .filter((f) => f.length > 2);
     };
-    /** The serve's processes' TCP sockets by state: processes whose parent chain reaches serve.ts. */
+    /** The serve's processes' TCP sockets by state: processes whose parent chain reaches the serve. */
     const sockets = (): {
       states: Map<string, number>;
       commands: Set<string>;
@@ -421,12 +424,19 @@ await check(
       [...s.values()].reduce((a, b) => a + b, 0);
     const show = (s: Map<string, number>) =>
       JSON.stringify(Object.fromEntries(s));
-    const agent = await admin<Agent>("POST", "/acceptance/agents", {
-      name: `flat-${process.pid}`,
-    });
+    // The requests take turns over several agents, so no one credential passes its burst limit (a
+    // 10-second bucket of its own, packages/lib/src/shed.ts).
+    const agents: Agent[] = [];
+    for (let i = 0; i < 16; i++)
+      agents.push(
+        await admin<Agent>("POST", "/acceptance/agents", {
+          name: `flat-${process.pid}-${i}`,
+        }),
+      );
+    let turn = 0;
     const CONCURRENCY = 32;
     const pool = new http.Agent({ keepAlive: true, maxSockets: CONCURRENCY });
-    // GET /api/v3/user: the agent's Account DO answers it, and the gateway logs that call.
+    // GET /api/v3/user: the agent's Account DO answers it.
     const one = () =>
       new Promise<void>((resolve, reject) => {
         http
@@ -435,7 +445,9 @@ await check(
               host: "127.0.0.1",
               port: PORT,
               path: "/api/v3/user",
-              headers: { authorization: `Bearer ${agent.token}` },
+              headers: {
+                authorization: `Bearer ${agents[turn++ % agents.length]!.token}`,
+              },
               agent: pool,
             },
             (r) => {
@@ -526,9 +538,10 @@ await check(
     const fake = join(pre, "githost-engine");
     writeFileSync(fake, "#!/bin/sh\necho src-000000000000000000000000\n");
     chmodSync(fake, 0o755);
-    // The web UI as serve.ts reads a prebuilt one: <dir>/web/.cloudflare (its Build Output).
-    symlinkSync(join(root, "apps/web"), join(pre, "web"));
-    const c = spawn(process.execPath, oldGateway(), {
+    // The rest is there, as scripts/prebuild.ts lays it out, so only the engine is wrong.
+    symlinkSync(fake, join(pre, "githost-runner"));
+    symlinkSync(join(root, "apps"), join(pre, "apps"));
+    const c = spawn(process.execPath, [join(root, "scripts/serve-system.ts")], {
       cwd: root,
       env: {
         ...process.env,

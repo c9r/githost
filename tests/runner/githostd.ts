@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // githostd against a served githost: the local runner end to end, through the public API only.
 //   node tests/runner/githostd.ts --serve    (serves its own host on a free port)
-//   PORT=… ACCEPTANCE_TOKEN=… node tests/runner/githostd.ts   (against a host already serving)
 //
-// A person makes an agent and a repository, registers this machine as a runner with
+// The host is serve:system, claimed by ada, who makes the person and hands them a sign-in link.
+// The person isn't an administrator: everything below is what an owner may do. A person makes an agent and a repository, registers this machine as a runner with
 // `githostd register`, and starts the agent (the start act). The session is a fake `claude`
 // (crates/githostd/tests/fake-claude.ts, as Claude Code's docs describe it): it clones and pushes
 // through githostd's credential helper with the agent's session token, calls githost's /mcp with
@@ -33,14 +33,20 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { servePort } from "../port.ts";
-import { oldGateway } from "../../scripts/old-gateway.ts";
+import {
+  claimFirstAdminSession,
+  claimIdp,
+  signInByLink,
+} from "../signin/claim.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const fake = join(root, "crates", "githostd", "tests", "fake-claude.ts");
 const PORT = await servePort();
 const BASE = `http://127.0.0.1:${PORT}`;
-const ADMIN = process.env.ACCEPTANCE_TOKEN ?? randomBytes(16).toString("hex");
 const R = `gd${Date.now().toString(36)}`;
+const OWNER = `owner-${R}`;
+const CLAIM = randomBytes(24).toString("hex");
+const idp = await claimIdp(BASE, ["ada", OWNER]);
 const tmp = mkdtempSync(join(tmpdir(), "githostd-served-"));
 // githostd's home: short, for its socket path (the test uses the TCP helper anyway).
 const shortBase = (() => {
@@ -153,9 +159,15 @@ function git(cwd: string, ...args: string[]): string {
 
 async function serve(): Promise<ChildProcess> {
   const log = createWriteStream(join(tmp, "serve.log"));
-  const child = spawn(process.execPath, oldGateway(), {
+  const child = spawn("pnpm", ["serve:system"], {
     cwd: root,
-    env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: ADMIN },
+    env: {
+      ...process.env,
+      PORT: String(PORT),
+      ACCEPTANCE_TOKEN: randomBytes(16).toString("hex"),
+      ADMIN_CLAIM: CLAIM,
+      ...idp.env,
+    },
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
   });
@@ -271,7 +283,7 @@ interface Sessions {
 }
 
 async function main(): Promise<void> {
-  if (process.argv.includes("--serve")) children.push(await serve());
+  children.push(await serve());
 
   // githostd, as the person will have built it.
   execFileSync("cargo", ["build", "--offline", "-q", "-p", "githostd"], {
@@ -280,9 +292,22 @@ async function main(): Promise<void> {
   });
   const githostd = join(root, "target", "debug", "githostd");
 
-  const person = await ok<Person>("POST", "/api/users", ADMIN, {
-    login: `owner-${R}`,
-  });
+  // The person, as an administrator hands one in: made, then signed in once through their link.
+  // A sign-in link is made in the administrator's signed-in session, never with a token.
+  const { token: admin, session: adminSession } = await claimFirstAdminSession(
+    BASE,
+    CLAIM,
+    "ada",
+  );
+  await ok("POST", "/api/v3/admin/users", admin, { login: OWNER });
+  const link = await ok<{ url: string }>(
+    "POST",
+    "/api/admin/signin/links",
+    adminSession,
+    { login: OWNER },
+  );
+  const { token } = await signInByLink(BASE, link.url, OWNER, OWNER);
+  const person: Person = { name: OWNER, token };
   // The person's agent, with a token of its own for this test's checks (the session never sees it).
   const repo = await ok<Repo>("POST", "/api/v3/user/repos", person.token, {
     name: `work-${R}`,
@@ -294,8 +319,8 @@ async function main(): Promise<void> {
     "/api/v3/user/agents",
     person.token,
     {
-      login: `pilot-${R}`,
-      name: "Pilot",
+      name: `pilot-${R}`,
+      display_name: "Pilot",
       grant: {
         permissions: { contents: "write", issues: "write", metadata: "read" },
         repositories: [repo.full_name],
@@ -320,7 +345,8 @@ async function main(): Promise<void> {
       name: "e2e checks",
       permissions: { contents: "write", metadata: "read" },
       repositories: [repo.full_name],
-      expires_at: null,
+      // Given on the person's token, it ends no later than that one does: a day is plenty.
+      expires_at: new Date(Date.now() + 86_400_000).toISOString(),
     },
   );
   const agent: Agent = { login: made.login, token: minted.token };
@@ -502,6 +528,10 @@ async function main(): Promise<void> {
   await check(
     "wake (the act): resumed with its conversation, then asleep again",
     async () => {
+      // The conversation it was in before the wake (Claude Code's own session id).
+      const before =
+        (await state()).sessions.find((x) => x.id === session)?.native_id ?? "";
+      must(before !== "", "the session has no native id before the wake");
       const r = await call(
         "POST",
         `${sessionsPath}/${session}/wake`,
@@ -514,10 +544,15 @@ async function main(): Promise<void> {
       await until("asleep again", 90, async () =>
         (await state()).state === "asleep" ? true : undefined,
       );
+      // A wake with nothing to say takes no turn and writes nothing: what shows it resumed is the
+      // same conversation afterwards, with the first turn's lines still in its transcript.
+      const after =
+        (await state()).sessions.find((x) => x.id === session)?.native_id ?? "";
+      must(after === before, `woke into ${after}, not ${before}`);
       const t = await transcript();
       must(
-        t.text.includes("(resumed)"),
-        "the transcript doesn't show a resume",
+        t.text.includes("done for now"),
+        "the transcript lost the first turn's lines",
       );
     },
   );
@@ -780,6 +815,7 @@ try {
   );
 } finally {
   for (const c of children.reverse()) await stopGroup(c);
+  await idp.close();
   reapFakes();
   if (failed === 0) {
     rmSync(tmp, { recursive: true, force: true });
