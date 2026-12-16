@@ -32,9 +32,10 @@ import {
   type SelectionSetNode,
   valueFromASTUntyped,
 } from "graphql";
-import { parseNodeId } from "@githost/github-shapes/ids";
+import { parseNodeId, parseProjectNodeId } from "@githost/github-shapes/ids";
 import { CALLER_CALLS, GRAPHQL_SUBREQUESTS } from "../routes.ts";
 import type { GraphqlRepoAsk } from "./graphql-data.ts";
+import { resourceOf } from "./graphql-resolvers.ts";
 import {
   CALLS,
   CALLS_AFTER,
@@ -46,12 +47,14 @@ import {
   NEEDS,
   PROVIDES,
   STICKY,
+  ZERO_FREE,
   levelSource,
   sourceOf,
   type GraphqlSource,
 } from "./graphql-sources.ts";
 
-const MAX_NODES = 100_000;
+/** GitHub's own limit (docs.github.com/graphql/overview/rate-limits-and-node-limits). */
+const MAX_NODES = 500_000;
 const MAX_DEPTH = 12;
 const MAX_PAGE = 100;
 /** The most subrequests a request may plan: main's ceiling for a GraphQL request. */
@@ -285,6 +288,13 @@ function planOf(
         typeof nameArg === "string"
       )
         addName(ownerArg, nameArg);
+      // An issue's or pull request's URL names its repository, opened as `repository(…)` is.
+      const urlArg = a["url"];
+      const at =
+        key === "Query.resource" && typeof urlArg === "string"
+          ? resourceOf(urlArg)
+          : undefined;
+      if (at !== undefined) addName(at.owner, at.name);
 
       const argsKey = "/" + label + JSON.stringify(a);
       /** One call per object and `k` (the field and its arguments; "" for loading a level). */
@@ -315,9 +325,23 @@ function planOf(
 
       // The calls this field makes: its own (CALLS; CALLS_LAST for the last items), past what its
       // level carries (CALLS_AFTER), and loading a level its object lacks (NEEDS).
-      const call = CALLS.get(key);
+      // A Project's id (or one of its parts') names its object: `node(id:)` reads it once.
+      const idArg = a["id"];
+      const call =
+        key === "Query.node" &&
+        typeof idArg === "string" &&
+        parseProjectNodeId(idArg) !== undefined
+          ? "projectNode"
+          : CALLS.get(key);
       const freeWith = FREE_WITH.get(key);
-      const free = freeWith !== undefined && w.have.has(freeWith);
+      // A count alone (`first: 0`) of a connection its object has counted: no read.
+      const zeroWith = ZERO_FREE.get(key);
+      const counted =
+        zeroWith !== undefined &&
+        w.have.has(zeroWith) &&
+        a["first"] === 0 &&
+        !isCursor(a["after"]);
+      const free = (freeWith !== undefined && w.have.has(freeWith)) || counted;
       const cursor = isCursor(a["after"]) || isCursor(a["before"]);
       const lastOnly =
         typeof a["last"] === "number" &&
@@ -357,7 +381,9 @@ function planOf(
       }
       const unless = NEEDED_UNLESS.get(key);
       const need =
-        unless !== undefined && w.have.has(unless) ? undefined : NEEDS.get(key);
+        counted || (unless !== undefined && w.have.has(unless))
+          ? undefined
+          : NEEDS.get(key);
       const within = need === undefined ? undefined : LEVEL_WITHIN.get(need);
       if (
         need !== undefined &&
@@ -435,7 +461,8 @@ function planOf(
               ),
             );
         requests += w.mult;
-        const count = typeof n === "number" && n > 0 ? n : 1;
+        // `first: 0` asks a count alone: no nodes below it.
+        const count = typeof n === "number" && n >= 0 ? n : 1;
         childMult = w.mult * Math.min(MAX_PAGE, count);
         nodes += childMult;
         childList = childList || count > 1;

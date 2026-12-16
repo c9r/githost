@@ -21,6 +21,11 @@ interface ProjectPorts {
   readonly repoReadable: (repoId: number) => Promise<void>;
   /** The directory's row: title, visibility, state and folder now. */
   readonly indexSet: (p: Projects.ProjectVal) => Promise<void>;
+  /** The directory's counts: items not archived, and fields. */
+  readonly indexCounts: (
+    id: number,
+    counts: { readonly items: number; readonly fields: number },
+  ) => Promise<void>;
   /** The directory forgets the Project. */
   readonly indexRelease: (id: number) => Promise<void>;
   /** The directory links or unlinks a repository. */
@@ -95,6 +100,14 @@ async function allowed(
   if (need !== "read" && ctx.caller === undefined)
     return forbidden("Sign in to change a Project");
   return { project, role };
+}
+
+/** The directory's counts, as the Project holds them now (after an item or a field comes or goes). */
+async function recount(ctx: ProjectContext): Promise<void> {
+  await ctx.ports.indexCounts(projectOf(ctx).id, {
+    items: ProjectsSql.countOpenItems(ctx.sql),
+    fields: ProjectsSql.countFields(ctx.sql),
+  });
 }
 
 /** The Project and its fields as they are now, beside a route's own answer. */
@@ -174,8 +187,9 @@ async function view(ctx: ProjectContext): Promise<Projects.ProjectView> {
   return {
     project,
     role,
-    items: ProjectsSql.countItems(ctx.sql),
+    items: ProjectsSql.countOpenItems(ctx.sql),
     fields: ProjectsSql.countFields(ctx.sql),
+    fieldVals: ProjectsSql.selectFields(ctx.sql),
   };
 }
 
@@ -221,10 +235,18 @@ async function patch(
 }
 
 /** deleteProjectV2 (an admin): the index forgets it first, then the caller empties the object. */
-async function remove(ctx: ProjectContext): Promise<Projects.ProjectVal> {
-  const { project } = await allowed(ctx, "admin");
+/** deleteProjectV2: an admin's. The answer is the Project as it was, counted (GitHub's payload). */
+async function remove(ctx: ProjectContext): Promise<Projects.ProjectView> {
+  const { project, role } = await allowed(ctx, "admin");
+  const was: Projects.ProjectView = {
+    project,
+    role,
+    items: ProjectsSql.countOpenItems(ctx.sql),
+    fields: ProjectsSql.countFields(ctx.sql),
+    fieldVals: ProjectsSql.selectFields(ctx.sql),
+  };
   await ctx.ports.indexRelease(project.id);
-  return project;
+  return was;
 }
 
 /** link/unlinkProjectV2ToRepository: an admin's, for a repository the caller reads. */
@@ -388,6 +410,7 @@ async function createField(
     ctx.now,
   );
   ProjectsSql.touchProject(ctx.sql, ctx.now);
+  await recount(ctx);
   return withField(ctx, fieldId);
 }
 
@@ -437,18 +460,13 @@ async function deleteField(
     invalid(`${had.name} is built in: it can't be deleted`);
   ProjectsSql.deleteField(ctx.sql, fieldId);
   ProjectsSql.touchProject(ctx.sql, ctx.now);
+  await recount(ctx);
   return { ...framed(ctx), field: had };
 }
 
 // ---- items ----
 
-/** A page cursor: `<position>:<itemId>`, base64url, opaque to the caller. */
-function cursorOf(item: Projects.ItemVal): string {
-  return btoa(String(item.position) + ":" + String(item.itemId))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-}
+const cursorOf = Projects.itemCursor;
 
 function parseCursor(raw: string): {
   readonly position: number;
@@ -583,6 +601,7 @@ async function addItem(
     ctx.now,
   );
   ProjectsSql.touchProject(ctx.sql, ctx.now);
+  await recount(ctx);
   return withItem(ctx, itemId);
 }
 
@@ -613,6 +632,7 @@ async function addDraft(
     ctx.now,
   );
   ProjectsSql.touchProject(ctx.sql, ctx.now);
+  await recount(ctx);
   return withItem(ctx, itemId);
 }
 
@@ -822,6 +842,8 @@ async function patchItem(
   if (p.position !== null) moveTo(ctx, itemId, p.position.after);
   ProjectsSql.touchItem(ctx.sql, itemId, ctx.now);
   ProjectsSql.touchProject(ctx.sql, ctx.now);
+  if (p.archived !== null && p.archived !== (had.archivedAt !== null))
+    await recount(ctx);
   return { ...withItem(ctx, itemId), before };
 }
 
@@ -844,6 +866,7 @@ async function deleteItem(ctx: ProjectContext, itemId: number): Promise<void> {
   await allowed(ctx, "write");
   if (!ProjectsSql.deleteItem(ctx.sql, itemId)) notFound();
   ProjectsSql.touchProject(ctx.sql, ctx.now);
+  await recount(ctx);
 }
 
 export type {
