@@ -608,11 +608,18 @@ fn beyond(db: &gix::odb::Handle, roots: &[ObjectId], known: &HashSet<ObjectId>) 
 /// keeps here.
 pub(crate) fn check(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
     let r: CheckReq = serde_json::from_slice(body)?;
-    let _using = ensure_packs(cfg, repo, &r.packs)?;
-    let db = odb(cfg, repo)?;
+    // Exactly the listed packs, never whatever else this engine's cache holds (a pack from before a
+    // rewrite, a fork's linked for mergeability): a check answers for what repo lists, the same on a
+    // warm engine as a cold one.
+    let all = crate::View::of(cfg, repo, &r.packs)?;
+    let shown_keys: Vec<String> = r.packs.iter().filter(|k| !r.split.hidden.contains(k)).cloned().collect();
+    let shown = crate::View::of(cfg, repo, &shown_keys)?;
     let t = std::time::Instant::now();
-    let v = walk_missing(&db, &r.roots)?;
-    eprintln!("check {repo}: {} objects, {} missing, in {:?}", v["objects"], v["missing_total"], t.elapsed());
+    let v = walk_missing(&all.odb()?, &shown.odb()?, &r.roots, r.split.visible)?;
+    eprintln!(
+        "check {repo}: {} objects, {} missing, {} set apart, in {:?}",
+        v["objects"], v["missing_total"], v["set_apart_total"], t.elapsed()
+    );
     Ok(v)
 }
 
@@ -620,76 +627,112 @@ pub(crate) fn check(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value
 struct CheckReq {
     packs: Vec<String>,
     roots: Vec<String>,
+    #[serde(flatten)]
+    split: Split,
 }
 
-/// Missing objects a check names, at most: its answer is a queue message to repo (PackJobReport),
-/// at most 128 KB, and each named object is about 100 bytes of JSON. The gateway named 1000, in an
-/// answer no queue carried.
-const CHECK_MISSING: usize = 500;
+/// Missing objects a check names, at most, of each kind: its answer is a queue message to repo
+/// (PackJobReport), at most 128 KB, and each named object is about 100 bytes of JSON. The gateway
+/// named 1000, in an answer no queue carried.
+const CHECK_MISSING: usize = 250;
 
-/// Every object `roots` reach, walked without stopping at a gap: `{objects, roots, missing_total,
-/// complete, missing: [{id, root, is_root}]}`. Blobs are checked by header, never read.
-fn walk_missing(db: &gix::odb::Handle, roots: &[String]) -> Res<serde_json::Value> {
+/// Every object `roots` reach, walked without stopping at a gap, in `all` (every listed pack):
+/// `{objects, roots, missing_total, complete, missing, set_apart_total, set_apart}`.
+/// - `missing`: no listed pack holds it.
+/// - `set_apart`: only a hidden pack holds it, and one of the first `visible` roots (what a clone
+///   may reach) reaches it: a clone or a push that needs it fails, though it's stored. A root past
+///   `visible` reaching what a hidden pack holds is what hidden packs are for.
+///
+/// The visible roots are walked first, so an object both kinds reach is judged as a visible one's.
+/// Blobs are checked by header, never read. Each named object comes with the root it hangs from
+/// (`is_root`: the root itself).
+fn walk_missing(all: &gix::odb::Handle, shown: &gix::odb::Handle, roots: &[String], visible: Option<usize>) -> Res<serde_json::Value> {
     use gix::objs::FindHeader;
     let ids = parse_oids(roots);
+    let visible = visible.map_or(ids.len(), |v| v.min(ids.len()));
     let mut seen: HashSet<ObjectId> = HashSet::new();
-    let mut stack: Vec<(ObjectId, usize)> = ids.iter().enumerate().map(|(i, id)| (*id, i)).collect();
     let mut missing: Vec<serde_json::Value> = Vec::new();
-    let mut total = 0usize;
+    let mut apart: Vec<serde_json::Value> = Vec::new();
+    let (mut missing_total, mut apart_total) = (0usize, 0usize);
     let mut buf = Vec::new();
-    let mut note = |id: &ObjectId, root: usize, missing: &mut Vec<serde_json::Value>| {
-        total += 1;
+    let named = |id: &ObjectId, root: usize| {
+        let r = ids[root];
+        serde_json::json!({"id": id.to_string(), "root": r.to_string(), "is_root": *id == r})
+    };
+    // Found in `all`: whether a visible root's object is where a clone is given it.
+    let mut found = |id: &ObjectId, root: usize, apart: &mut Vec<serde_json::Value>| -> Res<()> {
+        if root < visible && shown.try_header(id)?.is_none() {
+            apart_total += 1;
+            if apart.len() < CHECK_MISSING {
+                apart.push(named(id, root));
+            }
+        }
+        Ok(())
+    };
+    let mut gone = |id: &ObjectId, root: usize, missing: &mut Vec<serde_json::Value>| {
+        missing_total += 1;
         if missing.len() < CHECK_MISSING {
-            let r = ids[root];
-            missing.push(serde_json::json!({"id": id.to_string(), "root": r.to_string(), "is_root": *id == r}));
+            missing.push(named(id, root));
         }
     };
-    while let Some((id, root)) = stack.pop() {
-        if !seen.insert(id) {
-            continue;
-        }
-        let Some(o) = db.try_find(&id, &mut buf)? else {
-            note(&id, root, &mut missing);
-            continue;
-        };
-        match o.kind {
-            Kind::Commit => {
-                let c = o.decode()?.into_commit().ok_or("bad commit")?;
-                stack.push((c.tree(), root));
-                stack.extend(c.parents().map(|p| (p, root)));
+    // One stack per kind of root, the visible drained first.
+    for part in [0..visible, visible..ids.len()] {
+        let mut stack: Vec<(ObjectId, usize)> = part.map(|i| (ids[i], i)).rev().collect();
+        while let Some((id, root)) = stack.pop() {
+            if !seen.insert(id) {
+                continue;
             }
-            Kind::Tree => {
-                let t = o.decode()?.into_tree().ok_or("bad tree")?;
-                let mut blobs = Vec::new();
-                for e in &t.entries {
-                    if e.mode.is_commit() {
-                        continue;
+            let Some(o) = all.try_find(&id, &mut buf)? else {
+                gone(&id, root, &mut missing);
+                continue;
+            };
+            found(&id, root, &mut apart)?;
+            match o.kind {
+                Kind::Commit => {
+                    let c = o.decode()?.into_commit().ok_or("bad commit")?;
+                    stack.push((c.tree(), root));
+                    stack.extend(c.parents().map(|p| (p, root)));
+                }
+                Kind::Tree => {
+                    let t = o.decode()?.into_tree().ok_or("bad tree")?;
+                    let mut blobs = Vec::new();
+                    for e in &t.entries {
+                        if e.mode.is_commit() {
+                            continue;
+                        }
+                        if e.mode.is_tree() {
+                            stack.push((e.oid.to_owned(), root));
+                        } else {
+                            blobs.push(e.oid.to_owned());
+                        }
                     }
-                    if e.mode.is_tree() {
-                        stack.push((e.oid.to_owned(), root));
-                    } else {
-                        blobs.push(e.oid.to_owned());
+                    for b in blobs {
+                        if !seen.insert(b) {
+                            continue;
+                        }
+                        if all.try_header(&b)?.is_none() {
+                            gone(&b, root, &mut missing);
+                        } else {
+                            found(&b, root, &mut apart)?;
+                        }
                     }
                 }
-                for b in blobs {
-                    if seen.insert(b) && db.try_header(&b)?.is_none() {
-                        note(&b, root, &mut missing);
-                    }
+                Kind::Tag => {
+                    let t = o.decode()?.into_tag().ok_or("bad tag")?;
+                    stack.push((t.target(), root));
                 }
+                Kind::Blob => {}
             }
-            Kind::Tag => {
-                let t = o.decode()?.into_tag().ok_or("bad tag")?;
-                stack.push((t.target(), root));
-            }
-            Kind::Blob => {}
         }
     }
     Ok(serde_json::json!({
         "objects": seen.len(),
         "roots": ids.len(),
-        "missing_total": total,
-        "complete": total <= CHECK_MISSING,
+        "missing_total": missing_total,
+        "set_apart_total": apart_total,
+        "complete": missing_total <= CHECK_MISSING && apart_total <= CHECK_MISSING,
         "missing": missing,
+        "set_apart": apart,
     }))
 }
 
@@ -806,6 +849,58 @@ pub(crate) mod tests {
         let out = run(&["p", "q"]);
         assert_eq!(out["missing_total"], 1, "{out}");
         assert_eq!(out["missing"][0]["id"], gone.as_str());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// r59's shape: an object only a hidden pack holds, reached from a visible root, is set apart (a
+    /// clone and a push fail on it, though it's stored); reached only from a kept root, it's where it
+    /// belongs. And an object in a pack this engine has cached but repo doesn't list (one from before
+    /// a rewrite) is missing: the check walks the listed packs alone, so a warm engine and a cold one
+    /// answer alike.
+    #[test]
+    fn a_check_tells_what_a_hidden_pack_alone_holds_from_what_no_listed_pack_holds() {
+        let root = std::env::temp_dir().join(format!("check-apart-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let (url, _seen) = crate::upload_tests::gateway();
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        git(&src, &["init", "-q", "--bare"], "");
+        let blob = |s: &str| git(&src, &["hash-object", "-w", "--stdin"], s);
+        let (keep, old) = (blob(""), blob("old\n"));
+        let tree_main = git(&src, &["mktree"], &format!("100644 blob {keep}\t.keep\n"));
+        let main = git(&src, &["commit-tree", &tree_main, "-m", "main"], "");
+        let tree_kept = git(&src, &["mktree"], &format!("100644 blob {keep}\t.keep\n100644 blob {old}\told\n"));
+        let kept = git(&src, &["commit-tree", &tree_kept, "-m", "kept"], "");
+        let (repo, k) = ("r", |n: &str| format!("r/{n}.pack"));
+        // Visible: main's commit and tree. Hidden: the kept tip's history and the empty blob, which
+        // main's tree also holds.
+        pack(&cfg, repo, &src, &k("shown"), &[&main, &tree_main]);
+        pack(&cfg, repo, &src, &k("hidden"), &[&kept, &tree_kept, &keep, &old]);
+        let run = |packs: &[&str], hidden: &[&str]| {
+            let body = serde_json::json!({
+                "packs": packs.iter().map(|p| k(p)).collect::<Vec<_>>(),
+                "roots": [main.clone(), kept.clone()],
+                "visible": 1,
+                "hidden": hidden.iter().map(|p| k(p)).collect::<Vec<_>>(),
+            });
+            check(&cfg, repo, &serde_json::to_vec(&body).unwrap()).unwrap()
+        };
+        let out = run(&["shown", "hidden"], &["hidden"]);
+        assert_eq!(out["missing_total"], 0, "{out}");
+        assert_eq!(out["set_apart_total"], 1, "{out}");
+        assert_eq!(out["set_apart"][0]["id"], keep.as_str());
+        assert_eq!(out["set_apart"][0]["root"], main.as_str());
+
+        // The same packs, none hidden: nothing to say.
+        let out = run(&["shown", "hidden"], &[]);
+        assert_eq!((out["missing_total"].as_u64(), out["set_apart_total"].as_u64()), (Some(0), Some(0)), "{out}");
+
+        // The hidden pack cached here but not listed: what only it held is missing, not found in it.
+        let out = run(&["shown"], &[]);
+        assert_eq!(out["missing_total"], 2, "the kept tip and the empty blob: {out}");
+        let ids: HashSet<String> = out["missing"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap().to_owned()).collect();
+        assert!(ids.contains(&keep) && ids.contains(&kept), "{out}");
         std::fs::remove_dir_all(&root).ok();
     }
 

@@ -300,7 +300,7 @@ function jobOf(raw: unknown, v: Verified): Job {
       };
     }
     case "check":
-      return { kind, rootsKey: rootsKey() };
+      return { kind, rootsKey: rootsKey(), ...split() };
     case "reaches": {
       const commit = get("commit");
       const files = get("files");
@@ -532,17 +532,36 @@ function checkResult(value: unknown): CheckResult | undefined {
   const roots = get("roots");
   const total = get("missing_total");
   const complete = get("complete");
-  const listed = get("missing");
+  const missing = named(get("missing"));
+  // Absent from an engine from before the split's check: nothing set apart said.
+  const apartTotal = get("set_apart_total") ?? 0;
+  const apart = named(get("set_apart") ?? []);
   if (
     typeof objects !== "number" ||
     typeof roots !== "number" ||
     typeof total !== "number" ||
     typeof complete !== "boolean" ||
-    !Array.isArray(listed)
+    typeof apartTotal !== "number" ||
+    missing === undefined ||
+    apart === undefined
   )
     return undefined;
-  const missing: CheckResult["missing"] = [];
-  for (const m of listed) {
+  return {
+    objects,
+    roots,
+    missing_total: total,
+    complete,
+    missing,
+    set_apart_total: apartTotal,
+    set_apart: apart,
+  };
+}
+
+/** A check's list of named objects ({id, root, is_root}), or undefined when it isn't one. */
+function named(listed: unknown): CheckResult["missing"] | undefined {
+  if (!Array.isArray(listed)) return undefined;
+  const out: CheckResult["missing"] = [];
+  for (const m of listed as unknown[]) {
     if (typeof m !== "object" || m === null) return undefined;
     const id: unknown = Reflect.get(m, "id");
     const root: unknown = Reflect.get(m, "root");
@@ -553,9 +572,9 @@ function checkResult(value: unknown): CheckResult | undefined {
       typeof isRoot !== "boolean"
     )
       return undefined;
-    missing.push({ id, root, is_root: isRoot });
+    out.push({ id, root, is_root: isRoot });
   }
-  return { objects, roots, missing_total: total, complete, missing };
+  return out;
 }
 
 function errorOf(value: unknown, status: number): string {
@@ -1024,7 +1043,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
             ? {
                 body: {
                   packs: v.scope.keys,
-                  ...(job.kind === "scan" ? splitBody(job) : {}),
+                  ...splitBody(job),
                   ...(job.kind === "scan" && job.reach !== undefined
                     ? { reach: job.reach }
                     : {}),
