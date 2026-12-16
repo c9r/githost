@@ -81,14 +81,19 @@ export function keptOf(v: unknown): Kept | null {
   if (typeof v !== "object" || v === null) return null;
   const o = v as Record<string, unknown>;
   if (typeof o.repo !== "string") return null;
-  const result = o.result === "nothing" || o.result === "skipped" || o.result === "failed" ? o.result : null;
+  const result =
+    o.result === "nothing" || o.result === "skipped" || o.result === "failed"
+      ? o.result
+      : null;
   return {
     folder: o.repo,
     repository: str(o.repository),
     ref: str(o.ref),
     sha: str(o.sha),
     result,
-    notes: Array.isArray(o.notes) ? o.notes.filter((n): n is string => typeof n === "string") : [],
+    notes: Array.isArray(o.notes)
+      ? o.notes.filter((n): n is string => typeof n === "string")
+      : [],
   };
 }
 

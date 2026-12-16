@@ -635,7 +635,14 @@ function readKept(value: unknown): Inbound.KeptWork | undefined {
     return undefined;
   const lines = notes.filter((n): n is string => typeof n === "string");
   if (lines.length !== notes.length) return undefined;
-  return { repo, repository: repository ?? null, ref, sha, result, notes: lines };
+  return {
+    repo,
+    repository: repository ?? null,
+    ref,
+    sha,
+    result,
+    notes: lines,
+  };
 }
 
 function decodeKept(text: string): Inbound.KeptWork[] {
