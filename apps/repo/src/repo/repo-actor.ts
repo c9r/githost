@@ -14,6 +14,7 @@ import * as AuditSql from "@githost/lib/audit-sql";
 import * as KeysTold from "../keys/keys-told.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
+import * as ForksOps from "../forks/forks-ops.ts";
 import * as ImportsOps from "../imports/imports-ops.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
@@ -149,6 +150,11 @@ async function receiveRepoDelete(context: Repo.Context): Promise<void> {
     // fetch can still be reading it, a page per step. Only after the purge began: a restorable
     // repository keeps its packs through its window.
     if (!PacksActor.purged(context)) {
+      // The bases its pulls head from borrow its packs first (forks/head-gone, which may be held).
+      if (ForksOps.telling(context)) {
+        again(DRAIN_POLL_MS);
+        return;
+      }
       const step = await PacksActor.purgeStep(
         context,
         job.purgedAt,

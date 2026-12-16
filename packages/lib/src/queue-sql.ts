@@ -258,6 +258,21 @@ function selectOldestQueueClaim(sql: SqlStorage): number | null {
     .one().claimed;
 }
 
+/**
+ * Whether a message of `type` waits, held or not: for a saga that must not end, and drop it with the
+ * object's storage, while another aspect's work it depends on is still being tried.
+ */
+function selectQueuePending(sql: SqlStorage, type: string): boolean {
+  return (
+    sql
+      .exec<{ one: number }>(
+        "SELECT 1 AS one FROM actor_queue WHERE type = ? LIMIT 1",
+        type,
+      )
+      .toArray().length > 0
+  );
+}
+
 export type {
   QueueRow as Row,
   QueueReleaseParams as ReleaseParams,
@@ -275,4 +290,5 @@ export {
   selectStaleQueueClaims as staleClaims,
   selectNextQueueDue as nextDue,
   selectOldestQueueClaim as oldestClaim,
+  selectQueuePending as pending,
 };
