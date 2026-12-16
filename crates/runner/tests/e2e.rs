@@ -632,13 +632,13 @@ fn push_end_to_end() {
     // No log byte anywhere carries a secret.
     {
         let s = fake.state.lock().unwrap();
-        for (_, parts) in &s.parts {
+        for parts in s.parts.values() {
             for (_, p) in parts {
                 let t = String::from_utf8_lossy(p);
                 assert!(!t.contains("SUPERSECRET") && !t.contains("runtime-value-42"), "{t}");
             }
         }
-        for (_, w) in &s.whole {
+        for w in s.whole.values() {
             let t = String::from_utf8_lossy(w);
             assert!(!t.contains("SUPERSECRET") && !t.contains("runtime-value-42"));
         }
@@ -1298,7 +1298,7 @@ jobs:
     ] {
         assert!(l.contains(&want), "no {want:?} in:\n{l}");
     }
-    assert!(l.contains(&format!("extraheader AUTHORIZATION: basic ***")), "{l}");
+    assert!(l.contains(&"extraheader AUTHORIZATION: basic ***".to_string()), "{l}");
     assert_eq!(l.matches("Download action repository").count(), 1, "{l}");
     assert!(!l.contains("add-matcher") && !l.contains("Write-Host"), "{l}");
     let steps = fake.final_status("ok").steps;
