@@ -335,7 +335,7 @@ const now = Date.now();
                       <span class="set-icon" aria-hidden="true"><Icon name="key" /></span>
                       <div class="set-row-main">
                         <p class="set-row-h"><span class="token-name">{t.name}</span>{t.fullAccess && <> <Label size="sm" variant={dead ? "default" : "attention"}>Full access</Label></>} {t.revokedAt ? <Label size="sm" variant="danger">Revoked</Label> : expired ? <Label size="sm" variant="attention">Expired</Label> : null}</p>
-                        <dl class="token-facts">
+                        <dl class="set-facts">
                           {t.revokedAt ? <div><dt>Revoked</dt><dd><Time at={t.revokedAt} format="words" /></dd></div>
                             : t.expiresAt === null ? <div><dt>Expires</dt><dd>Never</dd></div>
                             : <div><dt>{expired ? "Expired" : "Expires"}</dt><dd><Time at={t.expiresAt} format="long" />{expiresSoon(t.expiresAt, now) && <> <Label size="sm" variant="attention"><Time at={t.expiresAt} format="words" /></Label></>}</dd></div>}
@@ -344,7 +344,7 @@ const now = Date.now();
                         {t.fullAccess ? <p class="token-can">{agent !== null ? `Can do everything ${agent} may` : "Can do everything you can, with your organizations and agents too"}</p> : (
                           <details class="token-can">
                             <summary>{reach(t)}</summary>
-                            <dl class="token-facts">
+                            <dl class="set-facts">
                               {(permitted(t, "write") !== "" || t.agentsOrg !== null) && <div><dt>Can write</dt><dd>{[permitted(t, "write"), t.agentsOrg !== null ? `Agents of ${t.agentsOrg}` : ""].filter((x) => x !== "").join(", ")}</dd></div>}
                               {permitted(t, "read") !== "" && <div><dt>Can read</dt><dd>{permitted(t, "read")}</dd></div>}
                               <div><dt>Where</dt><dd>{t.repositories === "all" ? "All repositories" : [...t.repositories, ...(t.deleted > 0 ? [t.deleted === 1 ? "a deleted repository" : `${t.deleted} deleted repositories`] : []), ...(t.unread > 0 ? [`and ${t.unread} more`] : [])].join(", ")}</dd></div>
@@ -466,19 +466,7 @@ const now = Date.now();
   .token-perm-name { font-weight: var(--fw-medium); }
   .token-perm-hint { display: block; color: var(--fg-muted); font-size: var(--text-meta); }
   .token-name { font-size: var(--text-body); }
-  /* Each fact has its name beside it, in ink: as gray sentences they were taken for an explanation
-     of tokens in general and skipped. */
-  .token-row .set-who { align-items: flex-start; }
-  .token-facts { margin: var(--space-1) 0; font-size: var(--text-sm); }
-  .token-facts > div {
-    display: grid;
-    grid-template-columns: 5rem minmax(0, 1fr);
-    gap: var(--space-2);
-    padding-block: 1px;
-  }
-  .token-facts dt { color: var(--fg-muted); }
-  .token-facts dd { margin: 0; overflow-wrap: anywhere; }
-  .dead .token-facts dd, .dead .token-can { color: var(--fg-muted); }
+  .dead .set-facts dd, .dead .token-can { color: var(--fg-muted); }
   .token-can { font-size: var(--text-sm); }
   @media (pointer: coarse) { .token-can > summary { min-height: 2.75rem; } }
   .dead .token-name { color: var(--fg-muted); }

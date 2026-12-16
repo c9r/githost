@@ -825,7 +825,7 @@ void describe("server rendering", () => {
     ).text();
     assert.match(html, /Notes app/);
     assert.match(html, /From app\.example, returning to app\.example/);
-    assert.match(html, /Not used yet/);
+    assert.match(html, /Last used<\/dt><dd[^>]*>Never/);
     const confirm = await (
       await fetch(`${base}/settings/connections?confirm=revoke&id=c1`, {
         headers: { cookie },
