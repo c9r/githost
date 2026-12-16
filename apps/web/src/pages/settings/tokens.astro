@@ -22,7 +22,7 @@ import { myOrgs } from "../../lib/account/orgs";
 import { AGENTS_PICKED, createFullToken, createToken, revokeToken, revokeTokenAgents, tokenAgents, tokenOwner, tokenRepositories, tokensOf } from "../../lib/account/tokens";
 import { agentPath, settingsPath } from "../../lib/format";
 import { flash } from "../../lib/page";
-import { TOKEN_PERMISSIONS, describePermissions, expiresSoon, type Access, type TokenPermission } from "../../lib/tokens";
+import { TOKEN_PERMISSIONS, expiresSoon, permitted, reach, type Access, type TokenPermission } from "../../lib/tokens";
 
 const { services } = Astro.locals;
 const forParam = Astro.url.searchParams.get("for") ?? "";
@@ -36,6 +36,8 @@ const mayFull = agent === null && Astro.locals.me?.kind === "user";
 const mayMake = !mayFull || Astro.locals.me?.signedIn === true;
 const DAYS = [7, 30, 90, 365] as const;
 const NEVER = "never";
+/** What no expiration means for whoever keeps the token, beside the choice and where it's checked. */
+const NEVER_MEANS = "It works until you revoke it, for anyone who can read it where you keep it. Revoke it here when you stop using it, or the machine it's on.";
 
 let owner;
 try {
@@ -138,6 +140,8 @@ const theirs = ofToken !== undefined ? await tokenAgents(services, owner, ofToke
 const LEAKED = "/docs/using/access#if-a-token-leaks";
 const note = flash(Astro.url);
 const now = Date.now();
+/** When a token of so many days would end, made now. */
+const endAfter = (days: number) => now + days * 86_400_000;
 ---
 <SettingsLayout title={agent ? `Tokens for ${agent}` : "Tokens"} current={agent ? "agents" : "tokens"}>
   <PageHeader title={agent ? `Tokens for ${agent}` : "Tokens"}>
@@ -165,12 +169,12 @@ const now = Date.now();
 
     {theirs !== null && ofToken !== undefined && (
       <section class="set-sec" aria-labelledby="agents-h" id="agents">
-        <h2 id="agents-h">Agents “{ofToken.name}” made</h2>
+        <h2 id="agents-h">Agents “{ofToken.name}” made or changed</h2>
         <form method="post" action={here} class="set-sheet">
           {theirs.agents.length === 0 ? (
-            <p class="set-empty"><Icon name="people" /> {afterParam > 0 ? "No more agents." : "It made no agents, and issued no tokens for any."}</p>
+            <p class="set-empty"><Icon name="people" /> {afterParam > 0 ? "No more agents." : "It made and changed no agents, and issued no tokens for any."}</p>
           ) : (<>
-            <div class="set-body"><p class="token-made-note">The agents it made, or issued a token for. They go on working after the token is revoked. Revoking one ends its tokens and sessions at once, and those of the agents it made.</p></div>
+            <div class="set-body"><p class="token-made-note">The agents it made, issued a token for, or changed the access of. They go on working after the token is revoked, with the access it gave them. Revoking one ends its tokens and sessions at once, and those of the agents it made.</p></div>
             <ul class="set-rows">
               {theirs.agents.map((a) => (
                 <li>
@@ -208,7 +212,7 @@ const now = Date.now();
               <dt>Permissions</dt>
               <dd><ul>{TOKEN_PERMISSIONS.filter((p) => typed.permissions[p.key]).map((p) => <li>{p.label}: {typed.permissions[p.key]}</li>)}</ul></dd>
               <dt>Expiration</dt>
-              <dd>{typed.expires === NEVER ? "Never. It works until you revoke it." : `In ${typed.expires} days`}</dd>
+              <dd>{typed.expires === NEVER ? `Never. ${NEVER_MEANS}` : <>In {typed.expires} days, on <Time at={endAfter(Number(typed.expires))} format="long" /></>}</dd>
             </dl>
             {typed.permissions.metadata === undefined && <p class="token-full-note"><Icon name="alert" /> <span>Without Metadata: read, it can't give an agent a role on a repository.</span></p>}
           </div>
@@ -220,7 +224,7 @@ const now = Date.now();
           <input type="hidden" name="repos" value={typed.repos} />
           {TOKEN_PERMISSIONS.map((p) => typed.permissions[p.key] && <input type="hidden" name={`perm-${p.key}`} value={typed.permissions[p.key]} />)}
           <div class="set-foot">
-            <p class="set-foot-note">The agents it makes go on working after it's revoked.</p>
+            <p class="set-foot-note">{typed.expires !== NEVER && <>The agents it makes stay. Tokens it gives them end on <Time at={endAfter(Number(typed.expires))} format="long" />, when it does. </>}The agents it makes go on working after it's revoked.</p>
             <Button type="submit" name="action" value="edit">Change</Button>
             <Button type="submit" variant="primary" name="action" value="create">Generate token</Button>
           </div>
@@ -257,6 +261,7 @@ const now = Date.now();
                 </select>
               </div>
             </div>
+            <p class="token-full-note token-never"><Icon name="alert" /> <span><strong>No expiration.</strong> {NEVER_MEANS}</span></p>
             {mayFull && (
               <fieldset class="token-set">
                 <legend>What it can do</legend>
@@ -269,6 +274,7 @@ const now = Date.now();
                   <span>Full access <span class="token-perm-hint">Everything you can do, including managing organizations and agents.</span></span>
                 </label>
                 <p class="token-full-note" id="token-full-note"><Icon name="alert" /> <span>Anyone who holds this token can act as you everywhere: every repository, your organizations and your agents. Use it only where a fine-grained token can't do the job, and revoke it when you're done. It always expires.</span></p>
+                <div class="token-ends token-ends-full" role="status">{DAYS.map((d) => <p data-days={String(d)}>The agents it makes stay. Tokens it gives them end on <Time at={endAfter(d)} format="long" />, when it does.</p>)}</div>
               </fieldset>
             )}
             <fieldset class="token-set token-fine">
@@ -306,6 +312,7 @@ const now = Date.now();
               )}
             </ul>
           </fieldset>
+          {orgs.length > 0 && <div class="token-ends token-ends-org token-fine" role="status">{DAYS.map((d) => <p data-days={String(d)}>The agents it makes stay. Tokens it gives them end on <Time at={endAfter(d)} format="long" />, when it does.</p>)}</div>}
           <div class="set-foot">
             <p class="set-foot-note">Never more than {whose === "your account" ? "you" : whose} may do.</p>
             <Button href={here}>Cancel</Button>
@@ -335,12 +342,24 @@ const now = Date.now();
                       <span class="set-icon" aria-hidden="true"><Icon name="key" /></span>
                       <div class="set-row-main">
                         <p class="set-row-h"><span class="token-name">{t.name}</span>{t.fullAccess && <> <Label size="sm" variant={dead ? "default" : "attention"}>Full access</Label></>} {t.revokedAt ? <Label size="sm" variant="danger">Revoked</Label> : expired ? <Label size="sm" variant="attention">Expired</Label> : null}</p>
-                        <p class="set-row-d token-what">{t.fullAccess ? (agent !== null ? `Everything ${agent} may do` : "Everything you can do, including organizations and agents") : <>{describePermissions(t)}{t.agentsOrg !== null && `, Agents: write for ${t.agentsOrg}`} · {t.repositories === "all" ? "all repositories" : [...t.repositories, ...(t.deleted > 0 ? [t.deleted === 1 ? "a deleted repository" : `${t.deleted} deleted repositories`] : []), ...(t.unread > 0 ? [`and ${t.unread} more`] : [])].join(", ")}{t.refs?.length ? ` · refs ${t.refs.join(", ")}` : ""}</>}</p>
-                        <p class="set-row-d">
-                          {t.revokedAt ? <>Revoked <Time at={t.revokedAt} /></> : t.expiresAt === null ? "Never expires" : expiresSoon(t.expiresAt, now) && !t.revokedAt ? <Label size="sm" variant="attention">Expires <Time at={t.expiresAt} format="words" /></Label> : <>{expired ? "Expired" : "Expires"} <Time at={t.expiresAt} format="date" /></>}
-                          {" · "}{t.lastUsedAt ? <>Last used <Time at={t.lastUsedAt} /></> : "Never used"}
-                        </p>
-                        {mayFull && broad(t) && <p class="set-row-d"><a href={`${withQ({ agents: t.id })}#agents`}>Agents it made</a></p>}
+                        <dl class="set-facts">
+                          {t.revokedAt ? <div><dt>Revoked</dt><dd><Time at={t.revokedAt} format="words" /></dd></div>
+                            : t.expiresAt === null ? <div><dt>Expires</dt><dd>Never</dd></div>
+                            : <div><dt>{expired ? "Expired" : "Expires"}</dt><dd><Time at={t.expiresAt} format="long" />{expiresSoon(t.expiresAt, now) && <> <Label size="sm" variant="attention"><Time at={t.expiresAt} format="words" /></Label></>}</dd></div>}
+                          <div><dt>Last used</dt><dd>{t.lastUsedAt ? <Time at={t.lastUsedAt} format="words" /> : "Never"}</dd></div>
+                        </dl>
+                        {t.fullAccess ? <p class="token-can">{agent !== null ? `Can do everything ${agent} may` : "Can do everything you can, with your organizations and agents too"}</p> : (
+                          <details class="token-can">
+                            <summary>{reach(t)}</summary>
+                            <dl class="set-facts">
+                              {(permitted(t, "write") !== "" || t.agentsOrg !== null) && <div><dt>Can write</dt><dd>{[permitted(t, "write"), t.agentsOrg !== null ? `Agents of ${t.agentsOrg}` : ""].filter((x) => x !== "").join(", ")}</dd></div>}
+                              {permitted(t, "read") !== "" && <div><dt>Can read</dt><dd>{permitted(t, "read")}</dd></div>}
+                              <div><dt>Where</dt><dd>{t.repositories === "all" ? "All repositories" : [...t.repositories, ...(t.deleted > 0 ? [t.deleted === 1 ? "a deleted repository" : `${t.deleted} deleted repositories`] : []), ...(t.unread > 0 ? [`and ${t.unread} more`] : [])].join(", ")}</dd></div>
+                              {t.refs?.length ? <div><dt>Branches</dt><dd>{t.refs.join(", ")}</dd></div> : null}
+                            </dl>
+                          </details>
+                        )}
+                        {mayFull && broad(t) && <p class="set-row-d"><a href={`${withQ({ agents: t.id })}#agents`}>Agents it made or changed</a></p>}
                         {expiresSoon(t.expiresAt, now) && !t.revokedAt && <p class="set-row-d">To replace it without a gap, generate its replacement first, switch to it, then revoke this one.</p>}
                       </div>
                     </div>
@@ -384,7 +403,18 @@ const now = Date.now();
   .token-set:not(:has(input[name="repositories"][value="selected"]:checked)) .token-repos { display: none; }
   /* Full access has no repositories or permissions to choose, and says what it means instead. */
   form:has(input[name="access"][value="full"]:checked) .token-fine,
-  form:not(:has(input[name="access"][value="full"]:checked)) .token-full-note { display: none; }
+  form:not(:has(input[name="access"][value="full"]:checked)) .token-set .token-full-note,
+  form:not(:has(#token-expires option[value="never"]:checked)) .token-never { display: none; }
+  /* Once it can make agents (full access, or Agents chosen), what its end means for them, by the end
+     chosen. With no expiration there's none to say. */
+  .token-ends p { display: none; margin: 0; font-size: var(--text-sm); }
+  .token-ends-org p { padding: var(--space-3) var(--card-pad); border-top: 1px solid var(--border-muted); }
+  form:not(:has(input[name="access"][value="full"]:checked)) .token-ends-full,
+  form:not(:has(#token-org option:not([value=""]):checked)) .token-ends-org { display: none; }
+  form:has(#token-expires option[value="7"]:checked) .token-ends [data-days="7"],
+  form:has(#token-expires option[value="30"]:checked) .token-ends [data-days="30"],
+  form:has(#token-expires option[value="90"]:checked) .token-ends [data-days="90"],
+  form:has(#token-expires option[value="365"]:checked) .token-ends [data-days="365"] { display: block; }
   .token-full-note {
     display: flex;
     gap: var(--space-2);
@@ -454,7 +484,9 @@ const now = Date.now();
   .token-perm-name { font-weight: var(--fw-medium); }
   .token-perm-hint { display: block; color: var(--fg-muted); font-size: var(--text-meta); }
   .token-name { font-size: var(--text-body); }
-  .token-what { overflow-wrap: anywhere; }
+  .dead .set-facts dd, .dead .token-can { color: var(--fg-muted); }
+  .token-can { font-size: var(--text-sm); }
+  @media (pointer: coarse) { .token-can > summary { min-height: 2.75rem; } }
   .dead .token-name { color: var(--fg-muted); }
   @media (max-width: 33.99rem) {
     .token-two { grid-template-columns: minmax(0, 1fr); }

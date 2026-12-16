@@ -338,7 +338,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "agents")],
     subrequests: 4,
     summary:
-      "Restore a revoked agent, that agent only, with a new token shown once: its person owner, its chain, an owner of its organization (1) or a site administrator (1). Recorded under the caller's personal token when one was used (their Account, 1). Its grant version reaches its home Tenant (1) before this answers; the `tree/step` saga tells its owner's list.",
+      "Restore a revoked agent, that agent only, with a new token shown once: its person owner, an owner of its organization (1) or a site administrator (1), never the agents above it. Recorded under the caller's personal token when one was used (their Account, 1). Its grant version reaches its home Tenant (1) before this answers; the `tree/step` saga tells its owner's list.",
   },
   {
     aspect: "tree",
@@ -551,9 +551,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/session",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 7,
+    subrequests: 9,
     summary:
-      "Start the agent's session (its person owner, its chain, an owner of its organization, or an administrator: its organization's Tenant 1, their own Account 1). A stopped agent's is started by whoever may undo the stop (403 stopped), which lifts it and reaches its home Tenant (1): the owner's /runners/pick when no runner is named and none is resumed or renewed, then RunnerQueue's enqueue. A goal's repository says how its transcript is kept (the directory 1, the Repo's GET /record/transcripts 1; 503 when it doesn't answer). A refused enqueue is undone here.",
+      "Start the agent's session (its person owner, its chain, an owner of its organization, or an administrator: its organization's Tenant 1, their own Account 1; an agent's grant must include `agents: write`, read at its own Account, 1, where a person's checks don't run). A stopped agent's is started by whoever may undo the stop (403 stopped), which lifts it and reaches its home Tenant (1): the owner's /runners/pick when no runner is named and none is resumed or renewed, then RunnerQueue's enqueue. A goal's repository says how its transcript is kept (the directory 1, the Repo's GET /record/transcripts 1; 503 when it doesn't answer), and a role's guide is read from its program on the starter's seal (the directory 1, the Repo's GET /record/guide 1; 422 no-role). A refused enqueue is undone here.",
   },
   {
     aspect: "session",
@@ -595,9 +595,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/session/role",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 3,
+    subrequests: 5,
     summary:
-      "Set or clear its role (mayRun, an administrator's check 1): an asleep session gets RunnerQueue's wake. The agent's Inbox hears it from the agent's queue afterwards (session/line), not here.",
+      "Set or clear its role (mayRun, an administrator's check 1), its guide read from its program (2): an asleep session gets RunnerQueue's wake. The agent's Inbox hears it from the agent's queue afterwards (session/line), not here.",
   },
   {
     aspect: "session",

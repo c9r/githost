@@ -146,6 +146,9 @@ organization's, has one plan: the `default` until it's changed.
 - **`price`** is what people read. **`stripePrice`** is the Stripe price that buys the plan.
 - **`"listed": false`** makes a plan nobody sees or is offered, for your own accounts. Only a site
   administrator can give it. The default plan has to be listed.
+- **Your own organization is limited too.** It starts on the default plan like every other account.
+  Before you move repositories in, put it on an unlisted plan with no limits, or pushes are refused
+  once it's past the default plan's storage.
 - **A mistake in `PLANS` fails requests** rather than quietly running with no limits.
 
 A site administrator sets an account's plan with

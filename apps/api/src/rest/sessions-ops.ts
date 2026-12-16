@@ -1,9 +1,9 @@
 // An agent's sessions over REST (the gateway's runners/sessions-routes.ts; docs/api/runners.md):
 //
 //   GET   /api/v3/users/:agent/sessions                 its state and sessions, newest first
-//   POST  /api/v3/users/:agent/sessions                 start it {runner?, goal?, message?, role?, program?, fresh?}
+//   POST  /api/v3/users/:agent/sessions                 start it {runner?, goal?, message?, role?, program?, repos?, fresh?}
 //   PATCH /api/v3/users/:agent/sessions/:id             {goal, message?} or {role, program?}
-//   POST  /api/v3/users/:agent/sessions/:id/renew       a fresh session in its place {goal?, message?, role?, program?}
+//   POST  /api/v3/users/:agent/sessions/:id/renew       a fresh session in its place {goal?, message?, role?, program?, repos?}
 //   POST  /api/v3/users/:agent/sessions/:id/stop        202, stopping
 //   POST  /api/v3/users/:agent/stop                     202, the agent stopped, session or not
 //   DELETE /api/v3/users/:agent/stop                    204, its stop lifted
@@ -25,7 +25,7 @@
 // names), start 2 (the start, the names), PATCH 3 (the live session, the set, the names), renew 3,
 // stop 2, wake 2, transcript 1, usage 1.
 import type * as Budget from "@githost/auth/budget";
-import type * as Session from "@githost/auth/session";
+import * as Session from "@githost/auth/session";
 import * as BudgetClient from "@githost/auth/budget-client";
 import * as SessionClient from "@githost/auth/session-client";
 import {
@@ -283,6 +283,13 @@ function runnerOf(b: Record<string, unknown>): string | null {
   throw fail(422, "runner is a runner's id");
 }
 
+/** `repos`: the repositories the runner clones; undefined when left out (the goal's). */
+function reposOf(b: Record<string, unknown>): readonly string[] | undefined {
+  const repos = Session.parseRepos(b["repos"]);
+  if (typeof repos === "string") throw fail(422, repos);
+  return repos;
+}
+
 /**
  * `role` with its `program` (else `fallback`, else the goal's repository): undefined when no role
  * is given, null to clear it.
@@ -403,12 +410,14 @@ async function start(call: RestCall, login: string): Promise<Response> {
   const runner = runnerOf(b);
   const fresh = freshOf(b);
   const role = roleOf(b, goal, undefined);
+  const repos = reposOf(b);
   const r = await resolve(call, login, true);
   const s = await SessionClient.startSession(access(call, r), ref(r), {
     runner,
     goal: goal ?? null,
     message,
     role: role ?? null,
+    repos,
     fresh: false,
     resume: !fresh,
   });
@@ -430,6 +439,7 @@ async function renew(
     );
   const message = messageOf(b);
   const runner = runnerOf(b);
+  const repos = reposOf(b);
   const r = await resolve(call, login, true);
   const old = await liveSession(call, r, id);
   const role = roleOf(b, goal, old.guide?.program);
@@ -439,6 +449,7 @@ async function renew(
     goal: goal ?? null,
     message,
     role: role ?? null,
+    repos,
     fresh: true,
     resume: false,
   });
