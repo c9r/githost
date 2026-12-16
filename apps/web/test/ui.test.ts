@@ -475,22 +475,29 @@ void describe("server rendering", () => {
     // beside its activity (program#379).
     assert.ok(Number(res.headers.get("x-githost-web-subrequests")) <= 18);
     const page = await res.text();
-    // Its stream under the note box, newest first: ada's note it hasn't heard, its answer to her,
-    // her earlier note heard in its session, its status and its start.
+    // Its stream under the note box, newest first (program#384): its stop; ada's note it hasn't
+    // heard, its answer to her, her earlier note heard in its session; its status on atlas#3 with
+    // what it assumed, the first answered; back at work after its limit; and its start.
     const stream = page.slice(page.indexOf('id="stream-h"'));
     assert.match(stream, /1 note not heard yet/);
+    assert.match(stream, />Stopped<\/a>/);
     assert.match(
       stream,
-      /You<\/b> to builder-1[\s\S]*?Leave the reload retries for tomorrow\.[\s\S]*?not heard yet/,
+      /You<\/strong> wrote to builder-1[\s\S]*?Leave the reload retries for tomorrow\.[\s\S]*?Not heard yet/,
     );
     assert.match(
       stream,
-      /builder-1<\/b> to you[\s\S]*?The index loads in 4 s now\./,
+      /builder-1<\/strong> wrote to you[\s\S]*?The index loads in 4 s now\./,
     );
     assert.match(
       stream,
-      /Is the index still slow to load\?[\s\S]*?heard <a href="\/agents\/ada\/builder-1\/sessions\/s2"[^>]*>in its session/,
+      /Is the index still slow to load\?[\s\S]*?Heard <time[^>]*>[^<]*<\/time>, <a href="\/agents\/ada\/builder-1\/sessions\/s2"[^>]*>in its session/,
     );
+    assert.match(
+      stream,
+      /Status<\/strong> on <a[^>]*>[\w-]+\/atlas#3<\/a>[\s\S]*?Latest[\s\S]*?Assuming[\s\S]*?A note links to one file, never a folder <span[^>]*>answered<\/span>/,
+    );
+    assert.match(stream, /Waiting for its Claude usage limit to reset/);
     assert.match(stream, /Making the index load faster/);
     assert.match(stream, /Started a session/);
     assert.match(page, /<h1 class="profile-login"[^>]*>Builder</);
@@ -2721,6 +2728,28 @@ void describe("server rendering", () => {
       page,
       /<span class="sr-only">, <\/span>2<span class="sr-only"> open<\/span>/,
     );
+    // Notifications, after the facts: ada commented, so she's subscribed and is told why, and the
+    // button unsubscribes (docs/using/notifications.md#subscriptions).
+    const notify = /id="side-notify"[\s\S]*?<\/section>/.exec(page)?.[0] ?? "";
+    assert.match(notify, /<h2[^>]*>Notifications<\/h2>/);
+    assert.match(notify, /name="action" value="unsubscribe"[^>]*>[\s\S]*?Unsubscribe/);
+    assert.match(notify, /receiving notifications because you commented\./);
+    assert.ok(page.indexOf('id="side-notify"') > page.indexOf('id="side-milestone"'));
+    const unsubscribed = await fetch(`${base}/acceptance/atlas/issues/5`, {
+      method: "POST",
+      body: new URLSearchParams({ action: "unsubscribe" }),
+      headers: {
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+        cookie: `githost_session=${SESSION}`,
+      },
+      redirect: "manual",
+    });
+    assert.equal(unsubscribed.status, 303);
+    assert.match(
+      unsubscribed.headers.get("location")!,
+      /done=Unsubscribed\..*#side-notify$/,
+    );
     const pull = await fetch(`${base}/acceptance/atlas/issues/3`, {
       headers: { cookie: `githost_session=${SESSION}` },
       redirect: "manual",
@@ -2866,6 +2895,10 @@ void describe("server rendering", () => {
     assert.match(side, /[Aa]pproved/);
     assert.doesNotMatch(side, /commented/);
     assert.match(page, /Ask builder-1 to rebase/);
+    // Notifications: ada isn't subscribed to this one, so the sidebar offers Subscribe.
+    const notify = /id="side-notify"[\s\S]*?<\/section>/.exec(page)?.[0] ?? "";
+    assert.match(notify, /name="action" value="subscribe"[^>]*>[\s\S]*?Subscribe/);
+    assert.match(notify, /not receiving notifications from this pull request\./);
     // Other work on these files: overlap's group, its branch linked.
     assert.match(page, /Other branches changing these files/);
     assert.match(page, /agents\/builder-1\/quote-docs/);

@@ -154,6 +154,11 @@ export function repoIssueWrites(
         IssuesClient.react(a, repo.repoId, subject, id, content),
       );
     },
+    async subscribe(on) {
+      await onRepo(s, "repo subscribe", (a) =>
+        IssuesClient.subscribeIssue(a, repo.repoId, number, on),
+      );
+    },
   };
 }
 

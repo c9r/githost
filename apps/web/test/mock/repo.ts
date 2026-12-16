@@ -3302,6 +3302,8 @@ export class RepoDomain {
             react: yes,
           },
           reactions: [],
+          // ada opened none of them, so she isn't subscribed (SideSubscribe offers Subscribe).
+          subscription: null,
           pull: { review: yes, approve: yes, dismiss: yes, resolve: yes },
         },
         timeline: {
@@ -3448,6 +3450,8 @@ export class RepoDomain {
             react: yes,
           },
           reactions: [],
+          // ada commented, which subscribed her (SideSubscribe says why).
+          subscription: { number: it.number, subscribed: true, reason: "comment", at: now - H },
         },
         timeline: {
           total: items.length,
@@ -3503,6 +3507,19 @@ export class RepoDomain {
     // An issue opened: 201 as #6.
     if (request.method === "POST" && url.pathname === "/issues")
       return json(issue(6, "opened", ADA), 201);
+    // Subscribe or Unsubscribe in the sidebar: the subscription as it now stands, `manual`.
+    if (
+      request.method === "PUT" &&
+      /^\/issues\/\d+\/subscription$/.test(url.pathname)
+    ) {
+      const { subscribed } = (await request.json()) as { subscribed: boolean };
+      return json({
+        number: Number(url.pathname.split("/")[2]),
+        subscribed,
+        reason: "manual",
+        at: now,
+      });
+    }
     // A comment posted: 201 with the comment's id.
     if (
       request.method === "POST" &&
@@ -4372,8 +4389,10 @@ const TENANTS: Record<
         repos: [{ repoId: 10, tenantId: 101, role: "admin", effective: true }],
         next: null,
       });
-    // builder-1's stream, at its home, read whole by ada, who answers for it (program#379): newest
-    // first, a note it hasn't heard, its answer to an earlier one it heard, a status and its start.
+    // builder-1's stream, at its home, read whole by ada, who answers for it (program#379, #384):
+    // newest first, its stop; a note it hasn't heard, its answer to an earlier one it heard; a status
+    // on atlas#3 with two guesses, the first answered; back at work after waiting on its limit; an
+    // older status; and its start.
     if (
       method === "GET" &&
       url.pathname === "/timeline" &&
@@ -4405,8 +4424,59 @@ const TENANTS: Record<
             ? { at: at + (mins + 1) * 60_000, session: "s2" }
             : null,
       });
+      const status = (
+        id: string,
+        mins: number,
+        text: string,
+        issue: { repoId: number; number: number } | null,
+        assuming: string[],
+        answered: number[],
+      ) => ({
+        id,
+        at: at + mins * 60_000,
+        agentId: BUILDER,
+        kind: "status",
+        status: {
+          id: Number(id.slice(2)),
+          at: at + mins * 60_000,
+          agentId: BUILDER,
+          text,
+          issue,
+          assuming,
+          answered: answered.map((n) => ({
+            n,
+            belief: { status: Number(id.slice(2)), n },
+            at: at + (mins + 5) * 60_000,
+            repoId: 7,
+            byId: 101,
+          })),
+          session: "s2",
+          removed: null,
+          sessionNow: null,
+          agentNow: null,
+        },
+      });
+      const moment = (
+        id: string,
+        mins: number,
+        moment: string,
+        why: string | null,
+        until: number | null,
+        detail: string | null,
+      ) => ({
+        id,
+        at: at + mins * 60_000,
+        agentId: BUILDER,
+        kind: "session",
+        session: "s2",
+        moment,
+        why,
+        until,
+        detail,
+      });
       return json({
         events: [
+          moment("se4", 50, "ended", "stopped", null, null),
           message(
             "m3",
             40,
@@ -4416,25 +4486,27 @@ const TENANTS: Record<
           ),
           message("m2", 30, false, "The index loads in 4 s now.", false),
           message("m1", 20, true, "Is the index still slow to load?", true),
-          {
-            id: "st1",
-            at: at + 10 * 60_000,
-            agentId: BUILDER,
-            kind: "status",
-            status: {
-              id: 1,
-              at: at + 10 * 60_000,
-              agentId: BUILDER,
-              text: "Making the index load faster",
-              issue: null,
-              assuming: ["The cache is cold on each deploy"],
-              answered: [],
-              session: "s2",
-              removed: null,
-              sessionNow: null,
-              agentNow: null,
-            },
-          },
+          status(
+            "st2",
+            15,
+            "Making a note\u2019s link open the file it names, at its line",
+            { repoId: 7, number: 3 },
+            [
+              "A note links to one file, never a folder",
+              "Old notes keep working: their links have no line",
+            ],
+            [1],
+          ),
+          moment("se3", 12, "resumed", null, null, null),
+          moment("se2", 11, "waiting", "limit", at + 11 * 60_000 + 3_600_000, null),
+          status(
+            "st1",
+            10,
+            "Making the index load faster",
+            null,
+            ["The cache is cold on each deploy"],
+            [],
+          ),
           {
             id: "se1",
             at,

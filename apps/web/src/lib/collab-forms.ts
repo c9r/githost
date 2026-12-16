@@ -37,6 +37,8 @@ export interface IssueWrites {
   /** A conversation comment's new text, or null to delete it. */
   changeComment(entry: string, markdown: string | null): Promise<void>;
   react(target: ReactTarget, content: ReactionContent): Promise<void>;
+  /** The viewer subscribes to it (Subscribe), or unsubscribes (docs/using/notifications.md#subscriptions). */
+  subscribe(on: boolean): Promise<void>;
 }
 
 /** The gateway's conversation writes, for a page not yet ported (pending-pages.ts). */
@@ -55,6 +57,9 @@ export function gatewayIssueWrites(
     },
     react: async (target, content) => {
       await api.react(repo, target, content);
+    },
+    subscribe: () => {
+      throw new ApiError(422, "Subscribe is on the ported issue and pull request pages");
     },
   };
 }
@@ -356,6 +361,16 @@ export async function issueAction(
           assignees.length > 0
             ? `Assigned to ${assignees.join(", ")}.`
             : "No one is assigned now.",
+      };
+    }
+    // Subscribe and Unsubscribe in the sidebar (components/collab/SideSubscribe.astro).
+    case "subscribe":
+    case "unsubscribe": {
+      await w.subscribe(action === "subscribe");
+      // The sidebar says what it means now; the flash only confirms it.
+      return {
+        done: action === "subscribe" ? "Subscribed." : "Unsubscribed.",
+        anchor: "side-notify",
       };
     }
     case "milestone": {
