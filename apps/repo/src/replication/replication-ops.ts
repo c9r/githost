@@ -305,8 +305,8 @@ function recordFacts(context: Recording, now: number): void {
 }
 
 /**
- * The agents that made this repository, sent right behind its `repo/created` in the transaction that
- * constructs it: the Tenant makes them its admins as it lists it. Apart from the event, whose
+ * The agent that made this repository and its chain, sent right behind its `repo/created` in the transaction that
+ * constructs it: the Tenant makes its agents among them admins as it lists it. Apart from the event, whose
  * payload the repository's readers see.
  */
 function recordMakers(
