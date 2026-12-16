@@ -754,16 +754,21 @@ export type {
  * moved root), so no list of them is ever held: one per column, as a DO's SQLite caps a compound
  * SELECT's terms.
  */
-const ROOTS: readonly string[] = [
+const REF_ROOTS: readonly string[] = [
   "SELECT rowid AS k, oid FROM refs",
   "SELECT rowid AS k, peeled AS oid FROM refs WHERE peeled IS NOT NULL",
+];
+const KEPT_ROOTS: readonly string[] = [
   "SELECT rowid AS k, oid FROM kept_tips",
   "SELECT rowid AS k, peeled AS oid FROM kept_tips WHERE peeled IS NOT NULL",
 ];
+const ROOTS: readonly string[] = [...REF_ROOTS, ...KEPT_ROOTS];
 
 export {
   iterateBranches,
   ROOTS,
+  REF_ROOTS,
+  KEPT_ROOTS,
   refsMigrations as migrations,
   selectRef as select,
   selectHead,

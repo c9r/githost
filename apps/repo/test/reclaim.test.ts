@@ -20,6 +20,7 @@ import {
 import * as JobsOps from "../src/packs/jobs-ops.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import { reclaimPick } from "../src/packs/plan.ts";
+import * as Holders from "../src/packs/holders.ts";
 import * as ReclaimOps from "../src/packs/reclaim-ops.ts";
 import * as RefsActor from "../src/refs/refs-actor.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
@@ -401,6 +402,53 @@ describe("reclaim", () => {
           1,
         );
       });
+    });
+    // For removing a commit, the same roots in two: what's in the way, and what may be let go.
+    await inRepo(9202, (c) => {
+      const among = (queries: readonly string[]): string[] => [
+        ...new Set(
+          queries.flatMap((q) =>
+            c.sql
+              .exec<{ oid: string }>(`SELECT oid FROM (${q})`)
+              .toArray()
+              .map((r) => r.oid),
+          ),
+        ),
+      ];
+      const rows = (queries: readonly string[]): number =>
+        queries.reduce(
+          (n, q) => n + c.sql.exec(`SELECT oid FROM (${q})`).toArray().length,
+          0,
+        );
+      const pull = [6, 7, 8, 14].map(oid);
+      // No issue says they're open, so these count as done.
+      expect(among(Holders.LETS_GO).sort()).toEqual(
+        [oid(4), oid(5), ...pull].sort(),
+      );
+      expect(among(Holders.IN_THE_WAY)).not.toContain(oid(6));
+      c.sql.exec(
+        "INSERT INTO issue_numbers (number, kind, at) VALUES (1, 'pull', 1), (2, 'pull', 1)",
+      );
+      for (const state of ["open", "closed"]) {
+        c.sql.exec(
+          "INSERT OR REPLACE INTO issues (number, title, state, author_id, author_relation, created_at, updated_at) VALUES (1, 't', ?, 11, 'OWNER', 1, 1), (2, 't', ?, 11, 'OWNER', 1, 1)",
+          state,
+          state,
+        );
+        const side = state === "open" ? Holders.IN_THE_WAY : Holders.LETS_GO;
+        const other = state === "open" ? Holders.LETS_GO : Holders.IN_THE_WAY;
+        expect(among(side), state).toEqual(expect.arrayContaining(pull));
+        expect(among(other), state).not.toContain(oid(6));
+        expect(
+          rows(side) + rows(other),
+          "every root on one side, and only one",
+        ).toBe(rows(ReclaimOps.ROOT_QUERIES));
+        expect([...new Set([...among(side), ...among(other)])].sort()).toEqual(
+          among(ReclaimOps.ROOT_QUERIES).sort(),
+        );
+      }
+      c.sql.exec("DELETE FROM issues");
+      c.sql.exec("DELETE FROM issue_numbers");
     });
     await step(9202);
     const first = rewriteOf(started[0]);

@@ -2214,6 +2214,21 @@ const ROOTS: readonly string[] = [
   "SELECT rowid AS k, merged_oid AS oid FROM pulls WHERE merged_oid IS NOT NULL",
 ];
 
+/**
+ * ROOTS in two, for removing a commit for good (packs/holders.ts): what open pulls keep, which only
+ * a person can clear, and what closed and merged ones do. One is the other's exact opposite, so no
+ * pull is in neither.
+ */
+const OPEN =
+  "merged_at IS NULL AND EXISTS (SELECT 1 FROM issues i WHERE i.number = pulls.number AND i.state = 'open')";
+const rootsWhere = (which: string): readonly string[] => [
+  `SELECT rowid AS k, head_oid AS oid FROM pulls WHERE ${which}`,
+  `SELECT rowid AS k, base_oid AS oid FROM pulls WHERE ${which}`,
+  `SELECT rowid AS k, merged_oid AS oid FROM pulls WHERE merged_oid IS NOT NULL AND ${which}`,
+];
+const OPEN_ROOTS: readonly string[] = rootsWhere(`(${OPEN})`);
+const DONE_ROOTS: readonly string[] = rootsWhere(`NOT (${OPEN})`);
+
 /** The open pulls whose head is at `oid`, by number, at most `limit` (the pulls_head_oid index). */
 function selectOpenAtHead(
   sql: SqlStorage,
@@ -2235,6 +2250,8 @@ export {
   selectShows,
   countReviewComments,
   ROOTS,
+  OPEN_ROOTS,
+  DONE_ROOTS,
   selectOpenAtHead,
   selectMergedBy,
   selectLatestVerdicts,
