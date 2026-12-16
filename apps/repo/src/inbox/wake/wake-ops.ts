@@ -80,7 +80,7 @@ function waiting(context: Ctx.Context): {
   readonly authors: number[];
   readonly writers: number[];
   readonly reasons: string[];
-  /** When the newest waiting line settled. */
+  /** When the newest waiting line's event happened. */
   readonly newest: number;
 } {
   const rows = SlotsSql.waiting(
@@ -106,11 +106,21 @@ function waiting(context: Ctx.Context): {
     authors: [...authors].slice(0, WAKE_AUTHORS),
     writers: [...writers].slice(0, WAKE_WRITERS),
     reasons: [...new Set(rows.map((r) => r.reason))].toSorted(),
-    newest: rows.reduce((n, r) => Math.max(n, r.updatedAt), 0),
+    newest: rows.reduce((n, r) => Math.max(n, r.newestAt), 0),
   };
 }
 
 const NEWEST = "n:";
+
+/** A said key's time: its digits, or 0 for one that isn't a time. */
+const timeOf = (k: string): number => {
+  const t = Number(k.slice(NEWEST.length));
+  return Number.isFinite(t) ? t : 0;
+};
+
+/** The newest event time a wake has named, from what it said; 0 if none. */
+const newestSaid = (said: readonly string[]): number =>
+  said.reduce((n, k) => (k.startsWith(NEWEST) ? Math.max(n, timeOf(k)) : n), 0);
 
 const keysOf = (w: {
   readonly authors: readonly number[];
@@ -160,7 +170,10 @@ function check(context: Ctx.Context, listening: boolean, at: number): Judgment {
   const said = saidOf(row.said);
   if (row.sentAt !== null) {
     const known = new Set(said);
-    const fresh = keysOf(w).some((k) => !known.has(k));
+    // A later event is new; a line acked since (the newest going back) isn't.
+    const fresh =
+      keysOf(w).some((k) => !k.startsWith(NEWEST) && !known.has(k)) ||
+      w.newest > newestSaid(said);
     const again =
       row.tries < WAKE_TRIES
         ? row.sentAt + REWAKE_MS * 2 ** Math.max(row.tries - 1, 0)
@@ -173,7 +186,10 @@ function check(context: Ctx.Context, listening: boolean, at: number): Judgment {
   const tries = row.tries + 1;
   // Only the newest line's time is kept: one key, however many lines have come.
   const kept = said.filter((k) => !k.startsWith(NEWEST));
-  WakeSql.sayWake(sql, at, tries, [...new Set([...kept, ...keysOf(w)])]);
+  const newest = Math.max(w.newest, newestSaid(said));
+  WakeSql.sayWake(sql, at, tries, [
+    ...new Set([...kept, ...keysOf({ ...w, newest })]),
+  ]);
   return {
     kind: "wake",
     message: {
