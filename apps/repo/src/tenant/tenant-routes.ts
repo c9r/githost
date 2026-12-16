@@ -682,6 +682,24 @@ const TENANT_ROUTES: readonly Route[] = [
     summary:
       "Agents, whoever spoke last first and then those that never have, each with the newest thing it said or null (?creatorId=&after=&limit=, at most 100): the agents an account made, or every agent here, for whoever reads those statuses. ?repoId= adds when each last acted there; the front has judged its viewer reads that repository.",
   },
+  {
+    aspect: "status",
+    method: "GET",
+    path: "/statuses/around",
+    accepts: [service(["mcp"], "status")],
+    subrequests: 0,
+    summary:
+      "The agent acting: the newest thing it said, who made it, the agents that account made beside it and the ones it made, each with the newest thing it said or null (at most 40 a group, and a count that stops at 1,000). 404 for anyone but an agent homed here. Statuses may name repositories the agent can't read: the front leaves those out.",
+  },
+  {
+    aspect: "status",
+    method: "GET",
+    path: "/statuses/beside",
+    accepts: [service(["mcp"], "status")],
+    subrequests: 0,
+    summary:
+      "What the agents the acting agent's maker made said, newest first (?before=&limit=, at most 100). 404 for anyone but an agent homed here. The front leaves out those about repositories the agent can't read.",
+  },
 ];
 
 export { TENANT_ROUTES };

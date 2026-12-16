@@ -1410,6 +1410,44 @@ describe("each tool", () => {
     ]);
   });
 
+  it("statuses under an agent's own maker reads those beside it, without what it can't read", async () => {
+    const w = fakeWorld({
+      reads: answerFor,
+      tenant: () => ({
+        status: 200,
+        body: {
+          statuses: [
+            SAID,
+            {
+              ...SAID,
+              id: 3,
+              text: "A secret",
+              issue: { repoId: 900, repo: "hubot/den", number: 1 },
+            },
+          ],
+          next: 3,
+        },
+      }),
+    });
+    const r = await callTool(w, w.accounts.agent.token, "statuses", {
+      under: "mona",
+    });
+    expect(
+      w
+        .repoCalls()
+        .filter((s) => s.to !== "directory")
+        .map((s) => [s.name, s.path]),
+    ).toEqual([
+      ["t101", "/statuses/beside?limit=30"],
+      ["", "/reads/readable"],
+    ]);
+    expect(at(r.body, "result", "structuredContent")).toMatchObject({
+      statuses: [{ text: "Moving the carriers" }],
+      next: 3,
+    });
+    expect(JSON.stringify(r.body)).not.toContain("A secret");
+  });
+
   it("statuses with a repository reads what each agent last said there, for whoever reads it", async () => {
     const w = fakeWorld({
       repo: (s) =>
@@ -2596,6 +2634,7 @@ describe("whoami", () => {
     const r = await callTool(w, w.accounts.agent.token, "whoami", {});
     expect(w.repoCalls().map((s) => [s.to, s.name, s.path])).toEqual([
       ["account", "a" + String(2 ** 40 + 1), "/whoami"],
+      ["tenant", "t101", "/statuses/around"],
       ["directory", "", "2"],
       ["directory", "", "3"],
       ["repo", "r501", "/issues/7"],
@@ -2623,6 +2662,87 @@ describe("whoami", () => {
     expect(at(out, "session", "goal", "url")).toMatch(
       /\/mona\/kiosk\/issues\/7$/,
     );
+    // The Tenant didn't answer: who it is and what it's for doesn't wait on that.
+    expect(at(out, "around_error")).toMatch(/couldn't be read/);
+  });
+
+  it("says what the agent is on and those around it, without what it can't read or when that was said", async () => {
+    const status = (
+      agentId: number,
+      text: string,
+      repoId: number | null,
+      at: number,
+    ) => ({
+      ...SAID,
+      id: at,
+      agentId,
+      text,
+      at,
+      issue: repoId === null ? null : { repoId, repo: "mona/kiosk", number: 7 },
+    });
+    const beside = [
+      { agentId: 31, status: status(31, "A secret", 900, 9) },
+      { agentId: 32, status: status(32, "On the kiosk", 501, 8) },
+      { agentId: 33, status: status(33, "Reading", null, 7) },
+      ...Array.from({ length: 12 }, (_, n) => ({
+        agentId: 40 + n,
+        status: null,
+      })),
+    ];
+    const w = fakeWorld({
+      account: accountAnswer,
+      repo: repoAnswer,
+      reads: answerFor,
+      tenant: () => ({
+        status: 200,
+        body: {
+          own: status(SCOUT, "Moving the carriers", 900, 9),
+          earlier: status(SCOUT, "Starting", 900, 2),
+          maker: { accountId: 101, status: null },
+          beside: { agents: beside, total: 15, capped: false },
+          made: { agents: [], total: 0, capped: false },
+        },
+      }),
+    });
+    const r = await callTool(w, w.accounts.agent.token, "whoami", {});
+    const out = at(r.body, "result", "structuredContent");
+    const sent = w.repoCalls();
+    expect(sent).toHaveLength(6);
+    const asked = sent.find((s) => s.path === "/reads/readable");
+    expect(asked?.body).toEqual({ names: [], ids: [900, 501] });
+    // Its own in full, wherever it is.
+    expect(at(out, "status")).toMatchObject({
+      text: "Moving the carriers",
+      assuming: SAID.assuming,
+      earlier: { assuming: SAID.assuming },
+    });
+    expect(at(out, "answers_to")).toEqual({ login: "mona", text: null });
+    const list = at(out, "beside", "agents");
+    expect(Array.isArray(list) ? list.length : 0).toBe(10);
+    expect(Array.isArray(list) ? list.slice(0, 3) : null).toEqual([
+      {
+        login: "32",
+        text: "On the kiosk",
+        issue: "mona/kiosk#7",
+        at: "1970-01-01T00:00:00.008Z",
+      },
+      {
+        login: "33",
+        text: "Reading",
+        issue: null,
+        at: "1970-01-01T00:00:00.007Z",
+      },
+      { login: "51", text: null },
+    ]);
+    expect(JSON.stringify(out)).not.toContain("A secret");
+    expect(at(out, "beside", "more")).toBe(5);
+    expect(at(out, "beside", "see")).toBe('`statuses` with under: "mona"');
+    expect(at(out, "made")).toEqual({ agents: [] });
+    // A person answers to no one here.
+    const person = await callTool(w, w.accounts.person.token, "whoami", {});
+    expect(
+      at(person.body, "result", "structuredContent", "beside"),
+    ).toBeUndefined();
   });
 });
 

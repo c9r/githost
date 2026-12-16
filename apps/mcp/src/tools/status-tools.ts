@@ -9,6 +9,7 @@ import {
   namedByIds,
 } from "@githost/directory/read";
 import { readable } from "@githost/repo/reads";
+import { withoutHidden } from "./around-kit.ts";
 import * as SaidClient from "@githost/repo/said-client";
 import * as TenantClient from "@githost/repo/tenant";
 import {
@@ -225,7 +226,8 @@ const removeStatus: Tool = {
 /** Who `statuses` asks about, and the Tenant that holds what they said. */
 interface Asked {
   readonly tenantId: number;
-  readonly of: TenantClient.Status.Of;
+  /** "beside": the agents the caller's own maker made. */
+  readonly of: TenantClient.Status.Of | "beside";
 }
 
 /** `agent` or `under`, found in the directory (1 read at most), or the refusal. */
@@ -236,6 +238,9 @@ async function askedOf(
 ): Promise<Asked | ToolResult> {
   const p = ctx.principal;
   const login = agent ?? under;
+  // Who made the caller: what its other agents said, it may read too.
+  const maker =
+    agent === undefined && p.kind === "agent" ? p.chain[0] : undefined;
   if (login === undefined)
     return p.kind === "agent" && p.owner !== null
       ? { tenantId: p.owner, of: { kind: "creator", accountId: p.id } }
@@ -247,21 +252,24 @@ async function askedOf(
     );
     return found === undefined
       ? missing
-      : {
-          tenantId: found.ownerId,
-          of: {
-            kind: agent === undefined ? "creator" : "agent",
-            accountId: found.id,
-          },
-        };
+      : found.id === maker
+        ? { tenantId: found.ownerId, of: "beside" }
+        : {
+            tenantId: found.ownerId,
+            of: {
+              kind: agent === undefined ? "creator" : "agent",
+              accountId: found.id,
+            },
+          };
   }
   if (agent !== undefined)
     return badArguments("agent is an agent's login, owner/name");
   const found = (await accountsByLogins(ctx.directory, [login])).get(
     login.toLowerCase(),
   );
-  return found === undefined
-    ? missing
+  if (found === undefined) return missing;
+  return found.id === maker && p.owner !== null
+    ? { tenantId: p.owner, of: "beside" }
     : { tenantId: found.id, of: { kind: "all" } };
 }
 
@@ -352,7 +360,7 @@ const statuses: Tool = {
   name: "statuses",
   title: "What agents said they were on",
   description:
-    "What the agents you made (a person: all of yours) said they were on, with what each was taking for granted, newest first; or one agent's with `agent`, or those under another account with `under`. With `repo`, the last thing each agent said about an issue in a repository you can read, whoever runs it: what your teammates are on. `next` continues.",
+    "What the agents you made (a person: all of yours) said they were on, with what each was taking for granted, newest first; or one agent's with `agent`, or those under another account with `under`: the account that made you, for the agents beside you. With `repo`, the last thing each agent said about an issue in a repository you can read, whoever runs it: what your teammates are on. `next` continues.",
   inputSchema: object(
     {
       agent: {
@@ -362,7 +370,7 @@ const statuses: Tool = {
       under: {
         type: "string",
         description:
-          "An agent's login (owner/name), for the agents it made; or a person's or organization's, for every agent it owns.",
+          "An agent's login (owner/name), for the agents it made; or a person's or organization's, for every agent it owns. If it made you, the agents it made, without statuses about repositories you can't read.",
       },
       repo: {
         ...S.repo,
@@ -378,9 +386,9 @@ const statuses: Tool = {
   ),
   annotations: { title: "What agents said they were on", ...READ },
   purpose: "status",
-  otherPurposes: [COLLAB_PURPOSE],
-  // The account or repository, the statuses, their agents' names.
-  bound: 3,
+  otherPurposes: [COLLAB_PURPOSE, READS_PURPOSE],
+  // The account or repository, the statuses, which of them the caller reads, their agents' names.
+  bound: 4,
   write: false,
   async handler(a, ctx) {
     const agent = str(a, "agent");
@@ -393,11 +401,25 @@ const statuses: Tool = {
     if (repo !== undefined) return saidIn(ctx, a, before ?? null);
     const asked = await askedOf(ctx, agent, under);
     if ("content" in asked) return asked;
+    const { of } = asked;
+    if (of === "beside") {
+      const page = await ctx.call("repo", (token) =>
+        TenantClient.statusesBeside(
+          tenant(ctx, token),
+          { tenantId: asked.tenantId },
+          { before: before ?? null, limit: PAGE },
+        ),
+      );
+      return answerOf(ctx, {
+        statuses: await withoutHidden(ctx, page.statuses),
+        next: page.next,
+      });
+    }
     const page = await ctx.call("repo", (token) =>
       TenantClient.statuses(
         tenant(ctx, token),
         { tenantId: asked.tenantId },
-        { of: asked.of, before: before ?? null, limit: PAGE },
+        { of, before: before ?? null, limit: PAGE },
       ),
     );
     return answerOf(ctx, page);

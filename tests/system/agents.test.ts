@@ -380,6 +380,24 @@ void describe("an agent makes, runs and retires another", () => {
       path: "README.md",
     });
     match(JSON.stringify(read), /# Shop/);
+    // Each sees what the other said it's on, but not where it speaks of a repository it can't see.
+    await tool(worker, "status", {
+      text: "Counting the shelves",
+      issue: SHOP + "#1",
+      assuming: ["All of them are empty."],
+    });
+    const above = async (): Promise<unknown> =>
+      field(await tool(worker, "whoami", {}), "answers_to");
+    await tool(lead, "status", { text: "Ordering stock", issue: SHOP + "#1" });
+    strictEqual(field(await above(), "text"), "Ordering stock");
+    await tool(lead, "status", { text: "Closing early", issue: NOTES + "#1" });
+    const hidden = await above();
+    strictEqual(field(hidden, "login"), LEAD);
+    strictEqual(field(hidden, "text"), null);
+    ok(field(hidden, "hidden") !== undefined, JSON.stringify(hidden));
+    const below = list(await tool(lead, "whoami", {}), "made", "agents")[0];
+    strictEqual(field(below, "login"), WORKER);
+    strictEqual(field(below, "text"), "Counting the shelves");
     // Its contents are only to read.
     const tip = list(await tool(worker, "log", { repo: SHOP }), "commits")[0];
     const commit = await refused(worker, "commit_files", {

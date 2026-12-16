@@ -453,6 +453,22 @@ const AGENTS_MADE_BY =
   "AND json_extract(chain, '$[0]') = ? AND kind = 'Bot' AND +owner_id = ? " +
   "AND (said_seq, account_id) < (?, ?) ORDER BY said_seq DESC, account_id DESC LIMIT ?";
 
+/** How many of those there are, counting at most `limit`: the same range. */
+const COUNT_MADE_BY =
+  "SELECT COUNT(*) AS n FROM (SELECT 1 FROM accounts WHERE chain IS NOT NULL AND retired_at IS NULL " +
+  "AND json_extract(chain, '$[0]') = ? AND kind = 'Bot' AND +owner_id = ? LIMIT ?)";
+
+function countAgentsMadeBy(
+  sql: SqlStorage,
+  ownerId: number,
+  creatorId: number,
+  limit: number,
+): number {
+  return sql
+    .exec<{ readonly n: number }>(COUNT_MADE_BY, creatorId, ownerId, limit)
+    .one().n;
+}
+
 /** An agent's place in those lists: the newest thing it said (status.seq, 0 for nothing), and its id. */
 type AgentPlace = { readonly said: number; readonly id: number };
 
@@ -498,6 +514,8 @@ export type {
 export {
   AGENTS_MADE_BY,
   AGENTS_OF,
+  COUNT_MADE_BY,
+  countAgentsMadeBy,
   retireAccount,
   selectRepoFull,
   setChain,

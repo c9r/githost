@@ -54,6 +54,7 @@ const KEYS: Partial<Readonly<Record<IssuerName, string>>> = {
   auth: TEST_KEYS.authPrivate,
   repo: TEST_KEYS.repoPrivate,
   api: TEST_KEYS.apiPrivate,
+  mcp: TEST_KEYS.mcpPrivate,
 };
 
 /** The grant versions auth seals in the world: person's agent was narrowed to 3. */
@@ -4468,6 +4469,138 @@ describe("the feed and reviews, as a reader sees them", () => {
     expect(await read(mine)).toMatchObject(gone(A.stranger));
   });
 
+  it("tells an agent what those around it said: its maker, those beside it, and the ones it made", async () => {
+    const home = tenantName("person");
+    const id = (n: number): number => 2 ** 40 + 600 + n;
+    const agent: Caller = {
+      kind: "service",
+      iss: "mcp",
+      purpose: "status",
+      for: null,
+      on: "agent",
+    };
+    const put = (made: readonly (readonly [number, readonly number[]])[]) =>
+      runInDurableObject(
+        env.TenantDomain.getByName(home),
+        (_instance: TenantDomain, state: DurableObjectState) => {
+          for (const [accountId, chain] of made)
+            state.storage.sql.exec(
+              "INSERT OR REPLACE INTO accounts (account_id, login, kind, name, owner_id, chain) VALUES (?, ?, 'Bot', '', ?, ?)",
+              accountId,
+              "mona/a" + String(accountId),
+              A.person,
+              JSON.stringify(chain),
+            );
+        },
+      );
+    const says = (agentId: number, creatorId: number, text: string) =>
+      runInDurableObject(
+        env.TenantDomain.getByName(home),
+        (_instance: TenantDomain, state: DurableObjectState) => {
+          const { sql } = state.storage;
+          const s = StatusSql.insert(sql, {
+            text,
+            issue: { repoId: 9001, repo: "elsewhere/secret", number: 1 },
+            assuming: ["A guess."],
+            at: 5,
+            agentId,
+            creatorId,
+            session: null,
+          });
+          DirectorySql.setSaid(sql, agentId, s.id);
+          return s.id;
+        },
+      );
+    const around = (): Promise<unknown> =>
+      ok(home, "GET", "/statuses/around", agent);
+    // Made by an agent, with one beside it, one it made, and one its maker's maker made.
+    const maker = id(1);
+    await put([
+      [maker, [A.person]],
+      [A.agent, [maker, A.person]],
+      [id(2), [maker, A.person]],
+      [id(3), [maker, A.person]],
+      [id(4), [A.agent, maker, A.person]],
+      [id(5), [A.person]],
+    ]);
+    await says(maker, A.person, "Planning");
+    await says(id(3), maker, "Measuring");
+    const gone = await says(id(4), A.agent, "A secret");
+    await says(id(5), A.person, "Not beside");
+    await ok(home, "POST", "/statuses", as("agent"), {
+      text: "Moving the carriers",
+      issue: null,
+      assuming: ["One server."],
+    });
+    await ok(home, "DELETE", "/statuses/" + String(gone), as("person"));
+    expect(await around()).toMatchObject({
+      own: { text: "Moving the carriers", assuming: ["One server."] },
+      earlier: null,
+      maker: { accountId: maker, status: { text: "Planning" } },
+      beside: {
+        agents: [
+          {
+            agentId: id(3),
+            // Named with its repository, for the front to judge.
+            status: { text: "Measuring", issue: { repoId: 9001 } },
+          },
+          { agentId: id(2), status: null },
+        ],
+        total: 2,
+        capped: false,
+      },
+      made: { agents: [{ agentId: id(4), status: null }], total: 1 },
+    });
+    const beside = await ok(home, "GET", "/statuses/beside?limit=1", agent);
+    expect(beside).toMatchObject({
+      statuses: [{ agentId: A.agent }],
+      next: expect.any(Number) as unknown,
+    });
+    expect(
+      await ok(
+        home,
+        "GET",
+        "/statuses/beside?limit=9&before=" +
+          String(Reflect.get(Object(beside), "next")),
+        agent,
+      ),
+    ).toMatchObject({ statuses: [{ text: "Measuring" }], next: null });
+    // More than a list holds: the rest are counted.
+    await put(
+      Array.from({ length: 60 }, (_, n) => [id(100 + n), [maker, A.person]]),
+    );
+    const many = await around();
+    const list: unknown = Reflect.get(
+      Object(Reflect.get(Object(many), "beside")),
+      "agents",
+    );
+    expect(Array.isArray(list) ? list.length : 0).toBe(40);
+    expect(many).toMatchObject({ beside: { total: 62, capped: false } });
+    // A person made it: those that person made directly, and not their agents'.
+    await put([[A.agent, [A.person]]]);
+    expect(await around()).toMatchObject({
+      maker: { accountId: A.person, status: null },
+      beside: {
+        agents: [
+          { agentId: id(5), status: { text: "Not beside" } },
+          { agentId: maker, status: { text: "Planning" } },
+        ],
+        total: 2,
+      },
+    });
+    // Only through the front that leaves out what the agent can't read, and only an agent of here.
+    for (const path of ["/statuses/around", "/statuses/beside"]) {
+      const bare = await call(home, "GET", path, as("agent"));
+      expect(bare.status).toBeGreaterThanOrEqual(400);
+      await bare.text();
+      for (const on of ["person", "orgAgent"] as const) {
+        const other = await call(home, "GET", path, { ...agent, on });
+        expect(other.status).toBe(404);
+        await other.text();
+      }
+    }
+  });
+
   it("leaves a retired agent out of the latest, and keeps what it said", async () => {
     const home = tenantName("person");
     await deliver(home, { kind: "account", id: A.agent }, [
@@ -4704,6 +4837,9 @@ describe("the feed and reviews, as a reader sees them", () => {
             .toArray()
             .map((r) => r.detail)
             .join("; ");
+        expect(plan(DirectorySql.COUNT_MADE_BY, 1, 1, 9)).toMatch(
+          /accounts_creator/,
+        );
         expect(plan(DirectorySql.AGENTS_MADE_BY, 1, 1, 9, 9, 10)).toMatch(
           /^SEARCH accounts USING .*accounts_creator[^;]*said_seq[^;]*$/,
         );

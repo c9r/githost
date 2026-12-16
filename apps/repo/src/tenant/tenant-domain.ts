@@ -71,6 +71,7 @@ import { normalizePattern, validPattern } from "../repo/patterns.ts";
 import * as ReviewsNarrow from "./reviews/reviews-narrow.ts";
 import * as ReviewsOps from "./reviews/reviews-ops.ts";
 import * as ReviewsSql from "./reviews/reviews-sql.ts";
+import * as StatusAroundOps from "./status/status-around-ops.ts";
 import * as StatusOps from "./status/status-ops.ts";
 import * as StatusSql from "./status/status-sql.ts";
 import * as Status from "./status/status.ts";
@@ -1320,6 +1321,16 @@ class TenantDomain extends DurableObject<Env> {
         else await StatusOps.remove(access, id, Date.now());
         return noContent();
       }
+      case "GET /statuses/around":
+        return json(StatusAroundOps.around(access));
+      case "GET /statuses/beside":
+        return json(
+          StatusAroundOps.beside(
+            access,
+            idParam("before"),
+            limitParam(url, Status.MAX_PAGE),
+          ),
+        );
       case "GET /statuses/latest":
         return json(
           StatusOps.latest(

@@ -54,6 +54,20 @@ const GIT_PUBLIC = {
   kid: "git-test",
 };
 
+const MCP_PRIVATE = {
+  kty: "OKP",
+  crv: "Ed25519",
+  x: "v0QpzZAZrNKMlKihhF1t9FHht43Qx2SKJE1nC4Vyj-g",
+  d: "dMJr56ECtPQsvl3IsZ-YLFPXOoAM0q36eiGs40Im_ZE",
+  kid: "mcp-test",
+};
+const MCP_PUBLIC = {
+  kty: "OKP",
+  crv: "Ed25519",
+  x: "v0QpzZAZrNKMlKihhF1t9FHht43Qx2SKJE1nC4Vyj-g",
+  kid: "mcp-test",
+};
+
 /** A private ring as a SERVICE_KEYS or PRINCIPAL_KEYS secret holds it: `[{kid, privateJwk}]`. */
 const ring = (jwk: {
   readonly kty: string;
@@ -78,12 +92,14 @@ const TEST_KEYS = {
   repoPrivate: ring(REPO_PRIVATE),
   apiPrivate: ring(API_PRIVATE),
   gitPrivate: ring(GIT_PRIVATE),
+  mcpPrivate: ring(MCP_PRIVATE),
   principalPublic: JSON.stringify({ [AUTH_PUBLIC.kid]: AUTH_PUBLIC }),
   servicePublic: JSON.stringify({
     auth: { [AUTH_PUBLIC.kid]: AUTH_PUBLIC },
     repo: { [REPO_PUBLIC.kid]: REPO_PUBLIC },
     api: { [API_PUBLIC.kid]: API_PUBLIC },
     git: { [GIT_PUBLIC.kid]: GIT_PUBLIC },
+    mcp: { [MCP_PUBLIC.kid]: MCP_PUBLIC },
   }),
 };
 

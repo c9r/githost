@@ -8,6 +8,9 @@ const MAX_ASSUMING = 5;
 const MAX_BELIEF = 300;
 /** The most one page answers. */
 const MAX_PAGE = 100;
+/** The most agents each group of `GET /statuses/around` answers, and the most it counts. */
+const MAX_AROUND = 40;
+const MAX_COUNTED = 1000;
 
 /** An issue as an agent writes it: by its number, or an issue file by its path. */
 type StatusNamed =
@@ -112,6 +115,38 @@ interface StatusLatestPage {
   readonly next: string | null;
 }
 
+/** Agents one account made: those who spoke last, and how many there are. */
+interface StatusGroup {
+  /** Whoever spoke last first, then those that never have; at most MAX_AROUND. */
+  readonly agents: readonly {
+    readonly agentId: number;
+    /** The newest thing it said; null for none, or one removed. */
+    readonly status: StatusVal | null;
+  }[];
+  /** How many there are; at least this many when `capped` (MAX_COUNTED). */
+  readonly total: number;
+  readonly capped: boolean;
+}
+
+/**
+ * An agent and those around it. Whether the agent reads the repository each status names isn't
+ * judged: the front does, and leaves out those it doesn't.
+ */
+interface StatusAround {
+  readonly own: StatusVal | null;
+  /** As in StatusLatest, for `own`. */
+  readonly earlier: StatusVal | null;
+  /** Who made it; its status when it's an agent homed here. */
+  readonly maker: {
+    readonly accountId: number;
+    readonly status: StatusVal | null;
+  } | null;
+  /** The others its maker made. */
+  readonly beside: StatusGroup;
+  /** The ones it made. */
+  readonly made: StatusGroup;
+}
+
 const ISSUE = /^([^/\s#:]+\/[^/\s#:]+)(?:#([1-9]\d{0,9})|:(\S.{0,499}))$/;
 
 /** How an issue is written: what parseIssue reads, for a refusal to quote. */
@@ -148,9 +183,13 @@ export type {
   StatusLatestQuery as LatestQuery,
   StatusLatest as Latest,
   StatusLatestPage as LatestPage,
+  StatusGroup as Group,
+  StatusAround as Around,
 };
 export {
   ISSUE_FORM,
+  MAX_AROUND,
+  MAX_COUNTED,
   MAX_ASSUMING,
   MAX_BELIEF,
   MAX_PAGE,

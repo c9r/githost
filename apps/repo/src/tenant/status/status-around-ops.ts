@@ -1,0 +1,132 @@
+// What an agent reads about those around it (MCP's whoami, and `statuses` under its own maker): who
+// it answers to, the agents the same account made, and the ones it made.
+//
+// An agent beside another isn't in its chain, so it isn't one of those who answer for it
+// (status-ops.ts), and it may work in repositories the reader can't see. This Tenant can't judge a
+// repository homed elsewhere, so these two reads answer every status with its repository, and the
+// front leaves out what its caller can't read (POST /reads/readable, one call whoever owns them).
+// That's why only mcp, which does, may ask (tenant-routes.ts).
+//
+// No calls. Every list is bounded: MAX_AROUND agents, one page of statuses, and a count that stops.
+import { HttpError } from "@githost/lib/http-error";
+import * as DirectorySql from "../directory/directory-sql.ts";
+import * as TenantAuth from "../tenant-auth.ts";
+import type * as Tenant from "../tenant.ts";
+import * as Status from "./status.ts";
+import * as StatusSql from "./status-sql.ts";
+
+/** The agent acting, homed here, and whoever made it: 404 for anyone else. */
+function requireSelf(access: Tenant.ContextAccess): {
+  readonly id: number;
+  readonly makerId: number | null;
+} {
+  const p = TenantAuth.principalOf(access);
+  // An expired grant is 401 here, as everywhere the agent acts.
+  TenantAuth.reposWithin(access, p);
+  const { sql, entity } = access.context;
+  if (p.kind !== "agent" || p.owner !== entity.tenantId)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "No such agent here",
+    });
+  return {
+    id: p.id,
+    makerId: DirectorySql.selectChain(sql, p.id)?.[0] ?? null,
+  };
+}
+
+/** A removed status says nothing. */
+const spoken = (s: Status.Val | undefined): Status.Val | null =>
+  s === undefined || s.removed !== null ? null : s;
+
+/** The agents `creatorId` made here but `except`, whoever spoke last first, and how many in all. */
+function madeBy(
+  context: Tenant.Context,
+  creatorId: number,
+  except: number | null,
+): Status.Group {
+  const { sql, entity } = context;
+  const { tenantId } = entity;
+  const ids = DirectorySql.selectAgentIds(
+    sql,
+    tenantId,
+    creatorId,
+    null,
+    Status.MAX_AROUND + 1,
+  )
+    .map((a) => a.id)
+    .filter((id) => id !== except)
+    .slice(0, Status.MAX_AROUND);
+  const said = StatusSql.selectLatest(sql, ids);
+  const counted = DirectorySql.countAgentsMadeBy(
+    sql,
+    tenantId,
+    creatorId,
+    Status.MAX_COUNTED + 1,
+  );
+  return {
+    agents: ids.map((agentId) => ({
+      agentId,
+      status: spoken(said.get(agentId)),
+    })),
+    total:
+      Math.min(counted, Status.MAX_COUNTED) -
+      (except === null || counted === 0 ? 0 : 1),
+    capped: counted > Status.MAX_COUNTED,
+  };
+}
+
+const NONE: Status.Group = { agents: [], total: 0, capped: false };
+
+/** `GET /statuses/around`: the agent acting, and those around it. */
+function around(access: Tenant.ContextAccess): Status.Around {
+  const { context } = access;
+  const { sql, entity } = context;
+  const { id, makerId } = requireSelf(access);
+  const maker =
+    makerId === null ? undefined : DirectorySql.selectAccount(sql, makerId);
+  const makerIsHere =
+    maker?.kind === "Bot" && maker.ownerId === entity.tenantId;
+  const newest = StatusSql.selectLatest(
+    sql,
+    makerIsHere ? [id, maker.accountId] : [id],
+  );
+  const own = spoken(newest.get(id));
+  return {
+    own,
+    earlier:
+      own === null
+        ? null
+        : (StatusSql.selectEarlier(sql, [own.id]).get(id) ?? null),
+    maker:
+      makerId === null
+        ? null
+        : { accountId: makerId, status: spoken(newest.get(makerId)) },
+    beside: makerId === null ? NONE : madeBy(context, makerId, id),
+    made: madeBy(context, id, null),
+  };
+}
+
+/** `GET /statuses/beside`: what the agents its maker made said, itself among them, newest first. */
+function beside(
+  access: Tenant.ContextAccess,
+  before: number | null,
+  limit: number,
+): Status.List {
+  const { makerId } = requireSelf(access);
+  if (makerId === null) return { statuses: [], next: null };
+  const rows = StatusSql.list(
+    access.context.sql,
+    { kind: "creator", accountId: makerId },
+    before,
+    limit + 1,
+  );
+  const statuses = rows.slice(0, limit);
+  return {
+    statuses,
+    next: rows.length > limit ? (statuses.at(-1)?.id ?? null) : null,
+  };
+}
+
+export { around, beside };

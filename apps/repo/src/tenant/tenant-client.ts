@@ -685,6 +685,35 @@ async function listTenantStatuses(
   ).json<Status.List>();
 }
 
+/**
+ * `GET /statuses/around` (mcp, for the agent acting), at its home: what it and those around it last
+ * said. The caller leaves out statuses about repositories the agent can't read.
+ */
+async function statusesAroundAgent(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<Status.Around> {
+  return (
+    await callTenant(access, ref, "GET", "/statuses/around")
+  ).json<Status.Around>();
+}
+
+/** `GET /statuses/beside` (as `GET /statuses/around`): what its maker's agents said, newest first. */
+async function statusesBesideAgent(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: { readonly before: number | null; readonly limit: number },
+): Promise<Status.List> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/statuses/beside" + query({ before: q.before, limit: q.limit }),
+    )
+  ).json<Status.List>();
+}
+
 /** `GET /statuses/latest` (as `GET /statuses`): each agent with the newest thing it said, or null. */
 async function latestTenantStatuses(
   access: Tenant.DomainAccess,
@@ -1189,6 +1218,8 @@ export {
   removeTenantStatus as removeStatus,
   removeTenantStatusFrom as removeStatusFrom,
   latestTenantStatuses as latestStatuses,
+  statusesAroundAgent as statusesAround,
+  statusesBesideAgent as statusesBeside,
   tenantReposByName as reposByName,
   tenantReviews as reviews,
   tenantRole as role,
