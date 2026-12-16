@@ -82,7 +82,7 @@ most), whatever the repository's size. One project's page: `path` is its directo
 `path` the route is the list above. 404 when `path` names no project. Its answer is the `ProjectPage` below. The status
 document comes as Markdown.
 Every list in it is capped, so its size is bounded whatever the project: sub-projects 100 (`GET
-…/projects?under=` pages the rest), activity 30, notes 20, "For you" 50, and issues by
+…/projects?under=` pages the rest), activity 30, notes 20, and issues by
 their own caps (below).
 
 ## `POST /api/repos/:owner/:repo/projects`
@@ -143,10 +143,8 @@ type Record = {
   // Both pages, for the page's project and everything below it:
   notes: { path: string; project: string | null; heading: string; last: Commit }[];   // ≤ 20 *.md changed in the default branch's last 20 commits, status files left out
   activity: (Commit & { branch: string; project: string })[];   // ≤ 30, newest first; `activity_more` (a project page) says it has more, in its git log. `project`: the deepest project holding all its work, "" the root (Activity's project). The root: across branches (gh-readonly-queue/* left out). A project: its commits and its sub-projects', on any branch
-  for_you: { path: string; branch: string; project: string | null; line: number; text: string;
-             last: Commit | null }[];   // ≤ 50, the repository's administrators only (others: [])
   decisions: unknown | null;     // left from decision files, which githost no longer offers: don't rely on it
-  issues: { for_you: AssignedIssue[]; for_you_more: boolean } | null;   // open issues assigned to this viewer, the page's project and below; null where `issues: []` turns them off (see the board)
+  issues: { assigned: AssignedIssue[]; assigned_more: boolean } | null;   // open issues assigned to this viewer, the page's project and below; null where `issues: []` turns them off (see the board)
 };
 ```
 
@@ -177,11 +175,7 @@ tree and entry bounds, so a diff the bounds cut short can read shallower than it
 computed before rows had `project` is computed again on its next read: until then (seconds) its
 rows read `""` and the page answers `pending: true`.
 
-**For you.** The owner's list is written, not guessed: the lines under a heading "For you" (any
-level, any case; "For the owner", as older files say, too; the text exactly, or followed by a
-colon or a space, so "For your review" isn't one), up to the next heading of the same or a
-higher level, in the status and plan files of every project, the root included. A project's files are read from its branch when
-that branch exists, since that's where its status is fresh. List markers are dropped, and blank
-lines and fenced code are skipped. An answered ask leaves when its line does. `last` is the
-file's last change where the record knows it (the root's status document, the project's last),
-else null. A project's page shows the lines of it and the projects below it.
+**Open questions** aren't part of the record. githost reads no section of a status or plan as an
+ask: a question is an open issue (labeled `question` if you like) that mentions whoever should
+answer, and reaches them through their notifications, as on GitHub. MCP's `show_open` lists what's
+open that names you.

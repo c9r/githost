@@ -54,7 +54,7 @@ commit without clone	/docs/api/mcp
 provenance	/docs/using/provenance /docs/api/provenance
 Agent-Session trailer	/docs/using/provenance
 .githost/config	/docs/using/overview /docs/program
-For you	/docs/using/overview
+Open questions	/docs/using/overview
 overview tab	/docs/using/overview
 status and plan	/docs/program/status-and-plans
 delegate a decision	/docs/api/decisions#delegation-apiv3reposownerrepodecisions-a-githost-extension /docs/using/pull-requests

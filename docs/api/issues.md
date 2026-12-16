@@ -146,10 +146,10 @@ within the pass's budget rebuilds in pages, like any other.
 never a card. The board's `description` is the page's own issue folder's README: its markdown (at
 most 16 KiB), the file's path, and the branch it was read from.
 
-**Assigned to you.** The record's `issues.for_you` lists the viewer's open issues in the page's
+**Assigned to you.** The record's `issues.assigned` lists the viewer's open issues in the page's
 project and below: `assignees` names them (case aside, and a leading `@` allowed), and their state
 isn't the page's schema's closed value. At most 20, newest first, each `{path, project, number, title,
-state, assignees, labels, updated, branch, diverged}`; `for_you_more` says
+state, assignees, labels, updated, branch, diverged}`; `assigned_more` says
 there are more (the board, filtered by assignee, has them all).
 Any viewer who can read the repository gets their own; an anonymous one gets none. An issue
 leaves the list when its state becomes the closed one or it's reassigned, on the next push's diff.
@@ -338,7 +338,7 @@ today in UTC, by the host's clock. A board's card and a conversation's subject b
 and so does MCP's `issues` and `issue`. A parent names its open children due after it (`late`
 above; a card's `children.late` counts them), the one inconsistency worth catching; a closed child
 isn't a risk, so it never counts. It's a fact, never a refusal. A date never reorders a board, and
-nothing is sent when one passes: the board and For you show it.
+nothing is sent when one passes: the board and Assigned to you show it.
 
 **Assigned by.** githost keeps who assigned each assignee (`assigned_by`).
 

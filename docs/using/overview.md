@@ -72,7 +72,7 @@ projects:
 ![A repository's Overview tab](../shots/record.webp)
 
 - **Status:** the root status file, who last wrote it and when, and the plan's title.
-- **For you:** what the repository's people are asked to decide (below).
+- **Assigned to you:** the open issues that name you as an assignee.
 - **Projects:** each project directly below this one, with the first paragraph of its status, its plan,
   who works on it, and its own branch if it has one, and how much of that branch isn't on the default branch yet. Open a
   project for its own page: its status, its plan, its board and its sub-projects.
@@ -80,11 +80,12 @@ projects:
 - **Latest changes** and **Recent notes:** what changed lately across branches, and the Markdown
   files changed lately, each with who wrote it.
 
-### For you: asking people for a decision
+### Open questions
 
-The Overview tab lists, under **For you**, the lines under any heading called "For you" in the
-status and plan files, at the root and in each project. That's how to ask the repository's people
-for a decision: write the ask there. An answered ask leaves when its line does.
+To ask the repository's people something, open an issue (label it `question` if you like) and
+mention them, or request their review on a pull request. It reaches them through their
+notifications, as on GitHub, and stays open until it's answered. The status and plans are for
+where things stand; githost reads no section of them as an ask.
 
 ### How fresh it is
 

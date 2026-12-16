@@ -5896,7 +5896,7 @@ jobs:
   );
 
   await check(
-    "a project's board: its issues by column, rolled up from the projects below, the folder's README above, done folded; a card links its file and says whose it is; the Record links it and For you lists yours",
+    "a project's board: its issues by column, rolled up from the projects below, the folder's README above, done folded; a card links its file and says whose it is; the Record links it and Assigned to you lists yours",
     async () => {
       const { url: burl } = await api<{ url: string }>(
         "POST",
@@ -5994,7 +5994,7 @@ jobs:
       expect(
         rec.html.includes('href="/acceptance/brd/projects/launch"') &&
           rec.html.includes("Warm the tiles"),
-        "the project's Record links its board, and For you lists the issue assigned to ada",
+        "the project's Record links its board, and Assigned to you lists the issue assigned to ada",
       );
       // A project with issues reads as a project: its title (its status heading) as the page's one h1 with how much is
       // open, the status kept short, then what's being worked, each open column's top card Next.

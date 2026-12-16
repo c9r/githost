@@ -3075,7 +3075,10 @@ void describe("server rendering", () => {
       overview,
       /Quoting is next: quote-aware fields, then escapes\./,
     );
-    assert.match(overview, /For you .* Quote-aware fields Due Dec 20 · Doing/);
+    assert.match(
+      overview,
+      /Assigned to you .* Quote-aware fields Due Dec 20 · Doing/,
+    );
     assert.match(overview, /csv: quoting is next/);
     assert.match(overview, /1 done · on the board/);
     assert.equal((await get("nope")).status, 404);

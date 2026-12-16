@@ -43,8 +43,8 @@ works as it did, and what's missing.
 - [Running a program](program/index.md): status and plans, decisions and evals, the practice the
   mechanisms serve.
 - Using githost, a page per subject:
-  - [Overview](using/overview.md): every repository's projects, statuses, plans, issues and
-    the asks for you, read from plain files.
+  - [Overview](using/overview.md): every repository's projects, statuses, plans and issues,
+    read from plain files.
   - [Provenance](using/provenance.md): who pushed every commit, for whom, from which session.
   - [Repositories](using/repositories.md): creating them, cloning and pushing, large pushes.
   - [Pull requests](using/pull-requests.md): proposing, weighing in, merging, the merge

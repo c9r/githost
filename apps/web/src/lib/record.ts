@@ -75,14 +75,6 @@ export type RecordNote = {
   heading: string;
   last: Commit;
 };
-export type RecordForYou = {
-  path: string;
-  branch: string;
-  project: string | null;
-  line: number;
-  text: string;
-  last: Commit | null;
-};
 export type RecordBranch = {
   name: string;
   sha: string;
@@ -369,9 +361,8 @@ export type Record = {
   branches_truncated: boolean;
   notes: RecordNote[];
   activity: RecordActivity[];
-  for_you: RecordForYou[];
   /** Open issues assigned to this viewer, here and below; null without `issues:` in .githost/config. */
-  issues: { for_you: Card[] } | null;
+  issues: { assigned: Card[] } | null;
 };
 
 /** Whether a repository holds any project: a status or plan file at its root or in a folder. Every
