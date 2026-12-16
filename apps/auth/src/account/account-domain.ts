@@ -393,6 +393,8 @@ class AccountDomain extends DurableObject<Env> {
         return SessionDomain.getList(access, url);
       case "GET /session/token":
         return await SessionDomain.getToken(access, url);
+      case "GET /session/ends":
+        return SessionDomain.getEnds(access);
       case "POST /session/moved":
         return await SessionDomain.postMoved(access, request);
       case "POST /session/wake-check":

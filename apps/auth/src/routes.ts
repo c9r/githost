@@ -597,18 +597,18 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/claude-key",
     accepts: [principal],
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "{key}: the Claude API key the account's agents run on in githost's containers, checked with Anthropic first (GET /v1/models, 1; 422 key-refused, 503 anthropic-away), kept sealed to the engine and answered to nobody: the person itself, or an org owner (whichMembers, 1).",
+      "{key}: the Claude API key the account's agents run on in githost's containers, checked with Anthropic first (GET /v1/models, 1; 422 key-refused, 503 anthropic-away), kept sealed to the engine and answered to nobody: the person itself, or an org owner (whichMembers, 1). A subscription's token (kind token) only from a site administrator (their Account, 1), unchecked; `tokens` says whether the caller may.",
   },
   {
     aspect: "claude",
     method: "GET",
     path: "/claude-key",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Whether there is a key, who gave it and when: the person itself, or an org member (whichMembers).",
+      "Whether there is a key, its kind, who gave it and when: the person itself, or an org member (whichMembers, 1); `tokens`, whether the caller may give a subscription's token (a site administrator: their Account, 1).",
   },
   {
     aspect: "claude",
@@ -750,6 +750,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [runner],
     subrequests: 0,
     summary: "The live session's token, for the runner that holds it.",
+  },
+  {
+    aspect: "session",
+    method: "GET",
+    path: "/session/ends",
+    accepts: [runner],
+    subrequests: 6,
+    summary:
+      "Since when the agent has been revoked, retired, stopped or out of budget, for its owner's runner.",
   },
   {
     aspect: "session",

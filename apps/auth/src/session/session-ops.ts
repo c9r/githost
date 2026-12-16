@@ -129,7 +129,9 @@ function parseStartBody(body: unknown): Session.StartBody {
     runner !== null &&
     (typeof runner !== "string" || !RUNNER_ID.test(runner))
   )
-    throw invalid("runner: a runner's id, or null for the owner's pick");
+    throw invalid(
+      "runner: a runner's id, \"githost\" for its container, or null for the owner's pick",
+    );
   if (typeof fresh !== "boolean") throw invalid("fresh: true or false");
   if (typeof resume !== "boolean") throw invalid("resume: true or false");
   return {
@@ -1058,6 +1060,18 @@ async function pickRunner(
         `${by.login} on it. Ask ${adder} to add ${by.login} on ${name}'s page`,
     });
   }
+  if (!picked.picked && picked.why === "no-container")
+    throw new HttpError({
+      status: 422,
+      type: "no-container",
+      message:
+        picked.because === "off"
+          ? "This githost doesn't run agents in its own containers. Start it on a computer instead"
+          : "There's no Claude key for this agent to run on in githost's containers. " +
+            (picked.ownerType === "Organization"
+              ? "An owner of " + picked.owner + " can add one in its settings"
+              : picked.owner + " can add one in their settings"),
+    });
   if (!picked.picked && runner !== null)
     throw new HttpError({
       status: 422,
@@ -1748,6 +1762,54 @@ async function sessionToken(
 }
 
 /**
+ * GET /session/ends: whether the agent should still be running, for a runner of its owner's. The
+ * engine asks of a container's agent each minute and ends the container itself, since nothing inside
+ * one can be relied on to stop. Its own rows: a revoke reaches each agent below at its own object.
+ */
+async function endsOf(access: Account.ContextAccess): Promise<Session.Ends> {
+  const { context } = access;
+  const ended = endedOf(access);
+  const agent = context.entity;
+  if (agent.type !== "Bot") throw notFound();
+  const { accountId, ownerId } = agent;
+  return {
+    ...ended,
+    spentAt:
+      ended.revokedAt === null &&
+      ended.retiredAt === null &&
+      ended.stoppedAt === null
+        ? (await BudgetSpendOps.standing(context, access.rid)).spentAt
+        : null,
+    ...remoteControlOf(context.sql, accountId),
+    personId:
+      AgentsSql.selectTree(context.sql, accountId)?.chain.at(-1) ?? ownerId,
+  };
+}
+
+/**
+ * Since when somebody has ended the agent: revoked, retired or stopped, each null while it isn't. For a
+ * runner of its owner's, or auth acting for its owner (`budget`). 404 for anyone else. Its own rows.
+ */
+function endedOf(
+  access: Account.ContextAccess,
+): Pick<Session.Ends, "revokedAt" | "retiredAt" | "stoppedAt"> {
+  const { caller, context } = access;
+  const agent = context.entity;
+  if (
+    caller.kind !== "claims" ||
+    caller.opened.claims.kind !== "runner" ||
+    agent.type !== "Bot" ||
+    caller.opened.claims.owner !== agent.ownerId
+  )
+    throw notFound();
+  return {
+    revokedAt: agent.revokedAt,
+    retiredAt: agent.retiredAt,
+    stoppedAt: StopSql.selectMark(context.sql, agent.accountId)?.at ?? null,
+  };
+}
+
+/**
  * Whoever made the agent hears that it stays asleep, and why (1): what it's waiting for is on its
  * runner, which only they can put right. A courtesy: the session keeps why, so a failure is logged.
  */
@@ -2181,6 +2243,8 @@ export {
   sessionHeard,
   sessionMoved,
   reachOf,
+  endedOf,
+  endsOf,
   sessionToken,
   setGoal,
   setRole,

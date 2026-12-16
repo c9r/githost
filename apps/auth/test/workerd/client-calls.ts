@@ -587,6 +587,8 @@ const CALLS = {
       session: str1(params, "session"),
     });
   },
+  "GET /session/ends": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.getEnds(account(f, sent), refOf(f)),
   "POST /session/moved": (
     f: Fixture<Session.MovedBody, unknown>,
     sent: Sent[],

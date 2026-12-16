@@ -468,7 +468,8 @@ function pickContainer(
  * `session` acting for that agent, and the agent is this owner's, made and not revoked (404
  * otherwise). A named runner is answered as it stands if it's here and not removed, and `by` may start
  * agents on it (Runner.mayStartOn): a computer takes whoever registered it, those on its list, and an
- * agent of this owner's whose own session runs on it. None named is the computer `by`'s session runs
+ * agent of this owner's whose own session runs on it. `githost` (CONTAINER_RUNNER) is the agent's
+ * own container, or a refusal saying why there's none. None named is the computer `by`'s session runs
  * on while it has room, so helpers start beside the agent that starts them; else the agent's own
  * container when this instance runs them (AGENT_CONTAINERS) and the owner has given a Claude key for
  * it to run on; else one of the owner's computers `by` may start on (Runner.choose). A revoked owner,
@@ -497,6 +498,23 @@ function pickRunner(
   if (context.entity.revokedAt !== null || context.entity.retiredAt !== null)
     return { picked: false, why: "none" };
   const { accountId } = context.entity;
+  const container =
+    Claude.containersOn(context.env.AGENT_CONTAINERS) &&
+    (ClaudeSql.selectKey(context.sql, accountId) !== undefined ||
+      Claude.runsOnToken(context.env.CLAUDE_TOKEN_ACCOUNT, accountId));
+  if (body.runner === Runner.CONTAINER_RUNNER)
+    return container
+      ? pickContainer(context, body, now)
+      : {
+          picked: false,
+          why: "no-container",
+          because: Claude.containersOn(context.env.AGENT_CONTAINERS)
+            ? "no-key"
+            : "off",
+          owner: context.entity.login,
+          ownerType:
+            context.entity.type === "Organization" ? "Organization" : "User",
+        };
   const loads = RunnerSql.selectLoads(context.sql, accountId);
   const beside = RunnerSql.selectPlacement(
     context.sql,
@@ -510,15 +528,7 @@ function pickRunner(
     home.live < home.runner.capacity
   )
     return Runner.pickedOf(home, now);
-  if (
-    body.runner === null &&
-    Claude.containersOn(context.env.AGENT_CONTAINERS) &&
-    (ClaudeSql.selectKey(context.sql, context.entity.accountId) !== undefined ||
-      Claude.runsOnToken(
-        context.env.CLAUDE_TOKEN_ACCOUNT,
-        context.entity.accountId,
-      ))
-  )
+  if (body.runner === null && container)
     return pickContainer(context, body, now);
   const listed = RunnerSql.selectAllowedRunners(
     context.sql,
