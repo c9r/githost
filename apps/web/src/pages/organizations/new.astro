@@ -49,8 +49,8 @@ if (Astro.request.method === "POST") {
       {formError !== null && <div id="org-error"><Flash variant="danger" title="Couldn't create it." focus={!badName} live>{formError}</Flash></div>}
       <div class="field">
         <label for="org-login">Organization name</label>
-        <input id="org-login" name="login" type="text" required maxlength="39" autocomplete="off" spellcheck="false" autocapitalize="off" value={login} pattern="[A-Za-z0-9][A-Za-z0-9._\-]*" aria-describedby={badName ? "org-error org-login-hint" : "org-login-hint"} class="mono" {...(badName ? { "aria-invalid": "true", "data-focus-on-load": "" } : {})} />
-        <span class="hint" id="org-login-hint">Used in its URLs. Letters, digits, <code>.</code>, <code>-</code> and <code>_</code>, starting with a letter or digit. It can't be changed later.</span>
+        <input id="org-login" name="login" type="text" required maxlength="39" autocomplete="off" spellcheck="false" autocapitalize="off" value={login} pattern="[A-Za-z0-9]+(-[A-Za-z0-9]+)*" aria-describedby={badName ? "org-error org-login-hint" : "org-login-hint"} class="mono" {...(badName ? { "aria-invalid": "true", "data-focus-on-load": "" } : {})} />
+        <span class="hint" id="org-login-hint">Used in its URLs. Letters, digits and single hyphens, starting and ending with a letter or digit. It can't be changed later.</span>
       </div>
       <div class="field">
         <label for="org-name">Display name <span class="hint">(optional)</span></label>

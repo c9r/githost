@@ -62,10 +62,16 @@ const projectLabel = (x: string) => (project !== "" && x.startsWith(`${project}/
 const mine = f.mine || (p.me !== undefined && f.assignee !== null && f.assignee.replace(/^@/, "").toLowerCase() === p.me.toLowerCase());
 // Filters set by the shortcuts (assignee, label, project; Mine is an assignee): the phone's Filter says how many.
 const setCount = [f.assignee, f.label, f.project].filter((v) => v !== null).length;
-// Every card held for one reason (a locked branch) is the board's to say, once; else each says its own.
+// Every card held for one reason (a locked branch) is the board's to say, once, and then nothing here
+// offers to add one either; else each says its own.
 const held = new Set(p.all.map((k) => k.held));
 const heldAll = p.canSteer && held.size === 1 ? [...held][0] ?? null : null;
 const steer = p.canSteer && heldAll === null ? { action: p.action, focus: p.error === undefined ? p.moved?.path : undefined, first: p.error === undefined ? p.moved?.first : undefined } : undefined;
+const file = p.canFile && heldAll === null ? { project } : undefined;
+const columnsEditable = p.canColumns && heldAll === null;
+// A card just moved says so itself, with Undo where it's first (BoardFirst). The box is for one this
+// page doesn't show: on the roadmap, filtered out, in a hidden column, or in done, which is folded.
+const movedSeen = p.moved !== undefined && !roadmap && (board?.columns.some((c) => c.value !== board.closed && !a.hide.includes(c.value ?? "") && c.cards.some((k) => k.path === p.moved?.path)) ?? false);
 const startId = p.canStart ? "start-project" : undefined;
 const folders = p.projects.map((x) => x.path).filter((x) => x !== "");
 const LANES: [Lanes, string][] = [["none", "None"], ["assignee", "Assignee"], ["project", "Project"], ["parent", "Goal"]];
@@ -221,7 +227,7 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
             )}
           </Menu>
           <SubNav label="Layout" class="pj-views" items={[{ label: "Board", icon: "project", href: p.href({ view: "board" }), current: a.view === "board" }, { label: "Table", icon: "table", href: p.href({ view: "list" }), current: list }, { label: "Roadmap", icon: "calendar", href: p.href({ view: "roadmap" }), current: roadmap }]} />
-          <a class="btn btn-sm btn-primary" href={newIssue}>New issue</a>
+          {heldAll === null && <a class="btn btn-sm btn-primary" href={newIssue}>New issue</a>}
           </div>
         </div>
       )}
@@ -255,7 +261,8 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
           )}
           {p.moved !== undefined && (p.dated !== undefined ? (
             <Flash variant="success" title={p.dated.start === null && p.dated.due === null ? "Dates cleared:" : "Dates set:"}>{p.all.find((k) => k.path === p.moved!.path)?.title}{datedWords(p.dated)}, as a commit by you.{catchUp}</Flash>
-          ) : <Flash variant="success" title={`${p.moved.said}:`}>{p.all.find((k) => k.path === p.moved!.path)?.title}, as a commit by you.{catchUp}</Flash>)}
+          ) : movedSeen ? <p class="sr-only" role="status">{p.moved.said}: {p.all.find((k) => k.path === p.moved!.path)?.title}.</p>
+          : <Flash variant="success" title={`${p.moved.said}:`}>{p.all.find((k) => k.path === p.moved!.path)?.title}, as a commit by you.{catchUp}</Flash>)}
           {p.added !== null && <Flash variant="success" title="Column added:" focus>{titleOf(p.added)}, as a commit by you.{catchUp}</Flash>}
           {p.edited !== null && (
             p.edited.limit === undefined ? <Flash variant="success" title="Column updated:" focus>{titleOf(p.edited.value)}, as a commit by you.{catchUp}</Flash>
@@ -271,9 +278,9 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
             {filtered ? <>{total} of {issues(totalAll)} match</> : <>{openAll === 1 ? "1 open issue" : `${openAll} open issues`}{doneAll > 0 && <> and {doneAll} done</>}</>}{project !== "" ? <> in {p.projectName}{p.projects.some((x) => x.path.startsWith(`${project}/`)) && " and the projects below it"}</> : <> in every project</>}{roadmap && a.group !== "none" && <>, by {a.group === "parent" ? "goal" : a.group}</>}{a.view === "board" && a.lanes !== "none" && <>, in lanes by {a.lanes === "parent" ? "goal" : a.lanes}</>}{list && a.group !== "state" && <>, by {a.group === "parent" ? "goal" : a.group}</>}.
             {filtered && <> <a href={p.href({ filters: { q: "" } })}>Clear filters</a></>}
           </p>
-          {p.canColumns && a.view === "board" && a.lanes === "none" && <BoardAddColumn action={p.action} before={board.closed !== null ? titleOf(board.closed) : null} open={p.columnForm?.op === "add" ? p.columnForm : undefined} />}
+          {columnsEditable && a.view === "board" && a.lanes === "none" && <BoardAddColumn action={p.action} before={board.closed !== null ? titleOf(board.closed) : null} open={p.columnForm?.op === "add" ? p.columnForm : undefined} />}
         </div>
-        {heldAll !== null && <p class="board-held-all small muted"><Icon name="lock" /> Cards here can't be moved. {heldAll}</p>}
+        {heldAll !== null && <p class="board-held-all small muted"><Icon name="lock" /> Nothing here can be changed. {heldAll}</p>}
         {totalAll === 0 ? (
           <Blankslate icon="issue-opened" title="No issues yet" level={2}>
             An issue is a Markdown file in a project's issue folder, with <code>{board.column}:</code> in its front matter. <a href={treePath(name, p.base, project)}>Browse {project !== "" ? project : "the files"}</a>
@@ -289,9 +296,9 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
         ) : roadmap ? (
           <BoardRoadmap repo={name} board={board} group={a.group} sort={a.order} zoom={a.zoom} at={a.at} today={p.today} href={(c) => p.href(c)} steer={steer} written={p.dated} />
         ) : list ? (
-          <BoardTable repo={name} board={board} group={a.group} sort={a.sort} fields={shown} href={p.href} steer={steer} file={p.canFile ? { project } : undefined} />
+          <BoardTable repo={name} board={board} group={a.group} sort={a.sort} fields={shown} href={p.href} steer={steer} file={file} />
         ) : (
-          <BoardColumns repo={name} board={board} base={p.base} me={p.me} lanes={a.lanes} cardHide={a.cardHide} steer={steer} file={p.canFile ? { project } : undefined} more={(s) => p.href({ view: "list" }) + (s !== null ? `#${encodeURIComponent(s)}` : "")} edit={p.canColumns && a.lanes === "none" ? { action: p.action, open: p.columnForm } : undefined} hide={{ hidden: a.hide, href: (hide) => p.href({ hide }) }} />
+          <BoardColumns repo={name} board={board} base={p.base} me={p.me} lanes={a.lanes} cardHide={a.cardHide} steer={steer} file={file} more={(s) => p.href({ view: "list" }) + (s !== null ? `#${encodeURIComponent(s)}` : "")} edit={columnsEditable && a.lanes === "none" ? { action: p.action, open: p.columnForm } : undefined} hide={{ hidden: a.hide, href: (hide) => p.href({ hide }) }} />
         )}
         {steer !== undefined && !roadmap && <BoardDrag />}
       </>

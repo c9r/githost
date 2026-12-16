@@ -89,7 +89,8 @@ const tenant: Tenant.Port = {
       warnings: [],
     }),
   teamIds: async () => [],
-  expandTeams: async () => [],
+  expandTeams: async () => ({ members: [], next: null }),
+  owns: async () => false,
 };
 
 async function seal(who: Principal): Promise<string> {
@@ -516,8 +517,8 @@ describe("forks", () => {
     ).toBe(mine);
     await linearRule(false);
 
-    // #5: a writer who isn't an admin brings no change to the hooks in (main's adminOnly rule; a
-    // grant naming .githost/ would): the paths dry run finds .githost/register.ts, and it's refused.
+    // #5: a writer limited to some folders brings in no change outside them, the hooks' file among
+    // them: the paths dry run finds .githost/register.ts, and it's refused.
     const WRITER = 4310;
     await addAccount(env.directory, { id: WRITER, login: "writer" });
     await runInDurableObject(domain(forkId), (instance: RepoDomain) => {
@@ -531,8 +532,9 @@ describe("forks", () => {
             inside: true,
             epoch: 1,
             refs: [],
-            paths: [],
-            hooks: false,
+            paths: [
+              { accountId: WRITER, login: "writer", patterns: ["README.md"] },
+            ],
             countsAs: null,
             grantVersion: null,
             grant: null,
@@ -555,7 +557,6 @@ describe("forks", () => {
             epoch: 1,
             refs: [],
             paths: [],
-            hooks: false,
             countsAs: null,
             grantVersion: null,
             grant: null,
@@ -632,7 +633,7 @@ describe("forks", () => {
               {
                 module: "register.ts",
                 name: "no-syncs",
-                event: "push",
+                event: "pre-receive",
                 ref: null,
                 paths: ["**"],
                 content: false,
@@ -881,8 +882,8 @@ describe("forks", () => {
       });
     await insert(990_001, "public");
     await insert(990_002, "private");
-    const listed = async (p: Principal | null): Promise<number[]> => {
-      const res = await domain(parentId).fetch("https://repo/forks", {
+    const listed = async (p: Principal | null, q = ""): Promise<number[]> => {
+      const res = await domain(parentId).fetch("https://repo/forks" + q, {
         headers:
           p === null
             ? {}
@@ -913,6 +914,11 @@ describe("forks", () => {
     };
     expect(await listed(user(PARENT, "openly"))).toEqual([990_002, 990_001]);
     expect(await listed(null)).toEqual([990_001]);
+    // A numbered page counts the forks its reader sees.
+    expect(await listed(user(PARENT, "openly"), "?per_page=1&skip=1")).toEqual([
+      990_001,
+    ]);
+    expect(await listed(null, "?per_page=1&skip=1")).toEqual([]);
     expect(await listed(narrow)).toEqual([990_001]);
     const snapshot = await domain(parentId).fetch(
       "https://repo/forks/snapshot",
@@ -1180,7 +1186,6 @@ describe("forks", () => {
               epoch: 1,
               refs: [],
               paths: [],
-              hooks: false,
               countsAs: null,
               grantVersion: q.accountId === HELPER ? 3 : null,
               grant: null,

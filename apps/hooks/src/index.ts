@@ -1,9 +1,9 @@
-// The hooks Worker (program system-design.md; design/hooks-runtime.md): a repository's push hooks,
+// The hooks Worker (program system-design.md; design/hooks-runtime.md): a repository's hooks,
 // run in the Worker Loader's sandbox, in a leaf that holds no secret, no storage and no binding but
-// the Loader. repo calls it for every ref update, by service binding, which is the only way in:
+// the Loader. repo calls it by service binding, which is the only way in:
 // it has no public route, and nothing it holds needs a claim to guard it.
 //
-// Four JSON routes, one Loader call each: POST /register, /push, /pushed and /event. Each loads the
+// Three JSON routes, one Loader call each: POST /register, /pre-receive and /event. Each loads the
 // repository's register.ts beside the runtime (sandbox.ts) with no network and no bindings, under
 // HOOK_LIMITS, raced against HOOKS_WALL_MS, and answers what the runtime said, unchecked: repo
 // checks it. A call that didn't run answers why (hooks off, timed out, threw), never a 5xx.
@@ -103,8 +103,7 @@ export async function handle(req: Request, env: HooksEnv): Promise<Response> {
   const path = new URL(req.url).pathname;
   if (
     path !== ROUTES.register &&
-    path !== ROUTES.push &&
-    path !== ROUTES.pushed &&
+    path !== ROUTES.preReceive &&
     path !== ROUTES.event
   )
     return json({ message: "not found" }, 404);

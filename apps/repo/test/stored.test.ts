@@ -45,7 +45,6 @@ async function repo(failures = 0): Promise<{
         epoch: 1,
         refs: [],
         paths: [],
-        hooks: false,
         countsAs: null,
         grantVersion: null,
         grant: null,
@@ -73,7 +72,8 @@ async function repo(failures = 0): Promise<{
           warnings: [],
         }),
       teamIds: async () => [],
-      expandTeams: async () => [],
+      expandTeams: async () => ({ members: [], next: null }),
+      owns: async () => false,
       deliver: async (_t, b) => ({
         acked: b.events.at(-1)?.seq ?? 0,
         refused: [],

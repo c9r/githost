@@ -13,6 +13,7 @@ import { after, before, describe, it } from "node:test";
 import { promisify } from "node:util";
 import { servePort } from "../port.ts";
 import {
+  alarmsQuiet,
   countSubrequests,
   describeCount,
   summarizeCount,
@@ -158,6 +159,7 @@ void describe("git on serve:system", () => {
     const pushed = (await git(work, "rev-parse", "HEAD")).trim();
 
     const copy = join(tmp, "copy");
+    await alarmsQuiet(base);
     await git(tmp, "clone", as(reader, repo), copy);
     strictEqual((await git(copy, "rev-parse", "HEAD")).trim(), pushed);
     await git(copy, "fsck", "--strict");
@@ -171,8 +173,10 @@ void describe("git on serve:system", () => {
       await git(work, "add", ".");
       await git(work, "commit", "-m", `change ${String(n)}`);
     }
+    await alarmsQuiet(base);
     await git(work, "push", "origin", "HEAD:refs/heads/main");
     const tip = (await git(work, "rev-parse", "HEAD")).trim();
+    await alarmsQuiet(base);
     const copy = join(tmp, "copy");
     await git(copy, "fetch", "origin");
     strictEqual((await git(copy, "rev-parse", "origin/main")).trim(), tip);

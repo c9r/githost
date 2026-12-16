@@ -1756,11 +1756,13 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
           who: (a) => ({ accountId: null, name: a.name }),
           account: () => null,
           ended: new Set(),
+          owner: null,
         }
       : await RecordPeople.people(
           context,
           emailsOf(raw),
           raw.githost === true ? namesOf(sql, raw.issues, next, schemaOf) : [],
+          false,
           (found) =>
             raw.githost === true ? askersOf(sql, raw.issues, found) : [],
         );
@@ -2459,6 +2461,21 @@ function inProjectFolder(
   return false;
 }
 
+/**
+ * Whether every one of `paths` is Markdown in an issue or a question folder the record knows: a
+ * commit of only those changes no code (Refs.Write.standsFor).
+ */
+function changesNoCode(sql: SqlStorage, paths: readonly string[]): boolean {
+  const folders = [issuesFolderOf(sql), questionsFolderOf(sql)].filter(
+    (f) => f !== null && f !== "",
+  );
+  return paths.every(
+    (p) =>
+      p.endsWith(".md") &&
+      folders.some((f) => f !== null && inProjectFolder(sql, p, f)),
+  );
+}
+
 /** GET /record/board: 404 for a project the record doesn't have. */
 function board(
   access: Repo.ContextAccess,
@@ -2586,6 +2603,7 @@ export {
   inProjectFolder,
   keepsIssueFiles,
   questionsFolderOf,
+  changesNoCode,
   issueKeysOf,
   assigneesOf,
   quietPaths,

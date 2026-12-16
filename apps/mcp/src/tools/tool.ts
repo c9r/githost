@@ -90,6 +90,8 @@ interface Tool {
   readonly bound: number;
   /** Charged as a write (auth's secondary limit). */
   readonly write: boolean;
+  /** Its `markdown` or `body`, and its `comments`', tell whom they name: an answer says who they didn't. */
+  readonly tells?: true | undefined;
   /**
    * A view's tool: `show` draws a view (`_meta.ui.resourceUri`), `app` is called only by a view.
    * Listed only to clients that draw views.

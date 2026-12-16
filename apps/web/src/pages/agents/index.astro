@@ -37,7 +37,7 @@ if (owner === null) return Astro.rewrite("/404");
 const admin = Astro.locals.me?.admin === true;
 // Every agent on the instance pages by owner/name; an owner's by who spoke last, or by name where
 // their words aren't the viewer's to read.
-const everyone = org === null && admin && Astro.url.searchParams.get("all") === "1";
+const everyone = org === null && admin && Astro.url.searchParams.get("everyone") === "1";
 const agentsAt = keyAt(Astro.url, everyone ? agentKey : (k) => wordKey(k) || nameKey(k), "a");
 const byName = agentsAt.after !== null && !wordKey(agentsAt.after) ? agentsAt.after : null;
 const usersAt = keyAt(Astro.url, userKey, "u");
@@ -92,7 +92,7 @@ const onlyReady = work.ready.length > 0 && work.rest.length === 0 && work.next =
       <ListState label="Whose agents" items={[
         { label: "Yours", href: "/agents", current: org === null && !everyone },
         ...orgs.map((o) => ({ label: o.org, href: `/agents?org=${encodeURIComponent(o.org)}`, current: org?.id === o.id })),
-        ...(admin ? [{ label: "Everyone here", href: "/agents?all=1", current: everyone }] : []),
+        ...(admin ? [{ label: "Everyone here", href: "/agents?everyone=1", current: everyone }] : []),
       ]} />
     )}
     {work.ready.length > 0 && (

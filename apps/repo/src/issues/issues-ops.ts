@@ -29,6 +29,7 @@ import type * as Events from "../events/events.ts";
 import { HttpError } from "@githost/lib/http-error";
 import { rank, type Role } from "../repo/actions.ts";
 import type { Answer as CanAnswer } from "../repo/can.ts";
+import type * as Notify from "../notify/notify.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesSql from "./issues-sql.ts";
@@ -160,7 +161,7 @@ function emit(
   payload: { readonly [key: string]: Events.Json },
   now: number,
   mentions?: readonly Repo.AccountId[],
-  teamMentions?: readonly Repo.AccountId[],
+  teamMentions?: Notify.TeamMentions,
 ): void {
   RecordEvent.event(
     access.context,
@@ -173,7 +174,7 @@ function emit(
       teamMentions,
     },
     now,
-    acting?.role ?? null,
+    { act: actIdOf(access.context.sql, acting) },
   );
 }
 
@@ -517,7 +518,7 @@ interface IssueOpen {
   readonly create: Issues.Create;
   readonly mentions: readonly Repo.AccountId[];
   /** The members of the teams the body mentions (NotifyTeams.expand). */
-  readonly teamMentions?: readonly Repo.AccountId[] | undefined;
+  readonly teamMentions?: Notify.TeamMentions | undefined;
 }
 
 /** What any new issue needs, in a file or here: issues turned on, a title, and text within bounds. */
@@ -600,6 +601,8 @@ interface IssueEdit {
   readonly number: number;
   readonly patch: Issues.Patch;
   readonly mentions: readonly Repo.AccountId[];
+  /** The members of the teams it newly mentions (NotifyTeams.expand). */
+  readonly teamMentions?: Notify.TeamMentions | undefined;
 }
 
 /**
@@ -622,6 +625,8 @@ interface IssuePromote {
   readonly number: number;
   readonly promotion: Issues.Promotion;
   readonly mentions: readonly Repo.AccountId[];
+  /** The members of the teams it newly mentions (NotifyTeams.expand). */
+  readonly teamMentions?: Notify.TeamMentions | undefined;
 }
 
 /**
@@ -656,6 +661,7 @@ function promoteItem(
           body: promotion.body ?? "",
         },
         mentions: promote.mentions,
+        teamMentions: promote.teamMentions,
       },
       now,
     );
@@ -812,6 +818,7 @@ function applyIssueEdit(
         { changes, named: [...named] },
         now,
         edit.mentions,
+        edit.teamMentions,
       );
     row = mustIssueRow(access, edit.number);
     if (patch.state !== undefined)
@@ -976,7 +983,7 @@ interface CommentPost {
   /** Every agent it tells hears it at its next pause, and none wakes for it: a hook's. */
   readonly waits?: boolean;
   /** The members of the teams the comment mentions (NotifyTeams.expand). */
-  readonly teamMentions?: readonly Repo.AccountId[] | undefined;
+  readonly teamMentions?: Notify.TeamMentions | undefined;
   /** An account told what the comment says another way (answers-ops.ts): not told of the comment. */
   readonly heard?: Repo.AccountId | undefined;
 }

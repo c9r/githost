@@ -23,6 +23,7 @@ import * as PullsOps from "../pulls/pulls-ops.ts";
 import { MAX_TRACKING } from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Refs from "../refs/refs.ts";
+import { recorded } from "../repo/acting.ts";
 import { ZERO_OID } from "../refs/refs.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import { allows, can, canAsCaller, canStill, subjectOf } from "../repo/can.ts";
@@ -138,6 +139,7 @@ async function snapshot(
         },
       },
       now,
+      { act: ActsSql.put(context.sql, answer.act) },
     );
     const page: Forks.RefsPage = req.defaultBranchOnly
       ? defaultOnly(context.sql, entity.defaultBranch)
@@ -478,6 +480,7 @@ async function listForks(
   access: Repo.ContextAccess,
   cursor: string | null,
   perPage: number,
+  skip: number,
 ): Promise<Forks.List> {
   const viewer = await allows(access, "contents:read");
   let before: ForksSql.Cursor | null = null;
@@ -496,6 +499,7 @@ async function listForks(
     viewer.accountId,
     before,
     Math.min(Math.max(perPage, 1), Forks.MAX_FORKS_PAGE),
+    skip,
   );
 }
 

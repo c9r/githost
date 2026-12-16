@@ -4,6 +4,7 @@
 // holds a lower role itself or was shut out.
 import { isAgentId } from "@githost/directory/read";
 import type * as Tenant from "../tenant.ts";
+import * as AuditActs from "../audit-acts.ts";
 import * as MadeSql from "./made-sql.ts";
 import { storedGrant } from "./reach-grant.ts";
 import * as ReachAskersOps from "./reach-askers-ops.ts";
@@ -130,7 +131,10 @@ function chained(
     const left = agentsAbove(ids(kept.chain)).filter(
       (id) => !chain.includes(id),
     );
-    for (const id of left) MadeSql.keepShutOut(context.sql, id, accountId);
+    if (left.length > 0)
+      AuditActs.following(context, Date.now(), "maker-shut-out", () => {
+        for (const id of left) MadeSql.keepShutOut(context.sql, id, accountId);
+      });
     if (left.length > 0) ReachAskersOps.changed(context);
   }
   if (chain === null || anchorId === undefined) {

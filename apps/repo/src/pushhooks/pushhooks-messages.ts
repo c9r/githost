@@ -2,7 +2,7 @@
 // `contract`. RepoService built it from the leaf's answers, already checked (pushhooks-check.ts);
 // this holds the shape, so a stored registration is always one judge() can read.
 import { HttpError } from "@githost/lib/http-error";
-import { EVENTS } from "@githost/hooks/types";
+import { isHookEvent } from "@githost/hooks/types";
 import type {
   Builtins,
   HookEvent,
@@ -54,10 +54,9 @@ const OUTCOMES: readonly Outcome[] = [
 ];
 
 function event(v: unknown, at: string): HookEvent {
-  return (
-    EVENTS.find((e) => e === v) ??
-    contract(at + " must be an event a hook can have")
-  );
+  return isHookEvent(v)
+    ? v
+    : contract(at + " must be an event a hook can have");
 }
 
 function hook(v: unknown, at: string): RegisteredHook {

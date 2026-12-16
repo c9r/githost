@@ -19,6 +19,8 @@ const TOKEN_VIEW = {
   lastUsedAt: null,
   revokedAt: null,
   createdAt: 1_700_000_000_000,
+  madeBy: 101,
+  madeWith: "signed-in",
 };
 
 const field = (value: unknown, key: string): unknown =>

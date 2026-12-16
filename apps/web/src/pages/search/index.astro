@@ -16,7 +16,7 @@ import { SEARCH_LISTED, issueQuery, recentRepos, repoQuery, searchIssues, search
 
 const KINDS: SearchKind[] = [
   { key: "repositories", label: "Repositories", icon: "repo", noun: ["repository", "repositories"], hint: "Words match repository names and descriptions, ranked by relevance across every public repository and yours, exact names first. Narrow with in:name, org:, user: and pushed:, or put the latest pushes first with sort:updated.", placeholder: "atlas" },
-  { key: "issues", label: "Involving you", icon: "issue-opened", noun: ["issue or pull request", "issues and pull requests"], hint: `Issues and pull requests you or your agents opened, are assigned, were asked to review, or are mentioned in. Words match titles, bodies and comments. Narrow with is:open, is:pr, author:, label:, review-requested:, created: and more.`, placeholder: "is:open is:pr" },
+  { key: "issues", label: "Involving you", icon: "issue-opened", noun: ["issue or pull request", "issues and pull requests"], hint: `Issues and pull requests you opened, are assigned, were asked to review, commented on, or are mentioned in. Words match titles, bodies and comments. Narrow with is:open, is:pr, author:, label:, review-requested:, created: and more.`, placeholder: "is:open is:pr" },
 ];
 const PER_PAGE = SEARCH_LISTED;
 const sp = Astro.url.searchParams;
@@ -56,7 +56,9 @@ let error: string | null = null;
 let issues: SearchPage<SearchIssue> | null = null;
 let unknown: readonly string[] = [];
 // Involving you with nothing typed: what's open and yours, latest first.
-const asIssues = issueQuery(q, { filter: "involved", kind: null, state: q === "" ? "open" : "all" });
+// That's involves:@me, as GitHub's: the reviews' own "involved" is only what waits on you.
+const typed = issueQuery(q, { filter: "all", kind: null, state: q === "" ? "open" : "all" });
+const asIssues = { ...typed, involves: typed.involves ?? "@me" };
 if (moved === null && q.length > MAX_QUERY) {
   error = `A search can be at most ${MAX_QUERY} characters.`;
 } else if (type === "issues") {

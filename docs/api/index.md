@@ -87,7 +87,7 @@ with `GH_HOST` and Octokit with `baseUrl: "<host>/api/v3"`. Paths are
 `/api/v3/repos/:owner/:repo/…`. Fields are snake_case, times are ISO 8601
 (`2026-12-09T14:28:00Z`), and errors are `{"message", "documentation_url"}` (a 422 adds
 `errors: [{resource, field, code}]`). Lists take `per_page` (default 30, at most 100) and `page`,
-with a `Link` header. Credentials are the same as everywhere: `Authorization: Bearer <token>`,
+with a `Link` header ([how deep a number reaches](v3.md)). Credentials are the same as everywhere: `Authorization: Bearer <token>`,
 `Authorization: token <token>` (gh's form), HTTP Basic, or the session cookie. A repository you
 can't read is 404, as on GitHub.
 

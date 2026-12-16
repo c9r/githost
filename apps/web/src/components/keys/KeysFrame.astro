@@ -1,0 +1,65 @@
+---
+/**
+ * The frame of a repository's Keys pages (settings/keys/…): its settings with Keys current, and the
+ * styles the three share. Someone who can open the repository but not manage its keys is told so, in
+ * the repository's own frame (`shut`).
+ */
+import type { FoundRepo } from "../../lib/repo/page";
+import Button from "../Button.astro";
+import ErrorState from "../ErrorState.astro";
+import Layout from "../../layouts/Layout.astro";
+import SettingsLayout from "../../layouts/SettingsLayout.astro";
+import { repoPath } from "../../lib/format";
+
+interface Props { title: string; found: FoundRepo; shut?: boolean }
+const { title, found, shut = false } = Astro.props;
+const name = found.detail.name;
+---
+{shut ? (
+  <Layout title={`Keys · ${name}`} repo={{ name, tab: "settings", detail: found.detail, openPulls: found.openPulls }}>
+    <ErrorState status={403} title="Not yours to see" icon="key">
+      <p>Only people who can manage {name} can see its keys.</p>
+      <Button slot="actions" href={repoPath(name)}>Back to {name}</Button>
+    </ErrorState>
+  </Layout>
+) : (
+  <SettingsLayout title={title} repo={{ name, detail: found.detail, openPulls: found.openPulls }} current="keys">
+    <slot />
+  </SettingsLayout>
+)}
+<style is:global>
+  .key-name { font-family: var(--font-mono); font-size: var(--text-body); font-weight: var(--fw-medium); overflow-wrap: anywhere; margin: 0; }
+  .key-name a { color: var(--fg-default); text-decoration: none; }
+  .key-name a:hover { text-decoration: underline; }
+  .key-about { margin: 0; line-height: 1.5; }
+  .key-meta { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); line-height: 1.5; text-wrap: pretty; }
+  .key-who { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); margin: 0; padding: 0; list-style: none; font-size: var(--text-sm); color: var(--fg-muted); }
+  .key-who li { display: inline-flex; align-items: center; gap: var(--space-2); }
+  .key-host { margin: 0; font-family: var(--font-mono); font-size: var(--text-md); overflow-wrap: anywhere; }
+  .key-plain { margin: 0; line-height: 1.55; max-width: 38rem; text-wrap: pretty; }
+  .key-acts { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+  .key-requests { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: grid; gap: var(--space-1); }
+  .key-requests code { font-size: var(--text-meta); overflow-wrap: anywhere; }
+  /* Open, the choices say how it goes, and the line above them mustn’t say otherwise. */
+  .key-more:not([open]) .key-open, .key-more[open] .key-shut { display: none; }
+  .key-more[open] { margin-block-end: var(--space-2); }
+  .key-more .key-how { margin-block-start: var(--space-3); }
+  .key-more summary { cursor: pointer; font-size: var(--text-sm); font-weight: var(--fw-medium); min-height: 1.5rem; }
+  .key-form .field > input:not([type="radio"]), .key-form .field > textarea { font-size: var(--text-body); min-height: var(--control-lg); }
+  .key-form .hint { font-size: var(--text-sm); line-height: 1.5; text-wrap: pretty; }
+  .key-form input[aria-invalid="true"], .key-form textarea[aria-invalid="true"] { border-color: var(--border-danger); }
+  .key-form textarea { field-sizing: content; min-block-size: 3.5em; resize: vertical; }
+  /* Why something wasn't saved: plain words beside the field, the danger color only repeating them. */
+  .key-why { font-size: var(--text-sm); line-height: 1.5; color: var(--fg-danger); text-wrap: pretty; margin: 0; }
+  .key-why.key-asks { color: var(--fg-default); }
+  .key-why a { color: inherit; text-decoration: underline; }
+  .key-choice { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+  .key-choice legend { padding: 0; margin-bottom: var(--space-3); font-size: var(--text-sm); font-weight: var(--fw-medium); }
+  .key-opt { display: flex; align-items: baseline; gap: var(--space-3); font-weight: var(--fw-normal); cursor: pointer; }
+  .key-opt b { display: block; font-weight: var(--fw-medium); }
+  .key-opt span span { display: block; color: var(--fg-muted); line-height: 1.5; text-wrap: pretty; }
+  .key-opt input { flex: none; }
+  .key-in { margin-inline-start: calc(13px + var(--space-3)); }
+  /* What belongs to a choice shows while it's the one chosen. */
+  .key-choice:has([value="any"]:checked) .key-in-named, .key-choice:has([name="how"]):not(:has([value="header"]:checked)) .key-in-header { display: none; }
+</style>

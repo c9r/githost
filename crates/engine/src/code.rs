@@ -16,7 +16,7 @@ use gix::bstr::ByteSlice;
 use serde_json::{Value, json};
 
 use super::api::{self, MAX_TREE, Out};
-use super::{Cfg, Res, ensure_packs, highlight, markdown};
+use super::{Cfg, Res, View, highlight, markdown};
 
 /// Most commits one history request walks before returning a continuation.
 const MAX_SCAN: usize = 20_000;
@@ -68,8 +68,8 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
             let shas: Vec<&str> = o.get("shas").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).take(MAX_SHAS).collect();
             let mut commits = serde_json::Map::new();
             if !shas.is_empty() {
-                let _using = ensure_packs(cfg, repo, &packs)?;
-                let g = api::open(cfg, repo)?;
+                let view = View::of(cfg, repo, &packs)?;
+                let g = api::open(view.dir())?;
                 for s in shas {
                     let full = (s.len() >= 7 && s.len() <= 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
                         .then(|| g.rev_parse_single(s).ok())
@@ -96,8 +96,8 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
             }
             return Ok(Out::Json(200, out));
         }
-        let _using = ensure_packs(cfg, repo, &packs)?;
-        let g = api::open(cfg, repo)?;
+        let view = View::of(cfg, repo, &packs)?;
+        let g = api::open(view.dir())?;
         let o = &o;
         Ok(match action {
             "tree" => api::tree(&g, o)?,
@@ -139,18 +139,22 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
             "hunks" => api::hunks(&g, o)?,
             // Repo's own writes (commits, a fork's sync) judged by the repository's push hooks.
             "push-hooks" => api::push_hooks(&g, o)?,
-            "mergeability" => api::mergeability(cfg, repo, g, o, max_objects)?,
-            // The one action that writes: only with the `write` EngineDomain passes on a push grant
+            "mergeability" => api::mergeability(g, o, max_objects)?,
+            // The actions that write (a merge, and git's objects made one at a time): only with the `write` EngineDomain passes on a push grant
             // (and on no read), and a key under it.
-            "merge" => {
+            "merge" | "make" => {
                 let write = o.get("write").and_then(Value::as_str);
                 let key = o.get("key").and_then(Value::as_str);
-                if write == Some(repo) && key.is_some_and(|k| super::valid_key(k, repo)) {
-                    api::merge(cfg, repo, g, o, max_objects)?
+                if write != Some(repo) || !key.is_some_and(|k| super::valid_key(k, repo)) {
+                    Out::Json(403, json!({"error": format!("a {action} writes only under a grant's own repository")}))
+                } else if action == "make" {
+                    super::make::make(cfg, repo, &g, o)?
                 } else {
-                    Out::Json(403, json!({"error": "a merge writes only under a grant's own repository"}))
+                    api::merge(cfg, repo, g, o, max_objects)?
                 }
             }
+            // What a ref may be pointed at over the API (make.rs).
+            "reach" => super::make::reach(&g, o)?,
             _ => Out::Json(404, json!({"error": "unknown action"})),
         })
     })() {
@@ -679,6 +683,30 @@ pub(crate) fn merge_base_capped(g: &gix::Repository, base: ObjectId, head: Objec
     }
 }
 
+/// Whether one of `tips` reaches `id` (or is it), walking at most compare's caps; past one, `Err`
+/// holds the 422's body. They reach it exactly when it is its own merge base with them, as git's
+/// in_merge_bases_many: the walk stops at commits older than `id`.
+pub(crate) fn reached(g: &gix::Repository, id: ObjectId, tips: &[ObjectId]) -> Result<bool, Value> {
+    if tips.contains(&id) {
+        return Ok(true);
+    }
+    if tips.is_empty() {
+        return Ok(false);
+    }
+    let caps = Caps::new(g, COMPARE_TIME, COMPARE_COMMITS);
+    let mut graph = gix::revwalk::Graph::new(&caps, None);
+    let base = gix::revision::plumbing::merge_base(id, tips, &mut graph).ok().flatten().map(|b| *b.first());
+    match caps.timeout(&format!("looking for {id} in the repository's history"), "Push it with git instead.") {
+        Some(v) => Err(v),
+        None => Ok(base == Some(id)),
+    }
+}
+
+/// A tree's own entries as GitHub's git/trees body, URLs under `api`.
+pub(crate) fn shallow_tree(g: &gix::Repository, id: ObjectId, api: &str) -> Res<Vec<u8>> {
+    git_tree(g, id, false, api, MAX_TREE, MAX_TREE_BYTES)
+}
+
 /// The commits `head` has and `base` lacks, walking at most compare's caps and counting to
 /// MAX_COUNT. None past either: not known, rather than a number that's too small.
 pub(crate) fn commits_ahead(g: &gix::Repository, base: ObjectId, head: ObjectId) -> Res<Option<usize>> {
@@ -1153,6 +1181,8 @@ fn blame(cfg: &Cfg, repo: &str, g: &gix::Repository, o: &Value) -> Res<Out> {
     if ranges.iter().any(|&(a, b)| a == 0 || b < a) {
         return Ok(Out::Json(400, json!({"error": "ranges are 1-based and inclusive: [[start, end], ...]"})));
     }
+    // Before the cache: what was kept for a commit since removed isn't served.
+    let root = g.find_commit(commit)?.tree()?;
     let what = format!("{path}\0{ranges:?}");
     let file = cache_dir(cfg, repo, "blame").join(commit.to_string()).join(format!("{:016x}.json", fnv(what.as_bytes())));
     if let Ok(data) = std::fs::read(&file)
@@ -1165,7 +1195,6 @@ fn blame(cfg: &Cfg, repo: &str, g: &gix::Repository, o: &Value) -> Res<Out> {
         v["cached"] = json!(true);
         return Ok(Out::Json(200, v));
     }
-    let root = g.find_commit(commit)?.tree()?;
     let size = match root.lookup_entry_by_path(&path)? {
         Some(e) if e.mode().is_blob() => g.find_header(e.object_id())?.size(),
         _ => return Ok(api::not_found("file")),

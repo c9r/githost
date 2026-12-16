@@ -38,9 +38,33 @@ describe("REST v3 reviews", () => {
       [
         "POST",
         "/pulls/5/reviews/pending/events",
-        { event: "COMMENT", body: "Done." },
+        { event: "COMMENT", body: "Done.", mentionedTeams: ["drafted"] },
       ],
     ]);
+  });
+
+  it("tells the teams a submitted review names, and says who it left out", async () => {
+    const { ask, writes } = signedIn();
+    const logins = Array.from({ length: 21 }, (_, i) => "u" + String(i));
+    const r = await ask("POST", "/pulls/5/reviews/4/events", {
+      event: "COMMENT",
+      body: "@acceptance/crew " + logins.map((l) => "@" + l).join(" "),
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(writes()[0]?.[2]).toMatchObject({
+      mentionedTeams: ["crew", "drafted"],
+    });
+    expect(r.headers.get("x-githost-not-told")).toBe("u20");
+    // Ten teams in the summary leave no room for the draft's (fakes.ts): it's reported too.
+    const teams = Array.from(
+      { length: 10 },
+      (_, i) => "@acceptance/t" + String(i),
+    );
+    const full = await ask("POST", "/pulls/5/reviews/4/events", {
+      event: "COMMENT",
+      body: teams.join(" "),
+    });
+    expect(full.headers.get("x-githost-not-told")).toBe("acceptance/drafted");
   });
 
   it("says why a review can't be sent: submitted 422, not there 404, no event 422, a field it doesn't know 422", async () => {

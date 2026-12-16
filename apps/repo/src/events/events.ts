@@ -1,6 +1,8 @@
 // The events aspect: what happened in the repository, appended in the transaction of the write it
 // records. Repo's own shape: `<aspect>.<action>` and the subject's id. GitHub's event names and
 // webhook payloads are built from these by @githost/github-shapes, never here.
+import type * as Acts from "../acts/acts.ts";
+import type * as Notify from "../notify/notify.ts";
 import type * as Repo from "../repo/repo.ts";
 
 /** A JSON value as an event's payload holds it. */
@@ -204,10 +206,18 @@ interface EventDef {
   readonly mentions?: readonly Repo.AccountId[] | undefined;
   /**
    * The members of the teams it mentions, as the org's Tenant answered at the write: notify tells
-   * them (team_mention) as it records the event. Not kept in the log: only notify reads it.
+   * the first page (team_mention) as it records the event, and the rest from the queue. Not kept in
+   * the log: only notify reads it.
    */
-  readonly teamMentions?: readonly Repo.AccountId[] | undefined;
+  readonly teamMentions?: Notify.TeamMentions | undefined;
 }
+
+/**
+ * Whose act an event was, as they stood when they did it, for register.ts's hooks: `writer`, someone
+ * who could write here; `stranger`, someone who couldn't, whom a hook hears only when it says so;
+ * `mod`, a hook's own, which sets none off.
+ */
+type EventStanding = "writer" | "stranger" | "mod";
 
 interface EventVal extends EventDef {
   readonly seq: number;
@@ -216,6 +226,8 @@ interface EventVal extends EventDef {
 
 export type {
   EventJson as Json,
+  EventBy as By,
+  EventStanding as Standing,
   EventSubject as Subject,
   EventSubjectKind as SubjectKind,
   EventType as Type,

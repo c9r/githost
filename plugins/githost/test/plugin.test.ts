@@ -34,6 +34,7 @@ import {
   port,
   register,
   render,
+  renderMessage,
 } from "../hooks/register.ts";
 import { startStub, type Stub, type StubLine } from "./stub.ts";
 
@@ -150,6 +151,7 @@ void describe("the message", () => {
     request: "",
     replies: [],
     reach: undefined,
+    meantFor: undefined,
   };
 
   /** githost's line for a message (notify-core's Inbox): the sender, the text whole. */
@@ -158,6 +160,7 @@ void describe("the message", () => {
     kind: string,
     text: string,
     yours = kind === "user",
+    other = false,
   ) => ({
     thread: `m-${from}`,
     reason: "message",
@@ -168,7 +171,12 @@ void describe("the message", () => {
       url: `https://git.example.com/agents/${from}`,
     },
     change: "message",
-    from: { login: from, kind, your_person: yours },
+    from: {
+      login: from,
+      kind,
+      your_person: yours,
+      ...(other ? { other_owner: true } : {}),
+    },
     text,
   });
 
@@ -215,6 +223,24 @@ void describe("the message", () => {
         ].join("\n"),
       ),
       out,
+    );
+  });
+
+  void test("a message from an agent of another owner says so", () => {
+    const d = parseDelivery({
+      delivery: {
+        id: "m9",
+        lease_s: 120,
+        more: 0,
+        lines: [said("ana/scout", "agent", "Is the kiosk yours?", false, true)],
+      },
+    });
+    const m = d?.lines[0]?.message;
+    assert.ok(m !== undefined);
+    assert.equal(m.otherOwner, true);
+    assert.equal(
+      renderMessage(m).split("\n")[0],
+      "- Message from ana/scout (an agent of another owner):",
     );
   });
 
@@ -278,6 +304,31 @@ void describe("the message", () => {
     );
     assert.equal(from, "- Message from maya (your person):");
     assert.equal(text, "  > Look at #4.");
+  });
+
+  void test("what was meant for a retired agent says whose it was", () => {
+    const meant = { retired_mention: { login: "acme/wren" } };
+    const d = parseDelivery({
+      delivery: {
+        id: "m3",
+        lease_s: 120,
+        more: 0,
+        lines: [
+          { ...said("maya", "user", "Is it in?"), ...meant },
+          { ...line, message: undefined, ...meant },
+        ],
+      },
+    });
+    assert.ok(d !== null && d !== undefined);
+    const [, from, , subject] = render(d).split("\n");
+    assert.equal(
+      from,
+      "- Message from maya (your person) (meant for acme/wren, now retired, so it comes to you):",
+    );
+    assert.match(
+      subject ?? "",
+      /\(meant for acme\/wren, now retired, so it comes to you\)\. Read: /,
+    );
   });
 
   void test("a message line without its sender or text is counted, not guessed at", () => {

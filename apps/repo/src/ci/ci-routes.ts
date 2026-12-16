@@ -218,9 +218,9 @@ const CI_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/ci/dispatches/:id/workflows",
     accepts: runner,
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "The runner's read of a sent dispatch's workflow files at its commit (that dispatch's claims only): the engine's `workflows`, {files: [{path, content}], truncated}. The commit is the dispatch's own, never the caller's.",
+      "The runner's read of a sent dispatch's workflow files at its commit (that dispatch's claims only): the engine's `workflows`, {files: [{path, content}], truncated}, after a fork pull head's loan of its packs. The commit is the dispatch's own, never the caller's.",
   },
   {
     aspect: "ci",
@@ -615,6 +615,15 @@ const CI_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "A workflow_dispatch (actions:write): {workflow (a registered workflow's id, a file name under .github/workflows, or its path), ref (a branch or tag, not a sha), inputs (at most 25, 65,535 bytes as JSON)}. A dispatch the runner reads the workflow at, sent like any. 201 Ci.WorkflowDispatched; 404 no such workflow; 422 a sha, an unknown ref, a disabled workflow, too many inputs.",
+  },
+  {
+    aspect: "ci",
+    method: "PUT",
+    path: "/ci/workflows/enabled",
+    accepts: jobWrite,
+    subrequests: 1,
+    summary:
+      "A workflow on or off (actions:write): {workflow (as a workflow_dispatch names it), enabled}. Off, nothing starts it: no push, event, schedule, hand or re-run. Ci.WorkflowVal; 404 no such workflow.",
   },
   {
     aspect: "ci",

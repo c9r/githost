@@ -24,5 +24,11 @@ export const resources: ResourcesOf = (mode) => ({
   subrequests: apiMaxSubrequests(),
   // VAPID_PUBLIC_KEY: the key browsers subscribe to Web Push with (GET /user/push), the public half
   // of repo's VAPID_KEYS, as web's; "" is unset, and push is off.
-  vars: { ...VERIFY_VARS, PUBLIC_ORIGIN: LOCAL_ORIGIN, VAPID_PUBLIC_KEY: "" },
+  // MCP_ORIGIN: where a runner's sessions find MCP, mcp's host in an instance (config/worker-config.ts).
+  vars: {
+    ...VERIFY_VARS,
+    PUBLIC_ORIGIN: LOCAL_ORIGIN,
+    MCP_ORIGIN: LOCAL_ORIGIN,
+    VAPID_PUBLIC_KEY: "",
+  },
 });
