@@ -202,7 +202,8 @@ try {
   job("j11", "resume", "s5", {
     resumes: "s4",
     native_id: native,
-    message: "RUN echo late > late.txt && sleep 600",
+    // Told again, it finds the work done: the conversation may be saved without the command in it.
+    message: "RUN test -e late.txt || { echo late > late.txt && sleep 600; }",
   });
   boot(600);
   await until("it has the job", (x) => x.acks.j11?.ok === true);

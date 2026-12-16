@@ -1246,7 +1246,8 @@ impl Runner {
             Some(w) => {
                 self.telling(&session, w.text.clone());
                 told += &format!(
-                    "\n\nYou hadn't answered this yet, so here it is again:\n{}",
+                    "\n\nThe conversation as saved has no answer from you to this, so here it is again. \
+                     You may have begun on it:\n{}",
                     w.text
                 );
             }
