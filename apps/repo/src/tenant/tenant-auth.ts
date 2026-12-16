@@ -331,10 +331,11 @@ function readerOf(access: Tenant.ContextAccess): Directory.Reader {
   return { kind: "public" };
 }
 
-/** An agent's grant at its home: the version, and the grant (null: unrestricted). */
+/** An agent's grant at its home: the version, the grant (null: unrestricted), and its stop (null: none). */
 interface HomeGrant {
   readonly version: number;
   readonly grant: Reach.AgentGrant | null;
+  readonly stopped: Reach.AgentStop | null;
 }
 
 /** The grant of an agent homed here, from this Tenant's rows; none (or one unreadable) is 403 `no-grant`. */
@@ -342,7 +343,7 @@ function heldGrant(context: Tenant.Context, accountId: number): HomeGrant {
   const row = ReachSql.selectGrant(context.sql, accountId);
   const grant = row === undefined ? undefined : storedGrant(row.limits);
   if (row === undefined || grant === undefined) return noGrant();
-  return { version: row.version, grant };
+  return { version: row.version, grant, stopped: row.stopped };
 }
 
 /**
@@ -368,7 +369,11 @@ async function homeGrant(
       home,
       accountId,
     );
-    return { version: answer.version, grant: answer.grant };
+    return {
+      version: answer.version,
+      grant: answer.grant,
+      stopped: answer.stopped,
+    };
   } catch (error) {
     if (error instanceof HttpError && error.status === 404) return noGrant();
     throw error;

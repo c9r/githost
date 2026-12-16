@@ -3,6 +3,7 @@
 // in repo; its record is here, at the agent.
 
 import type * as Account from "../account/account.ts";
+import type * as Stop from "../stop/stop.ts";
 import type * as Budget from "../budget/budget.ts";
 import type * as Inbound from "@githost/lib/inbound";
 
@@ -34,6 +35,9 @@ const MAX_MODELS = 8;
 /** The goals GET /usage/goals lists when none is asked, and the most it lists. */
 const GOALS_TOP = 10;
 const MAX_GOALS_TOP = 50;
+/** The days GET /usage/days gives when none is asked, and the most it gives. */
+const DAYS = 30;
+const MAX_DAYS = 92;
 
 type SessionState = Inbound.SessionState;
 
@@ -60,6 +64,15 @@ interface SessionGuide {
    */
   readonly setAt: number;
   readonly setBy: number;
+}
+
+/** PUT /stop's answer: the stop that stands, and the session it's ending, if the agent has one. */
+interface SessionStopped {
+  readonly stopped: Stop.Fact;
+  readonly session: {
+    readonly id: string;
+    readonly state: SessionState;
+  } | null;
 }
 
 /** A session as the agent's record keeps it. */
@@ -113,6 +126,8 @@ interface SessionStartBody {
   readonly message: string | null;
   /** The role to read from `program`; null: none. */
   readonly role: { readonly program: string; readonly role: string } | null;
+  /** The repositories the runner clones, `owner/name` each (parseRepos); left out: the goal's. */
+  readonly repos?: readonly string[] | undefined;
   /** End a live session and start a new one in its folder. */
   readonly fresh: boolean;
   /** Resume the last stopped session's conversation, if it can. */
@@ -319,13 +334,24 @@ interface UsageModelTokens extends UsageTokens {
   readonly model: string;
 }
 
+/** One model's use in a turn or a call, in the Messages API's terms. */
+interface UsageTurnTokens {
+  readonly model: string;
+  readonly input: number;
+  readonly output: number;
+  readonly cacheCreation: number;
+  readonly cacheRead: number;
+  /** The part of `cacheCreation` written to the one-hour cache, which costs more. */
+  readonly cacheCreation1h: number;
+}
+
 /** One turn as the plugin reports it. */
 interface UsageTurn {
   /** The plugin's id for the turn: a retry reuses it. */
   readonly turn: string;
   readonly state: UsageActivity;
   readonly at: number;
-  readonly usage: readonly UsageModelTokens[];
+  readonly usage: readonly UsageTurnTokens[];
 }
 
 /** POST /session/usage. */
@@ -474,6 +500,37 @@ const STATES: readonly SessionState[] = [
 
 const isSessionState = (value: unknown): value is SessionState =>
   STATES.some((s) => s === value);
+
+/** Most repositories a start names. */
+const MAX_REPOS = 10;
+const REPO = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9._-]{1,100}$/;
+
+/**
+ * A start's `repos`: undefined when left out, or the message why it isn't a list to clone. The runner
+ * clones each into a folder of the repository's own name and skips one that's there, so two of one
+ * name would leave the second out without a word: they're refused here.
+ */
+function parseRepos(v: unknown): readonly string[] | string | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (
+    !Array.isArray(v) ||
+    v.length > MAX_REPOS ||
+    !v.every(
+      (r): r is string =>
+        typeof r === "string" && REPO.test(r) && !r.includes(".."),
+    )
+  )
+    return `repos is a list of at most ${String(MAX_REPOS)} repositories, each "owner/name"`;
+  const folders = new Map<string, string>();
+  for (const repo of v) {
+    const folder = repo.slice(repo.indexOf("/") + 1).toLowerCase();
+    const other = folders.get(folder);
+    if (other !== undefined && other.toLowerCase() !== repo.toLowerCase())
+      return `repos: ${other} and ${repo} would be cloned into one folder, so name one of them`;
+    folders.set(folder, other ?? repo);
+  }
+  return [...folders.values()];
+}
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -734,6 +791,7 @@ export type {
   SessionState as State,
   SessionGoal as Goal,
   SessionGuide as Guide,
+  SessionStopped as Stopped,
   SessionView as View,
   SessionCompact as Compact,
   SessionStartBody as StartBody,
@@ -759,6 +817,9 @@ export type {
   UsageActivity as Activity,
   UsageTokens as Tokens,
   UsageModelTokens as ModelTokens,
+  UsageTurnTokens as TurnTokens,
+  UsageDay as Day,
+  UsageDays as Days,
   UsageTurn as Turn,
   UsageBody,
   UsageRecorded,
@@ -777,6 +838,7 @@ export {
   isCompactState,
   isLive,
   isRecord,
+  parseRepos,
   mayHoldToken,
   isSessionState as isState,
   listedRetryMs,
@@ -792,6 +854,8 @@ export {
   PRUNE_SESSIONS,
   SESSION_TOKEN_MS,
   MAX_GOALS_TOP,
+  DAYS,
+  MAX_DAYS,
   MAX_MODELS,
   MAX_TURNS,
 };

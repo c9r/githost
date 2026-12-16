@@ -3,7 +3,7 @@
   "description": "A connector with a fine-grained token: every narrowing stated",
   "self": "repo",
   "headers": {
-    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6W10sImNyZWRlbnRpYWwiOnsia2luZCI6ImNvbm5lY3RvciJ9LCJncmFudFZlcnNpb24iOm51bGwsImlkIjo1LCJraW5kIjoiY29ubmVjdG9yIiwibG9naW4iOiJhbmEiLCJvd25lciI6bnVsbCwic2Vzc2lvbiI6bnVsbCwidG9rZW4iOnsiYWdlbnRzT3JnIjoyMSwiZXhwaXJlc0F0IjoxODAwMDg2NDAwMDAwLCJpZCI6InRvay0yIiwicGF0aHMiOlsiZG9jcy8iXSwicmVmcyI6WyJyZWZzL2hlYWRzL21haW4iXSwicmVwb3MiOls3LDldLCJzY29wZXMiOnsiY29udGVudHMiOiJ3cml0ZSIsImlzc3VlcyI6InJlYWQifX19LCJ2IjoyfQ.TTB7m1k2RlmUHJDgQjTsGoDWlSryTNySubCgjvr36sYV8qVZV3CTl0irAjCzS5fERPQn3AgAJDnj-VCTM6u-Cw"
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6W10sImNyZWRlbnRpYWwiOnsiYXBwIjoiQ2xhdWRlIiwia2luZCI6ImNvbm5lY3RvciJ9LCJncmFudFZlcnNpb24iOm51bGwsImlkIjo1LCJraW5kIjoiY29ubmVjdG9yIiwibG9naW4iOiJhbmEiLCJvd25lciI6bnVsbCwic2Vzc2lvbiI6bnVsbCwidG9rZW4iOnsiYWdlbnRzT3JnIjoyMSwiZXhwaXJlc0F0IjoxODAwMDg2NDAwMDAwLCJpZCI6InRvay0yIiwicGF0aHMiOlsiZG9jcy8iXSwicmVmcyI6WyJyZWZzL2hlYWRzL21haW4iXSwicmVwb3MiOls3LDldLCJzY29wZXMiOnsiY29udGVudHMiOiJ3cml0ZSIsImlzc3VlcyI6InJlYWQifX19LCJ2IjoyfQ.sQSVl5iQXk3h9UxNiA1FaIeD7xMFHvlK7DxFKm8I-ZF3-rb9OFERdSItrBwND_B3LOrvfYwXho7-uwu0Cn_YDg"
   },
   "expect": {
     "outcome": "opened",
@@ -20,14 +20,22 @@
           "contents": "write",
           "issues": "read"
         },
-        "repos": [7, 9],
-        "refs": ["refs/heads/main"],
-        "paths": ["docs/"],
+        "repos": [
+          7,
+          9
+        ],
+        "refs": [
+          "refs/heads/main"
+        ],
+        "paths": [
+          "docs/"
+        ],
         "expiresAt": 1800086400000,
         "agentsOrg": 21
       },
       "credential": {
-        "kind": "connector"
+        "kind": "connector",
+        "app": "Claude"
       },
       "session": null,
       "grantVersion": null

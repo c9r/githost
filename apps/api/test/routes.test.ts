@@ -17,6 +17,7 @@ import * as Branches from "@githost/rest/branches";
 import * as Protection from "@githost/rest/protection";
 import * as Webhooks from "@githost/rest/webhooks";
 import * as Pulls from "@githost/rest/pulls";
+import * as Reviews from "@githost/rest/reviews";
 import * as Releases from "@githost/rest/releases";
 import * as CommitsRest from "@githost/rest/commits";
 import * as Code from "@githost/rest/code";
@@ -672,6 +673,12 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     PIN_ + "/actions/jobs/7/logs",
     undefined,
   ],
+  [
+    "GET",
+    R_ + "/actions/jobs/:job_id/summary",
+    PIN_ + "/actions/jobs/7/summary",
+    undefined,
+  ],
   ["GET", R_ + "/actions/jobs/:job_id", PIN_ + "/actions/jobs/7", undefined],
   ["GET", R_ + "/actions/workflows", PIN_ + "/actions/workflows", undefined],
   [
@@ -1010,6 +1017,97 @@ const PULL_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     undefined,
   ],
   ["GET", R_ + "/pulls/:number/files", PIN_ + "/pulls/5/files", undefined],
+  [
+    "POST",
+    R_ + "/pulls/:number/reviews/:review_id/events",
+    PIN_ + "/pulls/5/reviews/4/events",
+    { event: "COMMENT", body: "b" },
+  ],
+  [
+    "PUT",
+    R_ + "/pulls/:number/reviews/:review_id",
+    PIN_ + "/pulls/5/reviews/3",
+    { body: "b" },
+  ],
+  [
+    "DELETE",
+    R_ + "/pulls/:number/reviews/:review_id",
+    PIN_ + "/pulls/5/reviews/4",
+    undefined,
+  ],
+  [
+    "PUT",
+    R_ + "/pulls/:number/reviews/:review_id/dismissals",
+    PIN_ + "/pulls/5/reviews/3/dismissals",
+    { message: "Stale." },
+  ],
+  [
+    "POST",
+    R_ + "/pulls/:number/reviews/:review_id/comments",
+    PIN_ + "/pulls/5/reviews/4/comments",
+    { body: "b", path: "a", line: 1 },
+  ],
+  [
+    "PATCH",
+    R_ + "/pulls/comments/:comment_id",
+    PIN_ + "/pulls/comments/7",
+    { body: "b" },
+  ],
+  [
+    "DELETE",
+    R_ + "/pulls/comments/:comment_id",
+    PIN_ + "/pulls/comments/7",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/pulls/comments/:comment_id/reactions",
+    PIN_ + "/pulls/comments/7/reactions",
+    undefined,
+  ],
+  [
+    "POST",
+    R_ + "/pulls/comments/:comment_id/reactions",
+    PIN_ + "/pulls/comments/7/reactions",
+    { content: "heart" },
+  ],
+  [
+    "DELETE",
+    R_ + "/pulls/comments/:comment_id/reactions/:reaction_id",
+    PIN_ + "/pulls/comments/7/reactions/8",
+    undefined,
+  ],
+  ["GET", R_ + "/pulls/:number/threads", PIN_ + "/pulls/5/threads", undefined],
+  [
+    "PUT",
+    R_ + "/pulls/:number/threads/:thread_id/resolution",
+    PIN_ + "/pulls/5/threads/7/resolution",
+    undefined,
+  ],
+  [
+    "DELETE",
+    R_ + "/pulls/:number/threads/:thread_id/resolution",
+    PIN_ + "/pulls/5/threads/7/resolution",
+    undefined,
+  ],
+  [
+    "POST",
+    R_ + "/pulls/:number/suggestions",
+    PIN_ + "/pulls/5/suggestions",
+    { comments: [7] },
+  ],
+  [
+    "PUT",
+    R_ + "/pulls/:number/auto-merge",
+    PIN_ + "/pulls/5/auto-merge",
+    { merge_method: "squash" },
+  ],
+  [
+    "DELETE",
+    R_ + "/pulls/:number/auto-merge",
+    PIN_ + "/pulls/5/auto-merge",
+    undefined,
+  ],
   ["GET", R_ + "/pulls/:number/commits", PIN_ + "/pulls/5/commits", undefined],
   ["GET", R_ + "/merge-queue", PIN_ + "/merge-queue?branch=main", undefined],
 ];
@@ -1407,6 +1505,13 @@ const ORG_V3: readonly (readonly [string, string, string, unknown, number])[] =
     ],
     [
       "DELETE",
+      "/api/v3/orgs/:org/teams/:team_slug",
+      "/api/v3/orgs/acceptance/teams/core",
+      undefined,
+      OrgV3.BOUNDS.deleteTeam,
+    ],
+    [
+      "DELETE",
       "/api/v3/orgs/:org/teams/:team_slug/memberships/:username",
       "/api/v3/orgs/acceptance/teams/core/memberships/mona",
       undefined,
@@ -1544,6 +1649,7 @@ const CASES: readonly Case[] = [
         ["GET", "/:id/tables/:table"],
         ["GET", "/:id/collaborators"],
         ["GET", "/:id/teams"],
+        ["GET", "/:id/shut-out"],
         ["GET", "/:id/objects"],
         ["GET", "/:id/object"],
       ] as const
@@ -2952,6 +3058,24 @@ const CASES: readonly Case[] = [
         { amount_usd: 1 },
       ],
       [
+        "GET",
+        "/api/v3/users/:agent/usage",
+        "/api/v3/users/mona/scout/usage",
+        undefined,
+      ],
+      [
+        "POST",
+        "/api/v3/users/:agent/stop",
+        "/api/v3/users/mona/scout/stop",
+        undefined,
+      ],
+      [
+        "DELETE",
+        "/api/v3/users/:agent/stop",
+        "/api/v3/users/mona/scout/stop",
+        undefined,
+      ],
+      [
         "POST",
         "/api/v3/users/:agent/adopt",
         "/api/v3/users/acceptance/w/adopt",
@@ -3225,6 +3349,32 @@ describe("each route's subrequest bound", () => {
       "GET /pulls/:number/reviews/:review_id/comments":
         3 + Pulls.BOUNDS.listReviewCommentsOf,
       "GET /pulls/:number/threads/:thread_id": 3 + Pulls.BOUNDS.getThread,
+      "POST /pulls/:number/reviews/:review_id/events":
+        3 + Reviews.BOUNDS.submitReview,
+      "PUT /pulls/:number/reviews/:review_id": 3 + Reviews.BOUNDS.editReview,
+      "DELETE /pulls/:number/reviews/:review_id":
+        3 + Reviews.BOUNDS.discardReview,
+      "PUT /pulls/:number/reviews/:review_id/dismissals":
+        3 + Reviews.BOUNDS.dismissReview,
+      "POST /pulls/:number/reviews/:review_id/comments":
+        3 + Reviews.BOUNDS.addReviewComment,
+      "PATCH /pulls/comments/:comment_id": 3 + Reviews.BOUNDS.editReviewComment,
+      "DELETE /pulls/comments/:comment_id":
+        3 + Reviews.BOUNDS.deleteReviewComment,
+      "GET /pulls/comments/:comment_id/reactions":
+        3 + Reviews.BOUNDS.listCommentReactions,
+      "POST /pulls/comments/:comment_id/reactions":
+        3 + Reviews.BOUNDS.createCommentReaction,
+      "DELETE /pulls/comments/:comment_id/reactions/:reaction_id":
+        3 + Reviews.BOUNDS.deleteCommentReaction,
+      "GET /pulls/:number/threads": 3 + Reviews.BOUNDS.listThreads,
+      "PUT /pulls/:number/threads/:thread_id/resolution":
+        3 + Reviews.BOUNDS.setResolution,
+      "DELETE /pulls/:number/threads/:thread_id/resolution":
+        3 + Reviews.BOUNDS.setResolution,
+      "POST /pulls/:number/suggestions": 3 + Reviews.BOUNDS.applySuggestions,
+      "PUT /pulls/:number/auto-merge": 3 + Reviews.BOUNDS.setAutoMerge,
+      "DELETE /pulls/:number/auto-merge": 3 + Reviews.BOUNDS.clearAutoMerge,
       "GET /pulls/:number/files": 3 + Commits.BOUNDS.listPullFiles,
       "GET /pulls/:number/commits": 3 + Commits.BOUNDS.listPullCommits,
       "GET /merge-queue": 3 + Pulls.BOUNDS.mergeQueue,
@@ -3238,6 +3388,7 @@ describe("each route's subrequest bound", () => {
       ),
     ).toEqual({
       "GET /actions/jobs/:job_id/logs": 3 + 2,
+      "GET /actions/jobs/:job_id/summary": 3 + 2,
       "GET /actions/jobs/:job_id": 3 + Ci.BOUNDS.getJob,
       "GET /actions/workflows": 3 + Actions.BOUNDS.listWorkflows,
       "GET /actions/workflows/:workflow_id": 3 + Actions.BOUNDS.getWorkflow,
@@ -3641,6 +3792,7 @@ describe("each route's subrequest bound", () => {
             ["GET " + p + "/:id/tables/:table", 3 + 2],
             ["GET " + p + "/:id/collaborators", 3 + 4],
             ["GET " + p + "/:id/teams", 3 + 3],
+            ["GET " + p + "/:id/shut-out", 3 + 4],
             ["GET " + p + "/:id/objects", 3 + 2],
             ["GET " + p + "/:id/object", 3 + 2],
           ],

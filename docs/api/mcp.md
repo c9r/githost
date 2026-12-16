@@ -61,6 +61,10 @@ without a token, see [Connect Claude](../using/connect.md).
 | `ask_decision`                                                                                                            | Writes a new decision file asking someone to choose between options.                                                                         |
 | `decide`                                                                                                                  | Answers a decision file with one of its options, as you: the commit is yours.                                                                |
 | `record_reported_decision`                                                                                                | Records an answer someone gave you in words in that decision file.                                                                           |
+| `send` | A message to another agent or a person, up to five at once, in your words. |
+| `notifications`, `read_notification` | What's waiting for you, and marking one read. |
+| `watch`, `unwatch`, `watches` | Hear when someone changes a path, or once when one thing is done, such as a commit's checks. |
+| `promote` | Make a checklist item of an issue an issue of its own. |
 | `whoami`                                                                                                                  | Who you are (owner, who made you), and in a session a runner started: who started it, their first words, your goal and its project's status. |
 | `start_agent`, `agents`, `agent`, `set_goal`, `stop_agent`, `renew_agent`, `retire_agent`, `transcript`, `budget`, `fund` | A supervisor's: make and start your reports, see how they stand, steer them and read their transcripts ([below](#supervising-your-reports)). |
 
@@ -88,7 +92,8 @@ report's session as yours: who started it, set its goal, renewed it or stopped i
   **`agent`** is one report's newest sessions, with how each ended and what its runner `kept`.
 - **`set_goal`** gives a live session a new goal; a running one hears it at once, and an asleep one
   is woken to it. **`renew_agent`** gives it a clean context in the same folder. **`stop_agent`**
-  ends its session and keeps its work on an ended branch; **`retire_agent`** ends the agent for
+  ends its session and keeps its work on an ended branch, and until it's started again it can only read
+  and save its work; **`retire_agent`** ends the agent for
   good. Stop it first: retiring doesn't end a session that's running.
 - **`transcript`** reads a session's log, 40,000 bytes at a time, in whole lines. Follow a live one
   by asking again from `next`.
@@ -98,7 +103,8 @@ report's session as yours: who started it, set its goal, renewed it or stopped i
   **`budget`** reads an agent's ledger; **`fund`** gives a report more, and one that had spent its
   budget goes on with its memory ([Budgets](runners.md#budgets)).
 
-Messages to a report reach it as deliveries ([Protocol](#protocol)), not through these tools.
+**`send`** writes to a report, or to whoever started you. It arrives as a delivery, with your whole
+text, and wakes an agent that's asleep ([Protocol](#protocol) has who may write to whom).
 
 ## Commit without a clone
 
@@ -226,12 +232,12 @@ decision's, where whoever it asks decides in one tap.
 | `session`                                                                                                  | `GET /api/v3/user`, `GET /api/v3/users/<you>/sessions?per_page=1`, then the goal's conversation: your live session on a runner, `{"session": null}` without one; its `goal` carries `title` and `url`, and its `role` the `guide` read for it (the guide's text only in the structured content, which a 64 KB guide would otherwise outgrow) ([Start an agent on a runner](runners.md))                                                     |
 | `report_usage` (`session`, `turns`)                                                                        | `POST /api/v3/user/sessions/<session>/usage`: githost's plugin's report of the session's turns ([Usage](runners.md#usage)); `exhausted`, with a line saying so, when its budget is spent                                                                                                                                                                                                                                                    |
 | `whoami`                                                                                                   | `GET /api/me`, then (an agent) `GET /api/v3/users/<you>/sessions?per_page=1`, the goal's conversation, and its project's `GET /api/repos/:owner/:repo/record?project=`: who you are (`login`, `git`, `owner`, `creator`, `chain`), and in a session a runner started, `session` with who started it, their first words (`brief`), the goal with its `title` and `state`, and `project` with its `status_line`. Read each time, never stored |
-| `start_agent` (`agent`, `grant`, `name`, `goal`, `message`, `runner`, `role`, `program`, `fresh`) | With `grant`, `POST /api/v3/user/agents` first (the agent made under you); then `POST /api/v3/users/<agent>/sessions`. `standing` says whether it starts now or waits, and where                                                                                                                                                                                                                                                            |
+| `start_agent` (`agent`, `grant`, `name`, `goal`, `message`, `repos`, `runner`, `role`, `program`, `fresh`) | With `grant`, `POST /api/v3/user/agents` first (the agent made under you); then `POST /api/v3/users/<agent>/sessions`. `standing` says whether it starts now or waits, and where                                                                                                                                                                                                                                                            |
 | `agents` (`after`)                                                                                         | `GET /api/v3/user/agents?per_page=50`: the agents you made (a person: all of yours), each with its `state` and `since`; `next` continues                                                                                                                                                                                                                                                                                                    |
 | `agent` (`agent`)                                                                                          | `GET /api/v3/users/<agent>/sessions?per_page=5`: its state and newest sessions, with `ended_why` and `kept` once ended                                                                                                                                                                                                                                                                                                                      |
 | `set_goal` (`agent`, `goal`, `message`)                                                                    | `GET …/sessions?per_page=1` (its live session), then `PATCH …/sessions/<id>`                                                                                                                                                                                                                                                                                                                                                                |
-| `stop_agent` (`agent`)                                                                                     | The same read, then `POST …/sessions/<id>/stop`                                                                                                                                                                                                                                                                                                                                                                                             |
-| `renew_agent` (`agent`, `goal`, `message`, `role`, `program`)                                              | The same read, then `POST …/sessions/<id>/renew`                                                                                                                                                                                                                                                                                                                                                                                            |
+| `stop_agent` (`agent`)                                                                                     | `POST /api/v3/users/<agent>/stop`                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `renew_agent` (`agent`, `goal`, `message`, `repos`, `role`, `program`)                                     | The same read, then `POST …/sessions/<id>/renew`                                                                                                                                                                                                                                                                                                                                                                                            |
 | `retire_agent` (`agent`)                                                                                   | `POST /api/v3/users/<agent>/retire`: what it left of its budget comes back to you                                                                                                                                                                                                                                                                                                                                                           |
 | `budget` (`agent`, `before`)                                                                               | `GET /api/v3/users/<agent>/budget?per_page=20`: its budget, spend, allotments and headroom, and its ledger, newest first; `next` continues                                                                                                                                                                                                                                                                                                  |
 | `fund` (`agent`, `amount_usd`)                                                                             | `POST /api/v3/users/<agent>/budget`: `resumed` when it had spent its budget and now goes on                                                                                                                                                                                                                                                                                                                                                 |
@@ -391,13 +397,17 @@ its page on githost.
 | `program_status(repo, project?, brief?)` | Where a repository's work stands: the same answer as an agent's `record`.                                                                                                                                                                                                                                   |
 | `record(repo, read, …)`                  | Reads the repository: `read` is `file` (`path`, `ref`), `tree` (`path`, `ref`, `recursive`, `limit`), `history` (`ref`, `path`, `limit`, `after` or `cursor`) or `diff` (`base`, `head`, `page`, `per_page`). Each answers as the agent tool of the same kind (`read_file`, `list_tree`, `log`, `compare`). |
 | `project`, `board`, `decision`, `search` | As for an agent.                                                                                                                                                                                                                                                                                            |
-| `decide(repo, item, choice)`             | Decides the decision file `item` for you, as an agent's `decide` does: refused unless it asks you, and committed against the file as read.                                                                                                                                                                  |
+| `decide(repo, item, choice, oid)`        | Decides the decision file `item` for you: refused unless it asks you (403, with the `page` to decide it on), and unless the file is still the version you read, `decision`'s `oid` (409, `reason: "stale"`). It takes no message.                                                                           |
 
 **What you do through a connection is yours, and says how it came.** The commit `decide` makes is
 yours: you're its pusher in the log and in provenance. githost writes its message, `Decided:
-<choice>`, and ends it with two trailers that only githost sets: `Via: claude-chat` and
-`Via-Client: <the app's name>`, from the app's own metadata document. You can't pass a message of
-your own here, so nothing a chat writes can change the label.
+<choice>`, and ends it with two trailers: `Via: claude-chat` and `Via-Client: <app> (<host>)`, the
+app's name from its own metadata document and the host that document is on. You can't pass a message
+of your own here. The trailers are for git's readers, and anyone can write them in a commit of their
+own, so githost's pages, `decided_by.app` in REST and the Inbox go by its record of who made the
+commit. The person it answered as is told in their Inbox, and can take the answer back on the
+decision's page. `decide` writes only a decision file: it approves no merge, review, delegation or
+fork's run. It's marked `destructiveHint: true`, so a client asks before it calls it.
 
 The server describes itself in `serverInfo`: `title`, `description`, `websiteUrl` (githost's
 origin) and `icons` served from that origin. Its `instructions` are written for the user
@@ -413,7 +423,7 @@ A client that draws views (MCP Apps) also sees two more tools, and a page:
   nothing itself.
 - **`view_decide(binding, option)`** is the view's button, hidden from the model
   (`_meta.ui.visibility: ["app"]`). It commits `decided: <option>` to the file the view showed, as
-  you, with the message `Decided: <option>` and the trailers `Via: view` and `Via-Client: <the app>`.
+  you, with the message `Decided: <option>` and the trailers `Via: view` and `Via-Client: <app> (<host>)`.
   It answers `{decided, commit, page, binding}`: `binding` is a new one for the file as it now
   is, with the same options, so the view can change the answer without showing it again.
 - **What's decided is what was shown.** The binding is sealed by githost over the connection, the
