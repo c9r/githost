@@ -650,9 +650,6 @@ function applyReceive(
       kind: subject.kind === "agent" ? "agent" : "user",
       reason: "push",
       session,
-      chain: subject.chain,
-      countsAs: req.countsAs,
-      refs: req.refs,
       // Not when a ref was refused: it may be the one that would have been chosen, and the engine
       // looked for the hooks there.
       choosesDefault:
