@@ -18,6 +18,7 @@ import migration0012 from "../../migrations/issues/0012-assigned-by.sql";
 import migration0013 from "../../migrations/issues/0013-sub-issues.sql";
 import migration0014 from "../../migrations/issues/0014-subscriptions.sql";
 import migration0015 from "../../migrations/issues/0015-issue-types.sql";
+import migration0016 from "../../migrations/issues/0016-mention-heard.sql";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesReach from "./issues-reach.ts";
@@ -63,6 +64,7 @@ const issuesMigrations: readonly Migration[] = [
   { aspect: "issues", version: 13, name: "sub-issues", sql: migration0013 },
   { aspect: "issues", version: 14, name: "subscriptions", sql: migration0014 },
   { aspect: "issues", version: 15, name: "issue-types", sql: migration0015 },
+  { aspect: "issues", version: 16, name: "mention-heard", sql: migration0016 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -2949,8 +2951,107 @@ function deleteClosing(sql: SqlStorage, id: number): void {
   sql.exec("DELETE FROM issue_closing WHERE id = ?", id);
 }
 
+/** That `accountId` heard the comment event `seq` mentioned it to: its Inbox's word (inbox/mentions/). */
+interface MentionHeard {
+  readonly seq: number;
+  readonly accountId: number;
+  readonly at: number;
+  /** The session whose credential acknowledged it; null when it wasn't a session's. */
+  readonly session: string | null;
+}
+
+/** The agents a comment mentions, not yet heard: when its event is recorded (events/record.ts). */
+function insertMentioned(
+  sql: SqlStorage,
+  subject: { readonly kind: string; readonly id: string },
+  agentIds: readonly number[],
+): void {
+  for (const id of agentIds)
+    sql.exec(
+      "INSERT OR IGNORE INTO mention_heard (subject_kind, subject_id, account_id) VALUES (?, ?, ?)",
+      subject.kind,
+      subject.id,
+      id,
+    );
+}
+
+/**
+ * Keep when each agent heard the comments that mentioned it: the first time only. An event that
+ * isn't a comment's, or a comment that didn't mention the account, keeps nothing. Returns how many
+ * were kept.
+ */
+function insertMentionsHeard(
+  sql: SqlStorage,
+  heard: readonly MentionHeard[],
+): number {
+  let kept = 0;
+  for (const h of heard)
+    kept += sql.exec(
+      "UPDATE mention_heard SET heard_at = ?, heard_in = ? " +
+        "WHERE account_id = ? AND heard_at IS NULL AND (subject_kind, subject_id) = " +
+        "(SELECT subject_kind, subject_id FROM repo_events WHERE seq = ? AND type = 'issues.comment_created')",
+      h.at,
+      h.session,
+      h.accountId,
+      h.seq,
+    ).rowsWritten;
+  return kept;
+}
+
+/** When each mentioned account heard each of `commentIds`, by comment id: one query. */
+function selectMentionsHeard(
+  sql: SqlStorage,
+  commentIds: readonly number[],
+): ReadonlyMap<number, readonly Issues.MentionHeard[]> {
+  const out = new Map<number, Issues.MentionHeard[]>();
+  if (commentIds.length === 0) return out;
+  for (const r of sql
+    .exec<{
+      readonly id: string;
+      readonly accountId: number;
+      readonly at: number | null;
+      readonly session: string | null;
+    }>(
+      "SELECT subject_id AS id, account_id AS accountId, heard_at AS at, heard_in AS session " +
+        "FROM mention_heard WHERE subject_kind = 'issue-comment' " +
+        "AND subject_id IN (SELECT CAST(value AS TEXT) FROM json_each(?)) " +
+        "ORDER BY rowid",
+      JSON.stringify(commentIds),
+    )
+    .toArray()) {
+    const id = Number(r.id);
+    const list = out.get(id) ?? [];
+    list.push({
+      accountId: r.accountId,
+      heard: r.at === null ? null : { at: r.at, session: r.session },
+    });
+    out.set(id, list);
+  }
+  return out;
+}
+
+/** `comments` with the agents each mentions and when each heard it: one query for them all. */
+function withMentioned<T extends Issues.CommentVal>(
+  sql: SqlStorage,
+  comments: readonly T[],
+): T[] {
+  const heard = selectMentionsHeard(
+    sql,
+    comments.map((c) => c.commentId),
+  );
+  return comments.map((c) => {
+    const mentioned = heard.get(c.commentId);
+    return mentioned === undefined ? c : { ...c, mentioned };
+  });
+}
+
+export type { MentionHeard };
 export {
   selectFilePaths,
+  insertMentioned,
+  insertMentionsHeard,
+  withMentioned,
+  selectMentionsHeard,
   selectRepoComments,
   selectHeadlines,
   selectTitles,
