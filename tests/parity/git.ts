@@ -591,7 +591,7 @@ const GIT: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/repo.ts:5239",
     check: "Packs rewritten during the push give stale info.",
-    system: "apps/repo/src/git/git-receive.ts:610",
+    system: "apps/repo/src/git/git-receive.ts:625",
     anchor:
       "return applyReceive(access, req, sent, overLimitWords(more));",
     status: "same",
@@ -690,7 +690,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:666",
     check:
       "A stored pack bigger than the storage left is refused whole after the engine answers.",
-    system: "apps/repo/src/git/git-receive.ts:610",
+    system: "apps/repo/src/git/git-receive.ts:625",
     anchor:
       "return applyReceive(access, req, sent, overLimitWords(more));",
     status: "same",
