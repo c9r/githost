@@ -583,7 +583,7 @@ const GIT: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/repo.ts:5247",
     check: 'Compare-and-swap on each ref\'s old value: "stale info".',
-    system: "apps/repo/src/refs/refs-sql.ts:299",
+    system: "apps/repo/src/refs/refs-sql.ts:309",
     anchor: "write: Refs.Write,",
     status: "same",
     how: "[G-git-49] ",
@@ -4577,7 +4577,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:694",
     check:
       "Legacy GET /api/repos/:name/refs: contents:read; at most REF_LIST=100 branches and 100 tags; viewerCanPush per ref via can(contents:write, ref)",
-    system: "apps/repo/src/refs/refs-domain.ts:417",
+    system: "apps/repo/src/refs/refs-domain.ts:422",
     anchor: 'await allows(access, "contents:read");',
     status: "different",
     how: "[G-rest-105] Repo's GET /refs (web's ref picker) asks contents:read and pages at most 100 refs at a time (400 past it) rather than cutting at 100 branches and 100 tags. viewerCanPush isn't answered: it isn't GitHub's, and every push is judged by can(contents:write, ref) when made. GitHub's GET /branches and /tags are their own rows. The legacy route itself is 404.",
@@ -4589,7 +4589,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:719",
     check:
       "Legacy GET /api/repos/:name/log: contents:read; `ref` must be a full `refs/` name (422); limit <= 1000; integer params 400.",
-    system: "apps/repo/src/refs/refs-domain.ts:163",
+    system: "apps/repo/src/refs/refs-domain.ts:168",
     anchor: 'else await allows(access, "contents:read");',
     status: "different",
     how: "[G-rest-106] Main's legacy log is the ref log; its REST form is GET /repos/:owner/:repo/activity on Repo's GET /log: contents:read, limit 1 to 1000 with 400 for a non-integer, per_page at most 100 (422). A short `ref` is qualified to refs/heads/<name> as GitHub does rather than refused 422; it stays within the repository. The legacy route itself is 404.",
@@ -4923,7 +4923,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:312",
     check:
       "GET /repos/:o/:r/branches needs contents:read; per_page 1..100, clamped.",
-    system: "apps/repo/src/refs/refs-domain.ts:416",
+    system: "apps/repo/src/refs/refs-domain.ts:421",
     anchor: 'if (segment === "branches" && isPathEnd(rest)) {',
     status: "same",
     how: "[G-rest-134] api's GET branches (rest listBranchesOf) reaches the Repo's GET /refs/branches, which checks contents:read before it reads a branch; per_page above 100 is clamped to 100 by api (apps/api/src/rest/ci-ops.ts branchPageOf), page numbers kept as main's, with a Link next.",
