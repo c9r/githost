@@ -97,6 +97,63 @@ fn starts_the_workflows_an_event_starts_and_shows_the_broken_ones() {
 }
 
 #[test]
+fn a_release_starts_the_workflows_whose_types_name_its_action_at_its_tag() {
+    let files = [
+        ("any.yml", "on: release\njobs: {j: {runs-on: ubuntu-latest, steps: [{run: x}]}}"),
+        ("out.yml", "on:\n  release:\n    types: [released]\njobs: {j: {runs-on: ubuntu-latest, steps: [{run: x}]}}"),
+        ("push.yml", "on: push\njobs: {j: {runs-on: ubuntu-latest, steps: [{run: x}]}}"),
+    ];
+    let release = |action: &str| {
+        json!({"repo": "acme/app", "event": "release", "sha": "b".repeat(40), "ref": "refs/tags/v1.0.0", "actor": "ann", "action": action,
+            "payload": {"action": action, "release": {"tag_name": "v1.0.0", "prerelease": false}}})
+    };
+    let paths = |o: &StartOut| o.runs.iter().map(|r| r.path.clone()).collect::<Vec<_>>();
+    let out = start_with(&files, release("published"), json!({}));
+    assert_eq!(paths(&out), ["any.yml"]);
+    let r = &out.runs[0];
+    assert_eq!(r.github["event_name"], "release");
+    assert_eq!(r.github["ref"], "refs/tags/v1.0.0");
+    assert_eq!(r.github["ref_name"], "v1.0.0");
+    assert_eq!(r.github["ref_type"], "tag");
+    assert_eq!(r.github["sha"], "b".repeat(40));
+    assert_eq!(r.github["event"]["action"], "published");
+    assert_eq!(r.github["event"]["release"]["tag_name"], "v1.0.0");
+    assert_eq!(paths(&start_with(&files, release("released"), json!({}))), ["any.yml", "out.yml"]);
+    // Without an action, nothing: a release always has one.
+    let mut none = release("published");
+    none.as_object_mut().unwrap().remove("action");
+    assert!(start_with(&files, none, json!({})).runs.is_empty());
+}
+
+#[test]
+fn pull_request_target_runs_at_the_default_branch_with_a_read_only_token_unless_it_asks() {
+    let files = [
+        ("target.yml", "on: {pull_request_target: {branches: [main]}}\njobs: {j: {runs-on: ubuntu-latest, steps: [{run: x}]}}"),
+        ("writes.yml", "on: pull_request_target\npermissions: {pull-requests: write}\njobs: {j: {runs-on: ubuntu-latest, steps: [{run: x}]}}"),
+        ("pull.yml", "on: pull_request\njobs: {j: {runs-on: ubuntu-latest, steps: [{run: x}]}}"),
+    ];
+    let event = |base: &str| {
+        json!({"repo": "acme/app", "event": "pull_request_target", "sha": "a".repeat(40), "ref": "refs/heads/main", "actor": "ann",
+            "pr": {"number": 7, "baseRef": base, "baseSha": "a".repeat(40), "headRef": "fix", "action": "opened", "fork": true}})
+    };
+    let out = start_with(&files, event("main"), json!({}));
+    let paths: Vec<_> = out.runs.iter().map(|r| r.path.clone()).collect();
+    assert_eq!(paths, ["target.yml", "writes.yml"]);
+    let r = &out.runs[0];
+    assert_eq!(r.github["event_name"], "pull_request_target");
+    assert_eq!(r.github["ref"], "refs/heads/main");
+    assert_eq!(r.github["sha"], "a".repeat(40));
+    assert_eq!(r.github["head_ref"], "fix");
+    assert_eq!(r.github["base_ref"], "main");
+    assert_eq!(r.github["event"]["pull_request"]["head"]["repo"]["fork"], true);
+    // No `permissions:`, read-only; what it asks for, it has.
+    assert_eq!(json!(r.jobs[0].permissions), json!({"contents": "read", "metadata": "read"}));
+    assert_eq!(json!(out.runs[1].jobs[0].permissions), json!({"pull_requests": "write", "metadata": "read"}));
+    // Its branches are the pull's base.
+    assert_eq!(start_with(&files, event("dev"), json!({})).runs.len(), 1);
+}
+
+#[test]
 fn asks_for_the_changed_files_only_when_they_decide() {
     let docs = "on: {push: {branches: [main], paths: ['docs/**']}}\njobs: {j: {runs-on: ubuntu-latest, steps: [{run: x}]}}";
     let of = |rest: Value| start_with(&[("a.yml", docs)], push(), rest);
