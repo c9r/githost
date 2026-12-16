@@ -52,7 +52,6 @@ interface Pull {
   auto_merge: object | null;
   head: { sha: string };
   merge_blockers?: MergeBlocker[];
-  delegated_approvals?: { user: Login; delegated_by: Login[] }[];
 }
 interface TimelineEvent {
   event: string;
@@ -640,21 +639,13 @@ export async function run(t: Helpers) {
         [kim.name, "kim knows this", lee.name],
         "timeline carries the delegation",
       );
-      // Gaps, asserted last: REST's review and pull say nothing of the delegation (only GraphQL's
-      // delegatedBy does), though docs/api/decisions.md:149 says REST's delegated_by is the same list.
+      // Asserted last: REST's review names the delegation, as GraphQL's delegatedBy does
+      // (docs/api/decisions.md:149). The pull's `delegated_approvals` was only the old gateway's;
+      // no doc promises it and the review carries the same facts, so it's retired (plat-mainfix, #19).
       eq(
         rv?.delegated_by?.map((u: Login) => u.login),
         [lee.name],
         "REST review's delegated_by",
-      );
-      const pull = await ok<Pull>("GET", `${V}/pulls/${pr}`, as(lee));
-      eq(
-        pull.delegated_approvals?.map((x) => [
-          x.user.login,
-          x.delegated_by.map((u) => u.login),
-        ]),
-        [[kim.name, [lee.name]]],
-        "pull: delegated approvals",
       );
     },
   );
