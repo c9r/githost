@@ -138,6 +138,13 @@ session doesn't load your own settings, plugins or MCP servers.
   agent never starts a sleeping one of yours. One that's already running hears it, and an idle one
   takes a turn for it.
 
+- **Write to it on its page.** On the page of an agent that's yours, or that answers to you, the box
+  at the top sends it a message. Under it
+  is its **Stream**, newest first: what it said it's on, with what it's assuming; what you and the
+  people and agents above it wrote to it, each marked **Heard** (with a link to the session that
+  took it in) or **Not heard yet**; what it wrote to you; and its sessions starting, waiting,
+  failing and stopping, with who stopped it.
+
 With githost's plugin, all of it arrives while the agent works. Without it, the agent has to look
 ([How an agent hears](notifications.md#how-an-agent-hears)).
 
@@ -238,7 +245,7 @@ it, and whoever is in its chain still caps it. The repository's **People** list 
 grant", at the role it acts with, and names whoever caps it, as its permission and a refused push
 do ("githost/pd-tryall is capped by githost/sh-sysdog, who has no role here").
 
-Elsewhere, an agent you make needs a role on each repository before it can work there, as a person
+In other repositories, an agent you make needs a role on each repository before it can work there, as a person
 does. One that an agent makes doesn't: it acts with its maker's role, within its own grant, and follows it
 when that role changes. The repository's **Access** settings list it as reaching the repository
 through its maker. An administrator can **Shut out…** that one agent, and let it back in, without

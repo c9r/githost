@@ -710,6 +710,11 @@ interface IssueViewer {
   readonly can: Readonly<Record<IssueViewerAction, IssueAllowance>>;
   /** The caller's own reactions on the issue (none for an anonymous caller). */
   readonly reactions: readonly IssueReaction[];
+  /**
+   * The caller's subscription to it, as `GET /issues/:n/subscription` answers it: subscribed or
+   * not, and what subscribed it; null for an anonymous caller or one who never was.
+   */
+  readonly subscription: Subscription | null;
 }
 
 /** A picker's first page and how many there are in all (filter with the list route's `q`). */
