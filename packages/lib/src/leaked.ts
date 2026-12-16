@@ -40,17 +40,21 @@ const MAX_LEAKS = 32;
 const latin1 = new TextDecoder("latin1");
 
 /**
- * The tokens in `bytes`, at most MAX_LEAKS: each byte read as one character, so offsets are byte
- * offsets. `more`: there were others past the last.
+ * The tokens in `bytes`, at most `limit`: each byte read as one character, so offsets are byte
+ * offsets. `more`: there were others past the last. A redaction asks for all of them (Infinity):
+ * `bytes` bounds how many there can be.
  */
-function findLeaks(bytes: Uint8Array): {
+function findLeaks(
+  bytes: Uint8Array,
+  limit: number = MAX_LEAKS,
+): {
   readonly leaks: readonly Leak[];
   readonly more: boolean;
 } {
   const text = latin1.decode(bytes);
   const leaks: Leak[] = [];
   for (const m of text.matchAll(LEAK)) {
-    if (leaks.length === MAX_LEAKS) return { leaks, more: true };
+    if (leaks.length >= limit) return { leaks, more: true };
     leaks.push({
       start: m.index,
       end: m.index + m[0].length,

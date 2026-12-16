@@ -902,8 +902,11 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/transcripts/:session",
     accepts: [runner],
-    subrequests: 1,
-    summary: "Append a transcript part (R2 put): the session's runner only.",
+    // The put, then for githost credentials found in it (transcript-leaks.ts): the agent's grant
+    // delivered once (1) when one of its own ended, and MAX_REVOKE_NOW other accounts' ends (4).
+    subrequests: 6,
+    summary:
+      "Append a transcript part (R2 put): the session's runner only. githost credentials in it are redacted before it's stored; those outside the agent's chain, or split across appends, are ended (≤4 accounts called, the rest queued).",
   },
   {
     aspect: "budget",
