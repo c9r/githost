@@ -244,8 +244,9 @@ async function isSiteAdminId(
 }
 
 /**
- * Is the caller a site administrator, for a read: as isSiteAdmin, or api's S(api, admin) acting
- * `for` an administrator's id. That claim carries no seal of theirs: api sends it for the instance's
+ * Is the caller a site administrator, for a read: as isSiteAdmin, or api's S(api, instance-export)
+ * acting `for` an administrator's id: a purpose of its own, so no other S(api, admin) api mints for
+ * an id (on any credential, a fine-grained token's included) ever opens these reads (rev-auth; A1b). That claim carries no seal of theirs: api sends it for the instance's
  * scheduled backup, which holds no credential (api's admin/instance-export.ts), and for its reads
  * alone. The id is held to the same test as a person's (their Account's row, 1), never taken on
  * api's word. Only GET /, /rate, /grant and /plan/usage ask this, the reads whose rows take that
@@ -259,7 +260,7 @@ async function isSiteAdminReading(
     caller.kind !== "claims" ||
     caller.opened.iss !== "api" ||
     caller.opened.claims.kind !== "service" ||
-    caller.opened.claims.purpose !== "admin" ||
+    caller.opened.claims.purpose !== "instance-export" ||
     caller.opened.claims.acting.kind !== "for"
   )
     return await isSiteAdmin(access);

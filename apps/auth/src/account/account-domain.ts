@@ -654,7 +654,7 @@ class AccountDomain extends DurableObject<Env> {
   }
 
   /**
-   * Everything to itself, its person owner and an administrator (S(api, admin) for one too:
+   * Everything to itself, its person owner and an administrator (S(api, instance-export) for one too:
    * isSiteAdminReading); the public view to anyone else.
    */
   async getAccount(access: Account.ContextAccess): Promise<Response> {

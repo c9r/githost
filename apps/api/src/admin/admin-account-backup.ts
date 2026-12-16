@@ -11,7 +11,7 @@
 // the account's Account object on the caller's own seal (whole to an administrator), by its id from
 // the directory. The plan routes answer 404 to anyone else, as main's and GitHub's admin routes do.
 // The two reads are the scheduled backup's too (instance-export.ts), which has no seal: its Account
-// calls go on S(api, admin) acting for the administrator it reads as (S(api, tree) for an agent's
+// calls go on S(api, instance-export) acting for the administrator it reads as (S(api, tree) for an agent's
 // tree), which the Account checks is one, as it checks a seal's.
 import { getAccount } from "@githost/auth/account-client";
 import { getGrant, getTree } from "@githost/auth/agents-client";
@@ -86,13 +86,13 @@ const accountAccess = (call: AdminCall, caller: AdminWho["caller"]) => ({
 
 /**
  * The account's object for a backup's read: the administrator's own seal, or, for the scheduled
- * backup, S(api, `purpose`) acting for the administrator it reads as: `admin` for GET /, /rate,
+ * backup, S(api, `purpose`) acting for the administrator it reads as: `instance-export` for GET /, /rate,
  * /grant and /plan/usage, `tree` for an agent's GET /tree.
  */
 async function accountReads(
   call: AdminCall,
   who: AdminWho,
-  purpose: "admin" | "tree" = "admin",
+  purpose: "instance-export" | "tree" = "instance-export",
 ): Promise<{
   readonly AccountDomain: AdminCall["env"]["AccountDomain"];
   readonly token: string;

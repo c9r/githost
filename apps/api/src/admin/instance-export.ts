@@ -16,8 +16,9 @@
 // one POST starts a snapshot, and the one DELETE ends it, both RepoService's export alone; nothing
 // with it restores, grants, or changes an account.
 //
-// What's recorded: downstream, each call is S(api, admin) (or S(api, tree)) acting `for` that
-// administrator, so auth's and repo's records show the backup as that administrator's reads
+// What's recorded: downstream, each call acts `for` that administrator: S(api, admin) to repo for the
+// export, and to auth S(api, instance-export) for the four Account reads (a purpose of its own, which
+// no other api call mints: rev-auth) or S(api, tree), so auth's and repo's records show the backup as that administrator's reads
 // (docs/selfhost/backup.md, "Scheduled backups").
 //
 // A seam: githost/program#375's `instance-export: read` token (keys-run), for an operator's backup

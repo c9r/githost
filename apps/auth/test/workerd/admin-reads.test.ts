@@ -1,4 +1,4 @@
-// An administrator's reads on api's S(api, admin) acting `for` them, with no seal of theirs: what api
+// An administrator's reads on api's S(api, instance-export) acting `for` them, with no seal of theirs: what api
 // sends for the instance's scheduled backup, which holds no credential (api's
 // admin/instance-export.ts). GET /, /rate, /grant and /plan/usage take it when the id is a site
 // administrator by their own Account's row (isSiteAdminReading), as a person's seal would be; for
@@ -11,19 +11,23 @@ import {
 } from "../fixtures/fixture.ts";
 import { construct, makeWorld, serviceSeal, stubOf } from "./replay.ts";
 
-/** `method path` at `at`'s Account, on S(`iss`, admin) acting for `as`. */
+/** `method path` at `at`'s Account, on S(`iss`, `purpose`) acting for `as`. */
 async function asAdminFor(
   at: FixtureAccount,
   as: FixtureAccount,
   method: string,
   path: string,
-  { iss = "api", body }: { iss?: "api" | "web"; body?: unknown } = {},
+  {
+    iss = "api",
+    purpose = "instance-export",
+    body,
+  }: { iss?: "api" | "web"; purpose?: string; body?: unknown } = {},
 ): Promise<{ status: number; body: unknown }> {
   const response = await stubOf(at).fetch("https://auth" + path, {
     method,
     headers: {
       Authorization:
-        "Bearer " + (await serviceSeal(iss, "admin", { for: ACCOUNTS[as] })),
+        "Bearer " + (await serviceSeal(iss, purpose, { for: ACCOUNTS[as] })),
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -35,7 +39,7 @@ async function asAdminFor(
   };
 }
 
-describe("an administrator's reads on S(api, admin)", () => {
+describe("an administrator's reads on S(api, instance-export)", () => {
   it("reads a person's account, their caps and their plan for an administrator; for a stranger, the public view and 403", async () => {
     await makeWorld(AGENTS_FIXTURES.create);
     expect((await construct("stranger")).status).toBe(201);
@@ -77,7 +81,22 @@ describe("an administrator's reads on S(api, admin)", () => {
     ).toBe(403);
   });
 
-  it("is api's alone, and opens no write: S(web, admin) and S(api, admin) on PUT /rate, PUT /plan are refused", async () => {
+  it("takes no other purpose: S(api, admin) acting for an administrator opens none of the four reads", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    expect((await construct("agent")).status).toBe(201);
+    const admin = { purpose: "admin" };
+    expect(
+      (await asAdminFor("agent", "admin", "GET", "/grant", admin)).status,
+    ).toBe(403);
+    expect(
+      (await asAdminFor("person", "admin", "GET", "/rate", admin)).status,
+    ).toBe(403);
+    expect(
+      (await asAdminFor("person", "admin", "GET", "/plan/usage", admin)).status,
+    ).toBe(403);
+  });
+
+  it("is api's alone, and opens no write: S(web, instance-export) and S(api, instance-export) on PUT /rate, PUT /plan are refused", async () => {
     await makeWorld(AGENTS_FIXTURES.create);
     expect(
       (await asAdminFor("person", "admin", "GET", "/rate", { iss: "web" }))
