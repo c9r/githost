@@ -230,6 +230,7 @@ const usage = {
             output: 20,
             cacheCreation: 0,
             cacheRead: 0,
+            cacheCreation1h: 0,
           },
         ],
       },

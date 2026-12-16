@@ -6,6 +6,7 @@
 //                                            paths?, expires_at?}; a person's only from a session they signed in to
 //   DELETE /api/v3/user/tokens/:id           revoke it; the next request's verify sees it
 //   GET    /api/v3/user/tokens/:id/agents    the agents it made, issued a token for or changed the grant of, revoked or not
+//   GET    /api/v3/user/tokens/:id/runners   the runners it registered, removed since or not
 //   …      /api/v3/users/:login/tokens[/:id] the same for another account: an agent by its owner,
 //                                            its chain, or an owner of the org that owns it
 //
@@ -18,7 +19,7 @@
 //
 // Subrequests, past the caller's (CALLER_CALLS): the account by login (1, none for the caller's
 // own); then list 3 (auth's list, the repositories' and the organizations' names), create 3 (the
-// repositories, the organization, auth's create), revoke 1, its agents 2 (auth's page, their names).
+// repositories, the organization, auth's create), revoke 1, its agents or runners 2 (auth's page, the names).
 import type * as Credential from "@githost/auth/credential";
 import * as CredentialClient from "@githost/auth/credential-client";
 import {
@@ -329,5 +330,33 @@ async function getTokenAgents(call: RestCall, id: string): Promise<Response> {
   });
 }
 
+/**
+ * @route GET /api/v3/user/tokens/:token_id/runners
+ * The runners the caller's token registered, for them or an organization, by id, `?after=&limit=`
+ * (100 at most), removed since or not: each still answers to whoever holds its credential.
+ */
+async function getTokenRunners(call: RestCall, id: string): Promise<Response> {
+  const limit = countOf(call, "limit");
+  const r = await resolve(call, { kind: "self" }, false);
+  const page = await CredentialClient.listTokenRunners(
+    access(call, r),
+    { accountId: r.accountId },
+    id,
+    { after: new URL(call.request.url).searchParams.get("after"), limit },
+  );
+  const owners = await accountsByIds(reads(call.env.directory), [
+    ...new Set(page.runners.map((x) => x.ownerId)),
+  ]);
+  return json({
+    runners: page.runners.map((x) => ({
+      id: x.runnerId,
+      name: x.name,
+      owner: owners.get(x.ownerId)?.login ?? null,
+      at: iso(x.at),
+    })),
+    next: page.next,
+  });
+}
+
 export type { Holder };
-export { getTokenAgents, tokensRoute };
+export { getTokenAgents, getTokenRunners, tokensRoute };

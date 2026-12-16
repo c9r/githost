@@ -109,7 +109,7 @@ describe("unlinking an identity", () => {
     expect(listed.body).toEqual({
       identities: expect.arrayContaining([
         expect.objectContaining({ subject: "1" }),
-      ]),
+      ]) as unknown,
     });
   });
 

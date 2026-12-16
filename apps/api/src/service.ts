@@ -540,6 +540,14 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     s[3] === "agents"
   )
     return await get(() => TokensOps.getTokenAgents(call, c));
+  if (
+    s.length === 4 &&
+    a === "user" &&
+    b === "tokens" &&
+    c !== undefined &&
+    s[3] === "runners"
+  )
+    return await get(() => TokensOps.getTokenRunners(call, c));
   if (a === "user" && b === "tokens" && (s.length === 2 || s.length === 3))
     return await TokensOps.tokensRoute(call, { kind: "self" }, c);
   if (
@@ -943,6 +951,12 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
         return await ReposOps.deleteArchivedRefs(call, b, c);
       return await get(() => ReposOps.getArchivedRefs(call, b, c));
     }
+    if (
+      tail.length === 2 &&
+      tail[0] === "archived-refs" &&
+      tail[1] === "removed"
+    )
+      return await get(() => ReposOps.getArchivedRemovals(call, b, c));
     if (
       tail.length === 2 &&
       tail[0] === "archived-refs" &&

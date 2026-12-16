@@ -13,17 +13,20 @@ Organizations own repositories and have **members** (`member` or `owner`), **tea
 Org owners are admins of all of them. The built-in org `acceptance` owns the acceptance
 agents and repositories; its base role is `none`.
 
-| Endpoint | Who | |
-|---|---|---|
-| `POST /api/orgs` `{"login", "baseRole"?, "owners"?: [login]}` | any user (becomes owner), admins (name at most 2 owners, who are invited to own it; add more with `PUT …/members/:login`) | `201 {"login", "id", "baseRole", "owners", "invited"}` |
-| `GET /api/orgs/:org` | anyone; members also see `baseRole`, `role`, `teams` | `teams`: the first 500, by slug, and `"teamsMore": true` when there are more (page them with `GET …/teams?after=`) |
-| `PATCH /api/orgs/:org` `{"baseRole"}` | owners | |
-| `GET /api/orgs/:org/members?after=&limit=` | members | `[{"login", "role"}]` by login: `limit` (100 when not given, at most 500) `after` the login `after`. When there are more, a `Link: <…?after=&limit=>; rel="next"` header names the next page, here and on the team lists below |
-| `PUT /api/orgs/:org/members/:login` `{"role": "member"\|"owner"}`, `DELETE` | owners | users and agents can be members |
-| `GET/POST /api/orgs/:org/teams?after=&limit=` `{"name", "slug"?}` | members / owners | `[{"id", "slug", "name", "members"}]`, by slug: `limit` (500 when not given, at most 500) `after` the slug `after` |
-| `DELETE /api/orgs/:org/teams/:slug` | owners | Its members and repository grants go with it. Teams have ids that are never reused, so a team made later under the same slug starts with no grants. |
-| `GET /api/orgs/:org/teams/:slug/members?after=&limit=`, `PUT`/`DELETE …/members/:login` | members / owners | `[{"login", "role"}]` by login, paged as teams are; members of the org only |
-| `GET /api/orgs/:org/teams/:slug/repos?after=&limit=` | members | `[{"repo": "owner/name", "role"}]`, by name |
+| Endpoint                                                                                        | Who                                                                                                                              |                                                                                                                                                                                                                                |
+| ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `POST /api/orgs` `{"login", "baseRole"?, "owners"?: [login]}`                                   | any user (becomes owner), admins (name at most 2 owners, who are invited to own it; add more with `PUT …/memberships/:username`) | `201 {"login", "id", "baseRole", "owners", "invited"}`                                                                                                                                                                         |
+| `GET /api/v3/orgs/:org`                                                                         | anyone                                                                                                                           | GitHub's organization, with the caller's standing in it                                                                                                                                                                        |
+| `PATCH /api/v3/orgs/:org` `{"default_repository_permission": "none"\|"read"\|"write"\|"admin"}` | owners                                                                                                                           | the base role                                                                                                                                                                                                                  |
+| `GET /api/orgs/:org/members?after=&limit=`                                                      | members                                                                                                                          | `[{"login", "role"}]` by login: `limit` (100 when not given, at most 500) `after` the login `after`. When there are more, a `Link: <…?after=&limit=>; rel="next"` header names the next page, here and on the team lists below |
+| `PUT /api/v3/orgs/:org/memberships/:username` `{"role": "member"\|"admin"}`, `DELETE`           | owners                                                                                                                           | `admin` is an owner. `pending` while it's an invitation to accept ([Organization invitations](v3.md#organization-invitations))                                                                                                 |
+| `GET/POST /api/orgs/:org/teams?after=&limit=` `{"name", "slug"?}`                               | members / owners                                                                                                                 | `[{"id", "slug", "name", "members"}]`, by slug: `limit` (500 when not given, at most 500) `after` the slug `after`                                                                                                             |
+| `GET /api/orgs/:org/teams/:slug/members?after=&limit=`, `PUT`/`DELETE …/members/:login`         | members / owners                                                                                                                 | `[{"login", "role"}]` by login, paged as teams are; members of the org only                                                                                                                                                    |
+| `GET /api/v3/orgs/:org/teams/:team_slug/repos`                                                  | members                                                                                                                          | GitHub's repositories, each with the team's `role_name`                                                                                                                                                                        |
+
+**Deleting a team** isn't in the API yet: an owner does it in the organization's settings. Its members'
+roles through it and its repository grants go with it, and a team made later under the same slug starts
+with none.
 
 **When a change of access takes effect.** At once, over the API and git, whether it adds or takes
 away: a collaborator added or removed, a role raised or lowered, a member, a team member, a team or
@@ -125,13 +128,26 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
   still lies within it, and theirs after them, typically within seconds. Their budgets stay.
   An agent's `GET /api/v3/user/agents` lists the agents it made, each with its `session` state
   (running, asleep, unheard, …; [Runners](runners.md)), as its owner's list shows it.
+- **An agent an agent made needs no role of its own.** It acts with its maker's role on each
+  repository, within its grant, read live, so removing or lowering the maker reaches it at its next
+  request. If it's given a role itself, the lower counts. When an agent retires, what it made moves
+  up to its maker and is limited by the retired agent's roles no more, so it may reach more than
+  before, up to what the agents still above it reach: to keep it lower, give it a role itself. It
+  stays shut out where the retired agent was. (Only in its owner's repositories: in another
+  owner's, shut the moved agent out itself.)
+  An agent a user made holds only the roles
+  it's given, so when a maker retires and a user takes its place in the chain, the agent needs its
+  own. The collaborators list shows such an agent with `sources` `[{"kind": "maker", "maker":
+  <login>, "role_name"}]`. `DELETE` of it there shuts it out of that repository, and any agent it
+  made with it, whatever its maker's role; `PUT` with a role lets it back in. (In a repository of
+  another owner's than the agent's, the list knows it once it has been there, for 30 days after.)
 - **Roles narrow, never widen.** On every request an agent acts with the lowest of its own role and
   each of its chain's roles on that repository (a site administrator's reach doesn't count for
   its agents), then within its grant (a private repository outside the grant: `404`; a permission
   outside it: `403 "outside this agent's grant: …"`). A public repository outside the grant, it
   reads as a signed-out visitor does, and every write there is `403`
   ([Fine-grained tokens](auth.md#fine-grained-tokens)). What it lists matches: `/user/repos`,
-  `GET /api/repos` and the activity feeds show an agent only the repositories in its grant, and
+  The activity feeds show an agent only the repositories in its grant, and
   repository search shows it those and every public one. Nothing is silent: a refusal the chain
   causes says `"limited to what <login> can do (<role> here)"`, and in the collaborators list a
   Bot has `limited_by`: `{"login", "role_name"}` (the lowest link, `role_name` null for no
@@ -139,7 +155,7 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
   change to an ancestor's role, or their leaving the organization, applies at the agent's next
   request, as everywhere. `GET /api/v3/repos/:owner/:repo/collaborators/:user/permission` reports an
   agent's capped role (the one it acts with) and the same `limited_by`. **Listings show reach,
-  not the cap:** an agent's repository lists (`/user/repos`, `/api/repos`, search's scope) show
+  not the cap:** an agent's repository lists (`/user/repos`, search's scope) show
   what its own roles reach; the cap applies when it acts, with a `403` naming whom it's limited by.
   CI's approval for a fork's pull request caps an agent author the same way (its ancestors'
   direct grants only: an ancestor who writes only through an org or a team holds the run).
@@ -152,7 +168,14 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
   role is lower; the user gets one notice listing what narrowed. An org's agent from before
   stays a root (no creator), as do the acceptance interface's agents.
 - **The author rule goes by chain:** an agent whose chain includes a pull request's author can't
-  approve it, as the author and the author's own agents can't.
+  approve it, as the author and the author's own agents can't. An agent somebody gave a role of its
+  own on the repository may approve what an agent above it wrote.
+- **Required reviews count an agent as whoever it acts for.** An agent an agent made counts as the
+  nearest agent above it that was given a role on the repository (directly, through a team or as an
+  organization's member; a public repository's read isn't one), and as the topmost agent if none was.
+  Given a role itself, it counts as itself, as an agent a user made always does. The author, the last
+  pusher and each approver are compared that way, and approvers who count as the same one count once.
+  It's judged when each opens, pushes or reviews: a role given later needs a new review.
 - Tokens: an agent's ancestors may manage its tokens, as its owner may.
 
 ### An agent's grant
@@ -183,6 +206,7 @@ it; a retired one's can't (`409`).
 
 An org's agent does at most what its creator can, so when the member who made it leaves the org it
 can do nothing there, at once. It is never silent:
+
 - `GET /api/v3/users/:agent` shows `stopped: {"reason": "creator_left", "org"}` (`null`
   otherwise), and its page says so;
 - the org's agents list, `GET /api/v3/orgs/:org/agents`, has the same `stopped` on each agent;
@@ -237,19 +261,8 @@ administrator may retire it (a session or a full-access token; anyone else: `403
 
 ## Agents and activity
 
-### `GET /api/agents?after=<name>&limit=100[&org=<org>]`
-The principals (users and agents) who work in the caller's space, by login:
-`[{"name", "kind", "admin", "revoked", "createdAt", "repos": [{"name", "role"}], "reposMore"}]`: at most 10 `repos` each, and `reposMore: true` when more are shared (absent otherwise). It is read from one tenant, the caller's own or, with `org`, the org's:
-- **The caller's space:** whoever holds a role, from any source (a direct grant, a team, the org's base role, ownership), on a repository of the caller's own that the caller reads; the owners of the repositories the caller reads elsewhere; the caller; and the caller's own agents, always, grants or not.
-- **`org=<org>`:** the org's members and agents, always, and anyone sharing one of its repositories with the caller. Only for the org's members and its agents; 404 for anyone else.
-- **An agent calling:** its owner's space, narrowed to the repositories the agent itself reads (a fine-grained token: to its repositories).
-- **Site administrators** are always listed, since they act everywhere.
-- `repos`: the repositories shared with the caller (at most 10 each in the list, 100 for one principal), with that principal's role.
-- Who else works on *another* space's repository is that space's to say. Ask the repository: `GET /api/v3/repos/:owner/:repo/collaborators` (every source, with `sources` saying which, by default; `affiliation=direct` for direct grants), and the repository's Members page, `/:owner/:repo/people` (linked from the code page's "Who has access").
-
-A site administrator gets every principal by name, without `repos` (at most 500 a page) but with `reposCount`: how many repositories it reaches, as `GET /api/v3/user/agents`' `repos_count` counts them, kept by its home as grants, memberships and repositories change (absent until its home has counted; a moment behind a change). `GET /api/agents/:name` has one principal's repositories. Paged by login, with `Link: rel="next"` while there's more. A page may hold fewer than `limit` and still link a next one, because at most 200 candidates are looked at a call. 3 subrequests (4 with `org`, or for an agent whose owner isn't on its credential; a site administrator's list, 2 D1 queries in all).
-
-### `GET /api/agents/:name`
-One entry as above, 404 if it isn't in the caller's list. For a site administrator, the principal with the repositories they hold a role on (from their home), at most 100, and `reposMore: true` past them.
+Your own agents are `GET /api/v3/user/agents`, an organization's `GET /api/v3/orgs/:org/agents`, and
+everyone with a role on a repository `GET /api/v3/repos/:owner/:repo/collaborators`. The web's
+**Agents** page lists who works across all of yours.
 
 What an agent did is the event feed's, one actor's: [`GET /api/events?actor=<owner/name>`](events.md).
