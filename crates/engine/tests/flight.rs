@@ -207,8 +207,10 @@ fn ask(url: &str, repo: &str, packs: &str, tip: &str, headers: &[(&str, &str)]) 
     (head, all)
 }
 
-fn tmp() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("githost-engine-flight-{}", std::process::id()));
+fn tmp(name: &str) -> PathBuf {
+    // Each test its own directory: the tests run at once, and one emptying a shared one took the
+    // others' repositories from under their git (the wave test's flake).
+    let dir = std::env::temp_dir().join(format!("githost-engine-flight-{}", std::process::id())).join(name);
     std::fs::remove_dir_all(&dir).ok();
     std::fs::create_dir_all(&dir).expect("tmp");
     dir
@@ -216,7 +218,7 @@ fn tmp() -> PathBuf {
 
 #[test]
 fn a_wave_of_clones_builds_each_pack_once_and_bounds_the_builds_it_runs() {
-    let dir = tmp();
+    let dir = tmp("wave");
     let src = dir.join("src");
     std::fs::create_dir_all(&src).expect("src");
     git(&src, &["init", "-q", "-b", "main"]);
@@ -297,7 +299,7 @@ fn a_wave_of_clones_builds_each_pack_once_and_bounds_the_builds_it_runs() {
 /// gets the same flight.
 #[test]
 fn a_followed_clone_is_answered_at_once_and_its_pack_is_in_r2() {
-    let dir = tmp().join("follow");
+    let dir = tmp("follow");
     let src = dir.join("src");
     std::fs::create_dir_all(&src).expect("src");
     git(&src, &["init", "-q", "-b", "main"]);
@@ -357,7 +359,7 @@ fn a_followed_clone_is_answered_at_once_and_its_pack_is_in_r2() {
 /// second choice away before reading it, as `reader-busy`, while a last choice queues for room.
 #[test]
 fn a_reader_serves_what_it_is_granted_and_turns_tries_away_when_full() {
-    let dir = tmp().join("reader");
+    let dir = tmp("reader");
     let src = dir.join("src");
     std::fs::create_dir_all(&src).expect("src");
     git(&src, &["init", "-q", "-b", "main"]);
