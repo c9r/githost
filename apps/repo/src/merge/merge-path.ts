@@ -18,8 +18,11 @@
 // Subrequests, a fixed bound: can() 1, compute ≤3, the paths' dry run ≤1, the Tenant's reserve 1, the
 // directory's logins 1, the engine's merge 1, the hooks leaf ≤2 (and the engine's push-hooks ≤1 when
 // the merge's answer carried none). ≤11.
+import * as Acts from "../acts/acts.ts";
+import * as Leaked from "../repo/leaked.ts";
 import * as DecisionsOps from "../decisions/decisions-ops.ts";
 import type { CodeActions } from "@githost/engine/contract";
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -341,7 +344,6 @@ async function mergePull(
     return refused(405, "not-mergeable", "the base branch doesn't exist");
   const paths = await pathsRefusal(access, as.paths, pre, borrowed);
   if (paths !== null) return paths;
-
   const repo = context.entity;
   const held = await context.ports.tenant.reserve(repo.tenantId, {
     repoId: repo.repoId,
@@ -408,6 +410,21 @@ const packOf = (
   bytes: pack.bytes,
 });
 
+/**
+ * A squash's `sessions`: the pull's stored sessions (push option, API; ≤20), which the engine
+ * writes into the squash commit's message as `Agent-Session:` trailers (provenance.md, "Merges
+ * carry sessions"). A merge commit keeps the originals, and a rebase copies each one's session.
+ */
+function squashSessions(
+  sql: SqlStorage,
+  number: number,
+  method: Pulls.MergeMethod,
+): { sessions?: readonly string[] } {
+  if (method !== "squash") return {};
+  const sessions = PullsSql.selectSessions(sql, number).map((s) => s.sessionId);
+  return sessions.length === 0 ? {} : { sessions };
+}
+
 /** The engine's merge of the head into the base tip, its pack written under `key`. */
 async function engineMerge(
   access: Repo.ContextAccess,
@@ -454,6 +471,7 @@ async function engineMerge(
         : { author: identityOf(authorLogin, author, host) }),
       // The host's clock (the ref log's and events'), not the engine machine's.
       now: Math.floor(Date.now() / 1000),
+      ...squashSessions(context.sql, number, req.method),
       // The push hooks' change lists for the base moving to the merge, in the same call.
       hooks: {
         ref: baseRef,
@@ -784,6 +802,7 @@ async function queueGroup(
       message: ask.message,
       ...committer,
       now: Math.floor(Date.now() / 1000),
+      ...squashSessions(context.sql, ask.number, ask.method),
       hooks: {
         ref: baseRef,
         ...(spec === null

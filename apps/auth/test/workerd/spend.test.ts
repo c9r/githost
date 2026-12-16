@@ -164,7 +164,39 @@ function inAgent<R>(
   );
 }
 
-/** What an Inbox fake was delivered. */
+/** Run `id`'s queued messages of `types` now, and what they queue, until none is left. */
+async function runs(id: number, ...types: readonly string[]): Promise<void> {
+  const stub = env.AccountDomain.getByName(
+    Account.objectName({ accountId: id }),
+  );
+  for (let i = 0; i < 20; i++) {
+    const left = await runInDurableObject(stub, async (_instance, state) => {
+      const { sql } = state.storage;
+      if (
+        sql
+          .exec<{ n: number }>(
+            "SELECT count(*) AS n FROM sqlite_master WHERE name = 'actor_queue'",
+          )
+          .one().n === 0
+      )
+        return 0;
+      const due = sql
+        .exec(
+          "UPDATE actor_queue SET scheduled = 0 WHERE type IN (" +
+            types.map(() => "?").join(", ") +
+            ") RETURNING messageId",
+          ...types,
+        )
+        .toArray().length;
+      if (due > 0) await state.storage.setAlarm(Date.now());
+      return due;
+    });
+    if (left === 0) return;
+    await runDurableObjectAlarm(stub);
+  }
+  throw new Error("it never settles");
+}
+
 /** What `id` is to be told of its budget, told. */
 const told = (id: number): Promise<void> => runs(id, "budget/tell");
 
@@ -248,6 +280,7 @@ const retires = async (id: number): Promise<void> => {
 };
 
 async function deliveries(id: number): Promise<unknown[]> {
+  await told(id);
   // As an Inbox takes them: one told twice, by its event, is heard once.
   const heard = new Map<unknown, unknown>();
   for (const { path, body } of await sentTo(
@@ -2150,7 +2183,7 @@ describe("each route's calls, within its row", () => {
       ).rejects.toMatchObject({ status: 403 });
   });
 
-  it("POST /budget/fund: a chain member no longer a member, then an administrator's check, and the resumed agent's delivery", async () => {
+  it("POST /budget/fund: a chain member no longer a member, then an administrator's check; the delivery waits on the queue", async () => {
     await world();
     // The worst its guard asks: the chain's membership (1), then the administrator's check (1).
     await setChain("agent", ["admin", "person"]);
@@ -2164,7 +2197,6 @@ describe("each route's calls, within its row", () => {
     expect(calls).toEqual([
       "t" + String(ACCOUNTS.person),
       Account.objectName({ accountId: ACCOUNTS.admin }),
-      "i" + String(ACCOUNTS.agent),
     ]);
     // Beside asking the budget above, which this one has none of (below).
     expect(calls.length).toBeLessThanOrEqual(ceiling("POST /budget/fund"));
@@ -2205,5 +2237,69 @@ describe("each route's calls, within its row", () => {
     expect(budget.length).toBeLessThanOrEqual(ceiling("GET /budget"));
     expect(goals).toEqual(["t" + String(ACCOUNTS.person)]);
     expect(goals.length).toBeLessThanOrEqual(ceiling("GET /usage/goals"));
+  });
+});
+
+describe("a funding named by its Idempotency-Key", () => {
+  const budgetOf = async (id: number): Promise<number | null> =>
+    (await stateOf(id)).budget;
+
+  it("a person's, asked again, applies once and answers as the first did; another amount under it is 422", async () => {
+    await world();
+    await funded(1_000_000);
+    const fund = async (amount: number, key: string) =>
+      await call(ACCOUNTS.agent, await seal("person"), "POST", "/budget/fund", {
+        amount,
+        key,
+      });
+    const first = await fund(500_000, "retry-1");
+    expect(first.status).toBe(200);
+    const again = await fund(500_000, "retry-1");
+    expect(again.status).toBe(200);
+    expect(again.body).toEqual({ ...(first.body as object), replayed: true });
+    expect(await budgetOf(ACCOUNTS.agent)).toBe(1_500_000);
+    expect((await fund(700_000, "retry-1")).status).toBe(422);
+    expect(await budgetOf(ACCOUNTS.agent)).toBe(1_500_000);
+    // Another key is another funding.
+    expect((await fund(500_000, "retry-2")).status).toBe(200);
+    expect(await budgetOf(ACCOUNTS.agent)).toBe(2_000_000);
+    expect(
+      (
+        await call(
+          ACCOUNTS.agent,
+          await seal("person"),
+          "POST",
+          "/budget/fund",
+          {
+            amount: 1,
+            key: "not a key",
+          },
+        )
+      ).status,
+    ).toBe(422);
+  });
+
+  it("an agent's allotment, asked again, neither allots nor funds twice", async () => {
+    await world();
+    await funded(5_000_000);
+    const childId = ACCOUNTS.agent + 103;
+    await child(childId, ACCOUNTS.agent);
+    const give = async (amount: number) =>
+      await call(
+        ACCOUNTS.agent,
+        await seal("agent"),
+        "PUT",
+        "/budget/children/" + String(childId),
+        { amount, key: "allot-1" },
+      );
+    const first = await give(1_000_000);
+    expect(first.status).toBe(200);
+    const childBudget = await budgetOf(childId);
+    const again = await give(1_000_000);
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({ child: { replayed: true } });
+    expect(await budgetOf(childId)).toBe(childBudget);
+    expect((await stateOf(ACCOUNTS.agent)).allotted).toBe(1_000_000);
+    expect((await give(2_000_000)).status).toBe(422);
   });
 });

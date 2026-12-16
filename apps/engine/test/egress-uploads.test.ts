@@ -89,6 +89,43 @@ before(async () => {
           ],
         },
       },
+      {
+        // The egress as each kind of Container reaches it: through EngineEgress with the props its
+        // object starts it with (engine-domain.ts egressProps). `x-via` picks which.
+        config: {
+          name: "via",
+          compatibilityDate: built.config.compatibilityDate,
+          env: {
+            READER: {
+              type: "worker",
+              worker: built.config.name,
+              exportName: "EngineEgress",
+              props: { reader: true },
+            },
+            WRITER: {
+              type: "worker",
+              worker: built.config.name,
+              exportName: "EngineEgress",
+              props: { repo: REPO },
+            },
+          },
+          manifest: {
+            mainModule: "via.js",
+            modules: {
+              "via.js": {
+                type: "esm",
+                contents: `export default {
+                  fetch(req, env) {
+                    const via = req.headers.get("x-via");
+                    const to = via === "reader" ? env.READER : via === "writer" ? env.WRITER : undefined;
+                    return to === undefined ? new Response("no via", { status: 400 }) : to.fetch(req);
+                  },
+                };`,
+              },
+            },
+          },
+        },
+      },
     ],
     cf: false,
     enableDevRegistry: false,
@@ -191,6 +228,88 @@ async function token(): Promise<string> {
   assert.ok(e !== undefined);
   return e.token;
 }
+
+/** One request through EngineEgress as a reader's (`reader: true`) or a writer's Container makes it. */
+async function via(
+  kind: "reader" | "writer",
+  token: string,
+  method: string,
+  path: string,
+  more: { body?: string | undefined; grant?: string | undefined } = {},
+): Promise<number> {
+  const worker = await mf.getWorker("via");
+  const res = await worker.fetch(`http://gateway.internal${path}`, {
+    method,
+    headers: {
+      "x-via": kind,
+      "x-githost-egress": token,
+      ...(more.grant === undefined ? {} : { "x-githost-grant": more.grant }),
+      ...(more.body === undefined
+        ? {}
+        : { "content-length": String(Buffer.byteLength(more.body)) }),
+    },
+    body: more.body ?? null,
+  });
+  await res.arrayBuffer();
+  return res.status;
+}
+
+void describe("a reader's egress (design/engine-reads.md §8)", () => {
+  void it("reads under its token's repository and a granted prefix; never another's, never a write", async () => {
+    const writer = await token();
+    const key = newKey();
+    assert.equal((await call(writer, "PUT", key, "0123456789")).status, 201);
+    // The reader's token is a fetch's: no lasting writes, and r6 read by a grant.
+    const e = await mintEgress(secrets, REPO, ["r6"], false);
+    assert.ok(e !== undefined);
+    const t = e.token;
+    assert.equal(await via("reader", t, "GET", `/internal/packs/${key}`), 200);
+    assert.equal(
+      await via(
+        "reader",
+        t,
+        "GET",
+        "/internal/packs/r7/1700000000000-0000-x.pack",
+      ),
+      403,
+      "a prefix the token doesn't name",
+    );
+    assert.equal(
+      await via(
+        "reader",
+        t,
+        "GET",
+        "/internal/packs/r6/1700000000000-0000-x.pack",
+        {
+          grant: e.grants.get("r6"),
+        },
+      ),
+      404,
+      "a granted prefix reaches R2 (nothing there)",
+    );
+    // Writes refused even under a token that may write (`p`), since the props say reader.
+    const strong = await mintEgress(secrets, REPO, [], true);
+    assert.ok(strong !== undefined);
+    for (const [method, path, body] of [
+      ["PUT", `/internal/packs/${newKey()}`, "x"],
+      ["POST", `/internal/packs/${newKey()}/uploads`, undefined],
+      ["PUT", `/internal/packs/tmp/${REPO}/fetch-1.pack`, "x"],
+      ["DELETE", `/internal/packs/${key}`, undefined],
+    ] as const)
+      assert.equal(
+        await via("reader", strong.token, method, path, { body }),
+        403,
+        `${method} ${path}`,
+      );
+    // The same token through a writer's props writes: it's `reader: true` that makes the difference.
+    assert.equal(
+      await via("writer", strong.token, "PUT", `/internal/packs/${newKey()}`, {
+        body: "x",
+      }),
+      201,
+    );
+  });
+});
 
 void describe("egress pack reads", () => {
   void it("reads a pack's ranges and its index, and deletes the two together", async () => {

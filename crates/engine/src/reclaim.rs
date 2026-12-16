@@ -154,6 +154,11 @@ struct RewriteReq {
     /// written only when there are some, and only with `visible`.
     #[serde(default)]
     kept: Option<String>,
+    /// Key for a pack of what kept roots (past `visible`) that moved since the rewrite newly reach
+    /// and only `pack` holds (`collect`), listed hidden as `kept` is: written only then, and only
+    /// with `visible`. Without it, a collect that finds some fails rather than list them for clones.
+    #[serde(default)]
+    extra_kept: Option<String>,
     #[serde(flatten)]
     split: Split,
     /// Wait for the job to end, however long, rather than START_WAIT: a caller that holds its call
@@ -378,6 +383,9 @@ struct Extra {
     key: String,
     objects: u32,
     bytes: u64,
+    /// Listed hidden: what only kept roots reach (`extra_kept`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    hidden: bool,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -412,6 +420,11 @@ pub(crate) fn rewrite(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<Option<serde_js
         && (!fresh(k) || *k == r.key || *k == r.extra || r.split.visible.is_none())
     {
         return Err("invalid rewrite request: its kept key".into());
+    }
+    if let Some(k) = &r.extra_kept
+        && (!fresh(k) || *k == r.key || *k == r.extra || r.kept.as_ref() == Some(k) || r.split.visible.is_none())
+    {
+        return Err("invalid rewrite request: its extra_kept key".into());
     }
     let base = job(cfg, repo, &r.key);
     let Some(running) = Running::take(&base) else {
@@ -467,6 +480,7 @@ fn run(cfg: &Cfg, repo: &str, r: &RewriteReq, base: &Path) -> Res<()> {
     let t = std::time::Instant::now();
     let mut filled = Filled::default();
     let _using = ensure_packs_counted(cfg, repo, &r.packs, &mut filled)?;
+    crate::verify_filled(cfg, repo, &r.packs)?;
     let db = odb(cfg, repo)?;
     let at = std::time::Instant::now();
     let split = r.kept.as_ref().and(r.split.visible);
@@ -485,7 +499,7 @@ fn run(cfg: &Cfg, repo: &str, r: &RewriteReq, base: &Path) -> Res<()> {
         (Some(k), Some(_)) if !apart.is_empty() => {
             let counts = count(&db, apart.clone(), AsIs)?;
             let (o, bytes, _) = store_counts(cfg, repo, k, &db, counts)?;
-            Some(Some(Extra { key: k.clone(), objects: o.index.num_objects, bytes }))
+            Some(Some(Extra { key: k.clone(), objects: o.index.num_objects, bytes, hidden: false }))
         }
         (Some(_), Some(_)) => Some(None),
         _ => None,
@@ -523,35 +537,62 @@ fn collect(cfg: &Cfg, repo: &str, r: &RewriteReq, base: &Path) -> Res<serde_json
         return Err("invalid rewrite request: another pack's job has this key".into());
     }
     let walked: HashSet<&str> = rec.roots.iter().map(String::as_str).collect();
-    let moved: Vec<String> = r.roots.iter().filter(|x| !walked.contains(x.as_str())).cloned().collect();
-    if !moved.is_empty() {
+    // The roots past `visible` only keep what they reach: what they newly reach goes apart, hidden.
+    let visible = r.split.visible.map_or(r.roots.len(), |v| v.min(r.roots.len()));
+    let moved = |from: usize, to: usize| -> Vec<String> { r.roots[from..to].iter().filter(|x| !walked.contains(x.as_str())).cloned().collect() };
+    let (moved_shown, moved_kept) = (moved(0, visible), moved(visible, r.roots.len()));
+    if !moved_shown.is_empty() || !moved_kept.is_empty() {
         let t = std::time::Instant::now();
         let mut reach: HashSet<ObjectId> = std::fs::read(with_ext(base, "reach"))?.as_chunks::<20>().0.iter().map(|c| ObjectId::from_bytes_or_panic(c)).collect();
-        let _using = ensure_packs(cfg, repo, &r.packs)?;
-        let db = odb(cfg, repo)?;
-        let added = beyond(&db, &parse_oids(&moved), &reach)?;
+        // Exactly the listed packs, never what else this engine's cache holds (an old pick, a
+        // collected pack): an object only such a pack holds is missing here, and the collect fails
+        // rather than answer for it. The view lives as long as the walk and the copy.
+        let view = crate::View::of(cfg, repo, &r.packs)?;
+        crate::verify_filled(cfg, repo, &r.packs)?;
+        let db = view.odb()?;
+        // A moved root that isn't stored is skipped, as `beyond` does: a ref at a missing object is
+        // a fault the check reports, and one shouldn't stall reclaim. Said here, so it's seen.
+        let unstored: Vec<&String> = moved_shown.iter().chain(&moved_kept).filter(|x| ObjectId::from_hex(x.as_bytes()).map_or(true, |id| !gix::objs::Exists::exists(&db, &id))).collect();
+        if !unstored.is_empty() {
+            eprintln!("rewrite {repo}: {} moved roots aren't stored in the listed packs, skipped: {:?}", unstored.len(), unstored.iter().take(5).collect::<Vec<_>>());
+        }
+        let shown = beyond(&db, &parse_oids(&moved_shown), &reach)?;
+        reach.extend(shown.iter().copied());
+        let kept = beyond(&db, &parse_oids(&moved_kept), &reach)?;
+        reach.extend(kept.iter().copied());
         let packs = listed(cfg, repo, &r.packs, &r.split.hidden)?;
         let i = r.packs.iter().position(|k| *k == r.pack).ok_or("the pack isn't listed")?;
-        let only_there = |id: &ObjectId| {
-            packs[i].index.lookup(id).is_some() && !packs.iter().enumerate().any(|(j, p)| j != i && p.index.lookup(id).is_some())
+        // Held by another listed pack, as a clone sees it: for what a visible root reaches, a hidden
+        // pack holds nothing (as `held_older`); for what only kept roots reach, any pack does.
+        let elsewhere = |id: &ObjectId, by_shown: bool| {
+            packs.iter().enumerate().any(|(j, p)| j != i && (!by_shown || packs[i].hidden || !p.hidden) && p.index.lookup(id).is_some())
         };
-        let lost: Vec<ObjectId> = added.iter().filter(|id| only_there(id)).copied().collect();
-        let n = lost.len();
-        if !lost.is_empty() {
-            let counts = count(&db, lost, AsIs)?;
+        let lost = |set: &HashSet<ObjectId>, by_shown: bool| -> Vec<ObjectId> {
+            set.iter().filter(|id| packs[i].index.lookup(id).is_some() && !elsewhere(id, by_shown)).copied().collect()
+        };
+        let (lost_shown, lost_kept) = (lost(&shown, true), lost(&kept, false));
+        let (n, m) = (lost_shown.len(), lost_kept.len());
+        if !lost_shown.is_empty() {
+            let counts = count(&db, lost_shown, AsIs)?;
             let (o, bytes, _) = store_counts(cfg, repo, &r.extra, &db, counts)?;
-            rec.extras.push(Extra { key: r.extra.clone(), objects: o.index.num_objects, bytes });
+            rec.extras.push(Extra { key: r.extra.clone(), objects: o.index.num_objects, bytes, hidden: false });
         }
-        reach.extend(added.iter().copied());
+        if !lost_kept.is_empty() {
+            let k = r.extra_kept.as_ref().ok_or("kept roots that moved reach objects only the rewritten pack holds, and the request has no extra_kept key")?;
+            let counts = count(&db, lost_kept, AsIs)?;
+            let (o, bytes, _) = store_counts(cfg, repo, k, &db, counts)?;
+            rec.extras.push(Extra { key: k.clone(), objects: o.index.num_objects, bytes, hidden: true });
+        }
         write_whole(&with_ext(base, "reach"), &reach.iter().flat_map(|id| id.as_bytes().to_vec()).collect::<Vec<u8>>())?;
         rec.roots = r.roots.clone();
         write_whole(&with_ext(base, "json"), &serde_json::to_vec(&rec)?)?;
         eprintln!(
-            "rewrite {repo}: {} roots moved, reaching {} objects beyond the rewrite's, {n} of them only in {}{}, in {:?}",
-            moved.len(),
-            added.len(),
+            "rewrite {repo}: {} roots moved ({} kept), reaching {} objects beyond the rewrite's ({} only from kept roots), {n} + {m} of them only in {}, in {:?}",
+            moved_shown.len() + moved_kept.len(),
+            moved_kept.len(),
+            shown.len() + kept.len(),
+            kept.len(),
             r.pack,
-            if n > 0 { format!(", copied to {}", r.extra) } else { String::new() },
             t.elapsed()
         );
     }
@@ -1109,6 +1150,83 @@ pub(crate) mod tests {
         let f = serde_json::json!({"keys": [k("old")], "packs": [k("out"), k("pushed"), k("x3")]});
         forget(&cfg, repo, &serde_json::to_vec(&f).unwrap()).unwrap();
         assert!(!with_ext(&base, "json").exists() && !with_ext(&base, "reach").exists(), "the job's files go with its pack");
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// rev-eng on githost#28: a collect answers for exactly the listed packs, as a clone sees them.
+    /// A moved root reaching an object only an unlisted cached pack holds fails it; what a visible
+    /// root newly reaches that the pick and a hidden pack hold is copied (a clone isn't given the
+    /// hidden one); and what only a kept root newly reaches goes into a hidden extra, never one a
+    /// clone is given.
+    #[test]
+    fn a_collect_answers_for_the_listed_packs_as_a_clone_sees_them() {
+        let root = std::env::temp_dir().join(format!("rewrite-collect-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let (url, _seen) = crate::upload_tests::gateway();
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        git(&src, &["init", "-q", "--bare"], "");
+        let blob = |s: &str| git(&src, &["hash-object", "-w", "--stdin"], s);
+        let kept = blob("kept\n");
+        let tree_a = git(&src, &["mktree"], &format!("100644 blob {kept}\tkept\n"));
+        let a = git(&src, &["commit-tree", &tree_a, "-m", "a"], "");
+        // Deleted before the rewrite: the old pack holds it, and a hidden pack does too.
+        let secret = blob("secret\n");
+        let tree_b = git(&src, &["mktree"], &format!("100644 blob {kept}\tkept\n100644 blob {secret}\tsecret\n"));
+        let b = git(&src, &["commit-tree", &tree_b, "-p", &a, "-m", "b"], "");
+        let (repo, k) = ("r", |n: &str| format!("r/{n}.pack"));
+        pack(&cfg, repo, &src, &k("old"), &[&a, &tree_a, &kept, &b, &tree_b, &secret]);
+        pack(&cfg, repo, &src, &k("hid"), &[&b, &tree_b, &secret]);
+        let ids = |set: &[&str]| -> Vec<ObjectId> { set.iter().map(|i| ObjectId::from_hex(i.as_bytes()).unwrap()).collect() };
+        let in_pack = |key: &str, set: &[&str]| {
+            let name = std::fs::read_to_string(marker(&cfg, repo, &k(key))).unwrap();
+            let idx = gix_pack::index::File::at(objects_dir(&cfg, repo).join(format!("pack/pack-{}.idx", name.trim())), gix::hash::Kind::Sha1).unwrap();
+            ids(set).iter().all(|id| idx.lookup(id).is_some())
+        };
+
+        // A branch is made at b, a visible root: the hidden pack holds b's objects, but no clone is
+        // given it, so they're copied into the visible extra.
+        let req = |key: &str, roots: &[&str], visible: usize, extra: &str, extra_kept: Option<&str>| {
+            let mut v = serde_json::json!({"packs": [k("old"), k("hid")], "hidden": [k("hid")], "pack": k("old"), "roots": roots, "visible": visible, "key": k(key), "extra": k(extra), "kept": k(&format!("{key}-kept"))});
+            if let Some(x) = extra_kept {
+                v["extra_kept"] = serde_json::json!(k(x));
+            }
+            v
+        };
+        answer(&cfg, repo, &req("o1", &[&a], 1, "x0", None));
+        let out = answer(&cfg, repo, &req("o1", &[&a, &b], 2, "x1", Some("xk1")));
+        assert_eq!(out["extras"], serde_json::json!([{"key": k("x1"), "objects": 3, "bytes": out["extras"][0]["bytes"]}]), "visible, not hidden: {out}");
+        assert!(in_pack("x1", &[&b, &tree_b, &secret]));
+
+        // A kept tip is restored to b, past `visible`: what it newly reaches goes apart, hidden. The
+        // hidden pack holding it counts for a kept root, so only what the old pack alone held would
+        // be copied; here the hidden pack isn't listed, so all of it is.
+        let only_old = |key: &str, roots: &[&str], extra: &str, extra_kept: Option<&str>| {
+            let mut v = serde_json::json!({"packs": [k("old")], "pack": k("old"), "roots": roots, "visible": 1, "key": k(key), "extra": k(extra), "kept": k(&format!("{key}-kept"))});
+            if let Some(x) = extra_kept {
+                v["extra_kept"] = serde_json::json!(k(x));
+            }
+            v
+        };
+        answer(&cfg, repo, &only_old("o2", &[&a], "x2", None));
+        let body = serde_json::to_vec(&only_old("o2", &[&a, &b], "x3", None)).unwrap();
+        let refused = rewrite(&cfg, repo, &body).err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(refused.contains("no extra_kept key"), "without a hidden key it fails, never lists them for clones: {refused}");
+        let out = answer(&cfg, repo, &only_old("o2", &[&a, &b], "x3", Some("xk3")));
+        assert_eq!(out["extras"], serde_json::json!([{"key": k("xk3"), "objects": 3, "bytes": out["extras"][0]["bytes"], "hidden": true}]), "{out}");
+        assert!(in_pack("xk3", &[&b, &tree_b, &secret]));
+
+        // A push whose commit is listed, but whose tree only a pack this engine has cached and repo
+        // doesn't list holds: missing, so the collect fails rather than answer for it.
+        let lone = blob("lone\n");
+        let tree_d = git(&src, &["mktree"], &format!("100644 blob {lone}\tlone\n"));
+        let d = git(&src, &["commit-tree", &tree_d, "-p", &a, "-m", "d"], "");
+        pack(&cfg, repo, &src, &k("pushed"), &[&d]);
+        pack(&cfg, repo, &src, &k("unlisted"), &[&tree_d, &lone]);
+        let push = serde_json::json!({"packs": [k("old"), k("pushed")], "pack": k("old"), "roots": [&a, &d], "key": k("o2"), "extra": k("x4"), "kept": k("o2-kept"), "visible": 2, "extra_kept": k("xk4")});
+        let failed = rewrite(&cfg, repo, &serde_json::to_vec(&push).unwrap()).err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(failed.contains("missing object"), "{failed}");
         std::fs::remove_dir_all(root).ok();
     }
 }

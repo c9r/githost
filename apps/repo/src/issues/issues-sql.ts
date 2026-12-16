@@ -778,6 +778,18 @@ function selectHeldType(
   return r === undefined ? undefined : fromHeldType(r);
 }
 
+/** The held types that can be set (enabled), oldest first: the issue page's picker. */
+function selectHeldTypes(sql: SqlStorage): Issues.TypeVal[] {
+  return sql
+    .exec<HeldTypeRow>(
+      "SELECT " +
+        HELD_TYPE_COLUMNS +
+        " FROM issue_types_held WHERE is_enabled = 1 ORDER BY type_id",
+    )
+    .toArray()
+    .map(fromHeldType);
+}
+
 /** Set an issue's type (null: none). Leaves version and updated_at to the caller's update. */
 function setType(sql: SqlStorage, number: number, typeId: number | null): void {
   sql
@@ -2973,6 +2985,7 @@ export {
   anyTyped,
   holdTypes,
   selectHeldType,
+  selectHeldTypes,
   setType,
   selectAncestry,
   selectSubDepth,
