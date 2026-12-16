@@ -967,7 +967,13 @@ describe("making another branch the default", () => {
 describe("an event's name", () => {
   it("is accepted for every event, and every action of one", async () => {
     const every: Register = (on) => {
-      for (const e of EVENTS) on(e, { name: e }, () => {});
+      // A schedule says when, and nothing else does.
+      for (const e of EVENTS)
+        on(
+          e,
+          e === "schedule" ? { name: e, every: "day" } : { name: e },
+          () => {},
+        );
     };
     const got = checkRegistered(
       await sandboxRuntime(EVENTS).register({ register: every }),

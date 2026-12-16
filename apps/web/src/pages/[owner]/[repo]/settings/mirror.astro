@@ -1,0 +1,168 @@
+---
+// Repository settings, Mirror: githost pushing this repository's default branch and v* tags on to another
+// host, such as GitHub, with one of its saved keys. Where it pushes, whose key it uses (only they can change
+// where it goes) and the last push. Its administrators see it (members:admin).
+import { HttpError } from "@githost/lib/http-error";
+import Button from "../../../../components/Button.astro";
+import Confirm from "../../../../components/Confirm.astro";
+import ErrorState from "../../../../components/ErrorState.astro";
+import Flash from "../../../../components/Flash.astro";
+import Icon from "../../../../components/Icon.astro";
+import PageHeader from "../../../../components/PageHeader.astro";
+import Time from "../../../../components/Time.astro";
+import KeyWhy from "../../../../components/keys/KeyWhy.astro";
+import Layout from "../../../../layouts/Layout.astro";
+import SettingsLayout from "../../../../layouts/SettingsLayout.astro";
+import { viewerCan } from "../../../../lib/can";
+import { formText } from "../../../../lib/form";
+import { accountPath, commitPath, repoParam, repoPath, repoSettingsPath } from "../../../../lib/format";
+import { keysList } from "../../../../lib/repo/keys";
+import { pushMirror, readMirror, removeMirror, setMirror } from "../../../../lib/repo/mirror";
+import { repoPage } from "../../../../lib/repo/page";
+
+const { services } = Astro.locals;
+const found = await repoPage(Astro, repoParam(Astro.params));
+if (found instanceof Response) return found;
+const name = found.detail.name;
+const shut = !viewerCan(found.detail, "members:admin");
+if (shut) Astro.response.status = 403;
+const here = repoSettingsPath(name, "mirror");
+const isPublic = found.detail.visibility === "public";
+
+let remote = "";
+let keyName = "";
+let why: { remote?: string; key?: string; form?: string } = {};
+/** Repo's words for a field ("key: the name of …") as a sentence. */
+const sentence = (m: string) => {
+  const t = m.replace(/^\w+: /, "").replace(/\.$/, "");
+  return t.charAt(0).toUpperCase() + t.slice(1) + ".";
+};
+
+if (Astro.request.method === "POST" && !shut) {
+  const form = await Astro.request.formData();
+  const action = formText(form, "action");
+  if (action === "remove") {
+    try {
+      await removeMirror(services, found);
+    } catch (e) {
+      if (!(e instanceof HttpError) || e.status !== 404) throw e;
+    }
+    return Astro.redirect(`${here}?did=removed`, 303);
+  }
+  if (action === "push") {
+    await pushMirror(services, found);
+    return Astro.redirect(`${here}?did=pushing`, 303);
+  }
+  if (action === "set") {
+    remote = formText(form, "remote").trim().replace(/^https:\/\//, "").replace(/\.git$/, "");
+    keyName = formText(form, "key").trim();
+    if (remote === "") why.remote = "Say where it pushes, such as github.com/owner/name.";
+    else if (keyName === "") why.key = "Choose the key it pushes with.";
+    else {
+      try {
+        await setMirror(services, found, { remote, key: keyName });
+        return Astro.redirect(`${here}?did=set`, 303);
+      } catch (e) {
+        if (!(e instanceof HttpError) || e.status >= 500) throw e;
+        why =
+          e.type === "key-not-given" ? { key: sentence(e.message) }
+          : e.type === "validation" && /^key/.test(e.message) ? { key: sentence(e.message) }
+          : e.type === "validation" ? { remote: sentence(e.message) }
+          : e.type === "sign-in-needed" ? { form: "This token can’t set up a mirror: it wasn’t made by you while signed in. Sign in yourself." }
+          : { form: sentence(e.message) };
+      }
+    }
+    Astro.response.status = 422;
+  }
+}
+
+const mirror = shut ? null : await readMirror(services, found);
+// Choosing a key: this repository's saved keys by name (Repo says which are given to the mirror).
+const keys = !shut && mirror === null && isPublic ? (await keysList(services, found)).keys : [];
+const did = Astro.request.method === "POST" ? null : Astro.url.searchParams.get("did");
+const removing = Astro.url.searchParams.get("confirm") === "remove";
+const short = (sha: string) => sha.slice(0, 7);
+const who = (login: string | undefined, viewer: boolean) => (viewer ? "you" : (login ?? "someone who’s gone"));
+const reached = mirror === null ? "" : mirror.refs.map((r) => r.replace(/^refs\/heads\//, "").replace(/^refs\/tags\/v\*$/, "tags named v…")).join(" and ");
+---
+{shut ? (
+  <Layout title={`Mirror · ${name}`} repo={{ name, tab: "settings", detail: found.detail, openPulls: found.openPulls }}>
+    <ErrorState status={403} title="Not yours to see" icon="repo">
+      <p>Only {name}’s administrators can see its mirror.</p>
+      <Button slot="actions" href={repoPath(name)}>Back to {name}</Button>
+    </ErrorState>
+  </Layout>
+) : (
+  <SettingsLayout title="Mirror" repo={{ name, detail: found.detail, openPulls: found.openPulls }} current="mirror">
+    <PageHeader title="Mirror">
+      <Fragment slot="description">githost pushes {name} on to another host, such as GitHub, after every push here, with one of its saved keys.</Fragment>
+    </PageHeader>
+    <div class="stack-lg">
+      {did === "set" && <Flash variant="success" title="Mirrored." focus>It pushes there now, and after every push here.</Flash>}
+      {did === "pushing" && <Flash variant="success" title="Pushing." focus>It’s on its way. This page shows how it went.</Flash>}
+      {did === "removed" && <Flash variant="success" title="Stopped." focus>Nothing more is pushed there. What’s there already stays.</Flash>}
+
+      {mirror === null ? (
+        !isPublic ? (
+          <div class="set-sheet"><p class="set-empty">A mirror publishes {name}, so it has to be public first. <a href={repoSettingsPath(name)}>General settings</a></p></div>
+        ) : (
+          <form method="post" action={here} class="set-sheet mi-form">
+            <div class="set-body">
+              <div class="field">
+                <label for="mi-remote">Where it pushes</label>
+                <input id="mi-remote" name="remote" type="text" class="mono" required autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="github.com/owner/name" value={remote} aria-describedby={why.remote === undefined ? "mi-remote-hint" : "mi-remote-why mi-remote-hint"} aria-invalid={why.remote === undefined ? undefined : "true"} {...(why.remote !== undefined ? { "data-focus-on-load": "" } : {})} />
+                <KeyWhy id="mi-remote-why" why={why.remote} />
+                <span class="hint" id="mi-remote-hint">A repository there, by its host and path. It gets {name}’s default branch and its tags named v…, and never a forced push.</span>
+              </div>
+              <div class="field">
+                <label for="mi-key">The key it pushes with</label>
+                {keys.length === 0 ? (
+                  <p class="key-plain" id="mi-key">{name} has no saved keys yet. <a href={`${repoSettingsPath(name, "keys")}/new`}>Save one</a> for that host, and give it to the mirror.</p>
+                ) : (
+                  <select id="mi-key" name="key" required aria-describedby={why.key === undefined ? "mi-key-hint" : "mi-key-why mi-key-hint"} aria-invalid={why.key === undefined ? undefined : "true"} {...(why.key !== undefined ? { "data-focus-on-load": "" } : {})}>
+                    {keys.map((k) => <option value={k.name} selected={k.name === keyName}>{k.name}</option>)}
+                  </select>
+                )}
+                <KeyWhy id="mi-key-why" why={why.key} />
+                <span class="hint" id="mi-key-hint">One you’ve given to the mirror on its page, that goes to that host. It’s your key, so only you can change where the mirror pushes.</span>
+              </div>
+              <KeyWhy id="mi-form-why" why={why.form} />
+            </div>
+            <div class="set-foot"><Button type="submit" variant="primary" name="action" value="set">Mirror it</Button></div>
+          </form>
+        )
+      ) : (
+        <>
+          <section class="set-sec" aria-labelledby="mi-h">
+            <h2 id="mi-h">Where it pushes</h2>
+            <div class="set-sheet">
+              <div class="set-body">
+                <p class="mi-remote"><Icon name="repo" /> <code>{mirror.remote.host}/{mirror.remote.path}</code></p>
+                <p class="key-plain">{reached}, after every push here.</p>
+                <p class="key-plain">With {mirror.key.number === undefined ? <code>{mirror.key.name}</code> : <a href={`${repoSettingsPath(name, "keys")}/${String(mirror.key.number)}`}><code>{mirror.key.name}</code></a>}, {mirror.setByViewer ? "your key" : <>{mirror.setBy === undefined ? "the key of someone who’s gone" : <><a href={accountPath(mirror.setBy)}>{mirror.setBy}</a>’s key</>}</>}. {mirror.setByViewer ? "Only you can change where it pushes." : `Only ${who(mirror.setBy, false)} can change where it pushes.`}</p>
+                <p class="mi-facts">{mirror.pending ? <><Icon name="clock" /> A push is on its way.</> : mirror.lastPush === null ? "Not pushed yet." : mirror.lastPush.ok ? <>Pushed <Time at={mirror.lastPush.at} /> · {mirror.lastPush.sha === null ? "nothing new" : <a href={commitPath(name, mirror.lastPush.sha)}><code>{short(mirror.lastPush.sha)}</code></a>} · OK</> : <>Tried <Time at={mirror.lastPush.at} /> · didn’t go{mirror.lastPush.error !== null && <>: {mirror.lastPush.error}</>}</>}</p>
+              </div>
+              {!removing && (
+                <div class="set-foot">
+                  <form method="post" action={here}><Button type="submit" size="sm" name="action" value="push" disabled={mirror.pending}>Push now</Button></form>
+                  <Button size="sm" href={`${here}?confirm=remove#remove`}>Stop mirroring…</Button>
+                </div>
+              )}
+              {removing && (
+                <Confirm id="remove" title={`Stop mirroring to ${mirror.remote.host}/${mirror.remote.path}?`} action={here} value="remove" confirm="Stop mirroring" cancel={here}>
+                  Nothing more is pushed there. What’s there already stays. Setting it up again needs whoever gives the key to the mirror.
+                </Confirm>
+              )}
+            </div>
+          </section>
+        </>
+      )}
+    </div>
+  </SettingsLayout>
+)}
+<style>
+  .mi-remote { margin: 0; display: flex; align-items: center; gap: var(--space-2); font-weight: 600; overflow-wrap: anywhere; }
+  .mi-facts { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+  .key-plain { margin: 0; }
+  .set-foot form { display: contents; }
+</style>
