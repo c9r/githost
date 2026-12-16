@@ -15,14 +15,16 @@ import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
 import { recordedSession } from "../provenance/session.ts";
 import * as ReclaimOps from "../packs/reclaim-ops.ts";
+import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import { pusherOf } from "../repo/acting.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
 import * as SearchOps from "../search/search-ops.ts";
 import { can, decidingClaims } from "../repo/can.ts";
+import type { Answer as CanAnswer } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
-import { isRefName, keptName, ZERO_OID } from "./refs.ts";
+import { isEnded, isRefName, keptName, ZERO_OID } from "./refs.ts";
 import * as RefsSql from "./refs-sql.ts";
 import * as PushHooksActor from "../pushhooks/pushhooks-actor.ts";
 import * as OverlapOps from "../overlap/overlap-ops.ts";
@@ -37,11 +39,22 @@ const HEADS = "refs/heads/";
 const QUEUE_REFS = "refs/heads/gh-readonly-queue/";
 
 /**
+ * Whether `answer`'s caller may choose an empty repository's default branch by the first branch they
+ * make. Choosing one by hand is an administrator's (repo-ops.ts editRepo), so this is too, and not for
+ * one held to some branches or paths: theirs would become the branch the limit was there to guard.
+ */
+const mayChoose = (
+  answer: Pick<CanAnswer, "role" | "refs" | "paths">,
+): boolean =>
+  answer.role === "admin" && answer.refs.length === 0 && !answer.paths.limited;
+
+/**
  * The first branches of a repository with none choose its default branch, so someone bringing one whose
  * branch is `master` gets a working front page at once: the name it was made with when that came, else
- * main, then master, then the first the write names. Only then: a default branch can't be deleted, so a
- * repository that has one never comes back here. Inside the write's transaction, so of two first
- * pushes only one chooses.
+ * main, then master, then the first the write names. Never an agent's saved work, nor when a
+ * protection rule names the default it has: whoever wrote that has said which branch matters. Only
+ * then: a default branch can't be deleted, so a repository that has one never comes back here. Inside
+ * the write's transaction, so of two first pushes only one chooses.
  */
 function chooseDefault(
   access: Repo.ContextAccess,
@@ -52,12 +65,18 @@ function chooseDefault(
   const { context } = access;
   const made = results
     .filter(
-      (r) => r.ok && r.name.startsWith(HEADS) && !r.name.startsWith(QUEUE_REFS),
+      (r) =>
+        r.ok &&
+        r.name.startsWith(HEADS) &&
+        !r.name.startsWith(QUEUE_REFS) &&
+        !isEnded(r.name),
     )
     .map((r) => r.name.slice(HEADS.length));
   const was = context.entity.defaultBranch;
   const name = [was, "main", "master"].find((n) => made.includes(n)) ?? made[0];
   if (name === undefined || name === was) return;
+  const rules = ProtectionSql.list(context.sql).map(protectionSummary);
+  if (mostSpecific(HEADS + was, rules) !== null) return;
   const after = RepoSql.update(
     context.sql,
     context.entity,
@@ -69,17 +88,19 @@ function chooseDefault(
     context,
     {
       type: "repo.edited",
-      actor: write.by,
+      actor: Acts.actorOf(write.act),
       subject: { kind: "repo", id: String(after.repoId) },
       payload: {
         name: after.name,
         visibility: after.visibility,
         defaultBranch: after.defaultBranch,
+        defaultBranchFrom: was,
         renamedFrom: null,
         visibilityFrom: null,
       },
     },
     now,
+    { act: ActsSql.put(context.sql, write.act) },
   );
 }
 
@@ -96,7 +117,8 @@ function applyRefs(
   now: number,
   atomic: boolean,
 ): Refs.Result[] {
-  const first = !RefsSql.hasBranches(access.context.sql);
+  const first =
+    write.choosesDefault === true && !RefsSql.hasBranches(access.context.sql);
   const results = RefsSql.apply(
     access.context.sql,
     commands,
@@ -174,7 +196,7 @@ function applyRefs(
         access.context.sql,
         branch,
         { before: c.old, after: c.new, forced: c.forced !== false },
-        by === null ? null : { by: by.actor, chain: write.chain },
+        write.act,
       );
       if (c.new !== ZERO_OID)
         MergeQueueOps.pushedHead(
@@ -203,10 +225,70 @@ const notKept = (): never => {
   });
 };
 
+/** Whether the caller may write here: what decides who sees a tip that was taken back. */
+async function mayWrite(access: Repo.ContextAccess): Promise<boolean> {
+  try {
+    await can(access, "contents:write");
+    return true;
+  } catch (error) {
+    if (error instanceof HttpError && [401, 403, 404].includes(error.status))
+      return false;
+    throw error;
+  }
+}
+
+/**
+ * A page of the log without the ids that were taken back: those of updates a later deletion or
+ * forced update of the same ref came after, and what that one replaced. Every id before it, since
+ * which of them it undid takes a walk of history to say; but one a ref points at now, or a pull
+ * request shows, stays. Undefined when there's nothing to leave out.
+ */
+function withoutTakenBack(
+  sql: SqlStorage,
+  updates: readonly Repo.RefUpdate[],
+): Repo.RefUpdate[] | undefined {
+  const replaced = new Map<string, number>();
+  const shown = new Map<string, boolean>();
+  const of = (ref: string, oid: Repo.Oid | null): Repo.Oid | null => {
+    if (oid === null || oid === ZERO_OID) return oid;
+    const key = `${ref} ${oid}`;
+    let show = shown.get(key);
+    if (show === undefined) {
+      show = RefsSql.isTip(sql, ref, oid) || PullsSql.selectShows(sql, oid);
+      shown.set(key, show);
+    }
+    return show ? oid : null;
+  };
+  const items = updates.map((u) => {
+    let last = replaced.get(u.ref);
+    if (last === undefined) {
+      last = RefsSql.selectLastReplaced(sql, u.ref);
+      replaced.set(u.ref, last);
+    }
+    if (u.seq > last) return u;
+    const old = of(u.ref, u.old);
+    return {
+      ...u,
+      old,
+      new: u.seq < last ? of(u.ref, u.new) : u.new,
+      kept: u.kept && old !== null,
+    };
+  });
+  return items.some((u) => u.old === null || u.new === null)
+    ? items
+    : undefined;
+}
+
+/** Who can() let through, for the record: an administrator is always someone. */
+function actorOf(answer: CanAnswer): Repo.Actor | null {
+  const { accountId, ownerId } = answer.subject;
+  return accountId === null ? null : { accountId, ownerId };
+}
+
 /**
  * Remove kept tip `seq` for good, by an administrator of the repository: gone from the list now, and
  * reclaim is due now. Its commits are served by SHA until reclaim has rewritten the packs holding
- * them, and after that only if something else reaches them. `name` guards against another tip's seq.
+ * them, and after that only if something else reaches them. Who removed it is recorded. `name` guards against another tip's seq.
  */
 async function removeKept(
   access: Repo.ContextAccess,
@@ -214,13 +296,20 @@ async function removeKept(
   name: string | undefined,
   now: number,
 ): Promise<void> {
-  await can(access, "members:admin");
+  const by = actorOf(await can(access, "members:admin"));
   const { sql, storage } = access.context;
   storage.transactionSync(() => {
     const kept = RefsSql.selectKept(sql, seq);
     if (kept === undefined || (name !== undefined && keptName(kept) !== name))
       return notKept();
     RefsSql.deleteKept(sql, seq);
+    RefsSql.insertKeptRemoval(sql, {
+      ref: kept.ref,
+      replacedAt: kept.at,
+      tips: 1,
+      by,
+      at: now,
+    });
     ReclaimOps.askReclaim(sql, now);
   });
 }
@@ -230,9 +319,11 @@ async function removeAllKept(
   access: Repo.ContextAccess,
   now: number,
 ): Promise<number> {
-  await can(access, "members:admin");
+  const by = actorOf(await can(access, "members:admin"));
   const { sql, storage } = access.context;
-  return storage.transactionSync(() => RefsSql.askExpireKept(sql, now, now));
+  return storage.transactionSync(() =>
+    RefsSql.askExpireKept(sql, now, by, now),
+  );
 }
 
 /**
@@ -278,6 +369,20 @@ async function restoreKept(
       message: `${target} already exists: restore to a new ref, or to ${kept.ref}`,
     });
   if (current?.oid === kept.oid) return { ref: target, oid: kept.oid };
+  // A path-limited writer undoes nobody's changes, so it restores only to a new ref, and only what
+  // a branch or a tag has held here, as a push of a new branch there would be.
+  if (answer.paths.limited) {
+    const was = RefsSql.wasTip(context.sql, kept.peeled ?? kept.oid);
+    if (current !== undefined || !was.ok)
+      throw new HttpError({
+        status: 403,
+        type: "forbidden",
+        message:
+          current === undefined && !was.ok
+            ? was.why
+            : "your writes are limited to some paths, so restore this tip to a new ref",
+      });
+  }
   // Judged by the push hooks as a push of the kept tip would be (main's restore).
   const hooks = await judged(access, {
     ref: target,
@@ -285,8 +390,7 @@ async function restoreKept(
     new: kept.oid,
     admin: answer.role === "admin",
     hooksGranted: answer.paths.hooksGranted,
-    adminOnly:
-      "a restore checks no path grants: putting back a tip whose .githost/ differs is an admin's",
+    adminOnly: "putting back a tip whose .githost/ differs is an admin's",
   });
   const claims = decidingClaims(access.claims);
   const subject = answer.subject;
@@ -330,6 +434,7 @@ async function restoreKept(
         chain: subject.chain,
         countsAs: answer.countsAs,
         login: subject.login,
+        accepted: true,
       },
       now,
       true,
@@ -642,7 +747,10 @@ export {
   deleteMergedHead,
   deleteRef,
   recordPushed,
+  mayChoose,
+  mayWrite,
   removeAllKept,
   removeKept,
   restoreKept,
+  withoutTakenBack,
 };

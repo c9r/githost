@@ -145,10 +145,11 @@ export async function exportRestoreCheck({
   admin: string;
   manifest: Manifest;
   work: string;
-  /** A second, empty instance, claimed: its administrator's token is `admin` there. */
+  /** A second, empty instance, claimed: its administrator's token is `admin` there, and their session. */
   serveEmpty: () => Promise<{
     base: string;
     admin: string;
+    adminSession: string;
     stop: () => Promise<void>;
   }>;
 }): Promise<string[]> {
@@ -322,6 +323,7 @@ export async function exportRestoreCheck({
   const other = await serveEmpty();
   try {
     const o = client(other.base, other.admin);
+    const signedIn = client(other.base, other.adminSession);
     const r = await restoreAll(o, all);
     for (const f of r.failed)
       problems.push(`restore-all: ${JSON.stringify(f)}`);
@@ -419,7 +421,7 @@ export async function exportRestoreCheck({
       }
       let token: string;
       if (p.kind === "user") {
-        const { url } = await o.json<{ url: string }>(
+        const { url } = await signedIn.json<{ url: string }>(
           "POST",
           "/api/admin/signin/links",
           { body: { login: p.name } },

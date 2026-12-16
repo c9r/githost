@@ -452,10 +452,9 @@ describe("watches: ringing", () => {
         { ref: null, paths: ["**"] },
         T0,
       );
-      // main first: an empty repository's first branch is its default.
-      push(access, OTHER, MAIN, ZERO_OID, A, paths("y"));
       push(access, OTHER, "refs/heads/dev", ZERO_OID, B, paths("x"));
       push(access, OTHER, "refs/heads/other", ZERO_OID, B, paths("x"));
+      push(access, OTHER, MAIN, ZERO_OID, A, paths("y"));
       await ringAll(access);
       expect(rings(access, PERSON).map((d) => d.watch?.ref)).toEqual([
         "refs/heads/dev",

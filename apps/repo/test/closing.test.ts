@@ -222,9 +222,9 @@ describe("closes #n", () => {
         ],
         calls,
       );
-      move(access, PERSON, "refs/heads/main", ZERO, A);
       move(access, PERSON, "refs/heads/feature", ZERO, A);
       move(access, PERSON, "refs/heads/feature", A, B);
+      move(access, PERSON, "refs/heads/main", ZERO, A);
       move(access, PERSON, "refs/heads/main", A, C);
       await drain(access);
       const state = (n: number) => IssuesSql.selectRow(access.context.sql, n);
@@ -433,6 +433,66 @@ describe("closes #n", () => {
     ]);
     expect(out.kept).toBe(true);
     expect(out.dropped).toBe(true);
+  });
+
+  it("says which commit mentioned an issue it didn't close, once, and not on the pull request it merged", async () => {
+    const out = await withCollab(async (plain) => {
+      const named = issue(plain, "Named");
+      const closed = issue(plain, "Closed");
+      const pull = PullsOps.openPull(
+        plain,
+        acting(PERSON, "write"),
+        {
+          create: {
+            title: "Fix it",
+            head: { ref: "fix", oid: D, repoId: 1001 },
+            base: { ref: "main", oid: A, repoId: 1001 },
+          },
+          mentions: [],
+        },
+        T0,
+      ).number;
+      PullsSql.update(plain.context.sql, {
+        number: pull,
+        merged: {
+          at: T0,
+          by: { accountId: OWNER, ownerId: null },
+          oid: C,
+          method: "squash",
+        },
+      });
+      const access = withLog(
+        plain,
+        chain([
+          commitOf(C, `Fix it (#${String(pull)}), after #${String(named)}`),
+          commitOf(B, `See #${String(named)}; fixes #${String(closed)}`),
+        ]),
+        [],
+      );
+      move(access, PERSON, "refs/heads/main", ZERO, A);
+      move(access, PERSON, "refs/heads/main", A, C);
+      await drain(access);
+      // The same commits read again add nothing.
+      move(access, PERSON, "refs/heads/main", A, C);
+      await drain(access);
+      const { sql, entity } = access.context;
+      return [named, closed, pull].map((n) =>
+        IssuesSql.selectEvents(sql, entity.repoId, n, 0, 100).items.flatMap(
+          (e) =>
+            e.data.event === "referenced"
+              ? [[e.actor?.accountId, e.data.commitOid]]
+              : [],
+        ),
+      );
+    });
+    expect(out).toEqual([
+      [
+        [PERSON, B],
+        [OWNER, C],
+      ],
+      [],
+      [],
+    ]);
   });
 
   it("closes at most fifty references a message names, and at most a hundred a step, carrying the rest", async () => {

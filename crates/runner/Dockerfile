@@ -1,24 +1,52 @@
 # The CI runner's Container image (production): one instance per dispatch, started by the
 # gateway's Runner Durable Object (apps/gateway/src/ci/). Built from the repository root.
-# Untested here: there is no Docker on the development machine (charter), as for the engine.
+# crates/runner/tests/image.sh builds it and runs real workflows in it.
 FROM rust:1.98-slim-bookworm AS build
+# How many compilers at once (all the machine's, unless told).
+ARG CARGO_BUILD_JOBS
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 RUN cargo build --release --locked -p githost-runner
 
-FROM debian:bookworm-slim
-# What jobs commonly expect on a runner: bash, git (the checkout builtin leaves a .git jobs can
-# use), curl, a compiler toolchain's basics. bubblewrap sandboxes each job; the runner probes it
-# at start. Where the Container doesn't allow it (no user namespaces), the container is the
-# boundary (GITHOST_RUNNER_ISOLATION=container, below; docs/using/ci.md, Isolation): one per dispatch,
-# no internet, and the runner, which starts as root for this, runs each job as a user of its
-# own, so no job can read the runner's memory, environment or files, or another job's.
-# GITHOST_RUNNER_ALLOW_UNISOLATED is never set here.
+FROM node:24-bookworm-slim AS node
+
+# The Ubuntu that GitHub's ubuntu-latest is: setup actions pick what they download by the system's
+# name and version, so an image of another system runs fewer of them.
+FROM ubuntu:24.04
+# What jobs commonly expect on a runner: git (the checkout builtin leaves a .git jobs can use),
+# curl, jq, Python, a compiler toolchain's basics, the archivers setup actions unpack with, Node and
+# gh (both below). bubblewrap sandboxes each job; the runner probes it at start. Where the Container
+# doesn't allow it (no user namespaces), the container is the boundary
+# (GITHOST_RUNNER_ISOLATION=container, below; docs/using/ci.md, Isolation): the runner, which starts
+# as root for this, runs each job as a user of its own. GITHOST_RUNNER_ALLOW_UNISOLATED is never set here.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends bash git ca-certificates curl build-essential bubblewrap \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      bash git git-lfs openssh-client ca-certificates curl wget gnupg jq \
+      build-essential pkg-config libssl-dev python3 python3-dev python3-pip python3-venv \
+      zip unzip xz-utils zstd bzip2 file rsync procps lsb-release tzdata bubblewrap \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /data && chmod 0711 /data
+# Node runs JavaScript actions, and is the job's own until a setup action installs another. 24 is
+# what GitHub's runners run them with.
+COPY --from=node /usr/local/bin/ /usr/local/bin/
+COPY --from=node /usr/local/lib/node_modules/ /usr/local/lib/node_modules/
+# A job isn't root here yet (one container for each job will let it be): say so, where the shell
+# would only say the command isn't there.
+RUN printf '%s\n' '#!/bin/sh' 'echo "sudo: a job cannot become root on githost yet, so this command did not run: $*" >&2' 'exit 1' > /usr/local/bin/sudo \
+ && chmod 0755 /usr/local/bin/sudo
+# GitHub's CLI, as on GitHub's runners: the version and checksums tests/gh/fetch-gh.ts pins, which is
+# the one the host is tested against. Move both together.
+RUN set -eu; v=2.107.0; arch="$(dpkg --print-architecture)"; \
+    case "$arch" in \
+      amd64) sum=3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270 ;; \
+      arm64) sum=2aa49071b5cc4665ae6f3af7d513f874fa9a648daf0aa4107f0630444ffbca1f ;; \
+      *) echo "no pinned gh for $arch" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL --retry 2 -o /tmp/gh.tar.gz "https://github.com/cli/cli/releases/download/v$v/gh_${v}_linux_$arch.tar.gz"; \
+    echo "$sum  /tmp/gh.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/gh.tar.gz -C /usr/local --strip-components=1 "gh_${v}_linux_$arch/bin/gh"; \
+    rm /tmp/gh.tar.gz; gh --version
 COPY --from=build /src/target/release/githost-runner /usr/local/bin/githost-runner
 EXPOSE 8080
 ENV GITHOST_RUNNER_ISOLATION=container
@@ -27,4 +55,6 @@ ENV GITHOST_RUNNER_ISOLATION=container
 # carries its own token. Egress is only to the gateway; the dispatch's objects and job workspaces
 # live on /data while they run.
 ENV GITHOST_GATEWAY=http://gateway.internal
+# Which of GitHub's images this stands for; some setup actions pick their downloads by it.
+ENV ImageOS=ubuntu24
 ENTRYPOINT ["/usr/local/bin/githost-runner", "--listen", "0.0.0.0:8080", "--data", "/data", "--gateway", "http://gateway.internal"]

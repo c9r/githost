@@ -52,10 +52,7 @@ const changed = (...p: string[]): Refs.Changed => ({
   truncated: false,
 });
 
-/**
- * Move branch `name` to `next` as `by` (from where it was, or created), through the one door. The
- * repository has a main by then: an empty one's first branch would be its default, which isn't indexed.
- */
+/** Move branch `name` to `next` as `by` (from where it was, or created), through the one door. */
 function push(
   access: Repo.ContextAccess,
   by: By,
@@ -65,7 +62,6 @@ function push(
   forced = false,
 ): void {
   const ref = name.startsWith("refs/") ? name : HEADS + name;
-  if (name !== "main") seedMain(access);
   const old =
     access.context.sql
       .exec<{ oid: string }>("SELECT oid FROM refs WHERE name = ?", ref)

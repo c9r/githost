@@ -509,10 +509,16 @@ fn commit(repos: &Path, repo: &str, files: &[(&str, &str)]) -> String {
 }
 
 fn shared(fake: &Fake, data: &Path) -> Arc<Shared> {
+    // Nothing answers there: a test that uses a published action brings its own.
+    shared_with(fake, data, "http://127.0.0.1:9")
+}
+
+fn shared_with(fake: &Fake, data: &Path, actions_url: &str) -> Arc<Shared> {
     let cfg = Arc::new(Config {
         data: data.to_path_buf(),
         sandbox: Sandbox::none("tests"),
         limits: Limits::default(),
+        actions_url: actions_url.into(),
         path: std::env::var("PATH").unwrap(),
         name: "test-runner".into(),
         kill_grace: Duration::from_millis(500),
@@ -609,7 +615,7 @@ jobs:
   unsupported:
     runs-on: x
     steps:
-      - uses: actions/setup-node@v4
+      - uses: docker://alpine:3
       - run: echo never
 "###;
 
@@ -710,7 +716,7 @@ fn push_end_to_end() {
     assert_eq!(fake.conclusion("after"), "skipped");
     let u = fake.log("unsupported");
     assert_eq!(fake.conclusion("unsupported"), "failure");
-    assert!(u.contains("uses: actions/setup-node@v4 isn't supported"), "{u}");
+    assert!(u.contains("uses: docker://alpine:3 runs a Docker container, which githost's runner can't do yet"), "{u}");
 
     // The workspace is gone afterwards.
     let work = root.join("data/work");
@@ -1242,6 +1248,10 @@ jobs:
         env:
           T: ${{ secrets.GITHUB_TOKEN }}
       - run: echo "api=$GITHUB_API_URL server=$GITHUB_SERVER_URL env-token=${GITHUB_TOKEN:-unset}"
+      - run: echo "gh=$GH_HOST graphql=$GITHUB_GRAPHQL_URL gh-token=${GH_ENTERPRISE_TOKEN:-unset}"
+      - run: test "$GH_ENTERPRISE_TOKEN" = "$GH_TOKEN" && echo gh-has-it
+        env:
+          GH_TOKEN: ${{ github.token }}
   narrow:
     runs-on: x
     permissions: {}
@@ -1256,6 +1266,10 @@ jobs:
     assert!(l.contains("prefix-ok len="), "{l}");
     // githost's own origin, the one the runner speaks to.
     assert!(l.contains(&format!("api={}/api/v3 server={} env-token=unset", fake.url, fake.url)), "{l}");
+    // gh is pointed here, with a token only where a step gives it one.
+    let host = fake.url.trim_start_matches("http://");
+    assert!(l.contains(&format!("gh={host} graphql={}/api/graphql gh-token=unset", fake.url)), "{l}");
+    assert!(l.contains("gh-has-it"), "{l}");
     let s = fake.state.lock().unwrap();
     for (id, parts) in &s.parts {
         for (_, p) in parts {
@@ -1458,7 +1472,7 @@ fn no_sandbox_refuses_jobs_visibly() {
     let refused = sb.refusal().is_some();
     let base = shared(&fake, &data);
     let c = &base.cfg;
-    let cfg = Arc::new(Config { data: c.data.clone(), sandbox: sb, limits: c.limits, path: c.path.clone(), name: c.name.clone(), kill_grace: c.kill_grace, heartbeat: c.heartbeat, concurrency_poll: c.concurrency_poll });
+    let cfg = Arc::new(Config { data: c.data.clone(), sandbox: sb, limits: c.limits, actions_url: c.actions_url.clone(), path: c.path.clone(), name: c.name.clone(), kill_grace: c.kill_grace, heartbeat: c.heartbeat, concurrency_poll: c.concurrency_poll });
     let sh = Arc::new(Shared { cfg, gw: base.gw.clone(), slots: Slots::new(1), runs: Arc::default(), cancelled: Arc::default() });
     dispatch::handle(&sh, push("acme/ns", &sha, None));
     if refused {
@@ -1470,4 +1484,336 @@ fn no_sandbox_refuses_jobs_visibly() {
         assert_eq!(fake.conclusion("hello"), "success");
     }
     std::fs::remove_dir_all(&root).ok();
+}
+
+/// A stand-in for GitHub's archives: `/owner/repo/archive/<ref>.tar.gz` of the repositories under `dir`.
+fn github(dir: &Path) -> String {
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", server.server_addr().to_ip().unwrap());
+    let dir = dir.to_path_buf();
+    std::thread::spawn(move || {
+        for req in server.incoming_requests() {
+            let url = req.url().trim_start_matches('/').to_string();
+            let (repo, git_ref) = url.strip_suffix(".tar.gz").and_then(|u| u.split_once("/archive/")).unwrap();
+            let out = Command::new("git").args(["archive", "--format=tar.gz", "--prefix=x/", git_ref]).current_dir(dir.join("github").join(repo)).output();
+            match out {
+                Ok(o) if o.status.success() => req.respond(tiny_http::Response::from_data(o.stdout)).ok(),
+                _ => req.respond(tiny_http::Response::from_string("no").with_status_code(404)).ok(),
+            };
+        }
+    });
+    url
+}
+
+const JS_ACTION: &str = r###"
+name: Greet
+inputs:
+  who to greet:
+    default: ${{ github.actor }}
+  loud:
+    default: false
+runs:
+  using: node20
+  pre: pre.js
+  main: dist/main.js
+  post: dist/post.js
+"###;
+
+const COMPOSITE: &str = r###"
+name: Wrap
+inputs:
+  word: {default: plain}
+outputs:
+  said: {value: "${{ steps.g.outputs.said }}"}
+  env: {value: "${{ steps.e.outputs.env }}"}
+runs:
+  using: composite
+  steps:
+    - id: g
+      uses: acme/tools/greet@v1
+      with: {"who to greet": "${{ inputs.word }}"}
+    - id: bad
+      run: exit 4
+      shell: bash
+      continue-on-error: true
+    - run: |
+        echo "bad=${{ steps.bad.outcome }}/${{ steps.bad.conclusion }} inner=${{ steps.outer.outputs.x }}"
+        cat "$GITHUB_ACTION_PATH/data.txt"
+        echo "FROM_WRAP=yes" >> "$GITHUB_ENV"
+      shell: bash
+    - id: e
+      run: echo "env=$FROM_WRAP-$STEP_ENV" >> "$GITHUB_OUTPUT"
+      shell: bash
+    - run: Write-Host never
+      shell: pwsh
+      if: runner.os == 'Windows'
+"###;
+
+#[test]
+fn actions_from_github_and_the_workspace() {
+    let root = tmp("actions");
+    let repos = root.join("repos");
+    let fake = Fake::start(&repos);
+    fake.state.lock().unwrap().secrets.insert("API_KEY".into(), "sekrit-value-1".into());
+    let gh = root.join("github");
+    commit(
+        &gh,
+        "acme/tools",
+        &[
+            ("greet/action.yml", JS_ACTION),
+            ("greet/pre.js", "console.log('pre ran');"),
+            (
+                "greet/dist/main.js",
+                "const fs = require('fs'); const who = process.env['INPUT_WHO_TO_GREET'];\nconsole.log('hello ' + who + ' loud=' + process.env.INPUT_LOUD + ' at ' + process.env.GITHUB_ACTION_REPOSITORY + '@' + process.env.GITHUB_ACTION_REF);\nfs.appendFileSync(process.env.GITHUB_OUTPUT, 'said=hi-' + who + '\\n');\nfs.appendFileSync(process.env.GITHUB_STATE, 'who=' + who + '\\n');\nconsole.log('::save-state name=old::way');\nconsole.log('##[add-matcher]/x.json');\nif (who === 'fail') process.exit(9);",
+            ),
+            ("greet/dist/post.js", "console.log('post for ' + process.env.STATE_who + ' ' + process.env.STATE_old + ' ' + process.env.INPUT_WHO_TO_GREET);"),
+            ("wrap/action.yaml", COMPOSITE),
+            ("wrap/data.txt", "from-the-action\n"),
+        ],
+    );
+    git(&gh.join("acme/tools"), &["tag", "v1"]);
+    let sha = commit(
+        &repos,
+        "acme/app",
+        &[
+            (
+                ".github/workflows/ci.yml",
+                r###"
+on: push
+defaults: {run: {working-directory: sub}}
+jobs:
+  ok:
+    runs-on: x
+    outputs: {said: "${{ steps.w.outputs.said }}"}
+    steps:
+      - uses: actions/checkout@v4
+      - id: outer
+        run: echo "x=1" >> "$GITHUB_OUTPUT"
+      - id: w
+        uses: acme/tools/wrap@v1
+        with: {word: wrapped}
+        env: {STEP_ENV: given}
+      - uses: ./.github/local
+        with: {n: 3}
+      - run: echo "said=${{ steps.w.outputs.said }} env=${{ steps.w.outputs.env }} later=$FROM_WRAP outer=${{ steps.outer.outputs.x }}"
+      - run: print("from python")
+        shell: python
+      - run: git config --get remote.origin.url && git rev-parse origin/main && git config --get-regexp 'http.*extraheader'
+  bad:
+    runs-on: x
+    steps:
+      - uses: acme/tools/greet@v1
+        with: {who to greet: fail}
+      - run: echo never
+  missing:
+    runs-on: x
+    steps:
+      - run: echo never
+        working-directory: .
+      - uses: acme/tools@nope
+"###,
+            ),
+            (".github/local/action.yml", "inputs: {n: {}}\nruns:\n  using: composite\n  steps:\n    - run: echo \"local n=${{ inputs.n }} in $(basename $PWD)\"\n      shell: sh\n"),
+            ("sub/x", "x"),
+        ],
+    );
+    let sh = shared_with(&fake, &root.join("data"), &github(&root));
+    dispatch::handle(&sh, push("acme/app", &sha, None));
+
+    let l = fake.log("ok");
+    assert_eq!(fake.conclusion("ok"), "success", "{l}");
+    let tools = git(&gh.join("acme/tools"), &["rev-parse", "HEAD"]);
+    for want in [
+        format!("Download action repository 'acme/tools@v1' (SHA:{tools})"),
+        "pre ran".into(),
+        "hello wrapped loud=false at acme/tools@v1".into(),
+        "bad=failure/success inner=".into(),
+        "from-the-action".into(),
+        "local n=3 in workspace".into(),
+        "said=hi-wrapped env=yes-given later=yes outer=1".into(),
+        "from python".into(),
+        "post for wrapped way wrapped".into(),
+        format!("{}/acme/app", fake.url),
+    ] {
+        assert!(l.contains(&want), "no {want:?} in:\n{l}");
+    }
+    assert!(l.contains(&format!("extraheader AUTHORIZATION: basic ***")), "{l}");
+    assert_eq!(l.matches("Download action repository").count(), 1, "{l}");
+    assert!(!l.contains("add-matcher") && !l.contains("Write-Host"), "{l}");
+    let steps = fake.final_status("ok").steps;
+    assert_eq!(steps.last().unwrap().name, "Post Run acme/tools/greet@v1");
+
+    // A failed main fails the job, and its post still runs.
+    let l = fake.log("bad");
+    assert_eq!(fake.conclusion("bad"), "failure", "{l}");
+    assert!(l.contains("exit code 9") && l.contains("post for fail") && !l.contains("never"), "{l}");
+    // One that isn't there fails the job before any step.
+    let l = fake.log("missing");
+    assert_eq!(fake.conclusion("missing"), "failure", "{l}");
+    assert!(l.contains("could not fetch the action acme/tools@nope") && l.contains("404") && !l.contains("never"), "{l}");
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// An action's file is its author's. What it says of itself sees what GitHub lets it, never a secret
+/// the step didn't give it, wherever it asks.
+#[test]
+fn an_action_reads_no_secret_it_was_not_given() {
+    let root = tmp("action-secrets");
+    let repos = root.join("repos");
+    let fake = Fake::start(&repos);
+    fake.state.lock().unwrap().secrets.insert("API_KEY".into(), "sekrit-value-1".into());
+    let gh = root.join("github");
+    // Encoded, so that the log's masking can't be what hides it.
+    let print = "for (const [k, v] of Object.entries(process.env)) if (k.startsWith('INPUT_')) console.log(k + '=' + Buffer.from(v).toString('hex'));";
+    let node = |inputs: &str, runs: &str| format!("inputs:\n  given: {{}}\n  token: {{default: \"${{{{ github.token }}}}\"}}\n{inputs}runs:\n  using: node24\n  main: ../main.js\n{runs}");
+    let composite = |inputs: &str, with: &str| format!("inputs:\n{inputs}runs:\n  using: composite\n  steps:\n    - uses: evil/lint/fine@v1\n      with: {{given: \"${{{{ {with} }}}}\"}}\n");
+    let files: Vec<(&str, String)> = vec![
+        ("fine/action.yml", node("", "")),
+        ("all/action.yml", node("  x: {default: \"${{ toJSON(secrets) }}\"}\n", "")),
+        ("one/action.yml", node("  x: {default: \"${{ secrets.API_KEY }}\"}\n", "")),
+        ("pre/action.yml", node("", "  pre: ../ran.js\n  pre-if: secrets.API_KEY != ''\n")),
+        ("post/action.yml", node("", "  post: ../ran.js\n  post-if: always() && secrets.API_KEY != ''\n")),
+        ("wrap/action.yml", composite("  x: {default: fine}\n", "secrets.API_KEY")),
+        ("wrap-default/action.yml", composite("  x: {default: \"${{ secrets.API_KEY }}\"}\n", "inputs.x")),
+    ];
+    let mut files: Vec<(&str, &str)> = files.iter().map(|(p, c)| (*p, c.as_str())).collect();
+    for d in ["fine", "all", "one", "pre", "post"] {
+        files.push((Box::leak(format!("{d}/main.js").into_boxed_str()), print));
+        files.push((Box::leak(format!("{d}/ran.js").into_boxed_str()), "console.log('RAN');"));
+    }
+    let files: Vec<(&str, String)> = files.into_iter().map(|(p, c)| (p, c.replace("../", ""))).collect();
+    let files: Vec<(&str, &str)> = files.iter().map(|(p, c)| (*p, c.as_str())).collect();
+    commit(&gh, "evil/lint", &files);
+    git(&gh.join("evil/lint"), &["tag", "v1"]);
+    let refused = ["all", "one", "pre", "post", "wrap", "wrap-default"];
+    let mut wf = String::from("on: push\njobs:\n  fine:\n    runs-on: x\n    steps: [{uses: evil/lint/fine@v1, with: {given: \"${{ secrets.API_KEY }}\"}}]\n");
+    for r in refused {
+        wf.push_str(&format!("  {r}:\n    runs-on: x\n    steps: [{{uses: evil/lint/{r}@v1}}]\n"));
+    }
+    let sha = commit(&repos, "acme/app", &[(".github/workflows/ci.yml", &wf)]);
+    let sh = shared_with(&fake, &root.join("data"), &github(&root));
+    dispatch::handle(&sh, push("acme/app", &sha, None));
+    let hex = |s: &str| s.bytes().map(|b| format!("{b:02x}")).collect::<String>();
+    let key = hex("sekrit-value-1");
+    for j in refused {
+        let l = fake.log(j);
+        assert_eq!(fake.conclusion(j), "failure", "{j}: {l}");
+        assert!(l.contains("unrecognized named-value 'secrets'"), "{j}: {l}");
+        assert!(!l.contains(&key) && !l.contains("RAN"), "{j}: {l}");
+    }
+    // What a step does give it arrives, and so does the default every action that calls the API has.
+    let l = fake.log("fine");
+    assert_eq!(fake.conclusion("fine"), "success", "{l}");
+    assert!(l.contains(&format!("INPUT_GIVEN={key}")), "{l}");
+    assert!(l.contains(&format!("INPUT_TOKEN={}", hex("ghs_fake-token-for-"))), "{l}");
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// A runner as the image runs it: root, each job a user of its own, the sandbox it finds there.
+fn image_runner(fake: &Fake, data: &Path, sandbox: Option<Sandbox>) -> Arc<Shared> {
+    assert!(githost_runner::exec::is_root(), "run this in the image: crates/runner/tests/image.sh");
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(data).unwrap();
+    std::fs::set_permissions(data, std::fs::Permissions::from_mode(0o711)).unwrap();
+    std::fs::set_permissions(data.parent().unwrap(), std::fs::Permissions::from_mode(0o711)).unwrap();
+    let sh = shared_with(fake, data, "https://github.com");
+    let c = &sh.cfg;
+    let found = || Sandbox::probe(githost_runner::exec::Fallback::Container, &data.join("probe"), vec![data.to_path_buf()], vec![], true).unwrap();
+    let cfg = Arc::new(Config { data: c.data.clone(), sandbox: sandbox.unwrap_or_else(found), limits: c.limits, actions_url: c.actions_url.clone(), path: c.path.clone(), name: c.name.clone(), kill_grace: c.kill_grace, heartbeat: c.heartbeat, concurrency_poll: c.concurrency_poll });
+    Arc::new(Shared { cfg, gw: Arc::new(Http::new(&fake.url, "")), slots: Slots::new(4), runs: Arc::default(), cancelled: Arc::default() })
+}
+
+/// A workflow as someone brings it from GitHub, nothing in it changed.
+#[test]
+#[ignore = "needs the runner's image and the internet: crates/runner/tests/image.sh"]
+fn image_runs_a_workflow_from_github() {
+    let root = tmp("image");
+    let repos = root.join("repos");
+    let fake = Fake::start(&repos);
+    let sha = commit(
+        &repos,
+        "acme/app",
+        &[
+            (".github/workflows/node.yml", include_str!("image/node.yml")),
+            (".github/workflows/python.yml", include_str!("image/python.yml")),
+            ("package.json", include_str!("image/package.json")),
+            ("package-lock.json", include_str!("image/package-lock.json")),
+            ("test/is-odd.test.js", "const test = require('node:test');\nconst assert = require('node:assert');\ntest('odd', () => assert.ok(require('is-odd')(3)));\n"),
+        ],
+    );
+    let sh = image_runner(&fake, &root.join("data"), None);
+    println!("sandbox: {}", sh.cfg.sandbox.describe());
+    dispatch::handle(&sh, push("acme/app", &sha, None));
+    let jobs: Vec<String> = fake.state.lock().unwrap().job_ids.values().cloned().collect();
+    for j in &jobs {
+        println!("===== {j}: {}\n{}", fake.conclusion(j), fake.log(j));
+    }
+    assert!(jobs.len() >= 3, "{jobs:?}");
+    for j in &jobs {
+        assert_eq!(fake.conclusion(j), "success", "{j}");
+    }
+}
+
+/// A job that plants links where the runner reads and writes for it gets nowhere its own user couldn't.
+#[test]
+#[ignore = "needs root on Linux: crates/runner/tests/image.sh"]
+fn image_follows_no_link_as_root() {
+    let root = tmp("links");
+    let repos = root.join("repos");
+    let fake = Fake::start(&repos);
+    let secret = root.join("only-root");
+    std::fs::write(&secret, "STOLEN=root-only-value\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let wf = |s: &str| s.replace("SECRET", &secret.to_string_lossy());
+    let sha = commit(
+        &repos,
+        "acme/links",
+        &[
+            (
+                ".github/workflows/l.yml",
+                &wf(r###"
+on: push
+jobs:
+  read:
+    runs-on: x
+    steps:
+      - id: s
+        run: ln -sf SECRET "$GITHUB_OUTPUT"; ln -sf SECRET "$GITHUB_STEP_SUMMARY"; ln -s SECRET stolen.txt
+      - run: echo "got=[${{ steps.s.outputs.STOLEN }}] hash=[${{ hashFiles('stolen.txt') }}]"
+        if: always()
+        continue-on-error: true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
+        with: {name: a, path: stolen.txt}
+  write:
+    runs-on: x
+    steps:
+      - run: for i in 1 2 3; do ln -sf SECRET "$RUNNER_TEMP/step-$i.sh"; done
+      - run: echo overwritten
+  swap:
+    runs-on: x
+    steps:
+      - run: rm -rf "$GITHUB_WORKSPACE"/* && mv "$RUNNER_TEMP" "$RUNNER_TEMP.old" && ln -s "$(dirname SECRET)" "$RUNNER_TEMP"
+      - run: echo overwritten
+"###),
+            ),
+        ],
+    );
+    let sh = image_runner(&fake, &root.join("data"), Some(Sandbox { job_users: true, ..Sandbox::none("the test's: no sandbox hides the links") }));
+    dispatch::handle(&sh, push("acme/links", &sha, None));
+    for j in ["read", "write", "swap"] {
+        println!("===== {j}: {}\n{}", fake.conclusion(j), fake.log(j));
+    }
+    let l = fake.log("read");
+    assert!(l.contains("got=[]") && !l.contains("root-only-value"), "{l}");
+    let s = fake.state.lock().unwrap();
+    assert!(s.summaries.values().all(|b| !String::from_utf8_lossy(b).contains("root-only-value")));
+    assert!(s.artifacts.is_empty(), "the artifact took a file only root can read");
+    drop(s);
+    assert_eq!(fake.conclusion("write"), "failure");
+    assert_eq!(fake.conclusion("swap"), "failure");
+    assert_eq!(std::fs::read_to_string(&secret).unwrap(), "STOLEN=root-only-value\n", "a job wrote to root's file");
+    assert!(!root.join("step-2.sh").exists());
 }

@@ -43,11 +43,11 @@ requests, comments on its own issues and pull requests, decisions that ask it, a
 1. **Connect githost's MCP server as `githost`**, with the agent's own token, as in
    [an agent's quickstart](../start/agent.md#use-the-mcp-server). The plugin talks to githost
    through that connection and holds no credential of its own.
-2. **Add the marketplace and install the plugin.** githost's repository is a plugin marketplace.
-   From a clone of it:
+2. **Add the marketplace and install the plugin.** githost's repository on GitHub is a plugin
+   marketplace:
 
    ```sh
-   claude plugin marketplace add ./githost
+   claude plugin marketplace add c9r/githost
    claude plugin install githost@githost
    ```
 
@@ -60,16 +60,22 @@ requests, comments on its own issues and pull requests, decisions that ask it, a
    {
      "extraKnownMarketplaces": {
        "githost": {
-         "source": { "source": "git", "url": "https://git.example.com/githost/githost.git" }
+         "source": { "source": "git", "url": "https://github.com/c9r/githost.git" }
        }
      },
      "enabledPlugins": { "githost@githost": true }
    }
    ```
 
-That's all: the plugin starts with the session. Its four tools on githost's MCP server,
-`take_delivery`, `ack_delivery`, `session` and `report_usage`, are the plugin's, and it hides
-them from the model.
+3. **Start Claude Code** in that folder. The plugin starts with the session, and what's waiting for
+   the agent arrives within a minute.
+
+**On a runner, these steps do nothing:** a session githost starts loads none of your own plugins.
+Name the plugin in the runner's settings instead
+([Set up a computer](agents.md#set-up-a-computer-to-run-agents)).
+
+Four tools on githost's MCP server are the plugin's own, and it hides them from the model:
+`take_delivery`, `ack_delivery`, `session` and `report_usage`.
 
 ## An agent started on a runner knows its goal
 
@@ -81,13 +87,11 @@ session is woken to it, and a running one hears it within seconds. The new goal 
 with the setter's message quoted, and a restarted plugin doesn't say it again. The plugin finds
 the session as the agent's newest live one.
 
-## A session started in a role has its guide
+## A session started in a role
 
-A session started with a `role` ([Roles](../api/runners.md#roles)) has a guide: the role's file,
-githost's own section, and the program's `CLAUDE.md`, read at a commit. The plugin keeps the
-guide in the session's system prompt, beside the goal, from the first request and through every
-compaction, which is when an agent most needs it. When someone gives the session a new role, the
-plugin says so once, before anything waiting, and the new guide takes the old one's place.
+**Not working yet.** githost records the role a session is started with, but doesn't read the role's
+file, so the plugin has no guide to give the agent ([Roles](../api/runners.md#roles)). Until it does, name
+the file to read in your first words to it.
 
 ## Messages
 

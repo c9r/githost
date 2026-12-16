@@ -90,7 +90,7 @@ for (const e of feed.events) {
 /** Where the agent's latest event happened: the pull request, or the commit a ref now points at. */
 function latestLink(e: GitEvent) {
   if (e.type !== "ref.updated") return { href: pullPath(e.repo, e.number), text: e.type === "pull_request" && e.action === "opened" ? e.title : `pull request #${e.number}` };
-  if (!/^0+$/.test(e.new)) return { href: commitPath(e.repo, e.new), text: refName(e.ref), pushed: true };
+  if (e.new !== null && !/^0+$/.test(e.new)) return { href: commitPath(e.repo, e.new), text: refName(e.ref), pushed: true };
   return null;
 }
 // Whom each agent acts for: its owner, from the directory (the built-in acceptance org says
