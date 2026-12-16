@@ -465,7 +465,8 @@ function pickContainer(
  * POST /runners/pick: the runner an owned agent's session goes to, at its owner. The caller is auth
  * `session` acting for that agent, and the agent is this owner's, made and not revoked (404
  * otherwise). A named runner is answered as it stands if it's here and not removed. None named is the
- * agent's own container when the owner has given a Claude key for it to run on, and otherwise one of
+ * agent's own container when this instance runs them (AGENT_CONTAINERS) and the owner has given a
+ * Claude key for it to run on, and otherwise one of
  * the owner's computers (Runner.choose). A revoked owner, or one with neither, answers none.
  */
 function pickRunner(
@@ -492,6 +493,7 @@ function pickRunner(
     return { picked: false, why: "none" };
   if (
     body.runner === null &&
+    Claude.containersOn(context.env.AGENT_CONTAINERS) &&
     (ClaudeSql.selectKey(context.sql, context.entity.accountId) !== undefined ||
       Claude.runsOnToken(
         context.env.CLAUDE_TOKEN_ACCOUNT,

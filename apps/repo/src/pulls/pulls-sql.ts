@@ -2309,7 +2309,20 @@ function selectOpenAtHead(
     .map((r) => r.number);
 }
 
+/**
+ * Each reviewer's standing review, built again from the reviews a restore brought (pulls/0006's own
+ * query): an export leaves review_verdicts out as derived. Into an empty table.
+ */
+function rebuildVerdicts(sql: SqlStorage): void {
+  sql.exec(
+    "INSERT INTO review_verdicts (number, author_id, review_id) SELECT number, author_id, " +
+      "COALESCE(MAX(CASE WHEN state <> 'COMMENTED' THEN review_id END), MAX(review_id)) " +
+      "FROM reviews GROUP BY number, author_id",
+  );
+}
+
 export {
+  rebuildVerdicts,
   selectShows,
   countReviewComments,
   ROOTS,

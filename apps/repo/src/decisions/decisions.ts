@@ -131,6 +131,10 @@ interface DecisionActInput {
   /** delegate: an account, or "asker" to hand it back to whoever asked. */
   readonly to?: Repo.AccountId | "asker" | undefined;
   readonly note?: string | null | undefined;
+  /** Whom the note mentions: told by the review it becomes. */
+  readonly mentions?: readonly Repo.AccountId[] | undefined;
+  /** The owner's teams the note mentions, as slugs: the route expands them (NotifyTeams). */
+  readonly mentionedTeams?: readonly string[] | undefined;
 }
 
 /** GET /decisions's filters. */

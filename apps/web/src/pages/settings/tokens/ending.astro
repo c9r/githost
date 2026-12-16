@@ -1,0 +1,120 @@
+---
+// Your agents whose tokens end within a week, or have ended (where the warning's notice leads): who
+// they are, and one press that carries on the ones ticked with the tokens they already have. An agent
+// made with a token since replaced, revoked or gone comes first and unticked, then one whose token was
+// never used: those are what a stolen token would have left. Nothing here ticks them all. An organization's
+// agent is carried on by an owner of it, so one who isn't is told so before pressing.
+// Read and pressed at your own account (lib/account/ending.ts): 1 call, and 2 for the organizations
+// you own when one of the agents is an organization's.
+import Button from "../../../components/Button.astro";
+import Flash from "../../../components/Flash.astro";
+import Icon from "../../../components/Icon.astro";
+import PageHeader from "../../../components/PageHeader.astro";
+import Time from "../../../components/Time.astro";
+import Who from "../../../components/Who.astro";
+import SettingsLayout from "../../../layouts/SettingsLayout.astro";
+import { HttpError } from "@githost/lib/http-error";
+import { carryAgentsOn, endingAgents, ownerOf, startsTicked } from "../../../lib/account/ending";
+import { myOrgs } from "../../../lib/account/orgs";
+import { settingsPath } from "../../../lib/format";
+import { flash } from "../../../lib/page";
+
+const { services, me } = Astro.locals;
+const viewerId = services.viewerId;
+if (viewerId === null || me?.kind !== "user") return Astro.rewrite("/404");
+const here = `${settingsPath("tokens")}/ending`;
+const now = Date.now();
+const day = (at: number) => new Date(at).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
+const back = (q: Record<string, string>) => Astro.redirect(`${here}?${new URLSearchParams(q)}`, 303);
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const picked = [...new Set(form.getAll("agent").map(Number))].filter((n) => Number.isSafeInteger(n) && n > 0);
+  const endsAt = Number(form.get("ends") ?? "");
+  if (picked.length === 0 || !Number.isSafeInteger(endsAt)) return back({ failed: "Tick the agents to keep going." });
+  try {
+    const until = await carryAgentsOn(services, viewerId, picked, endsAt, now);
+    return back({ done: `${picked.length === 1 ? "1 agent goes" : `${picked.length} agents go`} on until ${day(until)}, with the tokens they have.` });
+  } catch (e) {
+    if (!(e instanceof HttpError) || e.status >= 500) throw e;
+    return back({ failed: `That didn't work: ${e.message}.` });
+  }
+}
+const { groups, more } = await endingAgents(services, viewerId, now);
+const note = flash(Astro.url);
+// Who may carry each on: you, your own; an owner, an organization's.
+const all = groups.flatMap((g) => g.agents);
+const owned = new Set([me.name, ...(all.some((a) => ownerOf(a.login) !== me.name) ? (await myOrgs(services)).filter((o) => o.role === "owner").map((o) => o.org) : [])]);
+const mine = (login: string) => owned.has(ownerOf(login));
+/** An agent's own tokens: where one that can't be carried on is given a new one. */
+const tokensFor = (login: string) => `${settingsPath("tokens")}?${new URLSearchParams({ for: login })}`;
+---
+<SettingsLayout title="Agents whose tokens end" current="tokens">
+  <PageHeader title="Agents whose tokens end">
+    <Fragment slot="description">An agent that runs somewhere else holds a token. When it ends the agent pauses, with its work where it is.</Fragment>
+  </PageHeader>
+  <div class="stack-lg">
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+    {groups.length === 0 && <div class="set-sheet"><p class="set-empty"><Icon name="key" /> None of your agents' tokens end in the next week.</p></div>}
+    {groups.map((g) => {
+      const n = g.agents.length;
+      const waiting = g.agents.filter((a) => a.until === null && mine(a.login));
+      const head = `ending-${g.endsAt}`;
+      return (
+        <section class="set-sec" aria-labelledby={head}>
+          <h2 id={head}>{n === 1 ? "The token of 1 agent" : `The tokens of ${n} agents`} {g.ended ? "ended" : n === 1 ? "ends" : "end"} on {day(g.endsAt)}</h2>
+          <form method="post" action={here} class="set-sheet" data-ending data-until={day(g.until)}>
+            <div class="set-body"><p class="ending-note">{g.ended ? (n === 1 ? "It's paused" : "They're paused") : n === 1 ? "It'll pause then" : "They'll pause then"}, with {n === 1 ? "its" : "their"} work where it is. {n === 1 ? "Untick it if you don't know it." : "Look through them first, and untick any you don't know."}</p></div>
+            <input type="hidden" name="ends" value={String(g.endsAt)} />
+            <ul class="set-rows" aria-labelledby={head}>
+              {g.agents.map((a) => (
+                <li>
+                  <div class="set-row">
+                    <label class="ending-pick">
+                      <input type="checkbox" name="agent" value={String(a.agentId)} checked={mine(a.login) && startsTicked(a)} disabled={a.until !== null || !mine(a.login)} />
+                      <Who name={a.login} kind="agent" link={false} />
+                    </label>
+                    <div class="ending-facts">
+                      <p class="set-row-d">Made <Time at={a.madeAt} format="long" />, {a.usedAt === null ? "never used" : <>used <Time at={a.usedAt} format="words" /></>}.{a.madeWith === "revoked" ? " Made with a token you've since replaced or revoked." : a.madeWith === "gone" ? " Made with a token that's no longer listed." : ""}{mine(a.login) && a.until === null && (a.usedAt === null || a.madeWith !== null) && " Tick it only if you know it."}</p>
+                      {!mine(a.login) && a.until === null && <p class="set-row-d">An owner of {ownerOf(a.login)} can keep it going.</p>}
+                      {a.until !== null && <p class="set-row-d">Being kept going until {day(a.until)}.</p>}
+                      {a.refused !== null && mine(a.login) && <p class="set-row-d">It couldn't go on: {a.refused}. <a href={tokensFor(a.login)}>Its tokens</a></p>}
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <div class="set-foot">
+              <p class="set-foot-note">{n === 1 ? "It keeps the token it has" : "They keep the tokens they have"}, so there's nothing to copy.</p>
+              {me.signedIn === true ? (
+                <Button type="submit" variant="primary" disabled={waiting.length === 0} data-ending-go>Keep the ticked ones going until {day(g.until)}</Button>
+              ) : (
+                <p class="set-foot-note">To keep them going, sign out and sign in as yourself: you signed in with a token, which can't.</p>
+              )}
+            </div>
+          </form>
+        </section>
+      );
+    })}
+    {more && <p class="set-empty">There are more. Keep these going first, and the rest show here.</p>}
+  </div>
+</SettingsLayout>
+<script>
+  // The button counts what's ticked; without this it says "the ticked ones".
+  for (const form of document.querySelectorAll<HTMLFormElement>("form[data-ending]")) {
+    const go = form.querySelector<HTMLButtonElement>("[data-ending-go]");
+    const count = () => {
+      if (go === null) return;
+      const n = form.querySelectorAll('input[name="agent"]:checked:not(:disabled)').length;
+      go.disabled = n === 0;
+      go.textContent = n === 0 ? "Tick the ones to keep going" : `Keep ${n} going until ${form.dataset.until ?? ""}`;
+    };
+    form.addEventListener("change", count);
+    count();
+  }
+</script>
+<style>
+  .ending-note { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
+  .ending-pick { display: flex; align-items: center; gap: var(--space-2); min-width: 0; font-size: var(--text-sm); }
+  .ending-facts { min-width: 0; }
+  .ending-facts p { margin: 0; }
+</style>
