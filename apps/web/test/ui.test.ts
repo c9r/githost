@@ -2337,7 +2337,7 @@ void describe("server rendering", () => {
       headers: { cookie: `githost_session=${SESSION}` },
       redirect: "manual",
     });
-    assert.equal(pull.status, 302);
+    assert.equal(pull.status, 301);
     assert.equal(pull.headers.get("location"), "/acceptance/atlas/pull/3");
     const posted = await fetch(`${base}/acceptance/atlas/issues/5`, {
       method: "POST",
