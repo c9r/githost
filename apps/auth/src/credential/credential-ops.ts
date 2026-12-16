@@ -105,6 +105,18 @@ function limitsOf(token: Credential.Val): Credential.Limits | null {
 }
 
 /**
+ * Whether its own person made it in a session they signed in to: not with another token, a connector, or an
+ * agent's session, and not for them by an agent or a service. What Repo's keys ask of a token that gives
+ * keys: a person chose to make a token that may, and an agent can't make one.
+ */
+const madeSignedIn = (
+  token: Credential.Val,
+): { readonly madeSignedIn?: true } =>
+  token.madeBy === token.accountId && token.madeWith === "signed-in"
+    ? { madeSignedIn: true }
+    : {};
+
+/**
  * What a stored token's seal says was presented: a session a token opened counts as that token, and
  * ends no later than it (openSession), so its own end stands for a token whose row is gone.
  */
@@ -113,7 +125,12 @@ function credentialOf(
   token: Credential.Val,
 ): ClaimsCredential {
   if (token.kind !== "s")
-    return { kind: "token", id: token.tokenId, expiresAt: token.expiresAt };
+    return {
+      kind: "token",
+      id: token.tokenId,
+      expiresAt: token.expiresAt,
+      ...madeSignedIn(token),
+    };
   if (token.openedBy === null) return { kind: "signed-in" };
   const opener = CredentialSql.select(context.sql, {
     accountId: token.accountId,
@@ -123,6 +140,7 @@ function credentialOf(
     kind: "token",
     id: token.openedBy,
     expiresAt: opener === undefined ? token.expiresAt : opener.expiresAt,
+    ...(opener === undefined ? {} : madeSignedIn(opener)),
   };
 }
 
