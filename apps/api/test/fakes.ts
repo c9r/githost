@@ -496,14 +496,19 @@ async function fakeAcceptanceAgent(s: Sent): Promise<Answer> {
   };
 }
 
-/** auth's `/service/signin/links`: S(api, admin) acting `for` a site administrator. */
+/** auth's `/service/signin/links`: S(api, admin): a link is made `on` the administrator's seal, revoked `for` them. */
 async function fakeSignInLinks(s: Sent): Promise<Answer> {
   const opened = await claimsOr(s, "auth", { iss: ["api"], purpose: "admin" });
   if (isAnswer(opened)) return opened;
   const acting = opened.claims.kind === "service" ? opened.claims.acting : null;
-  if (acting?.kind !== "for")
-    return { status: 403, body: { message: "Forbidden" } };
-  if (!SITE_ADMINS.has(acting.id))
+  const by =
+    acting?.kind === "on" && s.method === "POST" && "id" in acting.claims
+      ? acting.claims.id
+      : acting?.kind === "for" && s.method !== "POST"
+        ? acting.id
+        : undefined;
+  if (by === undefined) return { status: 403, body: { message: "Forbidden" } };
+  if (!SITE_ADMINS.has(by))
     return {
       status: 403,
       body: { message: "Must be a site administrator" },

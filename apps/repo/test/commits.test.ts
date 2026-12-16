@@ -635,6 +635,35 @@ describe("POST /commits", () => {
     expect(out.again.status).toBe(422);
   });
 
+  it("starts a path-limited caller's branch at a commit accepted here, never at any other", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const one = await first(w);
+      // A commit the repository holds that only a proposal names.
+      const proposed = "7".repeat(40);
+      w.roots.set(proposed, w.roots.get(one.commit) ?? []);
+      const start = (branch: string, from: string, scopes?: PathScope[]) =>
+        CommitsOps.commitFiles(w.access, owner(scopes), {
+          branch,
+          from,
+          message: "Docs\n",
+          edits: [edit("docs/a.md", "a\n", null)],
+        });
+      const docs = [{ source: "helper's grant", paths: ["docs/"] }];
+      return {
+        refused: await refused(start("a", proposed, docs)),
+        a: tipOf(w.access, "a"),
+        tip: (await start("b", one.commit, docs)).old,
+        named: (await start("c", "main", docs)).old,
+        unlimited: (await start("d", proposed)).old,
+      };
+    });
+    expect(out.refused.status).toBe(403);
+    expect(out.refused.message).toMatch(/start at a branch/);
+    expect(out.a).toBeUndefined();
+    expect([out.tip, out.named, out.unlimited]).toEqual([null, null, null]);
+  });
+
   it("a push that lands during the put makes the pack garbage and builds again on the new tip", async () => {
     const out = await withCollab(async (base) => {
       let w: World | undefined;

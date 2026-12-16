@@ -41,6 +41,10 @@ authenticates as no account: it can only speak the runner protocol below. `capac
 default 4) is a hard limit on the sessions the runner runs at once; githost never hands it more.
 `kind` is `local`, the only kind yet.
 
+A runner registered with a token outlives that token. githost records which token registered it:
+`GET /api/v3/user/tokens/<id>/runners` lists them, so if a token leaks you can remove what it
+added ([Access](../using/access.md#if-a-token-leaks)).
+
 An organization's owners register the organization's runners the same way, at
 `/api/v3/orgs/<org>/runners`.
 
@@ -48,7 +52,10 @@ An organization's owners register the organization's runners the same way, at
 itself and writes the runner's `config.json` in its home (`--home`, default `~/.githostd`).
 Its `claude` field names the Claude Code program the runner starts sessions with: a bare name
 found on `PATH` (the default, `claude`) or an absolute path. A relative path doesn't work,
-because githostd starts the program from inside each agent's own folder.
+because githostd starts the program from inside each agent's own folder. Its `plugin_dir` field is
+the full path of githost's plugin, `plugins/githost` in a clone. It's unset by default, and a session
+without the plugin isn't held to its [budget](#budgets).
+[Set up a computer](../using/agents.md#set-up-a-computer-to-run-agents) has every step.
 
 | Request                               | What it does                                                                                                                                                                                                                                                                                                 |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

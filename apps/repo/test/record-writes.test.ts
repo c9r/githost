@@ -2568,6 +2568,71 @@ describe("pulls: applying suggestions", () => {
     expect(out.applied.sha).not.toBe("b".repeat(40));
     expect(out.refsAfter).toBe(out.refsBefore);
   });
+
+  it("makes a head that's whoever applied them's, within the credential they applied them with", async () => {
+    const a = "one\ntwo\nthree\n";
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+        ["a.ts", { text: a, oid: await blobOid(a) }],
+      ]),
+      records: [first()],
+      calls: [],
+    };
+    const limitedTo = (paths: string[]): CanAnswer => ({
+      ...owner(),
+      role: "write",
+      paths: pathGate(
+        [{ source: "this token", paths }],
+        "write",
+        (ref) => ref === "refs/heads/main",
+        false,
+      ),
+    });
+    const out = await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      const admin = acting(OWNER, "admin");
+      const { sql } = access.context;
+      const head = "b".repeat(40);
+      let heads = 0;
+      const apply = async (topic: string, who: CanAnswer): Promise<unknown> => {
+        const base = head.replace(/^./, String(++heads));
+        const n = PullsOps.openProposal(
+          access,
+          admin,
+          {
+            base: "main",
+            topic,
+            head: base,
+            title: "Wrap",
+            body: "",
+          },
+          T0 + 20,
+        );
+        const id = PullsOps.commentOnLine(
+          access,
+          admin,
+          n,
+          { path: "a.ts", line: 2, body: "```suggestion\nTWO\n```" },
+          T0 + 30,
+        ).commentId;
+        await PullsSuggest.applySuggestions(access, who, n, { ids: [id] });
+        const now = PullsSql.selectRow(sql, n)?.headOid ?? "";
+        expect(now).not.toBe(base);
+        const by = PullsSql.selectHeadAct(sql, n, now);
+        return [by?.accountId, by?.credential.paths.map((p) => p.paths)];
+      };
+      return [
+        await apply("limited", limitedTo(["a.ts"])),
+        await apply("free", owner()),
+      ];
+    });
+    expect(out).toEqual([
+      [OWNER, [["a.ts"]]],
+      [OWNER, []],
+    ]);
+  });
 });
 
 describe("record: noting a landed commit (plat-record's review of /32)", () => {
