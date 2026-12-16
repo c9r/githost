@@ -243,7 +243,7 @@ void describe("CI on serve:system, the real runner", () => {
           "name: Matrix\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [linux, mac]\n        v: [1]\n    steps:\n      - run: echo ok\n  after:\n    needs: build\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n",
         "broken.yml":
           "name: Broken\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ${{ github.ref\n",
-        // 300 jobs: past a run's 256, which githost refuses at registration.
+        // 300 jobs: past a run's 256.
         "wide.yml": `name: Wide\non: push\njobs:\n${wide("a")}${wide("b")}`,
       },
       "A subject past 255 characters: " + "x".repeat(300),
@@ -265,7 +265,7 @@ void describe("CI on serve:system, the real runner", () => {
     match(broken.jobs[0]?.why ?? "", /Invalid workflow file/);
     const tooWide = runs.get("wide.yml");
     strictEqual(tooWide?.conclusion, "failure");
-    match(tooWide.jobs[0]?.why ?? "", /1 to 256/);
+    match(tooWide.jobs[0]?.why ?? "", /at most 256/);
   });
 
   void it("runs a fork pull's workflow on its own commit, checked out shallow, whole and by its token", async () => {

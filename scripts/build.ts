@@ -291,15 +291,16 @@ export function staleBinary(name: string, bin: string): string | null {
 }
 
 /**
- * apps/gateway/build/wire.wasm and commit.wasm, apps/git/build/wire.wasm and apps/repo/build/commit.wasm
- * (scripts/wasm.ts stages them). From the bin cache when another
+ * apps/gateway/build/wire.wasm and commit.wasm, apps/git/build/wire.wasm, apps/repo/build/commit.wasm and
+ * apps/engine/build/workflow.wasm (scripts/wasm.ts stages them). From the bin cache when another
  * checkout built them from these sources, else compiled once and published there, so a cleanup
  * that removes the staged copies costs a copy, not a build.
  */
 export async function buildWasm(): Promise<void> {
   const t0 = performance.now();
   const compile = async (): Promise<Record<string, string>> => {
-    // githost-commit beside wire: the Repo DO's server-side commits.
+    // githost-commit beside wire: the Repo DO's server-side commits. githost-workflow: the engine
+    // Worker's planning of workflow runs.
     await cargo("[wasm]", [
       "--target",
       "wasm32-unknown-unknown",
@@ -309,6 +310,8 @@ export async function buildWasm(): Promise<void> {
       "githost-wire",
       "-p",
       "githost-commit",
+      "-p",
+      "githost-workflow",
     ]);
     return Object.fromEntries(
       WASM_FILES.map((f) => [

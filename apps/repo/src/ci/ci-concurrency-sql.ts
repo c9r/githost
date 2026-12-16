@@ -22,12 +22,7 @@ interface ConcurrencyDef extends ConcurrencyRef {
   readonly state: ConcurrencyState;
 }
 
-interface ConcurrencyVal extends ConcurrencyDef {
-  /** A newer arrival with cancel-in-progress replaced this running place. */
-  readonly cancel: boolean;
-}
-
-/** A row as SQL reads it (a type, so it meets SqlStorage's record constraint): cancel is 0 or 1. */
+/** A row as SQL reads it (a type, so it meets SqlStorage's record constraint). */
 type ConcurrencyRow = {
   readonly kind: ConcurrencyKind;
   readonly id: number;
@@ -35,19 +30,14 @@ type ConcurrencyRow = {
   readonly grp: string;
   readonly label: string;
   readonly state: ConcurrencyState;
-  readonly cancel: number;
 };
 
-const COLUMNS = "kind, id, run_id AS runId, grp, label, state, cancel";
-
-function fromRow(row: ConcurrencyRow): ConcurrencyVal {
-  return { ...row, cancel: row.cancel !== 0 };
-}
+const COLUMNS = "kind, id, run_id AS runId, grp, label, state";
 
 function selectPlace(
   sql: SqlStorage,
   ref: ConcurrencyRef,
-): ConcurrencyVal | undefined {
+): ConcurrencyDef | undefined {
   const row = sql
     .exec<ConcurrencyRow>(
       "SELECT " + COLUMNS + " FROM ci_concurrency WHERE kind = ? AND id = ?",
@@ -55,18 +45,17 @@ function selectPlace(
       ref.id,
     )
     .toArray()[0];
-  return row === undefined ? undefined : fromRow(row);
+  return row;
 }
 
 /** A group's places: at most a running and a pending live one, and the finished ones not yet dropped. */
-function selectGroup(sql: SqlStorage, grp: string): ConcurrencyVal[] {
+function selectGroup(sql: SqlStorage, grp: string): ConcurrencyDef[] {
   return sql
     .exec<ConcurrencyRow>(
       "SELECT " + COLUMNS + " FROM ci_concurrency WHERE grp = ?",
       grp,
     )
-    .toArray()
-    .map(fromRow);
+    .toArray();
 }
 
 function insertPlace(
@@ -75,7 +64,7 @@ function insertPlace(
   now: number,
 ): void {
   sql.exec(
-    "INSERT INTO ci_concurrency (kind, id, run_id, grp, label, state, cancel, at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)",
+    "INSERT INTO ci_concurrency (kind, id, run_id, grp, label, state, at) VALUES (?, ?, ?, ?, ?, ?, ?)",
     place.kind,
     place.id,
     place.runId,
@@ -103,24 +92,15 @@ function markRunning(sql: SqlStorage, ref: ConcurrencyRef, now: number): void {
   );
 }
 
-function markCancel(sql: SqlStorage, ref: ConcurrencyRef): void {
-  sql.exec(
-    "UPDATE ci_concurrency SET cancel = 1 WHERE kind = ? AND id = ?",
-    ref.kind,
-    ref.id,
-  );
-}
-
-/** Whether running job `jobId` was replaced by a newer one with cancel-in-progress. */
-function jobCancelled(sql: SqlStorage, jobId: number): boolean {
-  return (
-    sql
-      .exec(
-        "SELECT 1 FROM ci_concurrency WHERE kind = 'job' AND id = ? AND cancel = 1",
-        jobId,
-      )
-      .toArray().length > 0
-  );
+/** The groups run `runId` or a job of it has a place in, by the run's own index. */
+function selectGroupsOf(sql: SqlStorage, runId: number): string[] {
+  return sql
+    .exec<{ grp: string }>(
+      "SELECT DISTINCT grp FROM ci_concurrency WHERE run_id = ?",
+      runId,
+    )
+    .toArray()
+    .map((r) => r.grp);
 }
 
 export type {
@@ -128,7 +108,7 @@ export type {
   ConcurrencyState as State,
   ConcurrencyRef as Ref,
   ConcurrencyDef as Def,
-  ConcurrencyVal as Val,
+  ConcurrencyDef as Val,
 };
 export {
   selectPlace as select,
@@ -136,6 +116,5 @@ export {
   insertPlace as insert,
   deletePlace as delete,
   markRunning,
-  markCancel,
-  jobCancelled,
+  selectGroupsOf,
 };
