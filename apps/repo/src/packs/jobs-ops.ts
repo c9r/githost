@@ -35,6 +35,7 @@ import * as PacksSql from "./packs-sql.ts";
 import * as OrphansOps from "./orphans-ops.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
 import * as CoverOps from "./cover-ops.ts";
+import * as CoverSql from "./cover-sql.ts";
 import * as RemovalOps from "./removal-ops.ts";
 import * as SearchOps from "../search/search-ops.ts";
 import * as MirrorOps from "../mirror/mirror-ops.ts";
@@ -74,20 +75,42 @@ const mergeable = (
 ): PacksSql.Val[] => ownPacks(sql, packs).filter((p) => !p.hidden);
 
 /**
- * The packs a rewrite under way depends on staying listed: its pick and every pack before it in
- * `packs` (oldest first). None without one.
+ * The packs no repack may merge now, oldest first among them as listed, none without either:
+ * - a rewrite under way (reclaim's collect): its pick and every pack before it in `packs`, which
+ *   is all its stored output depends on (ReclaimOps staleOf);
+ * - a clone's cover, ready or being built (cover-ops.ts): the exact packs it was built from. A
+ *   merge of any of them drops the cover, so a busy repository would build it again on every
+ *   repack; held, the packs listed since merge only among themselves, and cover + since stays
+ *   within what a clone streams.
+ * Held packs count as frozen in the plan (repackPlan), so they also shrink the others' share.
  */
-function heldByRewrite(
-  sql: SqlStorage,
-  packs: readonly PacksSql.Val[],
-): Set<string> {
+function held(sql: SqlStorage, packs: readonly PacksSql.Val[]): Set<string> {
+  const out = new Set<string>();
   const collect = PacksSql.selectCollect(sql);
-  if (collect === undefined) return new Set();
-  const at = packs.findIndex((p) => p.key === collect.pick);
-  return new Set([
-    ...(collect.older ?? []),
-    ...packs.slice(0, at + 1).map((p) => p.key),
-  ]);
+  if (collect !== undefined) {
+    const at = packs.findIndex((p) => p.key === collect.pick);
+    for (const k of collect.older ?? []) out.add(k);
+    for (const p of packs.slice(0, at + 1)) out.add(p.key);
+  }
+  for (const cover of [
+    CoverSql.selectCoverReady(sql),
+    CoverSql.selectCoverBuilding(sql),
+  ])
+    for (const k of cover?.packs ?? []) out.add(k);
+  return out;
+}
+
+/** The merge due now among `own` (mergeable's), the held packs left out: indexes into `own`. */
+function planned(
+  sql: SqlStorage,
+  own: readonly PacksSql.Val[],
+): number[] | null {
+  const keep = held(sql, own);
+  return repackPlan(
+    own.map((p) => (keep.has(p.key) ? { ...p, bytes: Infinity } : p)),
+    MAX_STREAM_PACKS,
+    REPACK_MAX_BYTES,
+  );
 }
 
 /**
@@ -113,8 +136,7 @@ function noteInsert(sql: SqlStorage, now: number): void {
  * and returns while such a job runs.
  */
 function noteRepack(sql: SqlStorage, now: number): void {
-  if (repackPlan(mergeable(sql), MAX_STREAM_PACKS, REPACK_MAX_BYTES) === null)
-    return;
+  if (planned(sql, mergeable(sql)) === null) return;
   if (PacksSql.markWork(sql, "repack", now))
     QueueSql.enqueue<RepackMessage>(
       sql,
@@ -131,7 +153,7 @@ function noteRepack(sql: SqlStorage, now: number): void {
  * Beside a rewrite under way (its collect record, kept from its first start until its swap or its
  * drop, across every start again), its pick and the packs older than it stay out of the merge: a
  * merge of any of them makes what it stored stale (staleOf), and a repository that merged them
- * between its starts would never finish one. The newer packs merge as ever (heldByRewrite).
+ * between its starts would never finish one. The newer packs merge as ever (held), as do packs beside a clone's cover.
  */
 async function repack(context: Repo.Context): Promise<void> {
   const { sql } = context;
@@ -142,15 +164,10 @@ async function repack(context: Repo.Context): Promise<void> {
       return undefined;
     const packs = PacksSql.select(sql);
     const own = mergeable(sql, packs);
-    // Held packs count as frozen. Holding every repack for the rewrite instead let a busy
+    // Held packs count as frozen (held). Holding every repack for the rewrite instead let a busy
     // repository's pushes pile up while a rewrite of a large pack kept missing its deadline, and
     // every clone then went to the engine (githost/program, 2026-12-16: 61 packs).
-    const held = heldByRewrite(sql, own);
-    const plan = repackPlan(
-      own.map((p) => (held.has(p.key) ? { ...p, bytes: Infinity } : p)),
-      MAX_STREAM_PACKS,
-      REPACK_MAX_BYTES,
-    );
+    const plan = planned(sql, own);
     if (plan === null) return undefined;
     const merge = plan.flatMap((i) => {
       const p = own[i];
