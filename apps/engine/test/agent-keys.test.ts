@@ -372,6 +372,54 @@ void describe("the door with the engine's own questions", () => {
   });
 });
 
+void describe("a repository's mirror's key", () => {
+  const MIRROR = { kind: "mirror", repoId: 12 } as const;
+
+  void it("asks each use as the engine, anonymous, as the mirror, which the keys object checks", async () => {
+    const box = await sealed();
+    const { githost, asked } = githostWith(() =>
+      Response.json({ answers: [{ may: true, box, where: PLACE }] }),
+    );
+    const question: KeyEgress.Question = {
+      key: "r12.k1",
+      host: "github.com",
+      method: "POST",
+      path: "/c9r/githost.git/git-receive-pack",
+      headers: [{ header: "authorization", how: "basic" }],
+    };
+    await AgentKeys.askUse(githost, MIRROR, question);
+    const [call] = asked;
+    assert.ok(call !== undefined);
+    assert.deepEqual(call.body, { mirror: true, uses: [question] });
+    const verify = await importIssuerKeys(
+      keys.principalPublic,
+      keys.servicePublic,
+    );
+    const opened = await getAuthClaims(
+      new Request(ORIGIN, {
+        headers: { authorization: "Bearer " + call.claim },
+      }),
+      { keys: verify, self: "api" },
+    );
+    const { acting } = requireService(opened, {
+      iss: ["engine"],
+      purpose: "mirror-key",
+    });
+    assert.deepEqual(acting, { kind: "anonymous" });
+  });
+
+  void it("makes a stand-in of its own, worth nothing to a job of the same repository or an agent", async () => {
+    const mirror = await AgentKeys.keysFor(OPENS, MIRROR, [NPM], NONE);
+    const again = await AgentKeys.keysFor(OPENS, MIRROR, [NPM], NONE);
+    const job = await AgentKeys.keysFor(OPENS, JOB, [NPM], NONE);
+    const agent = await AgentKeys.keysFor(OPENS, AGENT, [NPM], NONE);
+    assert.equal(mirror.env["NPM_TOKEN"], again.env["NPM_TOKEN"]);
+    assert.notEqual(mirror.env["NPM_TOKEN"], job.env["NPM_TOKEN"]);
+    assert.notEqual(mirror.env["NPM_TOKEN"], agent.env["NPM_TOKEN"]);
+    assert.equal(AgentKeys.whoOf(MIRROR), "the mirror of repository 12");
+  });
+});
+
 void describe("a CI job's keys", () => {
   void it("asks each use as the engine, anonymous, naming the job, which the keys object checks", async () => {
     const box = await sealed();

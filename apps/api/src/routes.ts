@@ -3505,6 +3505,42 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:owner/:repo/mirror",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The repository's mirror (members:admin): Mirror.View ({remote, key, refs, setBy, setAt, lastPush, refused, pending}), or null. Directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/repos/:owner/:repo/mirror",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      'Set up the mirror: {remote: "github.com/owner/name", key: NAME}, a saved key given to the mirror. Members:admin, from a person who chose to. Its default branch and v* tags go to the remote from now on. 201 or 200 Mirror.View; 409 not-public; 422 key-not-given. Directory repoByName (1), the Repo (1).',
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/repos/:owner/:repo/mirror",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "No mirror any more (members:admin). 204; 404 when there was none. Directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:owner/:repo/mirror/push",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Push the mirror now (members:admin): 202 Mirror.View, pending. Directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
     method: "PUT",
     path: "/api/repos/:owner/:repo/keys/:name/workflows",
     accepts: [raw],
