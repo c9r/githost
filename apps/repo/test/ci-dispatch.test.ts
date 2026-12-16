@@ -31,6 +31,7 @@ import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as RecordEvent from "../src/events/record.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
+import * as RefsSql from "../src/refs/refs-sql.ts";
 import { allows, type Answer as CanAnswer } from "../src/repo/can.ts";
 import { pathGate } from "../src/repo/path-gate.ts";
 import { handleRepoService } from "../src/service.ts";
@@ -65,6 +66,8 @@ interface World {
   readonly logs: Map<string, Uint8Array>;
   /** The roles the payer's Tenant answers, by account; anyone else's read is a mistake here. */
   readonly roles: Map<number, Reach.RoleAnswer["role"]>;
+  /** Accounts whose writes are limited to docs/. */
+  readonly limited: Set<number>;
   /** An agent's grant version at its home, by account; none: unversioned. */
   readonly versions: Map<number, number>;
   readonly repoId: number;
@@ -115,6 +118,7 @@ async function world(): Promise<World> {
     engineCalls: [],
     logs: new Map(),
     roles: new Map(),
+    limited: new Set(),
     versions: new Map(),
     repoId,
     runner: { kind: "taken" },
@@ -149,8 +153,17 @@ async function world(): Promise<World> {
                   q.chain.every((id) => w.roles.get(id) !== null),
                 epoch: 1,
                 refs: [],
-                paths: [],
+                paths: w.limited.has(q.accountId)
+                  ? [
+                      {
+                        accountId: q.accountId,
+                        login: "limited",
+                        patterns: ["docs/"],
+                      },
+                    ]
+                  : [],
                 hooks: false,
+                countsAs: null,
                 grantVersion: w.versions.get(q.accountId) ?? null,
                 grant: null,
                 teams: [],
@@ -775,6 +788,7 @@ describe("ci/dispatch", () => {
             waitingOn: { kind: "reviewers", accounts: [] },
             authorChain: [],
             topic: null,
+            countsAs: null,
           });
           return number;
         };
@@ -1456,7 +1470,9 @@ const ownerAnswer: CanAnswer = {
     chain: [],
   },
   pushes: true,
+  withheld: [],
   bypass: null,
+  countsAs: null,
   refs: [],
   paths: pathGate([], "admin", () => false, false),
 };
@@ -2756,6 +2772,7 @@ describe("a fork's runs", () => {
             waitingOn: { kind: "reviewers", accounts: [] },
             authorChain: chain,
             topic: null,
+            countsAs: null,
           });
           RecordEvent.event(
             context,
@@ -2803,6 +2820,7 @@ describe("a fork's runs", () => {
     actor,
     role: "write",
     relation: "collaborator",
+    countsAs: null,
     refs: [],
   });
 

@@ -1030,7 +1030,7 @@ describe("reclaim", () => {
         ).toBe("reported");
       };
 
-      RefsSql.askExpireKept(c.sql, Date.now(), Date.now());
+      RefsSql.askExpireKept(c.sql, Date.now(), null, Date.now());
       expect(await ahead()).toEqual(["refs/expire-kept", "packs/reclaim"]);
       expect(started.map((r) => r.job.kind)).toEqual(["scan"]);
       report(started[0], {

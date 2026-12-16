@@ -4,7 +4,7 @@
 // tool here crosses a different Worker: whoami (auth's Account), open_issue and issues (the
 // directory and the Repo), notifications (the Inbox). The serve's log must carry no failed
 // delivery: the Inbox records what the issue's write told it.
-import { ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -341,6 +341,44 @@ void describe("mcp on serve:system", () => {
     const [said] = field(thread, "comments") as unknown[];
     strictEqual(field(said, "body"), "Export the old one too.");
     strictEqual(field(said, "review"), field(review, "id"));
+
+    // Answered and settled in its thread.
+    const answer = await tool("comment", {
+      repo,
+      number,
+      in_reply_to: field(said, "id"),
+      markdown: "It's exported.",
+      resolve: true,
+    });
+    strictEqual(field(answer, "resolved"), true);
+    // A comment of their own, on a line the diff shows; a line it doesn't is refused, and all of it.
+    const review2 = { repo, number, event: "COMMENT" };
+    const off = await rpc("tools/call", {
+      name: "review_pull_request",
+      arguments: {
+        ...review2,
+        comments: [
+          { path: "src/name.ts", line: 1, body: "Never said." },
+          { path: "src/name.ts", line: 40, body: "Never said either." },
+        ],
+      },
+    });
+    strictEqual(field(off, "isError"), true);
+    match(JSON.stringify(off), /src\/name\.ts line 40 isn't in/);
+    await tool("review_pull_request", {
+      ...review2,
+      comments: [{ path: "src/name.ts", line: 1, body: "Why a number?" }],
+    });
+    const after = await tool("pull_request", { repo, number });
+    const threads = field(after, "line_comments", "items") as unknown[];
+    const bodies = threads.map((t) =>
+      (field(t, "comments") as unknown[]).map((c) => field(c, "body")),
+    );
+    deepStrictEqual(bodies, [
+      ["Why a number?"],
+      ["Export the old one too.", "It's exported."],
+    ]);
+    strictEqual(field(threads[1], "resolved"), true);
   });
 
   void it("left no failed delivery or error in the serve's log", () => {

@@ -6,12 +6,14 @@ import { describe, it } from "node:test";
 import type * as Session from "../src/session/session.ts";
 import { DEAREST, PRICES, costMicros, priceOf } from "../src/usage/prices.ts";
 
-const tokens = (counts: Partial<Session.Tokens>): Session.Tokens => ({
-  requests: 1,
+const tokens = (
+  counts: Partial<Omit<Session.TurnTokens, "model">>,
+): Omit<Session.TurnTokens, "model"> => ({
   input: 0,
   output: 0,
   cacheCreation: 0,
   cacheRead: 0,
+  cacheCreation1h: 0,
   ...counts,
 });
 
@@ -58,6 +60,17 @@ void describe("prices", () => {
         }),
       ),
       4000 + 2000 + 1000 + 1500,
+    );
+  });
+
+  void it("costs the part of the cache writes kept an hour at 2× input", () => {
+    // Opus 5.5: 100 at $5 and 200 at $8.
+    assert.equal(
+      costMicros(
+        "claude-opus-5-5",
+        tokens({ cacheCreation: 300, cacheCreation1h: 200 }),
+      ),
+      500 + 1600,
     );
   });
 

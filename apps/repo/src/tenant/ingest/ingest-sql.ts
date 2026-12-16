@@ -3,6 +3,7 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/ingest/0001-ingest.sql";
 import migration0002 from "../../../migrations/ingest/0002-epoch.sql";
 import migration0003 from "../../../migrations/ingest/0003-rejected.sql";
+import migration0004 from "../../../migrations/ingest/0004-words.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Ingest from "./ingest.ts";
 
@@ -10,6 +11,7 @@ const ingestMigrations: readonly Migration[] = [
   { aspect: "ingest", version: 1, name: "ingest", sql: migration0001 },
   { aspect: "ingest", version: 2, name: "epoch", sql: migration0002 },
   { aspect: "ingest", version: 3, name: "rejected", sql: migration0003 },
+  { aspect: "ingest", version: 4, name: "words", sql: migration0004 },
 ];
 
 type StreamRow = { readonly ackedSeq: number; readonly epoch: number };

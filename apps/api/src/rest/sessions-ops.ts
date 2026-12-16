@@ -142,8 +142,6 @@ const tokensOut = (t: Session.ModelTokens) => ({
   requests: t.requests,
   input_tokens: t.input,
   output_tokens: t.output,
-  cache_creation_input_tokens: t.cacheCreation,
-  cache_read_input_tokens: t.cacheRead,
 });
 
 /** A session in main's shape (sessions-routes.ts sessionOut), its people by login. */
@@ -609,6 +607,7 @@ function turnOf(v: unknown): Session.Turn {
         output: countOf(u, "output_tokens"),
         cacheCreation: countOf(u, "cache_creation_input_tokens"),
         cacheRead: countOf(u, "cache_read_input_tokens"),
+        cacheCreation1h: countOf(u, "ephemeral_1h_input_tokens"),
       };
     }),
   };

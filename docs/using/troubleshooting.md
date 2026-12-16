@@ -28,7 +28,7 @@ git prints a refused ref as `! [remote rejected] <ref> (<reason>)`. The reason i
 ### `not permitted: outside this agent's ref scope`
 Your grant, or your token, keeps you to some refs, such as `refs/heads/agents/<you>/**`, and this
 ref is outside them. Push to a branch inside your scope, or propose the change:
-`git push origin HEAD:refs/for/main`. `GET /api/repos/<repo>` shows your patterns.
+`git push origin HEAD:refs/for/main`. `GET /api/v3/agents/<owner>/<name>/grant` shows an agent's patterns.
 [Access](access.md#give-someone-access-to-a-repository)
 
 ### `protected: merge a pull request instead (git push origin HEAD:refs/for/<branch>)`
@@ -109,7 +109,7 @@ The token didn't verify: mistyped, rotated, expired or revoked. Ask whoever star
 one, or rotate your own. [Tokens](access.md#personal-access-tokens-pats)
 
 ### `This agent was revoked at <time>`, `This agent was retired at <time>`
-The token was right, and the agent it belongs to was stopped, or one above it was. Stop, and tell
+The token was right, but the agent it belongs to, or one above it, was revoked or retired. Stop, and tell
 whoever started you what you finished. A revoked agent can be restored, with a new token; a retired
 one can't. [Revoke, restore, retire](agents.md#revoke-restore-retire)
 
@@ -256,13 +256,27 @@ error as `<path>:<line>: <message>`, such as
 `jobs.<id> needs runs-on (githost records it; any value works)`.
 [The supported subset](ci.md#workflow-files-the-supported-subset)
 
-### `uses: <action> isn't supported by githost's runner: the built-in actions are actions/checkout, actions/upload-artifact, actions/download-artifact and actions/cache …`
-Third-party actions don't run. Replace the step with `run:` commands that do the same.
-[Steps](ci.md#steps)
+### `could not fetch the action <owner>/<repository>@<ref> …`
+Actions come from github.com. With a 404, check that the repository is public and that the branch,
+tag or commit exists. [Actions from GitHub](ci.md#actions-from-github)
 
-### `This run is from a fork and hasn't started`
-A pull request from a fork whose author can't write here waits until someone with write access
-chooses **Approve and run**. [Secrets and forks](ci.md#secrets-and-forks)
+### `uses: <action> can't run here: it runs a Docker container …`
+Docker actions, `container:` and `services:` aren't built yet. Use an action that runs in JavaScript,
+or do the same in a `run:` step. [Steps](ci.md#steps)
+
+### `sudo: a job cannot become root on githost yet`
+Install what the job needs without root: with a setup action, or a download into `$RUNNER_TEMP` that
+you add to `$GITHUB_PATH`. [What's installed](ci.md#actions-from-github)
+
+### `This run needs approval and hasn't started`
+A pull request from a fork whose author can't write here waits until someone who can write to the
+whole repository chooses **Approve and run**. [Secrets and forks](ci.md#secrets-and-forks)
+
+### `… so it runs without the repository's secrets and with a read-only token`
+The run's workflow file isn't the default branch's, and whoever pushed the commit may not change
+workflows: a fine-grained token without `workflows: write`, or a writer limited to other folders. Merge
+the workflow into the default branch, or have someone who may change workflows push the commit.
+[Secrets](ci.md#secrets)
 
 ### `Not started: CI minutes used up`
 On an instance with plans, the account used its CI minutes for the month. New runs start again on

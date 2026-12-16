@@ -868,6 +868,15 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/archived-refs/removed",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Who removed kept tips before they expired, newest first: the ref, when, how many and by whom, never a SHA: rest archivedRemovals (≤3). Link rel=next. Who can write there only (the Repo decides).",
+  },
+  {
+    aspect: "rest",
     method: "DELETE",
     path: "/api/v3/repos/:owner/:repo/archived-refs",
     accepts: [raw],

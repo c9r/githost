@@ -29,6 +29,7 @@ import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { HttpError } from "@githost/lib/http-error";
 import { grantWith } from "../code/code-ops.ts";
+import * as CommitsOps from "../commits/commits-ops.ts";
 import { storageKey } from "../git/git-fetch.ts";
 import type * as Inbox from "../inbox/inbox.ts";
 import * as IssuesOps from "../issues/issues-ops.ts";
@@ -523,6 +524,8 @@ function applyEffect(
         actor: { accountId: m.pusher.accountId, ownerId: m.pusher.ownerId },
         role: "write",
         relation: "none",
+        // A comment is nothing a review counts.
+        countsAs: null,
         refs: null,
       },
       {
@@ -623,7 +626,7 @@ const pushHooksPolicies: Queue.Policies<PushHooksMessage> = {
   "pushhooks/comment-file": {
     kind: "must-not-be-lost",
     why: "A `pushed` hook's comment on an issue file: a commit as the pusher, too costly to share the reaction's alarm. Taken with its hook, so it's made at most once; a refusal marks the hook's run. Never throws.",
-    cost: 11,
+    cost: 2 + CommitsOps.COMMIT_CALLS,
   },
 };
 
