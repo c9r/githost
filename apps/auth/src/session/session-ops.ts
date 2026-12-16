@@ -20,6 +20,7 @@
 // `goal`), so a running agent hears it in its channel and an asleep one may be woken by it. It's
 // queued in the change's transaction (session/line) and sent from the agent's queue after the
 // request, so the request's calls stay as its row says.
+import { agentImagesSaid, isAgentImage } from "@githost/lib/agent-image";
 import { agentSizesSaid, isAgentSize } from "@githost/lib/agent-size";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { reads } from "@githost/directory/d1";
@@ -129,7 +130,7 @@ function parseRole(value: unknown): SessionRoleAsk | null {
 /** POST /session's body. */
 function parseStartBody(body: unknown): Session.StartBody {
   if (!Session.isRecord(body)) throw invalid("Expected an object");
-  const { runner, goal, message, role, fresh, resume, size } = body;
+  const { runner, goal, message, role, fresh, resume, size, image } = body;
   const repos = Session.parseRepos(body.repos);
   if (typeof repos === "string") throw invalid(repos);
   if (
@@ -143,6 +144,8 @@ function parseStartBody(body: unknown): Session.StartBody {
   if (typeof resume !== "boolean") throw invalid("resume: true or false");
   if (size !== undefined && size !== null && !isAgentSize(size))
     throw invalid("size: one of " + agentSizesSaid() + ", or left out");
+  if (image !== undefined && image !== null && !isAgentImage(image))
+    throw invalid("image: one of " + agentImagesSaid() + ", or left out");
   return {
     runner,
     goal: parseGoal(goal),
@@ -152,6 +155,7 @@ function parseStartBody(body: unknown): Session.StartBody {
     fresh,
     resume,
     ...(size === undefined || size === null ? {} : { size }),
+    ...(image === undefined || image === null ? {} : { image }),
   };
 }
 
@@ -925,6 +929,13 @@ async function startAs(
       message:
         "A size is for an agent in githost's own container; this one runs on a computer, which has the size it has",
     });
+  if (body.image !== undefined && container === null)
+    throw new HttpError({
+      status: 422,
+      type: "no-image",
+      message:
+        "An image is for an agent in githost's own container; this one runs on a computer, which has what it has",
+    });
   // After the await: what the record holds now decides. A revoke or retire meanwhile refuses,
   // and nothing has been recorded yet, so nothing is left live.
   agent = requireRunnable(context, was.budget);
@@ -1031,10 +1042,11 @@ async function startAs(
         ...(container === null
           ? {}
           : {
-              container:
-                body.size === undefined
-                  ? container
-                  : { ...container, size: body.size },
+              container: {
+                ...container,
+                ...(body.size === undefined ? {} : { size: body.size }),
+                ...(body.image === undefined ? {} : { image: body.image }),
+              },
             }),
       },
     );

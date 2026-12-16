@@ -14,6 +14,11 @@ import {
   agentSizesSaid,
   isAgentSize,
 } from "@githost/lib/agent-size";
+import {
+  AGENT_IMAGES,
+  agentImagesSaid,
+  isAgentImage,
+} from "@githost/lib/agent-image";
 import type * as Budget from "@githost/auth/budget";
 import * as AgentsClient from "@githost/auth/agents-client";
 import * as BudgetClient from "@githost/auth/budget-client";
@@ -553,6 +558,13 @@ const startAgent: Tool = {
           agentSizesSaid() +
           ". Left out, it keeps the size it has; a new agent gets the smallest. Ask for more only for work that needs it, such as building a large project.",
       },
+      image: {
+        enum: AGENT_IMAGES,
+        description:
+          "In githost's own container, what it runs from this start on: " +
+          agentImagesSaid() +
+          ". Left out, it keeps the image it has; a new agent gets the standard one. Ask for web only for an agent that judges pages in WebKit.",
+      },
     },
     ["agent"],
   ),
@@ -577,6 +589,9 @@ const startAgent: Tool = {
     const size = a.size;
     if (size !== undefined && !isAgentSize(size))
       return badArguments("size is one of " + agentSizesSaid());
+    const image = a.image;
+    if (image !== undefined && !isAgentImage(image))
+      return badArguments("image is one of " + agentImagesSaid());
     const making = makingOf(a, ctx);
     if (typeof making === "string") return badArguments(making);
     const report =
@@ -598,6 +613,7 @@ const startAgent: Tool = {
             fresh: false,
             resume: a.fresh !== true,
             ...(size === undefined ? {} : { size }),
+            ...(image === undefined ? {} : { image }),
           },
         ),
       );
