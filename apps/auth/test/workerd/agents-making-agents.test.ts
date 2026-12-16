@@ -1360,4 +1360,90 @@ describe("handing an agent on", () => {
     await settle([lead, second, worker]);
     expect((await treeOf(worker.id))?.creatorId).toBe(second.id);
   });
+
+  it("keeps an agent's reports when its session sleeps or ends on its own; a stop passes them up", async () => {
+    await world();
+    const lead = madeOf(
+      await send(
+        ACCOUNTS.person,
+        await principalSeal("person", "session"),
+        "POST",
+        "/agents",
+        body("lead", GRANT),
+      ),
+    );
+    const middle = madeOf(await makes(lead, body("middle", GRANT)));
+    const report = madeOf(await makes(middle, body("report", READ)));
+    const all = [lead, middle, report];
+    await within(middle.id, (c) => {
+      SessionSql.insert(
+        c.sql,
+        {
+          accountId: middle.id,
+          id: "s1",
+          runner: "r1",
+          runnerOwnerId: ACCOUNTS.person,
+          startedBy: ACCOUNTS.person,
+          goal: null,
+          message: null,
+          renews: null,
+          resumes: null,
+          metered: false,
+        },
+        Date.now(),
+      );
+      c.sql.exec("UPDATE Session SET state = 'running' WHERE id = 's1'");
+    });
+    const moved = async (seq: number, state: "asleep" | "ended") =>
+      (
+        await send(
+          middle.id,
+          await serviceSeal("auth", "runner-queue/moved", { for: middle.id }),
+          "POST",
+          "/session/moved",
+          {
+            kind: "session/moved",
+            agentId: middle.id,
+            session: "s1",
+            runner: "r1",
+            seq,
+            state,
+            why: null,
+            nativeId: "n-s1",
+            workdir: "/work/middle",
+            kept: null,
+          },
+        )
+      ).status;
+    const stays = async () => {
+      await settle(all);
+      expect((await treeOf(report.id))?.creatorId).toBe(middle.id);
+      expect(await childrenOf(middle.id)).toEqual([report.id]);
+      expect(
+        await within(middle.id, (c) => TreeSql.selectState(c.sql).passAfter),
+      ).toBeNull();
+    };
+    expect(await moved(1, "asleep")).toBe(204);
+    await stays();
+    expect(await moved(2, "ended")).toBe(204);
+    expect(
+      await within(middle.id, (c) =>
+        SessionSql.select(c.sql, { accountId: middle.id, id: "s1" }),
+      ),
+    ).toMatchObject({ state: "ended" });
+    await stays();
+    const stopped = await send(
+      middle.id,
+      await principalSeal("person", "session"),
+      "PUT",
+      "/stop",
+    );
+    expect(stopped.status).toBe(200);
+    await settle(all);
+    expect(await treeOf(report.id)).toEqual({
+      creatorId: lead.id,
+      chain: [lead.id, ACCOUNTS.person],
+    });
+    expect(await childrenOf(middle.id)).toEqual([]);
+  });
 });
