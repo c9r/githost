@@ -565,6 +565,7 @@ async function reclaim(context: Repo.Context): Promise<void> {
             rootsKey,
             key: collect?.key ?? newKey(context.entity.repoId, now),
             extra: newKey(context.entity.repoId, now),
+            extraKept: newKey(context.entity.repoId, now),
             kept: collect?.kept ?? newKey(context.entity.repoId, now),
             ...split,
           };
@@ -781,7 +782,8 @@ function swapRewrite(
     PacksSql.insertGarbage(sql, value.key, "the rewrite kept nothing", now);
   }
   for (const x of [
-    ...value.extras.map((p) => ({ ...p, hidden: false })),
+    // What only kept roots newly reach is listed hidden, as the kept pack is (clone-carries.md).
+    ...value.extras.map((p) => ({ ...p, hidden: p.hidden === true })),
     ...(kept === null ? [] : [{ ...kept, hidden: true }]),
   ])
     PacksSql.insert(
