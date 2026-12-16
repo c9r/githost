@@ -3,9 +3,10 @@ import { describe, it } from "node:test";
 import {
   consumedQueues,
   queueListAnswer,
-  startQueueNames,
+  routePatterns,
+  startApiGaps,
   type QueueEntry,
-} from "./queue-names.ts";
+} from "./api-gaps.ts";
 
 const queues = new Map<string, QueueEntry>([
   ["g-dead", { queue_id: "d1", queue_name: "g-dead", consumers: [] }],
@@ -62,13 +63,36 @@ void describe("consumedQueues", () => {
   });
 });
 
-void describe("startQueueNames", () => {
-  void it("answers the list on loopback", async () => {
-    const s = await startQueueNames("acct", queues);
+void describe("routePatterns", () => {
+  void it("reads patterns written either way", () =>
+    assert.deepEqual(
+      routePatterns('["a.example/x", {"pattern": "a.example/y"}]'),
+      ["a.example/x", "a.example/y"],
+    ));
+  void it("reads nothing from what isn't a list", () =>
+    assert.deepEqual(routePatterns("{"), []));
+});
+
+void describe("startApiGaps", () => {
+  void it("answers the queue list and the zone lookup on loopback", async () => {
+    const s = await startApiGaps({
+      accountId: "acct",
+      queues,
+      zone: { id: "z1", name: "example.com" },
+    });
     try {
-      const r = await fetch(`${s.base}/accounts/acct/queues?name=g-dead`);
-      const body = (await r.json()) as { result: QueueEntry[] };
-      assert.equal(body.result[0]?.queue_id, "d1");
+      const q = await fetch(`${s.base}/accounts/acct/queues?name=g-dead`);
+      const qb = (await q.json()) as { result: QueueEntry[] };
+      assert.equal(qb.result[0]?.queue_id, "d1");
+      const z = await fetch(`${s.base}/zones?name=example.com&account.id=acct`);
+      const zb = (await z.json()) as { result: { id: string }[] };
+      assert.equal(zb.result[0]?.id, "z1");
+      const sub = await fetch(`${s.base}/zones?name=g.example.com`);
+      const sb = (await sub.json()) as { result: unknown[] };
+      assert.equal(sb.result.length, 0);
+      const routes = await fetch(`${s.base}/zones/z1/workers/routes`);
+      const rb = (await routes.json()) as { result: unknown[] };
+      assert.deepEqual(rb.result, []);
     } finally {
       await s.close();
     }

@@ -6,7 +6,7 @@
 //
 //   node scripts/selfhost-system.ts --host githost.ai --prefix gh [--env prod] [--plan]
 //          [--config githost.config.jsonc] [--secrets-dir DIR] [--acceptance] [--namespace 3001]
-//          [--rotate-key RING]... [--keep-live [--keep-images] --account ID]
+//          [--rotate-key RING]... [--keep-live [--keep-images] [--account ID --zone-id ID]]
 //   node scripts/selfhost-system.ts --remove --host githost.ai --prefix gh [--confirm gh]
 //
 // In order:
@@ -37,7 +37,9 @@
 // --keep-live deploys over a live instance without the secrets folder (scripts/selfhost/keep-live.ts):
 // each Worker's vars from its live version, its secrets declared and kept where they are, nothing that
 // needs a secret made. --keep-images keeps the live Container images, so only Workers change. --account
-// names the account, for a token that can't list zones; the zone's settings are then left unchecked.
+// and --zone-id name the account and zone, for a token that can't look them up (a container's deploy
+// token); the zone's settings are then left unchecked, and what else the token can't read is answered
+// from what's live (scripts/selfhost/api-gaps.ts).
 // --remove lists the instance's Workers and resources, and with --confirm <prefix> deletes them
 // (scripts/selfhost/remove.ts).
 // Secret values are never printed. Node built-ins and the repository's own modules only.
@@ -103,7 +105,7 @@ import {
   readLiveVersion,
   type Live,
 } from "./selfhost/keep-live.ts";
-import { consumedQueues, startQueueNames } from "./selfhost/queue-names.ts";
+import { consumedQueues, startApiGaps } from "./selfhost/api-gaps.ts";
 import { removeInstance, type Removal } from "./selfhost/remove.ts";
 import { imageTag, registry, root } from "./selfhost/images.ts";
 import { INSTANCE_ENV, type Instance } from "./selfhost/instance.ts";
@@ -122,7 +124,7 @@ import {
   browserCheckChange,
   scriptedRefusal,
 } from "./selfhost/scripted.ts";
-import { zoneOf, type Zone } from "./selfhost/zone.ts";
+import { zoneNames, zoneOf, type Zone } from "./selfhost/zone.ts";
 import {
   defaultSecretsDir,
   envFileName,
@@ -152,6 +154,7 @@ const { values: flags } = parseArgs({
     "keep-live": { type: "boolean", default: false },
     "keep-images": { type: "boolean", default: false },
     account: { type: "string" },
+    "zone-id": { type: "string" },
   },
 });
 
@@ -415,6 +418,35 @@ if (keepLive) {
     );
 }
 
+// --keep-live --account: a token that can't read zones can't list queues or a zone's routes either,
+// which cf deploy reads. A stand-in on loopback answers those from what's live (scripts/selfhost/api-gaps.ts).
+const gaps =
+  keepLive && zone === undefined
+    ? await (async () => {
+        const zoneId = flags["zone-id"];
+        if (zoneId === undefined || !/^[0-9a-f]{32}$/.test(zoneId))
+          fail(
+            "--keep-live --account needs --zone-id <id>: the zone of the instance's routes, which the token can't look up.",
+          );
+        const consumed = await consumedQueues(
+          accountId,
+          WORKERS.map((w) => workerName(w.role)),
+        );
+        const name = zoneNames(host).at(-1) ?? host;
+        const api = await startApiGaps({
+          accountId,
+          queues: consumed,
+          zone: { id: zoneId, name },
+        });
+        process.env.CLOUDFLARE_API_BASE_URL = api.base;
+        process.on("exit", () => void api.close());
+        say(
+          `  the token's gaps (queues, the zone ${name} and its routes) answered to cf from a stand-in on loopback`,
+        );
+        return { ...api, consumed };
+      })()
+    : undefined;
+
 const created: string[] = [];
 const create = async (
   what: string,
@@ -629,37 +661,28 @@ for (const w of WORKERS) {
   }
 }
 const haveQueues = new Set<string>();
-/** The list was refused (--keep-live): what's known comes from the live Workers. */
-let queuesUnseen = false;
-for (let page = 1; ; page++) {
-  const args = ["queues", "list", "--page", String(page), "--per-page", "100"];
-  const r = await run(args);
-  // A deploy token may not list the account's queues (`/queues` itself, beside `/queues/**`). Then
-  // --keep-live counts the queues the live Workers send to, which exist, and creates none.
-  // `cf deploy` needs that list too, for each consumer's queue id: a stand-in on loopback answers it
-  // from the live Workers' own consumers (scripts/selfhost/queue-names.ts).
-  if (r.code !== 0 && keepLive && /\[403\]/.test(said(r))) {
-    const consumed = await consumedQueues(
-      accountId,
-      WORKERS.map((w) => workerName(w.role)),
-    );
-    const standIn = await startQueueNames(accountId, consumed);
-    process.env.CLOUDFLARE_API_BASE_URL = standIn.base;
-    process.on("exit", () => void standIn.close());
-    for (const live of liveNow.values())
-      for (const q of live.queues) haveQueues.add(q);
-    for (const q of consumed.keys()) haveQueues.add(q);
-    queuesUnseen = true;
-    say(
-      `  the token may not list queues: counting those the live Workers send to and consume (${consumed.size}), answered to cf from a stand-in on loopback`,
-    );
-    break;
+/** With the token's gaps stood in for, what's known comes from the live Workers, and none is made. */
+const queuesUnseen = gaps !== undefined;
+if (gaps !== undefined) {
+  for (const live of liveNow.values())
+    for (const q of live.queues) haveQueues.add(q);
+  for (const q of gaps.consumed.keys()) haveQueues.add(q);
+  say(
+    `  counted from the live Workers: those they send to and consume (the token can't list queues)`,
+  );
+} else
+  for (let page = 1; ; page++) {
+    const batch = await mustJson<{ queue_name: string }[]>([
+      "queues",
+      "list",
+      "--page",
+      String(page),
+      "--per-page",
+      "100",
+    ]);
+    for (const q of batch) haveQueues.add(q.queue_name);
+    if (batch.length < 100) break;
   }
-  if (r.code !== 0) fail(`cf ${args.join(" ")} failed:\n${said(r)}`);
-  const batch = jsonOf<{ queue_name: string }[]>(r, `cf ${args.join(" ")}`);
-  for (const q of batch) haveQueues.add(q.queue_name);
-  if (batch.length < 100) break;
-}
 let queuesExisting = 0;
 const unseen: string[] = [];
 for (const q of [...queueNames].sort())
@@ -1368,6 +1391,10 @@ step("Scripted clients");
 }
 
 step("Done");
+if (gaps !== undefined && gaps.assumed.length > 0)
+  say(
+    `  routes taken as in place, unread (the token can't read the zone's routes):\n    ${gaps.assumed.join("\n    ")}`,
+  );
 if (backupNote !== undefined)
   say(
     `  the way back: redeploy the backup's commit and restore onto it: ${backupNote}`,

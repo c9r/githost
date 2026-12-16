@@ -1,11 +1,23 @@
-// A deploy token that may not list the account's queues (`GET /accounts/<id>/queues`) can't deploy a
-// queue consumer either: `cf deploy` finds each consumed queue's id by that list, by name. Each
-// Worker's own consumers name their queues' ids (`GET …/workers/scripts/<name>/queue-consumers`), so
-// for a deploy over a live instance (--keep-live) this stands in front of Cloudflare's API on loopback:
-// it answers the list from those, and passes every other request through as it came. A queue no live
-// Worker consumes isn't in it, so a consumer this commit adds fails its upload, as one on a missing
-// queue would. The fix upstream is the token's: the bare `/queues` beside `/queues/**`.
-import { createServer, type IncomingMessage } from "node:http";
+// What a container's deploy token can't reach, for a deploy over a live instance (--keep-live): this
+// stands in front of Cloudflare's API on loopback for the few calls `cf deploy` makes that the token
+// refuses, and passes every other request through as it came. Each is a gap in the token's calls
+// (projects/selfhost/notebooks/deps.md), and goes once the token has it:
+//
+//   - `GET /accounts/<id>/queues?name=…`: cf finds each consumed queue's id, and its consumers, by
+//     name. Each live Worker's own consumers name them (`…/workers/scripts/<name>/queue-consumers`),
+//     so the list is answered from those. A queue no live Worker consumes isn't in it, so a consumer
+//     this commit adds on a new queue fails, as one on a missing queue would.
+//   - `GET /zones?name=…`: the zone of a Worker's routes, answered from --zone-id.
+//   - `GET /zones/<zone>/workers/routes`: when the token may not set a Worker's routes in one call
+//     (`PUT …/workers/scripts/<name>/routes`, refused for want of zone permission), cf sets them one
+//     by one, skipping each one the zone already routes to that Worker. The routes a live Worker asks
+//     for are answered as its own, since the deploy that made it set them: `assumed` names each, so
+//     the deploy says so. A route this commit adds isn't made; the deploy's end check finds it.
+import {
+  createServer,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
 import type { AddressInfo } from "node:net";
 
 export const CLOUDFLARE_API = "https://api.cloudflare.com/client/v4";
@@ -102,17 +114,99 @@ const readBody = (req: IncomingMessage): Promise<Buffer> =>
   });
 
 /** The stand-in, on loopback: its base URL (for CLOUDFLARE_API_BASE_URL) and how to stop it. */
-export async function startQueueNames(
-  accountId: string,
-  queues: Map<string, QueueEntry>,
-): Promise<{ base: string; close: () => Promise<void> }> {
+/** A zone, as far as cf reads it in a lookup by name. */
+export interface ZoneRef {
+  id: string;
+  name: string;
+}
+
+/** The patterns a `PUT …/routes` body names. */
+export function routePatterns(body: string): string[] {
+  try {
+    const parsed = JSON.parse(body) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.flatMap((r: unknown) =>
+      typeof r === "string"
+        ? [r]
+        : typeof r === "object" &&
+            r !== null &&
+            "pattern" in r &&
+            typeof r.pattern === "string"
+          ? [r.pattern]
+          : [],
+    );
+  } catch {
+    return [];
+  }
+}
+
+/** The stand-in, on loopback: its base URL (for CLOUDFLARE_API_BASE_URL), what it assumed, and how to stop it. */
+export async function startApiGaps({
+  accountId,
+  queues,
+  zone,
+}: {
+  accountId: string;
+  queues: Map<string, QueueEntry>;
+  zone?: ZoneRef | undefined;
+}): Promise<{
+  base: string;
+  /** Each route answered as in place without being read: `<pattern> → <worker>`. */
+  assumed: string[];
+  close: () => Promise<void>;
+}> {
   const listPath = `/client/v4/accounts/${accountId}/queues`;
+  const routesPut = new RegExp(
+    `^/client/v4/accounts/${accountId}/workers/scripts/([^/]+)/routes$`,
+  );
+  /** The routes each Worker asked for, as cf asked to set them. */
+  const asked = new Map<string, string[]>();
+  const assumed: string[] = [];
+  const json = (res: ServerResponse, v: unknown) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(v));
+  };
+  const envelope = (result: unknown) => ({
+    success: true,
+    errors: [],
+    messages: [],
+    result,
+  });
   const server = createServer((req, res) => {
     void (async () => {
       const url = new URL(req.url ?? "/", "http://loopback");
       if (req.method === "GET" && url.pathname === listPath) {
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify(queueListAnswer(queues, url.searchParams)));
+        json(res, queueListAnswer(queues, url.searchParams));
+        return;
+      }
+      if (
+        req.method === "GET" &&
+        url.pathname === "/client/v4/zones" &&
+        zone !== undefined
+      ) {
+        const name = url.searchParams.get("name");
+        json(
+          res,
+          envelope(
+            name === zone.name
+              ? [{ id: zone.id, name: zone.name, account: { id: accountId } }]
+              : [],
+          ),
+        );
+        return;
+      }
+      if (
+        req.method === "GET" &&
+        zone !== undefined &&
+        url.pathname === `/client/v4/zones/${zone.id}/workers/routes`
+      ) {
+        const routes = [...asked].flatMap(([script, patterns]) =>
+          patterns.map((pattern, i) => {
+            assumed.push(`${pattern} → ${script}`);
+            return { id: `${script}-${i}`, pattern, script };
+          }),
+        );
+        json(res, envelope(routes));
         return;
       }
       const headers = new Headers();
@@ -123,6 +217,9 @@ export async function startQueueNames(
         req.method === "GET" || req.method === "HEAD"
           ? undefined
           : await readBody(req);
+      const put = req.method === "PUT" ? routesPut.exec(url.pathname) : null;
+      if (put !== null && body !== undefined)
+        asked.set(put[1]!, routePatterns(body.toString("utf8")));
       const target = `${CLOUDFLARE_API}${url.pathname.replace(/^\/client\/v4/, "")}${url.search}`;
       const method = req.method ?? "GET";
       const r = await fetch(
@@ -148,7 +245,7 @@ export async function startQueueNames(
       res.end(
         JSON.stringify({
           success: false,
-          errors: [{ code: 502, message: `queue-names: ${String(e)}` }],
+          errors: [{ code: 502, message: `api-gaps: ${String(e)}` }],
         }),
       );
     });
@@ -157,6 +254,7 @@ export async function startQueueNames(
   const { port } = server.address() as AddressInfo;
   return {
     base: `http://127.0.0.1:${port}/client/v4`,
+    assumed,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }
