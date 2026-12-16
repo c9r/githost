@@ -481,6 +481,17 @@ function takeReceive(sql: SqlStorage, id: string): ReceiveVal | undefined {
 }
 
 /** What a live receive reserved before its size was known: null when sized otherwise or gone. */
+/** The pack key a receive was started with (its engine call's `key`); null once it's gone. */
+function receiveKey(sql: SqlStorage, id: string): string | null {
+  const [row] = sql
+    .exec<{ pack_key: string }>(
+      "SELECT pack_key FROM receives WHERE id = ?",
+      id,
+    )
+    .toArray();
+  return row?.pack_key ?? null;
+}
+
 function receiveReserved(sql: SqlStorage, id: string): number | null {
   const [row] = sql
     .exec<{ reserved: number | null }>(
@@ -1583,6 +1594,7 @@ export {
   insertPack as insert,
   insertGarbage,
   insertReceive,
+  receiveKey,
   receiveReserved,
   receiveSeal,
   takeReceive,
