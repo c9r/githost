@@ -2802,7 +2802,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 1,
     summary:
-      "An import started: RepoService /imports on S(api, imports) (1). 201 {id, partSize, direct}; 401 anonymous; 403 no write.",
+      "{size}: an import of that many bytes started, reserved against the owner's storage from now until it goes: RepoService /imports on S(api, imports) (1). 201 {id, size, partSize, parts, direct}; 401 anonymous; 403 no write or past the storage limit; 422 no size.",
   },
   {
     aspect: "rest",
@@ -2811,7 +2811,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 1,
     summary:
-      "A part's presigned PUT straight to R2, when the host has R2's S3 credentials: RepoService (1). 404 without them.",
+      "A part's presigned PUT straight to R2, its exact length signed, when the host has R2's S3 credentials: RepoService (1). {partNumber, method, bytes, url, expires}; 404 without them; 400 past the import's parts.",
   },
   {
     aspect: "rest",
@@ -2820,7 +2820,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 1,
     summary:
-      "A part (≤ 64 MiB, its Content-Length required), streamed to RepoService and on to R2 (1). 411 without a length.",
+      "A part, its Content-Length exactly what the import's size makes it (partSize, the last what's left), streamed to RepoService and on to R2 (1). 411 without a length; 400 another length.",
   },
   {
     aspect: "rest",
@@ -2838,7 +2838,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 1,
     summary:
-      "An import started: RepoService /imports on S(api, imports) (1). 201 {id, partSize, direct}; 401 anonymous; 403 no write. (an acceptance repository's flat name)",
+      "{size}: an import of that many bytes started, reserved against the owner's storage from now until it goes: RepoService /imports on S(api, imports) (1). 201 {id, size, partSize, parts, direct}; 401 anonymous; 403 no write or past the storage limit; 422 no size. (an acceptance repository's flat name)",
   },
   {
     aspect: "rest",
@@ -2847,7 +2847,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 1,
     summary:
-      "A part's presigned PUT straight to R2, when the host has R2's S3 credentials: RepoService (1). 404 without them. (an acceptance repository's flat name)",
+      "A part's presigned PUT straight to R2, its exact length signed, when the host has R2's S3 credentials: RepoService (1). {partNumber, method, bytes, url, expires}; 404 without them; 400 past the import's parts. (an acceptance repository's flat name)",
   },
   {
     aspect: "rest",
@@ -2856,7 +2856,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 1,
     summary:
-      "A part (≤ 64 MiB, its Content-Length required), streamed to RepoService and on to R2 (1). 411 without a length. (an acceptance repository's flat name)",
+      "A part, its Content-Length exactly what the import's size makes it (partSize, the last what's left), streamed to RepoService and on to R2 (1). 411 without a length; 400 another length. (an acceptance repository's flat name)",
   },
   {
     aspect: "rest",
