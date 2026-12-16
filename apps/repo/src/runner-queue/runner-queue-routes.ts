@@ -111,8 +111,9 @@ const RUNNER_QUEUE_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/report",
     accepts: [runner],
-    subrequests: 0,
-    summary: "The runner's reconcile: what it holds. 413 past the report caps.",
+    subrequests: 1,
+    summary:
+      "The runner's reconcile: what it holds. 413 past the report caps. A container's renews its place among its owner's agents running at once when it nears its end (the Tenant's places, 1).",
   },
   {
     aspect: "sessions",
@@ -128,9 +129,9 @@ const RUNNER_QUEUE_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/ended",
     accepts: [runner],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "The container is gone: its sessions are asleep, and with `cut` one that was running is woken. With `ran_from` and `ran_to`, its minutes are charged to its owner's (the Tenant's usage/ci/charge, 1), once by its start, before anything else. The engine's alone: api passes on no container's or computer's own call to it.",
+      "The container is gone: its sessions are asleep, and with `cut` one that was running is woken. With `ran`, its minutes are charged to its owner's (the Tenant's usage/ci/charge, 1), once by its stretch, before anything else; then its place among its owner's agents running at once goes back (the Tenant's places, 1). The engine's alone: api passes on no container's or computer's own call to it.",
   },
 ];
 
