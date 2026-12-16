@@ -8704,6 +8704,36 @@ jobs:
           tokens.html.includes("give=1"),
         `with a token: ${tokens.status}`,
       );
+      // An agent never saves or gives a key, even one that administers the repository: keeper
+      // administers atlas, and its token is refused at the key API, with nothing saved.
+      const asKeeper = {
+        authorization: `Bearer ${keeper.token}`,
+        "content-type": "application/json",
+      };
+      const keyByAgent = `${BASE}/api/repos/acceptance/atlas/keys/E2E_AGENT_KEY`;
+      const agentSave = await fetch(keyByAgent, {
+        method: "PUT",
+        headers: asKeeper,
+        body: JSON.stringify({
+          value: "made-up-" + randomBytes(12).toString("hex"),
+          where: {
+            hosts: ["api.example.com"],
+            headers: [{ header: "authorization", how: "bearer" }],
+            calls: null,
+          },
+        }),
+      });
+      const agentSaid = await agentSave.text();
+      expect(
+        agentSave.status === 403 && agentSaid.includes("sign-in-needed"),
+        `an agent saving a key: ${agentSave.status} ${agentSaid.slice(0, 200)}`,
+      );
+      const unsaved = await fetch(keyByAgent, { headers: asKeeper });
+      await unsaved.body?.cancel();
+      expect(
+        unsaved.status === 404,
+        `the key an agent tried to save: ${unsaved.status}`,
+      );
       const give = { action: "give", agent: "ada/ada-bot", until: "" };
       const gave = clean("a token's give", await token.post(page, give));
       expect(
@@ -9875,7 +9905,10 @@ jobs:
         r.html.includes("Stopped.") && r.html.includes("Start it again"),
         `${home}: the stopped agent offers no Start it again`,
       );
-      v = await audit(`${home}?confirm=again`, (await b.get(`${home}?confirm=again`)).html);
+      v = await audit(
+        `${home}?confirm=again`,
+        (await b.get(`${home}?confirm=again`)).html,
+      );
       expect(v.length === 0, `${home}?confirm=again: ${v.join("\n    ")}`);
 
       const one = `${list}/${id}`;
