@@ -51,7 +51,6 @@ describe("judging reach", () => {
       "working",
     );
   });
-
 });
 
 describe("GET /api/v3/users/:agent/reach", () => {
