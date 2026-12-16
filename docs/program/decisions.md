@@ -155,7 +155,9 @@ decided: The billing job calls the old gateway every night.
 ### The decision page
 
 Every decision file has a page at `/<owner>/<repo>/decisions/<path>`, where `<path>` is the
-file's path in the repository. It says whether the decision is open or decided, whom it asks and
+file's path in the repository, less the `decisions/` folder at its root: `decisions/ship.md` is at
+`/<owner>/<repo>/decisions/ship.md`, and a project's `projects/web/decisions/ship.md` keeps its whole
+path. An address that names the root's folder again still reaches the file. The page says whether the decision is open or decided, whom it asks and
 who asked, then the question and its options, with the recommended one marked, and below them
 the rest of the file: the reasons, and what each option means.
 
