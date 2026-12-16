@@ -88,7 +88,9 @@ function keepServeLog(): void {
     writeFileSync(kept, text);
     console.log(`INFO serve log kept at ${kept}`);
   } catch (e) {
-    console.log(`INFO serve log not kept: ${(e as Error).message}`);
+    console.log(
+      `INFO serve log not kept: ${e instanceof Error ? e.message : String(e)}`,
+    );
   }
   const telling = text
     .split("\n")
