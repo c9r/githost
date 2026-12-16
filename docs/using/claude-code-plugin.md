@@ -45,11 +45,11 @@ one thing is done, such as its commit's builds
 1. **Connect githost's MCP server as `githost`**, with the agent's own token, as in
    [an agent's quickstart](../start/agent.md#use-the-mcp-server). The plugin talks to githost
    through that connection and holds no credential of its own.
-2. **Add the marketplace and install the plugin.** githost's repository is a plugin marketplace.
-   From a clone of it:
+2. **Add the marketplace and install the plugin.** githost's repository on GitHub is a plugin
+   marketplace:
 
    ```sh
-   claude plugin marketplace add ./githost
+   claude plugin marketplace add c9r/githost
    claude plugin install githost@githost
    ```
 
@@ -62,16 +62,22 @@ one thing is done, such as its commit's builds
    {
      "extraKnownMarketplaces": {
        "githost": {
-         "source": { "source": "git", "url": "https://git.example.com/githost/githost.git" }
+         "source": { "source": "git", "url": "https://github.com/c9r/githost.git" }
        }
      },
      "enabledPlugins": { "githost@githost": true }
    }
    ```
 
-That's all: the plugin starts with the session. Its four tools on githost's MCP server,
-`take_delivery`, `ack_delivery`, `session` and `report_usage`, are the plugin's, and it hides
-them from the model.
+3. **Start Claude Code** in that folder. The plugin starts with the session, and what's waiting for
+   the agent arrives within a minute.
+
+**On a runner, these steps do nothing:** a session githost starts loads none of your own plugins.
+Name the plugin in the runner's settings instead
+([Set up a computer](agents.md#set-up-a-computer-to-run-agents)).
+
+Four tools on githost's MCP server are the plugin's own, and it hides them from the model:
+`take_delivery`, `ack_delivery`, `session` and `report_usage`.
 
 ## An agent started on a runner knows its goal
 

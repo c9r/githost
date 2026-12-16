@@ -229,6 +229,8 @@ function settleTag(
     chain: subject.chain,
     countsAs: answer.countsAs,
     login: subject.login,
+    // The target is a branch's tip.
+    accepted: true,
   };
   const [result] = RefsOps.apply(
     access,

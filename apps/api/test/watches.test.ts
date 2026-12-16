@@ -126,9 +126,9 @@ describe("GET /repos/:owner/:repo/overlaps", () => {
       on_behalf_of: { login: "mona" },
       pushed_at: "2026-12-12T10:04:00Z",
     });
-    expect(String((rows[0]?.["pull_request"] as { url: string }).url)).toMatch(
-      /\/api\/v3\/repos\/acceptance\/pin\/pulls\/11$/,
-    );
+    expect(
+      String(Reflect.get(Object(rows[0]?.["pull_request"]), "url")),
+    ).toMatch(/\/api\/v3\/repos\/acceptance\/pin\/pulls\/11$/);
     expect(w.sent.length).toBeLessThanOrEqual(
       API_ROUTES.find(
         (x) =>
