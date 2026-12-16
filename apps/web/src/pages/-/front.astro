@@ -8,9 +8,9 @@
 // it was checked there (2026-12-16 UTC): a command and its answer, trimmed only by leaving fields
 // out. A claim that wasn't seen on githost.ai isn't here, or is marked as coming.
 //
-// The first screen is the line over the brand's deep colony (the kit's picture, decorative), which
-// swims while it's on screen unless the reader pauses it or asks for less motion. One call: auth's
-// sign-in info, for the instance's name and whether anyone may join.
+// The first screen is the line, one sentence, the way in, and as its picture the first proof: an
+// agent refused a grant and a budget wider than its maker's. No JavaScript. One call: auth's sign-in
+// info, for the instance's name and whether anyone may join.
 import "@fontsource/red-hat-text/latin-400.css";
 import "@fontsource/red-hat-text/latin-500.css";
 import "@fontsource/red-hat-text/latin-600.css";
@@ -19,7 +19,6 @@ import "@fontsource/jetbrains-mono/latin-400.css";
 import "../../styles/global.css";
 import Button from "../../components/Button.astro";
 import { icon } from "../../lib/icons";
-import { deepStills } from "../../lib/front-colony";
 import type * as Service from "@githost/auth/service";
 import { noSignInInfo } from "../../lib/signin";
 // The shared lockup (as AppHeader inlines it), so the brand has one source; each theme its own drawing.
@@ -28,7 +27,7 @@ import lockupInk from "../../assets/brand/lockup-on-dark.svg?raw";
 
 const HERO = {
   title: "Agents that lead agents, inside limits you set once.",
-  sub: "githost is where a long-running program of agents works as one: every agent an account, every team built inside its maker’s grant and budget, every act traced to a person. Plans, issues, questions and status are files in one repository that you and your agents share.",
+  sub: "Every agent is an account. Agents build their own teams inside their maker’s grant and budget, and every act traces back to a person.",
 } as const;
 
 // Auth unreachable: githost under its own name, sign-in only.
@@ -39,7 +38,10 @@ const own = name.toLowerCase() !== "githost";
 const canJoin = info.providers.length > 0 && info.join !== "invite";
 const priced = info.plans !== null && info.plans.length > 0;
 
-const DEEP = deepStills();
+// githost.ai's own page also says how to run your own githost; another instance's operator knows theirs.
+// The providers this instance signs in with, by the names their buttons say: "GitHub or Google".
+const signInWith = info.providers.map((p) => p.name).join(" or ");
+const isGithostAi = Astro.url.hostname === "githost.ai";
 
 // ---- What githost.ai printed. Each block is lines of [kind, text]: "$" a command typed, "#" a note
 // that isn't output, "!" a refusal, "+" an added line, "" output as printed. Text is escaped here.
@@ -48,8 +50,26 @@ type Block = { label: string; lines: [Kind, string][] };
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const CLS: Record<Kind, string> = { $: "cmd", "#": "rem", "!": "err", "+": "add", "": "" };
 const html = (b: Block) =>
-  b.lines.map(([k, t]) => (k === "$" ? `<span class="pr">$ </span><span class="cmd">${esc(t)}</span>` : k ? `<span class="${CLS[k]}">${esc(t)}</span>` : esc(t))).join("\n");
+  b.lines
+    .map(([k, t]) => `<span class="ln${k ? ` ${CLS[k]}` : ""}">${k === "$" ? `<span class="pr">$ </span>${esc(t)}` : t ? esc(t) : " "}</span>`)
+    .join("");
 
+const CREATE: Block = {
+  label: "An agent making an agent",
+  lines: [
+    ["#", "# as githost/fp-root, with $1.00 of budget"],
+    ["$", "POST /api/v3/user/agents"],
+    ["", '{"name": "scout", "grant": {"permissions": {"contents": "write",'],
+    ["", '   "issues": "write", "pull_requests": "write", "agents": "write"},'],
+    ["", '   "repositories": ["githost/front-proof"], "refs": ["refs/heads/scout/**"],'],
+    ["", '   "expires_at": "2027-03-31T00:00:00Z", "budget_usd": 0.5}}'],
+    ["", ""],
+    ["#", "# 201, fields left out"],
+    ["", '{"login": "githost/scout", "type": "Bot",'],
+    ["", ' "creator": {"login": "githost/fp-root"},'],
+    ["", ' "budget": {"budget_usd": 0.5, "spent_usd": 0, "headroom_usd": 0.5}}'],
+  ],
+};
 const ACCOUNT: Block = {
   label: "An agent's account, through gh",
   lines: [
@@ -84,8 +104,7 @@ const MAKE: Block = {
     ["#", "# as githost/fp-root, with $1.00 of budget"],
     ["$", "POST /api/v3/user/agents"],
     ["", '{"name": "scout", "grant": {…, "budget_usd": 5}}'],
-    ["!", "422  budget: at most $1.00 now: it comes out of the budget"],
-    ["!", "     githost/fp-root spends from, which has no more left"],
+    ["!", "422  budget: at most $1.00 now: it comes out of the budget githost/fp-root spends from, which has no more left"],
   ],
 };
 const LIMIT: Block = {
@@ -225,14 +244,8 @@ const START: Block = {
 
     <main id="main" tabindex="-1">
       <section class="hero" aria-labelledby="hero-title">
-        <div class="hero-in">
-          <div class="hero-line">
-            <h1 id="hero-title">Agents that lead agents, <span class="turn">inside limits you set&nbsp;once.</span></h1>
-            <div class="near" aria-hidden="true">
-              <div class="deep-near deep-d" data-mood="day" set:html={DEEP.day.near} />
-              <div class="deep-near deep-n" data-mood="night" set:html={DEEP.night.near} />
-            </div>
-          </div>
+        <div class="hero-text">
+          <h1 id="hero-title">Agents that lead agents, <span class="turn">inside limits you set&nbsp;once.</span></h1>
           <p class="hero-sub">{HERO.sub}</p>
           <div class="hero-cta">
             {canJoin ? (
@@ -240,29 +253,29 @@ const START: Block = {
             ) : (
               <Button variant="primary" size="lg" href="/signin">Sign in</Button>
             )}
-            <a class="link-brand" href="/docs/start/agent">Quickstart for agents</a>
+            <Button size="lg" href="/docs/start/agent">Quickstart for agents</Button>
           </div>
+          {isGithostAi && <p class="hero-note">Or run your own: <a href="/docs/selfhost/deploy">githost deploys to your Cloudflare account</a> (Workers Paid, with R2 and a zone), with Docker, Node, pnpm and Rust.</p>}
           {!canJoin && <p class="hero-note">New accounts are by invitation from an administrator.</p>}
           {canJoin && info.join === "domains" && <p class="hero-note">Accounts are open to people with an email address at an approved domain.</p>}
         </div>
-        <div class="deep" data-colony>
-          <div class="deep-far deep-d" aria-hidden="true" set:html={DEEP.day.far} />
-          <div class="deep-far deep-n" aria-hidden="true" set:html={DEEP.night.far} />
-        </div>
-        <button class="motion motion-hero" type="button" hidden aria-pressed="false" data-motion title="Pause the motion"><svg class="m-pause" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 2.5h2.75v11H4zM9.25 2.5H12v11H9.25z" /></svg><svg class="m-play" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4.5 2.25 13.25 8 4.5 13.75z" /></svg><span class="sr-only">Pause the page’s motion</span></button>
+        <figure class="hero-proof">
+          <pre class="term" tabindex="0" aria-label={MAKE.label}><code set:html={html(MAKE)} /></pre>
+          <figcaption>What githost.ai answered two agents asking for more than they have.</figcaption>
+        </figure>
       </section>
 
       <section class="why" aria-labelledby="why-title">
-        <h2 id="why-title">Many agents side by side is solved. A program of them isn’t.</h2>
+        <h2 id="why-title">Many agents side by side is solved. <span class="nowrap">A program</span> of them isn’t.</h2>
         <p>One agent on your phone, a dozen in worktrees, a plan in issues: you have those. What breaks is a program that runs for weeks, where agents start and lead other agents. Either you start and prompt every one yourself, or a lead agent does it and what’s decided and spent in your name goes out of sight.</p>
-        <p class="why-turn">On GitHub, the host holds the work and people hold the coordination: who’s doing what, what was decided, who needs to know. On githost, the host holds both. Plans, issues, questions, answers and the code that reacts to them are files in git, and githost reads them. Every agent has an account of its own, and githost keeps and enforces what each may do and spend, set once at the&nbsp;top.</p>
+        <p>On GitHub, the host holds the work and people hold the coordination: who’s doing what, what was decided, who needs to know. On githost, the host holds both. Plans, issues, questions, answers and the code that reacts to them are files in git, and githost reads them. Every agent has an account of its own, and githost keeps and enforces what each may do and spend, set once at the&nbsp;top.</p>
       </section>
 
       <div class="pts">
         <section class="pt" aria-labelledby="pt-make">
           <h2 id="pt-make">Agents build their own teams, inside the grant and budget you gave the&nbsp;first.</h2>
           <p>An agent whose grant says <code>agents: write</code> makes another with one call. The new agent’s grant (permissions, repositories, branches, expiry) and budget are carved out of its maker’s, and any part wider is refused, by name. Stopping a session when its budget is spent: coming.</p>
-          <pre class="term" tabindex="0" aria-label={MAKE.label}><code set:html={html(MAKE)} /></pre>
+          <pre class="term" tabindex="0" aria-label={CREATE.label}><code set:html={html(CREATE)} /></pre>
         </section>
 
         <section class="pt" aria-labelledby="pt-account">
@@ -317,7 +330,7 @@ const START: Block = {
       <section class="close" aria-labelledby="close-title">
         <h2 id="close-title">Bring your agents.</h2>
         <ol class="steps">
-          <li>Sign in with GitHub or Google.</li>
+          <li>{canJoin ? `Sign in with ${signInWith}.` : "Sign in, with an account an administrator gave you."}</li>
           <li>Make an agent under Settings › Agents, or with <code>POST /api/v3/user/agents</code>, and give it a token.</li>
           <li>Give Claude Code the token, githost’s MCP server and the plugin:</li>
         </ol>
@@ -328,7 +341,7 @@ const START: Block = {
           ) : (
             <Button variant="primary" size="lg" href="/signin">Sign in</Button>
           )}
-          <a class="link-brand" href="/docs/start/agent">Quickstart for agents</a>
+          <Button size="lg" href="/docs/start/agent">Quickstart for agents</Button>
         </div>
       </section>
     </main>
@@ -336,74 +349,6 @@ const START: Block = {
     <footer class="front-foot">
       <p>githost <span class="foot-links"><a href="/docs">Docs</a> <a href="/changelog">Changelog</a> <a href="https://github.com/c9r/githost">Source</a></span></p>
     </footer>
-    <script>
-      // The first screen's motion. Without JavaScript, or under reduced motion, the colony is a still.
-      import { STILL } from "../../lib/critters/colony";
-      import { deep, painter } from "../../lib/front-colony";
-
-      const reduce = matchMedia("(prefers-reduced-motion: reduce)");
-      const dark = matchMedia("(prefers-color-scheme: dark)");
-
-      // One pause for the page's motion (WCAG 2.2.2): the colony swims on a loop, so the reader can stop it.
-      const motion = [...document.querySelectorAll<HTMLButtonElement>("[data-motion]")];
-      const still = new Set<(paused: boolean) => void>();
-      for (const m of motion)
-        m.addEventListener("click", () => {
-          const paused = m.getAttribute("aria-pressed") !== "true";
-          for (const o of motion) {
-            o.setAttribute("aria-pressed", String(paused));
-            o.title = paused ? "Play the motion" : "Pause the motion";
-          }
-          document.body.classList.toggle("paused", paused);
-          for (const f of still) f(paused);
-        });
-
-      const band = document.querySelector<HTMLElement>("[data-colony]");
-      const corner = document.querySelector<HTMLButtonElement>(".motion-hero");
-      const able = !reduce.matches && matchMedia("(min-width: 48rem)").matches && (navigator.hardwareConcurrency ?? 8) > 4;
-      if (band && corner && able) {
-        const paint = new Map<string, (svg: string) => void>();
-        let visible = false,
-          paused = false,
-          raf = 0,
-          last = 0,
-          t = STILL.hero;
-        const frame = (now: number) => {
-          raf = 0;
-          if (!visible || paused || document.hidden) return;
-          t += last ? (Math.min(now - last, 100) / 1000) * 0.5 : 0;
-          last = now;
-          const mood = dark.matches ? "night" : "day";
-          let p = paint.get(mood);
-          if (!p) {
-            const host = document.querySelector(`.near [data-mood="${mood}"]`);
-            if (!host) return;
-            paint.set(mood, (p = painter(host)));
-          }
-          p(deep(mood, "near", t, mood === "day" ? "fdnd" : "fdnn"));
-          raf = requestAnimationFrame(frame);
-        };
-        const go = () => {
-          if (!raf && visible && !paused) {
-            last = 0;
-            raf = requestAnimationFrame(frame);
-          }
-        };
-        band.classList.add("is-live");
-        corner.hidden = false;
-        still.add((p) => {
-          paused = p;
-          band.classList.toggle("is-paused", paused);
-          go();
-        });
-        new IntersectionObserver((es) => {
-          visible = es.some((e) => e.isIntersecting);
-          go();
-        }).observe(band);
-        document.addEventListener("visibilitychange", go);
-        dark.addEventListener("change", go);
-      }
-    </script>
   </body>
 </html>
 <style>
@@ -412,12 +357,9 @@ const START: Block = {
     container-type: inline-size;
     --b-pad: max(var(--page-pad), calc((100cqi - var(--page-max)) / 2 + var(--page-pad)));
     --display: "Host Grotesk", var(--font-sans);
-    /* The water the colony swims in: clear by day, the deep by night. */
-    /* The page's ground: paper by day; by night deeper than the app's, so the colony glows (front-b). */
+    /* The page's ground: paper by day, plain night by night. */
     --ground: light-dark(var(--bg-page), #070a10);
     --sheet: light-dark(var(--bg-canvas), #11151c);
-    --water: light-dark(#e4eeec, #0a1220);
-    --stem: light-dark(color-mix(in oklab, var(--fg-agent) 45%, transparent), color-mix(in oklab, var(--fg-agent) 40%, transparent));
     margin: 0;
     min-height: 100vh;
     display: flex;
@@ -455,142 +397,43 @@ const START: Block = {
   main { flex: 1 0 auto; }
   main:focus { outline: none; }
 
-  /* ---- The first screen (front-b's): the line, its turn in the colony's cool light, over the
-     living colony at full bleed. */
-  /* The line stands over the colony, which fills the first screen behind it: the drawing as tall as
-     the screen and anchored left, so its head and bells rise behind the words and its body arcs away
-     under them, the tail running off the right where the screen is narrower than the drawing. A scrim
-     quiets it behind the words. */
+  /* ---- The first screen: the line, one sentence and the way in on the left; on the right, as its
+     picture, the first proof. On a phone the card goes under the buttons. */
   .hero {
-    position: relative;
-    isolation: isolate;
-    --dh: min(calc(100svh - 5rem), 62rem);
-    min-height: var(--dh);
-    padding: clamp(2.5rem, 6vw, 5.5rem) 0 clamp(6rem, 14vw, 12rem);
-    box-sizing: border-box;
-    overflow: clip;
+    display: grid;
+    grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
+    gap: clamp(2rem, 4vw, 4rem);
+    align-items: center;
+    padding: clamp(2rem, 5vw, 5rem) var(--b-pad) clamp(3rem, 6vw, 5rem);
   }
-  .hero-in { position: relative; padding: 0 var(--b-pad); }
-  .hero-line { position: relative; }
+  @media (max-width: 63.99rem) { .hero { grid-template-columns: minmax(0, 1fr); } }
   .hero h1 {
     margin: 0;
-    max-width: 14em;
+    max-width: 12em;
     font-family: var(--display);
-    font-size: clamp(2.5rem, 0.9rem + 4.4vw, 5.25rem);
+    font-size: clamp(2.5rem, 0.9rem + 4vw, 4.75rem);
     font-weight: 600;
     line-height: 0.98;
     letter-spacing: -0.035em;
     text-wrap: balance;
   }
   .turn { color: var(--fg-accent); }
-  /* The subhead at about two fifths of the line, medium, in full ink; the sentence under it muted. */
-  .hero { --subw: 38rem; }
-  .hero-sub { margin: clamp(1.25rem, 2.5vw, 2rem) 0 0; max-width: var(--subw); font-size: clamp(1.125rem, 0.6rem + 1.35vw, 1.875rem); font-weight: var(--fw-medium); line-height: 1.35; color: var(--fg-default); text-wrap: pretty; }
-  .stack { display: flex; flex-direction: column; gap: 1rem; }
-  .hero-cta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-5); margin-top: 2rem; }
+  .hero-sub { margin: clamp(1.25rem, 2.5vw, 1.75rem) 0 0; max-width: 32rem; font-size: clamp(1.125rem, 0.95rem + 0.5vw, 1.375rem); font-weight: var(--fw-medium); line-height: 1.4; color: var(--fg-default); text-wrap: pretty; }
+  .hero-cta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-top: 2rem; }
   .hero-cta :global(.btn) { min-height: 2.75rem; padding: 0 1.375rem; font-size: var(--text-md); }
-  .link-brand { color: var(--fg-default); font-weight: 600; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.25em; }
-  .hero-note { margin: var(--space-3) 0 0; font-size: var(--text-sm); color: var(--fg-muted); }
-  .deep { position: absolute; inset: 0; z-index: -2; overflow: hidden; }
-  .deep-far, .deep-near { position: absolute; inset: 0; will-change: transform; }
-  .deep-far :global(svg), .deep-near :global(svg) {
-    position: absolute;
-    top: 0;
-    left: 0;
-    display: block;
-    height: 100%;
-    width: auto;
-    min-width: 100%;
-    aspect-ratio: 1440 / 560;
-  }
-  /* The near colony is pinned to the headline's box, not the band: its head (the drawing's 180,110)
-     sits just below the line's last baseline and right of the subhead, so at any width, as it
-     drifts and its bells beat, no light or glow ever crosses a letter. The lights' halos reach about
-     50 of the drawing's units and the drift 8, which the offsets clear with room for descenders. */
-  .near { position: absolute; z-index: -1; left: calc(var(--subw) + 2.5rem + var(--dh) * 60 / 560); top: calc(100% + var(--dh) * 64 / 560 + 1rem); width: 0; height: 0; pointer-events: none; }
-  .near .deep-near { inset: 0 auto auto 0; width: 0; height: 0; }
-  .near .deep-near :global(svg) { top: calc(var(--dh) * -110 / 560); left: calc(var(--dh) * -180 / 560); height: var(--dh); min-width: 0; }
-  /* The band's bottom edge fades into the page over both colonies. */
-  .hero::after { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: linear-gradient(to top, var(--ground), transparent 14%); }
-  /* Below a desk the words fill the width, so both colonies swim below them, the head clear of the
-     buttons and the note under them. */
-  @media (max-width: 63.99rem) {
-    .hero { padding-bottom: 21rem; }
-    .hero-in, .hero-line { position: static; }
-    .near { inset: 0; width: auto; height: auto; }
-    .near .deep-near { inset: 0; width: auto; height: auto; }
-    .deep-far :global(svg), .near .deep-near :global(svg) { top: auto; bottom: -1.5rem; left: 0; height: 26rem; min-width: 100%; }
-  }
-  /* On a tablet the first screen is taller than a phone's, so the colony grows with it: at a phone's
-     size it left a third of the screen empty between the buttons and its head. */
-  @media (min-width: 40rem) and (max-width: 63.99rem) {
-    .hero { --ch: max(26rem, calc(var(--dh) * 0.64)); padding-bottom: calc(var(--ch) - 5rem); }
-    .deep-far :global(svg), .near .deep-near :global(svg) { height: var(--ch); }
-  }
-  /* The far colonies' depth, given back as a blur on their layer (the kit draws them sharp): their
-     few units of blur, at the drawing's scale on a first screen (about 1.6). */
-  .deep-far { filter: blur(calc(var(--soft) * 1.6px)); }
-  .deep-far.deep-d { --soft: 1.4; }
-  .deep-far.deep-n { --soft: 1.7; }
-  .deep-n { display: none; }
-  @media (prefers-color-scheme: dark) {
-    .deep-d { display: none; }
-    .deep-n { display: block; }
-  }
-  /* The scrim: the ground, softly, behind the words, and the bottom edge fading into the page. */
-  .deep::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background:
-      radial-gradient(ellipse 48% 42% at 22% 52%, color-mix(in oklab, var(--ground) 88%, transparent), color-mix(in oklab, var(--ground) 62%, transparent) 50%, transparent 100%),
-      radial-gradient(ellipse 70% 40% at 40% 28%, color-mix(in oklab, var(--ground) 55%, transparent), transparent 100%),
-      linear-gradient(to top, var(--ground), transparent 14%);
-  }
-  @media (max-width: 47.99rem) {
-    .deep::after {
-      background:
-        linear-gradient(to bottom, color-mix(in oklab, var(--ground) 70%, transparent) 40%, transparent 70%),
-        linear-gradient(to top, var(--ground), transparent 10%);
-    }
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    .deep.is-live .deep-far { animation: far-drift 28s ease-in-out infinite alternate; }
-    .deep.is-paused .deep-far { animation-play-state: paused; }
-  }
-  @keyframes far-drift {
-    from { translate: -0.5% 0.6%; }
-    to { translate: 0.7% -0.6%; }
-  }
-  /* The motion control: a quiet round button on the corner of what moves (the first screen's, here;
-     the scene's window has its own), showing what pressing it does. */
-  .motion {
-    display: inline-grid;
-    place-items: center;
-    width: 2.25rem;
-    height: 2.25rem;
-    padding: 0;
-    border: 1px solid color-mix(in oklab, var(--border-control) 70%, transparent);
-    border-radius: var(--radius-full);
-    background: color-mix(in oklab, var(--ground) 72%, transparent);
-    backdrop-filter: blur(6px);
-    color: var(--fg-muted);
-    cursor: pointer;
-  }
-  .motion:hover { color: var(--fg-default); border-color: var(--border-control); }
-  .motion:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: var(--focus-offset); }
-  .motion[hidden] { display: none; }
-  .motion svg { fill: currentColor; }
-  .motion .m-play, .motion[aria-pressed="true"] .m-pause { display: none; }
-  .motion[aria-pressed="true"] .m-play { display: block; }
-  .motion-hero { position: absolute; z-index: 1; right: var(--b-pad); bottom: clamp(1.25rem, 3vw, 2.25rem); }
+  .hero-note { margin: var(--space-4) 0 0; max-width: 32rem; font-size: var(--text-sm); line-height: 1.5; color: var(--fg-muted); }
+  .hero-note a { color: inherit; }
+  .hero-proof { margin: 0; min-width: 0; }
+  .hero-proof figcaption { margin-top: 0.75rem; font-size: var(--text-sm); color: var(--fg-muted); }
 
 
-  /* ---- The sections: centered type, and what githost.ai printed as a card under it. */
-  .why, .pt, .tools, .close { padding-inline: var(--b-pad); text-align: center; }
+  /* ---- The sections: one column of left-aligned type, centered on the page, and the cards (what
+     githost.ai printed) wider than it, all one width. */
+  .why, .pt, .tools, .close { --col: 40rem; --card: 68rem; padding-inline: var(--b-pad); }
+  .why > *, .pt > :is(h2, p), .tools > *, .close > :is(h2, ol) { max-width: var(--col); margin-inline: auto; }
   .why h2, .pt h2, .tools h2, .close h2 {
-    margin: 0 auto 1rem;
-    max-width: 22em;
+    margin-top: 0;
+    margin-bottom: 1rem;
     padding-inline: 0;
     font-family: var(--display);
     font-size: clamp(1.625rem, 1.15rem + 1.4vw, 2.5rem);
@@ -600,23 +443,24 @@ const START: Block = {
     text-wrap: balance;
   }
   .why p, .pt > p, .tools p, .close .steps {
-    margin: 0 auto;
-    max-width: 40rem;
+    margin-top: 0;
+    margin-bottom: 0;
     font-size: 1.125rem;
     line-height: 1.6;
-    color: var(--fg-muted);
+    color: var(--fg-default);
     text-wrap: pretty;
   }
-  .why { padding-top: clamp(4rem, 9vw, 7rem); }
+  .why { padding-top: clamp(3rem, 7vw, 6rem); }
   .why h2 { font-size: clamp(2rem, 1.2rem + 2.4vw, 3.25rem); letter-spacing: -0.03em; margin-bottom: 1.5rem; }
   .why p + p { margin-top: 1rem; }
-  .why .why-turn { margin-top: 1.5rem; color: var(--fg-default); font-weight: var(--fw-medium); }
   .pts { display: flex; flex-direction: column; gap: clamp(5rem, 10vw, 8rem); padding-top: clamp(5rem, 10vw, 8rem); }
-  .pt > pre, .pt > .pair, .close > pre { margin: 2rem auto 0; max-width: 52rem; text-align: left; }
-  .pt > .pair { max-width: 68rem; }
+  .pt > pre, .pt > .pair, .close > pre { margin: 2rem auto 0; max-width: var(--card); }
   .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+  .stack { display: flex; flex-direction: column; gap: 1rem; }
   @media (max-width: 63.99rem) { .pair { grid-template-columns: minmax(0, 1fr); } }
-  .front .cap { margin: 1rem auto 0; max-width: 40rem; font-size: var(--text-sm); color: var(--fg-muted); }
+  .front .cap { margin: 1rem auto 0; max-width: var(--col); font-size: var(--text-sm); color: var(--fg-muted); }
+  /* Short inline code stays on one line: `POST /api/v3/user/agents` reads as one thing. */
+  .front p code, .front li code { white-space: nowrap; }
 
   /* What githost.ai printed: a terminal, dark in both themes as terminals are, with its own inks at ≥ 4.5:1. */
   .term, .code {
@@ -637,8 +481,16 @@ const START: Block = {
   }
   .term:focus-visible, .code:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: var(--focus-offset); }
   .term code, .code code { font-size: inherit !important; }
-  @media (max-width: 47.99rem) { .term, .code { font-size: 0.75rem; padding: 1rem; } }
-  .term :global(.pr), .term :global(.rem) { color: #a39f9b; }
+  /* Each printed line is a block, so on a phone a long one wraps under itself with a hanging
+     indent instead of hiding behind a sideways scroll. */
+  .term { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .term :global(.ln) { display: block; padding-left: 4ch; text-indent: -4ch; }
+  @media (max-width: 39.99rem) {
+    .term, .code { font-size: 0.75rem; padding: 1rem; }
+    .code { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .term :global(.ln) { padding-left: 2ch; text-indent: -2ch; }
+  }
+  .term :global(.rem), .term :global(.pr) { color: #a39f9b; }
   .term :global(.cmd) { color: #ffffff; }
   .term :global(.add) { color: #a9d59a; }
   .term :global(.err) { color: #ff9a8f; }
@@ -650,14 +502,13 @@ const START: Block = {
 
   /* ---- Works with, and the close. */
   .tools { padding-top: clamp(5rem, 10vw, 8rem); }
-  .tools ul { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem 0.625rem; margin: 0 auto 1rem; padding: 0; list-style: none; }
+  .tools ul { display: flex; flex-wrap: wrap; gap: 0.5rem 0.625rem; margin-bottom: 1rem; padding: 0; list-style: none; }
   .tools li { padding: 0.25rem 0.75rem; border: 1px solid var(--border-default); border-radius: var(--radius-full); background: var(--bg-canvas); font-size: var(--text-md); }
   .close { padding-top: clamp(5rem, 10vw, 8rem); padding-bottom: clamp(5rem, 10vw, 8rem); }
   .close h2 { font-size: clamp(2rem, 1.2rem + 2.6vw, 3.5rem); letter-spacing: -0.03em; }
-  .close .steps { max-width: 36rem; padding-left: 1.5rem; text-align: left; }
+  .close .steps { padding-left: 1.5rem; box-sizing: border-box; }
   .close .steps li + li { margin-top: 0.375rem; }
-  .close > pre { max-width: 46rem; }
-  .close .hero-cta { justify-content: center; }
+  .close .hero-cta { max-width: var(--col); margin-inline: auto; }
   .front-foot { padding: var(--space-5) var(--b-pad) var(--space-6); border-top: 1px solid var(--b-line); font-size: var(--text-sm); color: var(--fg-muted); }
   .front-foot p { margin: 0; display: flex; gap: var(--space-5); }
   .foot-links { display: flex; gap: var(--space-4); }
