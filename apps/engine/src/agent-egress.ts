@@ -143,6 +143,14 @@ async function claude(
   const call = crypto.randomUUID();
   const message =
     path === "/v1/messages" ? await messageOf(request) : undefined;
+  if (message === "too large")
+    return claudeError(
+      413,
+      "request_too_large",
+      "A message's body is at most " +
+        String(MESSAGE_MOST / 1024 / 1024) +
+        " MB, as Claude's own API takes",
+    );
   let spend: AgentGithost.Spend;
   try {
     spend = await AgentGithost.spendOf(
@@ -189,6 +197,12 @@ async function claude(
     : answer;
 }
 
+/**
+ * The most a message's body may be: Claude's own API refuses more. It's held in memory while it's read
+ * for what it asks, so this bounds what one call can take of the isolate's 128 MB.
+ */
+const MESSAGE_MOST = 32 * 1024 * 1024;
+
 /** A message call's body, read whole: its text, and what it asks, when that can be read. */
 interface Message {
   readonly text: string;
@@ -201,9 +215,18 @@ interface Message {
     | undefined;
 }
 
-/** The body of a POST /v1/messages; json undefined when it isn't an object (Anthropic refuses it). */
-async function messageOf(request: Request): Promise<Message> {
+/**
+ * The body of a POST /v1/messages; asks undefined when it doesn't read (Anthropic refuses it), and
+ * "too large" past MESSAGE_MOST, by its stated length before it's read, or by what it came to.
+ */
+async function messageOf(request: Request): Promise<Message | "too large"> {
+  const length = Number(request.headers.get("content-length") ?? "0");
+  if (length > MESSAGE_MOST) {
+    await request.body?.cancel();
+    return "too large";
+  }
   const text = await request.text();
+  if (text.length > MESSAGE_MOST) return "too large";
   let json: unknown;
   try {
     json = JSON.parse(text);
@@ -245,6 +268,11 @@ interface Went {
 /**
  * A message's answer passed on as it comes, and what Claude says it used told to githost once it
  * ends: the agent's spend. A failed tell is logged, and the call isn't counted.
+ *
+ * An answer cut off on its way (the client gone, the connection broken) was still written, and billed,
+ * so it's counted too: a stream at what it reckons its text came to, and a whole message that couldn't
+ * be read at all at the most it could have written. Only an answer that said nothing of a model when it
+ * ended, or a stream cut before it began, isn't.
  */
 function counted(
   answer: Response,
@@ -252,13 +280,16 @@ function counted(
   { call, budgetId, message }: Went,
 ): Response {
   if (answer.body === null) return answer;
-  const { body, used } = ClaudeUsage.reading(
-    answer.body,
-    answer.headers.get("content-type") ?? "",
-  );
+  const type = answer.headers.get("content-type") ?? "";
+  const { body, used, ended } = ClaudeUsage.reading(answer.body, type);
   egress.afterwards(
-    used.then(async (usage) => {
-      // It said nothing it used: nothing to count.
+    Promise.all([used, ended]).then(async ([read, whole]) => {
+      const usage = owed(
+        read,
+        whole,
+        type.includes("text/event-stream"),
+        message,
+      );
       if (usage === undefined) return;
       try {
         await AgentGithost.used(egress.githost, egress.of, {
@@ -285,6 +316,31 @@ function counted(
     statusText: answer.statusText,
     headers: answer.headers,
   });
+}
+
+/**
+ * What a call is counted at: what its answer said it used, read whole; for one cut off, that with its
+ * output no more than it could have written (its max_tokens); and for a whole message that couldn't be
+ * read, all it could have written. Undefined when there's nothing to count.
+ */
+function owed(
+  read: ClaudeUsage.Used | undefined,
+  whole: boolean,
+  streamed: boolean,
+  { asks }: Message,
+): ClaudeUsage.Used | undefined {
+  if (whole || asks === undefined) return read;
+  if (read !== undefined)
+    return { ...read, output: Math.min(read.output, asks.maxTokens) };
+  if (streamed) return undefined;
+  return {
+    model: asks.model,
+    input: 0,
+    output: asks.maxTokens,
+    cacheCreation: 0,
+    cacheRead: 0,
+    cacheCreation1h: 0,
+  };
 }
 
 /** The object's SHA-256, hex: sent with a write, and answered with a read of one written so. */
