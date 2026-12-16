@@ -60,6 +60,7 @@ import * as StopSql from "../stop/stop-sql.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
 import type { Ingest } from "@githost/repo/tenant";
 import * as TranscriptOps from "../transcript/transcript-ops.ts";
+import * as TreeOps from "../tree/tree-ops.ts";
 import * as UsageSql from "../usage/usage-sql.ts";
 import * as Session from "./session.ts";
 import * as SessionClient from "./session-client.ts";
@@ -1423,7 +1424,8 @@ async function pickRunner(
  * refused; then the runner's stop job (1), queued again when it's
  * asked again, since the first may never have reached the runner. A runner with nothing
  * to stop ends it here; any other refusal is said, and the session stays stopping. A delivery that
- * failed is queued, and said (503) after the job is queued. A retired agent is refused (422).
+ * failed is queued, and said (503) after the job is queued. A retired agent is refused (422). The
+ * agents it made pass up to its creator, from its queue (TreeOps.startPass).
  */
 async function stopAgent(
   access: Account.ContextAccess,
@@ -1452,6 +1454,9 @@ async function stopAgent(
     if (stopping)
       SessionSql.move(context.sql, open, "stopping", now, { by: by.id });
     if (stopped || stopping) AgentsOps.bumpGrantVersion(context, now);
+    // Its agents answer to whoever answers for it now, from its queue; starting it again doesn't
+    // bring them back.
+    TreeOps.startPass(context, by.id, now);
     if (overdue) endOverdue(context, open, now);
     recompact(context);
     return stopped || stopping;
