@@ -4503,7 +4503,7 @@ describe("the feed and reviews, as a reader sees them", () => {
 
   it("leaves a revoked agent out of the latest until it's restored", async () => {
     const home = tenantName("person");
-    const tell = (seq: number, grant: unknown) =>
+    const tell = (seq: number, grant: Reach.AgentGrant | null) =>
       deliver(home, { kind: "account", id: A.agent }, [
         {
           type: "account/grant",
