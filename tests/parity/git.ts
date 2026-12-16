@@ -1470,7 +1470,7 @@ const FORKS: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/forks/routes.ts:316",
     check: "Main checks no path grants or linear history on merge-upstream.",
-    system: "apps/repo/src/forks/forks-upstream.ts:159",
+    system: "apps/repo/src/forks/forks-upstream.ts:164",
     anchor:
       "// A path-limited writer, or the hooks rule on the default branch: the change's paths, checked as",
     status: "different",
@@ -1484,7 +1484,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/routes.ts:316",
     check:
       "Push hooks judge a merge-upstream's sync as they judge a push of it.",
-    system: "apps/repo/src/forks/forks-upstream.ts:222",
+    system: "apps/repo/src/forks/forks-upstream.ts:227",
     anchor: "const judged = await PushHooksWrite.judgeWrite",
     status: "same",
     how: "[G-fork-25] Same since rev-git's hooks-wire: merge-upstream judges the sync that moves the branch as a push of it by the caller (PushHooksWrite.judgeWrite over the engine's push-hooks of the merge's own pack), a refusal a 422 with the hooks' lines and the branch unmoved; the runs land with the ref (commitWrite). The .githost/ admin-only half is the next row.",
@@ -1496,7 +1496,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/routes.ts:318",
     check:
       "A merge-upstream that changes .githost/ on the default branch is refused unless the caller is an admin (main's sync checked no path grants, so only an admin brings a .githost/ change).",
-    system: "apps/repo/src/forks/forks-upstream.ts:161",
+    system: "apps/repo/src/forks/forks-upstream.ts:166",
     anchor: "if (allowed.paths.needed(ref)) {",
     status: "same",
     how: "[G-fork-25] PF5, tested in a2cca85ff (org-create-1): merge-upstream applies the .githost/register.ts rule through paths.needed, so a writer without admin or a grant naming .githost/ is refused, the same rule a push's or a commit's gets.",
@@ -1508,7 +1508,7 @@ const FORKS: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/forks/routes.ts:310",
     check: 'CAS on the branch: "moved meanwhile" gets 409.',
-    system: "apps/repo/src/forks/forks-upstream.ts:347",
+    system: "apps/repo/src/forks/forks-upstream.ts:351",
     anchor: "if (RefsSql.select(sql, ref)?.oid !== ours)",
     status: "same",
     how: "[G-fork-26] The system also reserves storage (hold, :205-243), which main doesn't.",
@@ -1651,7 +1651,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:7578",
     check:
       'A deleted head fork: base pulls are marked "unknown repository", at most 5 links per event, plus a check by storage key on read. No packs move.',
-    system: "apps/repo/src/forks/forks-adopt.ts:51",
+    system: "apps/repo/src/forks/forks-adopt.ts:57",
     anchor: "async function adoptStep(",
     status: "different",
     how: "[G-fork-38] As strong (F2 fixed in 1c6979000 and b17a5fa76): a deleted head's pulls are marked in steps of HEAD_GONE_STEP 100; only a public head's packs are listed in the base, and a private head's pulls are adopted one by one, the engine storing only what each pull's head reaches beyond the base (main's forks/adopt.ts). Main linked at most 5 per event.",
