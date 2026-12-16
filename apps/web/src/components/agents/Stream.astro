@@ -42,16 +42,18 @@ const moment = (e: Session): { icon: IconName; words: string; tone: "quiet" | "a
     case "resumed":
       return { icon: "play", words: "Back at work", tone: "quiet" };
     case "waiting":
-      return { icon: "clock", words: "Waiting for its Claude usage limit to reset", tone: "attention" };
+      return { icon: "clock", words: "Waiting for its Claude usage limit to reset", tone: "quiet" };
+    // A stop someone chose is a plain fact, as quiet as a start; attention for what nobody chose (its
+    // budget, a start or wake that didn't happen, a lost computer), red only for a fault in its work.
     case "failed":
       return e.why === "start"
-        ? { icon: "alert", words: "Its session couldn't start", tone: "danger" }
+        ? { icon: "alert", words: "Its session couldn't start", tone: "attention" }
         : e.why === "wake-refused"
-          ? { icon: "alert", words: "Its computer wouldn't wake it", tone: "danger" }
+          ? { icon: "alert", words: "Its computer wouldn't wake it", tone: "attention" }
           : { icon: "alert", words: "A turn failed, so its session can't go on", tone: "danger" };
     case "ended":
       return e.why === "stopped"
-        ? { icon: "stop", words: "Stopped", tone: "attention" }
+        ? { icon: "x-circle", words: "Stopped", tone: "quiet" }
         : e.why === "budget"
           ? { icon: "stop", words: "Stopped: its budget ran out", tone: "attention" }
           : e.why === "runner-lost"
@@ -61,8 +63,8 @@ const moment = (e: Session): { icon: IconName; words: string; tone: "quiet" | "a
               : e.why === "retired"
                 ? { icon: "x-circle", words: "Retired", tone: "quiet" }
                 : e.why === "revoked"
-                  ? { icon: "x-circle", words: "Revoked", tone: "danger" }
-                  : { icon: "stop", words: "Its session ended", tone: "quiet" };
+                  ? { icon: "x-circle", words: "Revoked", tone: "quiet" }
+                  : { icon: "x-circle", words: "Its session ended", tone: "quiet" };
   }
 };
 const isAgent = (l: string) => l.includes("/");

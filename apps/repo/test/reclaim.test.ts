@@ -500,6 +500,133 @@ describe("reclaim", () => {
     });
   });
 
+  it("scans between a rewrite's refused swaps once the reachable set is stale, so a busy repository's set stays current", async () => {
+    // githost#28: on githost/githost a ref moves every minute or two, every rewrite's swap found a
+    // root moved and collected again, and the scan waited behind it for good.
+    const started: JobRequest[] = [];
+    const [p0, p1] = await repository(9264, 2, started);
+    if (p0 === undefined || p1 === undefined) throw new Error("two packs");
+    await step(9264);
+    const scan = started[0];
+    if (scan?.job.kind !== "scan" || scan.job.reach === undefined)
+      throw new Error("no scan started");
+    const live = (key: string, unreachable: number) => ({
+      key,
+      bytes: 1000,
+      live: 1000 - unreachable,
+      unreachable,
+      duplicates: 0,
+    });
+    await reportAndSwap(9264, scan, {
+      ok: true,
+      kind: "scan",
+      value: {
+        packs: [live(p0, 0), live(p1, 400)],
+        reachable: 25,
+        missing: 0,
+        reach: scan.job.reach,
+      },
+    });
+    await inRepo(9264, (c) => ReclaimOps.reclaim(c));
+    const rewrite = rewriteOf(started[1]);
+    expect(rewrite.pack).toBe(p1);
+    // A push lands while it runs: a new pack, and a ref at a root the rewrite wasn't given.
+    const p2 = "r9264/1700000000009-p2.pack";
+    await inRepo(9264, (c) => {
+      c.storage.transactionSync(() => {
+        listPack(
+          c.sql,
+          {
+            key: p2,
+            objects: 1,
+            bytes: 100,
+            duplicates: 0,
+            agent: "acme",
+            cut: null,
+            merged: null,
+          },
+          1,
+        );
+        c.sql.exec(
+          "INSERT INTO refs (name, oid, peeled) VALUES ('refs/heads/topic', ?, NULL)",
+          oid(9),
+        );
+      });
+    });
+    const req = started[1];
+    if (req === undefined) throw new Error("no rewrite");
+    await reportAndSwap(9264, req, {
+      ok: true,
+      kind: "rewrite",
+      value: {
+        key: rewrite.key,
+        objects: 6,
+        bytes: 600,
+        deduplicated: 0,
+        kept: null,
+        extras: [],
+      },
+    });
+    await inRepo(9264, async (c) => {
+      expect(PacksSql.selectJob(c.sql, req.job_id)?.state).toBe("refused");
+      // Scanned a minute ago: the rewrite collects again.
+      PacksSql.setScannedAt(c.sql, Date.now() - 60_000);
+      await ReclaimOps.reclaim(c);
+    });
+    expect(started[2]?.job.kind).toBe("rewrite");
+    const again = started[2];
+    if (again === undefined) throw new Error("no collect");
+    // It's refused too (the root moved again); by now the set is RECLAIM_STRAY_MS old, with a pack
+    // listed since it: the next step scans, though there's still a pick.
+    await inRepo(9264, async (c) => {
+      c.sql.exec(
+        "UPDATE refs SET oid = ? WHERE name = 'refs/heads/topic'",
+        oid(10),
+      );
+    });
+    await reportAndSwap(9264, again, {
+      ok: true,
+      kind: "rewrite",
+      value: {
+        key: rewrite.key,
+        objects: 6,
+        bytes: 600,
+        deduplicated: 0,
+        kept: null,
+        extras: [],
+      },
+    });
+    await inRepo(9264, async (c) => {
+      expect(PacksSql.selectJob(c.sql, again.job_id)?.state).toBe("refused");
+      PacksSql.setScannedAt(c.sql, Date.now() - 11 * 60_000);
+      await ReclaimOps.reclaim(c);
+    });
+    const second = started[3];
+    if (second?.job.kind !== "scan" || second.job.reach === undefined)
+      throw new Error("no scan between the rewrites");
+    const secondReach = second.job.reach;
+    expect(rootsOf(second.job)).toContain(oid(10));
+    await reportAndSwap(9264, second, {
+      ok: true,
+      kind: "scan",
+      value: {
+        packs: [live(p0, 0), live(p1, 400), live(p2, 0)],
+        reachable: 27,
+        missing: 0,
+        reach: secondReach,
+      },
+    });
+    await inRepo(9264, async (c) => {
+      expect(PacksSql.selectReach(c.sql)?.key).toBe(secondReach);
+      expect(PacksSql.selectReadable(c.sql).fresh).toEqual([]);
+      // Then the rewrite has its turn again, collecting what it stored.
+      await ReclaimOps.reclaim(c);
+    });
+    const third = rewriteOf(started[4]);
+    expect(third.pack).toBe(p1);
+    expect(third.key).toBe(rewrite.key);
+  });
+
   it("scans, then rewrites the pick in place, lists its extras, and forgets the old pack", async () => {
     const started: JobRequest[] = [];
     const keys = await repository(9201, 3, started);
@@ -832,16 +959,55 @@ describe("reclaim", () => {
         objects: 4,
         bytes: 400,
         deduplicated: 0,
-        kept: null,
+        kept:
+          first.kept === undefined
+            ? null
+            : { key: first.kept, objects: 2, bytes: 50 },
         extras: [],
       },
     });
     await inRepo(9202, (c) => {
-      expect(PacksSql.select(c.sql).map((p) => p.key)).toEqual([
+      const list = PacksSql.select(c.sql);
+      expect(list.map((p) => p.key)).toEqual([
         keys[0],
         first.key,
+        ...(first.kept === undefined ? [] : [first.kept]),
       ]);
       expect(garbage(c.sql)).toEqual([pick]);
+      // What was set apart is marked until a scan finds no visible root reaches into it: a ref
+      // that came to while the rewrite ran (a kept tip restored, a branch at its parent) would.
+      if (first.kept === undefined)
+        throw new Error("a rewrite that keeps apart");
+      expect(list.at(-1)).toMatchObject({ hidden: true, stray: ["unknown"] });
+    });
+  });
+
+  it("marks a hidden pack a visible root reaches into at a scan, and clears it only once none does", async () => {
+    const keys = await repository(9290, 2, []);
+    const [p0, p1] = keys;
+    if (p0 === undefined || p1 === undefined) throw new Error("two packs");
+    const row = (live: number, hidden: number) => ({
+      key: p1,
+      bytes: 1000,
+      live,
+      hidden,
+      unreachable: 0,
+      duplicates: 0,
+    });
+    const visible = { ...row(1000, 0), key: p0 };
+    await inRepo(9290, (c) => {
+      c.sql.exec("UPDATE packs SET hidden = 1 WHERE key = ?", p1);
+      const stray = () => PacksSql.select(c.sql).map((p) => p.stray ?? null);
+      // Listed unmarked, yet a visible root reaches 400 bytes of it: marked, even by a scan that
+      // may clear marks, so a fetch's grant lists the hidden packs again.
+      PacksSql.replaceLive(c.sql, [visible, row(1000, 600)], 1, true);
+      expect(stray()).toEqual([null, ["unknown"]]);
+      // Still reached: it stays.
+      PacksSql.replaceLive(c.sql, [visible, row(1000, 600)], 2, true);
+      expect(stray()).toEqual([null, ["unknown"]]);
+      // Only kept roots reach it now: the mark clears.
+      PacksSql.replaceLive(c.sql, [visible, row(1000, 1000)], 3, true);
+      expect(stray()).toEqual([null, null]);
     });
   });
 

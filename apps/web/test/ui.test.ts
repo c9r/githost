@@ -475,12 +475,14 @@ void describe("server rendering", () => {
     // beside its activity (program#379).
     assert.ok(Number(res.headers.get("x-githost-web-subrequests")) <= 18);
     const page = await res.text();
-    // Its stream under the note box, newest first (program#384): its stop; ada's note it hasn't
+    // Its stream under the note box, newest first (program#384): ada's note it hasn't
     // heard, its answer to her, her earlier note heard in its session; its status on atlas#3 with
     // what it assumed, the first answered; back at work after its limit; an older status.
     const stream = page.slice(page.indexOf('id="stream-h"'));
     assert.match(stream, /1 note not heard yet/);
-    assert.match(stream, />Stopped<\/a> by you/);
+    // It agrees with its card: s2 runs, after s1 was renewed into it.
+    assert.match(stream, /Renewed: a fresh session took over/);
+    assert.doesNotMatch(stream, /Stopped/);
     assert.match(
       stream,
       /You<\/strong> wrote to builder-1[\s\S]*?Leave the reload retries for tomorrow\.[\s\S]*?Not heard yet/,
@@ -499,7 +501,7 @@ void describe("server rendering", () => {
     );
     assert.match(stream, /Waiting for its Claude usage limit to reset/);
     assert.match(stream, /Making the index load faster/);
-    // Its start is the ninth: the overview shows the newest eight (STREAM_SHOWN).
+    // s2's start is the ninth: the overview shows the newest eight (STREAM_SHOWN).
     assert.doesNotMatch(stream, /Started a session/);
     assert.match(page, /<h1 class="profile-login"[^>]*>Builder</);
     // Whose it is under its name, as main has it; ada made it, so no "Made by" says so again.
@@ -2719,6 +2721,11 @@ void describe("server rendering", () => {
       /title="ada\/builder-1"[^>]*>builder-1<\/a>/,
     );
     assert.doesNotMatch(page, /A hidden mention/);
+    // The owner's issue types are the sidebar's Type picker, none picked yet.
+    const typed = /id="side-type"[\s\S]*?<\/form>/.exec(page)?.[0] ?? "";
+    assert.match(typed, /No type/);
+    assert.match(typed, /name="type" value="Bug"/);
+    assert.match(typed, /Apply type/);
     // The timeline draws the assignment, and the header counts the open pull requests.
     // In the sentence the agent reads by its own name; its link keeps the full one.
     assert.match(

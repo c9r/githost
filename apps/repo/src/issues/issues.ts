@@ -724,6 +724,8 @@ interface IssuePageRead {
   /** The label and milestone pickers (assignee candidates are the Tenant's collaborators). */
   readonly labels: IssuePicker<LabelVal>;
   readonly milestones: IssuePicker<MilestoneVal>;
+  /** The owner's issue types that can be set, oldest first: [] for a person's repository. */
+  readonly types: readonly IssueTypeVal[];
 }
 
 /**

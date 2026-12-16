@@ -26,6 +26,8 @@ interface Props {
   issue: Issue | Pull;
   labels: L[];
   milestones: Milestone[];
+  /** The owner's issue types that can be set (an organization's; none for a person's repository). */
+  types?: { name: string; description: string | null }[];
   assignees: User[];
   can: Can;
   pull?: boolean;
@@ -34,7 +36,7 @@ interface Props {
    *  page gets a MenuFilter that searches the server, and opens when a filter is set. */
   menus?: Partial<Record<"labels" | "milestones" | "assignees", { total: Tally; q: string }>>;
 }
-const { repo, issue, labels, milestones, assignees, can, pull = false, place = "side", menus = {} } = Astro.props;
+const { repo, issue, labels, milestones, types = [], assignees, can, pull = false, place = "side", menus = {} } = Astro.props;
 const top = place === "top";
 const id = (s: string) => (top ? `top-${s}` : s);
 // A menu filters on the server once it has more than one page, or while a filter is in force.
@@ -103,10 +105,23 @@ const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((
       </details>
     )}
   </Sec>
-  {type !== undefined && (
+  {!pull && (type !== undefined || types.length > 0) && (
     <Sec class="side-sec facts-sec" aria-labelledby={top ? undefined : id("side-type")}>
       <h2 id={id("side-type")} class="side-h">Type</h2>
-      <p class="small" title={type.description ?? undefined}>{type.name}</p>
+      {type !== undefined ? <p class="small" title={type.description ?? undefined}>{type.name}</p> : <p class="muted small">No type</p>}
+      {can.ok && types.length > 0 && (
+        <details class="side-edit">
+          <summary>Edit<span class="sr-only"> type</span></summary>
+          <form method="post" class="stack-sm">
+            <input type="hidden" name="action" value="type" />
+            <fieldset><legend class="sr-only">Type</legend>
+              <label class="choice"><input type="radio" name="type" value="" checked={type === undefined} />No type</label>
+              {types.map((t) => <label class="choice" title={t.description ?? undefined}><input type="radio" name="type" value={t.name} checked={type?.name === t.name} />{t.name}</label>)}
+            </fieldset>
+            <button type="submit" class="btn btn-sm">Apply type</button>
+          </form>
+        </details>
+      )}
     </Sec>
   )}
   <Sec class="side-sec facts-sec" aria-labelledby={top ? undefined : id("side-milestone")}>

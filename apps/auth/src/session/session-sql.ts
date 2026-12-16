@@ -173,6 +173,21 @@ function selectLastEnded(sql: SqlStorage, accountId: number): number | null {
     .one().endedAt;
 }
 
+/** The agent's newest session that ran: a conversation was started in it. */
+function selectLastRan(
+  sql: SqlStorage,
+  accountId: number,
+): Session.Val | undefined {
+  const row = sql
+    .exec<Session.Row>(
+      SELECT +
+        "WHERE s.accountId = ? AND s.nativeId IS NOT NULL ORDER BY s.startedAt DESC, s.id DESC LIMIT 1",
+      accountId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : Session.fromRow(row);
+}
+
 /** A page of the agent's sessions, newest first, started before `before` when given. */
 function listSessions(
   sql: SqlStorage,
@@ -888,6 +903,7 @@ export {
   revertSession as revert,
   selectLastEnded,
   selectNewest,
+  selectLastRan,
   selectListed,
   selectLive,
   selectOpen,

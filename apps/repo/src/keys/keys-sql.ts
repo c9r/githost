@@ -13,6 +13,8 @@ import migration0007 from "../../migrations/keys/0007-asks.sql";
 import migration0008 from "../../migrations/keys/0008-sent-despite.sql";
 import migration0009 from "../../migrations/keys/0009-workflows.sql";
 import migration0010 from "../../migrations/keys/0010-sealed-as.sql";
+import migration0011 from "../../migrations/keys/0011-mirror.sql";
+import migration0012 from "../../migrations/keys/0012-agent-saver.sql";
 import type * as Keys from "./keys.ts";
 
 /** Append only. */
@@ -32,6 +34,8 @@ const migrations: readonly Migration[] = [
   },
   { aspect: "keys", version: 9, name: "workflows", sql: migration0009 },
   { aspect: "keys", version: 10, name: "sealed-as", sql: migration0010 },
+  { aspect: "keys", version: 11, name: "mirror", sql: migration0011 },
+  { aspect: "keys", version: 12, name: "agent-saver", sql: migration0012 },
 ];
 
 type KeyRow = {
@@ -44,6 +48,7 @@ type KeyRow = {
   readonly version: number;
   readonly savedBy: number;
   readonly savedAt: number;
+  readonly saverHome: number | null;
   readonly changedBy: number;
   readonly changedAt: number;
   readonly sealedAs: string | null;
@@ -62,7 +67,7 @@ type UserRow = {
 
 const KEY_COLUMNS =
   "number, name, about, box, place, shape, version, saved_by AS savedBy, saved_at AS savedAt, " +
-  "changed_by AS changedBy, changed_at AS changedAt, sealed_as AS sealedAs";
+  "saver_home AS saverHome, changed_by AS changedBy, changed_at AS changedAt, sealed_as AS sealedAs";
 const USER_COLUMNS =
   "number, agent_id AS agentId, from_id AS fromId, owner_id AS ownerId, " +
   "given_by AS givenBy, given_at AS givenAt, until, may_pass_on AS mayPassOn";
@@ -158,7 +163,7 @@ function insertKey(
     sql
       .exec<KeyRow>(
         "INSERT INTO keys_saved (number, name, about, box, place, shape, version, saved_by, saved_at, " +
-          "changed_by, changed_at, sent_despite) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?) RETURNING " +
+          "saver_home, changed_by, changed_at, sent_despite) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?) RETURNING " +
           KEY_COLUMNS,
         key.number,
         key.name,
@@ -168,6 +173,7 @@ function insertKey(
         JSON.stringify(key.shape),
         key.savedBy,
         key.savedAt,
+        key.saverHome,
         key.savedBy,
         key.savedAt,
         sentDespite,
@@ -178,15 +184,20 @@ function insertKey(
 
 /**
  * `key` as it's now to be, at its next version. A new box was sealed here, under this repository's own
- * id, so a restored key's `sealed_as` goes with the box it named.
+ * id, so a restored key's `sealed_as` goes with the box it named. `sentDespite`: the service the new value looked like the key of,
+ * when its writer sent it elsewhere anyway (in this change's audit entry); null for any other change.
  */
-function updateKey(sql: SqlStorage, key: Keys.Val): Keys.Val {
+function updateKey(
+  sql: SqlStorage,
+  key: Keys.Val,
+  sentDespite: string | null = null,
+): Keys.Val {
   return fromKeyRow(
     sql
       .exec<KeyRow>(
         "UPDATE keys_saved SET sealed_as = iif(box IS ?, sealed_as, NULL), about = ?, box = ?, place = ?, " +
-          "shape = ?, version = version + 1, saved_by = ?, saved_at = ?, changed_by = ?, changed_at = ? " +
-          "WHERE number = ? RETURNING " +
+          "shape = ?, version = version + 1, saved_by = ?, saved_at = ?, saver_home = ?, changed_by = ?, " +
+          "changed_at = ?, sent_despite = ? WHERE number = ? RETURNING " +
           KEY_COLUMNS,
         key.box,
         key.about,
@@ -195,8 +206,10 @@ function updateKey(sql: SqlStorage, key: Keys.Val): Keys.Val {
         JSON.stringify(key.shape),
         key.savedBy,
         key.savedAt,
+        key.saverHome,
         key.changedBy,
         key.changedAt,
+        sentDespite,
         key.number,
       )
       .one(),
@@ -212,6 +225,7 @@ function deleteKey(sql: SqlStorage, ref: Keys.Ref): boolean {
     )
     .toArray();
   deleteWorkflows(sql, ref);
+  deleteMirror(sql, ref);
   sql
     .exec("DELETE FROM keys_used WHERE number = ? RETURNING number", ref.number)
     .toArray();
@@ -421,6 +435,7 @@ function deleteJobs(sql: SqlStorage): void {
 function deleteKeys(sql: SqlStorage): void {
   deleteUsers(sql);
   deleteAllWorkflows(sql);
+  deleteAllMirror(sql);
   sql.exec("DELETE FROM keys_saved RETURNING number").toArray();
 }
 
@@ -485,21 +500,78 @@ function deleteAllWorkflows(sql: SqlStorage): void {
   sql.exec("DELETE FROM keys_workflows RETURNING number").toArray();
 }
 
-/** When each key (or only `number`) was last sent with by a CI job. */
-function selectJobsLastSent(
+type MirrorRow = {
+  readonly number: number;
+  readonly givenBy: number;
+  readonly givenAt: number;
+};
+
+const MIRROR_COLUMNS = "number, given_by AS givenBy, given_at AS givenAt";
+
+/** Key `number` given to the repository's mirror, until it's taken away. */
+function putMirror(sql: SqlStorage, row: MirrorRow): MirrorRow {
+  return sql
+    .exec<MirrorRow>(
+      "INSERT INTO keys_mirror (number, given_by, given_at) VALUES (?, ?, ?) " +
+        "ON CONFLICT (number) DO UPDATE SET given_by = excluded.given_by, given_at = excluded.given_at " +
+        "RETURNING " +
+        MIRROR_COLUMNS,
+      row.number,
+      row.givenBy,
+      row.givenAt,
+    )
+    .one();
+}
+
+/** Each key given to the mirror (or only `number`'s), by number. */
+function selectMirror(
   sql: SqlStorage,
+  number?: number,
+): Map<number, MirrorRow> {
+  const rows =
+    number === undefined
+      ? sql.exec<MirrorRow>("SELECT " + MIRROR_COLUMNS + " FROM keys_mirror")
+      : sql.exec<MirrorRow>(
+          "SELECT " + MIRROR_COLUMNS + " FROM keys_mirror WHERE number = ?",
+          number,
+        );
+  return new Map(rows.toArray().map((r) => [r.number, r]));
+}
+
+/** Whether it was there to take away. */
+function deleteMirror(sql: SqlStorage, ref: Keys.Ref): boolean {
+  return (
+    sql
+      .exec(
+        "DELETE FROM keys_mirror WHERE number = ? RETURNING number",
+        ref.number,
+      )
+      .toArray().length > 0
+  );
+}
+
+function deleteAllMirror(sql: SqlStorage): void {
+  sql.exec("DELETE FROM keys_mirror RETURNING number").toArray();
+}
+
+/** When each key (or only `number`) was last sent with by a CI job, or by the mirror. */
+function selectLastSentBy(
+  sql: SqlStorage,
+  kind: "job" | "mirror",
   number?: number,
 ): Map<number, number> {
   const rows =
     number === undefined
       ? sql.exec<{ readonly number: number; readonly at: number }>(
           "SELECT number, MAX(last_sent_at) AS at FROM keys_used " +
-            "WHERE who_kind = 'job' AND last_sent_at IS NOT NULL GROUP BY number",
+            "WHERE who_kind = ? AND last_sent_at IS NOT NULL GROUP BY number",
+          kind,
         )
       : sql.exec<{ readonly number: number; readonly at: number }>(
           "SELECT number, MAX(last_sent_at) AS at FROM keys_used " +
-            "WHERE number = ? AND who_kind = 'job' AND last_sent_at IS NOT NULL GROUP BY number",
+            "WHERE number = ? AND who_kind = ? AND last_sent_at IS NOT NULL GROUP BY number",
           number,
+          kind,
         );
   return new Map(rows.toArray().map((r) => [r.number, r.at]));
 }
@@ -576,7 +648,7 @@ function recordUses(
 }
 
 type UsedRow = {
-  readonly kind: "agent" | "job";
+  readonly kind: Keys.UsedBy["kind"];
   readonly id: number;
   readonly hour: number;
   readonly host: string;
@@ -747,7 +819,7 @@ function deleteAsks(sql: SqlStorage): void {
   sql.exec("DELETE FROM keys_asks RETURNING id").toArray();
 }
 
-export type { UsedCursor, WorkflowsRow };
+export type { MirrorRow, UsedCursor, WorkflowsRow };
 export {
   countAsks,
   countAsksBy,
@@ -791,5 +863,9 @@ export {
   putWorkflows,
   selectWorkflows,
   deleteWorkflows,
-  selectJobsLastSent,
+  selectLastSentBy,
+  putMirror,
+  selectMirror,
+  deleteMirror,
+  deleteAllMirror,
 };

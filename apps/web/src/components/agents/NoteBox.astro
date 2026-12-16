@@ -40,8 +40,9 @@ const whom = short ?? "it";
     <div class="field">
       <label for={`${id}-text`} class:list={{ "sr-only": to !== null }}>{to === null ? "Message" : `Your message to ${whom}`}</label>
       <textarea id={`${id}-text`} name="text" rows={to === null ? 4 : 2} required maxlength="16384" placeholder={to === null ? undefined : `Write to ${whom}…`} aria-describedby={`${id}-who`} data-note>{draft}</textarea>
+      {/* One short line: who else reads it. How to send fast only where there's a keyboard. */}
       <span class="hint" id={`${id}-who`}>
-        {to === null ? "The agent" : whom} hears it whole, in its running session, or it wakes for it. It isn't private: the agent's owner and the people and agents above it can also read it, in its stream. Plain text; ⌘ or Ctrl + Enter sends.
+        Its owner, and the people and agents above it, can read this too.<span class="note-keys"> ⌘ or Ctrl + Enter sends.</span>
       </span>
     </div>
     <div class="note-box-actions">
@@ -88,6 +89,10 @@ const whom = short ?? "it";
   .note-box textarea[rows="2"]:not(:placeholder-shown) { min-height: 7.5rem; }
   @media (prefers-reduced-motion: reduce) {
     .note-box textarea[rows="2"] { transition: none; }
+  }
+  .note-keys { display: none; }
+  @media (hover: hover) and (pointer: fine) {
+    .note-keys { display: inline; }
   }
   .note-box-actions {
     display: flex;

@@ -3347,6 +3347,7 @@ export class RepoDomain {
         pending: null,
         labels: { items: [BUG, DOCS], total: 2 },
         milestones: { items: milestones, total: 1 },
+        types: [],
       });
     }
     // An issue's page read: issue 5 with one comment and a label event; a pull's number says isPull.
@@ -3468,6 +3469,26 @@ export class RepoDomain {
         },
         labels: { items: [BUG, DOCS], total: 2 },
         milestones: { items: milestones, total: 1 },
+        types: [
+          {
+            typeId: 1,
+            name: "Task",
+            description: "A specific piece of work",
+            color: "yellow",
+            isEnabled: true,
+            createdAt: now,
+            updatedAt: now,
+          },
+          {
+            typeId: 2,
+            name: "Bug",
+            description: "An unexpected problem or behavior",
+            color: "red",
+            isEnabled: true,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
       });
     }
     // The viewer's watches in atlas (the repository keeps them): src/ on main, and README.md on the
@@ -4395,9 +4416,9 @@ const TENANTS: Record<
         next: null,
       });
     // builder-1's stream, at its home, read whole by ada, who answers for it (program#379, #384):
-    // newest first, its stop; a note it hasn't heard, its answer to an earlier one it heard; a status
-    // on atlas#3 with two guesses, the first answered; back at work after waiting on its limit; an
-    // older status; and its start.
+    // newest first, a note it hasn't heard, its answer to an earlier one it heard; a status on
+    // atlas#3 with two guesses, the first answered; back at work after waiting on its limit; an
+    // older status; and, on Dec 9, s1 renewed into s2, the session its card shows running.
     if (
       method === "GET" &&
       url.pathname === "/timeline" &&
@@ -4461,9 +4482,12 @@ const TENANTS: Record<
           agentNow: null,
         },
       });
+      // When ada renewed s1 into s2, as auth's fixture has it.
+      const RENEWED = Date.UTC(2026, 11, 9, 9, 0, 0);
       const moment = (
         id: string,
         mins: number,
+        session: string,
         moment: string,
         why: string | null,
         until: number | null,
@@ -4473,17 +4497,15 @@ const TENANTS: Record<
         at: at + mins * 60_000,
         agentId: BUILDER,
         kind: "session",
-        session: "s2",
+        session,
         moment,
         why,
         until,
         detail,
-        // ada stopped it (prod-status's `by`, on an end that's a stop or a retirement).
-        by: why === "stopped" ? 101 : null,
+        by: null,
       });
       return json({
         events: [
-          moment("se4", 50, "ended", "stopped", null, null),
           message(
             "m3",
             40,
@@ -4504,10 +4526,11 @@ const TENANTS: Record<
             ],
             [1],
           ),
-          moment("se3", 12, "resumed", null, null, null),
+          moment("se3", 12, "s2", "resumed", null, null, null),
           moment(
             "se2",
             11,
+            "s2",
             "waiting",
             "limit",
             at + 11 * 60_000 + 3_600_000,
@@ -4521,18 +4544,25 @@ const TENANTS: Record<
             ["The cache is cold on each deploy"],
             [],
           ),
-          {
-            id: "se1",
-            at,
-            agentId: BUILDER,
-            kind: "session",
-            session: "s2",
-            moment: "started",
-            why: null,
-            until: null,
-            detail: null,
-            by: null,
-          },
+          // s1 renewed into s2, the session running now, on auth's clock (mock/auth-worker.ts).
+          moment(
+            "se1",
+            (RENEWED - at) / 60_000,
+            "s1",
+            "ended",
+            "renewed",
+            null,
+            null,
+          ),
+          moment(
+            "se0",
+            (RENEWED - at) / 60_000,
+            "s2",
+            "started",
+            null,
+            null,
+            null,
+          ),
         ],
         next: null,
         retainedSince: 0,

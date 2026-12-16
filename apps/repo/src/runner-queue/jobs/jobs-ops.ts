@@ -355,4 +355,14 @@ function failWaiting(
     );
 }
 
-export { ack, enqueue, failWaiting, take };
+/** A job no runner took fails with `why`, as the runner's own answer would (untaken-actor.ts). */
+function failUntaken(
+  context: Ctx.Context,
+  job: JobsSql.JobRow,
+  why: string,
+  now: number,
+): void {
+  finish(context, job, { ok: false, error: why }, now);
+}
+
+export { ack, enqueue, failUntaken, failWaiting, take };
