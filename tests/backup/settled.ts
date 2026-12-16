@@ -7,14 +7,14 @@
 //
 // Read from the state's Durable Object SQLite files (read-only, so while the host serves too):
 // a pending dispatch has no run yet, so no API lists it.
-import { type Dirent, readdirSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 // The host serves while this reads, so its temporary files (the engine's views) come and go: one
 // gone between the listing and its stat, or its own listing, was never a Durable Object's file.
 const files = (dir: string): string[] =>
-  (readdirSync(dir, { withFileTypes: true }) as Dirent[]).flatMap((d) => {
+  readdirSync(dir, { withFileTypes: true }).flatMap((d) => {
     const p = join(dir, d.name);
     if (d.isFile()) return p.endsWith(".sqlite") ? [p] : [];
     if (!d.isDirectory()) return [];
