@@ -1611,6 +1611,7 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
           who: (a) => ({ accountId: null, name: a.name }),
           account: () => null,
           owner: null,
+          ended: new Set(),
         }
       : await RecordPeople.people(
           context,
