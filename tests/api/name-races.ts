@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { servePort } from "../port.ts";
 import { startSystem, type Account, type System } from "./system.ts";
-import { num, obj, str } from "./types.ts";
+import { obj, str } from "./types.ts";
 
 if (!process.argv.includes("--serve")) {
   console.error("usage: [PORT=<port>] node tests/api/name-races.ts --serve");
@@ -103,12 +103,14 @@ async function run(system: System): Promise<void> {
             `the name answers ${String(read["id"])}, not the one made`,
           );
       }
-      const used = num(
-        obj(obj(await ok(ann, "/api/v3/user/plan"))["repositories"])["used"],
-      );
-      if (used !== ROUNDS)
+      const listed = (
+        (await ok(ann, "/api/v3/user/repos?per_page=100")) as readonly {
+          readonly name: string;
+        }[]
+      ).filter((r) => /^cat\d+$/i.test(r.name));
+      if (listed.length !== ROUNDS)
         throw new Error(
-          `${String(used)} repositories count, of ${String(ROUNDS)} made`,
+          `${String(listed.length)} repositories listed, of ${String(ROUNDS)} made`,
         );
     },
   );
