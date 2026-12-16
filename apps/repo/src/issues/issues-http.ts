@@ -381,8 +381,11 @@ async function routeIssues(
     }
     case "POST /issues": {
       const open = Parse.parseIssueOpen(await readBody(request));
-      const acting = await writerOrJob(access, "issues:write");
+      const answer = await can(access, "issues:write");
+      const acting = actingWithJob(access, answer);
       await mustAssign(access, "assignees", open.create.assignees);
+      const filed = await RecordNumbers.open(access, answer, open.create, now);
+      if (filed !== undefined) return json(filed, 201);
       const teamMentions = await NotifyTeams.expand(
         access.context,
         open.teams,

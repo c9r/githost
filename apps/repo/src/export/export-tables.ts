@@ -175,6 +175,7 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   record_comment_ids: {},
   record_renames: {},
   record_assigned: { assigned_by: "account" },
+  record_workers: { account_id: "account" },
 
   // Packs: the pack index. The objects travel as R2 objects.
   // ? Exported (as main did) rather than rebuilt by listing the restored objects: its counts and cuts

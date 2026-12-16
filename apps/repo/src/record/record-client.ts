@@ -240,6 +240,22 @@ async function openIssueFiles(
   ).json<Record_.IssuesWritten>();
 }
 
+/** `POST /record/decisions`: a question filed as a new decision, its file written by the Repo. */
+async function askDecision(
+  access: CollabAccess,
+  repoId: number,
+  input: Pick<Record_.Question, "path" | "title" | "question" | "options"> & {
+    readonly recommend?: string | undefined;
+    readonly for?: readonly string[] | undefined;
+    readonly means?: Readonly<Record<string, string>> | undefined;
+    readonly message?: string | undefined;
+  },
+): Promise<Record_.Asked> {
+  return (
+    await callRepo(access, repoId, "POST", "/record/decisions", input)
+  ).json<Record_.Asked>();
+}
+
 /** `POST /record/comments`: `mentions` the accounts its text names, `reach` how they hear it. */
 async function commentOnFile(
   access: CollabAccess,
@@ -387,6 +403,17 @@ async function editIssueFile(
   ).json<Record_.Written>();
 }
 
+/** `PATCH /record/cards`: a card moved on its board, in one commit. */
+async function moveCards(
+  access: CollabAccess,
+  repoId: number,
+  input: Record_.CardMoves,
+): Promise<Record_.Moved> {
+  return (
+    await callRepo(access, repoId, "PATCH", "/record/cards", input)
+  ).json<Record_.Moved>();
+}
+
 /** `DELETE /record/file`: a comment file, `base` the blob read. */
 async function deleteCommentFile(
   access: CollabAccess,
@@ -415,8 +442,10 @@ export {
   readRecordFile,
   openIssueFile,
   openIssueFiles,
+  askDecision,
   commentOnFile,
   editIssueFile,
+  moveCards,
   promoteItem,
   readViews,
   changeViews,
