@@ -24,6 +24,7 @@ import { bytes, ciState, ciWord, commitPath, jobPath, ms, runPath, settledSteps,
 import { load } from "../../../../../lib/page";
 import { jobLiveLog, jobLogRange, jobPage, jobSummary, type JobLogRange } from "../../../../../lib/ci/read";
 import { repoPage } from "../../../../../lib/repo/page";
+import { waitWhy } from "../../../../../lib/ci";
 
 const name = repoParam(Astro.params);
 const id = Astro.params.id!;
@@ -91,6 +92,7 @@ const summaryRaw = `${Astro.url.pathname.replace(/\/$/, "")}/summary`;
           : <div><dt>{job.status === "completed" ? "Took" : "Running for"}</dt><dd>{jobTook || "not started"}</dd></div>}
         {started && <div><dt>Started</dt><dd><Time at={started} /></dd></div>}
         <div><dt>Commit</dt><dd class="row"><Oid oid={job.head_sha} href={commitPath(name, job.head_sha)} />{job.head_branch && <Ref name={job.head_branch} />}</dd></div>
+        {job.waits_for && <div><dt>Waiting for</dt><dd>{waitWhy(job.waits_for)}</dd></div>}
         {job.needs.length > 0 && <div><dt>After</dt><dd>{job.needs.join(", ")}</dd></div>}
         <div><dt>Log</dt><dd>{job.log.expired_at ? <span class="muted">expired <Time at={ms(job.log.expired_at)!} /></span> : live ? <span class="muted">{done ? "being stored" : "still being written"}</span> : cut ? <span class="muted">ends early</span> : range !== null ? <Fragment><a class="link" href={raw}>View the raw log</a>{endAt !== null && <Fragment> · <a class="link" href={`${Astro.url.pathname}?log=${endAt}&log_end=1#log-chunk`}>Go to the end</a></Fragment>}</Fragment> : <span class="muted">{read.state === "expired" ? "expired" : done ? "none stored" : "stored when it ends"}</span>}</dd></div>
       </dl>

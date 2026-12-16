@@ -243,7 +243,6 @@ function subRefusal(sub: Sub): string | undefined {
         ? "a seal's queues are at most " + String(MAX_CLAIMS_QUEUES)
         : undefined;
     case "job":
-    case "dispatch":
     case "report":
       return undefined;
     case "packs":
@@ -293,7 +292,6 @@ function boundOf(sub: Sub): number {
     case "connector":
     case "runner":
     case "job":
-    case "dispatch":
     case "report":
       return MAX_PRINCIPAL_SEAL_BYTES;
     case "packs":

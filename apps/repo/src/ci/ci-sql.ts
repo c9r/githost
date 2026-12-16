@@ -30,6 +30,7 @@ import migration0023 from "../../migrations/ci/0023-jobs-apart.sql";
 import type * as Merge from "../merge/merge.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
+import type * as Plans from "./ci-plans.ts";
 
 const ciMigrations: readonly Migration[] = [
   { aspect: "ci", version: 1, name: "checks", sql: migration0001 },
@@ -126,6 +127,10 @@ type CheckRow = {
   readonly workflowName: string | null;
   readonly runEvent: string | null;
   readonly summaryBytes: number | null;
+  readonly phase: Plans.Phase | null;
+  readonly tries: number | null;
+  readonly startError: string | null;
+  readonly held: number | null;
 };
 
 const CHECK_COLUMNS =
@@ -138,11 +143,17 @@ const CHECK_COLUMNS =
   "c.annotations AS annotations, c.annotations_dropped AS annotationsDropped, c.version AS version, " +
   "c.created_at AS createdAt, c.updated_at AS updatedAt, c.log_bytes AS logBytes, c.log_at AS logAt, " +
   "c.log_gone_at AS logGoneAt, c.log_parts AS logParts, w.name AS workflowName, r.event AS runEvent, " +
-  "(SELECT s.bytes FROM ci_summaries s WHERE s.job_id = c.check_id) AS summaryBytes";
+  "(SELECT s.bytes FROM ci_summaries s WHERE s.job_id = c.check_id) AS summaryBytes, " +
+  "p.phase AS phase, p.tries AS tries, p.error AS startError, " +
+  "(SELECT n.held FROM ci_plans n WHERE n.run_id = p.run_id) AS held";
 
-/** A job's run and workflow, for its workflowName and runEvent (null for an app's check run). */
+/**
+ * A job's run and workflow, for its workflowName and runEvent (null for an app's check run), and while
+ * it's queued its plan, for what it waits for.
+ */
 const CHECK_RUN_JOIN =
-  " LEFT JOIN ci_runs r ON r.run_id = c.run_id LEFT JOIN ci_workflows w ON w.workflow_id = r.workflow_id";
+  " LEFT JOIN ci_runs r ON r.run_id = c.run_id LEFT JOIN ci_workflows w ON w.workflow_id = r.workflow_id" +
+  " LEFT JOIN ci_job_plans p ON p.job_id = c.check_id AND c.status = 'queued'";
 
 const strings = (json: string | null): string[] => {
   const v: unknown = json === null ? [] : JSON.parse(json);
@@ -155,6 +166,29 @@ const steps = (json: string | null): Ci.Step[] => {
   const v: unknown = json === null ? [] : JSON.parse(json);
   return Array.isArray(v) ? (v as Ci.Step[]) : [];
 };
+
+/** What a queued job's plan says it waits for: null without one, and once it runs. */
+function waitOf(r: CheckRow): Ci.Wait | null {
+  const on = (what: Ci.Wait["for"]): Ci.Wait => ({
+    for: what,
+    tries: r.tries ?? 0,
+    error: r.startError,
+  });
+  switch (r.phase) {
+    case "waiting":
+      return on(r.held === 1 ? "group" : "jobs");
+    case "group":
+    case "place":
+      return on(r.phase);
+    case "starting":
+      return on("start");
+    case "running":
+    case "stopping":
+    case "over":
+    case null:
+      return null;
+  }
+}
 
 /** A check's row as its value, its log's state under the retention `retentionMs` (retentionMs(sql)). */
 function fromCheckRow(
@@ -195,6 +229,7 @@ function fromCheckRow(
     workflowName: r.workflowName,
     runEvent: r.runEvent,
     summaryBytes: r.summaryBytes,
+    waitsFor: waitOf(r),
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
   };

@@ -1,6 +1,6 @@
-// RunnerEgress (runner-egress.ts): what a CI runner's Container can reach. The engine Worker built as
-// it deploys and run in Miniflare, its egress called as the Container's interception calls it, with
-// the dispatch in its props, and a server standing in at RUNNER_GATEWAY that records what arrives.
+// JobEgress (runner-egress.ts): what a CI job's Container can reach of githost. The engine Worker built
+// as it deploys and run in Miniflare, its egress called as the Container's interception calls it, with
+// the job in its props, and a server standing in at RUNNER_GATEWAY that records what arrives.
 import assert from "node:assert/strict";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { resolve } from "node:path";
@@ -9,14 +9,14 @@ import { Miniflare } from "miniflare";
 import { importIssuerKeys, openClaims } from "@githost/lib/claims";
 import { makeKeys } from "../../../config/keys.ts";
 import { workerOptions } from "../../../scripts/workers.ts";
-import { jobEgress, runnerEgress } from "../src/runner-egress.ts";
+import { jobEgress } from "../src/runner-egress.ts";
 import { builtWorker } from "./built-worker.ts";
 
 const DIR = resolve(import.meta.dirname, "..");
 const keys = makeKeys();
-const MINE = "0b9f6c1e-6f0e-4a53-9a53-0d3a5d1f2c11";
-const OTHER = "7d2c8f3a-1b1c-4f5e-8a7d-3c9e5b6f4a22";
-const CI = `/api/runner/ci/dispatches/${MINE}`;
+const DISPATCH =
+  "/api/runner/ci/dispatches/0b9f6c1e-6f0e-4a53-9a53-0d3a5d1f2c11";
+const OWN = "/api/runner/ci/jobs/501/12";
 
 let mf: Miniflare;
 let origin: Server;
@@ -51,13 +51,7 @@ before(async () => {
   const built = await builtWorker(DIR);
   const ring = keys.service.engine;
   assert.ok(ring !== undefined);
-  const egress = (dispatch?: string) => ({
-    type: "worker" as const,
-    worker: built.config.name,
-    exportName: "RunnerEgress",
-    props: dispatch === undefined ? {} : { dispatch },
-  });
-  const jobEgress = (job?: { repoId: number; jobId: number }) => ({
+  const egress = (job?: { repoId: number; jobId: number }) => ({
     type: "worker" as const,
     worker: built.config.name,
     exportName: "JobEgress",
@@ -70,10 +64,8 @@ before(async () => {
           name: "container",
           compatibilityDate: built.config.compatibilityDate,
           env: {
-            Mine: egress(MINE),
-            Unnamed: egress(),
-            Job: jobEgress({ repoId: 501, jobId: 12 }),
-            NoJob: jobEgress(),
+            Job: egress({ repoId: 501, jobId: 12 }),
+            NoJob: egress(),
           },
           manifest: {
             mainModule: "container.js",
@@ -134,7 +126,7 @@ async function call(
   method: string,
   path: string,
   init: { headers?: Record<string, string>; body?: string } = {},
-  to = "Mine",
+  to = "Job",
 ): Promise<Answer> {
   const res = await mf.dispatchFetch("http://container/", {
     method: "POST",
@@ -150,136 +142,7 @@ async function call(
   return v;
 }
 
-void describe("RunnerEgress", () => {
-  void it("passes the dispatch's own calls and its checkout to the public origin", async () => {
-    for (const [method, path] of [
-      ["GET", `${CI}/workflows`],
-      ["POST", `${CI}/runs`],
-      ["POST", `${CI}/jobs/12/log/parts/3`],
-      ["PUT", `${CI}/jobs/12/artifacts/7/parts/1`],
-      ["GET", `${CI}/jobs/12/caches/9`],
-      ["POST", "/acme/agent.name_1/git-upload-pack"],
-    ] as const) {
-      const body = method === "GET" ? {} : { body: "x" };
-      const r = await call(method, path, body);
-      assert.deepEqual([r.status, r.body], [200, "answer"], path);
-      assert.deepEqual(
-        [seen.at(-1)?.method, seen.at(-1)?.path],
-        [method, path],
-      );
-      assert.equal(seen.at(-1)?.headers.host, base);
-    }
-  });
-
-  void it("keeps the runner's headers and a body's length, and drops whatever else a job sends", async () => {
-    await call("PUT", `${CI}/jobs/12/artifacts/7/parts/1`, {
-      headers: {
-        authorization: "Bearer t",
-        "content-type": "application/octet-stream",
-        "x-githost-upload-id": "u1",
-        "x-githost-secret": "no",
-        "x-forwarded-for": "1.2.3.4",
-        "cf-connecting-ip": "1.2.3.4",
-        cookie: "session=no",
-      },
-      body: "twelve bytes",
-    });
-    const h = seen.at(-1)?.headers ?? {};
-    assert.equal(h.authorization, "Bearer t");
-    assert.equal(h["content-type"], "application/octet-stream");
-    assert.equal(h["x-githost-upload-id"], "u1");
-    assert.equal(h["content-length"], "12");
-    assert.equal(h["transfer-encoding"], undefined);
-    for (const dropped of [
-      "x-githost-secret",
-      "x-forwarded-for",
-      "cf-connecting-ip",
-      "cookie",
-    ])
-      assert.equal(h[dropped], undefined, dropped);
-    assert.equal(seen.at(-1)?.body, "twelve bytes");
-  });
-
-  void it("refuses everything else, and says why", async () => {
-    for (const [method, path] of [
-      // Another dispatch's, which a token its author gave the job would open.
-      ["POST", `/api/runner/ci/dispatches/${OTHER}/jobs/1/log`],
-      ["POST", `${CI}/../${OTHER}/jobs/1/log`],
-      ["POST", `${CI}/%2e%2e/${OTHER}/jobs/1/log`],
-      ["POST", `${CI}%2F..%2F${OTHER}/jobs/1/log`],
-      ["POST", `${CI}//jobs/1/log`],
-      ["POST", CI],
-      ["DELETE", `${CI}/jobs/12/artifacts/7`],
-      // Other runners' routes, the API, and pushes.
-      ["POST", "/api/runner/jobs/take"],
-      ["POST", "/api/v3/repos/acme/widgets/issues"],
-      ["POST", "/api/graphql"],
-      ["POST", "/acme/widgets/git-receive-pack"],
-      ["GET", "/acme/widgets/info/refs?service=git-upload-pack"],
-      ["POST", "/acme/widgets/git-upload-pack?x=1"],
-      ["POST", "/acme/sub/widgets/git-upload-pack"],
-      ["GET", "/"],
-      // Whatever Host a job gives.
-      ["GET", `http://elsewhere.example${CI}/workflows`],
-    ] as const) {
-      const r = await call(method, path, method === "GET" ? {} : { body: "x" });
-      assert.equal(r.status, 403, path);
-      assert.match(r.body, /only a CI runner's own calls/);
-    }
-    assert.equal(
-      (await call("GET", `${CI}/workflows`, {}, "Unnamed")).status,
-      403,
-      "an egress with no dispatch",
-    );
-    assert.equal(seen.length, 0, "nothing reached the origin");
-  });
-
-  void it("tells the runner's object of its own calls that githost accepted, and of no other", async () => {
-    const heard: string[] = [];
-    const ask = (
-      path: string,
-      { works = true, status = 200, method = "GET" } = {},
-    ): Promise<Response> =>
-      runnerEgress(new Request(`http://gateway.internal${path}`, { method }), {
-        dispatch: MINE,
-        gateway: `http://${base}`,
-        heard: async (dispatch) => {
-          heard.push(dispatch);
-          if (!works) throw new Error("the object is restarting");
-          await Promise.resolve();
-        },
-        send: () => Promise.resolve(new Response("sent", { status })),
-      });
-    assert.equal(await (await ask(`${CI}/workflows`)).text(), "sent");
-    assert.deepEqual(heard, [MINE]);
-    assert.equal((await ask("/api/v3/user")).status, 403);
-    for (const status of [302, 401, 403, 404, 500])
-      assert.equal((await ask(`${CI}/x`, { status })).status, status);
-    const checkout = "/acme/widgets/git-upload-pack";
-    assert.equal((await ask(checkout, { method: "POST" })).status, 200);
-    // Any of these a process a job left behind can make without end.
-    assert.deepEqual(heard, [MINE], "a refused call or a checkout isn't work");
-    // Its failure never costs the runner its call.
-    assert.equal(
-      await (await ask(`${CI}/workflows`, { works: false })).text(),
-      "sent",
-    );
-    assert.equal(heard.length, 2);
-  });
-
-  void it("hands a redirect back instead of following it", async () => {
-    const r = await call("GET", `${CI}/artifacts/7/zip`);
-    assert.equal(r.status, 302);
-    assert.equal(
-      new Headers(r.headers).get("location"),
-      "https://elsewhere.example/zip",
-    );
-  });
-});
-
 void describe("JobEgress", () => {
-  const OWN = "/api/runner/ci/jobs/501/12";
-
   void it("sends the job's own calls on under a claim made here for that job, whatever the job sent", async () => {
     const published = await importIssuerKeys(
       keys.principalPublic,
@@ -382,6 +245,43 @@ void describe("JobEgress", () => {
     assert.equal(seen.at(-1)?.headers.authorization, "Basic am9i");
   });
 
+  void it("keeps the runner's headers and a body's length, and drops whatever else a job sends", async () => {
+    await call("PUT", `${OWN}/artifacts/7/parts/1`, {
+      headers: {
+        "content-type": "application/octet-stream",
+        "x-githost-upload-id": "u1",
+        "x-githost-secret": "no",
+        "x-forwarded-for": "1.2.3.4",
+        "cf-connecting-ip": "1.2.3.4",
+        cookie: "session=no",
+      },
+      body: "twelve bytes",
+    });
+    const h = seen.at(-1)?.headers ?? {};
+    assert.equal(h.host, base);
+    assert.equal(h["content-type"], "application/octet-stream");
+    assert.equal(h["x-githost-upload-id"], "u1");
+    assert.equal(h["content-length"], "12");
+    assert.equal(h["transfer-encoding"], undefined);
+    for (const dropped of [
+      "x-githost-secret",
+      "x-forwarded-for",
+      "cf-connecting-ip",
+      "cookie",
+    ])
+      assert.equal(h[dropped], undefined, dropped);
+    assert.equal(seen.at(-1)?.body, "twelve bytes");
+  });
+
+  void it("hands a redirect back instead of following it", async () => {
+    const r = await call("GET", `${OWN}/artifacts/7/zip`);
+    assert.equal(r.status, 302);
+    assert.equal(
+      new Headers(r.headers).get("location"),
+      "https://elsewhere.example/zip",
+    );
+  });
+
   void it("refuses another job's address however it's written, and everything that isn't its own", async () => {
     for (const [method, path] of [
       ["POST", "/api/runner/ci/jobs/501/13"],
@@ -395,11 +295,16 @@ void describe("JobEgress", () => {
       ["POST", `${OWN}/`],
       ["POST", `${OWN}/log?x=1`],
       ["DELETE", `${OWN}/artifacts/7`],
-      ["POST", `${CI}/jobs/12/log`],
-      ["POST", `${CI}/runs`],
-      ["GET", `${CI}/workflows`],
+      ["POST", `${DISPATCH}/jobs/12/log`],
+      ["POST", `${DISPATCH}/runs`],
+      ["GET", `${DISPATCH}/workflows`],
       ["POST", "/api/runner/jobs/take"],
       ["POST", "/api/v3/repos/acme/widgets/issues"],
+      ["POST", "/api/graphql"],
+      ["GET", "/acme/widgets/info/refs?service=git-upload-pack"],
+      ["POST", "/acme/widgets/git-upload-pack?x=1"],
+      ["POST", "/acme/sub/widgets/git-upload-pack"],
+      ["GET", "/"],
       ["POST", "/acme/widgets/git-receive-pack"],
       ["POST", `http://elsewhere.example${OWN}/log`],
     ] as const) {

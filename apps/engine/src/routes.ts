@@ -191,31 +191,6 @@ const DOMAIN_ROUTES: readonly Route[] = [
 ];
 
 /**
- * RunnerDomain (one per CI dispatch, named by its id; runner-domain.ts): repo's dispatch and
- * cancel. Each starts the runner's Container if it isn't running and makes one call to it (SEND).
- */
-const RUNNER_ROUTES: readonly Route[] = [
-  {
-    aspect: "runner",
-    method: "POST",
-    path: "/dispatch",
-    accepts: [service(["repo"], "runner.dispatch")],
-    subrequests: SEND,
-    summary:
-      "A dispatch from repo: the runner's Container started if need be, and the dispatch handed to it (SEND).",
-  },
-  {
-    aspect: "runner",
-    method: "POST",
-    path: "/cancel",
-    accepts: [service(["repo"], "runner.dispatch")],
-    subrequests: SEND,
-    summary:
-      "A dispatch cancelled: one call to its Container, started if need be (SEND).",
-  },
-];
-
-/**
  * JobDomain (one per CI job, named by its repository and its id; job-domain.ts): repo's job, whose
  * start goes on after the answer, its cancel, and its end.
  */
@@ -278,11 +253,9 @@ const EGRESS_ROUTES: readonly Route[] = EGRESS_PATHS.map(
   }),
 );
 
-/** RunnerEgress (runner-egress.ts): a runner Container's calls out: each is sent to the public origin (1), and its own that were accepted are told to RunnerDomain or JobDomain (1). */
+/** JobEgress (runner-egress.ts): a job's Container's calls to githost: each is sent to the public origin (1), and JobDomain is told of those about the job itself that were accepted (1). */
 const RUNNER_EGRESS_PATHS: readonly (readonly [Method, string])[] = [
-  ["GET", "/api/runner/ci/dispatches/*"],
-  ["POST", "/api/runner/ci/dispatches/*"],
-  ["PUT", "/api/runner/ci/dispatches/*"],
+  ["POST", "/api/runner/ci/jobs/:repoId/:jobId"],
   ["GET", "/api/runner/ci/jobs/:repoId/:jobId/*"],
   ["POST", "/api/runner/ci/jobs/:repoId/:jobId/*"],
   ["PUT", "/api/runner/ci/jobs/:repoId/:jobId/*"],
@@ -293,19 +266,18 @@ const RUNNER_EGRESS_ROUTES: readonly Route[] = RUNNER_EGRESS_PATHS.map(
     aspect: "runner-egress",
     method,
     path,
-    // Decided where it's sent, by the bearer it carries: here only the dispatch's own path passes,
-    // or the job's own, whose bearer JobEgress makes.
+    // Decided where it's sent: only the job's own address passes here, under a bearer JobEgress makes,
+    // and a checkout, under the token the job was given.
     accepts: [],
     subrequests: 2,
     summary:
-      "Passed on to the public origin: the dispatch's own reports, and its checkout. RunnerDomain is told, so a working runner isn't taken for idle.",
+      "Passed on to the public origin: the job's own reports, and its checkout. JobDomain is told, so a working job isn't taken for idle.",
   }),
 );
 
 const ENGINE_ROUTES: readonly Route[] = [
   ...SERVICE_ROUTES,
   ...DOMAIN_ROUTES,
-  ...RUNNER_ROUTES,
   ...JOB_ROUTES,
   ...EGRESS_ROUTES,
   ...RUNNER_EGRESS_ROUTES,
@@ -324,7 +296,6 @@ export {
   HEALTH_WAITS_MS,
   JOB_ROUTES,
   MAX_CONCAT,
-  RUNNER_ROUTES,
   SERVICE_ROUTES,
   engineMaxSubrequests,
 };

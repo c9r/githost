@@ -785,8 +785,7 @@ async function startSession(
   const by = await StopOps.standingOf(access);
   if (mark !== undefined) StopOps.requireMayLift(context, by, mark);
   // Being above it lets an agent steer and stop it; a new session takes its grant's `agents: "write"`.
-  if (by.rank === "agent")
-    await AgentsOps.requireStartsAgents(access, by, now);
+  if (by.rank === "agent") await AgentsOps.requireStartsAgents(access, by, now);
   const asked = body.goal === null ? null : await keptDays(access, body.goal);
   // The role asked, else the one the renewed or resumed session has, read again as its program has
   // it now: a resumed conversation still needs its instructions after its next compaction.

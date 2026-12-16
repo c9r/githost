@@ -20,7 +20,6 @@ import {
 import { isAgentId, JOB_ID, JOB_LOGIN } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { ENDED, isEnded } from "../refs/refs.ts";
-import * as CiDispatchSql from "../ci/ci-dispatch-sql.ts";
 import * as CiRunsSql from "../ci/ci-runs-sql.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
@@ -206,7 +205,6 @@ function subjectOf(access: Repo.ContextAccess): CanSubject {
     case "job":
       return { ...NO_ONE, kind: "job" };
     case "runner":
-    case "dispatch":
     case "report":
     case "packs":
       return NO_ONE;
@@ -250,25 +248,6 @@ async function factsOf(
         c.repoId === repo.repoId &&
         CiRunsSql.jobLive(access.context.sql, c.run, c.job, c.attempt)
           ? "write"
-          : null,
-      reach: null,
-      grant: null,
-      latest: null,
-    };
-  // A CI dispatch's claims read their own repository while the dispatch is in flight (sent, and
-  // its runs not long finished: CiDispatchSql.isLive, as its runner routes hold it): the runner's
-  // checkout of its commit, as main's /internal/ci/git door allowed. Never more.
-  if (c?.kind === "dispatch")
-    return {
-      ...base,
-      role:
-        c.repoId === repo.repoId &&
-        CiDispatchSql.isLive(
-          access.context.sql,
-          { dispatchId: c.dispatch },
-          Date.now(),
-        )
-          ? "read"
           : null,
       reach: null,
       grant: null,

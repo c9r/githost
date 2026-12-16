@@ -1004,7 +1004,7 @@ const TENANT_FIXTURES = {
     body: { kind: "job", places: 40 },
     status: 200,
     answer: {
-      job: { places: 40, taken: 2, waiting: 0 },
+      job: { places: 40, taken: 0, waiting: 0 },
       session: { places: 20, taken: 0, waiting: 0 },
     },
     match: ["job", "session"],
@@ -1019,7 +1019,7 @@ const TENANT_FIXTURES = {
     body: null,
     status: 200,
     answer: {
-      job: { places: 40, taken: 2, waiting: 0 },
+      job: { places: 20, taken: 0, waiting: 0 },
       session: { places: 20, taken: 0, waiting: 0 },
     },
     match: ["job", "session"],

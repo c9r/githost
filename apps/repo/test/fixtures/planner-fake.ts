@@ -5,6 +5,10 @@
 import type * as Plan from "@githost/engine/plan";
 import type * as PlanPort from "../../src/repo/plan-port.ts";
 
+/** The real one's marks for what a run has only once it's made (plan.rs RUN_ID, RUN_NUMBER). */
+const RUN_ID = "\u{e000}run_id\u{e000}";
+const RUN_NUMBER = "\u{e000}run_number\u{e000}";
+
 interface FakeJob {
   readonly needs?: readonly string[];
   /** A matrix of these values, as jobs `id (v)`; "late": made of the first need's `values` output. */
@@ -76,6 +80,10 @@ function start(i: Plan.Start): Plan.Started {
           repository: i.event.repo,
           sha: i.event.sha,
           actor: i.event.actor,
+          server_url: i.event.serverUrl ?? "",
+          run_id: RUN_ID,
+          run_number: RUN_NUMBER,
+          run_attempt: String(i.event.runAttempt ?? 1),
         },
         inputs: i.event.inputs ?? {},
         jobs: Object.entries(w.jobs ?? { build: {} }).flatMap(([id, j]) =>

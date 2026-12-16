@@ -1,10 +1,10 @@
 // The ci aspect's service routes (RepoService): a job's log, uploaded whole by the runner when the
-// job ends, under its dispatch's claims (program design/ci.md, "Logs"), and read back; and a run
+// job ends, on that job's claims (program design/ci.md, "Logs"), and read back; and a run
 // attempt's logs as one ZIP. api passes the request on as it came; repo's Worker is the one that
 // binds the engine (config/workers.ts's DAG) and the engine's bucket.
 //
-//   POST /ci/:repoId/dispatches/:id/jobs/:jobId/log   (raw bytes, Content-Length required)
-//   POST /ci/:repoId/dispatches/:id/jobs/:jobId/log/parts/:seq   (a live part, at most 1 MiB: 2)
+//   POST /ci/:repoId/running/:jobId/log   (raw bytes, Content-Length required)
+//   POST /ci/:repoId/running/:jobId/log/parts/:seq   (a live part, at most 1 MiB: 2)
 //   GET  /ci/:repoId/jobs/:jobId/log                   (the whole log, raw, with its length: 2)
 //   GET  /ci/:repoId/runs/:runId[/attempts/:n]/logs    (the attempt's logs ZIP: at most 4)
 //
@@ -33,7 +33,7 @@ import * as CiClient from "./ci-client.ts";
 import { LOG_MAX_BYTES, LOG_PART_MAX_BYTES } from "./ci-logs-ops.ts";
 import { runLogsFilename } from "./ci-service-client.ts";
 import { routeCacheService } from "./ci-cache-service.ts";
-import { runnerPath, type RunnerPath } from "./ci-path.ts";
+import { type JobPath, jobPath } from "./ci-path.ts";
 
 /** The engine's log put, as RepoService calls it (a test gives a fake). */
 type LogPut = EngineServiceClient["logPut"];
@@ -57,8 +57,8 @@ const notFound = (): never => {
 };
 
 /** A job's log, `…/log[/parts/:seq]` under the job's path: the live part's seq, null for the whole log; else 404. */
-function logPath(path: string): RunnerPath & { readonly seq: number | null } {
-  const at = runnerPath(path);
+function logPath(path: string): JobPath & { readonly seq: number | null } {
+  const at = jobPath(path);
   const m = /^\/log(?:\/parts\/(0|[1-9]\d{0,5}))?$/.exec(at?.rest ?? "");
   if (at === undefined || m === null) return notFound();
   return { ...at, seq: m[1] === undefined ? null : Number(m[1]) };
@@ -363,7 +363,6 @@ async function routeCiService(
     const upload = await CiClient.logPartUpload(
       access,
       at.repoId,
-      at.dispatchId,
       at.jobId,
       at.seq,
     );
@@ -375,24 +374,15 @@ async function routeCiService(
     return new Response(null, { status: 204 });
   }
   const bytes = lengthOf(request, LOG_MAX_BYTES);
-  const upload = await CiClient.logUpload(
-    access,
-    at.repoId,
-    at.dispatchId,
-    at.jobId,
-  );
+  const upload = await CiClient.logUpload(access, at.repoId, at.jobId);
   const stored = await logPut(
     { EngineService: env.EngineService },
     { grant: upload.grant, scope: upload.scope, key: upload.key, bytes },
     bodyOf(request.body),
   );
-  const job = await CiClient.logStored(
-    access,
-    at.repoId,
-    at.dispatchId,
-    at.jobId,
-    { bytes: stored.bytes },
-  );
+  const job = await CiClient.logStored(access, at.repoId, at.jobId, {
+    bytes: stored.bytes,
+  });
   return new Response(JSON.stringify(job), {
     status: 200,
     headers: { "Content-Type": "application/json" },

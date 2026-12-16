@@ -160,74 +160,6 @@ function markEnded(
   );
 }
 
-/**
- * Did dispatch `ref` register attempt `attempt` of run `runId`? A re-run's dispatch registers the
- * run for its next attempt, so an earlier attempt's dispatch reaches none of the next one's jobs.
- * Its registrations are a PK range, one per workflow.
- */
-function registeredRun(
-  sql: SqlStorage,
-  ref: Dispatch.Ref,
-  runId: number,
-  attempt: number,
-): boolean {
-  return (
-    sql
-      .exec(
-        "SELECT 1 FROM ci_registrations WHERE dispatch_id = ? AND run_id = ? AND attempt = ? LIMIT 1",
-        ref.dispatchId,
-        runId,
-        attempt,
-      )
-      .toArray().length > 0
-  );
-}
-
-/** Whether the dispatch registered run `runId`, at any attempt (a runner reads its run's artifacts). */
-function registeredRunAnyAttempt(
-  sql: SqlStorage,
-  ref: Dispatch.Ref,
-  runId: number,
-): boolean {
-  return (
-    sql
-      .exec(
-        "SELECT 1 FROM ci_registrations WHERE dispatch_id = ? AND run_id = ? LIMIT 1",
-        ref.dispatchId,
-        runId,
-      )
-      .toArray().length > 0
-  );
-}
-
-/**
- * When the dispatch's work ended: the latest update of its registered runs once every one of them
- * has completed, else null (none registered yet, or one still going). One index range: a
- * dispatch's registrations are its workflows, a bounded few.
- */
-/** How long a dispatch's claims work after its last run completed (main's SCOPE_GRACE_MS). */
-const DISPATCH_GRACE_MS = 15 * 60 * 1000;
-
-/**
- * Whether dispatch `ref` is in flight at `now`: sent, and its runs not all completed more than
- * DISPATCH_GRACE_MS ago. What its claims may do (ci-http's runner routes, can.ts's checkout read).
- */
-function isLive(sql: SqlStorage, ref: Dispatch.Ref, now: number): boolean {
-  if (selectDispatch(sql, ref)?.state !== "sent") return false;
-  const endedAt = selectEndedAt(sql, ref);
-  return endedAt === null || endedAt >= now - DISPATCH_GRACE_MS;
-}
-
-function selectEndedAt(sql: SqlStorage, ref: Dispatch.Ref): number | null {
-  const row = sql
-    .exec<{ n: number; live: number; last: number }>(
-      "SELECT COUNT(*) AS n, COALESCE(SUM(r.status != 'completed'), 0) AS live, COALESCE(MAX(r.updated_at), 0) AS last FROM ci_registrations g JOIN ci_runs r ON r.run_id = g.run_id WHERE g.dispatch_id = ?",
-      ref.dispatchId,
-    )
-    .one();
-  return row.n > 0 && row.live === 0 ? row.last : null;
-}
-
 function insertRegistration(
   sql: SqlStorage,
   ref: Dispatch.Ref,
@@ -338,8 +270,6 @@ function disarm(sql: SqlStorage): void {
 export {
   isGroupRef,
   selectGroup,
-  DISPATCH_GRACE_MS,
-  isLive,
   MAX_ERROR,
   insertDispatch as insert,
   selectDispatch as select,
@@ -352,9 +282,6 @@ export {
   arm,
   selectArmed,
   disarm,
-  registeredRun,
-  registeredRunAnyAttempt,
-  selectEndedAt,
   insertRegistration,
   dispatchOfRunning,
   firstDispatchOf,

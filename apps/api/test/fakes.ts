@@ -311,15 +311,21 @@ function newAccounts(): Readonly<Record<AccountName, FakeAccount>> {
 
 let sealsSigned = 0;
 
-/** A principal seal as auth signs it, for `aud`. */
-/** A CI dispatch's claims, as repo mints them for its runner (aud api and repo). */
-async function dispatchSeal(repoId: number, dispatch: string): Promise<string> {
+/** A job's token, as repo mints it: job 2 of run 1 of repository 501. */
+async function jobSeal(): Promise<string> {
   const key = await importSigningKey(testServiceKeys("repo"), {
     iss: "repo",
     ring: "service",
   });
   return await signClaims(key, {
-    sub: { kind: "dispatch", repoId, dispatch },
+    sub: {
+      kind: "job",
+      repoId: 501,
+      run: 1,
+      job: 2,
+      attempt: 1,
+      perms: { issues: "write", contents: "write" },
+    },
     aud: ["api", "repo"],
     exp: Date.now() + 60_000,
     rid: "test-" + String(++sealsSigned),
@@ -360,6 +366,7 @@ async function keyUseSeal(
   });
 }
 
+/** A principal seal as auth signs it, for `aud`. */
 async function sealFor(
   principal: Principal,
   aud: readonly IssuerName[],
@@ -1196,6 +1203,65 @@ function fakeCode(s: Sent): Answer | undefined {
   };
 }
 
+/** What RepoService answers a running job's call `rest` about itself; undefined for none it knows. */
+function runningAnswer(s: Sent, job: number, rest: string): Answer | undefined {
+  switch (s.method + " " + rest) {
+    case "POST ":
+      return { status: 200, body: { asked: s.method + " " + s.path } };
+    case "POST /log":
+      return { status: 200, body: { id: job, log: "stored" } };
+    case "POST /log/parts/0":
+      return { status: 204, body: null };
+    case "PUT /summary":
+      return { status: 201, body: null };
+    case "POST /caches":
+      return {
+        status: 201,
+        body: {
+          cacheId: 3,
+          scope: "refs/heads/main",
+          uploadId: "u",
+          partSize: 64 * 2 ** 20,
+        },
+      };
+    case "POST /caches/lookup":
+      return { status: 200, body: { hit: null } };
+    case "GET /caches/3":
+      return { status: 200, body: null, text: "data" };
+    case "PUT /caches/3/parts/1":
+      return { status: 200, body: { partNumber: 1, etag: "e" } };
+    case "POST /caches/3/complete":
+      return { status: 200, body: { id: 3, size: 4 } };
+    case "POST /caches/3/abort":
+    case "POST /artifacts/12/abort":
+      return { status: 204, body: null };
+    case "POST /artifacts":
+      return {
+        status: 201,
+        body: {
+          artifactId: 12,
+          uploadId: "u-12",
+          partSize: 64 * 2 ** 20,
+          url: "",
+          expiresAt: "",
+        },
+      };
+    case "PUT /artifacts/12/parts/1":
+      return { status: 200, body: { partNumber: 1, etag: "e1" } };
+    case "POST /artifacts/12/complete":
+      return { status: 200, body: { id: 12, size: 4 } };
+    case "GET /artifacts/12/zip":
+      return { status: 200, body: null, text: "PK artifact" };
+    case "GET /runs/8/artifacts":
+      return {
+        status: 200,
+        body: { artifacts: [{ id: 12, name: "dist", size: 4, digest: "" }] },
+      };
+    default:
+      return undefined;
+  }
+}
+
 async function fakeRepoService(s: Sent): Promise<Answer> {
   // The merged reads' events for acceptance/pin (501), newest first: a push, a branch made, a pull
   // request opened, a thread resolved (no GitHub event), and one past GitHub's 90 days.
@@ -1438,14 +1504,10 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       },
     };
   }
-  // A job in a machine of its own asks what a dispatch's runner does, on its report claims: the same
-  // answers, once the claims are that job's.
-  const running =
-    /^\/ci\/(?:(\d+)\/)?running\/(\d+)((?:\/(runs|artifacts)\/\d+\/(?:artifacts|zip)$)|\/.*)?$/.exec(
-      s.path,
-    );
+  // A running job's calls about itself, on its report claims: answered once they are that job's.
+  const running = /^\/ci\/(?:(\d+)\/)?running\/(\d+)(\/.*)?$/.exec(s.path);
   if (running !== null) {
-    const [, repoId, job, rest = "", read] = running;
+    const [, repoId, job, rest = ""] = running;
     const claims = (await openAt(s.authorization, "repo"))?.claims;
     if (
       claims?.kind !== "report" ||
@@ -1453,97 +1515,11 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       (repoId !== undefined && claims.repoId !== Number(repoId))
     )
       return { status: 403, body: { message: "not this job" } };
-    if (rest === "")
-      return { status: 200, body: { asked: s.method + " " + s.path } };
-    if (rest === "/log" && s.method === "POST")
-      return { status: 200, body: { id: Number(job), log: "stored" } };
-    s = {
-      ...s,
-      path:
-        "/ci/" +
-        String(claims.repoId) +
-        "/dispatches/d-1" +
-        (read === undefined ? "/jobs/" + String(job) : "") +
-        rest,
-    };
+    const answer = runningAnswer(s, Number(job), rest);
+    if (answer !== undefined) return answer;
   }
-  // A job's cache calls, on its dispatch's claims: RepoService's cache door, as it answers them.
-  const cache = /^\/ci\/\d+\/dispatches\/[^/]+\/jobs\/\d+\/caches(\/.*)?$/.exec(
-    s.path,
-  );
-  if (cache !== null) {
-    const rest = cache[1] ?? "";
-    if (rest === "" && s.method === "POST")
-      return {
-        status: 201,
-        body: {
-          cacheId: 3,
-          scope: "refs/heads/main",
-          uploadId: "u",
-          partSize: 67108864,
-        },
-      };
-    if (rest === "/lookup") return { status: 200, body: { hit: null } };
-    if (rest === "/3" && s.method === "GET")
-      return { status: 200, body: null, text: "data" };
-    if (rest === "/3/parts/1")
-      return { status: 200, body: { partNumber: 1, etag: "e" } };
-    if (rest === "/3/complete")
-      return { status: 200, body: { id: 3, size: 4 } };
-    if (rest === "/3/abort") return { status: 204, body: null };
-  }
-  // An artifact's upload on its dispatch's claims (start, part, complete, abort), and its ZIP.
-  const artifact =
-    /^\/ci\/\d+\/dispatches\/[^/]+\/jobs\/\d+\/artifacts(?:\/(\d+)\/(parts\/\d+|complete|abort))?$/.exec(
-      s.path,
-    );
-  if (artifact !== null) {
-    if (artifact[1] === undefined)
-      return {
-        status: 201,
-        body: {
-          artifactId: 12,
-          uploadId: "u-12",
-          partSize: 64 * 2 ** 20,
-          url: "",
-          expiresAt: "",
-        },
-      };
-    if (artifact[2] === "abort") return { status: 204, body: null };
-    if (artifact[2] === "complete")
-      return { status: 200, body: { id: 12, size: 4 } };
-    return { status: 200, body: { partNumber: 1, etag: "e1" } };
-  }
-  if (
-    s.method === "PUT" &&
-    /^\/ci\/\d+\/dispatches\/[^/]+\/jobs\/\d+\/summary$/.test(s.path)
-  )
-    return { status: 201, body: null };
-  if (
-    s.method === "GET" &&
-    /^\/ci\/\d+\/dispatches\/[^/]+\/runs\/\d+\/artifacts$/.test(s.path)
-  )
-    return {
-      status: 200,
-      body: { artifacts: [{ id: 12, name: "dist", size: 4, digest: "" }] },
-    };
-  if (
-    s.method === "GET" &&
-    /^\/ci\/\d+\/dispatches\/[^/]+\/artifacts\/\d+\/zip$/.test(s.path)
-  )
-    return { status: 200, body: null, text: "PK artifact" };
   if (s.method === "GET" && /^\/ci\/\d+\/artifacts\/\d+\/zip$/.test(s.path))
     return { status: 200, body: null, text: "PK artifact" };
-  // A running job's live part, on its dispatch's claims: counted and stored, 204.
-  if (
-    s.method === "POST" &&
-    /^\/ci\/\d+\/dispatches\/[^/]+\/jobs\/\d+\/log\/parts\/\d+$/.test(s.path)
-  )
-    return { status: 204, body: null };
-  // A job's log, on its dispatch's claims as repo opens them: the job, its log stored.
-  const log = /^\/ci\/(\d+)\/dispatches\/([^/]+)\/jobs\/(\d+)\/log$/.exec(
-    s.path,
-  );
   // A job's whole log, read on the caller's seal (the fake's every job has one).
   const read = /^\/ci\/(\d+)\/jobs\/(\d+)\/log$/.exec(s.path);
   // A run's logs ZIP: run 8 is presigned (a redirect), run 10 is building, any other streams.
@@ -1565,16 +1541,6 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
   }
   if (s.method === "GET" && read !== null)
     return { status: 200, body: null, text: "job " + String(read[2]) + "\n" };
-  if (s.method === "POST" && log !== null) {
-    const claims = (await openAt(s.authorization, "repo"))?.claims;
-    if (
-      claims?.kind !== "dispatch" ||
-      claims.repoId !== Number(log[1]) ||
-      claims.dispatch !== decodeURIComponent(log[2] ?? "")
-    )
-      return { status: 403, body: { message: "not this dispatch's job" } };
-    return { status: 200, body: { id: Number(log[3]), log: "stored" } };
-  }
   // Imports, on S(api, imports) on the caller's seal: a start, no direct parts, a part, a complete.
   if (s.path.startsWith("/imports/")) {
     const importing = await claimsOr(s, "repo", IMPORTS);
@@ -2574,6 +2540,7 @@ function fakeCi(s: Sent): Answer | undefined {
         workflowName: null,
         runEvent: null,
         summaryBytes: null,
+        waitsFor: null,
         createdAt: 0,
         updatedAt: 0,
       },
@@ -2700,6 +2667,7 @@ function fakeCi(s: Sent): Answer | undefined {
         workflowName: "CI",
         runEvent: "push",
         summaryBytes: null,
+        waitsFor: null,
         createdAt: 1000,
         updatedAt: 1000,
       },
@@ -2913,9 +2881,8 @@ function fakeCi(s: Sent): Answer | undefined {
       ? { status: 201, body: {} }
       : { status: 204, body: null };
   }
-  // The runner's asks of its dispatch (runner-ops.ts askRepo): echoed, as the Repo would answer them.
-  // A running job's report of itself comes the same way.
-  if (s.path.startsWith("/ci/dispatches/") || s.path.startsWith("/ci/running/"))
+  // A running job's report of itself: echoed.
+  if (s.path.startsWith("/ci/running/"))
     return { status: 200, body: { asked: s.method + " " + s.path } };
   // A workflow_dispatch: taken, at the branch asked.
   if (s.path === "/ci/workflows/dispatches" && s.method === "POST")
@@ -3946,7 +3913,7 @@ export {
   TAKEN_AGENT,
   WRITER_ID,
   claimAt,
-  dispatchSeal,
+  jobSeal,
   reportSeal,
   fakeWorld,
   field,

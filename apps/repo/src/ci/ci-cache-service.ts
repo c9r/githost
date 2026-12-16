@@ -4,12 +4,12 @@
 // job is running. A job in a machine of its own calls the same under `/ci/:repoId/running/:jobId`
 // (ci-path.ts).
 //
-//   POST /ci/:repoId/dispatches/:id/jobs/:jobId/caches/lookup            Repo 1
-//   GET  /ci/:repoId/dispatches/:id/jobs/:jobId/caches/:cacheId          Repo 1 + R2 1 (streamed)
-//   POST /ci/:repoId/dispatches/:id/jobs/:jobId/caches                   Repo 1 (+ its Tenant 1) + R2 1 + Repo 1
-//   PUT  /ci/:repoId/dispatches/:id/jobs/:jobId/caches/:cacheId/parts/:n Repo 1 + R2 1
-//   POST /ci/:repoId/dispatches/:id/jobs/:jobId/caches/:cacheId/complete R2 1 + Repo 1 (+ R2 1 to delete a refused one)
-//   POST /ci/:repoId/dispatches/:id/jobs/:jobId/caches/:cacheId/abort    Repo 1 + R2 1
+//   POST /ci/:repoId/running/:jobId/caches/lookup            Repo 1
+//   GET  /ci/:repoId/running/:jobId/caches/:cacheId          Repo 1 + R2 1 (streamed)
+//   POST /ci/:repoId/running/:jobId/caches                   Repo 1 (+ its Tenant 1) + R2 1 + Repo 1
+//   PUT  /ci/:repoId/running/:jobId/caches/:cacheId/parts/:n Repo 1 + R2 1
+//   POST /ci/:repoId/running/:jobId/caches/:cacheId/complete R2 1 + Repo 1 (+ R2 1 to delete a refused one)
+//   POST /ci/:repoId/running/:jobId/caches/:cacheId/abort    Repo 1 + R2 1
 //
 // Bound: 3 subrequests (a start whose record fails aborts its upload in that call's place). A
 // multipart upload the runner never ends is aborted by its entry's ci/abandon-cache,
@@ -21,13 +21,13 @@ import type { Env } from "../cloudflare.ts";
 import { callRepo } from "../issues/issues-client.ts";
 import type * as Ci from "./ci.ts";
 import { CACHE_PART } from "./ci-caches-ops.ts";
-import { jobBase, runnerPath, type RunnerPath } from "./ci-path.ts";
+import { type JobPath, jobBase, jobPath } from "./ci-path.ts";
 
 /** What follows `caches` in a runner's path, or undefined when it isn't a cache path. */
 function cachePath(
   path: string,
-): (RunnerPath & { readonly parts: readonly string[] }) | undefined {
-  const at = runnerPath(path);
+): (JobPath & { readonly parts: readonly string[] }) | undefined {
+  const at = jobPath(path);
   const parts = at?.rest.split("/").slice(1);
   if (at === undefined || parts?.[0] !== "caches" || parts.length > 4)
     return undefined;
@@ -90,7 +90,7 @@ function partsOf(
   });
 }
 
-/** `/ci/:repoId/dispatches/:id/jobs/:jobId/caches…`, or undefined for any other path. */
+/** `/ci/:repoId/running/:jobId/caches…`, or undefined for any other path. */
 async function routeCacheService(
   routing: Routing<Env>,
 ): Promise<Response | undefined> {
@@ -107,7 +107,7 @@ async function routeCacheService(
       message: "The runner's claims are required",
     });
   const access = { RepoDomain: env.RepoDomain, token };
-  const base = "/ci" + jobBase(at.dispatchId, at.jobId) + "/caches";
+  const base = "/ci" + jobBase(at.jobId) + "/caches";
   const repo = async <T>(
     method: "GET" | "POST",
     path: string,

@@ -159,7 +159,7 @@ export const WORKERS: readonly WorkerSpec[] = [
   {
     role: "engine",
     dir: "apps/engine",
-    defines: ["EngineDomain", "JobDomain", "RunnerDomain"],
+    defines: ["EngineDomain", "JobDomain"],
     binds: [],
   },
 ];

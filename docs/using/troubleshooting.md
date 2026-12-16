@@ -286,16 +286,15 @@ the workflow into the default branch, or have someone who may change workflows p
 On an instance with plans, the account used its CI minutes for the month. New runs start again on
 the 1st (UTC), or after an upgrade; running jobs finish.
 
-### `waiting_for_runner` on a run, and after six hours `No runner took this run`
-No runner has picked the run up. Whoever runs the instance checks the runner; re-run it once it's
-up.
+### A job stays `queued`
+Its page says what it waits for. **A place** means its owner's account is already running as many jobs at once
+as it may, across its repositories: it starts as soon as one ends, and an administrator of the instance can
+raise the number. **A machine** means githost tried to start one and couldn't. It keeps trying for six hours,
+and whoever runs the instance can look at the last answer, which the page shows.
 
 ### `This runner has no working sandbox …`
 The runner can't keep jobs apart, so it runs none. Whoever runs it installs a sandbox (bubblewrap on
 Linux). [Isolation](ci.md#isolation)
-
-### `waiting: this repository already has <n> dispatches in progress, the most it runs at once`
-The repository has as many runs in flight as it may. This one starts as earlier ones finish.
 
 ### `Canceling since a higher priority waiting request for '<group>' exists`
 A newer run in the same `concurrency` group replaced this one. [Concurrency](ci.md#concurrency)

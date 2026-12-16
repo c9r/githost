@@ -1929,8 +1929,6 @@ async function routeRunner(routing: ApiRouting): Promise<Response> {
       { env: routing.env, request: routing.request, url: routing.url },
       s,
     );
-  if (whose === "dispatches" && id !== undefined)
-    return await routeDispatch(routing, id, s.slice(3));
   if (whose === "jobs" && id !== undefined && job !== undefined)
     return await routeRunningJob(
       routing,
@@ -1941,56 +1939,12 @@ async function routeRunner(routing: ApiRouting): Promise<Response> {
 }
 
 /**
- * @route /api/runner/ci/dispatches/:id
- * A dispatch's runner: what it asks of the dispatch, and its calls about each of its jobs.
- */
-async function routeDispatch(
-  routing: ApiRouting,
-  id: string,
-  s: readonly string[],
-): Promise<Response> {
-  const [what, n, rest] = s;
-  const { method } = routing.request;
-  const asks =
-    s.length !== 1
-      ? undefined
-      : what === "workflows"
-        ? { method: "GET", call: RunnerOps.getWorkflows }
-        : what === "runs"
-          ? { method: "POST", call: RunnerOps.postRun }
-          : what === "settled"
-            ? { method: "POST", call: RunnerOps.postSettled }
-            : what === "failed"
-              ? { method: "POST", call: RunnerOps.postFailed }
-              : undefined;
-  if (asks !== undefined)
-    return method === asks.method ? await asks.call(routing, id) : notAllowed();
-  if (n === undefined) return notFound();
-  if (s.length === 2 && what === "jobs")
-    return method === "POST"
-      ? await RunnerOps.postJobReport(routing, id, n)
-      : notAllowed();
-  if (
-    s.length === 3 &&
-    (what === "runs" || what === "jobs") &&
-    rest === "concurrency"
-  )
-    return method === "POST"
-      ? await RunnerOps.postConcurrency(routing, id, what, n)
-      : notAllowed();
-  const caller = { dispatchId: id };
-  return what === "jobs"
-    ? await routeRunnerJob(routing, caller, n, s.slice(2))
-    : await routeRunnerRead(routing, caller, s);
-}
-
-/**
  * @route /api/runner/ci/jobs/:repoId/:jobId
  * A job in a machine of its own: its report, and its calls about itself.
  */
 async function routeRunningJob(
   routing: ApiRouting,
-  caller: { readonly repoId: string; readonly jobId: string },
+  caller: RunnerOps.RunnerCaller,
   s: readonly string[],
 ): Promise<Response> {
   if (s.length === 0)
@@ -1999,7 +1953,7 @@ async function routeRunningJob(
       : notAllowed();
   return s[0] === "runs" || s[2] === "zip"
     ? await routeRunnerRead(routing, caller, s)
-    : await routeRunnerJob(routing, caller, caller.jobId, s);
+    : await routeRunnerJob(routing, caller, s);
 }
 
 /** download-artifact's reads: `runs/:runId/artifacts` and `artifacts/:id/zip`. */
@@ -2032,29 +1986,28 @@ async function routeRunnerRead(
 async function routeRunnerJob(
   routing: ApiRouting,
   caller: RunnerOps.RunnerCaller,
-  jobId: string,
   s: readonly string[],
 ): Promise<Response> {
   const [what, id, step, n] = s;
   const { method } = routing.request;
   if (what === "caches" && s.length <= 4)
-    return await RunnerOps.cacheCall(routing, caller, jobId, s.slice(1));
+    return await RunnerOps.cacheCall(routing, caller, s.slice(1));
   if (what === "log" && s.length === 1)
     return method === "POST"
-      ? await RunnerOps.postJobLog(routing, caller, jobId)
+      ? await RunnerOps.postJobLog(routing, caller)
       : notAllowed();
   if (what === "log" && s.length === 3 && id === "parts" && step !== undefined)
     return method === "POST"
-      ? await RunnerOps.postLogPart(routing, caller, jobId, step)
+      ? await RunnerOps.postLogPart(routing, caller, step)
       : notAllowed();
   if (what === "summary" && s.length === 1)
     return method === "PUT"
-      ? await RunnerOps.putSummary(routing, caller, jobId)
+      ? await RunnerOps.putSummary(routing, caller)
       : notAllowed();
   if (what !== "artifacts") return notFound();
   if (s.length === 1)
     return method === "POST"
-      ? await RunnerOps.artifactCall(routing, caller, jobId, "", "POST")
+      ? await RunnerOps.artifactCall(routing, caller, "", "POST")
       : notAllowed();
   if (id === undefined || !PATH_ID.test(id)) return notFound();
   if (
@@ -2067,7 +2020,6 @@ async function routeRunnerJob(
       ? await RunnerOps.artifactCall(
           routing,
           caller,
-          jobId,
           "/" + id + "/parts/" + n,
           "PUT",
         )
@@ -2077,7 +2029,6 @@ async function routeRunnerJob(
       ? await RunnerOps.artifactCall(
           routing,
           caller,
-          jobId,
           "/" + id + "/" + step,
           "POST",
         )

@@ -99,17 +99,6 @@ export function runOf(r: Ci.RunVal, who: People): CiRun {
       r.status === "completed"
         ? { state: r.dispatch.state, error: r.dispatch.error }
         : null,
-    // Not yet handed to a runner: githost keeps trying.
-    waiting_for_runner:
-      r.dispatch !== null &&
-      r.dispatch.state !== "sent" &&
-      r.status !== "completed"
-        ? {
-            tries: r.dispatch.tries,
-            next_try_at: isoOrNull(r.dispatch.nextAt),
-            last_error: r.dispatch.error,
-          }
-        : null,
   };
 }
 
@@ -131,6 +120,7 @@ export function jobOf(c: Ci.CheckVal): CiJob {
     completed_at: isoOrNull(c.completedAt),
     workflow_name: c.workflowName,
     summary_bytes: c.summaryBytes,
+    waits_for: c.waitsFor,
     steps: c.steps.map((s) => ({
       number: s.number,
       name: s.name,
