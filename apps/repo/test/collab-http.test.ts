@@ -553,6 +553,20 @@ describe("team mentions over HTTP", () => {
         mentionedTeams: ["core"],
       }),
     ).toEqual({ status: 200, ...once });
+
+    // A review asked for, answered through its decision: the note is the review's body.
+    await call(stub, OWNER, "POST", "/pulls/2/requested_reviewers", {
+      reviewers: [MEMBER],
+    });
+    const asked = await call(stub, MEMBER, "GET", "/decisions?state=open");
+    const [d] = (asked.body as { items: { id: number }[] }).items;
+    expect(
+      await tells(MEMBER, "POST", "/decisions/" + String(d?.id), {
+        action: "feedback",
+        note: named.body,
+        mentionedTeams: ["core"],
+      }),
+    ).toEqual({ status: 200, ...once });
   });
 
   it("tells everyone on a big team, the write's own call the first page and the rest from the queue", async () => {

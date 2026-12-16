@@ -101,7 +101,9 @@ export function repoPullWrites(
       });
     },
     answerDecision: async (id, verdict, note) => {
-      await act(id, { action: verdict, note: note ?? null });
+      // A note on a review is the review's body, so it tells whom it names.
+      const told = await mentionsOf(s, full, [note]);
+      await act(id, { action: verdict, note: note ?? null, ...told });
     },
     submitReview: async (r) => {
       const commitOid = sha40(r.head);
