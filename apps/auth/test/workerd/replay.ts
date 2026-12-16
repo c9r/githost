@@ -152,6 +152,8 @@ async function principalSeal(
   session: string | null = null,
   // When and by whom the agent was stopped, as verify states it of a stopped agent's seal.
   stopped: { readonly at: number; readonly by: string } | null = null,
+  // A token its person made signed in (auth's madeBy and madeWith): what Repo's keys take.
+  madeSignedIn = false,
 ): Promise<string> {
   const def = WORLD[as];
   const sub: Principal = {
@@ -183,6 +185,7 @@ async function principalSeal(
               kind: "token",
               id: token === "full" ? "t-full" : "t-fine",
               expiresAt: null,
+              ...(madeSignedIn ? { madeSignedIn: true as const } : {}),
             },
     session,
     ...(stopped === null ? {} : { stopped }),
