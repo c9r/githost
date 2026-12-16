@@ -37,6 +37,8 @@ interface CommitRequest {
   readonly hook?: string | undefined;
   /** An issue or a comment, and not a push (Refs.Write.as). Never a request's own field. */
   readonly as?: "issue" | undefined;
+  /** Every path is an issue's or a question's Markdown, as its route checked (Refs.Write.standsFor). */
+  readonly noCode?: true | undefined;
   /** A caller with many calls of its own: fewer tries before a busy branch is a 409 (FEW_CALLS). */
   readonly few?: true | undefined;
   /** The writer's role, where they can't push the branch themselves (the act's role). */

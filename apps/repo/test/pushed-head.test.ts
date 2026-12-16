@@ -13,13 +13,18 @@ import type {
 } from "@githost/engine/contract";
 import { JOB_ID } from "@githost/directory/read";
 import { describe, expect, it } from "vitest";
+import * as CiOps from "../src/ci/ci-ops.ts";
+import * as CiSql from "../src/ci/ci-sql.ts";
 import * as MergeOps from "../src/merge/merge-ops.ts";
+import * as MergeSql from "../src/merge/merge-sql.ts";
+import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
 import * as ProtectionSql from "../src/protection/protection-sql.ts";
 import * as Protection from "../src/protection/protection.ts";
 import * as PullsActor from "../src/pulls/pulls-actor.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
+import * as RefsSql from "../src/refs/refs-sql.ts";
 import type * as Refs from "../src/refs/refs.ts";
 import { ZERO_OID } from "../src/refs/refs.ts";
 import type * as Issues from "../src/issues/issues.ts";
@@ -42,6 +47,7 @@ const A = "a".repeat(40);
 const H1 = "1".repeat(40);
 const H2 = "2".repeat(40);
 const H3 = "3".repeat(40);
+const H4 = "4".repeat(40);
 
 const push: Refs.Write = {
   act: actOf(AGENT, OWNER),
@@ -130,6 +136,40 @@ function move(
       true,
     );
     expect(r?.ok).toBe(true);
+  });
+}
+
+/** PERSON comments on an issue on `topic`: what CommitsOps does with a commit its route checked. */
+function say(
+  access: Repo.ContextAccess,
+  old: string,
+  next: string,
+  now: number,
+): void {
+  const { sql } = access.context;
+  access.context.storage.transactionSync(() => {
+    const under = ProvenanceSql.standsFor(sql, old) ?? { oid: old, since: 0 };
+    const write: Refs.Write = {
+      ...push,
+      act: actOf(PERSON),
+      as: "issue",
+      standsFor: { oid: under.oid, since: under.since + 1 },
+    };
+    const [r] = RefsOps.apply(
+      access,
+      [{ name: "refs/heads/topic", old, new: next, forced: false }],
+      write,
+      now,
+      true,
+    );
+    expect(r?.ok).toBe(true);
+    ProvenanceSql.recordCommits(
+      sql,
+      [next],
+      write,
+      RefsSql.lastLogSeq(sql),
+      now,
+    );
   });
 }
 
@@ -364,19 +404,157 @@ describe("a push to a pull's head", () => {
     expect(out.current).toEqual([]);
   });
 
+  it("a comment on the branch moves the head and nothing else: revision, approval, checks and auto-merge stay, until code is pushed", async () => {
+    const out = await withCollab(async (plain) => {
+      const access = {
+        ...plain,
+        context: {
+          ...plain.context,
+          entity: {
+            ...plain.context.entity,
+            settings: {
+              ...plain.context.entity.settings,
+              allowAutoMerge: true,
+            },
+          },
+        },
+      };
+      const { sql } = access.context;
+      const n = world(access);
+      ProtectionSql.put(
+        sql,
+        "main",
+        {
+          ...Protection.MIGRATED,
+          reviews: {
+            count: 1,
+            dismissStale: true,
+            lastPush: true,
+            codeOwners: false,
+          },
+          checks: { strict: false, contexts: ["ci/test"], runner: [] },
+          mergeQueue: null,
+        },
+        OWNER,
+        T0,
+      );
+      const post = (oid: string, state: "success" | "pending", at: number) =>
+        CiOps.createStatus(
+          access,
+          acting(AGENT, "write", OWNER),
+          oid,
+          { state, context: "ci/test" },
+          at,
+        );
+      const look = () => {
+        const row = PullsSql.selectRow(sql, n);
+        const gate = MergeOps.gate(access, { acting: null, bypass: false }, n);
+        return {
+          head: row?.headOid,
+          revision: row?.revision,
+          code: gate.code,
+          approvals: gate.approvals,
+          check: gate.requiredChecks[0]?.state,
+          state: CiSql.commitStates(sql, [row?.headOid ?? ""])[0]?.state,
+          auto: MergeSql.selectAutoMerge(sql, n) !== null,
+        };
+      };
+      post(H1, "pending", T0 + 1);
+      MergeOps.enableAutoMerge(
+        access,
+        acting(AGENT, "write", OWNER),
+        n,
+        { method: "merge" },
+        T0 + 1,
+      );
+      say(access, H1, H2, T0 + 2);
+      // Reviewed on the page as it was before the comment: the code is the code they read.
+      PullsOps.submitReview(
+        access,
+        acting(PERSON, "write"),
+        n,
+        { event: "APPROVE", body: "", commitOid: H1 },
+        T0 + 3,
+      );
+      say(access, H2, H3, T0 + 4);
+      const before = look();
+      // CI reports where the code is, and the pull whose head is two comments on hears of it.
+      sql.exec("DELETE FROM actor_queue WHERE type = 'merge/auto'");
+      MergeSql.clearAttempt(sql, n);
+      post(H1, "success", T0 + 5);
+      const tried = sql
+        .exec<{ n: number }>(
+          "SELECT COUNT(*) AS n FROM actor_queue WHERE type = 'merge/auto'",
+        )
+        .one().n;
+      const passed = look();
+      // Pushed with git: a push, though it changes only an issue's Markdown.
+      access.context.storage.transactionSync(() => {
+        RefsOps.apply(
+          access,
+          [
+            {
+              name: "refs/heads/topic",
+              old: H3,
+              new: H4,
+              forced: false,
+              changed: {
+                paths: ["issues/ship-it.md"],
+                reverted: [],
+                oids: null,
+                truncated: false,
+              },
+            },
+          ],
+          push,
+          T0 + 6,
+          true,
+        );
+      });
+      return { before, tried, passed, pushed: look() };
+    });
+    const same = {
+      head: H3,
+      revision: 1,
+      code: { oid: H1, since: 2 },
+      approvals: [PERSON],
+      auto: true,
+    };
+    expect(out.before).toEqual({ ...same, check: "pending", state: "pending" });
+    expect(out.tried).toBe(1);
+    expect(out.passed).toEqual({ ...same, check: "success", state: "success" });
+    expect(out.pushed).toMatchObject({
+      head: H4,
+      revision: 2,
+      code: null,
+      approvals: [],
+      check: "pending",
+      state: null,
+    });
+  });
+
   it("keeps a workflow job's people on the pull it opens and the revision it pushes, and the gate weighs them", async () => {
     // P pushed the commit the run is for; Q ran it again.
     const P = PERSON;
     const Q = OTHER;
-    const runPeople = [P, Q];
-    const job: Issues.Acting = {
-      actor: { accountId: JOB_ID, ownerId: null },
-      role: "write",
-      relation: "none",
-      chain: [],
-      countsAs: null,
-      refs: null,
-      runPeople,
+    const runPeople = [Q, P];
+    /** What the run's job does: Q's running it again set it off, and P's push that. */
+    const jobOf = (access: Repo.ContextAccess): Issues.Acting => {
+      const { sql } = access.context;
+      const pushed = ActsSql.put(sql, actOf(P));
+      return recorded({
+        actor: { accountId: JOB_ID, ownerId: null },
+        role: "write",
+        relation: "none",
+        act: {
+          ...Acts.nobody,
+          accountId: JOB_ID,
+          role: "write",
+          credential: { ...Acts.nobody.credential, kind: "job", scopes: null },
+          job: { runId: 1, jobId: 1 },
+          cause: ActsSql.put(sql, actOf(Q, null, { cause: pushed })),
+        },
+      });
     };
     const approve = (
       access: Repo.ContextAccess,
@@ -394,9 +572,7 @@ describe("a push to a pull's head", () => {
         revision,
         commitOid: revision === 1 ? H1 : H2,
         teams: [],
-        chain: [],
-        countsAs: null,
-        refs: [],
+        act: actOf(reviewer),
         delegatedBy: [],
         at: T0 + revision,
         reach: null,
@@ -428,7 +604,7 @@ describe("a push to a pull's head", () => {
       sql.exec("INSERT INTO refs (name, oid) VALUES ('refs/heads/bot', ?)", H3);
       const opened = PullsOps.openPull(
         access,
-        job,
+        jobOf(access),
         {
           create: {
             title: "Bump",
@@ -468,6 +644,11 @@ describe("a push to a pull's head", () => {
         const [r] = RefsOps.apply(
           access,
           [{ name: "refs/heads/topic", old: H1, new: H2, forced: false }],
+          {
+            act: jobOf(access).act,
+            reason: "push",
+            session: null,
+          },
           T0 + 5,
           true,
         );
@@ -478,7 +659,6 @@ describe("a push to a pull's head", () => {
       const pushedByTheRun = MergeOps.gate(access, who, theirs).approvals;
       approve(access, theirs, OWNER, 2);
       return {
-        opened: PullsSql.selectRow(sql, opened)?.runPeople,
         openedBy: PullsSql.selectPusher(sql, opened, 1),
         pushedBy: PullsSql.selectPusher(sql, theirs, 2),
         byTheRun,
@@ -487,9 +667,8 @@ describe("a push to a pull's head", () => {
         pushedWithOwner: MergeOps.gate(access, who, theirs).approvals,
       };
     });
-    expect(out.opened).toBe(JSON.stringify(runPeople));
     expect(out.openedBy).toEqual({
-      accountId: JOB_ID,
+      accountId: null,
       countsAs: null,
       runPeople,
     });

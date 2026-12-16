@@ -41,6 +41,8 @@ interface Props {
   pageHref: (n: number) => string;
   pageNo: number;
   perPage: number;
+  /** The last numbered page there can be, where the search reaches fewer than 50. */
+  lastPage?: number | undefined;
   /**
    * A result read by cursor (repo's merged search): its pages are Newest and Older, and the heading
    * counts only what `counted` says (a first page's count; "1,000+" when it stopped there).
@@ -64,7 +66,7 @@ interface Props {
   /** The field's visible label. */
   label: string;
 }
-const { kinds, type, q, action, hidden = {}, tabHref, pageHref, pageNo, perPage, cursor, code = null, repos = null, commits = null, issues = null, error = null, scopeHint = null, scopeLinks = [], within = null, start, label, unavailable = false } = Astro.props;
+const { kinds, type, q, action, hidden = {}, tabHref, pageHref, pageNo, perPage, lastPage: most = 50, cursor, code = null, repos = null, commits = null, issues = null, error = null, scopeHint = null, scopeLinks = [], within = null, start, label, unavailable = false } = Astro.props;
 // The engine's regex errors come as a parser's report over several lines ("regex parse error:",
 // the pattern with a caret, "error: unclosed character class"): its last line says what's wrong.
 const errorWords = (e: string) => {
@@ -75,7 +77,7 @@ const K = kinds.find((k) => k.key === type) ?? kinds[0]!;
 const result = (code ?? repos ?? commits ?? issues) as { total_count: number; incomplete_results: boolean; items: unknown[] } | null;
 const total = result?.total_count ?? 0;
 const waiting = (code?.unindexed ?? []).map((r) => r.replace(/^acceptance\//, ""));
-const lastPage = Math.max(1, Math.min(50, Math.ceil(Math.min(total, 1000) / perPage)));
+const lastPage = Math.max(1, Math.min(most, Math.ceil(Math.min(total, 1000) / perPage)));
 function pieces(fragment: string, matches: { indices: [number, number] }[]): [string, boolean][] {
   const out: [string, boolean][] = [];
   let at = 0;
