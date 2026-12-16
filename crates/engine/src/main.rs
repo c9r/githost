@@ -2666,6 +2666,20 @@ fn tree_additions(db: &impl gix::objs::Find, old: Option<ObjectId>, new: ObjectI
 /// Write a pack with everything reachable from the wants that the client lacks, cut at the
 /// shallow boundary and thinned by the filter.
 fn write_pack(db: &gix::odb::Handle, spec: &FetchSpec, shallow: Option<&Shallow>, out: &mut dyn Write) -> Res<()> {
+    write_pack_with(db, spec, shallow, None, None, out).map(|_| ())
+}
+
+/// write_pack, leaving out what `skip` says the reader already holds in a pack it streams beside
+/// this one (a clone's base cover: cover.rs), and listing each entry into `index` for a pack index.
+/// → the pack's checksum.
+fn write_pack_with(
+    db: &gix::odb::Handle,
+    spec: &FetchSpec,
+    shallow: Option<&Shallow>,
+    skip: Option<&dyn Fn(&ObjectId) -> bool>,
+    index: Option<&mut Vec<Indexed>>,
+    out: &mut dyn Write,
+) -> Res<ObjectId> {
     use gix_pack::data::output::count::objects::ObjectExpansion::*;
     let mut buf = Vec::new();
     // Wanted tags and blobs are sent as they are; wanted trees with their contents; commits
@@ -2808,9 +2822,10 @@ fn write_pack(db: &gix::odb::Handle, spec: &FetchSpec, shallow: Option<&Shallow>
         let mut seen = HashSet::new();
         counts.retain(|c| seen.insert(c.id));
     }
-
-    write_counts(db, counts, out, &mut Written::default(), None)?;
-    Ok(())
+    if let Some(skip) = skip {
+        counts.retain(|c| !skip(&c.id));
+    }
+    write_counts(db, counts, out, &mut Written::default(), index)
 }
 
 fn blob_size(db: &gix::odb::Handle, id: &ObjectId) -> Res<u64> {
