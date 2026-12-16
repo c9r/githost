@@ -13,6 +13,8 @@
 // is asked once whether they're an administrator, and the Tenant is then called on api's
 // S(api, admin) for them instead of their seal; its routes take that claim for these reads and
 // changes only. Anyone else outside the org gets 404, a member asking for an owner's change 403.
+// The instance's scheduled backup reads as its site administrator (admin/instance-export.ts): the
+// three lists, on S(api, admin) for them, with neither the membership nor auth asked again.
 //
 // A page is at most 100 (the Tenant's page), by id; `after` names the last row of the page before
 // by login or slug, as main's did, and a full page links the next as main's did.
@@ -173,6 +175,19 @@ async function standingOf(
     TenantDomain: call.env.TenantDomain,
     token: caller.seal,
   };
+  // The scheduled backup (admin/instance-export.ts): its administrator, confirmed already, for a
+  // read; no one for a change, which it never asks for.
+  if (caller.instanceExport !== undefined)
+    return need === "member"
+      ? {
+          standing: "admin",
+          tenant: await adminTenant(
+            call,
+            caller,
+            caller.instanceExport.adminId,
+          ),
+        }
+      : { standing: null, tenant: own };
   const p = caller.principal;
   if (p === undefined) return { standing: null, tenant: own };
   let standing: Standing = null;

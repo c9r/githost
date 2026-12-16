@@ -35,6 +35,12 @@ import { open } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import {
+  download as downloadCopy,
+  targetFromEnv,
+  upload as uploadCopy,
+  type Target,
+} from "./backup-upload.ts";
 import { env } from "./env.ts";
 
 /** What a request takes besides its method and path: a JSON body or a raw one, headers, the statuses that are fine. */
@@ -1300,6 +1306,13 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       );
     return client(base, token);
   };
+  // The bucket a copy goes to (backup-upload.ts): R2's S3 API, or any S3-compatible one.
+  const bucket = (): Target => {
+    const t = targetFromEnv(env);
+    if (Array.isArray(t))
+      die(`set ${t.join(", ")} (a token for that bucket alone)`);
+    return t;
+  };
   try {
     if (cmd === "export" && a !== undefined && b !== undefined)
       log(
@@ -1359,13 +1372,36 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         log(
           `WARNING: ${r.missing_packs.length} packs the recovered refs need are gone from R2; restore this repository from its export instead`,
         );
+    } else if (cmd === "upload" && a !== undefined && b !== undefined) {
+      // The commit the instance ran: backup.json's version, unless given.
+      const u = await uploadCopy(
+        resolve(a),
+        b,
+        process.argv[5] ?? null,
+        bucket(),
+        verifyExport,
+      );
+      log(
+        `uploaded ${b}/${u.entry.dir}: ${u.entry.repositories} repositories, ${u.packsSent} packs sent and ${u.packsHeld} already there, ${u.others} other files, ${(u.bytes / 2 ** 20).toFixed(0)} MiB`,
+      );
+    } else if (cmd === "download" && a !== undefined && b !== undefined) {
+      const d = await downloadCopy(
+        a,
+        resolve(b),
+        bucket(),
+        verifyExport,
+        process.argv[5],
+      );
+      log(
+        `downloaded ${a}/${d.entry.dir}, taken ${d.entry.at} on githost ${d.entry.sha}: ${d.repositories.length} repositories verified, ${d.fetched} files fetched (${(d.bytes / 2 ** 20).toFixed(0)} MiB), ${d.held} already here. Restore it on that commit: deploy it, then restore-all ${resolve(b)}`,
+      );
     } else if (cmd === "verify" && a !== undefined) {
       const p = await verifyExport(resolve(a));
       log(p.length > 0 ? p.join("\n") : "whole");
       if (p.length > 0) process.exit(1);
     } else
       die(
-        "usage: backup export <owner/name> <dir> | restore <dir> <owner/name> | backup <dir> | restore-all <dir> | accounts <file> | verify <dir> | pitr <repo|account> <name> --at <time> | --bookmark <b>",
+        "usage: backup export <owner/name> <dir> | restore <dir> <owner/name> | backup <dir> | restore-all <dir> | accounts <file> | verify <dir> | upload <dir> <host> [sha] | download <host> <dir> [backups/<stamp>-<sha12>] | pitr <repo|account> <name> --at <time> | --bookmark <b>",
       );
   } catch (e) {
     die((e as Error).message);

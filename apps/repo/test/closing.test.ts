@@ -142,7 +142,7 @@ function move(
   old: string,
   next: string,
   ownerId: number | null = null,
-  hook?: string,
+  over: Partial<Acts.Def> = {},
 ): void {
   access.context.storage.transactionSync(() =>
     RefsOps.apply(
@@ -152,9 +152,6 @@ function move(
         act: actOf(by, ownerId, over),
         reason: "push",
         session: null,
-        chain: [],
-        hook,
-        countsAs: null,
       },
       T0,
       true,
@@ -880,8 +877,7 @@ describe("closes #n for issue files", () => {
         numbers: out.files.slice(0, 20),
         pull: null,
         commit: C,
-        by: { accountId: PERSON, ownerId: null },
-        grantVersion: null,
+        by: { accountId: PERSON, chain: [] },
         tries: 0,
       },
       {
@@ -889,14 +885,13 @@ describe("closes #n for issue files", () => {
         numbers: out.files.slice(20),
         pull: null,
         commit: C,
-        by: { accountId: PERSON, ownerId: null },
-        grantVersion: null,
+        by: { accountId: PERSON, chain: [] },
         tries: 0,
       },
     ]);
   });
 
-  it("carries the grant version an agent pushed with to the jobs that close as it, and starts a new range once that changed", async () => {
+  it("closes as the act that pushed, and starts a new range once what the pusher could do changed", async () => {
     const out = await withCollab(async (plain) => {
       const { sql } = plain.context;
       const file = sql
@@ -930,17 +925,16 @@ describe("closes #n for issue files", () => {
       await drain(access);
       return {
         ranges,
-        jobs: access.context.sql
-          .exec<{ v: number | null }>(
-            "SELECT json_extract(payload, '$.grantVersion') AS v FROM actor_queue WHERE type = 'record/close'",
-          )
-          .toArray(),
+        jobs: acts(
+          "payload ->> '$.act' AS act FROM actor_queue WHERE type = 'record/close'",
+        ),
       };
     });
     expect(out.ranges).toEqual([
-      { v: 3, new: C },
-      { v: 4, new: D },
+      [AGENT, [OWNER], 0],
+      [AGENT, [OWNER], 1],
     ]);
-    expect(out.jobs).toEqual([{ v: 3 }]);
+    // An organization's agent holds a role only through its chain: the job judges it with it.
+    expect(out.jobs).toEqual([[AGENT, [OWNER], 0]]);
   });
 });
