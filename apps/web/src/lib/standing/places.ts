@@ -6,6 +6,7 @@ import type { Services } from "../services/request";
 
 /** A repository an answer can be kept in. */
 export interface Place {
+  readonly id: number;
   /** `owner/name`. */
   readonly name: string;
   /** Anyone at all can read it. */
@@ -25,6 +26,7 @@ export const placesOf = (repos: readonly Entry[]): Place[] =>
     .filter((r) => r.role !== null && WRITES.has(r.role))
     .toSorted((a, b) => b.updatedAt - a.updatedAt)
     .map((r) => ({
+      id: r.repoId,
       name: r.ownerLogin + "/" + r.name,
       open: r.visibility === "public",
     }));

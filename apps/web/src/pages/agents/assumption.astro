@@ -19,6 +19,7 @@ import * as Tenant from "@githost/repo/tenant";
 import { agentShown } from "../../lib/format";
 import { load } from "../../lib/page";
 import { assumptionPath, beliefRefOf } from "../../lib/repo/assumption";
+import { answerTo } from "../../lib/standing/answered";
 import { readPlaces } from "../../lib/standing/places";
 
 const ref = beliefRefOf(Astro.url.searchParams);
@@ -52,6 +53,10 @@ const data = await load(Astro, async () => {
 if (data instanceof Response) return data;
 if (data === null) return Astro.rewrite("/404");
 const { places, more } = data;
+// Answered already: straight to what was said, so nobody answers twice in two repositories.
+const answer = answerTo(status.answered, ref.n - 1);
+const kept = places.find((p) => p.id === answer?.repoId);
+if (kept !== undefined) return Astro.redirect(assumptionPath(kept.name, ref), 303);
 const agent = agentShown(ref.agent, me.name);
 ---
 <Layout title={`What ${agent} is assuming`}>
@@ -60,7 +65,8 @@ const agent = agentShown(ref.agent, me.name);
       <Breadcrumbs items={[{ label: "Agents", href: "/agents" }]} />
       <Guess agent={ref.agent} text={belief} id="as-h">Said <Time at={status.at} />, while on: {status.text}</Guess>
     </header>
-    <section class="stack-sm" aria-labelledby="as-where">
+    {answer !== undefined && <p class="as-line">Someone has answered this <Time at={answer.at} />, in a repository that isn't listed here. What you say is sent to {agent} as well.</p>}
+    <section class="as-where" aria-labelledby="as-where">
       <h2 id="as-where">Where should your answer be kept?</h2>
       {places.length === 0 ? (
         <p class="as-line">An answer is kept in a repository that {agent} works in and you can write to, and there isn't one. Give {agent} access to one of yours, or ask for write access to one of its own.</p>
@@ -83,6 +89,8 @@ const agent = agentShown(ref.agent, me.name);
 <style>
   .as { max-inline-size: var(--measure); }
   .as :global(h1) { overflow-wrap: anywhere; }
-  .as h2 { font-size: var(--text-md); font-weight: var(--fw-semibold); margin: 0; }
+  .as-where { display: flex; flex-direction: column; gap: var(--space-3); }
+  /* In line with the text under it: a heading over a box is inset to the box's words. */
+  .as h2 { font-size: var(--text-md); font-weight: var(--fw-semibold); margin: 0; padding-inline: 0; }
   .as-line { margin: 0; }
 </style>

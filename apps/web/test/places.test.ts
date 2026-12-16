@@ -29,12 +29,12 @@ test("offers the repositories the viewer can write to, the latest to change firs
     placesOf([
       repo({ name: "read-only", role: "read", updatedAt: 9 }),
       repo({ name: "signed-out", role: null, updatedAt: 8 }),
-      repo({ name: "older", role: "admin", updatedAt: 1 }),
-      repo({ name: "newer", updatedAt: 2, visibility: "public" }),
+      repo({ repoId: 4, name: "older", role: "admin", updatedAt: 1 }),
+      repo({ repoId: 3, name: "newer", updatedAt: 2, visibility: "public" }),
     ]),
     [
-      { name: "geo/newer", open: true },
-      { name: "geo/older", open: false },
+      { id: 3, name: "geo/newer", open: true },
+      { id: 4, name: "geo/older", open: false },
     ],
   );
 });
