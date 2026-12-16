@@ -69,12 +69,14 @@ const LINGER: Duration = Duration::from_secs(600);
 /// Free disk kept beside every flight.
 const DISK_MARGIN: u64 = 1 << 30;
 
-/// What a pack build holds: about this plus [`BUILD_PER_OBJECT`] for each object it counts. Every
-/// fetch and clone measured stayed under 400 MiB at 982k objects (ARCHITECTURE.md), so 400 B an
-/// object is an upper bound with the base included; the base covers the 16 MiB upload part a
-/// cover holds and the 64 KiB chunks and caches of a streamed clone.
-pub(crate) const BUILD_BASE: u64 = 64 * MIB;
-pub(crate) const BUILD_PER_OBJECT: u64 = 400;
+/// What a pack build holds: about this plus [`BUILD_PER_OBJECT`] for each object it may count (the
+/// view's, an upper bound on what a clone sends). Measured by eng-load's bench
+/// (crates/engine/src/upload_bench.rs, 2026-12-16): a clone of githost at 132k objects peaked at
+/// 464-473 MB RSS against a ~180 MB baseline, about 100 MiB plus 2 KiB an object. An earlier
+/// 400 B, read from ARCHITECTURE's "under 400 MiB at 982k objects", admitted five times the builds
+/// the memory holds. To be measured again on githost/program, whose count is larger.
+pub(crate) const BUILD_BASE: u64 = 100 * MIB;
+pub(crate) const BUILD_PER_OBJECT: u64 = 2048;
 /// A fetch with haves counts what the client lacks, mostly a few commits' objects: a fixed weight.
 pub(crate) const FETCH_WEIGHT: u64 = 64 * MIB;
 /// What indexing a pack holds: about this plus [`INDEX_PER_OBJECT`] for each of its objects
@@ -733,12 +735,13 @@ mod tests {
         let a = g.admit(60, Duration::from_secs(1)).expect("fits");
         let b = g.admit(40, Duration::from_secs(1)).expect("fits beside");
         assert_eq!(g.status().held, 100);
-        // In order: a large waiter isn't passed by a small one behind it.
+        // In order: a large waiter isn't passed by a small one behind it. The two never fit together,
+        // so the small one is admitted only once the large one has said it was first.
         let order = Arc::new(Mutex::new(Vec::new()));
         std::thread::scope(|s| {
             let o = order.clone();
             s.spawn(move || {
-                let _p = g.admit(80, Duration::from_secs(5)).expect("large");
+                let _p = g.admit(95, Duration::from_secs(5)).expect("large");
                 o.lock().unwrap().push("large");
             });
             while g.status().queued < 1 {

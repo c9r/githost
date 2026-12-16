@@ -315,9 +315,31 @@ function jobOf(raw: unknown, v: Verified): Job {
     }
     case "cover": {
       const key = newKey();
-      if (!key.slice(v.claim.repo.length + 1).startsWith("cover-"))
-        return bad("A cover's key is named cover-");
-      return { kind, rootsKey: rootsKey(), key };
+      const isCover = (k: string): boolean =>
+        k.startsWith(`${v.claim.repo}/cover-`) && validPackKey(k);
+      if (!isCover(key)) return bad("A cover's key is named cover-");
+      const index = get("index");
+      const beyond = get("beyond");
+      if (index !== undefined && index !== true)
+        return bad("A cover's index is true or absent");
+      if (beyond === undefined)
+        return { kind, rootsKey: rootsKey(), key, ...(index ? { index } : {}) };
+      if (index !== undefined) return bad("A base is built beyond nothing");
+      const base: unknown =
+        typeof beyond === "object" && beyond !== null
+          ? Reflect.get(beyond, "key")
+          : undefined;
+      const tip: unknown =
+        typeof beyond === "object" && beyond !== null
+          ? Reflect.get(beyond, "tip")
+          : undefined;
+      if (typeof base !== "string" || !isCover(base) || base === key)
+        return bad(
+          "A rest is built beyond another of this repository's covers",
+        );
+      if (typeof tip !== "string" || !OID.test(tip))
+        return bad("A rest's base tip isn't an object id");
+      return { kind, rootsKey: rootsKey(), key, beyond: { key: base, tip } };
     }
     case "rewrite": {
       const pack = get("pack");
@@ -1110,7 +1132,14 @@ export class EngineDomain extends DurableObject<EngineEnv> {
                 }
               : job.kind === "cover"
                 ? {
-                    body: { packs: v.scope.keys, key: job.key },
+                    body: {
+                      packs: v.scope.keys,
+                      key: job.key,
+                      ...(job.index === true ? { index: true } : {}),
+                      ...(job.beyond === undefined
+                        ? {}
+                        : { haves: [job.beyond.tip], exclude: job.beyond.key }),
+                    },
                     rootsKey: job.rootsKey,
                   }
                 : job.kind === "mirror"

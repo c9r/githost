@@ -553,7 +553,7 @@ fn index_dir(cfg: &Cfg, repo: &str) -> PathBuf {
 }
 
 /// The index of the pack under `key`, from the cache or R2. None: R2 has none.
-fn index(cfg: &Cfg, repo: &str, key: &str) -> Res<Option<gix_pack::index::File>> {
+pub(crate) fn index(cfg: &Cfg, repo: &str, key: &str) -> Res<Option<gix_pack::index::File>> {
     let Some(k) = index_key(key) else { return Ok(None) };
     let path = index_dir(cfg, repo).join(k.replace('/', "_"));
     let held = || -> Option<gix_pack::index::File> {
