@@ -133,6 +133,21 @@ interface IssueVal extends IssueDef, Repo.Versioned {
   readonly mergedAt: Repo.Millis | null;
 }
 
+/**
+ * Which kind an opened issue is, and why: `file`, the repository keeps its issues as files (a
+ * `.githost/` folder), so it's committed there; `no-files`, it keeps none, so it's numbered;
+ * `refused`, it keeps them but this one couldn't be committed for whoever opened it (no role here,
+ * or a branch that takes nothing), so it's numbered, as a stranger's always was.
+ */
+type IssueKept = "file" | "no-files" | "refused";
+
+/** `POST /issues`' answer: the issue, and which kind it is and why. */
+interface IssueOpened extends IssueVal {
+  readonly kept: IssueKept;
+  /** Where `refused`, why it couldn't be committed, as the refusal said it; null otherwise. */
+  readonly refused: string | null;
+}
+
 /** POST /issues. Unknown label names are created, as GitHub does. */
 interface IssueCreate {
   readonly title: string;
@@ -679,6 +694,8 @@ export type {
   IssueDef as Def,
   IssueFile as File,
   IssueVal as Val,
+  IssueKept as Kept,
+  IssueOpened as Opened,
   IssueCreate as Create,
   IssuePatch as Patch,
   IssuePromotion as Promotion,
