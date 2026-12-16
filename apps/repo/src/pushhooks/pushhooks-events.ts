@@ -43,6 +43,7 @@ import type * as PushHooksEffects from "./pushhooks-effects.ts";
 import * as PushHooksJudge from "./pushhooks-judge.ts";
 import * as PushHooksLanding from "./pushhooks-landing.ts";
 import * as PushHooksSql from "./pushhooks-sql.ts";
+import * as PushHooksStart from "./pushhooks-start.ts";
 
 /** Tries of one message when a call it makes doesn't answer. */
 const TRIES = 11;
@@ -405,14 +406,31 @@ async function receiveEvent(
       const run = seqs[i];
       if (run === undefined || about === null) continue;
       const effects = r.effects.flatMap((x) => (x.kind === "start" ? [] : [x]));
-      if (effects.length < r.effects.length)
-        PushHooksSql.failRun(
-          sql,
-          run,
-          m.standing === "writer"
-            ? "couldn't start an agent: githost doesn't do this yet"
-            : `didn't start an agent: ${sender} can't push here, and only someone who can sets off a start`,
-        );
+      for (const x of r.effects)
+        if (x.kind === "start")
+          PushHooksStart.planStart(
+            context,
+            {
+              run,
+              hook: r.hook,
+              agent: reg.hooks.find((h) => h.name === r.hook)?.start,
+              goal: x.goal,
+              message: x.message,
+            },
+            {
+              standing,
+              sender,
+              cause: of.cause ?? {
+                event: name,
+                subject: { type: "ref", id: of.ref },
+                by: { accountId: e.by.accountId, login: sender },
+              },
+              // A push, or an issue file's event: it came in a commit, whose author line names anyone.
+              brought: moved !== null || "file" in e.ev.payload,
+            },
+            landing,
+            now,
+          );
       if (effects.length === 0) continue;
       QueueSql.enqueue<PushHooksEffects.EffectsMessage>(
         sql,

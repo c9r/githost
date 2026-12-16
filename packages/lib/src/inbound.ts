@@ -10,7 +10,7 @@
 // repo's RunnerQueue puts `SessionMovedMessage` on `githost-session-moved`, and repo's Tenant puts
 // `MemberLeftMessage` on `githost-member-left` and `UsageNoticeMessage` on `githost-usage-notice`.
 // repo's push hooks put `ModStartMessage` on `githost-mod-start`, and auth answers each on the
-// repository's `POST /pushhooks/start-answer`.
+// repository's `POST /push-hooks/start-answer`.
 // The validators
 // below are what auth's consumers accept, and repo's producer tests use them too.
 
@@ -101,6 +101,12 @@ interface InboundSessionMovedMessage {
   readonly kept: readonly InboundKeptWork[] | null;
 }
 
+/** Someone who answers for a mod's code: a person, or an agent (one with an owner). */
+interface InboundModStartPerson {
+  readonly id: number;
+  readonly kind: "user" | "agent";
+}
+
 /**
  * A register.ts hook asked to start an agent (`$.start`), and the repository has checked what it can
  * alone: the act was a writer's, and the hook is under its starts an hour. auth checks the rest at the
@@ -121,8 +127,8 @@ interface InboundModStartMessage {
   readonly run: number;
   /** The hook's name in register.ts. */
   readonly hook: string;
-  readonly authors: readonly number[];
   /** Whoever landed register.ts, whom the hook acts for: they must be able to start the agent by hand. */
+  readonly lander: InboundModStartPerson;
   /** An issue's number in `repo`, or none. */
   readonly goal: number | null;
   /** The hook's words (at most MOD_START_CHARS). */
@@ -245,6 +251,11 @@ function isUsageNoticeMessage(v: unknown): v is InboundUsageNoticeMessage {
   );
 }
 
+const isPerson = (v: unknown): v is InboundModStartPerson =>
+  isRecord(v) &&
+  isId(v["id"]) &&
+  (v["kind"] === "user" || v["kind"] === "agent");
+
 /** Is `v` a message auth's `githost-mod-start` consumer accepts? */
 function isModStartMessage(v: unknown): v is InboundModStartMessage {
   if (!isRecord(v) || v["kind"] !== "mod-start") return false;
@@ -261,7 +272,7 @@ function isModStartMessage(v: unknown): v is InboundModStartMessage {
     isId(v["run"]) &&
     typeof v["hook"] === "string" &&
     v["hook"].length <= 200 &&
-    isId(v["lander"]) &&
+    isPerson(v["lander"]) &&
     (v["goal"] === null || isId(v["goal"])) &&
     typeof v["message"] === "string" &&
     v["message"].length <= MOD_START_CHARS &&
@@ -308,6 +319,7 @@ export type {
   InboundUsageMetric as UsageMetric,
   InboundUsageNoticeMessage as UsageNoticeMessage,
   InboundModStartMessage as ModStartMessage,
+  InboundModStartPerson as ModStartPerson,
 };
 export {
   WAKE_QUEUE,
