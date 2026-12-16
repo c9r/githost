@@ -603,6 +603,66 @@ describe("the engine's count, for an agent in githost's container", () => {
     expect(await spentNow()).toBe(300);
   });
 
+  it("keeps what a call cost until the budget that let it go can be told", async () => {
+    const MID = 1_099_511_700_003;
+    await world();
+    await funded(1e6);
+    await child(MID, ACCOUNTS.agent);
+    await inAgent(MID, (context) => {
+      SessionSql.insert(
+        context.sql,
+        {
+          accountId: MID,
+          id: "s1",
+          runner: "r1",
+          runnerOwnerId: ACCOUNTS.person,
+          startedBy: ACCOUNTS.person,
+          goal: null,
+          message: null,
+          renews: null,
+          resumes: null,
+          metered: true,
+        },
+        Date.now(),
+      );
+    });
+    const above = env.AccountDomain.getByName(
+      Account.objectName({ accountId: ACCOUNTS.agent }),
+    );
+    // The budget above answers 503, as an object that isn't set up does.
+    const from = await runInDurableObject(above, (_i, state) =>
+      state.storage.sql
+        .exec<{ since: number; budgetId: number }>(
+          "DELETE FROM SpendsFrom RETURNING since, budgetId",
+        )
+        .toArray(),
+    );
+    const cost = await call(
+      MID,
+      await container(MID),
+      "POST",
+      "/usage/claude",
+      { ...used("c1", 10), budgetId: ACCOUNTS.agent },
+    );
+    expect(cost.status).toBe(200);
+    expect(await spentNow()).toBe(0);
+    await runInDurableObject(above, (_i, state) => {
+      for (const { since, budgetId } of from)
+        state.storage.sql.exec(
+          "INSERT INTO SpendsFrom (accountId, since, budgetId) VALUES (?, ?, ?)",
+          ACCOUNTS.agent,
+          since,
+          budgetId,
+        );
+    });
+    await runs(MID, "budget/spend");
+    expect(await spentNow()).toBe(200);
+    expect(await ledgerOf(ACCOUNTS.agent)).toMatchObject([
+      { kind: "spend", amount: 200, other: MID, output: 10 },
+      { kind: "set" },
+    ]);
+  });
+
   it("spends the budget out, and says so, as a report would", async () => {
     await world();
     await funded(100);
