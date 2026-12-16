@@ -164,7 +164,7 @@ pub fn triggers(t: &Triggers, ev: &Event<'_>) -> bool {
             Some(f) => refs_pass(f, ev.git_ref, true) && (ev.git_ref.starts_with("refs/tags/") || paths_pass(f, ev.changed)),
             None => false,
         },
-        "pull_request" => match &t.pull_request {
+        "pull_request" | "pull_request_target" => match if ev.name == "pull_request" { &t.pull_request } else { &t.pull_request_target } {
             Some(PrFilter { types, refs }) => {
                 let action = ev.action.unwrap_or("synchronize");
                 let type_ok = match types {
@@ -185,6 +185,12 @@ pub fn triggers(t: &Triggers, ev: &Event<'_>) -> bool {
             None => false,
         },
         "workflow_dispatch" => t.workflow_dispatch.is_some(),
+        // Every type by default, as on GitHub; an event without one starts nothing.
+        "release" => match (&t.release, ev.action) {
+            (Some(Some(types)), Some(a)) => types.iter().any(|t| t == a),
+            (Some(None), Some(_)) => true,
+            _ => false,
+        },
         _ => false,
     }
 }
@@ -194,6 +200,7 @@ pub fn needs_paths(t: &Triggers, event: &str) -> bool {
     let f = match event {
         "push" => t.push.as_ref(),
         "pull_request" => t.pull_request.as_ref().map(|p| &p.refs),
+        "pull_request_target" => t.pull_request_target.as_ref().map(|p| &p.refs),
         _ => None,
     };
     f.is_some_and(|f| f.paths.is_some() || f.paths_ignore.is_some())
@@ -297,6 +304,19 @@ mod tests {
     }
 
     #[test]
+    fn pull_request_target_rules() {
+        let t = Triggers { pull_request_target: Some(PrFilter { types: None, refs: RefFilter { branches: strs(&["main"]), ..Default::default() } }), ..Default::default() };
+        let ev = |name: &'static str, base: &'static str, action: Option<&'static str>| Event { name, git_ref: base, action, ..Default::default() };
+        assert!(triggers(&t, &ev("pull_request_target", "main", Some("opened"))));
+        assert!(!triggers(&t, &ev("pull_request_target", "main", Some("closed"))));
+        assert!(!triggers(&t, &ev("pull_request_target", "dev", None)));
+        // Each event answers to its own key only.
+        assert!(!triggers(&t, &ev("pull_request", "main", None)));
+        let p = Triggers { pull_request: Some(PrFilter::default()), ..Default::default() };
+        assert!(!triggers(&p, &ev("pull_request_target", "main", None)));
+    }
+
+    #[test]
     fn merge_group_rules() {
         let mut t = Triggers { merge_group: Some(PrFilter::default()), ..Default::default() };
         let ev = |base: &'static str| Event { name: "merge_group", git_ref: base, ..Default::default() };
@@ -306,5 +326,18 @@ mod tests {
         assert!(triggers(&t, &ev("refs/heads/main")));
         assert!(!triggers(&t, &ev("refs/heads/dev")));
         assert!(!triggers(&Triggers { pull_request: Some(PrFilter::default()), ..Default::default() }, &ev("refs/heads/main")));
+    }
+
+    #[test]
+    fn release_rules() {
+        let ev = |action: Option<&'static str>| Event { name: "release", git_ref: "refs/tags/v1", action, ..Default::default() };
+        let every = Triggers { release: Some(None), ..Default::default() };
+        assert!(triggers(&every, &ev(Some("published"))));
+        assert!(triggers(&every, &ev(Some("deleted"))));
+        assert!(!triggers(&every, &ev(None)));
+        let some = Triggers { release: Some(strs(&["released"])), ..Default::default() };
+        assert!(triggers(&some, &ev(Some("released"))));
+        assert!(!triggers(&some, &ev(Some("published"))));
+        assert!(!triggers(&Triggers { push: Some(RefFilter::default()), ..Default::default() }, &ev(Some("published"))));
     }
 }

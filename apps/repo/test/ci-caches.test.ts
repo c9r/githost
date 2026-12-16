@@ -3,7 +3,12 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import type * as Ci from "../src/ci/ci.ts";
 import { handleRepoService } from "../src/service.ts";
-import { personSeal, registered, world } from "./fixtures/ci-world.ts";
+import {
+  personSeal,
+  registered,
+  withAccess,
+  world,
+} from "./fixtures/ci-world.ts";
 
 describe("the dependency cache", () => {
   const V = "c".repeat(64);
@@ -170,5 +175,47 @@ describe("the dependency cache", () => {
       })
     ).json<Ci.CacheUsage>();
     expect(usage).toEqual({ activeCachesSizeInBytes: 7, activeCachesCount: 2 });
+  });
+
+  it("keeps a pull_request_target job off the default branch's cache: it reads it, and writes a scope of its pull's own", async () => {
+    const w = await world();
+    const r = await registered(w);
+    // The run's dispatch as pull_request_target's: at the default branch, for pull 7.
+    await withAccess(w, (a) => {
+      a.context.sql.exec(
+        "UPDATE ci_dispatches SET body = json_set(body, '$.event', 'pull_request_target', '$.pr', json(?))",
+        JSON.stringify({
+          number: 7,
+          baseRef: "main",
+          baseSha: "a".repeat(40),
+          headRef: "fix",
+          fork: true,
+        }),
+      );
+    });
+    const base = "https://repo/ci/" + String(w.repoId) + r.path + "/caches";
+    const door = (path: string, method: string, body?: string) =>
+      handleRepoService(
+        new Request(base + path, {
+          method,
+          headers: { authorization: "Bearer " + r.seal },
+          ...(body === undefined ? {} : { body }),
+        }),
+        env,
+        {},
+      );
+    const made = await door(
+      "",
+      "POST",
+      JSON.stringify({ key: "npm-linux-1", version: V, size: 5 }),
+    );
+    expect(made.status, await made.clone().text()).toBe(201);
+    const scopes = await withAccess(w, (a) =>
+      a.context.sql
+        .exec<{ scope: string }>("SELECT scope FROM ci_caches")
+        .toArray()
+        .map((c) => c.scope),
+    );
+    expect(scopes).toEqual(["refs/pull/7/target"]);
   });
 });
