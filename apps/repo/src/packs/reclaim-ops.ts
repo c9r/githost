@@ -798,8 +798,11 @@ function swapRewrite(
         cut: null,
         merged: [pick],
         // An extra holds what roots that moved during the rewrite reach, kept roots' perhaps: a
-        // clone isn't given it until a scan says it may be.
-        ...(x.hidden ? { hidden: true } : { stray: [PacksSql.UNKNOWN_TIP] }),
+        // clone isn't given it until a scan says it may be. The hidden output is marked too, until
+        // a scan finds no visible root reaches into it (a kept tip restored, or a branch made at
+        // its parent, while the rewrite ran): marked, a fetch's grant lists it (packsFor).
+        stray: [PacksSql.UNKNOWN_TIP],
+        ...(x.hidden ? { hidden: true } : {}),
       },
       // Only what the old pack alone held.
       {
@@ -809,6 +812,10 @@ function swapRewrite(
       },
       now,
     );
+  // A scan soon, to clear the hidden output's mark. Until it does, planClone streams no whole clone
+  // (a marked hidden pack), so a clone is served by the cover, or the engine when none is ready.
+  if (kept !== null || value.extras.some((x) => x.hidden === true))
+    noteMarked(sql, now);
   PacksSql.insertGarbage(sql, pick, "rewritten", now);
   PacksSql.addForget(sql, pick);
   // A push the engine checked against the old pack is refused as stale (git-receive).
