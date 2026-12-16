@@ -3,6 +3,8 @@
 // RepoDomain, which authorizes the reader, resolves refs by name, fills in Repo state and calls
 // the engine under a code grant (a fake on its port, recording each call); for a blob it plans
 // the call and RepoService makes it (a fake on the service's port).
+import { actOf } from "./fixtures/acts.ts";
+import { HttpError } from "@githost/lib/http-error";
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type {
@@ -592,6 +594,54 @@ describe("RepoService /code", () => {
       value: { message: "repository is empty" },
     });
     expect(empty).toEqual([]);
+  });
+
+  it("says 404 for an object the caller named that's gone, and 502 for one a ref still names", async () => {
+    const gone = "5".repeat(40);
+    const absent = (id: string): string =>
+      `An object with id ${id} could not be found`;
+    await repository(3990, "gone", "public", REFS, (action, params) => {
+      const id = Object.values(params).find((v) => v === gone || v === MAIN);
+      throw new HttpError({
+        status: 502,
+        type: "engine",
+        message: `engine: ${action}: ${absent(String(id))}`,
+      });
+    });
+    const engine = serviceEngine([]);
+    const a = access(stranger, {
+      ...engine,
+      domain: {
+        ...engine.domain,
+        code: (_, req): Promise<CodeResult> =>
+          Promise.resolve({
+            kind: "json",
+            status: 500,
+            value: { error: absent(String(req.params.commit)) },
+          }),
+      },
+    });
+    const repo = { owner: "acme", name: "gone" };
+    const told = {
+      ok: false,
+      status: 404,
+      value: {
+        message: `no object ${gone} in this repository: it was never pushed here, or it's gone`,
+      },
+    };
+    const contents = (ref: string) =>
+      codeClient.read(a, { repo, action: "contents", params: { ref } });
+    const blob = (ref: string) =>
+      codeClient.stream(a, {
+        repo,
+        action: "blob",
+        params: { ref, path: "a.txt" },
+      });
+    expect(await contents(gone)).toEqual(told);
+    expect(await blob(gone)).toEqual(told);
+    // The repository's own tip missing is its fault, never "not found".
+    await expect(contents("main")).rejects.toMatchObject({ status: 502 });
+    await expect(blob("main")).rejects.toMatchObject({ status: 502 });
   });
 
   it("refuses a stranger a private repository, and anyone a missing one", async () => {

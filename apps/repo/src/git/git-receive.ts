@@ -31,12 +31,14 @@ import type {
 } from "@githost/engine/contract";
 import { requireService } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
+import { RESTORE_WINDOW_MS } from "@githost/lib/versions";
 import * as OverlapOps from "../overlap/overlap-ops.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as RecordEvent from "../events/record.ts";
 import type { Command } from "../packs/packs.ts";
 import * as JobsOps from "../packs/jobs-ops.ts";
+import * as ReplicationOps from "../replication/replication-ops.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import * as Protection from "../protection/protection.ts";
@@ -720,6 +722,8 @@ function applyReceive(
           },
           now,
         );
+    if (applied.some((u) => fanout.quiet.has(u.name) && RefsSql.keeps(u)))
+      ReplicationOps.recordTagsReplaced(context, context.entity, now);
     // Pulls' provenance: the open pulls a pushed branch heads keep the push's session option and
     // its pack's trailer sessions, as the pusher's (a few pulls per branch, local rows).
     const urls = [...(session === null ? [] : [session]), ...o.sessions];
@@ -770,6 +774,7 @@ function applyReceive(
     }
     // Other work on the paths this push changed, for the pusher now (local SQL, ≤ 5 lines).
     const told = OverlapOps.pushLines(context, applied, actor);
+    const links = [...keptLinks(applied, now), ...proposed.links];
     return {
       unpack: "ok",
       refs: [
@@ -796,9 +801,39 @@ function applyReceive(
             ],
           }),
       ...(told.link === null ? {} : { link: told.link }),
-      ...(proposed.links.length === 0 ? {} : { links: proposed.links }),
+      ...(links.length === 0 ? {} : { links }),
     };
   });
+}
+
+/**
+ * What a push that took commits back (a forced update or a deletion) tells the pusher, who may have
+ * done it to remove a secret: clones and fetches by SHA still carry them, until when, and where an administrator
+ * ends that now. One line however many refs. Pure.
+ */
+function keptLinks(
+  applied: readonly Refs.Command[],
+  now: number,
+): { text: string; path: string }[] {
+  const [first, ...more] = applied.filter(RefsSql.keeps);
+  if (first === undefined) return [];
+  const until = new Date(now + RESTORE_WINDOW_MS).toLocaleDateString("en-US", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+  return [
+    {
+      text:
+        "New clones, and anyone with a SHA, can still get the old commits until " +
+        until +
+        ". An administrator can remove them now",
+      path:
+        "/log" +
+        (more.length === 0 ? "?ref=" + encodeURIComponent(first.name) : ""),
+    },
+  ];
 }
 
 /** What a push's refs/for refs did: each ref's report, a link per pull, and how many took. */

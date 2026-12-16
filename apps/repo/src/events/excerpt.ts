@@ -19,5 +19,22 @@ function excerptOf(body: string): Excerpt {
     : { text: points.join(""), truncated: false };
 }
 
+/** An excerpt off the wire, cut to what one keeps; null when it isn't one. */
+function excerptIn(v: unknown): Excerpt | null {
+  if (typeof v !== "object" || v === null) return null;
+  const text: unknown = Reflect.get(v, "text");
+  const truncated: unknown = Reflect.get(v, "truncated");
+  if (typeof text !== "string" || typeof truncated !== "boolean") return null;
+  const cut = excerptOf(text);
+  return { text: cut.text, truncated: truncated || cut.truncated };
+}
+
+/**
+ * The events a feed row keeps an excerpt on: one for each comment or review, so its words are one
+ * row to change. The text is the partial indexes' own (feed and views migrations), as SQLite asks.
+ */
+const POSTED_SQL =
+  "kind IN ('issues.comment_created', 'pulls.review_comment_created', 'pulls.review_submitted')";
+
 export type { Excerpt };
-export { EXCERPT_CHARS, excerptOf };
+export { EXCERPT_CHARS, POSTED_SQL, excerptIn, excerptOf };
