@@ -347,6 +347,19 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     f: F.accountReadsUsageForBilling,
     call: (a) => TenantClient.usage(a, person),
   },
+  repoTakesPlacesForItsJobs: {
+    f: F.repoTakesPlacesForItsJobs,
+    call: (a) =>
+      TenantClient.askPlaces(a, person, F.repoTakesPlacesForItsJobs.body),
+  },
+  apiRaisesAPayersJobs: {
+    f: F.apiRaisesAPayersJobs,
+    call: (a) => TenantClient.setPlaces(a, person, F.apiRaisesAPayersJobs.body),
+  },
+  aFrontReadsWhatWaits: {
+    f: F.aFrontReadsWhatWaits,
+    call: (a) => TenantClient.places(a, person),
+  },
 };
 
 describe("the Tenant client", () => {

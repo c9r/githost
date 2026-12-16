@@ -1395,6 +1395,35 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       },
     };
   }
+  // A job in a machine of its own asks what a dispatch's runner does, on its report claims: the same
+  // answers, once the claims are that job's.
+  const running =
+    /^\/ci\/(?:(\d+)\/)?running\/(\d+)((?:\/(runs|artifacts)\/\d+\/(?:artifacts|zip)$)|\/.*)?$/.exec(
+      s.path,
+    );
+  if (running !== null) {
+    const [, repoId, job, rest = "", read] = running;
+    const claims = (await openAt(s.authorization, "repo"))?.claims;
+    if (
+      claims?.kind !== "report" ||
+      claims.job !== Number(job) ||
+      (repoId !== undefined && claims.repoId !== Number(repoId))
+    )
+      return { status: 403, body: { message: "not this job" } };
+    if (rest === "")
+      return { status: 200, body: { asked: s.method + " " + s.path } };
+    if (rest === "/log" && s.method === "POST")
+      return { status: 200, body: { id: Number(job), log: "stored" } };
+    s = {
+      ...s,
+      path:
+        "/ci/" +
+        String(claims.repoId) +
+        "/dispatches/d-1" +
+        (read === undefined ? "/jobs/" + String(job) : "") +
+        rest,
+    };
+  }
   // A job's cache calls, on its dispatch's claims: RepoService's cache door, as it answers them.
   const cache = /^\/ci\/\d+\/dispatches\/[^/]+\/jobs\/\d+\/caches(\/.*)?$/.exec(
     s.path,

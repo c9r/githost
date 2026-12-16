@@ -11,6 +11,7 @@ import type * as Ingest from "../../src/tenant/ingest/ingest.ts";
 import type * as Reach from "../../src/tenant/reach/reach.ts";
 import type * as Reviews from "../../src/tenant/reviews/reviews.ts";
 import type * as Tenant from "../../src/tenant/tenant.ts";
+import type * as Places from "../../src/tenant/places/places.ts";
 import type * as Usage from "../../src/tenant/usage/usage.ts";
 import type * as Views from "../../src/tenant/views/views.ts";
 import { ACCOUNTS, REPOS, type Fixture } from "./fixture.ts";
@@ -966,6 +967,53 @@ const TENANT_FIXTURES = {
     answer: null,
     match: [],
   } satisfies Fixture<Usage.SettleBody, null>,
+  repoTakesPlacesForItsJobs: {
+    name: "Repo asks for places for its jobs",
+    method: "POST",
+    route: "/places",
+    path: "/places",
+    object: tenant("person"),
+    caller: { kind: "service", iss: "repo", purpose: "places", for: null },
+    body: {
+      kind: "job",
+      holder: String(REPOS.personRepo),
+      holds: [],
+      wants: ["1", "2"],
+    },
+    status: 200,
+    answer: { granted: ["1", "2"], places: 20, taken: 2, until: 0 },
+    match: ["granted", "places", "taken"],
+  } satisfies Fixture<Places.Ask, Places.Answer>,
+  apiRaisesAPayersJobs: {
+    name: "api raises a payer's jobs at once, for the operator",
+    method: "PUT",
+    route: "/places",
+    path: "/places",
+    object: tenant("person"),
+    caller: { kind: "service", iss: "api", purpose: "places", for: null },
+    body: { kind: "job", places: 40 },
+    status: 200,
+    answer: {
+      job: { places: 40, taken: 2, waiting: 0 },
+      session: { places: 20, taken: 0, waiting: 0 },
+    },
+    match: ["job", "session"],
+  } satisfies Fixture<Places.Set, Places.State>,
+  aFrontReadsWhatWaits: {
+    name: "a front reads how many run at once, to say why one waits",
+    method: "GET",
+    route: "/places",
+    path: "/places",
+    object: tenant("person"),
+    caller: { kind: "service", iss: "repo", purpose: "places", for: null },
+    body: null,
+    status: 200,
+    answer: {
+      job: { places: 40, taken: 2, waiting: 0 },
+      session: { places: 20, taken: 0, waiting: 0 },
+    },
+    match: ["job", "session"],
+  } satisfies Fixture<null, Places.State>,
   accountReadsUsageForBilling: {
     name: "Account reads usage for billing",
     method: "GET",

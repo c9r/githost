@@ -3562,6 +3562,29 @@ describe("each route's subrequest bound", () => {
       "POST /api/runner/sessions/:id/token": 3,
       "PUT /api/runner/sessions/:id/transcript": 3,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/artifacts": 1,
+      ...Object.fromEntries(
+        [
+          "POST ",
+          "POST /log",
+          "POST /log/parts/:seq",
+          "PUT /summary",
+          "POST /artifacts",
+          "PUT /artifacts/:artifactId/parts/:n",
+          "POST /artifacts/:artifactId/complete",
+          "POST /artifacts/:artifactId/abort",
+          "GET /runs/:runId/artifacts",
+          "GET /artifacts/:artifactId/zip",
+          "POST /caches/lookup",
+          "POST /caches",
+          "GET /caches/:cacheId",
+          "PUT /caches/:cacheId/parts/:n",
+          "POST /caches/:cacheId/complete",
+          "POST /caches/:cacheId/abort",
+        ].map((r) => {
+          const [m = "", suffix = ""] = r.split(" ");
+          return [m + " /api/runner/ci/jobs/:repoId/:jobId" + suffix, 1];
+        }),
+      ),
       "PUT /api/runner/ci/dispatches/:id/jobs/:jobId/summary": 1,
       "GET /api/runner/ci/dispatches/:id/runs/:runId/artifacts": 1,
       "GET /api/runner/ci/dispatches/:id/artifacts/:artifactId/zip": 1,

@@ -444,6 +444,11 @@ async function runnerAsk(
   return response.json<unknown>();
 }
 
+/** `POST /ci/places/free`: the payer's Tenant has a place free for this repository's waiting jobs. One call. */
+async function placesFree(access: CollabAccess, repoId: number): Promise<void> {
+  await callRepo(access, repoId, "POST", "/ci/places/free", {});
+}
+
 /** `POST /ci/running/:jobId`: a running job's report of itself, on its report claims, as it came. One call. */
 async function runningJobReport(
   access: CollabAccess,
@@ -1173,6 +1178,7 @@ export type {
   RunnerAsk,
 };
 export {
+  placesFree,
   runningJobReport,
   runnerArtifacts,
   runnerArtifactZip,
