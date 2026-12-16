@@ -424,7 +424,7 @@ fn is_said(v: &serde_json::Value) -> bool {
 
 /// What Claude Code said when the conversation's last turn ended in an error instead of an answer.
 /// Its process ends as after any turn, so without this the session looks asleep with its work done.
-fn failed_turn(conversation: &Path) -> Option<String> {
+fn failed_turn(conversation: &Path) -> Option<Failed> {
     let last = last_records(conversation).into_iter().find(is_said)?;
     if last["isApiErrorMessage"] != json!(true) {
         return None;
@@ -432,7 +432,24 @@ fn failed_turn(conversation: &Path) -> Option<String> {
     let text = last["message"]["content"][0]["text"]
         .as_str()
         .unwrap_or("an error");
-    Some(text.chars().take(200).collect())
+    let text: String = text.chars().take(200).collect();
+    // A limit (429) or Claude away (5xx) passes: Claude Code gave up on it after its own tries, and
+    // what comes next may well go through. Anything else the API refused it would refuse again.
+    let passing = last["apiErrorStatus"]
+        .as_u64()
+        .is_some_and(|s| s == 429 || s >= 500)
+        || last["error"] == json!("rate_limit")
+        || text.contains("hit your limit")
+        || text.contains("usage limit");
+    Some(Failed { text, passing })
+}
+
+/// How the conversation's last turn failed: what Claude Code said, and whether it passes.
+#[derive(Debug, PartialEq)]
+struct Failed {
+    text: String,
+    /// A limit or an outage: the next message may get through, so it's what wakes the session.
+    passing: bool,
 }
 
 /// How githost's plugin answers in the model's place once the agent's budget is spent
@@ -623,8 +640,19 @@ impl Runner {
         let why = self.session(session).and_then(|s| {
             let failed = self.transcript_path(&s).and_then(|p| failed_turn(&p));
             match (failed, self.unheard(&s)) {
+                // A limit or an outage: a plain sleep, so what it's sent next wakes it, and its
+                // backoff bounds the wakes while the limit holds. Said in the runner's report.
+                (Some(e), _) if e.passing => {
+                    let w = format!(
+                        "session {session} of {} went to sleep on a turn Claude refused for now: {}",
+                        s.agent.login, e.text
+                    );
+                    record(&self.home, json!({ "warning": w }));
+                    self.warnings.lock().unwrap().push(w);
+                    None
+                }
                 // Failed for good: said, and githost doesn't wake it again (it would fail again).
-                (Some(e), _) => Some(format!("its last turn failed: {e}")),
+                (Some(e), _) => Some(format!("its last turn failed: {}", e.text)),
                 // Not a failure: whatever cut it short (it was stopped before its first turn, say),
                 // what it's sent next wakes it. Said here only, so githost's Inbox hears it's asleep;
                 // its backoff bounds the wakes if it goes on not answering.
@@ -2742,7 +2770,27 @@ mod tests {
         let answered =
             r#"{"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]}}"#;
         std::fs::write(&p, [said, failed, after].join("\n")).unwrap();
-        assert_eq!(failed_turn(&p).as_deref(), Some("API Error: 400 away"));
+        let told = |text: &str, passing: bool| {
+            Some(Failed {
+                text: text.to_string(),
+                passing,
+            })
+        };
+        assert_eq!(failed_turn(&p), told("API Error: 400 away", false));
+        // A limit, or Claude away, passes; so does a limit said only in words.
+        for (status, text, passing) in [
+            (429, "API Error: 429 rate_limit_error", true),
+            (529, "API Error: 529 overloaded_error", true),
+            (500, "API Error: 500 api_error", true),
+            (0, "You've hit your limit · resets 3pm (UTC)", true),
+            (401, "API Error: 401 authentication_error", false),
+        ] {
+            let record = json!({"type": "assistant", "isApiErrorMessage": true,
+                "apiErrorStatus": status, "message": {"content": [{"type": "text", "text": text}]}});
+            std::fs::write(&p, [said, &record.to_string(), after].join("\n")).unwrap();
+            assert_eq!(failed_turn(&p), told(text, passing), "{status}");
+        }
+        std::fs::write(&p, [said, failed, after].join("\n")).unwrap();
         // It went on afterwards.
         std::fs::write(&p, [said, failed, said, answered, after].join("\n")).unwrap();
         assert_eq!(failed_turn(&p), None);
