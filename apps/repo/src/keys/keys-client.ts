@@ -1,0 +1,131 @@
+// The keys Domain's typed client (backend-client): one function a route, each one subrequest. Repo's calls
+// take its own `keys` claim for whoever it let in; `use` takes the engine's `key` claim for the agent.
+import {
+  type DomainResponse,
+  type DomainStub,
+  fetchDomain,
+  formatAuthorization,
+} from "@githost/lib/domain-fetch";
+import { fromHttpErrorResponse } from "@githost/lib/http-error";
+import * as Keys from "./keys.ts";
+
+interface KeysAccess {
+  readonly KeysDomain: { getByName(name: string): DomainStub };
+  readonly token: string;
+}
+
+async function call(
+  access: KeysAccess,
+  home: Keys.Home,
+  method: "GET" | "POST" | "PUT" | "DELETE",
+  path: string,
+  body?: unknown,
+): Promise<DomainResponse> {
+  const response = await fetchDomain(
+    access.KeysDomain.getByName(Keys.keysName(home)),
+    "https://keys.local" + path,
+    {
+      method,
+      headers: {
+        ...formatAuthorization(access.token),
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    },
+  );
+  if (!response.ok) throw await fromHttpErrorResponse(response);
+  return response;
+}
+
+/** At a transfer: whose the repository is now. Every use given before it ends. */
+async function moved(
+  access: KeysAccess,
+  home: Keys.Home,
+  owner: Keys.Owner,
+): Promise<void> {
+  await call(access, home, "PUT", "/owner", owner);
+}
+
+/** At the repository's purge: every key, for good. */
+async function forget(access: KeysAccess, home: Keys.Home): Promise<void> {
+  await call(access, home, "DELETE", "/");
+}
+
+const keyPath = (ref: Keys.Ref): string => "/keys/" + String(ref.number);
+
+const list = async (
+  access: KeysAccess,
+  home: Keys.Home,
+): Promise<Keys.Answer> =>
+  (await call(access, home, "GET", "/keys")).json<Keys.Answer>();
+
+const view = async (
+  access: KeysAccess,
+  home: Keys.Home,
+  ref: Keys.Ref,
+): Promise<Keys.View> =>
+  (await call(access, home, "GET", keyPath(ref))).json<Keys.View>();
+
+const save = async (
+  access: KeysAccess,
+  home: Keys.Home,
+  body: Keys.SaveBody,
+): Promise<Keys.View> =>
+  (await call(access, home, "POST", "/keys", body)).json<Keys.View>();
+
+const change = async (
+  access: KeysAccess,
+  home: Keys.Home,
+  ref: Keys.Ref,
+  body: Keys.ChangeBody,
+): Promise<Keys.View> =>
+  (await call(access, home, "PUT", keyPath(ref), body)).json<Keys.View>();
+
+async function remove(
+  access: KeysAccess,
+  home: Keys.Home,
+  ref: Keys.Ref,
+): Promise<void> {
+  await call(access, home, "DELETE", keyPath(ref));
+}
+
+const give = async (
+  access: KeysAccess,
+  home: Keys.Home,
+  ref: Keys.Ref,
+  agentId: number,
+  body: Keys.GiveBody,
+): Promise<Keys.View> =>
+  (
+    await call(
+      access,
+      home,
+      "PUT",
+      keyPath(ref) + "/users/" + String(agentId),
+      body,
+    )
+  ).json<Keys.View>();
+
+async function takeAway(
+  access: KeysAccess,
+  home: Keys.Home,
+  ref: Keys.Ref,
+  agentId: number,
+): Promise<void> {
+  await call(
+    access,
+    home,
+    "DELETE",
+    keyPath(ref) + "/users/" + String(agentId),
+  );
+}
+
+const use = async (
+  access: KeysAccess,
+  home: Keys.Home,
+  body: Keys.UseBody,
+): Promise<Keys.UseAnswer> =>
+  (await call(access, home, "POST", "/use", body)).json<Keys.UseAnswer>();
+
+export type { KeysAccess as Access };
+export { change, forget, give, list, moved, remove, save, takeAway, use, view };

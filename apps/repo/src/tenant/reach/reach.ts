@@ -125,6 +125,26 @@ interface GrantAnswer {
   readonly stopped: AgentStop | null;
 }
 
+/** `GET /reach/key-standing`: may an agent use a repository's keys now (reach-keys-ops.ts). */
+interface KeyQuery {
+  readonly repoId: number;
+  readonly accountId: number;
+  /** The agent's owner, whose Tenant is its home. */
+  readonly homeId: number;
+}
+
+/** Cut off, itself or an agent above it; or without access to the repository. */
+type KeyRefusal = "agent" | "repository";
+
+type KeyStanding =
+  | { readonly may: true }
+  | { readonly may: false; readonly why: KeyRefusal };
+
+/** `GET /reach/key-grant`, at the agent's home: its half of that, with who is above it. */
+type KeyGrant =
+  | { readonly may: true; readonly chain: readonly number[] }
+  | { readonly may: false; readonly why: KeyRefusal };
+
 /** `POST /reach/members/which`: which of these accounts are the org's members, and which its owners. */
 interface WhichBody {
   /** At most MAX_WHICH; more is refused with 422, never truncated. */
@@ -597,6 +617,10 @@ const countedAs = (
 ): number => countsAs?.accountId ?? accountId;
 
 export type {
+  KeyGrant,
+  KeyQuery,
+  KeyRefusal,
+  KeyStanding,
   TeamRepo,
   TeamReposAnswer,
   MembersQuery,

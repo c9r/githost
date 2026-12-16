@@ -35,7 +35,7 @@ const FOR_NAMES = DirectoryPort.MAX_OWNER_NAMES;
 /** Characters a card's text field keeps, and the options it lists. */
 const TEXT = 300;
 const OPTIONS = 10;
-/** A queued step older than this is taken as lost, and another is queued. */
+/** A step queued longer ago than this may be lost: arming again looks for it. */
 const ARM_STALE_MS = 60_000;
 
 /** A decision file's card, as an Inbox keeps it (Inbox.DecisionEntry.card) and Home shows it. */
@@ -130,12 +130,15 @@ function sameCard(a: string, b: string): boolean {
   return strip(a) === strip(b);
 }
 
-/** Queue the feed's step, unless one is queued and not stale. In the caller's transaction. */
+/**
+ * Queue the feed's step, unless one is queued. A mark past ARM_STALE_MS lost its message, or it waits
+ * in a queue that's behind: ensure tells which. In the caller's transaction.
+ */
 function arm(sql: Repo.Context["sql"], now: number, due = now): void {
   const armed = RecordSql.metaGet(sql, "feed_armed");
   if (armed !== undefined && Number(armed) > now - ARM_STALE_MS) return;
   RecordSql.metaSet(sql, "feed_armed", String(now));
-  QueueSql.enqueue(
+  QueueSql.ensure(
     sql,
     { type: "record/feed" },
     { priority: Queue.PRIORITY_BACKGROUND, scheduled: due },
