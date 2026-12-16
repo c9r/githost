@@ -1320,6 +1320,32 @@ describe("RepoService /code", () => {
       params: { page: 9 },
     });
     const missing = await files(9, {});
+    // #2's commits let go by a removal: no engine read, and words that say why.
+    await runInDurableObject(
+      stub(3111),
+      (_: RepoDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "UPDATE pulls SET let_go_at = 1 WHERE number = 2",
+        );
+      },
+    );
+    const letGo = await files(2, {});
+    await runInDurableObject(
+      stub(3111),
+      (_: RepoDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "UPDATE pulls SET let_go_at = NULL WHERE number = 2",
+        );
+      },
+    );
+    expect(letGo).toMatchObject({
+      ok: false,
+      status: 410,
+      value: {
+        message:
+          "this pull request's commits were removed from the repository for good, so its changes can't be shown",
+      },
+    });
     expect(
       [last, past].map((r) => ("ok" in r && r.ok ? r.value.files.length : -1)),
     ).toEqual([30, 0]);

@@ -225,6 +225,33 @@ const REPO_ROUTES: readonly Route[] = [
   },
   {
     aspect: "refs",
+    method: "POST",
+    path: "/refs/kept/removals",
+    accepts: [principal, COLLAB],
+    subrequests: 1,
+    summary:
+      "Remove a commit for good, by the repository's administrator (members:admin): `{commit}`, its full id. 202 the removal, looking: a look at what's in the way follows as the repository's pack job. 409 while another is under way.",
+  },
+  {
+    aspect: "refs",
+    method: "GET",
+    path: "/refs/kept/removals/:id",
+    accepts: [principal, COLLAB],
+    subrequests: 1,
+    summary:
+      "A removal's state (members:admin): looking, shown (what's in the way, named), counting, ready (what confirming lets go of, named), confirmed, stopped, removing, refused or failed. 404 for no such removal.",
+  },
+  {
+    aspect: "refs",
+    method: "POST",
+    path: "/refs/kept/removals/:id/confirm",
+    accepts: [principal, COLLAB],
+    subrequests: 1,
+    summary:
+      "Confirm a ready removal, by the repository's administrator (members:admin), recorded with who: rounds let go of every kept tip, closed or merged pull and made object that holds the commit, then it's removed with the kept tips removed for good. 202; 409 unless ready.",
+  },
+  {
+    aspect: "refs",
     method: "DELETE",
     path: "/refs/kept",
     accepts: [principal, COLLAB],

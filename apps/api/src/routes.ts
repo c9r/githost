@@ -954,6 +954,33 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "POST",
+    path: "/api/v3/repos/:owner/:repo/archived-refs/removals",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{commit}: remove a commit for good, by the repository's administrator (the Repo decides): rest askRemoval (≤3). 202 the removal, looking; what's in the way is looked at next. 409 while another is under way.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/archived-refs/removals/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A removal's state, for the repository's administrator: what's in the way, named; what confirming lets go of, named; the rounds; or why it stopped: rest removalOf (≤3). 404 for no such removal.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/archived-refs/removals/:id/confirm",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Confirm a ready removal, by the repository's administrator, recorded with who: every kept tip, closed or merged pull and made object that holds the commit is let go of, then it's removed for good: rest confirmRemoval (≤3). 202; 409 unless ready.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
     path: "/api/v3/repos/:owner/:repo/archived-refs/restore",
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
