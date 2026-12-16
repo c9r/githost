@@ -409,11 +409,13 @@ void describe("server rendering", () => {
     assert.doesNotMatch(html, /the secret plan/);
     const section = (id: string) =>
       html.split(`id="${id}"`)[1]?.split("</section>")[0] ?? "";
-    // Approved by the viewer at its current head, clean: theirs to merge, not to review again.
+    // Approved by the viewer and clean, but already in the merge queue: it's in line, with its place,
+    // and asks no one to merge or review it.
     assert.match(
-      section("ready-h"),
-      /Parse quoted fields[\s\S]*Merge<span class="sr-only"[^>]*> Parse quoted fields/,
+      section("queued-h"),
+      /Parse quoted fields[\s\S]*2nd in line for <a[^>]*>main</,
     );
+    assert.doesNotMatch(section("ready-h"), /Parse quoted fields/);
     assert.doesNotMatch(
       section("await-h"),
       /Review<span class="sr-only"[^>]*> on Parse quoted fields/,
