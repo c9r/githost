@@ -78,7 +78,8 @@ function principal(as: Account, grantVersion?: number | null): Principal {
     id,
     login: LOGINS[as],
     owner: agentOwner,
-    chain: [],
+    // An org's agent was made by a person who owns the org: its chain ends in them.
+    chain: as === "orgAgent" ? [A.person] : [],
     token: null,
     credential: { kind: "signed-in" },
     session: null,
@@ -1334,11 +1335,15 @@ describe("membership", () => {
       );
     await ownedBy(A.agent, A.person);
     await ok(t(), "PUT", "/reach/base", as("person"), { base: "read" });
-    for (const [id, home] of [
-      [A.orgAgent, A.org],
-      [A.agent, A.person],
+    // The org's own agent holds its grant (unrestricted: all its owner, who started it, may), a
+    // member or not; another's agent holds what membership gives it.
+    for (const [id, home, granted] of [
+      [A.orgAgent, A.org, "admin"],
+      [A.agent, A.person, null],
     ] as const) {
-      expect(await roleOf(id, home, [A.person])).toMatchObject({ role: null });
+      expect(await roleOf(id, home, [A.person])).toMatchObject({
+        role: granted,
+      });
       const owner = await call(t(), "PUT", member(id), as("person"), {
         role: "owner",
       });
@@ -1349,7 +1354,7 @@ describe("membership", () => {
       ).toMatchObject({ role: "member", state: "active" });
       // The base role, as any member's, and no more than its chain holds.
       expect(await roleOf(id, home, [A.person])).toMatchObject({
-        role: "read",
+        role: granted ?? "read",
       });
       expect(await roleOf(id, home, [A.stranger])).toMatchObject({
         role: null,
