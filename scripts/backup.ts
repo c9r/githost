@@ -35,6 +35,12 @@ import { open } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import {
+  download as downloadCopy,
+  targetFromEnv,
+  upload as uploadCopy,
+  type Target,
+} from "./backup-upload.ts";
 import { env } from "./env.ts";
 
 /** What a request takes besides its method and path: a JSON body or a raw one, headers, the statuses that are fine. */
@@ -66,6 +72,8 @@ export interface Contents {
   gone?: string[];
   /** grants.json's sha256: the repository's direct grants and team grants, by login and slug. */
   grants?: { sha256: string };
+  /** keys.json's sha256 and how many of each it holds: the repository's saved keys (program#364). */
+  keys?: { sha256: string; keys: number; users: number; used: number };
   complete?: boolean;
   seconds?: number;
 }
@@ -341,6 +349,89 @@ async function exportGrants(
 }
 
 /**
+ * The repository's saved keys as keys.json holds them (program#364): each key with its box still sealed to
+ * the instance's engine, so nothing here, and nobody who reads the backup, can open one. A box opens only on
+ * an instance with the same KEYS_PRIVATE_KEYS, and only in the repository restored from this export under
+ * its own owner. Accounts and agents are by login; `users` are the givings to agents, `used` the record of use.
+ */
+interface SavedKeys {
+  keys: unknown[];
+  users: unknown[];
+  used: unknown[];
+}
+
+/** Keys are rows of at most this many a page, as the export pages them. */
+const KEYS_PAGE = 500;
+
+async function exportKeys(
+  c: Client,
+  api: string,
+  id: string,
+): Promise<SavedKeys> {
+  const at = `${api}/export/${id}/keys`;
+  const { keys } = await c.json<{ keys: unknown[] }>("GET", `${at}/keys`);
+  const pages = async (part: "users" | "used"): Promise<unknown[]> => {
+    const rows: unknown[] = [];
+    for (let after: string | null = ""; after !== null;) {
+      const page: { rows: unknown[]; next: string | null } = await c.json(
+        "GET",
+        `${at}/${part}?after=${encodeURIComponent(after)}`,
+      );
+      rows.push(...page.rows);
+      after = page.next;
+    }
+    return rows;
+  };
+  return { keys, users: await pages("users"), used: await pages("used") };
+}
+
+/**
+ * Restore keys.json into the repository being restored, before the commit. Refused when the repository's
+ * owner isn't the export's (a key's box opens only there) or it has keys of its own: said, and the rest of
+ * the restore goes on, its keys to be saved again by their owner. Givings to agents this instance has no
+ * account of that login for are dropped and said.
+ */
+async function restoreKeys(
+  c: Client,
+  api: string,
+  id: string,
+  dir: string,
+): Promise<void> {
+  const saved = JSON.parse(
+    readFileSync(join(dir, "keys.json"), "utf8"),
+  ) as SavedKeys;
+  const send = async (part: keyof SavedKeys, rows: unknown[]) => {
+    const res = await c.req("POST", `${api}/restore/${id}/keys/${part}`, {
+      body: { rows },
+      ok: [200, 409],
+    });
+    const answer = (await res.json()) as {
+      message?: string;
+      skipped?: number;
+      dropped?: string[];
+    };
+    if (res.status === 409) {
+      log(`restore: ${api}: its keys aren't restored: ${answer.message ?? ""}`);
+      return false;
+    }
+    for (const agent of answer.dropped ?? [])
+      log(
+        `restore: ${api}: a key given to ${agent}, which has no account here, isn't given to anyone`,
+      );
+    if ((answer.skipped ?? 0) > 0)
+      log(
+        `restore: ${api}: ${String(answer.skipped)} of the keys' ${part} weren't restored (a key restored before and not saved again since, or given to someone not here)`,
+      );
+    return true;
+  };
+  if (saved.keys.length === 0) return;
+  if (!(await send("keys", saved.keys))) return;
+  for (const part of ["users", "used"] as const)
+    for (let i = 0; i < saved[part].length; i += KEYS_PAGE)
+      await send(part, saved[part].slice(i, i + KEYS_PAGE));
+}
+
+/**
  * Where an object of the export lies in the directory: its path without the storage key, one
  * directory per segment and the object a file named "@" and its last segment. Storage allows a key
  * that is a prefix of another (a CI job's whole log `…/logs/1` beside its live parts
@@ -442,6 +533,15 @@ export async function exportRepo(
       JSON.stringify(await exportGrants(c, api, m.id), null, 2) + "\n",
     );
     contents.grants = { sha256: await sha256File(grantsFile) };
+    const keys = await exportKeys(c, api, m.id);
+    const keysFile = join(dir, "keys.json");
+    writeFileSync(keysFile, JSON.stringify(keys, null, 2) + "\n");
+    contents.keys = {
+      sha256: await sha256File(keysFile),
+      keys: keys.keys.length,
+      users: keys.users.length,
+      used: keys.used.length,
+    };
   } finally {
     await c
       .req("DELETE", `${api}/export/${m.id}`, { ok: [204, 404] })
@@ -508,6 +608,12 @@ export async function verifyExport(dir: string): Promise<string[]> {
     const f = join(dir, "grants.json");
     if (!existsSync(f)) problems.push(`missing ${f}`);
     else if ((await sha256File(f)) !== contents.grants.sha256)
+      problems.push(`${f} has changed`);
+  }
+  if (contents.keys !== undefined) {
+    const f = join(dir, "keys.json");
+    if (!existsSync(f)) problems.push(`missing ${f}`);
+    else if ((await sha256File(f)) !== contents.keys.sha256)
       problems.push(`${f} has changed`);
   }
   for (const o of contents.objects) {
@@ -601,6 +707,7 @@ export async function restoreRepo(c: Client, dir: string, full: string) {
         { body: { columns, rows } },
       );
   }
+  if (contents.keys !== undefined) await restoreKeys(c, api, id, dir);
   return c.json("POST", `${api}/restore/${id}/commit`);
 }
 
@@ -1300,6 +1407,13 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       );
     return client(base, token);
   };
+  // The bucket a copy goes to (backup-upload.ts): R2's S3 API, or any S3-compatible one.
+  const bucket = (): Target => {
+    const t = targetFromEnv(env);
+    if (Array.isArray(t))
+      die(`set ${t.join(", ")} (a token for that bucket alone)`);
+    return t;
+  };
   try {
     if (cmd === "export" && a !== undefined && b !== undefined)
       log(
@@ -1359,13 +1473,36 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         log(
           `WARNING: ${r.missing_packs.length} packs the recovered refs need are gone from R2; restore this repository from its export instead`,
         );
+    } else if (cmd === "upload" && a !== undefined && b !== undefined) {
+      // The commit the instance ran: backup.json's version, unless given.
+      const u = await uploadCopy(
+        resolve(a),
+        b,
+        process.argv[5] ?? null,
+        bucket(),
+        verifyExport,
+      );
+      log(
+        `uploaded ${b}/${u.entry.dir}: ${u.entry.repositories} repositories, ${u.packsSent} packs sent and ${u.packsHeld} already there, ${u.others} other files, ${(u.bytes / 2 ** 20).toFixed(0)} MiB`,
+      );
+    } else if (cmd === "download" && a !== undefined && b !== undefined) {
+      const d = await downloadCopy(
+        a,
+        resolve(b),
+        bucket(),
+        verifyExport,
+        process.argv[5],
+      );
+      log(
+        `downloaded ${a}/${d.entry.dir}, taken ${d.entry.at} on githost ${d.entry.sha}: ${d.repositories.length} repositories verified, ${d.fetched} files fetched (${(d.bytes / 2 ** 20).toFixed(0)} MiB), ${d.held} already here. Restore it on that commit: deploy it, then restore-all ${resolve(b)}`,
+      );
     } else if (cmd === "verify" && a !== undefined) {
       const p = await verifyExport(resolve(a));
       log(p.length > 0 ? p.join("\n") : "whole");
       if (p.length > 0) process.exit(1);
     } else
       die(
-        "usage: backup export <owner/name> <dir> | restore <dir> <owner/name> | backup <dir> | restore-all <dir> | accounts <file> | verify <dir> | pitr <repo|account> <name> --at <time> | --bookmark <b>",
+        "usage: backup export <owner/name> <dir> | restore <dir> <owner/name> | backup <dir> | restore-all <dir> | accounts <file> | verify <dir> | upload <dir> <host> [sha] | download <host> <dir> [backups/<stamp>-<sha12>] | pitr <repo|account> <name> --at <time> | --bookmark <b>",
       );
   } catch (e) {
     die((e as Error).message);

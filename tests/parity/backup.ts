@@ -117,7 +117,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:228",
       check:
         "A restored object sent whole is at most one part's size, with a content-length (413); larger ones go in parts.",
-      system: "apps/repo/src/export/restore-service.ts:137",
+      system: "apps/repo/src/export/restore-service.ts:145",
       anchor:
         "`an object sent whole is at most ${String(PART)} bytes, with a Content-Length; send a larger one in parts`,",
       status: "same",
@@ -130,7 +130,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:253",
       check:
         "A restored object's parts are numbered 1 to 10000 (400), each at most one part's size with a content-length (413); an upload the repository doesn't own is 404.",
-      system: "apps/repo/src/export/restore-service.ts:169",
+      system: "apps/repo/src/export/restore-service.ts:177",
       anchor:
         "return refuse(400, `part numbers run from 1 to ${String(MAX_PARTS)}`);",
       status: "same",
@@ -156,7 +156,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:240",
       check:
         "GET /api/repos/:r (backup.ts's check that a restore's repository doesn't exist yet) is authorized as every /api/repos/:r route (404 when the caller can't read it).",
-      system: "apps/api/src/rest/rest-ops.ts:481",
+      system: "apps/api/src/rest/rest-ops.ts:528",
       anchor: "async function getRepo(",
       status: "same",
       how: "backup.ts asks GET /api/v3/repos/:owner/:repo instead, which answers 404 both for no such repository and for one the caller can't read (the Repo's GET / refuses before anything is shown; packages/rest repos.ts getRepo), as every /api/repos/:r route did on main.",
@@ -230,7 +230,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1545",
       check:
         "GET /api/admin/accounts/:name (an account's profile, identities and an agent's creator and grant) is for administrators only (403).",
-      system: "apps/api/src/admin/admin-account-backup.ts:90",
+      system: "apps/api/src/admin/admin-account-backup.ts:129",
       anchor: "async function getAdminAccount(",
       status: "same",
       how: "siteAdmin (admin-ops.ts) asks auth's site-administrator check acting for the caller and answers 403 for anyone else, before the account is looked up; an agent, a connector or a fine-grained token is refused first (adminCaller). The account is read on the administrator's own seal, with a person's sign-in identities from auth's GET /service/signin/accounts/:login/identities (requireSiteAdmin again), and an agent's owner, creator and granted repositories by name, so a restore on another instance finds them (test/admin.test.ts). An organization's base role reads null for now: its Tenant answers a non-member administrator null.",
@@ -242,7 +242,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/plan.ts:93",
       check:
         "GET /api/v3/admin/accounts/:login/plan is for site administrators only (404).",
-      system: "apps/api/src/admin/admin-account-backup.ts:188",
+      system: "apps/api/src/admin/admin-account-backup.ts:228",
       anchor: "async function getAdminPlan(",
       status: "same",
       how: "siteAdminOr404 turns the site-administrator refusal into 404, as main answers, so the export reads it as plans off and continues; the plan and its assignment come from the Account object on the administrator's seal (test/admin.test.ts).",
@@ -254,7 +254,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/plan.ts:102",
       check:
         "PUT /api/v3/admin/accounts/:login/plan (a restore adds source and changed_at) is for site administrators only (404).",
-      system: "apps/api/src/admin/admin-account-backup.ts:202",
+      system: "apps/api/src/admin/admin-account-backup.ts:243",
       anchor: "async function putAdminPlan(",
       status: "different",
       how: "The same 404 for anyone not a site administrator, and a restore keeps its reason and changed_at; but the assignment is always recorded as the administrator's, whatever its source was, because a plan bought through billing on one instance isn't billed on another, so claiming that source would misstate who pays (test/admin.test.ts).",
@@ -266,7 +266,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:797",
       check:
         "PATCH /api/v3/admin/users/:login/rate_limit is for site administrators only (403), with the CSRF check for a cookie.",
-      system: "apps/api/src/admin/admin-account-backup.ts:249",
+      system: "apps/api/src/admin/admin-account-backup.ts:290",
       anchor: "async function patchRateLimit(",
       status: "same",
       how: "siteAdmin answers 403 for anyone not a site administrator before the Account object is touched; caps that aren't positive whole numbers are 422. There's no CSRF check because api takes bearer credentials only, never a cookie, so the cross-site request it guards against can't carry one (test/admin.test.ts).",
@@ -327,7 +327,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/orgs.ts:84",
       check:
         "POST /api/orgs is for people and administrators only (403); a login that isn't valid is 400, one taken 409; owners are existing people (422).",
-      system: "apps/api/src/rest/legacy-accounts-ops.ts:156",
+      system: "apps/api/src/rest/legacy-accounts-ops.ts:160",
       anchor:
         'return fail(403, "only people and administrators create organizations");',
       status: "different",
@@ -340,7 +340,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1656",
       check:
         "PUT /api/admin/orgs/:org/members/:login (a restore's members, without invitations) is for administrators only (403); the role is member or owner (400).",
-      system: "apps/api/src/rest/org-people-ops.ts:564",
+      system: "apps/api/src/rest/org-people-ops.ts:579",
       anchor: 'return fail(400, "role must be member or owner");',
       status: "same",
       how: "api's putRestoredMember: siteAdmin() first (401 with no credential; 403 for an agent, a connector, a token or anyone auth doesn't call a site administrator), then the role, member or owner (400), then the org and a person who isn't retired (404). The Tenant writes the member through its new PUT /reach/members/:id/restore, which only api's S(api, admin) opens: added with the role it had, with no invitation (an open one goes), the member's home told in the request; the last owner isn't demoted (409) and only a person is a member (422). test/org-people.test.ts; repo test/tenant-domain.test.ts.",
@@ -352,7 +352,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/orgs.ts:191",
       check:
         "GET /api/orgs/:org/members is for the organization's members (404 otherwise), a page of at most 500.",
-      system: "apps/api/src/rest/org-people-ops.ts:269",
+      system: "apps/api/src/rest/org-people-ops.ts:285",
       anchor:
         "async function getMembers(call: RestCall, org: string): Promise<Response> {",
       status: "different",
@@ -365,7 +365,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/orgs.ts:239",
       check:
         "GET /api/orgs/:org/teams is for the organization's members (404 otherwise).",
-      system: "apps/api/src/rest/org-people-ops.ts:399",
+      system: "apps/api/src/rest/org-people-ops.ts:414",
       anchor:
         "async function getTeams(call: RestCall, org: string): Promise<Response> {",
       status: "same",
@@ -378,7 +378,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/orgs.ts:250",
       check:
         "POST /api/orgs/:org/teams is for the organization's owners (manage); the slug is valid (400), not taken (409) and not one of its agents' names (409).",
-      system: "apps/api/src/rest/org-people-ops.ts:504",
+      system: "apps/api/src/rest/org-people-ops.ts:519",
       anchor: 'const slug = teamSlugOf(body["slug"], name);',
       status: "same",
       how: "For the org's owners and site administrators (a member 403, anyone else 404). The name is 1 to 100 characters and the slug, given or made from the name, is one the Tenant keeps (400): lowercase letters, digits and dashes (main allowed `_` too; no data moves from main, so no backup carries one). The Tenant refuses a slug another team or one of the org's agents has (409).",
@@ -390,7 +390,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/orgs.ts:299",
       check:
         "PUT /api/orgs/:org/teams/:slug/members/:login is for the organization's owners (manage); a team that isn't one is 404, someone not a member 422.",
-      system: "apps/api/src/rest/org-people-ops.ts:514",
+      system: "apps/api/src/rest/org-people-ops.ts:529",
       anchor: "async function putTeamMember(",
       status: "same",
       how: "For the org's owners and site administrators (a member 403, anyone else 404). A slug that isn't a team is 404; someone not the org's member is 422, as the Tenant's not-a-member says.",

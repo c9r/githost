@@ -9991,6 +9991,13 @@ jobs:
       await b.get(
         `/agents/tree?${new URLSearchParams({ under: "ada/ada-bot", after: "stale" }).toString()}`,
       );
+      // The agents that aren't running, at a refused cursor; a new message, its form and its send.
+      await b.get("/agents/stopped?after=stale");
+      await b.get("/notifications/new?to=ada/ada-bot");
+      await b.post("/notifications/new", {
+        to: "ada/ada-bot",
+        text: "From the Inbox's New message.",
+      });
       // The routes a page's links, forms and islands ask for, which no page visit does.
       const atlas = "/acceptance/atlas";
       const asked = async (path: string, status: number): Promise<void> => {

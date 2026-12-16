@@ -78,6 +78,7 @@ const REPO_DOMAINS = [
   "TenantDomain",
   "InboxDomain",
   "RunnerQueueDomain",
+  "ProjectDomain",
 ] as const;
 
 const edge = (
@@ -194,7 +195,10 @@ export const WORKERS: readonly WorkerSpec[] = [
       "JobDomain",
       "ContainerDomain",
       "RunnerDomain",
+      "BackupDomain",
     ],
+    // A scheduled backup names the commit it was taken on (backup-domain.ts).
+    version: true,
     binds: [],
   },
 ];

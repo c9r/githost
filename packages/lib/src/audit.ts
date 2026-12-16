@@ -164,7 +164,13 @@ type AuditWhat =
   /** An agent's creator, who answers for it: reassigned, or passed up when its creator stopped. */
   | "creator"
   /** That an agent's goal was set (its version); the words are kept apart, where they can be taken out. */
-  | "goal";
+  | "goal"
+  /**
+   * An export a backup token (`instance_export`, program#375) started, at its account: which token,
+   * and the repository (its id) or the accounts (null). A read, not a change of access, written so
+   * whoever sees an export can tell which token did it and revoke that one.
+   */
+  | "export";
 
 /** Whose access it is. `everyone` in the organization `id`. */
 interface AuditWho {
