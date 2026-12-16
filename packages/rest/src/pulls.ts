@@ -689,6 +689,9 @@ export function lineCommentOf(c: unknown, field: string): WireLineComment {
     side: oneOf(b, "side", sides),
     startLine: count(b, "start_line"),
     startSide: oneOf(b, "start_side", sides),
+    // The head the commenter read: the Repo refuses the comment once that has moved (409), rather
+    // than put it on a line that may say something else.
+    commitOid: text(b, "commit_id"),
     inReplyTo: count(b, "in_reply_to"),
   };
 }
@@ -848,7 +851,7 @@ export async function listReviewComments(
 
 /**
  * `POST /repos/:owner/:repo/pulls/:number/comments {body, path, line, side?, start_line?,
- * start_side?, in_reply_to?}`: a line comment outside a review, or a reply. 3 calls.
+ * start_side?, commit_id?, in_reply_to?}`: a line comment outside a review, or a reply. 3 calls.
  */
 export async function createReviewComment(
   deps: Deps,

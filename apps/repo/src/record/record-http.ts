@@ -554,7 +554,7 @@ function pushesTo(
       if (error instanceof HttpError) return false;
       throw error;
     }
-    return answer.paths.check(ref, [path], true).ok;
+    return answer.paths.check([path], true).ok;
   };
 }
 

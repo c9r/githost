@@ -186,7 +186,6 @@ async function world(): Promise<World> {
                       },
                     ]
                   : [],
-                hooks: false,
                 countsAs: null,
                 grantVersion: w.versions.get(q.accountId) ?? null,
                 grant: null,
@@ -225,6 +224,7 @@ async function world(): Promise<World> {
           }),
         teamIds: () => Promise.resolve([]),
         expandTeams: () => Promise.resolve({ members: [], next: null }),
+        owns: async () => false,
       },
       directory: {
         ...unusedDirectory,
@@ -514,8 +514,20 @@ describe("ci/dispatch", () => {
           seq: 41,
         };
         state.storage.transactionSync(() => {
-          CiDispatchOps.record(context, context.entity.repoId, event, 1);
-          CiDispatchOps.record(context, context.entity.repoId, event, 2);
+          CiDispatchOps.record(
+            context,
+            context.entity.repoId,
+            event,
+            "writer",
+            1,
+          );
+          CiDispatchOps.record(
+            context,
+            context.entity.repoId,
+            event,
+            "writer",
+            2,
+          );
         });
       },
     );
@@ -535,6 +547,15 @@ describe("ci/dispatch", () => {
     expect(await rows(w)).toMatchObject([
       { state: "refused", error: "acme has used 2,000 CI minutes" },
     ]);
+    // Never silent: the run it would have started is there, failed, with the plan's words.
+    const ended = await runInDurableObject(
+      w.stub,
+      (_instance: RepoDomain, state: DurableObjectState) =>
+        state.storage.sql
+          .exec("SELECT status, conclusion FROM ci_runs WHERE attempt = 1")
+          .toArray(),
+    );
+    expect(ended).toEqual([{ status: "completed", conclusion: "failure" }]);
   });
 
   it("tries again with backoff while no runner takes it, then fails it past the horizon", async () => {
@@ -843,6 +864,7 @@ describe("ci/dispatch", () => {
                 payload: {},
               },
               Date.now(),
+              "writer",
             ),
           );
         event("pulls.opened", mine);
@@ -851,11 +873,11 @@ describe("ci/dispatch", () => {
         event("pulls.edited", mine); // not a trigger
         event("pulls.opened", fork); // a fork's head: marked, for no secrets and an approval
         return state.storage.sql
-          .exec<{ body: string }>(
-            "SELECT body FROM ci_dispatches ORDER BY created_at, rowid",
+          .exec<{ body: string; standing: string }>(
+            "SELECT body, standing FROM ci_dispatches ORDER BY created_at, rowid",
           )
           .toArray()
-          .map((r): unknown => JSON.parse(r.body));
+          .map((r): unknown => [JSON.parse(r.body), r.standing]);
       },
     );
     const pr = (action: string) => ({
@@ -872,15 +894,19 @@ describe("ci/dispatch", () => {
       },
     });
     expect(sent).toEqual([
-      pr("opened"),
-      pr("synchronize"),
-      pr("reopened"),
-      {
-        event: "pull_request",
-        sha: B,
-        ref: "refs/pull/2/head",
-        pr: { ...pr("opened").pr, number: 2, fork: true },
-      },
+      [pr("opened"), "writer"],
+      [pr("synchronize"), "writer"],
+      [pr("reopened"), "writer"],
+      // A fork's code is a stranger's to hooks, though a writer opened it.
+      [
+        {
+          event: "pull_request",
+          sha: B,
+          ref: "refs/pull/2/head",
+          pr: { ...pr("opened").pr, number: 2, fork: true },
+        },
+        "stranger",
+      ],
     ]);
   });
 
@@ -1507,7 +1533,7 @@ const ownerAnswer: CanAnswer = {
   countsAs: null,
   on: () => null,
   refs: [],
-  paths: pathGate([], "admin", () => false, false),
+  paths: pathGate([]),
 };
 
 /** Run `fn` over the constructed object's ContextAccess. */
