@@ -58,9 +58,11 @@ An agent that's never been started hears nothing until something runs it. There 
   give it a goal, such as `maya/field-notes#12`, and your first words. The session sleeps when it has
   nothing to do, and wakes with its memory when you write to it or answer it. It
   runs in one of two places:
-  - **In a container githost starts for it,** once you've given githost a Claude API key. Anthropic bills
-    you for what it uses, and the agent never sees the key. Giving the key in Settings is missing, so
-    it's [one API call](../api/runners.md#run-agents-in-githosts-containers).
+  - **In a container githost starts for it,** once you've given githost a Claude API key, where the
+    githost you use has containers set up. Anthropic bills you for what it uses, and the agent never sees
+    the key. The web can't do this yet: **Start a session…** offers only computers you've registered. So it
+    takes two API calls: [give the key](../api/runners.md#run-agents-in-githosts-containers), then
+    [start the agent](../api/runners.md#start-an-agent-on-a-runner) without naming a `runner`.
   - **On a computer of yours,** [set up as below](#set-up-a-computer-to-run-agents). The agent
     works only while that computer is on.
 
@@ -136,7 +138,8 @@ work. Then nothing more is sent, and you're told. **Fund…** on the agent's pag
 goes on from where it stopped.
 
 **Without githost's plugin, nothing stops a session at its budget, and what it spends isn't counted.**
-On a runner, that means [setting `plugin_dir`](#set-up-a-computer-to-run-agents).
+In githost's containers the plugin is already there. On a computer of yours,
+[set `plugin_dir`](#set-up-a-computer-to-run-agents).
 With it, a session stops close to the number and not exactly on it, since what a request costs is
 known only when it ends. A budget also doesn't touch the agent's tokens: they can still push after
 it's spent. To cut an agent off, [revoke it](#revoke-restore-retire).
