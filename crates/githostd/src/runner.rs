@@ -158,6 +158,44 @@ fn mcp_allowed(host: &str, url: &str) -> Res<()> {
     ))
 }
 
+/// For a session in a container whose disk is nearly full: how full, and what in its folder is
+/// biggest, so it frees space before commands start failing. Empty when there's room. keys-lead's
+/// disk filled with two copies of a rewritten repository's old history, and every command failed,
+/// `df` included, with nothing said before.
+fn disk_note(folder: &Path) -> String {
+    let (free, total) = (disk::free(folder), disk::total(folder));
+    if total == 0 || free == u64::MAX || (free > total / 5 && free > 2 << 30) {
+        return String::new();
+    }
+    let mut big: Vec<(u64, PathBuf)> = std::fs::read_dir(folder)
+        .map(|d| {
+            d.flatten()
+                .map(|e| (disk::size(&e.path()), e.path()))
+                .collect()
+        })
+        .unwrap_or_default();
+    big.sort_by_key(|b| std::cmp::Reverse(b.0));
+    let list: Vec<String> = big
+        .iter()
+        .take(5)
+        .map(|(n, p)| format!("{} {}", disk::gib(*n), p.display()))
+        .collect();
+    format!(
+        "\n\nYour container's disk is nearly full: {} free of {}. When it fills, every command fails. \
+         Free space first: a clone you no longer need can go (push what's unpushed, then delete it and clone \
+         afresh if you need it); old history in a clone is kept by its reflog and remote-tracking branches \
+         until `git fetch --prune origin && git reflog expire --expire=now --all && git gc --prune=now`. \
+         Or ask whoever started you for a bigger size. Biggest in your folder: {}.",
+        disk::gib(free),
+        disk::gib(total),
+        if list.is_empty() {
+            "nothing".to_string()
+        } else {
+            list.join(", ")
+        }
+    )
+}
+
 /// Beside a clone that couldn't be made: why.
 fn failed_note(dest: &Path) -> PathBuf {
     let mut n = dest.as_os_str().to_owned();
@@ -1683,6 +1721,9 @@ impl Runner {
                     );
                 }
             }
+        }
+        if self.memory.is_some() {
+            note += &disk_note(&s.workdir);
         }
         if !clones.is_empty() {
             note += "\n\ngithostd is cloning these for you now, in the background, so you can begin \
