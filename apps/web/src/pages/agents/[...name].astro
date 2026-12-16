@@ -221,14 +221,16 @@ const sess = a?.sessions ?? null;
 const sessions = sess?.sessions ?? [];
 const compact = sess?.compact ?? { state: "none" as const, since: null, session: null };
 const live = sess?.live;
-const canAct = sess !== null && !isSelf;
+// A retired agent's page reads as it was left: nothing on it acts, and auth would refuse it anyway.
+const retired = a?.retired ?? null;
+const canAct = sess !== null && !isSelf && retired === null;
 const runners = a?.runners ?? [];
 const owner = a?.agent.owner ?? null;
 const runnerName = (id: string) => runners.find((r) => r.id === id)?.name ?? null;
 // Its budget; with none, nothing shows. Its ledger only on the Sessions tab.
 const budget = sess?.budget ?? null;
 const limited = budget !== null && budget.budget !== null;
-const canFund = sess !== null && !isSelf;
+const canFund = sess !== null && !isSelf && retired === null;
 const ledger = limited ? (sess?.ledger ?? []) : [];
 // What it bought: its spend by the goal its sessions were set on, and what nobody said it was for.
 const spentOn = limited ? (sess?.goals ?? null) : null;
@@ -273,7 +275,9 @@ const tabs = [
   ...(sess !== null ? [{ label: "Sessions", href: sessionsPath(name), icon: "history" as const, current: tab === "sessions", count: null }] : []),
 ];
 const revoked = a?.revoked === true;
-const labels = [...(everywhere ? [{ text: "administrator" }] : []), ...(revoked ? [{ text: "Revoked", variant: "danger" as const }] : [])];
+// Revoked or retired, nothing it holds works: no credentials to manage, nothing to revoke.
+const gone = revoked || retired !== null;
+const labels = [...(everywhere ? [{ text: "administrator" }] : []), ...(retired !== null ? [{ text: "Retired" }] : revoked ? [{ text: "Revoked", variant: "danger" as const }] : [])];
 const ROLE: Record<string, string> = { read: "Reads", triage: "Triages", write: "Writes", maintain: "Maintains", admin: "Administers" };
 const ROLE_NAME: Record<string, string> = { read: "Read", triage: "Triage", write: "Write", maintain: "Maintain", admin: "Admin" };
 const creds = `${tabPath()}#credentials`;
@@ -321,12 +325,20 @@ const haltRunner = live === undefined ? null : (() => {
     {a && a.chain.some((l) => l !== agentPerson) && <><dt>Limited to</dt><dd>what {a.chain.map((l, i) => <>{i > 0 && ", "}<a href={profilePath(l)}>{l}</a></>)} can do</dd></>}
   </Fragment>
   {(sess !== null || revoked) && <SessionCard slot="aside" agent={name} compact={compact} live={live} runner={live ? runnerName(live.runner) : null} usage={sess?.usage ?? null} budget={budget} canAct={canAct} starting={sessionForm === "start"} canFund={canFund} revoked={revoked ? { restore: restoreAt } : null} halted={halt !== null} />}
-  {a?.stopped && (
+  {retired !== null && (
+    <Flash title="Retired." class="profile-flash retired-at">
+      {retired.by === null ? "It was retired" : <>{retired.by === me.name ? "You" : <a href={retired.by.includes("/") ? agentPath(retired.by) : profilePath(retired.by)}>{retired.by}</a>} retired it</>}{" "}<Time at={retired.at} />. It does nothing now, and nobody can start it again. What it did stays: its activity, its sessions and their transcripts, and its budget.
+      {retired.returned !== null && (retired.to !== null
+        ? <> The {usd(retired.returned)} it hadn't spent went back to <a href={agentPath(retired.to)}>{retired.to}</a>.</>
+        : <> It had {usd(retired.returned)} it hadn't spent, which nobody spends now.</>)}
+    </Flash>
+  )}
+  {retired === null && a?.stopped && (
     <Flash variant="attention" title="Stopped." class="profile-flash">
       Its creator left {a.stopped.org}, so {who} can do nothing there. An owner of {a.stopped.org} can adopt it to bring it back.
     </Flash>
   )}
-  {halt !== null && (
+  {retired === null && halt !== null && (
     <div class="profile-flash halt-at">
       <StopPanel short={short} halt={halt} state={compact.state} hadSession={sessions.length > 0} runner={haltRunner} viewer={me.name} canAct={canAct} here={here} asking={confirm === "again" && compact.state === "none"} />
       {canAct && confirm === "again" && compact.state === "none" && (halt.resumes !== null ? (
@@ -349,7 +361,7 @@ const haltRunner = live === undefined ? null : (() => {
       ))}
     </div>
   )}
-  {a !== null && a.pausedSince !== null && (
+  {retired === null && a !== null && a.pausedSince !== null && (
     <Flash variant="attention" title="Paused." class="profile-flash">
       Its token ended on {endDay(a.pausedSince)}. Its work is where it was{sessions.length === 0 && ", on the computer it runs on"}.
       {mayCarry && <> {carriedBy} Give it a new token instead if somebody else may have the old one.</>}
@@ -413,7 +425,7 @@ const haltRunner = live === undefined ? null : (() => {
             <Confirm id="cut-off" title={`Sign ${login} out everywhere?`} action={here} value="cut-off" confirm={`Yes, sign ${login} out`} cancel={creds}>
               This signs {login} out everywhere. {login}'s agents keep working; revoke them separately.
             </Confirm>
-          ) : confirm === "revoke" && a !== null && !isSelf && !revoked ? (
+          ) : confirm === "revoke" && a !== null && !isSelf && !gone ? (
             <Confirm id="revoke" title={revokeTitle} action={here} value="revoke" confirm={madeCount === null ? `Revoke ${short} and its agents` : madeCount === 0 ? `Revoke ${short}` : `Revoke all ${madeCount + 1}`} cancel={creds}>
               {madeCount !== null && madeCount > 0 ? <>{madeNames}. Their tokens and sessions end at once; you can restore them from <a class="nowrap" href={restoreAt ?? "/settings/agents"}>Settings › Agents</a>.</> : <>Its tokens and sessions end at once{madeCount === null ? ", and theirs" : ""}; you can restore {madeCount === null ? "them" : "it"} from <a class="nowrap" href={restoreAt ?? "/settings/agents"}>Settings › Agents</a>.</>}
             </Confirm>
@@ -422,8 +434,8 @@ const haltRunner = live === undefined ? null : (() => {
               <li>
                 <div>
                   <p class="pf-cred-h">Tokens</p>
-                  <p class="pf-cred-d">{revoked ? <>Revoked: nothing {who} holds works. {restoreAt !== null && <>It can be restored in <a href={restoreAt}>Settings › Agents</a>.</>}</> : isSelf ? "You authenticate to git and the API with tokens." : `${who} authenticates to git and the API with tokens.`}</p>
-                  {!revoked && (tokens.length === 0 ? (
+                  <p class="pf-cred-d">{retired !== null ? <>Retired: nothing {who} held works any more.</> : revoked ? <>Revoked: nothing {who} holds works. {restoreAt !== null && <>It can be restored in <a href={restoreAt}>Settings › Agents</a>.</>}</> : isSelf ? "You authenticate to git and the API with tokens." : `${who} authenticates to git and the API with tokens.`}</p>
+                  {!gone && (tokens.length === 0 ? (
                     <p class="pf-cred-d">No live tokens.</p>
                   ) : (
                     <ul class="pf-tokens">
@@ -433,7 +445,7 @@ const haltRunner = live === undefined ? null : (() => {
                     </ul>
                   ))}
                 </div>
-                {!revoked && (a !== null || isSelf) && <Button href={manageTokens} icon="key">Manage tokens…</Button>}
+                {!gone && (a !== null || isSelf) && <Button href={manageTokens} icon="key">Manage tokens…</Button>}
               </li>
               {canCutOff && (
                 <li>
@@ -441,7 +453,7 @@ const haltRunner = live === undefined ? null : (() => {
                   <Button variant="outline-danger" href={`${here}?confirm=cut-off#credentials`}>Sign {login} out everywhere…</Button>
                 </li>
               )}
-              {a !== null && !isSelf && !revoked && (
+              {a !== null && !isSelf && !gone && (
                 <li>
                   <div><p class="pf-cred-h">Revoke {short}</p><p class="pf-cred-d">Ends its tokens and sessions, and those of the agents it made, and refuses every request from them until they're restored. Their names, grants and history stay.</p></div>
                   <Button variant="outline-danger" href={`${here}?confirm=revoke#credentials`}>Revoke {short}…</Button>

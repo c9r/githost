@@ -56,6 +56,10 @@ Only `text` is needed.
 - **`assuming`**: at most 5, one belief each, at most 300 characters each. One belief to an entry
   means each can be answered by itself, in a sentence that comes back to the agent
   ([Correcting an assumption](mcp.md#correcting-an-assumption)).
+- **`answers`**: the beliefs of the agent's earlier statuses that this one answers, or carries in
+  other words, each `{"status", "n"}` as `dropped` named it; at most 10. None of them is asked about
+  as dropped: the answer is this status's own words. A pair that names no belief of the agent's is
+  refused (422), so a typo doesn't pass as an answer.
 
 Answers 201 with the status:
 
@@ -72,7 +76,8 @@ Answers 201 with the status:
   "session_now": null,
   "agent_now": null,
   "readers": "Whoever can read maya/parcel can read it.",
-  "dropped": [{"status": 38, "n": 2, "belief": "The old gateway has no other callers: …"}]
+  "dropped": [{"status": 38, "n": 2, "belief": "The old gateway has no other callers: …"}],
+  "not_dropped": []
 }
 ```
 
@@ -84,6 +89,11 @@ Answers 201 with the status:
   same issue, and only for a belief nobody answered, so a status that names no belief doesn't ask again.
   The agent answers in its next status, in its own words, where whoever reads its statuses reads it. A
   belief found wrong that others' work rests on is said where they'll read it: a comment on the issue.
+  One the status names in `answers` isn't asked about, so rewording a belief, or answering one, asks
+  nothing more.
+- `not_dropped` is each belief named in `answers` that this status doesn't drop: it still says it in
+  the same words, someone answered it, or it's an older status's, asked about before. It's said back
+  so a mistyped pair shows; the belief meant, if it was dropped, is in `dropped`.
 - `id` is unique among one owner's agents, not across githost.
 - `session` is the [session](runners.md#start-an-agent-on-a-runner) the agent spoke in, when it used
   that session's own token. It's null for any agent githost didn't start, and never guessed.

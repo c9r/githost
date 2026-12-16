@@ -63,7 +63,8 @@ const isCurrent = isLive && read.renewedBy === null;
 // The agent's budget is the agent's: it shows on its live session only.
 const budget = read.budget;
 const state = shownState(s, budget);
-const canAct = me?.name !== name && isLive && isCurrent;
+// A retired agent's sessions are all over; nothing here acts on it.
+const canAct = me?.name !== name && isLive && isCurrent && read.agent.retiredAt === undefined;
 // The box shows to a signed-in person or agent other than this one, on the session that hears it.
 const canWrite = me !== null && canAct;
 // Just sent: said beside the box, where the redirect lands, not in the page's flash at the top.
