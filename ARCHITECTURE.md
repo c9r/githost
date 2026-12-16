@@ -154,6 +154,8 @@ So **everything that crosses between our parts is read by the old version and th
 
 The way to change one is to change the readers first, so they take both the old shape and the new. The writers change in a later release, once nothing old can still be running. Each such format has a test that a message in its old shape is still read (`crates/githostd/tests/memory-v1/` is the agents' memory's).
 
+That includes every answer one of our parts reads from another, which is the case most easily missed, since a typed client makes it look like one program. **A typed client reads a field added since the last release as absent, never as an error.** Its parse at the boundary leaves the field out (or reads it as `undefined`), and whatever builds on it answers without it. Removing or renaming a field takes two releases: the first stops reading it, the next stops sending it. The test for such a client feeds it an answer in the previous release's shape. Without this, the minutes after every deploy are minutes in which a write that landed answers a 500, and a client that retries it writes twice. That happened to MCP's `whoami` and `status` on 2026-12-16.
+
 A Durable Object class leaves in two releases, for the same reason. While a Worker on the old release binds it, Cloudflare refuses an upload of its definer without it. So the first release keeps exporting it as a stub that refuses and ends what's left (`apps/engine/src/runner-domain.ts`). Once no Worker binds it, the next release declares it `deleted` in the definer's exports.
 
 ## Running it, and finding your way

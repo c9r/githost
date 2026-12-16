@@ -15,7 +15,7 @@ import type {
 import { applyAspectMigrations } from "@githost/lib/migrate";
 import { HttpError } from "@githost/lib/http-error";
 import migration0007 from "../migrations/record/0007-parent.sql";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import * as EventsSql from "../src/events/events-sql.ts";
 import type * as Inbox from "../src/inbox/inbox.ts";
 import * as NotifyRecord from "../src/notify/notify-record.ts";
@@ -219,6 +219,49 @@ function push(
     ),
   );
 }
+
+describe("record: reading a write at once", () => {
+  it("answers past SETTLE_MS when the engine doesn't, and leaves the armed pass queued", async () => {
+    vi.useFakeTimers();
+    try {
+      const out = await withCollab(async (plain) => {
+        const asked: CodeAction[] = [];
+        const stuck: Engine.Port = {
+          ...noEngine,
+          code<T>(_g: Granted, action: CodeAction): Promise<Engine.Answer<T>> {
+            asked.push(action);
+            return new Promise<Engine.Answer<T>>(() => undefined);
+          },
+        };
+        const access = withEngine(plain, stuck);
+        push(access, ZERO, A, T0);
+        let settled = false;
+        const settling = RecordOps.settle(access, T0).then(() => {
+          settled = true;
+        });
+        await vi.advanceTimersByTimeAsync(2_900);
+        const early = settled;
+        await vi.advanceTimersByTimeAsync(200);
+        await settling;
+        return {
+          early,
+          settled,
+          asked,
+          armed: queued(access).filter((m) => m.type === "record/compute")
+            .length,
+        };
+      });
+      expect(out).toEqual({
+        early: false,
+        settled: true,
+        asked: ["record"],
+        armed: 1,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe("record: keeping the index", () => {
   it("builds first at the first push's tips, so an issue filed right after is the next pass's diff", async () => {
