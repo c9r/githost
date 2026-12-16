@@ -348,22 +348,28 @@ export async function upload(
     } else {
       const key = `${host}/${prefix}/${path}`;
       listed.push({ path, key, size });
+      // Sent before, by a run of the same backup that stopped short: the bucket may lock what's
+      // there against overwriting (restore-plan's bucket locks), and it's the same file.
+      if ((await target.head(key)) === size) return;
       await target.put(key, file);
       out.others++;
     }
     out.bytes += size;
   });
   listed.sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0));
-  await target.putJson(`${host}/${prefix}/files.json`, {
-    sha,
-    at: backup.at,
-    files: listed,
-  } satisfies FileList);
-  await target.putJson(`${host}/${prefix}/verify.json`, {
-    at: new Date().toISOString(),
-    repositories: backup.done.length,
-    problems: {},
-  });
+  // Written once: under a bucket lock, a second write of the same backup's files would be refused.
+  if ((await target.head(`${host}/${prefix}/files.json`)) === null)
+    await target.putJson(`${host}/${prefix}/files.json`, {
+      sha,
+      at: backup.at,
+      files: listed,
+    } satisfies FileList);
+  if ((await target.head(`${host}/${prefix}/verify.json`)) === null)
+    await target.putJson(`${host}/${prefix}/verify.json`, {
+      at: new Date().toISOString(),
+      repositories: backup.done.length,
+      problems: {},
+    });
 
   const entry: IndexEntry = {
     at: backup.at,

@@ -1,5 +1,5 @@
 // `node --test tests/backup/upload.test.ts`: backup-upload.ts against a bucket that speaks just
-// enough of the S3 API (HEAD, GET and PUT of an object), in memory. The layout and index.json are
+// enough of the S3 API (HEAD, GET and PUT of an object), in memory, locked as githost-backups is. The layout and index.json are
 // what a deploy's backup check reads (projects/selfhost/notebooks/restore-plan.md in the program
 // repository), so they're pinned here.
 import assert from "node:assert/strict";
@@ -60,6 +60,15 @@ async function bucket(): Promise<{
         return;
       }
       const held = objects.get(key);
+      // As githost-backups' bucket locks: what's under backups/ and packs/ can't be overwritten.
+      if (
+        req.method === "PUT" &&
+        held !== undefined &&
+        /\/(backups|packs)\//.test(key)
+      ) {
+        res.writeHead(409).end("<Code>ObjectLockedByBucketPolicy</Code>");
+        return;
+      }
       if (req.method === "PUT") {
         objects.set(key, Buffer.concat(parts));
         res.writeHead(200).end();
