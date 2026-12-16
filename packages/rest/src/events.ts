@@ -206,6 +206,8 @@ function typed(
           pull_request: about.object,
         },
       };
+    // A merge's own close: the merge's record is its one `closed` (merged: true), as on GitHub.
+    if (action === "closed" && p["merging"] === true) return null;
     if (PULL_ACTIONS.has(action))
       return { type: "PullRequestEvent", payload: { action, ...pull } };
     return null;

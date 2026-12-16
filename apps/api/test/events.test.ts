@@ -89,6 +89,55 @@ describe("GET /api/events", () => {
     expect(asked[0]?.get("repoId")).toBeNull();
   });
 
+  it("gives a merge one PullRequestEvent closed, merged: true, as GitHub does, and a plain close its own", async () => {
+    const pull = { kind: "pull", id: "5" };
+    const { w, auth } = feedWorld(
+      page([
+        event(
+          7,
+          "pulls.closed",
+          { event: "closed" },
+          { kind: "pull", id: "6" },
+          "Dropped",
+        ),
+        event(6, "pulls.merged", { commitOid: "c".repeat(40) }, pull, "Pins"),
+        // The close a merge makes (pulls-ops recordMerged): webhooks read it, the feed doesn't.
+        event(
+          5,
+          "pulls.closed",
+          { event: "closed", merging: true },
+          pull,
+          "Pins",
+        ),
+      ]),
+    );
+    const r = await call(w, "GET", "/api/events?limit=3", { auth });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const events = (
+      r.body as {
+        events: {
+          type: string;
+          payload: {
+            action: string;
+            number: number;
+            pull_request: { merged?: boolean };
+          };
+        }[];
+      }
+    ).events;
+    expect(
+      events.map((e) => [
+        e.type,
+        e.payload.action,
+        e.payload.number,
+        e.payload.pull_request.merged ?? null,
+      ]),
+    ).toEqual([
+      ["PullRequestEvent", "closed", 5, true],
+      ["PullRequestEvent", "closed", 6, null],
+    ]);
+  });
+
   it("follows one agent in one repository, waiting at most 25 s", async () => {
     const { w, asked, auth } = feedWorld(page([]));
     const r = await call(

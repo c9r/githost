@@ -917,7 +917,7 @@ function recordMerged(
     access,
     acting,
     mustIssueRow(access, number),
-    { state: "closed", stateReason: null },
+    { state: "closed", stateReason: null, merging: true },
     merged.at,
   );
   IssuesSql.update(access.context.sql, {

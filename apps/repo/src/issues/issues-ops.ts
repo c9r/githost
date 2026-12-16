@@ -412,6 +412,12 @@ interface StateChange {
   /** A commit or pull request that closed it. */
   readonly commitOid?: Repo.Oid | undefined;
   readonly pull?: number | undefined;
+  /**
+   * A pull request's close that its merge makes (recordMerged): said in the record, so the activity
+   * feeds show the merge's one PullRequestEvent `closed` (merged: true), as GitHub does, while
+   * webhooks and notifications, which read the close, stay as they are.
+   */
+  readonly merging?: true | undefined;
 }
 
 /**
@@ -484,6 +490,7 @@ function setState(
             row.isPull !== 0 ? null : (change.stateReason ?? "completed"),
           commitOid: change.commitOid ?? null,
           pull: change.pull ?? null,
+          ...(change.merging === true ? { merging: true } : {}),
         }
       : { event: "reopened" },
     row.isPull !== 0
