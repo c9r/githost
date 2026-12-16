@@ -1249,7 +1249,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/routes.ts:115",
     check:
       "You can fork into your own account or an org you own; a site admin can fork anywhere.",
-    system: "apps/repo/src/tenant/tenant-domain.ts:1383",
+    system: "apps/repo/src/tenant/tenant-domain.ts:1399",
     anchor: 'case "GET /feed/agents":',
     status: "different",
     how: "[G-fork-5] Stricter: the Tenant's mayCreate has no site-administrator path, so a site admin can't fork into someone else's namespace (403) where main allowed it. No one gains access.",
@@ -2731,7 +2731,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/runners/runner-api.ts:51",
     check: "runner calls need a `ghn_` runner credential, else 401.",
-    system: "apps/auth/src/runner/runner-ops.ts:278",
+    system: "apps/auth/src/runner/runner-ops.ts:334",
     anchor: "): Promise<Runner.Verified> {",
     status: "different",
     how: "[G-ci-60] The check is the system's (auth's verifyRunner takes only kind `n`, this version, this account), and the runner protocol isn't served yet (api's routeRunner answers 404 except the CI log route), so nothing a bad credential could reach is open. Fails closed; no agent session can run until it's wired.",
@@ -2743,7 +2743,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:4098",
     check:
       "verifyRunner: hash matches a runner row that isn't revoked; owner isn't a Bot and isn't revoked.",
-    system: "apps/auth/src/runner/runner-ops.ts:287",
+    system: "apps/auth/src/runner/runner-ops.ts:343",
     anchor: "throw badCredentials();",
     status: "same",
     how: "[G-ci-61] SYSTEM also refuses a retired owner (293).",
@@ -2803,9 +2803,8 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/accounts/account.ts:4048",
     check: "at most MAX_RUNNERS (100) per account, else 422.",
-    system: "apps/auth/src/runner/runner-ops.ts:185",
-    anchor:
-      "if (RunnerSql.countLive(context.sql, entity.accountId) >= Runner.MAX_RUNNERS)",
+    system: "apps/auth/src/runner/runner-ops.ts:226",
+    anchor: "RunnerSql.countLive(context.sql, context.entity.accountId) >=",
     status: "same",
     how: "[G-ci-66] ",
     owner: "plat-md",
@@ -5702,7 +5701,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/pulls/protection.ts:928",
     check:
       "Branch/pattern path parameter: `*rest` captures slashes, so `branches/release/*/protection` names pattern release/*.",
-    system: "apps/api/src/service.ts:995",
+    system: "apps/api/src/service.ts:1003",
     anchor: 'if (tail.length === 1 && tail[0] === "collaborators")',
     status: "different",
     how: "[G-rest-201] Stricter: the branch is one path segment, so PUT /branches/release/v1/protection gets 404 unless the client encodes `/`; a slash pattern can't be protected, read or unprotected by a client that doesn't. Fails closed.",
