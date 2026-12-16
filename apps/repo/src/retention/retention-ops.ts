@@ -29,16 +29,20 @@ type Arming = Pick<Repo.Context, "sql">;
 
 function arm(context: Arming, at: number): void {
   RetentionSql.setDue(context.sql, at);
-  QueueSql.enqueue(
+  QueueSql.ensure(
     context.sql,
     { type: "retention/step" },
     { priority: Queue.PRIORITY_BACKGROUND, scheduled: at },
   );
 }
 
-/** Something was written: a step within a day, unless one is queued. In the write's transaction. */
+/**
+ * Something was written: a step within a day, unless one is queued. A mark a day overdue is taken as
+ * lost (its step was dropped before it could clear it). In the write's transaction.
+ */
 function written(context: Arming, now: number): void {
-  if (RetentionSql.selectDue(context.sql) === null) arm(context, now + DAY_MS);
+  const due = RetentionSql.selectDue(context.sql);
+  if (due === null || due < now - DAY_MS) arm(context, now + DAY_MS);
 }
 
 /** `retention/step`: clear the mark, delete a page of each table, and queue the next. Then the warning. */

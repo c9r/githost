@@ -120,6 +120,7 @@ type CheckRow = {
   readonly logBytes: number | null;
   readonly logAt: number | null;
   readonly logGoneAt: number | null;
+  readonly annotationsAt: number | null;
   readonly annotationsGoneAt: number | null;
   readonly logParts: number;
   readonly workflowName: string | null;
@@ -135,7 +136,7 @@ const CHECK_COLUMNS =
   "c.output_title AS outputTitle, c.output_summary AS outputSummary, c.output_text AS outputText, " +
   "c.annotations AS annotations, c.annotations_dropped AS annotationsDropped, c.version AS version, " +
   "c.created_at AS createdAt, c.updated_at AS updatedAt, c.log_bytes AS logBytes, c.log_at AS logAt, " +
-  "c.annotations_gone_at AS annotationsGoneAt, " +
+  "c.annotations_at AS annotationsAt, c.annotations_gone_at AS annotationsGoneAt, " +
   "c.log_gone_at AS logGoneAt, c.log_parts AS logParts, w.name AS workflowName, r.event AS runEvent";
 
 /** A job's run and workflow, for its workflowName and runEvent (null for an app's check run). */
@@ -260,24 +261,27 @@ function logOf(
  * while they haven't, or when it has none.
  */
 function annotationsExpired(
-  r: Pick<CheckRow, "annotations" | "completedAt" | "annotationsGoneAt">,
+  r: Pick<
+    CheckRow,
+    "annotations" | "annotationsAt" | "annotationsGoneAt" | "createdAt"
+  >,
   retentionMs: number,
   now: number,
 ): number | null {
   if (r.annotations === 0) return null;
-  const expires =
-    r.completedAt === null ? Infinity : r.completedAt + retentionMs;
+  const expires = (r.annotationsAt ?? r.createdAt) + retentionMs;
   const at = Math.min(expires, r.annotationsGoneAt ?? Infinity);
   return at <= now ? at : null;
 }
 
 /** Whether check run `c`'s annotations can still be read: binds the retention's cutoff. */
 const ANNOTATIONS_KEPT =
-  "c.annotations_gone_at IS NULL AND (c.completed_at IS NULL OR c.completed_at > ?)";
+  "c.annotations_gone_at IS NULL AND COALESCE(c.annotations_at, c.created_at) > ?";
 
 /**
- * Delete expired annotations among the oldest `limit`, marking their check runs: how many went. A
- * check run that never completed counts from its last change.
+ * Delete expired annotations among the oldest `limit`, marking their check runs: how many went. One
+ * check run holds at most MAX_PER_CHECK, and the oldest stored come first, so ones that aren't due
+ * hold back those behind them for a retention at most after they last grew.
  */
 function pruneAnnotations(sql: SqlStorage, now: number, limit: number): number {
   const before = now - retentionMs(sql);
@@ -285,7 +289,7 @@ function pruneAnnotations(sql: SqlStorage, now: number, limit: number): number {
     .exec<{ id: number; checkId: number }>(
       "SELECT a.annotation_id AS id, a.check_id AS checkId FROM " +
         "(SELECT annotation_id, check_id FROM ci_annotations ORDER BY annotation_id LIMIT ?) a " +
-        "JOIN ci_checks c ON c.check_id = a.check_id WHERE COALESCE(c.completed_at, c.updated_at) <= ?",
+        "JOIN ci_checks c ON c.check_id = a.check_id WHERE COALESCE(c.annotations_at, c.created_at) <= ?",
       limit,
       before,
     )
@@ -1070,7 +1074,17 @@ function appendAnnotations(
   sql: SqlStorage,
   checkId: number,
   list: readonly Ci.AnnotationWrite[],
+  now: number,
 ): AnnotationCounts {
+  // Its earlier ones expired: these begin again, counted from what's still stored.
+  if (list.length > 0)
+    sql.exec(
+      "UPDATE ci_checks SET annotations_gone_at = NULL, annotations_dropped = 0, " +
+        "annotations = (SELECT COUNT(*) FROM ci_annotations WHERE check_id = ?) " +
+        "WHERE check_id = ? AND annotations_gone_at IS NOT NULL",
+      checkId,
+      checkId,
+    );
   const before = sql
     .exec<AnnotationCounts>(
       "SELECT annotations, annotations_dropped AS annotationsDropped FROM ci_checks WHERE check_id = ?",
@@ -1096,10 +1110,13 @@ function appendAnnotations(
     );
   return sql
     .exec<AnnotationCounts>(
-      "UPDATE ci_checks SET annotations = annotations + ?, annotations_dropped = annotations_dropped + ? " +
+      "UPDATE ci_checks SET annotations = annotations + ?, annotations_dropped = annotations_dropped + ?, " +
+        "annotations_at = CASE WHEN ? > 0 THEN ? ELSE annotations_at END " +
         "WHERE check_id = ? RETURNING annotations, annotations_dropped AS annotationsDropped",
       keep.length,
       list.length - keep.length,
+      keep.length,
+      now,
       checkId,
     )
     .one();

@@ -290,7 +290,7 @@ function createCheck(
     );
     const made = withAnnotations(
       inserted,
-      CiSql.appendAnnotations(context.sql, inserted.checkId, annotations),
+      CiSql.appendAnnotations(context.sql, inserted.checkId, annotations, now),
     );
     RecordEvent.event(
       context,
@@ -372,7 +372,7 @@ function updateCheck(
     // Appended to those it has (GitHub's), in the same transaction as the update.
     const after = withAnnotations(
       updated,
-      CiSql.appendAnnotations(context.sql, updated.checkId, annotations),
+      CiSql.appendAnnotations(context.sql, updated.checkId, annotations, now),
     );
     const completed =
       after.status === "completed" && before.status !== "completed";

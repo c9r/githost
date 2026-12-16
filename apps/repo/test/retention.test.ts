@@ -31,6 +31,31 @@ describe("the daily step", () => {
       // The next write queues it again, so a repository that grows is always looked at.
       RetentionOps.written(access.context, NOW + 2 * RetentionOps.DAY_MS);
       expect(steps(access)).toEqual([NOW + 3 * RetentionOps.DAY_MS]);
+      // A mark whose step was dropped, a day overdue, is taken as lost.
+      take(access);
+      RetentionOps.written(access.context, NOW + 4 * RetentionOps.DAY_MS);
+      expect(steps(access)).toEqual([]);
+      RetentionOps.written(access.context, NOW + 5 * RetentionOps.DAY_MS);
+      expect(steps(access)).toEqual([NOW + 6 * RetentionOps.DAY_MS]);
+    });
+  });
+
+  it("leaves one step waiting when it runs twice", async () => {
+    await withCollab(async (access) => {
+      take(access);
+      const { sql } = access.context;
+      sql.exec(
+        "INSERT INTO ci_checks (check_id, kind, suite_id, head_oid, name, status, creator_id, created_at, updated_at, annotations) " +
+          "VALUES (1, 'check', 1, 'a', 'lint', 'completed', 1, ?, ?, 1)",
+        NOW,
+        NOW,
+      );
+      sql.exec(
+        "INSERT INTO ci_annotations (check_id, path, start_line, end_line, level, message) VALUES (1, 'a', 1, 1, 'notice', 'm')",
+      );
+      await RetentionOps.step(access.context, NOW);
+      await RetentionOps.step(access.context, NOW);
+      expect(steps(access)).toEqual([NOW + RetentionOps.DAY_MS]);
     });
   });
 });

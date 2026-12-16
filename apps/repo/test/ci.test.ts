@@ -956,11 +956,21 @@ describe("ci check-run annotations", () => {
       );
     const path = "https://repo/ci/checks/" + String(old.checkId);
     const now = Date.now();
-    const completed = now - 10 * day;
     await sql((db) => {
       db.exec(
+        "UPDATE ci_checks SET annotations_at = ? WHERE check_id = ?",
+        now - 10 * day,
+        old.checkId,
+      );
+      // When the caller says it completed doesn't count, long ago or far ahead.
+      db.exec(
         "UPDATE ci_checks SET completed_at = ? WHERE check_id = ?",
-        completed,
+        now - 1000 * day,
+        recent.checkId,
+      );
+      db.exec(
+        "UPDATE ci_checks SET completed_at = ? WHERE check_id = ?",
+        now + 36_500 * day,
         old.checkId,
       );
       expect(CiSql.pruneAnnotations(db, now, 10)).toBe(0);
@@ -986,6 +996,15 @@ describe("ci check-run annotations", () => {
       annotationsExpiredAt: now,
     });
     expect((await stub.fetch(path + "/annotations")).status).toBe(410);
+    // Annotations added after that are read again, and counted alone.
+    await sql((db) =>
+      CiSql.appendAnnotations(db, old.checkId, [note("src/a.ts", 3)], now),
+    );
+    expect(await (await stub.fetch(path)).json()).toMatchObject({
+      output: { annotations: 1 },
+      annotationsExpiredAt: null,
+    });
+    expect((await stub.fetch(path + "/annotations")).status).toBe(200);
   });
 
   it("isn't read by a caller without checks:read", async () => {

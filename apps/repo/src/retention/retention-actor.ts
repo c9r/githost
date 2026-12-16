@@ -12,7 +12,7 @@ type RetentionMessage = RetentionStepMessage;
 const retentionPolicies: Queue.Policies<RetentionMessage> = {
   "retention/step": {
     kind: "may-be-dropped",
-    why: "Scheduled, a day apart. Its mark is cleared in its first transaction, and the next event queues another, so a dropped step is only a later one. Its receiver never throws.",
+    why: "Scheduled, a day apart. Its mark is cleared in its first transaction, and the next event queues another, or does once the mark is a day overdue, so a dropped step is only a later one. Run twice, it has one successor waiting.",
     // The directory's read of who to warn.
     cost: 1,
   },

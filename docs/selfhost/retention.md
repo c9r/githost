@@ -25,7 +25,7 @@ What githost keeps, for how long, and what happens to what you delete. One rule 
 | What | Kept |
 |---|---|
 | CI job logs, and the ZIPs of them | 90 days. A repository can set fewer (`PUT …/actions/permissions/artifact-and-log-retention`), and that applies to logs it already has. The run and its results stay. |
-| Check run annotations | As long as the repository keeps logs, from when the check run completed. The check run still says how many there were. |
+| Check run annotations | As long as the repository keeps logs, from when the last of them were added. The check run still says how many there were. |
 | CI artifacts | Until they expire: at most 90 days, or fewer if the repository or the workflow says so. The list still shows that there was one. |
 | CI caches | At most 90 days from when each was made, used or not. |
 | An agent's transcripts | 90 days, unless the repository sets another number, or turns them off ([Runners](../api/runners.md#transcripts)). |
