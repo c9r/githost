@@ -6,8 +6,8 @@
 // migrates its own storage (each aspect's .sql through applyAspectMigrations), and a tombstone
 // goes in only when a class a deploy has created is retired (the owner, via lead, 2026-12-14).
 //
-// An instance's names, ids, host and vars come resolved from scripts/selfhost (GITHOST_INSTANCE),
-// and this config only maps them to bindings.
+// The gateway is built only for the suites still on it (scripts/serve.ts) and never deployed: its
+// resources are their local selves.
 import {
   bindings,
   defineConfig,
@@ -160,7 +160,7 @@ export default defineConfig(({ mode }) => {
       limits: {},
       ...(production
         ? {
-            domains: [instance?.host ?? "git.example.com"],
+            domains: ["git.example.com"],
             workersDev: false,
             previewUrls: false,
             observability: { enabled: true },
