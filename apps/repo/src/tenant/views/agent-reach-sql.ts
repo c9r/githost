@@ -58,20 +58,42 @@ function setQueued(sql: SqlStorage, queued: boolean): void {
 
 /**
  * How many repositories `accountId` reaches as this home knows it: here, directly or through a
- * team, each once, and its grants at other Tenants (received_grants).
+ * team, each once, and its grants at other Tenants (received_grants). `through` is whose grants
+ * those are (itself, or the agent above it that a person made), `only` its own grant's repositories
+ * (null: every one), and for one another agent made, a repository it's shut out of doesn't count.
  */
-function countReach(sql: SqlStorage, accountId: number): number {
+function countReach(
+  sql: SqlStorage,
+  accountId: number,
+  through: number,
+  only: readonly number[] | null,
+): number {
+  const held =
+    "SELECT repo_id FROM access WHERE account_id = ?1 " +
+    "UNION SELECT g.repo_id FROM team_members AS m " +
+    "JOIN team_grants AS g ON g.team_id = m.team_id WHERE m.account_id = ?1 " +
+    "UNION SELECT repo_id FROM received_grants WHERE account_id = ?1";
   return sql
     .exec<{ readonly n: number }>(
-      "SELECT (SELECT COUNT(*) FROM (SELECT repo_id FROM access WHERE account_id = ? " +
-        "UNION SELECT g.repo_id FROM team_members AS m " +
-        "JOIN team_grants AS g ON g.team_id = m.team_id WHERE m.account_id = ?)) + " +
-        "(SELECT COUNT(*) FROM received_grants WHERE account_id = ?) AS n",
-      accountId,
-      accountId,
-      accountId,
+      "SELECT COUNT(*) AS n FROM (" +
+        held +
+        ") AS h WHERE (?2 IS NULL OR h.repo_id IN (SELECT value FROM json_each(?2))) " +
+        "AND NOT EXISTS (SELECT 1 FROM shut_out so WHERE so.repo_id = h.repo_id AND so.account_id = ?3)",
+      through,
+      only === null ? null : JSON.stringify(only),
+      through === accountId ? null : accountId,
     )
     .one().n;
+}
+
+/** Mark the agents below `ids` that agents made: what those reach, they do. */
+function markBelow(sql: SqlStorage, ids: readonly number[]): void {
+  if (ids.length === 0) return;
+  sql.exec(
+    "INSERT OR IGNORE INTO agent_reach_marks (account_id) SELECT account_id FROM made_agents " +
+      "WHERE anchor_id IN (SELECT value FROM json_each(?))",
+    JSON.stringify(ids),
+  );
 }
 
 export {
@@ -79,6 +101,7 @@ export {
   clearMarks,
   countReach,
   markAgain as mark,
+  markBelow,
   selectMarks,
   selectQueued,
   setQueued,

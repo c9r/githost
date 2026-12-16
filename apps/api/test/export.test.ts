@@ -80,6 +80,64 @@ describe("export", () => {
     expect(w.sent.filter((s) => s.to === "repo-service")).toEqual([]);
   });
 
+  it("says who has access, in pages: a site administrator's on S(api, admin), anyone else's on their own seal", async () => {
+    for (const [who, claim] of [
+      ["admin", { iss: "api", purpose: "admin", acting: "for" }],
+      ["person", { iss: "api", purpose: "reach", acting: "on" }],
+    ] as const) {
+      const w = fakeWorld();
+      const auth = "Bearer " + w.accounts[who].token;
+      const at = `/api/repos/acceptance%2Fpin/export/${ID}`;
+      const get = async (path: string) =>
+        await call(w, "GET", at + path, { auth });
+      expect(await get("/collaborators?after=0")).toMatchObject({
+        status: 200,
+        body: {
+          collaborators: [
+            {
+              login: "mona/scout",
+              role: "write",
+              refs: ["refs/heads/bot/**"],
+              paths: ["docs"],
+            },
+          ],
+          unnamed: [9999],
+          next: 9999,
+        },
+      });
+      expect((await get("/collaborators?after=9999")).body).toEqual({
+        collaborators: [
+          { login: "mona", role: "admin", refs: null, paths: null },
+        ],
+        unnamed: [],
+        next: null,
+      });
+      expect((await get("/teams")).body).toEqual({
+        teams: [{ slug: "core", role: "write" }],
+        next: 3,
+      });
+      expect((await get("/teams?after=3")).body).toEqual({
+        teams: [{ slug: "docs", role: "read" }],
+        next: null,
+      });
+      const asked = w.sent.filter((s) => s.to === "tenant");
+      expect(asked).toHaveLength(4);
+      for (const s of asked) expect(await claimAt(s, "repo")).toEqual(claim);
+      expect((await get("/teams?after=x")).status).toBe(400);
+    }
+    const w = fakeWorld();
+    expect(
+      (
+        await call(
+          w,
+          "GET",
+          `/api/repos/acceptance%2Fpin/export/${ID}/collaborators`,
+        )
+      ).status,
+    ).toBe(401);
+    expect(w.sent.filter((s) => s.to === "tenant")).toEqual([]);
+  });
+
   it("takes a site administrator's export and restore on S(api, admin) acting for them, and anyone else's on their own seal", async () => {
     const w = fakeWorld();
     const admin = "Bearer " + w.accounts.admin.token;

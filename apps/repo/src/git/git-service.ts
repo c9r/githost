@@ -20,6 +20,7 @@ import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import { repoByName } from "@githost/directory/read";
 import { reads } from "@githost/directory/d1";
 import type { ReadableStream } from "@cloudflare/workers-types";
+import { whileStopped } from "../while-stopped.ts";
 import type { Env } from "../cloudflare.ts";
 import type { EnginePort } from "../packs/engine-port.ts";
 import { readFrame } from "../packs/frame.ts";
@@ -262,6 +263,7 @@ async function postReceive(
       scopes: s.scopes,
       hooksRule: s.hooksRule,
       admin: s.admin,
+      countsAs: s.countsAs,
       outcome:
         engineAnswer === STALLED
           ? { kind: "stalled", error: PUSH_STALLED }
@@ -510,7 +512,11 @@ async function gitClaim(
     env.PRINCIPAL_PUBLIC_KEYS,
     env.SERVICE_PUBLIC_KEYS,
   );
-  const opened = await getAuthClaims(request, { keys, self: "repo" });
+  const opened = await getAuthClaims(request, {
+    keys,
+    self: "repo",
+    whileStopped,
+  });
   const claims = requireService(opened, push ? GIT_PUSH : GIT_FETCH);
   return claims.acting.kind === "anonymous";
 }

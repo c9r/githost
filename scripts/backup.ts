@@ -225,50 +225,40 @@ export interface Grants {
   teams: { slug: string; role: string }[];
 }
 
-/** GitHub's team `permission` back to the role it names. */
-const TEAM_ROLE: Readonly<Record<string, string>> = {
-  pull: "read",
-  triage: "triage",
-  push: "write",
-  maintain: "maintain",
-  admin: "admin",
-};
-
-/** The repository's direct grants (people and agents) and its teams' grants, from GitHub's reads. */
-async function exportGrants(c: Client, full: string): Promise<Grants> {
-  const at = v3Path(ownerAndName(full));
+/**
+ * The repository's direct grants (people and agents) and its teams', as they stand, from the export's
+ * own reads: a site administrator holds no role on the repository, so the ordinary lists answer 404.
+ */
+async function exportGrants(
+  c: Client,
+  api: string,
+  id: string,
+): Promise<Grants> {
   const grants: Grants = { collaborators: [], teams: [] };
-  for await (const page of pages<{
-    login: string;
-    ref_patterns: string[] | null;
-    paths: string[] | null;
-    sources: { kind: string; role_name: string }[];
-  }>(c, `${at}/collaborators?affiliation=direct&per_page=100`))
-    for (const p of page) {
-      // The direct grant's own role: a team's or the org's isn't this grant's to restore.
-      const direct = p.sources.find((x) => x.kind === "direct");
-      if (direct !== undefined)
-        grants.collaborators.push({
-          login: p.login,
-          role: direct.role_name,
-          refs: p.ref_patterns,
-          paths: p.paths,
-        });
-    }
-  for await (const page of pages<{ slug: string; permission: string }>(
-    c,
-    `${at}/teams?per_page=100`,
-  ))
-    for (const t of page) {
-      const role = TEAM_ROLE[t.permission];
-      if (role === undefined)
-        throw new Error(
-          `${full}: team ${t.slug}'s permission ${t.permission} isn't one this tool knows`,
-        );
-      grants.teams.push({ slug: t.slug, role });
-    }
+  const at = `${api}/export/${id}`;
+  for (let after: number | null = 0; after !== null;) {
+    const page: Pick<Grants, "collaborators"> & {
+      unnamed: number[];
+      next: number | null;
+    } = await c.json("GET", `${at}/collaborators?after=${after}`);
+    grants.collaborators.push(...page.collaborators);
+    for (const account of page.unnamed)
+      log(
+        `backup: ${api}: a grant to account ${account}, which has no name here, isn't in the backup`,
+      );
+    after = page.next;
+  }
+  for (let after: number | null = 0; after !== null;) {
+    const page: Pick<Grants, "teams"> & { next: number | null } = await c.json(
+      "GET",
+      `${at}/teams?after=${after}`,
+    );
+    grants.teams.push(...page.teams);
+    after = page.next;
+  }
   return grants;
 }
+
 /**
  * Where an object of the export lies in the directory: its path without the storage key, one
  * directory per segment and the object a file named "@" and its last segment. Storage allows a key
@@ -368,7 +358,7 @@ export async function exportRepo(
     const grantsFile = join(dir, "grants.json");
     writeFileSync(
       grantsFile,
-      JSON.stringify(await exportGrants(c, full), null, 2) + "\n",
+      JSON.stringify(await exportGrants(c, api, m.id), null, 2) + "\n",
     );
     contents.grants = { sha256: await sha256File(grantsFile) };
   } finally {
@@ -448,6 +438,36 @@ export async function verifyExport(dir: string): Promise<string[]> {
   return problems;
 }
 
+/**
+ * An empty repository made as GitHub makes one: the caller's own, or an organization's it may create
+ * in. Nobody makes one in another person's namespace but an administrator (restoreRepo).
+ */
+async function makeOwn(
+  c: Client,
+  owner: string,
+  name: string,
+  full: string,
+): Promise<void> {
+  const me = await c.json<{ login: string }>("GET", "/api/v3/user");
+  const mine = me.login.toLowerCase() === owner.toLowerCase();
+  await c
+    .json(
+      "POST",
+      mine
+        ? "/api/v3/user/repos"
+        : `/api/v3/orgs/${encodeURIComponent(owner)}/repos`,
+      { body: { name } },
+    )
+    .catch((e: unknown) => {
+      throw new Error(
+        `${full} can't be made by ${me.login}: ${e instanceof Error ? e.message : String(e)}` +
+          (mine
+            ? ""
+            : `. A repository is made by its owner, or in an organization by its members; if ${owner} is a person, they restore it themselves.`),
+      );
+    });
+}
+
 /** Restore the export in `dir` into `full` (made if it doesn't exist; it must be empty). */
 export async function restoreRepo(c: Client, dir: string, full: string) {
   const problems = await verifyExport(dir);
@@ -469,26 +489,19 @@ export async function restoreRepo(c: Client, dir: string, full: string) {
   });
   await exists.arrayBuffer();
   if (exists.status === 404) {
-    // Made empty, as GitHub makes one: the caller's own, or an organization's it may create in.
-    // Nobody makes a repository in another person's namespace; that person restores their own.
-    const me = await c.json<{ login: string }>("GET", "/api/v3/user");
-    const mine = me.login.toLowerCase() === owner.toLowerCase();
-    await c
-      .json(
-        "POST",
-        mine
-          ? "/api/v3/user/repos"
-          : `/api/v3/orgs/${encodeURIComponent(owner)}/repos`,
-        { body: { name } },
-      )
-      .catch((e: unknown) => {
-        throw new Error(
-          `${full} can't be made by ${me.login}: ${e instanceof Error ? e.message : String(e)}` +
-            (mine
-              ? ""
-              : `. A repository is made by its owner, or in an organization by its members; if ${owner} is a person, they restore it themselves.`),
-        );
+    const admin = await c.req("GET", "/api/admin/repos?limit=1", {
+      ok: [200, 403],
+    });
+    await admin.arrayBuffer();
+    if (admin.status === 200) {
+      // An administrator makes it under any owner. 422: it exists, unseen by one with no role there,
+      // and the restore refuses it unless it's empty.
+      const made = await c.req("POST", "/api/admin/repos", {
+        body: { owner, name },
+        ok: [201, 422],
       });
+      await made.arrayBuffer();
+    } else await makeOwn(c, owner, name, full);
   }
   const { id } = await c.json<{ id: string }>("POST", `${api}/restore`, {
     body: { manifest: m },

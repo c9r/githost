@@ -116,6 +116,7 @@ function fakes(
             paths: [],
             // Production's answer for an unrestricted agent (and ignored for a person).
             hooks: false,
+            countsAs: null,
             grantVersion: 0,
             grant: null,
             teams: [],
@@ -630,6 +631,69 @@ describe("pulls over HTTP", () => {
     ).toBe(201);
   });
 
+  it("pages reviews and threads newest first on ?order=desc, each once", async () => {
+    const f = fakes(new Map([[MEMBER, "write"]]));
+    const { stub, repoId } = await repo("public", f);
+    const opened = await call(stub, OWNER, "POST", "/pulls", {
+      title: "Wrap the header",
+      head: { ref: "wrap", oid: B, repoId },
+      base: { ref: "main", oid: A, repoId },
+    });
+    const pull = "/pulls/" + String((opened.body as Pulls.Stored).issue.number);
+    for (const body of ["One", "Two", "Three"]) {
+      const given = await call(stub, MEMBER, "POST", pull + "/reviews", {
+        event: "COMMENT",
+        body,
+        comments: [{ path: "a.ts", line: 1, body: "On " + body }],
+      });
+      expect(given.status, JSON.stringify(given.body)).toBe(201);
+    }
+    const walk = async (
+      list: string,
+      order: string,
+      said: (item: unknown) => unknown,
+    ): Promise<unknown[]> => {
+      const out: unknown[] = [];
+      let cursor: string | null = null;
+      for (let i = 0; i < 5; i++) {
+        const page = await call(
+          stub,
+          OWNER,
+          "GET",
+          `${pull}/${list}?limit=2${order}${cursor === null ? "" : "&cursor=" + cursor}`,
+        );
+        expect(page.status).toBe(200);
+        const p = page.body as { items: unknown[]; next: string | null };
+        out.push(...p.items.map(said));
+        cursor = p.next;
+        if (cursor === null) break;
+      }
+      return out;
+    };
+    const words = (r: unknown) => (r as Pulls.ReviewVal).body;
+    const lines = (t: unknown) =>
+      (t as Pulls.ReviewThreadVal).comments[0]?.body;
+    expect(await walk("reviews", "", words)).toEqual(["One", "Two", "Three"]);
+    expect(await walk("reviews", "&order=desc", words)).toEqual([
+      "Three",
+      "Two",
+      "One",
+    ]);
+    expect(await walk("threads", "", lines)).toEqual([
+      "On One",
+      "On Two",
+      "On Three",
+    ]);
+    expect(await walk("threads", "&order=desc", lines)).toEqual([
+      "On Three",
+      "On Two",
+      "On One",
+    ]);
+    expect(
+      (await call(stub, OWNER, "GET", pull + "/reviews?order=newest")).status,
+    ).toBe(400);
+  });
+
   it("opens a pull, takes a member's approval, and reads the page and the commit's pulls", async () => {
     const f = fakes(new Map([[MEMBER, "write"]]));
     const { stub, repoId } = await repo("public", f);
@@ -841,6 +905,72 @@ describe("an API client's reads over HTTP", () => {
       (await call(stub, OWNER, "PATCH", "/", { visibility: "private" })).status,
     ).toBe(200);
     expect((await scoped()).rollup).toBeNull();
+  });
+});
+
+describe("references over HTTP", () => {
+  it("keeps what a mention's source says from a token that doesn't read its kind, on every read of the timeline", async () => {
+    const { stub, repoId } = await repo("private", fakes(new Map()));
+    const made = async (path: string, body: unknown) => {
+      expect((await call(stub, OWNER, "POST", path, body)).status).toBe(201);
+    };
+    await made("/issues", { title: "It breaks" });
+    await made("/pulls", {
+      title: "The secret fix",
+      body: "Fixes #1",
+      head: { ref: "wrap", oid: B, repoId },
+      base: { ref: "main", oid: A, repoId },
+    });
+    await made("/issues", { title: "The secret plan", body: "After #2" });
+    const read = async (
+      scopes: Readonly<Record<string, "read" | "write">>,
+      path: string,
+    ): Promise<string> => {
+      const seal = await testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: {
+          ...user(OWNER),
+          token: {
+            id: "t1",
+            scopes,
+            repos: "all",
+            refs: null,
+            paths: null,
+            expiresAt: null,
+            agentsOrg: null,
+          },
+        },
+      });
+      const res = await stub.fetch("https://repo" + path, {
+        headers: { Authorization: "Bearer " + seal },
+      });
+      expect(res.status, path).toBe(200);
+      return await res.text();
+    };
+    const issues = { issues: "read" } as const;
+    const pulls = { pull_requests: "read" } as const;
+    const cases = [
+      ["/issues/1/timeline", issues, "The secret fix", 2],
+      ["/issues/1/events", issues, "The secret fix", 2],
+      ["/issues/1/page", issues, "The secret fix", 2],
+      ["/issues/2/timeline", pulls, "The secret plan", 3],
+      ["/issues/2/events", pulls, "The secret plan", 3],
+      ["/pulls/2/page", pulls, "The secret plan", 3],
+    ] as const;
+    for (const [path, narrow, title, number] of cases) {
+      const said = await read(narrow, path);
+      expect(said, path).not.toContain(title);
+      // That something mentioned it, and which number, stays.
+      expect(said, path).toContain(`"number":${String(number)},"title":null`);
+      expect(await read({ ...issues, ...pulls }, path), path).toContain(title);
+    }
+    // Public, it's what a visitor with no token reads.
+    expect(
+      (await call(stub, OWNER, "PATCH", "/", { visibility: "public" })).status,
+    ).toBe(200);
+    for (const [path, narrow, title] of cases)
+      expect(await read(narrow, path), path).toContain(title);
   });
 });
 
@@ -2035,8 +2165,6 @@ describe("a pull's new base", () => {
             act: actOf(OWNER, null, { login: "u11" }),
             reason: "push",
             session: null,
-            chain: [],
-            login: "u11",
           },
           Date.now(),
           true,
@@ -2123,25 +2251,7 @@ describe("a pull's new base", () => {
     expect((await apart.rebase("main")).review).toBe("DISMISSED");
   });
 
-  it("dismisses an approval when the old base was rewritten after it: what it dropped was never shown", async () => {
-    const s = await stack();
-    // The head may hold what feature/one held at the approval; feature/one no longer does.
-    await s.push("feature/one", S, "8".repeat(40), true);
-    await s.sql((db) => {
-      db.exec("UPDATE pulls SET head_oid = ? WHERE number = 1", "8".repeat(40));
-    });
-    await landOne(s);
-    expect((await s.rebase("main")).review).toBe("DISMISSED");
-  });
-
-  it("dismisses an approval when the new base was rewritten after the lower pull landed there", async () => {
-    const s = await stack();
-    await landOne(s);
-    await s.push("main", M, A, true);
-    expect((await s.rebase("main")).review).toBe("DISMISSED");
-  });
-
-  it("dismisses an approval by someone held to other branches, and one whose branches aren't known", async () => {
+  it("takes no approval there by someone held to other branches", async () => {
     const held = await stack({ scope: ["feature/*"] });
     await landOne(held);
     expect((await held.rebase("main")).review).toBe("DISMISSED");

@@ -363,6 +363,10 @@ const field = (body: unknown, name: string): unknown =>
     ? Reflect.get(body, name)
     : undefined;
 
+/** A token of an agent since revoked, and what auth says to it. */
+export const REVOKED_TOKEN = "ghp_of-a-revoked-agent";
+export const REVOKED_MESSAGE = "This agent was revoked at 2026-12-15T22:40:04Z";
+
 /** auth's `POST /service/credentials/verify`: S(api, verify), the credential in the body. */
 async function fakeVerify(
   s: Sent,
@@ -372,6 +376,11 @@ async function fakeVerify(
   if (isAnswer(opened)) return opened;
   const credential = field(s.body, "credential");
   const aud = field(s.body, "aud");
+  if (credential === REVOKED_TOKEN)
+    return {
+      status: 401,
+      body: { type: "agent-revoked", message: REVOKED_MESSAGE },
+    };
   const account = accounts.find((a) => a.token === credential);
   if (account === undefined || !isIssuers(aud))
     return {
@@ -1183,6 +1192,12 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
             old: "0".repeat(40),
             new: "c".repeat(40),
           }),
+          // As the feed answers one whose commits were taken back, to who can't write.
+          event(4, 2, "refs.pushed", {
+            ref: "refs/heads/main",
+            old: null,
+            new: null,
+          }),
           event(3, 3, "pulls.opened", {}, { kind: "pull", id: "5" }, "Pins"),
           event(2, 4, "pulls.thread_resolved", { pull: 5 }),
           event(1, 100, "issues.opened", {}, { kind: "issue", id: "1" }, "Old"),
@@ -1565,7 +1580,11 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       status: 201,
       body: { repoId: 501, name: field(s.body, "name"), owner: { id: 1 } },
     };
-  const opened = await claimsOr(s, "repo", ACCEPTANCE);
+  // The acceptance administrator's, or a site administrator's for a restore.
+  const restoring = await claimsOr(s, "repo", EXPORT_ADMIN);
+  const opened = isAnswer(restoring)
+    ? await claimsOr(s, "repo", ACCEPTANCE)
+    : restoring;
   if (isAnswer(opened)) return opened;
   const name = field(s.body, "name");
   if (name === "taken")
@@ -1788,6 +1807,34 @@ async function fakeTenant(
       };
     return { status: 204, body: null };
   }
+  // A repository's direct grants for its export: scout and one the directory doesn't name, then mona.
+  const direct = /^\/reach\/repos\/\d+\/grants(\?.*)?$/.exec(s.path);
+  if (s.method === "GET" && direct !== null)
+    return new URLSearchParams(direct[1] ?? "").get("after") === "9999"
+      ? {
+          status: 200,
+          body: {
+            grants: [
+              { accountId: 101, role: "admin", refs: null, paths: null },
+            ],
+            next: null,
+          },
+        }
+      : {
+          status: 200,
+          body: {
+            grants: [
+              {
+                accountId: SCOUT_ID,
+                role: "write",
+                refs: ["refs/heads/bot/**"],
+                paths: ["docs"],
+              },
+              { accountId: 9999, role: "read", refs: null, paths: null },
+            ],
+            next: 9999,
+          },
+        };
   // A repository's teams, two to the page: core (write), then docs (read).
   const teams = /^\/reach\/repos\/\d+\/teams(\?.*)?$/.exec(s.path);
   if (s.method === "GET" && teams !== null) {
@@ -2285,6 +2332,23 @@ async function fakeRepo(
           },
         ],
         next: "6",
+      },
+    };
+  if (s.method === "GET" && path === "/refs/kept/removed")
+    return {
+      status: 200,
+      body: {
+        items: [
+          {
+            id: 3,
+            ref: "refs/heads/topic",
+            replacedAt: 0,
+            removed: 1,
+            by: { accountId: 101, ownerId: null },
+            at: 60_000,
+          },
+        ],
+        next: null,
       },
     };
   if (s.method === "DELETE" && /^\/refs\/kept(\/\d+)?$/.test(path))
@@ -3145,6 +3209,41 @@ function fakeIssues(s: Sent): Answer | undefined {
         items: [
           { kind: "comment", comment },
           { kind: "event", event },
+          // Mentioned by a pull request here, then by an issue in another repository.
+          ...[501, 900].map((repoId, i) => ({
+            kind: "event",
+            event: {
+              ...event,
+              eventId: 8 + i,
+              data: {
+                event: "cross-referenced",
+                sourceRepoId: repoId,
+                sourceNumber: 4,
+              },
+              source: {
+                repoId,
+                number: 4,
+                title: "Fix it",
+                isPull: i === 0,
+                state: i === 0 ? "closed" : null,
+                draft: null,
+                mergedAt: i === 0 ? 1_700_000_000_000 : null,
+              },
+            },
+          })),
+          {
+            kind: "event",
+            event: {
+              ...event,
+              eventId: 10,
+              data: {
+                event: "closed",
+                stateReason: "completed",
+                commitOid: "c".repeat(40),
+                pull: 4,
+              },
+            },
+          },
         ],
         next: null,
       },
@@ -3496,6 +3595,8 @@ interface FakeOptions {
   readonly repo?: ((s: Sent) => Answer | undefined) | undefined;
   /** The acceptance org's one-member and one-team reads (fakeOrgReach) answer first (org-reads.test). */
   readonly orgReads?: boolean | undefined;
+  /** A test's own RepoService answers, asked before the shared ones (undefined: not this test's). */
+  readonly service?: ((s: Sent) => Answer | undefined) | undefined;
   /** A test's own Inbox answers (undefined: the Inbox answers 404, as one never made). */
   readonly inbox?: ((s: Sent) => Answer | undefined) | undefined;
   /** A test's own Account answers, asked before the shared ones (undefined: not this test's). */
@@ -3625,7 +3726,12 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
     accounts,
     bindings: {
       AuthService: fakeStub("auth", "", sent, (s) => fakeAuth(s, known)),
-      RepoService: fakeStub("repo-service", "", sent, fakeRepoService),
+      RepoService: fakeStub(
+        "repo-service",
+        "",
+        sent,
+        async (s) => options.service?.(s) ?? (await fakeRepoService(s)),
+      ),
       AccountDomain: {
         getByName: (name: string) =>
           fakeStub(

@@ -16,7 +16,7 @@ const agentsPolicies: Queue.Policies<AgentsMessage> = {
   "agents/member-left": {
     kind: "must-not-be-lost",
     why: "Queued with the leaving's row: nothing else ends the tokens a departed member made for the organization's agents. MemberLeft keeps the cursor; the receiver never throws, and queues its own successor while agents are left.",
-    cost: AgentsLeftOps.MEMBER_LEFT_PAGE,
+    cost: AgentsLeftOps.MEMBER_LEFT_COST,
   },
 };
 

@@ -83,6 +83,8 @@ interface IssueActingFacts {
   readonly chain?: readonly Repo.AccountId[] | undefined;
   /** can()'s `pushes`: false when a token, job or grant lacks contents:write; absent is unknown. */
   readonly pushes?: boolean | undefined;
+  /** can()'s `countsAs`: whom a required review counts the caller as; null, itself. */
+  readonly countsAs: Reach.CountsAs | null;
   /**
    * can()'s `refs`: the pattern lists that hold the caller to some branches, [] for any. Null where
    * no can() answered (a ref write's author): they give no verdict.
@@ -422,7 +424,6 @@ type IssueEventData =
       readonly holder: Repo.AccountId;
       readonly from: Repo.AccountId | null;
       readonly outcome: "approved" | "feedback" | null;
-      readonly note: string | null;
     }
   | {
       /** A prior version was restored from the history (undo). */
