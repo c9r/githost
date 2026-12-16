@@ -967,11 +967,12 @@ function parseChange(v: unknown): GrantChange | string {
       CHANGE_FIELDS.join(", ") +
       " are"
     );
-  const add = b["add_permissions"] ?? {};
+  const add: unknown = b["add_permissions"] ?? {};
   if (typeof add !== "object" || add === null || Array.isArray(add))
     return 'change.add_permissions is {"contents": "write", …}';
   const addPermissions: Record<string, "read" | "write"> = {};
-  for (const [k, level] of Object.entries(add)) {
+  const levels: [string, unknown][] = Object.entries(add);
+  for (const [k, level] of levels) {
     if (level !== "read" && level !== "write")
       return "change.add_permissions." + k + " is read or write";
     addPermissions[k] = level;
