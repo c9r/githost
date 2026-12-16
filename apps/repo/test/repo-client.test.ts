@@ -52,6 +52,10 @@ const CASES: readonly Case[] = [
     call: (a) => RepoClient.edit(a, R, F.aReaderMayNotEdit.body),
   },
   {
+    f: F.anAgentsHomeAsksWhatItHolds,
+    call: (a) => RepoClient.agentWork(a, R, ACCOUNTS.agent),
+  },
+  {
     f: F.theOwnerDeletes,
     call: (a) => RepoClient.remove(a, WORLD_REPOS.deleted),
   },

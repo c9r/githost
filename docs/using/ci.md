@@ -175,8 +175,9 @@ even by YAML 1.1 tools that make it `true`.
 - **issues** and **issue_comment**: `types` (every one by default). `issue_comment` covers pull
   requests' conversations too, as on GitHub. `github.event` is the body GitHub's webhook has.
 - **Other GitHub events** (`release`, `workflow_run`, `pull_request_target`, `workflow_call`, ...)
-  are accepted so existing files parse, and don't start anything yet. An unknown event name is an
-  error.
+  are accepted so existing files parse, and don't start anything yet. Nor do `pull_request`'s other
+  types (`labeled`, `closed`, ...). The workflow's page under **Actions** names the ones its file asks
+  for, and says when they're all it asks for, so nothing starts it. An unknown event name is an error.
 
 #### Schedules and issues
 
@@ -201,7 +202,8 @@ listening once it's on the default branch.
   activity. A new fork's scheduled workflows start turned off too.
 - **Issues kept as files don't start `issues` or `issue_comment` workflows yet.** In a repository with a
   `.githost/` directory that's every issue, however it's opened. A change to one that's pushed with git
-  runs `on: push` workflows as any push does; one made on the page or through the API starts nothing.
+  runs `on: push` workflows as any push does; one made on the page or through the API starts nothing. There
+  the Actions page and `unsupported_events` name `issues` and `issue_comment` as starting nothing.
 
 To turn a workflow off or on: `PUT …/actions/workflows/<file>/disable` and `/enable`. While it's
 off nothing starts it, pushes included.
@@ -468,6 +470,10 @@ unless the step sets it itself or points `GH_HOST` elsewhere. A token given insi
   GitHub, nor `.githost/register.ts`, the hooks that judge pushes: not with a push, a commit through the API, or a merge. Merging a branch whose workflow
   changes are already on the default branch is fine, and so is a new tag or branch at any commit
   that was already a branch's tip here.
+- **When an agent's push, merge or other act started the run**, it changes nothing once that agent is stopped
+  or revoked: `403` `agent-stopped`, while the run goes on and still reads. Starting the agent again
+  doesn't give it back; someone who may write here re-runs the run. A retired agent's finished work goes
+  on: what it started before it was retired keeps its token's access, unless it's revoked after.
 - A pull request from a fork gets it **read-only**, whatever `permissions:` asks (see [Secrets](#secrets)).
 - Within those permissions it opens, edits and labels issues and pull requests, comments, requests reviews,
   makes releases and their assets, commits files, reports checks and statuses, and re-runs or
@@ -482,6 +488,10 @@ unless the step sets it itself or points `GH_HOST` elsewhere. A token given insi
   `pull-requests: write` to workflows that people or agents without that trust can run or edit.
 - It works only while the job runs: refused once the job completes, is cancelled, or a newer
   attempt starts, and after 24 hours in any case. It is masked in every log byte.
+- **In a run an agent started, it stops writing when the agent is stopped**, revoked or retired: the
+  job goes on and can still read, and a write is refused with `agent-stopped`. Starting the agent
+  again doesn't bring it back for that run. Re-run it, and the new attempt writes for whoever
+  re-ran it. GitHub has nothing like this.
 - Use it as `Authorization: Bearer <token>`, or with git over HTTP as Basic with any user name
   (`x-access-token`).
 - Its `/api/v3` and `/api/graphql` calls from workflow steps are rate limited **per job, 1,000 an
