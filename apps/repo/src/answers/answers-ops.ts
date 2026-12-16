@@ -7,7 +7,7 @@
 // asked to look, and what's kept is only what was really done: told, or not there to be told; replied,
 // or not yet.
 import type { SqlStorage } from "@cloudflare/workers-types";
-import { decisionSlug } from "@githost/lib/decision-page";
+import { decisionSlug } from "@githost/lib/record-page";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
