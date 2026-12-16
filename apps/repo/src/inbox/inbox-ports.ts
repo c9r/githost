@@ -2,12 +2,16 @@
 // (githost-wake, consumed in auth), and the Tenant reads, through plat-git's tenant-client with
 // service claims repo mints. Tests give fakes instead (inbox-context.ts).
 import type { Env } from "../cloudflare.ts";
+import { reads } from "@githost/directory/d1";
+import { messageSender, standIns } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { mintRepoSeal } from "../repo/mint.ts";
 import { noGrant } from "../tenant/reach/reach-grant.ts";
 import * as TenantClient from "../tenant/tenant-client.ts";
 import type * as Tenant from "../tenant/tenant.ts";
+import * as InboxClient from "./inbox-client.ts";
 import type * as Ctx from "./inbox-context.ts";
+import type * as Inbox from "./inbox.ts";
 import { sendWebPush } from "./push/webpush.ts";
 
 /** repo's service claim for one Tenant route (`authorize`, or `members`), for `forId` (or a signed-out caller). */
@@ -27,6 +31,15 @@ async function tenantAccess(
   return { TenantDomain: env.TenantDomain, token };
 }
 
+/** repo's claim for another Inbox's forwarded routes. */
+async function forwardAccess(env: Env): Promise<Inbox.DomainAccess> {
+  const token = await mintRepoSeal(env.SERVICE_KEYS, {
+    sub: { kind: "service", purpose: "forward", anonymous: true },
+    rid: crypto.randomUUID(),
+  });
+  return { InboxDomain: env.InboxDomain, token };
+}
+
 function inboxPortsFromEnv(env: Env): Ctx.Ports {
   return {
     now: () => Date.now(),
@@ -36,6 +49,29 @@ function inboxPortsFromEnv(env: Env): Ctx.Ports {
     wake: {
       async send(message) {
         await env.WakeQueue.send(message);
+      },
+    },
+    heir: {
+      async of(accountId) {
+        const found = await standIns(reads(env.directory), [accountId]);
+        return found.get(accountId) ?? null;
+      },
+      async sender(accountId) {
+        return messageSender(reads(env.directory), accountId);
+      },
+      async deliver(accountId, body) {
+        await InboxClient.forwardDeliveries(
+          await forwardAccess(env),
+          { accountId },
+          body,
+        );
+      },
+      async message(accountId, body) {
+        return InboxClient.forwardMessage(
+          await forwardAccess(env),
+          { accountId },
+          body,
+        );
       },
     },
     tenant: {
@@ -60,6 +96,12 @@ function inboxPortsFromEnv(env: Env): Ctx.Ports {
           ref,
           body,
         );
+      },
+      async together(tenantId, accounts) {
+        const ref: Tenant.Ref = { tenantId };
+        return TenantClient.together(await tenantAccess(env, ref, null), ref, {
+          accounts,
+        });
       },
       async standing(orgId, personId) {
         const ref: Tenant.Ref = { tenantId: orgId };

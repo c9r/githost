@@ -55,8 +55,8 @@ each in one call, with `totalCount` from one more call only when the page isn't 
 `deleteIssueComment`, `addLabelsToLabelable`, `removeLabelsFromLabelable` (a read and one write,
 however many labels) and `replaceActorsForAssignable` (logins, an agent's as `owner/name`, in one
 directory read); `reopenPullRequest`, `convertPullRequestToDraft`, `markPullRequestReadyForReview`;
-`updatePullRequest` (a `baseRefName` other than the pull's own is refused: changing the base isn't
-supported yet); and `requestReviewsByLogin` (`union: false` replaces the requested set; a
+`updatePullRequest` (a new `baseRefName` changes the base, with
+[what that does to approvals](pulls.md)); and `requestReviewsByLogin` (`union: false` replaces the requested set; a
 `teamSlugs` entry that is an agent's `owner/name` requests that agent, as gh sends one, and teams
 aren't served). `Labelable` and `Assignable` are unions here (GitHub's are interfaces): select their
 fields with `... on Issue` or `... on PullRequest`.

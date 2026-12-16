@@ -163,14 +163,13 @@ function tenantPort(env: Env): Tenant.Port {
       );
       return answer.teams;
     },
-    async expandTeams(orgId, slugs, actorId) {
+    async expandTeams(orgId, slugs, actorId, after) {
       const ref = { tenantId: orgId };
-      const answer = await TenantClient.expandTeams(
+      return TenantClient.expandTeams(
         await tenantAccess(env, ref, "teams"),
         ref,
-        { slugs, actorId },
+        { slugs, actorId, after },
       );
-      return answer.teams;
     },
     async owns(orgId, accountId) {
       const ref = { tenantId: orgId };
@@ -239,7 +238,8 @@ function directoryPort(env: Env): Directory.Port {
         DirectoryRead.reads(env.directory),
         [
           DirectoryRead.accountsByLoginsQuery(logins),
-          DirectoryRead.agentsByLoginsQuery(agents),
+          // A file that names a retired agent tells who stands in for it: its Inbox passes it on.
+          DirectoryRead.agentsByLoginsQuery(agents, "retired-too"),
           DirectoryRead.accountsByIdsQuery([ownerId]),
         ],
       );

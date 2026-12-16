@@ -31,6 +31,7 @@ import { publicOrigin, wwwAuthenticate } from "../metadata/metadata.ts";
 import * as SessionClient from "../session/session-client.ts";
 import * as Session from "../session/session.ts";
 import { ALL_TOOLS, describe, toolsFor } from "../tools/tools.ts";
+import type { ToolResult } from "../tools/tool.ts";
 import {
   badArguments,
   failed,
@@ -58,6 +59,7 @@ import {
   type RpcId,
   type RpcRequest,
 } from "./transport.ts";
+import { leftOutNotice } from "@githost/rest/bodies";
 import { gitIdentity } from "@githost/lib/git-identity";
 
 /** The header a 2025 client sends its session id back in. */
@@ -347,6 +349,27 @@ function toolContext(call: McpCall, tool: Tool): ToolContext {
   };
 }
 
+/** A write's answer, with whom its texts name and don't tell (bodies.ts leftOutNotice). */
+function sayingLeftOut(
+  result: ToolResult,
+  args: Readonly<Record<string, unknown>>,
+): ToolResult {
+  const { repo, markdown, body, comments } = args;
+  if (result.isError === true || typeof repo !== "string") return result;
+  const lines: readonly unknown[] = Array.isArray(comments) ? comments : [];
+  const texts = [
+    markdown,
+    body,
+    ...lines.map((c): unknown =>
+      isRecord(c) ? (c["body"] ?? c["markdown"]) : undefined,
+    ),
+  ].flatMap((t) => (typeof t === "string" ? [t] : []));
+  const said = leftOutNotice(texts, repo);
+  return said === undefined
+    ? result
+    : { ...result, content: [...result.content, { type: "text", text: said }] };
+}
+
 /**
  * @route POST /mcp tools/call
  */
@@ -370,7 +393,10 @@ async function callTool(call: McpCall): Promise<Response> {
   );
   if (typeof args === "string") return ok(call, { ...badArguments(args) });
   try {
-    return ok(call, { ...(await tool.handler(args, toolContext(call, tool))) });
+    const result = await tool.handler(args, toolContext(call, tool));
+    return ok(call, {
+      ...(tool.tells === true ? sayingLeftOut(result, args) : result),
+    });
   } catch (error) {
     if (error instanceof Reverified)
       return error.outcome.kind === "refused"

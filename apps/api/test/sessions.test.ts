@@ -193,6 +193,23 @@ describe("REST v3 agent sessions", () => {
     });
   });
 
+  it("says how fast the agent is spending, and since when its money is low", async () => {
+    const w = fakeWorld({ account: agentAccount });
+    const r = await call(w, "GET", "/api/v3/users/mona/scout/budget", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({
+      pace: { usd_per_hour: 2, usd_last_day: 9.5 },
+      low_since: "2023-11-14T22:13:20Z",
+    });
+    // $3.50 left at $9.50 a day is a little under nine hours.
+    const out: unknown = Reflect.get(Object(r.body), "runs_out_at");
+    const hours = (Date.parse(String(out)) - Date.now()) / 3_600_000;
+    expect(hours).toBeGreaterThan(8.7);
+    expect(hours).toBeLessThan(8.9);
+  });
+
   it("gives the agent's use by day and model, its tokens by what they cost", async () => {
     const w = fakeWorld({ account: agentAccount });
     const r = await call(w, "GET", "/api/v3/users/mona/scout/usage?days=7", {
