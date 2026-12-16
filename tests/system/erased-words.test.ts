@@ -18,7 +18,7 @@ import {
   claimIdp,
   signInByLink,
 } from "../signin/claim.ts";
-import { countSubrequests } from "./subrequests.ts";
+import { alarmsQuiet, countSubrequests } from "./subrequests.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
 const CODE = randomBytes(32).toString("base64url");
@@ -50,33 +50,13 @@ void describe("words taken back, as a stranger reads", () => {
   /** The pull request's head. */
   let head = "";
 
-  /**
-   * Wait until the Repo's alarms have been still for a moment, or ten seconds: the trace can count an
-   * alarm's calls against a request that overlaps it (subrequests.ts WAIVERS), and the last case
-   * holds each request to its bound.
-   */
-  async function quiet(): Promise<void> {
-    const end = Date.now() + 10_000;
-    while (Date.now() < end) {
-      const { invocations } = await countSubrequests(base);
-      const since = Date.now() - 500;
-      if (
-        !invocations.some(
-          (i) => i.name === "alarm" && (i.end === null || i.end > since),
-        )
-      )
-        return;
-      await new Promise((r) => setTimeout(r, 200));
-    }
-  }
-
   async function did(
     credential: string,
     method: string,
     path: string,
     body?: unknown,
   ): Promise<unknown> {
-    if (method !== "GET") await quiet();
+    if (method !== "GET") await alarmsQuiet(base);
     const res = await fetch(base + path, {
       method,
       redirect: "manual",
@@ -148,7 +128,7 @@ void describe("words taken back, as a stranger reads", () => {
   ): Promise<string[]> {
     const end = Date.now() + 10_000;
     for (;;) {
-      await quiet();
+      await alarmsQuiet(base);
       const now = await found(pull, issue, feedOnly);
       if (JSON.stringify(now) === JSON.stringify(want) || Date.now() > end)
         return now;
