@@ -1470,7 +1470,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1169",
       check:
         "Sign-in link writes (POST/DELETE /api/admin/signin/links) refuse fine-grained tokens (the global account-level write refusal) besides needing a site admin.",
-      system: "apps/api/src/admin/admin-ops.ts:101",
+      system: "apps/api/src/admin/admin-ops.ts:109",
       anchor: "retryAfter: who.retryAfter,",
       status: "different",
       how: "Stricter: making a link also needs a session the administrator signed in to, so no token makes one, full or fine-grained. Taking one back still takes their full token.",
