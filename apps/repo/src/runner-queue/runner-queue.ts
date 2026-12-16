@@ -200,6 +200,8 @@ interface AckAnswer {
 /** `PUT /sessions/:id/state`. */
 interface StateBody {
   readonly state: "running" | "asleep";
+  /** Asleep because its last turn failed for good, and how. Absent: it finished what it was doing. */
+  readonly why?: string | undefined;
 }
 
 /** `GET /sessions/:id/agent`: the agent whose session it is (ended ones too, while kept). */

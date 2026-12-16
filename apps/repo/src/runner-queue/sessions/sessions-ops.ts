@@ -77,11 +77,15 @@ function moveSession(
   return SessionsSql.view(after);
 }
 
-/** `PUT /sessions/:id/state`: only a live session sleeps or wakes. 404 for an unknown session. */
+/**
+ * `PUT /sessions/:id/state`: only a live session sleeps or wakes. 404 for an unknown session. One
+ * asleep because its last turn failed says why, as a wake that couldn't start does, and isn't woken
+ * for it: what failed for good would fail again.
+ */
 function sessionState(
   context: Ctx.Context,
   id: string,
-  state: "running" | "asleep",
+  { state, why }: RunnerQueue.StateBody,
   now: number,
 ): {
   readonly found: boolean;
@@ -93,7 +97,16 @@ function sessionState(
     return { found: true, moved: undefined };
   // It finished what it was doing: whatever cut it off before is over.
   if (state === "asleep" && s.cuts > 0) SessionsSql.setCuts(context.sql, id, 0);
-  return { found: true, moved: moveSession(context, id, state, now) };
+  return {
+    found: true,
+    moved: moveSession(
+      context,
+      id,
+      state,
+      now,
+      state === "asleep" && why !== undefined ? { why: "failed: " + why } : {},
+    ),
+  };
 }
 
 /**

@@ -13,6 +13,9 @@
 //   githostd that's stuck: a container is billed by the second whatever it does.
 // - one that has run for `maxMs` is stopped the same way, working or not, so that nothing stuck spends
 //   for ever. Its session is asleep then, and a message wakes it.
+// - the same check says since when its agent has been revoked, retired or out of budget, and one past
+//   its time is stopped whatever is running in it: a command that never ends, or something that keeps
+//   the session busy, would hold it up otherwise. Nothing inside can put this off.
 // - when it's gone, githost is told its runner runs nothing, so a session that was running there is
 //   asleep, and a wake starts it again. Unless this asked it to stop, githost is told how it stopped
 //   (`cut`): a session still running then was cut off in the middle, and githost wakes it. Told by the alarm if telling fails, or if this object wasn't in
@@ -30,6 +33,12 @@ const CHECK_MS = 60_000;
 const IDLE_CHECKS = 5;
 /** Checks after that before it's ended: githostd tries its last save for up to eight minutes. */
 const STOP_CHECKS = 10;
+/** The same for a revoked agent's, which has nothing to finish. */
+const REVOKED_STOP_CHECKS = 2;
+/** How long a command still running has once the agent's budget is spent: most builds and deploys. */
+const SPENT_MS = 30 * 60_000;
+/** How long githostd has to keep a retired agent's work. */
+const RETIRED_MS = 10 * 60_000;
 /** When telling githost of an end failed, the next try. */
 const TELL_AGAIN_MS = 30_000;
 /** The container outlives this object's absence from memory this long: several checks. */
@@ -84,6 +93,35 @@ interface LifePorts {
 type LifeBooted =
   | { readonly kind: "up"; readonly failed: string | null }
   | { readonly kind: "refused" | "retry"; readonly message: string };
+
+/** What a check hears from githost of the agent. */
+interface LifeView {
+  readonly busy: boolean;
+  /** Since when, ms; null when it isn't. */
+  readonly revokedAt: number | null;
+  readonly retiredAt: number | null;
+  readonly spentAt: number | null;
+}
+
+const NO_WORK: LifeView = {
+  busy: false,
+  revokedAt: null,
+  retiredAt: null,
+  spentAt: null,
+};
+
+/**
+ * Why a container started at `at` should be stopped now, whatever it's doing. Counted from its start
+ * when that's later: one started since is there for a stop or a retire, and has to have time for it.
+ */
+function overdue(view: LifeView, at: number, now: number): string | undefined {
+  const past = (since: number | null, ms: number): boolean =>
+    since !== null && now - Math.max(since, at) >= ms;
+  if (past(view.revokedAt, 0)) return "revoked";
+  if (past(view.retiredAt, RETIRED_MS)) return "retired";
+  if (past(view.spentAt, SPENT_MS)) return "budget-spent";
+  return undefined;
+}
 
 const textOf = (error: unknown): string =>
   (error instanceof Error ? error.message : String(error)).slice(0, 200);
@@ -209,6 +247,14 @@ class ContainerLife {
     ports.forget();
     let heard = false;
     try {
+      // Cut off, its session is woken to go on; not one whose agent shouldn't be running.
+      const view =
+        record.stopping === null ? await this.#view(record.of) : NO_WORK;
+      const cut =
+        record.stopping === null &&
+        view.revokedAt === null &&
+        view.retiredAt === null &&
+        view.spentAt === null;
       const response = await AgentGithost.callAs(
         ports.githost,
         record.of,
@@ -217,7 +263,7 @@ class ContainerLife {
         {
           sessions: [],
           folders: [],
-          ...(record.stopping === null ? { cut: how } : {}),
+          ...(cut ? { cut: how } : {}),
         },
       );
       await response.body?.cancel();
@@ -247,13 +293,23 @@ class ContainerLife {
       await this.#tellEnd(record, STOPPED);
       return;
     }
-    const busy = await this.#hasWork(record.of);
+    const view = await this.#view(record.of).catch((error: unknown) => {
+      // Nothing is stopped on a guess.
+      console.error("container check", record.of.agentId, error);
+      return { ...NO_WORK, busy: true };
+    });
     const now = ports.read();
     if (now === undefined || now.start !== record.start || !now.up) return;
-    const idle = busy ? 0 : now.idle + 1;
-    const over = ports.now() - now.at >= ports.maxMs;
+    const idle = view.busy ? 0 : now.idle + 1;
+    const why =
+      overdue(view, now.at, ports.now()) ??
+      (ports.now() - now.at >= ports.maxMs
+        ? "ran-its-longest"
+        : idle >= IDLE_CHECKS
+          ? "idle"
+          : undefined);
     // Once asked to stop it isn't asked again, nor let off: githostd is on its way out.
-    const ask = now.stopping === null && (over || idle >= IDLE_CHECKS);
+    const ask = now.stopping === null && why !== undefined;
     const stopping = ask ? 0 : now.stopping === null ? null : now.stopping + 1;
     ports.write({ ...now, idle, stopping });
     await ports.alarmAt(ports.now() + CHECK_MS);
@@ -263,48 +319,55 @@ class ContainerLife {
         JSON.stringify({
           event: "container-stop",
           agent: now.of.agentId,
-          why: over ? "ran-its-longest" : "idle",
+          why,
         }),
       );
       ports.container.signal(SIGTERM);
-    } else if (stopping !== null && stopping >= STOP_CHECKS)
+    } else if (
+      stopping !== null &&
+      stopping >= (view.revokedAt === null ? STOP_CHECKS : REVOKED_STOP_CHECKS)
+    )
       await ports.container.destroy();
   }
 
   /**
-   * Whether the runner has a job open or a session up. A githost that doesn't answer counts as work:
-   * nothing is stopped on a guess. A runner that's refused has none.
+   * Whether the runner has a job open or a session up, and how its agent stands. A runner that's
+   * refused has no work. Throws when githost doesn't answer.
    */
-  async #hasWork(of: AgentGithost.Of): Promise<boolean> {
-    try {
-      const response = await AgentGithost.callAs(
-        this.#ports.githost,
-        of,
-        "GET",
-        "/api/runner",
-      );
-      if (response.status === 401) {
-        await response.body?.cancel();
-        return false;
-      }
-      if (!response.ok) {
-        await response.body?.cancel();
-        return true;
-      }
-      const view: unknown = await response.json();
-      const jobs: unknown = Reflect.get(Object(view), "open_jobs");
-      const sessions: unknown = Reflect.get(Object(view), "sessions");
-      return (
+  async #view(of: AgentGithost.Of): Promise<LifeView> {
+    const response = await AgentGithost.callAs(
+      this.#ports.githost,
+      of,
+      "GET",
+      "/api/runner",
+    );
+    if (response.status === 401) {
+      await response.body?.cancel();
+      return NO_WORK;
+    }
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error("githost answered " + String(response.status));
+    }
+    const view: unknown = await response.json();
+    const jobs: unknown = Reflect.get(Object(view), "open_jobs");
+    const sessions: unknown = Reflect.get(Object(view), "sessions");
+    const standing: unknown = Reflect.get(Object(view), "standing");
+    const since = (name: string): number | null => {
+      const at: unknown = Reflect.get(Object(standing), name);
+      return typeof at === "number" ? at : null;
+    };
+    return {
+      busy:
         jobs !== 0 ||
         !Array.isArray(sessions) ||
         sessions.some(
           (s: unknown) => Reflect.get(Object(s), "state") !== "asleep",
-        )
-      );
-    } catch (error) {
-      console.error("container check", of.agentId, error);
-      return true;
-    }
+        ),
+      revokedAt: since("revoked_at"),
+      retiredAt: since("retired_at"),
+      spentAt: since("spent_at"),
+    };
   }
 }
 
@@ -314,6 +377,9 @@ export {
   ContainerLife,
   IDLE_CHECKS,
   INACTIVE_MS,
+  RETIRED_MS,
+  REVOKED_STOP_CHECKS,
+  SPENT_MS,
   STOP_CHECKS,
   TELL_AGAIN_MS,
 };

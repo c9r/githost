@@ -338,6 +338,7 @@ describe("the runner protocol's calls", () => {
             name: "box",
             kind: "local",
             capacity: 2,
+            agentId: null,
           },
           sessions: [],
           openJobs: 0,
@@ -350,6 +351,61 @@ describe("the runner protocol's calls", () => {
       mcp_url: "http://mcp.localhost:7800/mcp",
       open_jobs: 0,
     });
+  });
+
+  it("says how a container's agent stands, asked at the agent with the runner's seal", async () => {
+    const standing = { revokedAt: null, retiredAt: null, spentAt: 5 };
+    const w = fakeWorld({
+      account: account((s) =>
+        s.path === "/session/standing"
+          ? { status: 200, body: standing }
+          : undefined,
+      ),
+      runnerQueue: () => ({
+        status: 200,
+        body: {
+          runner: {
+            runnerId: RUNNER,
+            ownerId: OWNER,
+            ownerType: "User",
+            name: "ann",
+            kind: "container",
+            capacity: 1,
+            agentId: 2 ** 40 + 5,
+          },
+          sessions: [],
+          openJobs: 0,
+        },
+      }),
+    });
+    const r = await call(w, "GET", "/api/runner", { auth: AUTH });
+    expect(r.body).toMatchObject({
+      standing: { revoked_at: null, retired_at: null, spent_at: 5 },
+    });
+    expect(past(w.sent).at(-1)).toEqual([
+      "account",
+      "GET",
+      "/session/standing",
+      "Bearer " + SEAL,
+    ]);
+  });
+
+  it("passes on why a session sleeps, and not why one runs", async () => {
+    const w = fakeWorld({
+      account: account(),
+      runnerQueue: () => ({ status: 204, body: null }),
+    });
+    for (const state of ["asleep", "running"])
+      await call(w, "POST", "/api/runner/sessions/s-1/state", {
+        auth: AUTH,
+        body: { state, why: "API Error: 400" },
+      });
+    expect(
+      w.sent.filter((s) => s.to === "runner-queue").map((s) => s.body),
+    ).toEqual([
+      { state: "asleep", why: "API Error: 400" },
+      { state: "running" },
+    ]);
   });
 
   it("answers 404 for a path or method the protocol doesn't serve", async () => {

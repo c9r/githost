@@ -663,6 +663,26 @@ describe("stopping", () => {
   });
 });
 
+describe("how an agent stands", () => {
+  it("says since when it's been revoked or spent, to its owner's runner only", async () => {
+    await world();
+    const ask = async (token: string) =>
+      await call(AGENT, token, "GET", "/session/standing", null);
+    const mine = await runnerSeal("r1", "person");
+    expect((await ask(mine)).body).toEqual({
+      revokedAt: null,
+      retiredAt: null,
+      spentAt: null,
+    });
+    await inAccount(AGENT, (c) => {
+      c.sql.exec("UPDATE Account SET revokedAt = 7");
+    });
+    expect((await ask(mine)).body).toMatchObject({ revokedAt: 7 });
+    expect((await ask(await seal("person"))).status).toBe(403);
+    expect((await ask(await runnerSeal("r1", "org"))).status).toBe(404);
+  });
+});
+
 describe("a stop that never finishes", () => {
   it("keeps the session's tokens an hour from when it began stopping; a stop past that ends it", async () => {
     await world();

@@ -305,11 +305,24 @@ function ack(
 
 /**
  * The jobs waiting to be taken fail with `why`, as the runner's own answer would: nothing will come
- * for them (boot-actor.ts). At most 20 a call.
+ * for them (boot-actor.ts). At most 20 a call. `nothingRuns`: the container isn't up, so a stop is done
+ * already. A retire isn't: nobody kept its work.
  */
-function failWaiting(context: Ctx.Context, why: string, now: number): void {
+function failWaiting(
+  context: Ctx.Context,
+  why: string,
+  nothingRuns: boolean,
+  now: number,
+): void {
   for (const job of JobsSql.selectTakeable(context.sql, now))
-    finish(context, job, { ok: false, error: why }, now);
+    finish(
+      context,
+      job,
+      nothingRuns && job.kind === "stop"
+        ? { ok: true }
+        : { ok: false, error: why },
+      now,
+    );
 }
 
 export { ack, enqueue, failWaiting, take };

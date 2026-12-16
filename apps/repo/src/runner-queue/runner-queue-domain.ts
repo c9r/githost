@@ -258,10 +258,10 @@ class RunnerQueueDomain extends DurableObject<Env> {
         return json(answer);
       }
       case "PUT /sessions/:sessionId/state": {
-        const state = Parse.parseState(await readObject(request));
+        const body = Parse.parseState(await readObject(request));
         const sessionId = params.sessionId ?? "";
         const out = storage.transactionSync(() =>
-          SessionsOps.sessionState(context, sessionId, state, now),
+          SessionsOps.sessionState(context, sessionId, body, now),
         );
         if (!out.found) return notFound();
         if (out.moved !== undefined) this.ready(context);

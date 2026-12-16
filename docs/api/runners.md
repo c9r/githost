@@ -52,6 +52,10 @@ Anthropic bills you for what your agents use. An organization's owners give its 
   save, told what happened. After three times in a row it stays asleep, and the next message wakes it.
 - **It runs a day at most at a stretch.** Then it's stopped like an idle one, and the next message
   wakes the agent.
+- **It ends when its agent shouldn't be running,** whatever is running in it. 30 minutes after the agent's
+  [budget](#budgets) is spent, githost stops it, and adding to the budget in that time lets it go on. A
+  revoked agent's is stopped within about a minute, and ended a few minutes later if it hasn't gone. A
+  retired agent's has 10 minutes to keep its work.
 - **Its transcript is the agent's own account.** Code in the container can call what the runner calls,
   for that agent only, so it could write there something that didn't happen. What the agent did on
   githost is in githost's own record.
@@ -262,15 +266,15 @@ A runner calls `/api/runner/…` with `Authorization: Bearer <its credential>`. 
 against the caller's address, as an anonymous request does; past 60 a minute, the address is told
 429 until the minute is over.
 
-| Request                                                                   | Answer                                                                                                                                  |
-| ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/runner`                                                         | The runner as githost has it: id, name, kind, capacity, owner, its sessions not ended, `open_jobs`, how many jobs wait or are held, and `mcp_url`, where its sessions find githost's MCP: a host of its own, so never work it out from the API's. |
-| `POST /api/runner/jobs/take` `{"wait": s}`                                | `{"job": …}`, leased for two minutes, or `{"job": null}` after waiting up to `wait` seconds (≤ 50) for one.                             |
-| `POST /api/runner/jobs/<id>/ack` `{"ok", …}`                              | `{"job": {"id", "kind", "state"}}`: the job done. A repeated ack changes nothing.                                                       |
-| `POST /api/runner/sessions/<id>/state` `{"state"}`                        | The session went to sleep (`asleep`) or is running again (`running`).                                                                   |
-| `POST /api/runner/report` `{"sessions", "folders", "disk_free"}`          | `{"stop", "unknown"}`: the reconcile, below.                                                                                            |
-| `POST /api/runner/sessions/<id>/token`                                    | `{"token", "expires_at"}`: the session's token for the next hour, [below](#session-tokens).                                             |
-| `PUT /api/runner/sessions/<id>/transcript?offset=N[&final=1]` (raw bytes) | `{"bytes", "final"}`: an append to the session's transcript, [below](#transcripts).                                                     |
+| Request                                                                   | Answer                                                                                                                                                                                                                                                                                                                                         |
+| ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/runner`                                                         | The runner as githost has it: id, name, kind, capacity, owner, its sessions not ended, `open_jobs`, how many jobs wait or are held, for a container `standing`, since when its agent has been revoked, retired or out of budget, and `mcp_url`, where its sessions find githost's MCP: a host of its own, so never work it out from the API's. |
+| `POST /api/runner/jobs/take` `{"wait": s}`                                | `{"job": …}`, leased for two minutes, or `{"job": null}` after waiting up to `wait` seconds (≤ 50) for one.                                                                                                                                                                                                                                    |
+| `POST /api/runner/jobs/<id>/ack` `{"ok", …}`                              | `{"job": {"id", "kind", "state"}}`: the job done. A repeated ack changes nothing.                                                                                                                                                                                                                                                              |
+| `POST /api/runner/sessions/<id>/state` `{"state", "why"?}`                | The session went to sleep (`asleep`), with `why` when its last turn failed for good, or is running again (`running`).                                                                                                                                                                                                                          |
+| `POST /api/runner/report` `{"sessions", "folders", "disk_free"}`          | `{"stop", "unknown"}`: the reconcile, below.                                                                                                                                                                                                                                                                                                   |
+| `POST /api/runner/sessions/<id>/token`                                    | `{"token", "expires_at"}`: the session's token for the next hour, [below](#session-tokens).                                                                                                                                                                                                                                                    |
+| `PUT /api/runner/sessions/<id>/transcript?offset=N[&final=1]` (raw bytes) | `{"bytes", "final"}`: an append to the session's transcript, [below](#transcripts).                                                                                                                                                                                                                                                            |
 
 **Jobs.** A job is `{id, kind, agent: {login, name?, email?}, session, ends?, resumes?,
 native_id?, goal?, message?, repos?, lease_until}`. Its `kind` is one of:

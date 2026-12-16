@@ -228,6 +228,14 @@ type SessionToken =
   | { readonly token: string; readonly expiresAt: number }
   | { readonly refused: "no-session" | "ended" };
 
+/** GET /session/standing's answer, to its owner's runner: since when the agent shouldn't be running, each null if it may. */
+interface SessionStanding {
+  readonly revokedAt: number | null;
+  readonly retiredAt: number | null;
+  /** Its budget ran out, and hasn't been added to since. */
+  readonly spentAt: number | null;
+}
+
 /** POST /session/moved: the queue message, as the consumer passes it on. */
 type SessionMovedBody = Inbound.SessionMovedMessage;
 
@@ -762,6 +770,7 @@ export type {
   SessionUsage,
   SessionDoing as Doing,
   SessionToken as Token,
+  SessionStanding as Standing,
   SessionMovedBody as MovedBody,
   SessionWakeCheckBody as WakeCheckBody,
   SessionWakeCheck as WakeCheck,

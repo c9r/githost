@@ -690,6 +690,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "session",
+    method: "GET",
+    path: "/session/standing",
+    accepts: [runner],
+    subrequests: 0,
+    summary:
+      "Since when the agent has been revoked, retired or out of budget, for its owner's runner.",
+  },
+  {
+    aspect: "session",
     method: "POST",
     path: "/session/moved",
     accepts: [service(["auth"], "runner-queue/moved")],

@@ -104,6 +104,11 @@ async function getToken(
   );
 }
 
+/** GET /session/standing. */
+function getStanding(access: Account.ContextAccess): Response {
+  return AccountOps.json(SessionOps.standingOf(access));
+}
+
 /** POST /session/moved: the githost-session-moved message, as its consumer passes it on. */
 async function postMoved(
   access: Account.ContextAccess,
@@ -157,6 +162,7 @@ export {
   getList,
   getReach,
   getSession,
+  getStanding,
   getToken,
   postHeard,
   postMoved,

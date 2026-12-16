@@ -1033,6 +1033,38 @@ describe("a container runner", () => {
     expect(await takeAs()).toMatchObject({ kind: "stop", session: "c-1" });
   });
 
+  it("takes a stop as done when the engine won't run a container for it", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await later(0);
+    const job = await takeAs();
+    await ok(CN, "POST", "/jobs/" + idOf(job) + "/ack", seal, {
+      ok: true,
+      native_id: "n",
+    });
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, {
+      state: "asleep",
+      why: "API Error: 400",
+    });
+    f.booted = { kind: "refused", error: "This agent is revoked" };
+    await ok(CN, "POST", "/jobs", session("session"), {
+      ...firstJob("c-1"),
+      spec: {
+        kind: "stop",
+        agent: { login: "ann", name: "ann", email: "ann@x.test" },
+        session: "c-1",
+      },
+    });
+    await later(0);
+    await later(0);
+    expect(f.sent.map((m) => [m.state, m.why])).toEqual([
+      ["running", null],
+      // Its last turn failed for good: it says so, and nothing wakes it.
+      ["asleep", "failed: API Error: 400"],
+      ["ended", "stopped"],
+    ]);
+  });
+
   it("never boots for a start stopped before its container took it", async () => {
     const f = await fresh(CN);
     await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));

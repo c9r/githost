@@ -23,6 +23,7 @@ import {
   type JobSpec,
   type KeptWork,
   type Report,
+  type StateBody,
 } from "./runner-queue.ts";
 
 const isJobKind = (v: unknown): v is JobKind =>
@@ -268,9 +269,9 @@ function parseResult(body: Json): JobResult {
   };
 }
 
-function parseState(body: Json): "running" | "asleep" {
+function parseState(body: Json): StateBody {
   return body.state === "running" || body.state === "asleep"
-    ? body.state
+    ? { state: body.state, why: cutStr(body, "why", MAX_WHY) }
     : contract("state must be running or asleep");
 }
 

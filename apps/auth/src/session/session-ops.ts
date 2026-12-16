@@ -1347,6 +1347,27 @@ async function sessionToken(
 }
 
 /**
+ * GET /session/standing: whether the agent should still be running, for a runner of its owner's. The
+ * engine asks of a container's agent each minute and ends the container itself, since nothing inside
+ * one can be relied on to stop. Its own rows: a revoke reaches each agent below at its own object.
+ */
+function standingOf(access: Account.ContextAccess): Session.Standing {
+  const { caller, context } = access;
+  const agent = context.entity;
+  if (
+    caller.kind !== "claims" ||
+    caller.opened.claims.kind !== "runner" ||
+    agent.type !== "Bot" ||
+    caller.opened.claims.owner !== agent.ownerId
+  )
+    throw notFound();
+  return {
+    revokedAt: agent.revokedAt,
+    retiredAt: agent.retiredAt,
+  };
+}
+
+/**
  * POST /session/moved: a runner moved the session (the githost-session-moved consumer, auth
  * `runner-queue/moved` for this agent). Applied when its seq is past the last applied, by the runner
  * the session is on; anything else changes nothing. A move to asleep tells the agent's Inbox (1),
@@ -1709,6 +1730,7 @@ export {
   sessionMoved,
   reachOf,
   sessionToken,
+  standingOf,
   setGoal,
   setRole,
   startSession,
