@@ -143,7 +143,7 @@ differently, and what it refuses.
 
 githost's planner (`crates/workflow`) reads a commit's workflow files and works out their jobs. The
 repository keeps the runs and starts each job when its turn comes, and each job is run by a runner
-(`crates/runner`) in a container of its own. Both are Rust. [The gateway's side](#the-gateways-side-runs-checks-logs-api)
+(`crates/runner`) in a container of its own. Both are Rust. [Runs, checks, logs and the API](#runs-checks-logs-and-the-api)
 says what the repository does.
 
 <!-- The section below is the runner's (crates/runner/src/workflow). -->
@@ -370,7 +370,7 @@ there without a toolchain, and Docker starts when a job first uses it.
 | `include-hidden-files` | Default `false`: files and directories starting with `.` are left out. |
 
 Outputs: `artifact-id`, `artifact-url`, `artifact-digest` (`sha256:<hex>` of the zip). The
-zip is sent to the gateway in parts of up to 64 MiB; an artifact is at most 4 GiB (no zip64)
+zip is sent to githost in parts of up to 64 MiB; an artifact is at most 4 GiB (no zip64)
 and 65,000 files. Unix file modes are kept.
 
 **actions/download-artifact** (any version) fetches artifacts of the same run, typically one a
@@ -652,9 +652,7 @@ from the same release as the instance it serves; an older one can't run the new 
 - `pull_request_target` is allowed for the whole repository, not by workflow file, and has no
   `allow-unsafe-pr-checkout`: its jobs never check out a fork's commits.
 
-<!-- The section below is the gateway's (apps/gateway/src/ci/). -->
-
-## The gateway's side: runs, checks, logs, API
+## Runs, checks, logs and the API
 
 API reference: [Actions API](../api/ci.md); for agents: [Quickstart for agents](../start/agent.md).
 

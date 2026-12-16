@@ -38,7 +38,7 @@ catalog:
   'esbuild': '0.28.2'
   'graphql': '17.1.0'
   'jsdom': '^31.3.0'
-  # serve runs both Workers' Build Output in one Miniflare (scripts/serve.ts): the version wrangler and cf use.
+  # serve:system runs every Worker's Build Output in one Miniflare (scripts/serve-system.ts): the version wrangler and cf use.
   'miniflare': '5.20261208.1'
   'mermaid': '^12.4.1'
   'oxfmt': '0.82.0'
