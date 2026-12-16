@@ -34,6 +34,7 @@ import * as ForksSql from "../src/forks/forks-sql.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
+import * as RecordSql from "../src/record/record-sql.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import { allows, type Answer as CanAnswer } from "../src/repo/can.ts";
 import { pathGate } from "../src/repo/path-gate.ts";
@@ -209,6 +210,7 @@ async function world(): Promise<World> {
         settle: () => Promise.resolve(),
         deliver: (_t, b) =>
           Promise.resolve({ acked: b.events.at(-1)?.seq ?? 0, refused: [] }),
+        audit: () => Promise.resolve(),
         unlist: () => Promise.resolve(),
         usage: () =>
           Promise.resolve({
@@ -5320,6 +5322,44 @@ describe("the default branch's events", () => {
     expect((await nextRuns(w))[0]?.next).toBe("2031-03-06T04:00:00.000Z");
     await drain(w, at("2031-03-06T04:00:00Z"));
     expect(await made(w)).toHaveLength(1);
+  });
+
+  it("says which workflows nothing starts, as the default branch's files stand", async () => {
+    const release = ".github/workflows/release.yml";
+    const w = await withFiles([{ path: release, content: "on: release" }]);
+    const of = () =>
+      withAccess(w, (a) =>
+        CiRunsSql.workflowAt(a.context.sql, a.context.entity.repoId, release),
+      );
+    await drain(w, Date.now());
+    expect(await of()).toMatchObject({
+      canStart: false,
+      unsupportedEvents: ["release"],
+    });
+    w.files = [{ path: release, content: "on: [push, release]" }];
+    await moveMain(w, B);
+    await drain(w, Date.now());
+    expect(await of()).toMatchObject({
+      canStart: true,
+      unsupportedEvents: ["release"],
+    });
+    // Gone from the branch, there's nothing to say of it.
+    w.files = [];
+    await moveMain(w, A);
+    await drain(w, Date.now());
+    expect(await of()).toMatchObject({ canStart: true, unsupportedEvents: [] });
+    // Where issues are kept as files, an issue's change starts nothing yet, and it says so.
+    w.files = [{ path: release, content: "on: [issues, push]" }];
+    await moveMain(w, B);
+    await drain(w, Date.now());
+    expect(await of()).toMatchObject({ canStart: true, unsupportedEvents: [] });
+    await withAccess(w, (a) =>
+      RecordSql.putSummary(a.context.sql, true, null, 1, Date.now()),
+    );
+    expect(await of()).toMatchObject({
+      canStart: true,
+      unsupportedEvents: ["issues"],
+    });
   });
 
   it("hides a workflow disabled after its runner started from that runner", async () => {
