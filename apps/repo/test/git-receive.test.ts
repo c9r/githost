@@ -12,6 +12,7 @@ import { listPack } from "./fixtures/packs.ts";
 import { unusedForks } from "./fixtures/forks-port.ts";
 import { env } from "cloudflare:workers";
 import type * as Inbox from "../src/inbox/inbox.ts";
+import { HttpError } from "@githost/lib/http-error";
 import type {
   DurableObjectState,
   DurableObjectStub,
