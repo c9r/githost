@@ -79,7 +79,7 @@ WORKDIR /home/agent
 # pnpm's store under ~/.cache, which githostd doesn't save: node_modules isn't saved either, so a wake
 # installs again whatever it does, and a store kept (most of a gigabyte for githost) would be put back
 # from R2 at every wake to save a download about as long (program projects/runner/notebooks/box.md).
-RUN pnpm config set --global store-dir /home/agent/.cache/pnpm/store
+RUN pnpm config set --global store-dir /home/agent/.cache/pnpm/store # paths-ok: the image's own user
 # tini: githostd isn't written to be process 1, which must reap every orphan the agent leaves.
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/githost-trust-intercept", "/usr/local/bin/githostd", "container"]
 

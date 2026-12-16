@@ -231,6 +231,20 @@ function changeOf(v: unknown): Inbox.Change | undefined {
       return on === undefined ? undefined : { kind: v.kind, on };
     case "comments":
       return isInt(v.count) ? { kind: "comments", count: v.count } : undefined;
+    case "referenced":
+      if (v.from === "private") return { kind: "referenced", from: "private" };
+      return (v.from === "here" || v.from === "public") &&
+        isInt(v.number) &&
+        isStr(v.title) &&
+        isStr(v.words)
+        ? {
+            kind: "referenced",
+            from: v.from,
+            number: v.number,
+            title: v.title,
+            words: v.words,
+          }
+        : undefined;
     case "mentioned":
       return { kind: "mentioned" };
     case "feedback":

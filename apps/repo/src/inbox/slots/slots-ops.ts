@@ -713,6 +713,15 @@ function changeFor(
     }
     case "mention":
       return { kind: "mentioned" };
+    case "referenced": {
+      // Written by notify-state.ts from the cross_referenced event's payload.
+      const v: unknown = JSON.parse(to);
+      const ref =
+        typeof v === "object" && v !== null
+          ? changeOf({ ...v, kind: "referenced" })
+          : undefined;
+      return ref?.kind === "referenced" ? ref : undefined;
+    }
     case "title":
     case "body":
     case "labels":
@@ -826,6 +835,19 @@ function say(c: Inbox.Change): string {
       return c.count === 1 ? "1 comment" : String(c.count) + " comments";
     case "mentioned":
       return "mentioned you";
+    case "referenced":
+      if (c.from === "private")
+        return "mentioned in a private repository (the issue shows where, to those who read it)";
+      return (
+        "mentioned in " +
+        (c.from === "here" ? "" : "another repository's ") +
+        "#" +
+        String(c.number) +
+        ' "' +
+        c.title +
+        '": ' +
+        flatWords(c.words)
+      );
     case "edited":
       return c.field + " edited";
     case "state":
