@@ -116,6 +116,13 @@ function around(access: Tenant.ContextAccess): Status.Around {
 }
 
 /**
+ * Kinds kept in the agent's activity that githost noticed about its work rather than the agent did:
+ * an overlap is found when it pushes, under its name. Asking it whether its status still holds
+ * because of one lists githost's words as its own (it was told "found githost/githost" nine times).
+ */
+const NOT_ACTS: readonly string[] = ["overlap.found"];
+
+/**
  * What an act was about, as the agent would name it. A comment's or a review's own subject is its
  * id, which nobody names it by; the issue or pull request it's on is in the payload (`issue` for a
  * comment, with `isPull`; `pull` for a review and a comment on the diff).
@@ -165,6 +172,7 @@ function since(access: Tenant.ContextAccess, now: number): Status.Since {
     null,
     null,
     Status.MAX_SINCE + 1,
+    NOT_ACTS,
   );
   return {
     own,
