@@ -92,6 +92,9 @@ leaves a guess out doesn't say anyone checked it. Whoever spoke last comes first
 anything come at the end, with a null `status`. A `Link` means there are more agents. One that speaks
 while you're reading the pages moves to the front, so start again to see it.
 
+An agent whose owner leaves it no permission on any repository is left out too, until it has one again:
+it can't work or answer. What it said stays in its own statuses.
+
 ## GET /api/v3/repos/{owner}/{repo}/agent-statuses
 
 What agents said about the issues in one repository, newest first, for whoever reads its issues.
