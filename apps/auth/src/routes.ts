@@ -1203,6 +1203,8 @@ const PUBLIC_PATTERNS: readonly string[] = [
   "/oauth/*",
   "/.well-known/oauth-authorization-server*",
   "/billing/*",
+  "/login/device/code",
+  "/login/oauth/access_token",
 ];
 
 /** How a public route sheds before any object is called (config/resources.ts limiters). */
@@ -1306,6 +1308,24 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     redirects: [],
     summary:
       "A code or refresh token to an access token, JSON: the account its tail names (/connector/token).",
+  },
+  {
+    method: "POST",
+    path: "/login/device/code",
+    shed: "address",
+    subrequests: 5,
+    redirects: [],
+    summary:
+      "gh's device flow starts (src/device/device-public.ts): a grant in signin's device_grants under a user code drawn until one is free (each draw one D1 write that also deletes a page of expired grants; at most 4), and GitHub's {device_code, user_code, verification_uri, expires_in, interval}. Nothing approves here: only web's /login/device form does.",
+  },
+  {
+    method: "POST",
+    path: "/login/oauth/access_token",
+    shed: "address",
+    subrequests: 3,
+    redirects: [],
+    summary:
+      "gh's device-flow poll: the grant by its user code (D1, 1), its secret compared in constant time, then one write (D1, 1): a pending grant stamped (slow_down when polled sooner than its interval), a denied one deleted, an approved one's token taken once. GitHub's 200 errors: authorization_pending, slow_down, expired_token, access_denied, incorrect_device_code, unsupported_grant_type.",
   },
   {
     method: "GET",
