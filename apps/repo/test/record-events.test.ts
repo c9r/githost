@@ -101,6 +101,7 @@ function answer(
   at: string,
   files: CodeRecordFile[],
   history?: Diff["history"],
+  projects: readonly string[] = [""],
 ): CodeRecordAnswer {
   const base = { sig: "s", built_from: at, sources: {}, at: AT, files };
   return {
@@ -109,7 +110,7 @@ function answer(
       tree: null,
       parsed: { keys: { issues: "issues" }, warnings: [] },
     },
-    places: { from: at, sig: "p", projects: [""], truncated: false },
+    places: { from: at, sig: "p", projects: [...projects], truncated: false },
     built_from: at,
     ref: "refs/heads/main",
     status: null,
@@ -807,35 +808,29 @@ describe("issue files' events", () => {
       body: "type: object\nproperties:\n  state:\n    enum: [todo, done, shipped]\n",
       body_truncated: false,
     };
-    const withWeb = (a: CodeRecordAnswer): CodeRecordAnswer =>
-      ({
-        ...a,
-        places: { ...a.places, projects: ["", "web"] },
-      }) as CodeRecordAnswer;
     const moved = (front: Record<string, string>) =>
       raised(
         [issue({ front: { state: "done" } }), schema],
-        withWeb(
-          answer(
-            B,
-            [
-              { path: PATH, project: "", kind: "issue", deleted: true },
-              issue({ path: web, project: "web", front }),
+        answer(
+          B,
+          [
+            { path: PATH, project: "", kind: "issue", deleted: true },
+            issue({ path: web, project: "web", front }),
+          ],
+          {
+            cut: [],
+            entries: [
+              step(C1, {
+                subject: web,
+                created: true,
+                body: true,
+                changed: {
+                  state: { old: null, new: front["state"] ?? null },
+                },
+              }),
             ],
-            {
-              cut: [],
-              entries: [
-                step(C1, {
-                  subject: web,
-                  created: true,
-                  body: true,
-                  changed: {
-                    state: { old: null, new: front["state"] ?? null },
-                  },
-                }),
-              ],
-            },
-          ),
+          },
+          ["", "web"],
         ),
         (w) => {
           w.pushed(ANN, [C1]);
