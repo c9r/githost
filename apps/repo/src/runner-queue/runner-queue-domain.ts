@@ -283,6 +283,17 @@ class RunnerQueueDomain extends DurableObject<Env> {
         if (out.moved.length > 0) this.ready(context);
         return json(out.answer);
       }
+      case "POST /ran": {
+        const ran = Parse.parseRan(
+          Reflect.get(await readObject(request), "ran"),
+        );
+        if (context.entity.agentId !== null)
+          await context.ports.chargeMinutes(
+            context.entity.ownerId,
+            Minutes.minutesCharge(context.entity.runnerId, ran, false),
+          );
+        return noContent();
+      }
       case "POST /ended": {
         const { cut, ran } = Parse.parseEnded(await readObject(request));
         // Its minutes first: a charge that fails answers an error, and the engine tells it again,
@@ -290,7 +301,7 @@ class RunnerQueueDomain extends DurableObject<Env> {
         if (ran !== undefined && context.entity.agentId !== null)
           await context.ports.chargeMinutes(
             context.entity.ownerId,
-            Minutes.minutesCharge(context.entity.runnerId, ran),
+            Minutes.minutesCharge(context.entity.runnerId, ran, true),
           );
         const moved = storage.transactionSync(() => [
           // Before the reconcile, which would put them to sleep as if they'd finished.

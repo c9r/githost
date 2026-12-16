@@ -2792,7 +2792,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/runner-api.ts:65",
       check:
         "A runner credential that doesn't verify charges its IP (limitIp); past the limit 429.",
-      system: "apps/api/src/runner/runner-protocol.ts:120",
+      system: "apps/api/src/runner/runner-protocol.ts:124",
       anchor: "return (await chargeVerify(call.env.AnonLimiter, ip))",
       status: "same",
       how: "A credential that doesn't verify (or isn't a runner's) charges the address's verify key on AnonLimiter, as caller-ops.ts does; past it, 429. A verified one charges nothing, as main.",
@@ -2842,7 +2842,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/runner-api.ts:272",
       check:
         "POST /api/runner/sessions/:id/token mints an hour-long session token only for a session on this runner, refused once ended, and for a revoked agent only a retired agent's stopping session in its last hour (account.ts:1415-1436).",
-      system: "apps/api/src/runner/runner-protocol.ts:564",
+      system: "apps/api/src/runner/runner-protocol.ts:586",
       anchor: "const t = await SessionClient.getSessionToken(",
       status: "same",
       how: "The session's agent comes from this runner's queue (404 when it isn't one of its sessions), then the agent's GET /session/token on the runner seal (apps/auth/src/session/session-ops.ts sessionToken): the seal must name the session's runner and owner, mayHoldToken refuses an ended session (409) and keeps a retired agent's stopping one for its hour.",
@@ -2854,7 +2854,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/runner-api.ts:312",
       check:
         "PUT /api/runner/sessions/:id/transcript: an append is at most MAX_PIECE (4 MiB) by Content-Length and by body, only for a session on this runner, only at the transcript's end (409 have), refused once closed or a day after the session ended, and past MAX_PARTS/MAX_BYTES (account.ts:4723, transcripts-sql.ts:130).",
-      system: "apps/api/src/runner/runner-protocol.ts:582",
+      system: "apps/api/src/runner/runner-protocol.ts:604",
       anchor:
         "if (declared !== null && Number(declared) > MAX_PIECE) throw tooBig();",
       status: "same",
@@ -8668,7 +8668,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:1908",
       check:
         "MCP `decide` (agent) and the connector's `decide` (tools.ts:3353) first read the decision and refuse unless its viewer.can_decide is true (the decision asks the caller and the caller can write), so the tool, the page and `decision` agree; only then is decided: committed against the blob read (409 on change).",
-      system: "apps/mcp/src/tools/decision-tools.ts:568",
+      system: "apps/mcp/src/tools/decision-tools.ts:603",
       anchor: "if (!viewer.can_decide) {",
       status: "same",
       how: "decide reads the decision first and refuses (403, with not_asked or no_write) unless viewer.can_decide, before anything is written; then it reads the file's text and blob (S(mcp, code)) and commits decided: through POST /commits against that blob as the caller, so a concurrent change is refused (409). The connector's decide is the same tool with two things more: it needs the oid the chat read (409, stale, when the file has changed since) and its refusals carry the decision's page. record_reported_decision skips the asked check, as main's did.",
@@ -8704,7 +8704,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:1846",
       check:
         "A connector's decision commit carries Via:/Via-Client: trailers with the client name's control characters replaced and cut to 100 chars, so a client name can't forge a trailer; the connector's decide takes no message of its own.",
-      system: "apps/mcp/src/tools/decision-tools.ts:452",
+      system: "apps/mcp/src/tools/decision-tools.ts:486",
       anchor: "function viaTrailers(",
       status: "different",
       how: "viaTrailers ends the connector's decide and view_decide commits with Via: and Via-Client:. The name is the one the person approved, from the connection's own seal, where main took what the client said at initialize: auth cleans it to one line and adds its document's host (appLabel), so it can't forge a trailer. The connector's decide takes no message. Pages don't read the trailers, which anyone can write: the Repo keeps the app beside the commit's caller (commit_pushes.app), and decided_by.app is that.",

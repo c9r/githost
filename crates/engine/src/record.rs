@@ -1543,7 +1543,7 @@ mod tests {
         assert_eq!(api["status"]["markdown"], "# API\n\nOn the branch.\n");
         assert_eq!(project(&v, "projects/web/ui")["branch"]["name"], "project/ui", "{{name}} is the folder's own name, nested too");
         assert_eq!(project(&v, "projects/docs")["branch"], Value::Null, "no project/docs branch: no ahead or behind, no error");
-        assert!(v["config_warnings"].as_array().map_or(true, |w| w.is_empty()), "{v}");
+        assert!(v["config_warnings"].as_array().is_none_or(|w| w.is_empty()), "{v}");
     }
 
     #[test]
