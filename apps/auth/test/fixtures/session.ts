@@ -464,6 +464,8 @@ const budgetView = {
       },
     ],
     next: null,
+    funded: [{ by: null, part: 5_000_000 }],
+    spendsFrom: ACCOUNTS.agent,
   },
   match: ["state", "pace", "lowAt", "next", "funded", "spendsFrom"],
 } satisfies Fixture<null, Budget.View>;

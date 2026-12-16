@@ -76,6 +76,11 @@ function agentAccount(s: Sent): Answer | undefined {
           },
         ],
         next: 9,
+        funded: [
+          { by: 101, part: 3_000_000 },
+          { by: null, part: 2_000_000 },
+        ],
+        spendsFrom: 101,
       },
     };
   if (path === "/budget" && s.method === "PUT")

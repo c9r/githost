@@ -323,6 +323,29 @@ export interface ShownCredential {
   readonly expiresAt: number | null;
 }
 
+/** One part of an agent's budget: whose, and what of it is left, in dollars. */
+export interface FundedRow {
+  /** A login; null for the people who gave it money directly. */
+  readonly by: string | null;
+  /** Its maker, rather than another agent or a person who funded it. */
+  readonly made: boolean;
+  readonly part: number;
+}
+
+/** Who paid for an agent, oldest first; empty when its maker alone paid. */
+function fundedOf(
+  funded: Budget.View["funded"],
+  makerId: number | null,
+  who: (id: number) => string,
+): FundedRow[] {
+  if (funded.every((f) => f.by === makerId)) return [];
+  return funded.map((f) => ({
+    by: f.by === null ? null : who(f.by),
+    made: f.by !== null && f.by === makerId,
+    part: f.part / 1_000_000,
+  }));
+}
+
 /** An agent's sessions as its page shows them, where auth lets the viewer read them. */
 export interface ProfileSessions {
   /** Newest first. */
@@ -343,6 +366,10 @@ export interface ProfileSessions {
     readonly others: number;
     readonly notSaid: number;
   } | null;
+  /**
+   * On the Sessions tab: who its budget came from, oldest first, in dollars. Empty when its maker alone paid.
+   */
+  readonly funded: readonly FundedRow[];
   /** A session's id, to who renewed it, by login. */
   readonly renewedBy: ReadonlyMap<string, string>;
 }
@@ -725,6 +752,9 @@ export async function agentProfile(
       ...(e.by === null ? [] : [e.by]),
       ...(e.other === null ? [] : [e.other]),
     ]),
+    ...(tab === "sessions" && budget !== null
+      ? budget.funded.flatMap((f) => (f.by === null ? [] : [f.by]))
+      : []),
   ];
   const [who, repo, started] = await Promise.all([
     people(s, ids),
@@ -886,6 +916,10 @@ export async function agentProfile(
             budget: budget === null ? null : budgetFrom(budget.state),
             ledger: ledger.map((e) => ledgerOf(e, loginOf)),
             goals: spentOn === null ? null : goalsOf(spentOn),
+            funded:
+              tab === "sessions" && budget !== null
+                ? fundedOf(budget.funded, tree.creatorId, loginOf)
+                : [],
             renewedBy: new Map(
               sessions.flatMap((d) =>
                 d.renewedBy === null

@@ -1174,7 +1174,7 @@ const fund: Tool = {
   name: "fund",
   title: "Fund an agent",
   description:
-    "Give a report more budget, in US dollars at list prices: out of your own headroom when you have a budget (an agent funds only the agents it made). One that had spent its budget goes on where it stopped, with its memory: its session is told.",
+    "Give a report more budget, in US dollars at list prices: out of your own headroom when you have a budget (an agent funds the agents it made and, with agents: write on an organization, any of its agents not above it; what's left of your part comes back to you when it's lowered or retires). One that had spent its budget goes on where it stopped, with its memory: its session is told.",
   inputSchema: object(
     {
       agent: AGENT,
@@ -1226,7 +1226,7 @@ const setBudget: Tool = {
   name: "set_budget",
   title: "Set an agent's budget",
   description:
-    "Set a report's budget to a number of US dollars at list prices, up or down, while it works. Give `was_usd`, its budget_usd as you last read it (null when it had none): if it changed since, nothing is set and you get it as it stands. Never below what it has spent and handed on: asked for less, it's set to that, and it stops, as running out does. Lowered, what people gave comes off first and the rest goes back to the agent that made it. It hears who set it and what it has left. An agent lowers the agents it made, never below what people gave them, and raises them out of its own headroom.",
+    "Set a report's budget to a number of US dollars at list prices, up or down, while it works. Give `was_usd`, its budget_usd as you last read it (null when it had none): if it changed since, nothing is set and you get it as it stands. Never below what it has spent and handed on: asked for less, it's set to that, and it stops, as running out does. Lowered, it takes what people gave first, then other agents' parts, newest first, then its maker's, and each goes back to whoever gave it. It hears who set it and what it has left. An agent lowers the agents it made, never below what people gave them, and raises them out of its own headroom; with agents: write on an organization, it lowers one it funded by its own part alone.",
   inputSchema: object(
     {
       agent: AGENT,
