@@ -62,6 +62,23 @@ The number awake is the number of repositories that needed the engine in any two
 limit, a Container doesn't start and the call that needed it fails. Repositories whose engines are
 already awake keep working. Cloudflare raises the limit on request.
 
+## Rotating a signing key
+
+The Workers trust one another through signed seals. auth signs the ones that say who's calling, and each
+Worker signs its own calls to the others. Rotating one of those keys takes three runs of `pnpm selfhost`,
+each with `--rotate-key` naming the ring: `principal` for auth's seals, or a Worker's name (`repo`, `api`,
+and so on) for its calls.
+
+1. **Publish.** A new key goes to every Worker, and the old one still signs.
+2. **Switch,** at least 15 minutes later. The new key signs, and the old one's private half is gone. The
+   wait is there because a Durable Object keeps running the code it had until it next goes idle, minutes
+   after a deploy says it's done, and before that it can't open what the new key signs.
+3. **Retire,** once every seal the old key signed has expired: 16 minutes after the switch for most rings
+   (their seals live a minute), and a day and 15 minutes for `repo`'s, whose job tokens live a day. The old public key goes.
+
+Each run says what it did and when the next step may be taken, and it refuses a step that comes too soon.
+Where the rotation stands is kept with the instance's keys, so the next run picks up from there.
+
 ## Limits on requests
 
 - **Size.** Your zone's plan caps a request's body: 100 MB on Free and Pro, 200 MB on Business. A

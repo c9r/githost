@@ -7,6 +7,7 @@
 //
 //   node scripts/selfhost-system.ts --host githost.ai --prefix gh [--env prod] [--plan]
 //          [--config githost.config.jsonc] [--secrets-dir DIR] [--acceptance] [--namespace 3001]
+//          [--rotate-key RING]...
 //
 // In order:
 //   1. the account: the one holding the host's zone, through cf's `githost` profile
@@ -21,6 +22,10 @@
 //      everything to <host>/mcp)
 //   5. build the wasm and every Worker, then deploy them, leaves first by the production bindings
 //      (config/workers.ts), each with its secrets
+//
+// --rotate-key RING takes the next step of a signing key's rotation (scripts/selfhost/rotate-key.ts:
+// publish, switch, retire; RING `principal` for auth's seals, or an issuer's name for its service
+// claims), one step per run, refusing a step whose wait isn't over. The key set keeps where it stands.
 //
 // --plan does every read and builds every Worker for the instance (`cf build --mode production`),
 // with placeholder ids for what doesn't exist yet, and creates, writes and uploads nothing.
@@ -40,6 +45,12 @@ import { join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { RESOURCES } from "../config/all-resources.ts";
 import { keyFor, makeKeys, type KeySet } from "../config/keys.ts";
+import { ISSUER_NAMES } from "../packages/lib/src/claims.ts";
+import {
+  isRotatingRing,
+  rotateKey,
+  type RotatingKeySet,
+} from "./selfhost/rotate-key.ts";
 import {
   secretProblems,
   type WorkerInstance,
@@ -86,6 +97,7 @@ const { values: flags } = parseArgs({
     "secrets-dir": { type: "string" },
     acceptance: { type: "boolean", default: false },
     namespace: { type: "string", default: "3001" },
+    "rotate-key": { type: "string", multiple: true, default: [] },
   },
 });
 
@@ -504,10 +516,28 @@ if (kept.HOST !== undefined && kept.HOST !== host)
 const fresh = makeKeys();
 const keptKeys =
   kept.KEYSET !== undefined ? (JSON.parse(kept.KEYSET) as KeySet) : undefined;
-const keys: KeySet =
+let keys: RotatingKeySet =
   keptKeys === undefined
     ? fresh
     : { ...keptKeys, shared: { ...fresh.shared, ...keptKeys.shared } };
+for (const ring of flags["rotate-key"]) {
+  if (!isRotatingRing(ring))
+    fail(
+      `--rotate-key ${ring}: principal, or an issuer (${ISSUER_NAMES.join(", ")})`,
+    );
+  if (keptKeys === undefined)
+    fail(
+      `--rotate-key ${ring}: this instance has no kept keys yet; deploy it first`,
+    );
+  try {
+    const step = rotateKey(keys, ring, Date.now());
+    keys = step.keys;
+    say(`  ${step.did}`);
+    say(`  next: ${step.next}`);
+  } catch (e) {
+    fail(`--rotate-key ${ring}: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
 const added =
   keptKeys === undefined
     ? []

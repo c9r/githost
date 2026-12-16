@@ -794,6 +794,18 @@ function lifetimeOf(kind: (ClaimsSub | Claims)["kind"]): number {
   return keysOf(kind).lifetime;
 }
 
+/**
+ * The longest any seal `iss` signs with its `ring` may live, ms: how long after it stops signing with
+ * a key its seals can still be presented (a key rotation's wait before the old public key goes).
+ */
+function longestLifetime(iss: IssuerName, ring: ClaimsRing): number {
+  let longest = 0;
+  for (const row of Object.values(KIND_KEYS))
+    if (row.ring === ring && row.iss.includes(iss))
+      longest = Math.max(longest, row.lifetime);
+  return longest;
+}
+
 function isIssuerName(value: unknown): value is IssuerName {
   return ISSUER_NAMES.some((name) => name === value);
 }
@@ -1885,6 +1897,7 @@ export type {
   PacksPurpose,
 };
 export {
+  longestLifetime,
   CLAIMS_KID,
   CLAIMS_MS,
   CLAIMS_PURPOSE,
