@@ -148,6 +148,10 @@ type Change =
       readonly what: "auto_merge" | "queue";
       readonly by: string;
     }
+  /** A connected app recorded this answer as you. */
+  | { readonly kind: "answered"; readonly to: string }
+  /** The app it was done through. */
+  | { readonly kind: "through"; readonly app: string }
   | {
       readonly kind: "head";
       readonly from: string;

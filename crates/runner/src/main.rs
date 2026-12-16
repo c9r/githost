@@ -277,6 +277,11 @@ fn handle(sh: &Arc<Shared>, gw: &Http, secret: &str, seen: &Mutex<VecDeque<Strin
             let flag = one::take(sh, &j);
             respond(req, 202, serde_json::json!({"accepted": true}));
             one::run(sh, gw, j, flag);
+            // Its container has nothing left to do. The runner is the container's first process, so
+            // this ends it, with whatever the job's steps left running.
+            if one_job(sh) {
+                std::process::exit(0);
+            }
         }
         (tiny_http::Method::Post, "/cancel") => {
             let what = serde_json::from_slice::<serde_json::Value>(&body).unwrap_or_default();

@@ -218,6 +218,10 @@ function changeOf(v: unknown): Inbox.Change | undefined {
         ? undefined
         : { kind: "merge_off", what, by: v.by };
     }
+    case "answered":
+      return isStr(v.to) ? { kind: "answered", to: v.to } : undefined;
+    case "through":
+      return isStr(v.app) ? { kind: "through", app: v.app } : undefined;
     case "goal":
       return isStr(v.to) ? { kind: "goal", to: v.to } : undefined;
     case "message":

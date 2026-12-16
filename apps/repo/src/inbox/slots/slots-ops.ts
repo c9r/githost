@@ -682,6 +682,11 @@ function changeFor(
       return { kind: "merge_off", what: "auto_merge", by: to };
     case "merge_off:queue":
       return { kind: "merge_off", what: "queue", by: to };
+    case "answered":
+      // Taken back, or answered again on the page: the reopening says so.
+      return to === "" ? undefined : { kind: "answered", to };
+    case "through":
+      return to === "" ? undefined : { kind: "through", app: to };
     case "head":
       return { kind: "head", from, to };
     case "range":
@@ -763,6 +768,10 @@ function say(c: Inbox.Change): string {
       return c.what === "auto_merge"
         ? "auto-merge turned off when " + c.by + " stopped you"
         : "taken out of the merge queue when " + c.by + " stopped you";
+    case "answered":
+      return "recorded as your answer: " + c.to;
+    case "through":
+      return "through " + c.app;
     case "head":
       return "new commits " + short(c.from) + ".." + short(c.to);
     case "range":
