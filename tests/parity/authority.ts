@@ -186,7 +186,7 @@ export const area: Area = {
       main: "apps/gateway/src/ci/store.ts:3461",
       check:
         "A job's GITHUB_TOKEN writes only while its job is its run's current attempt and neither job nor run has completed.",
-      system: "apps/repo/src/ci/ci-runs-sql.ts:660",
+      system: "apps/repo/src/ci/ci-runs-sql.ts:652",
       anchor: "function jobLive(",
       status: "same",
       how: "",
