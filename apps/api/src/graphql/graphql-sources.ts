@@ -141,6 +141,28 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
   S("disablePullRequestAutoMerge", 1, "Repo DELETE /pulls/:n/auto-merge"),
   S("enqueuePullRequest", 2, "Repo PUT /pulls/:n/queue, names"),
   S("dequeuePullRequest", 1, "Repo DELETE /pulls/:n/queue"),
+  // Projects (graphql-projects.ts): each Project's object `p<id>` on the caller's seal.
+  S("account", 1, "the directory's account by login"),
+  S(
+    "projectByNumber",
+    2,
+    "the directory's Project by owner and number, the Project's GET / (it, the caller's role, its counts and fields)",
+  ),
+  S(
+    "projectList",
+    2,
+    "the directory's page of Projects (each row with its counts), the owner's Tenant for whether the caller sees private ones",
+  ),
+  S("projectView", 1, "the Project's GET /"),
+  S("projectFields", 1, "the Project's GET /fields"),
+  S("projectItems", 1, "the Project's GET /items (a page, each item with its issue's copied facts)"),
+  S("projectNode", 1, "the Project's GET /, or one item's or field's"),
+  S(
+    "createProjectV2",
+    3,
+    "the directory's owner by id, the owner's Tenant POST /projects, the Project's PUT /links when a repository is named",
+  ),
+  S("projectWrite", 1, "the Project's one write (a field, an item, its values, a draft, a link)"),
 ];
 
 const SOURCE: ReadonlyMap<string, GraphqlSource> = new Map(
@@ -158,6 +180,9 @@ const LEVEL_SOURCE: ReadonlyMap<string, string> = new Map([
   ["pull", "pull"],
   ["mergeQueue", "mergeQueue"],
   ["repoView", "forkRepo"],
+  ["projectView", "projectView"],
+  ["projectVal", "projectView"],
+  ["projectFields", "projectFields"],
 ]);
 
 /**
@@ -184,6 +209,14 @@ const fields = (
 const SHARED =
   "databaseId title body state closed closedAt createdAt updatedAt author authorAssociation locked milestone assignees assignedActors labels reactionGroups viewerDidAuthor";
 
+/** What a Project reached on its own carries: its GET / answer (it, the role, counts and fields). */
+const PROJECT_WHOLE: readonly string[] = [
+  "projectView",
+  "projectVal",
+  "projectFields",
+  "projectCounts",
+];
+
 /** The level a field needs from its object (absent: free with the object). */
 const NEEDS: ReadonlyMap<string, string> = new Map([
   ...fields("Issue", SHARED + " stateReason comments issueType", "issue"),
@@ -201,6 +234,14 @@ const NEEDS: ReadonlyMap<string, string> = new Map([
   ),
   ...fields("MergeQueue", "configuration entries", "mergeQueue"),
   ...fields("Repository", [...FORK_VIEW_FIELDS].join(" "), "repoView"),
+  // A Project as a list shows it (its directory row) has its facts and counts; the rest is its own.
+  ...fields("ProjectV2", "closedAt creator", "projectVal"),
+  ...fields(
+    "ProjectV2",
+    "viewerCanUpdate viewerCanClose viewerCanReopen",
+    "projectView",
+  ),
+  ...fields("ProjectV2", "fields field", "projectFields"),
 ]);
 
 /** A level needed only on objects carrying a marker: a Repository's view, only on a fork head. */
@@ -238,6 +279,23 @@ const PROVIDES: ReadonlyMap<string, readonly string[]> = new Map([
   ["RequestReviewsByLoginPayload.pullRequest", ["issue", "pullBase"]],
   ["ClosePullRequestPayload.pullRequest", ["issue", "pullBase"]],
   ["MergeQueueEntry.pullRequest", []],
+  // Projects: what each way of reaching one carries.
+  ["User.projectV2", PROJECT_WHOLE],
+  ["Organization.projectV2", PROJECT_WHOLE],
+  ["Query.node", PROJECT_WHOLE],
+  ["User.projectsV2", ["projectCounts"]],
+  ["Organization.projectsV2", ["projectCounts"]],
+  ["Repository.projectsV2", ["projectCounts"]],
+  ["CreateProjectV2Payload.projectV2", ["projectVal", "projectCounts"]],
+  ["UpdateProjectV2Payload.projectV2", ["projectVal"]],
+  ["DeleteProjectV2Payload.projectV2", ["projectVal"]],
+  ["ProjectV2Item.project", ["projectVal", "projectFields"]],
+  ["ProjectV2Field.project", ["projectVal", "projectFields"]],
+  ["ProjectV2SingleSelectField.project", ["projectVal", "projectFields"]],
+  ["ProjectV2IterationField.project", ["projectVal", "projectFields"]],
+  // An item's issue or pull request is the facts it copied: what a board shows, no read.
+  ["ProjectV2Item.content", ["issue"]],
+  ["Query.resource", ["issue"]],
 ]);
 
 /** Fields that make their own call each time (per object and arguments). */
@@ -280,6 +338,44 @@ const CALLS: ReadonlyMap<string, string> = new Map([
   ["Mutation.disablePullRequestAutoMerge", "disablePullRequestAutoMerge"],
   ["Mutation.enqueuePullRequest", "enqueuePullRequest"],
   ["Mutation.dequeuePullRequest", "dequeuePullRequest"],
+  ["Query.user", "account"],
+  ["Query.organization", "account"],
+  ["Query.resource", "issue"],
+  ["User.projectV2", "projectByNumber"],
+  ["Organization.projectV2", "projectByNumber"],
+  ["User.projectsV2", "projectList"],
+  ["Organization.projectsV2", "projectList"],
+  ["Repository.projectsV2", "projectList"],
+  ["ProjectV2.items", "projectItems"],
+  ["UpdateProjectV2ItemPositionPayload.items", "projectItems"],
+  ["Mutation.createProjectV2", "createProjectV2"],
+  ...[
+    "updateProjectV2",
+    "deleteProjectV2",
+    "createProjectV2Field",
+    "updateProjectV2Field",
+    "deleteProjectV2Field",
+    "addProjectV2ItemById",
+    "addProjectV2DraftIssue",
+    "updateProjectV2DraftIssue",
+    "updateProjectV2ItemFieldValue",
+    "clearProjectV2ItemFieldValue",
+    "updateProjectV2ItemPosition",
+    "deleteProjectV2Item",
+    "archiveProjectV2Item",
+    "unarchiveProjectV2Item",
+    "linkProjectV2ToRepository",
+    "unlinkProjectV2FromRepository",
+  ].map((m): [string, string] => ["Mutation." + m, "projectWrite"]),
+]);
+
+/**
+ * Connections a count alone answers (`first: 0`, as gh asks a list's totals) when their object
+ * carries the level: a Project's items and fields, from its counts.
+ */
+const ZERO_FREE: ReadonlyMap<string, string> = new Map([
+  ["ProjectV2.items", "projectCounts"],
+  ["ProjectV2.fields", "projectCounts"],
 ]);
 
 /**
@@ -325,6 +421,9 @@ const LEVEL_IMPLIES: ReadonlyMap<string, readonly string[]> = new Map([
   ["issue", ["issue"]],
   ["mergeQueue", ["mergeQueue"]],
   ["repoView", ["repoView"]],
+  ["projectView", PROJECT_WHOLE],
+  ["projectVal", PROJECT_WHOLE],
+  ["projectFields", ["projectFields"]],
 ]);
 
 /** A source by name: the table defines every one CALLS and the levels name, so a missing one is a bug. */
@@ -354,6 +453,7 @@ export {
   PROVIDES,
   SOURCE_LIST,
   STICKY,
+  ZERO_FREE,
   levelSource,
   sourceOf,
 };

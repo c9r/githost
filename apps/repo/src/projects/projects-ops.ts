@@ -187,8 +187,9 @@ async function view(ctx: ProjectContext): Promise<Projects.ProjectView> {
   return {
     project,
     role,
-    items: ProjectsSql.countItems(ctx.sql),
+    items: ProjectsSql.countOpenItems(ctx.sql),
     fields: ProjectsSql.countFields(ctx.sql),
+    fieldVals: ProjectsSql.selectFields(ctx.sql),
   };
 }
 
@@ -457,13 +458,7 @@ async function deleteField(
 
 // ---- items ----
 
-/** A page cursor: `<position>:<itemId>`, base64url, opaque to the caller. */
-function cursorOf(item: Projects.ItemVal): string {
-  return btoa(String(item.position) + ":" + String(item.itemId))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-}
+const cursorOf = Projects.itemCursor;
 
 function parseCursor(raw: string): {
   readonly position: number;
