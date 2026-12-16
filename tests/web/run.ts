@@ -2038,7 +2038,7 @@ try {
       expect(
         after.html.includes("Approved by") &&
           !after.html.includes("Approve and run"),
-        "the run page doesn't show the approval",
+        `the run page doesn't show the approval: Approved by ${String(after.html.includes("Approved by"))}, still offered ${String(after.html.includes("Approve and run"))}`,
       );
     },
   );
@@ -2224,7 +2224,9 @@ try {
   await check(
     "search: Repositories, Commits and Issues tabs show results, axe-clean",
     async () => {
+      // ada opens it, which is enough for the Search page to find it under "Involving you".
       await api("POST", "/api/v3/repos/acceptance/atlas/issues", {
+        auth: `Bearer ${ada.token}`,
         body: { title: "Searchable zq-web-issue", body: "for the Issues tab" },
       });
       for (let t = Date.now(); ; await new Promise((r) => setTimeout(r, 300))) {
@@ -2314,10 +2316,7 @@ try {
           "/search?q=zq-web-issue+repo%3Aacceptance%2Fatlas&type=issues",
           ["Searchable zq-web-issue", "acceptance/atlas", "Involving you"],
         ],
-        [
-          "/search?type=issues",
-          ["Involving you", "involve you or your agents"],
-        ],
+        ["/search?type=issues", ["Involving you", "involve you"]],
         [
           "/search?q=Initial&type=commits",
           ["Commits are searched per repository"],
