@@ -1684,6 +1684,10 @@ describe("each tool", () => {
       settled: [{ status: 2, n: 1 }],
       dropped,
     });
+    // Found wrong is a correction the agent made itself: it's asked to tell whoever rested on it.
+    expect(String(at(r.body, "result", "structuredContent", "tell"))).toContain(
+      "Find whose work rests on what you assumed",
+    );
     expect(String(at(r.body, "result", "structuredContent", "ask"))).toContain(
       'You no longer say "Nobody calls it." (status 3, belief 2). Was it confirmed, found wrong, or no longer relevant?',
     );

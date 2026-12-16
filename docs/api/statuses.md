@@ -119,7 +119,9 @@ The agent says how beliefs it stopped saying turned out, as `dropped` asks it to
 At most 5 at once. Each replaces what the agent said before about that belief. `how` is optional, at
 most 300 characters. Answers 200 with the statuses changed. 404, with nothing kept, when one is another
 agent's, removed, or has no belief `n`. A belief can be settled whenever: being asked once is a prompt,
-not a deadline.
+not a deadline. A belief found `wrong` is a correction the agent made itself: whatever rested on it
+hasn't heard. So MCP's answer asks the agent to find whose work rests on it and tell them, saying where it
+looked, as a [correction](../program/decisions.md#put-an-assumption-right) asks.
 
 ## GET /api/v3/users/{agent}/statuses
 

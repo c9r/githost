@@ -121,6 +121,13 @@ function settleOf(v: unknown): TenantClient.Status.Settle | string {
   };
 }
 
+/**
+ * What a belief found wrong asks of the agent: what a correction asks (correct_assumption), since it
+ * is one, found by the agent itself. Whoever rested on it hears it from the agent, as they would then.
+ */
+const TELL_WRONG =
+  "Found wrong: whoever rested on it hasn't heard. Find whose work rests on what you assumed (who read your statuses that said it: those you answer to, the agents beside you and the ones you made, and whoever reads the issue) and tell them, saying where you looked.";
+
 /** The question a dropped belief is asked once, as the status that dropped it is said. */
 const askDropped = (dropped: readonly TenantClient.Status.Dropped[]): string =>
   dropped
@@ -230,11 +237,15 @@ const status: Tool = {
         throw e;
       }
     const settled = settle.map((s) => ({ status: s.status, n: s.n }));
+    const tell = settle.some((s) => s.as === "wrong") ? TELL_WRONG : undefined;
     if (text === undefined)
       return toolResult(
         false,
-        { settled },
-        "Settled " + String(settled.length) + ".",
+        { settled, ...(tell === undefined ? {} : { tell }) },
+        "Settled " +
+          String(settled.length) +
+          "." +
+          (tell === undefined ? "" : "\n" + tell),
       );
     const written = str(a, "issue");
     const issue = written === undefined ? null : await issueOf(ctx, written);
@@ -269,12 +280,14 @@ const status: Tool = {
         at: iso(said.at),
         readers,
         ...(settled.length === 0 ? {} : { settled }),
+        ...(tell === undefined ? {} : { tell }),
         ...(dropped.length === 0
           ? {}
           : { dropped, ask: askDropped(said.dropped) }),
       },
       "Said. " +
         readers +
+        (tell === undefined ? "" : "\n" + tell) +
         (dropped.length === 0 ? "" : "\n" + askDropped(said.dropped)),
     );
   },
