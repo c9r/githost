@@ -2318,6 +2318,7 @@ describe("record: a hook's comment on an issue file", () => {
                   paths: null,
                   content: false,
                   partial: false,
+                  work: false,
                   catches: false,
                   from: null,
                 },

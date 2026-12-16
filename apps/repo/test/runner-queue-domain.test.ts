@@ -1152,6 +1152,39 @@ describe("a container runner", () => {
     });
   });
 
+  it("boots with the image its start chose, kept for its later boots, and a size asked meanwhile keeps it", async () => {
+    const f = await fresh(CN);
+    const chose = (
+      sessionId: string,
+      container: { image?: "web"; size?: "standard-4" },
+    ): RunnerQueue.EnqueueBody => {
+      const job = firstJob(sessionId);
+      return job.container === undefined
+        ? job
+        : { ...job, container: { ...job.container, ...container } };
+    };
+    await ok(
+      CN,
+      "POST",
+      "/jobs",
+      session("session"),
+      chose("c-1", { image: "web" }),
+    );
+    await later(0);
+    expect(f.boots[0]).toMatchObject({ image: "web" });
+    expect(f.boots[0]).not.toHaveProperty("size");
+    await call(
+      CN,
+      "POST",
+      "/jobs",
+      session("session"),
+      chose("c-2", { size: "standard-4" }),
+    );
+    expect(await ok(CN, "GET", "/", seal)).toMatchObject({
+      runner: { image: "web", size: "standard-4" },
+    });
+  });
+
   it("boots with no size when no start chose one, so the engine keeps its own", async () => {
     const f = await fresh(CN);
     await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));

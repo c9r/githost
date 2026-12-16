@@ -151,6 +151,27 @@ function upsertPaths(
     .toArray();
 }
 
+/** `ref`'s rows of `paths` it already has take pusher `p`: the ones a push changed. Adds none. */
+function setPushers(
+  sql: SqlStorage,
+  ref: string,
+  paths: readonly string[],
+  p: Pusher,
+  at: number,
+): void {
+  sql
+    .exec(
+      "UPDATE branch_paths SET agent_id = ?, owner_id = ?, last_push_at = ? " +
+        "WHERE ref = ? AND path IN (SELECT value FROM json_each(?)) RETURNING path",
+      p.agentId,
+      p.ownerId,
+      at,
+      ref,
+      JSON.stringify(paths),
+    )
+    .toArray();
+}
+
 /** Who last pushed to `ref`, as one of its rows says; undefined when it has none. */
 function selectRefPusher(
   sql: SqlStorage,
@@ -529,6 +550,7 @@ function setSweepDue(sql: SqlStorage, due: number | null): void {
 export type { PathRow, PendingInsert, PendingKind, PendingRow, Pusher };
 export {
   overlapMigrations as migrations,
+  setPushers,
   setPendingCursor,
   selectAgentsAfter,
   strings,

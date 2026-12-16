@@ -17,7 +17,7 @@
 // What it doesn't prove: `--plan` and the deploy themselves. They read a real account from their
 // first step, and the API stand-in (scripts/selfhost/dry-api.ts) has none of KV, API tokens, DNS
 // records or image listings, which they read; a plan also builds all eight Workers, minutes each.
-// The suite used to drive the one-Worker script (scripts/selfhost.ts --dry-run) against that
+// The suite used to drive the old one-Worker deploy script (removed with the gateway) against that
 // stand-in. `pnpm selfhost` no longer runs it, and it can't deploy this tree (the web UI's config
 // needs the split system's instance), so testing it proved nothing about what operators run.
 //
@@ -305,6 +305,7 @@ const images = WORKERS.flatMap((w) =>
   RESOURCES[w.role]("production").containers.map((c) => ({
     key: c.key,
     dockerfile: relative(root, resolve(root, w.dir, c.dockerfile)),
+    target: c.target,
   })),
 );
 
@@ -365,6 +366,15 @@ await check(
       imageTag("Dockerfile", g) === t,
       "an unrelated file changed the tag",
     );
+    assert(
+      imageTag("Dockerfile", g, "web") !== t &&
+        imageTag("Dockerfile", g, "web") !== imageTag("Dockerfile", g, "other"),
+      "a stage's tag isn't its own",
+    );
+    assert(
+      imageTag("Dockerfile", g, undefined) === t,
+      "no stage changed the Dockerfile's own tag",
+    );
     w("Dockerfile", "FROM x\nCOPY . /src\n");
     let threw = false;
     try {
@@ -386,6 +396,17 @@ await check(
           wf.includes(`dockerfile: ${img.dockerfile}`),
         `images.yml doesn't build ${img.key} (${img.dockerfile})`,
       );
+    for (const img of images.filter((i) => i.target !== undefined))
+      assert(
+        wf.includes(`key: ${img.key}`) && wf.includes(`target: ${img.target}`),
+        `images.yml doesn't build ${img.key}'s stage ${img.target ?? ""}`,
+      );
+    assert(
+      wf.includes(
+        "images.ts tag ${{ matrix.dockerfile }} ${{ matrix.target }}",
+      ) && wf.includes("target: ${{ matrix.target }}"),
+      "images.yml doesn't tag and build a stage as images.ts does",
+    );
     assert(
       wf.includes("node scripts/selfhost/images.ts tag") &&
         wf.includes(
