@@ -7,6 +7,7 @@
 // snake_case included, because crates/runner speaks it and changing it is runner-server's call.
 // githost's own side (the row, enqueue, the session view, the moves) is keyed by account ids.
 
+import type { AgentSize } from "@githost/lib/agent-size";
 import type { DomainStub } from "@githost/lib/domain-fetch";
 
 /** The address of a RunnerQueue: its runner's id. */
@@ -43,6 +44,8 @@ interface RunnerQueueVal extends RunnerQueueDef {
   readonly diskFree: number | null;
   /** Whether it can keep a budget, as it last reported; null until it has. */
   readonly budgets: boolean | null;
+  /** A container's size, as the last start that chose one asked; null for the engine's default. */
+  readonly size: AgentSize | null;
 }
 
 function runnerQueueObjectName(ref: RunnerQueueRef): string {
@@ -75,6 +78,8 @@ interface JobAgent {
 /** One repository's work at a session's end, as the runner kept it (or couldn't). */
 interface KeptWork {
   readonly repo: string;
+  /** The repository on githost, `owner/name`: from the URL the runner pushed to. */
+  readonly repository?: string | undefined;
   readonly ref?: string | undefined;
   readonly sha?: string | undefined;
   readonly result?: "nothing" | "skipped" | "failed" | undefined;
@@ -130,7 +135,7 @@ interface EnqueueBody {
   readonly ownerId: number;
   /**
    * For a `container` runner, which nobody registers: what its queue is made from when this is its
-   * first job. It's the agent's alone. Ignored once the queue exists, and taken only from auth.
+   * first job. It's the agent's alone. Once the queue exists only its `size` is taken, and only from auth.
    */
   readonly container?: ContainerDef | undefined;
 }
@@ -139,6 +144,8 @@ interface EnqueueBody {
 interface ContainerDef extends RunnerQueueRef {
   readonly ownerType: "User" | "Organization";
   readonly name: string;
+  /** The size its start asked for, kept from then on; absent keeps what it has. */
+  readonly size?: AgentSize | undefined;
 }
 
 type EnqueueRefusal =

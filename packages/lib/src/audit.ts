@@ -150,7 +150,8 @@ type AuditWhat =
 
 /** Whose access it is. `everyone` in the organization `id`. */
 interface AuditWho {
-  readonly kind: "account" | "team" | "everyone";
+  /** `workflows`: a repository's CI workflows, by the repository's keys scope (`r12`), given a key. */
+  readonly kind: "account" | "team" | "everyone" | "workflows";
   readonly id: number | string;
 }
 

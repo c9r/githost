@@ -86,6 +86,35 @@ export async function setVisibility(
   );
 }
 
+/** How its pull requests merge: GitHub's merge settings (PATCH /repos' allow_*_merge,
+ *  delete_branch_on_merge). At least one method stays allowed, as on GitHub: 422 otherwise. */
+export type MergeSettings = Pick<
+  Repo.Settings,
+  | "allowMergeCommit"
+  | "allowSquashMerge"
+  | "allowRebaseMerge"
+  | "allowAutoMerge"
+  | "deleteBranchOnMerge"
+>;
+
+export async function setMergeSettings(
+  s: Services,
+  repoId: number,
+  settings: MergeSettings,
+): Promise<void> {
+  if (
+    !settings.allowMergeCommit &&
+    !settings.allowSquashMerge &&
+    !settings.allowRebaseMerge
+  )
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: "at least one merge method must be allowed",
+    });
+  await onRepo(s, "repo edit", (a) => RepoClient.edit(a, repoId, { settings }));
+}
+
 /** Deletes the repository: restorable by its owner for 90 days, its name held meanwhile. */
 export async function deleteRepository(
   s: Services,

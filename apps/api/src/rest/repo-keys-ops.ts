@@ -74,7 +74,7 @@ function untilOf(body: unknown): number | null {
 }
 
 /**
- * @route /api/repos/:owner/:repo/keys/:name, and /agents/:login below it
+ * @route /api/repos/:owner/:repo/keys/:name, and /agents/:login and /workflows below it
  */
 async function routeRepoKeys(
   call: RestCall,
@@ -122,6 +122,24 @@ async function routeRepoKeys(
         call.url.searchParams.get("after"),
       ),
     );
+  }
+  if (area === "workflows" && login === undefined) {
+    const repoId = await repoIdOf(deps, owner, repo);
+    switch (method) {
+      case "PUT": {
+        const until = untilOf(await bodyOf(call.request));
+        return json(
+          await KeysClient.giveWorkflowsNamed(deps.collab, repoId, name, {
+            until,
+          }),
+        );
+      }
+      case "DELETE":
+        await KeysClient.takeWorkflowsNamed(deps.collab, repoId, name);
+        return new Response(null, { status: 204 });
+      default:
+        return notAllowed();
+    }
   }
   if (area !== "agents" || login === undefined || login === "")
     return notFound();

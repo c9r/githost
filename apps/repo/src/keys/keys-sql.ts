@@ -11,6 +11,7 @@ import migration0005 from "../../migrations/keys/0005-audit-send.sql";
 import migration0006 from "../../migrations/keys/0006-used.sql";
 import migration0007 from "../../migrations/keys/0007-asks.sql";
 import migration0008 from "../../migrations/keys/0008-sent-despite.sql";
+import migration0009 from "../../migrations/keys/0009-workflows.sql";
 import type * as Keys from "./keys.ts";
 
 /** Append only. */
@@ -28,6 +29,7 @@ const migrations: readonly Migration[] = [
     name: "sent-despite",
     sql: migration0008,
   },
+  { aspect: "keys", version: 9, name: "workflows", sql: migration0009 },
 ];
 
 type KeyRow = {
@@ -200,6 +202,7 @@ function deleteKey(sql: SqlStorage, ref: Keys.Ref): boolean {
       ref.number,
     )
     .toArray();
+  deleteWorkflows(sql, ref);
   sql
     .exec("DELETE FROM keys_used WHERE number = ? RETURNING number", ref.number)
     .toArray();
@@ -376,9 +379,12 @@ function selectJobKeys(
   return new Set(
     sql
       .exec<{ number: number }>(
+        // Given to workflows still: taken away, the job's next use fails.
         "SELECT k.number FROM keys_jobs j JOIN keys_job_keys k ON k.job_id = j.job_id " +
-          "WHERE j.job_id = ? AND j.ends_at > ?",
+          "JOIN keys_workflows w ON w.number = k.number " +
+          "WHERE j.job_id = ? AND j.ends_at > ? AND (w.until IS NULL OR w.until > ?)",
         jobId,
+        now,
         now,
       )
       .toArray()
@@ -405,7 +411,88 @@ function deleteJobs(sql: SqlStorage): void {
 /** Every key and every use of one, each with its entry: the repository is purged. */
 function deleteKeys(sql: SqlStorage): void {
   deleteUsers(sql);
+  deleteAllWorkflows(sql);
   sql.exec("DELETE FROM keys_saved RETURNING number").toArray();
+}
+
+type WorkflowsRow = {
+  readonly number: number;
+  readonly givenBy: number;
+  readonly givenAt: number;
+  readonly until: number | null;
+};
+
+const WORKFLOWS_COLUMNS =
+  "number, given_by AS givenBy, given_at AS givenAt, until";
+
+/** Key `number` given to the repository's workflows, until `until` (null: until taken away). */
+function putWorkflows(sql: SqlStorage, row: WorkflowsRow): WorkflowsRow {
+  return sql
+    .exec<WorkflowsRow>(
+      "INSERT INTO keys_workflows (number, given_by, given_at, until) VALUES (?, ?, ?, ?) " +
+        "ON CONFLICT (number) DO UPDATE SET given_by = excluded.given_by, given_at = excluded.given_at, " +
+        "until = excluded.until RETURNING " +
+        WORKFLOWS_COLUMNS,
+      row.number,
+      row.givenBy,
+      row.givenAt,
+      row.until,
+    )
+    .one();
+}
+
+/** Each key given to workflows (or only `number`'s), by number. */
+function selectWorkflows(
+  sql: SqlStorage,
+  number?: number,
+): Map<number, WorkflowsRow> {
+  const rows =
+    number === undefined
+      ? sql.exec<WorkflowsRow>(
+          "SELECT " + WORKFLOWS_COLUMNS + " FROM keys_workflows",
+        )
+      : sql.exec<WorkflowsRow>(
+          "SELECT " +
+            WORKFLOWS_COLUMNS +
+            " FROM keys_workflows WHERE number = ?",
+          number,
+        );
+  return new Map(rows.toArray().map((r) => [r.number, r]));
+}
+
+/** Whether it was there to take away. */
+function deleteWorkflows(sql: SqlStorage, ref: Keys.Ref): boolean {
+  return (
+    sql
+      .exec(
+        "DELETE FROM keys_workflows WHERE number = ? RETURNING number",
+        ref.number,
+      )
+      .toArray().length > 0
+  );
+}
+
+function deleteAllWorkflows(sql: SqlStorage): void {
+  sql.exec("DELETE FROM keys_workflows RETURNING number").toArray();
+}
+
+/** When each key (or only `number`) was last sent with by a CI job. */
+function selectJobsLastSent(
+  sql: SqlStorage,
+  number?: number,
+): Map<number, number> {
+  const rows =
+    number === undefined
+      ? sql.exec<{ readonly number: number; readonly at: number }>(
+          "SELECT number, MAX(last_sent_at) AS at FROM keys_used " +
+            "WHERE who_kind = 'job' AND last_sent_at IS NOT NULL GROUP BY number",
+        )
+      : sql.exec<{ readonly number: number; readonly at: number }>(
+          "SELECT number, MAX(last_sent_at) AS at FROM keys_used " +
+            "WHERE number = ? AND who_kind = 'job' AND last_sent_at IS NOT NULL GROUP BY number",
+          number,
+        );
+  return new Map(rows.toArray().map((r) => [r.number, r.at]));
 }
 
 /** This object's name (`r7`), which its keys' ids start with; undefined before the first key. */
@@ -651,7 +738,7 @@ function deleteAsks(sql: SqlStorage): void {
   sql.exec("DELETE FROM keys_asks RETURNING id").toArray();
 }
 
-export type { UsedCursor };
+export type { UsedCursor, WorkflowsRow };
 export {
   countAsks,
   countAsksBy,
@@ -666,6 +753,7 @@ export {
   selectKeysLastSent,
   selectLastSent,
   selectUsed,
+  deleteAllWorkflows,
   deleteKeys,
   putSendFailed,
   selectScope,
@@ -691,4 +779,8 @@ export {
   takeNumber,
   updateKey,
   upsertUser,
+  putWorkflows,
+  selectWorkflows,
+  deleteWorkflows,
+  selectJobsLastSent,
 };

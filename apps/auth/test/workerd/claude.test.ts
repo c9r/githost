@@ -378,6 +378,50 @@ describe("a start's pick", () => {
     ]);
   });
 
+  it("passes a size on to the container's queue, and refuses one for a computer", async () => {
+    await world();
+    const body = {
+      goal: null,
+      message: null,
+      role: null,
+      runner: null,
+      fresh: false,
+      resume: false,
+      size: "standard-4",
+    };
+    await storeRunner("person", false);
+    const onComputer = await call(
+      "agent",
+      await seal("person"),
+      "POST",
+      "/session",
+      body,
+    );
+    expect(onComputer.status).toBe(422);
+    expect(field(onComputer.body, "type")).toBe("no-size");
+
+    const bad = await call("agent", await seal("person"), "POST", "/session", {
+      ...body,
+      size: "basic",
+    });
+    expect(bad.status).toBe(422);
+    expect(bad.text).toContain("standard-4");
+
+    await give("person", "person");
+    const started = await call(
+      "agent",
+      await seal("person"),
+      "POST",
+      "/session",
+      body,
+    );
+    expect(started.status).toBe(201);
+    const runnerId = String(field(started.body, "runner"));
+    expect(await sentTo(env.RunnerQueueDomain, "r" + runnerId)).toMatchObject([
+      { body: { container: { runnerId, size: "standard-4" } } },
+    ]);
+  });
+
   it("says what to do when there's neither", async () => {
     await world();
     const refused = await call(

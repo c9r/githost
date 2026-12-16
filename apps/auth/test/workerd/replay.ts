@@ -152,6 +152,8 @@ async function principalSeal(
   connector = false,
   // The agent's session the seal is bound to (a runner-held `a` token's), or none.
   session: string | null = null,
+  // When and by whom the agent was stopped, as verify states it of a stopped agent's seal.
+  stopped: { readonly at: number; readonly by: string } | null = null,
 ): Promise<string> {
   const def = WORLD[as];
   const sub: Principal = {
@@ -185,6 +187,7 @@ async function principalSeal(
               expiresAt: null,
             },
     session,
+    ...(stopped === null ? {} : { stopped }),
   };
   const key = await importSigningKey(inject("rings").principal, {
     iss: "auth",

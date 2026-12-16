@@ -1,5 +1,5 @@
 // Telling an agent what you know about a guess of its, from wherever the guess is shown. The form posts
-// to the guess's own page (lib/repo/assumption.ts), which keeps the sentence and comes back here with
+// to the guess's own page (@githost/lib/assumption), which keeps the sentence and comes back here with
 // `told` in the address: which guess it was, so this page shows the sentence where it was written. The
 // mark statuses carry is moments behind that commit, so until it's there the sentence is read from the
 // file itself, never from the address.
@@ -12,7 +12,7 @@ import {
   answerPath,
   assumptionPath,
   type BeliefRef,
-} from "../repo/assumption.ts";
+} from "@githost/lib/assumption";
 import type { Services } from "../services/request";
 import type { Answered } from "./answered.ts";
 import { readAnswers, type Answer, type Known } from "./answers.ts";

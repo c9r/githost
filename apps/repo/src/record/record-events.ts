@@ -68,6 +68,11 @@ interface Doer {
   readonly actor: Repo.Actor | null;
   readonly act: Acts.Val;
   readonly foreign: boolean;
+  /**
+   * Whether the change came in a commit pushed with git, whose author line names anyone; false when
+   * githost committed it for an act through the API or MCP (the row's `as`), which is theirs alone.
+   */
+  readonly pushed: boolean;
 }
 
 /** An issue file as events compare it. */
@@ -106,6 +111,7 @@ const doerOf = (r: ProvenanceSql.CommitPush): Doer => ({
     r.agentId === null ? null : { accountId: r.agentId, ownerId: r.ownerId },
   act: r.act,
   foreign: isForeign(r),
+  pushed: r.as !== "issue",
 });
 
 const byOf = (d: Doer): Events.By =>
@@ -192,7 +198,7 @@ function doersOf(
       first !== undefined &&
       pulls.length < MERGES &&
       pulls.every((p) => p.opener.accountId === first.opener.accountId)
-        ? { actor: first.opener, standing: "stranger" }
+        ? openers(first)
         : moverOf(sql, rows, branch, passed);
     branches.set(branch, doer);
     return doer;
@@ -202,15 +208,13 @@ function doersOf(
     const push = pushOf(merge?.headOid ?? sha);
     if (push !== undefined) return doerOf(push);
     if (merge !== undefined)
-      return {
-        actor: { accountId: merge.authorId, ownerId: merge.authorOwnerId },
-        standing: "stranger",
-      };
+      return openers({
+        number: merge.number,
+        opener: { accountId: merge.authorId, ownerId: merge.authorOwnerId },
+      });
     const headed =
       sha === "" ? undefined : PullsSql.selectMergedWithHead(sql, sha);
-    return headed === undefined
-      ? landed(branch)
-      : { actor: headed.opener, standing: "stranger" };
+    return headed === undefined ? landed(branch) : openers(headed);
   };
 }
 
@@ -227,6 +231,7 @@ function moverOf(
     actor: Acts.actorOf(last),
     act: tip !== undefined && tip.act.hook !== null ? tip.act : last,
     foreign: true,
+    pushed: tip === undefined || tip.as !== "issue",
   };
 }
 
@@ -244,7 +249,7 @@ function oneOf(doers: readonly Doer[], mover: Doer): Doer {
         standingOf(d) === standingOf(first),
     )
   )
-    return first;
+    return { ...first, pushed: doers.every((d) => d.pushed) };
   const hook = doers.find((d) => d.act.hook !== null);
   return hook === undefined ? mover : { ...mover, act: hook.act };
 }
@@ -382,6 +387,7 @@ function eventsOf(
             file: row.path,
             commit: null,
             push: i.built_from,
+            pushed: by.pushed,
           },
         },
       };
@@ -430,7 +436,13 @@ function raisedFor(
         actor: by.actor,
         subject,
         // `push`: what a hook's effects are counted over (pushhooks-effects.ts).
-        payload: { ...payload, file: s.path, commit: sha, push: t.push },
+        payload: {
+          ...payload,
+          file: s.path,
+          commit: sha,
+          push: t.push,
+          pushed: by.pushed,
+        },
       },
     });
   };
