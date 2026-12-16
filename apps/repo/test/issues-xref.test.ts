@@ -308,8 +308,13 @@ describe("cross-references: within the repository", () => {
           by: owner.actor,
           act: ActsSql.put(access.context.sql, owner.act),
           refs: [
-            { owner: "acme", name: "self", number: target },
-            { owner: "acme", name: "api", number: 7 },
+            {
+              owner: "acme",
+              name: "self",
+              number: target,
+              sentence: "acme/self#1",
+            },
+            { owner: "acme", name: "api", number: 7, sentence: "acme/api#7" },
           ],
           source: { number: full, title: "In full", isPull: false },
         },
