@@ -18,7 +18,6 @@
  * overwritten: the page is drawn again as it is now, with what was typed kept in the reply box.
  */
 import * as RecordClient from "@githost/repo/record-client";
-import type * as Issues from "@githost/repo/issues";
 import { HttpError } from "@githost/lib/http-error";
 import { candidates } from "@githost/rest/bodies";
 import Layout from "../../../../layouts/Layout.astro";
@@ -27,7 +26,6 @@ import { ApiError } from "../../../../lib/api";
 import { after, failure } from "../../../../lib/collab-forms";
 import { issuePath, repoParam } from "../../../../lib/format";
 import { flash, load } from "../../../../lib/page";
-import { reachChoices } from "../../../../lib/reach";
 import { issueFilePath } from "../../../../lib/record";
 import { issuePathsFor } from "@githost/lib/record-page";
 import { accountIds, bodies, onRepo, peopleAndNames } from "../../../../lib/repo/collab";
@@ -137,14 +135,8 @@ if (Astro.request.method === "POST") {
     if (text !== "") {
       const logins = candidates(text, name).logins;
       const ids = logins.length === 0 ? new Map<string, number>() : await accountIds(s, logins);
-      const reach = Object.fromEntries(
-        Object.entries(reachChoices(form)).flatMap(([login, choice]): [string, Issues.ReachChoice][] => {
-          const id = ids.get(login.toLowerCase());
-          return id === undefined ? [] : [[String(id), choice]];
-        }),
-      );
       try {
-        await onRepo(s, "repo record comment", (a) => RecordClient.commentOnFile(a, found.repoId, { issue: path, body: text, mentions: [...ids.values()], reach }));
+        await onRepo(s, "repo record comment", (a) => RecordClient.commentOnFile(a, found.repoId, { issue: path, body: text, mentions: [...ids.values()] }));
       } catch (e) {
         // A comment is a file of its own, so even a conflict isn't this issue's: the branch was busy, or is gone.
         return refuse(failure(e));

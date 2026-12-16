@@ -673,8 +673,6 @@ interface NewComment {
   readonly body: string;
   /** The accounts its text mentions, in order, as the caller resolved them. */
   readonly mentions: readonly Repo.AccountId[];
-  /** How mentioned agents hear it, as asked: judged by the write (issues-reach.ts). */
-  readonly reach: Issues.ReachChoices;
 }
 
 /** PATCH /record/file: front-matter keys set (a value) or removed (null), and the body after the title. */
