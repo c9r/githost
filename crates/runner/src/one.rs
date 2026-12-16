@@ -3,7 +3,7 @@
 //! other job. It registers nothing, waits for nothing, and reports only itself; its last report
 //! carries its outputs, for the repository to decide what runs next.
 
-use crate::gateway::{Gateway, JobStatus};
+use crate::gateway::{Annotation, Gateway, JobStatus};
 use crate::git::Objects;
 use crate::job::{self, Config, Plan, RunEnv};
 use crate::workflow;
@@ -146,7 +146,7 @@ pub fn run(sh: &Shared, j: JobReq, flag: Arc<AtomicBool>) {
     let gw = Arc::new(Gateway::new(&sh.gateway, &j.report_token, &j.repo_id, j.job_id));
     // On a machine that runs many jobs, this one waits for its turn and says that it does. A
     // Container has only this one.
-    sh.slots.take_reporting(sh.cfg.heartbeat, || report(&gw, &j, "queued", None));
+    sh.slots.take_reporting(sh.cfg.heartbeat, || report(&gw, &j, "queued", None, vec![]));
     let objects = sh.cfg.data.join("jobs").join(job::sanitize(&id));
     let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match prepare(sh, &gw, &j, &objects) {
         Ok((env, plan)) => {
@@ -190,9 +190,9 @@ fn prepare(sh: &Shared, gw: &Arc<Gateway>, j: &JobReq, objects: &std::path::Path
     Ok((env, plan))
 }
 
-fn report(gw: &Gateway, j: &JobReq, status: &str, conclusion: Option<&str>) {
+fn report(gw: &Gateway, j: &JobReq, status: &str, conclusion: Option<&str>, annotations: Vec<Annotation>) {
     let end = conclusion.map(|_| job::now());
-    let st = JobStatus { status: status.into(), conclusion: conclusion.map(str::to_string), started_at: end.clone(), completed_at: end, steps: vec![], annotations: vec![], annotations_dropped: 0, outputs: conclusion.map(|_| Map::new()) };
+    let st = JobStatus { status: status.into(), conclusion: conclusion.map(str::to_string), started_at: end.clone(), completed_at: end, steps: vec![], annotations, annotations_dropped: 0, outputs: conclusion.map(|_| Map::new()) };
     if let Err(e) = gw.job_status(&st) {
         eprintln!("runner: job {}: {e}", j.job_id);
     }
@@ -205,7 +205,7 @@ fn fail(gw: &Gateway, j: &JobReq, why: &str) {
     if let Err(e) = gw.log_whole(log.as_bytes()) {
         eprintln!("runner: job {}: {e}", j.job_id);
     }
-    report(gw, j, "completed", Some("failure"));
+    report(gw, j, "completed", Some("failure"), vec![Annotation::failure(why)]);
 }
 
 #[cfg(test)]

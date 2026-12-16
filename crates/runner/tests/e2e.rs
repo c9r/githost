@@ -1137,6 +1137,8 @@ fn no_sandbox_refuses_jobs_visibly() {
     if refused {
         assert_eq!(fake.conclusion("hello"), "failure");
         let log = fake.log("hello");
+        let said = fake.state.lock().unwrap().statuses.last().unwrap().1.annotations[0].message.clone();
+        assert!(said.contains("runs no jobs"), "{said}");
         assert!(log.contains("runs no jobs") && log.contains("GITHOST_RUNNER_ALLOW_UNISOLATED=1"), "{log}");
         assert!(!fake.state.lock().unwrap().whole.values().any(|l| String::from_utf8_lossy(l).contains("ran-anyway")));
     } else {
@@ -1309,6 +1311,7 @@ jobs:
     // One that isn't there fails the job before any step.
     let l = fake.log("missing");
     assert_eq!(fake.conclusion("missing"), "failure", "{l}");
+    assert!(fake.final_status("missing").annotations[0].message.contains("acme/tools@nope"));
     assert!(l.contains("could not fetch the action acme/tools@nope") && l.contains("404") && !l.contains("never"), "{l}");
     std::fs::remove_dir_all(&root).ok();
 }

@@ -87,6 +87,25 @@ jobs:
       - {if: always(), run: echo cleaned-up}
   next: {needs: long, runs-on: ubuntu-latest, steps: [{run: echo no}]}
 `;
+/** What a job does to its own repository with its GITHUB_TOKEN: git from its shallow clone, gh, an action. */
+const WRITES = `name: Writes
+on: workflow_dispatch
+permissions: {contents: write, issues: write}
+jobs:
+  write:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          echo "built $GITHUB_RUN_NUMBER" >> built.txt
+          git add built.txt && git commit -qm "Built by a job" && git push
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const i = await github.rest.issues.create({ ...context.repo, title: "From an action" });
+            core.info("made issue " + i.data.number);
+      - {run: 'gh api "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues/1" --jq .title', env: {GH_TOKEN: "\${{ github.token }}"}}
+`;
 
 const field = (v: unknown, k: string): unknown =>
   typeof v === "object" && v !== null ? Reflect.get(v, k) : undefined;
@@ -235,6 +254,8 @@ void describe("a run's jobs on serve:system", () => {
         PORT: String(port),
         ACCEPTANCE_TOKEN: TOKEN,
         GITHOST_RUNNER_ALLOW_UNISOLATED: "1",
+        // Where bubblewrap works, a job's network is its own and empty: these jobs call githost.
+        GITHOST_RUNNER_NETWORK: "1",
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -288,6 +309,7 @@ void describe("a run's jobs on serve:system", () => {
       "own-group.yml": OWN_GROUP,
       "machines.yml": MACHINES,
       "long.yml": LONG,
+      "writes.yml": WRITES,
     }))
       writeFileSync(join(work, ".github/workflows", file), text);
     await git("init", "-q", "-b", "main");
@@ -393,5 +415,25 @@ void describe("a run's jobs on serve:system", () => {
     const l = await r.log("long");
     match(l, /Z cleaned-up/);
     ok(!/Z not-this/.test(l), l);
+  });
+
+  void it("push, and call the API, as their own token lets them", async () => {
+    await call("POST", "/actions/workflows/writes.yml/dispatches", {
+      ref: "main",
+    });
+    const [r] = await ended("Writes");
+    ok(r !== undefined);
+    const l = await r.log("write");
+    strictEqual(r.conclusion, "success", l);
+    match(l, /made issue 1/);
+    match(l, /Z From an action/);
+    const commits: unknown = JSON.parse(
+      await call("GET", "/commits?per_page=1"),
+    );
+    const tip: unknown = Array.isArray(commits) ? commits[0] : undefined;
+    strictEqual(field(field(tip, "commit"), "message"), "Built by a job");
+    // As on GitHub, what a job pushes starts nothing.
+    await sleep(3000);
+    strictEqual((await runsOf("Own group")).length, 2);
   });
 });

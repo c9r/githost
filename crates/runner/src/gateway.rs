@@ -64,6 +64,14 @@ pub struct Annotation {
     pub message: String,
 }
 
+impl Annotation {
+    /// Why a job couldn't run, shown with it as GitHub shows what isn't about a file.
+    pub fn failure(why: &str) -> Annotation {
+        let message = why.chars().take(1000).collect();
+        Annotation { path: ".github".into(), start_line: 1, end_line: 1, start_column: None, end_column: None, annotation_level: "failure".into(), title: None, message }
+    }
+}
+
 /// The answer to a job's status: whether to stop.
 #[derive(Debug, Clone, Deserialize, Default, PartialEq)]
 pub struct JobReply {
