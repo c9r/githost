@@ -5,8 +5,11 @@
  * it has got. Its steps run on their own; while one does, the page says so and offers to look again
  * rather than refreshing itself. Confirming posts here (`action=confirm`).
  *
- * Subrequests, at most (besides the middleware's): a GET 3, the repository (2) and the removal (1);
- * a POST 3, the repository (2) and the confirm (1), then the redirect.
+ * The commit is named as a person knows it, by its subject, author and date (one code read, while it
+ * can still be read), and what goes with it is named in the confirmation itself (settings-ink).
+ *
+ * Subrequests, at most (besides the middleware's): a GET 4, the repository (2), the removal (1) and
+ * the commit (1); a POST 3, the repository (2) and the confirm (1), then the redirect.
  */
 import { HttpError } from "@githost/lib/http-error";
 import Button from "../../../../../components/Button.astro";
@@ -17,7 +20,7 @@ import PageHeader from "../../../../../components/PageHeader.astro";
 import Time from "../../../../../components/Time.astro";
 import Layout from "../../../../../layouts/Layout.astro";
 import { viewerCan } from "../../../../../lib/can";
-import { commitPath, pullPath, refLogPath, refName, repoParam, short } from "../../../../../lib/format";
+import { commitPath, pullPath, refLogPath, refName, repoParam, short, subject } from "../../../../../lib/format";
 import { formText } from "../../../../../lib/form";
 import { repoPage } from "../../../../../lib/repo/page";
 import { confirmRemoval, readRemoval, removalsPath, underWay, type Removal } from "../../../../../lib/repo/removal";
@@ -52,6 +55,10 @@ try {
 const asking = Astro.url.searchParams.get("confirm") === "remove" && r.state === "ready";
 const commit = "commit" in r ? r.commit : null;
 const n = (k: number, one: string, many = `${one}s`) => `${k.toLocaleString("en-US")} ${k === 1 ? one : many}`;
+// The commit as its author left it, while it can be read: gone, it can't, and the id is all there is.
+const code = await s.code();
+const c = commit !== null && r.state !== "gone" ? await code.commit(name, commit, {}).catch(() => null) : null;
+const said = c === null ? null : { subject: subject(c.message), author: c.author.name, at: c.author.at };
 
 // What confirming lets go of, by kind: the named ones (at most 500) say which; the total says how many.
 const letsGo = r.state === "ready" ? r.letsGo : [];
@@ -60,14 +67,29 @@ const pulls = letsGo.filter((h) => h.kind === "pull");
 const made = letsGo.filter((h) => h.kind === "made");
 const unnamed = r.state === "ready" ? r.count.holding_total - letsGo.length : 0;
 const look = r.state === "shown" || r.state === "ready" || r.state === "counting" ? r.look : null;
+// What goes with it, named in words a person uses, for the confirmation's one sentence.
+const names = [
+  ...kept.map((h) => `${refName(h.ref)}'s kept tip`),
+  ...pulls.map((h) => `pull request #${String(h.number)}`),
+  ...made.map(() => "a merge preview githost made"),
+  ...(unnamed > 0 ? [n(unnamed, "more")] : []),
+];
+const listed = names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""}`;
 
-const title = commit === null ? `Removal ${String(id)}` : `Remove ${short(commit)} for good`;
+const title =
+  commit === null
+    ? `Removal ${String(id)}`
+    : r.state === "gone"
+      ? `${short(commit)} is removed`
+      : said !== null
+        ? `Remove “${said.subject}”`
+        : `Remove ${short(commit)}`;
 const status: Record<Removal.State["state"], string> = {
   looking: "Looking at what holds it…",
   shown: "Something still holds it",
-  counting: "Counting what it lets go of…",
+  counting: "Finding what goes with it…",
   ready: "Ready to remove",
-  confirmed: "Letting go of what holds it…",
+  confirmed: "Removing it from what holds it…",
   stopped: "Stopped",
   clearing: "Clearing comments' diff text…",
   removing: "Removing it from storage…",
@@ -78,7 +100,7 @@ const status: Record<Removal.State["state"], string> = {
 ---
 <Layout title={`${title} · ${name}`} repo={{ name, tab: "code", code: "log", detail: repo, openPulls: found.openPulls }}>
   <PageHeader title={title}>
-    <Fragment slot="description">{commit !== null && <><Oid oid={commit} /> · </>}<strong>{status[r.state]}</strong></Fragment>
+    <Fragment slot="description">{commit !== null && <><Oid oid={commit} href={said !== null ? commitPath(name, commit) : undefined} />{said !== null && <> by {said.author}, <Time at={said.at} /></>} · </>}<strong>{status[r.state]}</strong></Fragment>
   </PageHeader>
   <div class="rm stack">
     {Astro.url.searchParams.get("confirmed") === "1" && r.state !== "ready" && <Flash variant="success" title="Confirmed." focus>Its holders are being let go of. This page says how far it has got.</Flash>}
@@ -113,16 +135,17 @@ const status: Record<Removal.State["state"], string> = {
 
     {r.state === "ready" && (
       <section aria-labelledby="rm-go-h" class="rm-sec">
-        <h2 id="rm-go-h">What removing it lets go of</h2>
+        <h2 id="rm-go-h">What goes with it</h2>
+        <p><strong>Every commit after it goes too:</strong> any commit that has it in its history. The commits before it stay.</p>
         {r.count.holding_total === 0 ? (
-          <p>Nothing else holds it: no kept tip, closed pull request or saved object.</p>
+          <p>Nothing else here keeps it: no kept tip, closed pull request or preview.</p>
         ) : (
           <>
-            <p>These hold it now. Removing the commit lets go of them for good:</p>
+            <p>These keep it now, and lose it for good:</p>
             <ul class="rm-list">
-              {kept.length > 0 && <li><strong>{n(kept.length, "kept tip")}</strong>, which can't be restored afterwards: {kept.map((h, i) => <>{i > 0 && ", "}<span class="ref"><span class="ref-t">{refName(h.ref)}</span></span> <span class="muted">(replaced <Time at={h.at} />)</span></>)}</li>}
-              {pulls.length > 0 && <li><strong>{n(pulls.length, "closed or merged pull request")}</strong>, which keep their conversation but lose their commits and diffs, and can't be reopened: {pulls.map((h, i) => <>{i > 0 && ", "}<a href={pullPath(name, h.number)}>#{h.number}</a></>)}</li>}
-              {made.length > 0 && <li><strong>{n(made.length, "saved object")}</strong> githost made from it, such as a merge preview.</li>}
+              {kept.map((h) => <li>The kept tip of <span class="ref"><span class="ref-t">{refName(h.ref)}</span></span>, replaced <Time at={h.at} />. It can't be restored afterwards.</li>)}
+              {pulls.length > 0 && <li>{pulls.map((h, i) => <>{i > 0 && ", "}<a href={pullPath(name, h.number)}>Pull request #{h.number}</a></>)}, {pulls.length === 1 ? "closed or merged. It keeps its conversation, but loses its commits and diff, and can't be reopened." : "closed or merged. They keep their conversation, but lose their commits and diffs, and can't be reopened."}</li>}
+              {made.length > 0 && <li>{made.length === 1 ? "A merge preview githost made from it." : `${n(made.length, "merge preview")} githost made from it.`}</li>}
             </ul>
             {unnamed > 0 && <p class="muted">And {n(unnamed, "more")} not named here.</p>}
           </>
@@ -144,26 +167,30 @@ const status: Record<Removal.State["state"], string> = {
     )}
 
     {r.state === "ready" && (asking ? (
-      <Confirm title={`Remove ${short(r.commit)} for good?`} action={here} value="confirm" confirm="Yes, remove it for good" cancel={here} level={2} id="remove">
-        It and every commit that descends from it stop being served{r.count.holding_total > 0 ? `, and the ${n(r.count.holding_total, "holder")} above ${r.count.holding_total === 1 ? "is" : "are"} let go of` : ""}. Review comments on those commits lose their diff text. This can't be undone.
+      <Confirm title={said !== null ? `Remove ${short(r.commit)}, “${said.subject}”, for good?` : `Remove ${short(r.commit)} for good?`} action={here} value="confirm" confirm={`Remove ${short(r.commit)}`} cancel={here} level={2} id="remove">
+        It and every commit after it can't be fetched afterwards.{names.length > 0 && ` ${listed} ${names.length === 1 && unnamed === 0 ? "loses" : "lose"} it.`} Review comments on those commits lose their diff text. This can't be undone.
       </Confirm>
     ) : (
       <p><Button variant="outline-danger" href={`${here}?confirm=remove#remove`}>Remove it…</Button></p>
     ))}
 
-    {r.state === "confirmed" && <p>{n(r.letGo, "holder")} let go of so far, in {n(r.rounds, "round")}.</p>}
+    {r.state === "confirmed" && <p>{r.letGo === 0 ? "Nothing has lost it yet." : `${n(r.letGo, "kept tip or pull request", "kept tips and pull requests")} no longer ${r.letGo === 1 ? "keeps" : "keep"} it.`}</p>}
     {r.state === "stopped" && (
-      <Flash variant="danger" title="Stopped.">{r.reason}. {r.letGo > 0 ? `The ${n(r.letGo, "holder")} let go of before it stopped stay let go of.` : "Nothing was let go of."} Clear what it names, then <a href={`${removalsPath(name)}?commit=${r.commit}`}>ask again</a>.</Flash>
+      <Flash variant="danger" title="Stopped.">{r.reason}. {r.letGo > 0 ? `${n(r.letGo, "kept tip or pull request", "kept tips and pull requests")} lost it before it stopped, and stay that way.` : "Nothing lost it."} <a href={`${removalsPath(name)}?commit=${r.commit}`}>Ask again</a> once nothing is in the way.</Flash>
     )}
     {(r.state === "clearing" || r.state === "removing") && (
-      <p>{n(r.letGo, "holder")} let go of.{r.state === "removing" && <> Nothing points at this commit any more, but anyone who can read the repository and knows its id, or the id of one of its files, can still fetch it until storage is rewritten without it.</>}</p>
+      <p>{r.letGo > 0 && `${n(r.letGo, "kept tip or pull request", "kept tips and pull requests")} no longer ${r.letGo === 1 ? "keeps" : "keep"} it.`}{r.state === "removing" && <> Nothing points at this commit any more, but anyone who can read the repository and knows its id, or the id of one of its files, can still fetch it until storage is rewritten without it.</>}</p>
     )}
     {r.state === "gone" && (
-      <Flash variant="success" title="Gone.">
-        It's in none of this repository's storage. {n(r.letGo, "holder")} let go of; {n(r.commentsCleared, "comment")} lost {r.commentsCleared === 1 ? "its" : "their"} diff text.
-        {r.commentsUnchecked > 0 && <> {n(r.commentsUnchecked, "comment")} on commits that couldn't be read {r.commentsUnchecked === 1 ? "keeps its" : "keep their"} diff text: look at them.</>}
-        {" "}Clones made earlier still have it, and so does a fork until its owner removes it there.
-      </Flash>
+      <>
+        <Flash variant="success" title="Removed.">
+          githost no longer has {short(r.commit)} or the commits after it.
+          {r.letGo > 0 && ` ${n(r.letGo, "kept tip or pull request", "kept tips and pull requests")} no longer ${r.letGo === 1 ? "keeps" : "keep"} it.`}
+          {r.commentsCleared > 0 && ` ${n(r.commentsCleared, "review comment")} lost ${r.commentsCleared === 1 ? "its" : "their"} diff text.`}
+          {r.commentsUnchecked > 0 && <> At least {n(r.commentsUnchecked, "review comment")} on commits that couldn't be read {r.commentsUnchecked === 1 ? "keeps its" : "keep their"} diff text: look at them.</>}
+        </Flash>
+        <p>Clones made earlier still have it, and so does a fork until its owner removes it there.</p>
+      </>
     )}
   </div>
 </Layout>

@@ -66,10 +66,11 @@ if (Astro.request.method === "POST") {
     <form method="post" action={here} class="rm-ask">
       <div class="field">
         <label for="rm-commit">The first commit that had it</label>
-        <input id="rm-commit" name="commit" type="text" class="mono" required minlength="40" maxlength="64" autocomplete="off" spellcheck="false" autocapitalize="off" value={typed} aria-describedby={problem === null ? "rm-commit-hint" : "rm-commit-why rm-commit-hint"} {...(problem === null ? {} : { "aria-invalid": "true", "data-focus-on-load": "" })} />
+        <input id="rm-commit" name="commit" type="text" class="mono" required minlength="40" maxlength="48" autocomplete="off" spellcheck="false" autocapitalize="off" value={typed} aria-describedby={problem === null ? "rm-commit-hint" : "rm-commit-why rm-commit-hint"} {...(problem === null ? {} : { "aria-invalid": "true", "data-focus-on-load": "" })} />
         {problem !== null && <div id="rm-commit-why"><Flash variant="danger" title="Not asked." live>{problem}</Flash></div>}
-        <span class="hint" id="rm-commit-hint">Its full id. Every commit that descends from it goes too; the ones before it stay. A branch, tag or open pull request that still has it is named first, for you to move or close.</span>
+        <span class="hint" id="rm-commit-hint">Its full id, as <code>git log</code> shows it.</span>
       </div>
+      <p class="rm-rule" id="rm-rule"><strong>Every commit after it goes too:</strong> any commit that has it in its history. The commits before it stay, so name the first commit that had the secret. A branch, tag or open pull request that still has it is named first, for you to move or close.</p>
       <div class="rm-foot">
         <Button href={refLogPath(name, null)}>Cancel</Button>
         <Button type="submit" variant="primary">See what holds it</Button>
@@ -85,5 +86,6 @@ if (Astro.request.method === "POST") {
   .rm-first ul { padding-inline-start: var(--space-4); }
   .rm-ask { display: grid; gap: var(--space-3); }
   .rm-ask input { max-inline-size: 32rem; }
+  .rm-rule { margin: 0; font-size: var(--text-sm); }
   .rm-foot { display: flex; gap: var(--space-2); justify-content: flex-end; }
 </style>

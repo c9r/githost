@@ -14,7 +14,6 @@
  * the repository (2), the restore (1), a free branch name to suggest (1, only after "already
  * exists"), then the log and its people (2). A removal is the repository (2) and the removal (1).
  */
-import Button from "../../../components/Button.astro";
 import Confirm from "../../../components/Confirm.astro";
 import Flash from "../../../components/Flash.astro";
 import Pagination from "../../../components/Pagination.astro";
@@ -89,11 +88,11 @@ const b = ref ? refName(ref) : null;
 ---
 <Layout title={b ? `Ref log · ${b} · ${name}` : `Ref log · ${name}`} repo={{ name, tab: "code", code: "log", detail: repo, openPulls: found.openPulls }}>
   <PageHeader title="Ref log" named>
-    {canRemove && <Button slot="actions" size="sm" variant="outline-danger" href={removalsPath(name)}>Remove a commit…</Button>}
     <Fragment slot="description">
       {b
         ? <>Every update to <span class="ref"><span class="ref-t">{b}</span></span>, newest first. A tip that a force push or deletion replaced is kept for {RESTORE_WINDOW_DAYS} days{canWrite ? ", and can be restored" : ""}. <span class="ink-links"><a href={refLogPath(name, null)}>Show every ref</a></span></>
         : <>Every ref update, attributed to the identity that made it, whatever its commits claim. Tips that force pushes and deletions replaced are kept for {RESTORE_WINDOW_DAYS} days.</>}
+      {canRemove && <> <span class="ink-links">A commit that held a secret can be <a href={removalsPath(name)}>removed for good</a>.</span></>}
     </Fragment>
   </PageHeader>
   <div class="stack">

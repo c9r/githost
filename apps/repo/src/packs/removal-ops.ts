@@ -365,7 +365,7 @@ function answerOf(sql: SqlStorage, jobId: string | null): Answer | undefined {
   if (job === undefined || job.state === "running" || job.state === "reported")
     return undefined;
   if (job.state === "refused")
-    return { ok: false, state: "failed", reason: job.lastError ?? "refused" };
+    return { ok: false, state: "failed", reason: job.lastError ?? "The engine refused the job without saying why" };
   let result: ReturnType<typeof JobsOps.parseResult>;
   try {
     result = JobsOps.parseResult(JSON.parse(job.result ?? "null"));
@@ -406,9 +406,9 @@ function state(sql: SqlStorage, id: number): Removal.State | undefined {
     case "looking":
       return { id, state: "looking" };
     case "failed":
-      return failed(removal.error ?? "failed");
+      return failed(removal.error ?? "It failed without a reason recorded");
     case "refused":
-      return { id, state: "refused", reason: removal.error ?? "refused" };
+      return { id, state: "refused", reason: removal.error ?? "No commit with that id is stored in this repository" };
     case "shown":
     case "counting":
     case "ready": {
@@ -453,7 +453,7 @@ function state(sql: SqlStorage, id: number): Removal.State | undefined {
         id,
         state: "stopped",
         commit: removal.commit,
-        reason: removal.error ?? "stopped",
+        reason: removal.error ?? "It stopped without a reason recorded",
         letGo: removal.letGo,
       };
     case "clearing":
@@ -577,7 +577,7 @@ function round(
   const stop = (reason: string): void => {
     PacksSql.setRemovalState(sql, removal.id, "stopped", reason);
   };
-  if (removal.commit === null) return stop("no commit");
+  if (removal.commit === null) return stop("The removal lost track of its commit, so nothing more was done");
   if (answer.broken_total > 0)
     return stop(
       `${String(answer.broken_total)} roots have history that isn't all stored, so whether they hold it can't be known: ${someOf(answer.broken, answer.broken_total)}`,

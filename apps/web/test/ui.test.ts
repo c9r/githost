@@ -2276,9 +2276,9 @@ void describe("server rendering", () => {
   void test("an administrator removes a commit for good: asks, sees what holds it, confirms", async () => {
     const cookie = `githost_session=${SESSION}`;
     const at = `${base}/acceptance/atlas/log/removals`;
-    const commit = "9e".repeat(20);
+    const commit = "a1".repeat(20);
     const log = await (await fetch(`${base}/acceptance/atlas/log`, { headers: { cookie } })).text();
-    assert.match(log, /href="\/acceptance\/atlas\/log\/removals"[^>]*>Remove a commit…</);
+    assert.match(log, /href="\/acceptance\/atlas\/log\/removals"[^>]*>removed for good</);
     // What it can't reach comes first; ?commit= fills the field.
     const ask = await fetch(`${at}?commit=${commit}`, { headers: { cookie } });
     assert.equal(ask.status, 200);
@@ -2308,16 +2308,23 @@ void describe("server rendering", () => {
     assert.match(await busy.text(), /another removal is under way/);
     // Ready: what it lets go of, by kind, and its file found elsewhere; Remove… asks first.
     const ready = await fetch(`${at}/3`, { headers: { cookie } });
-    assert.equal(ready.headers.get("x-githost-web-subrequests"), "5");
+    // identify, the unread count, the repository (2), the removal, the commit.
+    assert.equal(ready.headers.get("x-githost-web-subrequests"), "6");
     const readyPage = await ready.text();
     assert.match(readyPage, /Ready to remove/);
-    assert.match(readyPage, /1 kept tip<\/strong>, which can(?:'|&#39;)t be restored afterwards/);
-    assert.match(readyPage, /href="\/acceptance\/atlas\/pull\/1"[^>]*>#1</);
+    // The commit as its author left it, and what goes with it in words.
+    assert.match(readyPage, /<h1[^>]*>Remove “parse: split on commas outside quotes”</);
+    assert.match(readyPage, /a1a1a1a1<\/a> by Builder One, <time/);
+    assert.match(readyPage, /Every commit after it goes too/);
+    assert.match(readyPage, /The kept tip of <span class="ref"[^>]*><span class="ref-t"[^>]*>old-idea</);
+    assert.match(readyPage, /Pull request #1<\/a>, closed or merged\. It keeps its conversation/);
     assert.match(readyPage, /config\/prod\.env/);
     assert.match(readyPage, /not for the secret itself/);
-    assert.doesNotMatch(readyPage, /Yes, remove it for good/);
+    assert.doesNotMatch(readyPage, />Remove a1a1a1a1</);
     const confirming = await (await fetch(`${at}/3?confirm=remove`, { headers: { cookie } })).text();
-    assert.match(confirming, /Yes, remove it for good/);
+    assert.match(confirming, />Remove a1a1a1a1</);
+    // The confirmation names what loses it, there and then.
+    assert.match(confirming, /old-idea(?:'|&#39;)s kept tip and pull request #1 lose it/);
     assert.match(confirming, /This can(?:'|&#39;)t be undone/);
     const confirmed = await post("/acceptance/atlas/log/removals/3", { action: "confirm" });
     assert.equal(confirmed.status, 303);
@@ -2328,7 +2335,7 @@ void describe("server rendering", () => {
     assert.match(shown, /href="\/acceptance\/atlas\/log\?ref=refs%2Fheads%2Fmain"/);
     assert.doesNotMatch(shown, /Remove it…/);
     const gone = await (await fetch(`${at}/5`, { headers: { cookie } })).text();
-    assert.match(gone, /a push can(?:'|&#39;)t bring it back/);
+    assert.match(gone, /<h1[^>]*>a1a1a1a1 is removed</);
     assert.equal((await fetch(`${at}/99`, { headers: { cookie } })).status, 404);
   });
 
