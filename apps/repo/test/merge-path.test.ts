@@ -23,7 +23,7 @@ import { MAX_CONFLICT_PATHS } from "../src/merge/merge.ts";
 import * as MergeOps from "../src/merge/merge-ops.ts";
 import * as MergePath from "../src/merge/merge-path.ts";
 import type * as Merge from "../src/merge/merge.ts";
-import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as Rules from "./fixtures/rules.ts";
 import * as Protection from "../src/protection/protection.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
@@ -780,7 +780,7 @@ describe("MergePath", () => {
     });
     expect(moved.feature).toBe("d".repeat(40));
     const protectedHead = await run(true, (access) => {
-      ProtectionSql.put(
+      Rules.put(
         access.context.sql,
         "feature",
         { ...Protection.MIGRATED, reviews: null },
@@ -832,7 +832,7 @@ describe("MergePath", () => {
     const out = await withCollab(async (base) => {
       const w = world(base, () => merged());
       const n = openPull(w.access);
-      ProtectionSql.put(
+      Rules.put(
         w.access.context.sql,
         "main",
         {
@@ -1087,7 +1087,7 @@ describe("MergePath", () => {
           },
         },
       };
-      ProtectionSql.put(
+      Rules.put(
         context.sql,
         "main",
         {

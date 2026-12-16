@@ -51,7 +51,7 @@ import { frame } from "../src/packs/packs-client.ts";
 import type { ReceiveHead } from "../src/packs/packs.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import * as Protection from "../src/protection/protection.ts";
-import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as Rules from "./fixtures/rules.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
 import type * as Repo from "../src/repo/repo.ts";
@@ -1581,7 +1581,7 @@ describe("RepoService POST /git/receive", () => {
     expect(
       await after(OWNER, [WORK], (r) =>
         sql(r.repoId, (s) => {
-          ProtectionSql.put(
+          Rules.put(
             s,
             "main",
             { ...Protection.MIGRATED, reviews: null },
@@ -3762,13 +3762,7 @@ describe("RepoService /imports", () => {
   it("asks the engine for a push's checks and holds a protected branch's rules", async () => {
     const r = await repository("private", [["refs/heads/main", A]]);
     await sql(r.repoId, (s) =>
-      ProtectionSql.put(
-        s,
-        "main",
-        { ...Protection.MIGRATED, reviews: null },
-        null,
-        1,
-      ),
+      Rules.put(s, "main", { ...Protection.MIGRATED, reviews: null }, null, 1),
     );
     const claim = await importClaim(OWNER);
     const { engine, calls } = importEngine((req) =>
