@@ -629,7 +629,7 @@ const GIT: readonly Row[] = [
     main: "crates/engine/src/main.rs:1646",
     check:
       "Pack object count against the engine class (objects in the repo plus the pack header's count over max_objects)",
-    system: "crates/engine/src/main.rs:2102",
+    system: "crates/engine/src/main.rs:2322",
     anchor: "if needs > max {",
     status: "same",
     how: "[G-git-53] ",
@@ -641,7 +641,7 @@ const GIT: readonly Row[] = [
     main: "crates/engine/src/main.rs:1756",
     check:
       "Every referenced object and tip must be in the pushed pack or a listed one (connectivity)",
-    system: "crates/engine/src/main.rs:2249",
+    system: "crates/engine/src/main.rs:2469",
     anchor: 'return Err(format!("missing object {id}").into());',
     status: "same",
     how: "[G-git-54] ",
@@ -1002,7 +1002,7 @@ const IMPORTS: readonly Row[] = [
     main: "crates/engine/src/main.rs:2555",
     check:
       "A bundle may name at most 5,000 refs: the engine checks and so does the gateway.",
-    system: "crates/engine/src/main.rs:3359",
+    system: "crates/engine/src/main.rs:3579",
     anchor: "if refs.len() == MAX_REF_UPDATES {",
     status: "same",
     how: "[G-import-19] I1 fixed.",
@@ -1014,7 +1014,7 @@ const IMPORTS: readonly Row[] = [
     kind: "size",
     main: "crates/engine/src/main.rs:2496",
     check: "Each bundle header line is at most 8 KiB.",
-    system: "crates/engine/src/main.rs:3255",
+    system: "crates/engine/src/main.rs:3475",
     anchor: "const MAX_BUNDLE_LINE: u64 = 8 << 10;",
     status: "same",
     how: "[G-import-20] I7 fixed.",
@@ -1026,7 +1026,7 @@ const IMPORTS: readonly Row[] = [
     kind: "authorization",
     main: "crates/engine/src/main.rs:2523",
     check: "The engine reads only an object under its own repo's prefix.",
-    system: "crates/engine/src/main.rs:3318",
+    system: "crates/engine/src/main.rs:3538",
     anchor:
       "if !r.object.strip_prefix(repo).is_some_and(|o| o.starts_with('/')) {",
     status: "same",
@@ -2939,7 +2939,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runner-api.ts:246",
     check: "`wait` is 0..WAIT_MAX_S (50 s)",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:477",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:486",
     anchor: "const pair = new WebSocketPair();",
     status: "different",
     how: "[G-ci-78] Moot and as strong: the system doesn't long-poll; a take returns at once and the runner waits on a hibernatable WebSocket, so there's no wait to bound.",
@@ -2951,7 +2951,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:217",
     check:
       "a runner reaches only its own queue (the queue named by its verified credential)",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:435",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:444",
     anchor:
       "requireRunner(opened: OpenedClaims | undefined, live: boolean): void {",
     status: "same",
@@ -2964,7 +2964,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/api/agents.ts:234",
     check:
       "Main's RunnerQueue methods are reached only from the runners routes (a person, or an org owner) and the sessions routes (mayRun), so an agent can't enqueue, revoke or resize a runner's queue directly.",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:419",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:428",
     anchor: 'if (c?.kind === "user") {',
     status: "same",
     how: "RunnerQueue's owner check admits only a person: the row's owner, or an owner of the org on the row. An agent's seal gets 404 at construct, revoke, capacity and POST /jobs, even its owner's agent, as at auth's runner routes. Stops and starts reach the queue only through auth's session and wake seals, after mayRun there, or through repo's dispatch. Tested in runner-queue-domain.test.ts (\"never an agent\").",
@@ -3140,7 +3140,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/runners/reach-routes.ts:86",
     check: "reach needs the viewer to read the comment's repository, else 404.",
-    system: "apps/api/src/rest/reach-ops.ts:168",
+    system: "apps/api/src/rest/reach-ops.ts:162",
     anchor: "const { roles } = await TenantClient.roles(",
     status: "same",
     how: "[G-ci-95] ",
