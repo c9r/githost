@@ -127,7 +127,7 @@ export function gitDeps(env: GitEnv, packs: PacksClient): GitDeps {
         : await chargeGit(env.GitLimiter, ip);
     },
     async admitVerify(ip) {
-      return await chargeVerify(env.AnonLimiter, ip);
+      return await chargeVerify(env.VerifyLimiter, ip);
     },
     async admitCredential(credential) {
       return await chargeCredential(

@@ -17,13 +17,6 @@ export function toldIn(url: URL): BeliefRef | null {
     : { agent: m[1], status: Number(m[2]), n: Number(m[3]) };
 }
 
-/** The address to come back to once `ref` is answered: this page, at that guess. */
-export function backTo(url: URL, ref: BeliefRef): string {
-  const q = new URLSearchParams(url.search);
-  q.set("told", `${ref.agent}:${ref.status}.${ref.n}`);
-  return `${url.pathname}?${q}#told`;
-}
-
 /**
  * The guesses a short row shows: the first nobody has answered, else the first. The one `told` names
  * stays, above the next open one.

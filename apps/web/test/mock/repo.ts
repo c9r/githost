@@ -444,23 +444,6 @@ function code(action: string, p: Record<string, unknown>): Response {
           html: '<h1>Quote-aware fields</h1>\n<p>Commas inside quotes stay in their field.</p>\n<ul class="contains-task-list">\n<li class="task-list-item"><label><input type="checkbox" disabled=""> Doubled quotes</label></li>\n</ul>\n',
           truncated: false,
         });
-      // The decided decisions' own text (the stand-in's record serves their files).
-      if (path === "decisions/launch.md" || path === "decisions/naming.md") {
-        const launch = path === "decisions/launch.md";
-        return answered({
-          ref,
-          commit: oid(0xa0),
-          path,
-          name: launch ? "launch.md" : "naming.md",
-          oid: oid(0xb2),
-          size: 80,
-          markup: "markdown",
-          html: launch
-            ? "<h1>Launch on Monday?</h1>\n<p>The parser fix and its docs are both in.</p>\n"
-            : "<h1>Call it atlas?</h1>\n<p>The toolkit needs a name before 0.2 ships.</p>\n",
-          truncated: false,
-        });
-      }
       // A project's status, and its board's description, as their own files.
       if (path === "csv/status.md" || path === "issues/csv/README.md") {
         const status = path === "csv/status.md";
@@ -894,7 +877,6 @@ function legacyRepo(request: Request): Response {
           branches: [],
           branchesTotal: 0,
           activity: [],
-          forYou: [],
           pending: false,
           computedAt: LEGACY_PUSH,
           project: null,
@@ -911,23 +893,9 @@ function legacyRepo(request: Request): Response {
 }
 
 /** A streamed action's bytes: the blob, its oid and size in the headers. */
-/** Decision files whose text a page's form rewrites: pricing.md, answered from a connected chat. */
-const DECISION_FILES = new Map([
-  [
-    "decisions/pricing.md",
-    {
-      oid: oid(0xb2),
-      text: "---\noptions: [Ship, Wait]\ndecided: Wait\n---\n\n# Charge for seats?\n",
-      // What taking the answer back writes: open again, and a line saying what was taken back.
-      back: "---\noptions: [Ship, Wait]\n---\n\n# Charge for seats?\n\n## Feedback\n\nTook back the answer “Wait”, which a connected app had recorded.\n",
-    },
-  ],
-]);
-
 function blob(p: Record<string, unknown>): Response {
   // The board's cards, as files with front matter a move rewrites.
-  const card =
-    BOARD_CARDS.get(String(p.path)) ?? DECISION_FILES.get(String(p.path));
+  const card = BOARD_CARDS.get(String(p.path));
   if (p.path !== "README.md" && p.path !== "src/parse.ts" && card === undefined)
     return failed(404, "file not found");
   const bytes = new TextEncoder().encode(card?.text ?? README);
@@ -1480,6 +1448,9 @@ const issue = (
   labels: o.labels ?? [],
   assignees: o.assignees ?? [],
   milestone: null,
+  parent: null,
+  subIssues: { total: 0, completed: 0 },
+  type: null,
   comments: o.comments ?? 0,
   reactions: { total: 0, counts: NO_REACTIONS },
   createdAt: (o.at ?? now) - 24 * H,
@@ -2868,7 +2839,6 @@ export class RepoDomain {
             project: "csv",
           },
         ],
-        forYou: [],
         pending: false,
         computedAt: now - H,
         project: csv ? csvProject : null,
@@ -2889,7 +2859,7 @@ export class RepoDomain {
         decisions: null,
         issues: csv
           ? {
-              forYou: [
+              assigned: [
                 {
                   path: "issues/csv/quoting.md",
                   project: "csv",
@@ -2911,7 +2881,7 @@ export class RepoDomain {
                   pastDue: false,
                 },
               ],
-              forYouMore: false,
+              assignedMore: false,
             }
           : null,
       });
@@ -2952,22 +2922,8 @@ export class RepoDomain {
           e === null ||
           !("path" in e) ||
           !("base" in e) ||
-          (
-            BOARD_CARDS.get(String(e.path)) ??
-            DECISION_FILES.get(String(e.path))
-          )?.oid !== e.base,
+          BOARD_CARDS.get(String(e.path))?.oid !== e.base,
       );
-      // A decision file is written only as the page should write it: a test reads a refusal.
-      const wrong = edits.some((e: unknown) => {
-        if (typeof e !== "object" || e === null || !("path" in e)) return false;
-        const d = DECISION_FILES.get(String(e.path));
-        return d !== undefined && (!("content" in e) || e.content !== d.back);
-      });
-      if (!stale && wrong)
-        return json(
-          { type: "validation", message: "not the file the test expects" },
-          422,
-        );
       return stale
         ? json(
             { type: "conflict", message: "a file changed since it was read" },
@@ -3149,160 +3105,13 @@ export class RepoDomain {
         viewer: { admin: true, write: true, comment: true, triage: true },
       });
     }
-    // The record: decision files from ada. release.md is open, asked of no one (so of the
-    // administrators); launch.md was decided in a commit builder-1 pushed; naming.md in one
-    // pushed before pushes were recorded (decision-pusher).
+    // No record file here is read on its own.
     if (url.pathname === "/record/file") {
       const path = url.searchParams.get("path") ?? "";
-      const decidedIn: Readonly<
-        Record<
-          string,
-          {
-            pushedBy: { accountId: number; ownerId: number | null } | null;
-            app: string | null;
-            title: string;
-            value: string;
-          }
-        >
-      > = {
-        "decisions/launch.md": {
-          pushedBy: { accountId: BUILDER, ownerId: ADA },
-          app: null,
-          title: "Launch on Monday?",
-          value: "Ship",
-        },
-        "decisions/naming.md": {
-          pushedBy: null,
-          app: null,
-          title: "Call it atlas?",
-          value: "atlas",
-        },
-        // Ada's, from a connected chat.
-        "decisions/pricing.md": {
-          pushedBy: { accountId: ADA, ownerId: null },
-          app: "Claude (claude.ai)",
-          title: "Charge for seats?",
-          value: "Wait",
-        },
-      };
-      const settled = decidedIn[path];
-      if (path !== "decisions/release.md" && settled === undefined)
-        return json(
-          { type: "not-found", message: `no record file at ${path}` },
-          404,
-        );
-      const signed = {
-        sha: oid(0xd1),
-        at: now - 2 * H,
-        author: { accountId: ADA, name: "Ada" },
-      };
-      if (settled !== undefined) {
-        const deciding = {
-          sha: oid(0xd2),
-          at: now - H,
-          author: { accountId: ADA, name: "Ada" },
-        };
-        return json({
-          file: {
-            path,
-            project: "",
-            kind: "decision",
-            number: null,
-            id: null,
-            issue: null,
-            title: settled.title,
-            front: {
-              options:
-                path === "decisions/naming.md"
-                  ? ["atlas", "csvkit"]
-                  : ["Ship", "Wait"],
-              decided: settled.value,
-            },
-            state: null,
-            branch: null,
-            diverged: false,
-            added: signed,
-            changed: deciding,
-            edited: true,
-            oid: oid(0xb2),
-            body: "# " + settled.title + "\n",
-            bodyTruncated: false,
-          },
-          decision: {
-            oid: oid(0xb2),
-            decided: {
-              ...deciding,
-              pushedBy: settled.pushedBy,
-              app: settled.app,
-            },
-            known: true,
-            feedback: null,
-          },
-          // launch.md's answer reached whoever asked, builder-1, and nobody else yet.
-          after:
-            path === "decisions/launch.md"
-              ? {
-                  told: [
-                    {
-                      toldId: 1,
-                      accountId: BUILDER,
-                      number: null,
-                      repo: null,
-                      why: null,
-                      byId: null,
-                      reached: true,
-                      at: now - H,
-                      work: null,
-                    },
-                  ],
-                  replies: [],
-                }
-              : null,
-          comments: [],
-          commentsMore: false,
-          commentsTotal: 0,
-          history: [],
-          parent: null,
-          children: null,
-          schema: null,
-          viewer: { admin: true, write: true, comment: true, triage: true },
-        });
-      }
-      return json({
-        file: {
-          path,
-          project: "",
-          kind: "decision",
-          number: null,
-          id: null,
-          issue: null,
-          title: "Ship 0.2 this week?",
-          front: { options: ["Ship", "Wait"], recommend: "Ship" },
-          state: null,
-          branch: null,
-          diverged: false,
-          added: signed,
-          changed: signed,
-          edited: false,
-          oid: oid(0xb1),
-          body: "# Ship 0.2 this week?\n\nThe parser fix is in; the docs aren't.\n\n## Ship\n\nRelease what's on main now. The docs follow in 0.2.1.\n\n## Wait\n\nHold until the docs are done, about a week.\n",
-          bodyTruncated: false,
-        },
-        decision: {
-          oid: oid(0xb1),
-          decided: null,
-          known: true,
-          feedback: null,
-        },
-        comments: [],
-        commentsMore: false,
-        commentsTotal: 0,
-        history: [],
-        parent: null,
-        children: null,
-        schema: null,
-        viewer: { admin: true, write: true, comment: true, triage: true },
-      });
+      return json(
+        { type: "not-found", message: `no record file at ${path}` },
+        404,
+      );
     }
     // The viewer's open decisions on a subject: none.
     if (url.pathname === "/decisions")
@@ -3691,22 +3500,6 @@ export class RepoDomain {
         },
         created: true,
       });
-    // An answer passed on (Tell someone else): told, or "already" for #9; a reason is required, as repo's.
-    if (request.method === "POST" && url.pathname === "/answers/tell") {
-      const t = (await request.json()) as {
-        number: number | null;
-        accountId: number | null;
-        why: string;
-      };
-      if (t.why.trim() === "")
-        return json({ type: "validation", message: "why is required" }, 422);
-      return json({
-        how: t.number === 9 ? "already" : "told",
-        accountId: t.accountId ?? BUILDER,
-        number: t.number,
-        open: false,
-      });
-    }
     // An issue opened: 201 as #6.
     if (request.method === "POST" && url.pathname === "/issues")
       return json(issue(6, "opened", ADA), 201);
@@ -4559,6 +4352,7 @@ const TENANTS: Record<
             repos: 2,
             shared: [{ repoId: 10, name: "ada/notes", role: "writer" }],
             sharedMore: true,
+            now: null,
           },
         ],
       });
@@ -4578,6 +4372,86 @@ const TENANTS: Record<
         repos: [{ repoId: 10, tenantId: 101, role: "admin", effective: true }],
         next: null,
       });
+    // builder-1's stream, at its home, read whole by ada, who answers for it (program#379): newest
+    // first, a note it hasn't heard, its answer to an earlier one it heard, a status and its start.
+    if (
+      method === "GET" &&
+      url.pathname === "/timeline" &&
+      url.searchParams.get("accountId") === String(BUILDER) &&
+      url.searchParams.get("with") === null
+    ) {
+      const at = Date.now() - 3_600_000;
+      const message = (
+        id: string,
+        mins: number,
+        received: boolean,
+        text: string,
+        heard: boolean,
+      ) => ({
+        id,
+        at: at + mins * 60_000,
+        agentId: BUILDER,
+        kind: "message",
+        direction: received ? "received" : "sent",
+        fromId: received ? 101 : BUILDER,
+        fromKind: received ? "user" : "agent",
+        toId: received ? BUILDER : 101,
+        toKind: received ? "agent" : "user",
+        text,
+        session: "s2",
+        steering: received,
+        heard:
+          received && heard
+            ? { at: at + (mins + 1) * 60_000, session: "s2" }
+            : null,
+      });
+      return json({
+        events: [
+          message(
+            "m3",
+            40,
+            true,
+            "Leave the reload retries for tomorrow.",
+            false,
+          ),
+          message("m2", 30, false, "The index loads in 4 s now.", false),
+          message("m1", 20, true, "Is the index still slow to load?", true),
+          {
+            id: "st1",
+            at: at + 10 * 60_000,
+            agentId: BUILDER,
+            kind: "status",
+            status: {
+              id: 1,
+              at: at + 10 * 60_000,
+              agentId: BUILDER,
+              text: "Making the index load faster",
+              issue: null,
+              assuming: ["The cache is cold on each deploy"],
+              answered: [],
+              session: "s2",
+              removed: null,
+              sessionNow: null,
+              agentNow: null,
+            },
+          },
+          {
+            id: "se1",
+            at,
+            agentId: BUILDER,
+            kind: "session",
+            session: "s2",
+            moment: "started",
+            why: null,
+            until: null,
+            detail: null,
+          },
+        ],
+        next: null,
+        retainedSince: 0,
+        unheard: 1,
+      });
+    }
     // What stopping builder-1 put down, at its home: a pull request in atlas, one in a repository
     // nobody here can name, and a CI run (only asked while it's stopped).
     if (method === "GET" && url.pathname === `/stops/${String(BUILDER)}`)
@@ -4940,7 +4814,8 @@ export class InboxDomain {
       /^\/mutes\/(repo|thread|subject)\/[^/]+$/.test(path)
     )
       return new Response(null, { status: 204 });
-    // The decisions asked of ada: a decision file, and a merge the Decisions aspect holds for her.
+    // The decisions asked of ada: a decision file's card, which the Inbox may still hold and Home
+    // doesn't show, and a merge, a review and a run the Decisions aspect holds for her.
     if (request.method === "GET" && path === "/decisions")
       return json({
         decisions: [
@@ -5011,17 +4886,17 @@ export class InboxDomain {
           // Asked in hopper's diary, which ada no longer reads: the Inbox still holds it.
           {
             repoId: 9,
-            path: "decisions/secret.md",
+            path: "decision/44",
             v: 1,
             open: true,
             askedAt: now - 30 * 60 * 1000,
             card: {
-              kind: "file",
+              kind: "review",
               title: "Diary: the secret plan",
-              project: "diary",
-              options: ["Yes", "No"],
-              recommend: null,
-              askedBy: { accountId: null, name: "Hopper" },
+              question: "Does it read?",
+              subject: { kind: "pull", number: 1 },
+              askedBy: { accountId: 101, name: null },
+              handedBy: null,
               updatedAt: now - 30 * 60 * 1000,
             },
           },

@@ -5,6 +5,7 @@
 import type * as Audit from "@githost/lib/audit";
 import type { PlanLimit } from "@githost/lib/http-error";
 import type * as Ingest from "../tenant/ingest/ingest.ts";
+import type * as IssueTypes from "../tenant/issue-types/issue-types.ts";
 import type * as Places from "../tenant/places/places.ts";
 import type * as Reach from "../tenant/reach/reach.ts";
 import type * as Status from "../tenant/status/status.ts";
@@ -134,6 +135,8 @@ interface TenantPort {
   ): Promise<Reach.TeamsExpandAnswer>;
   /** `POST /reach/members/which`: whether this account is an owner of the organization, as it stands. */
   owns(orgId: Repo.AccountId, accountId: Repo.AccountId): Promise<boolean>;
+  /** `GET /issue-types`: the owner's issue types (GitHub's: an organization's; [] for a person). */
+  issueTypes(tenantId: Repo.AccountId): Promise<IssueTypes.Val[]>;
 }
 
 export type {

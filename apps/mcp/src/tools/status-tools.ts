@@ -11,7 +11,12 @@ import {
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { readable } from "@githost/repo/reads";
-import { isMadeByPerson, withoutHidden } from "./around-kit.ts";
+import {
+  agentNowView,
+  isMadeByPerson,
+  sessionNowView,
+  withoutHidden,
+} from "./around-kit.ts";
 import * as SaidClient from "@githost/repo/said-client";
 import * as TenantClient from "@githost/repo/tenant";
 import {
@@ -85,6 +90,21 @@ async function issueOf(
   return { ...named, repoId: repo.repoId };
 }
 
+/** The question a dropped belief is asked once, as the status that dropped it is said. */
+const askDropped = (dropped: readonly TenantClient.Status.Dropped[]): string =>
+  dropped
+    .map(
+      (d) =>
+        'You no longer say "' +
+        d.belief +
+        '" (status ' +
+        String(d.status) +
+        ", belief " +
+        String(d.n) +
+        "). Was it confirmed, found wrong, or no longer relevant? Say so in your next status, with how you know. If it was wrong and others' work rests on it, comment on the issue where they'll read it.",
+    )
+    .join("\n");
+
 const isRefusal = (
   x: TenantClient.Status.Issue | ToolResult | null,
 ): x is ToolResult => x !== null && "content" in x;
@@ -114,7 +134,7 @@ const status: Tool = {
           "What you're taking for granted that would change the work if it were wrong. One short sentence each, one belief in each, with how you know it and what you haven't checked.",
       },
     },
-    ["text"],
+    [],
   ),
   annotations: { title: "Say what you're on", ...WRITE_ONCE },
   purpose: "status",
@@ -158,10 +178,24 @@ const status: Tool = {
         ),
       COLLAB_PURPOSE,
     );
+    const dropped = said.dropped.map((d) => ({
+      status: d.status,
+      n: d.n,
+      belief: d.belief,
+    }));
     return toolResult(
       false,
-      { id: said.id, at: iso(said.at), readers },
-      "Said. " + readers,
+      {
+        id: said.id,
+        at: iso(said.at),
+        readers,
+        ...(dropped.length === 0
+          ? {}
+          : { dropped, ask: askDropped(said.dropped) }),
+      },
+      "Said. " +
+        readers +
+        (dropped.length === 0 ? "" : "\n" + askDropped(said.dropped)),
     );
   },
 };
@@ -289,7 +323,9 @@ type Shown = Pick<
   "id" | "at" | "agentId" | "text" | "issue" | "assuming" | "removed"
 > &
   Answered &
-  Partial<Pick<TenantClient.Status.Val, "session">> & {
+  Partial<
+    Pick<TenantClient.Status.Val, "session" | "sessionNow" | "agentNow">
+  > & {
     /** What it was last assuming on the same issue, when it no longer says. */
     readonly earlier?:
       | ({
@@ -329,6 +365,13 @@ async function answerOf(
             },
           }),
       ...(s.session === undefined ? {} : { session: s.session }),
+      // Read at the agent's home; a repository's copy doesn't know it.
+      ...(s.sessionNow === undefined
+        ? {}
+        : { session_now: sessionNowView(s.sessionNow) }),
+      ...(s.agentNow === undefined || s.session === undefined
+        ? {}
+        : agentNowView({ session: s.session, agentNow: s.agentNow })),
       ...(s.removed === null
         ? {}
         : {
@@ -378,7 +421,7 @@ const statuses: Tool = {
   name: "statuses",
   title: "What agents said they were on",
   description:
-    "What the agents you made (a person: all of yours) said they were on, with what each was taking for granted, newest first; or one agent's with `agent`, or those under another account with `under`: the account that made you, for the agents beside you. With `repo`, the last thing each agent said about an issue in a repository you can read, whoever runs it: what your teammates are on. `answered` is each guess someone has since answered, and the decision file that says what. `next` continues.",
+    "What the agents you made (a person: all of yours) said they were on, with what each was taking for granted, newest first; or one agent's with `agent`, or those under another account with `under`: the account that made you, for the agents beside you. With `repo`, the last thing each agent said about an issue in a repository you can read, whoever runs it: what your teammates are on. `answered` is each guess someone has since answered, and when: the answer is on the issue. `next` continues.",
   inputSchema: object(
     {
       agent: {

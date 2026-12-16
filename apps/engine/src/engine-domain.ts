@@ -69,7 +69,8 @@ import {
   withLimit,
 } from "./engine-size.ts";
 import { commandList, nativeHead } from "./framing.ts";
-import { restartAt } from "./restart.ts";
+import { BUSY_WAITS_MS, drained, restartAt, staleStop } from "./restart.ts";
+import { Ingest } from "./ingest.ts";
 import { jobKey, type JobRecord, LAUNCH_MS, pollDelay } from "./job-poll.ts";
 import {
   packKey,
@@ -300,7 +301,7 @@ function jobOf(raw: unknown, v: Verified): Job {
       };
     }
     case "check":
-      return { kind, rootsKey: rootsKey() };
+      return { kind, rootsKey: rootsKey(), ...split() };
     case "reaches": {
       const commit = get("commit");
       const files = get("files");
@@ -532,17 +533,36 @@ function checkResult(value: unknown): CheckResult | undefined {
   const roots = get("roots");
   const total = get("missing_total");
   const complete = get("complete");
-  const listed = get("missing");
+  const missing = named(get("missing"));
+  // Absent from an engine from before the split's check: nothing set apart said.
+  const apartTotal = get("set_apart_total") ?? 0;
+  const apart = named(get("set_apart") ?? []);
   if (
     typeof objects !== "number" ||
     typeof roots !== "number" ||
     typeof total !== "number" ||
     typeof complete !== "boolean" ||
-    !Array.isArray(listed)
+    typeof apartTotal !== "number" ||
+    missing === undefined ||
+    apart === undefined
   )
     return undefined;
-  const missing: CheckResult["missing"] = [];
-  for (const m of listed) {
+  return {
+    objects,
+    roots,
+    missing_total: total,
+    complete,
+    missing,
+    set_apart_total: apartTotal,
+    set_apart: apart,
+  };
+}
+
+/** A check's list of named objects ({id, root, is_root}), or undefined when it isn't one. */
+function named(listed: unknown): CheckResult["missing"] | undefined {
+  if (!Array.isArray(listed)) return undefined;
+  const out: CheckResult["missing"] = [];
+  for (const m of listed as unknown[]) {
     if (typeof m !== "object" || m === null) return undefined;
     const id: unknown = Reflect.get(m, "id");
     const root: unknown = Reflect.get(m, "root");
@@ -553,9 +573,9 @@ function checkResult(value: unknown): CheckResult | undefined {
       typeof isRoot !== "boolean"
     )
       return undefined;
-    missing.push({ id, root, is_root: isRoot });
+    out.push({ id, root, is_root: isRoot });
   }
-  return { objects, roots, missing_total: total, complete, missing };
+  return out;
 }
 
 function errorOf(value: unknown, status: number): string {
@@ -584,10 +604,24 @@ export class EngineDomain extends DurableObject<EngineEnv> {
   /** Requests in flight, and a stop waiting for them (engine-size.ts). */
   private readonly quiesce = new Quiesce();
   private stopping: Promise<void> | null = null;
-  /** The stop in progress, when one waits for calls in flight. */
-  private go: (() => void) | null = null;
+  /**
+   * The stop in progress, when one waits for calls in flight: `drain`, whether to wait first for
+   * the engine's own count of requests (restart.ts `drained`), which a stop that has already waited
+   * STOP_WAIT_MS doesn't.
+   */
+  private go: ((drain: boolean) => void) | null = null;
   /** A memory restart held for the jobs running (restart), and its deadline's timer. */
   private restartHeld: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * When this instance found the running Container on an engine image a deploy has since replaced
+   * (restart.ts staleStop); undefined while it runs the current one.
+   */
+  private staleSince: number | undefined;
+  /** Push bytes since the Container started: memory while a body streams, storage only at a call's start (ingest.ts). */
+  private readonly ingested = new Ingest({
+    get: () => this.ctx.storage.kv.get<number>("ingested"),
+    put: (total) => this.ctx.storage.kv.put("ingested", total),
+  });
 
   constructor(ctx: EngineDomain["ctx"], env: EngineEnv) {
     super(ctx, env);
@@ -599,8 +633,9 @@ export class EngineDomain extends DurableObject<EngineEnv> {
           engineIdleMs(env),
           c.images.engine,
         );
-        // A deploy changed the engine: the next call starts the new one, once a job running ends.
-        if (stale) this.restart(c);
+        // A deploy changed the engine: a call starts the new one once nothing runs on the old
+        // (send, staleStop).
+        if (stale) this.staleSince = Date.now();
       });
   }
 
@@ -1024,7 +1059,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
             ? {
                 body: {
                   packs: v.scope.keys,
-                  ...(job.kind === "scan" ? splitBody(job) : {}),
+                  ...splitBody(job),
                   ...(job.kind === "scan" && job.reach !== undefined
                     ? { reach: job.reach }
                     : {}),
@@ -1731,6 +1766,21 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       this.jobRecords().length === 0
     )
       this.stop(c);
+    // On an engine image a deploy replaced: stopped once nothing runs on it, which this call waits
+    // for; until then it serves on, this call too.
+    if (c.running && this.staleSince !== undefined && this.stopping === null) {
+      const quiet =
+        this.quiesce.idle() &&
+        this.jobRecords().length === 0 &&
+        ((await this.busy(c).catch(() => undefined)) ?? 0) === 0;
+      const next = staleStop(this.staleSince, Date.now(), quiet);
+      if (next === "now") this.stop(c);
+      else if (next === "drain") this.restart(c);
+    }
+    // Past half its memory in push bytes (what earlier pushes streamed in, written now, at this
+    // call's start, since no stream touches storage): the memory restart, which this call waits for.
+    if (c.running && this.ingested.settle() >= restartAfter(this.running()))
+      this.restart(c);
     // A stop in progress (a restart): wait for it, and start the next container after it.
     while (this.stopping !== null) await this.stopping;
     // One start, however many calls arrive while the engine comes up (container-start.ts); a start
@@ -1745,7 +1795,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       res = await c.getTcpPort(PORT).fetch(`http://engine${path}`, {
         method: "POST",
         headers: withLimit(headers, this.running()),
-        body: this.pushBody(path, headers, body, c),
+        body: this.pushBody(path, headers, body),
       });
     } catch (e) {
       // A stop that cut this call (STOP_WAIT_MS passed: an outgrown class, or a key a rotation
@@ -1862,7 +1912,8 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         // The largest class when the size is unknown.
         const cls = classFor(this.size(), engineClasses(this.env));
         this.ctx.storage.kv.put("instance", cls.instance);
-        this.ctx.storage.kv.put("ingested", 0);
+        this.ingested.reset();
+        this.staleSince = undefined;
         // Which key this Container's secrets come from, for every call to it while it runs.
         const kid = kidOf(secrets[0]);
         if (kid !== undefined) this.ctx.storage.kv.put("container-kid", kid);
@@ -1888,38 +1939,24 @@ export class EngineDomain extends DurableObject<EngineEnv> {
 
   /**
    * A push's body, its bytes counted toward the restart (engine-size.ts `restartAfter`): by its
-   * declared length, else as it passes. Other calls' bodies pass as they are.
+   * declared length, else as it passes, in memory only (ingest.ts): a call that touches storage
+   * while a deploy resets this object is cut, and the next call's start writes the count and
+   * restarts if it's due. Other calls' bodies pass as they are.
    */
   private pushBody(
     path: string,
     headers: Headers,
     body: BodyInit | ReadableStream<Uint8Array> | null,
-    c: Container,
   ): BodyInit | ReadableStream<Uint8Array> | null {
     if (!(body instanceof ReadableStream) || !path.endsWith("/receive-pack"))
       return body;
     const declared = countOf(headers.get("content-length"));
     if (declared !== undefined) {
-      this.ingest(declared, c);
+      this.ingested.add(declared);
       return body;
     }
-    let n = 0;
-    // In 1 MiB slices: the count steps once a chunk, and the body arrives in pieces of about 4 KiB.
-    return counting(sliced(body), (k) => {
-      n += k;
-      // Counted at each MiB, not each chunk: a sync KV write per chunk is wasted work.
-      if (n >= 1 << 20) {
-        this.ingest(n, c);
-        n = 0;
-      }
-    });
-  }
-
-  /** Push bytes taken in since the container started; past half its memory, a stop is wanted. */
-  private ingest(n: number, c: Container): void {
-    const total = (this.ctx.storage.kv.get<number>("ingested") ?? 0) + n;
-    this.ctx.storage.kv.put("ingested", total);
-    if (total >= restartAfter(this.running())) this.restart(c);
+    // In 1 MiB slices: the body arrives in pieces of about 4 KiB, and a step per piece is wasted work.
+    return counting(sliced(body), (k) => this.ingested.add(k));
   }
 
   /**
@@ -1959,26 +1996,44 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     });
     let timer: ReturnType<typeof setTimeout> | null = null;
     let gone = false;
-    this.go = () => {
+    this.go = (drain) => {
       if (gone) return;
       gone = true;
       if (timer !== null) clearTimeout(timer);
       this.go = null;
       this.quiesce.reset();
       this.starts.forget();
-      void c
-        .destroy()
+      // This instance's calls have ended, but a deploy's reset may have left the old instance's
+      // pushes and clones streaming through this Container: the engine's own count waits for them.
+      void (
+        drain
+          ? drained(() => this.busy(c), BUSY_WAITS_MS)
+          : Promise.resolve(false)
+      )
+        .then(() => c.destroy())
         .catch(() => {})
         .finally(() => {
           this.stopping = null;
           release();
         });
     };
-    if (this.quiesce.want()) this.go();
-    else timer = setTimeout(() => this.go?.(), STOP_WAIT_MS);
+    if (this.quiesce.want()) this.go(true);
+    else timer = setTimeout(() => this.go?.(false), STOP_WAIT_MS);
   }
 
   private ended(): void {
-    if (this.quiesce.end()) this.go?.();
+    if (this.quiesce.end()) this.go?.(true);
+  }
+
+  /**
+   * How many requests the engine process is serving, by its own count (`/busy`), or undefined where
+   * it can't say: not running, or an engine from before `/busy`.
+   */
+  private async busy(c: Container): Promise<number | undefined> {
+    if (!c.running) return undefined;
+    const res = await c.getTcpPort(PORT).fetch("http://engine/busy");
+    const text = await res.text();
+    if (!res.ok || !/^\d+$/.test(text)) return undefined;
+    return Number(text);
   }
 }

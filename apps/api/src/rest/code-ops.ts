@@ -81,6 +81,39 @@ async function getProvenance(
   return json(await Commits.getProvenance(deps, owner, name, ref));
 }
 
+/**
+ * A search's answer with GitHub's Link header (docs/api/code.md, "Paging"): its pages by number,
+ * `last` at the last page it answers (Search.reachableOf), whatever `total_count` says beyond them.
+ * The search has already refused a page or per_page it doesn't take.
+ */
+function searched(
+  call: RestCall,
+  origin: string,
+  body: Readonly<Record<string, unknown>>,
+  what: "code" | "commits" | "meta",
+  q: string,
+): Response {
+  const p = call.url.searchParams;
+  const given = (k: string, def: number): number => {
+    const v = p.get(k);
+    return v === null || v === "" ? def : Number(v);
+  };
+  const page = given("page", 1);
+  const perPage = Math.min(
+    given("per_page", Search.PER_PAGE),
+    Search.MAX_PER_PAGE,
+  );
+  const total = typeof body.total_count === "number" ? body.total_count : 0;
+  const link = linkHeader(
+    call.url,
+    origin,
+    { page, perPage },
+    false,
+    Math.min(total, Search.reachableOf(what, q, perPage)),
+  );
+  return json(body, 200, link === undefined ? {} : { link });
+}
+
 /** GitHub's media type asking for each item's `text_matches`. */
 const TEXT_MATCH = "application/vnd.github.text-match+json";
 
@@ -90,7 +123,9 @@ async function searchCode(call: RestCall): Promise<Response> {
   const q = p.get("q") ?? "";
   // Each repository searched is charged, as main's did.
   const deps = await depsOf(call, { ...READ_METER, cost: Search.chargeOf(q) });
-  return json(
+  return searched(
+    call,
+    deps.origin,
     await Search.searchCode(deps, {
       q,
       page: p.get("page"),
@@ -99,6 +134,8 @@ async function searchCode(call: RestCall): Promise<Response> {
         .split(",")
         .some((t) => t.trim().split(";")[0] === TEXT_MATCH),
     }),
+    "code",
+    q,
   );
 }
 
@@ -108,7 +145,9 @@ async function searchCommits(call: RestCall): Promise<Response> {
   const q = p.get("q") ?? "";
   // Each repository searched is charged, as main's did.
   const deps = await depsOf(call, { ...READ_METER, cost: Search.chargeOf(q) });
-  return json(
+  return searched(
+    call,
+    deps.origin,
     await Search.searchCommits(deps, {
       q,
       page: p.get("page"),
@@ -116,6 +155,8 @@ async function searchCommits(call: RestCall): Promise<Response> {
       sort: p.get("sort"),
       order: p.get("order"),
     }),
+    "commits",
+    q,
   );
 }
 
@@ -149,13 +190,26 @@ async function searchIssues(call: RestCall): Promise<Response> {
     ...READ_METER,
     cost: Search.chargeOf(query.q),
   });
-  return json(await Search.searchIssues(deps, query));
+  return searched(
+    call,
+    deps.origin,
+    await Search.searchIssues(deps, query),
+    "meta",
+    query.q,
+  );
 }
 
 /** @route GET /api/v3/search/repositories */
 async function searchRepositories(call: RestCall): Promise<Response> {
   const deps = await depsOf(call, READ_METER);
-  return json(await Search.searchRepositories(deps, metaQuery(call)));
+  const query = metaQuery(call);
+  return searched(
+    call,
+    deps.origin,
+    await Search.searchRepositories(deps, query),
+    "meta",
+    query.q,
+  );
 }
 
 /** The Accept header asks for GitHub's raw media type (`application/vnd.github.raw`). */

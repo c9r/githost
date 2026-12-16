@@ -1,24 +1,31 @@
-// Mergeability and size kept current on write (apps/gateway/src/pulls/mergeable.ts, pulls/consumer.ts
-// headCheck; docs/api/pulls.md "GET /api/pulls"), end to end on a real serve: nobody opens a pull
-// request's page here, yet the review index has its mergeability and size after its head moves,
-// a base push that makes it conflict puts it in "conflict" (the Overview's "Has conflicts"), and a
-// base with more open pull requests than one page (MERGEABLE_PAGE, 25) has every one checked again
-// through pages of bounded queue invocations, each held to its ceiling from serve's audit log.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+// Mergeability and size kept current on write (docs/api/pulls.md "GET /api/v3/repos/:owner/:repo/pulls/:number"),
+// end to end on serve:system: a pull request's `mergeable` and size are null until githost has checked, then
+// have their values after its head moves, a base push that makes it conflict makes it "dirty", and a base
+// with more open pull requests than one page has every one checked again. (The old gateway's bound on the
+// queue's page invocations read its audit log; serve:system has none, so that bound is retired.)
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Helpers } from "./types.ts";
 
 type Row = {
   id: number;
-  repo: string;
   head: string;
-  target: string;
-  mergeable: "clean" | "fast-forward" | "conflict" | "unknown";
-  conflicts: string[] | null;
+  mergeable: boolean | null;
+  state: string;
   size: { files: number; additions: number; deletions: number } | null;
 };
+type Pull = {
+  number: number;
+  head: { sha: string };
+  mergeable: boolean | null;
+  mergeable_state: string;
+  additions: number | null;
+  deletions: number | null;
+  changed_files: number | null;
+  merge_blockers?: { rule: string; reason: string; hint: string }[];
+};
 
-/** More than one page of a base's checks (pulls/mergeable.ts MERGEABLE_PAGE is 25). */
+/** More than one page of a base's checks (the checker pages by 25). */
 const WIDE = 30;
 
 export async function run(t: Helpers) {
@@ -44,17 +51,27 @@ export async function run(t: Helpers) {
   };
 
   const a = await mk("mg-a");
-  await ok("POST", "/api/repos", {
-    body: { name: R, writers: [a.name], readers: [] },
-  });
+  await t.mkRepo(R, { writers: [a.name] });
   const auth = { auth: bearer(a) };
-  const api = (p: string) => `/api/repos/${R}${p}`;
-  // The agent holds a role on this repository only: the index's rows are its.
-  const index = async (): Promise<Row[]> =>
-    (
-      await ok<{ pulls: Row[] }>("GET", "/api/pulls?state=open&limit=100", auth)
-    ).pulls.filter((r) => r.repo === R || r.repo.endsWith(`/${R}`));
-  const rowOf = async (n: number) => (await index()).find((r) => r.id === n);
+  const api = (p: string) => `/api/v3/repos/acceptance/${R}${p}`;
+  const rowOfPull = (p: Pull): Row => ({
+    id: p.number,
+    head: p.head.sha,
+    mergeable: p.mergeable,
+    state: p.mergeable_state,
+    size:
+      p.additions === null || p.deletions === null || p.changed_files === null
+        ? null
+        : {
+            files: p.changed_files,
+            additions: p.additions,
+            deletions: p.deletions,
+          },
+  });
+  const rowOf = async (n: number) =>
+    rowOfPull(await ok<Pull>("GET", api(`/pulls/${n}`), auth));
+  const index = async (ids: number[]): Promise<Row[]> =>
+    Promise.all(ids.map(rowOf));
 
   const work = join(tmp, "mergeable");
   await git(tmp, "init", "-q", "-b", "main", work);
@@ -84,12 +101,12 @@ export async function run(t: Helpers) {
       ).number;
       const first = await poll(
         () => rowOf(n),
-        (r) => r !== undefined && r.mergeable !== "unknown" && r.size !== null,
+        (r) => r.mergeable !== null && r.size !== null,
         "the opened pull request's check",
       );
       eq(
-        [first?.mergeable, first?.size],
-        ["fast-forward", { files: 1, additions: 1, deletions: 1 }],
+        [first.mergeable, first.size],
+        [true, { files: 1, additions: 1, deletions: 1 }],
         "opened: mergeability and size",
       );
       // A new head (synchronize): checked again, for that head.
@@ -97,12 +114,12 @@ export async function run(t: Helpers) {
       await push("topic");
       const next = await poll(
         () => rowOf(n),
-        (r) => r?.head === head && r.size !== null && r.mergeable !== "unknown",
+        (r) => r.head === head && r.size !== null && r.mergeable !== null,
         "the new head's check",
       );
       eq(
-        [next?.mergeable, next?.size],
-        ["fast-forward", { files: 1, additions: 2, deletions: 1 }],
+        [next.mergeable, next.size],
+        [true, { files: 1, additions: 2, deletions: 1 }],
         "new head: mergeability and size",
       );
     },
@@ -117,25 +134,23 @@ export async function run(t: Helpers) {
       await push("main");
       const r = await poll(
         () => rowOf(n),
-        (x) => x?.mergeable === "conflict",
+        (x) => x.mergeable === false,
         "the base push's check",
       );
-      eq(r?.conflicts, ["f.txt"], "conflicting paths");
+      eq(r.state, "dirty", "the pull's own state");
+      const blockers = (await ok<Pull>("GET", api(`/pulls/${n}`), auth))
+        .merge_blockers;
+      expect(
+        (blockers ?? []).some(
+          (b) => b.rule === "conflict" && b.hint.includes("f.txt"),
+        ),
+        `a merge blocker names f.txt: ${JSON.stringify(blockers)}`,
+      );
       // Its size is merge-base(base, head)..head: the base moving doesn't change it.
       eq(
-        r?.size,
+        r.size,
         { files: 1, additions: 2, deletions: 1 },
         "size after the base moved",
-      );
-      // The pull request's own page agrees (it computes live).
-      const v3 = await ok<{
-        mergeable: boolean | null;
-        mergeable_state: string;
-      }>("GET", `/api/v3/repos/acceptance/${R}/pulls/${n}`, auth);
-      eq(
-        [v3.mergeable, v3.mergeable_state],
-        [false, "dirty"],
-        "the pull's own answer",
       );
     },
   );
@@ -162,11 +177,8 @@ export async function run(t: Helpers) {
           ).number,
         );
       await poll(
-        index,
-        (rows) =>
-          ids.every(
-            (id) => rows.find((r) => r.id === id)?.mergeable === "fast-forward",
-          ),
+        () => index(ids),
+        (rows) => rows.every((r) => r.mergeable === true),
         "every wide pull request's head check",
       );
       // The base edits line three too: every one of them now conflicts.
@@ -174,40 +186,10 @@ export async function run(t: Helpers) {
       await commit("1\nMAIN\nBASE\n", "wide edits three");
       await push("wide");
       await poll(
-        index,
-        (rows) =>
-          ids.every(
-            (id) => rows.find((r) => r.id === id)?.mergeable === "conflict",
-          ),
+        () => index(ids),
+        (rows) => rows.every((r) => r.mergeable === false),
         "every wide pull request's check after the base moved",
         180_000,
-      );
-      const log = join(tmp, "serve.log");
-      if (!existsSync(log)) return; // a host this run didn't start: its log isn't here
-      const text = readFileSync(log, "utf8");
-      const seen = (kind: string) =>
-        [
-          ...text.matchAll(
-            /audit queue githost-collab(?:-\d+)?(?:-preview)? (\S+) (\d+)/g,
-          ),
-        ]
-          .filter((m) => m[1] === kind)
-          .map((m) => Number(m[2]));
-      const pages = seen("collab.mergeable.page");
-      const pulls = seen("collab.mergeable.pull");
-      // Two base pushes with open pull requests (main, wide twice) and a continuation page.
-      expect(
-        pages.length >= 3,
-        `page invocations: ${pages.length}, want a continuation`,
-      );
-      expect(
-        pages.every((x) => x <= 1),
-        `a page: ${Math.max(...pages)} subrequests, ceiling 1`,
-      );
-      expect(pulls.length > 0, "pull check invocations in the audit log");
-      expect(
-        pulls.every((x) => x <= 3),
-        `a pull check: ${Math.max(...pulls)} subrequests, ceiling 3`,
       );
     },
   );
