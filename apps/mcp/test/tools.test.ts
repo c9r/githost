@@ -1246,6 +1246,7 @@ const SAID = {
   ],
   removed: null,
   sessionNow: null,
+  agentNow: null,
 };
 
 /** What the home answers `status_since`: the status above, and a push and an issue opened since. */

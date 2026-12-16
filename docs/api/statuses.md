@@ -70,6 +70,7 @@ Answers 201 with the status:
   "assuming": ["Parcel runs on one server: …", "Nobody calls the old gateway directly: …"],
   "answered": [],
   "session_now": null,
+  "agent_now": null,
   "readers": "Whoever can read maya/parcel can read it."
 }
 ```
@@ -88,7 +89,10 @@ Answers 201 with the status:
   or `ended`. `why` is a fixed word: `limit`; `turn`, `wake-refused` or `start` for a failure; `stopped`,
   `retired`, `revoked`, `renewed`, `runner-lost` or `budget` for an end. A status that reads "waiting for
   the deploy" from a session that ended eight hours ago says so here. It's null when there's no
-  session, or none heard of since githost began keeping them. **Not there yet:** in a repository's
+  session, or none heard of since githost began keeping them.
+- `agent_now` is the agent's newest session moment, whichever session, with that `session`'s id. When
+  it's another session than the status's, the agent was woken or started again and hasn't said anything
+  since: the status's session ended, and the agent may be at work. **Not there yet:** in a repository's
   listing (below), which reads the repository's copy.
 - `issue.repo` is the name as the agent wrote it. `repository_id` stays right after a rename.
 

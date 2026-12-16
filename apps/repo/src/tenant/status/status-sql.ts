@@ -32,6 +32,8 @@ type StatusRow = {
   readonly removedAt: number | null;
   /** JSON of its session's newest moment (SESSION_NOW), or null. */
   readonly sessionNow: string | null;
+  /** JSON of the agent's newest moment, any session (AGENT_NOW), or null. */
+  readonly agentNow: string | null;
 };
 
 /**
@@ -43,10 +45,18 @@ const SESSION_NOW =
   "FROM timeline_session t INDEXED BY timeline_session_of WHERE t.account_id = status.agent_id " +
   "AND t.session = status.session ORDER BY t.at DESC, t.seq DESC LIMIT 1) AS sessionNow";
 
+/** The agent's newest session moment, whichever session: one seek of the index on (account, at). */
+const AGENT_NOW =
+  "(SELECT json_object('session', t.session, 'moment', t.moment, 'why', t.why, 'until', t.until, 'at', t.at) " +
+  "FROM timeline_session t INDEXED BY timeline_session_at WHERE t.account_id = status.agent_id " +
+  "ORDER BY t.at DESC, t.seq DESC LIMIT 1) AS agentNow";
+
 const COLUMNS =
   "seq AS id, at, agent_id AS agentId, session, text, issue_repo_id AS issueRepoId, issue_repo AS issueRepo, " +
   "issue_number AS issueNumber, issue_path AS issuePath, assuming, answered, removed_by AS removedBy, removed_at AS removedAt, " +
-  SESSION_NOW;
+  SESSION_NOW +
+  ", " +
+  AGENT_NOW;
 
 function issueOf(row: StatusRow): Status.Issue | null {
   if (row.issueRepoId === null || row.issueRepo === null) return null;
@@ -83,6 +93,10 @@ function fromRow(row: StatusRow): Status.Val {
       row.sessionNow === null
         ? null
         : (JSON.parse(row.sessionNow) as Status.SessionNow),
+    agentNow:
+      row.agentNow === null
+        ? null
+        : (JSON.parse(row.agentNow) as Status.AgentNow),
     removed:
       row.removedBy === null || row.removedAt === null
         ? null

@@ -93,6 +93,7 @@ const SAID = {
     until: "2026-12-03T01:00:00.000Z",
     at: "2026-12-03T00:00:00.000Z",
   },
+  agent_now: null,
 };
 
 /** A runner's credential, which runnerWorld's Account verifies as runner rn-1 of account 9. */

@@ -11,7 +11,12 @@ import {
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { readable } from "@githost/repo/reads";
-import { isMadeByPerson, sessionNowView, withoutHidden } from "./around-kit.ts";
+import {
+  agentNowView,
+  isMadeByPerson,
+  sessionNowView,
+  withoutHidden,
+} from "./around-kit.ts";
 import * as SaidClient from "@githost/repo/said-client";
 import * as TenantClient from "@githost/repo/tenant";
 import {
@@ -289,7 +294,9 @@ type Shown = Pick<
   "id" | "at" | "agentId" | "text" | "issue" | "assuming" | "removed"
 > &
   Answered &
-  Partial<Pick<TenantClient.Status.Val, "session" | "sessionNow">> & {
+  Partial<
+    Pick<TenantClient.Status.Val, "session" | "sessionNow" | "agentNow">
+  > & {
     /** What it was last assuming on the same issue, when it no longer says. */
     readonly earlier?:
       | ({
@@ -333,6 +340,9 @@ async function answerOf(
       ...(s.sessionNow === undefined
         ? {}
         : { session_now: sessionNowView(s.sessionNow) }),
+      ...(s.agentNow === undefined || s.session === undefined
+        ? {}
+        : agentNowView({ session: s.session, agentNow: s.agentNow })),
       ...(s.removed === null
         ? {}
         : {

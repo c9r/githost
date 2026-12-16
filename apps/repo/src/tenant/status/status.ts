@@ -95,6 +95,17 @@ interface StatusVal extends StatusDef {
    * Null with no session, or none heard of yet (a status said before githost kept them).
    */
   readonly sessionNow: StatusSessionNow | null;
+  /**
+   * The agent's newest session moment, whichever session: when it's another session than this
+   * status's, the agent was woken or started again and hasn't said anything since. Null when none is
+   * known.
+   */
+  readonly agentNow: StatusAgentNow | null;
+}
+
+/** An agent's newest session moment, with the session it's of. */
+interface StatusAgentNow extends StatusSessionNow {
+  readonly session: string;
 }
 
 /** A session's newest moment: live (started, resumed), waiting until a time, failed or ended. */
@@ -264,6 +275,7 @@ function formatIssue(issue: StatusNamed): string {
 
 export type {
   StatusSessionNow as SessionNow,
+  StatusAgentNow as AgentNow,
   StatusNamed as Named,
   StatusIssue as Issue,
   StatusDef as Def,

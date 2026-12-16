@@ -1936,6 +1936,7 @@ async function fakeTenant(
         until: Date.UTC(2026, 11, 3, 1),
         at: Date.UTC(2026, 11, 3),
       },
+      agentNow: null,
     };
     if (s.method === "DELETE") return { status: 204, body: null };
     if (s.method === "POST") return { status: 201, body: said };

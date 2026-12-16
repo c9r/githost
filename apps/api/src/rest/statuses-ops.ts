@@ -131,6 +131,10 @@ function statusOut(
     answered: answeredOut(s.answered),
     ...removedOut(s.removed, login),
     session_now: sessionNowOut(s.sessionNow),
+    agent_now:
+      s.agentNow === null
+        ? null
+        : { session: s.agentNow.session, ...sessionNowOut(s.agentNow) },
   };
 }
 

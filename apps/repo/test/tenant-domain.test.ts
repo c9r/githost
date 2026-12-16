@@ -5938,6 +5938,12 @@ describe("the feed and reviews, as a reader sees them", () => {
       until: now - 20 * 60_000,
     });
     expect(now1.get("Said with my own token")).toBeNull();
+    // The agent's newest moment, whichever session: the old status's agent is in a newer session now.
+    const old = (await list()).find((x) => x.text === "Waiting for its deploy");
+    expect(old?.agentNow).toMatchObject({
+      session: "s-new",
+      moment: "waiting",
+    });
     // Back at work: the same status now reads as said in a live session.
     await deliver(home, agentStream, [
       moment(n(6), 20, "s-new", "resumed", null),

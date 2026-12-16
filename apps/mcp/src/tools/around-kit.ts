@@ -223,6 +223,19 @@ function sessionNowView(
       };
 }
 
+/**
+ * The agent's newest session moment, only when it's of another session than the status's: the agent
+ * is at work (or not) in a newer session, and hasn't said anything since.
+ */
+function agentNowView(
+  s: Pick<Val, "session" | "agentNow">,
+): Record<string, unknown> {
+  const now = s.agentNow;
+  return now === null || now.session === s.session
+    ? {}
+    : { agent_now: { session: now.session, ...sessionNowView(now) } };
+}
+
 /** An agent in a list: its name, and what it said, the issue and when, and its session now. */
 function seenView(s: Seen, named: Named): Record<string, unknown> {
   const login = loginOf(named, s.agentId);
@@ -233,6 +246,7 @@ function seenView(s: Seen, named: Named): Record<string, unknown> {
       issue: issueOf(s.status),
       at: iso(s.status.at),
       session_now: sessionNowView(s.status.sessionNow),
+      ...agentNowView(s.status),
     };
   return {
     login,
@@ -302,6 +316,7 @@ export {
   around,
   aroundView,
   isMadeByPerson,
+  agentNowView,
   sessionNowView,
   withoutHidden,
 };
