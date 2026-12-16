@@ -156,6 +156,36 @@ export const answerWithin = (bytes: number): number =>
 /** Methods that do the same thing when sent twice, so a request that never answered can be sent again. */
 const SAFE_AGAIN = new Set(["GET", "HEAD", "PUT", "DELETE"]);
 
+/**
+ * The response, with a body that fails rather than hangs when no bytes come for `ms`: a big
+ * object's download reads its body long after the answer, and can stall there too. The caller
+ * that reads it sees the abort as an error, and a backup says what it didn't get.
+ */
+function quiet(r: Response, stop: AbortController, ms: number): Response {
+  if (r.body === null) return r;
+  let timer = setTimeout(() => stop.abort(), ms);
+  // A body nobody reads mustn't keep the process alive.
+  timer.unref();
+  const body = r.body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, out) {
+        clearTimeout(timer);
+        timer = setTimeout(() => stop.abort(), ms);
+        timer.unref();
+        out.enqueue(chunk);
+      },
+      flush() {
+        clearTimeout(timer);
+      },
+    }),
+  );
+  return new Response(body, {
+    status: r.status,
+    statusText: r.statusText,
+    headers: r.headers,
+  });
+}
+
 export function client(
   base: string,
   token: string,
@@ -197,7 +227,7 @@ export function client(
         }
         throw error;
       } finally {
-        // The answer came: reading its body isn't limited here.
+        // The answer came, or didn't: from here its body has a limit of its own (quiet).
         clearTimeout(timer);
       }
       // Busy (503, 429): wait as told and try again, a few times. A raw body is a Buffer, so an
@@ -216,7 +246,7 @@ export function client(
         const t = await r.text();
         throw new Error(`${method} ${path} → ${r.status} ${t.slice(0, 500)}`);
       }
-      return r;
+      return quiet(r, stop, within(0));
     }
   }
   const json = async <T = unknown>(

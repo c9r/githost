@@ -130,3 +130,45 @@ test("a table's restore pages hold at most 5,000 rows and 2 MiB, and lose none",
   );
   assert.deepEqual([...tablePages([])], []);
 });
+
+test("a body that stops coming fails in time rather than hanging", async () => {
+  const s = await serve((_n, _body, res) => {
+    res.writeHead(200, { "content-length": "100" });
+    res.write("only part of it"); // and never the rest
+  });
+  try {
+    const t0 = Date.now();
+    const r = await client(s.base, "t", () => 300).req(
+      "GET",
+      "/export/x/object?path=p",
+    );
+    await assert.rejects(r.arrayBuffer());
+    assert.ok(Date.now() - t0 < 5_000, "failed within the quiet limit");
+  } finally {
+    await s.close();
+  }
+});
+
+test("a body that keeps coming isn't cut off, however long it takes", async () => {
+  const s = await serve((_n, _body, res) => {
+    res.writeHead(200, { "content-length": "6" });
+    let n = 0;
+    const tick = setInterval(() => {
+      res.write("x");
+      if (++n === 6) {
+        clearInterval(tick);
+        res.end();
+      }
+    }, 150);
+  });
+  try {
+    // 900 ms in all, past the 300 ms limit, but never 300 ms without a byte.
+    const r = await client(s.base, "t", () => 300).req(
+      "GET",
+      "/export/x/object?path=p",
+    );
+    assert.equal(await r.text(), "xxxxxx");
+  } finally {
+    await s.close();
+  }
+});
