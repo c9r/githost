@@ -73,6 +73,7 @@ const run = (
   triggeringActor: person,
   status: "queued",
   pulls: [],
+  standing: "writer",
   ...over,
 });
 
@@ -250,6 +251,29 @@ describe("ci workflows, runs and jobs", () => {
     expect((await page("")).total).toBe(3);
   });
 
+  it("is whoever asked for it again's, when a hook began it; a stranger's code stays a stranger's", async () => {
+    const stub = await fresh("ci-runs-standing");
+    const got = await seed(stub, (sql) => {
+      const { workflowId } = CiRunsSql.registerWorkflow(
+        sql,
+        1,
+        { path: ".githost/workflows/ci.yml", name: "CI" },
+        AT,
+      );
+      return (["mod", "stranger", "writer"] as const).map((standing) => {
+        const { runId } = CiRunsSql.insertRun(
+          sql,
+          1,
+          run(workflowId, { standing }),
+          AT,
+        );
+        CiRunsSql.startAttempt(sql, runId, 2, person, AT + 1);
+        return CiRunsSql.selectStanding(sql, runId);
+      });
+    });
+    expect(got).toEqual(["writer", "stranger", "writer"]);
+  });
+
   it("a page filtered by two keys walks at most RUN_WINDOW runs, coming back short with a next", async () => {
     const stub = await fresh("ci-runs-window");
     await seed(stub, (sql) => {
@@ -278,6 +302,19 @@ describe("ci workflows, runs and jobs", () => {
     );
     expect(second.body.items.map((r) => r.runId)).toEqual([1]);
     expect(second.body.next).toBeNull();
+    // A numbered page counts through the same window, which ended first: refused, not empty.
+    const counted = await get(
+      stub,
+      "/ci/runs?branch=main&event=schedule&skip=30",
+    );
+    expect(counted.status).toBe(422);
+    // One filter counts in its index, so it has no window.
+    const deep = await get<Repo.Page<Ci.RunVal>>(
+      stub,
+      "/ci/runs?branch=main&limit=10&skip=1000",
+    );
+    expect(deep.body.items.map((r) => r.runId)).toEqual([6, 5, 4, 3, 2, 1]);
+    expect(deep.body.next).toBeNull();
   });
 
   it("lists a run's jobs by attempt; a job carries its workflow and event; a check run isn't a job", async () => {

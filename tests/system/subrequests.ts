@@ -121,7 +121,7 @@ const WAIVERS: Readonly<Record<string, { cause: string; owner: string }>> = {
   },
   "repo POST /pulls/:number(\\d+)/reviews": {
     cause:
-      "the Repo's alarm delivering what opening the pull request recorded, while the review waits for its line comments' hunks; the review itself makes at most 3 calls, one after another (can(), a fork head's loan, the engine)",
+      "the Repo's alarm delivering what opening the pull request recorded, while the review waits for its line comments' hunks; the review itself makes at most 4 calls, one after another (can(), a fork head's loan, the engine, the teams it mentions)",
     owner: "plat-record",
   },
 };

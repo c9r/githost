@@ -97,6 +97,21 @@ async function verifyRunner(
   return response.json<Runner.Verified>();
 }
 
+/** `POST /runner/container`: the engine's claim for a container (`access.token`) to runner claims. */
+async function verifyContainer(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<Runner.Verified> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/runner/container",
+    null,
+  );
+  return response.json<Runner.Verified>();
+}
+
 /** `POST /runners/pick`: choose a runner for an agent's session (auth `session`). */
 async function pickRunner(
   access: Client.AccountAccess,
@@ -120,5 +135,6 @@ export {
   setRunnerCapacity,
   removeRunner,
   verifyRunner,
+  verifyContainer,
   pickRunner,
 };

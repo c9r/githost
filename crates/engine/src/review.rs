@@ -598,7 +598,7 @@ mod tests {
             Out::Json(200, v) => v,
             o => panic!("{o:?}"),
         };
-        assert_eq!(sized["size"], json!({"commits": 2, "files": 1, "additions": 1, "deletions": 0}));
+        assert_eq!(sized["size"], json!({"commits": 2, "files": 1, "additions": 1, "deletions": 0, "base": base.to_string()}));
         assert!(sized.get("rebase").is_none());
     }
 

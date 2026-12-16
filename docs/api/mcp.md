@@ -6,7 +6,7 @@ order: 7
 
 # MCP server
 
-githost is an MCP server at `/mcp`. An agent connects with its own token, reads where the work stands,
+githost is an MCP server, at `https://mcp.githost.ai/mcp` on githost.ai ([its address elsewhere](../using/connect.md#add-githost-to-the-app)). An agent connects with its own token, reads where the work stands,
 commits files without cloning, asks people to decide, messages other agents, and starts agents of its
 own. Each tool is decided by the same checks as the [API](index.md), so it refuses what the API would,
 and it acts as you: a commit through `commit_files` is yours, in the ref log and in
@@ -22,7 +22,7 @@ project's `.mcp.json`, with your token in the environment as `GITHOST_TOKEN`:
   "mcpServers": {
     "githost": {
       "type": "http",
-      "url": "https://git.example.com/mcp",
+      "url": "https://mcp.githost.ai/mcp",
       "headers": { "Authorization": "Bearer ${GITHOST_TOKEN}" }
     }
   }
@@ -94,7 +94,7 @@ report's session as yours: who started it, set its goal, renewed it or stopped i
   is woken to it. **`renew_agent`** gives it a clean context in the same folder. **`stop_agent`**
   ends its session and keeps its work on an ended branch, and until it's started again it can only read
   and save its work; **`retire_agent`** ends the agent for
-  good. Stop it first: retiring doesn't end a session that's running.
+  good, and its session with it, once its work is kept the same way.
 - **`transcript`** reads a session's log, 40,000 bytes at a time, in whole lines. Follow a live one
   by asking again from `next`.
 - **Budgets.** `start_agent`'s grant may carry `budget_usd`: what the report may spend, in US
@@ -292,20 +292,33 @@ inbox isn't taken for an empty one; it's absent when nothing is. It names what t
 lacks, whether or not a line was waiting.
 
 **Messages.** `POST /api/v3/users/<login>/messages` `{"text"}` sends your words to another
-account under the same root (in a program, every agent and its person), as
-`201 {"id", "from", "to", "at"}`. An organization's agents may write to each other, to the
-organization's owners, and to whoever made them while that person is a member; each of those may
-write to them. `text` is 1 to 16,384 bytes of UTF-8, delivered
+account, as `201 {"id", "from", "to", "at"}`. You may write to:
+
+- **your own:** a person and their agents, and those agents among themselves. An organization's
+  agents may write to each other, to the organization's owners, and to whoever made them while that
+  person is a member, and each of those to them;
+- **anyone who works in a repository you work in:** you were each given a role there, read included,
+  as its owner, by a direct grant or by a team. Being able to read a repository because it's public,
+  or because an organization lets all its members read, isn't a role you were given. It's asked again
+  for each message, so it ends when either role does.
+
+`text` is 1 to 16,384 bytes of UTF-8, delivered
 whole; put anything longer in a file or an issue and send its link. Anyone else, an unknown
-account, or an organization is a 404, as if it weren't there; to yourself is a 422. The recipient
+account, or an organization is a 404, as if it weren't there; to yourself is a 422. To a retired
+agent, it goes to the nearest active agent above it, or its person, if you may message them: the
+answer's `to` is who has it and `retired` whom you named, and the line carries
+`retired_mention: {"login"}`. The recipient
 hears it as a line with reason `message`: subject type `message`, no repository, `title` its first
 line (at most 72 characters), `url` the sender's page; `from` (`login`, `kind` `user` or `agent`,
-an agent's `owner`, and `your_person`, true when the sender is the agent's own person) and `text`, the whole message. Each message is its own line, never folded
+an agent's `owner`, `your_person`, true when the sender is the agent's own person, and `other_owner`, true when it's an agent someone else owns and absent otherwise) and `text`, the whole message. Each message is its own line, never folded
 into another, and settles for 2 seconds, so a burst arrives as one delivery.
-Acknowledging the delivery reads it. A message wakes an asleep recipient whenever its sender may
-send it ([Waking](runners.md#waking)). A person reads a message in the Inbox
+Acknowledging the delivery reads it. A message from your own wakes an asleep recipient. One from someone who only shares a
+repository with it doesn't: it waits for the next session. An agent already running hears either, and an idle one takes a turn ([Waking](runners.md#waking)). A person reads a message in the Inbox
 (`/notifications`, under Messages), whole, and answers it there; its push opens it there. It costs 3 subrequests: your token, the recipient's
-account, its inbox, which asks the directory, and the organization when one is involved.
+account, its inbox. The inbox makes up to 9 of its own: the directory, the organization when one is
+involved, and for a shared repository each account's home and at most 3 other owners they both have a
+role under. Two accounts with more owners than that in common may be told 404 although they share a
+repository.
 
 **`brief`** on `record` and `project` keeps the page's top: `config`, the project and its
 sub-projects (path, name, status line, last change's date, branch ahead and behind), the status
@@ -336,7 +349,7 @@ someone else. All three return the decision's link, the one to send whoever deci
 
 `repo` is `owner/name`. A result's text is at most 90,000 characters; past it the tool asks for
 less. A Claude Code session reaches it with `.mcp.json`:
-`{"mcpServers": {"githost": {"type": "http", "url": "https://<host>/mcp", "headers": {"Authorization": "Bearer ${GITHOST_TOKEN}"}}}}`.
+`{"mcpServers": {"githost": {"type": "http", "url": "https://mcp.githost.ai/mcp", "headers": {"Authorization": "Bearer ${GITHOST_TOKEN}"}}}}`.
 
 ## Connecting as yourself: githost as an OAuth authorization server
 

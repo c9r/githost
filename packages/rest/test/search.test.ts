@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { HttpError } from "@githost/lib/http-error";
+import { codeClient } from "@githost/repo/code-client";
 import {
   BOUNDS,
   CANNOT,
@@ -104,9 +105,32 @@ void describe("search code", () => {
         object_type: "FileContent",
         property: "content",
         fragment: "export function wrap() {",
+        line: 3,
         matches: [{ text: "wrap", indices: [16, 20] }],
       },
     ]);
+  });
+
+  void it("says what its index left out: files matched by path alone, and matching lines not listed", async () => {
+    const { deps } = world(mona);
+    const body = await searchCode(
+      deps,
+      query("wrap repo:mona/kiosk", { textMatch: true }),
+    );
+    assert.equal(body["path_only_files"], 2);
+    const items = body["items"];
+    assert.ok(Array.isArray(items));
+    assert.deepEqual(
+      items.map((it: Readonly<Record<string, unknown>>) => [
+        it["path_only"],
+        it["text_matches_omitted"],
+      ]),
+      [
+        [undefined, undefined],
+        [undefined, 3],
+        [true, undefined],
+      ],
+    );
   });
 
   void it("merges several repositories by score, pages the merge, and says when one is incomplete", async () => {
@@ -166,6 +190,32 @@ void describe("search code", () => {
     );
     assert.equal(body["total_count"], 3);
     assert.equal(counts.code, 1);
+  });
+
+  void it("asks each repository for fork:only, and refuses a fork: it doesn't know", async () => {
+    const asked: unknown[] = [];
+    const { deps } = world(mona);
+    const client: Parameters<typeof searchCode>[2] = {
+      read: (access, req) => {
+        asked.push(req.params);
+        return codeClient.read(access, req);
+      },
+    };
+    await searchCode(
+      deps,
+      query('"two  words" repo:mona/kiosk fork:only REPO:Mona/Kiosk'),
+      client,
+    );
+    // A phrase keeps its spaces, and a repository named in two cases is one.
+    assert.deepEqual(asked, [
+      { q: '"two  words"', fork: "only", page: 1, per_page: 30 },
+    ]);
+    await searchCode(deps, query("wrap repo:mona/kiosk"), client);
+    assert.deepEqual(asked[1], { q: "wrap", page: 1, per_page: 30 });
+    await assert.rejects(
+      searchCode(deps, query("wrap repo:mona/kiosk fork:no"), client),
+      refused(422, "fork: is true or only"),
+    );
   });
 
   void it("tells a signed-in caller GitHub's 422 for a repository it can't read, and a stranger 404", async () => {

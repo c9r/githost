@@ -8,6 +8,7 @@
 //   meanwhile. After: the transaction re-reads the row and refuses a deleting repository.
 // - await tenant.reserve (transfer): the same; the transaction re-checks owner and generation.
 import type * as Forks from "../forks/forks.ts";
+import * as CiDefaultOps from "../ci/ci-default-ops.ts";
 import * as ForksOps from "../forks/forks-ops.ts";
 import * as RecordEvent from "../events/record.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
@@ -28,6 +29,7 @@ import * as Can from "./can.ts";
 import { can } from "./can.ts";
 import type * as Repo from "./repo.ts";
 import * as RepoSql from "./repo-sql.ts";
+import { overLimit } from "./over-limit.ts";
 
 /** A repository's name: no leading dot (so not `.` or `..`) and no `.git` suffix, which git URLs strip. */
 const NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$/;
@@ -112,7 +114,10 @@ function constructRepo(
     // Its makers' role, in the same batch as its listing: no moment when it's there and they aren't.
     ReplicationOps.recordMakers(context, made, makers, now);
     // A fork's network, borrowed packs and first refs, in the same transaction (forks-ops.ts).
-    if (fork !== null) ForksOps.initFork(context.sql, fork.init, fork.by, now);
+    if (fork !== null) {
+      ForksOps.initFork(context.sql, fork.init, fork.act, now);
+      CiDefaultOps.forked(context.sql, now);
+    }
     if (reservationId !== null)
       PacksActor.enqueueSettleOf(
         context.sql,
@@ -232,7 +237,7 @@ async function editRepo(
   }
   return context.storage.transactionSync(() => {
     const current = liveRow(context);
-    if (hooks !== null) PushHooksWrite.commitSwitch(access, hooks, now);
+    if (hooks !== null) PushHooksWrite.commitSwitch(access, hooks, act, now);
     const after = RepoSql.update(context.sql, current, edit, now);
     RecordEvent.event(
       context,
@@ -247,12 +252,17 @@ async function editRepo(
           name: after.name,
           visibility: after.visibility,
           defaultBranch: after.defaultBranch,
+          defaultBranchFrom:
+            current.defaultBranch !== after.defaultBranch
+              ? current.defaultBranch
+              : null,
           renamedFrom: current.name !== after.name ? current.name : null,
           visibilityFrom:
             current.visibility !== after.visibility ? current.visibility : null,
         },
       },
       now,
+      { act: ActsSql.put(context.sql, act) },
     );
     // Public no longer: the beacon's kept "public" purged once this commits (repo-actor.ts).
     if (current.visibility === "public" && after.visibility !== "public")
@@ -289,6 +299,7 @@ async function removeRepo(
         payload: { name: current.name },
       },
       now,
+      { act: ActsSql.put(context.sql, act) },
     );
     if (current.visibility === "public") enqueueBeaconPurge(context, now);
     const restorableUntil = now + RESTORE_WINDOW_MS;
@@ -373,12 +384,7 @@ async function restoreRepo(
     use: "push",
     repo: true,
   });
-  if (!held.ok)
-    throw new HttpError({
-      status: 403,
-      type: "over-limit",
-      message: held.message,
-    });
+  if (!held.ok) throw overLimit(held);
   return context.storage.transactionSync(() => {
     // Re-read after the await: a purge or another restore may have run. An unused reservation
     // lapses at the Tenant.
@@ -455,31 +461,49 @@ function beginPurge(
 }
 
 /**
- * POST /purge: a deleted repository gone before its window ends, by its admin or a site admin (api's
- * `purge` seal; api decides who). Recorded as `repo.purged`, who and when on the job row. 202: the
- * purge's parts drain from the queue. A repeat while purging is 202 too.
+ * Who may delete for good: the repository's owner or an owner of its organization, signed in. It
+ * can't be undone, so it isn't every admin's, as deleting and restoring are, and never an agent's, a
+ * token's or a connected app's, however wide. 403 otherwise.
+ */
+async function requireSignedInOwner(access: Repo.ContextAccess): Promise<void> {
+  const c = Can.decidingClaims(access.claims);
+  if (c?.kind !== "user" || c.credential.kind !== "signed-in")
+    throw new HttpError({
+      status: 403,
+      type: "sign-in-required",
+      message:
+        "Deleting a repository for good can't be undone, so a person does it, signed in: never an agent or a token",
+    });
+  const { entity, ports } = access.context;
+  if (c.id === entity.ownerId || c.id === entity.tenantId) return;
+  if (!(await ports.tenant.owns(entity.tenantId, c.id)))
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message:
+        "Only the repository's owner, or an owner of its organization, may delete it for good",
+    });
+}
+
+/**
+ * POST /purge: a deleted repository gone before its window ends, by its owner signed in
+ * (requireSignedInOwner). Recorded as `repo.purged`, who and when on the job row. 202: the purge's
+ * parts drain from the queue. A repeat while purging is 202 too. 404 for someone with no reach here,
+ * before anything else is said; 409 for one that's live, a restore meanwhile included.
  */
 async function purgeRepo(
   access: Repo.ContextAccess,
-  siteAdmin: boolean,
   now: number,
 ): Promise<void> {
   const { context } = access;
-  let by: Repo.Actor | null = null;
-  if (!siteAdmin) {
-    const { subject } = await can(access, "members:admin", { deleted: true });
-    by = actorOf(subject);
-  } else {
-    const c = Can.decidingClaims(access.claims);
-    by =
-      c?.kind === "service" && c.acting.kind === "for"
-        ? { accountId: c.acting.id, ownerId: null }
-        : null;
-  }
-  if (context.entity.state === "live")
-    conflict("the repository isn't deleted: delete it first");
+  const { subject } = await can(access, "members:admin", { deleted: true });
+  await requireSignedInOwner(access);
   context.storage.transactionSync(() => {
-    beginPurge(context, by, now);
+    if (
+      !beginPurge(context, actorOf(subject), now) &&
+      RepoSql.select(context.sql)?.state === "live"
+    )
+      conflict("the repository isn't deleted: delete it first");
   });
 }
 
@@ -510,12 +534,7 @@ async function transferRepo(
       use: "push",
       repo: true,
     });
-    if (!held.ok)
-      throw new HttpError({
-        status: 403,
-        type: "over-limit",
-        message: held.message,
-      });
+    if (!held.ok) throw overLimit(held);
     reservationId = held.reservationId;
   }
   let moved = await context.ports.directory.move(

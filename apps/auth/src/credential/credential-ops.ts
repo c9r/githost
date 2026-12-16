@@ -36,6 +36,7 @@ import * as SessionSql from "../session/session-sql.ts";
 import * as StopOps from "../stop/stop-ops.ts";
 import * as Credential from "./credential.ts";
 import * as CredentialSql from "./credential-sql.ts";
+import * as EndingOps from "./ending-ops.ts";
 
 const badCredentials = (): HttpError =>
   new HttpError({ status: 401, ...Credential.BAD_CREDENTIALS });
@@ -687,6 +688,22 @@ function parseTokenBody(
   };
 }
 
+/** POST /tokens' body from auth itself: 422 on a bad field. */
+function parseIssueBody(body: unknown, now: number): Credential.IssueBody {
+  const token = parseTokenBody(body, now);
+  const madeWith = AccountOps.isRecord(body) ? body["madeWith"] : undefined;
+  switch (madeWith) {
+    case null:
+    case "signed-in":
+    case "token":
+    case "session":
+    case "connector":
+      return { ...token, madeWith };
+    default:
+      throw invalid("madeWith");
+  }
+}
+
 /** POST /tokens/full's body: 422 on a bad field. */
 function parseFullTokenBody(
   body: unknown,
@@ -716,17 +733,40 @@ function viewOf(token: Credential.Val): Credential.View {
     lastUsedAt: token.lastUsedAt,
     revokedAt: token.revokedAt,
     createdAt: token.createdAt,
+    madeBy: token.madeBy,
+    madeWith: token.madeWith,
+  };
+}
+
+/**
+ * Who gives a token (null: nobody named), what they presented, and when the token must end by
+ * (endGivenBy).
+ */
+interface CredentialGiver {
+  readonly madeBy: number | null;
+  readonly madeWith: Credential.MadeWith | null;
+  readonly end: number | null;
+}
+
+/** The caller as a token's giver; nobody when it's no principal. */
+function giverOf(access: Account.ContextAccess): CredentialGiver {
+  const principal = AccountOps.principalOf(access);
+  return {
+    madeBy: principal?.id ?? null,
+    madeWith: principal?.credential.kind ?? null,
+    end: endGivenBy(access),
   };
 }
 
 /** What a new stored token is: its kind and limits, and the token that opened it (a session's). */
-interface CredentialMint extends Omit<Credential.TokenCreateBody, "expires"> {
+interface CredentialMint
+  extends
+    Omit<Credential.TokenCreateBody, "expires">,
+    Omit<CredentialGiver, "end"> {
   /** When it ends, resolved: null never. */
   readonly expiresAt: number | null;
   readonly kind: Credential.StoredKind;
   readonly openedBy: string | null;
-  /** Who minted it (a token's): null for a session, or with no principal. */
-  readonly madeBy: number | null;
 }
 
 /** A token as minted: its text, shown once, and its row. */
@@ -802,33 +842,31 @@ function store(
         CredentialSql.MAX_LIVE_TOKENS +
         " live tokens; revoke one first",
     });
-  const val = CredentialSql.insert(
-    sql,
-    {
-      accountId: entity.accountId,
-      tokenId: crypto.randomUUID(),
-      kind: params.kind,
-      name: params.name,
-      hash,
-      full: params.full,
-      permissions: params.permissions,
-      repositories: params.repositories,
-      refs: params.refs,
-      paths: params.paths,
-      expiresAt: params.expiresAt,
-      openedBy: params.openedBy,
-      agentsOrg: params.agentsOrg,
-      createdAt: now,
-    },
-    params.madeBy,
-  );
-  if (params.kind === "p") scheduleRetentionAfterChange(context);
+  const val = CredentialSql.insert(sql, {
+    accountId: entity.accountId,
+    tokenId: crypto.randomUUID(),
+    kind: params.kind,
+    name: params.name,
+    hash,
+    full: params.full,
+    permissions: params.permissions,
+    repositories: params.repositories,
+    refs: params.refs,
+    paths: params.paths,
+    expiresAt: params.expiresAt,
+    openedBy: params.openedBy,
+    agentsOrg: params.agentsOrg,
+    createdAt: now,
+    madeBy: params.madeBy,
+    madeWith: params.madeWith,
+  });
+  if (params.kind === "p") scheduleAfterChange(context);
   return { token: text, val };
 }
 
 /**
- * A personal token, its expiry resolved, no later than `by.end`. `by.id`: who minted it. Only a
- * person's manages an organization's agents: an agent's is refused (422).
+ * A personal token, its expiry resolved, no later than `by.end`. Only a person's manages an
+ * organization's agents: an agent's is refused (422).
  */
 async function createToken(
   context: Account.Context,
@@ -845,7 +883,8 @@ async function createToken(
       ...body,
       kind: "p",
       openedBy: null,
-      madeBy: by.id,
+      madeBy: by.madeBy,
+      madeWith: by.madeWith,
       expiresAt: expiryAt(context, body, now, by.end),
     },
     now,
@@ -889,7 +928,7 @@ async function createFullToken(
       expires: body.expires,
     },
     now,
-    { id: context.entity.accountId, end: null },
+    { madeBy: context.entity.accountId, madeWith: "signed-in", end: null },
     () => {
       // Signed out (here, or everywhere) while this was under way: nothing is made.
       const still = CredentialSql.selectByHash(context.sql, session.hash);
@@ -897,12 +936,6 @@ async function createFullToken(
         throw badCredentials();
     },
   );
-}
-
-/** Who gives a token: their id (null: nobody named), and when it must end by (endGivenBy). */
-interface CredentialGiver {
-  readonly id: number | null;
-  readonly end: number | null;
 }
 
 /** The earlier of two ends, null being never. */
@@ -962,6 +995,7 @@ async function openSession(
       expiresAt,
       openedBy: opener?.tokenId ?? null,
       madeBy: null,
+      madeWith: null,
     },
     now,
   );
@@ -1018,7 +1052,7 @@ function revokeToken(
     throw noSuchToken();
   CredentialSql.revoke(context.sql, ref, now);
   CredentialSql.deleteSessionsOpenedBy(context.sql, ref);
-  scheduleRetentionAfterChange(context);
+  scheduleAfterChange(context);
   return AgentsOps.bumpGrantVersion(context, now);
 }
 
@@ -1045,7 +1079,7 @@ function revokeMadeBy(
       accountId: entity.accountId,
       tokenId,
     });
-  scheduleRetentionAfterChange(context);
+  scheduleAfterChange(context);
   return AgentsOps.bumpGrantVersion(context, now);
 }
 
@@ -1071,7 +1105,8 @@ async function rotateToken(
     context,
     {
       kind: "p",
-      madeBy: by.id,
+      madeBy: by.madeBy,
+      madeWith: by.madeWith,
       name: old.name,
       full: old.full,
       permissions: old.permissions,
@@ -1090,7 +1125,7 @@ async function rotateToken(
   // After the await: the old token may have been revoked meanwhile; ending it again changes nothing.
   CredentialSql.revoke(context.sql, ref, now);
   const sessions = CredentialSql.deleteSessionsOpenedBy(context.sql, ref);
-  scheduleRetentionAfterChange(context);
+  scheduleAfterChange(context);
   const bumped = AgentsOps.bumpGrantVersion(context, now);
   return {
     rotated: {
@@ -1113,7 +1148,7 @@ const REPLACEMENT_TOKEN = {
   paths: null,
   agentsOrg: null,
   openedBy: null,
-} as const satisfies Omit<CredentialMint, "madeBy" | "expiresAt">;
+} as const satisfies Omit<CredentialMint, "madeBy" | "madeWith" | "expiresAt">;
 
 /**
  * One new full token in place of everything this agent signed in with: its personal tokens, the web
@@ -1125,7 +1160,7 @@ const REPLACEMENT_TOKEN = {
 async function replaceTokens(
   context: Account.Context,
   // An agent's token lasts until it's revoked, unless what gives it ends (endGivenBy).
-  given: Pick<CredentialMint, "madeBy" | "expiresAt">,
+  by: CredentialGiver,
   now: number,
   check: () => void,
 ): Promise<{ created: Credential.TokenCreated; bumped: boolean }> {
@@ -1136,7 +1171,12 @@ async function replaceTokens(
     ConnectorSql.revokeAll(context.sql, now);
     const minted = store(
       context,
-      { ...REPLACEMENT_TOKEN, ...given },
+      {
+        ...REPLACEMENT_TOKEN,
+        madeBy: by.madeBy,
+        madeWith: by.madeWith,
+        expiresAt: by.end,
+      },
       next,
       now,
     );
@@ -1170,8 +1210,9 @@ function scheduleRetention(context: Account.Context, dueAt: number): void {
   );
 }
 
-/** Schedule retention for the account's ended tokens as they now stand. */
-function scheduleRetentionAfterChange(context: Account.Context): void {
+/** Schedule what the account's tokens as they now stand call for: retention, and an agent's warning. */
+function scheduleAfterChange(context: Account.Context): void {
+  EndingOps.schedule(context, Date.now());
   const due = CredentialSql.nextEndedDue(context.sql, context.entity.accountId);
   if (due !== null) scheduleRetention(context, due);
 }
@@ -1192,7 +1233,7 @@ function retain(
   CredentialSql.deleteRetention(sql, entity.accountId);
   const deleted = CredentialSql.pruneEnded(sql, now);
   if (deleted >= CredentialSql.RETENTION_PAGE) scheduleRetention(context, now);
-  else scheduleRetentionAfterChange(context);
+  else scheduleAfterChange(context);
 }
 
 export type {
@@ -1222,8 +1263,8 @@ function endCredentials(context: Account.Context, now: number): number {
 /**
  * Whether the credential whose hash is `hash` (Credential.hash: SHA-256, hex) still stands for
  * this account: the account live, and the hash a live token of its own (a personal token or a web
- * session), an agent's session token whose session may still hold one, or a connector's standing
- * grant. A front asks this on each request it serves from a cached seal (POST /rate/charge), so a
+ * session), an agent's session token whose session may still hold one (a retired agent's while its
+ * runner stops it: Session.mayHoldToken), or a connector's standing grant. A front asks this on each request it serves from a cached seal (POST /rate/charge), so a
  * credential revoked or expired stops on its next request, as main's verify did, not when the
  * cached seal ends. Reads only.
  */
@@ -1233,16 +1274,14 @@ function standsByHash(
   now: number,
 ): boolean {
   const entity = refreshEntity(context);
-  if (
-    entity.type === "Organization" ||
-    entity.revokedAt !== null ||
-    entity.retiredAt !== null
-  )
-    return false;
+  if (entity.type === "Organization" || entity.revokedAt !== null) return false;
+  const retired = entity.retiredAt !== null;
   const token = CredentialSql.selectByHash(context.sql, hash);
   if (token !== undefined)
     return (
-      token.accountId === entity.accountId && Credential.isLive(token, now)
+      !retired &&
+      token.accountId === entity.accountId &&
+      Credential.isLive(token, now)
     );
   const session = CredentialSql.selectSessionToken(context.sql, hash);
   if (session !== undefined)
@@ -1259,6 +1298,7 @@ function standsByHash(
       )
     );
   return (
+    !retired &&
     ConnectorOps.standing(
       context,
       hash,
@@ -1274,6 +1314,8 @@ export {
   fullIsMadeInASession,
   createFullToken,
   createToken,
+  giverOf,
+  parseIssueBody,
   endGivenBy,
   endSession,
   isMeter,

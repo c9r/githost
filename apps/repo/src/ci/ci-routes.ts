@@ -618,6 +618,15 @@ const CI_ROUTES: readonly Route[] = [
   },
   {
     aspect: "ci",
+    method: "PUT",
+    path: "/ci/workflows/enabled",
+    accepts: jobWrite,
+    subrequests: 1,
+    summary:
+      "A workflow on or off (actions:write): {workflow (as a workflow_dispatch names it), enabled}. Off, nothing starts it: no push, event, schedule, hand or re-run. Ci.WorkflowVal; 404 no such workflow.",
+  },
+  {
+    aspect: "ci",
     method: "POST",
     path: "/ci/runs/:id(\\d+)/rerun",
     accepts: jobWrite,

@@ -74,6 +74,9 @@ pub struct State {
     pub held: usize,
 }
 
+/// Where the fake says it serves MCP: another host than its API, as a deployed githost's is.
+pub const MCP_URL: &str = "http://mcp.githost.test/mcp";
+
 pub struct Fake {
     pub url: String,
     pub repos: PathBuf,
@@ -196,7 +199,11 @@ impl Fake {
         }
     }
 
-    pub fn push_job(&self, job: serde_json::Value) {
+    /// As githost queues it: the job says whether its agent has a budget (none, unless the test does).
+    pub fn push_job(&self, mut job: serde_json::Value) {
+        if job["agent"]["budget"].is_null() {
+            job["agent"]["budget"] = serde_json::json!(false);
+        }
         let (m, cv) = &*self.state;
         m.lock().unwrap().jobs.push_back(job);
         cv.notify_all();
@@ -315,7 +322,7 @@ fn handle(
         return json(
             rq,
             200,
-            serde_json::json!({"id": "r1", "name": "test", "kind": "local", "capacity": 2, "sessions": sessions}),
+            serde_json::json!({"id": "r1", "name": "test", "kind": "local", "capacity": 2, "mcp_url": MCP_URL, "sessions": sessions}),
         );
     }
     if let Some(rest) = path.strip_prefix("/api/runner/") {
