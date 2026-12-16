@@ -195,7 +195,7 @@ describe("the engine's call for a container", () => {
       expect(r.status).toBe(401);
       expect(r.body).toEqual({ error: "bad runner credential" });
     }
-    expect(w.anon.keys).toHaveLength(2);
+    expect(w.verify.keys).toHaveLength(2);
     expect(w.sent.filter((s) => s.to === "runner-queue")).toEqual([]);
   });
 });

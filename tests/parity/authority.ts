@@ -537,7 +537,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/authorize.ts:144",
       check:
         "HTTP Basic credentials are refused when the username differs from the login the token names (except x-access-token and owned agents).",
-      system: "apps/api/src/caller/caller.ts:31",
+      system: "apps/api/src/caller/caller.ts:35",
       anchor: "readonly principal: Principal | undefined;",
       status: "different",
       how: "api reads Bearer, GitHub's `token` scheme (gh's) and HTTP Basic's password as the token (`curl -u login:token`), but doesn't hold Basic's login to the token's: the token alone says who is asking, so a mismatched login grants nothing the token wouldn't. Basic that isn't base64 `login:token` is 401 (G-277). (git's Basic handling is the git slice's.)",
@@ -670,7 +670,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/client.ts:65",
       check:
         "When the AnonLimiter/GitLimiter binding is absent from the deploy, anonymous requests are refused (fail closed) rather than served unlimited.",
-      system: "packages/lib/src/shed.ts:36",
+      system: "packages/lib/src/shed.ts:41",
       anchor: "if (limiter === undefined) return false;",
       status: "same",
       how: "",
@@ -2793,9 +2793,9 @@ export const area: Area = {
       check:
         "A runner credential that doesn't verify charges its IP (limitIp); past the limit 429.",
       system: "apps/api/src/runner/runner-protocol.ts:124",
-      anchor: "return (await chargeVerify(call.env.AnonLimiter, ip))",
+      anchor: "return (await chargeVerify(call.env.VerifyLimiter, ip))",
       status: "same",
-      how: "A credential that doesn't verify (or isn't a runner's) charges the address's verify key on AnonLimiter, as caller-ops.ts does; past it, 429. A verified one charges nothing, as main.",
+      how: "A credential that doesn't verify (or isn't a runner's) charges the address's verify key on VerifyLimiter, as caller-ops.ts does; past it, 429. A verified one charges nothing, as main.",
       owner: "plat-mainfix",
     },
     {
@@ -7600,7 +7600,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:712",
       check:
         'On "user"/"any" routes a session-cookie caller\'s write is refused 403 \'cross-site request refused\' unless it is JSON and same-origin (crossSite, v3.ts:405); the same on repository routes (v3.ts:743) and in legacy /api/* (api/http.ts:30 csrf, api.ts:250, :1163).',
-      system: "apps/api/src/caller/caller.ts:31",
+      system: "apps/api/src/caller/caller.ts:35",
       anchor: "readonly principal: Principal | undefined;",
       status: "different",
       how: "api and mcp accept only a Bearer token (caller.ts:31-34; apps/mcp/src/transport/transport-ops.ts:475), never a cookie, so a browser can't be made to send a credential to them. Cookie writes exist only on web's pages, where Astro's checkOrigin refuses cross-origin form posts (apps/web/astro.config.ts:178) and a cross-site JSON post needs a CORS preflight no Worker grants. As strong.",
@@ -7612,7 +7612,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:715",
       check:
         "Every write on a \"user\"/\"any\" route made with a fine-grained token is refused 403 (auth/can.ts:511 fineGrainedWrite) unless the route opts in ('create-repository': repositories all + administration:write; 'own-inbox'); a new route is refused by default. Legacy /api/* applies the same to every non-repository write (api.ts:1166-1177; only POST /api/repos opts in).",
-      system: "apps/api/src/rest/rest-ops.ts:222",
+      system: "apps/api/src/rest/rest-ops.ts:226",
       anchor: "function refuseFineGrainedWrite(",
       status: "same",
       how: "",
