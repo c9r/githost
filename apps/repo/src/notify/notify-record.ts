@@ -282,6 +282,7 @@ function deliver(
   const row = IssuesSql.selectRow(sql, number);
   if (row === undefined) return;
   const named = namedOf(event);
+  const told = toldOf(event);
   const recipients = NotifyRecipients.recipients({
     type: event.type,
     actorId: event.actor?.accountId ?? null,
