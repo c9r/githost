@@ -757,7 +757,8 @@ const PULL_PER_PAGE = 30;
 /**
  * The pull request `call` names, as its files, commits and text compare it: its head, and its base
  * branch's tip while it's open (the recorded base once it's merged or closed, as GitHub shows a
- * closed pull's diff). 404 when there's no such pull request.
+ * closed pull's diff). 404 when there's no such pull request; 410 once a removal let go of its
+ * commits.
  */
 function pullSides(call: CodeCall): {
   readonly base: { readonly ref: string; readonly oid: string };
@@ -767,6 +768,12 @@ function pullSides(call: CodeCall): {
   const n = call.pull ?? fail(400, "pull is required");
   const row = PullsSql.selectRow(sql, n);
   if (row === undefined) return fail(404, "pull request not found");
+  // Its commits went with a commit removed for good (packs/removal-ops.ts): nothing to compare.
+  if (PullsSql.isLetGo(sql, n))
+    return fail(
+      410,
+      "this pull request's commits were removed from the repository for good, so its changes can't be shown",
+    );
   const open =
     row.mergedAt === null && IssuesSql.selectRow(sql, n)?.state === "open";
   const baseRef = "refs/heads/" + row.baseRef;
