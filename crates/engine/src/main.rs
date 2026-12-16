@@ -172,8 +172,10 @@ fn with_grants(cfg: &Cfg, grants: HashMap<String, String>) -> Cfg {
 /// and write, not per call: a large pack over a slow egress moves the whole time and finishes.
 #[cfg(not(test))]
 const EGRESS_STALL: std::time::Duration = std::time::Duration::from_secs(120);
+/// In tests, long enough that a small, busy machine running the whole workspace never stalls a
+/// healthy call this long, and short enough that the tests of a stalled one stay quick.
 #[cfg(test)]
-const EGRESS_STALL: std::time::Duration = std::time::Duration::from_secs(2);
+const EGRESS_STALL: std::time::Duration = std::time::Duration::from_secs(5);
 const EGRESS_CONNECT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The agent every call to the gateway goes through (EGRESS_STALL, EGRESS_CONNECT).
@@ -4172,14 +4174,24 @@ pub(crate) mod upload_tests {
     /// A request the gateway got: method, path and body.
     pub(crate) type Call = (String, String, Vec<u8>);
 
-    /// A gateway that answers the upload protocol and records each request.
+    /// A gateway that answers the upload protocol and records each request, each on its own thread
+    /// as the real gateway serves them. Answered one at a time, ten clients streaming at once would
+    /// wait on each other, and on a small, busy machine past EGRESS_STALL.
     pub(crate) fn gateway() -> (String, Arc<Mutex<Vec<Call>>>) {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let url = format!("http://{}", server.server_addr().to_ip().unwrap());
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = seen.clone();
         std::thread::spawn(move || {
-            for mut req in server.incoming_requests() {
+            for req in server.incoming_requests() {
+                let log = log.clone();
+                std::thread::spawn(move || answer(req, &log));
+            }
+        });
+        (url, seen)
+    }
+
+    fn answer(mut req: tiny_http::Request, log: &Mutex<Vec<Call>>) {
                 let mut body = Vec::new();
                 req.as_reader().read_to_end(&mut body).unwrap();
                 let (method, path) = (req.method().to_string(), req.url().to_owned());
@@ -4192,9 +4204,6 @@ pub(crate) mod upload_tests {
                 };
                 log.lock().unwrap().push((method, path, body));
                 req.respond(tiny_http::Response::from_string(answer)).ok();
-            }
-        });
-        (url, seen)
     }
 
     pub(crate) fn cfg(gateway: &str) -> Cfg {
@@ -4233,7 +4242,7 @@ pub(crate) mod upload_tests {
         assert!(put.is_err(), "the put fails");
         let get = super::internal_get(&cfg, &format!("{url}/internal/packs/r1/k.pack"), "r1/k.pack").call();
         assert!(get.is_err(), "the get fails");
-        assert!(started.elapsed() < std::time::Duration::from_secs(20), "within the stall timeout: {:?}", started.elapsed());
+        assert!(started.elapsed() < super::EGRESS_STALL * 6, "within a few stall timeouts: {:?}", started.elapsed());
     }
 
     #[test]
