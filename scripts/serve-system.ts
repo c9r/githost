@@ -16,7 +16,8 @@
 // GITHOST_COUNT_SUBREQUESTS=1 (record each invocation's subrequests for tests/system/subrequests.ts),
 // ADMIN_CLAIM and AUTH_* (sign-in's providers), GITHOST_PLANS and GITHOST_STRIPE_* (plans and billing),
 // GITHOST_CLAUDE_API (Claude's API for auth and the engine; by default a stand-in on loopback,
-// scripts/claude-key-stand-in.ts, which takes made-up keys, sk-ant-stand-in-…).
+// scripts/claude-key-stand-in.ts, which takes made-up keys, sk-ant-stand-in-…),
+// GITHOST_ENGINE_CLASS_OBJECTS and _BYTES (the engine's classes' first limits, apps/engine/src/engine-size.ts).
 //
 // The CI runner (crates/runner) stands in for each JobDomain's Container the same way: a native
 // process on loopback at RUNNER_URL, behind a door secret made fresh each start (RUNNER_SECRET), that
@@ -294,6 +295,11 @@ const claudeApi =
   env("GITHOST_CLAUDE_API") ?? (await startClaudeKeyStandIn()).origin;
 vars.auth = { ...vars.auth, CLAUDE_API: claudeApi };
 vars.engine = { ...vars.engine, CLAUDE_API: claudeApi };
+// The engine's classes (apps/engine/src/engine-size.ts), smaller to be crossed: tests/api/engine-size.ts.
+for (const name of ["ENGINE_CLASS_OBJECTS", "ENGINE_CLASS_BYTES"]) {
+  const v = env(`GITHOST_${name}`);
+  if (v !== undefined) vars.engine = { ...vars.engine, [name]: v };
+}
 // Web Push's VAPID pair (docs/selfhost/push.md): GITHOST_VAPID_KEYS if given, else one kept in the
 // state directory, so a device subscribed before a restart stays subscribed. repo signs with the
 // pair; api and web hand browsers its public half, so push reads as on.
