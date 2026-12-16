@@ -23,8 +23,11 @@ const at = keyAt(Astro.url, deletedKey);
 const page = await deletedOf(services, o.id, at.after);
 const links = keyLinks(Astro.url, at, page.next);
 const asked = Number(Astro.url.searchParams.get("id") ?? "");
-const confirming = Astro.url.searchParams.get("confirm") === "restore" && Number.isSafeInteger(asked) ? asked : null;
+const asking = Astro.url.searchParams.get("confirm");
+const action: "restore" | "purge" | null = asking === "restore" || asking === "purge" ? asking : null;
+const confirming = action !== null && Number.isSafeInteger(asked) ? { id: asked, action, wrong: Astro.url.searchParams.get("wrong") === "1" } : null;
 const restored = Astro.url.searchParams.get("restored");
+const purged = Astro.url.searchParams.get("purged");
 const note = flash(Astro.url);
 const settling = Astro.url.searchParams.get("settling") === "1";
 const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "settings" }));
@@ -34,9 +37,10 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
     <div class="dr-head">
       <nav aria-label="Settings" class="small dr-back"><a href={orgSettingsPath(o.login)}>← Settings</a></nav>
       <h2 class="dr-h">Repositories</h2>
-      <p class="dr-d">{o.login}'s deleted repositories stay restorable for 90 days, their names held; after that they're gone for good.</p>
+      <p class="dr-d">{o.login}'s deleted repositories stay restorable for 90 days, their names held, and count toward its storage until they're gone for good. Delete one for good to free its storage now.</p>
     </div>
     {restored !== null && <Flash variant="success" title="Restored." focus><a href={repoPath(restored)}>{restored}</a> is back as it was.</Flash>}
+    {purged !== null && <Flash variant="success" title="Deleted for good." focus>{purged} is gone. Its storage no longer counts, and its name is free within moments.</Flash>}
     {settling && <Flash variant="attention" focus>It's still being deleted. Try again in a minute.</Flash>}
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
     <DeletedRepos owner={o.login} rows={page.items} here={here} confirming={confirming} />
