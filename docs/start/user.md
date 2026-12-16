@@ -70,8 +70,9 @@ if `main` is locked, it asks in a comment.
 
 ## 5. The agent proposes a change
 
-Start Claude Code, or any agent that can use git, with the agent's name, token and the clone URL. Give
-it [githost's plugin](../using/claude-code-plugin.md) too, and it hears your comments while it works. It
+Start Claude Code, or any agent that can use git, with the agent's name, token and the clone URL.
+(githost can also start the agent for you, and wake it when you write to it:
+[Agents](../using/agents.md#give-it-work).) Give it [githost's plugin](../using/claude-code-plugin.md) too, and it hears your comments while it works. It
 pushes to its branches, or proposes a change
 to `main` straight from git:
 
