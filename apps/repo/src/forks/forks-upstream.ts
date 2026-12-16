@@ -270,8 +270,9 @@ async function mergeUpstream(
                       have: mainTip === undefined ? [] : [mainTip],
                       ancestor: null,
                       key: receive.key,
-                      objects: 0,
-                      bytes: 0,
+                      // Sized as what it reads: the parent's packs, whole.
+                      objects: theirPacks.reduce((n, p) => n + p.objects, 0),
+                      bytes: theirPacks.reduce((n, p) => n + p.bytes, 0),
                     })),
                   },
                 }

@@ -46,7 +46,19 @@ async function getCommit(
       perPage: countOf(call.url, "per_page"),
     },
   );
-  const link = linkHeader(call.url, deps.origin, paging, false, paging.listed);
+  // Without ?page= or ?per_page= the answer is the first MAX_FILES, as GitHub's: no Link unless
+  // the commit has more, and then only on to the rest.
+  const paged =
+    call.url.searchParams.has("page") || call.url.searchParams.has("per_page");
+  const all = linkHeader(call.url, deps.origin, paging, false, paging.listed);
+  const link = paged
+    ? all
+    : paging.listed <= Commits.MAX_FILES
+      ? undefined
+      : all
+          ?.split(", ")
+          .filter((l) => !/rel="(prev|first)"/.test(l))
+          .join(", ");
   return json(body, 200, {
     ...(link === undefined ? {} : { link }),
     ...(beyond
