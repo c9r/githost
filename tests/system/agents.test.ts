@@ -200,6 +200,20 @@ void describe("an agent makes, runs and retires another", () => {
     return left;
   }
 
+  /**
+   * The agents `token` sees, once the first is running, or as they stand after 20 s: auth hears that a
+   * session started from the runner's queue, so the list can be read before it does.
+   */
+  async function running(token: string): Promise<readonly unknown[]> {
+    const until = Date.now() + 20_000;
+    for (;;) {
+      const now = list(await tool(token, "agents", {}), "agents");
+      if (field(now[0], "state") === "running" || Date.now() > until)
+        return now;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
+
   /** A report once its session has ended, or as it stands after 20 s: the runner's answer reaches it. */
   async function ended(token: string, agent: string): Promise<unknown> {
     const deadline = Date.now() + 20_000;
@@ -348,7 +362,7 @@ void describe("an agent makes, runs and retires another", () => {
     strictEqual(workerSession, field(started, "session"));
     worker = await sessionToken(workerSession);
 
-    const mine = list(await tool(lead, "agents", {}), "agents");
+    const mine = await running(lead);
     strictEqual(mine.length, 1);
     strictEqual(field(mine[0], "login"), WORKER);
     strictEqual(field(mine[0], "creator"), LEAD);
