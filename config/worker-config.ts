@@ -210,6 +210,12 @@ export function workerConfig(
       definition: defineContainer({
         name: images[0]!.name,
         schedulingPolicy: "durable-object",
+        // The Container's own stdout and stderr in Workers Logs, for an image that says its output
+        // holds no secret (the engine's upload-pack, fill and evict lines, a panic). Set either way:
+        // an application that leaves it out keeps whatever it had, not the Worker's setting.
+        observability: {
+          logs: { enabled: images.some((c) => c.logs === true) },
+        },
         images: Object.fromEntries(
           images.map((c) => {
             if (c.image === undefined && c.target !== undefined)
