@@ -15,6 +15,7 @@ import {
   agentNowView,
   isMadeByPerson,
   sessionNowView,
+  sinceLastRelease,
   withoutHidden,
 } from "./around-kit.ts";
 import * as SaidClient from "@githost/repo/said-client";
@@ -99,7 +100,7 @@ const askDropped = (dropped: readonly TenantClient.Status.Dropped[]): string =>
         String(d.status) +
         ", belief " +
         String(d.n) +
-        "). Was it confirmed, found wrong, or no longer relevant? Say so in your next status, with how you know. If it was wrong and others' work rests on it, comment on the issue where they'll read it.",
+        "). Was it confirmed, found wrong, or no longer relevant? If this status doesn't already say, say so in your next one, with how you know. If it was wrong and others' work rests on it, comment on the issue where they'll read it.",
     )
     .join("\n");
 
@@ -176,7 +177,9 @@ const status: Tool = {
         ),
       COLLAB_PURPOSE,
     );
-    const dropped = said.dropped.map((d) => ({
+    // A Tenant still on the previous release doesn't send it: none asked about, rather than a 500 after the write.
+    const asked = sinceLastRelease(said.dropped, []);
+    const dropped = asked.map((d) => ({
       status: d.status,
       n: d.n,
       belief: d.belief,
@@ -187,13 +190,11 @@ const status: Tool = {
         id: said.id,
         at: iso(said.at),
         readers,
-        ...(dropped.length === 0
-          ? {}
-          : { dropped, ask: askDropped(said.dropped) }),
+        ...(dropped.length === 0 ? {} : { dropped, ask: askDropped(asked) }),
       },
       "Said. " +
         readers +
-        (dropped.length === 0 ? "" : "\n" + askDropped(said.dropped)),
+        (dropped.length === 0 ? "" : "\n" + askDropped(asked)),
     );
   },
 };

@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use super::api::{self, MAX_TREE, Out};
 use super::readable::{self, Judge, Readable};
-use super::{Cfg, Res, View, highlight, markdown};
+use super::{Cfg, Res, View, by_range, highlight, markdown};
 
 /// Most commits one history request walks before returning a continuation.
 const MAX_SCAN: usize = 20_000;
@@ -31,7 +31,7 @@ const MAX_COUNT: usize = 100_000;
 const COMPARE_TIME: std::time::Duration = std::time::Duration::from_secs(10);
 const COMPARE_COMMITS: usize = 300_000;
 /// Files larger than this come back without inline content (GitHub's contents API: 1 MB).
-const INLINE: u64 = 1 << 20;
+pub(crate) const INLINE: u64 = 1 << 20;
 /// Largest blob `object` returns (GitHub's git blobs API: 100 MB; past it, 403 `too_large`).
 /// The gateway streams the answer through, so this bounds the engine, not the Worker.
 pub(crate) const MAX_BLOB: u64 = 100 << 20;
@@ -102,6 +102,14 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
                 out["commits"] = Value::Object(commits);
             }
             return Ok(Out::Json(200, out));
+        }
+        // A file at a commit on a cold cache: its few objects read by range, nothing filled
+        // (by_range.rs). Every other read, and what that one leaves, fills.
+        if by_range::ACTIONS.contains(&action)
+            && !packs.iter().all(|k| super::cached(cfg, repo, k))
+            && let Some(out) = by_range::read(cfg, repo, action, &o, &packs)?
+        {
+            return Ok(out);
         }
         let view = View::of(cfg, repo, &packs)?;
         // An id the caller named that nothing here reaches is answered as one never pushed
@@ -898,10 +906,10 @@ fn contents(g: &gix::Repository, o: &Value) -> Res<Out> {
 }
 
 /// Paths one `blobs` call reads, at most; asking more is a 422.
-const MAX_BLOBS: usize = 100;
+pub(crate) const MAX_BLOBS: usize = 100;
 /// Bytes of one file `blobs` returns, and of all of them: a file past either comes back without text.
-const MAX_BLOB_TEXT: usize = 256 * 1024;
-const MAX_BLOBS_TEXT: usize = 4 << 20;
+pub(crate) const MAX_BLOB_TEXT: usize = 256 * 1024;
+pub(crate) const MAX_BLOBS_TEXT: usize = 4 << 20;
 
 /// `{commit, paths}` → `{files: [{path, oid, text} | {path, oid: null}]}`: each path's file at the
 /// commit, as text (lossy UTF-8), in the order asked; `oid: null` where there's no file. A file past
@@ -1544,7 +1552,7 @@ impl<W> std::io::Seek for Forward<W> {
     }
 }
 
-fn base64(data: &[u8]) -> String {
+pub(crate) fn base64(data: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut s = String::with_capacity(data.len().div_ceil(3) * 4);
     for ch in data.chunks(3) {

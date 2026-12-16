@@ -328,6 +328,27 @@ describe("issues over HTTP", () => {
     expect(read.viewer.account).toBeNull();
     expect(read.viewer.can.comment.allowed).toBe(false);
     expect(read.labels.total).toBe(1);
+    // Nobody signed in has no subscription; the page read carries the caller's own, and why.
+    expect(read.viewer.subscription).toBeNull();
+    const owners = (await call(stub, OWNER, "GET", "/issues/1/page"))
+      .body as Issues.PageRead;
+    expect(owners.viewer.subscription).toMatchObject({
+      subscribed: true,
+      reason: "author",
+    });
+    expect(
+      (
+        await call(stub, OWNER, "PUT", "/issues/1/subscription", {
+          subscribed: false,
+        })
+      ).status,
+    ).toBe(200);
+    const after = (await call(stub, OWNER, "GET", "/issues/1/page"))
+      .body as Issues.PageRead;
+    expect(after.viewer.subscription).toMatchObject({
+      subscribed: false,
+      reason: "manual",
+    });
 
     const commented = await call(stub, OTHER, "POST", "/issues/1/comments", {
       body: "Me too.",

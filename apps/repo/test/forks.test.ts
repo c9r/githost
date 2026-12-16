@@ -764,9 +764,9 @@ describe("forks", () => {
         ...ports,
         engine: {
           ...ports.engine,
-          // No code search segments: the purge's first pass finds none.
+          // No code search segments or flights: the purge's first passes find none.
           listPacks: async (_repo, cursor, area) =>
-            area === "search"
+            area !== undefined
               ? { objects: [], cursor: null }
               : cursor === null
                 ? {

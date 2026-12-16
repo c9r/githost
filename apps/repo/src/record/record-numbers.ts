@@ -609,6 +609,8 @@ async function viewerOf(
       react: refused("This issue is a file, which takes no reactions."),
     },
     reactions: [],
+    // An issue file has no subscriptions yet (docs/using/notifications.md#subscriptions).
+    subscription: null,
   };
 }
 

@@ -195,6 +195,10 @@ function itemView(
               number: source.number,
               title: source.title,
               pull_request: source.isPull,
+              // The sentence that named this issue there: what a correction said, not only where.
+              ...(source.sentence === null
+                ? {}
+                : { sentence: source.sentence }),
             },
           }),
   };
