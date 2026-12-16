@@ -61,6 +61,7 @@ import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RefsDomain from "../refs/refs-domain.ts";
 import * as StoredSql from "../stored/stored-sql.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
+import * as ActsSql from "../acts/acts-sql.ts";
 import * as PushHooksSql from "../pushhooks/pushhooks-sql.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as RefsSql from "../refs/refs-sql.ts";

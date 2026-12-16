@@ -75,9 +75,10 @@ class NetworkDomain extends DurableObject<Env> {
     const { route } = matchRoute(NETWORK_ROUTES, request.method, url.pathname);
     requireAccepted(route, opened);
     requireService(opened, NETWORK_SEAL);
-    const holding = parseHolding(await readObject(request));
+    const body = await readObject(request);
     const sql = this.ctx.storage.sql;
     applyAspectMigrations(this.ctx.storage, NetworkSql.migrations);
+    const holding = parseHolding(body);
     const now = Date.now();
     if (route.path === "/borrow") {
       this.ctx.storage.transactionSync(() =>
