@@ -152,6 +152,8 @@ const workflow: WorkflowFacts = {
   path: ".githost/workflows/ci.yml",
   name: "CI",
   state: "active",
+  canStart: true,
+  unsupportedEvents: [],
   createdAt: T0,
   updatedAt: T0,
 };

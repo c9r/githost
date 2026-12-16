@@ -421,12 +421,14 @@ function grantWhole(
  * A repository here was just made by an owned agent (`makers`: the agent, then its chain, creator
  * first, up to the person): the agent and its chain's agents become its
  * admins, in the transaction that lists it (ingest's `repo/made`, right behind `repo/created`). Only
- * this account's own agents: ownership gives them no role, so this is the one they hold.
+ * this account's own agents: ownership gives them no role, so this is the one they hold. Part of the
+ * act that made the repository (`cause`), with its maker as `makers` says.
  */
 function made(
   context: Tenant.Context,
   repoId: number,
   makers: readonly number[],
+  cause: Audit.Cause | null,
   now: number,
 ): void {
   const [maker, ...chain] = makers;
@@ -450,8 +452,14 @@ function made(
     context,
     now,
     "repository-made",
-    () => grantWhole(context, repoId, own, now),
-    by,
+    () => {
+      grantWhole(context, repoId, own, now);
+    },
+    by === null
+      ? null
+      : cause === null
+        ? AuditActs.causeBy(by)
+        : { ...cause, by },
   );
 }
 
