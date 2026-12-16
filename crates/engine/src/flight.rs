@@ -441,10 +441,32 @@ pub(crate) fn key(repo: &str, packs: &[String], wants: &[gix::ObjectId], tags: &
     format!("{repo}\n{}\n{}\n{}", packs.join(","), wants.join(","), tags.join(","))
 }
 
+/// Why a pack was built alone, not shared in a flight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Alone {
+    /// Not a pack anyone else's request would be (main.rs `shares_a_flight`): a fetch with haves,
+    /// shallow, filtered, or a restricted reader's.
+    Unshared,
+    /// The disk can't hold its file beside the live packs and the flights still being written.
+    Disk,
+    /// Its file couldn't be made.
+    File,
+}
+
+impl std::fmt::Display for Alone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Alone::Unshared => "unshared",
+            Alone::Disk => "disk",
+            Alone::File => "file",
+        })
+    }
+}
+
 /// How a pack request goes, once [`begin`] has admitted it: before any byte of its answer.
 pub(crate) enum Start {
-    /// Built for this request alone, into its response.
-    Alone(Permit),
+    /// Built for this request alone, into its response, and why.
+    Alone(Permit, Alone),
     /// Building it for every reader of the flight: this request's thread builds, and streams it.
     Lead(Arc<Flight>, Permit),
     /// Streaming a flight another request leads.
@@ -454,7 +476,7 @@ pub(crate) enum Start {
 impl std::fmt::Debug for Start {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Start::Alone(p) => write!(f, "built alone, {p:?}"),
+            Start::Alone(p, why) => write!(f, "built alone ({why}), {p:?}"),
             Start::Lead(_, p) => write!(f, "led a flight, {p:?}"),
             Start::Follow(_) => write!(f, "joined a flight"),
         }
@@ -464,7 +486,8 @@ impl std::fmt::Debug for Start {
 /// Admit a pack request: join the flight already building its pack, or lead a new one, or build
 /// alone; each waiting at most [`WAIT_CAP`] for the gate.
 pub(crate) fn begin(plan: Plan) -> Result<Start, Busy> {
-    let Some(key) = plan.key else { return builds().admit(plan.weight, WAIT_CAP).map(Start::Alone) };
+    let alone = |why: Alone| builds().admit(plan.weight, WAIT_CAP).map(|p| Start::Alone(p, why));
+    let Some(key) = plan.key else { return alone(Alone::Unshared) };
     let f = flights();
     let mut map = lock(&f.map);
     sweep(&mut map, None);
@@ -492,7 +515,7 @@ pub(crate) fn begin(plan: Plan) -> Result<Start, Busy> {
         .sum();
     if free_bytes(&dir) < plan.bytes + owed + DISK_MARGIN {
         drop(map);
-        return builds().admit(plan.weight, WAIT_CAP).map(Start::Alone);
+        return alone(Alone::Disk);
     }
     // At most one finished flight a repository: an older one nobody reads goes.
     let repo = key.split('\n').next().unwrap_or("").to_owned();
@@ -500,7 +523,7 @@ pub(crate) fn begin(plan: Plan) -> Result<Start, Busy> {
     let path = dir.join(format!("{}.pack", crate::unique_id()));
     if std::fs::File::create(&path).is_err() {
         drop(map);
-        return builds().admit(plan.weight, WAIT_CAP).map(Start::Alone);
+        return alone(Alone::File);
     }
     let flight = Arc::new(Flight { repo, path, bytes: plan.bytes, state: Mutex::new(FlightState { readers: 1, ..FlightState::default() }), grew: Condvar::new() });
     map.insert(key.clone(), flight.clone());
@@ -587,7 +610,7 @@ impl Start {
     /// never stops the build the flight's other readers are reading.
     pub(crate) fn run(self, out: &mut (dyn Write + Send), build: impl FnOnce(&mut dyn Write) -> Res<()>) -> Res<()> {
         match self {
-            Start::Alone(_permit) => build(out),
+            Start::Alone(_permit, _) => build(out),
             Start::Follow(flight) => tail(&flight, out),
             Start::Lead(flight, permit) => std::thread::scope(|s| {
                 // A build that panics still ends the flight, before the scope waits for its reader.
