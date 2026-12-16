@@ -3444,7 +3444,26 @@ describe("artifacts", () => {
         "UPDATE ci_artifacts SET expires_at = 1 WHERE artifact_id = ?",
         s.artifactId,
       );
+      // Another, uploaded since, whose expiry the one message covers too: the step queues it.
+      const later = Date.now() + 86_400_000;
+      a.context.sql.exec(
+        "INSERT INTO ci_artifacts (repo_id, run_id, attempt, job_id, name, bytes, state, created_at, " +
+          "updated_at, expires_at) SELECT repo_id, run_id, attempt, job_id, 'later', 1, 'uploading', 1, 1, ? " +
+          "FROM ci_artifacts WHERE artifact_id = ?",
+        later,
+        s.artifactId,
+      );
+      a.context.sql.exec(
+        "DELETE FROM actor_queue WHERE type = 'ci/expire-artifacts'",
+      );
       expect(CiArtifactsOps.expireArtifacts(a.context, Date.now())).toBe(false);
+      expect(
+        a.context.sql
+          .exec<{ scheduled: number }>(
+            "SELECT scheduled FROM actor_queue WHERE type = 'ci/expire-artifacts'",
+          )
+          .toArray(),
+      ).toEqual([{ scheduled: later }]);
     });
     const expired = await w.stub.fetch(
       "https://repo/ci/artifacts/" + String(s.artifactId),

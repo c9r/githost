@@ -166,6 +166,39 @@ async function addTokenAgent(
   );
 }
 
+/** `GET /tokens/:tokenId/runners`: the runners a token registered, a page by id. */
+async function listTokenRunners(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  tokenId: string,
+  q: { readonly after: string | null; readonly limit: number | null },
+): Promise<Credential.TokenRunners> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/tokens/" + segment(tokenId) + "/runners" + query(q),
+    null,
+  );
+  return response.json<Credential.TokenRunners>();
+}
+
+/** `POST /tokens/:tokenId/runners`: record a runner a token is registering (auth `runner`). */
+async function addTokenRunner(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  tokenId: string,
+  body: Credential.TokenRunnerBody,
+): Promise<void> {
+  await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/tokens/" + segment(tokenId) + "/runners",
+    { json: body },
+  );
+}
+
 /** `DELETE /tokens/:tokenId`: revoke a token. */
 async function revokeToken(
   access: Client.AccountAccess,
@@ -221,6 +254,8 @@ export {
   listTokens,
   listTokenAgents,
   addTokenAgent,
+  listTokenRunners,
+  addTokenRunner,
   createToken,
   createFullToken,
   revokeToken,
