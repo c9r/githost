@@ -99,8 +99,14 @@ function covered(
     wants,
     heads,
   );
-  if (stream === undefined || stream.packs.length + 1 > MAX_STREAM_PACKS)
+  if (stream === undefined || stream.packs.length + 1 > MAX_STREAM_PACKS) {
+    // Kept, and another built beside it: say why, since a busy repository that does this on every
+    // clone builds a whole-history pack each time.
+    console.info(
+      `packs: cover ${cover.key} not served: ${stream === undefined ? `the ${String(packs.length - built.size)} packs since don't stream from its heads` : `${String(stream.packs.length)} packs since it, more than a clone streams beside it`}`,
+    );
     return undefined;
+  }
   return { cover: ready, since: stream.packs };
 }
 
@@ -386,6 +392,7 @@ function drop(
 ): void {
   PacksSql.insertGarbage(sql, cover.key, "a cover dropped: " + why, now);
   CoverSql.endCover(sql, cover.id, "dropped", why);
+  console.info(`packs: cover ${cover.key} dropped: ${why}`);
 }
 
 /**
