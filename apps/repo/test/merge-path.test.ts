@@ -1409,11 +1409,19 @@ describe("MergePath", () => {
         return {
           tip: tipOf(access),
           auto: MergeSql.selectAutoMerge(context.sql, n),
+          off: EventsSql.selectAfter(context.sql, 0, 1000)
+            .map((e) => e.type)
+            .filter((t) => t.startsWith("merge.auto_merge_")),
         };
       });
-    expect((await attempt(3)).tip).toBe(C);
-    // Narrowed or revoked since (A-91): nothing lands, and auto-merge is off.
-    expect(await attempt(4)).toEqual({ tip: A, auto: null });
+    expect((await attempt("write")).tip).toBe(C);
+    // Narrowed since (A-91): nothing lands, and auto-merge is off, disabled as GitHub says it when
+    // whoever turned it on loses write, not refused.
+    expect(await attempt("read")).toEqual({
+      tip: A,
+      auto: null,
+      off: ["merge.auto_merge_enabled", "merge.auto_merge_disabled"],
+    });
   });
 });
 

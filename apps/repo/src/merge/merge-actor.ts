@@ -69,7 +69,10 @@ async function receiveMergeCompute(
   MergeQueueOps.computed(access, message.number, Date.now());
 }
 
-/** The enabler as can() judges them now; a refusal turns auto-merge off and answers null. */
+/**
+ * The enabler as can() judges them now; a refusal turns auto-merge off (disabled, with why) and
+ * answers null. An agent's, refused, is put down as its stop's when that's why (merge-arranged.ts, ≤ 2).
+ */
 async function enablerOf(
   access: Repo.ContextAccess,
   number: number,
@@ -85,13 +88,12 @@ async function enablerOf(
     );
   } catch (error) {
     if (!(error instanceof HttpError) || error.status >= 500) throw error;
-    MergeOps.autoMergeRefused(
+    // As GitHub does when whoever turned it on loses write: auto_merge_disabled, with why.
+    MergeOps.disableAutoMerge(
       access,
+      null,
       number,
-      {
-        refused: "paths",
-        reason: "the enabler may no longer merge: " + error.message,
-      },
+      "the enabler may no longer merge: " + error.message,
       now,
     );
     return null;
