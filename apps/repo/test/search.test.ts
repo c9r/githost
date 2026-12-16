@@ -352,9 +352,10 @@ describe("code search's index", () => {
       expect(engine.started).toHaveLength(0);
       expect(PacksSql.selectWork(c.sql, "index")).toBeDefined();
       // Its end (a deadline refusal here) sends the build again.
-      const before = queued(c, "packs/index");
+      // The drain took the one this step ran for.
+      c.sql.exec("DELETE FROM actor_queue WHERE type = 'packs/index'");
       JobsOps.swap(c, { type: "packs/swap", jobId: "repack-1" });
-      expect(queued(c, "packs/index")).toBe(before + 1);
+      expect(queued(c, "packs/index")).toBe(1);
       await SearchOps.index(c);
       expect(engine.started).toHaveLength(1);
       // The engine was building already: its report says so, and the build goes again a minute on.
