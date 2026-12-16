@@ -91,7 +91,7 @@ export const FEATURES: readonly Section[] = [
   ]),
   section("Work as a team", [
     [
-      "Bring your people and their agents into one organization",
+      "Bring your people into one organization, and start its agents there",
       "using/access",
       "front",
     ],
