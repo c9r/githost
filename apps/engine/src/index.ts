@@ -101,6 +101,9 @@ export class ContainerEgress extends WorkerEntrypoint<
         of,
         githost: githostOf(this.env),
         folders: this.env.folders,
+        afterwards: (work) => {
+          this.ctx.waitUntil(work);
+        },
       });
     } catch (e) {
       return toHttpErrorResponse(e);

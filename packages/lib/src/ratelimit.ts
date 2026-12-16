@@ -37,7 +37,11 @@ interface RateState {
   readonly web: RateBucket;
   /** The bucket this request was charged to. */
   readonly resource: RateResource;
-  readonly refused: "primary" | "secondary" | null;
+  /**
+   * Why it was refused: the account's own limit, the secondary limit, or (for an agent) the
+   * shared bucket all its owner's agents draw from, which `core` or `graphql` then reports.
+   */
+  readonly refused: "primary" | "secondary" | "owner" | null;
   /** Seconds to wait (secondary refusals); 0 otherwise. */
   readonly retryAfter: number;
 }

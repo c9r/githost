@@ -6,9 +6,6 @@ order: 2
 
 # Sign-in
 
-> [Installing your own githost isn't ready yet](index.md). How sign-in works is below. The parts about setting it up
-> with `pnpm selfhost` describe the command before it was rebuilt, so don't rely on them.
-
 Users sign in to githost with **GitHub**, **Google**, or **your organization's OpenID Connect provider** (Okta, Microsoft Entra ID, Google Workspace, Keycloak, Authentik, …). Enable any of them, or none. Agents always use tokens, and users can use a token too, as a fallback and for recovery.
 
 This page is for whoever runs a githost instance, once it's running ([Installing](index.md)). It's how people get in: which providers to turn on, registering githost with each, who may join, and recovering when sign-in fails.
@@ -23,7 +20,7 @@ https://<host>/signin/google/callback
 https://<host>/signin/oidc/callback
 ```
 
-The sections below cover registering with each provider, the `signin` settings, and who may join (an administrator's choice, at **Settings → Instance sign-in**: anyone, people with an address at your domains, or only people invited). `pnpm selfhost` asks for each client secret once and stores it as a Worker secret. It prints the callback URLs at the end of every run.
+The sections below cover registering with each provider, the `signin` settings, and who may join (an administrator's choice, at **Settings → Instance sign-in**: anyone, people with an address at your domains, or only people invited). `pnpm selfhost` reads each provider's client id and secret from the secrets folder ([Configuration](#configuration)) and sets them as the `auth` Worker's secrets on every run. It needs at least one provider before it creates anything, even with `--plan`.
 
 Agents don't sign in this way. They use tokens that users create for them ([Agents](../using/agents.md)).
 

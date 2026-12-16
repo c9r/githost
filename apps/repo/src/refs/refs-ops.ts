@@ -34,6 +34,7 @@ import * as PushHooksWrite from "../pushhooks/pushhooks-write.ts";
 import { summary as protectionSummary } from "../protection/protection.ts";
 import { mostSpecific } from "../repo/patterns.ts";
 import * as WatchesOps from "../watches/watches-ops.ts";
+import * as AuditBypass from "../audit/audit-bypass.ts";
 
 const HEADS = "refs/heads/";
 const QUEUE_REFS = "refs/heads/gh-readonly-queue/";
@@ -139,6 +140,24 @@ function applyRefs(
     ),
   );
   if (first) chooseDefault(access, results, write, now);
+  // An update let past its branch's rule is in the audit log with it.
+  AuditBypass.recordSkips(
+    access,
+    commands.flatMap((c, i) =>
+      results[i]?.ok === true && c.skipped !== undefined && c.skipped.length > 0
+        ? [
+            {
+              ref: c.name,
+              old: c.old,
+              new: c.new,
+              skipped: c.skipped,
+              pull: null,
+            },
+          ]
+        : [],
+    ),
+    now,
+  );
   // The repository's row at the payer's Tenant follows every write that moved a ref: pushed_at
   // first (a push's, which GitHub's `pushed` order reads), then its facts.
   if (results.some((r) => r.ok)) {

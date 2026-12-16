@@ -364,8 +364,8 @@ so it can't commit files, for one. [What the app can do](connect.md#what-the-app
 ## Running your own instance
 
 
-[Installing your own githost isn't ready yet](../selfhost/index.md), so the deploy command's errors
-aren't listed here. These two can happen on any instance.
+The deploy command's errors aren't listed here: each says what to do ([Deploying](../selfhost/deploy.md)).
+These two can happen on any instance.
 
 - **CI jobs fail with "This runner has no working sandbox"**: a runner on a machine of your own runs jobs side by side, and refuses to without a sandbox, so that a job can't read other jobs' files. Every job log's first lines say which it ran under. On Linux it needs bubblewrap (`bwrap`) and unprivileged user namespaces ([Actions](ci.md#isolation)).
 - **A push fails with 413**: the push is over your zone plan's request limit (100 MB on Free and Pro). See [Large pushes](repositories.md#large-pushes).
