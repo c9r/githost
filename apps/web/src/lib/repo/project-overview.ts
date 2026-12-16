@@ -50,6 +50,7 @@ function forYouCard(f: Record_.ForYouIssue): Card {
     due: f.due,
     past_due: f.pastDue,
     movable: false,
+    held: null,
     schema: null,
   };
 }

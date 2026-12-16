@@ -54,7 +54,7 @@ const KEYS_ROUTES: readonly Route[] = [
     accepts: [MANAGE],
     subrequests: 0,
     summary:
-      "Another value, another place, or what it's for: Keys.ChangeBody. 422 key-needed when it would go further without the key.",
+      "Another value, another place, or what it's for: Keys.ChangeBody. 409 key-changed when it isn't at the version named; 422 key-needed when it would go further without the key.",
   },
   {
     aspect: "keys",
@@ -71,7 +71,7 @@ const KEYS_ROUTES: readonly Route[] = [
     accepts: [MANAGE],
     subrequests: 1,
     summary:
-      "Let an agent use the key: Keys.GiveBody. 422 agent-cant when the Tenant (1) says it couldn't.",
+      "Let an agent use the key: Keys.GiveBody. 422 agent-stopped or agent-no-access when the Tenant (1) says it couldn't.",
   },
   {
     aspect: "keys",
@@ -127,7 +127,7 @@ const REPO_KEYS_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 2,
     summary:
-      "Change a key or where it may go (secrets:write, a person signed in): {about?, value?, where?}.",
+      "Change a key or where it may go (secrets:write, a person signed in): {version, about?, value?, where?}.",
   },
   {
     aspect: "keys",
