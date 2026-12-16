@@ -39,6 +39,8 @@ interface Methods {
 /** One CODEOWNERS line that decides some changed paths: its owners, resolved to ids. */
 interface OwnerSet {
   readonly pattern: string;
+  /** The line's owners as CODEOWNERS names them (`@login`, `@org/team`, an email), for hints. */
+  readonly names: readonly string[];
   readonly accounts: readonly Repo.AccountId[];
   readonly teams: readonly number[];
   /** Owners as CODEOWNERS names them that resolved to no account or team. */
