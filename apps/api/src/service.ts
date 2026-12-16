@@ -947,6 +947,12 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     if (
       tail.length === 2 &&
       tail[0] === "archived-refs" &&
+      tail[1] === "removed"
+    )
+      return await get(() => ReposOps.getArchivedRemovals(call, b, c));
+    if (
+      tail.length === 2 &&
+      tail[0] === "archived-refs" &&
       tail[1] === "restore"
     )
       return await post(() => ReposOps.postRestoreArchived(call, b, c));
