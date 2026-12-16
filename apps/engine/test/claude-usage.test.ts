@@ -59,8 +59,8 @@ const USED = {
   cacheCreation1h: 200,
 };
 
-describe("what a call to Claude used", () => {
-  it("is read from a streamed answer, which passes on unchanged", async () => {
+void describe("what a call to Claude used", () => {
+  void it("is read from a streamed answer, which passes on unchanged", async () => {
     const whole = START + TEXT + DELTA + STOP;
     // Split mid-line and mid-character, as the network would.
     const cut = [7, 40, 200, whole.length - 5];
@@ -70,7 +70,7 @@ describe("what a call to Claude used", () => {
     assert.deepEqual(await r.used, USED);
   });
 
-  it("counts the last usage a stream gives, which holds the counts so far", async () => {
+  void it("counts the last usage a stream gives, which holds the counts so far", async () => {
     const more = sse("message_delta", {
       type: "message_delta",
       usage: { output_tokens: 90, input_tokens: 12 },
@@ -80,7 +80,7 @@ describe("what a call to Claude used", () => {
     assert.deepEqual(await r.used, { ...USED, output: 90 });
   });
 
-  it("is read from a whole answer", async () => {
+  void it("is read from a whole answer", async () => {
     const message = JSON.stringify({
       id: "msg_2",
       model: "claude-haiku-5-5",
@@ -102,7 +102,7 @@ describe("what a call to Claude used", () => {
     });
   });
 
-  it("still counts what a stream cut off had used", async () => {
+  void it("still counts what a stream cut off had used", async () => {
     const r = reading(body([START, TEXT, TEXT]), "text/event-stream");
     const reader = r.body.getReader();
     await reader.read();
@@ -110,7 +110,7 @@ describe("what a call to Claude used", () => {
     assert.deepEqual(await r.used, { ...USED, output: 1 });
   });
 
-  it("is nothing for an answer that says nothing of a model", async () => {
+  void it("is nothing for an answer that says nothing of a model", async () => {
     for (const [text, type] of [
       ["not json", "application/json"],
       ['{"usage":{"input_tokens":1}}', "application/json"],
