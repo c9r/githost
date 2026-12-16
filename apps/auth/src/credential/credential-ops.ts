@@ -19,7 +19,7 @@ import {
 } from "@githost/lib/claims";
 import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
 import * as Audit from "@githost/lib/audit";
-import * as AuditSql from "@githost/lib/audit-sql";
+import * as AuditActs from "../audit/audit-acts.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as Queue from "@githost/lib/queue";
@@ -778,7 +778,7 @@ function giverOf(access: Account.ContextAccess): CredentialGiver {
     madeBy: principal?.id ?? null,
     madeWith: principal?.credential.kind ?? null,
     end: endGivenBy(access),
-    actor: AccountOps.actorOf(access),
+    actor: AuditActs.actorOf(access),
   };
 }
 
@@ -870,8 +870,8 @@ function store(
       });
   }
   // A personal token's making is in the account's audit log, by whoever made it (its trigger).
-  const val = AuditSql.act(
-    context.storage,
+  const val = AuditActs.act(
+    context,
     { actor: params.actor, now, act: params.act },
     () =>
       CredentialSql.insert(sql, {
@@ -989,7 +989,7 @@ async function createDeviceToken(
       madeBy: context.entity.accountId,
       madeWith: "signed-in",
       end: null,
-      actor: AccountOps.selfActor(context.entity),
+      actor: AuditActs.selfActor(context.entity),
     },
     () => {
       const still = CredentialSql.selectByHash(context.sql, session.hash);
@@ -1038,7 +1038,7 @@ async function createFullToken(
       madeBy: context.entity.accountId,
       madeWith: "signed-in",
       end: null,
-      actor: AccountOps.selfActor(context.entity),
+      actor: AuditActs.selfActor(context.entity),
     },
     () => {
       // Signed out (here, or everywhere) while this was under way: nothing is made.
@@ -1105,7 +1105,7 @@ async function openSession(
       agentsOrg: null,
       expiresAt,
       openedBy: opener?.tokenId ?? null,
-      actor: AccountOps.selfActor(context.entity),
+      actor: AuditActs.selfActor(context.entity),
       madeBy: null,
       madeWith: null,
     },
@@ -1163,7 +1163,7 @@ function revokeToken(
     !Credential.isLive(token, now)
   )
     throw noSuchToken();
-  AuditSql.act(context.storage, { actor, now }, () =>
+  AuditActs.act(context, { actor, now }, () =>
     CredentialSql.revoke(context.sql, ref, now),
   );
   CredentialSql.deleteSessionsOpenedBy(context.sql, ref);
@@ -1183,8 +1183,8 @@ function revokeMadeBy(
 ): boolean {
   const { sql, entity } = context;
   // Nobody's act: it follows from their leaving, which the organization's log has.
-  const ended = AuditSql.act(
-    context.storage,
+  const ended = AuditActs.act(
+    context,
     { actor: Audit.NOBODY, now, from: { act: null, why: "maker-left" } },
     () => CredentialSql.revokeTokensMadeBy(sql, entity.accountId, madeBy, now),
   );
@@ -1242,7 +1242,7 @@ async function rotateToken(
     now,
   );
   // After the await: the old token may have been revoked meanwhile; ending it again changes nothing.
-  AuditSql.act(context.storage, { actor: by.actor, now, act }, () =>
+  AuditActs.act(context, { actor: by.actor, now, act }, () =>
     CredentialSql.revoke(context.sql, ref, now),
   );
   const sessions = CredentialSql.deleteSessionsOpenedBy(context.sql, ref);
@@ -1289,7 +1289,7 @@ async function replaceTokens(
   check: () => void,
 ): Promise<{ created: Credential.TokenCreated; bumped: boolean }> {
   const next = await fresh(context, "p");
-  return AuditSql.act(context.storage, { actor: by.actor, now }, () => {
+  return AuditActs.act(context, { actor: by.actor, now }, () => {
     check();
     CredentialSql.revokeAll(context.sql, context.entity.accountId, now);
     ConnectorSql.revokeAll(context.sql, now);
@@ -1378,7 +1378,7 @@ function endCredentials(
   now: number,
   actor: Audit.Actor,
 ): number {
-  return AuditSql.act(context.storage, { actor, now }, () => {
+  return AuditActs.act(context, { actor, now }, () => {
     const ended = CredentialSql.revokeAll(
       context.sql,
       context.entity.accountId,

@@ -1005,6 +1005,23 @@ function selectReviewers(sql: SqlStorage, number: number): Reviewers {
   return { accounts, teams };
 }
 
+/** Open pull requests that ask `reviewerId` (an account) for a review, by number, at most `limit`. */
+function selectOpenRequestsOf(
+  sql: SqlStorage,
+  reviewerId: number,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ number: number }>(
+      "SELECT r.number FROM pull_reviewers r JOIN issues i ON i.number = r.number " +
+        "WHERE r.kind = 'account' AND r.reviewer_id = ? AND i.state = 'open' ORDER BY r.number LIMIT ?",
+      reviewerId,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.number);
+}
+
 /** Pull `number`'s requested reviewers that are accounts, with the act that asked each. */
 function selectRequested(
   sql: SqlStorage,
@@ -2556,6 +2573,7 @@ function rebuildVerdicts(sql: SqlStorage): void {
 
 export {
   rebuildVerdicts,
+  selectOpenRequestsOf,
   selectShows,
   countReviewComments,
   ROOTS,

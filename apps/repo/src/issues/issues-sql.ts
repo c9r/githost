@@ -1357,6 +1357,49 @@ function deleteAssignee(
     .toArray();
 }
 
+/** Open issues and pull requests `accountId` is assigned, by number, at most `limit`. */
+function selectOpenAssignedTo(
+  sql: SqlStorage,
+  accountId: Repo.AccountId,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ number: number }>(
+      "SELECT a.number FROM issue_assignees a JOIN issues i ON i.number = a.number " +
+        "WHERE a.account_id = ? AND i.state = 'open' ORDER BY a.number LIMIT ?",
+      accountId,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.number);
+}
+
+/**
+ * Open pull requests `authorId` wrote that don't have `assignee` yet and have room for one, by
+ * number, at most `limit`.
+ */
+function selectOpenPullsWithout(
+  sql: SqlStorage,
+  authorId: Repo.AccountId,
+  assignee: Repo.AccountId,
+  room: number,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ number: number }>(
+      "SELECT i.number FROM issues i WHERE i.author_id = ? AND i.is_pull = 1 AND i.state = 'open' " +
+        "AND NOT EXISTS (SELECT 1 FROM issue_assignees a WHERE a.number = i.number AND a.account_id = ?) " +
+        "AND (SELECT count(*) FROM issue_assignees a WHERE a.number = i.number) < ? " +
+        "ORDER BY i.number LIMIT ?",
+      authorId,
+      assignee,
+      room,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.number);
+}
+
 /** Remember that an issue mentioned these accounts (the `mentioned` filter); those it hadn't before. */
 function insertMentions(
   sql: SqlStorage,
@@ -2499,6 +2542,8 @@ export {
   updateIssue as update,
   selectCommentBodies,
   selectIssueRow as selectRow,
+  selectOpenAssignedTo,
+  selectOpenPullsWithout,
   selectIssue as select,
   selectIssues as list,
   selectIssuePlaces as listPlaces,

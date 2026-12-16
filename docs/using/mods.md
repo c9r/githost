@@ -65,7 +65,8 @@ Your own git hooks (`.git/hooks`) still run on your machine, as always. And:
 `.githost/register.ts` exports `register(on)`. Each `on(event, matcher?, hook)` adds a hook:
 
 - **The event** is one of a webhook's, by its name: `"push"`, `"issues"`, `"pull_request"` and the rest
-  (see "React to what happens"). Or it's `"pre-receive"`: before a ref moves; pass or refuse.
+  (see "React to what happens"). Or it's `"pre-receive"`: before a ref moves; pass or refuse. Or
+  it's `"schedule"`: on a timer, with nothing having happened (see "On a schedule").
 - **The matcher** says when the hook runs. Every key is optional. These are `push`'s and
   `pre-receive`'s; every other event has `name` and `from` ("React to what happens"):
   - `paths`: globs from the root (`*` within one folder, `**` across folders). The hook runs when the
@@ -75,6 +76,8 @@ Your own git hooks (`.git/hooks`) still run on your machine, as always. And:
   - `content: true`: the hook also gets each change's old and new text, as raw text: a file's
     front matter is the hook's to parse. A deletion comes with its path and `oldOid` but no text.
   - `partial: true`: the hook can judge part of a push (see "Limits").
+  - `work: true` (`push` only): the hook also gets `e.work`, the other work changing the paths the
+    push changed (see "The events").
   - `name`: the name refusals and records use. Without it, the function's name, else `<event>#<n>`.
   - `start`: the agent the hook may start, by its whole login (`owner/agent`). Any event but
     `pre-receive` takes it. Or `{assignee: "owner/*"}` or `{reviewer: "owner/*"}`: the agent the
@@ -157,6 +160,35 @@ an issue, `"issues.labeled"` that one.
   `pre-receive` hook sees them, and `pulls`, the open pull requests from the pushed branch or into it,
   newest first, at most 20: `[{number, title, head, base, draft}]`, with `head` and `base` branch
   names. A deleted branch changes no paths, so only hooks without `paths` hear of it.
+- **A `push` hook with `work: true` also gets `e.work`:** the other work changing any path this push
+  changed that the hook covers (a rename's old path counts), newest push first, at most 20:
+  `[{ref, branch, pull, by, paths, more, pushed_at}]`. `branch` is the branch's name, or null for a
+  pull request from a fork (`refs/pull/<n>/head`); `pull` is its open pull request's number, or null;
+  `by` is the login of whoever last pushed it; `paths` are the paths it shares with this push, sorted,
+  at most 20, and `more` counts the rest; `pushed_at` is when it was last pushed. `e.work_truncated`
+  is true when there was more work than this. It's the work githost's overlap notices know: branches
+  here other than the default, and open pull requests' heads, each pushed in the last week or with
+  a pull request still open, each measured against the default branch or its pull request's base. Left out are the pushed branch
+  itself, branches deleted and pull requests closed, and work whose shared paths only the pusher
+  pushed, such as the branch a change was landed from. On a branch other than the default, so is its
+  own line of work: a pull request into it, or the branch its pull request goes into. On the default
+  branch, the pull requests into it are exactly the work it moved under, so they count. It's how
+  "main moved: rebase before you land" reaches whoever needs it:
+
+  ```ts
+  on("push", { ref: "refs/heads/main", work: true }, function mainMoved($, e) {
+    for (const w of e.work.filter((w) => w.by !== null).slice(0, 5)) {
+      // A notice's text is at most 500 characters: name a few paths, and count the rest.
+      const rest = w.paths.length + w.more - 3;
+      const paths = w.paths.slice(0, 3).join(", ") + (rest > 0 ? ` and ${rest} more` : "");
+      const yours = w.branch ?? `#${w.pull}`;
+      $.notify(w.by, `main moved: ${e.sender.login} changed ${paths}, which ${yours} changes too. Rebase before you land.`, { key: w.ref });
+    }
+  });
+  ```
+
+  A hook notifies at most 5 times a run, so tell the newest five, or gather the rest in one notice.
+
 - **Saved work sets nothing off:** a push to `ended/…`, where a stopped agent's unfinished work is kept.
 - **A draft release is heard only while whoever landed `register.ts` can write here,** since
   only writers see drafts. Its runs are listed only for people who can write here, and the words githost
@@ -320,6 +352,51 @@ only while that person or agent has access to the repository and could comment t
 
 `GET …/push-hooks` shows who that is, as `registration.landed`: `{by, pull_request, problem}`.
 `problem` says why its comments can't be made, when how it landed decides that.
+
+## On a schedule
+
+`on("schedule", {every, at?, start?, name?}, ($, e) => …)` runs a hook because it's time, not because
+something happened. It's for work that comes due: a daily look at what's gone stale, a weekly
+summary. The hook itself stays small, since it has no state and no API: it notifies, comments, or
+starts an agent that does the work.
+
+```ts
+export function register(on) {
+  // Each morning, a clerk reminds whoever's status has gone stale.
+  on("schedule", { every: "day", at: "07:00", start: "acme/clerk" }, function staleStatus($, e) {
+    $.start({ message: "Remind every agent whose status is over a day old." });
+  });
+}
+```
+
+- **`every`** is `"hour"`, `"day"` or `"week"`. An hour is the shortest: a hook that has to react
+  sooner has an event to react to.
+- **`at`** is in UTC: the minute past the hour for `"hour"` (`":15"`), and the time of day for
+  `"day"` and `"week"` (`"07:00"`, a week's on Monday). Without it, `":00"` or `"00:00"`.
+- **`e`** is `{event: "schedule", schedule: {every, at}, due_at, repository, sender}`. `due_at` is when
+  it was due; `sender` is whoever landed `register.ts`, as whom it acts (see "Who it acts as"),
+  and whose standing `start` needs.
+- **It runs only while whoever landed `register.ts` can push here.** Nobody acted, so nobody's act
+  vouches for it. Once they can't, its runs are `skipped`, saying who; someone who can push lands the
+  file again.
+- **It runs at most once each time it's due,** a little after `due_at`. A run githost missed (the
+  repository's object was busy, or githost was down) isn't caught up: the hook runs once, and next at
+  its next due time.
+- **Landing `register.ts` plans it.** A schedule unchanged by a new `register.ts` keeps its next time; a
+  new or changed one is next due from then. Only the default branch's copy counts.
+- **It starts at most one agent a run,** as every hook does, within the 10 an hour. An agent still running from the
+  last run isn't started again.
+- **Where to see it:** `GET …/push-hooks` lists every schedule hook under `schedules`, with when it
+  runs next and how its last run went; its runs are in `runs`, with `event: "schedule"`.
+
+```json
+"schedules": [
+  { "hook": "staleStatus", "every": "day", "at": "07:00",
+    "next_run_at": "2026-12-17T07:00:00Z",
+    "last_run": { "id": 41, "due_at": "2026-12-16T07:00:00Z", "ran_at": "2026-12-16T07:00:02Z",
+                  "outcome": "pass" } }
+]
+```
 
 ## What hooks judge
 
@@ -502,9 +579,9 @@ GET /api/v3/repos/{owner}/{repo}/push-hooks?per_page=30
     "hooks": [
       { "module": "register.ts", "name": "decisionsChanged", "event": "push",
         "ref": ["refs/heads/main"], "paths": ["decisions/**"], "content": false,
-        "partial": false, "from": null, "catches": false },
+        "partial": false, "work": false, "from": null, "catches": false },
       { "module": "register.ts", "name": "decidedBy", "event": "pre-receive", "ref": null,
-        "paths": ["decisions/**"], "content": true, "partial": false, "from": null,
+        "paths": ["decisions/**"], "content": true, "partial": false, "work": false, "from": null,
         "catches": false }
     ],
     "builtins": { "keep-comments": null },
@@ -569,4 +646,6 @@ What's missing, and meant to come:
   `start: {reviewer}`.
 - **What a mod writes sets off no mod.**
 - **`register.ts` is one file and imports nothing.**
+- **A schedule is hourly, daily or weekly, in UTC.** No cron expressions, time zones or months yet,
+  and no page of the repository shows what's scheduled: `GET …/push-hooks` does.
 - **Only the default branch's copy counts,** and tags aren't judged.
