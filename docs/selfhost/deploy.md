@@ -150,27 +150,34 @@ the instance ran before: [Upgrading](upgrading.md) says what that means for stor
 
 ### What isn't there yet
 
-- **Removing an instance** has no command. A new prefix is a new instance, and what an older prefix
-  holds stays in the account until you delete it ([below](#removing-an-instance)).
+- **Removing an instance** is one command too ([below](#removing-an-instance)).
 
 ## Removing an instance
 
-githost has no command that removes an instance yet; you delete what it made, in the dashboard or
-with `cf`. Everything an instance made is named with its prefix, so take care to delete only names
-that start with `<prefix>-`, never another instance's in the same account:
+```sh
+pnpm selfhost --remove --host git.example.com --prefix gh
+```
 
-- **The Workers**, `<prefix>-web`, `-api` and the rest. Deleting a Worker deletes its custom
-  domains and their DNS records, so `<host>`, `www.`, `api.` and `mcp.<host>` go with them.
-- **The container applications** of its Workers (the git engine, the workflow runner and agents').
-- **The queues**, `<prefix>-events` and the rest, with `<prefix>-dead`.
-- **The D1 databases**, `<prefix>-directory`, `<prefix>-facts` and `<prefix>-signin`.
-- **The KV namespaces.**
-- **The R2 buckets**, `<prefix>-packs`, `<prefix>-transcripts` and `<prefix>-folders`. A bucket
-  must be empty before it can be deleted, so empty each first.
-- **The R2 API token**, `<prefix>-packs-s3`, under the account's API tokens.
+lists everything the instance has in the account and removes nothing. To remove it, name the prefix
+again:
 
-Then delete the instance's secrets folder files (`githost-system.<env>.env` holds its keys) once you
-no longer need what they open.
+```sh
+pnpm selfhost --remove --host git.example.com --prefix gh --confirm gh
+```
+
+This deletes every repository, account and setting the instance holds. Nothing brings them back
+except a [backup](backup.md). It removes the Workers (their custom domains and DNS records go with
+them), the container applications, the queues, the D1 databases, the KV namespaces, the R2 buckets
+(emptied first, since R2 won't delete a bucket that holds anything) and the R2 API token. It needs
+neither the secrets folder nor the settings file: `--host` only finds the account. If Cloudflare
+refuses something, it says what's still there, and the same command picks up where it stopped.
+
+Another instance in the same account keeps everything, even one whose prefix begins with this one's
+(`gh-test` beside `gh`). What an older release of this instance made under its prefix, such as a
+queue that was since folded into another, goes too.
+
+The instance's secrets folder files (`githost-system.<env>.env` holds its keys) are yours to delete
+once you no longer need what they open.
 
 The container images stay: they're the account's, shared by every instance in it
 ([What you need](#what-you-need)). When no instance uses a tag any more, delete it by its exact tag:
@@ -192,6 +199,8 @@ pnpm exec cf containers images delete githost-<key>:<tag> --force
 | `--namespace <n>`     | The first of five rate limiters' namespace ids, `n` to `n+4`. Default 3001. Two instances in one account need different ones.                                                                                |
 | `--rotate-key <ring>` | Takes the next step of a signing key's rotation ([below](#rotating-a-signing-key)).                                                                                                                          |
 | `--acceptance`        | Also makes `ACCEPTANCE_TOKEN`, which githost's own acceptance tests use.                                                                                                                                     |
+| `--remove`            | Lists the instance's Workers and resources; with `--confirm <prefix>`, deletes them ([above](#removing-an-instance)).                                                                                        |
+| `--confirm <prefix>`  | With `--remove`, the prefix again: deletes what it lists.                                                                                                                                                    |
 
 `githost.config.jsonc` holds the settings that aren't secrets: `signin` ([Sign-in](signin.md)),
 `vars` (Worker settings by name, such as `PLANS`; each goes to the Workers that declare it), and
