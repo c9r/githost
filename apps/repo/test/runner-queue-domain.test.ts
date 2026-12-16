@@ -994,6 +994,71 @@ describe("a container runner", () => {
     expect(f.forgets.length).toBe(1);
   });
 
+  const endReport = async (cut?: string): Promise<void> => {
+    await ok(CN, "POST", "/report", seal, { sessions: [], folders: [], cut });
+  };
+
+  /** Its next job taken and answered ok; the job. */
+  async function answered(): Promise<unknown> {
+    const job = await takeAs();
+    const id: unknown = Reflect.get(Object(job), "id");
+    await ok(CN, "POST", `/jobs/${String(id)}/ack`, seal, {
+      ok: true,
+      native_id: "n",
+    });
+    return job;
+  }
+
+  it("wakes a session cut off in the middle, saying how, and gives up after three in a row", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await answered();
+    for (let i = 0; i < 2; i++) {
+      await endReport("its container stopped (exit code 137)");
+      const boots = f.boots.length;
+      await later(0);
+      expect(f.boots.length).toBe(boots + 1);
+      expect(await answered()).toMatchObject({
+        kind: "wake",
+        session: "c-1",
+        cut: "its container stopped (exit code 137)",
+        agent: firstJob("c-1").spec.agent,
+      });
+    }
+    await endReport("its container stopped (exit code 137)");
+    await later(0);
+    expect(await takeAs()).toBeNull();
+    expect(f.sent.at(-1)).toMatchObject({
+      session: "c-1",
+      state: "asleep",
+      why: "failed: stopped 3 times in a row while it worked, the last time because its container stopped (exit code 137)",
+    });
+  });
+
+  it("counts afresh once the session has gone to sleep by itself", async () => {
+    await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await answered();
+    for (let i = 0; i < 4; i++) {
+      await endReport("it stopped");
+      expect(await answered()).toMatchObject({ cut: "it stopped" });
+      await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "asleep" });
+      await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "running" });
+    }
+  });
+
+  it("wakes nothing that was asleep, or that githost stopped", async () => {
+    await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await answered();
+    await endReport();
+    expect(await takeAs()).toBeNull();
+    const view = await ok(CN, "GET", "/", seal);
+    expect(view).toMatchObject({ sessions: [{ id: "c-1", state: "asleep" }] });
+    await endReport("it stopped");
+    expect(await takeAs()).toBeNull();
+  });
+
   it("never boots for a registered computer", async () => {
     const f = await fresh(RN1);
     await register(RN1, 1);

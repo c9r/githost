@@ -152,6 +152,7 @@ function specOf(v: unknown): JobSpec {
     repos: reposOf(v.repos),
     by: optStr(v, "by"),
     transcripts: v.transcripts === false ? false : undefined,
+    cut: optStr(v, "cut"),
   };
 }
 
@@ -318,6 +319,7 @@ function parseReport(body: Json): Report {
       return { agent: f.agent, bytes: f.bytes };
     }),
     disk_free: isCount(body.disk_free) ? body.disk_free : undefined,
+    cut: cutStr(body, "cut", MAX_WHY),
   };
 }
 

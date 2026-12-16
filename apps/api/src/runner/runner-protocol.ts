@@ -301,6 +301,8 @@ function reportOf(b: Record<string, unknown>): RunnerQueue.Report {
       return { agent, bytes };
     }),
     disk_free: typeof diskFree === "number" ? diskFree : undefined,
+    // The engine's, of a container that ended (its container-life.ts).
+    cut: str(b["cut"], 500),
   };
 }
 

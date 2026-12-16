@@ -35,6 +35,8 @@ class World {
   refusal: string | null = null;
   /** githost's calls, in order. */
   calls: string[] = [];
+  /** The end reports' bodies. */
+  reports: unknown[] = [];
   work = { open_jobs: 0, sessions: [] as { state: string }[] };
   spend: unknown = { may: true, ownerId: OF.ownerId, box };
   /** Paths githost doesn't answer. */
@@ -90,6 +92,8 @@ class World {
         send: (request) => {
           const { pathname } = new URL(request.url);
           this.calls.push(`${request.method} ${pathname}`);
+          if (pathname === "/api/runner/report")
+            void request.json().then((body) => this.reports.push(body));
           if (this.away.has(pathname))
             return Promise.resolve(new Response("away", { status: 500 }));
           return Promise.resolve(
@@ -179,6 +183,11 @@ void describe("an agent's container", () => {
     await settle();
     const next = await w.life.boot(OF);
     assert.match(String(next.kind === "up" && next.failed), /137/);
+    // And to githost at once, which wakes what it cut off.
+    assert.match(
+      JSON.stringify(w.reports),
+      /"cut":"its container stopped \(.*137/,
+    );
   });
 
   void it("tells the end again until githost hears, and before another starts", async () => {
@@ -241,6 +250,8 @@ void describe("an agent's container", () => {
     for (let i = 0; i < Life.STOP_CHECKS; i++) await w.tick();
     assert.deepEqual([w.signals, w.destroyed], [[15], 1]);
     assert.equal(w.calls.at(-1), REPORT);
+    // githost asked for it, so nothing is woken.
+    assert.deepEqual(w.reports.at(-1), { sessions: [], folders: [] });
     // A message wakes it, with its time to itself again.
     assert.equal((await w.life.boot(OF)).kind, "up");
     await w.tick();

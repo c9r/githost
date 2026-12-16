@@ -14,7 +14,8 @@
 // - one that has run for `maxMs` is stopped the same way, working or not, so that nothing stuck spends
 //   for ever. Its session is asleep then, and a message wakes it.
 // - when it's gone, githost is told its runner runs nothing, so a session that was running there is
-//   asleep, and a wake starts it again. Told by the alarm if telling fails, or if this object wasn't in
+//   asleep, and a wake starts it again. Unless this asked it to stop, githost is told how it stopped
+//   (`cut`): a session still running then was cut off in the middle, and githost wakes it. Told by the alarm if telling fails, or if this object wasn't in
 //   memory to see it go.
 //
 // Interleaving: boot and the end can overlap (a container exits while another is asked for). The
@@ -27,13 +28,15 @@ import * as AgentGithost from "./agent-githost.ts";
 const CHECK_MS = 60_000;
 /** Checks finding no work before it's asked to stop: more than githostd needs to see it itself. */
 const IDLE_CHECKS = 5;
-/** Checks after that before it's ended: time to save a large folder. */
-const STOP_CHECKS = 5;
+/** Checks after that before it's ended: githostd tries its last save for up to eight minutes. */
+const STOP_CHECKS = 10;
 /** When telling githost of an end failed, the next try. */
 const TELL_AGAIN_MS = 30_000;
 /** The container outlives this object's absence from memory this long: several checks. */
 const INACTIVE_MS = 10 * 60_000;
 const SIGTERM = 15;
+/** How it ended, when nothing here saw it. */
+const STOPPED = "its container stopped";
 
 /** What's kept between starts: whose it is, and the container up or last up. */
 interface LifeRecord {
@@ -116,7 +119,7 @@ class ContainerLife {
     const before = ports.read();
     if (ports.container.running && before?.up === true)
       return { kind: "up", failed: before.failed };
-    if (before?.up === true && !(await this.#tellEnd(before)))
+    if (before?.up === true && !(await this.#tellEnd(before, STOPPED)))
       return {
         kind: "retry",
         message: "githost didn't hear that the last container ended",
@@ -181,23 +184,27 @@ class ContainerLife {
   async #ended(start: number, failed: string | null): Promise<void> {
     const record = this.#ports.read();
     if (record === undefined || record.start !== start || !record.up) return;
-    const last = { ...record, failed };
+    // One this stopped didn't fail, however it exited.
+    const last = {
+      ...record,
+      failed: record.stopping === null ? failed : null,
+    };
     this.#ports.write(last);
-    await this.#tellEnd(last);
+    await this.#tellEnd(last, failed ?? STOPPED);
   }
 
   /**
    * Tell githost the container is gone; false when it didn't hear, and the alarm tries again. Shared
    * while one is under way, so that none is still on its way when the next container starts.
    */
-  #tellEnd(record: LifeRecord): Promise<boolean> {
-    this.#telling ??= this.#tell(record).finally(() => {
+  #tellEnd(record: LifeRecord, how: string): Promise<boolean> {
+    this.#telling ??= this.#tell(record, how).finally(() => {
       this.#telling = null;
     });
     return this.#telling;
   }
 
-  async #tell(record: LifeRecord): Promise<boolean> {
+  async #tell(record: LifeRecord, how: string): Promise<boolean> {
     const ports = this.#ports;
     ports.forget();
     let heard = false;
@@ -207,7 +214,11 @@ class ContainerLife {
         record.of,
         "POST",
         "/api/runner/report",
-        { sessions: [], folders: [] },
+        {
+          sessions: [],
+          folders: [],
+          ...(record.stopping === null ? { cut: how } : {}),
+        },
       );
       await response.body?.cancel();
       // 401: the owner or the runner is gone, and there's nobody to tell.
@@ -233,7 +244,7 @@ class ContainerLife {
     // Read afresh each time: it can end while this awaits.
     const running = (): boolean => ports.container.running;
     if (!running()) {
-      await this.#tellEnd(record);
+      await this.#tellEnd(record, STOPPED);
       return;
     }
     const busy = await this.#hasWork(record.of);

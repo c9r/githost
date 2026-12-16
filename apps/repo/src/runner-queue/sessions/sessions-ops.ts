@@ -91,6 +91,8 @@ function sessionState(
   if (s === undefined) return { found: false, moved: undefined };
   if (s.state !== "running" && s.state !== "asleep")
     return { found: true, moved: undefined };
+  // It finished what it was doing: whatever cut it off before is over.
+  if (state === "asleep" && s.cuts > 0) SessionsSql.setCuts(context.sql, id, 0);
   return { found: true, moved: moveSession(context, id, state, now) };
 }
 

@@ -37,6 +37,7 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import { isService, matchRoute, requireAccepted } from "../route-guard.ts";
 import { readObject } from "../tenant/tenant-parse.ts";
 import * as BootActor from "./boot/boot-actor.ts";
+import * as CutOps from "./boot/cut-ops.ts";
 import * as ForgetActor from "./boot/forget-actor.ts";
 import * as BootSql from "./boot/boot-sql.ts";
 import * as JobsOps from "./jobs/jobs-ops.ts";
@@ -275,9 +276,15 @@ class RunnerQueueDomain extends DurableObject<Env> {
       }
       case "POST /report": {
         const report = Parse.parseReport(await readObject(request));
-        const out = storage.transactionSync(() =>
-          SessionsOps.reconcile(context, report, now),
-        );
+        const out = storage.transactionSync(() => {
+          // Before the reconcile, which would put them to sleep as if they'd finished.
+          const cut =
+            report.cut === undefined
+              ? []
+              : CutOps.cutOff(context, report.cut, now);
+          const { answer, moved } = SessionsOps.reconcile(context, report, now);
+          return { answer, moved: [...cut, ...moved] };
+        });
         if (out.moved.length > 0) this.ready(context);
         return json(out.answer);
       }

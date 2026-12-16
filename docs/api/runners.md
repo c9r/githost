@@ -48,6 +48,8 @@ Anthropic bills you for what your agents use. An organization's owners give its 
   `ended/…` branches. If that work couldn't be pushed, the folder is kept for 30 days first.
   Two cases are missing: the folder stays when your account is closed, and when the agent last ran on a
   machine of yours rather than in its container.
+- **If it stops while the agent is working,** githost starts it again and the agent goes on from its last
+  save, told what happened. After three times in a row it stays asleep, and the next message wakes it.
 - **It runs a day at most at a stretch.** Then it's stopped like an idle one, and the next message
   wakes the agent.
 - **Its transcript is the agent's own account.** Code in the container can call what the runner calls,
@@ -256,7 +258,8 @@ native_id?, goal?, message?, repos?, lease_until}`. Its `kind` is one of:
 - `resume`: start the session `session` by resuming the stopped session `resumes`, the harness's
   conversation `native_id`, in the agent's folder; or, when it can't, start fresh there and say
   why.
-- `wake`: resume its sleeping session.
+- `wake`: resume its sleeping session. With `cut`, its container stopped in the middle of its work, and
+  `cut` says how.
 - `fresh`: renew: end the live session `ends` and start the new one `session` in the same folder.
 - `stop`: end the session, keeping its work. Work it hadn't pushed goes to a new branch,
   `ended/<agent>/<time>` (a time such as `20261214T231507Z`). An agent may create its own

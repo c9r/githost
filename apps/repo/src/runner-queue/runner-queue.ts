@@ -95,6 +95,8 @@ interface Job {
   /** Whose act queued it; none for a wake a delivery asked for. */
   readonly by?: string | undefined;
   readonly transcripts?: false | undefined;
+  /** A wake's: how its container stopped in the middle of its work, in words (boot/cut-ops.ts). */
+  readonly cut?: string | undefined;
   readonly lease_until: number;
 }
 
@@ -219,6 +221,8 @@ interface Report {
     readonly bytes: number;
   }[];
   readonly disk_free?: number | undefined;
+  /** The container ended and nobody asked it to: how. What was running was cut off. */
+  readonly cut?: string | undefined;
 }
 
 /** Most sessions and folders one report may carry (413 past it). */
