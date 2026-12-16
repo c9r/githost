@@ -396,12 +396,15 @@ describe("POST /repos", () => {
       tenant,
     );
     expect(again.status).toBe(422);
-    // GitHub's field error, which a fork into a taken name answers too (docs/api/releases.md).
+    // GitHub's answer, which a fork into a taken name gives too (docs/api/releases.md).
+    expect(Reflect.get(Object(again.body), "message")).toBe(
+      "Repository creation failed.",
+    );
     expect(Reflect.get(Object(again.body), "errors")).toEqual([
       {
         resource: "Repository",
         field: "name",
-        code: "already_exists",
+        code: "custom",
         message: "name already exists on this account",
       },
     ]);
