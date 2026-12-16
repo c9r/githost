@@ -750,7 +750,7 @@ async function reassign(
       kind: "reassigned",
       byId: by,
       at: now,
-      grant: held.grant,
+      grant: held.covers,
       cause,
     });
     queueStep(context, now);
@@ -1203,11 +1203,14 @@ const pendingMove = (context: Account.Context, m: TreeSql.Move): ChildMove => ({
 });
 
 /**
- * A reassigned child is held to the grant of the agent it goes to before that one is its creator
- * (1): this account, its creator still, tells it that grant on this account's own grant's version,
- * which the child takes as the newest it has heard from it. Recorded once done, so a step tried again
- * after the rechain, which the child would refuse then, doesn't ask again. A pass up needs none: the
- * new creator's grant covers its own. "failed" to try again; "refused" for good.
+ * A reassigned child is held to what the grant of the agent it goes to covers (AgentsOps.coverOf, as
+ * that agent's GET /grant answers it: an organization's agent with none covers read) before that one
+ * is its creator (1). Covering nothing to narrow to is a person's agent with no grant, which the
+ * person's role limits as it limits the child. This account, its creator still, tells it that on
+ * this account's own grant's version, which the child takes as the newest it has heard from it.
+ * Recorded once done, so a step tried again after the rechain, which the child would refuse then,
+ * doesn't ask again. A pass up needs none: the new creator's grant covers its own. "failed" to try
+ * again; "refused" for good.
  */
 async function narrowAhead(
   context: Account.Context,

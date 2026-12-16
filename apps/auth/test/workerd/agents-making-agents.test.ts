@@ -27,6 +27,7 @@ import {
   runnerSeal,
   sentTo,
   serviceSeal,
+  setMembers,
   stubOf,
 } from "./replay.ts";
 
@@ -1291,6 +1292,57 @@ describe("handing an agent on", () => {
     expect((await grantOf(worker.id))?.grant).toEqual({
       ...WRITER,
       scopes: { contents: "read" },
+    });
+  });
+
+  it("a report reassigned to an organization's agent with no grant is narrowed to read before it moves", async () => {
+    await world();
+    expect((await construct("org")).status).toBe(201);
+    await setMembers("org", ["person"], []);
+    const lead = madeOf(
+      await send(
+        ACCOUNTS.org,
+        await principalSeal("person", "session"),
+        "POST",
+        "/agents",
+        body("lead", GRANT),
+      ),
+    );
+    const worker = madeOf(
+      await makes(lead, body("worker", WRITER), ACCOUNTS.org),
+    );
+    const second = madeOf(
+      await makes(lead, body("second", READ), ACCOUNTS.org),
+    );
+    // The second holds no grant: an organization's agent with none covers read, never write. Neither
+    // POST /agents nor PUT /grant leaves an agent's report with none, so it's written here, as an
+    // agent left with none before its grant meant what it covers.
+    await within(second.id, (c) =>
+      AgentsSql.upsertGrant(c.sql, second.id, { version: 1, grant: null }),
+    );
+    const covers = await send(
+      second.id,
+      await principalSeal("person", "session"),
+      "GET",
+      "/grant",
+    );
+    expect(field(covers.body, "covers", "scopes")).toEqual({
+      metadata: "read",
+      contents: "read",
+    });
+    expect((await reassign(lead, worker, second.id)).status).toBe(202);
+    // Only the lead's queue runs: the worker is held to read before the second answers for it.
+    for (let i = 0; i < 4; i++)
+      if (!(await runDurableObjectAlarm(stub(lead.id)))) break;
+    expect((await grantOf(worker.id))?.grant).toEqual({
+      ...WRITER,
+      scopes: { contents: "read" },
+    });
+    await settle([lead, second, worker]);
+    expect((await treeOf(worker.id))?.creatorId).toBe(second.id);
+    expect(await childrenOf(second.id)).toEqual([worker.id]);
+    expect((await grantOf(worker.id))?.grant?.scopes).toEqual({
+      contents: "read",
     });
   });
 
