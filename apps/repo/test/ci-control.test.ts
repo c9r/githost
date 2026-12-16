@@ -1,0 +1,696 @@
+// What people do with runs: start one by hand, re-run, cancel, and approve one that waits.
+import * as ActsSql from "../src/acts/acts-sql.ts";
+import type * as Acts from "../src/acts/acts.ts";
+import { actBy, actOf } from "./fixtures/acts.ts";
+import { runInDurableObject } from "cloudflare:test";
+import type { DurableObjectState } from "@cloudflare/workers-types";
+import { HttpError } from "@githost/lib/http-error";
+import { describe, expect, it, vi } from "vitest";
+import * as CiControlOps from "../src/ci/ci-control-ops.ts";
+import * as CiDispatchOps from "../src/ci/ci-dispatch-ops.ts";
+import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
+import * as CiSecretsOps from "../src/ci/ci-secrets-ops.ts";
+import * as DecisionsSql from "../src/decisions/decisions-sql.ts";
+import * as RecordEvent from "../src/events/record.ts";
+import * as IssuesSql from "../src/issues/issues-sql.ts";
+import type * as Issues from "../src/issues/issues.ts";
+import * as PullsSql from "../src/pulls/pulls-sql.ts";
+import type { Answer as CanAnswer } from "../src/repo/can.ts";
+import { pathGate } from "../src/repo/path-gate.ts";
+import type { RepoDomain } from "../src/repo/repo-domain.ts";
+import type * as Repo from "../src/repo/repo.ts";
+import {
+  A,
+  B,
+  OWNER,
+  type World,
+  ZERO,
+  drive,
+  ends,
+  eventTypes,
+  jobsNow,
+  person,
+  personSeal,
+  pushed,
+  rows,
+  runNow,
+  says,
+  step,
+  withAccess,
+  world,
+} from "./fixtures/ci-world.ts";
+import { workflow } from "./fixtures/planner-fake.ts";
+import { recorded } from "../src/repo/acting.ts";
+
+/** can()'s answer for the owner writing: what run control is asked with. */
+const ownerAnswer: CanAnswer = {
+  role: "admin",
+  inside: true,
+  subject: {
+    accountId: OWNER,
+    ownerId: null,
+    login: null,
+    kind: "user",
+    chain: [],
+    app: null,
+  },
+  pushes: true,
+  withheld: [],
+  bypass: null,
+  act: actOf(OWNER, null, { role: "admin" }),
+  on: () => null,
+  refs: [],
+  paths: pathGate([], "admin", () => false, false),
+};
+
+/** The status an op's HttpError carries, or "ok". */
+const statusOf = (fn: () => unknown): number | "ok" => {
+  try {
+    fn();
+    return "ok";
+  } catch (e) {
+    if (e instanceof HttpError) return e.status;
+    throw e;
+  }
+};
+
+/** The latest run's jobs, by key: how each stands. */
+const jobsOf = async (w: World) =>
+  Object.fromEntries(
+    Object.entries(await jobsNow(w)).map(([key, j]) => [
+      key,
+      [j.status, j.conclusion],
+    ]),
+  );
+
+/** Ask for a re-run of run `runId`: what it answers, or its error's status. */
+const rerun = (w: World, runId: number, ask: CiControlOps.RerunAsk) =>
+  withAccess(w, (a) => {
+    try {
+      return CiControlOps.rerun(a, ownerAnswer, runId, ask, Date.now());
+    } catch (e) {
+      if (e instanceof HttpError) return e.status;
+      throw e;
+    }
+  });
+
+const THREE = workflow({
+  jobs: { build: {}, test: { needs: ["build"] }, lint: {} },
+});
+
+describe("run control", () => {
+  it("takes a workflow_dispatch at a branch or a tag, never a sha, and plans it like any", async () => {
+    const w = await world();
+    const T = "c".repeat(40);
+    await withAccess(w, (a) => {
+      a.context.sql.exec(
+        "INSERT INTO refs (name, oid, peeled) VALUES ('refs/heads/main', ?, NULL), ('refs/tags/v1', ?, ?)",
+        A,
+        "d".repeat(40),
+        T,
+      );
+    });
+    const ask = (
+      workflow: string,
+      ref: string,
+      inputs: { readonly [key: string]: string | number | boolean } = {},
+    ) =>
+      withAccess(w, (a) =>
+        statusOf(() =>
+          CiControlOps.workflowDispatch(
+            a,
+            ownerAnswer,
+            { workflow, ref, inputs },
+            Date.now(),
+          ),
+        ),
+      );
+    // A sha, a ref that names nothing, a ref outside branches and tags: 422. No such workflow: 404.
+    expect(await ask("ci.yml", A)).toBe(422);
+    expect(await ask("ci.yml", "nope")).toBe(422);
+    expect(await ask("ci.yml", "refs/pull/1/head")).toBe(422);
+    expect(await ask("ci.txt", "main")).toBe(404);
+    expect(await ask("12345", "main")).toBe(404);
+    const many = Object.fromEntries(
+      Array.from({ length: 26 }, (_, i) => ["i" + String(i), "x"]),
+    );
+    expect(await ask("ci.yml", "main", many)).toBe(422);
+    expect(await ask("ci.yml", "main", { big: "x".repeat(65_536) })).toBe(422);
+    const taken = await withAccess(w, (a) =>
+      CiControlOps.workflowDispatch(
+        a,
+        ownerAnswer,
+        { workflow: "ci.yml", ref: "main", inputs: { who: "ann", loud: true } },
+        Date.now(),
+      ),
+    );
+    expect(taken).toMatchObject({
+      workflow: ".github/workflows/ci.yml",
+      ref: "refs/heads/main",
+      sha: A,
+    });
+    // A tag by its short name: its peeled commit.
+    const tag = await withAccess(w, (a) =>
+      CiControlOps.workflowDispatch(
+        a,
+        ownerAnswer,
+        { workflow: ".github/workflows/release.yaml", ref: "v1", inputs: {} },
+        Date.now(),
+      ),
+    );
+    expect(tag).toMatchObject({ ref: "refs/tags/v1", sha: T });
+    // Its one workflow is planned, of all the commit's files, and waits.
+    w.files = [
+      workflow({}),
+      workflow({ name: "Lint" }, ".github/workflows/lint.yml"),
+    ];
+    await step(w);
+    const asked = w.planned.find((p) => "event" in p && p.event.sha === A);
+    expect(asked).toMatchObject({
+      files: [{ path: ".github/workflows/ci.yml" }],
+      event: {
+        event: "workflow_dispatch",
+        sha: A,
+        ref: "refs/heads/main",
+        inputs: { who: "ann", loud: true },
+      },
+    });
+  });
+
+  it("re-runs a finished run's failed jobs as its next attempt, and what needs them, the rest carried over", async () => {
+    const w = await world();
+    w.files = [THREE];
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await drive(w);
+    const { runId } = await runNow(w);
+    const first = await jobsNow(w);
+    const idOf = (key: string) => first[key]?.id ?? 0;
+    // Still going: no re-run.
+    expect(await rerun(w, runId, { kind: "all" })).toBe(409);
+    await ends(w, idOf("build"), "failure");
+    await ends(w, idOf("lint"));
+    await drive(w);
+    expect(await jobsOf(w)).toEqual({
+      build: ["completed", "failure"],
+      test: ["completed", "skipped"],
+      lint: ["completed", "success"],
+    });
+    expect((await runNow(w)).conclusion).toBe("failure");
+
+    const before = (await eventTypes(w)).length;
+    expect(await rerun(w, runId, { kind: "failed" })).toMatchObject({
+      runId,
+      attempt: 2,
+    });
+    expect((await runNow(w)).dispatch?.state).toBe("pending");
+    // One waits at a time.
+    expect(await rerun(w, runId, { kind: "all" })).toBe(409);
+    await step(w);
+    expect(w.planned.at(-1)).toMatchObject({
+      only: [".github/workflows/ci.yml"],
+      event: { sha: A, actor: "acme" },
+    });
+    // The attempt is asked for, and its two jobs queued: lint, carried over, isn't.
+    expect((await eventTypes(w)).slice(before)).toEqual([
+      "runs.requested",
+      "jobs.queued",
+      "checks.created",
+      "jobs.queued",
+      "checks.created",
+    ]);
+    expect(await runNow(w)).toMatchObject({
+      runId,
+      attempt: 2,
+      status: "queued",
+      conclusion: null,
+      dispatch: null,
+    });
+    expect(await jobsOf(w)).toEqual({
+      build: ["queued", null],
+      test: ["queued", null],
+      lint: ["completed", "success"],
+    });
+    // The first attempt's jobs are over: nothing more is heard of them.
+    expect(
+      (await says(w, idOf("build"), { status: "in_progress" })).status,
+    ).toBe(403);
+    expect((await says(w, idOf("lint"), {}, "/log")).status).toBe(403);
+
+    const started = w.started.length;
+    await drive(w);
+    expect(w.started.slice(started).map((j) => j.key)).toEqual(["build"]);
+    const again = (await jobsNow(w))["build"]?.id ?? 0;
+    expect(again).not.toBe(idOf("build"));
+    await ends(w, again);
+    await drive(w);
+    await ends(w, (await jobsNow(w))["test"]?.id ?? 0);
+    await drive(w);
+    expect(await runNow(w)).toMatchObject({ conclusion: "success" });
+    // Done, so it can be run again.
+    expect(await rerun(w, runId, { kind: "all" })).toMatchObject({
+      attempt: 3,
+    });
+  });
+
+  it("re-runs one job and what needs it, and drops a re-run cancelled before it started", async () => {
+    const w = await world();
+    w.files = [THREE];
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await drive(w);
+    const { runId } = await runNow(w);
+    for (const key of ["build", "lint", "test"]) {
+      await ends(w, (await jobsNow(w))[key]?.id ?? 0);
+      await drive(w);
+    }
+    const jobs = await jobsNow(w);
+    const cancel = () =>
+      withAccess(w, (a) => CiControlOps.cancel(a, runId, Date.now()));
+    expect(
+      await withAccess(w, (a) =>
+        statusOf(() => CiControlOps.cancel(a, runId, Date.now())),
+      ),
+    ).toBe(409);
+    expect(
+      await rerun(w, runId, { kind: "job", jobId: jobs["build"]?.id ?? 0 }),
+    ).toMatchObject({ attempt: 2 });
+    expect(await cancel()).toMatchObject({ attempt: 1, dispatch: null });
+    expect((await rows(w)).map((r) => r.state)).toEqual(["sent", "cancelled"]);
+    // A job of no run here, and a run with nothing failed.
+    expect(await rerun(w, runId, { kind: "job", jobId: 999_999 })).toBe(404);
+    expect(await rerun(w, runId, { kind: "failed" })).toBe(422);
+    // Asked again: only test runs, its need carried over.
+    await rerun(w, runId, { kind: "job", jobId: jobs["test"]?.id ?? 0 });
+    const started = w.started.length;
+    await drive(w);
+    expect(await jobsOf(w)).toEqual({
+      build: ["completed", "success"],
+      test: ["queued", null],
+      lint: ["completed", "success"],
+    });
+    expect(w.started.slice(started).map((j) => j.key)).toEqual(["test"]);
+    expect(w.started.at(-1)?.needs).toMatchObject({
+      build: { result: "success" },
+    });
+  });
+
+  it("re-runs the whole workflow after one that couldn't start", async () => {
+    const w = await world();
+    w.files = [workflow({ error: "jobs.x: no steps" })];
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await drive(w);
+    const { runId } = await runNow(w);
+    expect(await jobsOf(w)).toEqual({
+      "(workflow)": ["completed", "failure"],
+    });
+    // It plans now, as when githost has learned what it couldn't read.
+    w.files = [THREE];
+    await rerun(w, runId, { kind: "failed" });
+    await drive(w);
+    expect(w.started.map((j) => j.key).toSorted()).toEqual(["build", "lint"]);
+    expect(await jobsOf(w)).toEqual({
+      build: ["queued", null],
+      test: ["queued", null],
+      lint: ["queued", null],
+    });
+  });
+});
+
+describe("runs of code that isn't the repository's own", () => {
+  const STRANGER: Repo.Actor = { accountId: 77, ownerId: null };
+  const WRITER: Repo.Actor = { accountId: 78, ownerId: null };
+
+  /**
+   * A pull from another repository's `fix`, by `author`, as `over` says they stood then, opened, and
+   * planned; or, `proposal`, one proposed here by a push to refs/for/main.
+   */
+  async function forkPull(
+    w: World,
+    author: Repo.Actor,
+    over: Partial<Acts.Def> = {},
+    proposal = false,
+  ): Promise<void> {
+    const act = actBy(author, over);
+    await runInDurableObject(
+      w.stub,
+      (instance: RepoDomain, state: DurableObjectState) => {
+        const context = instance.context;
+        if (context === undefined) throw new Error("not constructed");
+        const sql = state.storage.sql;
+        state.storage.transactionSync(() => {
+          const number = IssuesSql.allocateNumber(sql, "pull", null, 1);
+          IssuesSql.insert(sql, {
+            repoId: w.repoId,
+            number,
+            title: "Fix from a fork",
+            body: "",
+            author,
+            isPull: true,
+            authorRelation: "none",
+            milestone: null,
+            createdAt: 1,
+          });
+          PullsSql.insert(sql, {
+            number,
+            head: proposal
+              ? { ref: "", oid: B, repoId: w.repoId }
+              : { ref: "refs/heads/fix", oid: B, repoId: w.repoId + 1000 },
+            base: { ref: "refs/heads/main", oid: A, repoId: w.repoId },
+            draft: false,
+            maintainerCanModify: false,
+            waitingOn: { kind: "reviewers", accounts: [] },
+            act,
+            topic: proposal ? "" : null,
+          });
+          PullsSql.insertRevision(sql, number, 1, B, A, act, 1);
+          RecordEvent.event(
+            context,
+            {
+              type: "pulls.opened",
+              actor: author,
+              subject: { kind: "pull", id: String(number) },
+              payload: {},
+            },
+            Date.now(),
+            { act: ActsSql.put(sql, act) },
+          );
+        });
+      },
+    );
+    await drive(w);
+  }
+
+  const acting = (actor: Repo.Actor): Issues.Acting =>
+    recorded({
+      actor,
+      role: "write",
+      relation: "collaborator",
+      act: actBy(actor),
+    });
+
+  const WRITES = workflow({
+    jobs: {
+      build: { permissions: { contents: "write" }, secrets: ["TOKEN"] },
+    },
+  });
+
+  const withSecret = (w: World) =>
+    withAccess(w, ({ context }) =>
+      CiSecretsOps.putSecret(context, "token", { value: "s3cr3t" }, 1),
+    );
+
+  /** The decisions that ask for run `runId`'s approval. */
+  const asksOf = (w: World, runId: number) =>
+    withAccess(w, (a) =>
+      DecisionsSql.selectOpen(a.context.sql, runId, {
+        kinds: ["run_approval"],
+      }),
+    );
+  const approve = (w: World, runId: number, actor: Repo.Actor) =>
+    withAccess(w, (a) =>
+      CiControlOps.approve(a, acting(actor), runId, Date.now()),
+    );
+  /** What the one job started last may do, and the secrets it has. */
+  const handed = (w: World) =>
+    withAccess(w, (a) => {
+      const job = w.started.at(-1);
+      if (job === undefined) throw new Error("nothing started");
+      return {
+        perms: CiRunsSql.selectJobPerms(a.context.sql, job.jobId),
+        secrets: job.secrets,
+      };
+    });
+  const READ_ONLY = { perms: { contents: "read" }, secrets: {} };
+
+  it("holds a non-writer's run for approval, which the author can't give and a writer's starts read-only", async () => {
+    const w = await world();
+    w.files = [WRITES];
+    await withSecret(w);
+    w.roles.set(STRANGER.accountId, null);
+    await forkPull(w, STRANGER);
+    // Registered, and held: nothing to start.
+    const { runId } = await runNow(w);
+    expect(await runNow(w)).toMatchObject({
+      status: "completed",
+      conclusion: "action_required",
+    });
+    expect(w.started).toEqual([]);
+    expect(await jobsOf(w)).toEqual({
+      [CiDispatchOps.APPROVAL_JOB]: ["completed", "action_required"],
+    });
+    // The owner is asked.
+    expect((await asksOf(w, runId)).map((d) => d.holder)).toEqual([OWNER]);
+    // A re-run isn't the way in, and the author can't approve their own run.
+    expect(await rerun(w, runId, { kind: "all" })).toBe(409);
+    await expect(approve(w, runId, STRANGER)).rejects.toMatchObject({
+      status: 403,
+    });
+
+    // The owner approves: recorded, the decision settled, and the next attempt asked for.
+    expect(await approve(w, runId, person)).toMatchObject({
+      runId,
+      attempt: 2,
+    });
+    expect(await eventTypes(w)).toEqual(["runs.requested", "runs.approved"]);
+    expect(await runNow(w)).toMatchObject({ approved: { by: person } });
+    expect(await asksOf(w, runId)).toEqual([]);
+    await expect(approve(w, runId, person)).rejects.toMatchObject({
+      status: 409,
+    });
+    await drive(w);
+    expect(await runNow(w)).toMatchObject({ runId, attempt: 2 });
+    expect(await handed(w)).toEqual(READ_ONLY);
+  });
+
+  it("lets only someone who can write the whole repository approve a held run", async () => {
+    const w = await world();
+    w.roles.set(STRANGER.accountId, null);
+    w.roles.set(WRITER.accountId, "write");
+    w.limited.add(WRITER.accountId);
+    await forkPull(w, STRANGER);
+    const { runId } = await runNow(w);
+    const ask = async (accountId: number): Promise<Response> =>
+      w.stub.fetch("https://repo/ci/runs/" + String(runId) + "/approve", {
+        method: "POST",
+        headers: { authorization: "Bearer " + (await personSeal(accountId)) },
+      });
+    const limited = await ask(WRITER.accountId);
+    expect(limited.status).toBe(403);
+    expect(await limited.text()).toContain("can write the whole repository");
+    const approved = await ask(OWNER);
+    expect(approved.status, await approved.clone().text()).toBe(201);
+  });
+
+  /** A token that may push, but not change workflows. */
+  const PUSHES: Acts.Credential = {
+    kind: "token",
+    id: "t-1",
+    scopes: { contents: "write" },
+    refs: [],
+    paths: [],
+  };
+  const OLD = workflow({ jobs: { build: { secrets: ["TOKEN"] } } });
+  const WHOLE = {
+    perms: { contents: "write" },
+    secrets: { TOKEN: "s3cr3t" },
+  };
+  const NOT_MAINS =
+    "Its workflow file isn't the default branch's, and whoever pushed the commit may not change workflows";
+  /** Main at A, with WRITES as its workflow file, put there by the owner. */
+  const main = async (w: World): Promise<void> => {
+    w.files = [WRITES];
+    await withSecret(w);
+    await withAccess(w, (a) => {
+      a.context.sql.exec(
+        "INSERT INTO refs (name, oid, peeled) VALUES ('refs/heads/main', ?, NULL)",
+        A,
+      );
+    });
+  };
+
+  it("gives a push its secrets when its workflow file is the default branch's, or its pusher could change it; else runs it without them and says so", async () => {
+    const w = await world();
+    await main(w);
+    // The same file as main's, by a token that may not change workflows.
+    await pushed(w, "refs/heads/same", ZERO, B, WRITER, PUSHES);
+    await drive(w);
+    expect(await handed(w)).toEqual(WHOLE);
+    expect((await runNow(w)).noSecrets).toBeNull();
+
+    // Another file, by the same token: nothing is refused and nothing waits.
+    const C = "c".repeat(40);
+    w.filesAt.set(C, [OLD]);
+    await pushed(w, "refs/heads/old", ZERO, C, WRITER, PUSHES);
+    await drive(w);
+    expect(w.started).toHaveLength(2);
+    expect(await handed(w)).toEqual(READ_ONLY);
+    expect((await runNow(w)).noSecrets).toBe(NOT_MAINS);
+    expect(await asksOf(w, (await runNow(w)).runId)).toEqual([]);
+
+    // The same commit, pushed by someone who could have written that file.
+    await pushed(w, "refs/heads/theirs", ZERO, C, WRITER);
+    await drive(w);
+    expect(await handed(w)).toMatchObject({ secrets: { TOKEN: "s3cr3t" } });
+    expect((await runNow(w)).noSecrets).toBeNull();
+  });
+
+  it("isn't fooled by two commits: one that changes the workflow, then a branch pushed from it", async () => {
+    const w = await world();
+    await main(w);
+    // The owner's push to main held two commits: the first changed the workflow, the second put it
+    // back. Nobody ran the first, and a token that may not change workflows starts a branch at it.
+    const MIDDLE = "d".repeat(40);
+    w.filesAt.set(MIDDLE, [OLD]);
+    await pushed(w, "refs/heads/branch", ZERO, MIDDLE, WRITER, PUSHES);
+    await drive(w);
+    expect(await handed(w)).toEqual(READ_ONLY);
+    expect((await runNow(w)).noSecrets).toBe(NOT_MAINS);
+    // Its next commit leaves that workflow as it found it, and has no secrets either.
+    const ON_TOP = "e".repeat(40);
+    w.filesAt.set(ON_TOP, [OLD]);
+    await pushed(w, "refs/heads/branch", MIDDLE, ON_TOP, WRITER, PUSHES);
+    await drive(w);
+    expect(await handed(w)).toEqual(READ_ONLY);
+  });
+
+  it("asks who pushed the commit, not who starts the run: by hand, or again", async () => {
+    const w = await world();
+    await main(w);
+    w.filesAt.set(B, [OLD]);
+    await withAccess(w, (a) => {
+      a.context.sql.exec(
+        "INSERT INTO refs (name, oid, peeled) VALUES ('refs/heads/topic', ?, NULL)",
+        B,
+      );
+    });
+    await pushed(w, "refs/heads/topic", ZERO, B, WRITER, PUSHES);
+    await drive(w);
+    const { runId } = await runNow(w);
+    await ends(w, w.started[0]?.jobId ?? 0);
+    expect(await rerun(w, runId, { kind: "all" })).toMatchObject({
+      attempt: 2,
+    });
+    await drive(w);
+    expect(await handed(w)).toEqual(READ_ONLY);
+    await withAccess(w, (a) =>
+      CiControlOps.workflowDispatch(
+        a,
+        ownerAnswer,
+        { workflow: "ci.yml", ref: "topic", inputs: {} },
+        Date.now(),
+      ),
+    );
+    await drive(w);
+    expect(w.started).toHaveLength(3);
+    expect(await handed(w)).toEqual(READ_ONLY);
+    // The file is main's since: run again, it has them.
+    w.files = [OLD];
+    await ends(w, w.started[1]?.jobId ?? 0);
+    await rerun(w, runId, { kind: "all" });
+    await drive(w);
+    expect(await handed(w)).toMatchObject({ secrets: { TOKEN: "s3cr3t" } });
+  });
+
+  it("gives a proposal no secrets when it changes something its author may not", async () => {
+    const inDocs: Partial<Acts.Def> = {
+      credential: {
+        ...PUSHES,
+        paths: [{ source: "a grant", paths: ["docs/"] }],
+      },
+    };
+    const proposed = async (
+      changed: readonly string[] | null,
+      over: Partial<Acts.Def>,
+    ) => {
+      const w = await world();
+      await main(w);
+      w.changed = changed;
+      await forkPull(w, WRITER, over, true);
+      const run = await runNow(w);
+      return [run.noSecrets, (await handed(w)).secrets];
+    };
+    const OUTSIDE = "This proposal changes files whoever pushed it may not";
+    // Jobs run the repository's code as much as its workflow files.
+    expect(await proposed(["docs/a.md", "package.json"], inDocs)).toEqual([
+      OUTSIDE,
+      {},
+    ]);
+    expect(await proposed(null, inDocs)).toEqual([OUTSIDE, {}]);
+    const SECRETS = [null, { TOKEN: "s3cr3t" }];
+    expect(await proposed(["docs/a.md"], inDocs)).toEqual(SECRETS);
+    // A workflow file that came to be main's is no change of theirs.
+    expect(
+      await proposed(["docs/a.md", ".github/workflows/ci.yml"], inDocs),
+    ).toEqual(SECRETS);
+    expect(await proposed(["package.json"], {})).toEqual(SECRETS);
+  });
+
+  it("runs a writer's fork at once, still read-only, and asks no one", async () => {
+    const w = await world();
+    w.files = [WRITES];
+    await withSecret(w);
+    w.roles.set(WRITER.accountId, "write");
+    await forkPull(w, WRITER);
+    expect(await handed(w)).toEqual(READ_ONLY);
+    expect(await asksOf(w, (await runNow(w)).runId)).toEqual([]);
+  });
+
+  it("holds a writing agent's fork run when a link of its chain can't write here", async () => {
+    const w = await world();
+    const agent: Repo.Actor = { accountId: 79, ownerId: WRITER.accountId };
+    w.roles.set(agent.accountId, "write");
+    w.roles.set(STRANGER.accountId, null);
+    await forkPull(w, agent, {
+      chain: [agent.accountId, STRANGER.accountId],
+    });
+    // Held, as a stranger's would be: the agent writes here, its chain doesn't.
+    expect((await runNow(w)).conclusion).toBe("action_required");
+    expect(w.started).toEqual([]);
+  });
+
+  it("holds an agent's fork run when its grant, then or now, leaves writing here out", async () => {
+    const w = await world();
+    const agent: Repo.Actor = { accountId: 80, ownerId: WRITER.accountId };
+    w.roles.set(agent.accountId, "write");
+    const held = async (over: Partial<Acts.Def> = {}): Promise<boolean> => {
+      await forkPull(w, agent, { chain: [agent.accountId], ...over });
+      return (await runNow(w)).conclusion === "action_required";
+    };
+    expect(await held()).toBe(false);
+    expect(
+      await held({
+        credential: { ...PUSHES, scopes: { contents: "read" } },
+      }),
+    ).toBe(true);
+    w.roles.set(agent.accountId, "read");
+    expect(await held()).toBe(true);
+  });
+
+  it("gives the planner the variables as they stand and no secret", async () => {
+    const w = await world();
+    w.files = [WRITES];
+    await withSecret(w);
+    await withAccess(w, ({ context }) => {
+      CiSecretsOps.putVariable(
+        context,
+        undefined,
+        { name: "region", value: "eu" },
+        1,
+      );
+    });
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await drive(w);
+    expect(w.planned[0]).toMatchObject({ event: { vars: { REGION: "eu" } } });
+    expect(JSON.stringify(w.planned)).not.toContain("s3cr3t");
+    expect(w.started[0]).toMatchObject({
+      vars: { REGION: "eu" },
+      secrets: { TOKEN: "s3cr3t" },
+    });
+    // Nor is one in any message the Repo queued for itself.
+    await withAccess(w, ({ context }) => {
+      for (const r of context.sql
+        .exec<{ payload: string }>("SELECT payload FROM actor_queue")
+        .toArray())
+        expect(r.payload).not.toContain("s3cr3t");
+    });
+  });
+});

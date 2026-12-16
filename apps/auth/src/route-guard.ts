@@ -38,7 +38,12 @@ interface RouteShape {
 
 /** Who is calling: opened claims, a raw credential (exchange routes only), or neither (anonymous). */
 type Caller =
-  | { readonly kind: "claims"; readonly opened: OpenedClaims }
+  | {
+      readonly kind: "claims";
+      readonly opened: OpenedClaims;
+      /** The seal as presented, to pass on in auth's own service claims (signService's `on`). */
+      readonly seal?: string | undefined;
+    }
   | { readonly kind: "raw"; readonly credential: string }
   | { readonly kind: "anonymous" };
 
@@ -143,7 +148,7 @@ async function readCaller(
   });
   return opened === undefined
     ? { kind: "anonymous" }
-    : { kind: "claims", opened };
+    : { kind: "claims", opened, seal: bearer };
 }
 
 function accepted(a: Accepts, caller: Caller): boolean {

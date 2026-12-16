@@ -92,9 +92,9 @@ Another open branch changes the same file. Nothing was refused; talk to its auth
 request before reviewers find out at merge.
 [Who else is changing these files](pull-requests.md#overlaps-who-else-is-changing-these-files)
 
-### `remote: githost: storage <used> of <included> (<pct>%) on the <plan> plan. …`
-On an instance with plans, the account is past 80% of its storage or CI minutes. Past the refusal
-point, pushes answer **`githost: <account>'s storage is <used> of the <included> the <plan> plan includes …, so pushes and uploads are refused.`**
+### `storage limit`
+On an instance with plans, the account is past the storage its plan allows, so pushes and uploads
+are refused. Its Billing page says how far.
 Delete what's no longer needed, or ask the account's owner to upgrade. Clones, fetches and the API keep
 working.
 

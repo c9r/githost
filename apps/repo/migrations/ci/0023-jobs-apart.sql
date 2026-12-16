@@ -1,4 +1,4 @@
--- The ci aspect, version 22: each job in a container of its own, and the Repo deciding which go next
+-- The ci aspect, version 23: each job in a container of its own, and the Repo deciding which go next
 -- (ci-step-ops.ts, ci-pump-ops.ts). It planned nothing before: a dispatch's runner did.
 
 -- What an unfinished run goes on with, from when it's registered until its last job is over: its

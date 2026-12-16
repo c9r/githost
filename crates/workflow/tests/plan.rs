@@ -79,6 +79,8 @@ fn starts_the_workflows_an_event_starts_and_shows_the_broken_ones() {
     let out = start_with(&files, push(), json!({"commit": {"message": "Fix it\n\nbody"}}));
     let seen: Vec<_> = out.runs.iter().map(|r| (r.path.as_str(), r.name.as_str(), r.error.is_some())).collect();
     assert_eq!(seen, [("a.yml", "A", false), ("c.yml", "c.yml", true)]);
+    let others: Vec<_> = out.others.iter().map(|o| (o.path.as_str(), o.name.as_str())).collect();
+    assert_eq!(others, [("b.yml", "b.yml")]);
     assert_eq!(out.runs[0].title.as_deref(), Some("Fix it"));
     assert_eq!(out.runs[0].github["event"]["head_commit"]["message"], "Fix it\n\nbody");
     assert_eq!(out.runs[0].github["event"]["repository"]["full_name"], "acme/app");
@@ -106,7 +108,8 @@ fn asks_for_the_changed_files_only_when_they_decide() {
     // Its branches rule it out already.
     let mut e = push();
     e["ref"] = json!("refs/heads/topic");
-    assert_eq!(start_with(&[("a.yml", docs)], e, json!({})), StartOut::default());
+    let out = start_with(&[("a.yml", docs)], e, json!({}));
+    assert!(!out.needs_changed && out.runs.is_empty());
 }
 
 #[test]

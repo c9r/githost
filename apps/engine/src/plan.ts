@@ -92,6 +92,8 @@ interface PlanRun {
 interface PlanStarted {
   readonly needsChanged: boolean;
   readonly runs: readonly PlanRun[];
+  /** The workflows the event doesn't start: one that only runs by hand is listed all the same. */
+  readonly others: readonly { readonly path: string; readonly name: string }[];
 }
 
 /** A run's job as it stands. */

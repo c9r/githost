@@ -86,7 +86,13 @@ function start(i: Plan.Start): Plan.Started {
       },
     ];
   });
-  return { needsChanged: false, runs };
+  const others = i.files
+    .filter((f) => !runs.some((r) => r.path === f.path))
+    .map((f) => ({
+      path: f.path,
+      name: (JSON.parse(f.content) as FakeWorkflow).name ?? f.path,
+    }));
+  return { needsChanged: false, runs, others };
 }
 
 function step(i: Plan.Step): Plan.Stepped {
@@ -102,7 +108,9 @@ function step(i: Plan.Step): Plan.Stepped {
     cancel: [] as string[],
   };
   const result = (j: Plan.JobNow) =>
-    j.conclusion === "failure" && j.continues ? "success" : j.conclusion;
+    j.conclusion === "failure" && j.continues === true
+      ? "success"
+      : j.conclusion;
   const sibling = (j: Plan.JobNow) =>
     j.strategy["fail-fast"] === true &&
     jobs.some(

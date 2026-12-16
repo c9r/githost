@@ -35,6 +35,8 @@ export const AGENT_SEAL = "v2.seal.builder-1";
 export const AGENT_SESSION = mint("s", BUILDER_ID);
 /** A session past its rate limit (a104's Account verifies it with no seal): every page is 429. */
 export const LIMITED_SESSION = mint("s", 104);
+/** ada's session too, but one a token opened: it makes no token and links no sign-in method. */
+export const TOKEN_SESSION = mint("s", 101);
 /** ada's personal token: the stand-in opens SESSION for it at POST /sessions. */
 export const TOKEN = mint("p", 101);
 
@@ -255,9 +257,6 @@ function sessions(): Record<
           uncached: 50_000,
           cached: 120_000,
           output: 3_100,
-          cacheCreation: 8_000,
-          cacheCreation1h: 0,
-          cacheRead: 120_000,
         },
       ],
     },
@@ -363,6 +362,14 @@ export function mockAuth(signIn: Service.SignInInfo): WorkerOptions {
         VERIFIED_LIMITED: {
           type: "text",
           value: JSON.stringify({ ...verified(), seal: null, rate: null }),
+        },
+        TOKEN_SESSION: { type: "text", value: TOKEN_SESSION },
+        VERIFIED_BY_TOKEN: {
+          type: "text",
+          value: JSON.stringify({
+            ...verified(),
+            viewer: { siteAdmin: true, signedIn: false },
+          }),
         },
         VERIFIED_AGENT: {
           type: "text",

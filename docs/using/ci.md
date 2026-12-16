@@ -45,8 +45,10 @@ checks that never come.
 
 ## Read the results
 
-The repository's **Actions** tab lists runs. A run's page shows its jobs; a job's page, its steps
-and log, live while it runs. **Re-run failed jobs** keeps the passing jobs' results.
+The repository's **Actions** tab lists runs. A run's page shows its jobs and the artifacts
+they uploaded, each a ZIP to download. A job's page shows its steps and log, live while it runs, and
+the summary it wrote to `$GITHUB_STEP_SUMMARY`. **Re-run failed jobs** keeps the passing jobs'
+results.
 
 ![A failed run](../shots/run-failed.webp)
 
@@ -66,6 +68,13 @@ curl -sH "$H" -X POST "$A/actions/runs/<run>/rerun-failed-jobs"
 ```
 
 Read only the failed job's log, not the whole run's.
+
+## Run it by hand
+
+A workflow with `workflow_dispatch` under `on:` has a **Run workflow** button: choose it on the
+**Actions** tab. The button asks for the branch or tag to run on, and for the workflow's `inputs`,
+as the workflow's file on the default branch lists them. It takes write access. From a script, use
+`gh workflow run` or the dispatch call above.
 
 ## Require a check
 
@@ -87,8 +96,10 @@ that agent. Branch protection can require it by name, unless the name is one git
 
 ## Secrets and forks
 
-Set secrets under GitHub's API (`gh secret set` works) or with
+Set secrets under **Settings › Secrets and variables**, with `gh secret set`, or with
 `PUT …/actions/secrets/<NAME>` `{"value": "…"}`. Nobody can read a value back, and logs mask it.
+Settings that aren't secret go beside them as variables. It takes write access; the **Actions** tab
+links there too.
 
 A pull request from a fork runs code its author controls, so its runs get no secrets and a
 read-only token, and when its author can't write to the repository, the runs wait until someone
@@ -411,7 +422,7 @@ The runner sets `GH_HOST` to this host. `gh` reads a host other than github.com'
 unless the step sets it itself or points `GH_HOST` elsewhere. A token given inside the script
 (`GH_TOKEN=… gh …`) isn't seen: put it in `env`.
 
-- It acts as the `github-actions` Bot on **this repository only**, with write access capped by
+- It acts as the `github-actions[bot]` Bot on **this repository only**, with write access capped by
   `permissions:` (the job's, else the workflow's). Without either it may read contents and
   metadata (GitHub's restricted default). `read-all` and `write-all` cover githost's scopes:
   `contents`, `issues`, `pull-requests`, `checks` (`statuses` grants it too: commit statuses
@@ -423,15 +434,24 @@ unless the step sets it itself or points `GH_HOST` elsewhere. A token given insi
   changes are already on the default branch is fine, and so is a new tag or branch at any commit
   that was already a branch's tip here.
 - A pull request from a fork gets it **read-only**, whatever `permissions:` asks (see [Secrets](#secrets)).
+- Within those permissions it opens, edits and labels issues and pull requests, comments, requests reviews,
+  makes releases and their assets, commits files, reports checks and statuses, and re-runs or
+  cancels runs, through `gh`, `/api/v3` or `/api/graphql`.
+- It is no account, so it does nothing that takes one: it gets GitHub's 403, "Resource not
+  accessible by integration", for approving or requesting changes on a pull request, deciding,
+  reacting, `GET /user`, notifications, and anything of an account's or organization's. Unlike
+  on GitHub, it can't merge a pull request either. A comment it left is any later job's of this
+  repository to edit.
+- A pull request a job opens is `github-actions[bot]`'s, so whoever set the job off may approve
+  it, though they wrote the change. Where a review must come from someone else, don't give
+  `pull-requests: write` to workflows that people or agents without that trust can run or edit.
 - It works only while the job runs: refused once the job completes, is cancelled, or a newer
   attempt starts, and after 24 hours in any case. It is masked in every log byte.
-- Its API calls are rate-limited per job: 1,000 an hour ([Rate limits](../api/rate-limits.md)). Past it, calls get GitHub's 403 with `X-RateLimit-Remaining: 0`
-  until the window resets.
 - Use it as `Authorization: Bearer <token>`, or with git over HTTP as Basic with any user name
   (`x-access-token`).
 - Its `/api/v3` and `/api/graphql` calls from workflow steps are rate limited **per job, 1,000 an
-  hour** (GitHub's GITHUB_TOKEN figure), with GitHub's `X-RateLimit-*` headers and a 403 past it
-  ([[Rate limits](../api/rate-limits.md#rate-limits)](../api/rate-limits.md#rate-limits)). Git with it is never limited, and neither are
+  hour** (GitHub's GITHUB_TOKEN figure; GraphQL's points count apart), with GitHub's
+  `X-RateLimit-*` headers and a 403 past it ([Rate limits](../api/rate-limits.md)). Git with it is never limited, and neither are
   the runner's own calls (`/api/runner/ci/*`).
 - Its ref updates are logged under `github-actions`, and like GitHub, what it pushes or
   opens **starts no workflow runs** (so a job can't trigger itself in a loop).
@@ -471,8 +491,8 @@ unless the step sets it itself or points `GH_HOST` elsewhere. A token given insi
 The repository's configuration variables (`/actions/variables`, as on GitHub) are the `vars`
 context: `${{ vars.NAME }}` anywhere expressions are, including `strategy.matrix`
 and `concurrency`. A run sees them as they were when it was dispatched (a re-run
-or an approval sees them as they are then). They're configuration, not secrets: readers can
-read them, logs don't mask them, and pull requests from forks get them too. A variable that
+or an approval sees them as they are then). They're configuration, not secrets: anyone with a role in the
+repository, or an agent of its owner, can read them, logs don't mask them, and pull requests from forks get them too. A variable that
 isn't set is `''`.
 
 ### Secrets and logs
