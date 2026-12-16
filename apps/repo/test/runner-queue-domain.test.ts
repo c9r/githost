@@ -1103,7 +1103,12 @@ describe("a container runner", () => {
       ...firstJob("c-1"),
       spec: {
         kind: "stop",
-        agent: { login: "ann", name: "ann", email: "ann@x.test" },
+        agent: {
+          login: "ann",
+          name: "ann",
+          email: "ann@x.test",
+          budget: false,
+        },
         session: "c-1",
       },
     });
@@ -1121,7 +1126,12 @@ describe("a container runner", () => {
       ...firstJob("c-1"),
       spec: {
         kind: "stop",
-        agent: { login: "ann", name: "ann", email: "ann@x.test" },
+        agent: {
+          login: "ann",
+          name: "ann",
+          email: "ann@x.test",
+          budget: false,
+        },
         session: "c-1",
       },
     });
@@ -1152,7 +1162,12 @@ describe("a container runner", () => {
       ...firstJob("c-1"),
       spec: {
         kind: "stop",
-        agent: { login: "ann", name: "ann", email: "ann@x.test" },
+        agent: {
+          login: "ann",
+          name: "ann",
+          email: "ann@x.test",
+          budget: false,
+        },
         session: "c-1",
       },
     });
