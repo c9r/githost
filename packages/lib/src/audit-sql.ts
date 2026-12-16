@@ -152,6 +152,29 @@ function selectAuditAfter(
     }));
 }
 
+/**
+ * The latest entry of `what` on `on` that took something away (its `after` is null), this object's own: by the
+ * index on `on`, newest first, so it reads that thing's entries back only as far as the last one.
+ */
+function selectLastEnded(
+  sql: SqlStorage,
+  on: Audit.On,
+  what: Audit.What,
+): Audit.Entry | undefined {
+  const row = sql
+    .exec<{ readonly entry: string }>(
+      "SELECT entry FROM audit_log WHERE json_extract(entry, '$.on.kind') = ? " +
+        "AND json_extract(entry, '$.on.id') = ? AND origin IS NULL " +
+        "AND json_extract(entry, '$.what') = ? AND json_type(entry, '$.after') = 'null' " +
+        "ORDER BY seq DESC LIMIT 1",
+      on.kind,
+      on.id,
+      what,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : (JSON.parse(row.entry) as Audit.Entry);
+}
+
 /** Copies one call carries, at most. */
 const MAX_COPIES = 100;
 
@@ -262,6 +285,7 @@ export {
   noteAuditName as noteName,
   removeAuditNames as removeNames,
   selectAuditAfter as selectAfter,
+  selectLastEnded as lastEnded,
   selectAuditOut as selectOut,
   ackAuditOut as ackOut,
   auditDrained as drained,

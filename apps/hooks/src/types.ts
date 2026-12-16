@@ -183,7 +183,7 @@ export interface EngineHooks {
   githost?: EngineGithost | undefined;
 }
 
-// ---- what a hook sees (docs/using/hooks.md) ----
+// ---- what a hook sees (docs/using/mods.md) ----
 
 export interface HookChange {
   path: string;

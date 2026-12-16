@@ -110,6 +110,24 @@ const KEYS_ROUTES: readonly Route[] = [
   {
     aspect: "keys",
     method: "PUT",
+    path: "/keys/:number(\\d+)/workflows",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary:
+      "Let the repository's workflows use the key: a trusted plan's CI job, from its next start. Keys.WorkflowsBody; Keys.View.",
+  },
+  {
+    aspect: "keys",
+    method: "DELETE",
+    path: "/keys/:number(\\d+)/workflows",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary:
+      "Take it away from workflows: a running job's next use fails, and no job starts with it. 204; 404 when it wasn't given.",
+  },
+  {
+    aspect: "keys",
+    method: "PUT",
     path: "/keys/:number(\\d+)/users/:agentId(\\d+)",
     accepts: [MANAGE],
     subrequests: 3,
@@ -159,7 +177,7 @@ const KEYS_ROUTES: readonly Route[] = [
     accepts: [MANAGE],
     subrequests: 0,
     summary:
-      "As Repo's ci/pump starts a trusted plan's job: Keys.JobBody. Keys.JobAnswer: the saved keys its workflow names, less any a workflow secret of that name shadows (named in `shadowed`), at most 32. The job may use them until endsAt or DELETE. Repeating it is the same.",
+      "As Repo's ci/pump starts a trusted plan's job: Keys.JobBody. Keys.JobAnswer: the keys given to workflows that its workflow names, less any a workflow secret of that name shadows (named in `shadowed`), at most 32. The job may use them until endsAt or DELETE. Repeating it is the same.",
   },
   {
     aspect: "keys",
@@ -253,6 +271,24 @@ const REPO_KEYS_ROUTES: readonly Route[] = [
   {
     aspect: "keys",
     method: "PUT",
+    path: "/keys/:number(\\d+)/workflows",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "Let the repository's workflows use a key (secrets:write, a person who chose to): {until?}. Keys.View.",
+  },
+  {
+    aspect: "keys",
+    method: "DELETE",
+    path: "/keys/:number(\\d+)/workflows",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "Take a key away from the repository's workflows (secrets:write). 204.",
+  },
+  {
+    aspect: "keys",
+    method: "PUT",
     path: "/keys/:number(\\d+)/users/:agentId(\\d+)",
     accepts: [principal],
     subrequests: 2,
@@ -309,6 +345,24 @@ const REPO_KEYS_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 3,
     summary: "Remove a key by its name (secrets:write). 204.",
+  },
+  {
+    aspect: "keys",
+    method: "PUT",
+    path: "/keys/named/:name/workflows",
+    accepts: [principal],
+    subrequests: 3,
+    summary:
+      "Let the repository's workflows use a key, by its name (secrets:write, a person who chose to): {until?}. Keys.View.",
+  },
+  {
+    aspect: "keys",
+    method: "DELETE",
+    path: "/keys/named/:name/workflows",
+    accepts: [principal],
+    subrequests: 3,
+    summary:
+      "Take a key away from the repository's workflows, by its name (secrets:write). 204.",
   },
   {
     aspect: "keys",

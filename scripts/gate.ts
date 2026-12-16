@@ -223,13 +223,13 @@ const SUITES: Suite[] = [
     after: "unit",
     env: () => ({ GITHOST_BIN_CACHE: "off" }),
   },
-  // `pnpm selfhost --dry-run` (tests/selfhost/run.ts): provisioning against a recording stand-in
-  // for wrangler, and `wrangler deploy --dry-run` on the configs it generates. It deploys the web UI
-  // from apps/web's Build Output, which unit's astro build rewrites: after unit.
+  // `pnpm selfhost` short of an account (tests/selfhost/run.ts): its refusals before the first `cf`
+  // call, its modules' unit tests, and the images' tags. It needs nothing built, so it starts
+  // beside the build rather than after unit, as the old dry run (which built the web UI) had to.
   {
     name: "selfhost",
     cmd: [node, "tests/selfhost/run.ts", "--no-build"],
-    after: "unit",
+    build: false,
   },
 ];
 

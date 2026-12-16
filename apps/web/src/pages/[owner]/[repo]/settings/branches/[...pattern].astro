@@ -34,7 +34,7 @@ const page = await repoPage(Astro, handle);
 if (page instanceof Response) return page;
 const repo = page.detail;
 const name = repo.name;
-if (!viewerCan(repo, "settings:write")) return Astro.rewrite("/404");
+if (!viewerCan(repo, "rules:admin")) return Astro.rewrite("/404");
 const here = rulePath(name, pattern);
 const withQ = (q: Record<string, string>) => `${here}?${new URLSearchParams(q)}`;
 
@@ -120,7 +120,7 @@ const unused = jobs.filter((j) => !rows.some((r) => r.context === j));
             <select id="lands" name="lands" aria-describedby="lands-hint">
               {LANDS.map((l) => <option value={l.key} selected={l.key === String(lands)}>{l.label}</option>)}
             </select>
-            <span class="hint" id="lands-hint">Authors can't approve their own pull requests, so if you work here alone, choose no approval needed. Required checks hold pull requests, not pushes.</span>
+            <span class="hint" id="lands-hint">Authors can't approve their own pull requests, so if you work here alone, choose no approval needed. Required checks hold pull requests, not pushes. githost still commits questions and issue files to the folders <code>.githost/</code> names.</span>
           </div>
         </div>
         <div class="set-foot">

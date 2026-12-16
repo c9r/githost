@@ -6,6 +6,7 @@
 // users, each in one directory read.
 
 import { repoAndLogins, type DirectoryRepo } from "@githost/directory/read";
+import { decisionSlug } from "@githost/lib/record-page";
 import { simpleUser, type Account } from "@githost/github-shapes/users";
 import { iso } from "@githost/github-shapes/time";
 import * as DecisionsClient from "@githost/repo/decisions-client";
@@ -399,7 +400,12 @@ export async function userDecisions(deps: Deps, q: URLSearchParams) {
         ...d.card,
         repo: full,
         path: d.path,
-        page: deps.origin + "/" + seg(full) + "/decisions/" + seg(d.path),
+        page:
+          deps.origin +
+          "/" +
+          seg(full) +
+          "/decisions/" +
+          seg(decisionSlug(d.path)),
       },
     ];
   });

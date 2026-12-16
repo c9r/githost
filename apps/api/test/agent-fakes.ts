@@ -60,6 +60,20 @@ function agentAccount(s: Sent): Answer | undefined {
         next: 9,
       },
     };
+  if (path === "/budget" && s.method === "PUT")
+    return {
+      status: 200,
+      body:
+        Reflect.get(Object(s.body), "was") === 5_000_000
+          ? {
+              set: true,
+              state: { ...BUDGET_STATE, budget: 3_000_000 },
+              floor: false,
+              back: 500_000,
+              resumed: false,
+            }
+          : { set: false, state: BUDGET_STATE },
+    };
   if (path === "/budget/fund")
     return { status: 200, body: { state: BUDGET_STATE, resumed: true } };
   if (path === "/stop" && s.method === "PUT")
@@ -80,10 +94,19 @@ function agentAccount(s: Sent): Answer | undefined {
   return undefined;
 }
 
-/** The Inbox's POST /messages. */
+/** The Inbox's POST /messages, and GET /messages/:id for whether it was read. */
 function messageInbox(s: Sent): Answer | undefined {
   if (s.path === "/messages" && s.method === "POST")
     return { status: 201, body: { messageId: "m-1" } };
+  if (s.path === "/messages/0a1b" && s.method === "GET")
+    return {
+      status: 200,
+      body: {
+        messageId: "0a1b",
+        sentAt: Date.UTC(2026, 11, 16, 6),
+        readAt: null,
+      },
+    };
   return undefined;
 }
 

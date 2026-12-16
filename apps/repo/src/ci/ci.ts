@@ -123,6 +123,17 @@ interface CheckRef extends Repo.Ref {
   readonly checkId: number;
 }
 
+/**
+ * What a queued job waits for: the `jobs` it needs, its (or its run's) concurrency `group`, a `place`
+ * among the jobs its owner's account may run at once, or the `start` of its machine, which githost has
+ * asked for and asks for again: `tries` failed so far, the last of them saying `error`.
+ */
+interface CiWait {
+  readonly for: "jobs" | "group" | "place" | "start";
+  readonly tries: number;
+  readonly error: string | null;
+}
+
 interface CheckVal extends CheckRef, Repo.Versioned {
   readonly kind: "job" | "check";
   readonly runId: number | null;
@@ -155,6 +166,8 @@ interface CheckVal extends CheckRef, Repo.Versioned {
   readonly workflowName: string | null;
   readonly runEvent: string | null;
   readonly summaryBytes: number | null;
+  /** What a queued job waits for; null once it runs, and for a check run. */
+  readonly waitsFor: CiWait | null;
   readonly createdAt: Repo.Millis;
   readonly updatedAt: Repo.Millis;
 }
@@ -227,7 +240,7 @@ interface ArtifactVal extends Repo.Ref {
   readonly headBranch: string | null;
 }
 
-/** POST /ci/dispatches/:id/jobs/:jobId/artifacts's body: GitHub's upload-artifact inputs. */
+/** POST /ci/running/:jobId/artifacts's body: GitHub's upload-artifact inputs. */
 interface ArtifactStart {
   readonly name: string;
   readonly bytes: number;
@@ -403,17 +416,17 @@ interface CiJobReport {
   readonly steps?: readonly CiStep[] | undefined;
   /** Annotations its workflow commands made since the last report, at most 50 a report. */
   readonly annotations?: readonly AnnotationWrite[] | undefined;
+  /** Its `outputs:`, in the report that ends it, for the jobs that need it. */
+  readonly outputs?: { readonly [name: string]: string } | undefined;
 }
 
-/** What the runner hears back: stop, or carry on with the job's own claims while it runs. */
+/** What the runner hears back: stop, or carry on. */
 interface CiJobAnswer {
   readonly cancel: boolean;
-  /** The job's claims, while it's in progress and not cancelled. */
-  readonly token?: string | undefined;
 }
 
 /**
- * What the runner gets to upload a job's log (POST /ci/dispatches/:id/jobs/:jobId/log): a `log` grant
+ * What the runner gets to upload a job's log (POST /ci/running/:jobId/log): a `log` grant
  * that writes only `key` (`ci/<repo>/logs/<job id>`), for about ten minutes, and the most bytes the
  * engine stores. RepoService's log upload (ci-service.ts) hands it to EngineService's /logs/put with the bytes.
  */
@@ -562,11 +575,6 @@ interface CiRerun {
   readonly dispatchId: string;
 }
 
-/** Where a run or job stands in its `concurrency:` group: go, ask again later, or stop (ended already). */
-interface CiConcurrencyAnswer {
-  readonly state: "running" | "pending" | "cancelled";
-}
-
 /** POST /ci/workflows/dispatches' body: the workflow (id, file name or path), the ref, the inputs. */
 interface CiWorkflowDispatchAsk {
   readonly workflow: string;
@@ -589,8 +597,8 @@ interface CiWorkflowDispatched {
 }
 
 export type {
+  CiWait as Wait,
   WorkflowState,
-  CiConcurrencyAnswer as ConcurrencyAnswer,
   CiWorkflowDispatchAsk as WorkflowDispatchAsk,
   CiWorkflowDispatched as WorkflowDispatched,
   CiWorkflowEnable as WorkflowEnable,

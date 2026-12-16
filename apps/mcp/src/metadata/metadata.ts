@@ -16,9 +16,15 @@ function configured(value: string, fallback: string): string {
   return v === "" ? fallback : v;
 }
 
-/** mcp's own origin: MCP_ORIGIN, or the request's. */
+/**
+ * mcp's origin for this request: MCP_ORIGIN, or the request's. mcp also answers at mcp.<host>, its
+ * first address, which enrolled agents and connectors still use: there it's that origin, so each
+ * address's metadata and 401 name it, and a client never follows a redirect across hosts (which
+ * drops its Authorization header).
+ */
 function mcpOrigin(env: OriginEnv, url: URL): string {
-  return configured(env.MCP_ORIGIN, url.origin);
+  const own = configured(env.MCP_ORIGIN, url.origin);
+  return url.host === "mcp." + new URL(own).host ? url.origin : own;
 }
 
 /** The public origin (the apex): PUBLIC_ORIGIN, or the request's. */

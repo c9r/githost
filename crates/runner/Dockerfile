@@ -1,5 +1,5 @@
-# The CI runner's Container image (production): one instance per dispatch, started by the
-# gateway's Runner Durable Object (apps/gateway/src/ci/). Built from the repository root.
+# The image a job runs in: one Container each, its own, started by the engine's JobDomain
+# (apps/engine/src/job-domain.ts). Built from the repository root.
 # crates/runner/tests/image.sh builds it and runs real workflows in it.
 FROM rust:1.98-slim-bookworm AS build
 # How many compilers at once (all the machine's, unless told).
@@ -22,22 +22,19 @@ RUN apk add --no-cache patchelf && mkdir /node \
 FROM ubuntu:24.04
 # What jobs commonly expect on a runner: git (the checkout builtin leaves a .git jobs can use),
 # curl, jq, Python, a compiler toolchain's basics, the archivers setup actions unpack with, Node and
-# gh (both below). bubblewrap sandboxes each job; the runner probes it at start. Where the Container
-# doesn't allow it (no user namespaces), the container is the boundary
-# (GITHOST_RUNNER_ISOLATION=container, below; docs/using/ci.md, Isolation): the runner, which starts
-# as root for this, runs each job as a user of its own. GITHOST_RUNNER_ALLOW_UNISOLATED is never set here.
+# gh (both below). No sandbox: the Container is the job's alone (docs/using/ci.md, Isolation).
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       bash git git-lfs openssh-client ca-certificates curl wget gnupg jq \
       build-essential pkg-config libssl-dev python3 python3-dev python3-pip python3-venv \
-      zip unzip xz-utils zstd bzip2 file rsync procps lsb-release tzdata bubblewrap sudo \
+      zip unzip xz-utils zstd bzip2 file rsync procps lsb-release tzdata sudo \
       docker.io docker-buildx docker-compose-v2 \
  && mkdir -p /data && chmod 0711 /data
 # Node runs JavaScript actions, and is the job's own until a setup action installs another. 24 is
 # what GitHub's runners run them with.
 COPY --from=node /usr/local/bin/ /usr/local/bin/
 COPY --from=node /usr/local/lib/node_modules/ /usr/local/lib/node_modules/
-# Docker, above, is for a job whose container is its own: services, container: and Docker actions
+# Docker, above, is for services, container: and Docker actions, and for steps that use it themselves
 # (dockerd.rs starts it when it's first used).
 COPY --from=node-musl /node/ /opt/githost/node-musl/
 # Rust's own installer, under each name it answers to. Jobs bring their toolchain, as their project
@@ -52,15 +49,12 @@ RUN apt-get update \
       libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 \
       libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 xvfb \
       fonts-liberation fonts-noto-color-emoji fonts-wqy-zenhei
-# Who a job is in a container of its own (GITHOST_RUNNER_ISOLATION=job): GitHub's `runner`, with its id,
-# who may sudo without a password, and where setup actions put tools. The package lists stay, because
-# workflows install packages without updating them first. /home/runner is the runner's to make
-# (exec.rs, RUNNER_HOME). A job that shares its container can't sudo, and is told so.
+# Who a job is: GitHub's `runner`, with its id, who may sudo without a password, and where setup
+# actions put tools. The package lists stay, because workflows install packages without updating them
+# first. /home/runner is the runner's to make (exec.rs, RUNNER_HOME).
 RUN useradd --uid 1001 --user-group --no-create-home --home-dir /home/runner --shell /bin/bash runner \
  && echo 'runner ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/runner && chmod 0440 /etc/sudoers.d/runner \
- && install -d -o runner -g runner /opt/hostedtoolcache \
- && printf '%s\n' '#!/bin/sh' '[ "$(id -un 2>/dev/null)" = runner ] && exec /usr/bin/sudo "$@"' 'echo "sudo: this job shares its container, so it cannot become root, and this command did not run: $*" >&2' 'exit 1' > /usr/local/bin/sudo \
- && chmod 0755 /usr/local/bin/sudo
+ && install -d -o runner -g runner /opt/hostedtoolcache
 # GitHub's CLI, as on GitHub's runners: the version and checksums tests/gh/fetch-gh.ts pins, which is
 # the one the host is tested against. Move both together.
 RUN set -eu; v=2.107.0; arch="$(dpkg --print-architecture)"; \
@@ -74,13 +68,13 @@ RUN set -eu; v=2.107.0; arch="$(dpkg --print-architecture)"; \
     tar -xzf /tmp/gh.tar.gz -C /usr/local --strip-components=1 "gh_${v}_linux_$arch/bin/gh"; \
     rm /tmp/gh.tar.gz; gh --version
 COPY --from=build /src/target/release/githost-runner /usr/local/bin/githost-runner
+# Trusts the certificate of githost's key door when a job uses a saved key (crates/githostd/trust-intercept.sh).
+COPY --chmod=0755 crates/githostd/trust-intercept.sh /usr/local/bin/githost-trust-intercept
 EXPOSE 8080
-ENV GITHOST_RUNNER_ISOLATION=container
-# GITHOST_RUNNER_SECRET (the runner's own door) comes from the Runner Durable Object (container
-# start env), derived for this one dispatch; never the gateway's INTERNAL_SECRET: each dispatch
-# carries its own token. Egress is only to the gateway; the dispatch's objects and job workspaces
-# live on /data while they run.
+ENV GITHOST_RUNNER_ISOLATION=job
+# GITHOST_RUNNER_SECRET, which the runner's own door takes, comes with the start (runner-start.ts),
+# made for this one job. The credential its reports need is added on their way out, so it's never in here.
 ENV GITHOST_GATEWAY=http://gateway.internal
 # Which of GitHub's images this stands for; some setup actions pick their downloads by it.
 ENV ImageOS=ubuntu24
-ENTRYPOINT ["/usr/local/bin/githost-runner", "--listen", "0.0.0.0:8080", "--data", "/data", "--gateway", "http://gateway.internal"]
+ENTRYPOINT ["/usr/local/bin/githost-trust-intercept", "/usr/local/bin/githost-runner", "--listen", "0.0.0.0:8080", "--data", "/data", "--gateway", "http://gateway.internal"]

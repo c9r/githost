@@ -7,10 +7,13 @@ import type {
 } from "@cloudflare/workers-types";
 import type { ContainerDomain } from "./container-domain.ts";
 import type { EngineDomain } from "./engine-domain.ts";
+import type { JobDomain } from "./job-domain.ts";
 import type { RunnerDomain } from "./runner-domain.ts";
 
 interface EngineEnv {
   readonly EngineDomain: DurableObjectNamespace<EngineDomain>;
+  readonly JobDomain: DurableObjectNamespace<JobDomain>;
+  /** Retired (runner-domain.ts); nothing here calls it. */
   readonly RunnerDomain: DurableObjectNamespace<RunnerDomain>;
   readonly ContainerDomain: DurableObjectNamespace<ContainerDomain>;
   /** Agents' home folders, saved from their containers: `<runner id>/<name>` (agent-egress.ts). */
@@ -38,7 +41,7 @@ interface EngineEnv {
    * (runner-start.ts); "": no runner.
    */
   readonly RUNNER_SECRET: string;
-  /** The instance's public origin: where RunnerEgress sends a runner's calls, and what jobs are told. */
+  /** The instance's public origin: where JobEgress sends a job's own calls. */
   readonly RUNNER_GATEWAY: string;
   /**
    * What opens the Claude keys people give githost, `[{kid, privateJwk}]`: this Worker's alone, used for

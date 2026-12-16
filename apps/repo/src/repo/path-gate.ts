@@ -12,10 +12,39 @@ interface PathScope {
   readonly paths: readonly string[];
   /** `paths` are the ones the caller may not change, and it may change every other. */
   readonly except?: boolean;
+  /**
+   * Set when a permission would lift this limit (a token's or grant's `workflows: write`): the
+   * refusal names it, says who can give it, and carries `accepted` for GitHub's header.
+   */
+  readonly needs?: PathNeeds;
 }
 
-/** A repository's hooks: an ordinary file to everyone but a CI job (JOB_SCOPE). */
+/** The permission a limit stands for, and what to do about it. */
+interface PathNeeds {
+  /** GitHub's X-Accepted-GitHub-Permissions value: `workflows=write`. */
+  readonly accepted: string;
+  /** The permission in words: `workflows: write`. */
+  readonly permission: string;
+  /** Who can give it: `create a token with workflows: write`. */
+  readonly hint: string;
+  /** Which refusal it is: a token's (`token_limit`) or an agent grant's (`agent_grant`). */
+  readonly code: "token_limit" | "agent_grant";
+}
+
+/** A repository's hooks, which judge its pushes. */
 const HOOKS_PATH = ".githost/register.ts";
+
+/**
+ * What runs with a repository's secrets: workflows, in GitHub's folder and ours, and the hooks.
+ * Changing one takes `workflows: write` on a fine-grained token or an agent's grant (GitHub's rule
+ * for workflows; ours for the hooks), and a CI job's token can't at all. A person's role and a full
+ * credential are unchanged.
+ */
+const WORKFLOW_PATHS: readonly string[] = [
+  ".github/workflows/",
+  ".githost/workflows/",
+  HOOKS_PATH,
+];
 
 /**
  * A job's limit: as GitHub's GITHUB_TOKEN, it can't create or change a workflow, whatever its
@@ -24,9 +53,49 @@ const HOOKS_PATH = ".githost/register.ts";
  */
 const JOB_SCOPE: PathScope = {
   source: "a workflow's GITHUB_TOKEN",
-  paths: [".github/workflows/", HOOKS_PATH],
+  paths: WORKFLOW_PATHS,
   except: true,
 };
+
+/** The limit on a token or an agent grant without `workflows: write` (`source` names which). */
+/**
+ * A repository's own settings in a file: `.githost/config` switches on and off the built-in rules
+ * that judge pushes, so it's policy, as a ruleset is on GitHub. Changing it takes
+ * `administration: write` on a token or an agent's grant.
+ */
+const CONFIG_PATH = ".githost/config";
+
+/** The permissions a narrowed credential needs to change some paths, and those paths. */
+type HeldBy = "workflows" | "administration";
+const HELD_PATHS: Readonly<Record<HeldBy, readonly string[]>> = {
+  workflows: WORKFLOW_PATHS,
+  administration: [CONFIG_PATH],
+};
+
+/**
+ * The limit on a token (`by` "token") or an agent's grant ("grant") without `permission: write`:
+ * it may change everything but that permission's paths. `source` names whose limit it is.
+ */
+function heldScope(
+  permission: HeldBy,
+  source: string,
+  by: "token" | "grant",
+): PathScope {
+  return {
+    source,
+    paths: HELD_PATHS[permission],
+    except: true,
+    needs: {
+      accepted: permission + "=write",
+      permission: permission + ": write",
+      hint:
+        by === "token"
+          ? `create a token with ${permission}: write`
+          : `the agent's creator can give its grant ${permission}: write`,
+      code: by === "token" ? "token_limit" : "agent_grant",
+    },
+  };
+}
 
 /** The limits as the engine takes them (pathgrant.rs Spec), or null without any. */
 function engineScopes(
@@ -53,6 +122,9 @@ interface PathRefusal {
   /** The first path outside, or null when the change couldn't be read whole. */
   readonly path: string | null;
   readonly source: string;
+  /** The refusal's code, and GitHub's header value, when a permission would lift the limit. */
+  readonly code?: PathNeeds["code"];
+  readonly accepted?: string;
 }
 
 type PathAnswer = { readonly ok: true } | PathRefusal;
@@ -75,21 +147,52 @@ function pathsAllowed(
           ok: false,
           status: 403,
           reason:
-            sc.except === true
-              ? `${sc.source} can't create or change ${sc.paths.join(" or ")}; this changes ${p}`
-              : `${sc.source} allows writing ${sc.paths.join(", ")} only; this changes ${p}`,
+            sc.needs !== undefined
+              ? `${sc.source} lacks ${sc.needs.permission}, which changing ${p} takes (${sc.needs.hint})`
+              : sc.except === true
+                ? `${sc.source} can't create or change ${sc.paths.join(" or ")}; this changes ${p}`
+                : `${sc.source} allows writing ${sc.paths.join(", ")} only; this changes ${p}`,
           path: p,
           source: sc.source,
+          ...needsOf(sc),
         };
-  if (!complete)
+  if (!complete) {
+    // Unread paths may be any: the limits a permission would lift say what would.
+    const lifted = scopes.filter((sc) => sc.needs !== undefined);
+    const lead = lifted[0];
+    const hints = [...new Set(lifted.map((sc) => sc.needs?.hint ?? ""))].join(
+      "; ",
+    );
     return {
       ok: false,
       status: 403,
-      reason: `this change is larger than githost checks against ${first.source} at once; make it smaller`,
+      reason:
+        lead !== undefined && scopes.every((sc) => sc.except === true)
+          ? `this change is larger than githost checks at once, so it can't tell whether it changes ${[...new Set(lifted.flatMap((sc) => sc.paths))].join(" or ")}, which ${lead.source} may not (${hints}, or make it smaller)`
+          : `this change is larger than githost checks against ${first.source} at once; make it smaller`,
       path: null,
       source: first.source,
+      ...(lead === undefined
+        ? {}
+        : {
+            ...needsOf(lead),
+            accepted: [
+              ...new Set(lifted.map((sc) => sc.needs?.accepted ?? "")),
+            ].join(","),
+          }),
     };
+  }
   return { ok: true };
+}
+
+/** A refusal's code and header value from a limit a permission would lift. */
+function needsOf(sc: PathScope): {
+  code?: PathNeeds["code"];
+  accepted?: string;
+} {
+  return sc.needs === undefined
+    ? {}
+    : { code: sc.needs.code, accepted: sc.needs.accepted };
 }
 
 /** A caller's path check for a write: its changed paths against every limit on what it may change. */
@@ -109,5 +212,14 @@ function pathGate(scopes: readonly PathScope[]): PathGate {
   };
 }
 
-export type { PathScope, PathRefusal, PathAnswer, PathGate };
-export { HOOKS_PATH, JOB_SCOPE, engineScopes, pathsAllowed, pathGate };
+export type { HeldBy, PathNeeds, PathScope, PathRefusal, PathAnswer, PathGate };
+export {
+  CONFIG_PATH,
+  HOOKS_PATH,
+  JOB_SCOPE,
+  WORKFLOW_PATHS,
+  engineScopes,
+  pathsAllowed,
+  heldScope,
+  pathGate,
+};

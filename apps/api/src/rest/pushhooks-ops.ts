@@ -1,4 +1,4 @@
-// Push hooks' read (docs/using/hooks.md), as @githost/rest/pushhooks shapes it, on the caller's
+// Push hooks' read (docs/using/mods.md), as @githost/rest/pushhooks shapes it, on the caller's
 // seal. The Repo object decides who may read (contents:read) and checks the page.
 //
 // Subrequests: the caller (CALLER_CALLS), then rest listPushHooks' own (BOUNDS.listPushHooks, 2).

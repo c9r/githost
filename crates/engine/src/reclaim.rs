@@ -105,11 +105,10 @@ pub(crate) fn forget(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Valu
             Err(std::sync::TryLockError::WouldBlock) => continue,
         };
         let m = marker(cfg, repo, k);
-        if let Some(n) = name_of(&m) {
-            if crate::unmark(cfg, repo, &m, &n) {
+        if let Some(n) = name_of(&m)
+            && crate::unmark(cfg, repo, &m, &n) {
                 names.push(n);
             }
-        }
     }
     // A pack file another key's marker names stays (two keys can hold one pack's bytes).
     let held: HashSet<String> = std::fs::read_dir(cfg.data.join(repo).join("keys"))

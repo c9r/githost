@@ -180,6 +180,7 @@ async function getAdminAccount(
               grant.grant.expiresAt === null
                 ? null
                 : new Date(grant.grant.expiresAt).toISOString(),
+            make_repositories: grant.grant.makesRepos,
           },
     identities: [],
   });
@@ -298,6 +299,7 @@ async function patchRateLimit(
 
 export {
   accountAccess,
+  bodyOf,
   getAdminAccount,
   getAdminPlan,
   idOf,

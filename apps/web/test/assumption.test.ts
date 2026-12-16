@@ -1,4 +1,4 @@
-// The file a person's answer to an assumption is kept in (lib/repo/assumption.ts): one belief, one
+// The file a person's answer to an assumption is kept in (@githost/lib/assumption): one belief, one
 // path; the belief and the sentence read back as they were written.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -10,12 +10,12 @@ import {
   assumptionPath,
   beliefKey,
   beliefRefOf,
-} from "../src/lib/repo/assumption.ts";
+} from "@githost/lib/assumption";
 
 const ref = { agent: "Ines/Wren", status: 41, n: 2 };
 const BELIEF = "Nobody outside calls v1: I searched this repository only.";
 
-test("a belief's address reads back, and one that names none is refused", () => {
+void test("a belief's address reads back, and one that names none is refused", () => {
   const url = new URL(
     assumptionPath("ines/pulse", ref),
     "https://githost.test",
@@ -33,7 +33,7 @@ test("a belief's address reads back, and one that names none is refused", () => 
     assert.equal(beliefRefOf(new URLSearchParams(q)), undefined, q);
 });
 
-test("the file goes in the project its issue is in, under a name only this belief has", () => {
+void test("the file goes in the project its issue is in, under a name only this belief has", () => {
   const name =
     "decisions/nobody-outside-calls-v1-i-searched-this-reposito-wren-41-2.md";
   assert.equal(answerPath(ref, BELIEF, undefined), name);
@@ -45,7 +45,7 @@ test("the file goes in the project its issue is in, under a name only this belie
   );
 });
 
-test("the sentence reads back as it was written, whatever it starts with", () => {
+void test("the sentence reads back as it was written, whatever it starts with", () => {
   for (const said of [
     "Our phone app does, on v1.",
     '"v1" is what the phone app calls: # included',
@@ -71,7 +71,7 @@ test("the sentence reads back as it was written, whatever it starts with", () =>
   assert.match(two, /\n# One --- # Two\n/);
 });
 
-test("an answer with no repository yet goes to the page that asks which", () => {
+void test("an answer with no repository yet goes to the page that asks which", () => {
   const asked = { agent: "ines/wren", status: 41, n: 2 };
   assert.equal(
     assumptionPath(null, asked),
