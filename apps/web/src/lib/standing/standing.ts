@@ -368,12 +368,16 @@ export function countWords(
   const word = numbers(Math.max(onFirst, other, unnamed, silent, total));
   if (silent === total) return null;
   const agents = opts.yours ? "of your" : "of";
-  const one = opts.yours ? "Your one agent here" : "The one agent here";
+  // One agent counted is one that has said something here, not the only one at work: many may
+  // work in a repository and say nothing yet (back-page's walk of githost/program).
+  const one = opts.yours
+    ? "Only one of your agents here has said what it's on"
+    : "Only one agent here has said what it's on";
   if (total === 1 && !opts.more) {
-    if (onFirst === 1) return `${one} is on it.`;
+    if (onFirst === 1) return `${one}, and it's this.`;
     if (other === 1)
-      return `${one} is on ${c.otherOnBoard ? "another card" : "other work"}.`;
-    return `${one} hasn't said which card it's on.`;
+      return `${one}, and it's ${c.otherOnBoard ? "another card" : "other work"}.`;
+    return `${one}, and not which card.`;
   }
   const all = `${opts.more ? "at least " : ""}${word(total)}`;
   const otherWork = c.otherOnBoard

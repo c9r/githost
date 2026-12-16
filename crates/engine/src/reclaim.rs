@@ -5,12 +5,13 @@
 //! blobs of a force-pushed or deleted branch stay in whatever pack holds them. Two endpoints, each
 //! one call from the Repo DO's alarm:
 //!
-//! - `POST /repos/<repo>/scan` `{packs, roots}` → `{packs: [{key, bytes, live, unreachable, duplicates}], reachable, missing}`:
+//! - `POST /repos/<repo>/scan` `{packs, roots, reach?}` → `{packs: [{key, bytes, live, unreachable, duplicates}], reachable, missing, reach?}`:
 //!   one reachability pass from the roots the Repo DO sends (repo.ts reclaimRoots), then per live
 //!   pack the bytes of its entries that are reachable and that no older pack holds (`live`), and
 //!   of those nothing reaches (`unreachable`); and how many of its entries an older pack holds
 //!   (`duplicates`, exact: it settles the Repo DO's may-overlap mark). An entry's size is read
-//!   from the index (the next entry's offset minus its own), so no object is inflated.
+//!   from the index (the next entry's offset minus its own), so no object is inflated. With
+//!   `reach`, the reachable set is stored in R2 under that key first (readable.rs), and named back.
 //! - `POST /repos/<repo>/rewrite` `{packs, pack, roots, key, extra, wait}` → 202 while it runs,
 //!   then `{key, objects, bytes, deduplicated, extras: [{key, objects, bytes}]}`: a job, collected
 //!   by key. The first call starts it on a thread of its own and answers 202 unless it ends within
@@ -60,6 +61,10 @@ struct ScanReq {
     roots: Vec<String>,
     #[serde(flatten)]
     split: Split,
+    /// Key to store the reachable set under (readable.rs), sorted ids: what a read by id may be
+    /// given from the packs listed now. Absent (a caller from before it): not stored.
+    #[serde(default)]
+    reach: Option<String>,
 }
 
 /// What a clone may be given, of a scan's or rewrite's roots and packs (program
@@ -284,10 +289,19 @@ fn reach_split(db: &gix::odb::Handle, roots: &[String], visible: Option<usize>) 
 
 pub(crate) fn scan(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
     let r: ScanReq = serde_json::from_slice(body)?;
+    if let Some(k) = &r.reach
+        && !crate::readable::valid_key(k, repo)
+    {
+        return Err("invalid scan request: its reach key".into());
+    }
     let t = std::time::Instant::now();
     let _using = ensure_packs(cfg, repo, &r.packs)?;
     let db = odb(cfg, repo)?;
     let Reach { all: reach, kept, missing } = reach_split(&db, &r.roots, r.split.visible)?;
+    // Before the counts: a scan whose set can't be stored fails, and is started again.
+    if let Some(k) = &r.reach {
+        crate::readable::store(cfg, repo, k, &reach)?;
+    }
     let packs = listed(cfg, repo, &r.packs, &r.split.hidden)?;
     let out: Vec<serde_json::Value> = (0..packs.len())
         .map(|i| {
@@ -301,7 +315,11 @@ pub(crate) fn scan(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value>
         })
         .collect();
     eprintln!("scan {repo}: {} packs, {} reachable objects ({} only kept), {missing} roots missing, in {:?}", packs.len(), reach.len(), kept.len(), t.elapsed());
-    Ok(serde_json::json!({"packs": out, "reachable": reach.len(), "missing": missing, "split": r.split.visible.is_some()}))
+    let mut v = serde_json::json!({"packs": out, "reachable": reach.len(), "missing": missing, "split": r.split.visible.is_some()});
+    if let Some(k) = &r.reach {
+        v["reach"] = serde_json::json!(k);
+    }
+    Ok(v)
 }
 
 /// A rewrite's job, kept beside its output key (`rewrites/` in the repository's data): what the
@@ -859,6 +877,57 @@ pub(crate) mod tests {
         let old = serde_json::json!({"packs": [k("old")], "pack": k("old"), "roots": [a, b], "key": k("whole"), "extra": k("y")});
         let out = answer(&cfg, repo, &old);
         assert_eq!((out["objects"].as_u64(), out.get("kept")), (Some(6), None), "{out}");
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// A scan stores its reachable set; a read by id is then given what it holds, or what a fresh
+    /// pack does, and anything else is answered as never pushed (readable.rs).
+    #[test]
+    fn a_read_by_id_is_given_what_the_scan_reached_or_a_fresh_pack_holds() {
+        let root = std::env::temp_dir().join(format!("scan-reach-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let (url, seen) = crate::upload_tests::gateway();
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        git(&src, &["init", "-q", "--bare"], "");
+        let blob = |s: &str| git(&src, &["hash-object", "-w", "--stdin"], s);
+        let kept = blob("kept\n");
+        let tree_a = git(&src, &["mktree"], &format!("100644 blob {kept}\tkept\n"));
+        let a = git(&src, &["commit-tree", &tree_a, "-m", "a"], "");
+        let other = blob("other\n");
+        let tree_b = git(&src, &["mktree"], &format!("100644 blob {other}\tother\n"));
+        let b = git(&src, &["commit-tree", &tree_b, "-p", &a, "-m", "b"], "");
+        let (repo, k) = ("r", |n: &str| format!("r/{n}.pack"));
+        pack(&cfg, repo, &src, &k("old"), &[&a, &tree_a, &kept, &b, &tree_b, &other]);
+        let set = "r/1-s.reach".to_owned();
+        let body = serde_json::json!({"packs": [k("old")], "roots": [a], "reach": set});
+        let s = scan(&cfg, repo, &serde_json::to_vec(&body).unwrap()).unwrap();
+        assert_eq!(s["reach"], serde_json::json!(set), "{s}");
+        let put = seen.lock().unwrap().iter().find(|(m, p, _)| m == "PUT" && p.ends_with(&set)).map(|c| c.2.clone()).expect("the set went to R2");
+        assert_eq!(put.len(), 3 * 20, "a, its tree and its blob, 20 bytes each");
+        assert!(put.as_chunks::<20>().0.is_sorted(), "sorted, for the binary search");
+
+        let read = |oid: &str, readable: serde_json::Value| {
+            let body = serde_json::json!({"repo": repo, "packs": [k("old")], "oid": oid, "readable": readable});
+            match crate::code::handle(&cfg, "commit", &serde_json::to_vec(&body).unwrap(), None) {
+                crate::api::Out::Json(status, v) => (status, v["error"].as_str().unwrap_or("").to_owned()),
+                _ => (0, String::new()),
+            }
+        };
+        assert_eq!(read(&a, serde_json::json!({"reach": set, "ids": [a]})).0, 200, "what the scan reached");
+        let (status, error) = read(&b, serde_json::json!({"reach": set, "ids": [b]}));
+        assert_eq!((status, error), (404, crate::readable::absent(&b)), "what it didn't, as never pushed");
+        assert_eq!(read(&b, serde_json::json!({"reach": set, "fresh": [k("old")], "ids": [b]})).0, 200, "held by a fresh pack");
+        assert_eq!(read(&b, serde_json::json!({"fresh": [k("old")], "ids": [b]})).0, 200, "before any scan, the packs it counts");
+        assert_eq!(read(&b, serde_json::json!({"ids": [b]})).0, 404, "before any scan, nothing else");
+        assert_eq!(read(&b, serde_json::json!({"reach": set, "ids": []})).0, 200, "only the ids named are checked");
+        let elsewhere = read(&a, serde_json::json!({"reach": "q/1-s.reach", "ids": [a]}));
+        assert_eq!(elsewhere.0, 500, "another repository's set: {}", elsewhere.1);
+        for bad in [k("old"), "q/1-s.reach".to_owned(), "r/1-s.removed".to_owned()] {
+            let body = serde_json::json!({"packs": [k("old")], "roots": [a], "reach": bad});
+            assert!(scan(&cfg, repo, &serde_json::to_vec(&body).unwrap()).is_err(), "{bad}");
+        }
         std::fs::remove_dir_all(root).ok();
     }
 

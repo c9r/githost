@@ -422,6 +422,50 @@ describe("a start's pick", () => {
     ]);
   });
 
+  it("passes an image on to the container's queue, and refuses one for a computer", async () => {
+    await world();
+    const body = {
+      goal: null,
+      message: null,
+      role: null,
+      runner: null,
+      fresh: false,
+      resume: false,
+      image: "web",
+    };
+    await storeRunner("person", false);
+    const onComputer = await call(
+      "agent",
+      await seal("person"),
+      "POST",
+      "/session",
+      body,
+    );
+    expect(onComputer.status).toBe(422);
+    expect(field(onComputer.body, "type")).toBe("no-image");
+
+    const bad = await call("agent", await seal("person"), "POST", "/session", {
+      ...body,
+      image: "safari",
+    });
+    expect(bad.status).toBe(422);
+    expect(bad.text).toContain("web");
+
+    await give("person", "person");
+    const started = await call(
+      "agent",
+      await seal("person"),
+      "POST",
+      "/session",
+      body,
+    );
+    expect(started.status).toBe(201);
+    const runnerId = String(field(started.body, "runner"));
+    expect(await sentTo(env.RunnerQueueDomain, "r" + runnerId)).toMatchObject([
+      { body: { container: { runnerId, image: "web" } } },
+    ]);
+  });
+
   it("says what to do when there's neither", async () => {
     await world();
     const refused = await call(

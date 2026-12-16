@@ -74,3 +74,15 @@ jobs:
         run: pnpm build
       - name: Run
         run: bash -eo pipefail -c "$COMMAND"
+      # A failed test:web keeps its serve log in .web-logs/ (tests/web/run.ts): the engine's own line on an
+      # intermittent failure, which the job's log shows only in part. Named by the matrix entry's index,
+      # since every entry's artifact needs its own name.
+      - name: Serve logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-logs-${{ strategy.job-index }}
+          path: .web-logs/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 14
