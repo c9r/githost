@@ -23,7 +23,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as CiSql from "../src/ci/ci-sql.ts";
 import { roleOnce } from "../src/git/git-receive.ts";
-import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as Rules from "./fixtures/rules.ts";
 import { MIGRATED } from "../src/protection/protection.ts";
 import type * as Protection from "../src/protection/protection.ts";
 import { type Action, ACTIONS } from "../src/repo/actions.ts";
@@ -267,13 +267,7 @@ async function decideCounted(
         },
       };
       (c.patterns ?? []).forEach((pattern, i) => {
-        ProtectionSql.put(
-          state.storage.sql,
-          pattern,
-          c.rules?.[i] ?? null,
-          OWNER,
-          1,
-        );
+        Rules.put(state.storage.sql, pattern, c.rules?.[i] ?? null, OWNER, 1);
       });
       const claims =
         c.seed === undefined ? c.claims : c.seed(state.storage.sql);

@@ -16,7 +16,16 @@ import {
   type MetaSearchQuery,
 } from "../src/search.ts";
 import { HEAD, PARENT, TREE } from "./code-fake.ts";
-import { AGENT, ORIGIN, READS_ASKED, WEB, mona, world } from "./fakes.ts";
+import {
+  AGENT,
+  KIOSK,
+  ORIGIN,
+  READS_ASKED,
+  WEB,
+  mona,
+  total,
+  world,
+} from "./fakes.ts";
 
 /** A search for `q`, its first page as GitHub's default. */
 function query(
@@ -502,10 +511,6 @@ void describe("search issues and repositories", () => {
       refused(404, "Not Found"),
     );
     await assert.rejects(
-      searchIssues(deps, meta("header repo:hubber/web repo:octo-org/docs")),
-      refused(422, "one repo:"),
-    );
-    await assert.rejects(
       searchIssues(deps, meta("header", { sort: "reactions" })),
       refused(422, "sort must be"),
     );
@@ -513,6 +518,73 @@ void describe("search issues and repositories", () => {
       searchIssues(deps, meta("header", { page: "2", perPage: "100" })),
       refused(422, "first 100 results"),
     );
+  });
+
+  void it("searches up to two repositories, each read once to the page's end and merged newest first", async () => {
+    const { deps, counts } = world(mona);
+    const asked = READS_ASKED.length;
+    const before = total(counts);
+    const body = await searchIssues(
+      deps,
+      // An old name and another case are the repositories they name.
+      meta(
+        "header repo:hubber/web repo:hubber/website repo:Mona/Kiosk repo:mona/kiosk",
+        { page: "2", perPage: "1" },
+      ),
+    );
+    const reads = READS_ASKED.slice(asked).map((u) => [
+      u.searchParams.get("repoId"),
+      u.searchParams.get("limit"),
+    ]);
+    assert.deepEqual(reads, [
+      [String(WEB), "2"],
+      [String(KIOSK), "2"],
+    ]);
+    // Both repositories' totals; the names, two accesses, two reads, and who and where (2).
+    assert.equal(body["total_count"], 4);
+    assert.equal(total(counts) - before, 7);
+    assert.ok(Array.isArray(body["items"]) && body["items"].length === 1);
+    await assert.rejects(
+      searchIssues(deps, meta("header repo:mona/kiosk repo:hubber/secret")),
+      refused(422, CANNOT),
+    );
+    // Three repositories are one too many for an issue search, whatever their names.
+    await assert.rejects(
+      searchIssues(
+        deps,
+        meta("header repo:hubber/web repo:mona/kiosk repo:hubber/secret"),
+      ),
+      refused(422, "at most 2 repositories"),
+    );
+    const six = [1, 2, 3, 4, 5, 6].map((n) => "repo:mona/r" + String(n));
+    await assert.rejects(
+      searchIssues(deps, meta("header " + six.join(" "))),
+      refused(422, "at most 5 repo:"),
+    );
+  });
+
+  void it("refuses a qualifier it can't apply, naming it, before reading anything", async () => {
+    const { deps, counts } = world(mona);
+    const before = total(counts);
+    await assert.rejects(
+      searchIssues(deps, meta("header in:title milestone:v1 is:open")),
+      refused(422, "can't apply in:title, milestone:v1:"),
+    );
+    await assert.rejects(
+      searchIssues(deps, meta("header state:open is:closed")),
+      refused(422, "can't apply is:closed:"),
+    );
+    await assert.rejects(
+      searchRepositories(deps, meta("web stars:>5")),
+      refused(422, "can't apply stars:>5:"),
+    );
+    assert.equal(total(counts), before);
+    // In quotes it's words; and gh's own spellings are read.
+    await searchIssues(deps, meta('"fatal error:header" type:pr state:open'));
+    const p = lastAsked();
+    assert.equal(p.get("q"), '"fatal error:header"');
+    assert.equal(p.get("kind"), "pull");
+    assert.equal(p.get("state"), "open");
   });
 
   void it("gives repositories as GitHub's, ranked, narrowed by user: and in:, and sorted by the latest push", async () => {
