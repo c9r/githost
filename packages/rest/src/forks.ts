@@ -15,7 +15,7 @@ import {
 import { flag, invalid, text, type Body } from "./body.ts";
 import { homeOf, type Deps } from "./deps.ts";
 import { cloneUrl, namesOf, notFound, orgNamed, signedIn } from "./names.ts";
-import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
+import { cursorOf, keyOf, spanOf, type Page, type PageQuery } from "./page.ts";
 import { found, type RepoFound } from "./repos.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
@@ -125,12 +125,13 @@ export async function listForks(
 ): Promise<Page<ForkShape>> {
   if (sort !== undefined && sort !== "newest")
     throw invalid("sort must be newest");
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "forks");
   const d = await repoByName(deps.directory, owner, name);
   if (d === undefined) throw notFound();
   const page = await listForksAt(deps.collab, d.id, {
     perPage: limit,
+    skip,
     cursor: cursor ?? null,
   });
   const names = await namesOf(

@@ -482,7 +482,7 @@ const TENANT_FIXTURES = {
     match: ["teams"],
   } satisfies Fixture<Reach.TeamsWhichBody, Reach.TeamsWhichAnswer>,
   notifyExpandsMentionedTeams: {
-    name: "notify expands an event's team mentions in one call, leaving out what the org hasn't",
+    name: "notify expands an event's team mentions a page at a time, leaving out what the org hasn't",
     method: "POST",
     route: "/reach/teams/expand",
     path: "/reach/teams/expand",
@@ -490,8 +490,8 @@ const TENANT_FIXTURES = {
     caller: { kind: "service", iss: "repo", purpose: "teams", for: null },
     body: { slugs: ["no-such-team"], actorId: ACCOUNTS.member },
     status: 200,
-    answer: { teams: [] },
-    match: ["teams"],
+    answer: { members: [], next: null },
+    match: ["members", "next"],
   } satisfies Fixture<Reach.TeamsExpandBody, Reach.TeamsExpandAnswer>,
   repoAsksAMembersRoleOn: {
     name: "Repo asks a member's role on the org's private repository",

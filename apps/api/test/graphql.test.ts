@@ -997,6 +997,37 @@ describe("labels, milestones and assignees (gh issue create and edit)", () => {
     ).toHaveLength(1);
   });
 
+  it("sends whom a body mentions, people as ids and the owner's teams by slug", async () => {
+    const w = world();
+    const said = "@mona and @acceptance/core, look";
+    const r = await gql(
+      w,
+      "mutation($i:CreateIssueInput!){ createIssue(input:$i){ issue{ number } } }",
+      {
+        i: {
+          repositoryId: nodeId("Repository", PIN),
+          title: "meta",
+          body: said,
+        },
+      },
+    );
+    expect(answerOf(r).errors).toEqual([]);
+    bounded(r);
+    const c = await gql(
+      w,
+      "mutation($i:AddCommentInput!){ addComment(input:$i){ clientMutationId } }",
+      { i: { subjectId: ISSUE_ID, body: said } },
+    );
+    expect(answerOf(c).errors).toEqual([]);
+    bounded(c);
+    const told = { body: said, mentions: [101], mentionedTeams: ["core"] };
+    expect(
+      w.sent
+        .filter((s) => s.to === "repo" && s.method === "POST")
+        .map((s) => s.body),
+    ).toMatchObject([told, told]);
+  });
+
   it("creates an issue with its assignees, labels and milestone in the one POST", async () => {
     const w = world();
     const r = await gql(
@@ -1064,7 +1095,7 @@ describe("a pull request's state, draft, fields and reviewers (gh pr ready, reop
     ]);
   });
 
-  it("updates title and body through the issue part, after checking the base gh sends is the pull's own", async () => {
+  it("updates the base through the pull, then title and body through the issue part, and answers with both", async () => {
     const w = world();
     const r = await gql(
       w,
@@ -1084,22 +1115,33 @@ describe("a pull request's state, draft, fields and reviewers (gh pr ready, reop
     });
     bounded(r);
     expect(pullCalls(w)).toEqual([
-      ["GET /pulls/" + n, null],
+      ["PATCH /pulls/" + n, { base: { ref: "main", repoId: PIN.id } }],
       ["PATCH /issues/" + n, { title: "T2", body: "b2" }],
     ]);
   });
 
-  it("refuses another base before any write", async () => {
-    const w = world();
+  it("writes nothing else when the repository refuses the base", async () => {
+    const w = fakeWorld({
+      repo: (sent) =>
+        sent.method === "PATCH" && sent.path === "/pulls/" + n
+          ? {
+              status: 422,
+              body: {
+                type: "validation",
+                message: "base branch nope doesn't exist",
+              },
+            }
+          : graphqlRepo(sent),
+    });
     const r = await gql(
       w,
       "mutation($i:UpdatePullRequestInput!){ updatePullRequest(input:$i){ clientMutationId } }",
-      { i: { pullRequestId: PR_ID, baseRefName: "release", title: "T2" } },
+      { i: { pullRequestId: PR_ID, baseRefName: "nope", title: "T2" } },
     );
-    expect(JSON.stringify(answerOf(r).errors)).toContain(
-      "changing a pull request's base",
-    );
-    expect(pullCalls(w)).toEqual([["GET /pulls/" + n, null]]);
+    expect(JSON.stringify(answerOf(r).errors)).toContain("doesn't exist");
+    expect(pullCalls(w)).toEqual([
+      ["PATCH /pulls/" + n, { base: { ref: "nope", repoId: PIN.id } }],
+    ]);
   });
 
   it("sets labels after create in one write (gh pr create --label), and state through the pull", async () => {
@@ -1118,8 +1160,8 @@ describe("a pull request's state, draft, fields and reviewers (gh pr ready, reop
     expect(answerOf(r).errors).toEqual([]);
     bounded(r);
     expect(pullCalls(w)).toEqual([
-      ["PATCH /issues/" + n, { labels: ["bug"] }],
       ["PATCH /pulls/" + n, { state: "closed" }],
+      ["PATCH /issues/" + n, { labels: ["bug"] }],
     ]);
   });
 

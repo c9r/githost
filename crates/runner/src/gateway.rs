@@ -65,6 +65,10 @@ pub struct Dispatch {
     /// the `gh-readonly-queue/...` ref).
     #[serde(default)]
     pub merge_group: Option<MergeGroup>,
+    /// The event's own part of `github.event`, for one githost judged itself (schedule, issues,
+    /// issue_comment): the workflows it gave are the ones it starts, so their `on:` isn't read again.
+    #[serde(default)]
+    pub payload: Option<Map<String, Value>>,
     /// This dispatch's token: the runner's only credential for githost's /api/runner/ci routes,
     /// good for this dispatch of this repository alone (repo's mintDispatchClaims).
     #[serde(default, skip_serializing)]

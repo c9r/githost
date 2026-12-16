@@ -3,7 +3,7 @@
 // a front's on it). A tag goes as one segment: `v1/rc` travels as `v1%2Frc`. The reserve, complete
 // and download calls are RepoService's alone (S(repo, "assets")); an asset's bytes go through
 // releases-service-client's uploadAsset and downloadAsset.
-import { pathSegment as seg, queryString } from "../client-url.ts";
+import { pathSegment as seg, queryString, skipOf } from "../client-url.ts";
 import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
 import type * as Releases from "./releases.ts";
 
@@ -31,7 +31,11 @@ async function listReleases(
 ): Promise<Releases.List> {
   const path =
     "/releases" +
-    queryString({ before: q.before ?? null, limit: q.limit ?? null });
+    queryString({
+      before: q.before ?? null,
+      limit: q.limit ?? null,
+      skip: skipOf(q),
+    });
   return (await callRepo(access, repoId, "GET", path)).json<Releases.List>();
 }
 

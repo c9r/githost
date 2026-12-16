@@ -3,6 +3,7 @@
 // an answer's ETag and If-None-Match, a renamed repository's 301. @githost/rest answers values
 // and opaque cursors; only this module turns them into URLs and headers.
 import { HttpError } from "@githost/lib/http-error";
+import { leftOut } from "@githost/rest/bodies";
 import { MAX_LIMIT, type Page, type PageQuery } from "@githost/rest/page";
 
 /** GitHub's media type, on every answer. */
@@ -37,34 +38,38 @@ function json(
   });
 }
 
+/** A whole number in the query, or undefined; anything else is refused. */
+function wholeNumber(
+  p: URLSearchParams,
+  name: "page" | "per_page",
+): number | undefined {
+  const raw = p.get(name);
+  if (raw === null) return undefined;
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n))
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: name + " must be a whole number",
+    });
+  return n;
+}
+
 /**
- * The page a request asks: `cursor` (a page's own Link gives it) and `per_page`. GitHub's `page`
- * numbers aren't kept: every list here is keyset-paged, so a page number would mean a scan. A
- * `page` other than 1 is refused rather than answered as the first.
+ * The page a request asks: `cursor` (a page's own Link gives it), or GitHub's `page` number, and
+ * `per_page`. The list passes over the pages before a numbered one in the object that owns it, so it
+ * costs no more calls, and refuses a number it can't count to (page.ts spanOf, limitOf). A cursor
+ * says where its page starts by itself, so a number beside one is left unread.
  */
 function pageQueryOf(url: URL): PageQuery {
   const p = url.searchParams;
-  const page = p.get("page");
-  if (page !== null && page !== "1")
-    throw new HttpError({
-      status: 422,
-      type: "validation",
-      message: "page numbers aren't supported: follow the Link header's next",
-    });
-  const perPage = p.get("per_page");
-  const limit = perPage === null ? undefined : Number(perPage);
-  if (limit !== undefined && !Number.isInteger(limit))
-    throw new HttpError({
-      status: 422,
-      type: "validation",
-      message: "per_page must be a whole number",
-    });
-  const cursor = p.get("cursor") ?? undefined;
   // GitHub answers a larger per_page with its most, 100, rather than refusing it.
-  return {
-    cursor,
-    limit: limit === undefined ? undefined : Math.min(limit, MAX_LIMIT),
-  };
+  const asked = wholeNumber(p, "per_page");
+  const limit = asked === undefined ? undefined : Math.min(asked, MAX_LIMIT);
+  const cursor = p.get("cursor") ?? undefined;
+  return cursor === undefined
+    ? { limit, page: wholeNumber(p, "page") }
+    : { cursor, limit };
 }
 
 /** The URL of the page after this one: the request's own, its cursor replaced. */
@@ -228,7 +233,32 @@ function bodyTooLarge(max: number = MAX_BODY_BYTES): HttpError {
   });
 }
 
+/** The most names x-githost-not-told carries: a header has little room. */
+const MAX_NOT_TOLD = 50;
+
+/**
+ * `res` with who its write's texts name and don't tell (bodies.ts leftOut), as `x-githost-not-told`:
+ * logins, comma-separated. The write went ahead either way. A draft review tells no one yet.
+ */
+function tellingLeftOut(
+  res: Response,
+  full: string,
+  texts: readonly unknown[],
+): Response {
+  const names = leftOut(
+    texts.map((t) => (typeof t === "string" ? t : undefined)),
+    full,
+  );
+  if (names.length > 0)
+    res.headers.set(
+      "x-githost-not-told",
+      names.slice(0, MAX_NOT_TOLD).join(", "),
+    );
+  return res;
+}
+
 export {
+  tellingLeftOut,
   MAX_BODY_BYTES,
   bodyTooLarge,
   boundedText,

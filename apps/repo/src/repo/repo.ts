@@ -62,6 +62,8 @@ interface RepoPage<T> {
 interface RepoPageParams {
   readonly cursor?: string | undefined;
   readonly limit?: number | undefined;
+  /** Items to pass over first, at most MAX_SKIP (a page asked by its number); 0 when absent. */
+  readonly skip?: number | undefined;
 }
 
 const MAX_PAGE = 100;

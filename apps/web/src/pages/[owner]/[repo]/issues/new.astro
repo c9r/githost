@@ -6,6 +6,7 @@
 // JavaScript the form files the same. Elsewhere, a database issue: title and text for anyone who can
 // read the repository; labels, assignees and a milestone too for those who may triage (the API
 // drops them for others, so they aren't offered).
+import { withLeftOut } from "../../../../lib/mentions";
 import Button from "../../../../components/Button.astro";
 import Flash from "../../../../components/Flash.astro";
 import PageHeader from "../../../../components/PageHeader.astro";
@@ -67,7 +68,7 @@ if (Astro.request.method === "POST") {
     const milestone = Number(text("milestone")) || undefined;
     try {
       const number = await openIssue(s, { repoId: found.repoId, full: repo.name }, { title: values.title, body: values.body, labels, assignees: values.assignees, milestone });
-      return Astro.redirect(`${issuePath(name, number)}?${new URLSearchParams({ done: `Opened issue #${number}.` })}`, 303);
+      return Astro.redirect(`${issuePath(name, number)}?${new URLSearchParams({ done: withLeftOut(`Opened issue #${number}.`, repo.name, values.body) })}`, 303);
     } catch (e) {
       error = failure(e);
     }

@@ -10,6 +10,7 @@ import * as RecordActor from "../record/record-actor.ts";
 import * as IssuesActor from "../issues/issues-actor.ts";
 import * as MergeActor from "../merge/merge-actor.ts";
 import * as MergeQueueActor from "../merge-queue/merge-queue-actor.ts";
+import * as NotifyActor from "../notify/notify-actor.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as ProtectionActor from "../protection/protection-actor.ts";
 import * as ProvenanceActor from "../provenance/provenance-actor.ts";
@@ -41,6 +42,7 @@ type RepoDomainMessage =
   | ObjectsActor.Message
   | IssuesActor.Message
   | PullsActor.Message
+  | NotifyActor.Message
   | ReplicationActor.Message
   | PacksActor.Message
   | MergeActor.Message
@@ -80,6 +82,8 @@ async function receiveRepoDomainMessage(
       return IssuesActor.receive(access, message as IssuesActor.Message);
     case "pulls":
       return PullsActor.receive(access, message as PullsActor.Message);
+    case "notify":
+      return NotifyActor.receive(access, message as NotifyActor.Message);
     case "replication":
       return ReplicationActor.receive(
         access,
@@ -136,6 +140,7 @@ const repoDomainPolicies: Queue.Policies<RepoDomainMessage> = {
   ...ObjectsActor.policies,
   ...IssuesActor.policies,
   ...PullsActor.policies,
+  ...NotifyActor.policies,
   ...ReplicationActor.policies,
   ...MergeActor.policies,
   ...MergeQueueActor.policies,

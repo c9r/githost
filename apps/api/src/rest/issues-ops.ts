@@ -18,7 +18,12 @@ import {
   depsOf,
   type RestCall,
 } from "./rest-ops.ts";
-import { json, pageQueryOf, pageResponse } from "./rest-http.ts";
+import {
+  json,
+  pageQueryOf,
+  pageResponse,
+  tellingLeftOut,
+} from "./rest-http.ts";
 
 const notFound = (): HttpError =>
   new HttpError({ status: 404, type: "not-found", message: "Not Found" });
@@ -48,7 +53,11 @@ async function postIssue(
 ): Promise<Response> {
   const { deps, body } = await writing(call);
   const issue = await Issues.createIssue(deps, owner, name, body);
-  return json(issue, 201, { Location: issue.url });
+  return tellingLeftOut(
+    json(issue, 201, { Location: issue.url }),
+    owner + "/" + name,
+    [body["body"]],
+  );
 }
 
 /** @route GET /api/v3/repos/:owner/:repo/issues/:number */
@@ -73,7 +82,8 @@ async function patchIssue(
 ): Promise<Response> {
   const n = numberOf(number);
   const { deps, body } = await writing(call);
-  return json(await Issues.editIssue(deps, owner, name, n, body), 200);
+  const issue = await Issues.editIssue(deps, owner, name, n, body);
+  return tellingLeftOut(json(issue, 200), owner + "/" + name, [body["body"]]);
 }
 
 /** @route GET /api/v3/repos/:owner/:repo/issues/:number/comments */
@@ -105,7 +115,11 @@ async function postComment(
   const n = numberOf(number);
   const { deps, body } = await writing(call);
   const comment = await Issues.createComment(deps, owner, name, n, body);
-  return json(comment, 201, { Location: comment.url });
+  return tellingLeftOut(
+    json(comment, 201, { Location: comment.url }),
+    owner + "/" + name,
+    [body["body"]],
+  );
 }
 
 /**
