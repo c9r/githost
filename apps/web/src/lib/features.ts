@@ -64,7 +64,7 @@ export const FEATURES: readonly Section[] = [
     "project",
     {
       id: "project",
-      alt: "A project’s page: what needs you, its status, what was decided and its plan",
+      alt: "A project’s page: what mentions you, its status, what was decided and its plan",
     },
     [
       [
@@ -83,7 +83,7 @@ export const FEATURES: readonly Section[] = [
       ],
       ["See what each agent did, and who it did it for", "using/agents"],
       ["Keep plans and status as files beside the code", "program"],
-      ["Find everything waiting on you in one inbox", "using/notifications"],
+      ["Find what concerns you, across every repository, in one inbox", "using/notifications"],
       ["Get a notification on your phone", "using/notifications"],
     ],
   ),

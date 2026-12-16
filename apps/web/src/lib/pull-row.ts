@@ -129,7 +129,7 @@ export function waitOf(p: WaitInput): Wait | null {
     };
   if (w.kind === "merger" && me !== undefined && w.logins.includes(me))
     return {
-      text: "Ready for you to merge",
+      text: "You can merge",
       tone: "merger",
       icon: "git-merge",
       mine: true,
