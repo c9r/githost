@@ -722,6 +722,9 @@ export function eventOf(
       return { ...base, milestone: d.milestone };
     case "renamed":
       return { ...base, rename: { from: d.from, to: d.to } };
+    case "moved_columns_in_project":
+      // A numbered issue moved on the board: drawn as an issue file's move is (EventRow's "moved").
+      return { ...base, event: "moved", from: d.from, to: d.column };
     case "referenced":
     case "merged":
       return { ...base, commit_id: d.commitOid };
