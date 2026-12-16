@@ -19,7 +19,7 @@ import { setRevoked } from "@githost/directory/accounts";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import { MAX_CLAIMS_CHAIN } from "@githost/lib/claims";
 import { excessOf } from "@githost/lib/grant";
-import * as AuditSql from "@githost/lib/audit-sql";
+import * as AuditActs from "../audit/audit-acts.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -176,8 +176,8 @@ async function revoke(
   const { context } = access;
   const already = context.entity.revokedAt;
   const revokedAt = already ?? now;
-  const actor = AccountOps.actorOf(access);
-  const bumped = AuditSql.act(context.storage, { actor, now, admin }, () => {
+  const actor = AuditActs.actorOf(access);
+  const bumped = AuditActs.act(context, { actor, now, admin }, () => {
     let bumped = false;
     // An administrator's revoke outranks an owner's, before or after it; an owner's never lowers it.
     if (admin) TreeSql.setRevokedByAdmin(context.sql, true);
@@ -295,8 +295,8 @@ async function restore(
       tokenId,
       agent.accountId,
     );
-  const actor = AccountOps.actorOf(access);
-  const bumped = AuditSql.act(context.storage, { actor, now }, () => {
+  const actor = AuditActs.actorOf(access);
+  const bumped = AuditActs.act(context, { actor, now }, () => {
     // Again, in the stretch that writes: a retirement or an administrator's revoke may have landed
     // while this waited.
     requireRevoked(context.entity);
@@ -367,8 +367,8 @@ async function retire(
   await requireRetirer(access);
   const already = context.entity.retiredAt;
   const retiredAt = already ?? now;
-  const actor = AccountOps.actorOf(access);
-  const bumped = AuditSql.act(context.storage, { actor, now }, () => {
+  const actor = AuditActs.actorOf(access);
+  const bumped = AuditActs.act(context, { actor, now }, () => {
     let bumped = false;
     if (already === null) {
       AccountOps.endAccountIn(context, { retiredAt }, now);
@@ -745,7 +745,8 @@ async function startMaking(
       throw forbidden("Only an agent makes an agent here");
     if (entity.revokedAt !== null || entity.retiredAt !== null)
       throw forbidden("A revoked or retired agent makes no agents");
-    const own = held.grant;
+    // What its grant covers: an organization's agent with none makes only what reads (coverOf).
+    const own = AgentsOps.coverOf(context, held.grant);
     AgentsOps.requireAgentsWrite(entity.login, own, now);
     const excess = own === null ? [] : excessOf(own, body.grant);
     if (excess.length > 0)
@@ -1284,8 +1285,8 @@ async function narrowPage(
 ): Promise<boolean> {
   const { sql, entity, env } = context;
   const held = AgentsSql.selectGrant(sql, entity.accountId);
-  const grant = held?.grant ?? null;
-  // No grant bounds nothing.
+  const grant = AgentsOps.coverOf(context, held?.grant ?? null);
+  // No grant bounds nothing, for a person's agent: the person's role bounds its children.
   if (held === undefined || grant === null) {
     TreeSql.advanceNarrow(sql, gen, Number.MAX_SAFE_INTEGER);
     return false;

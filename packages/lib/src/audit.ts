@@ -44,7 +44,13 @@ type AuditWhy =
   | "maker-left"
   /** A retired agent, leaving an organization's members. */
   | "agent-retired"
-  | "revoked-above";
+  | "revoked-above"
+  /** An agent stopped because the budget it draws on ran out; `act` is whatever spent the last of it. */
+  | "budget-spent"
+  /** An agent's reports passed up to its creator, because it was stopped; `act` is the stop's. */
+  | "supervisor-stopped"
+  /** An agent's start undone (its runner refused it): the stop it lifted stands again. */
+  | "start-undone";
 
 /**
  * What an act followed from, when nobody did it directly: the act, where it's known, and a short
@@ -146,7 +152,17 @@ type AuditWhat =
   | "bypass"
   | "webhook"
   | "visibility"
-  | "owner";
+  | "owner"
+  /** An agent itself, `on` it: made (whose, its grant), retired, revoked, restored, renewed. */
+  | "agent"
+  /** An agent's stop: its mark as it stood (who, as what, when), null when none stands. Never the why. */
+  | "stop"
+  /** An agent's budget: what it may spend (`allotted`, micro-dollars), as it stood. */
+  | "funds"
+  /** An agent's creator, who answers for it: reassigned, or passed up when its creator stopped. */
+  | "creator"
+  /** That an agent's goal was set (its version); the words are kept apart, where they can be taken out. */
+  | "goal";
 
 /** Whose access it is. `everyone` in the organization `id`. */
 interface AuditWho {
@@ -163,7 +179,8 @@ interface AuditOn {
     | "team"
     | "key"
     | "computer"
-    | "account";
+    | "account"
+    | "agent";
   readonly id: number | string;
 }
 
