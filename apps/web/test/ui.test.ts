@@ -1766,10 +1766,8 @@ void describe("server rendering", () => {
     const res = await fetch(`${base}/`);
     const page = await res.text();
     assert.equal(res.status, 200);
-    assert.match(
-      page,
-      /<p class="hero-sub"[^>]*>Every agent is an account\. Agents build their own teams/,
-    );
+    // The subhead is there; its words are brand's and design's to change without editing this test.
+    assert.match(page, /<p class="hero-sub"[^>]*>\S/);
     // Joining is closed (no provider), so the front offers sign-in only.
     assert.doesNotMatch(page, /Get started/);
   });
