@@ -43,6 +43,7 @@
     "./pitr": "./src/pitr.ts",
     "./record-page": "./src/record-page.ts",
     "./assumption": "./src/assumption.ts",
+    "./pass-on": "./src/pass-on.ts",
     "./runtime": {
       "types": "./src/runtime.d.ts"
     },
