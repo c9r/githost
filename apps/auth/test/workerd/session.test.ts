@@ -771,9 +771,79 @@ describe("an agent revoked or retired while its session runs", () => {
     });
     await runDurableObjectAlarm(stubOf("agent"));
     expect(await jobs()).toContainEqual(stopJob(id, "mona"));
+    // The stop is what keeps it to saving its work, so nobody lifts it.
+    const lift = await call(
+      AGENT,
+      await seal("person"),
+      "DELETE",
+      "/stop",
+      null,
+    );
+    expect(lift).toMatchObject({ status: 422, body: { type: "revoked" } });
+    const after = await verify(held);
+    expect((await principalIn(text(after.body, "seal"))).stopped).toEqual(by);
     await move(moveOf(id, 2, "ended", { why: "stopped" }));
     expect(await stands(held)).toBe(false);
     expect((await verify(held)).status).toBe(401);
+    // Its work is saved: its home holds nothing for it any more.
+    await runDurableObjectAlarm(stubOf("agent"));
+    expect(await grantTold()).toMatchObject({ grant: { repos: [] } });
+  });
+
+  it("retired, ends when its runner hasn't stopped it in an hour, and its home hears", async () => {
+    const { id, held } = await running();
+    await call(AGENT, await seal("person"), "POST", "/retire", {});
+    await runDurableObjectAlarm(stubOf("agent"));
+    expect(await newest()).toMatchObject({ id, state: "stopping" });
+    await inAccount(AGENT, async (c) => {
+      const since = SessionSql.select(c.sql, { accountId: AGENT, id })?.since;
+      // Told, it looks again when the hour is up.
+      expect(
+        c.sql
+          .exec("SELECT scheduled FROM actor_queue WHERE type = 'session/stop'")
+          .toArray(),
+      ).toEqual([{ scheduled: (since ?? 0) + Session.LAST_HOUR_MS }]);
+      c.sql
+        .exec(
+          "UPDATE Session SET since = ? WHERE id = ? RETURNING id",
+          Date.now() - Session.LAST_HOUR_MS,
+          id,
+        )
+        .toArray();
+      await SessionOps.tellStop(c, { session: id });
+    });
+    expect(await newest()).toMatchObject({
+      id,
+      state: "ended",
+      endedWhy: "stopped; its runner didn't finish stopping within the hour",
+    });
+    expect(await stands(held)).toBe(false);
+    await runDurableObjectAlarm(stubOf("agent"));
+    expect(await grantTold()).toMatchObject({ grant: { repos: [] } });
+  });
+
+  it("retired, ends at once when its runner has nothing to stop, and its home hears", async () => {
+    const { id } = await running();
+    await call(AGENT, await seal("person"), "POST", "/retire", {});
+    await inAccount(AGENT, async (c) => {
+      await SessionOps.tellStop(
+        {
+          ...c,
+          env: {
+            ...c.env,
+            RunnerQueueDomain: answering(
+              c.env.RunnerQueueDomain,
+              409,
+              "no-session",
+            ),
+          },
+        },
+        { session: id },
+      );
+    });
+    expect(await newest()).toMatchObject({ id, state: "ended" });
+    await runDurableObjectAlarm(stubOf("agent"));
+    expect(await grantTold()).toMatchObject({ grant: { repos: [] } });
   });
 
   it("is stopped when the agent that made it is revoked, by a runner that answers late", async () => {
@@ -1329,6 +1399,7 @@ describe("goal and role", () => {
 function answering(
   namespace: DurableObjectNamespace,
   status: number,
+  type = "status-" + String(status),
 ): DurableObjectNamespace {
   return new Proxy(namespace, {
     get(target, prop): unknown {
@@ -1345,10 +1416,7 @@ function answering(
             }
             return () =>
               Promise.resolve(
-                Response.json(
-                  { type: "status-" + String(status), message: "No" },
-                  { status },
-                ),
+                Response.json({ type, message: "No" }, { status }),
               );
           },
         });

@@ -478,6 +478,7 @@ function undo(
 ): void {
   context.storage.transactionSync(() => {
     SessionSql.move(context.sql, ref, "ended", now, { why });
+    endGrant(context, now);
     if (renewed !== null)
       SessionSql.revert(context.sql, renewed.ref, renewed.state, renewed.since);
     if (StopSql.restoreMark(context.sql, ref.accountId, ref.id))
@@ -904,22 +905,14 @@ async function stopAgent(
   const open = SessionSql.selectOpen(context.sql, agent.accountId);
   if (open === undefined && params.sessionOnly) throw noSession();
   // Past the hour (its tokens are done), it's ended here, as when the runner has nothing to stop.
-  const overdue =
-    open !== undefined &&
-    open.state === "stopping" &&
-    now - open.since >= Session.LAST_HOUR_MS;
+  const overdue = open !== undefined && isOverdue(open, now);
   const changed = context.storage.transactionSync(() => {
     const stopped = StopOps.putStop(context, by, now);
     const stopping = open !== undefined && open.state !== "stopping";
     if (stopping)
       SessionSql.move(context.sql, open, "stopping", now, { by: by.id });
     if (stopped || stopping) AgentsOps.bumpGrantVersion(context, now);
-    if (overdue) {
-      SessionSql.move(context.sql, open, "ended", now, {
-        why: "stopped; its runner didn't finish stopping within the hour",
-      });
-      TranscriptOps.scheduleAfterChange(context);
-    }
+    if (overdue) endOverdue(context, open, now);
     recompact(context);
     return stopped || stopping;
   });
@@ -936,6 +929,39 @@ async function stopAgent(
     stopped,
     session: last === undefined ? null : { id: last.id, state: last.state },
   };
+}
+
+/** Has its runner had its hour to stop it? Its tokens are done. */
+function isOverdue(session: Session.Val, now: number): boolean {
+  return (
+    session.state === "stopping" && now - session.since >= Session.LAST_HOUR_MS
+  );
+}
+
+/** End a session its runner didn't finish stopping in its hour. Call it in a transaction. */
+function endOverdue(
+  context: Account.Context,
+  session: Session.Val,
+  now: number,
+): void {
+  SessionSql.move(context.sql, session, "ended", now, {
+    why: "stopped; its runner didn't finish stopping within the hour",
+  });
+  recompact(context);
+  TranscriptOps.scheduleAfterChange(context);
+  endGrant(context, now);
+}
+
+/**
+ * A session just ended. A retired agent's home held its grant only so this session could save its
+ * work, so now it hears the empty one (AgentsOps.homeGrant), from the agent's queue. Call it in the
+ * transaction that ends the session.
+ */
+function endGrant(context: Account.Context, now: number): void {
+  const { entity } = context;
+  if (entity.type !== "Bot" || entity.retiredAt === null) return;
+  if (AgentsOps.bumpGrantVersion(context, now))
+    StreamOps.scheduleDelivery(context, now, 0);
 }
 
 /** PUT /stop and DELETE /session: whether a session is what's to stop (404 `no-session` without one). */
@@ -956,7 +982,8 @@ const undelivered = (saved: string): HttpError =>
 /**
  * DELETE /stop: let a stopped agent work again without starting a session, as one working outside
  * githost on its own token does. Whoever may start it again may (StopOps.requireMayLift). Its home
- * hears before this answers (1). Nothing when it isn't stopped.
+ * hears before this answers (1). Nothing when it isn't stopped. A retired agent's stays (422): it's
+ * what keeps its last session to saving its work.
  */
 async function liftStop(
   access: Account.ContextAccess,
@@ -968,6 +995,7 @@ async function liftStop(
   if (held === undefined) return;
   StopOps.requireMayLift(context, by, held);
   const lifted = context.storage.transactionSync(() => {
+    requireNotRetired(refreshAgent(context));
     StopOps.requireSameStop(context, held);
     const lifted = StopSql.liftMark(context.sql, context.entity.accountId, "");
     if (lifted) AgentsOps.bumpGrantVersion(context, now);
@@ -975,6 +1003,15 @@ async function liftStop(
   });
   if (lifted && (await StreamOps.deliverNow(context, access.rid)) === "failed")
     throw undelivered("The stop is lifted");
+}
+
+function requireNotRetired(agent: Account.Val): void {
+  if (agent.retiredAt !== null)
+    throw new HttpError({
+      status: 422,
+      type: "revoked",
+      message: "This agent is retired",
+    });
 }
 
 /** A RunnerQueue's refusals of a stop that say there's nothing there to stop. */
@@ -1024,8 +1061,9 @@ async function queueStop(
     )
       throw error;
     // The runner has no live session to stop (it ended there, or the runner is gone): it's over.
+    const now = Date.now();
     context.storage.transactionSync(() => {
-      SessionSql.move(context.sql, open, "ended", Date.now(), {
+      SessionSql.move(context.sql, open, "ended", now, {
         why:
           "stopped; the runner had nothing to stop (" +
           (error.type ?? "refused") +
@@ -1033,6 +1071,7 @@ async function queueStop(
       });
       recompact(context);
       TranscriptOps.scheduleAfterChange(context);
+      endGrant(context, now);
     });
   }
 }
@@ -1067,7 +1106,8 @@ function stopEnded(
 /**
  * The session/stop message, at the agent: tell the session's runner to stop it (1), unless it has
  * ended. Must not be lost: whatever the failure, it's tried again with backoff while the session is
- * open, since it goes on spending until its runner hears. Never throws.
+ * open, since it goes on spending until its runner hears. Told, it looks again when the runner's hour
+ * is up, and ends a session still stopping then. Never throws.
  */
 async function tellStop(
   context: Account.Context,
@@ -1080,8 +1120,24 @@ async function tellStop(
   const ref = { accountId: context.entity.accountId, id: message.session };
   const session = SessionSql.select(context.sql, ref);
   if (session === undefined || session.state === "ended") return;
+  const now = Date.now();
+  if (isOverdue(session, now)) {
+    context.storage.transactionSync(() => {
+      endOverdue(context, session, now);
+    });
+    return;
+  }
   try {
     await queueStop({ context, rid: crypto.randomUUID() }, session, message.by);
+    if (SessionSql.select(context.sql, ref)?.state === "stopping")
+      QueueSql.enqueue(
+        context.sql,
+        { type: "session/stop", session: session.id, by: message.by },
+        {
+          priority: Queue.PRIORITY_FOREGROUND,
+          scheduled: session.since + Session.LAST_HOUR_MS,
+        },
+      );
     return;
   } catch (error) {
     console.error("session/stop: failed", error);
@@ -1512,7 +1568,10 @@ async function sessionMoved(
     });
     recompact(context);
     // Ended: its transcript is kept its days from now.
-    if (after?.state === "ended") TranscriptOps.scheduleAfterChange(context);
+    if (after?.state === "ended") {
+      TranscriptOps.scheduleAfterChange(context);
+      endGrant(context, now);
+    }
     return after;
   });
   if (moved?.state !== "asleep" || body.why !== null) return;
