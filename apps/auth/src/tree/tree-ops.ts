@@ -67,8 +67,8 @@ const RESTORED_TOKEN: Credential.TokenCreateBody = {
   refs: null,
   paths: null,
   agentsOrg: null,
-  // An agent's token lasts until it's revoked, as main's did.
-  expires: { kind: "never" },
+  // An agent's: until it's revoked, or the token that restores it ends.
+  expires: { kind: "default" },
 };
 
 const forbidden = (message: string): HttpError =>
@@ -270,7 +270,7 @@ async function restore(
     context,
     RESTORED_TOKEN,
     now,
-    CredentialOps.makerOf(access),
+    CredentialOps.giverOf(access),
   );
   if (bumped)
     await AgentsOps.deliverGrantChange(access, "The agent is restored");
@@ -668,8 +668,7 @@ function startMaking(
     if (entity.revokedAt !== null || entity.retiredAt !== null)
       throw forbidden("A revoked or retired agent makes no agents");
     const own = held.grant;
-    if (own !== null && own.expiresAt !== null && own.expiresAt <= now)
-      throw forbidden("This agent's grant has ended, so it makes no agents");
+    AgentsOps.requireAgentsWrite(entity.login, own, now);
     const excess = own === null ? [] : excessOf(own, body.grant);
     if (excess.length > 0)
       throw invalid("the grant exceeds this agent's own: " + excess.join(", "));

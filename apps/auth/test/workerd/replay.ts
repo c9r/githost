@@ -168,12 +168,16 @@ async function principalSeal(
           }
         : null,
     credential: connector
-      ? { kind: "connector" }
+      ? { kind: "connector", app: "Example (client.example)" }
       : session !== null
         ? { kind: "session" }
         : token === "session"
           ? { kind: "signed-in" }
-          : { kind: "token", id: token === "full" ? "t-full" : "t-fine" },
+          : {
+              kind: "token",
+              id: token === "full" ? "t-full" : "t-fine",
+              expiresAt: null,
+            },
     session,
   };
   const key = await importSigningKey(inject("rings").principal, {

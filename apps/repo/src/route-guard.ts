@@ -133,6 +133,14 @@ function accepted(a: Accepts, opened: OpenedClaims | undefined): boolean {
 /** 401 unless the claims are one the route accepts. */
 function requireAccepted(route: Route, opened: OpenedClaims | undefined): void {
   if (route.accepts.some((a) => accepted(a, opened))) return;
+  // A CI job's token is a good credential that this route isn't for: 403, so its client isn't sent
+  // for another (a workflow's GITHUB_TOKEN, as GitHub words it).
+  if (opened?.claims.kind === "job")
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "Resource not accessible by integration",
+    });
   throw new HttpError({
     status: 401,
     type: "unauthenticated",
