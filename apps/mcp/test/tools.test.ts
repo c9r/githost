@@ -744,7 +744,22 @@ function repoAnswer(s: Sent): Answer {
         schema: null,
         pending: true,
         columns: [
-          { value: "todo", count: 3, cards: [{ path: "issues/a.md" }] },
+          {
+            value: "todo",
+            count: 9,
+            cards: Array.from({ length: 9 }, (_, i) => ({
+              path: `issues/a${String(i)}.md`,
+              number: i + 1,
+              title: `Card ${String(i)}`,
+              rank: null,
+              assignees: [],
+              labels: [],
+              due: null,
+              parent: null,
+              branch: null,
+              comments: 0,
+            })),
+          },
           { value: "done", count: 0, cards: [] },
         ],
         outside: [],
@@ -3381,14 +3396,46 @@ describe("board, schema, promote, overlaps, session", () => {
     ]);
     const board = at(b.body, "result", "structuredContent");
     expect(at(board, "page")).toMatch(/\/mona\/kiosk\/board\/projects\/web$/);
-    // Nothing missing silently: a column past its page says how many more and where; a board
-    // behind the latest push says it's updating.
-    expect(at(board, "columns", 0, "more")).toBe(2);
+    // A summary that fits one result: each column's count and its top cards, brief; a column
+    // holding more says how many and where; a board behind the latest push says it's updating.
+    expect(at(board, "columns", 0, "count")).toBe(9);
+    expect(at(board, "columns", 0, "top")).toHaveLength(5);
+    expect(at(board, "columns", 0, "top", 0)).toEqual({
+      path: "issues/a0.md",
+      number: 1,
+      title: "Card 0",
+      rank: null,
+      assignees: [],
+      labels: [],
+      due: null,
+    });
+    expect(at(board, "columns", 0, "more")).toBe(4);
     expect(at(board, "columns", 0, "rest")).toMatch(
       /\/mona\/kiosk\/board\/projects\/web\?layout=table#todo$/,
     );
     expect(at(board, "columns", 1, "more")).toBe(undefined);
     expect(at(board, "updating")).toBe(true);
+    // One column, a page at a time: the repo reads that column from the offset.
+    const col = await callTool(w, w.accounts.person.token, "board", {
+      repo: "mona/kiosk",
+      path: "projects/web",
+      column: "todo",
+      offset: 3,
+    });
+    expect(repoSent(w).at(-1)?.path).toBe(
+      "/record/board?project=projects%2Fweb&column=todo&offset=3",
+    );
+    const page = at(col.body, "result", "structuredContent");
+    expect([at(page, "column"), at(page, "offset"), at(page, "next")]).toEqual([
+      "todo",
+      3,
+      null,
+    ]);
+    const bad = await callTool(w, w.accounts.person.token, "board", {
+      repo: "mona/kiosk",
+      offset: 3,
+    });
+    expect(at(bad.body, "result", "isError")).toBe(true);
     const s = await callTool(w, w.accounts.person.token, "schema", {
       repo: "mona/kiosk",
     });

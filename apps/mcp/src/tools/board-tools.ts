@@ -10,6 +10,7 @@
 import { mentionsAmong } from "@githost/rest/names";
 import * as IssuesClient from "@githost/repo/issues-client";
 import * as RecordClient from "@githost/repo/record-client";
+import type * as Record_ from "@githost/repo/record";
 import {
   COLLAB_PURPOSE,
   S,
@@ -25,6 +26,7 @@ import {
 import {
   READ,
   badArguments,
+  int,
   object,
   str,
   toolResult,
@@ -50,12 +52,45 @@ const repoPage = (ctx: ToolContext, names: Resolved): string =>
 const segments = (p: string): string =>
   p.split("/").map(encodeURIComponent).join("/");
 
+/** Cards a column shows in the summary: enough to see what's on top, small enough for one result. */
+const TOP = 5;
+
+/** A card as the board tool lists it: what tells cards apart; `issue` reads the rest. */
+const brief = (c: Record_.Card) => ({
+  path: c.path,
+  number: c.number,
+  title: c.title,
+  rank: c.rank,
+  assignees: c.assignees,
+  labels: c.labels,
+  due: c.due,
+  ...(c.parent === null ? {} : { parent: c.parent.title }),
+  ...(c.branch === null ? {} : { branch: c.branch }),
+});
+
 const board: Tool = {
   name: "board",
   title: "A board",
   description:
-    "A project's board: its issue files (and those of the projects below it) in columns by state, at most 50 cards a column: ranked ones by rank, then the rest newest first. A column holding more says `more` (how many aren't listed) and `rest` (the table with all of them). `updating` is true while the board hasn't read the latest push yet: a file just pushed with git may not be on it until that's false (seconds, usually). The columns are the issue folder's schema's state values (see schema); issues with no state or one the schema doesn't list are counted in `outside`. Move a card by committing its file's front matter with commit_files.",
-  inputSchema: object({ repo: S.repo, path: PROJECT }, ["repo"]),
+    "A project's board: its issue files (and those of the projects below it) in columns by state, ranked ones first by rank, then the rest newest first. Without `column`, a summary: each column's count and its top 5 cards. With `column` (a state; \"\" for cards with none), that column's cards, 50 at a time from `offset` (each answer's `next`, null at the end). A card here is brief; `issue` reads one whole. `rest` links a column's table on the web. `updating` is true while the board hasn't read the latest push yet: a file just pushed with git may not be on it until that's false (seconds, usually). The columns are the issue folder's schema's state values (see schema); issues with no state or one the schema doesn't list are counted in `outside`. Move a card by committing its file's front matter with commit_files.",
+  inputSchema: object(
+    {
+      repo: S.repo,
+      path: PROJECT,
+      column: {
+        type: "string",
+        description:
+          'One column\'s cards, a page at a time: its state, or "" for cards with none.',
+      },
+      offset: {
+        type: "integer",
+        minimum: 0,
+        maximum: 2000,
+        description: "Where in the column to start: the last answer's `next`.",
+      },
+    },
+    ["repo"],
+  ),
   annotations: { title: "A board", ...READ },
   purpose: COLLAB_PURPOSE,
   // The directory batch, the board.
@@ -65,32 +100,66 @@ const board: Tool = {
     const r = repoName(a);
     if (typeof r === "string") return badArguments(r);
     const project = projectOf(a);
+    // "" is a column too: the cards with no state.
+    const column = typeof a["column"] === "string" ? a["column"] : undefined;
+    const offset = int(a, "offset", 0, 2000);
+    if (typeof offset === "string") return badArguments(offset);
+    if (offset !== undefined && column === undefined)
+      return badArguments("offset pages a column: give column too");
     const names = await resolve(ctx, r.owner, r.name, []);
     if (isResult(names)) return names;
     const repoId = names.repo.id;
     const read = await ctx.call("repo", (token) =>
-      RecordClient.readBoard(collab(ctx, token), repoId, { project }),
+      RecordClient.readBoard(collab(ctx, token), repoId, {
+        project,
+        ...(column === undefined ? {} : { column, offset: offset ?? 0 }),
+      }),
     );
     const page =
       repoPage(ctx, names) +
       "/board" +
       (project === "" ? "" : "/" + segments(project));
+    const rest = (value: string | null) =>
+      page +
+      "?layout=table" +
+      (value === null ? "" : "#" + encodeURIComponent(value));
+    if (column !== undefined) {
+      const want = column === "" ? null : column;
+      const c = read.columns.find((x) => x.value === want);
+      const from = offset ?? 0;
+      const cards = c?.cards ?? [];
+      const end = from + cards.length;
+      return toolResult(false, {
+        project: read.project,
+        column: want,
+        count: c?.count ?? 0,
+        offset: from,
+        cards: cards.map(brief),
+        next: c !== undefined && end < c.count ? end : null,
+        rest: rest(want),
+        updating: read.pending,
+        page,
+      });
+    }
+    // A summary, so even a big board fits one result: counts, and what's on top of each column.
     return toolResult(false, {
-      ...read,
-      // Nothing missing silently: a column past its page says how many more, and where they are.
-      columns: read.columns.map((c) => {
-        const more = c.count - c.cards.length;
-        return more > 0
+      project: read.project,
+      schema: read.schema,
+      columns: read.columns.map((c) => ({
+        value: c.value,
+        count: c.count,
+        unlisted: c.unlisted,
+        limit: c.limit,
+        top: c.cards.slice(0, TOP).map(brief),
+        ...(c.count > TOP
           ? {
-              ...c,
-              more,
-              rest:
-                page +
-                "?layout=table" +
-                (c.value === null ? "" : "#" + encodeURIComponent(c.value)),
+              more: c.count - Math.min(TOP, c.cards.length),
+              rest: rest(c.value),
             }
-          : c;
-      }),
+          : {}),
+      })),
+      outside: read.outside,
+      truncated: read.truncated,
       updating: read.pending,
       page,
     });
