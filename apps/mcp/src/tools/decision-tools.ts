@@ -9,6 +9,7 @@
 // write. `decision` says it as `viewer.can_decide`; `decide` refuses whoever it says can't, before
 // anything is written. Deciding reads the file's text (S(mcp, code)) and commits against the blob
 // it read, so a concurrent change is refused (409), never overwritten.
+import { decisionSlug } from "@githost/lib/decision-page";
 import { namedByIds, type Named } from "@githost/directory/read";
 import {
   BECAUSE_MAX,
@@ -79,7 +80,7 @@ const decisionPage = (
   "/" +
   names.repo.name +
   "/decisions/" +
-  segments(path);
+  segments(decisionSlug(path));
 
 /** An option, a recommendation or an answer: one line, as front matter keeps it. */
 function choiceError(v: unknown, what: string): string | null {

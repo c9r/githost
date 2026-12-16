@@ -4549,7 +4549,7 @@ describe("the decision tools", () => {
     // The file is the one the repo says it wrote: it names it for one who can't push.
     const answer = at(r.body, "result", "structuredContent");
     expect(at(answer, "path")).toBe("decisions/named.md");
-    expect(at(answer, "page")).toMatch(/\/decisions\/decisions\/named\.md$/);
+    expect(at(answer, "page")).toMatch(/\/mona\/kiosk\/decisions\/named\.md$/);
     const bad = await callTool(w, w.accounts.agent.token, "ask_decision", {
       repo: "mona/kiosk",
       path: "notes/x.txt",
@@ -4756,7 +4756,7 @@ describe("the decision tools", () => {
       accountId: 101,
     });
     expect(String(at(sent(w2)[2]?.body, "body"))).toMatch(
-      /^\[An answer\]\(\S+\/mona\/kiosk\/decisions\/decisions\/ship\.md\) may reach here: It ships on Friday\.$/,
+      /^\[An answer\]\(\S+\/mona\/kiosk\/decisions\/ship\.md\) may reach here: It ships on Friday\.$/,
     );
     // From a repository not everyone reads, the comment names neither it nor the question.
     const w3 = fakeWorld({
