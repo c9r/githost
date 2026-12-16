@@ -851,7 +851,7 @@ export async function run(t: Helpers): Promise<void> {
             tools?: ListedTool[];
             contents?: { uri: string; mimeType: string; text: string }[];
           };
-          error?: { code: number };
+          error?: { code: number; message?: string };
         }>("POST", "/mcp", {
           auth,
           headers: {
@@ -1129,12 +1129,13 @@ export async function run(t: Helpers): Promise<void> {
         "a decision changed since it was shown",
       );
       eq(stale.reason, "stale", "refused as stale");
-      // Last: docs/api/mcp.md says an unrecognized session id means no views, never an error, and
-      // apps/mcp/src/transport/transport-ops.ts (sessionOf, `gone`) answers it 404 "session not found".
+      // A session id githost doesn't know is 404 with a JSON-RPC error, as MCP's Streamable HTTP
+      // transport says, so a client whose session expired initializes again and gets its views back
+      // (docs/api/mcp.md; a missing id is what means no views).
       eq(
-        [forged.status, viewNames(forged.json.result?.tools)],
-        [200, []],
-        "a forged session id is no error, and no views",
+        [forged.status, typeof forged.json.error?.message, forged.json.result],
+        [404, "string", undefined],
+        "an unknown session id: 404 and a JSON-RPC error",
       );
     },
   );
