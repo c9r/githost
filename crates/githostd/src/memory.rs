@@ -11,7 +11,8 @@
 //! no program can set it back. A file written while it's read is saved as it was read, and the next
 //! save takes it again.
 //!
-//! A clone of a repository on githost is kept without the history githost holds (clones.rs).
+//! A clone of a repository on githost can be kept without the history githost holds (clones.rs);
+//! githostd keeps clones whole for now.
 //!
 //! Restoring never guesses: no manifest is a new agent, and anything else wrong is an error. Starting
 //! fresh over a memory that couldn't be read would replace it at the next save.
@@ -1243,7 +1244,7 @@ mod tests {
     }
 
     #[test]
-    fn a_fetch_that_takes_too_long_is_stopped_and_the_clone_left_waiting() {
+    fn a_fetch_that_takes_too_long_leaves_a_readable_clone_woken_again_later() {
         let base = dir("lean-slow");
         let store = Fake::default();
         clone_with_work(&base, &base.join("home"));
@@ -1272,9 +1273,49 @@ mod tests {
             "{:?}",
             began.elapsed()
         );
-        assert!(e.contains("longer than 1 s"), "{e}");
+        assert!(
+            e.contains("not within 1 s") && e.contains("git fetch didn't finish"),
+            "{e}"
+        );
         assert_eq!(back.waiting_clones(), vec![g.clone()]);
-        assert!(g.join(crate::clones::UNPUSHED).is_file());
+        // Left a repository git can read, what origin lacked in it, marked to be tried again.
+        let work = home.join("work");
+        let mine = git(&base.join("home/work"), &["rev-parse", "HEAD"]);
+        git(&work, &["cat-file", "-e", mine.trim()]);
+        assert!(g.join(crate::clones::AGAIN).is_file());
+        // Saved whole while it's so (what the agent commits there is in its objects), and woken
+        // again from that save once origin answers.
+        back.save().unwrap();
+        let raw = decompress(store.objects.lock().unwrap().get(MANIFEST).unwrap()).unwrap();
+        let m: Manifest = serde_json::from_slice(&raw).unwrap();
+        assert!(
+            m.entries
+                .keys()
+                .any(|k| k.starts_with("work/.git/objects/"))
+        );
+        let home = base.join("home3");
+        let mut again = lean(&home, &base, &store);
+        again.restore().unwrap();
+        let g = home.join("work/.git");
+        assert_eq!(again.waiting_clones(), vec![g.clone()]);
+        let config = fs::read_to_string(g.join("config")).unwrap().replace(
+            "ext::sleep 60",
+            &format!("file://{}/origin.git", base.display()),
+        );
+        fs::write(g.join("config"), config).unwrap();
+        assert!(
+            crate::clones::wake(&g, &[], crate::clones::FETCH_LIMIT)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(again.waiting_clones().is_empty() && !g.join(crate::clones::AGAIN).exists());
+        let work = home.join("work");
+        assert_eq!(git(&work, &["log", "--format=%s"]), "mine\ntwo\none\n");
+        assert_eq!(
+            git(&work, &["status", "--porcelain"]),
+            "A  staged\n?? loose\n"
+        );
+        git(&work, &["rev-list", "--objects", "--all", "--quiet"]);
         let _ = fs::remove_dir_all(base);
     }
 
