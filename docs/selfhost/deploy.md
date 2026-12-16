@@ -191,23 +191,39 @@ pnpm exec cf containers images delete githost-<key>:<tag> --force
 
 ## `pnpm selfhost`'s flags
 
-| Flag                  | What                                                                                                                                                                                                         |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--host <hostname>`   | Required. The instance's hostname, in a zone on the account.                                                                                                                                                 |
-| `--prefix <name>`     | Required. Names its Workers (`<prefix>-web`, …) and resources (`<prefix>-packs`, …).                                                                                                                         |
-| `--env prod`          | `prod` (the default) or `staging`: which files in the secrets folder it reads and keeps, `githost-auth.<env>.env` (sign-in providers, and Stripe's secrets if billing is on) and `githost-system.<env>.env`. |
-| `--plan`              | Read, build and say; create and upload nothing.                                                                                                                                                              |
-| `--secrets-dir <dir>` | The secrets folder, outside the checkout. Default `~/.config/githost/secrets`.                                                                                                                               |
-| `--config <file>`     | The settings file. Default `githost.config.jsonc` at the checkout's root (gitignored; optional).                                                                                                             |
-| `--namespace <n>`     | The first of five rate limiters' namespace ids, `n` to `n+4`. Default 3001. Two instances in one account need different ones.                                                                                |
-| `--rotate-key <ring>` | Takes the next step of a signing key's rotation ([below](#rotating-a-signing-key)).                                                                                                                          |
-| `--acceptance`        | Also makes `ACCEPTANCE_TOKEN`, which githost's own acceptance tests use.                                                                                                                                     |
-| `--remove`            | Lists the instance's Workers and resources; with `--confirm <prefix>`, deletes them ([above](#removing-an-instance)).                                                                                        |
-| `--confirm <prefix>`  | With `--remove`, the prefix again: deletes what it lists.                                                                                                                                                    |
+| Flag                           | What                                                                                                                                                                                                                    |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--host <hostname>`            | Required. The instance's hostname, in a zone on the account.                                                                                                                                                            |
+| `--prefix <name>`              | Required. Names its Workers (`<prefix>-web`, …) and resources (`<prefix>-packs`, …).                                                                                                                                    |
+| `--env prod`                   | `prod` (the default) or `staging`: which files in the secrets folder it reads and keeps, `githost-auth.<env>.env` (sign-in providers, and Stripe's secrets if billing is on) and `githost-system.<env>.env`.            |
+| `--plan`                       | Read, build and say; create and upload nothing.                                                                                                                                                                         |
+| `--secrets-dir <dir>`          | The secrets folder, outside the checkout. Default `~/.config/githost/secrets`.                                                                                                                                          |
+| `--config <file>`              | The settings file. Default `githost.config.jsonc` at the checkout's root (gitignored; optional).                                                                                                                        |
+| `--namespace <n>`              | The first of five rate limiters' namespace ids, `n` to `n+4`. Default 3001. Two instances in one account need different ones.                                                                                           |
+| `--rotate-key <ring>`          | Takes the next step of a signing key's rotation ([below](#rotating-a-signing-key)).                                                                                                                                     |
+| `--acceptance`                 | Also makes `ACCEPTANCE_TOKEN`, which githost's own acceptance tests use.                                                                                                                                                |
+| `--remove`                     | Lists the instance's Workers and resources; with `--confirm <prefix>`, deletes them ([above](#removing-an-instance)).                                                                                                   |
+| `--confirm <prefix>`           | With `--remove`, the prefix again: deletes what it lists.                                                                                                                                                               |
+| `--no-backup-check "<reason>"` | Deploys over a live version that has no verified backup ([below](#before-a-deploy-a-backup-of-whats-live)), saying the reason loudly at the start and the end. For a fix that can't wait; take a backup straight after. |
 
 `githost.config.jsonc` holds the settings that aren't secrets: `signin` ([Sign-in](signin.md)),
 `vars` (Worker settings by name, such as `PLANS`; each goes to the Workers that declare it), and
 `accountId`, which makes a run stop if the host's zone is on another account.
+
+## Before a deploy: a backup of what's live
+
+When the instance already runs a version, the deploy reads `githost-backups/<host>/index.json` and goes on
+only if it lists a backup taken on that version, verified and with nothing failed. It only reads the
+index, so it never needs what taking a backup needs. An instance answering no version yet skips the check.
+`--no-backup-check "<reason>"` goes on without one, and says so with the reason; that's for a fix that
+can't wait, with a backup taken right after.
+
+## Scripted clients
+
+Cloudflare's Browser Integrity Check refuses some scripted clients (Python's urllib, for one) before
+githost sees the request. githost is an API and git host and limits each address and credential itself,
+so every deploy turns the zone's Browser Integrity Check off, and its end checks that a request with
+urllib's User-Agent reaches `/api/instance`. Turning it back on in the dashboard lasts until the next deploy.
 
 ## What runs
 

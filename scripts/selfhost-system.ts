@@ -98,6 +98,7 @@ import { removeInstance, type Removal } from "./selfhost/remove.ts";
 import { imageTag, registry, root } from "./selfhost/images.ts";
 import { INSTANCE_ENV, type Instance } from "./selfhost/instance.ts";
 import { takeCheckout } from "./selfhost/one-at-a-time.ts";
+import { BACKUP_BUCKET, backupOf, indexKey } from "./selfhost/backup-check.ts";
 import {
   BROWSER_CHECK,
   SCRIPTED_AGENT,
@@ -984,6 +985,54 @@ if (refused.length > 0) {
   say(
     `  every upload goes through: ${liveShapes.size} of ${order.length} Workers live, no Durable Object class dropped while bound`,
   );
+step("A backup of what's live");
+// The version the instance runs now must have a verified backup before anything goes over it
+// (scripts/selfhost/backup-check.ts). An instance that answers no version yet has nothing to lose.
+let noBackup: string | undefined;
+{
+  const live = await fetch(`https://${host}/api/instance`, {
+    headers: { "user-agent": SCRIPTED_AGENT },
+    signal: AbortSignal.timeout(20_000),
+  })
+    .then(async (r) =>
+      r.ok ? ((await r.json()) as { version?: unknown }).version : undefined,
+    )
+    .catch(() => undefined);
+  const overridden = flags["no-backup-check"];
+  if (typeof live !== "string" || live === "")
+    say(`  ${host} answers no version yet: nothing live to back up`);
+  else {
+    const r = await run([
+      "r2",
+      "objects",
+      "get",
+      indexKey(host),
+      "--bucket-name",
+      BACKUP_BUCKET,
+    ]);
+    let index: unknown;
+    try {
+      index = r.code === 0 ? JSON.parse(r.stdout) : undefined;
+    } catch {
+      index = undefined;
+    }
+    const backup = backupOf(index, live);
+    if (backup !== undefined)
+      say(
+        `  ${live} has a verified backup: ${BACKUP_BUCKET}/${host}/${backup.dir} (${backup.at}, ${backup.repositories} repositories)`,
+      );
+    else if (overridden !== undefined && overridden.trim() !== "") {
+      backupOverride = overridden.trim();
+      say(
+      );
+    } else {
+      const why = `no verified backup of the live version ${live} in ${BACKUP_BUCKET}/${indexKey(host)}${r.code === 0 ? "" : " (the index couldn't be read)"}. Take one first, or deploy with --no-backup-check "<the reason>" and have one taken straight after.`;
+      if (plan) planStops.push(why);
+      else fail(`nothing was uploaded: ${why}`);
+    }
+  }
+}
+
 if (plan) {
   if (planStops.length > 0)
     fail(
@@ -1136,6 +1185,10 @@ step("Scripted clients");
 }
 
 step("Done");
+if (noBackup !== undefined)
+  say(
+    `  !! deployed WITHOUT a recent verified backup: ${noBackup}\n  !! take one now: until then a bad deploy has no way back`,
+  );
 say(`  created: ${created.length > 0 ? created.join(", ") : "nothing new"}`);
 say(`  https://${host} (api.${host}, mcp.${host})`);
 // Once someone has claimed the instance, the page says so (410) and the link does nothing. A page that
