@@ -112,15 +112,30 @@ function expireReceive(
   enqueueSettle(context, receive, 0);
 }
 
-function receiveExpire(
+async function receiveExpire(
   context: Repo.Context,
   message: PacksReceiveExpireMessage,
-): void {
-  context.storage.transactionSync(() => {
-    const receive = PacksSql.takeReceive(context.sql, message.id);
-    if (receive !== undefined)
-      expireReceive(context, receive, "receive expired", Date.now());
+): Promise<void> {
+  const receive = context.storage.transactionSync(() => {
+    const taken = PacksSql.takeReceive(context.sql, message.id);
+    if (taken !== undefined)
+      expireReceive(context, taken, "receive expired", Date.now());
+    return taken;
   });
+  // A staged push's upload, which the receive owned (push-via-r2.md): a push its client left mid-pack
+  // never reached RepoService's own abort, which went with the cancelled invocation. One completed
+  // already answers an error: nothing left to end.
+  const uploadId = receive?.uploadId ?? null;
+  if (receive === undefined || uploadId === null) return;
+  try {
+    await context.env.packs
+      .resumeMultipartUpload(`packs/${receive.packKey}`, uploadId)
+      .abort();
+  } catch (error) {
+    console.log(
+      `packs/receive-expire ${receive.packKey}: upload ${uploadId} not aborted (${error instanceof Error ? error.message : String(error)})`,
+    );
+  }
 }
 
 async function receiveSettle(
