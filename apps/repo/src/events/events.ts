@@ -97,6 +97,8 @@ type CollabEventType =
   | "issues.edited"
   | "issues.renamed"
   | "issues.closed"
+  // An issue file deleted (record-events.ts); `was` holds its last row, since nothing else does.
+  | "issues.deleted"
   | "issues.reopened"
   | "issues.labeled"
   | "issues.unlabeled"
@@ -222,9 +224,10 @@ interface EventBy {
 /**
  * Whose act an event was, as they stood when they did it, for register.ts's hooks: `writer`, someone
  * who could write here; `stranger`, someone who couldn't, whom a hook hears only when it says so;
- * `mod`, a hook's own, which sets none off.
+ * `mod`, a hook's own, which sets none off; `limited`, a writer whose credential couldn't push (a
+ * token, job or grant without contents:write), heard as a writer's act but never starting an agent.
  */
-type EventStanding = "writer" | "stranger" | "mod";
+type EventStanding = "writer" | "limited" | "stranger" | "mod";
 
 interface EventVal extends EventDef {
   readonly seq: number;

@@ -55,4 +55,31 @@ async function setRateCaps(
   return response.json<Rate.View>();
 }
 
-export { chargeLate, chargeRate, getRate, setRateCaps };
+/** `POST /rate/lease`: at an agent's owner, a lease on the bucket all its agents share. */
+async function leaseRate(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: { readonly resource: "core" | "graphql"; readonly want: number },
+): Promise<RateLeaseAnswer> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/rate/lease",
+    {
+      json: body,
+    },
+  );
+  return response.json<RateLeaseAnswer>();
+}
+
+/** POST /rate/lease's answer: what it grants, and the owner's bucket after. */
+interface RateLeaseAnswer {
+  readonly granted: number;
+  readonly limit: number;
+  readonly used: number;
+  readonly reset: number;
+}
+
+export type { RateLeaseAnswer as LeaseAnswer };
+export { chargeLate, chargeRate, getRate, leaseRate, setRateCaps };

@@ -49,6 +49,7 @@ import * as RecordEvents from "./record-events.ts";
 import * as RecordFeed from "./record-feed.ts";
 import * as RecordList from "./record-list.ts";
 import * as RecordPeople from "./record-people.ts";
+import * as RecordProjects from "./record-projects.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as RecordSchema from "./record-schema.ts";
 import { rank, type Role } from "../repo/actions.ts";
@@ -329,6 +330,7 @@ function shape(
       project: {
         path: p.path,
         name: p.name,
+        title: RecordProjects.titleOf(p.name, p.heading),
         // Null for the root only, "" for a top project.
         parent: p.path === "" ? null : (p.parent ?? ""),
         statusPath: p.status_path,
@@ -1591,7 +1593,7 @@ function applyIssues(
   // A rebuild the engine cut short leaves files out that still exist: their history stays.
   if (RecordSql.metaGet(sql, "issues_build_truncated") === undefined)
     RecordSql.pruneHistory(sql);
-  RecordSql.clearNoted(sql, "all");
+  // swapNext settled the noted files the rebuild read; those githost wrote since stay noted.
   // Nothing was compared, so what the pushes since the last index did to issues raised no event.
   const from = RecordSql.metaGet(sql, "issues_from");
   if (from !== undefined && from !== i.built_from)
@@ -2409,6 +2411,8 @@ function board(
   writes: RecordBoard.Writes | null = null,
   /** Whether they may push a path on the default branch. */
   pushes: ((path: string) => boolean) | null = null,
+  /** One column's cards from an offset (an agent paging it), instead of every column's first page. */
+  page: RecordBoard.Page | null = null,
 ): Record_.Board {
   const { sql } = access.context;
   if (project !== "" && RecordSql.selectProject(sql, project) === undefined)
@@ -2426,6 +2430,7 @@ function board(
     view,
     writes,
     pushes,
+    page,
   );
   // Pending while the index is behind the default branch's tip too, not only while it rebuilds: a
   // page drawn straight after a commit (a card moved) shows what that commit wrote until the index

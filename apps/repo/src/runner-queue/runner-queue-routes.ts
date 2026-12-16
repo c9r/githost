@@ -114,6 +114,15 @@ const RUNNER_QUEUE_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary: "The runner's reconcile: what it holds. 413 past the report caps.",
   },
+  {
+    aspect: "sessions",
+    method: "POST",
+    path: "/ended",
+    accepts: [runner],
+    subrequests: 0,
+    summary:
+      "The container is gone: its sessions are asleep, and with `cut` one that was running is woken. The engine's alone: api passes on no container's or computer's own call to it.",
+  },
 ];
 
 export { RUNNER_QUEUE_ROUTES };

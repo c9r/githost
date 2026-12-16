@@ -11,14 +11,19 @@
 // answer whose container it is (the props, set by ContainerDomain at the start), never what a call
 // says, and do only what this one agent may. Whatever credential a call carries is dropped.
 //
-// Subrequests: the runner protocol 1, the disk 1 (R2), Claude 2 (may it, and the call).
+// Subrequests: the runner protocol 1, the disk 1 (R2), Claude 3 (may it, the call, and what it used,
+// told after the answer ends).
 import type { R2Bucket } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import * as AgentGithost from "./agent-githost.ts";
 import { GATEWAY_HOST } from "./agent-start.ts";
+import * as ClaudeUsage from "./claude-usage.ts";
 import * as Door from "./door.ts";
 
-/** The runner protocol, without CI's part, and without `claude`, which is the engine's own question. */
+/**
+ * The runner protocol, without CI's part, and without what's the engine's own: `claude`, whose answer
+ * holds the key, and `ended`, which starts the container again.
+ */
 const RUNNER_CALLS: Door.Place["calls"] = [
   ["GET", /^\/api\/runner$/],
   ["POST", /^\/api\/runner\/jobs\/take$/],
@@ -59,10 +64,12 @@ interface AgentEgress {
   readonly githost: AgentGithost.Githost;
   /** Agents' saved folders. */
   readonly folders: R2Bucket;
+  /** Work that goes on after the answer: what a call to Claude used, told to githost. */
+  readonly afterwards: (work: Promise<unknown>) => void;
 }
 
-/** Where an agent's saved folder is kept. */
-const diskPrefix = (of: AgentGithost.Of): string => of.runnerId + "/";
+/** Where the saved folder of the agent whose container is `runnerId` is kept. */
+const prefixOf = (runnerId: string): string => runnerId + "/";
 
 const notServed = (): HttpError =>
   new HttpError({
@@ -99,7 +106,11 @@ async function runner(
   );
 }
 
-/** An error as Claude's API words one, so Claude Code shows its message. */
+/**
+ * An error as Claude's API words one, so Claude Code shows its message. It tries again for about an
+ * hour after a 401, 403, 429 or 5xx, with the container up, and ends its turn at a 400: so what trying
+ * again can't change is a 400, and what it might is a 503.
+ */
 function claudeError(status: number, type: string, message: string): Response {
   return Response.json({ type: "error", error: { type, message } }, { status });
 }
@@ -139,9 +150,9 @@ async function claude(
   }
   if (!spend.may) {
     await request.body?.cancel();
-    return claudeError(403, "permission_error", spend.message);
+    return claudeError(400, "invalid_request_error", spend.message);
   }
-  return await Door.passOn(
+  const answer = await Door.passOn(
     place,
     request,
     {
@@ -157,6 +168,55 @@ async function claude(
     },
     egress.githost.send,
   );
+  // Anthropic refused the key itself, which stays refused until someone gives another: its own words,
+  // as a 400 (claudeError).
+  if (answer.status === 401 || answer.status === 403)
+    return new Response(answer.body, { status: 400, headers: answer.headers });
+  return path === "/v1/messages" && answer.ok
+    ? counted(answer, egress)
+    : answer;
+}
+
+/**
+ * A message's answer passed on as it comes, and what Claude says it used told to githost once it
+ * ends: the agent's spend. A failed tell is logged, and the call isn't counted.
+ */
+function counted(answer: Response, egress: AgentEgress): Response {
+  if (answer.body === null) return answer;
+  const call = crypto.randomUUID();
+  const { body, used } = ClaudeUsage.reading(
+    answer.body,
+    answer.headers.get("content-type") ?? "",
+  );
+  egress.afterwards(
+    used.then(async (usage) => {
+      if (usage === undefined) return;
+      try {
+        await AgentGithost.used(
+          egress.githost,
+          egress.of,
+          call,
+          Date.now(),
+          usage,
+        );
+      } catch (error) {
+        console.error(
+          JSON.stringify({
+            event: "claude-used",
+            agent: egress.of.agentId,
+            call,
+            usage,
+            error: String(error),
+          }),
+        );
+      }
+    }),
+  );
+  return new Response(body, {
+    status: answer.status,
+    statusText: answer.statusText,
+    headers: answer.headers,
+  });
 }
 
 /** One object of the agent's saved folder: read, written whole, or deleted. One R2 call. */
@@ -167,7 +227,7 @@ async function disk(
 ): Promise<Response> {
   const name = DISK_NAME.exec(url.pathname)?.[1];
   if (name === undefined) throw notServed();
-  const key = diskPrefix(egress.of) + name;
+  const key = prefixOf(egress.of.runnerId) + name;
   switch (request.method) {
     case "GET": {
       const found = await egress.folders.get(key);
@@ -232,4 +292,4 @@ async function agentEgress(
 }
 
 export type { AgentEgress as Egress };
-export { agentEgress, diskPrefix };
+export { agentEgress, prefixOf };

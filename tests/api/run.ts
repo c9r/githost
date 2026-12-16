@@ -3027,8 +3027,8 @@ async function main() {
     );
 
   // ---- part "own-hosts": the batteries that serve a host of their own, each run whole, in turn:
-  // REST's conventions, page numbers, pull reviews, names claimed at once, and a deleted
-  // repository's restore and purge by its organization's owners. ----
+  // REST's conventions, page numbers, pull reviews, names claimed at once, the limits on what one
+  // account makes, and a deleted repository's restore and purge by its organization's owners. ----
   if (part("own-hosts") && server !== null)
     for (const [file, does] of [
       [
@@ -3038,6 +3038,10 @@ async function main() {
       ["page-numbers.ts", "page numbers and Link headers on every list"],
       ["pull-reviews.ts", "pull request reviews end to end"],
       ["name-races.ts", "names claimed at once go to one"],
+      [
+        "caps.ts",
+        "the limits on what one account makes, and an administrator's raise",
+      ],
       [
         "org-restore.ts",
         "a deleted repository restored and purged by its organization's owners",

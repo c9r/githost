@@ -1,8 +1,9 @@
 // The Repo's reading of a workflow's `on:`, for the runs it shows queued before a runner judges them.
 import { describe, expect, it } from "vitest";
-import { webhookEvents } from "@githost/github-shapes/webhooks";
+import { WEBHOOK_EVENTS, webhookEvents } from "@githost/github-shapes/webhooks";
+
+const pullActions: readonly string[] = WEBHOOK_EVENTS.pull_request;
 import * as CiAsks from "../src/ci/ci-asks.ts";
-import * as CiDispatchOps from "../src/ci/ci-dispatch-ops.ts";
 import * as CiTriggers from "../src/ci/ci-triggers.ts";
 
 const push = (ref: string): CiTriggers.TriggerEvent => ({ name: "push", ref });
@@ -23,15 +24,12 @@ describe("CiTriggers", () => {
     expect(unstarted("on: [release, pushh]")).toEqual(
       never("release", "pushh"),
     );
-    expect(
-      unstarted("on: { pull_request: { types: [labeled, closed] } }"),
-    ).toEqual(never("pull_request: labeled", "pull_request: closed"));
+    expect(unstarted("on: { merge_group: { types: [destroyed] } }")).toEqual(
+      never("merge_group: destroyed"),
+    );
     expect(
       unstarted("on: { pull_request: { types: [opened, labeled] }, watch: }"),
-    ).toEqual({
-      canStart: true,
-      unsupportedEvents: ["pull_request: labeled", "watch"],
-    });
+    ).toEqual({ canStart: true, unsupportedEvents: ["watch"] });
     const fine = { canStart: true, unsupportedEvents: [] };
     for (const on of [
       "push",
@@ -76,19 +74,18 @@ describe("CiTriggers", () => {
     expect(never("issue_comment", comments)).toEqual([]);
   });
 
-  it("names as starting nothing just the pull types no pull event starts (CiDispatchOps.PULL_ACTIONS)", () => {
+  it("starts a pull's every type GitHub has", () => {
     // GitHub's, from its events page.
     const all =
       "assigned unassigned labeled unlabeled opened edited closed reopened synchronize converted_to_draft locked unlocked enqueued dequeued milestoned demilestoned ready_for_review review_requested review_request_removed auto_merge_enabled auto_merge_disabled".split(
         " ",
       );
-    const fired = Object.values(CiDispatchOps.PULL_ACTIONS);
+    // Each is one a pull's event is sent as (github-shapes), so one that happens starts its workflows.
+    expect(all.filter((t) => !pullActions.includes(t))).toEqual([]);
     expect(
       unstarted(`on: { pull_request: { types: [${all.join(", ")}] } }`)
         .unsupportedEvents,
-    ).toEqual(
-      all.filter((t) => !fired.includes(t)).map((t) => "pull_request: " + t),
-    );
+    ).toEqual([]);
   });
 
   it("says what running a workflow by hand asks for, and that others can't be", () => {

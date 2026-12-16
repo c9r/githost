@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// `pnpm selfhost:system`: provision and deploy the split system (config/workers.ts: eight Workers)
+// `pnpm selfhost`: provision and deploy the split system (config/workers.ts: eight Workers)
 // on the operator's Cloudflare account, as one instance under one hostname. The switch's deploy:
 // no compatibility with what an instance ran before (no version record, stops, contract check or
 // rollback floor). A new prefix is a new instance; what an older prefix holds is left for the
@@ -7,6 +7,7 @@
 //
 //   node scripts/selfhost-system.ts --host githost.ai --prefix gh [--env prod] [--plan]
 //          [--config githost.config.jsonc] [--secrets-dir DIR] [--acceptance] [--namespace 3001]
+//          [--rotate-key RING]...
 //
 // In order:
 //   1. the account: the one holding the host's zone, through cf's `githost` profile
@@ -22,8 +23,14 @@
 //   5. build the wasm and every Worker, then deploy them, leaves first by the production bindings
 //      (config/workers.ts), each with its secrets
 //
+// --rotate-key RING takes the next step of a signing key's rotation (scripts/selfhost/rotate-key.ts:
+// publish, switch, retire; RING `principal` for auth's seals, or an issuer's name for its service
+// claims), one step per run, refusing a step whose wait isn't over. The key set keeps where it stands.
+//
 // --plan does every read and builds every Worker for the instance (`cf build --mode production`),
-// with placeholder ids for what doesn't exist yet, and creates, writes and uploads nothing.
+// with placeholder ids for what doesn't exist yet, and creates, writes and uploads nothing. An
+// image the registry doesn't hold yet gets a placeholder too, and the plan fails, after building,
+// if this machine couldn't build it (no Docker, no buildx, uncommitted inputs).
 // Secret values are never printed. Node built-ins and the repository's own modules only.
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -40,6 +47,13 @@ import { join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { RESOURCES } from "../config/all-resources.ts";
 import { keyFor, makeKeys, type KeySet } from "../config/keys.ts";
+import { ISSUER_NAMES } from "../packages/lib/src/claims.ts";
+import {
+  confirmRotations,
+  isRotatingRing,
+  rotateKey,
+  type RotatingKeySet,
+} from "./selfhost/rotate-key.ts";
 import {
   secretProblems,
   type WorkerInstance,
@@ -47,7 +61,7 @@ import {
 } from "../config/resources.ts";
 import { edgesIn, WORKERS, type Role } from "../config/workers.ts";
 import { buildWasm, lock } from "./build.ts";
-import { buildAndPush } from "./selfhost/build-image.ts";
+import { buildAndPush, buildProblem } from "./selfhost/build-image.ts";
 import {
   authProfile,
   isNotFound,
@@ -86,6 +100,7 @@ const { values: flags } = parseArgs({
     "secrets-dir": { type: "string" },
     acceptance: { type: "boolean", default: false },
     namespace: { type: "string", default: "3001" },
+    "rotate-key": { type: "string", multiple: true, default: [] },
   },
 });
 
@@ -457,6 +472,8 @@ const reg = registry(`https://${REG}`, {
   auth: { basic: `${regCreds.username ?? "v1"}:${regCreds.password}` },
 });
 const images: Record<string, string> = {};
+/** What would stop the deploy this plan stands for, said once the plan has built everything. */
+const planStops: string[] = [];
 for (const w of WORKERS)
   for (const c of prod[w.role].containers) {
     const dockerfile = relative(root, resolve(roleDir(w.role), c.dockerfile));
@@ -468,6 +485,8 @@ for (const w of WORKERS)
       say(
         `  ${c.key} ${tag}: not in the registry: a deploy builds it here with Docker and pushes it`,
       );
+      const problem = buildProblem(dockerfile);
+      if (problem !== null) planStops.push(`${c.key}'s image: ${problem}`);
       continue;
     }
     if (m === null) {
@@ -504,10 +523,28 @@ if (kept.HOST !== undefined && kept.HOST !== host)
 const fresh = makeKeys();
 const keptKeys =
   kept.KEYSET !== undefined ? (JSON.parse(kept.KEYSET) as KeySet) : undefined;
-const keys: KeySet =
+let keys: RotatingKeySet =
   keptKeys === undefined
     ? fresh
     : { ...keptKeys, shared: { ...fresh.shared, ...keptKeys.shared } };
+for (const ring of flags["rotate-key"]) {
+  if (!isRotatingRing(ring))
+    fail(
+      `--rotate-key ${ring}: principal, or an issuer (${ISSUER_NAMES.join(", ")})`,
+    );
+  if (keptKeys === undefined)
+    fail(
+      `--rotate-key ${ring}: this instance has no kept keys yet; deploy it first`,
+    );
+  try {
+    const step = rotateKey(keys, ring, Date.now());
+    keys = step.keys;
+    say(`  ${step.did}`);
+    say(`  next: ${step.next}`);
+  } catch (e) {
+    fail(`--rotate-key ${ring}: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
 const added =
   keptKeys === undefined
     ? []
@@ -592,7 +629,8 @@ if (packsBucket !== undefined) {
   }
 }
 
-if (!plan) {
+/** Keep the key set and the instance's own values in the secrets folder. */
+const keepAll = (): void => {
   const keepValues: Record<string, string> = {
     HOST: host,
     PREFIX: prefix,
@@ -607,6 +645,9 @@ if (!plan) {
     if (own[k] !== undefined) keepValues[k] = own[k];
   writeEnvFile(keptFile, keepValues);
   refreshReadme(secretsDir);
+};
+if (!plan) {
+  keepAll();
   say(`  kept in ${keptFile}`);
 }
 
@@ -782,6 +823,10 @@ for (const role of order) {
   say(`  ${workerName(role)}: built`);
 }
 if (plan) {
+  if (planStops.length > 0)
+    fail(
+      `nothing was created or uploaded, but the deploy would stop:\n  ${planStops.join("\n  ")}`,
+    );
   step("Plan complete");
   say("  nothing was created or uploaded");
   process.exit(0);
@@ -859,6 +904,15 @@ if (notServing.length > 0)
     ].join("\n"),
   );
 say(`  ${order.length} Workers, each wholly on ${commit}`);
+// A rotation's step counts from here, when every Worker carries it, not from when it was kept.
+const confirmedNow = confirmRotations(keys, Date.now());
+if (confirmedNow.confirmed.length > 0) {
+  keys = confirmedNow.keys;
+  keepAll();
+  say(
+    `  key rotation confirmed for ${confirmedNow.confirmed.join(", ")}: its next step counts from now`,
+  );
+}
 // That's what Cloudflare reports, not what every request meets: for some minutes yet, isolates and
 // Durable Objects still on the earlier code answer beside the new. Only versions that read each
 // other's seals and wire keep that window from failing requests.

@@ -16,31 +16,42 @@ import * as AccountSql from "../account/account-sql.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as RunnerOps from "../runner/runner-ops.ts";
 import * as RunnerSql from "../runner/runner-sql.ts";
+import * as SessionClient from "../session/session-client.ts";
+import { signService } from "../sign.ts";
 import * as Claude from "./claude.ts";
 import * as ClaudeSql from "./claude-sql.ts";
 
 const invalid = (message: string): HttpError =>
   new HttpError({ status: 422, type: "invalid", message });
 
-/** PUT /claude-key's body: an Anthropic API key, trimmed. A refusal never repeats what was sent. */
-function parseKeyBody(body: unknown): Claude.KeyBody {
+/**
+ * PUT /claude-key's body: an Anthropic API key, or a subscription's token (whose giver putKey
+ * checks), trimmed. A refusal never repeats what was sent.
+ */
+function parseKeyBody(body: unknown): Claude.KeyGiven {
   const key =
     AccountOps.isRecord(body) && typeof body.key === "string"
       ? body.key.trim()
       : "";
-  if (Claude.CLAUDE_OAUTH.test(key))
-    throw new HttpError({
-      status: 422,
-      type: "subscription-token",
-      message:
-        "key: that's a Claude subscription's sign-in, not an API key. Give an API key, from console.anthropic.com",
-    });
   if (key.length > Claude.MAX_CLAUDE_KEY || !Claude.CLAUDE_KEY.test(key))
     throw invalid(
       "key: an Anthropic API key, which starts sk-ant-, from console.anthropic.com",
     );
-  return { key };
+  return { key, kind: Claude.CLAUDE_OAUTH.test(key) ? "token" : "key" };
 }
+
+/**
+ * A subscription's token, from anyone but a site administrator: Anthropic asks that a subscriber sign
+ * in only through its own flow, so githost keeps no one's but its own administrators'.
+ */
+const subscriptionToken = (): HttpError =>
+  new HttpError({
+    status: 422,
+    type: "subscription-token",
+    message:
+      "key: that's a Claude subscription's sign-in, not an API key. githost can't keep a subscription's sign-in: " +
+      "Anthropic asks that you sign in to Claude only through its own flow. Give an API key, from console.anthropic.com",
+  });
 
 /** What Anthropic said of a key, in its own words, at most this long and never the key. */
 const MAX_SAID = 300;
@@ -99,6 +110,7 @@ async function checkKey(api: string, key: string): Promise<void> {
 }
 
 const viewOf = (row: Claude.KeyRow): Claude.KeyView => ({
+  kind: row.kind,
   addedBy: row.addedBy,
   addedAt: row.addedAt,
 });
@@ -110,7 +122,7 @@ const keepsKeys = (env: Account.Context["env"]): boolean =>
 /** PUT /claude-key: keep a key, in place of the one before it. The next call to Claude uses it. */
 async function putKey(
   access: Account.ContextAccess,
-  body: Claude.KeyBody,
+  body: Claude.KeyGiven,
   now: number,
 ): Promise<Claude.KeyAnswer> {
   const { context } = access;
@@ -123,16 +135,30 @@ async function putKey(
       message:
         "This githost doesn't run agents in its own containers, so it takes no Claude key",
     });
-  await checkKey(context.env.CLAUDE_API, body.key);
+  // A token isn't checked with Anthropic: what its API takes a token for isn't what a key's check
+  // asks, so an agent's first call says whether it works. A test instance still takes only made-up ones.
+  const tokens = await AccountOps.isSiteAdmin(access);
+  if (body.kind === "token") {
+    if (!tokens) throw subscriptionToken();
+    if (
+      context.env.CLAUDE_API.trim().replace(/\/+$/, "") !== Claude.ANTHROPIC &&
+      !Claude.MADE_UP.test(body.key)
+    )
+      throw invalid(
+        "key: this githost calls a stand-in for Claude, so it takes only a made-up token, starting sk-ant-oat01-stand-in-",
+      );
+  } else await checkKey(context.env.CLAUDE_API, body.key);
   const accountId = context.entity.accountId;
   const box = await sealBox(publicKeys, Claude.boxContext(accountId), body.key);
   RunnerOps.requireLiveOwner(context);
   return {
     containers: true,
+    tokens,
     key: viewOf(
       ClaudeSql.upsertKey(context.sql, {
         accountId,
         box,
+        kind: body.kind,
         addedBy: by,
         addedAt: now,
       }),
@@ -147,9 +173,11 @@ async function getKey(
   await RunnerOps.requireRole(access, "member");
   const { context } = access;
   const row = ClaudeSql.selectKey(context.sql, context.entity.accountId);
+  const containers = keepsKeys(context.env);
   return {
     key: row === undefined ? null : viewOf(row),
-    containers: keepsKeys(context.env),
+    containers,
+    tokens: containers && (await AccountOps.isSiteAdmin(access)),
   };
 }
 
@@ -163,6 +191,41 @@ async function removeKey(access: Account.ContextAccess): Promise<void> {
   ClaudeSql.deleteKey(context.sql, context.entity.accountId);
 }
 
+/**
+ * Why the agent's container may not start, from its budget at its own Account (1 call); undefined: it
+ * may. A spent budget, its own or the one above it spends from, refuses, unless it's stopping or
+ * retiring: the container is started to keep its work, and makes no message call (asked). Throws when it can't be read, so the
+ * engine says githost is away and Claude Code tries again.
+ */
+async function budgetSpent(
+  access: Account.ContextAccess,
+  ownerId: number,
+  agentId: number,
+): Promise<string | undefined> {
+  const { context, rid } = access;
+  const token = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "budget",
+    aud: ["auth"],
+    acting: { for: ownerId },
+    rid,
+  });
+  const ends = await SessionClient.getEnds(
+    { AccountDomain: context.env.AccountDomain, token },
+    { accountId: agentId },
+  );
+  if (
+    ends.spentAt === null ||
+    ends.stoppedAt !== null ||
+    ends.retiredAt !== null
+  )
+    return undefined;
+  return "This agent's budget is spent, so the call wasn't made: whoever is above it can raise it";
+}
+
+/** The longest id the engine gives a call. */
+const MAX_CALL = 200;
+
 const refused = (why: string, message: string): Claude.Spend => ({
   may: false,
   why,
@@ -172,9 +235,11 @@ const refused = (why: string, message: string): Claude.Spend => ({
 /**
  * POST /claude/spend: may the agent the engine's claim names call Claude, and with what key. The
  * engine asks before every call (and before it starts the agent's container), so nothing here is
- * remembered by anyone.
+ * remembered by anyone. Its budget is read at the agent (1): a spent one, its own or the one above it
+ * spends from, refuses the call, outside the container where the agent can't change the count. So does
+ * a stop, whatever the agent's budget, at its next call.
  */
-function spend(access: Account.ContextAccess): Claude.Spend {
+async function spend(access: Account.ContextAccess): Promise<Claude.Spend> {
   const { context } = access;
   const agentId = RunnerOps.containerAgentOf(access);
   if (!Claude.containersOn(context.env.AGENT_CONTAINERS))
@@ -199,6 +264,8 @@ function spend(access: Account.ContextAccess): Claude.Spend {
     runner.revokedAt !== null
   )
     return refused("agent", "This agent is revoked, or has no container here");
+  const spent = await budgetSpent(access, owner.accountId, agentId);
+  if (spent !== undefined) return refused("budget", spent);
   const key = ClaudeSql.selectKey(context.sql, owner.accountId);
   if (
     key === undefined &&
