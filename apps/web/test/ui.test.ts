@@ -4359,6 +4359,29 @@ void describe("server rendering", () => {
       ),
       /done=Saved\./,
     );
+    // Pull requests: how they merge, as atlas's settings say; at least one way stays allowed.
+    assert.match(atlas, /<h2 id="pulls-h"[^>]*>Pull requests<\/h2>/);
+    assert.match(atlas, /name="squash" checked/);
+    assert.doesNotMatch(atlas, /name="auto_merge" checked/);
+    assert.match(
+      where(
+        await post("/acceptance/atlas/settings", {
+          action: "merging",
+          squash: "on",
+          auto_merge: "on",
+        }),
+      ),
+      /done=Saved\./,
+    );
+    assert.match(
+      where(
+        await post("/acceptance/atlas/settings", {
+          action: "merging",
+          auto_merge: "on",
+        }),
+      ),
+      /failed=Pull requests need at least one way to merge: nothing was changed\./,
+    );
     // A branch atlas doesn't have is refused before the edit.
     assert.match(
       where(
