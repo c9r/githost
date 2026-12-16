@@ -8,7 +8,8 @@ import * as Acts from "../acts/acts.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Refs from "../refs/refs.ts";
-import { type Answer as CanAnswer, decidingClaims } from "./can.ts";
+import type { Answer as CanAnswer } from "./can.ts";
+import { judged } from "./judged.ts";
 import type * as Repo from "./repo.ts";
 
 /**
@@ -142,10 +143,6 @@ function pusherOf(
       actor.accountId === access.context.entity.ownerId
         ? "owner"
         : "collaborator",
-    chain: write.chain,
-    countsAs: write.countsAs,
-    refs: write.refs ?? null,
-    runPeople: write.runPeople,
   };
 }
 
@@ -157,5 +154,4 @@ export {
   pusherOf,
   readerOf,
   relationOf,
-  runPeopleOf,
 };

@@ -110,7 +110,7 @@ const INBOX_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "inbox")],
     subrequests: 1,
     summary:
-      "The thread list (?all=&participating=&since=&before=&repoId=&cursor=&limit=).",
+      "The thread list (?all=&participating=&since=&before=&repoId=&place=&reason=&cursor=&limit=).",
   },
   {
     aspect: "threads",

@@ -50,7 +50,7 @@ import type * as Refs from "../refs/refs.ts";
 import { isRefName, ZERO_OID } from "../refs/refs.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
-import { authorOf, runPeopleOf } from "../repo/acting.ts";
+import { authorOf } from "../repo/acting.ts";
 import type { Answer as CanAnswer } from "../repo/can.ts";
 import { REQUEST_GRANT_MS } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -272,7 +272,6 @@ async function commitFiles(
     onto === null ? (RefsSql.select(sql, ref)?.oid ?? null) : onto.head(sql);
   if (onto === null) {
     const paths = answer.paths.check(
-      ref,
       req.edits.map((e) => e.path),
       true,
     );
@@ -402,8 +401,8 @@ async function commitFiles(
         key,
         pack,
       );
-      // Judged as a push of this commit would be: the caller's role and .githost/ grant, the
-      // paths whole (path grants were checked above, so adminOnly is null).
+      // Judged as a push of this commit would be: the caller's role, and the
+      // paths whole.
       const judged =
         onto !== null
           ? null
@@ -412,8 +411,6 @@ async function commitFiles(
               old: tip ?? ZERO_OID,
               new: out.commit,
               admin: answer.role === "admin",
-              hooksGranted: answer.paths.hooksGranted,
-              adminOnly: null,
               paths: req.edits.map((e) => e.path),
               pack: key,
             });
@@ -473,10 +470,6 @@ async function commitFiles(
           },
           reason: "push",
           session: null,
-          chain: answer.subject.chain,
-          countsAs: answer.countsAs,
-          runPeople: runPeopleOf(access),
-          refs: answer.refs,
           choosesDefault: RefsOps.mayChoose(answer),
           ...(req.as === undefined ? {} : { as: req.as }),
           ...(under === undefined
@@ -569,6 +562,7 @@ async function commitFiles(
             },
           },
           at,
+          { act: ActsSql.put(sql, write.act) },
         );
         return {
           end: "committed",

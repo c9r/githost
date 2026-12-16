@@ -17,6 +17,8 @@ import { describe, expect, it } from "vitest";
 import { JOB_LIMITS } from "../src/ci/ci-job-rate-ops.ts";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as CiSql from "../src/ci/ci-sql.ts";
+import * as PushHooksOps from "../src/pushhooks/pushhooks-ops.ts";
+import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
@@ -91,6 +93,15 @@ async function world(rerunBy?: number): Promise<World> {
               rerunBy === undefined
                 ? person
                 : { accountId: rerunBy, ownerId: null },
+            act:
+              rerunBy === undefined
+                ? ActsSql.put(sql, actBy(person))
+                : ActsSql.put(
+                    sql,
+                    actOf(rerunBy, null, {
+                      cause: ActsSql.put(sql, actBy(person)),
+                    }),
+                  ),
             status: "in_progress",
             noSecrets: null,
             pulls: [],
@@ -260,6 +271,90 @@ describe("what a job's token writes", () => {
     });
     expect(release.status, JSON.stringify(release.body)).toBe(201);
     expect(release.body).toMatchObject({ author: { accountId: JOB_ID } });
+  });
+
+  it("sets off no register.ts hook, not even one for anyone's act", async () => {
+    const w = await world();
+    const heard = (): Promise<string[]> =>
+      inSql(w, (sql) =>
+        sql
+          .exec<{ event: string }>(
+            "SELECT payload ->> '$.event' AS event FROM actor_queue WHERE type = 'pushhooks/event'",
+          )
+          .toArray()
+          .map((r) => r.event),
+      );
+    await inSql(w, (sql) => {
+      PushHooksSql.writeRegistration(
+        sql,
+        {
+          ref: "refs/heads/main",
+          registration: {
+            tree: "d".repeat(40),
+            bundle: "e".repeat(40),
+            hooks: (
+              ["issues", "issue_comment", "check_run", "status"] as const
+            ).map((event) => ({
+              module: "register.ts",
+              name: "hear_" + event,
+              event,
+              ref: null,
+              paths: null,
+              content: false,
+              partial: false,
+              catches: false,
+              from: "anyone" as const,
+            })),
+            builtins: { "keep-comments": null },
+          },
+          code: "export default 1;",
+        },
+        {
+          act: actOf(OWNER, null, { login: "octo" }),
+          ref: "refs/heads/main",
+          old: "0".repeat(40),
+          new: "a".repeat(40),
+          pull: null,
+        },
+        AT,
+      );
+    });
+    const seal = await token(w, WRITES);
+    for (const [path, body] of [
+      ["/issues", { title: "Flaky" }],
+      ["/issues/1/comments", { body: "Failed on main" }],
+      [
+        "/ci/checks",
+        {
+          name: "lint",
+          headOid: HEAD,
+          status: "completed",
+          conclusion: "success",
+        },
+      ],
+      ["/ci/statuses/" + HEAD, { state: "success", context: "deploy" }],
+    ] as const)
+      expect([path, (await ask(w, seal, "POST", path, body)).status]).toEqual([
+        path,
+        201,
+      ]);
+    expect(await heard()).toEqual([]);
+    // The same hooks hear a person: one of the job's own events, as if they had done it.
+    await inSql(w, (sql) => {
+      PushHooksOps.recorded(
+        sql,
+        1,
+        {
+          type: "issues.opened",
+          actor: { accountId: OWNER, ownerId: null },
+          subject: { kind: "issue", id: "1" },
+          payload: { title: "Flaky" },
+        },
+        byOf(sql, "stranger"),
+        AT,
+      );
+    });
+    expect(await heard()).toEqual(["issues"]);
   });
 
   it("writes nothing its permissions leave out, and starts no run", async () => {
