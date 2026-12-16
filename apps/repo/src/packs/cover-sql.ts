@@ -209,6 +209,15 @@ function pruneCovers(sql: SqlStorage, keep: number): void {
   );
 }
 
+/** The `kind` cover asked for before cover `id`, if one is still kept: its state and error. */
+function selectPrevious(
+  sql: SqlStorage,
+  kind: CoverKind,
+  id: number,
+): CoverVal | undefined {
+  return one(sql, "kind = ? AND id < ? ORDER BY id DESC", kind, id);
+}
+
 export type { CoverVal as Cover, CoverKind, CoverState };
 export {
   endCover,
@@ -219,5 +228,6 @@ export {
   selectCoverByJob,
   selectCoverHeads,
   selectCoverReady,
+  selectPrevious,
   setCoverReady,
 };

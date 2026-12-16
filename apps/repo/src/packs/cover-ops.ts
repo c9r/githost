@@ -544,6 +544,15 @@ function swap(context: Repo.Context, message: PacksCoverSwapMessage): void {
     const result = resultOf(cover.result);
     if (typeof result === "string") {
       fail(sql, cover, result, now);
+      // The engine lost it (a restart, a deploy): asked for again at once, rather than when the
+      // next clone finds none and goes to the engine. Once: a second loss in a row waits for that
+      // clone, so a cover that kills its engine isn't built again and again.
+      const before = CoverSql.selectPrevious(sql, cover.kind, cover.id);
+      if (
+        lostByEngine(result) &&
+        !(before?.state === "failed" && lostByEngine(before.error ?? ""))
+      )
+        askIn(context, now);
       return true;
     }
     if (result.key !== cover.key) {
@@ -606,6 +615,13 @@ function swap(context: Repo.Context, message: PacksCoverSwapMessage): void {
     return true;
   });
   if (ended) wake(message.jobId);
+}
+
+/** Whether a cover failed because its engine lost the job, not because of the cover itself. */
+function lostByEngine(why: string): boolean {
+  return (
+    why.includes("the job was lost") || why.includes("doesn't know the job")
+  );
 }
 
 /** A cover's answer: what it holds, and the engine's account of its time, when it gave one. */
