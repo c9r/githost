@@ -6,6 +6,7 @@ import {
   runDurableObjectAlarm,
   runInDurableObject,
 } from "cloudflare:test";
+import * as AuditSql from "@githost/lib/audit-sql";
 import { describe, expect, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import { AccountDomain } from "../../src/account/account-domain.ts";
@@ -1318,6 +1319,7 @@ describe("handing an agent on", () => {
         kind: "passed",
         byId: ACCOUNTS.person,
         grant: null,
+        cause: null,
       };
       const tree = AgentsSql.selectTree(c.sql, lead.id);
       if (tree === undefined) throw new Error("no tree");
@@ -1327,16 +1329,39 @@ describe("handing an agent on", () => {
         retired: TreeOps.rechainBodyOf(TreeOps.retireMove(tree, worker.id)),
       };
     });
+    // The reassign's act goes with it: the lead's, on its own token.
+    const anyString: unknown = expect.any(String);
+    const cause = {
+      act: anyString,
+      by: {
+        kind: "agent",
+        id: lead.id,
+        owner: ACCOUNTS.person,
+        chain: [ACCOUNTS.person],
+      },
+      admin: false,
+      through: { kind: "token", id: anyString, session: null },
+    };
     expect(sent).toEqual({
       reassigned: {
         to: second.id,
         chain,
-        move: { kind: "reassigned", byId: lead.id, from: lead.id },
+        move: {
+          kind: "reassigned",
+          byId: lead.id,
+          from: lead.id,
+          cause,
+        },
       },
       passed: {
         to: ACCOUNTS.person,
         chain: [ACCOUNTS.person],
-        move: { kind: "passed", byId: ACCOUNTS.person, from: lead.id },
+        move: {
+          kind: "passed",
+          byId: ACCOUNTS.person,
+          from: lead.id,
+          cause: null,
+        },
       },
       retired: { to: ACCOUNTS.person, chain: [ACCOUNTS.person] },
     });
@@ -1345,20 +1370,178 @@ describe("handing an agent on", () => {
     expect(() =>
       TreeOps.parseRechain({ ...sent.retired, move: { kind: "retired" } }),
     ).toThrow();
-    expect(
-      TreeOps.moveAct(
-        { kind: "reassigned", byId: lead.id, from: lead.id },
-        second.id,
-      ),
-    ).toEqual({
-      what: "reassigned",
-      byId: lead.id,
-      from: lead.id,
-      to: second.id,
-    });
+    expect(TreeOps.parseRechain(sent.passed)).toEqual(sent.passed);
+    expect(() =>
+      TreeOps.parseRechain({
+        ...sent.passed,
+        move: { ...sent.passed.move, from: -1 },
+      }),
+    ).toThrow();
     // The child takes it: the move is carried out with it.
     await settle([lead, second, worker]);
     expect((await treeOf(worker.id))?.creatorId).toBe(second.id);
+  });
+
+  it("writes a moved report's creator and funds to its audit log, in the reassign's act and the stop's, copied to its home", async () => {
+    await world();
+    const lead = madeOf(
+      await send(
+        ACCOUNTS.person,
+        await principalSeal("person", "session"),
+        "POST",
+        "/agents",
+        body("lead", GRANT, 5_000_000),
+      ),
+    );
+    const worker = madeOf(await makes(lead, body("worker", READ, 1_000_000)));
+    const second = madeOf(await makes(lead, body("second", READ, 2_000_000)));
+    const all = [lead, worker, second];
+    expect((await reassign(lead, worker, second.id)).status).toBe(202);
+    await settle(all);
+    const stopped = await send(
+      second.id,
+      await principalSeal("person", "session"),
+      "PUT",
+      "/stop",
+    );
+    expect(stopped.status).toBe(200);
+    await settle(all);
+    expect((await treeOf(worker.id))?.creatorId).toBe(lead.id);
+    const entriesOf = (id: number) =>
+      within(id, (c) => AuditSql.selectAfter(c.sql, 0, 10).map((r) => r.entry));
+    const entries = await entriesOf(worker.id);
+    const on = { kind: "agent", id: worker.id };
+    const who = { kind: "account", id: worker.id };
+    // Ids only.
+    expect(
+      entries.map((e) => [
+        e.what,
+        e.by?.id,
+        e.from,
+        e.who,
+        e.on,
+        e.before,
+        e.after,
+      ]),
+    ).toEqual([
+      [
+        "creator",
+        lead.id,
+        { act: null, why: "reassigned" },
+        who,
+        on,
+        { creator: lead.id },
+        { creator: second.id },
+      ],
+      [
+        "creator",
+        ACCOUNTS.person,
+        { act: null, why: "supervisor-stopped" },
+        who,
+        on,
+        { creator: second.id },
+        { creator: lead.id },
+      ],
+      [
+        "funds",
+        ACCOUNTS.person,
+        { act: null, why: "supervisor-stopped" },
+        who,
+        on,
+        { allotted: 1_000_000, heldBy: second.id },
+        { allotted: 1_000_000, heldBy: lead.id },
+      ],
+    ]);
+    // Each pair is one act: the reassign's, by the lead on its own token, and the stop's, which the
+    // second's own log has its stop in.
+    const [reassigned, , passed] = entries;
+    expect(entries.map((e) => e.act)).toEqual([
+      reassigned?.act,
+      reassigned?.act,
+      passed?.act,
+      passed?.act,
+    ]);
+    expect(reassigned?.act).not.toBe(passed?.act);
+    expect(reassigned?.by?.kind).toBe("agent");
+    expect(reassigned?.through?.kind).toBe("token");
+    const stop = (await entriesOf(second.id)).find((e) => e.what === "stop");
+    expect(stop?.act).toBe(passed?.act);
+    // Copied to its home, the person's Tenant, from its own queue.
+    const copies = (
+      await sentTo(env.TenantDomain, "t" + String(ACCOUNTS.person))
+    ).filter(
+      (s) =>
+        s.path === "/audit/copies" &&
+        field(s.body, "origin") === "a" + String(worker.id),
+    );
+    const sent = copies.flatMap((s): readonly unknown[] => {
+      const list = field(s.body, "copies");
+      return Array.isArray(list) ? (list as readonly unknown[]) : [];
+    });
+    expect(
+      sent.map((c) => {
+        const text = field(c, "entry");
+        return typeof text === "string"
+          ? field(JSON.parse(text), "what")
+          : null;
+      }),
+    ).toEqual(["creator", "funds", "creator", "funds"]);
+    expect(await within(worker.id, (c) => AuditSql.drained(c.sql))).toBe(true);
+  });
+
+  it("a reassign its report refuses to be narrowed for, for good, is undone, the budget back where it was", async () => {
+    await world();
+    const lead = madeOf(
+      await send(
+        ACCOUNTS.person,
+        await principalSeal("person", "session"),
+        "POST",
+        "/agents",
+        body("lead", GRANT, 5_000_000),
+      ),
+    );
+    const second = madeOf(await makes(lead, body("second", READ, 2_000_000)));
+    const worker = madeOf(await makes(lead, body("worker", WRITER, 1_000_000)));
+    expect((await reassign(lead, worker, second.id)).status).toBe(202);
+    expect(await rowsOf(lead.id)).toEqual([
+      { childId: second.id, allotted: 3_000_000, returned: 0 },
+    ]);
+    // As if its grant can't be read: it refuses its creator's narrowing, for good (403).
+    await within(worker.id, (c) =>
+      c.sql.exec("DELETE FROM AgentGrant WHERE accountId = ?", worker.id),
+    );
+    await settle([lead, second, worker]);
+    // It never went: still the lead's, with its own row again, and the second's as it was.
+    expect((await treeOf(worker.id))?.creatorId).toBe(lead.id);
+    expect(await childrenOf(lead.id)).toEqual([second.id, worker.id]);
+    expect(await childrenOf(second.id)).toEqual([]);
+    expect(
+      await within(lead.id, (c) => TreeSql.selectMove(c.sql, worker.id)),
+    ).toBeUndefined();
+    expect(await rowsOf(lead.id)).toEqual([
+      { childId: second.id, allotted: 2_000_000, returned: 0 },
+      { childId: worker.id, allotted: 1_000_000, returned: 0 },
+    ]);
+    // Its totals never moved: what it holds allotted is what its rows hold.
+    expect(await budgetOf(lead.id)).toEqual({
+      budget: 5_000_000,
+      spent: 0,
+      allotted: 3_000_000,
+    });
+    expect(await budgetOf(second.id)).toEqual({
+      budget: 2_000_000,
+      spent: 0,
+      allotted: 0,
+    });
+    expect(
+    ).toEqual([
+      { kind: "allot", amount: 1_000_000, other: worker.id },
+      { kind: "release", amount: 1_000_000, other: second.id },
+    ]);
+    // Nothing moved, so its audit log has no move in it.
+    expect(
+      await within(worker.id, (c) => AuditSql.selectAfter(c.sql, 0, 10)),
+    ).toEqual([]);
   });
 
   it("keeps an agent's reports when its session sleeps or ends on its own; a stop passes them up", async () => {

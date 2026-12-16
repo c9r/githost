@@ -22,6 +22,8 @@ import { reads } from "@githost/directory/d1";
 import { isAgentId } from "@githost/directory/read";
 import { setRevoked } from "@githost/directory/accounts";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
+import * as Audit from "@githost/lib/audit";
+import * as AuditSql from "@githost/lib/audit-sql";
 import { MAX_CLAIMS_CHAIN } from "@githost/lib/claims";
 import { excessOf } from "@githost/lib/grant";
 import { HttpError } from "@githost/lib/http-error";
@@ -38,6 +40,7 @@ import * as InboxClient from "@githost/repo/inbox";
 import * as RepoClient from "@githost/repo/repo-client";
 import * as TenantClient from "@githost/repo/tenant";
 import * as Agents from "../agents/agents.ts";
+import * as AuditActs from "../audit/audit-acts.ts";
 import * as BudgetOps from "../budget/budget-ops.ts";
 import * as BudgetMoneyOps from "../budget/budget-money-ops.ts";
 import * as CredentialOps from "../credential/credential-ops.ts";
@@ -395,46 +398,78 @@ async function retire(
     await AgentsOps.deliverGrantChange(access, "The agent is retired");
 }
 
-/** A move of this agent's creator, other than by a retirement, as its record will say it. */
-interface MoveAct {
-  readonly what: Agents.MoveKind;
-  /** Who reassigned it, or who stopped its creator; null: not known. */
-  readonly byId: number | null;
-  readonly from: number;
-  readonly to: number;
+/**
+ * A move's audit entries at the child (@githost/lib/audit), under the act in force: its creator, and
+ * the allotment it brings, held by its new creator now instead of its old one. Ids and micro-dollars
+ * only. Its own allotment is the same before and after: what moves is whose ledger row holds it.
+ */
+function auditMove(
+  context: Account.Context,
+  move: Agents.RechainMove,
+  to: number,
+): void {
+  const agent = context.entity.accountId;
+  AuditSql.entry(context.sql, {
+    what: "creator",
+    who: { kind: "account", id: agent },
+    on: { kind: "agent", id: agent },
+    before: { creator: move.from },
+    after: { creator: to },
+  });
+  if (move.allotted > 0)
+    AuditSql.entry(context.sql, {
+      what: "funds",
+      who,
+      on,
+      before: { allotted: move.allotted, heldBy: move.from },
+      after: { allotted: move.allotted, heldBy: to },
+    });
 }
 
-/** The act a rechain records at the child for a reassign or a pass up. */
-function moveAct(move: Agents.RechainMove, to: number): MoveAct {
-  return { what: move.kind, byId: move.byId, from: move.from, to };
-}
+/** Why a move followed, as the child's audit log says it: its creator's reassign, or its stop. */
+const moveWhy = (move: Agents.RechainMove): Audit.Why =>
+  move.kind === "reassigned" ? "reassigned" : "supervisor-stopped";
 
 /**
  * POST /tree/rechain, at a child: its creator (auth acting for it) retired, handed it on or was
  * stopped (`move`), and the child moves to `to` with `chain`. Applied only while its creator is still
  * the caller; a repeat, once it's moved, changes nothing. Its owner's list learns the new creator from
- * the child's own saga. The act it records for a `move`; undefined for a retirement or a repeat.
+ * the child's own saga. A `move` is written to its audit log in the same transaction, as part of the
+ * act that moved it (the reassign's or the stop's, begun at its creator, which sent it). Moving up
+ * to a person, it first asks whether the budget it spends from has a limit (1 call, and 1 for each
+ * it's passed on to), since it never goes on without one for having moved.
  */
 async function rechain(
   access: Account.ContextAccess,
   body: Agents.RechainBody,
   now: number,
-): MoveAct | undefined {
+): Promise<void> {
   const { context } = access;
   const from = actingFor(access, "tree");
-  const tree = AgentsSql.selectTree(context.sql, context.entity.accountId);
-  if (from === undefined || tree === undefined)
-    throw forbidden("Only auth moves an agent up its tree");
-  // Moved already: `to` tells it any later chain itself, whatever the one that moved it says now.
-  if (
-    tree.creatorId === body.to &&
-    (from !== body.to ||
-      JSON.stringify(tree.chain) === JSON.stringify(body.chain))
-  )
-    return undefined;
-  if (tree.creatorId !== from)
-    throw forbidden("Only the agent's creator moves it up");
-  return context.storage.transactionSync(() => {
+  const moves = (): boolean => {
+    const tree = AgentsSql.selectTree(context.sql, context.entity.accountId);
+    if (from === undefined || tree === undefined)
+      throw forbidden("Only auth moves an agent up its tree");
+    // Moved already: `to` tells it any later chain itself, whatever the one that moved it says now.
+    if (
+      tree.creatorId === body.to &&
+      (from !== body.to ||
+        JSON.stringify(tree.chain) === JSON.stringify(body.chain))
+    )
+      return false;
+    if (tree.creatorId !== from)
+      throw forbidden("Only the agent's creator moves it up");
+    return true;
+  };
+  if (!moves()) return;
+  const limited =
+    from !== body.to && !isAgentId(body.to)
+      ? await BudgetMoneyOps.limitedNow(context, access.rid)
+      : false;
+  // After the await: as its tree stands now.
+  if (!moves() || from === undefined) return;
+  const { move } = body;
+  const change = (): void => {
     AgentsSql.rechain(context.sql, context.entity.accountId, from, {
       creatorId: body.to,
       chain: body.chain,
@@ -458,15 +493,15 @@ async function rechain(
       now,
     );
     StreamOps.scheduleDelivery(context, now, 0);
-    const act =
-      body.move === undefined ? undefined : moveAct(body.move, body.to);
-    // AgentActOps.record(context, act) once agent-acts lands
+    if (move !== undefined) auditMove(context, move, body.to);
     TreeSql.markListed(context.sql, now);
     // Its own agents' chains follow, a page per step, and theirs from them.
     TreeSql.startRechain(context.sql);
     queueStep(context, now);
-    return act;
-  });
+  };
+  // A retirement's move writes nothing here: the retirement's own entries are at the retired agent.
+  if (move === undefined) context.storage.transactionSync(change);
+  else AuditActs.following(context, now, moveWhy(move), change, move.cause);
 }
 
 /** PUT /creator's body: the adopter's id, which must be the caller's. */
@@ -710,6 +745,11 @@ async function reassign(
       "The agent you'd hand it to is revoked or retired",
     );
   const by = AccountOps.principalOf(access)?.id ?? null;
+  // The reassign's act, begun here by the caller: the child's entries for the move are part of it.
+  const { caller } = access;
+  const cause = Audit.causeOf(
+    caller.kind === "claims" ? caller.opened.claims : undefined,
+  );
   // After the awaits: judged again on the rows as they stand now.
   return context.storage.transactionSync(() => {
     const again = TreeSql.selectMove(sql, childId);
@@ -723,6 +763,7 @@ async function reassign(
       byId: by,
       at: now,
       grant: held.grant,
+      cause,
     });
     queueStep(context, now);
     return answer;
@@ -754,15 +795,22 @@ function parseRechain(body: unknown): Agents.RechainBody {
   const kind = AccountOps.isRecord(move) ? move["kind"] : undefined;
   const byId = AccountOps.isRecord(move) ? move["byId"] : undefined;
   const from = AccountOps.isRecord(move) ? move["from"] : undefined;
+  const allotted = AccountOps.isRecord(move) ? move["allotted"] : undefined;
   if (
     (kind !== "reassigned" && kind !== "passed") ||
     !(byId === null || isId(byId)) ||
-    !isId(from)
+    !isId(from) ||
+    typeof allotted !== "number" ||
+    !Number.isSafeInteger(allotted) ||
+    allotted < 0
   )
     throw invalid(
-      'move: {kind: "reassigned" or "passed", byId: an id or null, from: an id}, or absent',
+      'move: {kind: "reassigned" or "passed", byId: an id or null, from: an id, allotted: micro-dollars, cause}, or absent',
     );
-  return { to, chain: ids, move: { kind, byId, from } };
+  const cause = AccountOps.isRecord(move)
+    ? Audit.parseCause(move["cause"])
+    : null;
+  return { to, chain: ids, move: { kind, byId, from, allotted, cause } };
 }
 
 /** The creator is auth acting for this account, for the tree. 403 otherwise. */
@@ -1149,17 +1197,18 @@ const retireMove = (tree: AgentsSql.Tree, childId: number): ChildMove => ({
   chain: tree.chain,
 });
 
-/** A pending move as moveChild carries it out, with the numbers written when it started. */
-function pendingMove(context: Account.Context, m: TreeSql.Move): ChildMove {
-  const from = context.entity.accountId;
-  return {
-    childId: m.childId,
-    toId: m.toId,
-    chain: m.chain,
-    moved: { from, allotted: m.allotted, back: m.back, kind: m.kind },
-    move: { kind: m.kind, byId: m.byId, from },
-  };
-}
+/** A pending move as moveChild carries it out. */
+const pendingMove = (context: Account.Context, m: TreeSql.Move): ChildMove => ({
+  childId: m.childId,
+  toId: m.toId,
+  chain: m.chain,
+  move: {
+    kind: m.kind,
+    byId: m.byId,
+    from: context.entity.accountId,
+    cause: m.cause,
+  },
+});
 
 /**
  * A reassigned child is held to the grant of the agent it goes to before that one is its creator
@@ -1209,7 +1258,8 @@ async function narrowAhead(
 /**
  * Carry out a page of pending moves (up to MOVE_PAGE, 4 calls each), each with the numbers written
  * when it started: one done, or refused for good, leaves this account's children, with its TreeMove.
- * True after a failure.
+ * A reassign the child refuses to be narrowed for, for good, is undone instead: it never went, so it
+ * stays this account's, its allotment back on its own row (BudgetOps.handBack). True after a failure.
  */
 async function movePage(
   context: Account.Context,
@@ -1218,23 +1268,39 @@ async function movePage(
   const { sql } = context;
   const moves = TreeSql.pageMoves(sql, MOVE_PAGE);
   const done = await Promise.all(
-    moves.map(async (m) => {
+    moves.map(async (m): Promise<boolean | "undone"> => {
       const ahead = await narrowAhead(context, m, rid);
-      if (ahead !== "held") return ahead === "refused";
+      if (ahead === "refused") return "undone";
+      if (ahead === "failed") return false;
       return await moveChild(context, pendingMove(context, m), rid);
     }),
   );
+  const now = Date.now();
   context.storage.transactionSync(() => {
     for (const [i, m] of moves.entries())
       if (done[i] === true) TreeSql.finishMove(sql, m.childId);
+      else if (done[i] === "undone") {
+        BudgetOps.handBack(
+          context,
+          {
+            childId: m.childId,
+            toId: m.toId,
+            allotted: m.allotted,
+            back: m.back,
+          },
+          now,
+        );
+        TreeSql.dropMove(sql, m.childId);
+      }
   });
   return done.includes(false);
 }
 
 /**
- * The agent was stopped by `by` (SessionOps.stopAgent, in its transaction): its children pass up to
- * its creator, from its queue (passPage). Nothing for one retired or revoked, whose saga has them,
- * nor for one with no children. Resuming it doesn't bring them back.
+ * The agent was stopped by `by` (SessionOps.stopAgent, in its transaction and under its act, which the
+ * moves are part of): its children pass up to its creator, from its queue (passPage). Nothing for one
+ * retired or revoked, whose saga has them, nor for one with no children. Resuming it doesn't bring
+ * them back.
  */
 function startPass(context: Account.Context, by: number, now: number): void {
   const { entity, sql } = context;
@@ -1245,7 +1311,7 @@ function startPass(context: Account.Context, by: number, now: number): void {
   )
     return;
   if (TreeSql.pageChildren(sql, 0, 1).length === 0) return;
-  TreeSql.startPass(sql, by);
+  TreeSql.startPass(sql, by, AuditSql.currentCause(sql));
   queueStep(context, now);
 }
 
@@ -1261,7 +1327,7 @@ function passPage(context: Account.Context, now: number): void {
   context.storage.transactionSync(() => {
     const { entity } = context;
     const self = entity.accountId;
-    const { passAfter, passBy } = TreeSql.selectState(sql);
+    const { passAfter, passBy, passCause } = TreeSql.selectState(sql);
     if (passAfter === null) return;
     const tree = AgentsSql.selectTree(sql, self);
     if (
@@ -1287,6 +1353,7 @@ function passPage(context: Account.Context, now: number): void {
         at: now,
         // Its creator's grant covers its own already.
         grant: null,
+        cause: passCause,
       });
     }
     TreeSql.advancePass(sql, children.at(-1) ?? passAfter, false);
@@ -1643,7 +1710,6 @@ export {
   rechainBodyOf,
   pendingMove,
   retireMove,
-  moveAct,
   startPass,
   recordChild,
   restore,

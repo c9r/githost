@@ -11,6 +11,7 @@ import {
   GRANT_PERMISSIONS,
   TOKEN_PERMISSIONS,
 } from "@githost/lib/claims";
+import type * as Audit from "@githost/lib/audit";
 import type * as Budget from "../budget/budget.ts";
 import type * as Credential from "../credential/credential.ts";
 import type * as Session from "../session/session.ts";
@@ -267,6 +268,13 @@ interface TreeRechainMove {
   readonly byId: number | null;
   /** Its creator until now. */
   readonly from: number;
+  /**
+   * What `from` held allotted to it (TreeMove.allotted, micro-dollars), which its new creator holds
+   * now; 0: none.
+   */
+  readonly allotted: number;
+  /** The act that moved it, which its audit entries for the move are part of; null: not known. */
+  readonly cause: Audit.Cause | null;
 }
 
 /** PUT /creator, at the agent's object: adopt it. The adopter is the caller, named again. */

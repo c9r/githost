@@ -9,6 +9,7 @@ import migration0004 from "../../migrations/tree/0004-rechain.sql";
 import migration0005 from "../../migrations/tree/0005-narrow.sql";
 import migration0006 from "../../migrations/tree/0006-heard.sql";
 import migration0007 from "../../migrations/tree/0007-move.sql";
+import * as Audit from "@githost/lib/audit";
 import * as Agents from "../agents/agents.ts";
 
 /** The tree aspect's migrations, spread into the Domain's list. Append only. */
@@ -25,7 +26,7 @@ const treeMigrations: readonly Migration[] = [
 const STATE_COLUMNS =
   "listedDirty, markAt, cascadeAt, after, gen, reached, queued, attempt, " +
   "retirePhase, retireAfter, reposCursor, moved, handed, revokedByAdmin, rechainAfter, rechainGen, " +
-  "narrowAfter, narrowGen, passAfter, passBy";
+  "narrowAfter, narrowGen, passAfter, passBy, passCause";
 
 /** Where a retirement's hand-back stands. */
 type RetirePhase = "children" | "repos";
@@ -52,6 +53,7 @@ type StateRow = {
   narrowGen: number;
   passAfter: number | null;
   passBy: number | null;
+  passCause: string | null;
 };
 
 /** What a revocation still owes, here. */
@@ -86,6 +88,18 @@ interface TreeState {
   readonly passAfter: number | null;
   /** Who stopped it, for the moves' record. */
   readonly passBy: number | null;
+  /** The stop's act, which the moves are part of; null: not known. */
+  readonly passCause: Audit.Cause | null;
+}
+
+/** A cause as written here (JSON); null when there's none, or it can't be read. */
+function causeOf(text: string | null): Audit.Cause | null {
+  if (text === null) return null;
+  try {
+    return Audit.parseCause(JSON.parse(text));
+  } catch {
+    return null;
+  }
 }
 
 function fromRow(row: StateRow): TreeState {
@@ -110,6 +124,7 @@ function fromRow(row: StateRow): TreeState {
     narrowGen: row.narrowGen,
     passAfter: row.passAfter,
     passBy: row.passBy,
+    passCause: causeOf(row.passCause),
   };
 }
 
@@ -360,12 +375,17 @@ function advanceRetireRepos(
     .toArray();
 }
 
-/** This agent was stopped by `by`: its children pass up, from the first. */
-function startPass(sql: SqlStorage, by: number): void {
+/** This agent was stopped by `by`, in the act `cause`: its children pass up, from the first. */
+function startPass(
+  sql: SqlStorage,
+  by: number,
+  cause: Audit.Cause | null,
+): void {
   sql
     .exec(
-      "UPDATE TreeState SET passAfter = 0, passBy = ? WHERE id = 1 RETURNING id",
+      "UPDATE TreeState SET passAfter = 0, passBy = ?, passCause = ? WHERE id = 1 RETURNING id",
       by,
+      cause === null ? null : JSON.stringify(cause),
     )
     .toArray();
 }
@@ -411,6 +431,8 @@ interface TreeMove {
   readonly grant: Agents.Grant | null;
   /** The child was narrowed to `grant` while this account was still its creator. */
   readonly narrowed: boolean;
+  /** The act that moved it: the reassign's, or the stop's; null: not known. */
+  readonly cause: Audit.Cause | null;
 }
 
 type MoveRow = {
@@ -422,10 +444,11 @@ type MoveRow = {
   at: number;
   grant: string | null;
   narrowed: number;
+  cause: string | null;
 };
 
 const MOVE_COLUMNS =
-  'childId, toId, chain, allotted, back, kind, byId, at, "grant", narrowed';
+  'childId, toId, chain, kind, byId, at, "grant", narrowed, cause';
 
 function fromMoveRow(row: MoveRow): TreeMove {
   const value: unknown = JSON.parse(row.chain);
@@ -438,6 +461,7 @@ function fromMoveRow(row: MoveRow): TreeMove {
     chain,
     grant: row.grant === null ? null : Agents.decodeGrant(row.grant),
     narrowed: row.narrowed === 1,
+    cause: causeOf(row.cause),
   };
 }
 
@@ -451,7 +475,7 @@ function insertMove(
       .exec(
         "INSERT INTO TreeMove (" +
           MOVE_COLUMNS +
-          ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0) ON CONFLICT (childId) DO NOTHING RETURNING childId",
+          ") VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?) ON CONFLICT (childId) DO NOTHING RETURNING childId",
         move.childId,
         move.toId,
         JSON.stringify(move.chain),
@@ -459,6 +483,7 @@ function insertMove(
         move.byId,
         move.at,
         move.grant === null ? null : JSON.stringify(move.grant),
+        move.cause === null ? null : JSON.stringify(move.cause),
       )
       .toArray().length > 0
   );
@@ -499,6 +524,13 @@ function markNarrowed(sql: SqlStorage, childId: number): void {
 /** Whether any move is pending. */
 function hasMoves(sql: SqlStorage): boolean {
   return sql.exec("SELECT childId FROM TreeMove LIMIT 1").toArray().length > 0;
+}
+
+/** The move was undone before the child went: it goes, and the child stays here. */
+function dropMove(sql: SqlStorage, childId: number): void {
+  sql
+    .exec("DELETE FROM TreeMove WHERE childId = ? RETURNING childId", childId)
+    .toArray();
 }
 
 /** The child arrived at its new creator: its move and its record here go. */
@@ -587,6 +619,7 @@ export {
   setRevokedByAdmin,
   advanceNarrow,
   advancePass,
+  dropMove,
   finishMove,
   hasChild,
   hasMoves,
