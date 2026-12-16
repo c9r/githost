@@ -4,9 +4,8 @@
  * under it, for each agent it named, whether it has said what it's on since, in its own words
  * (lib/standing/after.ts). The agent answers in its next status, so that's all there is to wait for.
  *
- * @example <Asked asked={a} href="/geo/relay/issues/12" agents={[{ agent: who(21), since: null }]} />
+ * @example <Asked asked={a} href="/geo/relay/issues/12" title="Seams between tiles at zoom 14" agents={[{ agent: who(21), since: null }]} />
  */
-import IdentityMark from "../IdentityMark.astro";
 import Time from "../Time.astro";
 import { accountPath, agentShown } from "../../lib/format";
 import type { User } from "../../lib/collab";
@@ -16,17 +15,18 @@ interface Props {
   asked: Asked;
   /** The issue's page, where the comment is. */
   href: string;
+  /** The issue's title, where the board has it; else it reads as its number. */
+  title?: string | undefined;
   agents: readonly { readonly agent: User; readonly since: Asked["agents"][number]["since"] }[];
 }
-const { asked, href, agents } = Astro.props;
+const { asked, href, title, agents } = Astro.props;
 const called = (u: User) => (u.type === "Bot" ? agentShown(u.login, u.agent_owner?.login) : u.login);
 ---
 <div class="asked">
-  <p class="asked-q ink-links">You asked {agents.map((a, i) => <>{i > 0 && (i === agents.length - 1 ? " and " : ", ")}{called(a.agent)}</>)} on <a href={`${href}#issuecomment-${asked.commentId}`}>#{asked.issue}</a>, <Time at={asked.at} />{asked.words !== "" && <>: <q>{asked.words}</q></>}</p>
+  <p class="asked-q ink-links">You asked {agents.map((a, i) => <>{i > 0 && (i === agents.length - 1 ? " and " : ", ")}{called(a.agent)}</>)} on <a href={`${href}#issuecomment-${asked.commentId}`}>{title ?? `#${asked.issue}`}</a>, <Time at={asked.at} />{asked.words !== "" && <>: <q>{asked.words}</q></>}</p>
   <ul class="asked-a">
     {agents.map(({ agent, since }) => (
       <li>
-        <IdentityMark name={agent.login} kind={agent.type} size={16} />
         <span>{since === null
           ? <><a href={accountPath(agent.login, "agent")}>{called(agent)}</a> hasn't said anything since.</>
           : <><a href={accountPath(agent.login, "agent")}>{called(agent)}</a> has said what it's on since, <Time at={since.at} />: <q>{firstWords(since.text)}</q></>}</span>
@@ -39,7 +39,6 @@ const called = (u: User) => (u.type === "Bot" ? agentShown(u.login, u.agent_owne
   .asked p { margin: 0; line-height: var(--lh-normal); overflow-wrap: anywhere; }
   .asked q { quotes: "“" "”"; }
   .asked-a { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-sm); color: var(--fg-muted); }
-  .asked-a li { display: flex; gap: var(--space-2); align-items: baseline; overflow-wrap: anywhere; }
-  .asked-a li > :global(*:first-child) { flex: none; transform: translateY(0.2em); }
+  .asked-a li { overflow-wrap: anywhere; }
   .asked-a a { color: var(--fg-default); }
 </style>

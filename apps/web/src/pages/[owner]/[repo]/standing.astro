@@ -29,7 +29,7 @@ const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
 const data = await load(Astro, () => readStanding(Astro.locals.services, found, name.split("/")[0] ?? ""));
 if (data instanceof Response) return data;
-const { first, tied, rows, also, quiet, revoked, assuming, assumingYours, words, putBy, putByViewer, unranked, pulls, who, named, mayRead, closedCard, asked } = data;
+const { first, tied, rows, also, quiet, revoked, assuming, assumingYours, words, putBy, putByViewer, unranked, pulls, who, named, mayRead, closedCard, asked, issueTitle } = data;
 
 /** Cards always listed; past them, only the ones an agent is on. */
 const LISTED = 5;
@@ -45,7 +45,7 @@ const names = (ids: readonly number[]) => [...new Set(ids.map((id) => { const u 
 const folded = assuming.slice(OPEN);
 /** Of what the viewer asked, how many show before the rest fold. */
 const ASKED = 3;
-const askedShown = (a: (typeof asked)[number]) => ({ asked: a, href: issuePath(name, a.issue), agents: a.agents.map((x) => ({ agent: who(x.agentId), since: x.since })) });
+const askedShown = (a: (typeof asked)[number]) => ({ asked: a, href: issuePath(name, a.issue), title: issueTitle(a.issue), agents: a.agents.map((x) => ({ agent: who(x.agentId), since: x.since })) });
 
 /** How much of the board is in order, whenever some open card isn't. */
 const inOrder = orderWords(rows.length, rows.length + unranked);

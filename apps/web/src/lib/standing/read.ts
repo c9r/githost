@@ -65,6 +65,8 @@ export interface StandingPage extends Standing<Record_.Card> {
   /** What the viewer asked agents here in comments of the last few days, newest first, and whether
    *  each has said anything since. */
   readonly asked: readonly Asked[];
+  /** An issue of this repository's title, where the board has it as a card, open or closed. */
+  readonly issueTitle: (number: number) => string | undefined;
   /** The board, just after a push, is still being read. */
   readonly pending: boolean;
   readonly pulls: readonly ReadyPull[];
@@ -272,6 +274,8 @@ export async function readStanding(
       ),
     ),
     asked,
+    issueTitle: (number) =>
+      [...open, ...closed].find((c) => c.number === number)?.title,
     unranked: open.length - standing.rows.length,
     pending: board?.pending ?? false,
     pulls: ready,
