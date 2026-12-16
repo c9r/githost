@@ -3676,7 +3676,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-mutes.ts:162",
       check:
         "GET /user/mutes: a fine-grained token limited to some repositories lists only their mutes.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:1022",
+      system: "apps/repo/src/inbox/inbox-domain.ts:1017",
       anchor: "mutes.filter((m) => muteShown(scope, m)),",
       status: "same",
       how: "",
