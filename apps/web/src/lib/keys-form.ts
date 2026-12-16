@@ -317,7 +317,7 @@ export function refusal(
       return { agent: e.message + "." };
     case "sign-in-needed":
       return {
-        form: "Sign in yourself to do this. A token isn’t enough to give or change a key.",
+        form: "This token can’t give or change a key: it was made by an agent, or from another token. Sign in yourself, or use a token you made while signed in.",
       };
     case "repo-moved":
       return {

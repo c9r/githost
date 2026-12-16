@@ -29,7 +29,8 @@ const repo = found.detail.name;
 const list = repoSettingsPath(repo, "keys");
 const here = `${list}/${String(number)}`;
 if (!viewerCan(found.detail, "secrets:write")) return Astro.rewrite(list);
-const signedIn = Astro.locals.me?.signedIn === true;
+// Giving and changing: a person signed in, or on a token they made signed in. Repo decides, and a
+// token it doesn't take (made by an agent, or from another token) is told so beside the form.
 
 const posted = Astro.request.method === "POST" ? await Astro.request.formData() : undefined;
 let key = await keyPage(services, found, number);
@@ -41,7 +42,7 @@ if (key === undefined) {
 const q = Astro.url.searchParams;
 type Open = "where" | "key" | "about" | "give" | undefined;
 const asked = q.get("give") === "1" ? "give" : q.get("edit");
-let open: Open = signedIn && (asked === "where" || asked === "key" || asked === "about" || asked === "give") ? asked : undefined;
+let open: Open = (asked === "where" || asked === "key" || asked === "about" || asked === "give") ? asked : undefined;
 let typed = typedOf(key.where);
 let about = key.about;
 let agent = "";
@@ -141,10 +142,9 @@ const now = Date.now();
 <KeysFrame title={key.name} found={found}>
   <p class="key-meta key-up"><a href={list}>Keys</a></p>
   <PageHeader title={key.name} mono>
-    <Fragment slot="description">{key.about === "" ? <span class="muted">Nobody has said what it’s for.</span> : key.about}{signedIn && open !== "about" && <> <a href={`${here}?edit=about#about`}>Change<span class="sr-only"> what it’s for</span></a></>}</Fragment>
+    <Fragment slot="description">{key.about === "" ? <span class="muted">Nobody has said what it’s for.</span> : key.about}{open !== "about" && <> <a href={`${here}?edit=about#about`}>Change<span class="sr-only"> what it’s for</span></a></>}</Fragment>
   </PageHeader>
   <div class="stack-lg">
-    {!signedIn && <Flash>You’re signed in with a token. Letting an agent use a key, or changing one, takes signing in yourself.</Flash>}
     {did !== undefined && <Flash variant="success" title={did.title} focus>{did.text}</Flash>}
     {stale && <Flash variant="attention" focus>{key.changed.byViewer ? "You changed this key somewhere else while you had it open here." : `${key.changed.by ?? "Someone"} changed this key while you had it open.`} Nothing of yours was saved. This is how it is now.</Flash>}
 
@@ -187,7 +187,7 @@ const now = Date.now();
               </details>
           )}
           <p class="key-meta">Sent as {where.headers.map(headerText).join(" or ")}.</p>
-          {signedIn && <div class="key-acts"><Button href={`${here}?edit=where#where`} aria-label="Change where it may go">Change</Button></div>}
+          <div class="key-acts"><Button href={`${here}?edit=where#where`} aria-label="Change where it may go">Change</Button></div>
         </div></div>
       )}
     </section>
@@ -249,7 +249,7 @@ const now = Date.now();
             </div>
             <div class="set-foot"><Button href={`${here}#who`}>Cancel</Button><Button type="submit" variant="primary" name="action" value="give">Let it use the key</Button></div>
           </form>
-        )) : signedIn && <div class="set-foot key-foot"><Button href={`${here}?give=1#give`}>Let an agent use it</Button></div>}
+        )) : <div class="set-foot key-foot"><Button href={`${here}?give=1#give`}>Let an agent use it</Button></div>}
       </div>
       <p class="key-meta">Agents can use keys only while they run on githost.</p>
     </section>
@@ -269,7 +269,7 @@ const now = Date.now();
         <div class="set-sheet">
           <div class="set-body">
             <p class="key-plain">{who(key.saved)} saved it on <time datetime={iso(key.saved.at)}>{longDate(key.saved.at)}</time>. Nobody can read it back here, you included.{key.changed.at > key.saved.at && <> {who(key.changed)} last changed where it may go on <time datetime={iso(key.changed.at)}>{longDate(key.changed.at)}</time>.</>}</p>
-            {!removing && <div class="key-acts">{signedIn && <Button href={`${here}?edit=key#key`}>Replace it</Button>}<Button href={`${here}?confirm=remove#remove`}>Remove it…</Button></div>}
+            {!removing && <div class="key-acts"><Button href={`${here}?edit=key#key`}>Replace it</Button><Button href={`${here}?confirm=remove#remove`}>Remove it…</Button></div>}
             {!removing && <p class="key-meta">Remove it, and the next use fails.</p>}
           </div>
           {removing && (

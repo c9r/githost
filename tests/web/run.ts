@@ -8294,7 +8294,7 @@ try {
   );
 
   await check(
-    "keys: save one, let an agent use it, change where it goes, take it away and remove it; each refusal beside its field, a stale change saves nothing, a token's session can't give, and no page ever has a key; axe-clean",
+    "keys: save one, let an agent use it, change where it goes, take it away and remove it; each refusal beside its field, a stale change saves nothing, a session on its person's own token gives, and no page ever has a key; axe-clean",
     async () => {
       const list = "/ada/e2e-new/settings/keys";
       const secret = "made-up-" + randomBytes(12).toString("hex");
@@ -8378,19 +8378,19 @@ try {
         "the form doesn't offer ada-bot",
       );
       await audited(`${page}?give=1`, giving.html);
-      // A session a token opened is told once, and offered none of it; Repo holds it to that.
+      // A session opened with a token its person made signed in may give, as she may herself
+      // (keys-store/12's rule); a token made by an agent or from another token may not, which
+      // Repo's own tests pin.
       const token = browser();
       await token.post("/signin", { name: "ada", token: adaClaimed.token });
       const tokens = clean("a token's page", await token.get(page));
       expect(
-        text(tokens.html).includes("signed in with a token") &&
-          !tokens.html.includes("give=1"),
+        !text(tokens.html).includes("signed in with a token") &&
+          tokens.html.includes("give=1"),
         `with a token: ${tokens.status}`,
       );
       const give = { action: "give", agent: "ada/ada-bot", until: "" };
-      const refused = await token.post(page, give);
-      expect(refused.status === 422, `a token gives: ${refused.status}`);
-      const gave = await post(page, give);
+      const gave = clean("a token's give", await token.post(page, give));
       expect(
         gave.status === 303 && gave.location!.includes("did=gave"),
         `give: ${gave.status} ${text(gave.html).slice(0, 300)}`,
