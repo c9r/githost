@@ -5,10 +5,12 @@
 // Bounds, in subrequests, after the repository's own two (lib/repo/page.ts): the board, the record
 // summary, the open pull requests and the agents' statuses together (5, or 6 when the repository isn't the viewer's own); the first card's
 // history (1), for who put it first; which other repositories a status names the viewer may read
-// (1, only when one does); and everyone named (1). At most 9, whatever the repository holds.
+// (1, only when one does); what was said since on the guesses' issues here (1, only when there's a
+// guess on one: ./after.ts); and everyone named (1). At most 10, whatever the repository holds.
 
 import { HttpError } from "@githost/lib/http-error";
 import type * as Record_ from "@githost/repo/record";
+import * as IssuesClient from "@githost/repo/issues-client";
 import * as RecordClient from "@githost/repo/record-client";
 import * as ReadsClient from "@githost/repo/reads";
 import type { User } from "../collab";
@@ -18,6 +20,7 @@ import { recordPeople } from "../repo/record-summary";
 import type { FoundRepo } from "../repo/page";
 import { readReviews, reviewIds, type Listed } from "../reviews/read";
 import type { Services } from "../services/request";
+import { afterGuess, type After, type ListedComment } from "./after";
 import { agentsNow } from "./agents";
 import { assumedFor, type Assumed } from "./assumed";
 import {
@@ -25,12 +28,15 @@ import {
   countWords,
   putFirst,
   standingOf,
+  type Assumption,
   type NamedIssue,
   type Standing,
 } from "./standing";
 
 /** The open pull requests read to find those ready for the viewer. */
 const PULLS_READ = 30;
+/** The comments read since the oldest guess on an issue here: one page, the most a page holds. */
+const COMMENTS_READ = 100;
 
 /** A pull request ready for the viewer's review. */
 export interface ReadyPull {
@@ -55,6 +61,9 @@ export interface StandingPage extends Standing<Record_.Card> {
   readonly unranked: number;
   /** Whether every agent whose beliefs are listed is the viewer's own. */
   readonly assumingYours: boolean;
+  /** What followed one of the listed guesses: a comment that named its agent on its issue, and
+   *  whether the agent has said anything since; null where nothing read says so. */
+  readonly after: (a: Assumption<Record_.Card>) => After | null;
   /** The board, just after a push, is still being read. */
   readonly pending: boolean;
   readonly pulls: readonly ReadyPull[];
@@ -142,7 +151,21 @@ export async function readStanding(
       }),
     ),
   ];
-  const [history, readable] = await Promise.all([
+  // Where each agent's guesses were said, when that's an issue of this repository: its number.
+  const numberHere = (i: NamedIssue | null): number | null =>
+    i === null || i.repoId !== repoId
+      ? null
+      : "number" in i
+        ? i.number
+        : ([...open, ...closed].find((c) => c.path === i.path)?.number ?? null);
+  const guessed = said.agents.flatMap((a) => {
+    const at = assumedIn(a);
+    const issue =
+      at === null || at.assuming.length === 0 ? null : numberHere(at.issue);
+    return at === null || issue === null ? [] : [{ agent: a, at, issue }];
+  });
+  const since = Math.min(...guessed.map((g) => g.at.at));
+  const [history, readable, comments] = await Promise.all([
     top === undefined
       ? null
       : onRepo(s, "repo record file", (a) =>
@@ -158,7 +181,25 @@ export async function readStanding(
             ids: beyond.slice(0, ReadsClient.MAX_READABLE),
           });
         }),
+    guessed.length === 0
+      ? []
+      : onRepo(s, "repo issue comments", (a) =>
+          IssuesClient.listRepoComments(a, repoId, {
+            since: since + 1,
+            limit: COMMENTS_READ,
+          }),
+        ).then(
+          (page): readonly ListedComment[] => page.items,
+          none<readonly ListedComment[]>([]),
+        ),
   ]);
+  // Who wrote a comment that may name an agent on its guess's issue, so the page can say who asked.
+  const askers = comments.flatMap((c) =>
+    c.body.includes("@") &&
+    guessed.some((g) => g.issue === c.issue && c.createdAt > g.at.at)
+      ? [c.author.accountId]
+      : [],
+  );
   const put =
     top === undefined || history === null ? null : putFirst(top.rank, history);
   const pulls = reviews.reviews.filter((e) => isReady(e, s.viewerId));
@@ -168,6 +209,7 @@ export async function readStanding(
       ...said.agents.map((a) => a.agentId),
       ...(put?.accountId == null ? [] : [put.accountId]),
       ...reviewIds(pulls),
+      ...askers,
       // Who has worked here: a file names an agent bare ("scout"), and whose it is comes from them.
       ...(summary === null ? [] : recordPeople(summary)),
     ],
@@ -184,6 +226,25 @@ export async function readStanding(
     isRevoked: revoked,
     now: Date.now(),
   });
+  const afters = new Map(
+    guessed.flatMap((g) => {
+      const after = afterGuess(
+        {
+          agent: who(g.agent.agentId).login,
+          ownerId: g.agent.ownerId,
+          issue: g.issue,
+          at: g.at.at,
+        },
+        comments,
+        g.agent.status === null
+          ? null
+          : { at: g.agent.status.at, text: g.agent.status.text },
+      );
+      return after === null
+        ? []
+        : [[`${g.agent.agentId}.${g.at.id}`, after] as const];
+    }),
+  );
   const reads = new Map(
     (readable?.found ?? []).map((f) => [
       f.repo.repoId,
@@ -234,6 +295,7 @@ export async function readStanding(
         (x) => x.agentId === a.agentId && x.ownerId === s.viewerId,
       ),
     ),
+    after: (a) => afters.get(`${a.agentId}.${a.said.id}`) ?? null,
     unranked: open.length - standing.rows.length,
     pending: board?.pending ?? false,
     pulls: ready,

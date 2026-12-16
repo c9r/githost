@@ -6,11 +6,12 @@
  *
  * Reading it changes nothing: no marker moves, so a glance on a phone hides nothing later.
  *
- * Subrequests, at most 11: the repository (2), then lib/standing/read.ts (9).
+ * Subrequests, at most 12: the repository (2), then lib/standing/read.ts (10).
  */
 import Blankslate from "../../../components/Blankslate.astro";
 import Time from "../../../components/Time.astro";
 import Who from "../../../components/Who.astro";
+import Asked from "../../../components/standing/Asked.astro";
 import Belief from "../../../components/standing/Belief.astro";
 import Said from "../../../components/standing/Said.astro";
 import Layout from "../../../layouts/Layout.astro";
@@ -28,7 +29,7 @@ const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
 const data = await load(Astro, () => readStanding(Astro.locals.services, found, name.split("/")[0] ?? ""));
 if (data instanceof Response) return data;
-const { first, tied, rows, also, quiet, revoked, assuming, assumingYours, words, putBy, putByViewer, unranked, pulls, who, named, mayRead, closedCard } = data;
+const { first, tied, rows, also, quiet, revoked, assuming, assumingYours, words, putBy, putByViewer, unranked, pulls, who, named, mayRead, closedCard, after } = data;
 
 /** Cards always listed; past them, only the ones an agent is on. */
 const LISTED = 5;
@@ -42,6 +43,13 @@ const OPEN = 4;
 const names = (ids: readonly number[]) => [...new Set(ids.map((id) => { const u = who(id); return u.type === "Bot" ? agentShown(u.login, u.agent_owner?.login) : u.login; }))].join(", ");
 
 const folded = assuming.slice(OPEN);
+/** What followed a status's guesses, shown once, under the first of them listed. */
+const afterOf = (a: (typeof assuming)[number]) => {
+  const f = after(a);
+  if (f === null || assuming.find((b) => b.agentId === a.agentId && b.said.id === a.said.id) !== a) return null;
+  const u = who(a.agentId);
+  return { after: f, asker: who(f.asked.authorId), byViewer: f.asked.authorId === Astro.locals.services.viewerId, href: issuePath(name, f.asked.issue), agent: agentShown(u.login, u.agent_owner?.login) };
+};
 
 /** How much of the board is in order, whenever some open card isn't. */
 const inOrder = orderWords(rows.length, rows.length + unranked);
@@ -119,6 +127,7 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
             <li class="st-card" id={`said-${a.agentId}-${a.said.id}-${a.index}`}>
               <Said agent={who(a.agentId)} text={a.text} at={a.said.at} assumed>
                 {a.card !== null && <p class="meta-line ink-links">For <a href={issueFilePath(name, a.card.path)}>{a.card.title}</a></p>}
+                {(() => { const f = afterOf(a); return f !== null && <Asked {...f} />; })()}
               </Said>
             </li>
           ))}
@@ -128,7 +137,7 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
             <summary>{folded.length} more, from {names(folded.map((a) => a.agentId))}</summary>
             <ul class="sheet">
               {folded.map((a) => (
-                <li class="st-card" id={`said-${a.agentId}-${a.said.id}-${a.index}`}><Said agent={who(a.agentId)} text={a.text} at={a.said.at} assumed /></li>
+                <li class="st-card" id={`said-${a.agentId}-${a.said.id}-${a.index}`}><Said agent={who(a.agentId)} text={a.text} at={a.said.at} assumed>{(() => { const f = afterOf(a); return f !== null && <Asked {...f} />; })()}</Said></li>
               ))}
             </ul>
           </details>
