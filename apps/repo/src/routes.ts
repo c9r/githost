@@ -115,11 +115,8 @@ const CONSUMERS: readonly Consumer[] = [
   ...WEBHOOKS_CONSUMERS,
 ];
 
-/**
- * What every invocation stays within: a small fixed number, far under production's limit (charter).
- * The most is POST /commits' 19, a commit built three times with its push hooks judged each time.
- */
-const SUBREQUEST_CEILING = 20;
+/** The production subrequest limit every invocation stays comfortably within (charter). */
+const SUBREQUEST_CEILING = 16;
 
 function maxSubrequests(): number {
   return Math.max(
