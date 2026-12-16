@@ -23,6 +23,9 @@ const NARROW_KEYS = [
   "noLabel",
   "parent",
   "type",
+  "hasParent",
+  "typed",
+  "subIssues",
   "merged",
   "draft",
   "comments",
@@ -52,6 +55,9 @@ function narrowParams(
     noLabel: n.noLabel === true ? "true" : null,
     parent: n.parent ?? null,
     type: n.type ?? null,
+    hasParent: n.hasParent === undefined ? null : String(n.hasParent),
+    typed: n.typed === undefined ? null : String(n.typed),
+    subIssues: n.subIssues === undefined ? null : String(n.subIssues),
     merged: n.merged === undefined ? null : String(n.merged),
     draft: n.draft === undefined ? null : String(n.draft),
     comments: n.comments === undefined ? null : rangeText(n.comments),
@@ -86,6 +92,9 @@ function narrowOf(params: URLSearchParams): Reviews.Narrow {
   const type = params.get("type") ?? undefined;
   if (type !== undefined && (type === "" || type.length > 64))
     contract("type must be an issue type's name");
+  const hasParent = boolOf(params, "hasParent");
+  const typed = boolOf(params, "typed");
+  const subIssues = boolOf(params, "subIssues");
   const merged = boolOf(params, "merged");
   const draft = boolOf(params, "draft");
   const comments = rangeOf(params, "comments");
@@ -107,6 +116,9 @@ function narrowOf(params: URLSearchParams): Reviews.Narrow {
     ...(noLabel === true ? { noLabel } : {}),
     ...(parent === undefined ? {} : { parent }),
     ...(type === undefined ? {} : { type }),
+    ...(hasParent === undefined ? {} : { hasParent }),
+    ...(typed === undefined ? {} : { typed }),
+    ...(subIssues === undefined ? {} : { subIssues }),
     ...(merged === undefined ? {} : { merged }),
     ...(draft === undefined ? {} : { draft }),
     ...(comments === undefined ? {} : { comments }),
@@ -132,6 +144,9 @@ function narrows(n: Reviews.Narrow): boolean {
     n.noLabel === true ||
     n.parent !== undefined ||
     n.type !== undefined ||
+    n.hasParent !== undefined ||
+    n.typed !== undefined ||
+    n.subIssues !== undefined ||
     n.merged !== undefined ||
     n.draft !== undefined ||
     n.comments !== undefined ||

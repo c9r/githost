@@ -237,8 +237,11 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya-scr
 }
 ```
 
-`goal` is an issue, `{"repo", "number"}`, or an issue file, `{"repo", "path"}`; `message` (up
-to 10,000 characters) is what the session hears first. Both are optional.
+`goal` is an issue, `{"repo", "number"}`, an issue file, `{"repo", "path"}`, or words, `{"text"}`
+(up to 2,000 characters), or an issue or file with words beside it: a person handing work over often
+has a sentence, not an issue, and when there is an issue it's the better goal, since its comments
+carry corrections to the agent. `message` (up to 10,000 characters) is what the session hears first.
+Both are optional.
 
 `"runner": "githost"` runs it in [its own container](#run-agents-in-githosts-containers), or answers
 422 `no-container` saying why it can't: this githost runs no containers, or its owner has given no
@@ -602,7 +605,7 @@ the same, as "What it was set on".
  "others_usd": 0, "not_said_usd": 0.3, "total_usd": 1.55}
 ```
 
-A goal is `owner/name#12`, or `owner/name:path` for an issue file. What it says, and what thin:
+A goal is `owner/name#12`, `owner/name:path` for an issue file, or `"words"` for a goal in words (its first 200 characters). What it says, and what thin:
 
 - A report's turns count for the goal the session has when they're reported. A goal changed during a
   turn counts that turn for the new one.

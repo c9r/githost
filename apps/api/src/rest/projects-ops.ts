@@ -938,6 +938,117 @@ async function postDraft(call: RestCall, path: ProjectPath): Promise<Response> {
   );
 }
 
+// ---- views ----
+
+/** A view as GitHub's REST gives it, with githost's own settings beside (absent on GitHub's). */
+function viewShape(
+  origin: string,
+  p: Projects.ProjectVal,
+  v: Projects.ViewVal,
+) {
+  const owner =
+    (p.ownerType === "Organization" ? "/orgs/" : "/users/") +
+    encodeURIComponent(p.ownerLogin);
+  return {
+    id: v.viewId,
+    number: v.number,
+    name: v.name,
+    layout: v.layout,
+    node_id: projectNodeId("ProjectV2View", p.id, v.number),
+    project_url: projectUrl(origin, p),
+    html_url:
+      origin +
+      owner +
+      "/projects/" +
+      String(p.number) +
+      "/views/" +
+      String(v.number),
+    creator: person(origin, v.creator),
+    created_at: iso(v.createdAt),
+    updated_at: iso(v.updatedAt),
+    filter: v.filter,
+    visible_fields: v.visibleFields,
+    sort_by: v.sortBy.map((x) => [x.fieldId, x.direction]),
+    group_by: v.groupBy,
+    vertical_group_by: v.verticalGroupBy,
+    // githost's own (GitHub keeps them, unseen by its API).
+    slice_by: v.sliceBy,
+    field_sums: { fields: v.fieldSums.fields, count: v.fieldSums.count },
+    roadmap: {
+      start_field: v.roadmap.startField,
+      target_field: v.roadmap.targetField,
+      zoom: v.roadmap.zoom,
+      markers: v.roadmap.markers.map((m) =>
+        m.kind === "milestone"
+          ? { kind: m.kind }
+          : { kind: m.kind, field: m.fieldId },
+      ),
+    },
+    columns: { limits: v.columns.limits, hidden: v.columns.hidden },
+  };
+}
+
+const fieldIdList = (v: unknown, name: string): number[] => {
+  if (!Array.isArray(v))
+    return unprocessable(name + " must be a list of field ids");
+  return v.map((x: unknown) =>
+    typeof x === "number" && Number.isSafeInteger(x) && x > 0
+      ? x
+      : unprocessable(name + " must be a list of field ids"),
+  );
+};
+
+/** GitHub's view body: {name, layout, filter?, visible_fields?, sort_by?, group_by?, vertical_group_by?}. */
+function viewCreateOf(b: Record<string, unknown>): Projects.ViewCreate {
+  const name = b["name"];
+  if (typeof name !== "string") return unprocessable("name is required");
+  const layout = b["layout"];
+  if (layout !== "table" && layout !== "board" && layout !== "roadmap")
+    return unprocessable("layout must be one of table, board, roadmap");
+  const filter = b["filter"];
+  if (filter !== undefined && filter !== null && typeof filter !== "string")
+    return unprocessable("filter must be a string");
+  const sortBy = b["sort_by"] ?? [];
+  if (!Array.isArray(sortBy)) return unprocessable("sort_by must be a list");
+  return {
+    name,
+    layout,
+    filter: typeof filter === "string" ? filter : null,
+    visibleFields:
+      b["visible_fields"] === undefined
+        ? null
+        : fieldIdList(b["visible_fields"], "visible_fields"),
+    sortBy: sortBy.map((pair: unknown): Projects.ViewSort => {
+      if (!Array.isArray(pair) || pair.length !== 2)
+        return unprocessable("each sort_by entry is [field_id, direction]");
+      const fieldId: unknown = pair[0];
+      const direction: unknown = pair[1];
+      if (direction !== "asc" && direction !== "desc")
+        return unprocessable("a sort direction is asc or desc");
+      return { fieldId: fieldIdList([fieldId], "sort_by")[0] ?? 0, direction };
+    }),
+    groupBy:
+      b["group_by"] === undefined ? [] : fieldIdList(b["group_by"], "group_by"),
+    verticalGroupBy:
+      b["vertical_group_by"] === undefined
+        ? []
+        : fieldIdList(b["vertical_group_by"], "vertical_group_by"),
+  };
+}
+
+/** @route POST /api/v3/{orgs,users}/:owner/projectsV2/:project_number/views */
+async function postView(call: RestCall, path: ProjectPath): Promise<Response> {
+  const caller = await callerOf(call, WRITE_METER);
+  const create = viewCreateOf(await bodyOf(call.request));
+  const found = await located(call, path);
+  const { project, view } = await ProjectsClient.createView(
+    access(call, caller),
+    found.id,
+    create,
+  );
+  return json(viewShape(originOf(call.env, call.url), project, view), 201);
+}
+
 /**
  * `/user/:user_id/projectsV2/:n/drafts` names its owner by id (GitHub's path): the login, from the
  * directory, so the Project's own lookup is the one every other route makes.
@@ -1013,9 +1124,26 @@ async function routeProjects(
         : m === "DELETE"
           ? await deleteItem(call, path, rawId)
           : notAllowed();
+  if (s.length === 5 && part === "views")
+    // GitHub names a person's Project's owner by id here (`/users/{user_id}`); a login works too.
+    return m === "POST"
+      ? await postView(
+          call,
+          root === "users"
+            ? { ...path, owner: await ownerLoginOf(call, owner) }
+            : path,
+        )
+      : notAllowed();
   if (s.length === 5 && part === "drafts" && root === "orgs")
     return m === "POST" ? await postDraft(call, path) : notAllowed();
   return undefined;
 }
 
-export { BOUNDS, fieldShape, itemShape, projectShape, routeProjects };
+export {
+  BOUNDS,
+  fieldShape,
+  itemShape,
+  projectShape,
+  routeProjects,
+  viewShape,
+};

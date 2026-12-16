@@ -3083,6 +3083,42 @@ describe("record: issue files by number", () => {
         `/issues/${String(n)}/comments`,
       );
       expect(column(comments.json, "commentId")).toEqual([id]);
+
+      // The repository's comment list has both kinds, numbered first, under one cursor.
+      const onRow = Number(
+        at(
+          (
+            await asked(access, "POST", `/issues/${String(row)}/comments`, {
+              body: "Same here.",
+            })
+          ).json,
+          "commentId",
+        ),
+      );
+      const repoWide = (q: string) =>
+        asked(access, "GET", "/issues/comments?" + q);
+      expect(column((await repoWide("")).json, "commentId")).toEqual([
+        onRow,
+        id,
+      ]);
+      expect(
+        column((await repoWide("")).json, "issue"),
+        "each on its own issue",
+      ).toEqual([row, n]);
+      const first = await repoWide("limit=1");
+      expect(column(first.json, "commentId")).toEqual([onRow]);
+      const second = await repoWide(
+        "limit=1&cursor=" + String(at(first.json, "next")),
+      );
+      expect(column(second.json, "commentId")).toEqual([id]);
+      expect(at(second.json, "next")).toBeNull();
+      for (const [q, want] of [
+        ["limit=1&skip=1", [id]],
+        ["limit=5&skip=2", []],
+        ["since=0", [onRow, id]],
+        ["since=" + String(Number.MAX_SAFE_INTEGER), []],
+      ] as const)
+        expect(column((await repoWide(q)).json, "commentId"), q).toEqual(want);
       const page = await asked(access, "GET", `/issues/${String(n)}/page`);
       expect(page.json).toMatchObject({
         issue: { number: n, comments: 1 },
