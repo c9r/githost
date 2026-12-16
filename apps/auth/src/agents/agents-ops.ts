@@ -8,7 +8,7 @@ import {
   checkGrantVersion,
   type Token as ClaimsToken,
 } from "@githost/lib/claims";
-import { excessOf, liesIn } from "@githost/lib/grant";
+import { excessOf, excessOfToken, liesIn } from "@githost/lib/grant";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
@@ -163,7 +163,7 @@ function constructGrant(
 
 /**
  * This agent is in reach of the token managing its organization's agents: it has a grant, and that
- * fits inside the token's. 403 otherwise: replacing a token hands over all the agent may do, and an
+ * fits inside the token's, whenever either ends. 403 otherwise: replacing a token hands over all the agent may do, and an
  * agent with no grant may do all its roles allow. Synchronous, and called in the stretch that makes
  * the change, so it judges the grant the change meets.
  */
@@ -172,7 +172,7 @@ function requireInReach(context: Account.Context, token: ClaimsToken): void {
   if (view === undefined) throw notAnAgent();
   if (view.grant === null)
     throw outOfReach("this agent has no grant, so it isn't limited at all");
-  const excess = excessOf(token, view.grant);
+  const excess = excessOfToken(token, view.grant);
   if (excess.length > 0)
     throw outOfReach(
       "this agent's grant is wider than the token (" + excess.join(", ") + ")",
@@ -304,8 +304,8 @@ const grantChanged = (message: string): HttpError =>
  * PUT /grant: an agent's owner sets its grant, wider or narrower. Its person owner, or an owner of
  * its organization (its Tenant says, 1), on a full credential or the token that manages the
  * organization's agents: then the grant it has and the one it's given both fit inside the token, so
- * neither is null. Never the agent itself, a session's token or a connector. When an agent made it,
- * the grant fits inside that agent's (1). `version` is the one the caller read, 409 once it's
+ * neither is null. On any token, an end the agent has stays or comes sooner. Never the agent itself,
+ * a session's token or a connector. When an agent made it, the grant fits inside that agent's (1). `version` is the one the caller read, 409 once it's
  * changed, so nobody's change is lost under another's. The agent is recorded under the caller's token
  * (their Account, 1) before its grant changes: what a token leaves behind is there to find.
  *
@@ -363,6 +363,8 @@ async function setGrant(
           "): read it again",
       );
     if (within !== undefined) requireInReach(context, within);
+    if (principal.credential.kind === "token")
+      requireEndKept(held.grant, body.grant);
     requireWithinCreator(context, creator, body.grant);
     return held;
   };
@@ -376,7 +378,26 @@ async function setGrant(
   return await writeGrant(access, current.version, body.grant, now);
 }
 
-/** A grant a token gives fits inside it: 422 otherwise, naming the excess. */
+/** An end set on an agent is put off or lifted by a person signed in, never on a token: 403. */
+function requireEndKept(
+  held: Agents.Grant | null,
+  next: Agents.Grant | null,
+): void {
+  const end = held?.expiresAt ?? null;
+  if (end === null) return;
+  const asked = next?.expiresAt ?? null;
+  if (asked === null || asked > end)
+    throw new HttpError({
+      status: 403,
+      type: "end-kept",
+      message:
+        "This agent ends on " +
+        new Date(end).toISOString() +
+        ", and a token can't put that off: its owner does, signed in",
+    });
+}
+
+/** A grant a token gives fits inside it, whenever either ends: 422 otherwise, naming the excess. */
 function requireWithinToken(
   token: ClaimsToken,
   grant: Agents.Grant | null,
@@ -385,7 +406,7 @@ function requireWithinToken(
     throw invalid(
       "grant: required, since a token gives an agent no more than it allows itself",
     );
-  const excess = excessOf(token, grant);
+  const excess = excessOfToken(token, grant);
   if (excess.length > 0)
     throw invalid("grant: wider than the token (" + excess.join(", ") + ")");
 }
@@ -672,7 +693,7 @@ const MAX_PAGE = 100;
 const DEFAULT_PAGE = 30;
 
 /** The first token an agent is made with: full, named for what it is. */
-const FIRST_TOKEN: Credential.TokenCreateBody = {
+const FIRST_TOKEN: Omit<Credential.TokenCreateBody, "expires"> = {
   name: "first",
   full: true,
   permissions: {},
@@ -680,8 +701,6 @@ const FIRST_TOKEN: Credential.TokenCreateBody = {
   refs: null,
   paths: null,
   agentsOrg: null,
-  // An agent's token lasts until it's revoked, as main's did.
-  expires: { kind: "never" },
 };
 
 /** POST /agents' body. */
@@ -831,6 +850,7 @@ async function createAgent(
         creatorId,
         chain: [creatorId],
         tokenId: maker ? null : tokenUsed(access),
+        tokenEnd: CredentialOps.endGivenBy(access),
       },
       now,
       true,
@@ -882,7 +902,7 @@ async function createAcceptanceAgent(
     await makeOwned(
       access,
       body,
-      { creatorId: holder, chain: [holder], tokenId: null },
+      { creatorId: holder, chain: [holder], tokenId: null, tokenEnd: null },
       now,
       true,
     ),
@@ -936,6 +956,8 @@ type MadeBy = "agent" | "person" | "auth";
 interface Maker extends Lineage {
   /** The creator's personal token making it; null: none did. */
   readonly tokenId: string | null;
+  /** When the agent's first token ends: with the one it's made on (endGivenBy); null: never. */
+  readonly tokenEnd: number | null;
 }
 
 /** An owned agent made, with its first token when one was asked for. */
@@ -1053,7 +1075,7 @@ const isRefusal = (error: unknown): boolean =>
  * in with; its children, roles, grant and sessions stay. Its person owner or an owner of its
  * organization (its Tenant says, 1), on a full credential or the token that manages the
  * organization's agents, when the agent is in its reach. Never a session's token, nor the agent
- * itself. A revoked or retired agent is 409: this never restores one. The agent is recorded under
+ * itself. On a token, the new one ends no later than it does. A revoked or retired agent is 409: this never restores one. The agent is recorded under
  * the caller's token (their Account, 1) before anything changes, and its new grant version goes to
  * its home (1); undelivered, the new token is still answered, and the agent waits for it.
  */
@@ -1088,7 +1110,7 @@ async function replaceTokens(
     await recordTokenAgent(access, principal.id, tokenId, agent.accountId);
   const { created, bumped } = await CredentialOps.replaceTokens(
     context,
-    principal.id,
+    { madeBy: principal.id, expiresAt: CredentialOps.endGivenBy(access) },
     now,
     check,
   );
@@ -1268,7 +1290,13 @@ async function makeOwned(
           }),
         },
         agentRef,
-        FIRST_TOKEN,
+        {
+          ...FIRST_TOKEN,
+          expires:
+            lineage.tokenEnd === null
+              ? { kind: "never" }
+              : { kind: "at", at: lineage.tokenEnd },
+        },
       )
     : null;
   // Its creator records the child a revoke reaches it through: here when the creator is the owner,
@@ -1411,7 +1439,7 @@ async function restoreOwned(
       grant: grant === "none" ? null : Agents.EMPTY_GRANT,
     },
     // A site administrator's restore, which api asked auth about: no token of the creator's made it.
-    { ...lineage, tokenId: null },
+    { ...lineage, tokenId: null, tokenEnd: null },
     now,
     body.token,
   );

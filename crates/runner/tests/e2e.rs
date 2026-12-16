@@ -81,6 +81,7 @@ struct FakeCache {
     parts: BTreeMap<u32, Vec<u8>>,
     zip: Vec<u8>,
     done: bool,
+    aborted: bool,
 }
 
 /// Part size the fake gateway asks for: the runner's minimum, so a test can make several.
@@ -411,6 +412,8 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
                 c.zip = c.parts.values().flatten().copied().collect();
                 assert_eq!(c.zip.len() as u64, c.size, "the size reserved is the size sent");
                 c.done = true;
+            } else {
+                c.aborted = true;
             }
             drop(s);
             json_resp(req, json!({"ok": true}));
@@ -1885,6 +1888,70 @@ fn image_runner(fake: &Fake, data: &Path, sandbox: Option<Sandbox>) -> Arc<Share
     Arc::new(Shared { cfg, gw: Arc::new(Http::new(&fake.url, "")), slots: Slots::new(4), runs: Arc::default(), jobs: Arc::default(), cancelled: Arc::default() })
 }
 
+/// GitHub's cache service as its library calls it, from an action: what one run saves the next finds.
+/// setup-node then uses it through the library itself.
+#[test]
+#[ignore = "needs the runner's image and the internet: crates/runner/tests/image.sh"]
+fn image_caches_for_actions() {
+    let root = tmp("cache-service");
+    let repos = root.join("repos");
+    let fake = Fake::start(&repos);
+    let js = r###"
+const base = process.env.ACTIONS_CACHE_URL + "_apis/artifactcache/";
+const version = "v".repeat(64), size = 12 * 2 ** 20 + 5;
+const bytes = Buffer.alloc(size, "githost's caches ");
+const post = (path, body) => fetch(base + path, { method: "POST", body: JSON.stringify(body) });
+const send = async (id, from, to) =>
+  (await fetch(base + "caches/" + id, { method: "PATCH", body: bytes.subarray(from, to), headers: { "content-range": `bytes ${from}-${to - 1}/*` } })).status;
+const find = (keys) => fetch(`${base}cache?keys=${encodeURIComponent(keys)}&version=${version}`);
+(async () => {
+  console.log("stranger", (await fetch(base.replace(/[0-9a-f]{64}/, "0".repeat(64)) + "caches")).status);
+  const hit = await find("a key/1,a k");
+  if (hit.status === 200) {
+    const h = await hit.json();
+    const got = Buffer.from(await (await fetch(h.archiveLocation)).arrayBuffer());
+    console.log("found", h.cacheKey, got.equals(bytes));
+    const again = await post("caches", { key: "a key/1", version, cacheSize: size });
+    return console.log("again", again.status, (await again.json()).message);
+  }
+  console.log("miss", hit.status);
+  const { cacheId } = await (await post("caches", { key: "a key/1", version, cacheSize: size })).json();
+  const piece = 4 * 2 ** 20, sent = [];
+  for (let at = 0; at < size; at += piece) sent.push(send(cacheId, at, Math.min(size, at + piece)));
+  console.log("sent", ...(await Promise.all(sent)), "saved", (await post("caches/" + cacheId, { size })).status);
+  const half = await (await post("caches", { key: "half", version, cacheSize: size })).json();
+  console.log("half", await send(half.cacheId, 0, piece), (await post("caches/" + half.cacheId, { size })).status);
+  await post("caches", { key: "left", version, cacheSize: size });
+})();
+"###;
+    let steps = "    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: ./js\n      - run: echo \"url=[$ACTIONS_CACHE_URL]\"\n      - uses: actions/setup-node@v4\n        with: {node-version: 24, cache: npm}\n      - run: npm ci\n";
+    let wf = format!("on: push\njobs:\n  one:\n{steps}  two:\n{steps}");
+    let sha = commit(
+        &repos,
+        "acme/own",
+        &[
+            (".github/workflows/w.yml", &wf),
+            ("js/action.yml", "name: J\nruns: {using: node24, main: main.js}\n"),
+            ("js/main.js", js),
+            ("package.json", include_str!("image/package.json")),
+            ("package-lock.json", include_str!("image/package-lock.json")),
+        ],
+    );
+    let sh = image_runner(&fake, &root.join("data"), Some(Sandbox::own(true)));
+    let first = run_own(&fake, &sh, &sha, &wf, 1, "one");
+    for want in ["stranger 404", "miss 204", "sent 204 204 204 204 saved 204", "half 204 400", "url=[]", "Cache saved with the key: node-cache-"] {
+        assert!(first.contains(want), "no {want:?}");
+    }
+    let parts: Vec<usize> = fake.state.lock().unwrap().caches[0].parts.values().map(Vec::len).collect();
+    assert_eq!(parts, [5 << 20, 5 << 20, (2 << 20) + 5]);
+    let left: Vec<(String, bool)> = fake.state.lock().unwrap().caches.iter().filter(|c| c.aborted).map(|c| (c.key.clone(), c.done)).collect();
+    assert_eq!(left, [("half".into(), false), ("left".into(), false)], "what wasn't finished is given up");
+    let second = run_own(&fake, &sh, &sha, &wf, 2, "two");
+    for want in ["found a key/1 true", "again 409", "Cache restored from key: node-cache-"] {
+        assert!(second.contains(want), "no {want:?}");
+    }
+}
+
 /// A workflow as someone brings it from GitHub, nothing in it changed.
 #[test]
 #[ignore = "needs the runner's image and the internet: crates/runner/tests/image.sh"]
@@ -1942,12 +2009,18 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: 22}
       - run: which node
+      - run: |
+          rustup toolchain install stable --profile minimal && rustup default stable
+          cargo init -q --name hi hi && cargo install -q --path hi && hi
+      - run: |
+          npm install -s playwright-core && npx playwright-core install --only-shell chromium
+          node -e 'require("playwright-core").chromium.launch().then(async b => { const p = await b.newPage(); await p.setContent("<h1>Hi</h1>"); console.log("picture=" + ((await p.screenshot()).length > 1000)); await b.close() })'
 "###;
     let sha = commit(&repos, "acme/own", &[(".github/workflows/w.yml", wf)]);
     let sh = image_runner(&fake, &root.join("data"), Some(Sandbox::own(true)));
     let l = run_own(&fake, &sh, &sha, wf, 1, "own");
     let work = root.join("data/work/acme_own/workspace");
-    for want in ["me=runner 1001 user=runner root=0", "home=same", "installed", "PONG", "Z root-made", "/opt/hostedtoolcache/node/22", &*work.to_string_lossy()] {
+    for want in ["Hello, world!", "picture=true", "me=runner 1001 user=runner root=0", "home=same", "installed", "PONG", "Z root-made", "/opt/hostedtoolcache/node/22", &*work.to_string_lossy()] {
         assert!(l.contains(want), "no {want:?}");
     }
 }
@@ -1968,6 +2041,8 @@ fn run_own(fake: &Fake, sh: &Arc<Shared>, sha: &str, wf: &str, id: u64, job: &st
     .unwrap();
     let flag = githost_runner::one::take(sh, &j);
     githost_runner::one::run(sh, &Http::new(&fake.url, ""), j, flag);
+    // Its container would go now, with its files.
+    std::fs::remove_dir_all(sh.cfg.data.join("work")).unwrap();
     let l = fake.log(job);
     println!("===== {job}: {}\n{l}", fake.conclusion(job));
     assert_eq!(fake.conclusion(job), "success", "{job}");
@@ -1990,10 +2065,10 @@ fn image_runs_docker() {
             ("hello.txt", "from-the-workspace\n"),
             ("image/action.yml", "name: I\ninputs: {who: {default: nobody}}\nruns: {using: docker, image: Dockerfile, args: ['${{ inputs.who }}'], env: {EXTRA: set}, post-entrypoint: /end.sh}\n"),
             ("image/Dockerfile", "FROM alpine:3.22\nCOPY *.sh /\nRUN chmod +x /*.sh\nENTRYPOINT [\"/main.sh\"]\n"),
-            ("image/main.sh", "#!/bin/sh\necho \"args=$* input=$INPUT_WHO extra=$EXTRA in=$(pwd) home=$HOME\"\ncat /github/workspace/hello.txt\necho \"said=hi-$1\" >> \"$GITHUB_OUTPUT\"\necho \"kept=yes\" >> \"$GITHUB_STATE\"\n"),
+            ("image/main.sh", "#!/bin/sh\necho \"args=$* input=$INPUT_WHO extra=$EXTRA in=$(pwd) home=$HOME\"\ncat /github/workspace/hello.txt\necho \"caches=$(wget -qO- \"${ACTIONS_CACHE_URL}_apis/artifactcache/caches\")\"\necho \"said=hi-$1\" >> \"$GITHUB_OUTPUT\"\necho \"kept=yes\" >> \"$GITHUB_STATE\"\n"),
             ("image/end.sh", "#!/bin/sh\necho \"post kept=$STATE_kept\"\n"),
             ("js/action.yml", "name: J\nruns: {using: node24, main: main.js}\n"),
-            ("js/main.js", "const fs = require('fs');\nconsole.log('js on', fs.existsSync('/etc/alpine-release') ? 'alpine' : 'debian', process.version.split('.')[0]);\nfs.appendFileSync(process.env.GITHUB_OUTPUT, 'v=from-js\\n');\n"),
+            ("js/main.js", "const fs = require('fs');\nconsole.log('js on', fs.existsSync('/etc/alpine-release') ? 'alpine' : 'debian', process.version.split('.')[0]);\nfetch(process.env.ACTIONS_CACHE_URL + '_apis/artifactcache/caches').then(r => console.log('caches in a container', r.status));\nfs.appendFileSync(process.env.GITHUB_OUTPUT, 'v=from-js\\n');\n"),
         ],
     );
     let sh = image_runner(&fake, &root.join("data"), Some(Sandbox::own(true)));
@@ -2003,8 +2078,8 @@ fn image_runs_docker() {
     assert_eq!(ureq::get(format!("{mirror}/v2/library/alpine/manifests/3.22")).header("accept", "application/vnd.oci.image.index.v1+json").call().unwrap().status(), 200);
     for (i, (job, want)) in [
         ("plain", &["no-docker-yet", "pull-run-ok"][..]),
-        ("services", &["redis=+PONG", "pg=open", "args=Nora input=Nora extra=set in=/github/workspace home=/github/home", "from-the-workspace", "said=hi-Nora", "post kept=yes", "image-step from-the-workspace", "built-ok", "Log of the service redis"][..]),
-        ("alpine", &["alpine as root, own node v24", "redis=+PONG", "js on alpine v24", "js=from-js", "branch=main", "kept-by-root"][..]),
+        ("services", &["redis=+PONG", "pg=open", "args=Nora input=Nora extra=set in=/github/workspace home=/github/home", "from-the-workspace", "caches={", "said=hi-Nora", "post kept=yes", "image-step from-the-workspace", "built-ok", "Log of the service redis"][..]),
+        ("alpine", &["alpine as root, own node v24", "redis=+PONG", "js on alpine v24", "caches in a container 200", "js=from-js", "branch=main", "kept-by-root"][..]),
         ("debian", &["debian without node", "js on debian v24"][..]),
     ]
     .into_iter()

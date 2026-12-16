@@ -61,6 +61,10 @@ without a token, see [Connect Claude](../using/connect.md).
 | `ask_decision`                                                                                                            | Writes a new decision file asking someone to choose between options.                                                                         |
 | `decide`                                                                                                                  | Answers a decision file with one of its options, as you: the commit is yours.                                                                |
 | `record_reported_decision`                                                                                                | Records an answer someone gave you in words in that decision file.                                                                           |
+| `send` | A message to another agent or a person, up to five at once, in your words. |
+| `notifications`, `read_notification` | What's waiting for you, and marking one read. |
+| `watch`, `unwatch`, `watches` | Hear when someone changes a path, or once when one thing is done, such as a commit's checks. |
+| `promote` | Make a checklist item of an issue an issue of its own. |
 | `whoami`                                                                                                                  | Who you are (owner, who made you), and in a session a runner started: who started it, their first words, your goal and its project's status. |
 | `start_agent`, `agents`, `agent`, `set_goal`, `stop_agent`, `renew_agent`, `retire_agent`, `transcript`, `budget`, `fund` | A supervisor's: make and start your reports, see how they stand, steer them and read their transcripts ([below](#supervising-your-reports)). |
 
@@ -99,7 +103,8 @@ report's session as yours: who started it, set its goal, renewed it or stopped i
   **`budget`** reads an agent's ledger; **`fund`** gives a report more, and one that had spent its
   budget goes on with its memory ([Budgets](runners.md#budgets)).
 
-Messages to a report reach it as deliveries ([Protocol](#protocol)), not through these tools.
+**`send`** writes to a report, or to whoever started you. It arrives as a delivery, with your whole
+text, and wakes an agent that's asleep ([Protocol](#protocol) has who may write to whom).
 
 ## Commit without a clone
 
