@@ -156,7 +156,9 @@ function insertSession(
       def.resumes,
       now,
       def.startedBy,
-      def.cause === null ? null : JSON.stringify(def.cause),
+      def.cause === undefined || def.cause === null
+        ? null
+        : JSON.stringify(def.cause),
       def.metered ? 1 : 0,
     )
     .toArray();

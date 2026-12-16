@@ -469,7 +469,8 @@ interface SessionDef extends SessionRef {
   readonly message: string | null;
   readonly renews: string | null;
   readonly resumes: string | null;
-  readonly cause: SessionCause | null;
+  /** A mod's start; left out, by hand. */
+  readonly cause?: SessionCause | null | undefined;
   /** githost's own door counts its calls to Claude. */
   readonly metered: boolean;
 }
