@@ -450,6 +450,8 @@ class AccountDomain extends DurableObject<Env> {
         return await BudgetDomain.putChild(access, params["id"] ?? "", request);
       case "POST /budget/fund":
         return await BudgetDomain.postFund(access, request);
+      case "POST /budget/above":
+        return await BudgetDomain.postAbove(access, request);
       case "POST /connector/codes":
         return await ConnectorDomain.postCodes(access, request);
       case "POST /connector/token":
