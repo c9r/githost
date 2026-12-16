@@ -52,7 +52,7 @@ function requireChosen(access: Repo.ContextAccess): void {
     status: 403,
     type: "sign-in-needed",
     message:
-      "This takes a person signed in to githost, or a token they made while signed in: not an agent's, nor one made with another token",
+      "This takes a person signed in to githost, or a token they made while signed in: not an agent's, nor one made with another token. For a script, make one in Settings → Tokens while signed in, or sign in by device (`gh auth login`, or POST /login/device/code) and approve it in your browser.",
   });
 }
 
