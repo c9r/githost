@@ -223,7 +223,7 @@ interface AskBody {
 
 /**
  * PUT /asks/:id, from Repo for a person: give the agent the key it asked for. With `value`, a key of that name
- * is saved first, where the ask said (or `where`), in the same write; without, the one saved already is given.
+ * is saved first at `where`, required, in the same write; without, the one saved already is given.
  */
 interface AnswerBody extends KeysWrite {
   readonly value: string | null;
@@ -231,13 +231,29 @@ interface AnswerBody extends KeysWrite {
   readonly until: number | null;
 }
 
+/**
+ * An ask as a person reads it. `usual`: the service githost knows by the asked name, and the hosts its keys go
+ * to; null for a name it doesn't know. `usualHosts`: every asked host is one of those, compared whole (never a
+ * prefix or suffix, so api.stripe.com.example.net isn't Stripe's). Where it's false, an answer should start
+ * from the usual hosts and say the agent asked for others; where there's no `usual`, show each asked host plainly.
+ */
+interface AskView extends Ask {
+  readonly usual: {
+    readonly service: string;
+    readonly hosts: readonly string[];
+  } | null;
+  readonly usualHosts: boolean;
+}
+
 /** GET /asks. */
 interface AsksAnswer {
-  readonly asks: readonly Ask[];
+  readonly asks: readonly AskView[];
 }
 
 /** Most open asks a repository keeps: one more is refused until one is answered or declined. */
 const MAX_ASKS = 20;
+/** Most one agent may have open in a repository, so one can't crowd out the rest. */
+const MAX_AGENT_ASKS = 3;
 
 /** Who asked to use a key: an agent, or a CI job by its id. */
 interface UsedBy {
@@ -373,6 +389,7 @@ export type {
   Ask,
   AskBody,
   AsksAnswer,
+  AskView,
   ChangeBody,
   GiveBody,
   KeyDef as Def,
@@ -409,6 +426,7 @@ export type {
 };
 export {
   CLAUDE_HOST,
+  MAX_AGENT_ASKS,
   MAX_ASKS,
   KEEP_USED_MS,
   USED_PAGE,

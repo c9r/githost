@@ -1842,8 +1842,16 @@ describe("an agent asks for a key it lacks", () => {
         )
       ).body.type,
     ).toBe("sign-in-needed");
+    // Where it goes is the person's to say: the ask's place is only the agent's suggestion.
+    expect(
+      (
+        await asPerson<{ message: string }>(repoId, "PUT", path, {
+          value: VALUE,
+        })
+      ).status,
+    ).toBe(422);
     const key = await ok(
-      asPerson<Keys.View>(repoId, "PUT", path, { value: VALUE }),
+      asPerson<Keys.View>(repoId, "PUT", path, { value: VALUE, where: WHERE }),
     );
     expect(key).toMatchObject({
       name: "MAPS_TOKEN",
@@ -1854,9 +1862,10 @@ describe("an agent asks for a key it lacks", () => {
     expect(await asksOf(repoId)).toEqual([]);
     expect(await use(key, agent)).toMatchObject({ may: true });
     // Answered already: gone.
-    expect((await asPerson(repoId, "PUT", path, { value: VALUE })).status).toBe(
-      404,
-    );
+    expect(
+      (await asPerson(repoId, "PUT", path, { value: VALUE, where: WHERE }))
+        .status,
+    ).toBe(404);
     // It has it now.
     expect(
       (
@@ -1869,6 +1878,87 @@ describe("an agent asks for a key it lacks", () => {
         )
       ).body.type,
     ).toBe("has-it");
+  });
+
+  it("says what githost knows of the name, comparing whole hosts; and one agent can't crowd out the rest", async () => {
+    const repoId = await makeRepo();
+    const agent = await makeAgent(repoId);
+    const other = await makeAgent(repoId);
+    const cf = (hosts: string[]) => ({
+      name: "CLOUDFLARE_API_TOKEN",
+      where: { ...WHERE, hosts },
+      why: "To deploy",
+    });
+    await ok(
+      asPerson(
+        repoId,
+        "POST",
+        "/keys/asks",
+        cf(["api.cloudflare.com.example.net"]),
+        asAgentOf(agent),
+      ),
+    );
+    await ok(
+      asPerson(
+        repoId,
+        "POST",
+        "/keys/asks",
+        cf(["api.cloudflare.com"]),
+        asAgentOf(other),
+      ),
+    );
+    await ok(asPerson(repoId, "POST", "/keys/asks", ASK, asAgentOf(other)));
+    const [lured, plain, unknown] = await asksOf(repoId);
+    expect(lured).toMatchObject({
+      usual: { service: "Cloudflare", hosts: ["api.cloudflare.com"] },
+      usualHosts: false,
+    });
+    expect(plain).toMatchObject({ usualHosts: true });
+    expect(unknown).toMatchObject({ usual: null, usualHosts: false });
+    // Three open asks an agent; asking again for one of them still replaces it.
+    for (const name of ["ONE_TOKEN", "TWO_TOKEN"])
+      await ok(
+        asPerson(
+          repoId,
+          "POST",
+          "/keys/asks",
+          { ...ASK, name },
+          asAgentOf(agent),
+        ),
+      );
+    expect(
+      (
+        await asPerson<{ type: string }>(
+          repoId,
+          "POST",
+          "/keys/asks",
+          { ...ASK, name: "FOUR_TOKEN" },
+          asAgentOf(agent),
+        )
+      ).body.type,
+    ).toBe("asks-full");
+    expect(
+      (
+        await asPerson(
+          repoId,
+          "POST",
+          "/keys/asks",
+          { ...ASK, name: "ONE_TOKEN" },
+          asAgentOf(agent),
+        )
+      ).status,
+    ).toBe(201);
+    expect(
+      (
+        await asPerson(
+          repoId,
+          "POST",
+          "/keys/asks",
+          { ...ASK, name: "FOUR_TOKEN" },
+          asAgentOf(other),
+        )
+      ).status,
+    ).toBe(201);
   });
 
   it("for a key saved already, the answer gives it as it is; or a person declines; a transfer ends them", async () => {

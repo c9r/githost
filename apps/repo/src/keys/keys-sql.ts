@@ -611,6 +611,15 @@ function hasAsk(sql: SqlStorage, agentId: number, name: string): boolean {
   );
 }
 
+function countAsksBy(sql: SqlStorage, agentId: number): number {
+  return sql
+    .exec<{ readonly n: number }>(
+      "SELECT count(*) AS n FROM keys_asks WHERE agent_id = ?",
+      agentId,
+    )
+    .one().n;
+}
+
 function countAsks(sql: SqlStorage): number {
   return sql
     .exec<{ readonly n: number }>("SELECT count(*) AS n FROM keys_asks")
@@ -632,6 +641,7 @@ function deleteAsks(sql: SqlStorage): void {
 export type { UsedCursor };
 export {
   countAsks,
+  countAsksBy,
   deleteAsk,
   deleteAsks,
   hasAsk,

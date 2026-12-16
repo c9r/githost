@@ -12,7 +12,7 @@ import type * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
 import { HttpError } from "@githost/lib/http-error";
 import * as KeyPlace from "@githost/lib/key-place";
-import { keyShapeOf } from "@githost/lib/known-keys";
+import { KNOWN_KEYS, keyShapeOf } from "@githost/lib/known-keys";
 import { canSeal, sealBox } from "@githost/lib/sealed-box";
 import { mintRepoSeal } from "../repo/mint.ts";
 import type * as Reach from "../tenant/reach/reach.ts";
@@ -941,10 +941,16 @@ function ask(
         undefined
     )
       throw refusal(409, "has-it", "It may use " + body.name + " here already");
-    if (
-      !KeysSql.hasAsk(sql, agentId, body.name) &&
-      KeysSql.countAsks(sql) >= Keys.MAX_ASKS
-    )
+    const again = KeysSql.hasAsk(sql, agentId, body.name);
+    if (!again && KeysSql.countAsksBy(sql, agentId) >= Keys.MAX_AGENT_ASKS)
+      throw refusal(
+        422,
+        "asks-full",
+        "This agent has " +
+          String(Keys.MAX_AGENT_ASKS) +
+          " asks waiting here already: ask again once one is answered",
+      );
+    if (!again && KeysSql.countAsks(sql) >= Keys.MAX_ASKS)
       throw refusal(
         422,
         "asks-full",
@@ -963,9 +969,24 @@ function ask(
   });
 }
 
+/** An ask with what githost knows of its name, so a person isn't led to send a key where it doesn't go. */
+function askView(asked: Keys.Ask): Keys.AskView {
+  const known = KNOWN_KEYS.find((k) => k.name === asked.name);
+  return {
+    ...asked,
+    usual:
+      known === undefined
+        ? null
+        : { service: known.service, hosts: known.where.hosts },
+    usualHosts:
+      known !== undefined &&
+      asked.place.hosts.every((host) => known.where.hosts.includes(host)),
+  };
+}
+
 /** GET /asks: what agents have asked for, oldest first. */
 function asks(access: Keys.ContextAccess): Keys.AsksAnswer {
-  return { asks: KeysSql.selectAsks(access.context.sql) };
+  return { asks: KeysSql.selectAsks(access.context.sql).map(askView) };
 }
 
 /** DELETE /asks/:id: declined; the agent's next ask for it is a new one. */
@@ -979,8 +1000,8 @@ function decline(access: Keys.ContextAccess, id: number): void {
 
 /**
  * PUT /asks/:id: a person answers an ask by giving the agent the key. A key of that name saved already is
- * given as it is, and `value` is refused (its own page changes it). Otherwise `value` saves it, where the ask
- * said or `where`, and the agent's use comes with it in the same write, so neither is ever there without the
+ * given as it is, and `value` is refused (its own page changes it). Otherwise `value` saves it, at `where`,
+ * which the person says (never the ask's alone), and the agent's use comes with it in the same write, so neither is ever there without the
  * other. Either way the ask goes.
  */
 async function answer(
@@ -1024,7 +1045,14 @@ async function answer(
       "No key called " + asked.name + " is saved here: paste it to give it",
     );
   const value = body.value;
-  const where = body.where ?? asked.place;
+  // Where a person's key goes is theirs to say as they give it: the ask's place is the agent's, and a
+  // familiar name can come with an address that isn't the service's. The page may fill it in from the ask;
+  // the person sends it.
+  const where = body.where;
+  if (where === null)
+    throw invalid(
+      "where: where this key may go, said by you; the ask's is only the agent's suggestion",
+    );
   requireElsewhere(context, where);
   requireRoomFor(sql, asked.name);
   await admit(context, body.tenantId, user);
