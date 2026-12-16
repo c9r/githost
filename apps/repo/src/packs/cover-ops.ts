@@ -66,6 +66,14 @@ const COVERS_KEPT = 8;
 /** A rest this share of its base's bytes asks for a new base: the default branch has moved on. */
 const REBASE_SHARE = 0.1;
 
+/**
+ * What a rest holds, and answers to: the branches and tags, what `git clone` asks for (its
+ * ref-prefixes). Another ref (land.ts's queue refs, a pull's head, a review ref) moving or going
+ * never drops it, and a clone that wants one is given the rest and the packs that stream from its
+ * heads, or the engine's pack.
+ */
+const CLONE_PREFIXES: readonly string[] = ["refs/heads/", "refs/tags/"];
+
 /** A roots line: an oid and a newline (reclaim's ROOT_LINE). */
 const ROOT_LINE = 41;
 
@@ -131,7 +139,9 @@ function covered(
   const live = new Set(packs.map((p) => p.key));
   const gone = cover.packs.find((k) => !live.has(k));
   const moved =
-    gone === undefined ? RefsSql.movedAwaySince(sql, cover.logSeq) : undefined;
+    gone === undefined
+      ? RefsSql.movedAwaySince(sql, cover.logSeq, CLONE_PREFIXES)
+      : undefined;
   if (gone !== undefined || moved !== undefined) {
     drop(
       sql,
@@ -229,7 +239,7 @@ function askIn(context: Repo.Context, now: number): Asked | undefined {
   if (building !== undefined) fail(sql, building, "its base was dropped", now);
   const heads = [
     ...new Set(
-      GitSql.selectAdvertised(sql, entity.repoId, undefined, false).map(
+      GitSql.selectAdvertised(sql, entity.repoId, CLONE_PREFIXES, false).map(
         (r) => r.oid,
       ),
     ),
@@ -258,7 +268,7 @@ function refsMoved(context: Repo.Context, now: number): void {
   let dropped = hadBase && baseServing(sql, now) === undefined;
   const rest = CoverSql.selectCoverReady(sql, "rest");
   if (rest !== undefined) {
-    const moved = RefsSql.movedAwaySince(sql, rest.logSeq);
+    const moved = RefsSql.movedAwaySince(sql, rest.logSeq, CLONE_PREFIXES);
     if (moved !== undefined) {
       drop(
         sql,
@@ -523,7 +533,7 @@ function swap(context: Repo.Context, message: PacksCoverSwapMessage): void {
     // the base, so its build is short next to the time between deletions.
     const away =
       cover.kind === "rest"
-        ? RefsSql.movedAwaySince(sql, cover.logSeq)
+        ? RefsSql.movedAwaySince(sql, cover.logSeq, CLONE_PREFIXES)
         : undefined;
     if (away !== undefined) {
       fail(

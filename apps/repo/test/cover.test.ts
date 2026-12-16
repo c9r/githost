@@ -690,6 +690,16 @@ describe("a clone's cover", () => {
       expect(CoverSql.selectCoverReady(c.sql, "rest")?.id).toBe(rest.id);
       expect(CoverSql.selectCoverBuilding(c.sql, "rest")).toBeUndefined();
     });
+    // A ref no clone is given going (land.ts's queue ref): the rest holds nothing of it, and stays.
+    await inRepo(961, (c) => {
+      c.sql.exec(
+        "INSERT INTO ref_log (ref, old, new, at, replaced, act) VALUES ('refs/land/queue/1-a', ?, ?, 3, 1, 0)",
+        MAIN,
+        "0".repeat(40),
+      );
+      CoverOps.refsMoved(c, Date.now());
+      expect(CoverSql.selectCoverReady(c.sql, "rest")?.id).toBe(rest.id);
+    });
     // A forced update: the rest goes, and the next is building before any clone asks.
     await inRepo(961, (c) => {
       forced(c, "refs/heads/base");
