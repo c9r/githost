@@ -2324,7 +2324,7 @@ void describe("server rendering", () => {
     const confirming = await (await fetch(`${at}/3?confirm=remove`, { headers: { cookie } })).text();
     assert.match(confirming, />Remove a1a1a1a1</);
     // The confirmation names what loses it, there and then.
-    assert.match(confirming, /old-idea(?:'|&#39;)s kept tip and pull request #1 lose it/);
+    assert.match(confirming, /<span class="ref-t"[^>]*>old-idea<\/span><\/span>(?:'|&#39;)s kept tip and pull request #1 lose it/);
     assert.match(confirming, /This can(?:'|&#39;)t be undone/);
     const confirmed = await post("/acceptance/atlas/log/removals/3", { action: "confirm" });
     assert.equal(confirmed.status, 303);
@@ -2335,6 +2335,7 @@ void describe("server rendering", () => {
     assert.match(shown, /href="\/acceptance\/atlas\/log\?ref=refs%2Fheads%2Fmain"/);
     assert.doesNotMatch(shown, /Remove it…/);
     const gone = await (await fetch(`${at}/5`, { headers: { cookie } })).text();
+    assert.match(gone, /The 2 kept tips and pull requests that held it no longer do/);
     assert.match(gone, /<h1[^>]*>a1a1a1a1 is removed</);
     assert.equal((await fetch(`${at}/99`, { headers: { cookie } })).status, 404);
   });

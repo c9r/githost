@@ -68,13 +68,15 @@ const made = letsGo.filter((h) => h.kind === "made");
 const unnamed = r.state === "ready" ? r.count.holding_total - letsGo.length : 0;
 const look = r.state === "shown" || r.state === "ready" || r.state === "counting" ? r.look : null;
 // What goes with it, named in words a person uses, for the confirmation's one sentence.
-const names = [
-  ...kept.map((h) => `${refName(h.ref)}'s kept tip`),
-  ...pulls.map((h) => `pull request #${String(h.number)}`),
-  ...made.map(() => "a merge preview githost made"),
-  ...(unnamed > 0 ? [n(unnamed, "more")] : []),
+const names: { readonly ref?: string; readonly text: string }[] = [
+  ...kept.map((h) => ({ ref: refName(h.ref), text: "'s kept tip" })),
+  ...pulls.map((h) => ({ text: `pull request #${String(h.number)}` })),
+  ...made.map(() => ({ text: "a merge preview githost made" })),
+  ...(unnamed > 0 ? [{ text: n(unnamed, "more") }] : []),
 ];
-const listed = names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""}`;
+// Where only the total is left: the ones that held it, said as one group.
+const heldIt = (k: number) =>
+  k === 1 ? "The kept tip or pull request that held it no longer does." : `The ${n(k, "kept tip or pull request", "kept tips and pull requests")} that held it no longer do.`;
 
 const title =
   commit === null
@@ -168,24 +170,24 @@ const status: Record<Removal.State["state"], string> = {
 
     {r.state === "ready" && (asking ? (
       <Confirm title={said !== null ? `Remove ${short(r.commit)}, “${said.subject}”, for good?` : `Remove ${short(r.commit)} for good?`} action={here} value="confirm" confirm={`Remove ${short(r.commit)}`} cancel={here} level={2} id="remove">
-        It and every commit after it can't be fetched afterwards.{names.length > 0 && ` ${listed} ${names.length === 1 && unnamed === 0 ? "loses" : "lose"} it.`} Review comments on those commits lose their diff text. This can't be undone.
+        It and every commit after it can't be fetched afterwards.{names.length > 0 && <> {names.map((x, i) => <>{i > 0 && (i === names.length - 1 ? " and " : ", ")}{x.ref !== undefined && <span class="ref"><span class="ref-t">{x.ref}</span></span>}{x.text}</>)} {names.length === 1 && unnamed === 0 ? "loses" : "lose"} it.</>} Review comments on those commits lose their diff text. This can't be undone.
       </Confirm>
     ) : (
       <p><Button variant="outline-danger" href={`${here}?confirm=remove#remove`}>Remove it…</Button></p>
     ))}
 
-    {r.state === "confirmed" && <p>{r.letGo === 0 ? "Nothing has lost it yet." : `${n(r.letGo, "kept tip or pull request", "kept tips and pull requests")} no longer ${r.letGo === 1 ? "keeps" : "keep"} it.`}</p>}
+    {r.state === "confirmed" && <p>{r.letGo === 0 ? "Nothing has lost it yet." : heldIt(r.letGo)}</p>}
     {r.state === "stopped" && (
       <Flash variant="danger" title="Stopped.">{r.reason}. {r.letGo > 0 ? `${n(r.letGo, "kept tip or pull request", "kept tips and pull requests")} lost it before it stopped, and stay that way.` : "Nothing lost it."} <a href={`${removalsPath(name)}?commit=${r.commit}`}>Ask again</a> once nothing is in the way.</Flash>
     )}
     {(r.state === "clearing" || r.state === "removing") && (
-      <p>{r.letGo > 0 && `${n(r.letGo, "kept tip or pull request", "kept tips and pull requests")} no longer ${r.letGo === 1 ? "keeps" : "keep"} it.`}{r.state === "removing" && <> Nothing points at this commit any more, but anyone who can read the repository and knows its id, or the id of one of its files, can still fetch it until storage is rewritten without it.</>}</p>
+      <p>{r.letGo > 0 && heldIt(r.letGo)}{r.state === "removing" && <> Nothing points at this commit any more, but anyone who can read the repository and knows its id, or the id of one of its files, can still fetch it until storage is rewritten without it.</>}</p>
     )}
     {r.state === "gone" && (
       <>
         <Flash variant="success" title="Removed.">
           githost no longer has {short(r.commit)} or the commits after it.
-          {r.letGo > 0 && ` ${n(r.letGo, "kept tip or pull request", "kept tips and pull requests")} no longer ${r.letGo === 1 ? "keeps" : "keep"} it.`}
+          {r.letGo > 0 && ` ${heldIt(r.letGo)}`}
           {r.commentsCleared > 0 && ` ${n(r.commentsCleared, "review comment")} lost ${r.commentsCleared === 1 ? "its" : "their"} diff text.`}
           {r.commentsUnchecked > 0 && <> At least {n(r.commentsUnchecked, "review comment")} on commits that couldn't be read {r.commentsUnchecked === 1 ? "keeps its" : "keep their"} diff text: look at them.</>}
         </Flash>
