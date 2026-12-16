@@ -23,7 +23,7 @@ import * as EventsSql from "../events/events-sql.ts";
 import type * as Events from "../events/events.ts";
 import type * as Issues from "../issues/issues.ts";
 import type * as Repo from "../repo/repo.ts";
-import type * as Webhooks from "./webhooks.ts";
+import * as Webhooks from "./webhooks.ts";
 import {
   EVENT_NAME,
   MAX_EVENTS,
@@ -195,11 +195,33 @@ function deleteHook(
   });
 }
 
-/** POST /webhooks/:id/pings, and a new hook's ping: 1 send. */
+/** Count a ping or a redelivery the hook's admin asked for; past the hour's ASKS_PER_HOUR, a 429. */
+function ask(access: Repo.ContextAccess, webhookId: number): void {
+  const { context } = access;
+  const now = Date.now();
+  if (
+    context.storage.transactionSync(() =>
+      WebhooksSql.takeAsk(context.sql, webhookId, now),
+    )
+  )
+    return;
+  throw new HttpError({
+    status: 429,
+    type: "rate-limited",
+    message:
+      "a webhook takes at most " +
+      String(Webhooks.ASKS_PER_HOUR) +
+      " pings and redeliveries an hour; this one has had them, so try again within the hour",
+    retryAfter: 3600,
+  });
+}
+
+/** POST /webhooks/:id/pings, and a new hook's ping: 1 send. Counted against the hook's hour. */
 async function ping(
   access: Repo.ContextAccess,
   hook: Webhooks.Val,
 ): Promise<void> {
+  ask(access, hook.webhookId);
   await access.context.ports.webhooks.send([
     {
       repoId: hook.repoId,
@@ -261,6 +283,7 @@ async function redeliver(
     invalid(
       "this delivery's payload was longer than the 65,536 characters stored, and its event is no longer kept",
     );
+  ask(access, webhookId);
   await access.context.ports.webhooks.send([
     {
       repoId: d.repoId,
