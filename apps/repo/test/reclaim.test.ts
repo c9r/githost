@@ -11,11 +11,18 @@ import type { Job, JobRequest, PackJobReport } from "@githost/engine/contract";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as ForksSql from "../src/forks/forks-sql.ts";
-import { JOB_DEADLINE_MS } from "../src/packs/jobs.ts";
+import {
+  JOB_DEADLINE_MS,
+  type ReclaimMessage,
+  type RepackMessage,
+  type SwapMessage,
+} from "../src/packs/jobs.ts";
 import * as JobsOps from "../src/packs/jobs-ops.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import { reclaimPick } from "../src/packs/plan.ts";
 import * as ReclaimOps from "../src/packs/reclaim-ops.ts";
+import * as RefsActor from "../src/refs/refs-actor.ts";
+import * as RefsSql from "../src/refs/refs-sql.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { listPack } from "./fixtures/packs.ts";
@@ -953,6 +960,111 @@ describe("reclaim", () => {
     const next = started[1];
     if (next?.job.kind !== "scan") throw new Error("no second scan, at once");
     expect(rootsOf(next.job)).not.toContain(kept);
+  });
+
+  it("a removal someone asked for goes ahead of a flood of background work, every step of it, and then ranks with it again", async () => {
+    const started: JobRequest[] = [];
+    const [p0] = await repository(9230, 1, started);
+    if (p0 === undefined) throw new Error("one pack");
+    const FLOOD = 2000;
+    // One visit to the object, so its own alarm takes nothing in between.
+    await inRepo(9230, async (c) => {
+      c.sql.exec("DELETE FROM actor_queue");
+      c.sql.exec(
+        "INSERT INTO kept_tips (seq, ref, oid, peeled, at) VALUES (1, 'refs/heads/gone', ?, NULL, ?)",
+        oid(88),
+        Date.now() - 60_000,
+      );
+      // Due long before the removal: first in line among equals.
+      c.sql.exec(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?) " +
+          "INSERT INTO actor_queue (type, payload, priority, scheduled, createdAt) " +
+          "SELECT 'packs/repack', '{\"type\":\"packs/repack\"}', ?, 1, 1 FROM n",
+        FLOOD,
+        Queue.PRIORITY_BACKGROUND,
+      );
+      // Reclaim is due already, its message behind them all.
+      ReclaimOps.markReclaim(c.sql, Date.now());
+
+      /** Run what the queue gives until the flood is next: the types, each once. */
+      const ahead = async (): Promise<string[]> => {
+        const types = new Set<string>();
+        for (;;) {
+          const type = await take();
+          if (type === "packs/repack") return [...types];
+          types.add(type);
+        }
+      };
+      const take = async (): Promise<string> => {
+        const head = QueueSql.claim<
+          RefsActor.Message | ReclaimMessage | SwapMessage | RepackMessage
+        >(c.sql, Date.now());
+        if (head === undefined) return "nothing";
+        const { payload } = head;
+        if (payload.type === "packs/repack") {
+          QueueSql.release(c.sql, head, {
+            heldUntil: undefined,
+            ran: false,
+          });
+          return payload.type;
+        }
+        if (payload.type === "refs/expire-kept")
+          await RefsActor.receive({ context: c }, payload);
+        else if (payload.type === "packs/reclaim") await ReclaimOps.reclaim(c);
+        else JobsOps.swap(c, payload);
+        QueueSql.delete(c.sql, head);
+        return payload.type;
+      };
+      const report = (
+        req: JobRequest | undefined,
+        result: PackJobReport["result"],
+      ): void => {
+        if (req === undefined) throw new Error("no job started");
+        expect(
+          JobsOps.recordReport(c, req.job_id, {
+            repo: "r9230",
+            job_id: req.job_id,
+            kind: req.job.kind,
+            result,
+          }),
+        ).toBe("reported");
+      };
+
+      RefsSql.askExpireKept(c.sql, Date.now(), Date.now());
+      expect(await ahead()).toEqual(["refs/expire-kept", "packs/reclaim"]);
+      expect(started.map((r) => r.job.kind)).toEqual(["scan"]);
+      report(started[0], {
+        ok: true,
+        kind: "scan",
+        value: {
+          packs: [
+            {
+              key: p0,
+              bytes: 1000,
+              live: 900,
+              unreachable: 100,
+              duplicates: 0,
+            },
+          ],
+          reachable: 9,
+          missing: 0,
+        },
+      });
+      expect(await ahead()).toEqual(["packs/swap", "packs/reclaim"]);
+      const { key } = rewriteOf(started[1]);
+      report(started[1], {
+        ok: true,
+        kind: "rewrite",
+        value: { key, objects: 9, bytes: 900, deduplicated: 0, extras: [] },
+      });
+      expect((await ahead())[0]).toBe("packs/swap");
+      expect(PacksSql.select(c.sql).map((p) => p.key)).toEqual([key]);
+      expect(queued(c.sql, "packs/repack"), "none of it ran").toBe(FLOOD);
+      expect(
+        ReclaimOps.stepPriority(c.sql),
+        "settled: the next reclaim is background work",
+      ).toBe(Queue.PRIORITY_BACKGROUND);
+    });
   });
 });
 

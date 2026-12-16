@@ -32,6 +32,8 @@ interface Making {
   readonly agent: Usage.MakingAgent | undefined;
   /** The agents the new repository's Tenant makes its admins as it lists it: the maker, then its chain's. */
   readonly makers: readonly number[];
+  /** The site administrator restoring a backup under its owner: who `repo.created` says made it. */
+  readonly restorer?: number | undefined;
 }
 
 /** An acceptance administrator's create, or an owner's own: nothing to check, no one to add. */
