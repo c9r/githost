@@ -207,11 +207,8 @@ async function receiveEffects(
             hook: m.hook,
             run: m.run,
             ...got,
-            writer: {
-              accountId: writer.accountId,
-              ownerId: writer.ownerId,
-              grantVersion: writer.grantVersion,
-            },
+            landing: m.landing,
+            by: m.by,
           },
           { priority: Queue.PRIORITY_BACKGROUND, scheduled: now },
         );
@@ -345,9 +342,7 @@ async function receiveCommentFile(
       access,
       ActsSql.select(context.sql, m.landing),
       "contents:write",
-      {},
-      [],
-      writer.grantVersion,
+      { ref: "refs/heads/" + context.entity.defaultBranch },
     );
     await RecordWrites.comment(
       access,
