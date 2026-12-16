@@ -10,7 +10,7 @@
 //
 // Subrequests, a fixed bound: can() 1, the caller's login 1 (when the seal has none), then the
 // engine's blobs 1 (an edit reads the file) or, for a comment that asks agents to look now, their
-// logins 1 (its Reach-Now trailers), then commitFiles ≤ 9 (commits-ops.ts). ≤ 12.
+// logins 1 (its Reach-Now trailers), then commitFiles ≤ 12 (commits-ops.ts). ≤ 15.
 import type { CodeActions, CodeRecordFile } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
 import { codeGrant } from "../code/code-ops.ts";
@@ -353,7 +353,8 @@ async function comment(
     `Comment on ${issue.title}` + (await trailers(context, reach));
   const committed = await commit(
     access,
-    answer,
+    // Its login is read already.
+    { ...answer, subject: { ...answer.subject, login: caller.login } },
     message,
     [{ path, content: encoder.encode(text), base: null }],
   );
@@ -916,12 +917,15 @@ async function deleteComment(
   return { path, commit: committed.commit, number: null };
 }
 
+/** closeFiles' most calls: the closer's login, the files' read, and the commit's own but its login. */
+const CLOSE_CALLS = 2 + CommitsOps.COMMIT_CALLS - 1;
+
 /**
  * "Closes #n" for issue files (issues-closing.ts queues it as record/close): the open issue files
  * on the default branch that hold `job`'s numbers, set to their schema's closed value in one commit
- * as `answer`'s account (the pusher, or the pull's merger). One engine read and one commit; a file
- * changed meanwhile (409) is read again once. Answers how many it closed. A number no file holds
- * here (a database issue, an issue file on another branch) is left alone.
+ * as `answer`'s account (the pusher, or the pull's merger). One engine read and one commit, so ≤ 13
+ * calls (CLOSE_CALLS); a file changed meanwhile is a 409, which its message tries again later. Answers
+ * how many it closed. A number no file holds here (a database issue, an issue file on another branch) is left alone.
  */
 async function closeFiles(
   access: Repo.ContextAccess,
@@ -948,63 +952,56 @@ async function closeFiles(
     job.pull !== null
       ? `#${String(job.pull)}`
       : `commit ${job.commit.slice(0, 12)}`;
-  for (let tries = 0; ; tries++) {
-    const read = await readFiles(
-      access,
-      answer,
-      rows.map((r) => r.path),
-    );
-    const closing = rows.flatMap((r, i) => {
-      const f = read[i];
-      if (f === undefined || f.oid === null || f.text === null) return [];
-      if (RecordText.frontFirst(f.text, r.key) === r.closed) return [];
-      return [
-        {
-          ...r,
-          oid: f.oid,
-          text: RecordText.withFront(f.text, { [r.key]: r.closed }),
-        },
-      ];
-    });
-    if (closing.length === 0) return 0;
-    const [one] = closing;
-    const head =
-      closing.length === 1 && one !== undefined
-        ? `Close ${one.title}`
-        : `Close ${String(closing.length)} issues`;
-    const message = `${head}\n\nClosed by ${by}.\n${closing.map((f) => `\n- ${f.path}`).join("")}\n`;
-    try {
-      const committed = await commit(
-        access,
-        answer,
-        message,
-        closing.map((f) => ({
-          path: f.path,
-          content: encoder.encode(f.text),
-          base: f.oid,
-        })),
-      );
-      note(
-        context,
-        caller,
-        committed,
-        head,
-        closing.map((f) => ({
-          path: f.path,
-          project: f.project,
-          kind: "issue" as const,
-          text: f.text,
-          added: false,
-        })),
-        now,
-      );
-      return closing.length;
-    } catch (error) {
-      // A file changed since it was read: read them again at the new tip, once.
-      if (tries > 0 || !(error instanceof HttpError) || error.status !== 409)
-        throw error;
-    }
-  }
+  const read = await readFiles(
+    access,
+    answer,
+    rows.map((r) => r.path),
+  );
+  const closing = rows.flatMap((r, i) => {
+    const f = read[i];
+    if (f === undefined || f.oid === null || f.text === null) return [];
+    if (RecordText.frontFirst(f.text, r.key) === r.closed) return [];
+    return [
+      {
+        ...r,
+        oid: f.oid,
+        text: RecordText.withFront(f.text, { [r.key]: r.closed }),
+      },
+    ];
+  });
+  if (closing.length === 0) return 0;
+  const [one] = closing;
+  const head =
+    closing.length === 1 && one !== undefined
+      ? `Close ${one.title}`
+      : `Close ${String(closing.length)} issues`;
+  const message = `${head}\n\nClosed by ${by}.\n${closing.map((f) => `\n- ${f.path}`).join("")}\n`;
+  const committed = await commit(
+    access,
+    // Its login is read already.
+    { ...answer, subject: { ...answer.subject, login: caller.login } },
+    message,
+    closing.map((f) => ({
+      path: f.path,
+      content: encoder.encode(f.text),
+      base: f.oid,
+    })),
+  );
+  note(
+    context,
+    caller,
+    committed,
+    head,
+    closing.map((f) => ({
+      path: f.path,
+      project: f.project,
+      kind: "issue" as const,
+      text: f.text,
+      added: false,
+    })),
+    now,
+  );
+  return closing.length;
 }
 
 export {
@@ -1021,6 +1018,7 @@ export {
   editIssue,
   promote,
   changeColumns,
+  CLOSE_CALLS,
   closeFiles,
   deleteComment,
 };

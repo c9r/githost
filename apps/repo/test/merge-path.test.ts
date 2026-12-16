@@ -1071,6 +1071,7 @@ describe("MergePath", () => {
         epoch: 1,
         refs: [],
         paths: [{ accountId: OTHER, login: "helper", patterns: ["docs/"] }],
+        countsAs: null,
         grantVersion: null,
         grant: null,
         teams: [],
@@ -1295,8 +1296,8 @@ describe("MergePath", () => {
                   epoch: 1,
                   refs: [],
                   paths: [],
-                  // Its grant has changed since, whatever it says now.
-                  grantVersion: 4,
+                  countsAs: null,
+                  grantVersion: home,
                   grant: null,
                   teams: [],
                 }),

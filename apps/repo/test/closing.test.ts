@@ -152,6 +152,7 @@ function move(
         session: null,
         chain: [],
         hook,
+        countsAs: null,
       },
       T0,
       true,

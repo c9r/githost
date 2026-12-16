@@ -72,6 +72,11 @@ interface ReviewsAnswer {
    */
   readonly total?: Reviews.Total | undefined;
   /**
+   * The permissions the reader's token or grant lacks, by GitHub's names: issues or pull requests
+   * aren't here without them, but for a public repository's. Absent when it lacks none.
+   */
+  readonly withheld?: readonly string[];
+  /**
    * Sources the read left out: past its 16 (the reader's home first), their items aren't here.
    * Absent when every source was read.
    */
@@ -113,6 +118,17 @@ interface EventsAnswer {
    * Absent when every source was read.
    */
   readonly omitted?: number;
+  /**
+   * The tail only: Tenants this read started following, at their newest event, because `after` had
+   * no position in them (the reader gained one since, or the repository moved to it). What they
+   * held before isn't here; a first page has it. Absent when there were none.
+   */
+  readonly joined?: readonly number[];
+  /**
+   * The permissions the reader's token or grant lacks, by GitHub's names: events that ask for them
+   * aren't here, but for a public repository's. Absent when it lacks none.
+   */
+  readonly withheld?: readonly string[];
 }
 
 interface SearchQuery {

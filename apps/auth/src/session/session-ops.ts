@@ -713,7 +713,8 @@ async function startSession(
     if (
       last !== undefined &&
       last.state === "ended" &&
-      last.endedWhy === "stopped" &&
+      // Or "stopped, not confirmed: …": its runner stops what's left of it before it takes a job.
+      last.endedWhy?.startsWith("stopped") === true &&
       last.nativeId !== null &&
       (body.runner === null || body.runner === last.runner)
     )
@@ -862,8 +863,9 @@ async function pickRunner(
 /**
  * DELETE /session: have its session stop. Stopping keeps its tokens good until its runner answers
  * (an hour at most), so its work is pushed home; asked again past that hour, it's ended here. Its grant version goes up and reaches its home Tenant first (1), so
- * seals minted before the stop are refused; then the runner's stop job (1). A runner with nothing
- * to stop ends it here. A delivery that failed is queued, and said (503) after the job is queued.
+ * seals minted before the stop are refused; then the runner's stop job (1), queued again when it's
+ * asked again, since the first may never have reached the runner. A runner with nothing
+ * to stop ends it here; any other refusal is said, and the session stays stopping. A delivery that failed is queued, and said (503) after the job is queued.
  */
 async function stopSession(
   access: Account.ContextAccess,
@@ -875,9 +877,9 @@ async function stopSession(
   const open = SessionSql.selectOpen(context.sql, agent.accountId);
   if (open === undefined) throw noSession();
   if (open.state === "stopping") {
-    // Asked again within the hour: its runner is still stopping it. Past it (its tokens are done),
-    // it's ended here, as when the runner has nothing to stop.
-    if (now - open.since < Session.LAST_HOUR_MS) return;
+    // Past the hour (its tokens are done), it's ended here, as when the runner has nothing to stop.
+    if (now - open.since < Session.LAST_HOUR_MS)
+      return await queueStop(access, open, by);
     context.storage.transactionSync(() => {
       SessionSql.move(context.sql, open, "ended", now, {
         why: "stopped; its runner didn't finish stopping within the hour",
@@ -893,6 +895,33 @@ async function stopSession(
     recompact(context);
   });
   const delivered = await StreamOps.deliverNow(context, access.rid);
+  await queueStop(access, open, by);
+  if (delivered === "failed")
+    throw new HttpError({
+      status: 503,
+      type: "grant-undelivered",
+      message:
+        "The session is stopping. Its grant change is queued for its home; we're retrying",
+    });
+}
+
+/** A RunnerQueue's refusals of a stop that say there's nothing there to stop. */
+const NOTHING_TO_STOP: ReadonlySet<string> = new Set([
+  "no-session",
+  "ended",
+  // The runner was removed, or is another owner's now: no job reaches it.
+  "revoked",
+  "wrong-owner",
+]);
+
+/** Queue the stop of `open` on its runner (1), which keeps one waiting; nothing there to stop ends it. */
+async function queueStop(
+  access: Account.ContextAccess,
+  open: Session.Val,
+  by: Principal,
+): Promise<void> {
+  const { context } = access;
+  const agent = refreshAgent(context);
   try {
     const queue = await runnerQueueAccess(access, "session");
     await RunnerQueueClient.enqueue(
@@ -901,7 +930,7 @@ async function stopSession(
       {
         spec: {
           kind: "stop",
-          agent: jobAgentOf(refreshAgent(context), context.env.PUBLIC_ORIGIN),
+          agent: jobAgentOf(agent, context.env.PUBLIC_ORIGIN),
           session: open.id,
           by: by.login,
         },
@@ -910,7 +939,12 @@ async function stopSession(
       },
     );
   } catch (error) {
-    if (!(error instanceof HttpError) || error.status !== 409) throw error;
+    if (
+      !(error instanceof HttpError) ||
+      error.status !== 409 ||
+      !NOTHING_TO_STOP.has(error.type ?? "")
+    )
+      throw error;
     // The runner has no live session to stop (it ended there, or the runner is gone): it's over.
     context.storage.transactionSync(() => {
       SessionSql.move(context.sql, open, "ended", Date.now(), {
@@ -923,13 +957,6 @@ async function stopSession(
       TranscriptOps.scheduleAfterChange(context);
     });
   }
-  if (delivered === "failed")
-    throw new HttpError({
-      status: 503,
-      type: "grant-undelivered",
-      message:
-        "The session is stopping. Its grant change is queued for its home; we're retrying",
-    });
 }
 
 /**
@@ -1307,7 +1334,9 @@ async function sessionToken(
  * POST /session/moved: a runner moved the session (the githost-session-moved consumer, auth
  * `runner-queue/moved` for this agent). Applied when its seq is past the last applied, by the runner
  * the session is on; anything else changes nothing. A move to asleep tells the agent's Inbox (1),
- * which ends its dead take and judges a wake at once.
+ * which ends its dead take and judges a wake at once. But not when it's a wake its runner refused
+ * (its `why`): nothing was taken, and judging at once would wake it again as soon as it was refused,
+ * for as long as the runner refused. Its Inbox already has the next try, at backoff.
  */
 async function sessionMoved(
   access: Account.ContextAccess,
@@ -1343,7 +1372,7 @@ async function sessionMoved(
     if (after?.state === "ended") TranscriptOps.scheduleAfterChange(context);
     return after;
   });
-  if (moved?.state !== "asleep") return;
+  if (moved?.state !== "asleep" || body.why !== null) return;
   // Asleep: whatever take its plugin held is dead. Its Inbox ends it and judges a wake now.
   try {
     const token = await signService({

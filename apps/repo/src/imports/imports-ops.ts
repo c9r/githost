@@ -398,6 +398,7 @@ async function commit(
     bypass,
     scopes: paths.scopes,
     admin: role === "admin",
+    countsAs: null,
     outcome: req.outcome,
     // An import brings history into a repository before it has hooks: nothing judges it.
     hooks: null,

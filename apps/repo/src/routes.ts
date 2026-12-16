@@ -21,6 +21,7 @@ import { RECORD_ROUTES } from "./record/record-routes.ts";
 import { FORKS_ROUTES, FORKS_SERVICE_ROUTES } from "./forks/forks-routes.ts";
 import { MERGE_ROUTES } from "./merge/merge-routes.ts";
 import { NETWORK_ROUTES } from "./network/network-routes.ts";
+import { DEAD_CONSUMERS } from "./dead/dead-table.ts";
 import { PACKS_CONSUMERS, PACKS_OBJECT_ROUTES } from "./packs/jobs-table.ts";
 import { MERGE_QUEUE_ROUTES } from "./merge-queue/merge-queue-routes.ts";
 import { PROTECTION_ROUTES } from "./protection/protection-routes.ts";
@@ -94,8 +95,8 @@ const SERVICE_ROUTES: readonly Route[] = [
  * message type (test/alarms.test.ts), or that message would never run.
  */
 const ALARM_BUDGETS = {
-  /** Its costliest message is a hook's comment on an issue file (15); the rest wait for the next alarm. */
-  RepoDomain: 15,
+  /** Its costliest message is a hook's comment on an issue file (17); the rest wait for the next alarm. */
+  RepoDomain: 17,
   /** Its views' deliveries (1 each). */
   TenantDomain: 4,
   /** Its outbox's sends (1 each). */
@@ -111,10 +112,11 @@ const BEACON_SUBREQUESTS = 2;
 const CONSUMERS: readonly Consumer[] = [
   ...PACKS_CONSUMERS,
   ...WEBHOOKS_CONSUMERS,
+  ...DEAD_CONSUMERS,
 ];
 
 /** The production subrequest limit every invocation stays comfortably within (charter). */
-const SUBREQUEST_CEILING = 16;
+const SUBREQUEST_CEILING = 17;
 
 function maxSubrequests(): number {
   return Math.max(

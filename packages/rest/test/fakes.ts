@@ -320,8 +320,8 @@ const orgMembers: readonly Reach.Member[] = [
   { accountId: INVITEE, role: "member", state: "pending" },
 ];
 const orgTeams: readonly Reach.Team[] = [
-  { teamId: 1, slug: "core", name: "Core", members: 2 },
-  { teamId: 2, slug: "docs", name: "Docs", members: 0 },
+  { teamId: ORG * 1_000_000 + 1, slug: "core", name: "Core", members: 2 },
+  { teamId: ORG * 1_000_000 + 2, slug: "docs", name: "Docs", members: 0 },
 ];
 const sources = new Map<number, Views.SourcesAnswer>([
   [
@@ -538,6 +538,15 @@ function tenantHandler(
         paths: null,
         limitedBy: { accountId: MONA, role: "write" },
       },
+      // Two helper made, with no role of their own: its role. The second retired at its home.
+      ...[AGENT + 1, AGENT + 2].map((accountId): Reach.Person => ({
+        accountId,
+        role: "write",
+        sources: [{ kind: "maker", maker: AGENT, role: "write" }],
+        refs: null,
+        paths: null,
+        limitedBy: null,
+      })),
     ];
     const after = url.searchParams.get("after");
     const from = after === null ? 0 : Number(after);
@@ -545,6 +554,7 @@ function tenantHandler(
     const page = all.slice(from, from + limit);
     return {
       people: page,
+      shutOut: [],
       next: from + limit < all.length ? String(from + limit) : null,
       trimmed: url.searchParams.get("affiliation") === "direct",
     } satisfies Reach.PeopleAnswer;

@@ -78,6 +78,10 @@ interface Fake {
   readonly calls: string[];
   /** Run during a blobs read: a push landing while a write reads its files. */
   onBlobs?: (() => void) | undefined;
+  /** Run as a pack is stored: a push landing while a commit is being made. */
+  onPut?: (() => void) | undefined;
+  /** The calls that aren't the engine's: the Tenant's and the directory's. */
+  readonly others?: string[];
 }
 
 function rowsOf(fake: Fake, dir: string): Rows | null {
@@ -136,6 +140,7 @@ function engineOf(fake: Fake): Engine.Port {
     },
     putPack() {
       fake.calls.push("put");
+      fake.onPut?.();
       return Promise.resolve();
     },
   };
@@ -153,14 +158,16 @@ function withFake(base: Repo.ContextAccess, fake: Fake): Repo.ContextAccess {
         // bob is account 9.
         directory: {
           ...context.ports.directory,
-          logins: (ids) =>
-            Promise.resolve(
+          logins: (ids) => {
+            fake.others?.push("logins");
+            return Promise.resolve(
               new Map(
                 ids
                   .filter((id) => id === OWNER || id === AGENT)
                   .map((id) => [id, id === OWNER ? "octo" : "octo/helper"]),
               ),
-            ),
+            );
+          },
           codeOwners: (_owner, names) =>
             Promise.resolve({
               owner: null,
@@ -172,23 +179,28 @@ function withFake(base: Repo.ContextAccess, fake: Fake): Repo.ContextAccess {
         tenant: {
           ...context.ports.tenant,
           // Anyone but the owner is a stranger here: no role. The agent writes, at version 3.
-          role: (_t, q) =>
-            Promise.resolve({
+          role: (_t, q) => {
+            fake.others?.push("role");
+            return Promise.resolve({
               role: q.accountId === AGENT ? "write" : null,
               inside: q.accountId === AGENT,
               epoch: 1,
               refs: [],
               paths: [],
+              countsAs: null,
               grantVersion: q.accountId === AGENT ? 3 : null,
               grant: null,
               teams: [],
-            }),
-          reserve: () =>
-            Promise.resolve({
+            });
+          },
+          reserve: () => {
+            fake.others?.push("reserve");
+            return Promise.resolve({
               ok: true,
               reservationId: "res-1",
               warnings: [],
-            }),
+            });
+          },
         },
       },
     },
@@ -208,6 +220,7 @@ function owner(): CanAnswer {
     },
     pushes: true,
     bypass: null,
+    countsAs: null,
     refs: [],
     paths: pathGate([]),
   };
@@ -281,6 +294,7 @@ async function started(access: Repo.ContextAccess): Promise<void> {
         reason: "push",
         session: null,
         chain: [],
+        countsAs: null,
       },
       T0,
       true,
@@ -1145,6 +1159,82 @@ describe("record: writes", () => {
     expect(out.calls).not.toContain("put");
   });
 
+  it("closing an issue file on a branch other pushes keep moving makes one round of tries, then waits its turn again", async () => {
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+      ]),
+      records: [first()],
+      calls: [],
+      others: [],
+    };
+    const out = await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      const { sql } = access.context;
+      await started(access);
+      const w = await RecordWrites.openIssue(
+        access,
+        owner(),
+        {
+          project: "",
+          title: "Wrap the header",
+          body: "",
+          state: "doing",
+          parent: null,
+          assignees: [],
+          labels: [],
+        },
+        T0 + 2_000,
+      );
+      await keep(
+        fake,
+        w.path,
+        RecordText.issueText("Wrap the header", "", { state: "doing" }),
+      );
+      await caughtUp(access, fake, T0 + 2_100);
+      if (w.number === null) throw new Error("unnumbered");
+      let n = 0;
+      fake.onPut = () => {
+        sql.exec(
+          "UPDATE refs SET oid = ? WHERE name = 'refs/heads/main'",
+          String(n++).repeat(40),
+        );
+      };
+      fake.calls.length = 0;
+      fake.others?.splice(0);
+      await RecordActor.receive(
+        { context: access.context },
+        {
+          type: "record/close",
+          numbers: [w.number],
+          pull: 7,
+          commit: "c".repeat(40),
+          by: { accountId: AGENT, ownerId: OWNER },
+          grantVersion: 3,
+          tries: 0,
+        },
+      );
+      return {
+        calls: [...fake.calls],
+        others: [...(fake.others ?? [])],
+        queued: sql
+          .exec<{ tries: number }>(
+            "SELECT json_extract(payload, '$.tries') AS tries FROM actor_queue WHERE type = 'record/close'",
+          )
+          .toArray(),
+      };
+    });
+    expect(out.calls).toEqual([
+      "blobs",
+      ...["dirs", "put", "dirs", "put", "dirs", "put"],
+    ]);
+    expect(out.others).toEqual(["role", "logins", "reserve"]);
+    expect(out.calls.length + out.others.length).toBeLessThanOrEqual(
+      RecordActor.policies["record/close"].cost,
+    );
+    expect(out.queued).toEqual([{ tries: 1 }]);
+  });
+
   it("closes the issue files a push names in one commit as the closer, skipping what's closed, dropping a stranger's, retrying a failure", async () => {
     const fake: Fake = {
       files: new Map([
@@ -1292,6 +1382,7 @@ describe("record: writes", () => {
               reason: "push",
               session: null,
               chain: [],
+              countsAs: null,
             },
             T0 + 1_150,
             true,
@@ -2023,6 +2114,7 @@ describe("pulls: applying suggestions", () => {
             reason: "push",
             session: null,
             chain: [],
+            countsAs: null,
           },
           T0 + 10,
           true,
@@ -2087,6 +2179,7 @@ describe("pulls: applying suggestions", () => {
               reason: "push",
               session: null,
               chain: [],
+              countsAs: null,
             },
             T0 + 40,
             true,
@@ -2109,6 +2202,7 @@ describe("pulls: applying suggestions", () => {
             reason: "push",
             session: null,
             chain: [],
+            countsAs: null,
           },
           T0 + 50,
           true,

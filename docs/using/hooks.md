@@ -205,6 +205,7 @@ an issue, `"issues.labeled"` that one.
   `pre-receive` hook sees them, and `pulls`, the open pull requests from the pushed branch or into it,
   newest first, at most 20: `[{number, title, head, base, draft}]`, with `head` and `base` branch
   names. A deleted branch changes no paths, so only hooks without `paths` hear of it.
+- **Saved work sets nothing off:** a push to `ended/…`, where a stopped agent's unfinished work is kept.
 - **A draft release is heard only while whoever landed `register.ts` can write here,** since
   only writers see drafts. Its runs are listed only for people who can write here, and the words githost
   adds don't name its tag. What your hook says about it is yours to judge.

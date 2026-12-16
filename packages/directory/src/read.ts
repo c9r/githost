@@ -577,27 +577,54 @@ export async function agentNamed(
   return (await query(r, agentNamedQuery(ownerId, name))).length > 0;
 }
 
+/** Where a message's two ends stand in the directory (messageEnds). */
+export interface MessageEnds {
+  /** The recipient's root: a person's is its own id, a live agent's its owner's. */
+  readonly root: number;
+  /** Whether the recipient's root, and the sender's owner, are organizations. */
+  readonly rootIsOrg: boolean;
+  readonly senderOwnerIsOrg: boolean;
+}
+
 /**
- * Whom a message may reach, by the account's root: a person's is its own id, a live agent's its
- * owner's. Undefined for an organization, a revoked or retired agent, or no such account. One query.
+ * Whom a message may reach: the account's root, and which of it and the sender's owner (null for a
+ * person) are organizations. Undefined for an organization, a revoked or retired agent, or no such
+ * account. One query.
  */
-export async function messageRoot(
+export async function messageEnds(
   r: Reads,
   id: number,
-): Promise<number | undefined> {
-  const rows = await query<{ root: number }>(
-    r,
-    isAgentId(id)
-      ? {
-          sql: "SELECT owner_id AS root FROM agents WHERE id = ? AND revoked = 0 AND retired_at IS NULL",
-          params: [id],
-        }
-      : {
-          sql: "SELECT id AS root FROM accounts WHERE id = ? AND type = 'User'",
-          params: [id],
-        },
-  );
-  return rows[0]?.root;
+  senderOwner: number | null,
+): Promise<MessageEnds | undefined> {
+  const isOrg = (of: string): string =>
+    "(SELECT COUNT(*) FROM accounts o WHERE o.id = " +
+    of +
+    " AND o.type = 'Organization')";
+  const rows = await query<{
+    root: number;
+    rootIsOrg: number;
+    senderOwnerIsOrg: number;
+  }>(r, {
+    sql:
+      (isAgentId(id)
+        ? "SELECT a.owner_id AS root, " + isOrg("a.owner_id")
+        : "SELECT a.id AS root, 0") +
+      " AS rootIsOrg, " +
+      isOrg("?") +
+      " AS senderOwnerIsOrg FROM " +
+      (isAgentId(id)
+        ? "agents a WHERE a.id = ? AND a.revoked = 0 AND a.retired_at IS NULL"
+        : "accounts a WHERE a.id = ? AND a.type = 'User'"),
+    params: [senderOwner, id],
+  });
+  const [row] = rows;
+  return row === undefined
+    ? undefined
+    : {
+        root: row.root,
+        rootIsOrg: row.rootIsOrg !== 0,
+        senderOwnerIsOrg: row.senderOwnerIsOrg !== 0,
+      };
 }
 
 export function repoTenantQuery(repoId: number): Query<{ tenant: number }[]> {

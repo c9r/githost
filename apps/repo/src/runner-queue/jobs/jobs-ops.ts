@@ -31,7 +31,9 @@ function full(
 /**
  * `POST /jobs`: queue a job, and move the sessions it's about: a start opens its session
  * (starting), a stop or retire has its session stopping, a fresh both. A runner runs only its own
- * owner's agents. A wake already waiting is the wake.
+ * owner's agents. A wake, stop or retire already waiting is the one. A stop or retire is never
+ * refused for the jobs waiting: refused, its session would go on running with nobody told. It also
+ * cancels what no runner has taken of its session, so a start still in line never starts.
  */
 function enqueue(
   context: Ctx.Context,
@@ -40,11 +42,12 @@ function enqueue(
 ): RunnerQueue.EnqueueAnswer {
   const sql = context.sql;
   const r = context.entity;
-  const spec = body.spec;
+  let spec = body.spec;
   if (r.revokedAt !== null) return refuse("revoked", "This runner was removed");
   if (r.ownerId !== body.ownerId)
     return refuse("wrong-owner", "A runner runs only its owner's agents");
-  if (JobsSql.countOpen(sql) >= JobsSql.MAX_OPEN_JOBS)
+  const ends = spec.kind === "stop" || spec.kind === "retire";
+  if (!ends && JobsSql.countOpen(sql) >= JobsSql.MAX_OPEN_JOBS)
     return full(
       r,
       "jobs-full",
@@ -93,9 +96,27 @@ function enqueue(
       return refuse("no-session", "No such session for that agent here");
     if (s.state === "ended" && spec.kind !== "retire")
       return refuse("ended", "That session has ended");
-    if (spec.kind === "wake") {
-      const waiting = JobsSql.selectOpenWake(sql, spec.session);
-      if (waiting !== undefined) return { jobId: waiting };
+    const waiting = JobsSql.selectWaiting(sql, spec.session, spec.kind);
+    if (waiting !== undefined) return { jobId: waiting };
+    const untaken = ends ? JobsSql.selectUntaken(sql, spec.session) : undefined;
+    if (untaken !== undefined) {
+      JobsSql.markDone(
+        sql,
+        untaken.id,
+        { ok: false, error: "stopped before a runner took it" },
+        now,
+      );
+      const was = JobsSql.stored(untaken).spec;
+      if (was.kind !== "wake") {
+        // A resume's conversation is still there to resume.
+        SessionsOps.moveSession(context, spec.session, "ended", now, {
+          why: spec.kind === "stop" ? "stopped" : "retired",
+          nativeId: was.native_id,
+        });
+        // A renewal's old session is the one still there to stop.
+        if (was.ends !== undefined) spec = { ...spec, session: was.ends };
+        else if (spec.kind === "stop") return { jobId: untaken.id };
+      }
     }
   }
   const id = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
@@ -113,7 +134,7 @@ function enqueue(
     SessionsOps.moveSession(context, spec.ends, "stopping", now, {
       quiet: true,
     });
-  if (spec.kind === "stop" || spec.kind === "retire")
+  if (ends)
     SessionsOps.moveSession(context, spec.session, "stopping", now, {
       quiet: true,
     });
@@ -194,9 +215,15 @@ function finish(
       );
       break;
     case "wake":
-      // A wake that failed leaves the session asleep, to be woken again.
+      // A wake that failed leaves the session asleep, to be woken again. Its why tells that from a
+      // session that just went to sleep, whose Inbox wakes it at once for what waits.
       moved.push(
-        move(context, j.session, result.ok ? "running" : "asleep", now, opts),
+        result.ok
+          ? move(context, j.session, "running", now, opts)
+          : move(context, j.session, "asleep", now, {
+              ...opts,
+              why: failed(result),
+            }),
       );
       break;
     case "fresh":
@@ -216,7 +243,12 @@ function finish(
     case "stop":
       moved.push(
         move(context, j.session, "ended", now, {
-          why: "stopped",
+          // Given up on, or failed there: it may still be running, so it isn't said to be stopped.
+          // The runner is told to stop it when it next reports it (reconcile).
+          why: result.ok
+            ? "stopped"
+            : "stopped, not confirmed: " +
+              (result.error ?? "the runner couldn't stop it"),
           kept: result.kept,
         }),
       );

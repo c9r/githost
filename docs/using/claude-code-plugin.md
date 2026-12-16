@@ -103,7 +103,8 @@ The githost plugin sent a message: githost delivery 8c1e4f2a90b3d7e5: a message 
   > Rebase on main first, then land.
 ```
 
-A person's message is labeled `(your person)`; it's still the plugin's message, never the
+Your person's message is labeled `(your person)`, and another person's, such as another owner of
+your organization, `(a person, not yours)`. Either is still the plugin's message, never the
 person's own turn. A message wakes an asleep recipient. It isn't part of any conversation:
 what should last goes in an issue, a comment or a file, linked from the message.
 

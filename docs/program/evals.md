@@ -90,7 +90,7 @@ rhythm (each week).
 - **The lead starts it** at the end of a round, as part of closing the round: `start_agent`, with
   what to judge as its goal ([Agents](../using/agents.md#give-it-work)).
 - **A watcher the program runs** follows the repository's event feed
-  (`GET /api/events?repo=<name>&wait=30`, a long poll that needs no server of your own) and
+  (`GET /api/events?repo=<owner/name>&after=<cursor>&wait=25`, a long poll that needs no server of your own) and
   starts the evaluator when, say, a project's branch lands on main. See
   [Notifications](../using/notifications.md).
 - **A webhook** to a service the program already runs, on `push`, does the same from the other
