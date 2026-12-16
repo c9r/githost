@@ -43,6 +43,7 @@ import { onRepo, people, readsNamed } from "../../../../lib/repo/collab";
 import { saysOnlyWhoAssumed } from "../../../../lib/repo/assumption";
 import { decisionPageOf, decisionPeople, reposElsewhere } from "../../../../lib/repo/decision";
 import { repoPage } from "../../../../lib/repo/page";
+import { decisionPathsFor } from "@githost/lib/decision-page";
 import { BECAUSE_MAX, becauseOf, frontOf, frontValue, withDecided, withFeedback, withFor } from "@githost/lib/front-matter";
 // The file with its answer, undefined when it isn't a decision file, or UNLISTED when the file
 // (newer than the index) doesn't list the answer.
@@ -70,19 +71,28 @@ const answerIn = (text: string) => {
 import { consequence, decisionHtml, decisionText } from "../../../../lib/record-text/decision-text";
 
 const name = repoParam(Astro.params);
-const path = (Astro.params.path ?? "").replace(/^\/+|\/+$/g, "");
+const slug = (Astro.params.path ?? "").replace(/^\/+|\/+$/g, "");
 // No file named (an address cut short): the Overview lists the decisions that are open.
-if (path === "") return Astro.redirect(recordPath(name));
+if (slug === "") return Astro.redirect(recordPath(name));
+// The address leaves out the root's decisions/ folder (@githost/lib/decision-page), so the file is the
+// likelier of two paths, and the other is read only when that one isn't there.
+const [likely, other] = decisionPathsFor(slug);
+let path = likely;
 const here = decisionPath(name, path);
 const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
 const repo = found.detail;
 const s = Astro.locals.services;
 const code = await s.code();
-// The repository (2), the decision file from repo's record (1), the people it names and which
+// The repository (2), the decision file from repo's record (1, or 2 when the likelier path isn't it), the people it names and which
 // other repositories it reached that they read (1 each, together), and its rendered text (1, below); a post adds the file's blob and the commit.
 const data = await load(Astro, async () => {
-  const c = await onRepo(s, "repo record file", (a) => RecordClient.readRecordFile(a, found.repoId, path));
+  const read = (at: string) => onRepo(s, "repo record file", (a) => RecordClient.readRecordFile(a, found.repoId, at));
+  const c = await read(likely).catch((e: unknown) => {
+    if (!(e instanceof HttpError && e.status === 404)) throw e;
+    path = other;
+    return read(other);
+  });
   const [who, reads] = await Promise.all([people(s, decisionPeople(c)), readsNamed(s, reposElsewhere(c.after, MAX_READABLE))]);
   return decisionPageOf(c, who, { login: Astro.locals.me?.name, admin: repo.permissions?.admin === true, push: repo.permissions?.push === true }, reads);
 });

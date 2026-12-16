@@ -7,6 +7,7 @@
 // asked to look, and what's kept is only what was really done: told, or not there to be told; replied,
 // or not yet.
 import type { SqlStorage } from "@cloudflare/workers-types";
+import { decisionSlug } from "@githost/lib/decision-page";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -493,7 +494,7 @@ function commentText(d: Decided, why: string, names: Naming): string {
     "/" +
     names.repository +
     "/decisions/" +
-    d.row.path.split("/").map(encodeURIComponent).join("/");
+    decisionSlug(d.row.path).split("/").map(encodeURIComponent).join("/");
   const title = d.row.title.replace(/([\\[\]])/g, "\\$1");
   return [
     ...(d.answer.belief === null
