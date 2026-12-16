@@ -548,6 +548,12 @@ fn collect(cfg: &Cfg, repo: &str, r: &RewriteReq, base: &Path) -> Res<serde_json
         // rather than answer for it. The view lives as long as the walk and the copy.
         let view = crate::View::of(cfg, repo, &r.packs)?;
         let db = view.odb()?;
+        // A moved root that isn't stored is skipped, as `beyond` does: a ref at a missing object is
+        // a fault the check reports, and one shouldn't stall reclaim. Said here, so it's seen.
+        let unstored: Vec<&String> = moved_shown.iter().chain(&moved_kept).filter(|x| ObjectId::from_hex(x.as_bytes()).map_or(true, |id| !gix::objs::Exists::exists(&db, &id))).collect();
+        if !unstored.is_empty() {
+            eprintln!("rewrite {repo}: {} moved roots aren't stored in the listed packs, skipped: {:?}", unstored.len(), unstored.iter().take(5).collect::<Vec<_>>());
+        }
         let shown = beyond(&db, &parse_oids(&moved_shown), &reach)?;
         reach.extend(shown.iter().copied());
         let kept = beyond(&db, &parse_oids(&moved_kept), &reach)?;
