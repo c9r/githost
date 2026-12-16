@@ -97,8 +97,10 @@ The restored repository has everything the export had, with these differences:
 ## Back up every repository
 
 ```sh
-GITHOST_URL=https://git.example.com GITHOST_TOKEN=<instance admin token> pnpm backup backup ./backups
+GITHOST_URL=https://git.example.com GITHOST_TOKEN=<instance backup token> pnpm backup backup ./backups
 ```
+
+Give the job an **instance backup token**, not your own full-access one. A site administrator makes one signed in, on Settings › Tokens, under "What it can do". It reads the instance's whole export, every account and repository, and nothing else. Every other API route refuses it, and git and MCP don't accept it at all. It always expires (90 days unless you choose otherwise), so make its replacement before it ends. It stops working as soon as its maker stops being a site administrator. Each export it starts is written to its maker's audit log with the token's id, and Settings › Tokens shows when it was last used.
 
 This exports each repository in turn into `./backups/<owner>/<name>/`, one bounded request at a time. A repository's previous backup is replaced only once its new export is complete. `backups/backup.json` lists what was backed up and what failed, and the command exits non-zero if anything failed. Run it from a machine you trust, on a schedule (cron, a CI job), and keep older copies the way you keep any backup: a daily snapshot of the directory works.
 
