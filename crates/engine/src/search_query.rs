@@ -136,22 +136,19 @@ fn tokenize(q: &str) -> Vec<Tok> {
             i += 1;
             continue;
         }
-        if c == '"' {
-            if let Some((s, j)) = delimited(&chars, i + 1, '"', false) {
+        if c == '"'
+            && let Some((s, j)) = delimited(&chars, i + 1, '"', false) {
                 out.push(Tok::Phrase(s));
                 i = j;
                 continue;
             }
-        }
-        if c == '/' {
-            if let Some((s, j)) = delimited(&chars, i + 1, '/', true) {
-                if !s.is_empty() && (j >= chars.len() || chars[j].is_whitespace() || chars[j] == ')') {
+        if c == '/'
+            && let Some((s, j)) = delimited(&chars, i + 1, '/', true)
+                && !s.is_empty() && (j >= chars.len() || chars[j].is_whitespace() || chars[j] == ')') {
                     out.push(Tok::Regex(s));
                     i = j;
                     continue;
                 }
-            }
-        }
         // A word, up to whitespace (or a closing paren when inside parentheses).
         let start = i;
         while i < chars.len() && !chars[i].is_whitespace() && !(chars[i] == ')' && depth > 0) {
@@ -419,7 +416,7 @@ fn class_char(c: &Class) -> Option<Vec<u8>> {
     };
     match chars.as_slice() {
         [c] => Some(c.to_string().into_bytes()),
-        [a, b] if a.is_ascii_alphabetic() && a.to_ascii_lowercase() == b.to_ascii_lowercase() => {
+        [a, b] if a.is_ascii_alphabetic() && a.eq_ignore_ascii_case(b) => {
             Some(vec![a.to_ascii_lowercase() as u8])
         }
         _ => None,
@@ -483,7 +480,7 @@ fn plan_set(seg: &Segment, p: &Plan) -> Set {
         Plan::And(xs) => xs.iter().fold(None, |acc, x| and_sets(acc, plan_set(seg, x))),
         Plan::Or(xs) => {
             let mut it = xs.iter();
-            let first = it.next().map_or(None, |x| plan_set(seg, x));
+            let first = it.next().and_then(|x| plan_set(seg, x));
             it.fold(first, |acc, x| if acc.is_none() { None } else { or_sets(acc, plan_set(seg, x)) })
         }
     }
@@ -740,7 +737,7 @@ pub fn run(repos: &[(String, Vec<Arc<Segment>>)], q: &str, page: usize, per_page
         }
         for (si, seg) in segs.iter().enumerate() {
             let cand = candidates(seg, &root);
-            for di in 0..seg.docs.len() {
+            for (di, d) in seg.docs.iter().enumerate() {
                 if !live[si][di] || cand.as_ref().is_some_and(|c| !get_bit(c, di)) {
                     continue;
                 }
@@ -748,7 +745,6 @@ pub fn run(repos: &[(String, Vec<Arc<Segment>>)], q: &str, page: usize, per_page
                     incomplete = true;
                     break 'outer;
                 }
-                let d = &seg.docs[di];
                 let doc = Doc { path: &d.path, content: seg.content(di) };
                 if !eval(&root, &doc) {
                     continue;
@@ -902,7 +898,7 @@ mod tests {
         assert_eq!(paths(&q("/foo_(bar|qux)/")), vec!["README.md"]);
         assert_eq!(paths(&q("/^\\/\\/ TODO/")), vec!["src/lib.rs"]);
         assert_eq!(paths(&q("/4[0-9]/")), vec!["src/lib.rs"]);
-        assert!(matches!(run(&corpus(), "/(unclosed/", 1, 10, DEADLINE), Err(_)));
+        assert!(run(&corpus(), "/(unclosed/", 1, 10, DEADLINE).is_err());
     }
 
     #[test]

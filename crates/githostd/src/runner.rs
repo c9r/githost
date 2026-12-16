@@ -80,6 +80,9 @@ pub struct Session {
     /// runner can't tell (a session taken back from githost).
     #[serde(default)]
     pub plugin: bool,
+    /// What its role's program gives it (kit.rs), kept for every launch of the session.
+    #[serde(default)]
+    pub kit: crate::kit::Kit,
 }
 
 fn yes() -> bool {
@@ -866,16 +869,28 @@ impl Runner {
             // Claude Code's own ten tries last about three minutes, and then its turn ends where it
             // was. An hour of them rides out githost, or Claude, being away.
             settings["env"]["CLAUDE_CODE_MAX_RETRIES"] = json!("100");
-        }
-        let mcp = json!({
-            "mcpServers": {
-                "githost": {
-                    "type": "http",
-                    "url": self.mcp_url()?,
-                    "headersHelper": format!("{exe} token --socket {sock} --session {}", s.nonce)
+            // The image's browsers (browsers/browsers.ts), where it has them.
+            for k in [
+                "GITHOST_BROWSER",
+                "GITHOST_PLAYWRIGHT",
+                "GITHOST_PLAYWRIGHT_VERSION",
+            ] {
+                if let Some(v) = person(k) {
+                    settings["env"][k] = json!(v);
                 }
             }
-        });
+        }
+        let container = self.cfg.container.is_some();
+        let settings = crate::kit::settings(settings, &s.kit, container);
+        let mcp = crate::kit::mcp(
+            json!({
+                "type": "http",
+                "url": self.mcp_url()?,
+                "headersHelper": format!("{exe} token --socket {sock} --session {}", s.nonce)
+            }),
+            &s.kit,
+            container,
+        );
         let (sp, mp) = (dir.join("settings.json"), dir.join("mcp.json"));
         crate::util::write_private(&sp, &serde_json::to_vec_pretty(&settings).unwrap())
             .map_err(|e| e.to_string())?;
@@ -1157,6 +1172,7 @@ impl Runner {
             transcript_file: String::new(),
             files_of: None,
             plugin: self.budget_plugin().is_ok(),
+            kit: job.kit.clone().unwrap_or_default(),
         };
         // The session is the runner's from here, so the helpers answer for it while it clones.
         // Capacity is checked again as the slot is taken: other agents' starts run alongside.
@@ -1318,6 +1334,7 @@ impl Runner {
             transcript_file: String::new(),
             files_of: files_of.or(job.resumes.clone()),
             plugin,
+            kit: job.kit.clone().unwrap_or_default(),
         };
         let Some(old) = self.transcript_path(&s) else {
             return fresh(format!("no conversation {native_id} in its folder"));
@@ -2178,6 +2195,7 @@ impl Runner {
                 transcript_file: String::new(),
                 files_of: None,
                 plugin: false,
+                kit: crate::kit::Kit::default(),
             };
             if row.is_none() && self.transcript_path(&s).is_none() {
                 self.unresumable(

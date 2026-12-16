@@ -281,6 +281,8 @@ class RunnerQueueDomain extends DurableObject<Env> {
           SessionsOps.reconcile(context, report, now),
         );
         if (out.moved.length > 0) this.ready(context);
+        if (context.entity.kind === "container")
+          await BootActor.renewPlace(context, now);
         return json(out.answer);
       }
       case "POST /ran": {
@@ -318,6 +320,8 @@ class RunnerQueueDomain extends DurableObject<Env> {
           ).moved,
         ]);
         if (moved.length > 0) this.ready(context);
+        if (context.entity.kind === "container")
+          await BootActor.givePlaceBack(context);
         return noContent();
       }
       default:
