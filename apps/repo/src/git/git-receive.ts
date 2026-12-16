@@ -691,6 +691,7 @@ function applyReceive(
             now,
           );
     if ((applied.length > 0 || proposed.opened > 0) && o.stored) {
+      // With the pack, not the refs: a push that only opens a pull request brings its files too.
       PacksSql.insert(
         sql,
         {
