@@ -209,6 +209,21 @@ function take(context: Ctx.Context, now: number): RunnerQueue.TakeAnswer {
   };
 }
 
+/**
+ * `POST /ended` from a container: what its githostd had taken is offered again (JobsSql.releaseHeld).
+ * A wake took its session's place as it was taken; the session goes back to waiting for it, quietly,
+ * since to its agent it's still being woken. How many jobs there were.
+ */
+function releaseHeld(context: Ctx.Context, now: number): number {
+  const held = JobsSql.releaseHeld(context.sql);
+  for (const j of held)
+    if (j.kind === "wake")
+      SessionsOps.moveSession(context, j.session, "asleep", now, {
+        quiet: true,
+      });
+  return held.length;
+}
+
 const failed = (result: RunnerQueue.JobResult): string =>
   "failed: " + (result.error ?? "the runner couldn't start it");
 
@@ -365,4 +380,4 @@ function failUntaken(
   finish(context, job, { ok: false, error: why }, now);
 }
 
-export { ack, enqueue, failUntaken, failWaiting, take };
+export { ack, enqueue, failUntaken, failWaiting, releaseHeld, take };
