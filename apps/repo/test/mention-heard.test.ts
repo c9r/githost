@@ -27,7 +27,7 @@ describe("a comment's mentions heard", () => {
         {
           number: issue.number,
           body: "@lead and @someone, look",
-          mentions: [AGENT, OWNER.accountId, OTHER],
+          mentions: [AGENT, OWNER, OTHER],
         },
         T0,
       );
@@ -63,7 +63,7 @@ describe("a comment's mentions heard", () => {
       const plain = IssuesOps.commentOn(
         access,
         owner,
-        { number: issue.number, body: "thanks", mentions: [OWNER.accountId] },
+        { number: issue.number, body: "thanks", mentions: [OWNER] },
         T0,
       );
       expect(IssuesSql.withMentioned(sql, [plain])[0]).not.toHaveProperty(
