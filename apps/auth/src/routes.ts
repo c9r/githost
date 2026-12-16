@@ -940,6 +940,24 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "budget",
+    method: "PUT",
+    path: "/budget",
+    accepts: [principal, service(FRONTS, "budget")],
+    subrequests: 8,
+    summary:
+      "Set the budget to a number, from the one the caller saw (`was`; changed since, nothing moves): its person owner, an owner of its organization, a person in its chain or a site administrator (as POST /budget/fund, 2), or the agent that made it, lowering only. Never below what it spent and handed on, which a lower number is set to instead, stopping it. A lowering takes what people gave first, then what agents gave, newest first, each back to the budget it came from, from its queue (budget/land). The agent hears it on its Inbox, from its queue (budget/tell).",
+  },
+  {
+    aspect: "budget",
+    method: "POST",
+    path: "/budget/give",
+    accepts: [service(["auth"], "budget")],
+    subrequests: 0,
+    summary:
+      "At the budget an agent spends from (auth `budget`, for that agent): some of what's left, at most all of it, is written out for another agent, once by its entry's id, and sent on to it from the queue (budget/land). Or who to ask instead, as POST /budget/below/ask answers.",
+  },
+  {
+    aspect: "budget",
     method: "POST",
     path: "/budget/land",
     accepts: [service(["auth"], "budget")],

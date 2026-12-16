@@ -315,7 +315,21 @@ fn keep_inner(
     }
 
     // The worktree as it was.
-    let snap = snapshot(&repo, repo_dir, ctx.limits, &mut k.notes)?;
+    // The runner's own folder in the agent's (session_env's XDG folders) is never the agent's work,
+    // though it often sits in the clone: git ignores it through the session's global config,
+    // which this isolated read doesn't see.
+    let runners = workdir
+        .join(RUNNERS_OWN)
+        .strip_prefix(repo_dir)
+        .ok()
+        .map(|p| p.to_string_lossy().into_owned());
+    let snap = snapshot(
+        &repo,
+        repo_dir,
+        runners.as_deref(),
+        ctx.limits,
+        &mut k.notes,
+    )?;
     let mut snap_objs = Vec::new();
     let snap_tree = build_tree(&snap, "", &mut snap_objs)?;
     let head_tree = head.and_then(|h| tree_of(&repo, &h));
@@ -637,9 +651,13 @@ struct Snap {
 
 /// Read the worktree: tracked paths from the index, plus untracked paths that aren't ignored.
 /// Symlinks are recorded as links, never followed; nested repositories are left out.
+/// The runner's folder inside each agent's folder: see session_env.
+pub const RUNNERS_OWN: &str = ".xdg";
+
 fn snapshot(
     repo: &gix::Repository,
     root: &Path,
+    runners: Option<&str>,
     lim: Limits,
     notes: &mut Vec<String>,
 ) -> Res<Snap> {
@@ -741,7 +759,7 @@ fn snapshot(
             };
             let Ok(ft) = ent.file_type() else { continue };
             if ft.is_dir() {
-                if gitlinks.contains_key(&rel) {
+                if gitlinks.contains_key(&rel) || runners == Some(rel.as_str()) {
                     continue;
                 }
                 let excluded = excludes

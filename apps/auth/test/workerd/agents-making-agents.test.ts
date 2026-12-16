@@ -34,6 +34,7 @@ const GRANT: Agents.Grant = {
   refs: null,
   paths: null,
   expiresAt: null,
+  makesRepos: false,
 };
 const READ: Agents.Grant = {
   ...GRANT,

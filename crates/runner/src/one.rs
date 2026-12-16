@@ -94,6 +94,13 @@ pub struct JobReq {
     pub all_secrets: bool,
     #[serde(default)]
     pub github_token: Option<String>,
+    /// Saved keys the workflow names that its own secrets have too (repo's), said in the log.
+    #[serde(default)]
+    pub shadowed: Vec<String>,
+    /// The job was given every saved key the repository has for it: its workflow reads `secrets` without
+    /// naming which (repo's pump, which asked for them all).
+    #[serde(default)]
+    pub every_key: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -185,6 +192,8 @@ fn prepare(sh: &Shared, gw: &Arc<Gateway>, j: &JobReq, objects: &std::path::Path
         inputs: j.inputs.clone(),
         secrets: j.secrets.clone(),
         vars: Value::Object(j.vars.clone()),
+        shadowed: j.shadowed.clone(),
+        every_key: j.every_key,
     };
     let plan = Plan { key: j.key.clone(), name: j.name.clone(), job: at, matrix: j.matrix.clone(), strategy: j.strategy.clone() };
     Ok((env, plan))
