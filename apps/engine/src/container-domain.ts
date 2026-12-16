@@ -3,7 +3,8 @@
 // one container at most. The kind decides the image, its size, and what answers it at gateway.internal;
 // a CI job could be another (plat-md), which is why nothing here outside `agentStart` says agent.
 //
-//   POST /boot {kind, runnerId, ownerId, agentId}   have it up (repo's RunnerQueue, `container.boot`)
+//   POST /boot {kind, runnerId, ownerId, agentId, size?}   have it up (repo's RunnerQueue, `container.boot`);
+//                  `size` is kept, and the container's next start is that size
 //     200 {failed}   it's up or starting; how the one before it failed, or null
 //     422            it can't be started, and asking again won't help: why
 //     501            this githost runs no containers
@@ -20,6 +21,11 @@ import {
   importIssuerKeys,
   requireService,
 } from "@githost/lib/claims";
+import {
+  DEFAULT_AGENT_SIZE,
+  isAgentSize,
+  type AgentSize,
+} from "@githost/lib/agent-size";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { prefixOf } from "./agent-egress.ts";
@@ -42,6 +48,8 @@ const FORGET_AFTER_MS = 10_000;
 const FORGET_AGAIN_MS = 60_000;
 /** The life's record, in the object's storage. */
 const RECORD = "container";
+/** The size its next start is, as the last boot that said one asked (lib's agent-size.ts). */
+const SIZE = "size";
 
 const isId = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v > 0;
@@ -117,6 +125,7 @@ class ContainerDomain extends DurableObject<EngineEnv> {
               env.RUNNER_GATEWAY,
               claude,
               keys.env,
+              kv.get<AgentSize>(SIZE) ?? DEFAULT_AGENT_SIZE,
             );
           },
           idleMs: ContainerLife.INACTIVE_MS,
@@ -215,11 +224,11 @@ class ContainerDomain extends DurableObject<EngineEnv> {
     return new Response(null, { status: 202 });
   }
 
-  /** Whose container the call is about, its seal checked for this call and that agent. */
+  /** Whose container the call is about, its seal checked for this call and that agent, and the body. */
   private async sealed(
     request: Request,
     call: typeof BOOT | typeof FORGET,
-  ): Promise<AgentGithost.Of> {
+  ): Promise<{ readonly of: AgentGithost.Of; readonly body: unknown }> {
     const keys = await importIssuerKeys(
       this.env.PRINCIPAL_PUBLIC_KEYS,
       this.env.SERVICE_PUBLIC_KEYS,
@@ -228,18 +237,26 @@ class ContainerDomain extends DurableObject<EngineEnv> {
       await getAuthClaims(request, { keys, self: "engine" }),
       call,
     );
-    const of = this.bootOf(await request.json());
+    const body: unknown = await request.json();
+    const of = this.bootOf(body);
     if (acting.kind !== "for" || acting.id !== of.agentId)
       throw new HttpError({
         status: 403,
         type: "service-refused",
         message: "A boot is for the agent its seal acts for",
       });
-    return of;
+    return { of, body };
   }
 
   private async boot(request: Request): Promise<Response> {
-    const of = await this.sealed(request, BOOT);
+    const { of, body } = await this.sealed(request, BOOT);
+    const size: unknown = Reflect.get(Object(body), "size");
+    if (size !== undefined && !isAgentSize(size))
+      throw new HttpError({
+        status: 400,
+        type: "contract",
+        message: "A boot's size is one of lib's agent sizes",
+      });
     if (this.ctx.storage.kv.get(FORGOTTEN) !== undefined)
       throw new HttpError({
         status: 422,
@@ -252,6 +269,8 @@ class ContainerDomain extends DurableObject<EngineEnv> {
         type: "no-containers",
         message: "this githost runs no containers",
       });
+    // Taken at the container's next start: one running now keeps its size until it sleeps.
+    if (size !== undefined) this.ctx.storage.kv.put(SIZE, size);
     const booted = await this.life.boot(of);
     switch (booted.kind) {
       case "up":

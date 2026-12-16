@@ -20,11 +20,7 @@ import * as RecordProjects from "../src/record/record-projects.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import type { Answer as CanAnswer } from "../src/repo/can.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
-import {
-  pathGate,
-  workflowsScope,
-  type PathScope,
-} from "../src/repo/path-gate.ts";
+import { pathGate, heldScope, type PathScope } from "../src/repo/path-gate.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import type { HooksService } from "@githost/hooks/client";
 import * as AuditSql from "@githost/lib/audit-sql";
@@ -994,11 +990,7 @@ describe("POST /commits", () => {
   });
 
   it("refuses a token without workflows: write each path that runs with secrets, before anything is called, naming what it takes", async () => {
-    const lacking = workflowsScope(
-      "this token",
-      "create a token with workflows: write",
-      "token_limit",
-    );
+    const lacking = heldScope("workflows", "this token", "token");
     const out = await withCollab(async (base) => {
       const w = world(base);
       const told: (readonly [number, unknown, unknown])[] = [];

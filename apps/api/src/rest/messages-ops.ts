@@ -131,8 +131,13 @@ async function getMessage(
     id: state.messageId,
     to: to.login,
     sent_at: new Date(state.sentAt).toISOString(),
-    read_at:
-      state.readAt === null ? null : new Date(state.readAt).toISOString(),
+    // Absent where the recipient is a person and you aren't theirs: when a person reads is theirs.
+    ...(state.readAt === undefined
+      ? {}
+      : {
+          read_at:
+            state.readAt === null ? null : new Date(state.readAt).toISOString(),
+        }),
   });
 }
 
