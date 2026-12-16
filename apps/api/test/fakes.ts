@@ -1611,9 +1611,9 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
     s.path === "/code/diff" &&
     field(s.body, "pull") !== undefined
   ) {
-    const params = (field(s.body, "params") ?? {}) as Record<string, unknown>;
-    const page = Number(params["page"] ?? 1);
-    const perPage = Number(params["perPage"] ?? 100);
+    const params = field(s.body, "params");
+    const page = Number(field(params, "page") ?? 1);
+    const perPage = Number(field(params, "perPage") ?? 100);
     const all = Array.from(
       { length: 31 },
       (_, i): CodeAnswer<"diff">["value"]["files"][number] => ({
