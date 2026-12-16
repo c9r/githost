@@ -561,7 +561,7 @@ async function routePulls(
       );
     }
     case "POST /pulls/:number(\\d+)/reviews/pending/events": {
-      const { event, body, mentions, teams, reach } = PullsParse.parseSubmit(
+      const { event, body, mentions, teams } = PullsParse.parseSubmit(
         await readBody(request),
       );
       const acting = await reviewer(access, number(), event);
@@ -579,7 +579,7 @@ async function routePulls(
             event,
             body,
             now,
-            { mentions, teamMentions, reach },
+            { mentions, teamMentions },
           );
           settled(access, acting, r, now);
           MergeOps.reconsider(access, number(), now);

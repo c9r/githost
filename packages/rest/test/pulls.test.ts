@@ -208,6 +208,8 @@ void describe("pulls: list, read, edit, merge", () => {
       p.merge_blockers?.map((b) => [b.rule, b.reason, b.scope]),
       [["required_pull_request_reviews", "approval required", "pull"]],
     );
+    // Who it waits on is named, never "ghost".
+    assert.deepEqual(p.waiting_on, { kind: "merger", logins: ["hubber"] });
     within(counts, BOUNDS.getPull, 5);
     const e = await editPull(deps, "mona", "kiosk", 5, { body: "Shorter." });
     assert.equal(e.body, "Shorter.");

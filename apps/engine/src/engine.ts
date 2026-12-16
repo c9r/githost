@@ -772,14 +772,6 @@ export type CodeRecordAnswer =
       }[];
       branches_total: number;
       activity: (CodeRecordCommit & { branch: string; project: string })[];
-      for_you: {
-        path: string;
-        branch: string;
-        project: string | null;
-        line: number;
-        text: string;
-        last: CodeRecordCommit | null;
-      }[];
       issues: CodeRecordIssues | null;
     }
   | {

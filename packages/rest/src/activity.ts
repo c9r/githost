@@ -46,6 +46,9 @@ function activityShape(
     timestamp: new Date(u.at).toISOString(),
     activity_type: activityType(u),
     actor: u.by === null ? null : simpleUser(origin, people(u.by.accountId)),
+    // githost's own: why it moved, as the ref log says (a protection bypass is "bypass"). GitHub's
+    // activities have no such field, and activity_type stays its enum.
+    reason: u.reason,
   };
 }
 

@@ -151,6 +151,7 @@ function fakes(
           }),
         teamIds: async () => [],
         owns: async () => false,
+        issueTypes: async () => [],
         expandTeams: async (_t, slugs, _actor, after) => {
           calls.push(
             `expandTeams ${slugs.join(",")}${after === 0 ? "" : " after " + String(after)}`,
@@ -396,8 +397,11 @@ describe("cross-references over HTTP", () => {
     const source = {
       repoId: 900,
       number: 7,
-      title: "Wire it up",
       isPull: false,
+      said: {
+        title: "Wire it up",
+        sentence: "Wire it up as acme/self#1 says.",
+      },
     };
     const from = async (purpose: string): Promise<Record<string, string>> => ({
       Authorization:

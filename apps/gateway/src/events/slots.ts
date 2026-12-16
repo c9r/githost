@@ -1001,7 +1001,8 @@ export function readyLines(
             ? subject.url
             : subject.type === "PullRequest"
               ? `/${repo.full_name}/pull/${subject.number}`
-              : subject.type === "Issue"
+              : // An issue file with a number is an issue to its reader: the same page, the same link.
+                subject.type === "Issue" || subject.type === "File"
                 ? `/${repo.full_name}/issues/${subject.number}`
                 : subject.url,
       },
