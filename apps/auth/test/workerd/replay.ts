@@ -5,6 +5,8 @@
 // The world: the Account a fixture calls exists, and so does every account its caller is or acts
 // for (an administrator's check reads the caller's own Account), unless the fixture constructs it
 // (201) or shows it was never made (404); and `admin` exists as a site administrator.
+import { NOBODY } from "@githost/lib/audit";
+import * as AuditSql from "@githost/lib/audit-sql";
 import type { Principal } from "@githost/lib/claims";
 import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
 import {
@@ -152,6 +154,8 @@ async function principalSeal(
   session: string | null = null,
   // When and by whom the agent was stopped, as verify states it of a stopped agent's seal.
   stopped: { readonly at: number; readonly by: string } | null = null,
+  // A token its person made signed in (auth's madeBy and madeWith): what Repo's keys take.
+  madeSignedIn = false,
 ): Promise<string> {
   const def = WORLD[as];
   const sub: Principal = {
@@ -183,6 +187,7 @@ async function principalSeal(
               kind: "token",
               id: token === "full" ? "t-full" : "t-fine",
               expiresAt: null,
+              ...(madeSignedIn ? { madeSignedIn: true as const } : {}),
             },
     session,
     ...(stopped === null ? {} : { stopped }),
@@ -234,30 +239,33 @@ async function storeToken(
   const hash = await Credential.hash(text);
   await runInDurableObject(stubOf(account), (_instance, state) => {
     const now = Date.now();
-    CredentialSql.insert(state.storage.sql, {
-      accountId,
-      tokenId: shape.tokenId,
-      kind,
-      name: kind === "s" ? "" : "laptop",
-      hash,
-      full: shape.full,
-      permissions: shape.full ? {} : { contents: "read" },
-      repositories: "all",
-      refs: null,
-      paths: null,
-      agentsOrg: null,
-      expiresAt: kind === "s" ? now + Credential.SESSION_MS : null,
-      openedBy: null,
-      madeBy: null,
-      madeWith: null,
-      createdAt: now,
+    // A token is made under an audit act, or its trigger refuses it.
+    AuditSql.act(state.storage, { actor: NOBODY, now }, () => {
+      CredentialSql.insert(state.storage.sql, {
+        accountId,
+        tokenId: shape.tokenId,
+        kind,
+        name: kind === "s" ? "" : "laptop",
+        hash,
+        full: shape.full,
+        permissions: shape.full ? {} : { contents: "read" },
+        repositories: "all",
+        refs: null,
+        paths: null,
+        agentsOrg: null,
+        expiresAt: kind === "s" ? now + Credential.SESSION_MS : null,
+        openedBy: null,
+        madeBy: null,
+        madeWith: null,
+        createdAt: now,
+      });
+      if (shape.revoked)
+        CredentialSql.revoke(
+          state.storage.sql,
+          { accountId, tokenId: shape.tokenId },
+          now,
+        );
     });
-    if (shape.revoked)
-      CredentialSql.revoke(
-        state.storage.sql,
-        { accountId, tokenId: shape.tokenId },
-        now,
-      );
   });
   return text;
 }

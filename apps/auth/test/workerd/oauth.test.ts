@@ -9,6 +9,7 @@ import { SELF, env, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, inject, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import type { AccountDomain } from "../../src/account/account-domain.ts";
+import { NOBODY } from "@githost/lib/audit";
 import { endAccount } from "../../src/account/account-ops.ts";
 import * as AccountSql from "../../src/account/account-sql.ts";
 import { s256 } from "../../src/connector/connector-ops.ts";
@@ -444,7 +445,7 @@ describe("connecting an OAuth client to mcp", () => {
         const context = instance.context;
         if (context === undefined) throw new Error("the account isn't open");
         const now = Date.now();
-        endAccount(context, { revokedAt: now }, now);
+        endAccount(context, { revokedAt: now }, now, NOBODY);
         // Reopened, as a restore would (verify reads the row back first): nothing of the
         // connection comes back with it.
         AccountSql.update(state.storage.sql, {

@@ -19,7 +19,7 @@ async function tenantAccess(
   env: Env,
   ref: Tenant.Ref,
   forId: number | null,
-  purpose: "authorize" | "members" = "authorize",
+  purpose: "authorize" | "members" | "timeline" = "authorize",
 ): Promise<Tenant.DomainAccess> {
   const token = await mintRepoSeal(env.SERVICE_KEYS, {
     sub:
@@ -57,7 +57,9 @@ function inboxPortsFromEnv(env: Env): Ctx.Ports {
         return found.get(accountId) ?? null;
       },
       async sender(accountId) {
-        return messageSender(reads(env.directory), accountId);
+        const found = await messageSender(reads(env.directory), accountId);
+        // As the directory has them now: no session sends what's passed on.
+        return found === null ? null : { ...found, session: null };
       },
       async deliver(accountId, body) {
         await InboxClient.forwardDeliveries(
@@ -112,6 +114,14 @@ function inboxPortsFromEnv(env: Env): Ctx.Ports {
         );
         if (which.owners.includes(personId)) return "owner";
         return which.members.includes(personId) ? "member" : null;
+      },
+      async recordMessages(homeId, body) {
+        const ref: Tenant.Ref = { tenantId: homeId };
+        return TenantClient.recordMessages(
+          await tenantAccess(env, ref, null, "timeline"),
+          ref,
+          body,
+        );
       },
     },
   };

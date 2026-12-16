@@ -19,8 +19,14 @@ interface MarkSpec {
     | "slots_state"
     | "wake_state"
     | "push_state"
-    | "retention_state";
-  readonly column: "settle_at" | "judge_at" | "drain_at" | "prune_at";
+    | "retention_state"
+    | "timeline_state";
+  readonly column:
+    | "settle_at"
+    | "judge_at"
+    | "drain_at"
+    | "prune_at"
+    | "send_at";
 }
 
 /** The class a handler's own successor runs under (its backoff, or the next window). */

@@ -63,6 +63,8 @@ pub struct Event {
     pub pr: Option<Pull>,
     pub merge_group: Option<MergeGroup>,
     pub inputs: Option<Map<String, Value>>,
+    /// GitHub's action for an event with types other than a pull's (release's), judged against them.
+    pub action: Option<String>,
     /// GitHub's webhook body, for an event Repo judged itself: laid over `github.event`.
     pub payload: Option<Map<String, Value>>,
     pub vars: BTreeMap<String, String>,
@@ -70,6 +72,8 @@ pub struct Event {
     pub run_attempt: Option<u64>,
     /// Where people reach githost.
     pub server_url: String,
+    /// The repository's default branch, as `github.event.repository.default_branch`.
+    pub default_branch: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -287,12 +291,13 @@ fn failed(path: &str, name: &str, error: String) -> Run {
 
 fn fires(wf: &Workflow, e: &Event, changed: Option<&[String]>) -> bool {
     let git_ref = match e.event.as_str() {
-        "pull_request" => e.pr.as_ref().map(|p| p.base_ref.as_str()).unwrap_or_default(),
+        // Both match their branch filters against the pull request's base.
+        "pull_request" | "pull_request_target" => e.pr.as_ref().map(|p| p.base_ref.as_str()).unwrap_or_default(),
         // As on GitHub: a merge group's branch filters match the branch it merges into.
         "merge_group" => e.merge_group.as_ref().map(|m| m.base_ref.as_str()).unwrap_or_default(),
         _ => &e.git_ref,
     };
-    let action = e.pr.as_ref().and_then(|p| p.action.as_deref());
+    let action = e.pr.as_ref().and_then(|p| p.action.as_deref()).or(e.action.as_deref());
     filter::triggers(&wf.on, &filter::Event { name: &e.event, git_ref, changed, action })
 }
 
@@ -769,7 +774,18 @@ fn github_context(e: &Event, wf: &Workflow, commit: &Value, inputs: &Value) -> V
     let (owner, name) = e.repo.split_once('/').unwrap_or(("", &e.repo));
     let ref_name = e.git_ref.strip_prefix("refs/heads/").or_else(|| e.git_ref.strip_prefix("refs/tags/")).unwrap_or(&e.git_ref);
     let ref_type = if e.git_ref.starts_with("refs/tags/") { "tag" } else { "branch" };
-    let repository = json!({"full_name": e.repo, "name": name, "owner": {"login": owner}});
+    let mut repository = json!({"full_name": e.repo, "name": name, "owner": {"login": owner}});
+    // What actions read of the repository beyond its name: where it is, and its default branch
+    // (paths-filter compares a push with it, for one).
+    if !e.server_url.is_empty() {
+        repository["html_url"] = json!(format!("{}/{}", e.server_url, e.repo));
+        repository["clone_url"] = json!(format!("{}/{}.git", e.server_url, e.repo));
+        repository["url"] = json!(format!("{}/api/v3/repos/{}", e.server_url, e.repo));
+    }
+    if let Some(b) = &e.default_branch {
+        repository["default_branch"] = json!(b);
+        repository["master_branch"] = json!(b);
+    }
     let sender = json!({"login": e.actor});
     let mut event = match e.event.as_str() {
         "push" => json!({
@@ -781,7 +797,9 @@ fn github_context(e: &Event, wf: &Workflow, commit: &Value, inputs: &Value) -> V
             "head_commit": commit,
             "pusher": {"name": e.actor},
         }),
-        "pull_request" => {
+        // pull_request_target's run is at the base's tip (e.sha), so its head sha is the payload's
+        // (eventBodyOf), which replaces this pull_request below.
+        "pull_request" | "pull_request_target" => {
             let pr = e.pr.clone().unwrap_or_default();
             json!({
                 "action": pr.action.unwrap_or_else(|| "synchronize".into()),
@@ -818,7 +836,7 @@ fn github_context(e: &Event, wf: &Workflow, commit: &Value, inputs: &Value) -> V
         o.extend(e.payload.clone().unwrap_or_default());
     }
     let (head_ref, base_ref) = match &e.pr {
-        Some(p) if e.event == "pull_request" => (p.head_ref.as_str(), p.base_ref.as_str()),
+        Some(p) if e.event == "pull_request" || e.event == "pull_request_target" => (p.head_ref.as_str(), p.base_ref.as_str()),
         _ => ("", ""),
     };
     let url = |path: &str| if e.server_url.is_empty() { String::new() } else { format!("{}{path}", e.server_url) };

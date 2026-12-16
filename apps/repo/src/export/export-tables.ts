@@ -51,7 +51,7 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   labels: {},
   issue_labels: {},
   milestones: { creator_id: "account", creator_owner_id: "account" },
-  issue_assignees: { account_id: "account" },
+  issue_assignees: { account_id: "account", assigned_by: "account" },
   issue_mentions: { account_id: "account" },
   issue_comments: {
     author_id: "account",
@@ -129,6 +129,8 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   ci_workflows: {},
   // The repository's log retention, in days: a setting.
   ci_retention: {},
+  // Whether an admin allowed pull_request_target: a setting.
+  ci_pull_target: {},
   // Actions variables: settings, in plain text, with no account ids.
   ci_variables: {},
   // The repository's cache cap (its usage policy): a setting.
@@ -267,6 +269,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   pack_job_roots: "the running rewrite's roots: pack jobs in flight",
   pack_work: "the pack aspect's marks and cursors: restore arms its own",
   pack_garbage: "packs awaiting deletion",
+  commit_removals:
+    "removals of a commit in flight: each holds the commit it removes, which a backup must not carry",
   pack_live:
     "the reclaim scan's findings: the next scan records them again from the restored packs",
 

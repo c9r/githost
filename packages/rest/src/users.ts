@@ -101,7 +101,13 @@ export async function getUser(deps: Deps, login: string) {
   if (a.type === "Organization")
     return orgShape(
       deps.origin,
-      { id: a.id, login: a.login, name: view.name, createdAt: view.createdAt },
+      {
+        id: a.id,
+        login: a.login,
+        name: view.name,
+        description: view.bio,
+        createdAt: view.createdAt,
+      },
       // GitHub's /users/:org answers the org as anyone sees it, whoever asks.
       { member: false, role: null, baseRole: null },
     );

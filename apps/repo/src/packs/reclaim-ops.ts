@@ -45,6 +45,7 @@ import {
 import * as OrphansOps from "./orphans-ops.ts";
 import type * as Packs from "./packs.ts";
 import * as PacksSql from "./packs-sql.ts";
+import * as RemovalOps from "./removal-ops.ts";
 import * as SearchOps from "../search/search-ops.ts";
 import { REPACK_MAX_BYTES, objectsOf, reclaimPick } from "./plan.ts";
 
@@ -89,13 +90,13 @@ const STAYING_QUERIES: readonly string[] = [
 /**
  * The roots a clone may reach (program design/clone-carries.md, step 2): what the advertisement
  * shows (git-sql.ts selectAdvertised), every ref but review refs, and the heads of pull requests
- * whose head is here. Every other root only keeps what it reaches: kept tips, review refs, other
+ * whose head is here, but not one a removal let go of. Every other root only keeps what it reaches: kept tips, review refs, other
  * pulls' heads, bases and merge commits, the queue, open decisions, drafts, objects made through
  * the API. Copied first, so a root that's both is visible.
 const visibleQueries = (repoId: number): readonly string[] => [
   "SELECT rowid AS k, oid FROM refs WHERE name NOT LIKE 'refs/reviews/%'",
   "SELECT rowid AS k, peeled AS oid FROM refs WHERE peeled IS NOT NULL AND name NOT LIKE 'refs/reviews/%'",
-  `SELECT rowid AS k, head_oid AS oid FROM pulls WHERE head_repo_id = ${String(Math.trunc(repoId))}`,
+  `SELECT rowid AS k, head_oid AS oid FROM pulls WHERE head_repo_id = ${String(Math.trunc(repoId))} AND let_go_at IS NULL`,
  * Every root: those that stay, and a commit being removed for good while the removal's rounds let go of
  * what holds it (PacksSql.REMOVAL_ROOTS; removal-ops.ts). The rounds' jobs take STAYING_QUERIES.
  */
@@ -116,6 +117,7 @@ const COPY_PAGE = 4_096;
  * it, and one of others waits for it to end and then copies its own. Two at once would clear and
  * fill the one table under each other, and a job started from part of the roots would drop what
  * the rest reach. Of the callers that joined, one starts its job (each start's transaction looks
+ * for a running one). `queries` is all of ROOT_QUERIES unless a job asks about some of them (a
  * removal's look, holders.ts).
  *
  * → what ASKED's cursor was as the copy began (askedOf), for its joiners too: a removal asked for
@@ -162,9 +164,15 @@ async function copyPages(
   // Before the first root: a deletion or a move during the copy marks packs this scan can't vouch for.
   const marked = PacksSql.selectWorkCursor(sql, MARKED);
   PacksSql.clearJobRoots(sql);
-  // The roots a clone may reach first, so the roots object lists them first (rootsBody).
+  // The roots a clone may reach first, so the roots object lists them first (rootsBody). Only for
+  // a copy of every root that stays: a job that asks about some roots (a removal's steps, holders.ts)
+  // gets those and no others, or refs would answer for what a removal lets go of.
+  const whole = queries === ROOT_QUERIES || queries === STAYING_QUERIES;
   const passes = [
-    ...visibleQueries(repoId).map((query) => ({ query, visible: true })),
+    ...(whole ? visibleQueries(repoId) : []).map((query) => ({
+      query,
+      visible: true,
+    })),
     ...queries.map((query) => ({ query, visible: false })),
   ];
   for (const { query, visible } of passes) {
@@ -312,6 +320,11 @@ function askReclaim(sql: SqlStorage, now: number): void {
     { type: "packs/reclaim" },
     { priority: Queue.PRIORITY_FOREGROUND, scheduled: now },
   );
+}
+
+/** Whether no one waits for reclaim: what it was last asked for is settled (ASKED cleared). */
+function settled(sql: SqlStorage): boolean {
+  return PacksSql.selectWork(sql, ASKED) === undefined;
 }
 
 /** A reclaim step's priority, and that of a job's swap it may wait on: foreground while it's asked for. */
@@ -590,6 +603,7 @@ async function reclaim(context: Repo.Context): Promise<void> {
       markReclaim(sql, at + RECLAIM_RETRY_MS);
       // A build or a removal's look that found this job running goes now.
       SearchOps.afterJob(sql, at);
+      RemovalOps.afterJob(sql, at);
     });
   }
 }
@@ -831,6 +845,7 @@ export {
   RECLAIM_RETRY_MS,
   afterJob,
   askReclaim,
+  settled,
   stepPriority,
   copyRoots,
   markReclaim,

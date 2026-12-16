@@ -33,6 +33,19 @@ function selectUnused(sql: SqlStorage): Unused {
     .one();
 }
 
+/** The made objects among `oids` (a JSON array, at most a few hundred), with their kinds. */
+function selectMadeAt(
+  sql: SqlStorage,
+  oids: string,
+): { readonly oid: string; readonly kind: string }[] {
+  return sql
+    .exec<{ oid: string; kind: string }>(
+      "SELECT oid, kind FROM made_objects WHERE oid IN (SELECT value FROM json_each(?)) ORDER BY oid",
+      oids,
+    )
+    .toArray();
+}
+
 function isMade(sql: SqlStorage, oid: Repo.Oid): boolean {
   return (
     sql.exec("SELECT 1 FROM made_objects WHERE oid = ?", oid).toArray().length >
@@ -148,6 +161,7 @@ export {
   ROOTS,
   expireMade as expire,
   forgetMade as forget,
+  selectMadeAt,
   isMade,
   selectMade,
   keepMade as keep,

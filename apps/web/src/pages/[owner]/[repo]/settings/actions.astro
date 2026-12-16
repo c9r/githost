@@ -1,9 +1,10 @@
 ---
-// Repository settings, secrets and variables: what its workflows read as `secrets` and `vars`. For
+// Repository settings, Actions: secrets and variables, what its workflows read as `secrets` and `vars`. For
 // everyone who can write, as the API has it (so a writer who sees no other settings sees these). A
 // secret's value goes in and never comes back, a refused one included; a variable's is shown.
-// On repo's CI client (lib/ci/settings.ts): the names and values (2), the variable being changed
-// (1), and a write (1).
+// For an admin, whether pull_request_target runs here, and the workflow files that ask for it.
+// On repo's CI client (lib/ci/settings.ts): the names and values (2), pull_request_target's setting
+// for an admin with no form open (1), the variable being changed (1), and a write (1).
 import { HttpError } from "@githost/lib/http-error";
 import Button from "../../../../components/Button.astro";
 import Confirm from "../../../../components/Confirm.astro";
@@ -14,7 +15,7 @@ import Pagination from "../../../../components/Pagination.astro";
 import Time from "../../../../components/Time.astro";
 import SettingsLayout from "../../../../layouts/SettingsLayout.astro";
 import { viewerCan } from "../../../../lib/can";
-import { actionsSettings, deleteSecret, deleteVariable, saveSecret, saveVariable, variable, VARIABLES_LISTED } from "../../../../lib/ci/settings";
+import { actionsSettings, deleteSecret, deleteVariable, pullTarget, saveSecret, saveVariable, setPullTarget, variable, VARIABLES_LISTED } from "../../../../lib/ci/settings";
 import { repoParam, repoSettingsPath } from "../../../../lib/format";
 import { flash, load } from "../../../../lib/page";
 import { pageParam, withParam } from "../../../../lib/paging";
@@ -34,6 +35,8 @@ const back = page > 1 ? withQ({}) : here;
 const data = await load(Astro, () => actionsSettings(services, found.repoId, page));
 if (data instanceof Response) return data;
 const { secrets, variables } = data;
+// pull_request_target is an admin's to allow: it gives anyone's pull this repository's secrets.
+const admin = viewerCan(repo, "members:admin");
 
 type Kind = "secret" | "variable";
 /** The form that's open: what it sets, and the one it changes (none: a new one). */
@@ -47,6 +50,11 @@ if (Astro.request.method === "POST") {
   // A form sends a textarea's line breaks as CRLF; a key or a script is meant with LF.
   const value = String(posted.get("value") ?? "").replace(/\r\n/g, "\n");
   try {
+    if (action === "pull-target" && admin) {
+      const allowed = posted.get("allowed") === "1";
+      await setPullTarget(services, found.repoId, allowed);
+      return Astro.redirect(withQ({ done: allowed ? "pull_request_target is allowed. Pull requests from now on run it." : "pull_request_target isn't allowed any more." }), 303);
+    }
     if (action === "delete") {
       await (kind === "secret" ? deleteSecret : deleteVariable)(services, found.repoId, to);
       return Astro.redirect(withQ({ done: `${to} is deleted.` }), 303);
@@ -80,13 +88,16 @@ if (form === undefined && (asked === "secret" || asked === "variable")) {
     form = { kind: asked, was: v.name, name: v.name, value: v.value };
   }
 }
+// Shown with the lists only: a form's page (an edit, a refused save) makes its own call instead.
+const target = admin && form === undefined ? await load(Astro, () => pullTarget(services, found.repoId)) : undefined;
+if (target instanceof Response) return target;
 const confirming = (kind: Kind, n: string) => q.get("confirm") === kind && askedName === n;
 const last = Math.max(1, Math.ceil(variables.totalCount / VARIABLES_LISTED));
 const note = flash(Astro.url);
 const count = (n: number, one: string) => (n === 0 ? "None" : `${n} ${n === 1 ? one : `${one}s`}`);
 ---
-<SettingsLayout title="Secrets and variables" repo={{ name, detail: repo, openPulls: found.openPulls }} current="actions">
-  <PageHeader title="Secrets and variables" description="What this repository's workflows can read besides its files: passwords and keys as secrets, plain settings as variables." />
+<SettingsLayout title="Actions" repo={{ name, detail: repo, openPulls: found.openPulls }} current="actions">
+  <PageHeader title="Actions" description="What this repository's workflows can read besides its files, passwords and keys as secrets and plain settings as variables, and, for an admin, whether anyone's pull request may start pull_request_target." />
   <div class="stack-lg">
     {note && form === undefined && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
 
@@ -160,7 +171,7 @@ const count = (n: number, one: string) => (n === 0 ? "None" : `${n} ${n === 1 ? 
           </ul>
         )}
       </div>
-      <p class="av-note">Runs for pull requests from forks get no secrets.</p>
+      <p class="av-note">Runs for pull requests from forks get no secrets, but for pull_request_target's, which run the default branch's own workflows.</p>
     </section>
 
     <section class="set-sec" aria-labelledby="variables-h">
@@ -204,6 +215,39 @@ const count = (n: number, one: string) => (n === 0 ? "None" : `${n} ${n === 1 ? 
       </div>
       <Pagination label="Variable pages" page={page} last={last} href={(n) => withParam(new URL(here, Astro.url), "page", n, "variables-h")} />
     </section>
+
+    {target !== undefined && (
+      <section class="set-sec" aria-labelledby="target-h">
+        <div class="set-head">
+          <h2 id="target-h"><code>pull_request_target</code></h2>
+          <p class="set-count av-state">{target.held ? "Held" : "Runs"}</p>
+        </div>
+        <div class="set-sheet">
+          <div class="set-body stack-sm">
+            <p>A workflow that asks for <code>pull_request_target</code> runs from the default branch for every pull request, a fork's too, with this repository's secrets, and a token that writes where its <code>permissions:</code> say so. Anyone who can open a pull request can start it. Its jobs can't check out a fork's commits.</p>
+            <p>{target.held
+              ? "This repository is public, so those runs fail, saying why, until you allow them."
+              : repo.visibility === "public"
+                ? "Allowed: those runs start for anyone's pull request."
+                : "This repository is private, so only people who can read it can open a pull request, and those runs start."}</p>
+            {target.workflows.length === 0 ? (
+              <p class="set-empty"><Icon name="gear" /> No workflow on the default branch asks for it.</p>
+            ) : (
+              <>
+                <p id="target-files">Workflows on the default branch that ask for it:</p>
+                <ul class="av-files" aria-labelledby="target-files">
+                  {target.workflows.map((path) => <li class="mono">{path}</li>)}
+                </ul>
+              </>
+            )}
+          </div>
+          <form method="post" action={back} class="set-foot">
+            <input type="hidden" name="allowed" value={target.allowed ? "0" : "1"} />
+            <Button type="submit" variant={target.allowed ? "default" : "primary"} name="action" value="pull-target">{target.allowed ? "Stop allowing it" : "Allow pull_request_target"}</Button>
+          </form>
+        </div>
+      </section>
+    )}
   </div>
 </SettingsLayout>
 <style>
@@ -215,4 +259,6 @@ const count = (n: number, one: string) => (n === 0 ? "None" : `${n} ${n === 1 ? 
   /* A value's first line; its form has the whole. */
   .av-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .av-note { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
+  .av-state { margin-inline-start: auto; }
+  .av-files { margin: 0; padding-inline-start: var(--space-4); overflow-wrap: anywhere; }
 </style>
