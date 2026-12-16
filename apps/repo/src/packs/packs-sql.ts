@@ -1014,6 +1014,15 @@ function replaceLive(
       p.hidden ?? 0,
       p.key,
     );
+    // And it's set, after the clear, on a hidden pack a visible root reaches into, whatever listed
+    // it unmarked: while it's marked, a fetch's grant lists the hidden packs (readable-ops.ts
+    // packsFor), and reclaim's rewrite takes it apart (plan.ts reclaimPick).
+    if (p.live - (p.hidden ?? 0) > 0)
+      sql.exec(
+        `UPDATE packs SET stray = CASE WHEN stray IS NULL THEN ?1 ELSE stray || ',' || ?1 END WHERE key = ?2 AND hidden = 1 AND instr(',' || COALESCE(stray, '') || ',', ',' || ?1 || ',') = 0`,
+        UNKNOWN_TIP,
+        p.key,
+      );
   }
 }
 
