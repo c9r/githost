@@ -2450,10 +2450,13 @@ function endedMoment(before: Session.Val, why: string): Moment {
     until: null,
     detail,
   });
-  if (why === "stopped") return ended("stopped");
+  // Asked for, whatever the runner added: "stopped, not confirmed: …", "retired; its folder was kept: …".
+  if (why.startsWith("stopped"))
+    return ended("stopped", why === "stopped" ? null : Session.wordsOf(why));
   if (why === "revoked") return ended("revoked");
   if (why.startsWith("renewed")) return ended("renewed");
-  if (why === "retired") return ended("retired");
+  if (why.startsWith("retired"))
+    return ended("retired", why === "retired" ? null : Session.wordsOf(why));
   // A start, resume or renew whose job failed: it never got going.
   if (why.startsWith("failed: "))
     return {
@@ -2564,6 +2567,7 @@ async function sessionMoved(
   if (session === undefined || session.runner !== body.runner) return;
   const until = waitOf(body, now);
   let moment: Moment | undefined;
+  let caughtUp = false;
   const moved = context.storage.transactionSync(() => {
     if (!SessionSql.advanceMoveSeq(context.sql, ref, body.seq))
       return undefined;
@@ -2589,6 +2593,20 @@ async function sessionMoved(
         after.state === "asleep" ? until : null,
       );
     moment = after === undefined ? undefined : momentOf(session, body, until);
+    // A session its home hasn't been told of (it began before githost kept moments) is said to be at
+    // work at its next move, so it isn't read as no session at all.
+    if (
+      after !== undefined &&
+      (moment !== undefined ||
+        after.state === "running" ||
+        after.state === "asleep") &&
+      SessionSql.markMomentTold(context.sql, ref, now) &&
+      moment === undefined
+    ) {
+      moment = { moment: "resumed", why: null, until: null, detail: null };
+      // Its maker isn't told: nothing happened to it, its home just hadn't heard.
+      caughtUp = true;
+    }
     if (moment !== undefined)
       StreamOps.record(
         context,
@@ -2616,7 +2634,7 @@ async function sessionMoved(
     return after;
   });
   // Back at work after a wait or a refused wake, or ended unasked: whoever made it hears (1).
-  if (moment?.moment === "resumed")
+  if (moment?.moment === "resumed" && !caughtUp)
     await tellMaker(
       access,
       context.entity,

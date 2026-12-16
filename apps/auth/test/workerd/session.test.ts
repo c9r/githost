@@ -2662,6 +2662,22 @@ describe("a session's moments, for its supervisors", () => {
     ]);
   });
 
+  it("say a session the home was never told of is at work, once, at its next move", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    // As a session begun before githost kept moments: its home was never told.
+    await inAccount(AGENT, (c) => {
+      c.sql.exec("UPDATE Session SET momentToldAt = NULL WHERE id = ?", id);
+      c.sql.exec("DELETE FROM StreamEvent");
+    });
+    await move(moveOf(id, 2, "asleep"));
+    await move(moveOf(id, 3, "running"));
+    await move(moveOf(id, 4, "asleep"));
+    const plain = { why: null, until: null, detail: null };
+    expect(await moments()).toEqual([{ moment: "resumed", ...plain }]);
+  });
+
   it("say who stopped it, at the end the stop asked for, and nobody at any other", async () => {
     await world();
     const id = await started();
