@@ -247,6 +247,14 @@ describe("merge: the gate", () => {
       expect(gate(OWNER, null, [own]).approvals).toEqual([]);
     });
 
+    it("says an approval by an agent acting for the author doesn't count", () => {
+      const own = by(SIBLING, [LEAD, OWNER], null);
+      expect(hint(gate(OWNER, null, [own, approved(WORKER, OWNER)]))).toBe(
+        "main is protected: it needs 1 more approving review of head bbbbbbbb from someone with write access" +
+          ". 2 approvals are by agents acting for the author, which don't count",
+      );
+    });
+
     it("counts approvals that count as one once", () => {
       const g = gate(OTHER, null, [sibling, by(WORKER, [LEAD, OWNER], lead)], {
         protection: rule({ count: 2 }),

@@ -5133,9 +5133,9 @@ export const area: Area = {
         "A verdict (approve/request changes) is refused (422) when the reviewer is the pull's author OR a Bot the author owns or whose chain includes the author (canDecide/isAuthorish), on every review path including pending submit.",
       system: "apps/repo/src/pulls/pulls-ops.ts:1544",
       anchor:
-        'if (state !== "COMMENTED" && authorish(acting, authorOf(issue, row)))',
+        'if (state !== "COMMENTED" && isAuthor(acting, authorOf(issue, row)))',
       status: "different",
-      how: "An agent somebody gave a role of its own here may review what an agent above it wrote; without one it's refused as main refused it, and the gate counts it as that agent (Reach.RoleAnswer.countsAs). platform-lead, 2026-12-15.",
+      how: "Only the author's own verdict is refused, as GitHub refuses it. An agent acting for the author records its review as its own, and the gate never counts its approval (merge-gate's actingFor), naming why in the hint; an agent nobody gave a role counts as the agent above it (Reach.RoleAnswer.countsAs). Main's refusal lost the review and its words. platform-lead, 2026-12-16.",
       owner: "collab-port",
     },
     {
@@ -5166,7 +5166,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1408",
       check:
         "At most MAX_REVIEWERS (100) distinct people approve or request changes on one pull; a new verdict-giver past it is refused (422) so the gate never leaves a verdict unread.",
-      system: "apps/repo/src/merge/merge-gate.ts:282",
+      system: "apps/repo/src/merge/merge-gate.ts:286",
       anchor: "if (input.verdictsCut)",
       status: "different",
       how: "System accepts the verdict but the gate, reading a capped number of verdicts, adds an unbypassable-by-review 'too many reviews' blocker when verdicts are cut (verdictsCut), so the merge fails closed rather than ignoring a verdict: as strong for the merge decision.",
@@ -5574,7 +5574,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1261",
       check:
         "GET /pulls/:n/page includes the base's required checks only when the caller has checks:read.",
-      system: "apps/repo/src/pulls/pulls-ops.ts:2846",
+      system: "apps/repo/src/pulls/pulls-ops.ts:2850",
       anchor:
         "* GET /pulls/:n/page: the pull, what the caller may do, the issue part's timeline window with the",
       status: "different",
@@ -5768,7 +5768,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:226",
       check:
         "Approvals that count exclude the author, the author's own Bots and any agent whose chain holds the author (isAuthorish via reviewCheck/legacyVerdictCounts).",
-      system: "apps/repo/src/merge/merge-gate.ts:260",
+      system: "apps/repo/src/merge/merge-gate.ts:264",
       anchor: "return !authors.has(side) && !pushers.has(side);",
       status: "different",
       how: "By whom each counts as: an agent an agent made counts as the nearest agent above it that somebody gave a role here (Reach.RoleAnswer.countsAs), so its maker's approval and its siblings' don't count either, approvers who count as one count once, and given a role of its own it may approve what an agent above it wrote. platform-lead, 2026-12-15.",
@@ -5793,7 +5793,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:246",
       check:
         "With require_last_push_approval, the last pusher's approval doesn't count.",
-      system: "apps/repo/src/merge/merge-gate.ts:260",
+      system: "apps/repo/src/merge/merge-gate.ts:264",
       anchor: "return !authors.has(side) && !pushers.has(side);",
       status: "different",
       how: "By whom each counts as: an agent an agent made counts as the nearest agent above it that somebody gave a role here (Reach.RoleAnswer.countsAs), so the last pusher's maker and siblings don't count either. platform-lead, 2026-12-15.",
@@ -5805,7 +5805,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:262",
       check:
         "Any reviewer's latest CHANGES_REQUESTED verdict blocks the merge (required_pull_request_reviews).",
-      system: "apps/repo/src/merge/merge-gate.ts:292",
+      system: "apps/repo/src/merge/merge-gate.ts:296",
       anchor: "if (changes > 0)",
       status: "same",
       how: "",
@@ -5817,7 +5817,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:269",
       check:
         "Fewer counted approvals than required_approving_review_count blocks the merge.",
-      system: "apps/repo/src/merge/merge-gate.ts:299",
+      system: "apps/repo/src/merge/merge-gate.ts:303",
       anchor: "if (approvals.length < required) {",
       status: "same",
       how: "",
@@ -5829,7 +5829,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:287",
       check:
         "require_code_owner_reviews: owners unknown for this head and tip, CODEOWNERS unreadable, more than 50 owner sets, or any owner set (login or org/team as the approver's recorded teams) without a counted approval blocks the merge.",
-      system: "apps/repo/src/merge/merge-gate.ts:308",
+      system: "apps/repo/src/merge/merge-gate.ts:312",
       anchor: "if (reviews.codeOwners) {",
       status: "same",
       how: "",
@@ -5841,7 +5841,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:324",
       check:
         "required_conversation_resolution: any unresolved review thread blocks the merge.",
-      system: "apps/repo/src/merge/merge-gate.ts:349",
+      system: "apps/repo/src/merge/merge-gate.ts:353",
       anchor:
         "if (rule?.conversationResolution === true && input.unresolvedThreads > 0) {",
       status: "same",
@@ -5854,7 +5854,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:342",
       check:
         "Required status checks failing, pending or missing at the head block the merge.",
-      system: "apps/repo/src/merge/merge-gate.ts:361",
+      system: "apps/repo/src/merge/merge-gate.ts:365",
       anchor: "if (c.failing.length > 0)",
       status: "same",
       how: "",
@@ -5866,7 +5866,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:360",
       check:
         "A required check that must come from githost's runner (app_id 15368) but was only reported through the API doesn't count and blocks (required_check_source).",
-      system: "apps/repo/src/merge/merge-gate.ts:377",
+      system: "apps/repo/src/merge/merge-gate.ts:381",
       anchor: "if (c.failing.length === 0 && c.reported.length > 0)",
       status: "same",
       how: "",
@@ -5878,7 +5878,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:378",
       check:
         "strict status checks: a head behind the base tip blocks the merge.",
-      system: "apps/repo/src/merge/merge-gate.ts:393",
+      system: "apps/repo/src/merge/merge-gate.ts:397",
       anchor: "if (checks?.strict === true && behind)",
       status: "same",
       how: "",
@@ -5890,7 +5890,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:387",
       check:
         "require_merger_approval: the merger must be one of the counted approvers (so never the author).",
-      system: "apps/repo/src/merge/merge-gate.ts:402",
+      system: "apps/repo/src/merge/merge-gate.ts:406",
       anchor: "const me = who.acting?.actor.accountId ?? null;",
       status: "same",
       how: "",
@@ -5902,7 +5902,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:411",
       check:
         "A base whose rule has a merge queue refuses direct merges (merge_queue blocker) except for admins where admins aren't enforced.",
-      system: "apps/repo/src/merge/merge-gate.ts:437",
+      system: "apps/repo/src/merge/merge-gate.ts:441",
       anchor: "if (rule?.mergeQueue != null)",
       status: "same",
       how: "",
@@ -5914,7 +5914,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:420",
       check:
         "Bypass: a repository admin skips every blocker but draft/conflict/lock only when the rule doesn't enforce admins; a listed bypass user or team skips only the review blockers.",
-      system: "apps/repo/src/merge/merge-gate.ts:450",
+      system: "apps/repo/src/merge/merge-gate.ts:454",
       anchor: "const adminSkips =",
       status: "same",
       how: "",
