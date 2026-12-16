@@ -5313,7 +5313,12 @@ describe("the feed and reviews, as a reader sees them", () => {
       },
     ]);
     expect(await listed()).toEqual([1, 1]);
-    const grant = { refs: null, paths: null, expiresAt: null };
+    const grant = {
+      refs: null,
+      paths: null,
+      expiresAt: null,
+      makesRepos: false,
+    };
     // As auth tells it: nothing allowed while revoked, and its own grant again on a restore.
     await tell(4, { ...grant, scopes: {}, repos: [] });
     expect(await listed()).toEqual([0, 0]);
@@ -8798,6 +8803,7 @@ describe("a person's agent in their organization, on its own seal", () => {
         refs: null,
         paths: null,
         expiresAt: null,
+        makesRepos: false,
       }),
     ]);
     expect([
