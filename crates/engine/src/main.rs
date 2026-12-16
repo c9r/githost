@@ -434,7 +434,8 @@ fn respond_api(req: tiny_http::Request, out: api::Out) {
             let h = tiny_http::Header::from_bytes("content-type", "application/json; charset=utf-8").unwrap();
             answer(req, tiny_http::Response::from_data(data).with_header(h));
         }
-        api::Out::Blob { data, oid, size } => {
+        // The permit goes once the answer is out.
+        api::Out::Blob { data, oid, size, permit: _permit } => {
             let h = |k: &str, v: &str| tiny_http::Header::from_bytes(k, v).unwrap();
             answer(req, tiny_http::Response::from_data(data).with_header(h("x-githost-oid", &oid)).with_header(h("x-githost-size", &size.to_string())));
         }

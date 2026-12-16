@@ -95,6 +95,20 @@ pub(crate) fn index_weight(objects: u64) -> u64 {
     INDEX_BASE + INDEX_PER_OBJECT * objects
 }
 
+/// Blobs read whole this large or smaller take no permit: a page's file (code.rs INLINE).
+pub(crate) const BLOB_FREE: u64 = 1 << 20;
+
+/// A whole blob's read (the API's file and git-blob reads, up to 100 MB), past [`BLOB_FREE`]:
+/// its bytes inflated, its delta base beside them, and its answer's copy (a third more again when
+/// sent as base64), held until it's answered. None for a small one. Busy past the cap.
+pub(crate) fn blob_permit(size: u64, base64: bool) -> Result<Option<Permit>, Busy> {
+    if size <= BLOB_FREE {
+        return Ok(None);
+    }
+    let weight = if base64 { size * 3 + size * 4 / 3 } else { size * 3 };
+    builds().admit(weight, WAIT_CAP).map(Some)
+}
+
 /// Threads one count or index may use: half the cores, at least one. Concurrent builds share the
 /// CPU instead of each taking all of it, and each thread's caches are memory the weights assume.
 pub(crate) fn threads() -> usize {
@@ -1251,6 +1265,19 @@ mod tests {
         assert!(g.full(), "someone waits: the next would wait behind it");
         drop(a);
         big.join().expect("join").expect("admitted once a went");
+    }
+
+    /// A page's file reads free; a large blob's read holds about three times its bytes (four and
+    /// a third as base64) of the builds' memory until it's answered.
+    #[test]
+    fn a_large_blob_read_takes_a_permit_of_about_its_size() {
+        assert!(blob_permit(BLOB_FREE, true).expect("free").is_none());
+        let p = blob_permit(10 * MIB, false).expect("room").expect("a permit");
+        assert_eq!(p.weight, 30 * MIB);
+        drop(p);
+        let p = blob_permit(3 * MIB, true).expect("room").expect("a permit");
+        assert_eq!(p.weight, 13 * MIB);
+        drop(p);
     }
 
     fn r2_plan(repo: &str, key: Option<String>, bytes: u64) -> Plan {

@@ -1138,6 +1138,14 @@ fn object(g: &gix::Repository, o: &Value) -> Res<Out> {
     {
         return Ok(Out::Json(413, json!({"error": "blob too large", "size": h.size()})));
     }
+    // A large blob counts against the builds' memory while it's read and answered (flight.rs).
+    let permit = match g.find_header(id) {
+        Ok(h) if kind == "blob" && h.kind() == gix::object::Kind::Blob => match crate::flight::blob_permit(h.size(), o.get("encoding").and_then(Value::as_str) == Some("base64")) {
+            Ok(p) => p,
+            Err(busy) => return Ok(api::busy_answer(&busy)),
+        },
+        _ => None,
+    };
     let Ok(obj) = g.find_object(id) else { return Ok(api::not_found("object")) };
     match kind {
         "blob" => {
@@ -1149,7 +1157,7 @@ fn object(g: &gix::Repository, o: &Value) -> Res<Out> {
                 Some("base64") => base64(&obj.data).into_bytes(),
                 _ => obj.detach().data,
             };
-            Ok(Out::Blob { data, oid: id.to_string(), size })
+            Ok(Out::Blob { data, oid: id.to_string(), size, permit })
         }
         "tree" => {
             let Ok(tree) = obj.peel_to_tree() else { return Ok(api::not_found("tree")) };
