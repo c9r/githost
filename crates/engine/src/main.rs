@@ -2809,6 +2809,30 @@ fn peel_to_commit(db: &gix::odb::Handle, mut id: ObjectId, buf: &mut Vec<u8>) ->
     }
 }
 
+/// Most commits a shallow client's held history is walked for (`shallow_history`): an agent's
+/// depth-50 clone fetched for weeks holds its boundary and everything since. Past it the walk
+/// stops, and only what it found counts as held: every commit in it the client does hold, so the
+/// pack over-sends rather than misses (rev-eng).
+const SHALLOW_HISTORY_MAX: usize = 200_000;
+
+/// The commits a shallow client has: `haves` and their ancestors, down to its `shallow` commits,
+/// whose parents it doesn't have. Commits only, a set of ids; at most SHALLOW_HISTORY_MAX of them.
+fn shallow_history(db: &gix::odb::Handle, haves: &[ObjectId], shallow: &HashSet<ObjectId>, buf: &mut Vec<u8>) -> Res<HashSet<ObjectId>> {
+    let mut has = HashSet::new();
+    let mut queue: Vec<ObjectId> = haves.to_vec();
+    while let Some(id) = queue.pop() {
+        if !has.insert(id) || shallow.contains(&id) {
+            continue;
+        }
+        if has.len() >= SHALLOW_HISTORY_MAX {
+            eprintln!("upload-pack: a shallow client's history passed {SHALLOW_HISTORY_MAX} commits; what's past it is sent");
+            break;
+        }
+        queue.extend(commit_parents(db, &id, buf)?);
+    }
+    Ok(has)
+}
+
 fn commit_parents(db: &gix::odb::Handle, id: &ObjectId, buf: &mut Vec<u8>) -> Res<Vec<ObjectId>> {
     let c = db.find(id, buf)?.decode()?.into_commit().ok_or("not a commit")?;
     Ok(c.parents().collect())
@@ -2973,6 +2997,23 @@ fn count(
     Ok(counts)
 }
 
+struct CountStep(gix::progress::StepShared);
+
+impl gix::Count for CountStep {
+    fn set(&self, step: gix::progress::Step) {
+        self.0.store(step, std::sync::atomic::Ordering::Relaxed);
+    }
+    fn step(&self) -> gix::progress::Step {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    fn inc_by(&self, step: gix::progress::Step) {
+        self.0.fetch_add(step, std::sync::atomic::Ordering::Relaxed);
+    }
+    fn counter(&self) -> gix::progress::StepShared {
+        self.0.clone()
+    }
+}
+
 /// What `commits` (new to the client, with parents) add: each commit, and the trees and blobs its
 /// tree holds that none of its parents' trees holds at the same path. A root commit adds its whole
 /// tree. gix's TreeAdditionsComparedToAncestor takes the union over the parents instead, so a
@@ -3123,8 +3164,35 @@ pub(crate) fn write_pack_with(
                 .copied()
                 .collect();
             let mut commits = Vec::new();
-            for info in gix::traverse::commit::Simple::new(commit_tips, db.clone()).hide(hidden)? {
-                commits.push(info?.id);
+            // A shallow client has its haves' history only down to its shallow commits: their
+            // parents it lacks (git's upload-pack grafts them away, shallow.c). Hiding every
+            // ancestor of a have would leave out a want below the client's boundary that it never
+            // had (an old commit a rewritten branch now reaches: githost/program, 2026-12-16).
+            let has = if spec.client_shallow.is_empty() { None } else { Some(shallow_history(db, &hidden, &spec.client_shallow, &mut buf)?) };
+            match has {
+                None => {
+                    for info in gix::traverse::commit::Simple::new(commit_tips, db.clone()).hide(hidden)? {
+                        commits.push(info?.id);
+                    }
+                }
+                Some(has) => {
+                    let tips = commit_tips.clone();
+                    let mut queue: std::collections::VecDeque<ObjectId> = commit_tips.into_iter().collect();
+                    let mut seen = HashSet::new();
+                    while let Some(id) = queue.pop_front() {
+                        if has.contains(&id) || !seen.insert(id) {
+                            continue;
+                        }
+                        commits.push(id);
+                        queue.extend(commit_parents(db, &id, &mut buf)?);
+                    }
+                    // The guard: a wanted commit is sent, or the client's own bounded history
+                    // holds it. Never a pack git can't complete, whatever this walk becomes.
+                    let sent: HashSet<ObjectId> = commits.iter().copied().collect();
+                    if let Some(w) = tips.iter().find(|&w| !sent.contains(w) && !has.contains(w)) {
+                        return Err(format!("the pack would leave out the wanted {w}, which the shallow client lacks").into());
+                    }
+                }
             }
             (Vec::new(), commits)
         }
@@ -3799,8 +3867,14 @@ fn parse_oids(list: &[String]) -> Vec<ObjectId> {
 /// The client's shallow commits that are here. upload-pack.c's receive_needs skips a shallow line
 /// for an object it doesn't have, never an error: a clone made before a rewrite whose old commits
 /// this request's packs don't list (the hidden ones, unless a want or a shallow may need them).
+/// The ones skipped are logged: the have walk can't stop at a boundary it can't see, so it walks
+/// on below it (bounded by SHALLOW_HISTORY_MAX) and may send what the client already holds.
 fn client_shallows(db: &gix::odb::Handle, lines: &[String]) -> HashSet<ObjectId> {
-    parse_oids(lines).into_iter().filter(|id| db.exists(id)).collect()
+    let (here, gone): (Vec<ObjectId>, Vec<ObjectId>) = parse_oids(lines).into_iter().partition(|id| db.exists(id));
+    if let Some(first) = gone.first() {
+        eprintln!("upload-pack: {} of the client's shallow commits aren't in this view, skipped (first {first})", gone.len());
+    }
+    here.into_iter().collect()
 }
 
 /// Serve one stateless upload-pack round, protocol v0/v1 or v2 (`v2`: the request is the
@@ -4264,7 +4338,6 @@ pub(crate) fn unique_id() -> String {
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
     format!("{t:x}-{:x}-{:x}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
 }
-
 
 #[cfg(test)]
 mod read_commands_tests {
@@ -5489,6 +5562,51 @@ mod merge_fetch_tests {
         // Holding only main's side: the side's commit, its trees and the large file come too.
         let (objects, bytes) = pack(&[a]);
         assert!(objects >= 5 && bytes > 20_000, "{objects} objects, {bytes} bytes");
+    }
+
+    /// A shallow client's haves hold their history only down to its shallow commits (plat-git's
+    /// failing fetch of githost/program, 2026-12-16). A want that's an old ancestor of a have,
+    /// below the client's boundary, is sent, where hiding the have's whole history left it out and
+    /// git said "bad object"; a commit on top of the client's shallow commit comes with only its
+    /// additions; and the client's own git finds both complete. A client that isn't shallow has
+    /// the old want, and gets nothing.
+    #[test]
+    fn a_shallow_client_gets_a_want_below_its_boundary() {
+        let r = crate::merge::tests::Repo::new("shallow-haves");
+        r.commit("README.md", "one\n", "one");
+        let old = r.head();
+        r.commit("README.md", "two\n", "two");
+        let have = r.head();
+        r.git(&["branch", "at-two"]);
+        r.commit("NEW.md", "three\n", "three");
+        let next = r.head();
+        let db = crate::odb_at(&r.dir.join(".git/objects")).unwrap();
+        let pack = |wants: Vec<ObjectId>, client_shallow: HashSet<ObjectId>| {
+            let spec = FetchSpec { wants, common: vec![have], client_shallow, deepen: None, filter: filter::Filter::default(), tags: Vec::new() };
+            let mut out = Vec::new();
+            write_pack(&db, &spec, None, &mut out, &mut Built::default()).unwrap();
+            out
+        };
+        let objects = |out: &[u8]| u32::from_be_bytes(out[8..12].try_into().unwrap());
+        // Not shallow: `have`'s history holds the old want, so nothing is sent.
+        assert_eq!(objects(&pack(vec![old], HashSet::new())), 0, "a full client gets nothing it has");
+        // Depth 1 at `have`: the old want and its tree and blob; `next` with only what it adds.
+        let client = r.dir.with_extension("client");
+        let _ = std::fs::remove_dir_all(&client);
+        let url = format!("file://{}", r.dir.display());
+        git(&r.dir, &["clone", "-q", "--depth", "1", "--branch", "at-two", &url, client.to_str().unwrap()], "");
+        let out = pack(vec![old, next], HashSet::from([have]));
+        assert_eq!(objects(&out), 3 + 3, "old's commit, tree, blob; next's commit, tree, NEW.md");
+        let mut child = std::process::Command::new("git")
+            .args(["index-pack", "--stdin"])
+            .current_dir(&client)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(child.stdin.as_mut().unwrap(), &out).unwrap();
+        assert!(child.wait().unwrap().success(), "the client's git takes the pack");
+        git(&client, &["rev-list", "--objects", &old.to_string(), &next.to_string()], "");
     }
 
     /// A shallow clone deepened after a rewrite set its old boundary apart: the boundary isn't in the
