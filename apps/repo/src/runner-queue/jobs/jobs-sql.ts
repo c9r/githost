@@ -208,6 +208,30 @@ function selectDead(sql: SqlStorage, now: number): JobRow[] {
     .toArray();
 }
 
+/** The jobs nobody holds, oldest first (at most 20 a call): queued, or their lease lapsed. */
+function selectTakeable(sql: SqlStorage, now: number): JobRow[] {
+  return sql
+    .exec<JobRow>(
+      "SELECT " +
+        COLUMNS +
+        " FROM jobs WHERE state = 'queued' OR (state = 'leased' AND lease_until <= ?) " +
+        "ORDER BY seq LIMIT 20",
+      now,
+    )
+    .toArray();
+}
+
+/** When the first lease still held lapses; undefined when none is held. */
+function selectNextLapse(sql: SqlStorage): number | undefined {
+  return (
+    sql
+      .exec<{ readonly at: number | null }>(
+        "SELECT min(lease_until) AS at FROM jobs WHERE state = 'leased'",
+      )
+      .one().at ?? undefined
+  );
+}
+
 function markDone(
   sql: SqlStorage,
   id: string,
@@ -284,6 +308,8 @@ export {
   selectDead,
   selectJob,
   selectNext,
+  selectNextLapse,
+  selectTakeable,
   selectWaiting,
   selectUntaken,
   selectPrunedBefore,

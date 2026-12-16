@@ -37,7 +37,7 @@ import {
   MAX_LIMIT,
   cursorOf,
   keyOf,
-  limitOf,
+  spanOf,
   type Page,
   type PageQuery,
 } from "./page.ts";
@@ -125,11 +125,12 @@ export async function listMutes(
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof muteShape>>> {
   const ref = { accountId: signedIn(deps).accountId };
-  const limit = limitOf({ limit: q.limit ?? MAX_LIMIT });
+  const { limit, skip } = spanOf({ ...q, limit: q.limit ?? MAX_LIMIT });
   const cursor = keyOf(q, "mutes");
   const answer = await inboxMutes(deps.inbox, ref, {
     cursor: cursor ?? null,
     limit,
+    skip,
   });
   const { repos } = await namesOf(
     deps,
@@ -177,11 +178,12 @@ export async function listWatches(
   Page<ReturnType<typeof watchShape<ReturnType<typeof repoNamedShape>>>>
 > {
   const ref = { accountId: signedIn(deps).accountId };
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "watches");
   const answer = await inboxWatches(deps.inbox, ref, {
     cursor: cursor ?? null,
     limit,
+    skip,
   });
   const { repos } = await namesOf(
     deps,

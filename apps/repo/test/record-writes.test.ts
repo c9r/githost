@@ -2906,6 +2906,17 @@ describe("record: issue files by number", () => {
       );
       expect(column(page2.json, "number")).toEqual([row]);
       expect(at(page2.json, "next")).toBeNull();
+      // The same page by its number, in each order, and nothing past the end.
+      for (const [q, want] of [
+        ["limit=1&skip=1", [row]],
+        ["limit=1&skip=1&direction=asc", [n]],
+        ["limit=2&skip=2", []],
+        ["limit=2&skip=9", []],
+      ] as const)
+        expect(
+          column((await list("files=true&" + q)).json, "number"),
+          q,
+        ).toEqual(want);
       for (const [q, want] of [
         ["labels=BUG", [n]],
         ["assignee=9", []],

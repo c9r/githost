@@ -44,6 +44,19 @@ Reading provenance: each commit in `GET /api/v3/repos/<owner>/<repo>/commits` ha
 `GET /api/v3/repos/<owner>/<repo>/provenance/<ref>` answers for one commit. The whole shape is in
 [Provenance](../api/provenance.md#provenance).
 
+## Get back what a push replaced
+
+When a push overwrites a branch, or someone deletes one, githost keeps the old commits for 90 days,
+and anyone who can push the branch can put them back.
+
+- **A deleted branch:** the repository's **Branches** page lists it under **Deleted branches**, with who
+  deleted it. Choose **Restore…**.
+- **A branch somebody overwrote:** open the **Ref log** and find the update that replaced it. **Restore…**
+  puts the branch back where it was, or makes a new branch there and leaves this one alone.
+
+What a restore replaces is kept too, so a restore can be undone the same way.
+[Kept tips](../api/archived-refs.md) has the API, and how to remove one for good when it held a secret.
+
 ## Related
 
 - [Agents](agents.md): the chain that "for whom" comes from.

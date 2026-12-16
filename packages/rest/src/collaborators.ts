@@ -21,7 +21,7 @@ import { normalizePattern, validPattern } from "@githost/repo/patterns";
 import { invalid, oneOf, onlyFields, type Body } from "./body.ts";
 import type { Deps } from "./deps.ts";
 import { cloneUrl, namesOf, notFound, signedIn, writeNames } from "./names.ts";
-import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
+import { cursorOf, keyOf, spanOf, type Page, type PageQuery } from "./page.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
@@ -212,7 +212,7 @@ export async function listCollaborators(
   q: PageQuery & { readonly affiliation?: Affiliation | undefined },
 ): Promise<Page<CollaboratorShape> & { readonly trimmed: boolean }> {
   signedIn(deps);
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const after = keyOf(q, "people") ?? null;
   const d = await repoByName(deps.directory, owner, name);
   if (d === undefined) throw notFound();
@@ -222,7 +222,7 @@ export async function listCollaborators(
   const answer = await tenantPeople(
     deps.tenant,
     { tenantId: d.ownerId },
-    { repoId: d.id, affiliation: q.affiliation ?? "all", after, limit },
+    { repoId: d.id, affiliation: q.affiliation ?? "all", after, limit, skip },
   );
   const { accounts, retired } = await namesOf(
     deps,
