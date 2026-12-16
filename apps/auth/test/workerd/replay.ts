@@ -397,8 +397,8 @@ async function seedDirectory(): Promise<void> {
   await applyD1Migrations(env.signin, inject("signinMigrations"));
   // The pool keeps D1 across tests: each world starts with signin empty.
   await env.signin.batch(
-    ["identities", "settings", "invites", "admins"].map((table) =>
-      env.signin.prepare("DELETE FROM " + table + " RETURNING 1"),
+    ["identities", "settings", "invites", "admins", "device_grants"].map(
+      (table) => env.signin.prepare("DELETE FROM " + table + " RETURNING 1"),
     ),
   );
   await applyD1Migrations(env.directory, inject("directoryMigrations"));
