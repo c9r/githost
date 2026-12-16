@@ -774,6 +774,33 @@ describe("a push over the request cap", () => {
     return ndjson([{ report: { unpack: "ok", refs: [] } }]);
   }
 
+  it("refused before its pack is read: the rest is taken first, so git hears why", async () => {
+    const words = "acme's storage is full";
+    const { deps } = world({
+      receive: async () => ndjson([{ report: { unpack: words, refs: [] } }]),
+    });
+    let sent = false;
+    const body = chunkedPush(20_000_000).pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        flush() {
+          sent = true;
+        },
+      }),
+    );
+    const res = await serveGit(
+      streamed("https://githost.ai/acme/widgets.git/git-receive-pack", {
+        method: "POST",
+        headers: { authorization: basic("u", "gha_agent") },
+        body,
+      }),
+      deps,
+      "r",
+    );
+    expect(sent).toBe(true);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain(words);
+  });
+
   it("declaring its length: 413 at once, nothing sent to repo", async () => {
     const { deps, asked } = world({ receive: readsAll });
     const res = await serveGit(

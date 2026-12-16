@@ -12,6 +12,7 @@ import * as InboxClient from "@githost/repo/inbox";
 import * as TenantClient from "@githost/repo/tenant";
 import * as AccountOps from "../account/account-ops.ts";
 import type * as Account from "../account/account.ts";
+import * as PlanConfig from "../plan/plan-config.ts";
 import type * as Plan from "../plan/plan.ts";
 import { signService } from "../sign.ts";
 import * as NoticeSql from "./notice-sql.ts";
@@ -81,8 +82,9 @@ const MONTHS = [
 ];
 
 /**
- * The payer crossed 80% or 100% of its plan's CI minutes (its Tenant's githost-usage-notice): its
- * people are told, once per metric, level and period (a repeat is the same notice), in main's words.
+ * The payer crossed 80% or 100% of its plan's storage or CI minutes (its Tenant's
+ * githost-usage-notice): its people are told, in main's words. CI's once a level a month; storage's
+ * once a crossing, since its bytes can go back under and over. A repeat is the same notice.
  */
 function usage(
   context: Account.Context,
@@ -91,23 +93,34 @@ function usage(
 ): void {
   const month = MONTHS[Number(n.period.slice(5, 7)) - 1] ?? n.period;
   const pct = Math.floor((n.used * 100) / n.included);
+  const storage = n.metric === "storage";
+  const [used, included] = storage
+    ? [PlanConfig.formatBytes(n.used), PlanConfig.formatBytes(n.included)]
+    : [String(n.used), String(n.included)];
   record(
     context,
-    "usage:" + n.metric + ":" + String(n.level) + ":" + n.period,
+    "usage:" +
+      n.metric +
+      ":" +
+      String(n.level) +
+      ":" +
+      (storage ? String(n.at) : n.period),
     context.entity.login +
-      ": CI minutes " +
-      String(n.used) +
+      (storage ? ": storage " : ": CI minutes ") +
+      used +
       " of " +
-      String(n.included) +
+      included +
       " (" +
       String(pct) +
-      "%) for " +
-      month +
+      "%)" +
+      (storage ? "" : " for " + month) +
       " on the " +
       n.plan +
       " plan." +
       (n.level === 100
-        ? " New CI runs are refused once the account is past its grace; running jobs finish."
+        ? storage
+          ? " Pushes and uploads are refused once the account is past its grace; nothing stored is removed."
+          : " New CI runs are refused once the account is past its grace; running jobs finish."
         : ""),
     null,
     now,

@@ -131,6 +131,7 @@ async function computeNow(
         rebase: methodOf(value.rebase, why),
       },
       owners,
+      base: value.size?.base ?? null,
       at: Date.now(),
     },
     value.size === undefined

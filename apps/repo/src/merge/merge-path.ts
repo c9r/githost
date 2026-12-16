@@ -55,6 +55,7 @@ import { canStill } from "../repo/can.ts";
 import type * as QueuePath from "../merge-queue/merge-queue-path.ts";
 import type * as Merge from "./merge.ts";
 import { MAX_CONFLICT_PATHS } from "./merge.ts";
+import { overLimitWords } from "../repo/over-limit.ts";
 
 /** Changed paths a path check reads at most; past them, a path-limited merger fails closed. */
 const PATHS_CHECKED = 10_000;
@@ -137,7 +138,11 @@ function prepare(
       "not-mergeable",
       "Merge method " + req.method + " is not allowed on this repository",
     );
-  if (req.sha !== undefined && req.sha !== pull.headOid)
+  // The head the caller saw, or that with comments on an issue since: the code they saw either way.
+  if (
+    req.sha !== undefined &&
+    !ProvenanceSql.sameCode(sql, req.sha, pull.headOid)
+  )
     return refused(409, "conflict", HEAD_MOVED);
   return {
     baseRef: pull.baseRef,
@@ -315,7 +320,8 @@ async function mergePull(
     bytes: 0,
     use: "push",
   });
-  if (!held.ok) return refused(403, "over-limit", held.message);
+  if (!held.ok)
+    return refused(403, "over-limit", held.message, { planLimit: held.limit });
   const now = Date.now();
   const id = crypto.randomUUID();
   const key =
@@ -670,7 +676,7 @@ async function queueGroup(
     bytes: 0,
     use: "push",
   });
-  if (!held.ok) return { ok: false, failed: held.message };
+  if (!held.ok) return { ok: false, failed: overLimitWords(held) };
   const now = Date.now();
   const id = crypto.randomUUID();
   const key =

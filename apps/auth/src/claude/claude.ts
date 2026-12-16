@@ -24,6 +24,14 @@ function runsOnToken(setting: string, accountId: number): boolean {
   return setting !== "" && setting === String(accountId);
 }
 
+/**
+ * Whether this instance runs agents in its containers (AGENT_CONTAINERS). Off, no key is taken, no
+ * start picks a container, and no container may call Claude, the operator's token included.
+ */
+function containersOn(setting: string): boolean {
+  return setting === "on";
+}
+
 /** PUT /claude-key. */
 interface ClaudeKeyBody {
   readonly key: string;
@@ -38,6 +46,8 @@ interface ClaudeKeyView {
 /** GET /claude-key. */
 interface ClaudeKeyAnswer {
   readonly key: ClaudeKeyView | null;
+  /** Whether a key given here would run agents: this instance runs containers and can keep a key. */
+  readonly containers: boolean;
 }
 
 type ClaudeKeyRow = {
@@ -68,4 +78,11 @@ export type {
   ClaudeKeyView as KeyView,
   ClaudeSpend as Spend,
 };
-export { CLAUDE_KEY, CLAUDE_OAUTH, MAX_CLAUDE_KEY, boxContext, runsOnToken };
+export {
+  CLAUDE_KEY,
+  CLAUDE_OAUTH,
+  MAX_CLAUDE_KEY,
+  boxContext,
+  containersOn,
+  runsOnToken,
+};
