@@ -1249,7 +1249,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/routes.ts:115",
     check:
       "You can fork into your own account or an org you own; a site admin can fork anywhere.",
-    system: "apps/repo/src/tenant/tenant-domain.ts:1446",
+    system: "apps/repo/src/tenant/tenant-domain.ts:1460",
     anchor: 'case "GET /feed/agents":',
     status: "different",
     how: "[G-fork-5] Stricter: the Tenant's mayCreate has no site-administrator path, so a site admin can't fork into someone else's namespace (403) where main allowed it. No one gains access.",
@@ -3025,7 +3025,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:1643",
+    system: "apps/auth/src/session/session-ops.ts:1671",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -3215,7 +3215,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/plans/plans-ci.ts:31",
     check:
       'the charge unit is each job\'s run time rounded up to a whole minute (at least 1), excluding carried jobs and the "(runner)" job.',
-    system: "apps/repo/src/ci/ci-runs-sql.ts:653",
+    system: "apps/repo/src/ci/ci-runs-sql.ts:702",
     anchor: "SUM(MAX(1, (c.completed_at - c.started_at + 59999) / 60000))",
     status: "same",
     how: "[G-ci-101] Same since ci-attempts-1 (a2d5a83ad in f8f82df5c): each job's run time rounded up to a whole minute (at least 1) on its own, jobs carried from an earlier attempt (started before it) and the fork-approval stand-in excluded.",
