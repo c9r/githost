@@ -456,9 +456,10 @@ export async function serveGit(
     }
   }
 
-  // receive-pack. A push over the request cap is refused as soon as it's known to be: once its
-  // command list is read when it declares its length, else when the count passes the cap, whatever
-  // hop reads it then. Nothing past the command list goes on to repo.
+  // receive-pack. A push over the request cap is known to be once its command list is read when it
+  // declares its length, else when the count passes the cap, whatever hop reads it then. It's
+  // refused after the rest of its body is read (pushTooLarge, at most MAX_DRAIN), so git hears why.
+  // Nothing past the command list of a declared one goes on to repo.
   const length = Number(req.headers.get("content-length") ?? 0);
   const counted = countedBody(req, deps.slices);
   let push;
@@ -748,8 +749,8 @@ export const PUSH_TOO_LARGE_REF = `push over ${String(MAX_PUSH_BODY / 1e6)} MB`;
 /**
  * A push refused for its size, answered in report-status so git prints why: each ref rejected with
  * the cap, after the rest of the body is read, since git reads nothing until it has sent it all and
- * prints only "the remote end hung up" if it's cut off. The edge's own cap bounds that read on a
- * deployed host. Without a command list to name (or report-status to say it in), a plain 413.
+ * prints only "the remote end hung up" if it's cut off. That read stops at MAX_DRAIN, wherever the
+ * host runs: past it the client is cut off, and git prints only that it hung up. Without a command list to name (or report-status to say it in), a plain 413.
  */
 async function pushTooLarge(
   counted: Counted,
@@ -779,9 +780,15 @@ interface Counted {
   body: ReadableStream<Uint8Array>;
   /** The count passed MAX_PUSH_BODY. */
   over: () => boolean;
-  /** Read whatever's left of the request and drop it. */
+  /** Read what's left of the request and drop it, up to MAX_DRAIN in all, then cancel it. */
   drain: () => Promise<void>;
 }
+
+/**
+ * The most of a request read to refuse it for its size: twice the cap. Below the edge (development,
+ * a self-hosted Worker, a zone whose cap is higher), a push could otherwise keep the Worker reading.
+ */
+export const MAX_DRAIN = 2 * MAX_PUSH_BODY;
 
 /**
  * The request's body as sent (before any gunzip), counted: past MAX_PUSH_BODY it errors, and
@@ -814,19 +821,20 @@ function countedBody(req: Request, slices: Slicer): Counted {
   return {
     body: decoded(req, body),
     over: () => over,
-    // A client that goes away mid-body has nothing left to hear.
-    drain: () => drainReader(reader),
+    drain: async () => {
+      try {
+        while (n <= MAX_DRAIN) {
+          const r = await reader.read();
+          if (r.done) return;
+          n += r.value.byteLength;
+        }
+        await reader.cancel("push over the cap");
+      } catch {
+        // A client that goes away mid-body has nothing left to hear.
+        return;
+      }
+    },
   };
-}
-
-async function drainReader(
-  reader: ReadableStreamDefaultReader<Uint8Array>,
-): Promise<void> {
-  try {
-    for (;;) if ((await reader.read()).done) return;
-  } catch {
-    return;
-  }
 }
 
 /** `body`, gunzipped when git compressed it. */

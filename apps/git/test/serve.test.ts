@@ -22,6 +22,7 @@ import {
   gitRoute,
   type GitDeps,
   loggedCaller,
+  MAX_DRAIN,
   MAX_PUSH_BODY,
   MAX_REPLAY,
   PUSH_TOO_LARGE,
@@ -895,6 +896,38 @@ describe("a push over the request cap", () => {
     expect(res.status).toBe(200);
     expectRefusedForSize(await res.text());
     expect(sent.read()).toBe(true);
+  });
+
+  it("a body that never ends: read up to MAX_DRAIN, then cut off", async () => {
+    const { deps } = world({ receive: readsAll });
+    let given = 0;
+    let cancelled = false;
+    const endless = new ReadableStream<Uint8Array>(
+      {
+        pull(c) {
+          if (given === 0) c.enqueue(head);
+          else c.enqueue(new Uint8Array(1 << 20));
+          given += 1;
+        },
+        cancel() {
+          cancelled = true;
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const res = await serveGit(
+      streamed("https://githost.ai/acme/widgets.git/git-receive-pack", {
+        method: "POST",
+        headers: { authorization: basic("u", "gha_agent") },
+        body: endless,
+      }),
+      deps,
+      "r",
+    );
+    expect(cancelled).toBe(true);
+    expect(given).toBeLessThan(MAX_DRAIN / (1 << 20) + 3);
+    expect(res.status).toBe(200);
+    expectRefusedForSize(await res.text());
   });
 
   it("without report-status to say it in: a plain 413 with the reason", async () => {
