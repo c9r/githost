@@ -539,6 +539,16 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return await get(() => ReachOps.getReach(call, b + "/" + c));
   if (s.length === 3 && a === "users" && b !== undefined && c === "repos")
     return await get(() => RestOps.getUserRepos(call, b));
+  // An owned agent's repositories, its `owner/name` in two segments.
+  if (
+    s.length === 4 &&
+    a === "users" &&
+    b !== undefined &&
+    c !== undefined &&
+    !b.includes("/") &&
+    s[3] === "repos"
+  )
+    return await get(() => RestOps.getUserRepos(call, b + "/" + c));
   // Runners (runners-ops.ts): a person's own, or an organization's.
   if (a === "user" && b === "runners" && (s.length === 2 || s.length === 3))
     return await RunnersOps.runnersRoute(call, { kind: "user" }, c);
@@ -638,6 +648,13 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await SessionsOps.budgetRoute(call, login);
     if (what === "usage" && rest.length === 0 && login.includes("/"))
       return await SessionsOps.usageRoute(call, login);
+    if (
+      what === "usage" &&
+      rest.length === 1 &&
+      id === "goals" &&
+      login.includes("/")
+    )
+      return await SessionsOps.usageGoalsRoute(call, login);
     const slash = login.indexOf("/");
     if (what === "retire" && rest.length === 0 && slash > 0)
       return await post(() =>
@@ -791,6 +808,18 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     }
     if (s.length === 3 && c === "plan")
       return await get(() => OrgV3Ops.getOrgPlan(call, b));
+    if (s.length === 3 && c === "issue-types")
+      return method === "POST"
+        ? await OrgV3Ops.postIssueType(call, b)
+        : await get(() => OrgV3Ops.getIssueTypes(call, b));
+    if (s.length === 4 && c === "issue-types" && s[3] !== undefined) {
+      const id = s[3];
+      return method === "PUT"
+        ? await OrgV3Ops.putIssueType(call, b, id)
+        : method === "DELETE"
+          ? await OrgV3Ops.deleteIssueType(call, b, id)
+          : notAllowed();
+    }
     if (s.length === 3 && c === "repos")
       return routing.request.method === "POST"
         ? await ReposOps.postOrgRepo(call, b)
@@ -1394,6 +1423,16 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await routeCi(call, routing.request.method, b, c, tail);
     return await routeIssues(call, routing.request.method, b, c, tail);
   }
+  // An owned agent named in two segments, `/users/ana/reviewer`, as gh and Octokit send it.
+  // Last, so every `/users/<login>/<what>` route above wins over an agent's name.
+  if (
+    s.length === 3 &&
+    a === "users" &&
+    b !== undefined &&
+    c !== undefined &&
+    !b.includes("/")
+  )
+    return await get(() => RestOps.getUser(call, b + "/" + c));
   return notFound();
 }
 
@@ -1931,6 +1970,23 @@ async function routeIssues(
     return await among(["POST", "DELETE"], () =>
       IssuesOps.assigneesRoute(call, method, owner, name, b),
     );
+  if (s.length === 3 && c === "sub_issues") {
+    if (method === "GET")
+      return await IssuesOps.listSubIssues(call, owner, name, b);
+    return await only("POST", () =>
+      IssuesOps.subIssueRoute(call, "add", owner, name, b),
+    );
+  }
+  if (s.length === 3 && c === "sub_issue")
+    return await only("DELETE", () =>
+      IssuesOps.subIssueRoute(call, "remove", owner, name, b),
+    );
+  if (s.length === 4 && c === "sub_issues" && d === "priority")
+    return await only("PATCH", () =>
+      IssuesOps.subIssueRoute(call, "reprioritize", owner, name, b),
+    );
+  if (s.length === 3 && c === "parent")
+    return await only("GET", () => IssuesOps.getParent(call, owner, name, b));
   if (s.length === 3 && c === "lock")
     return await among(["PUT", "DELETE"], () =>
       IssuesOps.lockRoute(call, method, owner, name, b),

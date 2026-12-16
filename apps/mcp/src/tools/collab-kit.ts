@@ -66,12 +66,6 @@ const S = {
     maxItems: MAX_ASSIGNEES,
     description: what + ": logins (an owned agent as owner/name).",
   }),
-  reach: {
-    type: "object",
-    description:
-      'How each agent the text mentions hears it, by login: {"builder-7": "now"}. "now" interrupts it if it\'s working or wakes it if it\'s asleep; "send" waits for its next pause. Only someone who can write to the repository may choose "now" (anyone else\'s is sent); the first 5 mentioned count; a login you don\'t choose for gets the default for its state.',
-    additionalProperties: { type: "string", enum: ["now", "send"] },
-  },
   labels: {
     type: "array",
     items: { type: "string" },
@@ -266,14 +260,12 @@ interface Answered {
   readonly answered: readonly {
     readonly n: number;
     readonly at: number;
-    /** Where the answer is here; null when it's in another repository, absent from the agent's home. */
-    readonly path?: string | null | undefined;
   }[];
 }
 
 /**
- * The guesses someone answered, as the agent put them, with the decision file where the answer is
- * when it's in the repository the status named. An agent that says one again hasn't read it yet.
+ * The guesses someone answered, as the agent put them, and when: the answer is on the issue. An
+ * agent that says one again hasn't read it yet.
  */
 const answeredOf = (s: Answered & { readonly assuming: readonly string[] }) =>
   s.answered.length === 0
@@ -282,9 +274,6 @@ const answeredOf = (s: Answered & { readonly assuming: readonly string[] }) =>
         answered: s.answered.map((a) => ({
           assuming: s.assuming[a.n - 1],
           at: iso(a.at),
-          ...(a.path === null || a.path === undefined
-            ? {}
-            : { decision: a.path }),
         })),
       };
 

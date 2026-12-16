@@ -494,6 +494,10 @@ interface FakeWorld {
 }
 
 interface FakeOptions {
+  /** The upload's tag and time, as a deploy binds them; unset as in tests and a local serve. */
+  readonly version?:
+    | { readonly tag: string; readonly timestamp: string }
+    | undefined;
   /** What an Account's POST /rate/charge says: refused, by which limit, or not (null, the default). */
   readonly rateRefused?: RateState["refused"] | undefined;
   /** Whether the agent's grant changed since its seal was cached: the charge answers 401 grant-stale. */
@@ -572,11 +576,14 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       directory: fakeDirectory(sent),
       AnonLimiter: anon,
       CredentialLimiter: credentials,
+      // The fakes' one address limiter answers for both, as AnonLimiter alone did before.
+      VerifyLimiter: anon,
       SERVICE_KEYS: env.SERVICE_KEYS,
       PRINCIPAL_PUBLIC_KEYS: env.PRINCIPAL_PUBLIC_KEYS,
       SERVICE_PUBLIC_KEYS: env.SERVICE_PUBLIC_KEYS,
       PUBLIC_ORIGIN: env.PUBLIC_ORIGIN,
       MCP_ORIGIN: env.MCP_ORIGIN,
+      ...(options.version === undefined ? {} : { VERSION: options.version }),
     },
     sent,
     anon,

@@ -26,6 +26,7 @@
     "./keys-client": "./src/keys/keys-client.ts",
     "./keys-repo-client": "./src/keys/keys-repo-client.ts",
     "./merge": "./src/merge/merge.ts",
+    "./merge-bypass": "./src/merge/merge-bypass.ts",
     "./merge-client": "./src/merge/merge-client.ts",
     "./merge-queue": "./src/merge-queue/merge-queue.ts",
     "./merge-queue-client": "./src/merge-queue/merge-queue-client.ts",

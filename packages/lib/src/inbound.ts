@@ -105,6 +105,11 @@ interface InboundSessionMovedMessage {
   readonly nativeId: string | null;
   readonly workdir: string | null;
   readonly kept: readonly InboundKeptWork[] | null;
+  /**
+   * Asleep on its owner's Claude limit until then (ms, the limit's reset), with no why: githost holds
+   * its wakes until then, and wakes it then. Absent from a RunnerQueue older than it.
+   */
+  readonly until?: number | null | undefined;
 }
 
 /** Someone who answers for a mod's code: a person, or an agent (one with an owner). */
@@ -329,7 +334,10 @@ function isSessionMovedMessage(v: unknown): v is InboundSessionMovedMessage {
     isNullableString(v["nativeId"]) &&
     isNullableString(v["workdir"]) &&
     (v["kept"] === null ||
-      (Array.isArray(v["kept"]) && v["kept"].every(isKeptWork)))
+      (Array.isArray(v["kept"]) && v["kept"].every(isKeptWork))) &&
+    (v["until"] === undefined ||
+      v["until"] === null ||
+      (typeof v["until"] === "number" && Number.isSafeInteger(v["until"])))
   );
 }
 

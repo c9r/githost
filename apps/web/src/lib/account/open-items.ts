@@ -4,7 +4,7 @@ import type { Principal } from "../api.ts";
 
 /** One thing an agent has open for the viewer. `kind` is a decision card's, or a pull request to review. */
 export interface OpenItem {
-  readonly kind: "file" | "ask" | "review" | "merge" | "run";
+  readonly kind: "ask" | "review" | "merge" | "run";
   readonly title: string;
   readonly href: string;
   /** When it was asked, or opened. */
@@ -13,11 +13,10 @@ export interface OpenItem {
 
 /** What each kind is, said above its title. */
 export const OPEN_WORDS: Readonly<Record<OpenItem["kind"], string>> = {
-  file: "A question for you",
-  ask: "A question for you",
-  review: "Ready for your review",
-  merge: "Ready for you to merge",
-  run: "A run for you to approve",
+  ask: "Open question",
+  review: "Review requested",
+  merge: "Ready to merge",
+  run: "Run to approve",
 };
 
 /**
