@@ -158,7 +158,7 @@ const crumbs = path
     <div class="stack-lg main">
       <slot name="before" />
       {hasForYou ? <ForYou repo={name} rows={forYou} issues={assigned} project={path} id="foryou-h" />
-        : !path && (record.status !== null || record.plan !== null) && <p class="small muted nothing">Nothing for you in the status or plans.</p>}
+        : !path && (record.status !== null || record.plan !== null) && <p class="small muted nothing">Nothing in the status or plans mentions you.</p>}
       {config.status.length > 0 ? (<section class="stack" aria-labelledby="stands-h">
         <div class="section-head">
           <h2 id="stands-h">Status</h2>
