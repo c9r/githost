@@ -2,6 +2,7 @@
 //! projects/runner/notebooks/local-runner.md for why.
 
 pub mod api;
+pub mod clones;
 pub mod config;
 pub mod disk;
 pub mod ended;

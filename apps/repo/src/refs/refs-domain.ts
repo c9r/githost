@@ -24,6 +24,7 @@ import type { OpenedClaims } from "@githost/lib/claims";
 import { requireService } from "@githost/lib/claims";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
+import * as RemovalOps from "../packs/removal-ops.ts";
 import { allows, can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { MAX_PAGE } from "../repo/repo.ts";
@@ -303,6 +304,35 @@ async function routeKept(
       kept,
     };
     return Response.json(answer, { status: 202 });
+  }
+  if (segment === "removals") {
+    const [id, tail] = nextPathSegment(rest);
+    const { method } = routing.request;
+    if (id === undefined) {
+      if (method !== "POST") return notAllowed();
+      const body: unknown = await routing.request.json().catch(() => {
+        throw new HttpError({
+          status: 400,
+          type: "contract",
+          message: "Body must be JSON",
+        });
+      });
+      return Response.json(await RemovalOps.askAt(access, body, Date.now()), {
+        status: 202,
+      });
+    }
+    if (isPathEnd(tail)) {
+      if (method !== "GET") return notAllowed();
+      return Response.json(await RemovalOps.stateAt(access, id));
+    }
+    const [action, end] = nextPathSegment(tail);
+    if (action === "confirm" && isPathEnd(end)) {
+      if (method !== "POST") return notAllowed();
+      return Response.json(await RemovalOps.confirmAt(access, id, Date.now()), {
+        status: 202,
+      });
+    }
+    return notFound();
   }
   if (segment === "removed" && isPathEnd(rest)) {
     if (routing.request.method !== "GET") return notAllowed();

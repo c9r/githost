@@ -230,7 +230,18 @@ fn keep_inner(
     k.url = Some(url.clone());
     k.result = "failed";
 
-    let advertised = advertise(http, &url, ctx)?;
+    let advertised = match advertise(http, &url, ctx) {
+        Ok(a) => a,
+        // Not this agent's to write (read only in its grant, or not at all): its work stays on
+        // disk, and a person can save it by hand. githost's refusal is the authority.
+        Err((Some(403 | 404), why)) => {
+            k.result = "skipped";
+            return Err(format!(
+                "githost won't take a push to {url} from this agent ({why}): its work there is left on disk, for a person to save"
+            ));
+        }
+        Err((_, why)) => return Err(format!("githost refused reading {url}'s refs: {why}")),
+    };
     let haves: Vec<ObjectId> = advertised
         .iter()
         .map(|(_, o)| *o)
@@ -452,17 +463,50 @@ fn pkt_lines(mut b: &[u8]) -> Res<Vec<Vec<u8>>> {
 }
 
 /// githost's refs for the repository: (name, id), as receive-pack advertises them.
-fn advertise(http: &ureq::Agent, url: &str, ctx: &Ctx) -> Res<Vec<(String, ObjectId)>> {
+/// What githost answered, or why not: a refusal keeps its status and the first line of its reason
+/// ("stopped", "not in the grant"), which a bare status hides.
+type Response = ureq::http::Response<ureq::Body>;
+/// A refusal: githost's status when it answered one, and why.
+type Refused = (Option<u16>, String);
+fn answered(r: Result<Response, ureq::Error>) -> Result<Response, Refused> {
+    let mut r = match r {
+        Ok(r) => r,
+        Err(ureq::Error::StatusCode(s)) => return Err((Some(s), format!("http status {s}"))),
+        Err(x) => return Err((None, x.to_string())),
+    };
+    let status = r.status().as_u16();
+    if status < 400 {
+        return Ok(r);
+    }
+    let body = r.body_mut().read_to_string().unwrap_or_default();
+    let why: String = body
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("")
+        .chars()
+        .take(200)
+        .collect();
+    Err((
+        Some(status),
+        if why.is_empty() {
+            format!("http status {status}")
+        } else {
+            format!("http status {status}: {why}")
+        },
+    ))
+}
+
+fn advertise(http: &ureq::Agent, url: &str, ctx: &Ctx) -> Result<Vec<(String, ObjectId)>, Refused> {
     let u = format!("{url}/info/refs?service=git-receive-pack");
-    let mut r = http
-        .get(&u)
-        .header("Authorization", basic(ctx))
-        .call()
-        .map_err(|x| format!("githost refused reading {url}'s refs: {x}"))?;
+    let mut r = answered(http.get(&u).header("Authorization", basic(ctx)).call())?;
     let mut body = Vec::new();
-    r.body_mut().as_reader().read_to_end(&mut body).map_err(e)?;
+    r.body_mut()
+        .as_reader()
+        .read_to_end(&mut body)
+        .map_err(|x| (None, x.to_string()))?;
     let mut out = Vec::new();
-    for l in pkt_lines(&body)? {
+    for l in pkt_lines(&body).map_err(|x| (None, x))? {
         if l.starts_with(b"#") || l.len() < 40 {
             continue;
         }
@@ -496,12 +540,13 @@ fn push(
     );
     body.extend_from_slice(b"0000");
     body.extend_from_slice(pack);
-    let mut r = http
-        .post(format!("{url}/git-receive-pack"))
-        .header("Authorization", basic(ctx))
-        .header("Content-Type", "application/x-git-receive-pack-request")
-        .send(&body[..])
-        .map_err(|x| format!("githost refused the push to {url}: {x}"))?;
+    let mut r = answered(
+        http.post(format!("{url}/git-receive-pack"))
+            .header("Authorization", basic(ctx))
+            .header("Content-Type", "application/x-git-receive-pack-request")
+            .send(&body[..]),
+    )
+    .map_err(|(_, why)| format!("githost refused the push to {url}: {why}"))?;
     let mut out = Vec::new();
     r.body_mut().as_reader().read_to_end(&mut out).map_err(e)?;
     let lines = pkt_lines(&out)?;
