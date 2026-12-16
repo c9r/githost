@@ -119,7 +119,7 @@ function peopleOf(t: Thread): number[] {
 
 /** A thread shaped with the names found; undefined when its repository is no longer in the directory. */
 function shapeThread(
-  deps: Deps,
+  deps: Pick<Deps, "origin">,
   t: Thread,
   names: Names,
 ): NotificationThread | undefined {
@@ -141,6 +141,22 @@ function shapeThread(
     repository,
     people: (id) => names.accounts.get(id),
   });
+}
+
+/**
+ * The Inbox's threads as GET /notifications answers them, for MCP's `notifications`: the directory
+ * batch of their names (1); a thread whose repository has left the directory is left out.
+ */
+export async function shapeThreads(
+  deps: Pick<Deps, "origin" | "directory">,
+  threads: readonly Thread[],
+): Promise<NotificationThread[]> {
+  const names = await namesOf(
+    deps,
+    threads.flatMap((t) => (t.repo === null ? [] : [t.repo.repoId])),
+    threads.flatMap(peopleOf),
+  );
+  return threads.flatMap((t) => shapeThread(deps, t, names) ?? []);
 }
 
 /**

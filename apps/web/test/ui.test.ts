@@ -715,6 +715,35 @@ void describe("server rendering", () => {
     assert.doesNotMatch((await page()).html, /id="halt-h"/);
   });
 
+  void test("a retired agent's page reads as it was left: who retired it, where its money went, and nothing to press", async () => {
+    const headers = { cookie: `githost_session=${SESSION}` };
+    const res = await fetch(`${base}/agents/ada/old-scribe`, { headers });
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    // The panel at the top, and the label beside its name.
+    assert.match(html, /Retired\.<\/strong> You retired it <time/);
+    assert.match(
+      html,
+      /The \$3\.25 it hadn't spent went back to <a href="\/agents\/ada\/builder-1"[^>]*>ada\/builder-1<\/a>/,
+    );
+    // Nothing on it acts: no Start, Fund, Stop, Revoke or tokens to manage.
+    assert.doesNotMatch(
+      html,
+      /Start a session|Fund…|value="stop"|Revoke…|Manage tokens/,
+    );
+    // An action posted anyway is refused: auth answers no live agent by that name.
+    const stop = await fetch(`${base}/agents/ada/old-scribe`, {
+      method: "POST",
+      headers: {
+        ...headers,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({ action: "stop" }),
+      redirect: "manual",
+    });
+    assert.notEqual(stop.status, 200);
+  });
+
   void test("Who started whom: each agent under the one that started it, what it's on only where the viewer reads it", async (t) => {
     if (await skipPending(t, "/agents/tree")) return;
     const headers = { cookie: `githost_session=${SESSION}` };

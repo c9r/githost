@@ -4562,16 +4562,36 @@ describe("an agent whose other acts are refused, messaging whoever answers for i
     }
   });
 
-  it("refuses a body that isn't a box", async () => {
-    const name = await fresh("person");
-    for (const body of [
-      { version: 0, box: null, at: 1 },
-      { version: 1, box: 7, at: 1 },
-      { version: 1, box: "x".repeat(64 * 1024 + 1), at: 1 },
-      { version: "1", box: null, at: 1 },
-    ])
-      expect(
-        JSON.stringify(body),
-      ).toBe(400);
+  it("sends at most RATE an hour across everyone above it, counted before anyone is woken", async () => {
+    // The count is in the agent's Inbox's memory, which outlives a test: past whatever the others sent.
+    fake.skew += 3_600_000;
+    const seal = await agentSeal("suspended");
+    for (let i = 0; i < HeldOps.RATE; i++) {
+      const res = await send(
+        i % 2 === 0 ? "i" + String(A.person) : leadInbox,
+        seal,
+        "try " + String(i),
+      );
+      expect(res.status, String(i)).toBe(201);
+      await res.text();
+    }
+    const kept = async (): Promise<number> =>
+      runInDurableObject(
+        stubOf(leadInbox),
+        (_d: InboxDomain, state: DurableObjectState) =>
+          state.storage.sql.exec("SELECT seq FROM timeline_out").toArray()
+            .length,
+      );
+    const before = await kept();
+    const past = await send(leadInbox, seal, "once more");
+    expect(past.status).toBe(429);
+    expect(Number(past.headers.get("Retry-After"))).toBeGreaterThan(3000);
+    expect(await past.json()).toMatchObject({ type: "held-rate" });
+    expect(await kept()).toBe(before);
+    // An hour on, it may ask again.
+    fake.skew += 3_600_000;
+    const later = await send(leadInbox, seal, "an hour on");
+    expect(later.status).toBe(201);
+    await later.text();
   });
 });

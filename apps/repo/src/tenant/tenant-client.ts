@@ -868,7 +868,7 @@ async function tenantAgentActivity(
 async function sayTenantStatus(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
-  body: Status.Def,
+  body: Status.Say,
 ): Promise<Status.Said> {
   return (
     await callTenant(access, ref, "POST", "/statuses", body)

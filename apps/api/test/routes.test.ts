@@ -3399,6 +3399,7 @@ const CASES: readonly Case[] = [
           text: "Moving the carriers",
           issue: "acceptance/pin#7",
           assuming: ["One server runs it; I haven't checked."],
+          answers: [{ status: 2, n: 1 }],
         },
       });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
@@ -3407,6 +3408,8 @@ const CASES: readonly Case[] = [
         readers: "Anyone can read it, because acceptance/pin is public.",
         // What its last status said and this one doesn't: asked about once.
         dropped: [{ status: 3, n: 1, belief: "Nobody calls it." }],
+        // One it named as answered that this status doesn't drop: said back, so a typo shows.
+        not_dropped: [{ status: 2, n: 1 }],
       });
       expect(
         w.sent.find((s) => s.to === "tenant" && s.path === "/statuses")?.body,
@@ -3414,6 +3417,7 @@ const CASES: readonly Case[] = [
         text: "Moving the carriers",
         issue: { repoId: 501, repo: "acceptance/pin", number: 7 },
         assuming: ["One server runs it; I haven't checked."],
+        answers: [{ status: 2, n: 1 }],
       });
       return w;
     },

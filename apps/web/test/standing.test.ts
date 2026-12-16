@@ -14,6 +14,14 @@ import {
   type Count,
   type NamedIssue,
 } from "../src/lib/standing/standing.ts";
+import type { Sessions } from "../src/lib/standing/run.ts";
+
+/** What a status read through a repository knows of its sessions: nothing. */
+const NO_SESSIONS: Sessions = {
+  session: null,
+  sessionNow: null,
+  agentNow: null,
+};
 
 const HERE = 1;
 const ELSEWHERE = 2;
@@ -42,6 +50,7 @@ const agent = (
     issue?: NamedIssue;
     ago?: number;
     assuming?: string[];
+    sessions?: Sessions;
   } | null,
   actedAt: number | null = NOW - MIN,
   earlier: AgentNow["earlier"] = null,
@@ -59,6 +68,7 @@ const agent = (
           text: `agent ${agentId}`,
           issue: said.issue ?? null,
           assuming: said.assuming ?? [],
+          ...(said.sessions ?? NO_SESSIONS),
         },
 });
 const stand = (
@@ -114,6 +124,77 @@ void test("the groups add up, and only an agent that names other work is counted
     unnamed: 1,
     silent: 1,
   });
+});
+
+void test("words from a session that's over, or one the agent has left for another, are no word yet", () => {
+  const moment = (
+    m: "started" | "ended" | "failed",
+    why: string | null,
+    ago: number,
+  ) => ({
+    moment: m,
+    why,
+    until: null,
+    detail: null,
+    at: NOW - ago,
+  });
+  const { count, rows } = stand(
+    [move, docs],
+    [
+      // Still at work in the session it spoke in.
+      agent(1, {
+        issue: at("move"),
+        sessions: {
+          session: "s1",
+          sessionNow: moment("started", null, 2 * MIN),
+          agentNow: { ...moment("started", null, 2 * MIN), session: "s1" },
+        },
+      }),
+      // Its runner was lost after it said so.
+      agent(2, {
+        issue: at("move"),
+        sessions: {
+          session: "s2",
+          sessionNow: moment("ended", "runner-lost", 0),
+          agentNow: { ...moment("ended", "runner-lost", 0), session: "s2" },
+        },
+      }),
+      // Started again since, and hasn't said what on.
+      agent(3, {
+        issue: at("docs"),
+        sessions: {
+          session: "s3",
+          sessionNow: moment("ended", "stopped", 5 * MIN),
+          agentNow: { ...moment("started", null, 0), session: "s4" },
+        },
+      }),
+      // Renewed: the fresh session carries on from the record, so its words stand.
+      agent(4, {
+        issue: at("docs"),
+        sessions: {
+          session: "s5",
+          sessionNow: moment("ended", "renewed", 5 * MIN),
+          agentNow: { ...moment("started", null, 0), session: "s6" },
+        },
+      }),
+    ],
+  );
+  assert.deepEqual(count, {
+    total: 4,
+    onFirst: 1,
+    other: 1,
+    otherOnBoard: true,
+    unnamed: 0,
+    silent: 2,
+  });
+  // The page still shows what each said, beside why it stopped.
+  assert.deepEqual(
+    rows.map((r) => r.on.map((o) => o.agentId)),
+    [
+      [1, 2],
+      [3, 4],
+    ],
+  );
 });
 
 void test("a status from before the first card was put first says nothing about it, unless it names it", () => {
@@ -249,6 +330,7 @@ void test("a guess the newest status leaves out is still shown, from the status 
     text: "before",
     issue: at("move"),
     assuming: ["nobody calls v1"],
+    ...NO_SESSIONS,
   };
   const s = stand(
     [move, docs],
@@ -362,7 +444,14 @@ void test("a pull request shows what its author assumed opening it, and said abo
     when: number,
     issue: NamedIssue | null,
     ...assuming: string[]
-  ) => ({ id: ++id, at: when, text: "", issue, assuming });
+  ) => ({
+    id: ++id,
+    at: when,
+    text: "",
+    issue,
+    assuming,
+    ...NO_SESSIONS,
+  });
   const pull = {
     repoId: HERE,
     number: 7,
@@ -413,6 +502,7 @@ void test("an issue the pull request closes or links decides which statuses are 
       text: "",
       issue: board,
       assuming: ["since"],
+      ...NO_SESSIONS,
     },
     {
       id: 3,
@@ -420,6 +510,7 @@ void test("an issue the pull request closes or links decides which statuses are 
       text: "",
       issue: at("other"),
       assuming: ["other work"],
+      ...NO_SESSIONS,
     },
     {
       id: 2,
@@ -427,6 +518,7 @@ void test("an issue the pull request closes or links decides which statuses are 
       text: "",
       issue: board,
       assuming: ["before"],
+      ...NO_SESSIONS,
     },
     {
       id: 1,
@@ -434,6 +526,7 @@ void test("an issue the pull request closes or links decides which statuses are 
       text: "",
       issue: { repoId: HERE, repo: "ada/maps", number: 3 },
       assuming: ["three"],
+      ...NO_SESSIONS,
     },
   ];
   const shown = (text: string) =>
@@ -454,10 +547,24 @@ void test("an issue the pull request closes or links decides which statuses are 
   assert.deepEqual(shown("Follows #3"), ["other work"]);
   // It named no issue, so it isn't known to be about other work.
   assert.deepEqual(
-    assumedFor([{ id: 1, at: 90, text: "", issue: null, assuming: ["a"] }], {
-      ...pull,
-      text: "Fixes #3",
-    }).map((a) => a.text),
+    assumedFor(
+      [
+        {
+          id: 1,
+          at: 90,
+          text: "",
+          issue: null,
+          assuming: ["a"],
+          session: null,
+          sessionNow: null,
+          agentNow: null,
+        },
+      ],
+      {
+        ...pull,
+        text: "Fixes #3",
+      },
+    ).map((a) => a.text),
     ["a"],
   );
 });

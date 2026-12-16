@@ -9,6 +9,7 @@
 // those beside it such a status is left out the same way. Whoever made an agent sees all it says.
 import { failureOf } from "../failure.ts";
 import type { Named } from "@githost/directory/read";
+import { sinceLastRelease } from "@githost/lib/since-last-release";
 import { readable } from "@githost/repo/reads";
 import * as TenantClient from "@githost/repo/tenant";
 import { iso, loginOf } from "./collab-kit.ts";
@@ -206,15 +207,6 @@ const issueOf = (s: Val): string | null =>
   s.issue === null ? null : Status.formatIssue(s.issue);
 
 /**
- * A field a Durable Object still on the previous release may not send yet (ARCHITECTURE.md, "Old
- * and new code side by side"): read as `absent` at this boundary, never as an error. For a few
- * minutes after every deploy, old and new answer side by side.
- */
-function sinceLastRelease<T>(v: T | undefined, absent: T): T {
-  return v === undefined ? absent : v;
-}
-
-/**
  * Where the session a status was said in stands now, so an old status from a session that ended
  * isn't read as current: live (`started`, `resumed`), `waiting` until a time, `failed` or `ended`,
  * with a fixed word for why. Null when its session is unknown.
@@ -327,6 +319,5 @@ export {
   isMadeByPerson,
   agentNowView,
   sessionNowView,
-  sinceLastRelease,
   withoutHidden,
 };

@@ -70,6 +70,10 @@ function statusHere(s: Said.Val, repoId: number, repo: string): Status | null {
         text: s.text,
         issue: { repoId, repo, ...s.issue },
         assuming: s.assuming,
+        // A repository keeps no session: whether it's running is for those the agent answers to.
+        session: null,
+        sessionNow: null,
+        agentNow: null,
       };
 }
 
