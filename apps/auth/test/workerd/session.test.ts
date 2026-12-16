@@ -64,6 +64,7 @@ import {
 /** Matchers, typed (vitest types them `any`). */
 const anyNumber: unknown = expect.any(Number);
 const anyString: unknown = expect.any(String);
+const having = (some: object): unknown => expect.objectContaining(some);
 const matching = (pattern: RegExp): unknown => expect.stringMatching(pattern);
 const AGENT = ACCOUNTS.agent;
 
@@ -701,18 +702,19 @@ describe("an agent revoked or retired while its session runs", () => {
       rid: "test",
       meter: null,
     });
-  const grantTold = async (): Promise<unknown> =>
-    (await sentTo(env.TenantDomain, "t" + String(ACCOUNTS.person)))
-      .flatMap((s) => {
+  /** What its home was told of `type`, in order. */
+  const told = async (type: string): Promise<readonly unknown[]> =>
+    (await sentTo(env.TenantDomain, "t" + String(ACCOUNTS.person))).flatMap(
+      (s) => {
         const events = field(s.body, "events");
         const list: readonly unknown[] = Array.isArray(events) ? events : [];
-        return list.filter((e) => field(e, "type") === "account/grant");
-      })
-      .at(-1);
+        return list.filter((e) => field(e, "type") === type);
+      },
+    );
+  const grantTold = async (): Promise<unknown> =>
+    (await told("account/grant")).at(-1);
   const stopJob = (id: string, by: string): unknown =>
-    expect.objectContaining({
-      spec: expect.objectContaining({ kind: "stop", session: id, by }),
-    });
+    having({ spec: having({ kind: "stop", session: id, by }) });
 
   it("revoked, is stopped on its runner, and its token is done at once", async () => {
     const { id, held } = await running();
@@ -761,6 +763,7 @@ describe("an agent revoked or retired while its session runs", () => {
     expect(await runnersToken(id)).toMatchObject({ token: anyString });
     // Any other token of its own is done.
     expect((await verify(own)).status).toBe(401);
+    expect(await told("account/retired")).toMatchObject([{ accountId: AGENT }]);
     // Its home admits what the stop does, which an empty grant wouldn't.
     expect(await grantTold()).toMatchObject({
       grant: field(before, "grant") ?? null,

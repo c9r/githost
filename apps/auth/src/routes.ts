@@ -329,7 +329,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     ],
     subrequests: 3,
     summary:
-      "Revoke this account and the agents it made: an agent's person owner, an owner of its organization (its Tenant says so, 1) or a site administrator (whose own Account says so, 1), or auth's cascade for the agent's creator. An owner of its organization may use a token with agents: write for it when the agent's grant fits inside the token. Its credentials end at once; an agent's grant version reaches its home Tenant (1) before this answers. The `tree/step` saga tells the listing (the owner's, or the directory's for a person) and revokes the children, 8 a run.",
+      "Revoke this account and the agents it made: an agent's person owner, an owner of its organization (its Tenant says so, 1) or a site administrator (whose own Account says so, 1), or auth's cascade for the agent's creator. An owner of its organization may use a token with agents: write for it when the agent's grant fits inside the token. Its credentials end at once, and its session is stopped on its runner from the agent's queue (session/stop); an agent's grant version reaches its home Tenant (1) before this answers. The `tree/step` saga tells the listing (the owner's, or the directory's for a person) and revokes the children, 8 a run.",
   },
   {
     aspect: "tree",
@@ -347,7 +347,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "agents")],
     subrequests: 4,
     summary:
-      "Retire an agent (202): its person owner, its chain (its creator first), an owner of its organization (1) or an administrator (1). Its credentials end and its grant version reaches its home Tenant (1) first; the `tree/step` saga frees its name, moves its children up to its creator and hands its repositories to its owner.",
+      "Retire an agent (202): its person owner, its chain (its creator first), an owner of its organization (1) or an administrator (1). Its credentials end and its grant version reaches its home Tenant (1) first; its session is stopped on its runner from the agent's queue (session/stop), and may only save its work until then; the `tree/step` saga frees its name, moves its children up to its creator and hands its repositories to its owner.",
   },
   {
     aspect: "tree",

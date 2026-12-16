@@ -350,6 +350,13 @@ async function retire(
         by !== undefined
       )
         StopOps.putRetired(context, by, now);
+      // Its home stops listing it as its maker's. What its session may still save is judged by its
+      // seal's chain, not by that list.
+      StreamOps.record(
+        context,
+        { type: "account/retired", accountId: context.entity.accountId },
+        now,
+      );
       bumped = AgentsOps.bumpGrantVersion(context, now);
       TreeSql.markListed(context.sql, now);
     }

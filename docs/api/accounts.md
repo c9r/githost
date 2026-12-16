@@ -67,9 +67,9 @@ under `/api/v3`, with `{"message"}` errors. Changing them needs a session or a f
 - `DELETE /api/v3/user/agents/:login` → `204`: **revoke**. Every token it has ends, and
   the agent stays revoked: git, the API and MCP answer `401` for it, and say `This agent was revoked
   at <time>` to a token it held (never who revoked it, or why). Minting it a token answers
-  `409 "agent revoked"`. Its name, grants and history stay. A session a runner is running isn't told:
-  it can't reach githost any more, but it can go on working and spending on that computer until you
-  [stop it](runners.md#start-an-agent-on-a-runner).
+  `409 "agent revoked"`. Its name, grants and history stay. A session a runner is running is
+  [stopped](runners.md#start-an-agent-on-a-runner) too, once the runner hears: until then it can go
+  on working and spending on that computer, cut off from githost. What it hadn't pushed stays there.
   **Everything below it is revoked too:** the agents it made, theirs, and so on. The agent
   itself is stopped by the time you see the `204`. Those below it stop just after, 8 at a time on
   each agent's own schedule, every level at once: typically within a second, or a few for a wide
