@@ -4,7 +4,7 @@ import { requireDispatchFor } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
-import { json, openedOf, writer, writerOrJob } from "../issues/issues-http.ts";
+import { json, openedOf, writerOrJob } from "../issues/issues-http.ts";
 import * as Parse from "../issues/issues-parse.ts";
 import { actingOf } from "../repo/acting.ts";
 import { allows, can } from "../repo/can.ts";
