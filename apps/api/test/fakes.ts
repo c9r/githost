@@ -1851,6 +1851,15 @@ async function fakeTenant(
             lastPushAt: Date.UTC(2026, 11, 2),
             repos: 2,
             shared: [],
+            // Asleep after a failed turn, with Claude Code's words.
+            now: {
+              session: "s-1",
+              moment: "failed",
+              why: "turn",
+              until: null,
+              detail: "API Error: 529 overloaded",
+              at: Date.UTC(2026, 11, 3),
+            },
           })),
       },
     };
@@ -1930,9 +1939,23 @@ async function fakeTenant(
         { n: 1, at: Date.UTC(2026, 11, 3), path: "decisions/one-server.md" },
       ],
       removed: null,
+      sessionNow: {
+        moment: "waiting",
+        why: "limit",
+        until: Date.UTC(2026, 11, 3, 1),
+        at: Date.UTC(2026, 11, 3),
+      },
+      agentNow: null,
     };
     if (s.method === "DELETE") return { status: 204, body: null };
-    if (s.method === "POST") return { status: 201, body: said };
+    if (s.method === "POST")
+      return {
+        status: 201,
+        body: {
+          ...said,
+          dropped: [{ status: 3, n: 1, belief: "Nobody calls it." }],
+        },
+      };
     return {
       status: 200,
       body: s.path.startsWith("/statuses/latest")
@@ -3468,6 +3491,18 @@ function fakeIssues(s: Sent): Answer | undefined {
     return { status: 200, body: { ...issue, labels: [label] } };
   if (/^\/issues\/\d+\/assignees$/.test(s.path))
     return { status: 200, body: issue };
+  if (s.method === "GET" && /^\/issues\/\d+\/sub_issues(\?|$)/.test(s.path))
+    return {
+      status: 200,
+      body: { items: [{ ...issue, number: 2, parent: 1 }], next: null },
+    };
+  if (
+    /^\/issues\/\d+\/(sub_issues(\/priority)?|sub_issue|parent)$/.test(s.path)
+  )
+    return {
+      status: 200,
+      body: { ...issue, subIssues: { total: 1, completed: 0 } },
+    };
   if (/^\/issues\/\d+\/lock$/.test(s.path)) return { status: 204, body: null };
   if (s.method === "GET" && /^\/issues\/\d+\/events(\?|$)/.test(s.path))
     return { status: 200, body: { items: [event], next: null } };

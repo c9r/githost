@@ -39,6 +39,7 @@ import type {
   AgentSession,
   Compact,
   Goal,
+  GoalSpend,
   LedgerEntry,
   Runner,
   Usage,
@@ -48,6 +49,7 @@ import type { Services } from "../services/request";
 import type { AccountRepo } from "../users";
 import { orgRepos } from "./orgs";
 import { listRunners } from "./runners";
+import { goalOfKey } from "../sessions";
 import { agentNamed, budgetFrom, sessionFrom } from "./sessions";
 
 const accountAccess = async (s: Services, on: string | null) => ({
@@ -332,6 +334,15 @@ export interface ProfileSessions {
   readonly budget: WebBudget | null;
   /** On the Sessions tab: the latest changes to its budget, newest first. */
   readonly ledger: readonly LedgerEntry[];
+  /**
+   * On the Sessions tab: what it spent on each goal its sessions were set on, most first, and with
+   * none (not said); null when the viewer may not read its budget.
+   */
+  readonly goals: {
+    readonly goals: readonly GoalSpend[];
+    readonly others: number;
+    readonly notSaid: number;
+  } | null;
   /** A session's id, to who renewed it, by login. */
   readonly renewedBy: ReadonlyMap<string, string>;
 }
@@ -441,6 +452,26 @@ function compactOf(live: Session.Detail | undefined): Compact {
   if (live.state === "running" && live.unheardAt !== null)
     return { state: "unheard", since: live.unheardAt, session: live.id };
   return { state: live.state, since: live.since, session: live.id };
+}
+
+/** Most goals the Sessions tab lists what it spent on. */
+const GOALS_LISTED = 10;
+
+/** auth's spend by goal, in dollars; a key that isn't a goal (none should be) counts as others. */
+function goalsOf(g: Session.Goals): NonNullable<ProfileSessions["goals"]> {
+  const usd = (n: number) => n / 1_000_000;
+  const goals = g.goals.flatMap((x) => {
+    const goal = goalOfKey(x.goal);
+    return goal === undefined
+      ? []
+      : [{ goal, spent: usd(x.microUsd), lastAt: x.lastAt }];
+  });
+  const listed = goals.reduce((sum, x) => sum + x.spent, 0);
+  return {
+    goals,
+    others: usd(g.total - g.notSaid) - listed,
+    notSaid: usd(g.notSaid),
+  };
 }
 
 function ledgerOf(e: Budget.Line, who: (id: number) => string): LedgerEntry {
@@ -587,6 +618,7 @@ export async function agentProfile(
     feedRead,
     made,
     left,
+    spentOn,
   ] = await Promise.all([
     onAccount(s, "auth account", (a) => AccountClient.getAccount(a, ref)),
     onAccount(s, "auth tree", (a) => AgentsClient.getTree(a, ref)),
@@ -657,6 +689,14 @@ export async function agentProfile(
             s.budget.spend("tenant stop left");
             return Tenant.stopLeft(await tenantAccess(s, on), home, agent.id);
           }),
+        )
+      : Promise.resolve(null),
+    // What it bought: its spend by goal, the Sessions tab's.
+    tab === "sessions"
+      ? unlessRefused(
+          onAccount(s, "auth goals", (a) =>
+            SessionClient.getUsageGoals(a, ref, { limit: GOALS_LISTED }),
+          ),
         )
       : Promise.resolve(null),
   ]);
@@ -845,6 +885,7 @@ export async function agentProfile(
                 : sessionFrom(current, agent.login, loginOf).usage,
             budget: budget === null ? null : budgetFrom(budget.state),
             ledger: ledger.map((e) => ledgerOf(e, loginOf)),
+            goals: spentOn === null ? null : goalsOf(spentOn),
             renewedBy: new Map(
               sessions.flatMap((d) =>
                 d.renewedBy === null

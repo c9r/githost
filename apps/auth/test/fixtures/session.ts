@@ -44,6 +44,8 @@ const start = {
     endedWhy: null,
     unheardAt: null,
     wakeRefused: null,
+    waitsUntil: null,
+    failed: null,
     goalSetAt: 0,
     goalSetBy: ACCOUNTS.person,
     goalVersion: 0,
@@ -129,6 +131,8 @@ const sessionById = {
     endedWhy: null,
     unheardAt: null,
     wakeRefused: null,
+    waitsUntil: null,
+    failed: null,
     goalSetAt: 0,
     goalSetBy: ACCOUNTS.person,
     goalVersion: 0,
@@ -346,6 +350,44 @@ const usage = {
   },
   match: ["budget", "lowered"],
 } satisfies Fixture<Session.UsageBody, Session.UsageRecorded>;
+
+const usageGoals = {
+  name: "an agent's person owner reads its spend by goal",
+  method: "GET",
+  route: "/usage/goals",
+  path: "/usage/goals?limit=1",
+  account: "agent",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: null,
+  status: 200,
+  answer: {
+    goals: [
+      {
+        goal: "mona/notes#7",
+        microUsd: 625,
+        firstAt: 0,
+        lastAt: 0,
+      },
+    ],
+    others: 200,
+    notSaid: 100,
+    total: 925,
+  },
+  match: ["goals", "others", "notSaid", "total"],
+} satisfies Fixture<null, Session.Goals>;
+
+const usageGoalsStranger = {
+  name: "a stranger can't read an agent's spend by goal",
+  method: "GET",
+  route: "/usage/goals",
+  path: "/usage/goals",
+  account: "agent",
+  caller: { kind: "seal", as: "stranger", token: "session" },
+  body: null,
+  status: 403,
+  answer: { message: "Not allowed" },
+  match: ["message"],
+} satisfies Fixture<null, Session.Goals>;
 
 const usageDays = {
   name: "an agent's person owner reads its use by day",
@@ -755,6 +797,8 @@ const SESSION_FIXTURES = {
   ends,
   usage,
   claudeUsed,
+  usageGoals,
+  usageGoalsStranger,
   usageDays,
   transcriptCheck,
   fund,

@@ -366,6 +366,13 @@ A runner may refuse a wake: its disk is nearly full, say, or it can't keep the a
 [budget](#budgets). The session stays asleep and says why (`wake_refused`), whoever made the agent is
 told at the first refusal since it last ran, and githost asks again on the same schedule.
 
+While a session can't get past something by itself, it says what in `failed`: `{why, detail, at}`,
+where `why` is `turn` (its last turn failed for good), `wake-refused` (its runner refused to wake it)
+or `start` (it never got going), and `detail` is the runner's own words. A session asleep on its
+owner's Claude usage limit says `waiting_until`: nothing wakes it before then, and githost wakes it
+then to carry on. Whoever made the agent hears each of these as it happens, and again when the agent
+is back at work.
+
 A **running** session that nothing is taking deliveries for isn't woken: its plugin has died or
 never loaded. Its compact state reads `unheard` (and the session `unheard_since`) until
 something takes its deliveries again or the session next moves, sleeping, waking or stopping.
@@ -382,7 +389,7 @@ against the caller's address, as an anonymous request does; past 60 a minute, th
 | `GET /api/runner`                                                           | The runner as githost has it: id, name, kind, capacity, owner, its sessions not ended, `open_jobs`, how many jobs wait or are held, for a container `ends`, since when its agent has been revoked, retired, stopped or out of budget, and `mcp_url`, where its sessions find githost's MCP: a host of its own, so never work it out from the API's. |
 | `POST /api/runner/jobs/take` `{"wait": s}`                                  | `{"job": …}`, leased for two minutes, or `{"job": null}` after waiting up to `wait` seconds (≤ 50) for one.                                                                                                                                                                                                                                         |
 | `POST /api/runner/jobs/<id>/ack` `{"ok", …}`                                | `{"job": {"id", "kind", "state"}}`: the job done. A repeated ack changes nothing.                                                                                                                                                                                                                                                                   |
-| `POST /api/runner/sessions/<id>/state` `{"state", "why"?}`                  | The session went to sleep (`asleep`), with `why` when its last turn failed for good, or is running again (`running`).                                                                                                                                                                                                                               |
+| `POST /api/runner/sessions/<id>/state` `{"state", "why"?, "until"?}`        | The session went to sleep (`asleep`), with `why` when its last turn failed for good, or is running again (`running`). Asleep with `until` (ms) and no `why`: its turn met its owner's Claude usage limit, which resets then. githost doesn't wake it before `until`, wakes it then to carry on, and tells whoever made it once.                     |
 | `POST /api/runner/report` `{"sessions", "folders", "disk_free", "budgets"}` | `{"stop", "unknown"}`: the reconcile, below.                                                                                                                                                                                                                                                                                                        |
 | `POST /api/runner/sessions/<id>/token`                                      | `{"token", "expires_at"}`: the session's token for the next hour, [below](#session-tokens).                                                                                                                                                                                                                                                         |
 | `PUT /api/runner/sessions/<id>/transcript?offset=N[&final=1]` (raw bytes)   | `{"bytes", "final"}`: an append to the session's transcript, [below](#transcripts).                                                                                                                                                                                                                                                                 |
@@ -546,6 +553,26 @@ anything, newest first: 30 days when none is asked, at most 92. Whoever may read
 
 A turn counts on the day it ended.
 
+**By what it was set on.** `GET /api/v3/users/<agent>/usage/goals?per_page=10` gives what the agent
+spent on each goal its sessions were set on, most first (10 when none is asked, at most 50), the rest
+summed in `others_usd`, and what it spent with no goal set in `not_said_usd`: nobody said what that was
+for, and githost doesn't guess. Whoever may read its budget may read it. The agent's Sessions tab shows
+the same, as "What it was set on".
+
+```json
+{"goals": [{"goal": "maya/notes#7", "spent_usd": 1.25,
+            "first_at": "2026-12-14T09:00:00Z", "last_at": "2026-12-14T11:20:00Z"}],
+ "others_usd": 0, "not_said_usd": 0.3, "total_usd": 1.55}
+```
+
+A goal is `owner/name#12`, or `owner/name:path` for an issue file. What it says, and what thin:
+- A report's turns count for the goal the session has when they're reported. A goal changed during a
+  turn counts that turn for the new one.
+- Only the goal counts, not what the agent's status says it's on: a status can name another issue,
+  but nobody set the agent on it.
+- A helper's spend counts for its own session's goal, not its maker's.
+- The dollars are list prices, which someone on a subscription didn't pay.
+
 ## Budgets
 
 An agent may have a budget: what it and the agents under it may spend, in notional US dollars at
@@ -577,8 +604,9 @@ or narrow its grant.
   budget. Near the end the session is told, once, to save its work. Then nothing more is sent: the
   session and its files stay, and it goes on once it's funded. A budget is **spent** (`exhausted`,
   with `exhausted_at`) exactly when nothing is left: what's spent and handed on has reached it. The
-  turn that used it up tells the agent's creator: a delivery with reason `budget`, which wakes an
-  asleep supervisor.
+  turn that used it up tells whoever can fund it, as running low is told (below): its creator, or,
+  past an agent that can't (itself spent, or stopped), the one above, naming whom to give more; a
+  person when no agent above can. A delivery with reason `budget`, which wakes an asleep supervisor.
 - **Not started with nothing left.** Starting, resuming, renewing or waking an agent with no headroom
   is refused with a 422 that says so, whoever asks, and how much it handed on to agents it made. A
   goal or role set meanwhile is kept, and the agent hears it once it's funded.

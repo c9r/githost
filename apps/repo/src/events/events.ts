@@ -108,6 +108,12 @@ type CollabEventType =
   | "issues.demilestoned"
   | "issues.locked"
   | "issues.unlocked"
+  // Sub-issues (GitHub's sub_issues event): on the parent, a sub-issue added or removed; on the
+  // sub-issue, its parent added or removed.
+  | "issues.sub_issue_added"
+  | "issues.sub_issue_removed"
+  | "issues.parent_issue_added"
+  | "issues.parent_issue_removed"
   | "issues.restored"
   | "issues.comment_created"
   | "issues.comment_edited"

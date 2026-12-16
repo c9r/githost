@@ -532,6 +532,11 @@ void describe("server rendering", () => {
     ).text();
     assert.match(sessions, /href="\/agents\/ada\/builder-1\/sessions\/s2"/);
     assert.match(sessions, /Funded/);
+    // What it bought: its spend by the goal its sessions were set on, and what nobody said.
+    assert.match(
+      sessions,
+      /What it was set on[\s\S]*?href="\/acceptance\/atlas\/issues\/3"[^>]*>atlas#3<\/a>[\s\S]*?\$1\.25[\s\S]*?Not said: no goal was set[\s\S]*?\$0\.30/,
+    );
     // A revoked agent's card says so, and where it's restored.
     const old = await (await get("/agents/ada/old-bot")).text();
     assert.match(old, /Revoked: nothing old-bot holds works/);
