@@ -747,8 +747,10 @@ function selectJobPerms(sql: SqlStorage, jobId: number): JobPerms | null {
  * What attempt `attempt` of run `runId` costs, in minutes, as main's plans-ci counted it (and GitHub
  * counts Actions minutes): each job that ran, from its start to its end, rounded up to a minute on
  * its own. Not the jobs a re-run carried from an earlier attempt (they started before this attempt
- * did), nor the approval a fork's run waits on: no runner ran those. One walk of the attempt's jobs
- * (ci_checks_run), at most MAX_JOBS.
+ * did), nor the approval a fork's run waits on, nor a job that ended before a machine was asked for
+ * it (refused for minutes, cancelled, failed while it waited): no runner ran those, though ending
+ * one stamps a start on it. One walk of the attempt's jobs (ci_checks_run), at most MAX_JOBS, each
+ * found by its key in ci_job_plans.
  */
 function selectAttemptMinutes(
   sql: SqlStorage,
@@ -760,6 +762,7 @@ function selectAttemptMinutes(
       .exec<{ minutes: number | null }>(
         "SELECT SUM(MAX(1, (c.completed_at - c.started_at + 59999) / 60000)) AS minutes " +
           "FROM ci_checks c JOIN ci_runs r ON r.run_id = c.run_id " +
+          "JOIN ci_job_plans p ON p.job_id = c.check_id AND p.sent_at IS NOT NULL " +
           "WHERE c.run_id = ?1 AND c.attempt = ?2 AND c.kind = 'job' " +
           "AND c.started_at IS NOT NULL AND c.completed_at IS NOT NULL " +
           "AND c.started_at >= r.started_at AND c.conclusion IS NOT 'action_required'",
