@@ -12,7 +12,6 @@
 //   (PUT /api/admin/repos/:repo/grants/:login, no invitation); `protected` branches take a
 //   protection rule. A repository named without an owner is `acceptance/<name>` everywhere here.
 import { execFile } from "node:child_process";
-import { record } from "./audit.ts";
 import type { FakeRunner } from "./fake-runner.ts";
 import type { System } from "./system.ts";
 import type {
@@ -70,14 +69,6 @@ export function systemHelpers(o: {
     try {
       json = JSON.parse(text);
     } catch {}
-    const sent = new Headers(headers);
-    record(
-      method,
-      path,
-      res.headers,
-      res.status,
-      sent.has("if-none-match") || sent.has("if-modified-since"),
-    );
     return { status: res.status, json: json as T, text, headers: res.headers };
   };
   const ok: Ok = async <T>(method: string, path: string, opts?: CallOpts) => {

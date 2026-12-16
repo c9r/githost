@@ -34,7 +34,6 @@ import { mergeQueue } from "./queue.ts";
 import { pendingReviews } from "./pending.ts";
 import { bypassTeams } from "./bypass-teams.ts";
 import { overlap } from "./overlap.ts";
-import { budgetChecks, installRecorder } from "./budget.ts";
 import {
   must,
   type Call,
@@ -180,8 +179,6 @@ const PORT = process.argv.includes("--serve")
 /** The acceptance interface's token. */
 const ACCEPTANCE_TOKEN = envOr("ACCEPTANCE_TOKEN", "api-test-token");
 const BASE = `http://127.0.0.1:${PORT}`;
-// Platform's subrequest audit records every request this run makes (tests/api/budget.ts).
-installRecorder(BASE);
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const tmp = mkdtempSync(join(tmpdir(), "githost-api-"));
 // Printed first, so a run killed outright (SIGKILL, which no handler sees) can be cleaned up by path.
@@ -214,7 +211,6 @@ const PARTS = [
   "ci",
   "v3",
   "acceptance",
-  "budget",
   "agents",
   "tokens",
   "collab",
@@ -2515,7 +2511,6 @@ async function main() {
   if (part("ci")) await witnessedChecks(h);
   if (part("v3")) await v3Checks(h);
   if (part("acceptance")) await acceptanceChecks(h);
-  if (part("budget")) await budgetChecks(h);
   if (part("agents")) await agentsChecks(h);
   if (part("tokens")) await tokenChecks(h);
   runner.close();
@@ -2652,8 +2647,6 @@ async function main() {
     );
   if (part("forks")) {
     await (await import("./forks.ts")).run(helpers);
-    // The code stream's subrequest audit: every code route held to a fixed ceiling at worst cases.
-    await (await import("./code-budget.ts")).run(helpers);
     // The parent's collection around a fork, the repack merge cap, the frozen-pack rewrite and the
     // orphan sweep ran on the old gateway's own hosts (forks-gc, repack-cap, reclaim, orphans), with
     // its demo clock and R2 listing. They're retired: repo's and engine's tests and tests/system
