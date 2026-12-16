@@ -136,7 +136,11 @@ async function deleteCredentials(
       message:
         "Only a person's credentials end together; an agent's end at its tokens",
     });
-  const ended = CredentialOps.endCredentials(access.context, Date.now());
+  const ended = CredentialOps.endCredentials(
+    access.context,
+    Date.now(),
+    AccountOps.actorOf(access),
+  );
   return AccountOps.json({ ended });
 }
 
@@ -194,6 +198,7 @@ async function postTokens(
         madeWith,
         // As its body says: whoever asked has worked it out from the token they're on.
         end: null,
+        actor: AccountOps.actorOf(access),
       }),
       201,
     );
@@ -239,7 +244,14 @@ async function deleteToken(
   AccountOps.requireNotSession(access);
   AccountOps.requireFullCredential(access);
   await AccountOps.requireSelfOwnerOrAdmin(access);
-  if (CredentialOps.revokeToken(access.context, tokenId, Date.now()))
+  if (
+    CredentialOps.revokeToken(
+      access.context,
+      tokenId,
+      Date.now(),
+      AccountOps.actorOf(access),
+    )
+  )
     await AgentsOps.deliverGrantChange(access, "The token is revoked");
   return new Response(null, { status: 204 });
 }
