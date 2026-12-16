@@ -164,7 +164,7 @@ function fakes(
         },
         markAnswered: async (homeId, statusId, from) => {
           calls.push(
-            `markAnswered ${String(homeId)}/${String(statusId)}.${String(from.n)} r${String(from.repoId)} ${from.answer === null ? "none" : from.answer.path}`,
+            `markAnswered ${String(homeId)}/${String(statusId)}.${String(from.n)} r${String(from.repoId)} ${from.answer === null ? "none" : `by ${String(from.answer.byId)}`}`,
           );
         },
         unlist: async (_t, repoId) => {
