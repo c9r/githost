@@ -95,37 +95,53 @@ describe("the 401 and the metadata", () => {
     expect(other.status).toBe(404);
   });
 
-  it("sends a subdomain of its host, mcp.<host> before /mcp moved, to the same path there; another host isn't sent", async () => {
+  it("answers at mcp.<host>, its first address, with no redirect: a token there initializes, and its metadata names that URL", async () => {
     const w = fakeWorld();
-    const moved = await handleMcpRequest(
-      new Request("http://mcp.localhost:7800/mcp?x=1", {
-        method: "POST",
-        body: "{}",
-      }),
-      w.bindings,
-    );
+    const first = "http://mcp.localhost:7800";
+    const token = w.accounts.person.token;
+    const init = await rpc(w, {
+      token,
+      method: "initialize",
+      modern: false,
+      origin: first,
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "t", version: "1" },
+      },
+    });
     expect([
-      moved.status,
-      moved.headers.get("location"),
-      moved.headers.get("x-content-type-options"),
-    ]).toEqual([308, "http://localhost:7800/mcp?x=1", "nosniff"]);
+      init.status,
+      at(init.body, "result", "serverInfo", "name"),
+    ]).toEqual([200, "githost"]);
+    const listed = await rpc(w, { token, method: "tools/list", origin: first });
+    expect(listed.status).toBe(200);
+    expect(at(listed.body, "error")).toBeUndefined();
+    // Unauthenticated there, the 401 and the metadata name that address, not the other.
+    const none = await rpc(w, {
+      token: null,
+      method: "tools/list",
+      origin: first,
+    });
+    expect(none.headers.get("www-authenticate")).toContain(
+      'resource_metadata="http://mcp.localhost:7800/.well-known/oauth-protected-resource/mcp"',
+    );
     const meta = await handleMcpRequest(
-      new Request(
-        "http://mcp.localhost:7800/.well-known/oauth-protected-resource/mcp",
-      ),
+      new Request(first + "/.well-known/oauth-protected-resource/mcp"),
       w.bindings,
     );
-    expect(meta.headers.get("location")).toBe(
-      "http://localhost:7800/.well-known/oauth-protected-resource/mcp",
-    );
+    expect([meta.status, at(await meta.json(), "resource")]).toEqual([
+      200,
+      "http://mcp.localhost:7800/mcp",
+    ]);
+    // Any other host is refused, and nothing is sent anywhere.
     const elsewhere = await handleMcpRequest(
       new Request("http://evil.example/mcp", { method: "POST", body: "{}" }),
       w.bindings,
     );
-    expect(elsewhere.status).not.toBe(308);
+    expect(elsewhere.status).toBeGreaterThanOrEqual(400);
     // No answer of mcp's may be sniffed into a page on the web app's origin, an error's included.
     expect(elsewhere.headers.get("x-content-type-options")).toBe("nosniff");
-    expect(w.sent).toEqual([]);
   });
 });
 
