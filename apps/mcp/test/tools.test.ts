@@ -2891,6 +2891,7 @@ describe("whoami", () => {
     const out = at(r.body, "result", "structuredContent");
     expect(at(out, "owner")).toBe("mona");
     expect(at(out, "chain")).toEqual(["mona"]);
+    expect(at(out, "credential")).toEqual({ kind: "full" });
     expect(at(out, "git", "email")).toMatch(
       new RegExp("^" + String(SCOUT) + "\\+mona\\.scout@noreply\\."),
     );
