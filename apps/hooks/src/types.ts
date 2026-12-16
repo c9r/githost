@@ -15,11 +15,13 @@ export type HappenedName = WebhookEventName | WebhookActionName;
  * The events a hook can register for. `pre-receive`: before a ref moves; pass or refuse. The rest
  * are what githost's webhooks are sent, by the same names: something happened, and the hook acts
  * through `$`, off the queue, at least once, as whoever landed register.ts (program projects/hooks
- * notebooks/mods.md). `issues` hears every action, `issues.labeled` that one.
+ * notebooks/mods.md). `issues` hears every action, `issues.labeled` that one. `schedule`: nothing
+ * happened, it's time (`every` hour, day or week, `at` a UTC time), as whoever landed register.ts.
  */
-export type HookEvent = "pre-receive" | HappenedName;
+export type HookEvent = "pre-receive" | "schedule" | HappenedName;
 export const EVENTS: readonly string[] = [
   "pre-receive",
+  "schedule",
   ...Object.entries(WEBHOOK_EVENTS).flatMap(([event, actions]) => [
     event,
     ...actions.map((a) => `${event}.${a}`),
@@ -64,6 +66,62 @@ export interface RegisteredHook {
    * the agents its globs match (StartPick). Absent: it starts none.
    */
   start?: string | StartPick | undefined;
+  /** A `schedule` hook's: when it runs. Absent for every other event. */
+  schedule?: Schedule | undefined;
+}
+
+/** How often a `schedule` hook runs: an hour at the shortest (program#361). */
+export type Every = "hour" | "day" | "week";
+export const EVERY: readonly Every[] = ["hour", "day", "week"];
+
+/**
+ * When a `schedule` hook runs, in UTC: `every` hour at `at` ":MM", or every day, or every Monday, at
+ * `at` "HH:MM". Stored with `at` filled in (":00", "00:00") when register.ts left it out.
+ */
+export interface Schedule {
+  every: Every;
+  at: string;
+}
+
+const HOUR_AT = /^:([0-5][0-9])$/;
+const DAY_AT = /^([01][0-9]|2[0-3]):([0-5][0-9])$/;
+
+/**
+ * Why `every` and `at` aren't a schedule, or null. Said again inside the sandbox (which ships as
+ * source); this is repo's check of what the sandbox answered.
+ */
+export function scheduleProblem(every: unknown, at: unknown): string | null {
+  if (every !== "hour" && every !== "day" && every !== "week")
+    return 'every: "hour", "day" or "week"';
+  if (every === "hour")
+    return typeof at === "string" && HOUR_AT.test(at)
+      ? null
+      : 'at: for every: "hour", the minute past it, as ":15"';
+  return typeof at === "string" && DAY_AT.test(at)
+    ? null
+    : `at: for every: "${every}", a UTC time, as "07:00"`;
+}
+
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+/** 1970-01-05, a Monday, at 00:00 UTC: where weeks are counted from. */
+const MONDAY_MS = 4 * DAY_MS;
+
+/** When `s` is next due after `after` (ms), strictly: a run that's late isn't run twice. */
+export function nextDue(s: Schedule, after: number): number {
+  const hm = s.every === "hour" ? HOUR_AT.exec(s.at) : DAY_AT.exec(s.at);
+  const h = s.every === "hour" ? 0 : Number(hm?.[1] ?? 0);
+  const m = Number((s.every === "hour" ? hm?.[1] : hm?.[2]) ?? 0);
+  const offset = h * HOUR_MS + m * MINUTE_MS;
+  const [period, origin] =
+    s.every === "hour"
+      ? [HOUR_MS, 0]
+      : s.every === "day"
+        ? [DAY_MS, 0]
+        : [7 * DAY_MS, MONDAY_MS];
+  const base = origin + offset;
+  return base + (Math.floor((after - base) / period) + 1) * period;
 }
 
 /**
@@ -429,6 +487,8 @@ export interface SandboxEventInput {
   payload: Record<string, unknown>;
   /** Indices of the registered hooks that matched. */
   hooks: number[];
+  /** What one hook sees beside `payload`, by its index: a `schedule` hook's own `schedule` and `due_at`. */
+  each?: Record<string, Record<string, unknown>> | undefined;
   /** A push's: the changes any of `hooks` covers, and which of them some were left out for. */
   changes?: EngineChange[] | undefined;
   cut?: number[] | undefined;
