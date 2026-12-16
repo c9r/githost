@@ -75,6 +75,8 @@ async function routeKeys(
     url.pathname,
   );
   requireAccepted(route, openedOf(access));
+  if (route.method === "POST" && route.path === "/keys/asks")
+    return await askFor(access, request);
   const { subject } = await can(access, "secrets:write");
   if (subject.accountId === null)
     throw new HttpError({
@@ -110,6 +112,25 @@ async function routeKeys(
     }
     case "GET /keys/:number(\\d+)":
       return json(await KeysClient.view(keys, home, ref));
+    case "GET /keys/asks":
+      return json(await KeysClient.asks(keys, home));
+    case "PUT /keys/asks/:id(\\d+)": {
+      requireChosen(access);
+      const body = await readObject(request);
+      const answered = KeysParse.readAnswer({
+        ...body,
+        value: (await plainValue(access.context, body)) ?? null,
+      });
+      return json(
+        await KeysClient.answer(keys, home, Number(params["id"]), {
+          ...answered,
+          ...by,
+        }),
+      );
+    }
+    case "DELETE /keys/asks/:id(\\d+)":
+      await KeysClient.decline(keys, home, Number(params["id"]));
+      return new Response(null, { status: 204 });
     case "GET /keys/:number(\\d+)/uses":
       return json(
         await KeysClient.used(keys, home, ref, url.searchParams.get("after")),
@@ -148,6 +169,51 @@ async function routeKeys(
         message: "Not Found",
       });
   }
+}
+
+/**
+ * POST /keys/asks: an agent with a role here asks for a key it lacks. Only an agent: a person saves one. It needs
+ * no secrets:write, since asking gives it nothing; a person's answer does.
+ */
+async function askFor(
+  access: Repo.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const { subject, inside } = await can(access, "contents:read");
+  if (
+    !inside ||
+    subject.kind !== "agent" ||
+    subject.accountId === null ||
+    subject.ownerId === null
+  )
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message:
+        "An agent with a role in this repository asks for a key; a person saves one",
+    });
+  const { env, entity } = access.context;
+  const body = KeysParse.readAsk(await readObject(request));
+  const keys: KeysClient.Access = {
+    KeysDomain: env.KeysDomain,
+    token: await mintRepoSeal(env.SERVICE_KEYS, {
+      sub: { kind: "service", purpose: "keys", for: subject.accountId },
+      rid: crypto.randomUUID(),
+    }),
+  };
+  return json(
+    await KeysClient.ask(
+      keys,
+      { repoId: entity.repoId },
+      {
+        ...body,
+        ownerId: subject.ownerId,
+        tenantId: entity.tenantId,
+        generation: entity.generation,
+      },
+    ),
+    201,
+  );
 }
 
 const notFound = (): HttpError =>

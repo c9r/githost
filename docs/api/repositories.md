@@ -137,6 +137,21 @@ address. These routes do by name what the repository's Keys page does, so a prog
   agent nobody gave the key to. Rows are kept 90 days, and they go when the
   key is removed. The key itself, and each agent on it, also say when they were last used (`lastUsedAt`).
 
+An agent that needs a key it hasn't been given asks for it:
+
+- `POST …/keys/asks`, `{name, where, why}`: any agent with a role in the repository can ask. An agent has one
+  open ask per name, and asking again replaces it. An agent may have 3 asks waiting in a repository, and a
+  repository at most 20.
+- `GET …/keys/asks`: the asks waiting, for anyone with `secrets: write`.
+- `PUT …/keys/asks/:id`, `{value?, where?, until?}`: gives the agent what it asked for. With `value` (or
+  `encrypted_value` and `key_id`), the key is saved at `where` and the agent is given it in the same write.
+  `where` is required with a value. The ask's own place is only the agent's suggestion, and the person giving
+  their key says where it goes. If a key with that name is already saved, leave `value` out, and it's given as it
+  is. Either way the ask goes.
+- `DELETE …/keys/asks/:id`: declines the ask.
+
+When the repository changes hands, its asks end along with every use.
+
 Every route needs `secrets: write` on the repository. Saving, changing and giving a key also need a person
 who chose to do it: signed in to githost, or using a token they made while signed in, whether that token
 names `secrets: write` or has full access. A person chose to make a token that may set secrets, and answers
