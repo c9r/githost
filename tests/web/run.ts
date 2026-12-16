@@ -9266,11 +9266,7 @@ try {
           r.html.includes("Renew"),
         `${tab}: the running session isn't listed`,
       );
-      for (const path of [
-        `${tab}&confirm=stop`,
-        `${tab}&confirm=renew`,
-        `${tab}&goal=1`,
-      ]) {
+      for (const path of [`${tab}&confirm=renew`, `${tab}&goal=1`]) {
         const c = await b.get(path);
         v = await audit(path, c.html);
         expect(
@@ -9278,12 +9274,6 @@ try {
           `${path}: ${c.status} ${v.join("\n    ")}`,
         );
       }
-      expect(
-        (await b.get(`${tab}&confirm=stop`)).html.includes(
-          "ended/ada/ada-runs/",
-        ),
-        "Stop doesn't say where running work goes",
-      );
       const agents = await b.get("/agents");
       expect(
         agents.html.includes(`/agents/ada/ada-runs/sessions/`) ||
@@ -9306,7 +9296,18 @@ try {
       );
       v = await audit(`${tab}&fund=1`, (await b.get(`${tab}&fund=1`)).html);
       expect(v.length === 0, `${tab}&fund=1: ${v.join("\n    ")}`);
+      // Stop is one press; the agent's page then says it's asking the runner, and what's being saved.
       ok(await b.post(tab, { action: "stop", session: sid }), "stop");
+      const home = tab.slice(0, tab.indexOf("?"));
+      r = await b.get(home);
+      expect(
+        r.html.includes('id="halt-h"') &&
+          r.html.includes("What it hadn") &&
+          r.html.includes("being saved."),
+        `${home}: the page doesn't say what Stop did`,
+      );
+      v = await audit(home, r.html);
+      expect(v.length === 0, `${home}: ${v.join("\n    ")}`);
       const stop = (await runner("POST", "/jobs/take", { wait: 0 })).job as {
         id: string;
       } | null;
@@ -9317,6 +9318,14 @@ try {
         r.html.includes("Stopped by ada"),
         `${tab}: the session doesn't say who stopped it`,
       );
+      // Stopped, and Start it again lifts it, resuming the conversation.
+      r = await b.get(home);
+      expect(
+        r.html.includes("Stopped.") && r.html.includes("Start it again"),
+        `${home}: the stopped agent offers no Start it again`,
+      );
+      v = await audit(`${home}?confirm=again`, (await b.get(`${home}?confirm=again`)).html);
+      expect(v.length === 0, `${home}?confirm=again: ${v.join("\n    ")}`);
 
       const one = `${list}/${id}`;
       for (const path of [one, `${one}?confirm=remove`]) {
