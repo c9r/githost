@@ -259,7 +259,8 @@ function swap(context: Repo.Context, message: SwapMessage): void {
     } else swapRepack(context, job, result.value, now);
     // A reclaim step or an index build that found this job running goes now, and a repack that
     // did (a repack's own swap marks the next, and its refusal waits for an insert). A removed
-    // job's tips that it didn't list wait again.
+    // job's tips that it didn't list wait again, RETRY_MS on: so after afterJob, which would ask
+    // for them at once, and a job that always fails doesn't start again and again.
     ReclaimOps.afterJob(sql, now);
     SearchOps.afterJob(sql, now);
     if (job.kind !== "repack") noteRepack(sql, now);

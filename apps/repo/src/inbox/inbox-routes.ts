@@ -170,6 +170,15 @@ const INBOX_ROUTES: readonly Route[] = [
       "A message from the principal to this Inbox's owner, as a Message thread. Mutes apply. The directory says where both stand (1), and an organization's Tenant who's in it when that settles it (1); otherwise whether each was given a role in one repository, by their homes (2) and the Tenants they have in common (≤3). To a retired agent, it goes to who stands in for it (the directory, their Inbox), and the answer says who.",
   },
   {
+    aspect: "threads",
+    method: "GET",
+    path: "/messages/:messageId",
+    accepts: [principal, service(FRONTS, "inbox")],
+    subrequests: 0,
+    summary:
+      "A message to this Inbox's owner, for its sender or the owner: when it was sent and when it was read (an agent's session took it in, or a person read it), null until then. Anyone else, and a message that isn't here, 404.",
+  },
+  {
     aspect: "channel",
     method: "GET",
     path: "/channel",

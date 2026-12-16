@@ -312,13 +312,15 @@ describe("overlap: pull requests", () => {
       seedMain(access);
       push(access, agent, "feature", B, changed("kept.ts", "merged-in.ts"));
       await foldAll(access);
+      // The new branch's own measure.
+      expect(calls).toHaveLength(1);
       const n = openPull(access, "feature", B);
       await MergeActor.receive(
         { context: access.context },
         { type: "merge/compute", number: n },
       );
-      expect(calls).toHaveLength(1);
-      expect(calls[0]?.params).toMatchObject({ paths: Overlap.REF_PATHS });
+      expect(calls).toHaveLength(2);
+      expect(calls[1]?.params).toMatchObject({ paths: Overlap.REF_PATHS });
       expect(rowsOf(access, "feature")).toEqual(["kept.ts", "new.ts"]);
       // The measured commit's push, folded late, keeps to the measure.
       push(access, agent, "feature", B, changed("merged-in.ts", "kept.ts"));
@@ -495,6 +497,54 @@ describe("overlap: review round 1", () => {
         paths: Overlap.REF_PATHS,
       });
       expect(rowsOf(access, "feature")).toEqual(["kept.ts", "new.ts"]);
+    });
+  });
+
+  it("a branch's push is measured from its merge base: an older start, or a merge of the default branch, adds none of its paths", async () => {
+    const calls: EngineCall[] = [];
+    await withCollab(async (plain) => {
+      seedMain(plain);
+      // Started from an older commit: the push's paths against main's tip hold what main changed
+      // since; the measure (merge base..tip) holds the branch's own.
+      const access = measuring(plain, ["own.ts"], calls);
+      push(access, agent, "feature", B, changed("own.ts", "mains-since.ts"));
+      await foldAll(access);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.params).toMatchObject({ ours: A, theirs: B });
+      expect(rowsOf(access, "feature")).toEqual(["own.ts"]);
+      // It merges main in, and main moves on: the push's paths hold main's, the measure doesn't.
+      push(access, agent, "feature", C, changed("mains-merged.ts"));
+      await foldAll(access);
+      expect(calls).toHaveLength(2);
+      expect(calls[1]?.params).toMatchObject({ ours: A, theirs: C });
+      expect(rowsOf(access, "feature")).toEqual(["own.ts"]);
+      // Main changes the merged-in file again, and the branch pushes on: it doesn't stick.
+      access.context.sql.exec(
+        "UPDATE refs SET oid = ? WHERE name = 'refs/heads/main'",
+        B,
+      );
+      push(access, agent, "feature", D, changed("mains-merged.ts", "own.ts"));
+      await foldAll(access);
+      expect(calls[2]?.params).toMatchObject({ ours: B, theirs: D });
+      expect(rowsOf(access, "feature")).toEqual(["own.ts"]);
+    });
+  });
+
+  it("a stacked branch is measured against its pull request's base", async () => {
+    const calls: EngineCall[] = [];
+    await withCollab(async (plain) => {
+      seedMain(plain);
+      plain.context.sql.exec(
+        "INSERT INTO refs (name, oid) VALUES ('refs/heads/stable', ?)",
+        D,
+      );
+      const access = measuring(plain, ["own.ts"], calls);
+      push(access, agent, "feature", B, changed("own.ts", "stables.ts"));
+      await foldAll(access);
+      openPull(access, "feature", B, "stable", D);
+      push(access, agent, "feature", C, changed("next.ts", "stables.ts"));
+      await foldAll(access);
+      expect(calls.at(-1)?.params).toMatchObject({ ours: D, theirs: C });
     });
   });
 
