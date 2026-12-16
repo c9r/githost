@@ -44,6 +44,8 @@ import {
 import { GHOST_ID, remapRow, type Remap } from "./restore-remap.ts";
 import * as RestoreSql from "./restore-sql.ts";
 import { overLimit } from "../repo/over-limit.ts";
+import * as PushHooksSchedule from "../pushhooks/pushhooks-schedule.ts";
+import * as PushHooksSql from "../pushhooks/pushhooks-sql.ts";
 
 /** A part of a restored object sent in parts, as imports take theirs. */
 const PART = 64 << 20;
@@ -361,6 +363,12 @@ function rebuildDerived(access: Repo.ContextAccess, now: number): void {
   CiSql.rebuildLatest(sql);
   PullsSql.rebuildVerdicts(sql);
   WatchesSql.rebuildGlobs(sql);
+  // Its schedule hooks, from the registration, with their tick: the queue isn't restored.
+  PushHooksSchedule.plan(
+    sql,
+    PushHooksSql.selectRegistration(sql)?.registration ?? null,
+    now,
+  );
   for (const base of MergeSql.rebuildOpen(sql))
     MergeOps.baseMoved(access, base, now);
 }

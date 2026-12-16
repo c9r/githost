@@ -1295,13 +1295,43 @@ describe("record: whom a diff tells", () => {
                 "diff",
               ),
             ),
+            full(
+              "e".repeat(40),
+              index(
+                "e".repeat(40),
+                [
+                  {
+                    path: "issues/wrap/2026-12-16-erin.md",
+                    project: "",
+                    kind: "comment",
+                    issue: "issues/wrap.md",
+                    title: "",
+                    front: {},
+                    body: "Done.",
+                    body_truncated: false,
+                    oid: "e".repeat(40),
+                    added_by: commit(
+                      "e".repeat(40),
+                      SECOND + 1,
+                      "14+erin@noreply.127.0.0.1",
+                    ),
+                    changed_by: commit(
+                      "e".repeat(40),
+                      SECOND + 1,
+                      "14+erin@noreply.127.0.0.1",
+                    ),
+                  },
+                ],
+                "diff",
+              ),
+            ),
           ],
           [],
         ),
         directory,
       );
       push(access, ZERO, A, T0);
-      for (let i = 0; i < 4; i += 1) await RecordOps.compute(access, T0 + i);
+      for (let i = 0; i < 5; i += 1) await RecordOps.compute(access, T0 + i);
       const sql = access.context.sql;
       return {
         tells: sql
@@ -1345,8 +1375,23 @@ describe("record: whom a diff tells", () => {
         { accountId: 13, reason: "comment" },
         { accountId: 7, reason: "comment" },
       ],
+      // Erin's: the same. Carol, who commented before, is told by notify (below), not by the tells.
+      [
+        { accountId: 13, reason: "comment" },
+        { accountId: 7, reason: "comment" },
+      ],
     ]);
-    expect(out.delivered.length).toBe(7);
+    // Carol hears Erin's comment, as on GitHub (her only `comment`); Erin doesn't hear her own.
+    expect(
+      out.delivered.filter(
+        (d) => String(d[0]).startsWith("inbox:12@") && d[1] === "comment",
+      ).length,
+    ).toBe(1);
+    expect(
+      out.delivered.filter(
+        (d) => String(d[0]).startsWith("inbox:14@") && d[1] === "comment",
+      ).length,
+    ).toBe(0);
     expect(out.delivered[0]).toEqual([
       expect.stringContaining("90"),
       "mention",
