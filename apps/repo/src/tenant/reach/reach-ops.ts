@@ -18,8 +18,6 @@ import {
   ownersOfAgents,
 } from "@githost/directory/read";
 import { mintRepoSeal } from "../../repo/mint.ts";
-import { HOOKS_PATH } from "../../repo/path-gate.ts";
-import { inside as covers } from "../../repo/paths.ts";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as TenantClient from "../tenant-client.ts";
 import * as TenantAuth from "../tenant-auth.ts";
@@ -171,15 +169,9 @@ async function role(
   });
   const refs: GrantScope[] = [];
   const paths: GrantScope[] = [];
-  let hooks = false;
   for (const id of accounts) {
     const grant = ReachSql.selectAccess(sql, q.repoId, id);
     if (grant === undefined) continue;
-    // The principal's own grant naming the hooks gives them, whatever else gives it write.
-    if (id === q.accountId)
-      hooks =
-        ReachSql.patterns(grant.paths)?.some((e) => covers(HOOKS_PATH, e)) ===
-        true;
     const { refs: r, paths: p } = narrowing(sql, q.repoId, id, grant);
     if (r !== null)
       refs.push({ accountId: id, login: loginOf(context, id), patterns: r });
@@ -202,7 +194,6 @@ async function role(
     epoch,
     refs,
     paths,
-    hooks,
     countsAs: countsAs(context, q.repoId, accounts),
     grantVersion: home?.version ?? null,
     grant:

@@ -288,10 +288,12 @@ async function restore(
     queueStep(context, now);
     return AgentsOps.bumpGrantVersion(context, now);
   });
-  const token = await CredentialOps.createToken(context, RESTORED_TOKEN, now, {
-    id: principal?.id ?? null,
-    end: CredentialOps.endGivenBy(access),
-  });
+  const token = await CredentialOps.createToken(
+    context,
+    RESTORED_TOKEN,
+    now,
+    CredentialOps.giverOf(access),
+  );
   if (bumped)
     await AgentsOps.deliverGrantChange(access, "The agent is restored");
   return { agent: { ...AgentsOps.selfKey(agent), revoked: false }, token };

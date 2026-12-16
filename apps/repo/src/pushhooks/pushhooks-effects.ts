@@ -1,54 +1,71 @@
-// What a reaction's effects do, whatever set it off: a ref that moved (pushhooks-actor.ts) or an
-// issue (pushhooks-events.ts). One set of rules: each hook's effects apply at most once for what set
-// them off (push_hook_pushed), in one transaction with the record of its run.
+// What a hook asked githost to do, done: its own message, queued with the record of its run
+// (pushhooks-events.ts), so running the hooks and acting for them are never one alarm's work.
+//
+// `pushhooks/effects`, one hook's on one event: the notices' logins (directory 1) and who of them may
+// read (the Tenant's roles, ≤ 4 pages of 64), and, when it comments, whoever landed the file that ran
+// (canStill 1). A call that fails and may
+// pass schedules it again. Then one transaction applies it all, once however often it runs, and what
+// couldn't be done marks the hook's run.
 //
 // A notice goes to each named reader's Inbox (subject Hook, reason `hook`), as the hook's: it has no
 // actor, since whoever set the hook off said none of it. A comment on a pull request or database
-// issue is written as the reaction's writer, under a first line naming the hook: first, since
+// issue is written as whoever landed the file, under a first line naming the hook: first, since
 // nothing written after it can hide it (an HTML comment left open would hide a last one). Neither
-// wakes an agent: each is heard at its next pause, so no hook and agent set each other going. A comment on an issue file is a commit, its own message (`pushhooks/comment-file`), at most
-// FILE_COMMENTS a reaction over all its hooks.
-import type { Effect, Run } from "@githost/hooks/types";
+// wakes an agent: each is heard at its next pause, so no hook and agent set each other going. A
+// comment on an issue file is a commit, its own message (`pushhooks/comment-file`).
+import * as ActsSql from "../acts/acts-sql.ts";
+import type * as Acts from "../acts/acts.ts";
+import type { Effect } from "@githost/hooks/types";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Inbox from "../inbox/inbox.ts";
+import * as CommitsOps from "../commits/commits-ops.ts";
 import * as IssuesOps from "../issues/issues-ops.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as Notify from "../notify/notify.ts";
+import * as RecordWrites from "../record/record-writes.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
-import type { Role } from "../repo/actions.ts";
+import { authorOf, recorded } from "../repo/acting.ts";
+import { type Answer as CanAnswer, canStill } from "../repo/can.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
 import type * as Repo from "../repo/repo.ts";
-import type { CheckedReaction } from "./pushhooks-check.ts";
+import { againAt, messageOf, TRIES } from "./pushhooks-events.ts";
+import * as PushHooksLanding from "./pushhooks-landing.ts";
 import * as PushHooksSql from "./pushhooks-sql.ts";
+import { COMMITS_PER_CAUSE, EFFECTS_PER_CAUSE } from "./pushhooks.ts";
 
 /** The Tenant's roles, accounts a call (reach.ts MAX_ROLES_ACCOUNTS). */
 const ROLES_PAGE = 64;
-/** Comments on issue files a reaction, over all its hooks: each a commit, its own message. */
-const FILE_COMMENTS = 3;
 
-/** What set hooks off, and how what they do about it is written. */
-interface Reaction {
-  /** What retries of it share, unique in the repository. */
-  readonly event: string;
+/** What one hook asked for about one event. */
+interface EffectsMessage {
+  readonly type: "pushhooks/effects";
+  /** The hook's run (push_hook_runs.seq), which says what couldn't be done. */
+  readonly run: number;
+  readonly hook: string;
+  readonly effects: readonly Effect[];
+  /** What the limits on it are counted over: the event, or the commit whose builds it's one of. */
+  readonly cause: string;
   /** What its notices link to. */
   readonly url: string;
-  /** Whose act it was, by login: the runs name them, and no notice tells them of it. */
-  readonly by: { readonly login: string; readonly actor: Repo.Actor | null };
   /** What set it off, said after the hook's name: `on ines's push`. */
   readonly credit: string;
+  /** Whose act it was, told nothing of it; null: they'd want to hear. */
+  readonly quiet: string | null;
   /** The act that landed the code that ran, which what it asks for is done as. */
   readonly landing: Acts.Id;
   /** The act that set it off; null: a schedule did. */
   readonly by: Acts.Id | null;
+  /** This try, from 1. */
+  readonly attempt: number;
 }
 
 interface CommentFileMessage {
   readonly type: "pushhooks/comment-file";
   readonly hook: string;
-  /** The hook's run (push_hook_runs.seq) a failure marks; null: its run wasn't kept. */
-  readonly run: number | null;
+  /** The hook's run (push_hook_runs.seq) a failure marks. */
+  readonly run: number;
   readonly number: number;
   /** The issue file, as it was when the hook ran. */
   readonly path: string;
@@ -58,15 +75,15 @@ interface CommentFileMessage {
   readonly by: Acts.Id | null;
 }
 
-/** The notices' recipients who may read this repository, by login: the directory, then the Tenant's roles. */
+/** The notices' recipients who may read this repository, by login: the directory, then the Tenant's roles (≤ 5). */
 async function readersOf(
   context: Repo.Context,
-  logins: readonly string[],
-  /** Whoever did it: told nothing of their own act. */
-  by: string,
+  m: EffectsMessage,
 ): Promise<ReadonlyMap<string, number>> {
-  const wanted = [...new Set(logins.map((l) => l.toLowerCase()))].filter(
-    (l) => l !== by.toLowerCase(),
+  const named = m.effects.flatMap((e) => (e.kind === "notify" ? e.to : []));
+  const quiet = m.quiet?.toLowerCase();
+  const wanted = [...new Set(named.map((l) => l.toLowerCase()))].filter(
+    (l) => l !== quiet,
   );
   if (wanted.length === 0) return new Map();
   const ids = await context.ports.directory.ids(wanted);
@@ -84,157 +101,200 @@ async function readersOf(
   return new Map([...ids].filter(([, id]) => readers.has(id)));
 }
 
-/** An issue file's comment a hook asked for: a commit, its own message (pushhooks/comment-file). */
+/** An issue file's comment a hook asked for: a commit, its own message. */
 interface FileComment {
   readonly number: number;
   readonly path: string;
   readonly body: string;
 }
 
-/**
- * Take the hooks (each at most once per update), apply what's local (notices, and comments on pulls
- * and database issues), record their runs, and queue the issue files' comments, at most
- * FILE_COMMENTS a reaction over all its hooks: one transaction.
- */
-function apply(
+/** Why this hook has done all it may about `m`'s cause; null: it may do this too, and it's counted. */
+function spend(
+  sql: Repo.Context["sql"],
+  m: EffectsMessage,
+  commits: number,
+  now: number,
+): string | null {
+  const spent = PushHooksSql.selectSpent(sql, m.cause, m.hook);
+  const about = m.cause.startsWith("build:") ? "one commit's builds" : "it";
+  if (spent.effects + m.effects.length > EFFECTS_PER_CAUSE)
+    return `did nothing: a hook can notify and comment at most ${String(EFFECTS_PER_CAUSE)} times about ${about}`;
+  if (spent.everyCommit + commits > COMMITS_PER_CAUSE)
+    return `did nothing: hooks can comment on issue files at most ${String(COMMITS_PER_CAUSE)} times about ${about}`;
+  PushHooksSql.putSpent(
+    sql,
+    m.cause,
+    m.hook,
+    {
+      effects: spent.effects + m.effects.length,
+      commits: spent.commits + commits,
+    },
+    now,
+  );
+  return null;
+}
+
+/** pushhooks/effects: never lets a throw out. */
+async function receiveEffects(
   access: Repo.ContextAccess,
-  m: Reaction,
-  runs: readonly CheckedReaction[],
-  readers: ReadonlyMap<string, number>,
-  bundle: string | null,
-): void {
+  m: EffectsMessage,
+): Promise<void> {
   const { context } = access;
   const { sql } = context;
+  let readers: ReadonlyMap<string, number>;
+  let writer: CanAnswer | { readonly refused: string };
+  try {
+    readers = await readersOf(context, m);
+    writer = m.effects.some((e) => e.kind === "comment")
+      ? await PushHooksLanding.commenter(access, m.landing)
+      : { refused: "it made no comment" };
+  } catch (error) {
+    context.storage.transactionSync(() => {
+      if (m.attempt < TRIES)
+        QueueSql.enqueue<EffectsMessage>(
+          sql,
+          { ...m, attempt: m.attempt + 1 },
+          {
+            priority: Queue.PRIORITY_BACKGROUND,
+            scheduled: againAt(m.attempt),
+          },
+        );
+      else
+        PushHooksSql.failRun(
+          sql,
+          m.run,
+          `did nothing: failed after ${String(TRIES)} tries: ${messageOf(error)}`,
+        );
+    });
+    return;
+  }
   const now = Date.now();
   context.storage.transactionSync(() => {
-    const witnessed: Run[] = [];
-    const files: (FileComment & {
-      readonly run: number;
-      readonly hook: string;
-    })[] = [];
+    if (!PushHooksSql.takePushed(sql, `run:${String(m.run)}`, m.hook, now))
+      return;
+    const commits = m.effects.filter(
+      (e) =>
+        e.kind === "comment" &&
+        "issue" in e.on &&
+        IssuesSql.selectFilePath(sql, e.on.issue) !== undefined,
+    ).length;
+    const over = spend(sql, m, commits, now);
+    if (over !== null) {
+      PushHooksSql.failRun(sql, m.run, over);
+      return;
+    }
     const repo = RepoSql.select(sql);
     const outbox =
       repo === undefined
         ? null
         : ReplicationOps.inboxOutbox(context, repo, now);
-    for (const r of runs) {
-      if (!PushHooksSql.takePushed(sql, m.event, r.hook, now)) continue;
-      const failed: string[] = [];
-      for (const [i, e] of r.effects.entries()) {
-        const got = applyEffect(access, m, r.hook, i, e, readers, outbox, now);
-        if (typeof got === "string") failed.push(got);
-        else if (got === null) continue;
-        else if (files.length < FILE_COMMENTS)
-          files.push({ ...got, run: witnessed.length, hook: r.hook });
-        else
-          failed.push(
-            `#${String(got.number)}: at most ${String(FILE_COMMENTS)} comments on issue files a reaction`,
-          );
+    for (const [i, e] of m.effects.entries()) {
+      if (e.kind === "notify") {
+        if (outbox !== null) notify(context, m, i, e, readers, outbox, now);
+        continue;
       }
-      witnessed.push({
-        ...m.run,
-        hook: r.hook,
-        outcome:
-          failed.length > 0 && r.outcome === "pass" ? "threw" : r.outcome,
-        message:
-          failed.length > 0
-            ? `couldn't comment on ${failed.join("; ")}`.slice(0, 2000)
-            : r.message,
-        ms: r.ms,
-        bundle,
-      });
-    }
-    const seqs = PushHooksSql.insertRuns(sql, m.by.login, witnessed, now);
-    const { writer } = m;
-    // A file's comment is only asked for with a writer (applyEffect).
-    if ("refused" in writer) return;
-    for (const f of files)
-      QueueSql.enqueue<CommentFileMessage>(
-        sql,
-        {
-          type: "pushhooks/comment-file",
-          hook: f.hook,
-          run: seqs[f.run] ?? null,
-          number: f.number,
-          path: f.path,
-          body: f.body,
-          writer: {
-            accountId: writer.accountId,
-            ownerId: writer.ownerId,
-            grantVersion: writer.grantVersion,
+      const got = comment(access, m, e, writer, now);
+      if (typeof got === "string")
+        PushHooksSql.failRun(sql, m.run, `couldn't comment on ${got}`);
+      else if (got !== null)
+        QueueSql.enqueue<CommentFileMessage>(
+          sql,
+          {
+            type: "pushhooks/comment-file",
+            hook: m.hook,
+            run: m.run,
+            ...got,
+            writer: {
+              accountId: writer.accountId,
+              ownerId: writer.ownerId,
+              grantVersion: writer.grantVersion,
+            },
           },
-        },
-        { priority: Queue.PRIORITY_BACKGROUND, scheduled: now },
-      );
+          { priority: Queue.PRIORITY_BACKGROUND, scheduled: now },
+        );
+    }
   });
 }
 
 /** A name as a line of Markdown shows it: nothing in it opens a tag, code or a link. */
 const plain = (s: string): string =>
-  s.replace(/[^\p{L}\p{N} .,:;#@/()'_-]/gu, "\ufffd");
+  s.replace(/[^\p{L}\p{N} .,:;#@/()'_-]/gu, "�");
 
-/** One effect; null when it applied, else what couldn't be done. */
-function applyEffect(
-  access: Repo.ContextAccess,
-  m: Reaction,
-  hook: string,
+/** One notice, to each of its readers' Inboxes. */
+function notify(
+  context: Repo.Context,
+  m: EffectsMessage,
   i: number,
-  e: Effect,
+  e: Extract<Effect, { kind: "notify" }>,
   readers: ReadonlyMap<string, number>,
-  outbox: Notify.Outbox | null,
+  outbox: Notify.Outbox,
   now: number,
-): string | null | Omit<FileComment, "run"> {
-  const { entity, sql } = access.context;
-  if (e.kind === "notify") {
-    if (outbox === null) return null;
-    const delivery: Inbox.Delivery = {
-      event: `r${String(entity.repoId)}.hook.${m.event}.${hook}.${String(i)}`,
-      repo: {
-        repoId: entity.repoId,
-        tenantId: entity.tenantId,
-        visibility: entity.visibility,
-      },
-      subject: {
-        type: "Hook",
-        path: `${hook}|${e.key}`,
-        title: e.text,
-        url: m.url,
-      },
-      reason: "hook",
-      involved: null,
-      actor: null,
-      retiredMentionId: null,
-      watch: null,
-      state: {
-        v: now,
-        now: { [`said:${hook}`]: plain(m.credit) + "\n" + e.text },
-        was: { [`said:${hook}`]: "" },
-      },
-      look: false,
-      admin: false,
-      reach: "send",
+): void {
+  const { entity } = context;
+  const delivery: Inbox.Delivery = {
+    event: `r${String(entity.repoId)}.hook.${String(m.run)}.${String(i)}`,
+    repo: {
+      repoId: entity.repoId,
+      tenantId: entity.tenantId,
+      visibility: entity.visibility,
+    },
+    subject: {
+      type: "Hook",
+      path: `${m.hook}|${e.key}`,
+      title: e.text,
+      url: m.url,
+    },
+    reason: "hook",
+    involved: null,
+    actor: null,
+    retiredMentionId: null,
+    watch: null,
+    state: {
+      v: now,
+      now: { [`said:${m.hook}`]: plain(m.credit) + "\n" + e.text },
+      was: { [`said:${m.hook}`]: "" },
+    },
+    look: false,
+    admin: false,
+    reach: "send",
+    at: now,
+  };
+  for (const login of e.to) {
+    const id = readers.get(login.toLowerCase());
+    if (id === undefined) continue;
+    outbox.put(Notify.inboxDest(id), {
+      type: "inbox/delivery",
       at: now,
-    };
-    for (const login of e.to) {
-      const id = readers.get(login.toLowerCase());
-      if (id === undefined) continue;
-      outbox.put(Notify.inboxDest(id), {
-        type: "inbox/delivery",
-        at: now,
-        delivery,
-      });
-    }
-    return null;
+      delivery,
+    });
   }
+}
+
+/** `act`, as what the hook of `m` did. */
+const byHook = (
+  act: Acts.Def,
+  m: Pick<EffectsMessage, "hook" | "by">,
+): Acts.Def => ({ ...act, hook: m.hook, cause: m.by });
+
+/** One comment: null when it's made, the commit to make when it's on an issue file, else why it can't be. */
+function comment(
+  access: Repo.ContextAccess,
+  m: EffectsMessage,
+  e: Extract<Effect, { kind: "comment" }>,
+  writer: CanAnswer | { readonly refused: string },
+  now: number,
+): string | null | FileComment {
+  const { sql } = access.context;
   const n = "pull" in e.on ? e.on.pull : e.on.issue;
-  const body = `<sub>register.ts's hook ${plain(hook)}, ${plain(m.credit)}</sub>\n\n${e.body}`;
+  const body = `<sub>register.ts's hook ${plain(m.hook)}, ${plain(m.credit)}</sub>\n\n${e.body}`;
+  const no = (why: string): string => `#${String(n)}: ${why}`;
+  if ("refused" in writer) return no(writer.refused);
   const file = "issue" in e.on ? IssuesSql.selectFilePath(sql, n) : undefined;
   if (file !== undefined) return { number: n, path: file, body };
   const row = IssuesSql.selectRow(sql, n);
   if (row === undefined)
-    return `#${String(n)}: ${"pull" in e.on ? "not a pull request" : "not an issue"}`;
-  if ("pull" in e.on && row.isPull === 0)
-    return `#${String(n)}: not a pull request`;
+    return no("pull" in e.on ? "not a pull request" : "not an issue");
+  if ("pull" in e.on && row.isPull === 0) return no("not a pull request");
   try {
     IssuesOps.commentOn(
       access,
@@ -244,42 +304,77 @@ function applyEffect(
         act: byHook(writer.act, m),
         role: writer.role,
         relation: "none",
-        // A comment is nothing a review counts.
-        countsAs: null,
-        refs: null,
+        paths: writer.paths,
       }),
-      {
-        number: n,
-        body,
-        mentions: [],
-        waits: true,
-      },
+      { number: n, body, mentions: [], waits: true },
       now,
     );
     return null;
   } catch (error) {
     if (error instanceof HttpError && error.status < 500)
-      return `#${String(n)}: ${error.message}`;
+      return no(error.message);
     throw error;
   }
 }
 
-/** Who may hear `runs`' notices, by login; on a failure to check, no one (its other effects apply). */
-async function readersFor(
-  context: Repo.Context,
-  runs: readonly CheckedReaction[],
-  by: string,
-): Promise<ReadonlyMap<string, number>> {
-  const logins = runs.flatMap((r) =>
-    r.effects.flatMap((e) => (e.kind === "notify" ? e.to : [])),
-  );
+/**
+ * pushhooks/comment-file: an issue file's comment from a hook, committed as the hook's writer with
+ * their authority now (canStill's contents:write, path grants, protection; RecordWrites.comment),
+ * marked as the hook's own so nothing it does sets a hook off. A refusal fails the hook's run; it
+ * never throws, so it's never made twice by a retry.
+ */
+async function receiveCommentFile(
+  access: Repo.ContextAccess,
+  m: CommentFileMessage,
+): Promise<void> {
+  const { context } = access;
+  const fail = (why: string) => {
+    context.storage.transactionSync(() =>
+      PushHooksSql.failRun(
+        context.sql,
+        m.run,
+        `couldn't comment on #${String(m.number)}: ${why}`,
+      ),
+    );
+  };
   try {
-    return await readersOf(context, logins, by);
+    const answer = await canStill(
+      access,
+      ActsSql.select(context.sql, m.landing),
+      "contents:write",
+      {},
+      [],
+      writer.grantVersion,
+    );
+    await RecordWrites.comment(
+      access,
+      { ...answer, act: byHook(answer.act, m) },
+      { issue: m.path, body: m.body, mentions: [], reach: new Map() },
+      Date.now(),
+    );
   } catch (error) {
-    console.error("pushhooks: readers", error);
-    return new Map();
+    if (error instanceof HttpError && error.status < 500) fail(error.message);
+    else {
+      console.error("pushhooks/comment-file", error);
+      fail("githost couldn't commit it");
+    }
   }
 }
 
-export type { CommentFileMessage, Reaction, Writer };
-export { apply, readersFor };
+const effectsPolicies: Queue.Policies<EffectsMessage | CommentFileMessage> = {
+  "pushhooks/effects": {
+    kind: "must-not-be-lost",
+    why: "What one hook asked for about one event, queued with its run: its notices' readers and who its comments are written as, then all of it in one transaction, once. Schedules its own retry, and marks the run when it can't; never throws.",
+    // The notices' logins 1 and readers 4, whoever landed the file 1.
+    cost: 6,
+  },
+  "pushhooks/comment-file": {
+    kind: "must-not-be-lost",
+    why: "A hook's comment on an issue file: a commit as whoever landed the hook, too costly to share another message's alarm. Queued once; a refusal marks the hook's run. Never throws.",
+    // canStill's role 1, and commitFiles' own (its login is the record write's).
+    cost: 1 + CommitsOps.COMMIT_CALLS,
+  },
+};
+
+export type { CommentFileMessage, EffectsMessage, Writer };
+export { effectsPolicies as policies, receiveCommentFile, receiveEffects };

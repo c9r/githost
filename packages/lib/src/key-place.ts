@@ -3,7 +3,8 @@
 // judges every use by it; the engine, which adds the key to the request, opens the key's box only for
 // the same hosts. Both read this one module, so neither can take a place to mean something else.
 //
-// A path is matched as it's written, segment by segment. One that a service might read another way (an
+// A path is matched as it's written, segment by segment, a slash at its end included: /a and /a/ are two
+// paths, and only a pattern that ends in one takes the second. One that a service might read another way (an
 // empty or dotted segment, an escaped dot) matches nothing: the request has to be refused and never
 // tidied, or what was checked isn't what is sent. An escaped slash is ordinary in some services (npm
 // writes a scoped package as /@scope%2fname), so a path with one goes only when both ways of reading it
@@ -25,7 +26,7 @@ const KEY_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"] as const;
 type KeyMethod = (typeof KEY_METHODS)[number];
 
 /**
- * How a header carries a key: `bearer` after "Bearer ", `basic` as the user or the password of Basic
+ * How a header carries a key: `bearer` after "Bearer " or "token ", `basic` as the user or the password of Basic
  * sign-in, and `bare` as the header's whole value.
  */
 const KEY_FORMS = ["bearer", "basic", "bare"] as const;
@@ -151,6 +152,8 @@ function patternWhy(pattern: string): string | null {
   if (!pattern.startsWith("/")) return "starts with /";
   if (pattern === "/") return null;
   const segments = pattern.slice(1).split("/");
+  // One slash at the end is its own: /legacy/
+  if (segments.length > 1 && segments.at(-1) === "") segments.pop();
   for (const [i, segment] of segments.entries()) {
     if (segment === "**") {
       if (i !== segments.length - 1) return "has ** before its end";
@@ -173,13 +176,14 @@ function isDotted(segment: string): boolean {
 /** `segments`, when each is one a service can only read as written; undefined otherwise. */
 function readable(segments: readonly string[]): readonly string[] | undefined {
   return segments.every(
-    (segment) =>
-      segment !== "" &&
-      !isDotted(segment) &&
-      /^(?:[A-Za-z0-9._~!$&'()*+,;=:@-]|%[0-9A-Fa-f]{2})+$/.test(segment) &&
-      // An escape may stay where it's ordinary text (%20): not a control, a percent sign, a dot, a
-      // semicolon or a backslash. A slash is readingsOf's.
-      !/%(?:[01][0-9a-f]|2[5e]|3b|5c|7f)/i.test(segment),
+    (segment, i) =>
+      (segment === "" && i > 0 && i === segments.length - 1) ||
+      (segment !== "" &&
+        !isDotted(segment) &&
+        /^(?:[A-Za-z0-9._~!$&'()*+,;=:@-]|%[0-9A-Fa-f]{2})+$/.test(segment) &&
+        // An escape may stay where it's ordinary text (%20): not a control, a percent sign, a dot, a
+        // semicolon or a backslash. A slash is readingsOf's.
+        !/%(?:[01][0-9a-f]|2[5e]|3b|5c|7f)/i.test(segment)),
   )
     ? segments
     : undefined;
@@ -208,6 +212,8 @@ function takes(pattern: string, segments: readonly string[]): boolean {
   const fixed = rest ? want.slice(0, -1) : want;
   if (rest ? segments.length <= fixed.length : segments.length !== want.length)
     return false;
+  // A slash at the end is taken only by one written there, never by a wildcard.
+  if (segments.at(-1) === "" && want.at(-1) !== "") return false;
   return fixed.every((w, i) => w === "*" || w === segments[i]);
 }
 

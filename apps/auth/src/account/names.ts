@@ -3,8 +3,17 @@
 // checked. RESERVED also keeps account names off every top-level path the host serves, auth's
 // own routed paths included (routes.ts PUBLIC; test/routes.test.ts holds the two together).
 
-/** GitHub's login rule: 1–39 characters, starting with a letter or digit. */
+/**
+ * Any login an account may have been given: 1–39 characters, starting with a letter or digit. What
+ * a request may name, so an account made before NEW_LOGIN is still found.
+ */
 const LOGIN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,38}$/;
+/**
+ * GitHub's rule for a new login: letters, digits and single hyphens, neither first nor last, 1–39
+ * characters. No dots or underscores, so two logins never differ only in punctuation (foo-bar and
+ * foo_bar would read as one person); hyphens can't double or end one for the same reason.
+ */
+const NEW_LOGIN = /^(?=.{1,39}$)[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/;
 /** Agents made by `POST /acceptance/agents` keep the rule the acceptance interface had. */
 const ACCEPTANCE_LOGIN = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
 
@@ -112,8 +121,9 @@ const loginShaped = (s: string): boolean =>
 /** Whether `s` names an account of any kind: a user's, an org's, an instance agent's or an owned agent's. */
 const validAccountLogin = (s: string): boolean =>
   validLogin(s) || scopedParts(s) !== null;
+/** Whether a new account (a person, an organization) or an owned agent's name may be `s`. */
 const validLogin = (s: string): boolean =>
-  LOGIN.test(s) && !RESERVED.has(s.toLowerCase());
+  NEW_LOGIN.test(s) && !RESERVED.has(s.toLowerCase());
 const validAcceptanceLogin = (s: string): boolean =>
   ACCEPTANCE_LOGIN.test(s) && !RESERVED.has(s.toLowerCase());
 
@@ -122,6 +132,7 @@ export {
   ACCEPTANCE_LOGIN,
   ACCEPTANCE_ORG,
   LOGIN,
+  NEW_LOGIN,
   RESERVED,
   USER_ENDPOINTS,
   agentPage,

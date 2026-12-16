@@ -688,6 +688,22 @@ function parseTokenBody(
   };
 }
 
+/** POST /tokens' body from auth itself: 422 on a bad field. */
+function parseIssueBody(body: unknown, now: number): Credential.IssueBody {
+  const token = parseTokenBody(body, now);
+  const madeWith = AccountOps.isRecord(body) ? body["madeWith"] : undefined;
+  switch (madeWith) {
+    case null:
+    case "signed-in":
+    case "token":
+    case "session":
+    case "connector":
+      return { ...token, madeWith };
+    default:
+      throw invalid("madeWith");
+  }
+}
+
 /** POST /tokens/full's body: 422 on a bad field. */
 function parseFullTokenBody(
   body: unknown,
@@ -717,17 +733,40 @@ function viewOf(token: Credential.Val): Credential.View {
     lastUsedAt: token.lastUsedAt,
     revokedAt: token.revokedAt,
     createdAt: token.createdAt,
+    madeBy: token.madeBy,
+    madeWith: token.madeWith,
+  };
+}
+
+/**
+ * Who gives a token (null: nobody named), what they presented, and when the token must end by
+ * (endGivenBy).
+ */
+interface CredentialGiver {
+  readonly madeBy: number | null;
+  readonly madeWith: Credential.MadeWith | null;
+  readonly end: number | null;
+}
+
+/** The caller as a token's giver; nobody when it's no principal. */
+function giverOf(access: Account.ContextAccess): CredentialGiver {
+  const principal = AccountOps.principalOf(access);
+  return {
+    madeBy: principal?.id ?? null,
+    madeWith: principal?.credential.kind ?? null,
+    end: endGivenBy(access),
   };
 }
 
 /** What a new stored token is: its kind and limits, and the token that opened it (a session's). */
-interface CredentialMint extends Omit<Credential.TokenCreateBody, "expires"> {
+interface CredentialMint
+  extends
+    Omit<Credential.TokenCreateBody, "expires">,
+    Omit<CredentialGiver, "end"> {
   /** When it ends, resolved: null never. */
   readonly expiresAt: number | null;
   readonly kind: Credential.StoredKind;
   readonly openedBy: string | null;
-  /** Who minted it (a token's): null for a session, or with no principal. */
-  readonly madeBy: number | null;
 }
 
 /** A token as minted: its text, shown once, and its row. */
@@ -803,33 +842,31 @@ function store(
         CredentialSql.MAX_LIVE_TOKENS +
         " live tokens; revoke one first",
     });
-  const val = CredentialSql.insert(
-    sql,
-    {
-      accountId: entity.accountId,
-      tokenId: crypto.randomUUID(),
-      kind: params.kind,
-      name: params.name,
-      hash,
-      full: params.full,
-      permissions: params.permissions,
-      repositories: params.repositories,
-      refs: params.refs,
-      paths: params.paths,
-      expiresAt: params.expiresAt,
-      openedBy: params.openedBy,
-      agentsOrg: params.agentsOrg,
-      createdAt: now,
-    },
-    params.madeBy,
-  );
+  const val = CredentialSql.insert(sql, {
+    accountId: entity.accountId,
+    tokenId: crypto.randomUUID(),
+    kind: params.kind,
+    name: params.name,
+    hash,
+    full: params.full,
+    permissions: params.permissions,
+    repositories: params.repositories,
+    refs: params.refs,
+    paths: params.paths,
+    expiresAt: params.expiresAt,
+    openedBy: params.openedBy,
+    agentsOrg: params.agentsOrg,
+    createdAt: now,
+    madeBy: params.madeBy,
+    madeWith: params.madeWith,
+  });
   if (params.kind === "p") scheduleAfterChange(context);
   return { token: text, val };
 }
 
 /**
- * A personal token, its expiry resolved, no later than `by.end`. `by.id`: who minted it. Only a
- * person's manages an organization's agents: an agent's is refused (422).
+ * A personal token, its expiry resolved, no later than `by.end`. Only a person's manages an
+ * organization's agents: an agent's is refused (422).
  */
 async function createToken(
   context: Account.Context,
@@ -846,7 +883,8 @@ async function createToken(
       ...body,
       kind: "p",
       openedBy: null,
-      madeBy: by.id,
+      madeBy: by.madeBy,
+      madeWith: by.madeWith,
       expiresAt: expiryAt(context, body, now, by.end),
     },
     now,
@@ -890,7 +928,7 @@ async function createFullToken(
       expires: body.expires,
     },
     now,
-    { id: context.entity.accountId, end: null },
+    { madeBy: context.entity.accountId, madeWith: "signed-in", end: null },
     () => {
       // Signed out (here, or everywhere) while this was under way: nothing is made.
       const still = CredentialSql.selectByHash(context.sql, session.hash);
@@ -898,12 +936,6 @@ async function createFullToken(
         throw badCredentials();
     },
   );
-}
-
-/** Who gives a token: their id (null: nobody named), and when it must end by (endGivenBy). */
-interface CredentialGiver {
-  readonly id: number | null;
-  readonly end: number | null;
 }
 
 /** The earlier of two ends, null being never. */
@@ -963,6 +995,7 @@ async function openSession(
       expiresAt,
       openedBy: opener?.tokenId ?? null,
       madeBy: null,
+      madeWith: null,
     },
     now,
   );
@@ -1072,7 +1105,8 @@ async function rotateToken(
     context,
     {
       kind: "p",
-      madeBy: by.id,
+      madeBy: by.madeBy,
+      madeWith: by.madeWith,
       name: old.name,
       full: old.full,
       permissions: old.permissions,
@@ -1114,7 +1148,7 @@ const REPLACEMENT_TOKEN = {
   paths: null,
   agentsOrg: null,
   openedBy: null,
-} as const satisfies Omit<CredentialMint, "madeBy" | "expiresAt">;
+} as const satisfies Omit<CredentialMint, "madeBy" | "madeWith" | "expiresAt">;
 
 /**
  * One new full token in place of everything this agent signed in with: its personal tokens, the web
@@ -1126,7 +1160,7 @@ const REPLACEMENT_TOKEN = {
 async function replaceTokens(
   context: Account.Context,
   // An agent's token lasts until it's revoked, unless what gives it ends (endGivenBy).
-  given: Pick<CredentialMint, "madeBy" | "expiresAt">,
+  by: CredentialGiver,
   now: number,
   check: () => void,
 ): Promise<{ created: Credential.TokenCreated; bumped: boolean }> {
@@ -1137,7 +1171,12 @@ async function replaceTokens(
     ConnectorSql.revokeAll(context.sql, now);
     const minted = store(
       context,
-      { ...REPLACEMENT_TOKEN, ...given },
+      {
+        ...REPLACEMENT_TOKEN,
+        madeBy: by.madeBy,
+        madeWith: by.madeWith,
+        expiresAt: by.end,
+      },
       next,
       now,
     );
@@ -1275,6 +1314,8 @@ export {
   fullIsMadeInASession,
   createFullToken,
   createToken,
+  giverOf,
+  parseIssueBody,
   endGivenBy,
   endSession,
   isMeter,
