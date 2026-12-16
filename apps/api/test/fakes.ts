@@ -363,6 +363,10 @@ const field = (body: unknown, name: string): unknown =>
     ? Reflect.get(body, name)
     : undefined;
 
+/** A token of an agent since revoked, and what auth says to it. */
+export const REVOKED_TOKEN = "ghp_of-a-revoked-agent";
+export const REVOKED_MESSAGE = "This agent was revoked at 2026-12-15T22:40:04Z";
+
 /** auth's `POST /service/credentials/verify`: S(api, verify), the credential in the body. */
 async function fakeVerify(
   s: Sent,
@@ -372,6 +376,11 @@ async function fakeVerify(
   if (isAnswer(opened)) return opened;
   const credential = field(s.body, "credential");
   const aud = field(s.body, "aud");
+  if (credential === REVOKED_TOKEN)
+    return {
+      status: 401,
+      body: { type: "agent-revoked", message: REVOKED_MESSAGE },
+    };
   const account = accounts.find((a) => a.token === credential);
   if (account === undefined || !isIssuers(aud))
     return {
@@ -3471,6 +3480,8 @@ interface FakeOptions {
   readonly repo?: ((s: Sent) => Answer | undefined) | undefined;
   /** The acceptance org's one-member and one-team reads (fakeOrgReach) answer first (org-reads.test). */
   readonly orgReads?: boolean | undefined;
+  /** A test's own RepoService answers, asked before the shared ones (undefined: not this test's). */
+  readonly service?: ((s: Sent) => Answer | undefined) | undefined;
   /** A test's own Inbox answers (undefined: the Inbox answers 404, as one never made). */
   readonly inbox?: ((s: Sent) => Answer | undefined) | undefined;
   /** A test's own Account answers, asked before the shared ones (undefined: not this test's). */
@@ -3600,7 +3611,12 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
     accounts,
     bindings: {
       AuthService: fakeStub("auth", "", sent, (s) => fakeAuth(s, known)),
-      RepoService: fakeStub("repo-service", "", sent, fakeRepoService),
+      RepoService: fakeStub(
+        "repo-service",
+        "",
+        sent,
+        async (s) => options.service?.(s) ?? (await fakeRepoService(s)),
+      ),
       AccountDomain: {
         getByName: (name: string) =>
           fakeStub(

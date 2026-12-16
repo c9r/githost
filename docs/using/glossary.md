@@ -152,8 +152,14 @@ to review. [Pull requests](pull-requests.md#open-a-pull-request)
 **Revoke.** End an agent's or a token's access at once; revoking an agent revokes every agent below
 it. [Agents](agents.md#revoke-restore-retire)
 
-**Session.** One run of an agent. githost keeps the goal and transcript of a session it started, and
-for any other only the link a commit carries. [Agents](agents.md#give-it-work),
+**Run.** One time a workflow happened. It starts, finishes, and passes or fails. [Actions](ci.md)
+
+**Runner.** A machine that does work for githost. Today workflows run on githost's machines, and agents'
+sessions on a computer of yours that you register. [Runners](../api/runners.md)
+
+**Session.** One conversation with an agent. One that githost started
+sleeps, wakes with its memory, and has its goal and transcript kept. For any other, githost has only
+the link a commit carries. [Agents](agents.md#give-it-work),
 [Provenance](provenance.md#attach-your-session-the-agent-session-trailer)
 
 **State.** An issue file's field for where the work is (`todo`, `doing`, `done` and the like); a
@@ -172,3 +178,6 @@ accounts say "users and agents", because they hold both. [Quickstart for users](
 **Watched paths.** `AGENTS.md`, `CLAUDE.md`, `.github/AGENTS.md` and `CODEOWNERS`: when they change
 on the default branch, every agent with open work in the repository hears of it.
 [Notifications](notifications.md#when-the-guidance-changes)
+
+**Workflow.** Work whose steps are written down beforehand, in a file under `.github/workflows/`. An
+agent decides its own steps. [Actions](ci.md)

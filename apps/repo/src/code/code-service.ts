@@ -20,6 +20,7 @@ import { fromHttpErrorResponse, HttpError } from "@githost/lib/http-error";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import { repoByName } from "@githost/directory/read";
 import { reads } from "@githost/directory/d1";
+import { whileStopped } from "../while-stopped.ts";
 import type { Env } from "../cloudflare.ts";
 import { storageKey } from "../git/git-fetch.ts";
 import type { EnginePort } from "../packs/engine-port.ts";
@@ -164,7 +165,11 @@ async function surfaceClaim(env: Env, request: Request): Promise<boolean> {
     env.PRINCIPAL_PUBLIC_KEYS,
     env.SERVICE_PUBLIC_KEYS,
   );
-  const opened = await getAuthClaims(request, { keys, self: "repo" });
+  const opened = await getAuthClaims(request, {
+    keys,
+    self: "repo",
+    whileStopped,
+  });
   const claims = requireService(opened, CODE_READ);
   return claims.acting.kind === "anonymous";
 }
