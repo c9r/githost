@@ -8,7 +8,8 @@
 // `pushhooks/tick`: local SQL only, no subrequest. Takes every hook due by now, moves each to its next
 // due time after now (a late run isn't followed by the ones it missed), queues one `pushhooks/schedule`
 // for them, and waits again for the earliest.
-// `pushhooks/schedule`: one run of the hooks due together: the names (1) and the leaf's /event (1).
+// `pushhooks/schedule`: one run of the hooks due together: whether whoever landed register.ts can
+// still push here (1), the names (1) and the leaf's /event (1).
 // Each hook's run is recorded once however often it runs; what it asked for is queued with it, as an
 // event's is (pushhooks-effects.ts, pushhooks-start.ts), and costs what an event's does there.
 import * as ActsSql from "../acts/acts-sql.ts";
@@ -38,9 +39,10 @@ import {
   react,
   TRIES,
 } from "./pushhooks-events.ts";
+import * as PushHooksLanding from "./pushhooks-landing.ts";
 import * as PushHooksSql from "./pushhooks-sql.ts";
 import * as PushHooksStart from "./pushhooks-start.ts";
-import type { Scheduled } from "./pushhooks.ts";
+import type { Landing, Scheduled } from "./pushhooks.ts";
 
 interface TickMessage {
   readonly type: "pushhooks/tick";
@@ -192,6 +194,19 @@ async function receiveSchedule(
   let sender = "githost";
   let runs: CheckedReaction[];
   try {
+    // Nobody acted, so nobody's act vouches for it: it runs only while whoever landed the file can
+    // still push here, as they could when it landed (1).
+    const may = await PushHooksLanding.landerMay(access, act, "contents:write");
+    if ("refused" in may) {
+      const why = `didn't run: ${PushHooksLanding.nameOf(act)}, who landed register.ts, can no longer push here, and a schedule runs only for those who can; land register.ts again`;
+      record(
+        context,
+        due,
+        due.map((d) => nothing(d.hook, "skipped", why)),
+        { sender: act.login ?? "githost", landing, bundle },
+      );
+      return;
+    }
     const payload = await withNames(context, (s) => {
       const owner = s.people(entity.ownerId);
       const landedBy = s.people(lander);
@@ -379,8 +394,8 @@ const schedulePolicies: Queue.Policies<TickMessage | ScheduleMessage> = {
   "pushhooks/schedule": {
     kind: "must-not-be-lost",
     why: "One run of the schedule hooks due together, off the tick: the names, then the leaf's /event; each hook's run, with what it asked for queued as its own message. Schedules its own retry while the hook isn't due again, and records a failure after; never throws.",
-    // The names 1, the leaf 1.
-    cost: 2,
+    // Whoever landed the file may push 1, the names 1, the leaf 1.
+    cost: 3,
   },
 };
 

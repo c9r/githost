@@ -190,6 +190,9 @@ describe("schedule hooks", () => {
   it("run what's due once, catch nothing up, cost the names and the leaf, and show the last run", async () => {
     const leaf: string[] = [];
     const named: number[][] = [];
+    const asked: number[] = [];
+    /** Who can push here now: the lander, until taken away below. */
+    const writers = new Set([PERSON]);
     const hooks: HooksService = {
       async fetch(url, init) {
         leaf.push(init.body);
@@ -230,6 +233,25 @@ describe("schedule hooks", () => {
           ports: {
             ...access0.context.ports,
             hooks,
+            tenant: {
+              ...access0.context.ports.tenant,
+              role: async (_t, q) => {
+                asked.push(q.accountId);
+                const role = writers.has(q.accountId) ? "write" : null;
+                return {
+                  role,
+                  inside: role !== null,
+                  epoch: 1,
+                  refs: [],
+                  paths: [],
+                  countsAs: null,
+                  cappedBy: null,
+                  grantVersion: null,
+                  grant: null,
+                  teams: [],
+                };
+              },
+            },
             webhooks: {
               send: () => Promise.reject(new Error("no deliveries")),
               names: async (ids) => {
@@ -276,7 +298,8 @@ describe("schedule hooks", () => {
       ).toHaveLength(1);
 
       await PushHooksSchedule.receiveSchedule(access, m);
-      // The names (1) and the leaf (1): the fixed cost of a run.
+      // Whether the lander can push (1), the names (1) and the leaf (1).
+      expect(asked).toEqual([PERSON]);
       expect(named).toHaveLength(1);
       expect(leaf).toHaveLength(1);
       const sent = JSON.parse(leaf[0] ?? "") as {
@@ -318,6 +341,21 @@ describe("schedule hooks", () => {
       await PushHooksSchedule.receiveSchedule(access, m);
       expect(PushHooksSql.selectRuns(sql, 10, null, true)).toHaveLength(2);
       expect(leaf).toHaveLength(1);
+
+      // The lander can't push here any more: the next run is skipped, saying so, with no leaf call.
+      writers.delete(PERSON);
+      const later = now - 3_600_000;
+      await PushHooksSchedule.receiveSchedule(access, {
+        ...m,
+        due: [{ hook: "hourly", at: later }],
+      });
+      expect(leaf).toHaveLength(1);
+      const [skipped] = PushHooksSql.selectRuns(sql, 1, null, true);
+      expect(skipped?.outcome).toBe("skipped");
+      expect(skipped?.message).toContain(
+        "ann, who landed register.ts, can no longer push here",
+      );
+      writers.add(PERSON);
 
       // A newer register.ts has its own plan: the old run does nothing.
       land(access, "b2", [hook("stale", "day", "07:00", "acme/clerk")], now);
