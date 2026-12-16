@@ -7130,10 +7130,10 @@ export const area: Area = {
       main: "apps/gateway/src/ceilings.ts:13",
       check:
         "A Repo DO invocation (collab RPCs among them) may make at most 32 subrequests (enforced in serve/tests, counted in production).",
-      system: "apps/repo/src/routes.ts:117",
-      anchor: "const SUBREQUEST_CEILING = 16;",
+      system: "apps/repo/src/routes.ts:122",
+      anchor: "const SUBREQUEST_CEILING = 20;",
       status: "different",
-      how: "Each Repo route declares its subrequests and the max is held to SUBREQUEST_CEILING 16 (routes.ts), checked by tests; a tighter bound, checked where main's was.",
+      how: "Each Repo route declares its subrequests and the max is held to SUBREQUEST_CEILING 20 (routes.ts), checked by tests; a tighter bound, checked where main's was.",
       owner: "collab-port",
     },
     {

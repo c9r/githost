@@ -28,7 +28,11 @@ async function check(name: string, fn: () => Promise<void>) {
     console.log(`PASS ${name} (${String(Date.now() - t)} ms)`);
   } catch (e) {
     failures++;
-    console.log(`FAIL ${name}: ${(e as Error).message}`);
+    const why = `${name}: ${(e as Error).message}`;
+    console.log(`FAIL ${why}`);
+    // On GitHub's machines, where the run's page lists it without opening the log.
+    if (process.env["GITHUB_ACTIONS"] === "true")
+      console.log(`::error::${why.replaceAll("\n", "%0A")}`);
   }
 }
 const sh = (args: readonly string[], cwd: string) =>
@@ -109,7 +113,7 @@ async function main(system: System): Promise<void> {
 
   const pia = await system.person("pia");
   const gus = await system.person("gus");
-  const repo = await system.repo(pia, "r");
+  const repo = await system.repo(pia, "r", { private: false });
   const seed = join(tmp, "seed");
   await git(tmp, "init", "-q", "-b", "main", seed);
   mkdirSync(join(seed, "docs"));
@@ -187,7 +191,7 @@ async function main(system: System): Promise<void> {
       const read = await call("GET", `${repo}/git/commits/${tip}`, pia.token);
       is(str(obj(read.json)["message"]), "Change docs/new/b.md");
       const log = await call("GET", `${repo}/commits/${tip}`, pia.token);
-      is(str(obj(obj(log.json)["pushed_by"])["login"]), "pia");
+      is(str(obj(obj(log.json)["pushed_by"])["agent"]), "pia");
     },
   );
 

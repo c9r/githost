@@ -46,8 +46,8 @@ function tipsOf(context: Repo.Context): Repo.Oid[] {
 
 /**
  * `oid`'s kind, and whether moving a ref there from `old` only adds commits (null when it isn't
- * asked); undefined when it isn't this repository's. 422 for too much history to look through. One
- * engine call.
+ * asked); undefined when it isn't this repository's, or is too far back to find in time. 422 when
+ * `old` and it are too far apart to compare. One engine call.
  */
 async function reachOf(
   context: Repo.Context,
@@ -64,7 +64,7 @@ async function reachOf(
     "reach",
     {
       oid,
-      tips: own ? [] : tipsOf(context),
+      tips: own ? [oid] : tipsOf(context),
       ...(old === undefined ? {} : { old }),
     },
   );
