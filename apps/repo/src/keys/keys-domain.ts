@@ -139,13 +139,28 @@ class KeysDomain extends DurableObject<Env> {
         return json(KeysOps.givenTo(access, agentId, Date.now()));
       case "GET /held":
         return json(await KeysOps.held(access));
-      case "POST /use":
+      case "POST /use": {
+        const body = await readObject(request);
+        // The engine says whose uses these are by its claim: an agent's (`key`, for it) or a job's.
         return json(
-          await KeysOps.use(
+          opened?.claims.kind === "service" &&
+            opened.claims.purpose === "job-key"
+            ? KeysOps.jobUse(access, KeysParse.parseJobUse(body), Date.now())
+            : await KeysOps.use(access, KeysParse.parseUse(body)),
+        );
+      }
+      case "PUT /jobs/:jobId(\\d+)":
+        return json(
+          KeysOps.startJob(
             access,
-            KeysParse.parseUse(await readObject(request)),
+            Number(params["jobId"]),
+            KeysParse.parseJob(await readObject(request)),
+            Date.now(),
           ),
         );
+      case "DELETE /jobs/:jobId(\\d+)":
+        KeysOps.endJob(access, Number(params["jobId"]));
+        return noContent();
       default:
         throw new HttpError({
           status: 404,

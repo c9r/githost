@@ -11,8 +11,7 @@ import * as Queue from "@githost/lib/queue";
 import { HttpError } from "@githost/lib/http-error";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { isEnded } from "../refs/refs.ts";
-import { codeGrant } from "../code/code-ops.ts";
-import { headPull } from "./ci-checkout.ts";
+import { readWorkflows } from "./ci-checkout.ts";
 import * as DecisionsOps from "../decisions/decisions-ops.ts";
 import type * as Decisions from "../decisions/decisions.ts";
 import type * as Events from "../events/events.ts";
@@ -32,6 +31,7 @@ import * as CiPlaceholderSql from "./ci-placeholder-sql.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
 import * as CiSql from "./ci-sql.ts";
 import * as CiTriggers from "./ci-triggers.ts";
+import type * as Reach from "../tenant/reach/reach.ts";
 import { overLimitWords } from "../repo/over-limit.ts";
 import * as WatchesOnceArm from "../watches/watches-once-arm.ts";
 
@@ -818,11 +818,7 @@ async function placehold(
   } else {
     let files: Dispatch.Workflows;
     try {
-      const answer = await context.ports.engine.code<Dispatch.Workflows>(
-        await codeGrant(context, null, "code", headPull(d.body)),
-        "workflows",
-        { commit: d.body.sha },
-      );
+      const answer = await readWorkflows<Dispatch.Workflows>(context, d.body);
       if (!answer.ok) return "runner";
       files = answer.value;
     } catch {
@@ -868,7 +864,9 @@ async function placehold(
 /** A queued run, no jobs yet, of the dispatch's workflow: undefined for one made for no one. */
 function insertQueued(
   context: Repo.Context,
-  d: Pick<Dispatch.Def, "body" | "actorId" | "actorOwnerId" | "standing">,
+  d: Pick<
+    Dispatch.Def,
+  >,
   workflow: { readonly path: string; readonly name: string | null },
   now: number,
 ): Ci.RunVal | undefined {
@@ -1040,11 +1038,7 @@ async function dispatchWorkflows(
       type: "not-found",
       message: "no dispatch " + ref.dispatchId + " in flight",
     });
-  const answer = await context.ports.engine.code<Dispatch.Workflows>(
-    await codeGrant(context, null, "code", headPull(d.body)),
-    "workflows",
-    { commit: d.body.sha },
-  );
+  const answer = await readWorkflows<Dispatch.Workflows>(context, d.body);
   if (answer.ok)
     return {
       ...answer.value,
@@ -1244,7 +1238,15 @@ function registerInTransaction(
   }
   const actor: Repo.Actor = { accountId: d.actorId, ownerId: d.actorOwnerId };
   if (d.body.rerun !== undefined)
-    return registerRerun(context, ref, d.body, d.body.rerun, reg, actor, now);
+    return registerRerun(
+      context,
+      ref,
+      d.body,
+      d.body.rerun,
+      reg,
+      actor,
+      now,
+    );
   const headBranch = headBranchOf(d.body);
   const workflow = CiRunsSql.registerWorkflow(
     sql,
@@ -1377,7 +1379,6 @@ function registerRerun(
   );
   const attempt = run.attempt + 1;
   const trusted = trustOf(body, run).ok;
-  CiRunsSql.startAttempt(sql, run.runId, attempt, actor, now);
   const next: Ci.RunVal = {
     ...run,
     attempt,
@@ -1581,6 +1582,7 @@ function messageOf(error: unknown): string {
 }
 
 export {
+  PULL_ACTIONS,
   groupBuilt,
   groupGone,
   APPROVAL_JOB,
