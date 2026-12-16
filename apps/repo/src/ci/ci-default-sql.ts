@@ -184,6 +184,18 @@ function insertListener(
   );
 }
 
+/** The default branch's active workflows that ask for `event`, whatever its types. */
+function askedBy(sql: SqlStorage, event: string): string[] {
+  return sql
+    .exec<{ path: string }>(
+      "SELECT DISTINCT l.path FROM ci_listeners l JOIN ci_workflows w ON w.path = l.path " +
+        "WHERE l.event = ? AND w.state = 'active' ORDER BY l.path",
+      event,
+    )
+    .toArray()
+    .map((r) => r.path);
+}
+
 /** The workflows that start on `action` of `event`, the disabled ones left out. */
 function listening(
   sql: SqlStorage,
@@ -318,6 +330,7 @@ function setArmed(sql: SqlStorage, at: number | null): void {
 
 export type { ScheduleVal, State, Unread };
 export {
+  askedBy,
   clearListeners,
   deleteSchedule,
   due,

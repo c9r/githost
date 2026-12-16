@@ -35,6 +35,7 @@ import * as PacksSql from "./packs-sql.ts";
 import * as OrphansOps from "./orphans-ops.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
 import * as SearchOps from "../search/search-ops.ts";
+import * as MirrorOps from "../mirror/mirror-ops.ts";
 import {
   MAX_STREAM_PACKS,
   REPACK_MAX_BYTES,
@@ -232,6 +233,7 @@ function swap(context: Repo.Context, message: SwapMessage): void {
         refuse(context, job.jobId, "no report by its deadline", now);
         ReclaimOps.afterJob(sql, now);
         SearchOps.afterJob(sql, now);
+        MirrorOps.afterJob(sql, now);
         if (job.kind !== "repack") noteRepack(sql, now);
       }
       return;
@@ -259,6 +261,8 @@ function swap(context: Repo.Context, message: SwapMessage): void {
       PacksSql.endJob(sql, job.jobId, "swapped", null);
     else if (result.kind === "index")
       SearchOps.swapIndex(context, job, result.value, now);
+    else if (result.kind === "mirror")
+      MirrorOps.swapMirror(sql, job, result.value, now);
     else if (result.kind === "scan")
       ReclaimOps.swapScan(sql, context.entity.repoId, job, result.value, now);
     else if (result.kind === "rewrite") {
@@ -279,6 +283,7 @@ function swap(context: Repo.Context, message: SwapMessage): void {
     // for them at once, and a job that always fails doesn't start again and again.
     ReclaimOps.afterJob(sql, now);
     SearchOps.afterJob(sql, now);
+    MirrorOps.afterJob(sql, now);
     if (job.kind !== "repack") noteRepack(sql, now);
   });
 }
@@ -367,6 +372,8 @@ function refuse(
   if (job.kind === "index") SearchOps.refused(context.sql, reason, now);
   else if (job.kind === "scan" || job.kind === "rewrite")
     ReclaimOps.refused(context.sql, now);
+  else if (job.kind === "mirror")
+    MirrorOps.refused(context.sql, job, reason, now);
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -389,6 +396,8 @@ function parseResult(v: unknown): JobResult {
   const value = v.value;
   if (!isRecord(value)) return bad("result.value must be an object");
   switch (v.kind) {
+    case "mirror":
+      return { ok: true, kind: "mirror", value: MirrorOps.resultOf(value) };
     case "repack":
     case "rewrite":
       if (

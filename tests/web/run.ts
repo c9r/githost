@@ -849,22 +849,12 @@ jobs:
         !/href="\/pricing"[^>]*>Pricing</.test(r.html),
       "the header's /pricing link names a price without PLANS",
     );
-    // Each front line opens its docs page, as on /pricing.
-    const { FEATURES } = await import("../../apps/web/src/lib/features.ts");
-    const frontLines = FEATURES.flatMap((s) => s.lines).filter(
-      (l) => l.front && l.docs !== undefined,
-    ).length;
-    const frontLinks = (r.html.match(/<li[^>]*><a href="\/docs\//g) ?? [])
-      .length;
+    // The page shows what githost does with what githost.ai printed (front-dev, 2026-12-16): no
+    // feature list here; the whole list, each line opening its docs, is /pricing's (checked below).
+    // Every printed block is a keyboard-scrollable region with a name.
     expect(
-      frontLinks === frontLines,
-      `${frontLinks} front lines open docs, want ${frontLines}`,
-    );
-    // What you get: every section, and one link to the whole list.
-    expect(/id="gets-title"/.test(r.html), "no What you get");
-    expect(
-      /href="\/pricing"/.test(r.html),
-      "What you get doesn't link to /pricing",
+      /<pre class="term" tabindex="0" aria-label="[^"]+"/.test(r.html),
+      "no printed output, or it can't take focus",
     );
     const v = await audit("/", r.html);
     expect(v.length === 0, v.join("\n    "));
@@ -1133,10 +1123,7 @@ jobs:
       "/acceptance/atlas/settings/branches",
       ["Branch protection", "refs/heads/main"],
     ],
-    [
-      "/acceptance/atlas/settings/actions",
-      ["Secrets and variables", "Variables"],
-    ],
+    ["/acceptance/atlas/settings/actions", ["Secrets", "Variables"]],
     // ada is neither builder nor an owner of its home, so its repositories aren't listed to her (A-721).
     [
       "/agents/acceptance-agents/builder?tab=repositories",
@@ -5657,7 +5644,7 @@ jobs:
       await git(dw, "add", ".");
       await git(dw, "commit", "-qm", "Ask two questions");
       await git(dw, "push", "-q", dremote, "main");
-      const page = "/acceptance/dec/decisions/decisions/ship.md";
+      const page = "/acceptance/dec/decisions/ship.md";
       for (let i = 0; i < 80; i++) {
         const s = await api<{ pending: boolean; decisions: unknown }>(
           "GET",
@@ -5706,7 +5693,8 @@ jobs:
       expect(
         home.html.includes("Decide: Ship on Friday?") &&
           home.html.includes(
-            'href="/acceptance/dec/decisions/decisions/ship.md"',
+            // A decision's link leaves the root's decisions folder out (back-word, 08144c0c2).
+            'href="/acceptance/dec/decisions/ship.md"',
           ),
         "For you lists the open decision asking ada",
       );
@@ -5719,7 +5707,7 @@ jobs:
         await new Promise((ok) => setTimeout(ok, 250));
       }
       expect(
-        /aria-label="Decisions asked of you"[\s\S]{0,400}href="\/acceptance\/dec\/decisions\/decisions\/ship\.md"[^>]*>Ship on Friday\?</.test(
+        /aria-label="Decisions asked of you"[\s\S]{0,400}href="\/acceptance\/dec\/decisions\/ship\.md"[^>]*>Ship on Friday\?</.test(
           ov,
         ) &&
           ov.includes("friday or monday") &&
@@ -5827,7 +5815,7 @@ jobs:
         name: AGENT_LOGIN("critic"),
         token: critic.token,
       });
-      const font = await cb.get("/acceptance/dec/decisions/decisions/font.md");
+      const font = await cb.get("/acceptance/dec/decisions/font.md");
       expect(
         font.status === 200 &&
           !font.html.includes('name="answer"') &&

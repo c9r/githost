@@ -1067,14 +1067,25 @@ function assignedByOf(
     RecordSql.keepAssignedBy(sql, f.path, now);
     const by = f.changed_by ?? null;
     if (by === null) continue;
-    const assigner =
-      pushes.get(by.sha)?.agentId ?? who(by.author).accountId ?? null;
+    const push = pushes.get(by.sha);
+    const assigner = push?.agentId ?? who(by.author).accountId ?? null;
     if (assigner === null) continue;
+    // The push's act; an author line anyone can write is nobody's.
+    const act =
+      push !== undefined &&
+      push.agentId !== null &&
+      (push.act.hook !== null || !RecordEvents.isForeign(push))
+        ? push.act.id
+        : Acts.NOBODY;
     const had = new Set(
       assigneesOf(frontOf(priorOf(sql, moved.get(f.path) ?? f.path)?.front)),
     );
     for (const n of now)
-      if (!had.has(n)) RecordSql.putAssignedBy(sql, f.path, n, assigner);
+      if (!had.has(n))
+        RecordSql.putAssignedBy(sql, f.path, n, {
+          accountId: assigner,
+          act,
+        });
   }
 }
 
@@ -2752,6 +2763,7 @@ export {
   changesNoCode,
   issueKeysOf,
   assigneesOf,
+  frontOf,
   quietPaths,
   put,
   issuesFolderOf,
