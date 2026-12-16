@@ -277,6 +277,8 @@ interface ThreadsQuery {
   readonly cursor: string | null;
   /** 1–100. */
   readonly limit: number;
+  /** Threads to pass over first; 0 when absent. */
+  readonly skip?: number | undefined;
 }
 
 /** Where a thread is: in a repository, or the account's own (no repository). */
@@ -569,6 +571,8 @@ interface PageQuery {
   readonly cursor: string | null;
   /** 1–100. */
   readonly limit: number;
+  /** Items to pass over first; 0 when absent. */
+  readonly skip?: number | undefined;
 }
 
 interface DecisionsQuery extends PageQuery {

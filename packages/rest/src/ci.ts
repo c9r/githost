@@ -61,6 +61,7 @@ import {
   idKeyOf,
   keyOf,
   limitOf,
+  spanOf,
   type Page,
   type PageQuery,
 } from "./page.ts";
@@ -266,14 +267,18 @@ export async function listCheckRuns(
     if (filters[f] !== undefined) throw invalid(f + " isn't supported yet");
   if (filters["filter"] !== undefined && filters["filter"] !== "latest")
     throw invalid("only filter=latest is supported");
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "id");
   const d = await repoNamed(deps, owner, name);
   const oid = /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(ref)
     ? ref
     : await branchTip(deps.collab, d.id, ref);
   if (oid === undefined) throw invalid("No commit found for SHA: " + ref);
-  const page = await listChecks(deps.collab, d.id, oid, { cursor, limit });
+  const page = await listChecks(deps.collab, d.id, oid, {
+    cursor,
+    limit,
+    skip,
+  });
   const names = await namesOf(
     deps,
     [],
@@ -310,7 +315,7 @@ export async function listCheckRunAnnotations(
   checkRunId: string,
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof annotationShape>>> {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const after = idKeyOf(q);
   const id = Number(checkRunId);
   if (!/^[1-9]\d{0,15}$/.test(checkRunId) || !Number.isSafeInteger(id))
@@ -319,6 +324,7 @@ export async function listCheckRunAnnotations(
   const page = await listCheckAnnotations(deps.collab, d.id, id, {
     cursor: after === 0 ? undefined : String(after),
     limit,
+    skip,
   });
   const s = {
     origin: deps.origin,
@@ -634,13 +640,14 @@ export async function listSuiteCheckRuns(
     if (filters[f] !== undefined) throw invalid(f + " isn't supported yet");
   const filter = oneOf(filters, "filter", ["latest", "all"] as const);
   const id = jobIdOf(suiteId);
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const after = idKeyOf(q);
   const d = await repoNamed(deps, owner, name);
   const page = await suiteChecks(deps.collab, d.id, id, {
     filter,
     cursor: after === 0 ? undefined : String(after),
     limit,
+    skip,
   });
   const s = await creatorsShaping(deps, d, page.items);
   const next = page.next === null ? NaN : Number(page.next);
@@ -738,11 +745,15 @@ export async function listCommitStatuses(
   ref: string,
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof statusShape>>> {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "ci");
   const d = await repoNamed(deps, owner, name);
   const oid = await commitOf(deps, d.id, ref);
-  const page = await listStatuses(deps.collab, d.id, oid, { cursor, limit });
+  const page = await listStatuses(deps.collab, d.id, oid, {
+    cursor,
+    limit,
+    skip,
+  });
   const s = await creatorsShaping(deps, d, page.items);
   return {
     items: page.items.map((x) => statusShape(s, x)),

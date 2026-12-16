@@ -13,7 +13,7 @@ import { namesOf, notFound } from "./names.ts";
 import {
   cursorOf,
   idKeyOf,
-  limitOf,
+  spanOf,
   type Page,
   type PageQuery,
 } from "./page.ts";
@@ -81,16 +81,17 @@ export async function listActivity(
         : "refs/heads/" + f.ref;
   if (ref !== undefined && direction === "asc")
     throw invalid("ref filters direction=desc only");
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const key = idKeyOf(q);
   const d = await repoByName(deps.directory, owner, name);
   if (d === undefined) throw notFound();
   const page =
     direction === "asc"
-      ? await logAfter(deps.collab, d.id, key, limit)
+      ? await logAfter(deps.collab, d.id, { after: key, limit, skip })
       : await logBefore(deps.collab, d.id, {
           before: key === 0 ? undefined : key,
           limit,
+          skip,
           ref,
         });
   const names = await namesOf(

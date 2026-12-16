@@ -278,6 +278,19 @@ describe("ci workflows, runs and jobs", () => {
     );
     expect(second.body.items.map((r) => r.runId)).toEqual([1]);
     expect(second.body.next).toBeNull();
+    // A numbered page counts through the same window, which ended first: refused, not empty.
+    const counted = await get(
+      stub,
+      "/ci/runs?branch=main&event=schedule&skip=30",
+    );
+    expect(counted.status).toBe(422);
+    // One filter counts in its index, so it has no window.
+    const deep = await get<Repo.Page<Ci.RunVal>>(
+      stub,
+      "/ci/runs?branch=main&limit=10&skip=1000",
+    );
+    expect(deep.body.items.map((r) => r.runId)).toEqual([6, 5, 4, 3, 2, 1]);
+    expect(deep.body.next).toBeNull();
   });
 
   it("lists a run's jobs by attempt; a job carries its workflow and event; a check run isn't a job", async () => {

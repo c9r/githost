@@ -12,6 +12,7 @@ import { excessOf, excessOfToken, liesIn } from "@githost/lib/grant";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
+import { skipParam } from "@githost/lib/page-skip";
 import { reads } from "@githost/directory/d1";
 import { AGENT_IDS, accountByLogin } from "@githost/directory/read";
 import { putAgent, markAgent, takeIdBlock } from "@githost/directory/accounts";
@@ -1543,11 +1544,13 @@ async function listAgents(
   const limit = limitText === null ? DEFAULT_PAGE : Number(limitText);
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_PAGE)
     throw invalid("limit: 1 to " + MAX_PAGE);
+  const skip = skipParam({ searchParams: params });
   const rows = AgentsSql.pageOwned(
     context.sql,
     params.get("after"),
     limit,
     creatorId,
+    skip,
   );
   const page = rows.slice(0, limit);
   // An organization's whose chain starts from someone who left are stopped.

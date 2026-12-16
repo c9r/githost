@@ -220,6 +220,28 @@ function reachStray(sql: SqlStorage, oids: readonly string[]): void {
 }
 
 /**
+ * `by` names `oids` (a tree its blobs, a commit its tree): a ref that reaches it reaches them, so in
+ * any pack where one of them was the stray tip, `by` is now. A pack that's still marked is served as
+ * the engine builds it, so one that another object could have cleared only costs that.
+ */
+function nameStray(sql: SqlStorage, oids: readonly string[], by: string): void {
+  const named = new Set(oids);
+  for (const { key, stray } of sql
+    .exec<{ key: string; stray: string }>(
+      "SELECT key, stray FROM packs WHERE stray IS NOT NULL",
+    )
+    .toArray()) {
+    const tips = split(stray);
+    if (tips.some((t) => named.has(t)))
+      sql.exec(
+        "UPDATE packs SET stray = ? WHERE key = ?",
+        [...new Set(tips.map((t) => (named.has(t) ? by : t)))].join(","),
+        key,
+      );
+  }
+}
+
+/**
  * How long a garbage pack stays in R2: a fetch or clone planned from the list just before can still
  * be reading it (the gateway's PACK_GRACE_MS). Engines stop serving a rewritten pack at once
  * (`forget`), so the grace is for readers of R2 alone.
@@ -880,6 +902,19 @@ function selectRootMoved(sql: SqlStorage, queries: readonly string[]): boolean {
   );
 }
 
+/** Whether one of `queries`' roots is `oid`. */
+function isRoot(
+  sql: SqlStorage,
+  queries: readonly string[],
+  oid: string,
+): boolean {
+  return queries.some(
+    (q) =>
+      sql.exec(`SELECT 1 FROM (${q}) r WHERE r.oid = ? LIMIT 1`, oid).toArray()
+        .length > 0,
+  );
+}
+
 /** A page of the job's roots after `after`, in order: what its roots object is written from. */
 function selectRootsPage(
   sql: SqlStorage,
@@ -1085,6 +1120,7 @@ export type {
   ReceiveVal as Receive,
 };
 export {
+  isRoot,
   COLLECT_GRACE_MS,
   REPACKED,
   selectRepacked,
@@ -1139,6 +1175,7 @@ export {
   countJobRoots,
   selectRootMoved,
   selectRootsPage,
+  nameStray,
   reachStray,
   replaceInPlace,
   addForget,
