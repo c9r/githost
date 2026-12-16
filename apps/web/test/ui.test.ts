@@ -1378,6 +1378,10 @@ void describe("server rendering", () => {
     assert.doesNotMatch(held, /<dt[^>]*>Took<\/dt>/);
     assert.match(held, /No jobs until it's approved\./);
     assert.doesNotMatch(held, /Re-run all jobs/);
+    // A run past 30 days can't be re-run, as on GitHub: no buttons, and the page says why.
+    const old = await (await get("/acceptance/atlas/actions/runs/14")).text();
+    assert.doesNotMatch(old, /Re-run (all|failed) jobs/);
+    assert.match(old, /Runs can be re-run for 30 days, and this one is older\./);
     const approve = await post(13, "approve");
     assert.match(approve.headers.get("location") ?? "", /done=Approved/);
     const notHeld = await post(11, "approve");

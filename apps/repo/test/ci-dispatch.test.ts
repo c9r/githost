@@ -2631,6 +2631,40 @@ describe("run control", () => {
         ),
       ),
     ).toBe(422);
+    // As on GitHub, no re-run 30 days after the run was made (403), or while its workflow is off (422).
+    const later = Date.now() + 31 * 24 * 60 * 60 * 1000;
+    expect(
+      await withAccess(w, (a) =>
+        statusOf(() =>
+          CiControlOps.rerun(a, ownerAnswer, reg.runId, { kind: "all" }, later),
+        ),
+      ),
+    ).toBe(403);
+    await withAccess(w, (a) =>
+      a.context.sql.exec(
+        "UPDATE ci_workflows SET state = 'disabled_manually' WHERE workflow_id = (SELECT workflow_id FROM ci_runs WHERE run_id = ?)",
+        reg.runId,
+      ),
+    );
+    expect(
+      await withAccess(w, (a) =>
+        statusOf(() =>
+          CiControlOps.rerun(
+            a,
+            ownerAnswer,
+            reg.runId,
+            { kind: "job", jobId: jobId("test") },
+            Date.now(),
+          ),
+        ),
+      ),
+    ).toBe(422);
+    await withAccess(w, (a) =>
+      a.context.sql.exec(
+        "UPDATE ci_workflows SET state = 'active' WHERE workflow_id = (SELECT workflow_id FROM ci_runs WHERE run_id = ?)",
+        reg.runId,
+      ),
+    );
     // Asked again and registered: only test's dependents and itself run.
     const again = await withAccess(w, (a) =>
       CiControlOps.rerun(

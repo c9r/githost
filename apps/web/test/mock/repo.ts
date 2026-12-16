@@ -1743,6 +1743,7 @@ const ciRun = (runId: number, over: Record<string, unknown>) => ({
   workflowId: 1,
   workflowPath: ciWorkflow.path,
   workflowName: "CI",
+  workflowState: "active",
   runNumber: runId - 7,
   attempt: 1,
   title: "Parse quoted fields",
@@ -1788,6 +1789,15 @@ const ciRuns = [
     createdAt: now - 8 * H,
     updatedAt: now - 8 * H,
     startedAt: now - 8 * H,
+  }),
+];
+// A finished run from 31 days ago: past re-running. Not in the runs list.
+const ciOldRuns = [
+  ciRun(14, {
+    conclusion: "failure",
+    createdAt: now - 31 * 24 * H,
+    updatedAt: now - 31 * 24 * H,
+    startedAt: now - 31 * 24 * H,
   }),
 ];
 const ciCheck = (
@@ -2029,7 +2039,9 @@ function ciAnswer(url: URL): Response | undefined {
   }
   const run = /^\/ci\/runs\/(\d+)(\/jobs)?$/.exec(p);
   if (run !== null) {
-    const r = ciRuns.find((x) => x.runId === Number(run[1]));
+    const r = [...ciRuns, ...ciOldRuns].find(
+      (x) => x.runId === Number(run[1]),
+    );
     if (r === undefined)
       return json({ type: "not-found", message: "Not Found" }, 404);
     return run[2] === undefined
