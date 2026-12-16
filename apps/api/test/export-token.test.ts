@@ -84,6 +84,22 @@ describe("a backup's token on api", () => {
     }
   });
 
+  it("reads an account on S(api, instance-export), as the scheduled backup does", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "GET", "/api/admin/accounts/mona", {
+      auth: "Bearer " + w.accounts.backup.token,
+    });
+    expect(r.status).toBe(200);
+    const account = w.sent.filter((s) => s.to === "account");
+    expect(account.length).toBeGreaterThan(0);
+    for (const s of account)
+      expect(await claimAt(s, "auth")).toEqual({
+        iss: "api",
+        purpose: "instance-export",
+        acting: "for",
+      });
+  });
+
   it("starts, reads and ends a repository's export, acting for her", async () => {
     const w = fakeWorld();
     const auth = "Bearer " + w.accounts.backup.token;
