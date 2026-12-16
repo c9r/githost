@@ -128,7 +128,7 @@ async function main() {
   const remote = system.remote(`acceptance/${repo}`, pat);
   const work = join(tmp, "w");
   await git(tmp, "init", "-q", "-b", "main", work);
-  await git(work, "config", "user.email", "pat@agents.invalid");
+  await git(work, "config", "user.email", `${pat.login}@agents.invalid`);
   await git(work, "config", "user.name", bare(pat));
   const put = (p: string, s: string) => {
     mkdirSync(join(work, p, ".."), { recursive: true });
