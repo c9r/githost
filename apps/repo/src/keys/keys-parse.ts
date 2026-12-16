@@ -130,11 +130,12 @@ const parseGive = (body: Body): Keys.GiveBody => ({
   admin: adminOf(body),
 });
 
-/** The engine's question: every header it found the key's stand-in in, as it found it. */
-function parseUse(body: Body): Keys.UseBody {
+/** One use: every header the engine found the key's stand-in in, as it found it. */
+function useOf(body: unknown): Keys.Use {
+  if (!isObject(body)) return contract("uses must each be a use");
   const { key, host, method, path, headers } = body;
   if (!isStr(key) || !isStr(host) || !isStr(method) || !isStr(path))
-    return contract("use takes {key, host, method, path, headers}");
+    return contract("a use is {key, host, method, path, headers}");
   if (!Array.isArray(headers)) return contract("headers must be a list");
   return {
     key,
@@ -148,6 +149,14 @@ function parseUse(body: Body): Keys.UseBody {
         : contract("headers must each be {header, how}");
     }),
   };
+}
+
+/** The engine's question. */
+function parseUse(body: Body): Keys.UseBody {
+  const { uses } = body;
+  if (!Array.isArray(uses) || uses.length < 1 || uses.length > Keys.MAX_USES)
+    return contract("uses must be 1 to " + String(Keys.MAX_USES) + " uses");
+  return { uses: uses.map(useOf) };
 }
 
 export type { Changed, Given, Saved };

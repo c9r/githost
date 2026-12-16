@@ -318,28 +318,42 @@ const give = (
     },
   );
 
-/** The engine's question for one of its containers' requests. */
-async function use(
-  key: Keys.View,
+/** One of a container's requests that would carry `key`. */
+const useOf = (key: Keys.View, part: Partial<Keys.Use> = {}): Keys.Use => ({
+  key: key.id,
+  host: HOST,
+  method: "PUT",
+  path: "/sites/maps",
+  headers: [BEARER],
+  ...part,
+});
+
+/** The engine's question for several of them at once. */
+async function ask(
+  repoId: number,
   agent: Agent,
-  part: Partial<Keys.UseBody> = {},
-): Promise<Keys.UseAnswer> {
+  uses: readonly Keys.Use[],
+): Promise<Answered<Keys.UseAnswer>> {
   const token = await testSeal({
     iss: "engine",
     key: TEST_KEYS.enginePrivate,
     sub: { kind: "service", purpose: "key", for: agent.id },
   });
+  return call(keysOf(repoId), token, "POST", "/use", { uses });
+}
+
+/** Its question for one. */
+async function use(
+  key: Keys.View,
+  agent: Agent,
+  part: Partial<Keys.Use> = {},
+): Promise<Keys.UseVerdict> {
   const repoId = Number(key.id.slice(1).split(".")[0]);
-  return ok(
-    call<Keys.UseAnswer>(keysOf(repoId), token, "POST", "/use", {
-      key: key.id,
-      host: HOST,
-      method: "PUT",
-      path: "/sites/maps",
-      headers: [BEARER],
-      ...part,
-    }),
-  );
+  const { answers } = await ok(ask(repoId, agent, [useOf(key, part)]));
+  const [answer] = answers;
+  if (answer === undefined || answers.length !== 1)
+    throw new Error("one answer for one use");
+  return answer;
 }
 
 /** Who Repo says is acting, for a call made to the keys object itself. */
@@ -470,7 +484,7 @@ describe("a saved key", () => {
 
   it("goes only where it was saved to go, and says where that is", async () => {
     const { agent, key } = await ready();
-    const refused = async (part: Partial<Keys.UseBody>): Promise<string> => {
+    const refused = async (part: Partial<Keys.Use>): Promise<string> => {
       const answer = await use(key, agent, part);
       if (answer.may) throw new Error("let through");
       return answer.message;
@@ -925,6 +939,30 @@ describe("the list", () => {
 });
 
 describe("a burst of requests", () => {
+  it("is asked about together, and each is judged by itself, in order", async () => {
+    const { repoId, agent, key } = await ready();
+    const other = await save(repoId, { name: "NOT_GIVEN" });
+    const answers = async (uses: readonly Keys.Use[]) =>
+      (await ok(ask(repoId, agent, uses))).answers.map((a) => a.may);
+    expect(
+      await answers([
+        useOf(key),
+        useOf(key, { host: "elsewhere.example.com" }),
+        useOf(other),
+        useOf(key, { key: "r1.1" }),
+        useOf(key, { path: "/sites/../users" }),
+        useOf(key),
+      ]),
+    ).toEqual([true, false, false, false, false, true]);
+    expect(await answers(Array.from({ length: 32 }, () => useOf(key)))).toEqual(
+      Array.from({ length: 32 }, () => true),
+    );
+    for (const uses of [[], Array.from({ length: 33 }, () => useOf(key))])
+      expect((await ask(repoId, agent, uses)).status).toBe(400);
+    await setGrant(agent, NO_GRANT);
+    expect(await answers([useOf(key), useOf(key)])).toEqual([false, false]);
+  });
+
   it("all go through, and none that begins after the agent is cut off, stopped or loses the key", async () => {
     const repoId = await makeRepo();
     const key = await save(repoId);

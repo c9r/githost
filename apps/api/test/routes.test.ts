@@ -2579,11 +2579,14 @@ const CASES: readonly Case[] = [
     exact: true,
     async run() {
       const w = fakeWorld({
-        keys: () => ({ status: 200, body: { may: false, message: "no" } }),
+        keys: () => ({
+          status: 200,
+          body: { answers: [{ may: false, message: "no" }] },
+        }),
       });
       const r = await call(w, "POST", "/api/runner/keys/use", {
         auth: "Bearer " + (await keyUseSeal(2 ** 40 + 5)),
-        body: { key: "r501.1" },
+        body: { uses: [{ key: "r501.1" }] },
       });
       expect(r.status, JSON.stringify(r.body)).toBe(200);
       return w;

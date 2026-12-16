@@ -6,20 +6,22 @@ import { dispatchSeal, fakeWorld, keyUseSeal } from "./fakes.ts";
 import { call } from "./http.ts";
 
 const PATH = "/api/runner/keys/use";
-const ASKED = {
+const USE = {
   key: "r501.7",
   host: "api.example.com",
   method: "PUT",
   path: "/sites/maps",
   headers: [{ header: "authorization", how: "bearer" }],
 };
+const ASKED = { uses: [USE, { ...USE, key: "r501.8" }] };
 
 describe("the engine's question about a key", () => {
   it("goes to the key's repository's object, once, on the engine's claim", async () => {
-    const answer = {
+    const no = {
       may: false,
       message: "SITE_TOKEN goes only to a.example.com",
     };
+    const answer = { answers: [no, no] };
     const w = fakeWorld({ keys: () => ({ status: 200, body: answer }) });
     const seal = await keyUseSeal(77);
     const r = await call(w, "POST", PATH, {
@@ -41,7 +43,9 @@ describe("the engine's question about a key", () => {
   });
 
   it("is refused before any call for anyone but the engine, and for a key that isn't a repository's", async () => {
-    const w = fakeWorld({ keys: () => ({ status: 200, body: { may: true } }) });
+    const w = fakeWorld({
+      keys: () => ({ status: 200, body: { answers: [] } }),
+    });
     const status = async (
       auth: string | undefined,
       body: unknown = ASKED,
@@ -65,9 +69,18 @@ describe("the engine's question about a key", () => {
       await status("Bearer " + (await keyUseSeal(77, { purpose: "packs" }))),
     ).toBe(403);
     for (const key of ["a5.1", "r501", "r501.7/../x", 7, undefined])
-      expect(await status(engine, { ...ASKED, key })).toBe(400);
+      expect(await status(engine, { uses: [{ ...USE, key }] })).toBe(400);
+    for (const body of [
+      USE,
+      { uses: [] },
+      { uses: USE },
+      { uses: [USE, { ...USE, key: "r502.7" }] },
+    ])
+      expect(await status(engine, body)).toBe(400);
     expect(
-      await status(engine, { ...ASKED, path: "/" + "x".repeat(70_000) }),
+      await status(engine, {
+        uses: [{ ...USE, path: "/" + "x".repeat(300_000) }],
+      }),
     ).toBe(413);
     expect(await status(engine, undefined, "GET")).toBe(405);
     expect(w.sent).toEqual([]);

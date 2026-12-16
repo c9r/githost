@@ -3847,7 +3847,7 @@ const RUNNER_ROUTES: readonly Route[] = [
     accepts: [service(["engine"], "key")],
     subrequests: 1,
     summary:
-      "May the request an agent's container is about to make carry this saved key now: {key, host, method, path, headers}, to the repository's keys object (1; its own 1). {may: true, box, where} or {may: false, message}.",
+      "May each of the requests an agent's container is about to make carry its saved key now: {uses: [{key, host, method, path, headers}]}, at most 32 and all of one repository's keys, to its keys object (1; its own 1). {answers: [{may: true, box, where} or {may: false, message}]}, in order.",
   },
   {
     aspect: "runner",

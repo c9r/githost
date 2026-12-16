@@ -535,7 +535,7 @@ async function held(access: Keys.ContextAccess): Promise<Keys.HeldAnswer> {
   };
 }
 
-const refused = (message: string): Keys.UseAnswer => ({ may: false, message });
+const refused = (message: string): Keys.UseVerdict => ({ may: false, message });
 
 const headerText = (h: KeyPlace.Header): string =>
   h.how === "bare" ? h.header : h.header + " (" + h.how + ")";
@@ -569,25 +569,28 @@ function misplaced(
 }
 
 /**
- * POST /use: may this agent's request carry this key now, and the key, sealed. The engine asks before
- * every request that would carry one and keeps no answer. One call to the Tenant, whatever the number of
- * keys, agents or uses; none when the rows here already refuse it. A Tenant that can't be asked is an
- * error, so the request goes nowhere.
+ * POST /use: may each of these requests of an agent's carry its key now, and the key, sealed. The engine asks
+ * before every request that would carry one and keeps no answer. One call to the Tenant at most, whatever
+ * the number of uses, keys or agents; none when the rows here already refuse them all. A Tenant that can't be
+ * asked is an error, so none of the requests goes anywhere.
  */
 async function use(
   access: Keys.ContextAccess,
-  body: Keys.UseBody,
+  { uses }: Keys.UseBody,
 ): Promise<Keys.UseAnswer> {
   const { context } = access;
   const { sql } = context;
   const agentId = actingFor(access);
-  const id = KeyPlace.parseKeyId(body.key);
   // One answer for a key that's gone and one that was never this agent's: it learns of neither.
   const none = refused(
     "this key was removed, or this agent may not use it any more",
   );
-  if (id === undefined || id.scope !== Keys.keysName(context.ref)) return none;
-  const given = (): { key: Keys.Val; user: Keys.UserVal } | undefined => {
+  const given = (
+    asked: Keys.Use,
+  ): { key: Keys.Val; user: Keys.UserVal } | undefined => {
+    const id = KeyPlace.parseKeyId(asked.key);
+    if (id === undefined || id.scope !== Keys.keysName(context.ref))
+      return undefined;
     const key = KeysSql.selectKey(sql, { number: id.number });
     const user = KeysSql.selectUser(sql, {
       number: id.number,
@@ -600,22 +603,37 @@ async function use(
       ? undefined
       : { key, user };
   };
-  const before = given();
+  const before = uses.map(given);
   const owner = KeysSql.selectOwner(sql);
-  if (before === undefined || owner === undefined) return none;
-  const stands = await standing(context, owner.tenantId, before.user);
-  if (!stands.may) return refused(CUT_OFF[stands.why]);
-  if (isOver(before.user, stands.endedAt)) return none;
-  const now = given();
-  if (
-    now === undefined ||
-    KeysSql.selectOwner(sql)?.generation !== owner.generation
-  )
-    return none;
-  const verdict = KeyPlace.judge(now.key.place, body);
-  if (!verdict.may) return refused(misplaced(now.key, body, verdict.why));
-  const { hosts, headers } = now.key.place;
-  return { may: true, box: now.key.box, where: { hosts, headers } };
+  // An agent has one owner, so one home to ask, whichever of its uses says where.
+  const asker = before.find((held) => held !== undefined)?.user;
+  if (asker === undefined || owner === undefined)
+    return { answers: uses.map(() => none) };
+  const stands = await standing(context, owner.tenantId, asker);
+  if (!stands.may) {
+    const cut = refused(CUT_OFF[stands.why]);
+    return { answers: before.map((held) => (held === undefined ? none : cut)) };
+  }
+  const moved = KeysSql.selectOwner(sql)?.generation !== owner.generation;
+  return {
+    answers: uses.map((asked, i) => {
+      const was = before[i]?.user;
+      const now = given(asked);
+      if (
+        moved ||
+        was === undefined ||
+        now === undefined ||
+        was.ownerId !== asker.ownerId ||
+        isOver(was, stands.endedAt)
+      )
+        return none;
+      const { hosts, headers } = now.key.place;
+      const verdict = KeyPlace.judge(now.key.place, asked);
+      return verdict.may
+        ? { may: true, box: now.key.box, where: { hosts, headers } }
+        : refused(misplaced(now.key, asked, verdict.why));
+    }),
+  };
 }
 
 export {

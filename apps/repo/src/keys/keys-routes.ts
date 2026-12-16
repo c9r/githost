@@ -107,7 +107,7 @@ const KEYS_ROUTES: readonly Route[] = [
     accepts: [service(["engine"], "key")],
     subrequests: 1,
     summary:
-      "May this agent's request carry this key now: Keys.UseBody to Keys.UseAnswer. Asks the Tenant (1).",
+      "May each of these requests of an agent's (at most 32) carry its key now: Keys.UseBody to Keys.UseAnswer, in order. Asks the Tenant once (1).",
   },
 ];
 

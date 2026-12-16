@@ -179,17 +179,26 @@ interface GiveBody extends KeysWrite {
   readonly admin: boolean;
 }
 
-/** POST /use, from the engine: the agent is the claim's. */
-interface UseBody extends KeyPlace.Request {
+/** A request that would carry a key: each header it was found in. */
+interface Use extends KeyPlace.Request {
   /** The key's id. */
   readonly key: string;
 }
 
+/** Most uses one question asks about: the requests of a container's that wait on it together. */
+const MAX_USES = 32;
+
+/** POST /use, from the engine: the agent is the claim's, and every key this repository's. */
+interface UseBody {
+  /** 1 to MAX_USES. */
+  readonly uses: readonly Use[];
+}
+
 /**
- * POST /use's answer: may this agent's request carry this key now, and the key, sealed to the engine. A
- * refusal's `message` is for whoever reads the program's output.
+ * May this agent's request carry this key now, and the key, sealed to the engine. Each is judged by
+ * itself, whatever came of those asked with it. A refusal's `message` is for whoever reads the program's output.
  */
-type UseAnswer =
+type UseVerdict =
   | {
       readonly may: true;
       readonly box: string;
@@ -197,6 +206,11 @@ type UseAnswer =
       readonly where: Pick<KeyPlace.Place, "hosts" | "headers">;
     }
   | { readonly may: false; readonly message: string };
+
+/** POST /use's answer: one for each use, in the order they were asked. */
+interface UseAnswer {
+  readonly answers: readonly UseVerdict[];
+}
 
 /** A key an agent may use, for the engine to put a stand-in in its container as it starts. */
 interface KeyHeld {
@@ -249,8 +263,10 @@ export type {
   KeysWrite as Write,
   KeysRef as Home,
   SaveBody,
+  Use,
   UseAnswer,
   UseBody,
+  UseVerdict,
   UserRef,
   UserVal,
   UserView,
@@ -262,6 +278,7 @@ export {
   MAX_HELD,
   MAX_KEYS,
   MAX_USERS,
+  MAX_USES,
   MAX_VALUE,
   keysName,
 };
