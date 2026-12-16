@@ -29,6 +29,8 @@ struct State {
     secrets: BTreeMap<String, String>,
     next_id: u64,
     cancel_jobs: bool,
+    /// How long git's fetches take before they answer.
+    slow_git: Duration,
     bad_auth: u32,
     job_run: BTreeMap<u64, u64>,
     artifacts: Vec<FakeArtifact>,
@@ -172,6 +174,8 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
     match parts.as_slice() {
         [owner, name, "git-upload-pack"] => {
             let dir = repos.join(owner).join(name);
+            let slow = st.lock().unwrap().slow_git;
+            std::thread::sleep(slow);
             let mut child = Command::new("git")
                 .args(["-c", "uploadpack.allowAnySHA1InWant=true", "upload-pack", "--stateless-rpc"])
                 .arg(&dir)
@@ -731,6 +735,25 @@ fn timeout_and_cancel_kill_the_process_group() {
     push(&fake, &sh, "acme/t", &sha3, json!({}));
     assert!(t.elapsed() < Duration::from_secs(15));
     assert_eq!(fake.conclusion("long2"), "cancelled");
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// The runner's own work says nothing for as long as it takes, and githost hears of the job all the same.
+#[test]
+fn a_long_checkout_is_heard() {
+    let root = tmp("beat");
+    let repos = root.join("repos");
+    let fake = Fake::start(&repos);
+    fake.state.lock().unwrap().slow_git = Duration::from_secs(5);
+    let sha = commit(&repos, "acme/big", &[(".github/workflows/b.yml", "on: push\njobs: {j: {runs-on: ubuntu-latest, steps: [{run: 'echo \"::notice::once\"'}, {uses: actions/checkout@v4}]}}\n")]);
+    push(&fake, &shared(&fake, &root.join("data")), "acme/big", &sha, json!({}));
+    assert_eq!(fake.conclusion("j"), "success", "{}", fake.log("j"));
+    let s = fake.state.lock().unwrap();
+    let during = s.statuses.iter().filter(|(_, st)| st.steps.get(1).is_some_and(|s| s.status == "in_progress")).count();
+    assert!(during >= 3, "heard {during} times during a checkout of 5 s");
+    assert_eq!(s.statuses.iter().map(|(_, st)| st.annotations.len()).sum::<usize>(), 1);
+    assert_eq!(s.statuses.last().unwrap().1.status, "completed");
+    drop(s);
     std::fs::remove_dir_all(&root).ok();
 }
 

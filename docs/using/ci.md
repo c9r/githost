@@ -520,9 +520,8 @@ leaves there goes with the container when it ends. A re-run is another job, so a
   port. So a job can send out anything its workflow was given, its secrets included: give a workflow
   only what you'd trust everyone who can change it with. A pull request from a fork gets no secrets.
 - **Limits:** six hours for a job, or its `timeout-minutes`. A timeout or cancel sends SIGTERM to what
-  a step started, then SIGKILL after 2.5 s. A container that githost hears nothing from for 5 minutes
-  is stopped. While a step's command runs, the runner reports every 30 seconds; it doesn't during its
-  own `actions/checkout`, so one that takes longer than 5 minutes can be cut off.
+  a step started, then SIGKILL after 2.5 s. The runner reports at least once a minute, and a container
+  that githost hears nothing from for 5 minutes is stopped.
 
 **A runner on a machine of your own** runs many jobs side by side, so it puts each in a sandbox (macOS
 `sandbox-exec`, Linux `bwrap`). A job gets a fresh directory, removed afterwards, writes only there,

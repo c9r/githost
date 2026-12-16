@@ -70,6 +70,72 @@ pub struct Plan {
     pub strategy: Value,
 }
 
+/// The job's reports, one at a time. While the runner is busy with work of its own (a large checkout, a
+/// cache to unpack) and sends none, the last is sent again: githost stops a job it doesn't hear from.
+struct Reports {
+    gw: Arc<Gateway>,
+    cancel: Arc<AtomicBool>,
+    last: Arc<std::sync::Mutex<Last>>,
+}
+
+struct Last {
+    at: Instant,
+    /// What to say again; none before the first report, or once there's nothing more to say.
+    status: Option<JobStatus>,
+    over: bool,
+}
+
+impl Reports {
+    fn start(gw: Arc<Gateway>, every: Duration, cancel: Arc<AtomicBool>) -> Reports {
+        let r = Reports { gw, cancel, last: Arc::new(std::sync::Mutex::new(Last { at: Instant::now(), status: None, over: false })) };
+        let (gw, cancel, last) = (r.gw.clone(), r.cancel.clone(), r.last.clone());
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(every / 4);
+                let mut l = last.lock().unwrap_or_else(|e| e.into_inner());
+                if l.over {
+                    return;
+                }
+                // A step that's running reports for itself, with what it has to say.
+                if l.at.elapsed() < every * 2 {
+                    continue;
+                }
+                if let Some(s) = &l.status {
+                    if gw.job_status(s).is_ok_and(|r| r.cancel) {
+                        cancel.store(true, Ordering::Relaxed);
+                    }
+                }
+                l.at = Instant::now();
+            }
+        });
+        r
+    }
+
+    /// Since the last report.
+    fn quiet(&self) -> Duration {
+        self.last.lock().unwrap_or_else(|e| e.into_inner()).at.elapsed()
+    }
+
+    fn send(&self, s: &JobStatus) -> crate::gateway::Res<()> {
+        let mut l = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        l.over = s.status == "completed";
+        // What a report says once, it doesn't say again.
+        l.status = Some(JobStatus { annotations: Vec::new(), annotations_dropped: 0, outputs: None, ..s.clone() });
+        let r = self.gw.job_status(s);
+        l.at = Instant::now();
+        if r?.cancel {
+            self.cancel.store(true, Ordering::Relaxed);
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Reports {
+    fn drop(&mut self) {
+        self.last.lock().unwrap_or_else(|e| e.into_inner()).over = true;
+    }
+}
+
 struct GwSink {
     gw: Arc<Gateway>,
     job_id: u64,
@@ -97,7 +163,7 @@ struct Runner<'a> {
     log: JobLog<GwSink>,
     steps: Vec<StepStatus>,
     started_at: String,
-    last_report: Instant,
+    reports: Reports,
     cancel: Arc<AtomicBool>,
     root: PathBuf,
     workspace: PathBuf,
@@ -223,7 +289,7 @@ pub fn run(env: &RunEnv, plan: &Plan, job_id: u64, needs: Value, cancel: Arc<Ato
         log: JobLog::new(sink, masker),
         steps: Vec::new(),
         started_at: now(),
-        last_report: Instant::now(),
+        reports: Reports::start(env.gw.clone(), env.cfg.heartbeat, cancel.clone()),
         cancel,
         workspace: root.join("workspace"),
         tools: if own { PathBuf::from(exec::TOOL_CACHE) } else { root.join("toolcache") },
@@ -358,12 +424,8 @@ impl Runner<'_> {
             annotations_dropped: std::mem::take(&mut self.annotations_dropped),
             outputs: self.outputs.take(),
         };
-        match self.env.gw.job_status(&s) {
-            Ok(r) => {
-                if r.cancel {
-                    self.cancel.store(true, Ordering::Relaxed);
-                }
-            }
+        match self.reports.send(&s) {
+            Ok(()) => {}
             Err(e) => {
                 eprintln!("runner: job {}: {e}", self.job_id);
                 // Not delivered: they go with the next report.
@@ -372,11 +434,10 @@ impl Runner<'_> {
                 self.annotations_dropped += annotations_dropped;
             }
         }
-        self.last_report = Instant::now();
     }
 
     fn heartbeat(&mut self) {
-        if self.last_report.elapsed() >= self.env.cfg.heartbeat {
+        if self.reports.quiet() >= self.env.cfg.heartbeat {
             self.report("in_progress", None);
         }
     }
