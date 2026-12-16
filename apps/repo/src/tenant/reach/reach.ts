@@ -495,6 +495,13 @@ interface TeamNamedAnswer {
   readonly onTeam: boolean | null;
 }
 
+/** `GET /reach/repos/:repoId/grants`: a repository's direct grants as written, for its export. */
+interface GrantsAnswer {
+  readonly grants: readonly (GrantPut & { readonly accountId: number })[];
+  /** The last account's id when another page may follow (`after`), else null. */
+  readonly next: number | null;
+}
+
 /** `GET /reach/repos/:repoId/teams`: the teams granted a repository, and their roles. */
 interface RepoTeamsAnswer {
   readonly teams: readonly (Team & { readonly role: Role })[];
@@ -564,6 +571,7 @@ export type {
   TeamPut,
   Team,
   GrantPut,
+  GrantsAnswer,
   GrantChange,
   InvitationKind,
   InvitationAsk,
