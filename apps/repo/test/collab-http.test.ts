@@ -398,6 +398,7 @@ describe("cross-references over HTTP", () => {
       number: 7,
       title: "Wire it up",
       isPull: false,
+      sentence: "Wire it up as acme/self#1 says.",
     };
     const from = async (purpose: string): Promise<Record<string, string>> => ({
       Authorization:
