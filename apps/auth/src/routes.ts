@@ -517,10 +517,10 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "agents",
     method: "PUT",
     path: "/grant",
-    accepts: [principal, service(["api"], "admin")],
+    accepts: [principal, service(["mcp"], "agents"), service(["api"], "admin")],
     subrequests: 4,
     summary:
-      "Set the agent's grant, wider or narrower, on the version read (409 once it has changed): its person owner, or an owner of its organization (its Tenant, 1), on a full credential or their token with agents: write for it, which the old grant and the new both fit inside. Never the agent, a session's token or a connector. Within its creator's when that's an agent (its GET /grant, 1), and recorded under the caller's token (their Account, 1). Or S(api, admin), a site administrator's restore: set once while it has the restore's empty grant (409 after). The new version reaches its home Tenant (1) before this answers.",
+      "Set the agent's grant, wider or narrower, on the version read (409 once it has changed): its person owner, or an owner of its organization (its Tenant, 1), on a full credential or their token with agents: write for it, which the old grant and the new both fit inside. Or an agent above it in its chain (its Account, 1, unless it's the creator), or one of its organization's agents with agents: write (DeputyOps: its Tenant and Account, 2), on its full credential or a session's: narrowing freely, and widening only within what its own grant covers (403). Never the agent itself, a person's session token or a connector. Within its creator's when that's an agent (its GET /grant, 1), and recorded under the caller's token (their Account, 1). Or S(api, admin), a site administrator's restore: set once while it has the restore's empty grant (409 after). The new version reaches its home Tenant (1) before this answers.",
   },
   {
     aspect: "agents",

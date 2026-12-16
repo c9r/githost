@@ -385,7 +385,7 @@ class AccountDomain extends DurableObject<Env> {
       case "DELETE /session":
         return await SessionDomain.deleteSession(access);
       case "PUT /stop":
-        return await SessionDomain.putStop(access);
+        return await SessionDomain.putStop(access, request);
       case "DELETE /stop":
         return await SessionDomain.deleteStop(access);
       case "PUT /session/goal":

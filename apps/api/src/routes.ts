@@ -162,7 +162,7 @@ const ADMIN_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 4,
     summary:
-      "main's organization create (scripts/backup.ts's restore), {login | name, fullName?, bio?, baseRole?, owners?}: a person or a site administrator (403). After the caller: auth's site-admin (1); an administrator's owners on the directory's primary (≤1); auth's POST /service/accounts on the caller's seal (1), ownerless for an administrator who names no owner; the base role when it isn't the Tenant's own, PUT /reach/base on the owner's seal or PUT /reach/restore/base with S(api, admin) (≤1). 201 {login, id, type, baseRole, owners, invited}; 400 a bad login or body, 409 taken, 422 owners not people (or not the caller).",
+      "main's organization create (scripts/backup.ts's restore), {login | name, fullName?, bio?, baseRole?, owners?}: a person or a site administrator (403). After the caller: auth's site-admin (1); an administrator's owners on the directory's primary (≤1); auth's POST /service/accounts on the caller's seal (1), ownerless only for an administrator's `owners: []`; the base role when it isn't the Tenant's own, PUT /reach/base on the owner's seal or PUT /reach/restore/base with S(api, admin) (≤1). 201 {login, id, type, baseRole, owners, invited}; 400 a bad login or body, 409 taken, 422 owners not people (or not the caller).",
   },
   {
     aspect: "admin",
@@ -884,18 +884,18 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 2,
+    subrequests: CALLER_CALLS + 5,
     summary:
-      "The repository with the caller's permissions, 301 to /repositories/:id for an old name: rest getRepo (≤2).",
+      "The repository with the caller's permissions, 301 to /repositories/:id for an old name; a fork's parent and source as the caller reads them: rest getRepo (≤5).",
   },
   {
     aspect: "rest",
     method: "PATCH",
     path: "/api/v3/repos/:owner/:repo",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 4,
+    subrequests: CALLER_CALLS + 7,
     summary:
-      "{name?, description?, homepage?, private?, visibility?, default_branch?, has_issues?, has_projects?, has_wiki?, archived?, allow_merge_commit?, allow_squash_merge?, allow_rebase_merge?, allow_auto_merge?, delete_branch_on_merge?}: the Repo edits it on the caller's seal (members:admin; an existing default branch, a fork's visibility and the acceptance org's privacy are its), answered as GitHub's repository; another field 422: rest editRepo (≤4).",
+      "{name?, description?, homepage?, private?, visibility?, default_branch?, has_issues?, has_projects?, has_wiki?, archived?, allow_merge_commit?, allow_squash_merge?, allow_rebase_merge?, allow_auto_merge?, delete_branch_on_merge?}: the Repo edits it on the caller's seal (members:admin; an existing default branch, a fork's visibility and the acceptance org's privacy are its), answered as GitHub's repository (a fork's with its parent and source); another field 422: rest editRepo (≤7).",
   },
   {
     aspect: "rest",
@@ -911,9 +911,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repositories/:id",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 2,
+    subrequests: CALLER_CALLS + 5,
     summary:
-      "The repository by id (where a moved repository's 301 points), rest getRepoById (≤2).",
+      "The repository by id (where a moved repository's 301 points), a fork's parent and source as the caller reads them: rest getRepoById (≤5).",
   },
   {
     aspect: "rest",
@@ -1387,9 +1387,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/api/v3/repos/:owner/:repo/forks",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 5,
+    subrequests: CALLER_CALLS + 7,
     summary:
-      "{organization?, name?, default_branch_only?}: a fork under the caller or an org, made by repo's service on S(api, create) on the caller's seal: rest createFork (≤5). 202 with the repository; 422 a name taken, 403 another's account or over the limit, 404 a parent the caller can't read, 409 retry.",
+      "{organization?, name?, default_branch_only?}: a fork under the caller or an org, made by repo's service on S(api, create) on the caller's seal: rest createFork (≤7). 202 with the repository; 422 a name taken, 403 another's account or over the limit, 404 a parent the caller can't read, 409 retry.",
   },
   {
     aspect: "rest",

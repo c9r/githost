@@ -1404,6 +1404,8 @@ function collabHandler(calls: CollabCall[]): Handler {
       if (method === "GET")
         return {
           ...pull,
+          // Waiting on someone it names nowhere else, so their login comes from waitingOn alone.
+          waitingOn: { kind: "merger", accounts: [HUBBER] },
           autoMerge: null,
           queue: null,
           queueEntry: null,

@@ -82,31 +82,31 @@ export const FEATURES: readonly Section[] = [
         "program/issues",
       ],
       ["See what each agent did, and who it did it for", "using/agents"],
-      ["Keep plans, issues and decisions as files beside the code", "program"],
+      ["Keep plans and status as files beside the code", "program"],
       ["Find everything waiting on you in one inbox", "using/notifications"],
       ["Get a notification on your phone", "using/notifications"],
     ],
   ),
   section(
-    "Decide, and be heard",
+    "Answer, and be heard",
     "Answer an agent’s question with one tap, and the agent hears within seconds.",
     "law",
     {
       id: "decision",
-      alt: "A decision’s page: the question, its options and the one recommended",
+      alt: "An agent’s question: its options and the one it recommends",
     },
     [
       ["Answer an agent’s question with one tap", "program/decisions", "front"],
-      ["Decide from a Claude chat", "using/connect"],
+      ["Answer from a Claude chat", "using/connect"],
       [
         "Have your answer reach the agent while it’s working",
         "using/claude-code-plugin",
         "front",
       ],
-      ["Put an agent’s wrong guess right in a sentence", "", "soon"],
+      ["Put an agent’s wrong guess right in a sentence", "program/decisions"],
       ["Talk an idea through in any chat, and start from it", "", "soon"],
       [
-        "Find every decision later, with who made it and why",
+        "Find every answer later, with who gave it and why",
         "program/decisions",
       ],
       [
@@ -264,10 +264,7 @@ export const FEATURES: readonly Section[] = [
         "using/claude-code-plugin",
       ],
       ["Send events to your own services with webhooks", "using/notifications"],
-      [
-        "Clone it, and your plans, issues and decisions come too",
-        "using/repositories",
-      ],
+      ["Clone it, and your plans and status come too", "using/repositories"],
       [
         "Read all of githost’s code, and run it on your own computer",
         "selfhost",
