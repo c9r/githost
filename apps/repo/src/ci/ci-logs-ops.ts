@@ -291,15 +291,24 @@ function wholeCharacters(bytes: Uint8Array): number {
   return n;
 }
 
-/** A job's stored log, as its row says: its size, or 404 while there's none and 410 once expired. */
+/**
+ * A job's stored log, as its row says: its size and the job whose key holds it (itself, or the one a
+ * re-run carried it over from), or 404 while there's none and 410 once expired.
+ */
 function storedLog(
   context: Repo.Context,
   jobId: number,
   now: number,
-): { readonly size: number } {
+): { readonly size: number; readonly logJobId: number } {
   const row = context.sql
-    .exec<{ bytes: number | null; at: number | null; goneAt: number | null }>(
-      "SELECT log_bytes AS bytes, log_at AS at, log_gone_at AS goneAt FROM ci_checks WHERE check_id = ? AND kind = 'job'",
+    .exec<{
+      bytes: number | null;
+      at: number | null;
+      goneAt: number | null;
+      logJobId: number;
+    }>(
+      "SELECT log_bytes AS bytes, log_at AS at, log_gone_at AS goneAt, coalesce(log_of, check_id) AS logJobId " +
+        "FROM ci_checks WHERE check_id = ? AND kind = 'job'",
       jobId,
     )
     .toArray()[0];
@@ -318,7 +327,7 @@ function storedLog(
       type: "expired",
       message: "job " + String(jobId) + "'s log has expired",
     });
-  return { size: row.bytes };
+  return { size: row.bytes, logJobId: row.logJobId };
 }
 
 /**
@@ -330,8 +339,8 @@ async function downloadPlan(
   jobId: number,
   now: number,
 ): Promise<Ci.LogDownload> {
-  const { size } = storedLog(access.context, jobId, now);
-  const { grant, scope, key } = await logGrant(access.context, jobId, false);
+  const { size, logJobId } = storedLog(access.context, jobId, now);
+  const { grant, scope, key } = await logGrant(access.context, logJobId, false);
   return { grant, scope, key, size };
 }
 
@@ -347,7 +356,7 @@ async function readLog(
   now: number,
 ): Promise<Ci.LogPage> {
   const { context } = access;
-  const { size } = storedLog(context, jobId, now);
+  const { size, logJobId } = storedLog(context, jobId, now);
   if (from > size)
     throw new HttpError({
       status: 416,
@@ -356,7 +365,7 @@ async function readLog(
     });
   if (from === size) return { text: "", from, next: null, size };
   const length = Math.min(LOG_RANGE_BYTES, size - from);
-  const granted = await logGrant(context, jobId, false);
+  const granted = await logGrant(context, logJobId, false);
   const got = await context.ports.engine.logRange(
     { grant: granted.grant, scope: granted.scope },
     granted.key,
@@ -554,7 +563,7 @@ async function claimRunLogs(
   const token = crypto.randomUUID();
   CiLogsSql.takeMark(sql, runId, at, token, now);
   const jobs = stored.map((j) => ({
-    key: logKey(context.entity.repoId, j.jobId),
+    key: logKey(context.entity.repoId, j.logJobId),
     name: j.name,
     at: j.completedAt ?? j.logAt ?? now,
   }));

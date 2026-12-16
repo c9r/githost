@@ -345,7 +345,7 @@ const treeNear = {
     creatorId: ACCOUNTS.person,
     chain: [ACCOUNTS.person],
     ownerId: ACCOUNTS.person,
-    retiredAt: null,
+    retired: null,
     cascade: null,
     stopped: null,
     grant: {
@@ -379,7 +379,7 @@ const treeFar = {
     creatorId: ACCOUNTS.person,
     chain: [ACCOUNTS.person],
     ownerId: ACCOUNTS.person,
-    retiredAt: null,
+    retired: null,
     cascade: null,
     stopped: null,
   },

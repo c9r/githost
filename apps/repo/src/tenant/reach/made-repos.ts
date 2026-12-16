@@ -23,6 +23,23 @@ function withMade(
 }
 
 /**
+ * `agentId` just made a repository here (ReachOps.made): its limits take it in at once, not when auth
+ * next sends its grant, so it reaches what it made from the start. Nothing for an agent with no
+ * stored grant, or one that doesn't make repositories (withMade).
+ */
+function joined(sql: SqlStorage, agentId: number): void {
+  const given = ReachSql.selectGiven(sql, agentId);
+  if (given === undefined || given === null) return;
+  const grant = storedGrant(given);
+  if (grant === undefined || grant === null) return;
+  ReachSql.updateLimits(
+    sql,
+    agentId,
+    JSON.stringify(withMade(sql, agentId, grant)),
+  );
+}
+
+/**
  * `repoId` left this home, purged or moved to another account: the agents that made it reach it
  * no longer through what they made, only as their grants name it. At most one per agent of a chain.
  */
@@ -45,4 +62,4 @@ function left(context: Tenant.Context, repoId: number): void {
   if (narrowed) ReachAskersOps.changed(context);
 }
 
-export { left, withMade };
+export { joined, left, withMade };
