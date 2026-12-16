@@ -90,8 +90,10 @@ doesn't take or a merge that can't happen, `409` for a stale `sha` on merge, and
 invalid input. Readers may open issues and comment, as on GitHub; triage (labels, assignees,
 milestones, others' issues) needs the triage role or above.
 
-**Paging:** `?per_page=` (30, at most 100), and follow `Link: rel="next"`, which carries a cursor. There's
-no `last`, `first` or `prev`, and a `page` other than 1 is `422`.
+**Paging:** `?page=1&per_page=30` (`per_page` at most 100), with GitHub's `Link` header while
+there's more (`rel="next"`). Follow it, or count pages to at most 10,000 items in
+([lists](v3.md)); a number past that, or on a list without numbers (an issue's timeline, review
+threads), is a 422.
 
 **Who may do what** (today's grants; becomes `can()` actions): readers read, open issues and
 pull requests, comment, react, and edit or close their own; writers also triage (labels,
@@ -350,11 +352,13 @@ newest commits, `unstable` when a check that isn't required fails, else `clean`.
 
 #### `PATCH /api/v3/repos/:owner/:repo/pulls/:number`
 
-`{"title"?, "body"?, "state"?: "open"|"closed"}` (the author, or triage).
+`{"title"?, "body"?, "state"?: "open"|"closed", "base"?}`: the author or triage; for a new `base`,
+the author or someone with write access. `base` is a branch of this repository, and the pull request has to be open. `422` for
+a branch that doesn't exist, the head's own branch, one already at the head's commit, or one the head has
+another open pull request into.
 
-**Not in this route yet:** a new `base` is `422`, and `draft` is ignored. Change either with MCP's
-`update_pull_request` or on the pull request's page, and the draft state with GraphQL too, as on GitHub
-(`gh pr ready`). Marking one ready lets an auto-merge it was waiting for go ahead. Converting it to a
+**`draft` is ignored here,** as on GitHub: change it with GraphQL (`gh pr ready`), MCP's
+`update_pull_request`, or on the pull request's page. Marking one ready lets an auto-merge it was waiting for go ahead. Converting it to a
 draft turns auto-merge off and takes it out of the merge queue.
 
 **A new base** dismisses every approval: each was given to what the pull request changed on the old one,

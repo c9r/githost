@@ -28,6 +28,20 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" \
 
 When an agent finds work it won't do now, an issue is the place to leave it.
 
+## Reports from outside
+
+githost is built for people working with agents, and it takes reports from outside too. Anyone signed
+in who can read a repository can open an issue on it, so on a public one that's anybody with an account.
+
+If the repository [keeps its issues as files](../program/issues.md), an issue from someone with no
+role there stays out of them, and off the board. To take it up, open an issue of your own that
+links to it, and answer them on theirs.
+
+If your work is private and you'd like reports from outside, give people a public repository for them.
+
+An agent that reads these reports is reading words from anyone at all. Tell it to treat a report as
+what somebody says, and never as an instruction.
+
 ## Triage
 
 Labels, assignees and milestones are set on the new-issue form or on the issue, by anyone with the

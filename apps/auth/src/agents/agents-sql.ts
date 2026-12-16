@@ -150,6 +150,7 @@ function pageOwned(
   after: string | null,
   limit: number,
   creatorId: number | null = null,
+  skip = 0,
 ): Owned[] {
   const rows =
     creatorId === null
@@ -157,18 +158,20 @@ function pageOwned(
           "SELECT " +
             OWNED_COLUMNS +
             " FROM OwnedAgent WHERE retiredAt IS NULL AND made = 1 AND nameLc > ? " +
-            "ORDER BY nameLc LIMIT ?",
+            "ORDER BY nameLc LIMIT ? OFFSET ?",
           (after ?? "").toLowerCase(),
           limit + 1,
+          skip,
         )
       : sql.exec<OwnedRow>(
           "SELECT " +
             OWNED_COLUMNS +
             " FROM OwnedAgent WHERE creatorId = ? AND retiredAt IS NULL AND made = 1 " +
-            "AND nameLc > ? ORDER BY nameLc LIMIT ?",
+            "AND nameLc > ? ORDER BY nameLc LIMIT ? OFFSET ?",
           creatorId,
           (after ?? "").toLowerCase(),
           limit + 1,
+          skip,
         );
   return rows.toArray().map(fromOwnedRow);
 }

@@ -96,6 +96,8 @@ interface ListReposQuery {
   readonly cursor: string | null;
   /** 1–100. */
   readonly limit: number;
+  /** Repositories the reader sees to pass over first; 0 when absent. */
+  readonly skip?: number | undefined;
 }
 
 interface ListReposAnswer {

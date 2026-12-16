@@ -389,23 +389,26 @@ function listMembers(
   after: number,
   limit: number,
   role: Reach.MemberRole | null,
+  skip = 0,
 ): MemberRow[] {
   if (role !== null)
     return sql
       .exec<MemberRow>(
         "SELECT account_id AS accountId, role FROM members WHERE role = ? AND account_id > ? " +
-          "ORDER BY account_id LIMIT ?",
+          "ORDER BY account_id LIMIT ? OFFSET ?",
         role,
         after,
         limit,
+        skip,
       )
       .toArray();
   return sql
     .exec<MemberRow>(
       "SELECT account_id AS accountId, role FROM members WHERE account_id > ? " +
-        "ORDER BY account_id LIMIT ?",
+        "ORDER BY account_id LIMIT ? OFFSET ?",
       after,
       limit,
+      skip,
     )
     .toArray();
 }
@@ -697,14 +700,20 @@ function removeTeam(sql: SqlStorage, teamId: number): TeamRow | undefined {
     .toArray()[0];
 }
 
-function listTeams(sql: SqlStorage, after: number, limit: number): TeamRow[] {
+function listTeams(
+  sql: SqlStorage,
+  after: number,
+  limit: number,
+  skip = 0,
+): TeamRow[] {
   return sql
     .exec<TeamRow>(
       "SELECT " +
         TEAM_COLUMNS +
-        " FROM teams WHERE team_id > ? ORDER BY team_id LIMIT ?",
+        " FROM teams WHERE team_id > ? ORDER BY team_id LIMIT ? OFFSET ?",
       after,
       limit,
+      skip,
     )
     .toArray();
 }
@@ -754,14 +763,16 @@ function listTeamMembers(
   teamId: number,
   after: number,
   limit: number,
+  skip = 0,
 ): number[] {
   return sql
     .exec<{ readonly accountId: number }>(
       "SELECT account_id AS accountId FROM team_members WHERE team_id = ? AND account_id > ? " +
-        "ORDER BY account_id LIMIT ?",
+        "ORDER BY account_id LIMIT ? OFFSET ?",
       teamId,
       after,
       limit,
+      skip,
     )
     .toArray()
     .map((r) => r.accountId);
@@ -838,16 +849,18 @@ function repoTeams(
   repoId: number,
   after: number,
   limit: number,
+  skip = 0,
 ): (TeamRow & { readonly role: Reach.Role })[] {
   return sql
     .exec<TeamRow & { readonly role: Reach.Role }>(
       "SELECT t.team_id AS teamId, t.slug AS slug, t.name AS name, t.members AS members, " +
         "g.role AS role " +
         "FROM team_grants g JOIN teams t ON t.team_id = g.team_id " +
-        "WHERE g.repo_id = ? AND g.team_id > ? ORDER BY g.team_id LIMIT ?",
+        "WHERE g.repo_id = ? AND g.team_id > ? ORDER BY g.team_id LIMIT ? OFFSET ?",
       repoId,
       after,
       limit,
+      skip,
     )
     .toArray();
 }
@@ -862,6 +875,7 @@ function teamRepos(
   teamId: number,
   after: number,
   limit: number,
+  skip = 0,
 ): Reach.TeamRepo[] {
   return sql
     .exec<Reach.TeamRepo>(
@@ -869,10 +883,11 @@ function teamRepos(
         "r.description AS description, r.default_branch AS defaultBranch, " +
         "r.created_at AS createdAt, r.updated_at AS updatedAt, r.pushed_at AS pushedAt, " +
         "g.role AS role FROM team_grants g JOIN repos r ON r.repo_id = g.repo_id " +
-        "WHERE g.team_id = ? AND g.repo_id > ? ORDER BY g.repo_id LIMIT ?",
+        "WHERE g.team_id = ? AND g.repo_id > ? ORDER BY g.repo_id LIMIT ? OFFSET ?",
       teamId,
       after,
       limit,
+      skip,
     )
     .toArray();
 }
