@@ -139,6 +139,18 @@ Cloudflare limits how many calls (subrequests) one request may make. Production 
 
 To count the calls for real, run the system with `GITHOST_COUNT_SUBREQUESTS=1`. `tests/system/subrequests.ts` then compares every request with what its route declares.
 
+## Old and new code side by side
+
+A deploy doesn't replace everything at once, and nothing in githost may assume it does. Measured on Cloudflare (the runner project's `notebooks/reliability.md`):
+
+- **A call from outside reaches the new Worker code at once,** and so does a running container's call out.
+- **A Durable Object keeps its old code until it next goes idle,** 4 to 6 minutes for one woken by an alarm each minute. The deployments list says 100% throughout. Until then it calls, answers and queues as the old version.
+- **An object on the old code starts the old container image,** and **a running container keeps its image for its whole life.** An agent's container lives up to `AGENT_MAX_MINUTES`, a day by default. The git engine's lives until it has been idle two minutes.
+
+So **everything that crosses between our parts is read by the old version and the new one together:** seals, routes between Workers and Durable Objects, queued messages, saved state, and what a container sends githost and keeps in R2. A Worker's or object's format overlaps for at least the few minutes objects take to move. A container's protocol overlaps for a container's longest life. A format that's saved, such as an agent's memory, overlaps for as long as anything saved in it is kept.
+
+The way to change one is to change the readers first, so they take both the old shape and the new. The writers change in a later release, once nothing old can still be running. Each such format has a test that a message in its old shape is still read (`crates/githostd/tests/memory-v1/` is the agents' memory's).
+
 ## Running it, and finding your way
 
 `pnpm serve:system` runs all eight Workers on your machine, on Cloudflare's own runtime. The engine and the CI runner run as ordinary processes in place of their Containers.
