@@ -254,6 +254,15 @@ export class MalformedAnswer extends Error {}
 /** An empty band-1 packet: zero pack bytes, which git's demuxer takes as a keepalive. */
 const KEEPALIVE = new Uint8Array([0x30, 0x30, 0x30, 0x35, 0x01]);
 
+/** v2's packfile section header, as a pkt-line. */
+const PACKFILE = pkt("packfile\n");
+
+function endsWith(bytes: Uint8Array, tail: Uint8Array): boolean {
+  if (bytes.byteLength < tail.byteLength) return false;
+  const from = bytes.byteLength - tail.byteLength;
+  return tail.every((b, i) => bytes[from + i] === b);
+}
+
 /** How long git may hear nothing inside the packfile section before it's sent a keepalive. */
 export const KEEPALIVE_MS = 5_000;
 
@@ -338,6 +347,11 @@ export function renderFetch(
   let sectioned = false;
   // Whether the engine's own framed bytes have gone to git: past them, only its framing can say anything.
   let engined = false;
+  // Whether git has been told its pack is coming (v2's `packfile` header, v0's sideband after the
+  // last ACK or NAK): only then is an empty band-1 packet a keepalive, and not a protocol error. A
+  // round that ends at its NAK (no `done`, nothing common) never says so, and gets none.
+  let opened = false;
+  const keeping = (): boolean => opened && max > 0;
   /** The pack broke after it started: said on band 3, git prints why and stops. */
   const cutShort = (
     c: { enqueue(chunk: Uint8Array): void; close(): void },
@@ -363,7 +377,7 @@ export function renderFetch(
           if (pack) {
             let chunk: Uint8Array | null;
             try {
-              const got = await reads(() => answer.read(), max > 0);
+              const got = await reads(() => answer.read(), keeping());
               if (got === QUIET) return c.enqueue(KEEPALIVE);
               chunk = got;
             } catch (error) {
@@ -396,10 +410,7 @@ export function renderFetch(
           }
           let line: FetchLine | null;
           try {
-            const got = await lines(
-              () => answer.line(isFetchLine),
-              (sectioned || engined) && max > 0,
-            );
+            const got = await lines(() => answer.line(isFetchLine), keeping());
             if (got === QUIET) return c.enqueue(KEEPALIVE);
             line = got;
           } catch (error) {
@@ -439,8 +450,7 @@ export function renderFetch(
             // progress, is git's own keepalive (upload-pack's uploadpack.keepAlive): an empty band-1
             // packet, so a long count with nothing said isn't a response idle to every hop between.
             // Never before the section, where git reads pkt-lines and a band byte is an error.
-            const inPack = (sectioned || engined) && max > 0;
-            if (inPack && (!progress || line.progress === ""))
+            if (keeping() && (!progress || line.progress === ""))
               return c.enqueue(KEEPALIVE);
             if (progress && max > 0)
               return c.enqueue(sideband(encoder.encode(line.progress), max, 2));
@@ -457,12 +467,17 @@ export function renderFetch(
             c.enqueue(n.lines);
             if (!n.pack) return c.close();
             sectioned = true;
+            opened = true;
             return;
           }
           if ("engine" in line) {
             max = engineMax(line.engine.sideband);
             engined = true;
-            return c.enqueue(await answer.bytes(line.engine.bytes));
+            const bytes = await answer.bytes(line.engine.bytes);
+            // The engine's v2 lines end with the header when a pack follows; its v0 lines are
+            // followed by the pack itself, on a sideband, only when one does.
+            opened = call.v2 ? endsWith(bytes, PACKFILE) : max > 0;
+            return c.enqueue(bytes);
           }
           pack = true;
           expected = line.bytes ?? null;
