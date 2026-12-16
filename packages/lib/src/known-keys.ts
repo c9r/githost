@@ -123,7 +123,8 @@ const KNOWN_KEYS: readonly KnownKey[] = [
   },
   {
     service: "GitHub",
-    name: "GITHUB_PAT",
+    // What gh reads. No key's name starts with GITHUB_, as no secret's does.
+    name: "GH_TOKEN",
     allows:
       "read and push code, and work on issues, pull requests and releases",
     where: {

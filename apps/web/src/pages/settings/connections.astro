@@ -8,6 +8,7 @@ import * as ServiceClient from "@githost/auth/service-client";
 import type * as Service from "@githost/auth/service";
 import { HttpError } from "@githost/lib/http-error";
 import Button from "../../components/Button.astro";
+import CloneUrl from "../../components/CloneUrl.astro";
 import Confirm from "../../components/Confirm.astro";
 import Flash from "../../components/Flash.astro";
 import Icon from "../../components/Icon.astro";
@@ -51,6 +52,8 @@ try {
 const confirmId = Astro.url.searchParams.get("confirm") === "revoke" ? Astro.url.searchParams.get("id") : null;
 const confirming = confirmId === null ? undefined : list.find((c) => c.id === confirmId);
 const note = flash(Astro.url);
+/** githost's MCP server: the one address an app connects to, on this host (docs/using/connect.md). */
+const mcpUrl = `${Astro.url.origin}/mcp`;
 const hostOf = (u: string) => {
   try {
     return new URL(u).host;
@@ -69,6 +72,16 @@ const hostOf = (u: string) => {
   <div class="stack-lg">
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
 
+    <section aria-labelledby="add-h" class="set-sec">
+      <div class="set-head">
+        <h2 id="add-h">Connect an app</h2>
+      </div>
+      <div class="set-sheet stack-sm">
+        <p>In the app's settings, add a custom connector with this address. The app then sends you here to approve it. <a href="/docs/using/connect">How to connect Claude</a></p>
+        <CloneUrl id="mcp-url" url={mcpUrl} label="MCP server address" copyLabel="Copy the MCP server address" size="md" />
+      </div>
+    </section>
+
     <section aria-labelledby="conn-h" class="set-sec">
       <div class="set-head">
         <h2 id="conn-h">Connected apps</h2>
@@ -76,7 +89,7 @@ const hostOf = (u: string) => {
       </div>
       <div class="set-sheet">
         {list.length === 0 ? (
-          <p class="set-empty"><Icon name="link" /> Nothing is connected. An app asks to connect from its own settings, and you approve it here on githost.</p>
+          <p class="set-empty"><Icon name="link" /> Nothing is connected yet.</p>
         ) : (
           <ul class="set-rows" aria-labelledby="conn-h">
             {list.map((c) => (

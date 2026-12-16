@@ -215,6 +215,22 @@ void test("a drop changes the order across columns as little as it can", () => {
   ]);
 });
 
+void test("Move to top isn't offered to a card alone on the board, ranked or not", () => {
+  const alone = board({
+    todo: [card("x", "todo", null)],
+    done: [card("z", "done", null)],
+  });
+  assert.equal(place(alone, "x", { to: "top" }), undefined);
+  // A card done is counted with its own column: alone there too.
+  assert.equal(place(alone, "z", { to: "top" }), undefined);
+  // Beside one with no rank, in another open column, it has a top to go to.
+  const two = board({
+    todo: [card("x", "todo", null)],
+    doing: [card("y", "doing", null)],
+  });
+  assert.equal(place(two, "x", { to: "top" })?.rank, "1");
+});
+
 void test("Move to top goes above every open card, and another column keeps the rank", () => {
   assert.equal(place(one, "d1", { to: "top" })?.rank, "0");
   assert.equal(place(one, "t1", { to: "top" }), undefined);

@@ -1240,4 +1240,5 @@ mod carry_tests {
         assert_eq!(able(true, count).0, 200);
         assert_eq!(able(false, 1).0, 200, "only a carrying pull is capped");
     }
+
 }

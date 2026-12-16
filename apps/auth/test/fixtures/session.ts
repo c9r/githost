@@ -250,6 +250,19 @@ const sessionToken = {
   match: ["refused"],
 } satisfies Fixture<null, Session.Token>;
 
+const ends = {
+  name: "its owner's runner reads since when the agent shouldn't be running",
+  method: "GET",
+  route: "/session/ends",
+  path: "/session/ends",
+  account: "agent",
+  caller: { kind: "runner", runner: "r1", owner: "person" },
+  body: null,
+  status: 200,
+  answer: { revokedAt: null, retiredAt: null, stoppedAt: null, spentAt: null },
+  match: ["revokedAt", "retiredAt", "stoppedAt", "spentAt"],
+} satisfies Fixture<null, Session.Ends>;
+
 const usage = {
   name: "an agent reports a turn's usage",
   method: "POST",
@@ -473,6 +486,34 @@ const land = {
   match: ["state", "resumed"],
 } satisfies Fixture<Budget.LandBody, Budget.Landed>;
 
+/** The engine's question before a call to Claude; the world's agent has no limit. */
+const ask = {
+  name: "a call to Claude goes while anything is left of the budget",
+  method: "POST",
+  route: "/budget/ask",
+  path: "/budget/ask",
+  account: "agent",
+  caller: { kind: "service", iss: "auth", purpose: "budget", for: "person" },
+  body: null,
+  status: 200,
+  answer: { kind: "go", budgetId: ACCOUNTS.agent },
+  match: ["kind", "budgetId"],
+} satisfies Fixture<null, Budget.Asked>;
+
+const standing: Budget.Standing = {
+  budgetId: ACCOUNTS.agent,
+  state: {
+    budget: null,
+    spent: 0,
+    allotted: 0,
+    unpriced: [],
+    exhaustedAt: null,
+  },
+  spentAt: null,
+  used: { microUsd: 0, uncached: 0, cached: 0, output: 0 },
+  lowered: null,
+};
+
 const setPlan = {
   name: "an administrator sets a plan",
   method: "PUT",
@@ -595,6 +636,7 @@ const SESSION_FIXTURES = {
   wakeCheck,
   listed,
   sessionToken,
+  ends,
   usage,
   usageDays,
   transcriptCheck,
@@ -602,6 +644,7 @@ const SESSION_FIXTURES = {
   budgetView,
   allotShort,
   returned,
+  below,
   budgetSpare,
   setPlan,
   sessionById,

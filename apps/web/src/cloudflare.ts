@@ -60,7 +60,6 @@ export interface Env {
    * "on" where the Keys pages are served. Off in production until an agent has used a saved key on a
    * real service: a key saved before that would sit there doing nothing.
    */
-  readonly KEYS_PAGES: string;
 }
 
 // `cloudflare:workers` types its `env` as `Cloudflare.Env`, an interface the workers-types

@@ -575,6 +575,8 @@ const CALLS = {
       session: str1(params, "session"),
     });
   },
+  "GET /session/ends": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.getEnds(account(f, sent), refOf(f)),
   "POST /session/moved": (
     f: Fixture<Session.MovedBody, unknown>,
     sent: Sent[],
@@ -677,6 +679,7 @@ const CALLS = {
   "POST /budget/ask": (f: AnyFixture, sent: Sent[]) =>
     BudgetClient.ask(account(f, sent), refOf(f)),
   "POST /budget/below/ask": (
+    f: Fixture<Budget.BelowBody, Budget.BelowAnswer>,
     sent: Sent[],
   ) => BudgetClient.askBelow(account(f, sent), refOf(f), f.body),
   "POST /budget/below/spend": (

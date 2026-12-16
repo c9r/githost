@@ -467,6 +467,34 @@ function withLook(
   return doc.toString({ flowCollectionPadding: false, lineWidth: 0 });
 }
 
+/**
+ * GitHub's two words, as a board reads them where its schema doesn't list them: `open` is the first
+ * state that isn't the closed one, `closed` the closed one. Keyed lowercase. Anyone coming from
+ * GitHub writes them, and a column of their own would split one state in two.
+ */
+function aliasesOf(state: {
+  readonly values: readonly string[];
+  readonly closed: string | null;
+}): Readonly<Record<string, string>> {
+  const out: Record<string, string> = {};
+  const has = (w: string) => state.values.some((v) => v.toLowerCase() === w);
+  const first = state.values.find((v) => v !== state.closed);
+  if (!has("open") && first !== undefined) out["open"] = first;
+  if (!has("closed") && state.closed !== null) out["closed"] = state.closed;
+  return out;
+}
+
+/** The column a state value goes in: the value where the schema lists it, else its alias, else null. */
+function columnOf(
+  raw: string | null,
+  listed: readonly string[],
+  aliases: Readonly<Record<string, string>>,
+): string | null {
+  if (raw === null) return null;
+  if (listed.includes(raw)) return raw;
+  return aliases[raw.toLowerCase()] ?? null;
+}
+
 /** At most this many schema files below a project are read for their states (statesBelow). */
 const SCHEMAS_BELOW = 64;
 
@@ -507,7 +535,9 @@ function statesBelow(
 }
 
 export {
+  aliasesOf,
   chain,
+  columnOf,
   statesBelow,
   COLUMN_COLORS,
   withLook,

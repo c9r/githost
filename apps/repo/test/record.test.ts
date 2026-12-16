@@ -1440,6 +1440,44 @@ describe("record: the board, similar issues, and decision files", () => {
     expect(out.outside.map((o) => o.value)).toEqual(["waiting"]);
   });
 
+  it("GitHub's open and closed go in the first open column and the closed one, unless the schema lists them", async () => {
+    const answer = full(
+      A,
+      index(A, [
+        schemaFile,
+        card("issues/a.md", "Written for GitHub", { state: "open" }),
+        card("issues/b.md", "Shipped", { state: "Closed" }),
+        card("issues/c.md", "Ours", { state: "doing" }),
+      ]),
+    );
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(plain, scripted([answer], []));
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      return {
+        board: RecordOps.board(access, "", null, Date.UTC(2026, 11, 15)),
+        queried: RecordOps.board(access, "", null, Date.UTC(2026, 11, 15), {
+          q: "is:open",
+          me: undefined,
+        }),
+      };
+    });
+    const where = (b: typeof out.board) =>
+      b.columns.flatMap((c) => c.cards.map((k) => [k.path, c.value, k.state]));
+    expect(where(out.board)).toEqual([
+      ["issues/a.md", "todo", "open"],
+      ["issues/c.md", "doing", "doing"],
+      ["issues/b.md", "done", "Closed"],
+    ]);
+    expect(out.board.outside).toEqual([]);
+    expect(out.board.columns.every((c) => !c.unlisted)).toBe(true);
+    // A view's query reads them the same way: closed is closed.
+    expect(where(out.queried)).toEqual([
+      ["issues/a.md", "todo", "open"],
+      ["issues/c.md", "doing", "doing"],
+    ]);
+  });
+
   it("a column's look, limit and sums, and a card's start and number fields, from the schema", async () => {
     const fields: CodeRecordFile = {
       ...schemaFile,
