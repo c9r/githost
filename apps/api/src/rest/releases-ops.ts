@@ -77,7 +77,15 @@ async function getRelease(
   which: Releases.Which,
 ): Promise<Response> {
   const deps = await depsOf(call, READ_METER);
-  return json(await Releases.getRelease(deps, owner, name, which, wantsNotesHtml(call.request)));
+  return json(
+    await Releases.getRelease(
+      deps,
+      owner,
+      name,
+      which,
+      wantsNotesHtml(call.request),
+    ),
+  );
 }
 
 /** @route GET /api/v3/repos/:owner/:repo/releases/:release_id */
