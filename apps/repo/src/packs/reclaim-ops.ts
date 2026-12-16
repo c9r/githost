@@ -44,6 +44,7 @@ import {
 } from "./jobs.ts";
 import * as OrphansOps from "./orphans-ops.ts";
 import type * as Packs from "./packs.ts";
+import * as CoverSql from "./cover-sql.ts";
 import * as PacksSql from "./packs-sql.ts";
 import * as RemovalOps from "./removal-ops.ts";
 import * as SearchOps from "../search/search-ops.ts";
@@ -745,6 +746,10 @@ function swapRewrite(
     PacksSql.deletePack(sql, pick);
     PacksSql.insertGarbage(sql, value.key, "the rewrite kept nothing", now);
   }
+  // A cover built from the pick holds what its heads reach, and the output is the part of the pick
+  // something still reaches: the cover stands, built from the output. Dropping it instead built a
+  // whole-history pack again on the next clone after every reclaim.
+  CoverSql.replaceCoverPack(sql, pick, value.objects > 0 ? value.key : null);
   for (const x of [
     ...value.extras.map((p) => ({ ...p, hidden: false })),
     ...(kept === null ? [] : [{ ...kept, hidden: true }]),

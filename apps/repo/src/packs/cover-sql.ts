@@ -171,6 +171,23 @@ function endCover(
   sql.exec("DELETE FROM pack_cover_heads WHERE cover_id = ?", id);
 }
 
+/**
+ * A pack the covers that are building or ready were built from, replaced by `by` (a rewrite's output,
+ * which holds part of what it held), or by nothing (a rewrite that kept none of it).
+ */
+function replaceCoverPack(
+  sql: SqlStorage,
+  old: string,
+  by: string | null,
+): void {
+  sql.exec(
+    `UPDATE pack_covers SET packs = (SELECT json_group_array(k) FROM (SELECT CASE WHEN value = ? THEN ? ELSE value END AS k FROM json_each(pack_covers.packs) ORDER BY key) WHERE k IS NOT NULL) WHERE state IN ('running', 'reported', 'ready') AND EXISTS (SELECT 1 FROM json_each(pack_covers.packs) WHERE value = ?)`,
+    old,
+    by,
+    old,
+  );
+}
+
 /** Covers that ended, past the latest `keep`: their rows go, so the table stays small. */
 function pruneCovers(sql: SqlStorage, keep: number): void {
   sql.exec(
@@ -184,6 +201,7 @@ export {
   endCover,
   insertCover,
   pruneCovers,
+  replaceCoverPack,
   reportCover,
   selectCoverBuilding,
   selectCoverByJob,

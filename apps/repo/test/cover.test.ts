@@ -373,6 +373,41 @@ describe("a clone's cover", () => {
     });
   });
 
+  it("keeps a cover when a rewrite replaces a pack it was built from, built from the output", async () => {
+    await messy(959, []);
+    const jobId = await inRepo(959, (c) => CoverOps.ask(c, Date.now()));
+    if (jobId === undefined) throw new Error("no cover");
+    const key = await inRepo(
+      959,
+      (c) => CoverSql.selectCoverByJob(c.sql, jobId)?.key ?? "",
+    );
+    await finish(959, jobId, {
+      ok: true,
+      kind: "cover",
+      value: { key, objects: 25, bytes: 2500 },
+    });
+    await inRepo(959, (c) => {
+      const [old, gone] = CoverSql.selectCoverByJob(c.sql, jobId)?.packs ?? [];
+      if (old === undefined || gone === undefined) throw new Error("no packs");
+      // The rewrite's swap: one pack replaced by its output, another by nothing.
+      const out = "r959/1-rewritten.pack";
+      PacksSql.replaceInPlace(c.sql, old, {
+        key: out,
+        objects: 3,
+        bytes: 300,
+        deduplicated: 0,
+      });
+      CoverSql.replaceCoverPack(c.sql, old, out);
+      PacksSql.deletePack(c.sql, gone);
+      CoverSql.replaceCoverPack(c.sql, gone, null);
+      const live = PacksSql.select(c.sql);
+      expect(CoverOps.covered(c.sql, live, [MAIN], 4)?.cover.key).toBe(key);
+      const cover = CoverSql.selectCoverByJob(c.sql, jobId);
+      expect(cover?.state).toBe("ready");
+      expect(cover?.packs).toEqual([out]);
+    });
+  });
+
   it("repacks beside a cover, ready or being built, without the packs it was built from", async () => {
     for (const [repoId, ready] of [
       [957, false],
