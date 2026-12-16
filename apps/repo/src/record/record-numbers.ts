@@ -97,6 +97,16 @@ function projectOf(sql: SqlStorage, path: string): string {
   );
 }
 
+/** Issue file `path` as a numbered row; undefined when it isn't one (any more). */
+function numberedRow(
+  sql: SqlStorage,
+  path: string,
+): RecordSql.NumberedRow | undefined {
+  const project = RecordSql.selectFileRow(sql, "record_files", path)?.project;
+  const [by] = project === undefined ? [] : closedBy(sql, [project]);
+  return by === undefined ? undefined : RecordSql.selectNumbered(sql, by, path);
+}
+
 function rowAt(sql: SqlStorage, path: string): RecordSql.NumberedRow {
   const [by] = closedBy(sql, [projectOf(sql, path)]);
   return (
@@ -1104,6 +1114,8 @@ async function list(
 }
 
 export {
+  numberedRow,
+  issuesOf,
   askerOf,
   writerOf,
   editorOf,

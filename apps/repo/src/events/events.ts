@@ -97,6 +97,8 @@ type CollabEventType =
   | "issues.edited"
   | "issues.renamed"
   | "issues.closed"
+  // An issue file deleted (record-events.ts); `was` holds its last row, since nothing else does.
+  | "issues.deleted"
   | "issues.reopened"
   | "issues.labeled"
   | "issues.unlabeled"
