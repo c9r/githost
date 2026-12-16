@@ -82,14 +82,31 @@ function countOpen(sql: SqlStorage): number {
     .one().n;
 }
 
-/** A wake still waiting for the session: many deliveries wake a session once. */
-function selectOpenWake(sql: SqlStorage, session: string): string | undefined {
+/** A job of that kind for the session not yet answered: many ask for one, and it's done once. */
+function selectWaiting(
+  sql: SqlStorage,
+  session: string,
+  kind: RunnerQueue.JobSpec["kind"],
+): string | undefined {
   return sql
     .exec<{ readonly id: string }>(
-      "SELECT job_id AS id FROM jobs WHERE session = ? AND kind = 'wake' AND state != 'done' LIMIT 1",
+      "SELECT job_id AS id FROM jobs WHERE session = ? AND kind = ? AND state != 'done' LIMIT 1",
       session,
+      kind,
     )
     .toArray()[0]?.id;
+}
+
+/** The session's start, resume, renewal or wake, when no runner has ever taken it. */
+function selectUntaken(sql: SqlStorage, session: string): JobRow | undefined {
+  return sql
+    .exec<JobRow>(
+      "SELECT " +
+        COLUMNS +
+        " FROM jobs WHERE session = ? AND kind IN ('start', 'resume', 'fresh', 'wake') AND state = 'queued' ORDER BY seq LIMIT 1",
+      session,
+    )
+    .toArray()[0];
 }
 
 /** Whether a job for the session is queued or leased, not yet answered. */
@@ -143,8 +160,8 @@ function busy(sql: SqlStorage): number {
 }
 
 /**
- * The next job the runner may take at `now`: in seq order, one at a time per agent (a stop never
- * overtakes its agent's start), queued or with its lease lapsed; one needing room only if `room`.
+ * The next job the runner may take at `now`: stops and retires first, so nothing new starts ahead
+ * of one, then in seq order; one at a time per agent (a stop never overtakes its agent's start), queued or with its lease lapsed; one needing room only if `room`.
  */
 function selectNext(
   sql: SqlStorage,
@@ -159,7 +176,7 @@ function selectNext(
         "AND NOT EXISTS (SELECT 1 FROM jobs e WHERE e.agent_id = j.agent_id AND e.state != 'done' " +
         "AND e.seq < j.seq) AND (j.kind NOT IN (" +
         NEEDS_ROOM.map(() => "?").join(", ") +
-        ") OR ? > 0) ORDER BY j.seq LIMIT 1",
+        ") OR ? > 0) ORDER BY j.kind IN ('stop', 'retire') DESC, j.seq LIMIT 1",
       now,
       ...NEEDS_ROOM,
       room,
@@ -267,7 +284,8 @@ export {
   selectDead,
   selectJob,
   selectNext,
-  selectOpenWake,
+  selectWaiting,
+  selectUntaken,
   selectPrunedBefore,
   selectRecent,
   stored,

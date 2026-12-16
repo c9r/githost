@@ -57,7 +57,7 @@ properties:
     type: number
 ```
 
-`GET /api/repos/:repo/issues/schema` hands out the schema in force, default or file, with its text
+`GET /api/repos/:owner/:repo/issues/schema` hands out the schema in force, default or file, with its text
 and where to commit it to make it the project's own ([Issue schemas](../api/issues.md#issue-schemas-get-apireposrepoissuesschemaprojectpath)).
 A project without its own file uses its parent project's, up to the root's. A program that calls
 the keys something else names them at the top: `x-githost: {state: status, rank: priority}`.
@@ -78,9 +78,7 @@ whole program.
 
 **Reading it.** A project's board is a view of its issues at `/<owner>/<repo>/projects/<path>/board`,
 reached from the **Projects** tab and the project's page.
-Agents read the same board through the API, `GET /api/repos/:repo/board`
-([the board](../api/issues.md#get-apireposrepoboardprojectpathduedate)), and the MCP server's
-`board` tool ([MCP](../api/mcp.md)). All of them answer from an index githost keeps up to date
+Agents read the same board with the MCP server's `board` tool ([MCP](../api/mcp.md)). Both answer from an index githost keeps up to date
 as you push, so they cost the same however many issues there are.
 
 **Writing it.** An issue changes the way any file does, and every change is a commit credited to
@@ -112,9 +110,9 @@ assignees: [design-director]
 labels: [ui, dogfood]
 ---
 
-# Boards have an API but no page
+# Boards have a tool but no page
 
-`GET /api/repos/:repo/board` groups a repository's issue files into columns, but nothing in the
+The board groups a repository's issue files into columns, but nothing in the
 UI shows it, so a person can only see the program's issues by reading files. The project pages
 are the natural home: a board for the project, rolled up from the projects below it.
 
