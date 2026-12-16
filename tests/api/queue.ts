@@ -5,6 +5,7 @@
 // a failing group leaves and the one behind it is rebuilt without it and lands. Run by
 // tests/api/run.ts in the collab part, on a repository of its own.
 import { writeFileSync } from "node:fs";
+import { Octokit } from "@octokit/rest";
 import { join } from "node:path";
 import { must, type Helpers, type Principal, type Resp } from "./types.ts";
 
@@ -39,7 +40,10 @@ interface Queue {
   entries: QueueEntry[];
 }
 interface Protection {
-  merge_queue?: { merge_method: string };
+  merge_queue?: {
+    merge_method: string;
+    check_response_timeout_minutes?: number;
+  };
 }
 interface Rule {
   type: string;
@@ -275,6 +279,160 @@ export async function mergeQueue(t: Helpers) {
         404,
         "an unknown ruleset",
       );
+    },
+  );
+
+  await check(
+    "rulesets: a GitHub script creates, updates and deletes one through Octokit, over the branch's own rule",
+    async () => {
+      const kit = (token: string) =>
+        new Octokit({
+          baseUrl: `${t.BASE}/api/v3`,
+          auth: token,
+          log: { debug() {}, info() {}, warn() {}, error() {} },
+        });
+      const admin = kit(t.TOKEN);
+      const queue = {
+        type: "merge_queue" as const,
+        parameters: {
+          // main's queue as the steps below need it, with a timeout of its own.
+          check_response_timeout_minutes: 45,
+          grouping_strategy: "ALLGREEN" as const,
+          max_entries_to_build: 5,
+          max_entries_to_merge: 5,
+          merge_method: "MERGE" as const,
+          min_entries_to_merge: 1,
+          min_entries_to_merge_wait_minutes: 0,
+        },
+      };
+      const repo = { owner: "acceptance", repo: R };
+      // A writer isn't an admin: refused, and nothing is made.
+      const refused = await kit(bob.token)
+        .rest.repos.createRepoRuleset({
+          ...repo,
+          name: "release",
+          enforcement: "active",
+          conditions: { ref_name: { include: ["release/*"], exclude: [] } },
+          rules: [{ type: "deletion" }],
+        })
+        .then(
+          () => 0,
+          (e: { status: number }) => e.status,
+        );
+      eq(refused, 403, "a writer creates no ruleset");
+
+      // As a workflow sets up a queue: on the default branch, protected already, it adds the rule.
+      const made = await admin.rest.repos.createRepoRuleset({
+        ...repo,
+        name: "queue",
+        enforcement: "active",
+        conditions: { ref_name: { include: ["~DEFAULT_BRANCH"], exclude: [] } },
+        rules: [queue],
+      });
+      eq(made.status, 201, "created");
+      eq(
+        [
+          made.data.conditions?.ref_name?.include,
+          made.data.rules?.some((r) => r.type === "required_status_checks"),
+          made.data.rules?.find((r) => r.type === "merge_queue")?.parameters,
+        ],
+        [["refs/heads/main"], true, queue.parameters],
+        "main's rule kept its required check and took the queue",
+      );
+      const classic = await ok<Protection>(
+        "GET",
+        api("/branches/main/protection"),
+        { auth: bearer(bob) },
+      );
+      eq(
+        classic.merge_queue?.check_response_timeout_minutes,
+        45,
+        "one rule, two views: classic protection reads the ruleset's queue",
+      );
+
+      // A ruleset of its own, then moved, then deleted.
+      const rel = await admin.rest.repos.createRepoRuleset({
+        ...repo,
+        name: "release",
+        target: "branch",
+        enforcement: "active",
+        bypass_actors: [
+          { actor_id: 5, actor_type: "RepositoryRole", bypass_mode: "always" },
+        ],
+        conditions: {
+          ref_name: { include: ["refs/heads/release/*"], exclude: [] },
+        },
+        rules: [
+          { type: "deletion" },
+          { type: "non_fast_forward" },
+          {
+            type: "pull_request",
+            parameters: {
+              required_approving_review_count: 2,
+              dismiss_stale_reviews_on_push: true,
+              require_code_owner_review: false,
+              require_last_push_approval: false,
+              required_review_thread_resolution: true,
+            },
+          },
+        ],
+      });
+      const id = rel.data.id;
+      const got = await admin.rest.repos.getRepoRuleset({
+        ...repo,
+        ruleset_id: id,
+      });
+      eq(
+        [
+          got.data.rules?.map((r) => r.type).sort(),
+          got.data.bypass_actors?.map((a) => a.actor_type),
+        ],
+        [["deletion", "non_fast_forward", "pull_request"], ["RepositoryRole"]],
+        "read back as written, admins bypassing",
+      );
+      const moved = await admin.rest.repos.updateRepoRuleset({
+        ...repo,
+        ruleset_id: id,
+        conditions: {
+          ref_name: { include: ["refs/heads/rel/*"], exclude: [] },
+        },
+        rules: [{ type: "deletion" }],
+      });
+      eq(
+        [
+          moved.data.conditions?.ref_name?.include,
+          moved.data.rules?.map((r) => r.type),
+        ],
+        [["refs/heads/rel/*"], ["deletion"]],
+        "moved, its rules replaced whole",
+      );
+      const names = async () =>
+        (await admin.rest.repos.getRepoRulesets(repo)).data.map((r) => r.name);
+      eq(
+        (await names()).includes("release/*"),
+        false,
+        "the old pattern is unprotected",
+      );
+      await admin.rest.repos.deleteRepoRuleset({
+        ...repo,
+        ruleset_id: moved.data.id,
+      });
+      eq((await names()).includes("rel/*"), false, "deleted");
+
+      // What isn't kept here is refused by name, never answered with less.
+      const bad = await admin.rest.repos
+        .createRepoRuleset({
+          ...repo,
+          name: "two",
+          enforcement: "evaluate",
+          conditions: { ref_name: { include: ["a", "b"], exclude: [] } },
+          rules: [],
+        })
+        .then(
+          () => 0,
+          (e: { status: number }) => e.status,
+        );
+      eq(bad, 422, "evaluate mode and two patterns");
     },
   );
 

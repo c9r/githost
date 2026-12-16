@@ -40,8 +40,8 @@ const MAX_CONTEXT = 100;
 /** A `checks[].context`'s most characters, as main's. */
 const MAX_CHECK_CONTEXT = 255;
 
-/** `required_status_checks`: `contexts`, and `checks` with an app id each. */
-function checksOf(b: Body): Protection.RequiredChecks | null {
+/** `required_status_checks`: `contexts`, and `checks` with an app id each (rulesets read it too). */
+export function checksOf(b: Body): Protection.RequiredChecks | null {
   const c = record(b, "required_status_checks");
   if (c === undefined) return null;
   const contexts = texts(c, "contexts") ?? [];
@@ -125,7 +125,7 @@ function reviewsOf(b: Body): {
 }
 
 /** `merge_queue` (ours), with a ruleset's merge_queue parameter names: all seven required, as a ruleset's. */
-function queueOf(b: Body): Protection.QueueConfig | null {
+export function queueOf(b: Body): Protection.QueueConfig | null {
   const q = record(b, "merge_queue");
   if (q === undefined) return null;
   const required = <T>(key: string, v: T | undefined): T => {

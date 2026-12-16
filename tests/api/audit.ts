@@ -319,6 +319,11 @@ export const CEILINGS: Record<string, number> = {
   // Rulesets (pulls/protection.ts): authorize and one Repo DO read.
   "GET {v3}/rulesets": 4,
   "GET {v3}/rulesets/{n}": 4,
+  // Ruleset writes (rest/branches.ts): authorize, the rules, the default branch (when asked),
+  // the old pattern's removal (when it moves), the write.
+  "POST {v3}/rulesets": 6,
+  "PUT {v3}/rulesets/{n}": 7,
+  "DELETE {v3}/rulesets/{n}": 5,
 };
 export const QUEUE_CEILINGS: Record<string, number> = {
   // pull_request opened/reopened/synchronize: mergeability, size, code owners and paths in one
@@ -453,6 +458,9 @@ export const ROUTES = [
   "DELETE /pulls/{n}/reviews/{n}",
   "GET /rulesets",
   "GET /rulesets/{n}",
+  "POST /rulesets",
+  "PUT /rulesets/{n}",
+  "DELETE /rulesets/{n}",
   "POST /pulls/{n}/suggestions",
   "GET /pulls/{n}/threads",
   "GET /pulls/{n}/threads/{n}",
