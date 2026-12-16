@@ -220,7 +220,8 @@ fn view_for(cfg: &Cfg, repo: &str, action: &str, o: &Value, packs: &[String], la
     if lazy.is_empty() {
         return View::of(cfg, repo, packs);
     }
-    let all = || View::of(cfg, repo, &[packs, lazy].concat());
+    // `lazy` is a subset of `packs` (EngineDomain refuses one that isn't): `packs` is every pack.
+    let all = || View::of(cfg, repo, packs);
     let prefixes = action == "markdown" && o.get("shas").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
     if whole || prefixes {
         return all();
