@@ -1285,6 +1285,30 @@ describe("usage notices", () => {
     expect(await noticesQueued()).toEqual([]);
   });
 
+  it("lets a push that only deletes through past the storage limit, and no other", async () => {
+    await ok(t(), "POST", "/usage/settle", repoSvc("usage"), {
+      repoId: REPOS.personRepo,
+      id: "push:full",
+      bytes: 1_200_000_000,
+    });
+    const reserve = (more: Record<string, unknown>): Promise<Response> =>
+      call(t(), "POST", "/usage/reserve", repoSvc("admit"), {
+        repoId: REPOS.personRepo,
+        bytes: 0,
+        use: "push",
+        ...more,
+      });
+    const refused = await reserve({});
+    expect(refused.status).toBe(403);
+    await refused.text();
+    const deletes = await reserve({ deletes: true });
+    expect(deletes.status).toBe(200);
+    await deletes.text();
+    const wrong = await reserve({ deletes: "yes" });
+    expect(wrong.status).toBe(400);
+    await wrong.text();
+  });
+
   it("tells auth when stored bytes cross 80% of the plan", async () => {
     await ok(t(), "POST", "/usage/settle", repoSvc("usage"), {
       repoId: REPOS.personRepo,

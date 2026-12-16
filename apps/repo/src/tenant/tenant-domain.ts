@@ -364,9 +364,11 @@ function invitationOf(body: Json): InvitationAsk {
 
 function reserveOf(body: Json): Usage.ReserveBody {
   if (!isInt(body.repoId) || !isInt(body.bytes) || !isUse(body.use))
-    return contract("reserve takes {repoId, bytes, use, repo?}");
+    return contract("reserve takes {repoId, bytes, use, repo?, deletes?}");
   if (body.repo !== undefined && typeof body.repo !== "boolean")
     return contract("repo must be a boolean");
+  if (body.deletes !== undefined && typeof body.deletes !== "boolean")
+    return contract("deletes must be a boolean");
   if (body.creator !== undefined && !isInt(body.creator))
     return contract("creator must be an id");
   return {
@@ -374,6 +376,7 @@ function reserveOf(body: Json): Usage.ReserveBody {
     bytes: body.bytes,
     use: body.use,
     repo: body.repo,
+    deletes: body.deletes,
     creator: body.creator,
     agent: body.agent === undefined ? undefined : makingAgentOf(body.agent),
   };
