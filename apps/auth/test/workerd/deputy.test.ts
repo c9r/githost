@@ -5,6 +5,7 @@
 // start or steer B, or retire it; B, without agents: write, does nothing to A; A stops B, recorded
 // with who and why. A grant it narrows freely, and widens only within its own.
 import { env, runInDurableObject } from "cloudflare:test";
+import * as AuditSql from "@githost/lib/audit-sql";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import { AccountDomain } from "../../src/account/account-domain.ts";
@@ -335,6 +336,42 @@ describe("an organization's agent with agents: write", () => {
         })
       ).status,
     ).toBe(403);
+    // D's log says who widened it: A, not D nor the person.
+    const entries = await runInDurableObject(stub(d.id), (_instance, state) =>
+      AuditSql.selectAfter(state.storage.sql, 0, 50).map((r) => r.entry),
+    );
+    expect(
+      entries.filter((e) => e.what === "grant").map((e) => e.by?.id),
+    ).toEqual([a.id, a.id]);
+    // An end its person set stays: A brings it sooner, and can't put it off or lift it.
+    const person = await principalSeal("person", "session");
+    const hour = Date.now() + 3_600_000;
+    expect(
+      (
+        await send(d.id, person, "PUT", "/grant", {
+          version: 1,
+          grant: { ...C_GRANT, expiresAt: hour },
+        })
+      ).status,
+    ).toBe(200);
+    for (const expiresAt of [null, hour + 60_000]) {
+      const lifted = await send(d.id, seal, "PUT", "/grant", {
+        version: 2,
+        grant: { ...C_GRANT, expiresAt },
+      });
+      expect([lifted.status, field(lifted.body, "type")]).toEqual([
+        403,
+        "end-kept",
+      ]);
+    }
+    expect(
+      (
+        await send(d.id, seal, "PUT", "/grant", {
+          version: 2,
+          grant: { ...C_GRANT, expiresAt: hour - 60_000 },
+        })
+      ).status,
+    ).toBe(200);
     // And D does nothing to the grant of the one above it.
     expect(
       (

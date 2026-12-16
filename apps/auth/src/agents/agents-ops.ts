@@ -501,6 +501,8 @@ async function setGrantAsAgent(
           String(version) +
           "): read it again",
       );
+    // An end stays or comes sooner: a person put it off or lifts it, signed in, never an agent.
+    requireEndKept(held.grant, body.grant);
     const covers = coverOf(context, held.grant);
     if (!isWithinGrant(covers, body.grant) && !isWithinGrant(bound, body.grant))
       throw forbidden(
