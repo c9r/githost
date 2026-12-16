@@ -285,7 +285,10 @@ describe("a clone's cover", () => {
     await messy(951, started);
     // No base: one is asked for, a whole history's work, so this clone has the engine build its pack.
     const first = lineReader(await fetchPlan(951, cloneHead(951), true));
-    expect(Object.keys((await first()) as object)).toEqual(["engine", "affinity"]);
+    expect(Object.keys((await first()) as object)).toEqual([
+      "engine",
+      "affinity",
+    ]);
     const base = await inRepo(951, (c) =>
       CoverSql.selectCoverBuilding(c.sql, "base"),
     );
