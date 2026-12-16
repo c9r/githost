@@ -2553,10 +2553,10 @@ export const area: Area = {
       main: "apps/gateway/src/runners/runner-queue-sql.ts:382",
       check:
         "A runner's queue holds at most MAX_OPEN_JOBS (1000) open jobs and MAX_LIVE_SESSIONS (200) live sessions; one live session per agent per runner (busy).",
-      system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:47",
-      anchor: "if (JobsSql.countOpen(sql) >= JobsSql.MAX_OPEN_JOBS)",
-      status: "same",
-      how: "",
+      system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:50",
+      anchor: "if (!ends && JobsSql.countOpen(sql) >= JobsSql.MAX_OPEN_JOBS)",
+      status: "different",
+      how: "A stop or retire is never refused for a full queue, so a full one can't keep an agent running.",
       owner: "plat-retire",
     },
     {
@@ -2757,7 +2757,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/accounts/account.ts:4580",
       check: "Reach answers 404 for a revoked or retired agent or a non-agent.",
-      system: "apps/auth/src/session/session-ops.ts:1138",
+      system: "apps/auth/src/session/session-ops.ts:1165",
       anchor: "const viewer = AccountOps.principalOf(access);",
       status: "same",
       how: "",
