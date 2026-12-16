@@ -84,6 +84,26 @@ function selectEventsAfter(
     .map(fromEventRow);
 }
 
+/**
+ * Delete events from before `cutoff`, oldest first, at most `limit`: how many went. The newest stays
+ * whatever its age, since its seq says where a restore's numbering goes on from.
+ */
+function pruneEvents(sql: SqlStorage, cutoff: number, limit: number): number {
+  return sql
+    .exec(
+      "DELETE FROM repo_events WHERE seq IN (SELECT seq FROM repo_events WHERE seq < " +
+        "(SELECT MAX(seq) FROM repo_events) ORDER BY seq LIMIT ?) AND at < ? RETURNING seq",
+      limit,
+      cutoff,
+    )
+    .toArray().length;
+}
+
+/** Whether the log holds anything a prune will take in time. */
+function anyToPrune(sql: SqlStorage): boolean {
+  return sql.exec("SELECT 1 FROM repo_events LIMIT 2").toArray().length === 2;
+}
+
 /** The newest seq, or 0. */
 function selectLastSeq(sql: SqlStorage): number {
   return (
@@ -105,4 +125,6 @@ export {
   appendEvent as append,
   selectEventsAfter as selectAfter,
   selectLastSeq as lastSeq,
+  pruneEvents as prune,
+  anyToPrune,
 };

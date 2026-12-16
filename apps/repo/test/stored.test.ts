@@ -95,6 +95,7 @@ async function repo(failures = 0): Promise<{
       logins: async () => new Map(),
       move: async () => "moved" as const,
       ended: async () => new Set<number>(),
+      siteAdmins: () => Promise.resolve({ owner: null, ids: [] }),
       takenNames: async () => new Set<string>(),
       ids: async () => new Map<string, number>(),
       rename: () => Promise.resolve("renamed" as const),

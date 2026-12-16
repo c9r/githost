@@ -229,6 +229,20 @@ function directoryPort(env: Env): Directory.Port {
         ids,
       };
     },
+    async siteAdmins(ownerId) {
+      const [owners, admins] = await DirectoryRead.batch(
+        DirectoryRead.reads(env.directory),
+        [
+          DirectoryRead.accountsByIdsQuery([ownerId]),
+          DirectoryRead.siteAdminsBetweenQuery(
+            "",
+            null,
+            DirectoryRead.MAX_LOOKUP,
+          ),
+        ],
+      );
+      return { owner: owners[0]?.login ?? null, ids: admins.map((a) => a.id) };
+    },
     async takenNames(ownerIds, names) {
       if (ownerIds.length === 0 || names.length === 0) return new Set();
       const rows = await env.directory

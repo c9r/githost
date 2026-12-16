@@ -188,6 +188,7 @@ function fakes(
           calls.push(`ended ${ids.join(",")}`);
           return new Set(ids.filter((id) => ended.has(id)));
         },
+        siteAdmins: () => Promise.resolve({ owner: null, ids: [] }),
         takenNames: async () => new Set<string>(),
         ids: async () => new Map<string, number>(),
         rename: () => Promise.resolve("renamed" as const),

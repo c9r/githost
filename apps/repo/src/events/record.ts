@@ -7,6 +7,7 @@ import * as CiDispatchOps from "../ci/ci-dispatch-ops.ts";
 import * as NotifyRecord from "../notify/notify-record.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
+import * as RetentionOps from "../retention/retention-ops.ts";
 import * as WebhooksOps from "../webhooks/webhooks-ops.ts";
 import * as EventsSql from "./events-sql.ts";
 import type * as Events from "./events.ts";
@@ -31,6 +32,7 @@ function recordEvent(
   CiDispatchOps.record(context, repo.repoId, { ...event, seq }, now);
   // Webhooks: a fan-out queued when an active hook subscribes to what it is on GitHub.
   WebhooksOps.recorded(context, seq, event, now);
+  RetentionOps.written(context, now);
   return seq;
 }
 

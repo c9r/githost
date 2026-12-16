@@ -25,6 +25,7 @@ import * as ExportActor from "../export/export-actor.ts";
 import * as ImportsActor from "../imports/imports-actor.ts";
 import * as WebhooksActor from "../webhooks/webhooks-actor.ts";
 import * as PushHooksActor from "../pushhooks/pushhooks-actor.ts";
+import * as RetentionActor from "../retention/retention-actor.ts";
 import type * as Forks from "../forks/forks.ts";
 import { MAX_LENT_PACKS, MAX_REFS_PAGE } from "../forks/forks.ts";
 import { ownerOf } from "../network/network.ts";
@@ -55,7 +56,8 @@ type RepoDomainMessage =
   | ImportsActor.Message
   | WebhooksActor.Message
   | PushHooksActor.Message
-  | ExportActor.Message;
+  | ExportActor.Message
+  | RetentionActor.Message;
 
 async function receiveRepoDomainMessage(
   access: Queue.ReceiveAccess<Repo.Context>,
@@ -115,6 +117,8 @@ async function receiveRepoDomainMessage(
       return PushHooksActor.receive(access, message as PushHooksActor.Message);
     case "export":
       return ExportActor.receive(access, message as ExportActor.Message);
+    case "retention":
+      return RetentionActor.receive(access, message as RetentionActor.Message);
     case "provenance":
       return ProvenanceActor.receive(
         access,
@@ -148,6 +152,7 @@ const repoDomainPolicies: Queue.Policies<RepoDomainMessage> = {
   ...WebhooksActor.policies,
   ...PushHooksActor.policies,
   ...ExportActor.policies,
+  ...RetentionActor.policies,
 };
 
 const contract = (message: string): never => {

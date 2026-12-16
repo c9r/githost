@@ -58,6 +58,7 @@ import * as MergeSql from "../merge/merge-sql.ts";
 import * as MergeQueueSql from "../merge-queue/merge-queue-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RefsDomain from "../refs/refs-domain.ts";
+import * as RetentionSql from "../retention/retention-sql.ts";
 import * as StoredSql from "../stored/stored-sql.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import * as PushHooksSql from "../pushhooks/pushhooks-sql.ts";
@@ -119,6 +120,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...SearchSql.migrations,
   ...WebhooksSql.migrations,
   ...PushHooksSql.migrations,
+  ...RetentionSql.migrations,
 ];
 
 /** A contributing aspect's routes: the rest of the path after its segment. */
