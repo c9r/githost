@@ -1,8 +1,7 @@
 // CI dispatch: a recorded push becomes one pending dispatch, and ci/dispatch admits it at the payer's
 // Tenant and hands it to the Runner, a few a step, backing off while no runner takes it.
-import type * as Repo from "../src/repo/repo.ts";
-import * as ActsSql from "../src/acts/acts-sql.ts";
-import { actBy, actOf, byOf } from "./fixtures/acts.ts";
+import type { CodeAction, Granted } from "@githost/engine/contract";
+import type { Answer as EngineAnswer } from "../src/repo/engine-port.ts";
 import { runInDurableObject } from "cloudflare:test";
 import { unusedForks } from "./fixtures/forks-port.ts";
 import { env } from "cloudflare:workers";
@@ -949,6 +948,8 @@ describe("ci/dispatch", () => {
     const loans: unknown[] = [];
     const read: { action: string; keys: readonly string[] }[] = [];
     let lent = true;
+    /** Commits this repository's own packs hold, as the engine's `commits` answers over them. */
+    const held = new Set([A]);
     const number = await runInDurableObject(
       w.stub,
       (instance: RepoDomain, state: DurableObjectState) => {
@@ -985,8 +986,34 @@ describe("ci/dispatch", () => {
           },
           engine: {
             ...real.engine,
-            code: (granted, action, params) => {
+            code<T>(
+              granted: Granted,
+              action: CodeAction,
+              params: Readonly<Record<string, unknown>>,
+            ): Promise<EngineAnswer<T>> {
               read.push({ action, keys: granted.scope.keys });
+              const own =
+                granted.scope.keys.length === 1 &&
+                granted.scope.keys[0] === OWN_PACK;
+              const oids = params.oids;
+              const answer =
+                action === "commits" && own && Array.isArray(oids)
+                  ? {
+                      ok: true,
+                      value: oids.map((o: unknown) =>
+                        typeof o === "string" && held.has(o)
+                          ? { oid: o }
+                          : null,
+                      ),
+                    }
+                  : action === "workflows" && own && !held.has(B)
+                    ? { ok: false, status: 404, message: "no such commit" }
+                    : undefined;
+              // As the real port reads it: the engine's JSON, as the caller's T.
+              if (answer !== undefined)
+                return new Response(JSON.stringify(answer)).json<
+                  EngineAnswer<T>
+                >();
               return real.engine.code(granted, action, params);
             },
           },
@@ -1112,6 +1139,11 @@ describe("ci/dispatch", () => {
     const other = "e".repeat(40);
     expect(await fetched(dispatch, [B, other])).toMatchObject(own);
     expect(await fetched(dispatch, [other])).toMatchObject(own);
+    // A branch's tip that moved since the run listed the refs: this repository still holds it.
+    const moved = "d".repeat(40);
+    held.add(moved);
+    expect(await fetched(dispatch, [B, A, moved])).toMatchObject(borrowed);
+    expect(await fetched(dispatch, [B, moved, other])).toMatchObject(own);
 
     // Its job's token too (the real actions/checkout), while the job runs.
     const run = await registerAs(w, id, JOBS);
@@ -1147,11 +1179,23 @@ describe("ci/dispatch", () => {
     });
     expect(await fetched(owner, [B])).toMatchObject(own);
 
-    // Once its author can't read the fork, git says so.
+    // Once its author can't read the fork, git says so, and the runner's read does.
     lent = false;
-    expect(await fetched(dispatch, [B])).toEqual({
-      error: "head: the pull's author can't read the head repository",
-    });
+    const reason = "head: the pull's author can't read the head repository";
+    expect(await fetched(dispatch, [B])).toEqual({ error: reason });
+    const workflows = () =>
+      w.stub.fetch("https://repo/ci/dispatches/" + id + "/workflows", {
+        headers: { authorization: "Bearer " + dispatch },
+      });
+    const refused = await workflows();
+    expect(refused.status).toBe(422);
+    expect(await refused.text()).toContain(reason);
+
+    // Merged, this repository holds the commit itself, and a re-run reads it here.
+    held.add(B);
+    expect(await fetched(dispatch, [B])).toMatchObject(own);
+    expect((await workflows()).status).toBe(200);
+    expect(read.at(-1)).toEqual({ action: "workflows", keys: [OWN_PACK] });
   });
 
   it("serves a sent dispatch's workflow files at its own commit, to that dispatch's claims only", async () => {

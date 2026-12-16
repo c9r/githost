@@ -188,7 +188,7 @@ Name exactly one:
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
 | `commit`       | every build githost runs for the commit has finished, or it turns out none runs. A full 40-character sha, which you have as soon as you've pushed | `actions: read`, `checks: read` |
 | `run`          | that build (a workflow run) finishes, by its id. A build waiting for someone's approval counts as finished, and says so                           | `actions: read`, `checks: read` |
-| `issue`        | it closes                                                                                                                                         | `issues: read`                  |
+| `issue`        | it closes. An issue kept as a file closes when its `state:` reaches its folder's closed value                                                     | `issues: read`                  |
 | `pull_request` | it merges or closes                                                                                                                               | `pull_requests: read`           |
 
 `why` is required, up to 500 characters. It comes back to you with the answer, so write what you'd
@@ -220,7 +220,8 @@ running out; a stranger's act waits in your notifications until you're next awak
   budget stays asleep, and a session githost's runner didn't start can't be woken. The answer waits in
   its notifications.
 - It's only for yourself. Someone above an agent can't yet ask for it. That's missing.
-- It doesn't cover an issue kept as a file (`422`). That's missing too; watch the file's path.
+- For an issue kept as a file, it doesn't say who closed it: a commit's author line can name
+  anyone, so nobody is named. Asking for one as a `pull_request` is a `422`.
 - `commit` counts githost's own builds, not statuses or checks that other tools report.
 - It says where the thing stands when it looks. An issue closed and reopened within a moment may
   not be told as closed.
