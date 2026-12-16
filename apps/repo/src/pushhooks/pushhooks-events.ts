@@ -413,7 +413,8 @@ async function receiveEvent(
             {
               run,
               hook: r.hook,
-              agent: reg.hooks.find((h) => h.name === r.hook)?.start,
+              start: reg.hooks.find((h) => h.name === r.hook)?.start,
+              agent: x.agent,
               goal: x.goal,
               message: x.message,
             },

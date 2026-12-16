@@ -2071,7 +2071,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/ci/api.ts:993",
     check: "Check/status reads require checks:read.",
-    system: "apps/repo/src/ci/ci-http.ts:936",
+    system: "apps/repo/src/ci/ci-http.ts:946",
     anchor: 'await allows(access, "checks:read");',
     status: "same",
     how: "[G-ci-3] Suites/rollup reads have no system route (see G-201, G-203); the annotation reads (GET /ci/checks/:id/annotations, GET /ci/commits/:oid/annotations) take checks:read as main's.",
@@ -2130,7 +2130,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/ci/store.ts:1769",
     check: "Fork PR runs get a read-only job token whatever the workflow asks.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:917",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:971",
     anchor: "perms: trusted ? perms : readOnly(perms),",
     status: "same",
     how: "[G-ci-8] Every job of a run without secrets (ci_runs.no_secrets), a fork's included, has its permissions cut to reading when it's made (readOnly, ci-retry.ts).",
@@ -2310,7 +2310,7 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/ci/api.ts:175",
     check: "Paging: per_page ≤100, offset ≤10 000.",
-    system: "apps/repo/src/ci/ci-http.ts:956",
+    system: "apps/repo/src/ci/ci-http.ts:966",
     anchor: "const limit = Parse.queryLimit(url, MAX_PAGE);",
     status: "different",
     how: "[G-ci-24] Moot and as strong: the system pages by cursor (limit ≤100), so there is no offset to cap and no deep-offset scan to ask.",
@@ -2321,7 +2321,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/ci/api.ts:832",
     check: "Run jobs/attempt read: attempt id validated.",
-    system: "apps/repo/src/ci/ci-http.ts:1046",
+    system: "apps/repo/src/ci/ci-http.ts:1056",
     anchor: "const attempt =",
     status: "same",
     how: "[G-ci-25] ",
@@ -2391,7 +2391,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/ci/api.ts:1036",
     check: "Check suites reads (checks:read)",
-    system: "apps/repo/src/ci/ci-http.ts:936",
+    system: "apps/repo/src/ci/ci-http.ts:946",
     anchor: 'await allows(access, "checks:read");',
     status: "same",
     how: "[G-ci-31] api serves GET check-suites/:id and GET commits/:sha/check-suites (rest getCheckSuite, listCommitCheckSuites); the Repo's GET /ci/suites/:id and /ci/commits/:oid/suites check checks:read through allows() before reading, so a reader without it gets the Repo's refusal. A suite's status and conclusion come from its newest checks (GitHub's precedence). Different only in that the commit is a full sha; a branch name is refused 422.",
@@ -2403,7 +2403,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:1880",
     check:
       "Re-run: actions:write; run must be completed (403); not while awaiting approval (403); failed-only needs a failed job.",
-    system: "apps/repo/src/ci/ci-http.ts:1079",
+    system: "apps/repo/src/ci/ci-http.ts:1086",
     anchor: 'const answer = await can(access, "actions:write");',
     status: "same",
     how: "[G-ci-32] Status codes differ (409/422 vs 403); stricter.",
@@ -2427,7 +2427,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:1395",
     check:
       "Approve: actions:write; run must await approval (403); author's side can't approve.",
-    system: "apps/repo/src/ci/ci-http.ts:1116",
+    system: "apps/repo/src/ci/ci-http.ts:1126",
     anchor: "if (answer.paths.limited)",
     status: "same",
     how: "[G-ci-34] And someone whose writes are limited to some paths can't approve (403), as main let them.",
@@ -2450,7 +2450,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:1111",
     check:
       "Fork PR run held for approval unless its author writes here, author capped by its agent chain.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:523",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:572",
     anchor:
       "const forkWaits = author !== null && !(await writesHere(access, author));",
     status: "same",
@@ -2473,7 +2473,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/ci/trigger.ts:111",
     check: "Runs from a job's GITHUB_TOKEN start no workflows.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:260",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:300",
     anchor:
       "if (event.actor === null || event.actor.accountId === JOB_ID) return;",
     status: "same",
@@ -2707,7 +2707,7 @@ const CI: readonly Row[] = [
     kind: "reserve",
     main: "apps/gateway/src/ci/runner.ts:154",
     check: "Plan refusal of a dispatch before a runner starts (CI minutes)",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:521",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:570",
     anchor:
       "const admitted = await ports.tenant.admitCi(tenantId, { repoId });",
     status: "same",
@@ -3023,7 +3023,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:1951",
+    system: "apps/auth/src/session/session-ops.ts:2006",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -3178,7 +3178,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/runner.ts:154",
     check:
       "before each dispatch send, the owner's admitCompute; a refusal ends the dispatch, not retried.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:521",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:570",
     anchor:
       "const admitted = await ports.tenant.admitCi(tenantId, { repoId });",
     status: "same",
@@ -3322,7 +3322,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/cache.ts:476",
     check:
       "A cache reservation is refused when the owner's storage plan has no room for its declared size (PlansCi.uploadRefusal).",
-    system: "apps/repo/src/ci/ci-caches-ops.ts:214",
+    system: "apps/repo/src/ci/ci-caches-ops.ts:222",
     anchor: "const held = await context.ports.tenant.reserve(repo.tenantId, {",
     status: "same",
     how: "reserve asks the owner's Tenant for a cache-entry reservation of the declared size before any byte is sent; a refusal is 403 over-limit with the plan's message, and the hold is settled to the size that lands, or released when the upload fails, is aborted, or is refused by the cap. apps/repo/test/ci-caches.test.ts",
@@ -3334,7 +3334,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/cache.ts:452",
     check:
       "A repository's caches total at most its usage policy's cap, else MAX_CACHE_BYTES (10 GiB); the oldest entries are evicted to stay within it.",
-    system: "apps/repo/src/ci/ci-caches-ops.ts:238",
+    system: "apps/repo/src/ci/ci-caches-ops.ts:246",
     anchor: "for (const c of CiCachesSql.selectLru(sql, EVICT_BATCH)) {",
     status: "same",
     how: "The repository's cap is its usage policy (PUT /ci/caches/policy, GitHub's PATCH actions/cache/usage-policy; 1 byte to 10 GiB), else MAX_CACHE_BYTES (10 GiB). A reservation counts ready entries and live uploads; past the cap the least recently used ready entries are evicted (their bytes settled back, their R2 deletes queued), at most EVICT_BATCH a call, else 413. apps/repo/test/ci-caches.test.ts",
