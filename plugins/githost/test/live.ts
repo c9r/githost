@@ -29,6 +29,7 @@ export async function session(base: string, token: string) {
   );
   const transcript: string[] = [];
   const logs: string[] = [];
+  const kept = new Map<string, unknown>();
   const host: Host = {
     mcp: {
       async call(server, name, args) {
@@ -59,6 +60,12 @@ export async function session(base: string, token: string) {
     },
     env: { get: async () => undefined },
     ui: { log: (t) => void logs.push(t) },
+    store: {
+      get: async (key) => kept.get(key),
+      set: async (key, value) => void kept.set(key, value),
+      delete: async (key) => void kept.delete(key),
+      keys: async () => [...kept.keys()],
+    },
   };
   return { client, host, transcript, logs };
 }

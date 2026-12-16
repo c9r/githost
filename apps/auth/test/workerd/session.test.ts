@@ -2595,7 +2595,7 @@ describe("the owner's list, when its push fails", () => {
 });
 
 describe("retention", () => {
-  it("lets go of pruned sessions' usage rows, keeping the totals; only a session not ended reports", async () => {
+  it("keeps what a pruned session spent; a session ended reports late until it's pruned", async () => {
     await world();
     await inAccount(AGENT, (c) => {
       SessionSql.insert(
@@ -2638,6 +2638,36 @@ describe("retention", () => {
         }),
       );
     expect((await report("old")).status).toBe(200);
+    const fromSession = async (on: string, session: string): Promise<number> =>
+      (
+        await call(
+          AGENT,
+          await principalSeal("agent", "full", false, on),
+          "POST",
+          "/session/usage",
+          {
+            session,
+            turns: [
+              {
+                turn: "t-old",
+                state: "idle",
+                at: 1,
+                usage: [
+                  {
+                    model: "claude-opus-5-5",
+                    input: 0,
+                    output: 10,
+                    cacheCreation: 0,
+                    cacheRead: 0,
+                  },
+                ],
+              },
+            ],
+          },
+        )
+      ).status;
+    // Another session's token never reports for a session still going.
+    expect(await fromSession("later", "old")).toBe(403);
     // Its usage, by id and in the list.
     const byId = await call(
       AGENT,
@@ -2667,13 +2697,19 @@ describe("retention", () => {
       SessionSql.move(c.sql, { accountId: AGENT, id: "old" }, "ended", 1, {
         why: "stopped",
       });
+    });
+    // Ended, it still takes what it used and couldn't report before: the same turn counts once.
+    const counted = () => inAccount(AGENT, (c) => Money.stateOf(c).spent);
+    expect(await counted()).toBe(200);
+    expect((await report("old")).status).toBe(200);
+    expect(await counted()).toBe(200);
+    // A later session's own token reports it late too.
+    expect(await fromSession("later", "old")).toBe(200);
+    await inAccount(AGENT, (c) => {
       for (let i = 0; i < Session.KEEP_SESSIONS; i++)
         endedSession(c, "kept-" + String(i), 10 + i);
     });
-    expect((await report("old")).status).toBe(404);
-    const before = await inAccount(AGENT, (c) =>
-      UsageSql.selectTotals(c.sql, AGENT),
-    );
+    const before = await inAccount(AGENT, Money.stateOf);
     await started();
     const after = await inAccount(AGENT, (c) => ({
       session: SessionSql.select(c.sql, { accountId: AGENT, id: "old" }),
@@ -2683,6 +2719,8 @@ describe("retention", () => {
     expect(after.session).toBeUndefined();
     expect(after.budget).toEqual(before);
     expect(after.kept).toBeDefined();
+    // Pruned, it's no session at all.
+    expect((await report("old")).status).toBe(404);
   });
 });
 
