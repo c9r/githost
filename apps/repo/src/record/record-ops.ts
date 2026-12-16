@@ -1803,14 +1803,37 @@ function applyIssues(
  * answer, a question or a status reads it back at once, and tells others, without "no answer yet"
  * (product-head, from back-word's decide). A write the record notes itself (record-writes' note)
  * needn't. A failure leaves it to the armed pass, as a push's: the commit has landed either way.
+ *
+ * Waited on for SETTLE_MS at most: past it the write answers, and the pass runs on (its engine call
+ * under the port's deadline), or the armed one does it. On a warm engine the pass takes well under a
+ * second; on a cold or stuck one, waiting on it held every commit to program's default branch until
+ * its caller gave up (githost.ai, 2026-12-16), though the commit had landed.
  */
 async function settle(access: Repo.ContextAccess, now: number): Promise<void> {
-  try {
-    await compute(access, now);
-  } catch (e) {
-    console.warn("record: reading a write at once failed, left to the pass", e);
-  }
+  const pass = compute(access, now).then(
+    () => true,
+    (e: unknown) => {
+      console.warn(
+        "record: reading a write at once failed, left to the pass",
+        e,
+      );
+      return true;
+    },
+  );
+  const late = Promise.withResolvers<false>();
+  const timer = setTimeout(() => {
+    late.resolve(false);
+  }, SETTLE_MS);
+  const done = await Promise.race([pass, late.promise]);
+  clearTimeout(timer);
+  if (!done)
+    console.warn(
+      `record: reading a write at once took over ${String(SETTLE_MS)} ms; answered, the pass runs on`,
+    );
 }
+
+/** How long a write waits to be read into the record before it answers anyway (settle). */
+const SETTLE_MS = 3_000;
 
 /**
  * record/compute: one pass. Engine 1, directory ≤ 2. A refusal (the engine's answer as a value) is

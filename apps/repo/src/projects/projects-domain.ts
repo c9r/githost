@@ -105,7 +105,11 @@ function portsOf(env: Env, seal: string | undefined): ProjectsOps.ProjectPorts {
         public: p.public,
         closed: p.closedAt !== null,
         folder: p.folder ?? undefined,
+        shortDescription: p.shortDescription ?? undefined,
+        readme: p.readme ?? undefined,
       }),
+    indexCounts: (id, counts) =>
+      DirectoryProjects.setCounts(writer, id, counts),
     indexRelease: (id) => DirectoryProjects.releaseProject(writer, id),
     indexLink: (id, repoId, linked) =>
       DirectoryProjects.setLink(writer, id, repoId, linked),
@@ -161,12 +165,18 @@ class ProjectDomain extends DurableObject<Env> {
           type: "wrong-project",
           message: "The body names another Project",
         });
-      return json(
-        this.ctx.storage.transactionSync(() =>
-          ProjectsOps.create(sql, made, now),
-        ),
-        201,
+      const project = this.ctx.storage.transactionSync(() =>
+        ProjectsOps.create(sql, made, now),
       );
+      await DirectoryProjects.setCounts(
+        {
+          reads: reads(this.env.directory),
+          expected: DIRECTORY_MIGRATIONS.length,
+        },
+        project.id,
+        { items: 0, fields: ProjectsSql.countFields(sql) },
+      );
+      return json(project, 201);
     }
     const ctx: ProjectsOps.ProjectContext = {
       sql,

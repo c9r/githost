@@ -21,7 +21,8 @@
 // the catalog instead (when moving the pin; review the diff). REST calls are recorded beside them,
 // and checked the same way.
 //
-// Groups (one module each, tests/gh/cmd-<group>.ts): api, repo, issue, pr, run. Node built-ins only.
+// Groups (one module each, tests/gh/cmd-<group>.ts): api, repo, issue, pr, run, auth, project. Node
+// built-ins only.
 // Exit status 0 iff every check passes.
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -55,8 +56,8 @@ import type {
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "../..");
 // In this order; a group whose module isn't here yet is skipped.
-const GROUPS = ["api", "repo", "issue", "pr", "run", "auth"].filter((g) =>
-  existsSync(join(here, `cmd-${g}.ts`)),
+const GROUPS = ["api", "repo", "issue", "pr", "run", "auth", "project"].filter(
+  (g) => existsSync(join(here, `cmd-${g}.ts`)),
 );
 const argOf = (k: string) => process.argv.find((a, i, all) => all[i - 1] === k);
 const onlyArg = argOf("--only") ?? "";
