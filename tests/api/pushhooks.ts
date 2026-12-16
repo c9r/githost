@@ -1,7 +1,8 @@
 // Push hooks (docs/using/mods.md) end to end with plain git on a
 // real serve: an admin commits .githost/register.ts and .githost/config; the owner's keep-comments
 // example refuses deleting an issue and lets an edit through; a content hook sees old and new
-// text; a throwing hook refuses naming itself; a non-admin can't change .githost/; a broken
+// text; a throwing hook refuses naming itself; a writer may change .githost/ but a path grant to
+// other folders may not; a broken
 // register.ts refuses the push that brings it; an admin's .githost/-only push gets past a broken
 // hook; `-o githost.hooks=skip` is an admin's; every run is on GET …/push-hooks.
 import {
@@ -79,9 +80,15 @@ export async function pushHooks(t: Helpers) {
   const writer = await mk("ph-writer");
   // A writer whose path grant names .githost/: may change the hooks wherever its paths are checked.
   const granted = await mk("ph-granted");
+  // A writer whose path grant takes in only src/: never the hooks.
+  const narrow = await mk("ph-narrow");
   await t.mkRepo(R, {
     admins: [admin.name],
-    writers: [writer.name, { name: granted.name, paths: [".githost/"] }],
+    writers: [
+      writer.name,
+      { name: granted.name, paths: [".githost/"] },
+      { name: narrow.name, paths: ["src/"] },
+    ],
   });
   await t.mkRepo(C, { writers: [writer.name] });
 
@@ -129,28 +136,32 @@ export async function pushHooks(t: Helpers) {
   const ad = await clone("admin", admin);
 
   await check(
-    "push hooks: a non-admin's change to .githost/ is refused",
+    "push hooks: a writer changes .githost/ as any code; a path grant to other folders can't",
     async () => {
-      // Its own repository: if the system lets a writer through (a gap), the hooks it lands must
-      // not stand in the way of the checks after this one.
-      const G = `ph-gap-${base}`;
-      await t.mkRepo(G, { admins: [admin.name], writers: [writer.name] });
+      // docs/using/mods.md, "Who may change hooks": anyone who may push to the default branch, as
+      // with the rest of its code (GitHub's rule for workflows), narrowed by a path grant that doesn't
+      // take in .githost/, a token without workflows: write, or a CI job's token (path-gate.ts).
+      // Its own repository, so the hooks it lands don't stand in the way of the checks after this one.
+      const G = `ph-writer-${base}`;
+      await t.mkRepo(G, {
+        admins: [admin.name],
+        writers: [writer.name, { name: narrow.name, paths: ["src/"] }],
+      });
       const gd = await clone("gap", writer, G);
       write(gd, "README.md", "x\n");
       await git(gd, "add", "-A");
       await git(gd, "commit", "-qm", "seed");
       await git(gd, "push", "-q", "origin", "HEAD:main");
+      const nd = await clone("narrow", narrow, G);
+      write(nd, ".githost/config", "status: STATUS.md\n");
+      const n = await push(nd, "hooks by a src/-only grant");
+      expect(
+        !n.ok,
+        `a src/-only grant changing .githost/ is refused: ${n.err}`,
+      );
       write(gd, ".githost/register.ts", REGISTER);
       const r = await push(gd, "hooks by a writer");
-      // Last: the system lets a writer change the hooks (docs/using/mods.md says only an admin, or a
-      // grant naming .githost/, may; apps/repo/src/repo/path-gate.ts:35 gates agents' grants only).
-      expect(!r.ok, "refused");
-      expect(
-        /githost refused refs\/heads\/main:\s+remote:\s+only a repository admin, or a grant naming \.githost\/, can change the hooks/.test(
-          r.err,
-        ),
-        r.err,
-      );
+      expect(r.ok, `a writer's change to .githost/ lands: ${r.err}`);
     },
   );
 
@@ -469,19 +480,19 @@ export async function pushHooks(t: Helpers) {
     },
   );
   await check(
-    "push hooks judge write routes: .githost/register.ts through the files API is an admin's",
+    "push hooks judge write routes: .githost/register.ts through the files API: a writer's and an admin's, never a src/-only grant's",
     async () => {
+      const n = await files(narrow, [
+        {
+          path: ".githost/register.ts",
+          content: `${REGISTER}// a src/-only grant's\n`,
+        },
+      ]);
+      eq(n.status, 403, n.text);
       const w = await files(writer, [
         { path: ".githost/register.ts", content: `${REGISTER}// a writer's\n` },
       ]);
-      // Refused before the hooks see it, by the repository's access paths (code/files.ts).
-      eq(w.status, 403, w.text);
-      expect(
-        /only a repository admin, or a grant naming \.githost\/, can change the hooks/.test(
-          w.json.message ?? "",
-        ),
-        w.text,
-      );
+      eq(w.status, 201, w.text);
       const a = await files(admin, [
         { path: ".githost/register.ts", content: `${REGISTER}// an admin's\n` },
       ]);
