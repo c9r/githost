@@ -264,6 +264,7 @@ async function postReceive(
       admin: s.admin,
       choosesDefault: s.choosesDefault,
       countsAs: s.countsAs,
+      refs: s.refs,
       outcome:
         engineAnswer === STALLED
           ? { kind: "stalled", error: PUSH_STALLED }

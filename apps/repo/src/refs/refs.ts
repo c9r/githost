@@ -113,8 +113,15 @@ interface RefWrite {
    * that forgot it would count an agent nobody gave a role as itself.
    */
   readonly countsAs: Reach.CountsAs | null;
+  /**
+   * can()'s `refs`: the branches `by` is held to, [] for any. A push to a pull's head by someone held
+   * to branches without its base turns its auto-merge off; so does one where this is absent.
+   */
+  readonly refs?: readonly (readonly string[])[] | null | undefined;
   /** Who, by name as their seal said: the acceptance log's `agent`. Absent: no one by name. */
   readonly login?: string | null | undefined;
+  /** The app a person's connection made it through (CanSubject.app). Absent: none. */
+  readonly app?: string | null | undefined;
   /**
    * The write may choose an empty repository's default branch (RefsOps.mayChoose, asked of its
    * author). Absent: it doesn't, so a write that forgets to say leaves the default as it was.

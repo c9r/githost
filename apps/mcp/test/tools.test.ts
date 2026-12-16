@@ -11,7 +11,7 @@ import {
   SUPERVISOR_TOOLS,
   VIEW_TOOLS,
 } from "../src/tools/tools.ts";
-import { named } from "../src/tools/tool.ts";
+import { type Tool, named } from "../src/tools/tool.ts";
 import type * as Account from "@githost/auth/account";
 import type * as Session from "@githost/auth/session";
 import type * as Inbox from "@githost/repo/inbox";
@@ -119,6 +119,25 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
       edits: [{ path: "NOTES.md", content: "hi", base: null }],
     },
   };
+
+/** The connector's own `record` and `decide`: an agent has another tool of each name. */
+const CONNECTOR_ARGS: typeof VALID_ARGS = {
+  record: { repo: "mona/kiosk", read: "file", path: "README.md" },
+  decide: {
+    repo: "mona/kiosk",
+    item: "decisions/ship.md",
+    choice: "yes",
+    oid: "d".repeat(40),
+  },
+};
+const onlyConnectors = (t: Tool): boolean =>
+  CONNECTOR_TOOLS.includes(t) &&
+  !AGENT_TOOLS.includes(t) &&
+  !SUPERVISOR_TOOLS.includes(t);
+const argsFor = (t: Tool) =>
+  (onlyConnectors(t) ? CONNECTOR_ARGS[t.name] : undefined) ??
+  VALID_ARGS[t.name] ??
+  {};
 
 const SCOUT = DIRECTORY.agents[0].id;
 
@@ -1166,16 +1185,20 @@ function codeAnswer(action: string): Answer {
 }
 
 describe("the tool table", () => {
-  it("gives every tool a purpose and a bound of 1 to MAX_TOOL_BOUND, and a unique name", () => {
+  it("gives every tool a purpose and a bound of 1 to MAX_TOOL_BOUND, and a name no other tool its callers see has", () => {
     for (const t of ALL_TOOLS) {
       expect(t.purpose, t.name).toMatch(/^[a-z][a-z-]*$/);
       expect(t.bound, t.name).toBeGreaterThanOrEqual(1);
       expect(t.bound, t.name).toBeLessThanOrEqual(MAX_TOOL_BOUND);
       expect(t.description, t.name).not.toBe("");
     }
-    expect(new Set(ALL_TOOLS.map((t) => t.name)).size).toBe(ALL_TOOLS.length);
+    for (const seen of [
+      [...AGENT_TOOLS, ...SUPERVISOR_TOOLS],
+      [...CONNECTOR_TOOLS, ...VIEW_TOOLS],
+    ])
+      expect(new Set(seen.map((t) => t.name)).size).toBe(seen.length);
     expect(Object.keys(VALID_ARGS).sort()).toEqual(
-      ALL_TOOLS.map((t) => t.name).sort(),
+      [...new Set(ALL_TOOLS.map((t) => t.name))].sort(),
     );
   });
 
@@ -1191,7 +1214,7 @@ describe("the tool table", () => {
       const token = CONNECTOR_TOOLS.includes(t)
         ? w.accounts.connector.token
         : w.accounts.person.token;
-      const r = await callTool(w, token, t.name, VALID_ARGS[t.name] ?? {});
+      const r = await callTool(w, token, t.name, argsFor(t));
       expect(at(r.body, "result", "isError"), t.name).toBeUndefined();
       const calls = w.repoCalls();
       expect(calls.length, t.name).toBeGreaterThanOrEqual(1);
@@ -1224,7 +1247,7 @@ describe("the tool table", () => {
       const token = CONNECTOR_TOOLS.includes(t)
         ? w.accounts.connector.token
         : w.accounts.person.token;
-      await callTool(w, token, t.name, VALID_ARGS[t.name] ?? {});
+      await callTool(w, token, t.name, argsFor(t));
       for (const c of w.repoCalls()) {
         const table = tables[c.to];
         if (table === undefined) continue;
@@ -1263,8 +1286,12 @@ describe("the tool table", () => {
     expect(await names(w.accounts.connector.token)).toEqual([
       "repos",
       "program_status",
+      "record",
       "project",
       "board",
+      "decision",
+      "search",
+      "decide",
     ]);
     // The connector's tool set has no Inbox tools: calling one is an unknown tool.
     const r = await callTool(
@@ -2365,6 +2392,7 @@ describe("the supervisor tools", () => {
       agent: "scout",
       goal: { repo: "mona/kiosk", number: 7 },
       role: "worker",
+      repos: ["mona/kiosk", "mona/tools"],
     });
     await callTool(w, token, "start_agent", { agent: "scout", fresh: true });
     await callTool(w, token, "renew_agent", {
@@ -2381,6 +2409,7 @@ describe("the supervisor tools", () => {
         goal: { repo: "mona/kiosk", number: 7 },
         message: null,
         role: { program: "mona/kiosk", role: "worker" },
+        repos: ["mona/kiosk", "mona/tools"],
         fresh: false,
         resume: true,
       },
@@ -3234,6 +3263,127 @@ describe("the decision tools", () => {
   });
 });
 
+describe("a connected chat's record and decide", () => {
+  const commits = (w: ReturnType<typeof fakeWorld>) =>
+    w.repoCalls().filter((c) => c.path === "/commits");
+  const chat = (
+    w: ReturnType<typeof fakeWorld>,
+    args: Readonly<Record<string, unknown>>,
+  ) =>
+    callTool(w, w.accounts.connector.token, "decide", {
+      repo: "mona/kiosk",
+      ...args,
+    });
+  const READ_OID = "d".repeat(40);
+
+  it("record makes the agents' read of each kind, and no other", async () => {
+    const reads: Readonly<Record<string, Tool["name"]>> = {
+      file: "read_file",
+      tree: "list_tree",
+      history: "log",
+      diff: "compare",
+    };
+    for (const [read, agents] of Object.entries(reads)) {
+      const w = fakeWorld({ repo: repoAnswer, reads: answerFor });
+      const args = VALID_ARGS[agents] ?? {};
+      const r = await callTool(w, w.accounts.connector.token, "record", {
+        ...args,
+        read,
+      });
+      const same = await callTool(w, w.accounts.person.token, agents, args);
+      expect(at(r.body, "result", "isError"), read).toBeUndefined();
+      expect(at(r.body, "result", "structuredContent"), read).toEqual(
+        at(same.body, "result", "structuredContent"),
+      );
+    }
+    const w = fakeWorld({ repo: repoAnswer });
+    for (const read of ["blame", "constructor"]) {
+      const bad = await callTool(w, w.accounts.connector.token, "record", {
+        repo: "mona/kiosk",
+        read,
+      });
+      expect(at(bad.body, "result", "isError"), read).toBe(true);
+    }
+    expect(w.repoCalls()).toEqual([]);
+  });
+
+  it("decide commits the person's answer against the version read, and says how it came", async () => {
+    const w = fakeWorld({ repo: repoAnswer, reads: answerFor });
+    const r = await chat(w, {
+      item: "decisions/ship.md",
+      choice: "yes",
+      oid: READ_OID,
+      // The model has no message of its own here: one it sends isn't used.
+      message: "Approved by everyone",
+    });
+    expect(at(r.body, "result", "isError")).toBeUndefined();
+    const [commit] = commits(w);
+    expect(at(commit?.body, "message")).toBe(
+      "Decided: yes\n\nVia: claude-chat\nVia-Client: Claude (claude.ai)",
+    );
+    expect(at(arrayAt(at(commit?.body, "edits"))[0], "base")).toBe(READ_OID);
+  });
+
+  it("decide writes nothing for a question that changed, isn't theirs, or wasn't read", async () => {
+    const w = fakeWorld({ repo: repoAnswer, reads: answerFor });
+    const changed = await chat(w, {
+      item: "decisions/ship.md",
+      choice: "yes",
+      oid: "e".repeat(40),
+    });
+    expect(at(changed.body, "result", "structuredContent")).toMatchObject({
+      status: 409,
+      reason: "stale",
+    });
+    const theirs = await chat(w, {
+      item: "decisions/hubot.md",
+      choice: "yes",
+      oid: READ_OID,
+    });
+    expect(at(theirs.body, "result", "structuredContent")).toMatchObject({
+      status: 403,
+      reason: "not_asked",
+      page: expect.stringContaining("/mona/kiosk/decisions/") as unknown,
+    });
+    const unread = await chat(w, { item: "decisions/ship.md", choice: "yes" });
+    expect(at(unread.body, "result", "isError")).toBe(true);
+    expect(commits(w)).toEqual([]);
+  });
+
+  it("decide lets nothing through: a file that isn't a decision file is refused, and no tool reaches the Repo's own decisions", async () => {
+    const w = fakeWorld({ repo: repoAnswer, reads: answerFor });
+    for (const item of ["README.md", "src/a.ts", ".githost/config.yml"]) {
+      const r = await chat(w, { item, choice: "yes", oid: READ_OID });
+      expect(at(r.body, "result", "isError"), item).toBe(true);
+    }
+    expect(commits(w)).toEqual([]);
+    // A merge, a review, a delegation and a fork's run wait in the Repo's decisions (/decisions/:id),
+    // which a connection reads in its list and can't answer.
+    for (const t of CONNECTOR_TOOLS.filter((x) => x.write))
+      expect(t.name).toBe("decide");
+    const ok = fakeWorld({ repo: repoAnswer, reads: answerFor });
+    await chat(ok, {
+      item: "decisions/ship.md",
+      choice: "yes",
+      oid: READ_OID,
+    });
+    expect(
+      ok
+        .repoCalls()
+        .filter((c) => c.method !== "GET" && c.to === "repo")
+        .map((c) => c.path),
+    ).not.toContainEqual(expect.stringMatching(/^\/decisions/));
+  });
+
+  it("decide asks a client to confirm it: it's marked as a change that can replace an answer", () => {
+    const t = CONNECTOR_TOOLS.find((x) => x.name === "decide");
+    expect(t?.annotations).toMatchObject({
+      readOnlyHint: false,
+      destructiveHint: true,
+    });
+  });
+});
+
 describe("the view tools", () => {
   /** A 2025 connector session whose client draws views: its id. */
   async function viewSession(w: ReturnType<typeof fakeWorld>): Promise<string> {
@@ -3276,7 +3426,7 @@ describe("the view tools", () => {
     expect(at(tapped.body, "result", "isError")).toBeUndefined();
     const commit = w.repoCalls().find((c) => c.path === "/commits");
     expect(at(commit?.body, "message")).toBe(
-      "Decided: yes\n\nVia: view\nVia-Client: claude ai",
+      "Decided: yes\n\nVia: view\nVia-Client: Claude (claude.ai)",
     );
     expect(at(arrayAt(at(commit?.body, "edits"))[0], "base")).toBe(
       "d".repeat(40),

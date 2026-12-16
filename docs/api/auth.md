@@ -203,9 +203,10 @@ Tokens**. An agent makes its own with its full token, and its owner may make the
   …}, "repositories": "all" | ["owner/name", …], "organization"?: {"login", "permissions": {"agents": "write"}}, "refs"?: [pattern], "paths"?: [path],
   "expires_at"?: ISO | null}` →
   `201` the token, with `"token"` shown once. Permissions: `contents`, `issues`,
-  `pull_requests`, `checks`, `actions`, `secrets`, `repository_hooks`, `administration`, `metadata`.
+  `pull_requests`, `checks`, `actions`, `secrets`, `variables`, `repository_hooks`, `administration`, `metadata`.
   `"expires_at": null` is never. Left out, a user's expires in 90 days and an agent's never does; a
-  time is at most a year away. `organization` lets a person's token manage the agents of an
+  time is at most a year away. An agent's token made with another token ends when that one does at the
+  latest: left out, it ends then, and asking for longer is `422` with the date. `organization` lets a person's token manage the agents of an
   organization they own ([Managing an organization's agents](#managing-an-organizations-agents)). `refs` narrows pushes further (an agent on `refs/heads/bot/**`), and
   `paths` narrows them to folders and files ([Path grants](#path-grants)).
 - `DELETE /api/v3/user/tokens/:id` → `204`; the token stops working within 60 seconds. A revoked or expired token stays in the list for 90 days after it ended, then it's deleted ([Data retention](../selfhost/retention.md)).
@@ -236,7 +237,10 @@ A person's fine-grained token with `organization` (**Agents: write**) may call t
 organization, and nothing else that manages an account:
 
 - `POST /api/v3/orgs/:org/agents`, with a `grant` that fits inside the token: no wider permission,
-  no other repository, ref or path, and no later end. `422` otherwise, naming what's wider.
+  no other repository, ref or path. `422` otherwise, naming what's wider. The token's end isn't part
+  of this: the agents it makes go on after it. The grant may include `"agents": "write"`, so the agent
+  can make agents too ([Agents that make agents](accounts.md#agents-that-make-agents)): the token has
+  that for the organization.
 - `PUT /api/v3/repos/:owner/:repo/collaborators/:agent`, up to maintain, on a repository it names. It
   needs `metadata: read`. A person, another owner's agent and anyone who is an admin there are `403`.
 - `POST /api/v3/agents/:org/:name/token` → `201` with one new `"token"`, shown once. Every token the
@@ -246,6 +250,15 @@ organization, and nothing else that manages an account:
 - `PUT /api/v3/agents/:org/:name/grant`, when the grant it has and the one it's given both fit inside
   the token ([An agent's grant](accounts.md#an-agents-grant)).
 - `POST /api/v3/agents/:org/:name/revoke`, which stops the agents it made too, whatever their grants.
+
+**When the token ends,** it makes and manages nothing more, and the agents stay: their names, roles,
+work and place in the organization. A token it gave an agent ends when it does, and so does every
+token that agent makes or gives with it, its own agents' included. The answer says when, in
+`token_expires_at` (`null`: never). An agent without another token stops there, until its owner, signed
+in, replaces its token. An agent githost runs needs no token of its own, so it carries on, and
+an agent it makes can hold a token that doesn't end. If a token leaks, look through the agents it made
+([If a token leaks](../using/access.md#if-a-token-leaks)): its end doesn't stop them all. The same
+holds for an agent made, restored or given a token with a full-access token.
 
 The agent must have a grant, and it must fit inside the token: `403` otherwise. That the person still
 owns the organization is checked on each call. A full-access token or a session does all of this too.

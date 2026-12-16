@@ -102,7 +102,7 @@ function register(
 /**
  * An event was recorded (RecordEvent, in its write's transaction): for each of GitHub's events it is
  * that a registered hook reacts to, queue the reaction. Local SQL only. What a hook did sets nothing
- * off, nor does what no account did: githost's own acts, and a CI job's, which would otherwise go
+ * off, nor does what no account did: githost's own acts, and a CI job's (JOB_ID), which would otherwise go
  * round with a hook and no budget between them (rev-authority).
  */
 function recorded(

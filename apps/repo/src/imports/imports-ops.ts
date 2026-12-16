@@ -399,6 +399,7 @@ async function commit(
     scopes: paths.scopes,
     admin: role === "admin",
     countsAs: null,
+    refs: null,
     choosesDefault: RefsOps.mayChoose(answer),
     outcome: req.outcome,
     // An import brings history into a repository before it has hooks: nothing judges it.

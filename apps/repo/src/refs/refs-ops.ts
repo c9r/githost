@@ -433,10 +433,6 @@ async function restoreKept(
       kind: subject.kind === "agent" ? "agent" : "user",
       reason,
       session,
-      chain: subject.chain,
-      countsAs: answer.countsAs,
-      login: subject.login,
-      accepted: true,
     };
     const [result] = applyRefs(
       access,
@@ -637,9 +633,6 @@ async function deleteRef(
       kind: subject.kind === "agent" ? "agent" : "user",
       reason,
       session,
-      chain: subject.chain,
-      countsAs: answer.countsAs,
-      login: subject.login,
     };
     const [result] = applyRefs(
       access,
