@@ -89,10 +89,19 @@ interface ReceiveStart {
   /** The push's last `-o githost.hooks=`, null without one: start refuses any but an admin's skip. */
   readonly hooksOption: string | null;
   /**
-   * The pack goes to R2 before the engine sees it (push-via-r2.md): start makes its multipart upload,
-   * which the receive owns, and answers its id.
+   * Asked only by a RepoService from before the stage route (ed6b3454e, live while the next deploy
+   * changes over): start makes the pack's upload, as then, and answers its id. A RepoService since
+   * asks for it once it has read past MAX_DIRECT (stage). Remove once no deploy brings that one.
    */
   readonly staged: boolean;
+}
+
+/**
+ * A push's pack outgrew what RepoService holds (push-via-r2.md): the receive's upload, asked for
+ * once RepoService has seen that, whatever git declared. Answered `{uploadId}`.
+ */
+interface ReceiveStage {
+  readonly id: string;
 }
 
 /**
@@ -107,7 +116,7 @@ type ReceiveStarted =
         readonly id: string;
         /** The payer is past 80% of its plan's storage: said with the push's report. */
         readonly notice?: string | undefined;
-        /** The upload of a staged push's pack, at `packs/<engine.key>`, which the receive owns; null: not staged. */
+        /** The upload start made for an older RepoService that asked (`staged`); null otherwise. */
         readonly uploadId: string | null;
         /** The engine's call: the commands can() allowed, the grant, the sizing. */
         readonly engine: EngineReceiveHead;
@@ -254,6 +263,7 @@ export type {
   ReceiveOutcome,
   PushChanged,
   ProposeOptions,
+  ReceiveStage,
   ReceiveStart,
   ReceiveStarted,
   RefReport,

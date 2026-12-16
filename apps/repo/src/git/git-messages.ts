@@ -18,6 +18,7 @@ import { parseVerdict } from "../pushhooks/pushhooks-messages.ts";
 import type {
   ProposeOptions,
   ReceiveCommit,
+  ReceiveStage,
   PushChanged,
   ReceiveOutcome,
   ReceiveStart,
@@ -209,9 +210,14 @@ function parseReceiveStart(body: unknown): ReceiveStart {
       body.hooksOption === undefined
         ? null
         : nullableStr(body.hooksOption, "hooksOption"),
-    // Absent from an older RepoService: the engine stores the pack.
+    // From a RepoService before the stage route only (git.ts ReceiveStart.staged).
     staged: body.staged === undefined ? false : bool(body.staged, "staged"),
   };
+}
+
+function parseReceiveStage(body: unknown): ReceiveStage {
+  if (!isRecord(body)) return contract("Body must be an object");
+  return { id: str(body.id, "id") };
 }
 
 function tips(v: unknown): TipInfo[] {
@@ -395,8 +401,8 @@ export {
   parseFetchHead,
   parseReceiveCommit,
   parseReceiveHead,
+  parseReceiveStage,
   parseReceiveStart,
   parseRefsRequest,
   repoName,
-  termsOf,
 };

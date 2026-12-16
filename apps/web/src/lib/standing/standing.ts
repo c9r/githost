@@ -6,6 +6,7 @@
 // Pure, so the counting is tested without a server (test/standing.test.ts). ./read.ts does the reads.
 
 import { answerTo, type Answered } from "./answered.ts";
+import { runOf, speaksNow, type Sessions } from "./run.ts";
 import {
   firstDifference,
   firstsOf,
@@ -19,8 +20,11 @@ export type NamedIssue = { readonly repoId: number; readonly repo: string } & (
   | { readonly number: number }
 );
 
-/** A status, as an agent left it. It never changes, so a belief is addressed by its agent's owner, `id` and its place. */
-export interface Status {
+/**
+ * A status, as an agent left it. It never changes, so a belief is addressed by its agent's owner, `id`
+ * and its place. Its sessions are known only where it was read at the agent's home.
+ */
+export interface Status extends Sessions {
   readonly id: number;
   readonly at: number;
   readonly text: string;
@@ -113,7 +117,10 @@ export interface Count {
   readonly otherOnBoard: boolean;
   /** Said what it's on, and no card. */
   readonly unnamed: number;
-  /** No status, or none since the first card was put first: not known, and not said as drift. */
+  /**
+   * No status, none since the first card was put first, or one from a session that has ended or been
+   * left for another since (./run.ts): not known, and not said as drift.
+   */
   readonly silent: number;
 }
 
@@ -312,8 +319,10 @@ export function standingOf<C extends BoardCard>(
     for (const a of here) {
       const { status } = a;
       const card = status === null ? null : cardOf(status);
+      // Words from a session that's over, or one it has left, don't say what it's on now.
+      if (status !== null && !speaksNow(runOf(status))) silent++;
       // An agent already on this card before it was put first is still on it.
-      if (status !== null && isUnder(card, top)) onFirst++;
+      else if (status !== null && isUnder(card, top)) onFirst++;
       else if (status === null || (firstAt !== null && status.at < firstAt))
         silent++;
       else if (status.issue === null) unnamed++;
