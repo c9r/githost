@@ -1017,6 +1017,31 @@ describe("a web session in use", () => {
     expect((await verify(session, ["auth"])).status).toBe(401);
   });
 
+  it("a person's own, used every day, still ends 90 days after its sign-in", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    const session = await rawToken("person", "session", "person");
+    // Signed in 85 days ago, a day left: a use moves its end to sign-in + 90 days, no further.
+    const signedIn = Date.now() - 85 * 24 * 3600 * 1000;
+    await runInDurableObject(stubOf("person"), (_instance, state) => {
+      state.storage.sql.exec(
+        "UPDATE Token SET createdAt = ?, expiresAt = ? WHERE tokenId = 't-session'",
+        signedIn,
+        Date.now() + Credential.SLIDE_MS,
+      );
+    });
+    expect((await verify(session, ["auth"])).status).toBe(200);
+    expect(await endOf("t-session")).toBe(signedIn + Credential.SESSION_MAX_MS);
+    // Past it, however recently used, it's refused.
+    await runInDurableObject(stubOf("person"), (_instance, state) => {
+      state.storage.sql.exec(
+        "UPDATE Token SET createdAt = ?, expiresAt = ? WHERE tokenId = 't-session'",
+        Date.now() - Credential.SESSION_MAX_MS,
+        Date.now() - 1,
+      );
+    });
+    expect((await verify(session, ["auth"])).status).toBe(401);
+  });
+
   it("one a token opened ends with that token's sign-in, never slid", async () => {
     await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
     const token = await rawToken("person", "personal", "person");

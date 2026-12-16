@@ -286,19 +286,21 @@ async function verify(
     entity.type === "Bot"
       ? (AgentsSql.selectTree(context.sql, entity.accountId)?.chain ?? [])
       : [];
-  // A person's own web session slides: in use, its end moves to SESSION_MS from now, once a day.
+  // A person's own web session slides: in use, its end moves to SESSION_MS from now, once a day,
+  // and never past SESSION_MAX_MS from its sign-in.
+  const slidTo =
+    token.kind === "s" && token.openedBy === null && token.expiresAt !== null
+      ? Math.min(
+          params.now + Credential.SESSION_MS,
+          token.createdAt + Credential.SESSION_MAX_MS,
+        )
+      : undefined;
   if (
-    token.kind === "s" &&
-    token.openedBy === null &&
+    slidTo !== undefined &&
     token.expiresAt !== null &&
-    params.now + Credential.SESSION_MS - token.expiresAt > Credential.SLIDE_MS
+    slidTo - token.expiresAt > Credential.SLIDE_MS
   )
-    CredentialSql.slide(
-      context.sql,
-      token,
-      params.now,
-      params.now + Credential.SESSION_MS,
-    );
+    CredentialSql.slide(context.sql, token, params.now, slidTo);
   else if (
     token.lastUsedAt === null ||
     params.now - token.lastUsedAt > Credential.TOUCH_MS
