@@ -89,7 +89,9 @@ async function run(system: System): Promise<void> {
           ["default_repository_permission", "read"],
         ] as const)
           if (answer[field] !== value)
-            throw new Error(`${field}: ${String(answer[field])}, not ${value}`);
+            throw new Error(
+              `${field}: ${JSON.stringify(answer[field])}, not ${value}`,
+            );
       const cleared = await want(200, ines.token, "PATCH", path, {
         description: null,
       });
@@ -105,11 +107,11 @@ async function run(system: System): Promise<void> {
         name: "Not this",
         billing_email: "pay@example.com",
       });
-      if (!String(refused["message"]).includes("billing_email"))
+      if (!JSON.stringify(refused["message"]).includes("billing_email"))
         throw new Error(`the refusal: ${JSON.stringify(refused)}`);
       const read = await want(200, ines.token, "GET", path);
       if (read["name"] !== "Geography")
-        throw new Error(`name changed to ${String(read["name"])}`);
+        throw new Error(`name changed to ${JSON.stringify(read["name"])}`);
     },
   );
 
@@ -129,7 +131,7 @@ async function run(system: System): Promise<void> {
     }
     const read = await want(200, ines.token, "GET", path);
     if (read["description"] !== null)
-      throw new Error(`description: ${String(read["description"])}`);
+      throw new Error(`description: ${JSON.stringify(read["description"])}`);
   });
 }
 
