@@ -37,7 +37,12 @@ import {
   rank,
   type Role,
 } from "./actions.ts";
-import { pathGate, type PathGate, type PathScope } from "./path-gate.ts";
+import {
+  JOB_SCOPE,
+  pathGate,
+  type PathGate,
+  type PathScope,
+} from "./path-gate.ts";
 import { matchesAny, mostSpecific, normalizePattern } from "./patterns.ts";
 import type * as Repo from "./repo.ts";
 
@@ -592,6 +597,7 @@ function pathScopes(f: CanFacts): PathScope[] {
     out.push({ source: "this token", paths: f.token.paths });
   if (f.grant !== null && f.grant.paths !== null)
     out.push({ source: `${me}'s agent grant`, paths: f.grant.paths });
+  if (f.jobPerms !== null) out.push(JOB_SCOPE);
   return out;
 }
 
