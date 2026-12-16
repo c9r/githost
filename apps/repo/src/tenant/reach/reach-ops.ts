@@ -45,6 +45,7 @@ import {
   type GrantChange,
   type GrantPut,
   type GrantScope,
+  type GrantsAnswer,
   type Invitation,
   type InvitationAsk,
   type InvitationCreate,
@@ -660,7 +661,12 @@ async function createTeam(
   await agentHasSlug(context, slug);
   return context.storage.transactionSync(() => {
     slugTaken(context, slug, null);
-    return ReachSql.insertTeam(context.sql, slug, name);
+    return ReachSql.insertTeam(
+      context.sql,
+      context.entity.tenantId,
+      slug,
+      name,
+    );
   });
 }
 
@@ -923,6 +929,32 @@ function requireAgentsRole(
     return TenantAuth.forbidden(
       "This token gives roles up to maintain, and changes no one who is an admin",
     );
+}
+
+/**
+ * `GET /reach/repos/:repoId/grants`: a page of the direct grants as they're written, what a restore puts
+ * back, by account id: a repository admin's, or a site administrator's backup.
+ */
+function grants(
+  access: Tenant.ContextAccess,
+  repoId: number,
+  after: number,
+  limit: number,
+): GrantsAnswer {
+  const { context } = access;
+  requireRepo(context, repoId);
+  TenantAuth.requireRepoAdminOrSite(access, repoId);
+  const rows = ReachSql.listAccess(context.sql, repoId, after, limit);
+  const last = rows.at(-1);
+  return {
+    grants: rows.map((r) => ({
+      accountId: r.accountId,
+      role: r.role,
+      refs: ReachSql.patterns(r.refs),
+      paths: ReachSql.patterns(r.paths),
+    })),
+    next: rows.length === limit && last !== undefined ? last.accountId : null,
+  };
 }
 
 /**
@@ -1896,6 +1928,7 @@ export {
   putTeamMember,
   removeAccess,
   restoreAccess,
+  grants,
   restoreBase,
   mayCreate,
   made,

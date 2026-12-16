@@ -1535,6 +1535,8 @@ const CASES: readonly Case[] = [
         ["GET", "/:id"],
         ["DELETE", "/:id"],
         ["GET", "/:id/tables/:table"],
+        ["GET", "/:id/collaborators"],
+        ["GET", "/:id/teams"],
         ["GET", "/:id/objects"],
         ["GET", "/:id/object"],
       ] as const
@@ -1851,6 +1853,20 @@ const CASES: readonly Case[] = [
       },
     }),
   ),
+  {
+    method: "POST",
+    route: "/api/admin/repos",
+    name: "a site administrator not yet verified makes a repository to restore into",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "POST", "/api/admin/repos", {
+        auth: "Bearer " + w.accounts.admin.token,
+        body: { owner: "mona", name: "notes" },
+      });
+      return w;
+    },
+  },
   {
     method: "POST",
     route: "/api/admin/pitr",
@@ -3480,6 +3496,7 @@ describe("each route's subrequest bound", () => {
       "POST /acceptance/repos": 4,
       "GET /acceptance/repos/:name/log": 2,
       "GET /api/admin/repos": 5,
+      "POST /api/admin/repos": 6,
       "GET /api/admin/export/accounts": 5,
       "POST /api/admin/repos/:repo/kept/expire": 6,
       "GET /api/admin/repos/:repo/reclaim": 6,
@@ -3578,6 +3595,8 @@ describe("each route's subrequest bound", () => {
             ["GET " + p + "/:id", 3 + 2],
             ["DELETE " + p + "/:id", 3 + 2],
             ["GET " + p + "/:id/tables/:table", 3 + 2],
+            ["GET " + p + "/:id/collaborators", 3 + 4],
+            ["GET " + p + "/:id/teams", 3 + 3],
             ["GET " + p + "/:id/objects", 3 + 2],
             ["GET " + p + "/:id/object", 3 + 2],
           ],
