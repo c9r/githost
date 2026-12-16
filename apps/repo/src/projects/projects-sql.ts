@@ -515,6 +515,17 @@ function countItems(sql: SqlStorage): number {
   );
 }
 
+/** Its items not archived (GitHub's items totalCount by default). */
+function countOpenItems(sql: SqlStorage): number {
+  return (
+    sql
+      .exec<{ n: number }>(
+        "SELECT count(*) AS n FROM items WHERE archived_at IS NULL",
+      )
+      .toArray()[0]?.n ?? 0
+  );
+}
+
 /** A new item, last in order. */
 function insertItem(
   sql: SqlStorage,
@@ -705,6 +716,7 @@ function setValue(
 export {
   countFields,
   countItems,
+  countOpenItems,
   deleteField,
   deleteItem,
   fieldNamed,

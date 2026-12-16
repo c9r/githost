@@ -262,8 +262,8 @@ other way. The old `/r/<name>/…` answers 301 to `/acceptance/<name>/…`, keep
 **The root is shared**: `/<login>` (users, agents, orgs) and `/<owner>/<repo>` sit beside the
 UI's own top-level pages, and static routes win. So every top-level page is a reserved login:
 `TOP_LEVEL` in `lib/nav.ts` lists them, `apps/web/test/routes.test.ts` checks each is a page
-and is in the gateway's `RESERVED` (`apps/gateway/src/accounts/names.ts`). A new top-level page
-goes in `TOP_LEVEL`, and plat-accounts adds it to `RESERVED`. One known shadow: an acceptance
+and is in auth's `RESERVED` (`apps/auth/src/account/names.ts`). A new top-level page
+goes in `TOP_LEVEL`, and auth's owner adds it to `RESERVED`. One known shadow: an acceptance
 repository named `repos` loses `/acceptance/repos/<x>/log` to the acceptance log endpoint.
 
 **Every `html_url` the API gives opens a page.** GitHub's shapes that have no page of their own

@@ -40,6 +40,7 @@ import {
   type Named,
 } from "./graphql-data.ts";
 import type { GraphqlPlan } from "./graphql-plan.ts";
+import * as GraphqlProjects from "./graphql-projects.ts";
 import { FORK_VIEW_FIELDS } from "./graphql-sources.ts";
 
 /** What every resolver reads: the request's data, its plan, and who is asking. */
@@ -52,6 +53,8 @@ interface GraphqlContext {
   readonly plan: GraphqlPlan;
   /** repo's create on the caller's seal (createRepository), as REST's POST /user/repos makes it. */
   readonly createRepo: RepoCreate;
+  /** The Projects it reaches (graphql-projects.ts), on the caller's seal. */
+  readonly projects: GraphqlProjects.ProjectData;
 }
 
 // Field arguments, as the schema (graphql-schema.ts) declares them: graphql-js has coerced and
@@ -329,6 +332,18 @@ class ActorNode {
   resourcePath(): string {
     return "/" + this.a.login;
   }
+  /** Its Project by number (a User's or an Organization's): the directory and the Project's GET /. */
+  projectV2(a: NumberArgs): Promise<GraphqlProjects.ProjectNode> {
+    return GraphqlProjects.ownerProject(this.ctx, this.a.login, a.number);
+  }
+  /** Its Projects, newest first, those the caller may see: the directory's page (and its Tenant). */
+  projectsV2(a: PageArgs & { readonly query: string | null | undefined }) {
+    return GraphqlProjects.ownerProjects(this.ctx, this.a.id, a);
+  }
+  /** Whether the viewer may make Projects here: the Tenant decides when one is made. */
+  viewerCanCreateProjects(): boolean {
+    return this.ctx.viewer !== null;
+  }
   /** githost, on a Bot: who it acts for, as the directory names it (0 calls). */
   agentOwner(): ActorNode | null {
     const o = this.a.owner;
@@ -523,6 +538,14 @@ class RepositoryNode {
   }
   databaseId(): number {
     return this.f.id;
+  }
+  /** The Projects linked to it, those the caller may see: the directory's page (and its owner's Tenant). */
+  projectsV2(a: PageArgs & { readonly query: string | null | undefined }) {
+    return GraphqlProjects.repoProjects(
+      this.ctx,
+      { id: this.f.id, ownerId: this.f.owner.id },
+      a,
+    );
   }
   name(): string {
     return this.f.name;
@@ -1048,6 +1071,9 @@ abstract class Conversation {
       (this.kind === "PullRequest" ? "/pull/" : "/issues/") +
       String(this.number)
     );
+  }
+  resourcePath(): string {
+    return new URL(this.url()).pathname;
   }
   async closed(): Promise<boolean> {
     return (await this.shared()).value.state === "closed";
@@ -2446,6 +2472,42 @@ const VERDICTS = {
   COMMENT: "COMMENT",
 } as const;
 
+/** `node(id:)` for a repository's node: the repository, an issue or a pull request in it. */
+function repoNode(
+  a: { readonly id: string },
+  ctx: GraphqlContext,
+): RepositoryNode | IssueNode | PullRequestNode {
+  const { scope, type } = scopeOfNode(ctx, a.id, undefined);
+  if (type === "Repository")
+    return new RepositoryNode(ctx, scope, factsOf(scope));
+  if (type === "Issue" || type === "PullRequest")
+    return conversationOf(ctx, a.id, [type]);
+  throw notFoundNode(a.id);
+}
+
+/** An issue's or a pull request's URL: `/<owner>/<name>/(issues|pull)/<n>`, or undefined. */
+function resourceOf(
+  url: string,
+):
+  | { readonly owner: string; readonly name: string; readonly number: number }
+  | undefined {
+  let path: string;
+  try {
+    path = new URL(url).pathname;
+  } catch {
+    return undefined;
+  }
+  const m = /^\/([^/]+)\/([^/]+)\/(?:issues|pull)\/(\d{1,9})\/?$/.exec(path);
+  const [, owner, name, n] = m ?? [];
+  return owner === undefined || name === undefined || n === undefined
+    ? undefined
+    : {
+        owner: decodeURIComponent(owner),
+        name: decodeURIComponent(name),
+        number: Number(n),
+      };
+}
+
 const rootValue = {
   repository(
     a: { readonly owner: string; readonly name: string },
@@ -2457,16 +2519,72 @@ const rootValue = {
   viewer(_a: unknown, ctx: GraphqlContext): ActorNode {
     return viewerOf(ctx);
   },
-  node(
-    a: { readonly id: string },
+  async user(
+    a: { readonly login: string },
     ctx: GraphqlContext,
-  ): RepositoryNode | IssueNode | PullRequestNode {
-    const { scope, type } = scopeOfNode(ctx, a.id, undefined);
-    if (type === "Repository")
-      return new RepositoryNode(ctx, scope, factsOf(scope));
-    if (type === "Issue" || type === "PullRequest")
-      return conversationOf(ctx, a.id, [type]);
-    throw notFoundNode(a.id);
+  ): Promise<ActorNode> {
+    return new ActorNode(
+      ctx,
+      await GraphqlProjects.accountNamed(ctx, a.login, "User"),
+    );
+  },
+  async organization(
+    a: { readonly login: string },
+    ctx: GraphqlContext,
+  ): Promise<ActorNode> {
+    return new ActorNode(
+      ctx,
+      await GraphqlProjects.accountNamed(ctx, a.login, "Organization"),
+    );
+  },
+  /** An issue's or pull request's URL here: its repository opened by the plan, the issue read once. */
+  async resource(
+    a: { readonly url: string },
+    ctx: GraphqlContext,
+  ): Promise<IssueNode | PullRequestNode> {
+    const at = resourceOf(a.url);
+    if (at === undefined || new URL(a.url).origin !== ctx.origin)
+      throw new GqlFail(
+        "NOT_FOUND",
+        "Could not resolve to a resource with the url '" + a.url + "'.",
+      );
+    const scope = scopeOf(ctx, at.owner, at.name);
+    const j = await ctx.data.issue(scope, at.number);
+    return j.value.isPull
+      ? new PullRequestNode(ctx, scope, at.number, { issue: j })
+      : new IssueNode(ctx, scope, at.number, j);
+  },
+  node(a: { readonly id: string }, ctx: GraphqlContext) {
+    if (GraphqlProjects.isProjectId(a.id))
+      return GraphqlProjects.projectNode(ctx, a.id);
+    return repoNode(a, ctx);
+  },
+  ...GraphqlProjects.projectMutations,
+  async linkProjectV2ToRepository(
+    {
+      input: i,
+    }: Input<{ readonly projectId: string; readonly repositoryId: string }>,
+    ctx: GraphqlContext,
+  ) {
+    const { scope } = scopeOfNode(ctx, i.repositoryId, ["Repository"]);
+    await GraphqlProjects.linkRepository(ctx, i.projectId, scope.dir.id, true);
+    return {
+      clientMutationId: mutationId(i),
+      repository: new RepositoryNode(ctx, scope, factsOf(scope)),
+    };
+  },
+  async unlinkProjectV2FromRepository(
+    {
+      input: i,
+    }: Input<{ readonly projectId: string; readonly repositoryId: string }>,
+    ctx: GraphqlContext,
+  ) {
+    const { scope } = scopeOfNode(ctx, i.repositoryId, ["Repository"]);
+    await GraphqlProjects.linkRepository(ctx, i.projectId, scope.dir.id, false);
+    return {
+      clientMutationId: mutationId(i),
+      repository: new RepositoryNode(ctx, scope, factsOf(scope)),
+    };
   },
 
   // ---- mutations: each one Domain write ----
@@ -3085,4 +3203,4 @@ const rootValue = {
 };
 
 export type { GraphqlContext };
-export { rootValue };
+export { resourceOf, rootValue };

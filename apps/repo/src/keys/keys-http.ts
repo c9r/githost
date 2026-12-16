@@ -1,14 +1,18 @@
 // Repo's `/keys`: who may manage this repository's keys, then the call passed on to its keys object. Like
 // a secret's, every route takes secrets:write. Three things more:
 //
-// - Giving an agent a key, and changing a key or where it may go, take a person who chose to: signed in to
-//   githost, or on a token they made while signed in (the claim's `madeSignedIn`), whether it names
-//   secrets:write or is full. A person chose to make a token that may set secrets, and answers for where
-//   they put it. A token an agent made, one made with another token, a connector's or an agent's own is
-//   delegated authority, and nobody delegating work to an agent chose to let it hand their keys on, or
-//   send them somewhere else.
-// - Saving a new key and removing one take whatever may manage secrets: neither gives a key to anyone.
-// - Taking a use away does too, since it only makes things safer.
+// - Saving a key, giving an agent one, and changing a key or where it may go, take a person who chose to:
+//   signed in to githost, or on a token they made while signed in (the claim's `madeSignedIn`), whether it
+//   names secrets:write or is full. A person chose to make a token that may set secrets, and answers for
+//   where they put it. A token an agent made, one made with another token, or a connector's is delegated
+//   authority, and nobody delegating work to an agent chose to let it hand their keys on, or send them
+//   somewhere else.
+// - Or an agent on its own credential (its token or its session; never a CI job's token, nor a service
+//   acting for it), whose grant has secrets:write here: a value it holds it may save, and give only below
+//   itself (program projects/keys/notebooks/deploy-keys.md). Which key it may give or change is the keys
+//   object's to say, by who saved it: a person's key stays a person's (keys-ops.ts).
+// - Giving a key to the repository's workflows or its mirror, and answering an ask, take a person who chose to.
+// - Removing a key, and taking a use away, take whatever may manage secrets, since they only make things safer.
 //
 // The routes by name (`/keys/named/:name`, api's `/api/repos/:owner/:repo/keys/:name`) are the same calls
 // for programs: the name is found in the list, then the number's route is taken. A value may come sealed
@@ -48,8 +52,26 @@ function requireChosen(access: Repo.ContextAccess): void {
     status: 403,
     type: "sign-in-needed",
     message:
-      "This takes a person signed in to githost, or a token they made while signed in: not an agent's, nor one made with another token",
+      "This takes a person signed in to githost, or a token they made while signed in: not an agent's, nor one made with another token. For a script, make one in Settings → Tokens while signed in, or sign in by device (`gh auth login`, or POST /login/device/code) and approve it in your browser.",
   });
+}
+
+/**
+ * 403 unless the caller is a person who chose to (requireChosen), or an agent on its own token or session:
+ * not a job's token, nor a service acting for someone, which aren't an agent's own principal here.
+ */
+function requireSaver(access: Repo.ContextAccess): void {
+  const { claims } = access;
+  const who =
+    claims?.kind === "service" && claims.acting.kind === "on"
+      ? claims.acting.claims
+      : claims;
+  if (
+    who?.kind === "agent" &&
+    (who.credential.kind === "token" || who.credential.kind === "session")
+  )
+    return;
+  requireChosen(access);
 }
 
 /** A body's value, opened here when it came sealed to the repository's public key; never repeated in an error. */
@@ -108,7 +130,7 @@ async function routeKeys(
   requireAccepted(route, openedOf(access));
   if (route.method === "POST" && route.path === "/keys/asks")
     return await askFor(access, request);
-  const { subject } = await can(access, "secrets:write");
+  const { subject, role } = await can(access, "secrets:write");
   if (subject.accountId === null)
     throw new HttpError({
       status: 403,
@@ -131,13 +153,26 @@ async function routeKeys(
   };
   const agentId = Number(params["agentId"]);
   const name = params["name"];
+  // A person who administers the repository may change a key an agent saved, and give it once that agent retires.
+  const admin = role === "admin";
   if (name !== undefined)
-    return await byName(access, keys, home, by, name, agentId, route, request);
+    return await byName(
+      access,
+      keys,
+      home,
+      by,
+      admin,
+      name,
+      agentId,
+      route,
+      request,
+    );
   const ref = { number: Number(params["number"]) };
   switch (route.method + " " + route.path) {
     case "GET /keys":
       return json(await KeysClient.list(keys, home));
     case "POST /keys": {
+      requireSaver(access);
       const body = KeysParse.readSave(await readObject(request));
       return json(await KeysClient.save(keys, home, { ...body, ...by }), 201);
     }
@@ -170,12 +205,13 @@ async function routeKeys(
         ),
       );
     case "PUT /keys/:number(\\d+)": {
-      requireChosen(access);
+      requireSaver(access);
       const body = KeysParse.readChange(await readObject(request));
       return json(
         await KeysClient.change(keys, home, ref, {
           ...body,
           ...by,
+          admin,
         }),
       );
     }
@@ -199,7 +235,7 @@ async function routeKeys(
       await KeysClient.takeMirror(keys, home, ref, by);
       return new Response(null, { status: 204 });
     case "PUT /keys/:number(\\d+)/users/:agentId(\\d+)": {
-      requireChosen(access);
+      requireSaver(access);
       const body = KeysParse.readGive(await readObject(request));
       return json(
         await KeysClient.give(keys, home, ref, agentId, {
@@ -275,6 +311,7 @@ async function byName(
   keys: KeysClient.Access,
   home: Keys.Home,
   by: Keys.Write,
+  admin: boolean,
   name: string,
   agentId: number,
   route: { readonly method: string; readonly path: string },
@@ -305,7 +342,8 @@ async function byName(
         );
       return json(await KeysClient.view(keys, home, ref));
     case "PUT": {
-      requireChosen(access);
+      if (workflows || mirror) requireChosen(access);
+      else requireSaver(access);
       const body = await readObject(request);
       if (workflows) {
         if (ref === undefined) throw notFound();
@@ -343,7 +381,7 @@ async function byName(
         value: value ?? null,
       });
       return json(
-        await KeysClient.change(keys, home, ref, { ...changed, ...by }),
+        await KeysClient.change(keys, home, ref, { ...changed, ...by, admin }),
       );
     }
     case "DELETE":
@@ -358,4 +396,4 @@ async function byName(
   }
 }
 
-export { requireChosen, routeKeys };
+export { requireChosen, requireSaver, routeKeys };

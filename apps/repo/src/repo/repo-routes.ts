@@ -76,6 +76,15 @@ const REPO_ROUTES: readonly Route[] = [
   },
   {
     aspect: "repo",
+    method: "GET",
+    path: "/agent-work/:agentId(\\d+)",
+    accepts: [service(["repo"], "agent-work")],
+    subrequests: 0,
+    summary:
+      "For an agent's home, whose page says what a stopped agent had going: {merging, pulls, running, runs}: the pull requests it has set to merge by themselves (auto-merge, or a place in a merge queue) and the CI runs it started that haven't finished, at most 20 of each named.",
+  },
+  {
+    aspect: "repo",
     method: "POST",
     path: "/hand-back",
     accepts: [service(["auth"], "retire")],

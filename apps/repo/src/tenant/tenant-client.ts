@@ -303,6 +303,22 @@ async function tenantKeyGrant(
   ).json<Reach.KeyGrant>();
 }
 
+/** `GET /reach/key-saver` (repo `authorize`), at the home of the agent that saved a key. */
+async function tenantKeySaver(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: Reach.KeySaverQuery,
+): Promise<Reach.KeySaverAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/reach/key-saver" + query({ accountId: q.accountId, above: q.above }),
+    )
+  ).json<Reach.KeySaverAnswer>();
+}
+
 /** `PUT /reach/agent-keys/:accountId` (repo `authorize`), at the agent's home. */
 async function tenantNoteAgentKeys(
   access: Tenant.DomainAccess,
@@ -1630,6 +1646,7 @@ export {
   tenantAgentKeyUses as agentKeyUses,
   tenantAgentKeys as agentKeys,
   tenantKeyGrant as keyGrant,
+  tenantKeySaver as keySaver,
   tenantNoteAgentKeys as noteAgentKeys,
   tenantKeyStanding as keyStanding,
   tenantMembersWhich as membersWhich,
