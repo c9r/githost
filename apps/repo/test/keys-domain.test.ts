@@ -1850,6 +1850,28 @@ describe("an agent asks for a key it lacks", () => {
         })
       ).status,
     ).toBe(422);
+    // A value that looks like a known service's key, going where that service isn't, is shown before it goes;
+    // a person who means it says so. Made up, with npm's prefix.
+    const npm = "npm_" + "m".repeat(36);
+    const looks = await asPerson<{ type: string; message: string }>(
+      repoId,
+      "PUT",
+      path,
+      { value: npm, where: WHERE },
+    );
+    expect(looks.status).toBe(422);
+    expect(looks.body.type).toBe("looks-elsewhere");
+    expect(looks.body.message).toContain("looks like a key for npm");
+    expect(looks.body.message).toContain("registry.npmjs.org");
+    // A host that only ends like npm's isn't npm's: hosts are compared whole.
+    expect(
+      (
+        await asPerson(repoId, "PUT", path, {
+          value: npm,
+          where: { ...WHERE, hosts: [HOST, "registry.npmjs.org.example.net"] },
+        })
+      ).status,
+    ).toBe(422);
     const key = await ok(
       asPerson<Keys.View>(repoId, "PUT", path, { value: VALUE, where: WHERE }),
     );
@@ -1878,6 +1900,64 @@ describe("an agent asks for a key it lacks", () => {
         )
       ).body.type,
     ).toBe("has-it");
+  });
+
+  it("gives a key that looks like another service's when its person says they're sure", async () => {
+    const repoId = await makeRepo();
+    const agent = await makeAgent(repoId);
+    const asked = await ok(
+      asPerson<Keys.Ask>(repoId, "POST", "/keys/asks", ASK, asAgentOf(agent)),
+    );
+    const path = "/keys/asks/" + String(asked.id);
+    const npm = "npm_" + "s".repeat(36);
+    expect(
+      (
+        await asPerson(repoId, "PUT", path, {
+          value: npm,
+          where: WHERE,
+          sure: "yes",
+        })
+      ).status,
+    ).toBe(422);
+    const key = await ok(
+      asPerson<Keys.View>(repoId, "PUT", path, {
+        value: npm,
+        where: WHERE,
+        sure: true,
+      }),
+    );
+    expect(key).toMatchObject({ name: "MAPS_TOKEN", where: WHERE });
+    // Going to npm too, it isn't asked about.
+    const other = await makeAgent(repoId);
+    const otherAsk = await ok(
+      asPerson<Keys.Ask>(
+        repoId,
+        "POST",
+        "/keys/asks",
+        { ...ASK, name: "NPM_TOKEN" },
+        asAgentOf(other),
+      ),
+    );
+    const toNpm = { ...WHERE, hosts: [HOST, "registry.npmjs.org"] };
+    const plain = await ok(
+      asPerson<Keys.View>(repoId, "PUT", "/keys/asks/" + String(otherAsk.id), {
+        value: npm,
+        where: toNpm,
+      }),
+    );
+    expect(plain.where).toEqual(toNpm);
+    // The key's "saved" entry says it was sent on despite looking like npm's; the other's says nothing of it.
+    const saved = await runInDurableObject(
+      keysOf(repoId) as DurableObjectStub<KeysDomain>,
+      (_held: KeysDomain, state: DurableObjectState) =>
+        AuditSql.selectAfter(state.storage.sql, 0, 100)
+          .map((r) => r.entry)
+          .filter((e) => e.what === "key" && e.before === null),
+    );
+    expect(saved.map((e) => [e.on.id, e.after?.["sentDespite"]])).toEqual([
+      [key.id, "npm"],
+      [plain.id, undefined],
+    ]);
   });
 
   it("says what githost knows of the name, comparing whole hosts; and one agent can't crowd out the rest", async () => {
