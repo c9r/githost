@@ -345,7 +345,8 @@ async function main(): Promise<void> {
       name: "e2e checks",
       permissions: { contents: "write", metadata: "read" },
       repositories: [repo.full_name],
-      expires_at: null,
+      // Given on the person's token, it ends no later than that one does: a day is plenty.
+      expires_at: new Date(Date.now() + 86_400_000).toISOString(),
     },
   );
   const agent: Agent = { login: made.login, token: minted.token };
