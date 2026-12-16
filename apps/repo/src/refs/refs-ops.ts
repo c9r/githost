@@ -232,6 +232,8 @@ function applyRefs(
       c.old !== ZERO_OID &&
       c.new !== ZERO_OID
     )
+        access,
+        now,
       IssuesClosing.armClosing(access, write.act, c.old, c.new, now);
     if (
       r.ok &&
