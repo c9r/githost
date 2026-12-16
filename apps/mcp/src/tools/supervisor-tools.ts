@@ -932,11 +932,127 @@ const fund: Tool = {
   },
 };
 
+const setBudget: Tool = {
+  name: "set_budget",
+  title: "Set an agent's budget",
+  description:
+    "Set a report's budget to a number of US dollars at list prices, up or down, while it works. Give `was_usd`, its budget_usd as you last read it (null when it had none): if it changed since, nothing is set and you get it as it stands. Never below what it has spent and handed on: asked for less, it's set to that, and it stops, as running out does. Lowered, what people gave comes off first and the rest goes back to the agent that made it. It hears who set it and what it has left. An agent lowers the agents it made, never below what people gave them, and raises them out of its own headroom.",
+  inputSchema: object(
+    {
+      agent: AGENT,
+      budget_usd: {
+        type: "number",
+        minimum: 0,
+        description: "US dollars it may spend in all.",
+      },
+      was_usd: {
+        type: ["number", "null"],
+        minimum: 0,
+        description:
+          "Its budget_usd as you last read it; null when it had none.",
+      },
+    },
+    ["agent", "budget_usd", "was_usd"],
+  ),
+  annotations: { title: "Set an agent's budget", ...WRITE_ONCE },
+  purpose: "budget",
+  // The directory read, the set (or a maker's allotment).
+  bound: 2,
+  write: true,
+  async handler(a, ctx) {
+    const usd = a.budget_usd;
+    const wasUsd = a.was_usd;
+    if (typeof usd !== "number" || !Number.isFinite(usd) || usd < 0)
+      return badArguments("budget_usd is a number, 0 or more");
+    if (
+      wasUsd !== null &&
+      (typeof wasUsd !== "number" || !Number.isFinite(wasUsd) || wasUsd < 0)
+    )
+      return badArguments(
+        "was_usd is its budget_usd as you last read it, or null when it had none",
+      );
+    const amount = micro(usd);
+    const was = wasUsd === null ? null : micro(wasUsd);
+    const report = await reportOf(ctx, a);
+    if (!isReport(report)) return report;
+    // An agent raising one it made hands the difference down out of its own budget.
+    if (ctx.principal.kind === "agent" && was !== null && amount > was) {
+      const funded = await ctx.call("auth", (token) =>
+        BudgetClient.fundBy(
+          at(ctx, token),
+          ctx.principal,
+          { accountId: report.id },
+          amount - was,
+        ),
+      );
+      const view = budgetView(funded.state);
+      return toolResult(
+        false,
+        { agent: report.login, set: true, ...view, resumed: funded.resumed },
+        "Set " +
+          report.login +
+          "'s budget to $" +
+          (amount / 1e6).toFixed(2) +
+          ".",
+      );
+    }
+    const answer = await ctx.call("auth", (token) =>
+      BudgetClient.setBudget(
+        at(ctx, token),
+        { accountId: report.id },
+        {
+          budget: amount,
+          was,
+        },
+      ),
+    );
+    const view = budgetView(answer.state);
+    const now = (answer.state.budget ?? 0) / 1e6;
+    if (!answer.set)
+      return toolResult(
+        true,
+        { agent: report.login, set: false, ...view },
+        report.login +
+          "'s budget changed since you read it, so nothing was set. It's $" +
+          now.toFixed(2) +
+          " now: set it again from that.",
+      );
+    const headroom = view.headroom_usd;
+    return toolResult(
+      false,
+      {
+        agent: report.login,
+        set: true,
+        ...view,
+        floor: answer.floor,
+        back_usd: answer.back / 1e6,
+        resumed: answer.resumed,
+      },
+      "Set " +
+        report.login +
+        "'s budget to $" +
+        now.toFixed(2) +
+        (answer.floor
+          ? ", what it had already spent and handed on, so it stops until it's raised"
+          : typeof headroom === "number"
+            ? ": $" + headroom.toFixed(2) + " left"
+            : "") +
+        (answer.back > 0
+          ? "; $" +
+            (answer.back / 1e6).toFixed(2) +
+            " goes back to the agent that made it"
+          : "") +
+        (answer.resumed ? "; it goes on." : "."),
+    );
+  },
+};
+
 export {
   agent,
   agents,
   budget,
   fund,
+  setBudget,
   renewAgent,
   retireAgent,
   setGoal,

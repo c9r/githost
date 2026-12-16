@@ -1662,6 +1662,148 @@ async function counted(
   return calls;
 }
 
+/** The seal of an agent outside the world, on its own full token. */
+async function agentSeal(id: number): Promise<string> {
+  const key = await importSigningKey(inject("rings").principal, {
+    iss: "auth",
+    ring: "principal",
+  });
+  return await signClaims(key, {
+    sub: {
+      kind: "agent",
+      id,
+      login: "mona/child" + String(id),
+      owner: ACCOUNTS.person,
+      chain: [],
+      grantVersion: 0,
+      token: null,
+      credential: { kind: "token", id: "t-full", expiresAt: null },
+      session: null,
+    },
+    aud: ["auth"],
+    exp: Date.now() + 60_000,
+    rid: "test",
+  });
+}
+
+describe("setting a budget to a number", () => {
+  const set = async (
+    id: number,
+    as: FixtureAccount,
+    budget: number,
+    was: number | null,
+  ): Promise<{ status: number; body: unknown }> =>
+    await call(id, await seal(as), "PUT", "/budget", { budget, was });
+  /** What `id` gives back lands where it came from. */
+  const sendsBack = (id: number): Promise<void> => runs(id, "budget/land");
+  const titles = async (id: number): Promise<unknown[]> =>
+    (await deliveries(id)).map((d) => field(d, "subject", "title"));
+
+  it("moves only from the number its setter saw, up or down, and never below what's spent", async () => {
+    await world();
+    await funded(5e6);
+    await spendMicros(ACCOUNTS.agent, 1e6);
+    await inAgent(ACCOUNTS.agent, (context) => {
+    });
+    // Someone else changed it first: nothing moves, and the answer is the number as it stands.
+    expect((await set(ACCOUNTS.agent, "person", 3e6, 4e6)).body).toMatchObject({
+      set: false,
+      state: { budget: 5e6 },
+    });
+    expect((await set(ACCOUNTS.agent, "person", 8e6, 5e6)).body).toMatchObject({
+      set: true,
+      state: { budget: 8e6, spent: 1e6, exhaustedAt: null },
+      floor: false,
+    });
+    expect((await set(ACCOUNTS.agent, "person", 3e6, 8e6)).body).toMatchObject({
+      set: true,
+      state: { budget: 3e6, exhaustedAt: null },
+    });
+    expect(await titles(ACCOUNTS.agent)).toContain(
+      "Budget: lowered to $3.00, $2.00 left. Save your work before it runs out",
+    );
+    // Below what it has spent: it's set to that, and it stops, as running out does, and hears why.
+    const low = await set(ACCOUNTS.agent, "person", 0, 3e6);
+    expect(low.body).toMatchObject({
+      set: true,
+      floor: true,
+      state: { budget: 1e6, spent: 1e6, exhaustedAt: anyNumber },
+    });
+    expect(String((await titles(ACCOUNTS.agent)).at(-1))).toMatch(
+      /^Budget: lowered to \$1\.00, what you had already spent/,
+    );
+    // Raised again, it goes on.
+    expect((await set(ACCOUNTS.agent, "person", 2e6, 1e6)).body).toMatchObject({
+      set: true,
+      resumed: true,
+      state: { exhaustedAt: null },
+    });
+    // Never by itself, nor by a stranger.
+    expect((await set(ACCOUNTS.agent, "agent", 9e6, 2e6)).status).toBe(403);
+    expect((await set(ACCOUNTS.agent, "stranger", 9e6, 2e6)).status).toBe(403);
+  });
+
+  it("lowered, gives what its maker gave back to its maker, and what people gave to no one", async () => {
+    await world();
+    await funded(10e6);
+    const childId = ACCOUNTS.agent + 200;
+    await child(childId, ACCOUNTS.agent);
+    const allotted = await call(
+      ACCOUNTS.agent,
+      await seal("agent"),
+      "PUT",
+      "/budget/children/" + String(childId),
+      { amount: 4e6 },
+    );
+    expect(allotted.status).toBe(200);
+    // A person gives it $1 more of their own.
+    await call(childId, await seal("person"), "POST", "/budget/fund", {
+      amount: 1e6,
+    });
+    // Lowered by $3 by a person: the $1 people gave first, then $2 of its maker's.
+    expect((await set(childId, "person", 2e6, 5e6)).body).toMatchObject({
+      set: true,
+      back: 2e6,
+    });
+    await sendsBack(childId);
+    expect(await stateOf(ACCOUNTS.agent)).toMatchObject({
+      budget: 10e6,
+      allotted: 2e6,
+    });
+  });
+
+  it("its maker lowers it, never below what people gave, and raises it only out of its own headroom", async () => {
+    await world();
+    await funded(10e6);
+    const childId = ACCOUNTS.agent + 300;
+    await child(childId, ACCOUNTS.agent);
+    await call(
+      ACCOUNTS.agent,
+      await seal("agent"),
+      "PUT",
+      "/budget/children/" + String(childId),
+      { amount: 4e6 },
+    );
+    await call(childId, await seal("person"), "POST", "/budget/fund", {
+      amount: 1e6,
+    });
+    const low = await set(childId, "agent", 0, 5e6);
+    expect(low.body).toMatchObject({
+      set: true,
+      floor: true,
+      back: 4e6,
+      state: { budget: 1e6 },
+    });
+    await sendsBack(childId);
+    expect(await stateOf(ACCOUNTS.agent)).toMatchObject({ allotted: 0 });
+    const up = await set(childId, "agent", 3e6, 1e6);
+    expect(up.status).toBe(422);
+    expect(String(field(up.body, "message"))).toMatch(
+      /out of its own headroom/,
+    );
+  });
+});
+
 describe("the owner's list", () => {
   it("shows the agent's usage and budget: a report and a fund each re-mark its push", async () => {
     await world();

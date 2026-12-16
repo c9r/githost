@@ -553,7 +553,33 @@ const standing: Budget.Standing = {
   lowered: null,
 };
 
-/** The budget an agent below spends from was raised; the world's agent never spent from it, so keeps nothing. */
+/** A person sets the world's agent, with no budget yet, to $5. */
+const setBudget = {
+  name: "a person sets an agent's budget to a number",
+  method: "PUT",
+  route: "/budget",
+  path: "/budget",
+  account: "agent",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: { budget: 5_000_000, was: null },
+  status: 200,
+  answer: {
+    set: true,
+    state: {
+      budget: 5_000_000,
+      spent: 0,
+      allotted: 0,
+      unpriced: [],
+      exhaustedAt: null,
+    },
+    floor: false,
+    back: 0,
+    resumed: false,
+  },
+  match: ["set", "floor", "back", "resumed"],
+} satisfies Fixture<Budget.SetBody, Budget.SetAnswer>;
+
+/** The budget an agent below spends from was raised; the world's agent doesn't spend from it, so hears nothing. */
 const above = {
   name: "an agent below hears the budget it spends from was raised",
   method: "POST",
@@ -703,6 +729,7 @@ const SESSION_FIXTURES = {
   returned,
   below,
   above,
+  setBudget,
   budgetSpare,
   setPlan,
   sessionById,
