@@ -816,14 +816,18 @@ function writeGuide(
   });
 }
 
-/** The last session, if a start asking to resume goes on from it: stopped, on a runner it may use. */
+/**
+ * The last session that ran, if a start asking to resume goes on from it: stopped, on a runner it
+ * may use. Starts since that never ran (refused, or given up before their container came) have no
+ * conversation of their own, so they don't stand between the agent and the one it had.
+ */
 function resumable(
   sql: SqlStorage,
   accountId: number,
   body: Session.StartBody,
 ): Session.Val | undefined {
   const last = body.resume
-    ? SessionSql.list(sql, accountId, null, 1)[0]
+    ? SessionSql.selectLastRan(sql, accountId)
     : undefined;
   return last !== undefined &&
     last.state === "ended" &&
