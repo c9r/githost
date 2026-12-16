@@ -227,24 +227,48 @@ async function requireGrantReader(
   throw forbidden();
 }
 
-/** GET /grant: the agent's grant and its version. */
+/** GET /grant: the agent's grant and its version, and what it covers (coverOf). */
 async function getGrant(
   access: Account.ContextAccess,
-): Promise<Agents.GrantView> {
+): Promise<Agents.GrantAnswer> {
   const { context } = access;
   const { entity } = context;
   if (entity.type !== "Bot") throw notAnAgent();
   await requireGrantReader(access, entity.ownerId);
   const view = AgentsSql.selectGrant(context.sql, entity.accountId);
   if (view === undefined) throw notAnAgent();
-  return view;
+  return { ...view, covers: coverOf(context, view.grant) };
+}
+
+/**
+ * Whether this agent is an organization's: its chain ends in the person who made it (or the one who
+ * made the agent that did), and for an organization's agent that person isn't its owner.
+ */
+function isOrgAgent(context: Account.Context): boolean {
+  const { entity, sql } = context;
+  if (entity.type !== "Bot") return false;
+  const chain = AgentsSql.selectTree(sql, entity.accountId)?.chain ?? [];
+  return chain.at(-1) !== entity.ownerId;
+}
+
+/**
+ * What `grant`, this agent's own, covers wherever one grant is judged within another (making or
+ * steering an agent, narrowing what it made): the one meaning of no grant. For an organization's
+ * agent no grant covers what Repo gives it, ORG_NO_GRANT, never everything. For a person's agent it
+ * stays null: the person's role limits it, and every agent it makes, through the chain.
+ */
+function coverOf(
+  context: Account.Context,
+  grant: Agents.Grant | null,
+): Agents.Grant | null {
+  return grant === null && isOrgAgent(context) ? Agents.ORG_NO_GRANT : grant;
 }
 
 /** Another agent's grant as it stands, at its own Account (1). */
 async function grantAt(
   access: Account.ContextAccess,
   accountId: number,
-): Promise<Agents.GrantView> {
+): Promise<Agents.GrantAnswer> {
   const { env, entity } = access.context;
   const token = await signService({
     keys: env.SERVICE_KEYS,
@@ -293,13 +317,13 @@ async function requireStartsAgents(
   now: number,
 ): Promise<void> {
   const held = await grantAt(access, agent.id);
-  requireAgentsWrite(agent.login, held.grant, now);
+  requireAgentsWrite(agent.login, held.covers, now);
 }
 
 /** An agent's creator, and its grant as of this read when it's an agent: a person's bounds nothing. */
 interface CreatorGrant {
   readonly creatorId: number | undefined;
-  readonly held: Agents.GrantView | undefined;
+  readonly held: Agents.GrantAnswer | undefined;
 }
 
 /** The grant of the agent that made this one, at its own Account (1); no call when a person did. */
@@ -333,12 +357,12 @@ function requireWithinCreator(
     throw grantChanged(
       "The grant of the agent that made this one changed meanwhile: try again",
     );
-  if (held.grant !== null) {
+  if (held.covers !== null) {
     if (grant === null)
       throw invalid(
         "grant: required, since the agent that made this one has a grant",
       );
-    const excess = excessOf(held.grant, grant);
+    const excess = excessOf(held.covers, grant);
     if (excess.length > 0)
       throw new HttpError({
         status: 422,
@@ -1752,7 +1776,7 @@ function resolveAgent(access: Account.ContextAccess, name: string): Agents.Key {
 }
 
 /**
- * GET /tree's cascade (TreeState): a retirement's hand-back while it runs, else a revocation running
+ * GET /tree's cascade (TreeState): a retirement's hand-back while it runs (its work too), else a revocation running
  * through this account's children.
  */
 function cascadeOf(
@@ -1760,13 +1784,14 @@ function cascadeOf(
   retiredAt: number | null,
 ): Agents.Cascade | null {
   const state = TreeSql.selectState(sql);
-  if (state.retirePhase !== null && retiredAt !== null)
+  if ((state.retirePhase !== null || state.workPending) && retiredAt !== null)
     return {
       kind: "retire",
       startedAt: retiredAt,
       phase: state.retirePhase === "children" ? "children" : "work",
       childrenMoved: state.moved,
-      itemsHanded: state.handed,
+      // Its repositories, then its issues and pull requests.
+      itemsHanded: state.handed + state.workHanded,
     };
   return state.cascadeAt === null
     ? null
@@ -1831,6 +1856,8 @@ async function markListed(
 }
 
 export {
+  coverOf,
+  isOrgAgent,
   recordTokenAgent,
   replaceTokens,
   requireAgentsWrite,

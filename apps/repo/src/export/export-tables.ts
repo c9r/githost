@@ -373,6 +373,12 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   webhook_deliveries:
     "the source's delivery log: what it sent, from it, past 30 days not kept anyway",
 
+  // Mirror: not carried. It pushes to an outside host with a key saved on this instance and given to
+  // the mirror by the person who set it up; a restore must not start pushing anywhere on its own, and
+  // the key isn't there. The target's admins set it up again.
+  mirror:
+    "a mirror pushes outside with a key saved here and given by its setter: a restore must not start it",
+
   // Record: a derived index of the Markdown record, rebuilt from git, and its feed.
   record_meta:
     "the record pass's bookkeeping: the first pass after the restore is a rebuild",
