@@ -181,6 +181,13 @@ const SUITES: Suite[] = [
   // The backup test (tests/backup/run.ts): scripts/backup.ts's export and restore end to end, on a
   // seeded instance and onto a second, empty one. Same version only: there is no data migration.
   { name: "backup", cmd: [node, "tests/backup/run.ts"], prebuilt: true },
+  // The scheduled backup (tests/backup/scheduled.ts): backup-scheduled.ts as its Container runs it, with
+  // no credential, through BackupEgress's own code and api's instance-export reads, to a locked bucket.
+  {
+    name: "backup-scheduled",
+    cmd: [node, "tests/backup/scheduled.ts"],
+    prebuilt: true,
+  },
   // Sign-in with GitHub, Google and OIDC against a local mock IdP (tests/signin/): the flows, the
   // join policy, the claim and the refusals; real-browser flows only when the change touches pages.
   {

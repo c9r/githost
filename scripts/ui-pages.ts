@@ -808,6 +808,11 @@ export function shots(s: Seed): Shot[] {
         ]
       : []),
     {
+      id: "org-audit-log",
+      title: "An organization's audit log, as its owner",
+      path: "/orgs/routing/settings/audit-log",
+    },
+    {
       id: "org-runners",
       title: "An organization's runners (none yet)",
       path: "/orgs/routing/settings/runners",

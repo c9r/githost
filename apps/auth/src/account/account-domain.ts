@@ -655,12 +655,15 @@ class AccountDomain extends DurableObject<Env> {
     return AccountOps.json(entity, 201);
   }
 
-  /** Everything to itself, its person owner and an administrator; the public view to anyone else. */
+  /**
+   * Everything to itself, its person owner and an administrator (S(api, instance-export) for one too:
+   * isSiteAdminReading); the public view to anyone else.
+   */
   async getAccount(access: Account.ContextAccess): Promise<Response> {
     const full =
       AccountOps.isSelf(access) ||
       AccountOps.isPersonOwner(access) ||
-      (await AccountOps.isSiteAdmin(access));
+      (await AccountOps.isSiteAdminReading(access));
     const context = this.initContext();
     if (context === undefined) throw notFound();
     return AccountOps.json(

@@ -439,6 +439,37 @@ async function jobKeySeal(): Promise<string> {
   });
 }
 
+/**
+ * The engine's claim for the instance's scheduled backup, as its egress puts it on each of the
+ * backup Container's requests (api's admin/instance-export.ts); or another issuer's, purpose's or
+ * acting's like it, or one already expired.
+ */
+async function instanceExportSeal({
+  iss = "engine",
+  purpose = "instance-export",
+  forId,
+  exp = Date.now() + 60_000,
+}: {
+  iss?: IssuerName;
+  purpose?: string;
+  forId?: number;
+  exp?: number;
+} = {}): Promise<string> {
+  const key = await importSigningKey(testServiceKeys(iss), {
+    iss,
+    ring: "service",
+  });
+  return await signClaims(key, {
+    sub:
+      forId === undefined
+        ? { kind: "service", purpose, anonymous: true }
+        : { kind: "service", purpose, for: forId },
+    aud: ["api"],
+    exp,
+    rid: "test-" + String(++sealsSigned),
+  });
+}
+
 /** A principal seal as auth signs it, for `aud`. */
 async function sealFor(
   principal: Principal,
@@ -2704,6 +2735,8 @@ const CHECKED: Omit<Extract<CheckState, { objects: number }>, "id"> = {
   missing_total: 1,
   complete: true,
   missing: [{ id: "9".repeat(40), root: "1".repeat(40), is_root: false }],
+  set_apart_total: 0,
+  set_apart: [],
 };
 
 /** Reclaim's state as repo's GET /packs/reclaim answers it (Packs.ReclaimState). */
@@ -4401,6 +4434,7 @@ function directoryRows(
   sql: string,
   params: readonly unknown[],
   extra: readonly FakeRepoRow[] = [],
+  siteAdmins: readonly number[] = [...SITE_ADMINS],
 ): unknown[] {
   const repos: readonly FakeRepoRow[] = [...DIRECTORY.repos, ...extra];
   const lc = (x: unknown) => (typeof x === "string" ? x.toLowerCase() : "");
@@ -4517,6 +4551,15 @@ function directoryRows(
         created_at: 1,
       }));
   }
+  // The site administrators by login (siteAdminsBetween), from the start: `siteAdmins`' accounts.
+  if (sql.includes("WHERE a.site_admin = 1 AND a.login_lc > ?")) {
+    const n = Number(params.at(-1));
+    return [...DIRECTORY.accounts]
+      .filter((a) => siteAdmins.includes(a.id))
+      .sort((a, b) => (a.login < b.login ? -1 : 1))
+      .slice(0, n)
+      .map(accountRow);
+  }
   throw new Error("the fake directory doesn't answer: " + sql);
 }
 
@@ -4524,6 +4567,7 @@ function directoryRows(
 function fakeDirectory(
   sent: Sent[],
   extra: readonly FakeRepoRow[] = [],
+  siteAdmins?: readonly number[],
 ): D1Like {
   const rowsOf = new Map<D1StatementLike, () => unknown[]>();
   const statement = (
@@ -4542,11 +4586,11 @@ function fakeDirectory(
           body: params,
         });
         return Promise.resolve({
-          results: directoryRows(sql, params, extra) as T[],
+          results: directoryRows(sql, params, extra, siteAdmins) as T[],
         });
       },
     };
-    rowsOf.set(st, () => directoryRows(sql, params, extra));
+    rowsOf.set(st, () => directoryRows(sql, params, extra, siteAdmins));
     return st;
   };
   const session: D1SessionLike = {
@@ -4612,6 +4656,8 @@ interface FakeOptions {
   readonly reach?: FakeReach | undefined;
   /** More repositories the directory has, beside DIRECTORY's. */
   readonly repos?: readonly FakeRepoRow[] | undefined;
+  /** Whom the directory flags a site administrator (auth's are SITE_ADMINS whatever this says). */
+  readonly siteAdmins?: readonly number[] | undefined;
   /** A test's own Repo answers, asked before the shared ones (undefined: not this test's). */
   readonly repo?: ((s: Sent) => Answer | undefined) | undefined;
   /** The acceptance org's one-member and one-team reads (fakeOrgReach) answer first (org-reads.test). */
@@ -4865,7 +4911,7 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
               (await fakeRepo(s, log, options.hidden ?? false)),
           ),
       },
-      directory: fakeDirectory(sent, options.repos ?? []),
+      directory: fakeDirectory(sent, options.repos ?? [], options.siteAdmins),
       AnonLimiter: anon,
       CredentialLimiter: credentials,
       VerifyLimiter: verify,
@@ -4940,7 +4986,9 @@ export {
   TAKEN_AGENT,
   WRITER_ID,
   claimAt,
+  instanceExportSeal,
   jobSeal,
+  openAt,
   reportSeal,
   fakeWorld,
   field,
