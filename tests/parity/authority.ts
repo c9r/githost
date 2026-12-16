@@ -4747,7 +4747,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:105",
       check:
         "PATCH /issues/:n: title, body or state may be changed only by the issue's author or a caller with issues:triage (pulls:triage for a pull).",
-      system: "apps/repo/src/issues/issues-ops.ts:729",
+      system: "apps/repo/src/issues/issues-ops.ts:815",
       anchor: "const own = isAuthor(acting, row.authorId);",
       status: "same",
       how: "",
@@ -4759,7 +4759,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:135",
       check:
         "POST /issues and PATCH /issues/:n set labels, assignees and milestone only for a caller with triage; others' values are dropped.",
-      system: "apps/repo/src/issues/issues-ops.ts:737",
+      system: "apps/repo/src/issues/issues-ops.ts:823",
       anchor:
         'forbidden("only the author or someone with triage access can edit this");',
       status: "different",
@@ -4772,7 +4772,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:268",
       check:
         "PATCH and DELETE /issues/comments/:id (database comments): only the comment's author or a caller with issues:triage.",
-      system: "apps/repo/src/issues/issues-ops.ts:1080",
+      system: "apps/repo/src/issues/issues-ops.ts:1164",
       anchor:
         'if (!isAuthor(acting, row.authorId) && !atLeast(acting, "triage"))',
       status: "same",
@@ -4797,7 +4797,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1540",
       check:
         "DELETE …/reactions/:reaction: only the reaction's own author (or a site admin) may remove it.",
-      system: "apps/repo/src/issues/issues-ops.ts:1160",
+      system: "apps/repo/src/issues/issues-ops.ts:1244",
       anchor: "acting.actor.accountId,",
       status: "different",
       how: "The system deletes by (subject, caller's account id, content), so a caller can only ever remove their own reaction; no site-admin override. As strong.",
@@ -4820,7 +4820,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1137",
       check:
         'PATCH /issues/:n {state:"open"} on a merged pull request is refused (422 "a merged pull request cannot be reopened"); setState is shared by every route.',
-      system: "apps/repo/src/issues/issues-ops.ts:697",
+      system: "apps/repo/src/issues/issues-ops.ts:783",
       anchor: 'invalid("a merged pull request cannot be reopened");',
       status: "same",
       how: "",
@@ -4832,7 +4832,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1099",
       check:
         "Reopening a pull request (any route, including PATCH /issues/:n) is refused when MAX_TRACKING (100) open pulls already track its head branch.",
-      system: "apps/repo/src/issues/issues-ops.ts:745",
+      system: "apps/repo/src/issues/issues-ops.ts:831",
       anchor: 'if (patch.state === "open" && row.state === "closed")',
       status: "same",
       how: "",
@@ -4903,7 +4903,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/http.ts:284",
       check:
         "strList: assignees and labels lists in collab bodies (issues, PATCH /conversations/:subject, new issue files) are at most 100 entries of at most 100 characters each, checked before any lookup.",
-      system: "apps/repo/src/record/record-http.ts:318",
+      system: "apps/repo/src/record/record-http.ts:322",
       anchor:
         "return v === null ? null : Parse.names(Parse.optStrs(v, field), field);",
       status: "same",
@@ -4928,7 +4928,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1644",
       check:
         'Label color must be 6 hex digits; label names are unique (422 "label already exists").',
-      system: "apps/repo/src/issues/issues-ops.ts:1288",
+      system: "apps/repo/src/issues/issues-ops.ts:1372",
       anchor: 'conflict("a label named " + name + " exists");',
       status: "same",
       how: "",
@@ -4952,7 +4952,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1762",
       check:
         "Milestone titles are unique; a milestone set on an issue must exist (422).",
-      system: "apps/repo/src/issues/issues-ops.ts:1413",
+      system: "apps/repo/src/issues/issues-ops.ts:1497",
       anchor: "if (taken !== undefined && taken.number !== current?.number)",
       status: "same",
       how: "",
@@ -6346,7 +6346,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/http.ts:173",
       check:
         "Conversation, board-column and project-creation routes refuse with 403 unless the caller passes the route's own action (issues:read for /conversations* and /board/columns*, contents:read for POST /projects) before the handler runs.",
-      system: "apps/repo/src/record/record-http.ts:417",
+      system: "apps/repo/src/record/record-http.ts:481",
       anchor: 'const answer = await can(access, "contents:write", {',
       status: "different",
       how: "The system checks a stronger action at entry: every record write calls can(contents:write) on the default branch before it reads the body (record-http.ts:247 for projects, :364 for the rest), and every record read calls can(contents:read) (:255) instead of issues:read. Every caller main let through on the later contents:write check is also refused here, so the system is at least as strong.",
@@ -6358,7 +6358,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:778",
       check:
         "GET board (api.ts:778), legacy record/conversation (:834), decisions/<path> decision file (:849), projects list and page (:871) and legacy record summary (:898) each require contents:read (need()).",
-      system: "apps/repo/src/record/record-http.ts:479",
+      system: "apps/repo/src/record/record-http.ts:543",
       anchor: 'const reader = await can(access, "contents:read");',
       status: "same",
       how: "",
@@ -6370,7 +6370,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:814",
       check:
         "GET issues/schema (api.ts:814) and GET issues/counts (api.ts:824) require contents:read.",
-      system: "apps/repo/src/record/record-http.ts:479",
+      system: "apps/repo/src/record/record-http.ts:543",
       anchor: 'const reader = await can(access, "contents:read")',
       status: "same",
       how: "Same since rev-git's collab-counts-1: api serves GET /api/repos/:o/:r/issues/schema and /issues/counts (rest getIssueSchema, getValueCounts), and the Repo's GET /record/schema and /record/counts decide contents:read at the one can() every record read passes. Counts come from the issue index in one bounded DO SQL read of the project's first 2,000 issue files (issues_complete false past that), where main counted every issue from tables it kept; keys and values capped at 50 as main's were.",
@@ -6382,7 +6382,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:779",
       check:
         "GET /conversations/:subject on a file subject (an issue file's thread) requires contents:read, else 404.",
-      system: "apps/repo/src/record/record-http.ts:479",
+      system: "apps/repo/src/record/record-http.ts:543",
       anchor: 'const reader = await can(access, "contents:read");',
       status: "same",
       how: "",
@@ -6394,7 +6394,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:766",
       check:
         "GET /conversations?similar= (titles of open issue files) answers an empty list unless the caller has contents:read.",
-      system: "apps/repo/src/record/record-http.ts:479",
+      system: "apps/repo/src/record/record-http.ts:543",
       anchor: 'const reader = await can(access, "contents:read");',
       status: "same",
       how: "",
@@ -6478,7 +6478,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:221",
       check:
         "A new issue's title (POST /conversations) is at most 256 characters.",
-      system: "apps/repo/src/record/record-http.ts:304",
+      system: "apps/repo/src/record/record-http.ts:308",
       anchor:
         'title: Parse.within(Parse.str(b["title"], "title"), "title", 256),',
       status: "same",
@@ -6527,7 +6527,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:1029",
       check:
         "POST /conversations/:subject/promote: item is 1 to 1,024 characters and title at most 256 (routes.ts:1031).",
-      system: "apps/repo/src/record/record-http.ts:833",
+      system: "apps/repo/src/record/record-http.ts:959",
       anchor: 'if (item === "" || item.length > 1024)',
       status: "same",
       how: "",
@@ -6539,7 +6539,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:767",
       check:
         "GET /conversations?similar= cuts the title it matches on to 256 characters.",
-      system: "apps/repo/src/record/record-http.ts:566",
+      system: "apps/repo/src/record/record-http.ts:633",
       anchor: '(url.searchParams.get("title") ?? "").slice(0, 256),',
       status: "same",
       how: "",
@@ -6551,7 +6551,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:424",
       check:
         "A board column's value (POST/PATCH /board/columns) is at most 64 characters, starts with a letter or digit, then letters, digits, spaces, _ . or -, so it reads back the same as a front-matter value.",
-      system: "apps/repo/src/record/record-http.ts:112",
+      system: "apps/repo/src/record/record-http.ts:116",
       anchor:
         "if (s.length > 64 || !/^[\\p{L}\\p{N}][\\p{L}\\p{N} _.-]*$/u.test(s))",
       status: "same",
@@ -6564,7 +6564,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:452",
       check:
         "PATCH /board/columns/:value details: description at most 200 characters, limit a whole number from 1 to 10,000, color one of COLUMN_COLORS (routes.ts:462).",
-      system: "apps/repo/src/record/record-http.ts:168",
+      system: "apps/repo/src/record/record-http.ts:172",
       anchor: "limit <= COLUMN_LIMIT",
       status: "same",
       how: "Same since rev-git's columns-1: PATCH /record/board/columns (api: PATCH /api/repos/:o/:r/board/columns/:value, and main's older /record/board/columns/:value) takes color (one of RecordSchema's COLUMN_COLORS), description (at most 200 characters) and limit (a whole number from 1 to 10,000), null clearing one, as main's detailsIn did, written into the schema file's x-githost.columns look in one commit by the caller under contents:write on the default branch (record-http.ts columnSet).",
@@ -6635,7 +6635,7 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/projects/routes.ts:52",
       check: "POST /projects: name is at most 200 characters.",
-      system: "apps/repo/src/record/record-http.ts:390",
+      system: "apps/repo/src/record/record-http.ts:454",
       anchor:
         'if (typeof name !== "string" || name.trim() === "" || name.length > 200)',
       status: "same",
@@ -6648,7 +6648,7 @@ export const area: Area = {
       main: "apps/gateway/src/projects/routes.ts:36",
       check:
         "POST /projects: parent is at most 1,024 characters and has no empty, '.', '..' or dot-folder segment, so a project can't be created inside .githost/ or outside the tree.",
-      system: "apps/repo/src/record/record-http.ts:394",
+      system: "apps/repo/src/record/record-http.ts:458",
       anchor: 'if (typeof raw !== "string" || raw.length > 1024)',
       status: "same",
       how: "",
@@ -6671,7 +6671,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/projects/routes.ts:71",
       check: "POST /projects requires contents:write on the default branch.",
-      system: "apps/repo/src/record/record-http.ts:417",
+      system: "apps/repo/src/record/record-http.ts:481",
       anchor: 'const answer = await can(access, "contents:write", {',
       status: "same",
       how: "",
@@ -7059,7 +7059,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:251",
       check:
         "The legacy /api/repos/:repo mount first requires metadata:read on the repository (401 anonymous / 404 otherwise) for every collab call.",
-      system: "apps/repo/src/record/record-http.ts:479",
+      system: "apps/repo/src/record/record-http.ts:543",
       anchor: 'const reader = await can(access, "contents:read");',
       status: "different",
       how: "No mount-level gate; each Repo handler's own can() (contents:read and up) implies the repository is visible, and can() answers 404 when the role is null (apps/repo/src/repo/can.ts:671).",
@@ -8392,7 +8392,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:3057",
       check:
         "MCP `comment / edit_comment / delete_comment` acts as the caller through POST/PATCH/DELETE …/conversations/:subject/entries (tools.ts:3110, :3153), so that route's authorization (credential kind, token narrowing, role, visibility) applies to the tool.",
-      system: "apps/mcp/src/tools/issue-tools.ts:635",
+      system: "apps/mcp/src/tools/issue-tools.ts:670",
       anchor: 'name: "comment",',
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",

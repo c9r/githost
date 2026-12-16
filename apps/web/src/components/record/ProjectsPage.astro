@@ -283,7 +283,9 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
         {heldAll !== null && <p class="board-held-all small muted"><Icon name="lock" /> Nothing here can be changed. {heldAll}</p>}
         {totalAll === 0 ? (
           <Blankslate icon="issue-opened" title="No issues yet" level={2}>
-            An issue is a Markdown file in a project's issue folder, with <code>{board.column}:</code> in its front matter. <a href={treePath(name, p.base, project)}>Browse {project !== "" ? project : "the files"}</a>
+            {project === ""
+              ? <>Every open issue is a card here. <a href={`${repoPath(name)}/issues/new`}>New issue</a></>
+              : <>An issue is a Markdown file in a project's issue folder, with <code>{board.column}:</code> in its front matter. <a href={treePath(name, p.base, project)}>Browse {project}</a></>}
           </Blankslate>
         ) : total === 0 ? (
           <Blankslate icon="search" title="Nothing matches" level={2}>

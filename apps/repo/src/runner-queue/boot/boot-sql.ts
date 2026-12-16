@@ -1,10 +1,12 @@
 // The boot aspect's one row: where a `container` runner's boot stands. Only this module writes it.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/runner-queue/boot/0001-boot.sql";
+import migration0002 from "../../../migrations/runner-queue/boot/0002-place.sql";
 import type { Migration } from "@githost/lib/migrate";
 
 const bootMigrations: readonly Migration[] = [
   { aspect: "boot", version: 1, name: "boot", sql: migration0001 },
+  { aspect: "boot", version: 2, name: "place", sql: migration0002 },
 ];
 
 type BootRow = {
@@ -80,6 +82,37 @@ function settle(sql: SqlStorage): void {
     .toArray();
 }
 
+/** A wait for a place isn't a wait for the container: it starts again, so it's never given up on. */
+function restartWait(sql: SqlStorage, now: number): void {
+  sql
+    .exec<BootRow>(
+      "UPDATE boot SET since = ? WHERE k = 1 RETURNING " + COLUMNS,
+      now,
+    )
+    .toArray();
+}
+
+/** Until when the container holds a place among its owner's agents running at once; null for none. */
+function selectPlaceUntil(sql: SqlStorage): number | null {
+  return (
+    sql
+      .exec<{ placeUntil: number | null }>(
+        "SELECT place_until AS placeUntil FROM boot WHERE k = 1",
+      )
+      .toArray()[0]?.placeUntil ?? null
+  );
+}
+
+function setPlaceUntil(sql: SqlStorage, until: number | null): void {
+  sql
+    .exec(
+      "INSERT INTO boot (k, place_until) VALUES (1, ?) " +
+        "ON CONFLICT (k) DO UPDATE SET place_until = excluded.place_until RETURNING k",
+      until,
+    )
+    .toArray();
+}
+
 export type { BootRow as Row };
 export {
   bootMigrations as migrations,
@@ -87,6 +120,9 @@ export {
   countAsk,
   markAsk,
   recordAnswer,
+  restartWait,
   selectBoot as select,
+  selectPlaceUntil,
+  setPlaceUntil,
   settle,
 };
