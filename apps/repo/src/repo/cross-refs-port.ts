@@ -2,14 +2,23 @@
 // ids for the names a body mentions, and the call that tells each target. The Worker's own
 // (ports.ts), or a test's fake.
 
+/** What a cross-reference's source said: its title then, and the sentence that names the target. */
+interface CrossRefSaid {
+  readonly title: string;
+  /** As written (issues-xref.ts sentenceAt): the target's subscribers hear it. */
+  readonly sentence: string;
+}
+
 /** A cross-reference's source as the target records it: what it was when it mentioned the target. */
 interface CrossRefSource {
   readonly repoId: number;
   readonly number: number;
-  readonly title: string;
   readonly isPull: boolean;
-  /** The sentence that names the target, as written (issues-xref.ts sentenceAt): its subscribers hear it. */
-  readonly sentence: string;
+  /**
+   * Undefined when the source is another repository's private one: its words stay in it, and the
+   * target records only that it was named, which its readers see (issues-xref.ts).
+   */
+  readonly said: CrossRefSaid | undefined;
 }
 
 interface CrossRefsPort {
@@ -31,4 +40,8 @@ interface CrossRefsPort {
   ): Promise<"told" | "gone">;
 }
 
-export type { CrossRefsPort as Port, CrossRefSource as Source };
+export type {
+  CrossRefsPort as Port,
+  CrossRefSource as Source,
+  CrossRefSaid as Said,
+};

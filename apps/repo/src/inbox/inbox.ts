@@ -134,15 +134,18 @@ interface DoneFacet {
 }
 
 /**
- * Another issue or pull request named this one (issues-xref.ts): this repository's own (`here`) or a
- * public one's, by its number and title then, with the sentence that named it.
+ * Another issue or pull request named this one (issues-xref.ts): this repository's own (`here`) or
+ * a public one's, by its number and title then, with the sentence that named it; or a private
+ * repository's, whose words stay in it, so only that it was named.
  */
-interface Referenced {
-  readonly here: boolean;
-  readonly number: number;
-  readonly title: string;
-  readonly words: string;
-}
+type Referenced =
+  | {
+      readonly from: "here" | "public";
+      readonly number: number;
+      readonly title: string;
+      readonly words: string;
+    }
+  | { readonly from: "private" };
 
 type Change =
   | ({ readonly kind: "referenced" } & Referenced)

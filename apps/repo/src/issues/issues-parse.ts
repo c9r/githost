@@ -318,15 +318,28 @@ const MAX_SENTENCE = 300;
 
 function parseCrossReference(body: unknown): CrossRefsPort.Source {
   const b = record(body);
-  const title = str(b["title"], "title");
-  if (title.length > Issues.MAX_TITLE)
-    contract("title is at most " + String(Issues.MAX_TITLE) + " characters");
   return {
     repoId: id(b["repoId"], "repoId"),
     number: id(b["number"], "number"),
-    title,
     isPull: bool(b["isPull"], "isPull"),
-    sentence: str(b["sentence"], "sentence").slice(0, MAX_SENTENCE),
+    said:
+      b["said"] === undefined || b["said"] === null
+        ? undefined
+        : parseSaid(b["said"]),
+  };
+}
+
+/** A public source's words (absent from a private one's). */
+function parseSaid(v: unknown): CrossRefsPort.Said {
+  const s = record(v);
+  const title = str(s["title"], "said.title");
+  if (title.length > Issues.MAX_TITLE)
+    contract(
+      "said.title is at most " + String(Issues.MAX_TITLE) + " characters",
+    );
+  return {
+    title,
+    sentence: str(s["sentence"], "said.sentence").slice(0, MAX_SENTENCE),
   };
 }
 

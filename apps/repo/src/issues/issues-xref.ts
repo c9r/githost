@@ -6,11 +6,14 @@
 // it, with the sentence that named it (sentenceAt), so whoever's work it bears on meets it there
 // (docs/api/issues.md "Subscriptions").
 //
-// `owner/name#n` written in a public repository (cross-repo-titles) tells that repository, which
-// records the event with the source's title as it was then. Only public sources tell, as the
-// gateway did: a private repository's titles never leave it. The front shows such an event only to
-// a viewer its one readable read says reads the source's repository, because visibility changes
-// after the event is written.
+// `owner/name#n` tells that repository, which records the event, as GitHub does. A public source
+// sends its title as it was then and the sentence; a private one sends neither, so its words never
+// leave it, and the target keeps only which issue named it. The reads (the front's and the API's
+// timelines, MCP's `issue`) show such an event only to a viewer their one readable read says reads
+// the source's repository, because who reads what changes after the event is written. Delivery
+// can't ask that per subscriber in a bounded step, so what's delivered follows the source: this
+// repository's or a public one's quotes the sentence, a private one's says only that it was named
+// from a private repository, and the issue's timeline shows the rest to whoever reads it.
 //
 // Nothing leaves the write: the write enqueues one issues/xref-out, which resolves the names in one
 // directory batch and enqueues one issues/xref-send per target, each one call. So every step makes a
@@ -162,8 +165,7 @@ function crossRefsOf(text: string): CrossRef[] {
 
 /**
  * At a body's write by `acting`, inside its transaction: each issue here it names records it, and
- * telling the other repositories it names is enqueued. Nothing leaves a repository that isn't
- * public.
+ * telling the other repositories it names is enqueued.
  */
 function outgoing(
   context: Repo.Context,
@@ -172,15 +174,16 @@ function outgoing(
   text: string,
   now: number,
 ): void {
-  const own = { ...source, repoId: context.entity.repoId };
+  const by = { actor: acting.actor, act: ActsSql.put(context.sql, acting.act) };
   for (const r of ownRefsOf(text))
-    received(context, r.number, { ...own, sentence: r.sentence }, now, by);
-  // Not public: only a name that may be this repository's own is looked up, and nothing is sent.
-  const self = context.entity.name.toLowerCase();
-  const refs = crossRefsOf(text).filter(
-    (r) =>
-      context.entity.visibility === "public" || r.name.toLowerCase() === self,
-  );
+    received(
+      context,
+      r.number,
+      ownSource(context, source, r.sentence),
+      now,
+      by,
+    );
+  const refs = crossRefsOf(text);
   if (refs.length === 0) return;
   const message: XrefOutMessage = {
     type: "issues/xref-out",
@@ -198,7 +201,7 @@ function outgoing(
 /**
  * issues/xref-out: the names to ids in one directory batch, then one issues/xref-send for each
  * reference to another repository. One that names this repository in full is recorded here, as `#n`
- * is. Still public when it runs, or nothing is sent.
+ * is. Its words go only if it's public when it runs.
  */
 async function outStep(
   context: Repo.Context,
@@ -214,24 +217,27 @@ async function outStep(
       const target = ids.get((r.owner + "/" + r.name).toLowerCase());
       if (target === undefined) continue;
       if (target === own) {
-        const source = {
-          ...message.source,
-          repoId: own,
-          sentence: r.sentence,
-        };
+        const source = ownSource(context, message.source, r.sentence);
         received(context, r.number, source, now, {
           actor: message.by,
           act: message.act,
         });
         continue;
       }
-      // A repository that isn't public tells no other.
-      if (context.entity.visibility !== "public") continue;
       const send: XrefSendMessage = {
         type: "issues/xref-send",
         target,
         number: r.number,
-        source: { ...message.source, repoId: own, sentence: r.sentence },
+        source: {
+          repoId: own,
+          number: message.source.number,
+          isPull: message.source.isPull,
+          // A private repository's words stay in it.
+          said:
+            context.entity.visibility === "public"
+              ? { title: message.source.title, sentence: r.sentence }
+              : undefined,
+        },
       };
       QueueSql.enqueue(context.sql, send, {
         priority: Queue.PRIORITY_BACKGROUND,
@@ -239,6 +245,20 @@ async function outStep(
       });
     }
   });
+}
+
+/** A body here as the issue here it names records it: its words always, since they're this repository's. */
+function ownSource(
+  context: Repo.Context,
+  source: WrittenSource,
+  sentence: string,
+): CrossRefsPort.Source {
+  return {
+    repoId: context.entity.repoId,
+    number: source.number,
+    isPull: source.isPull,
+    said: { title: source.title, sentence },
+  };
 }
 
 /** issues/xref-send: one call to the target. "gone" (no such repository or issue) is the end. */
@@ -282,8 +302,8 @@ function received(
         source.number,
       )
     ) {
-      // Its subscribers hear it, with the sentence: the source is this repository or a public one,
-      // since nothing else tells (outgoing), so whoever reads this issue may read the words.
+      // Its subscribers hear it: with the sentence when the source is this repository or a public
+      // one, so whoever reads this issue may read the words; else only that a private one named it.
       RecordEvent.event(
         context,
         {
@@ -296,9 +316,17 @@ function received(
           payload: {
             sourceRepoId: source.repoId,
             sourceNumber: source.number,
-            sourceTitle: source.title,
-            here,
-            sentence: source.sentence,
+            from: here
+              ? "here"
+              : source.said === undefined
+                ? "private"
+                : "public",
+            ...(source.said === undefined
+              ? {}
+              : {
+                  sourceTitle: source.said.title,
+                  sentence: source.said.sentence,
+                }),
           },
         },
         now,
@@ -315,7 +343,12 @@ function received(
           // One here is read as it is now (selectSource).
           ...(here
             ? {}
-            : { sourceTitle: source.title, sourceIsPull: source.isPull }),
+            : {
+                ...(source.said === undefined
+                  ? {}
+                  : { sourceTitle: source.said.title }),
+                sourceIsPull: source.isPull,
+              }),
         },
         now,
       );
@@ -327,7 +360,7 @@ function received(
 const xrefPolicies: Queue.Policies<XrefMessage> = {
   "issues/xref-out": {
     kind: "may-be-dropped",
-    why: "A public body's references to other repositories, resolved in one directory batch. Lost, those repositories' timelines miss one mention; nothing else depends on it.",
+    why: "A body's references to other repositories, resolved in one directory batch. Lost, those repositories' timelines miss one mention; nothing else depends on it.",
     cost: 1,
   },
   "issues/xref-send": {

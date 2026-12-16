@@ -836,9 +836,11 @@ function say(c: Inbox.Change): string {
     case "mentioned":
       return "mentioned you";
     case "referenced":
+      if (c.from === "private")
+        return "mentioned in a private repository (the issue shows where, to those who read it)";
       return (
         "mentioned in " +
-        (c.here ? "" : "another repository's ") +
+        (c.from === "here" ? "" : "another repository's ") +
         "#" +
         String(c.number) +
         ' "' +

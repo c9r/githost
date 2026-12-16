@@ -232,13 +232,14 @@ function changeOf(v: unknown): Inbox.Change | undefined {
     case "comments":
       return isInt(v.count) ? { kind: "comments", count: v.count } : undefined;
     case "referenced":
-      return typeof v.here === "boolean" &&
+      if (v.from === "private") return { kind: "referenced", from: "private" };
+      return (v.from === "here" || v.from === "public") &&
         isInt(v.number) &&
         isStr(v.title) &&
         isStr(v.words)
         ? {
             kind: "referenced",
-            here: v.here,
+            from: v.from,
             number: v.number,
             title: v.title,
             words: v.words,

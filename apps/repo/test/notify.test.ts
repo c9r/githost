@@ -6,6 +6,7 @@ import * as EventsSql from "../src/events/events-sql.ts";
 import type * as Inbox from "../src/inbox/inbox.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
+import * as IssuesXref from "../src/issues/issues-xref.ts";
 import type * as Notify from "../src/notify/notify.ts";
 import * as NotifyRecipients from "../src/notify/notify-recipients.ts";
 import * as NotifyRecord from "../src/notify/notify-record.ts";
@@ -294,6 +295,15 @@ describe("notify at ingest: the recorder", () => {
         T0 + 1,
       );
       const referenced = recordAll(access, after);
+      // A private repository's reference: who reads B may not read it, so no words.
+      const before = EventsSql.lastSeq(sql);
+      IssuesXref.received(
+        access.context,
+        b,
+        { repoId: 77, number: 5, isPull: false, said: undefined },
+        T0 + 1,
+      );
+      const hidden = recordAll(access, before);
       // Closed, its subscribers hear the close and nothing after.
       IssuesOps.editIssue(
         access,
@@ -308,7 +318,7 @@ describe("notify at ingest: the recorder", () => {
         { number: b, body: "Late word.", mentions: [] },
         T0 + 3,
       );
-      return { referenced, late: recordAll(access, closedAt) };
+      return { referenced, hidden, late: recordAll(access, closedAt) };
     });
     const x = out.referenced.find((e) => e.type === "issues.cross_referenced");
     // B's author and the agent subscribed by its status; not the owner, who wrote it and unsubscribed.
@@ -323,11 +333,19 @@ describe("notify at ingest: the recorder", () => {
         ? toAgent.item.delivery.state?.now["referenced"]
         : undefined;
     expect(JSON.parse(facet ?? "{}")).toEqual({
-      here: true,
+      from: "here",
       number: 2,
       title: "Billing",
       words: "It runs on two servers, so #1 is wrong.",
     });
+    const quiet = out.hidden
+      .find((e) => e.type === "issues.cross_referenced")
+      ?.puts.find((p) => p.dest === "inbox:" + String(AGENT));
+    expect(
+      quiet?.item.type === "inbox/delivery"
+        ? quiet.item.delivery.state?.now["referenced"]
+        : undefined,
+    ).toBe(JSON.stringify({ from: "private" }));
     const late = out.late.find((e) => e.type === "issues.comment_created");
     expect(told(late?.puts ?? [])["inbox:" + String(AGENT)]).toBeUndefined();
   });

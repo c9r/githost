@@ -11,11 +11,12 @@ import type { Account } from "./users.ts";
 export type ChangeFacts =
   | {
       readonly kind: "referenced";
-      readonly here: boolean;
+      readonly from: "here" | "public";
       readonly number: number;
       readonly title: string;
       readonly words: string;
     }
+  | { readonly kind: "referenced"; readonly from: "private" }
   | { readonly kind: "assigned"; readonly on: boolean }
   | { readonly kind: "review_requested"; readonly on: boolean }
   | { readonly kind: "comments"; readonly count: number }
@@ -825,7 +826,9 @@ function changeOf(c: ChangeFacts, reason: string): string | undefined {
     case "mentioned":
       return reason === "mention" ? undefined : "you were mentioned";
     case "referenced":
-      return "mentioned in #" + String(c.number) + ": " + c.words;
+      return c.from === "private"
+        ? "mentioned in a private repository"
+        : "mentioned in #" + String(c.number) + ": " + c.words;
     case "edited":
       return EDITED[c.field];
     case "state":

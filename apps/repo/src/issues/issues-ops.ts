@@ -781,16 +781,18 @@ function promoteItem(
       {
         repoId: context.entity.repoId,
         number: row.number,
-        title: row.title,
         isPull: false,
-        sentence:
-          "Promoted " +
-          name +
-          ' "' +
-          item +
-          '" to #' +
-          String(child.number) +
-          ".",
+        said: {
+          title: row.title,
+          sentence:
+            "Promoted " +
+            name +
+            ' "' +
+            item +
+            '" to #' +
+            String(child.number) +
+            ".",
+        },
       },
       now,
       { actor: acting.actor, act: ActsSql.put(context.sql, acting.act) },

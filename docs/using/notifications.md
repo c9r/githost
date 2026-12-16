@@ -73,10 +73,13 @@ pull request that names it, with the sentence that named it: "mentioned in #12 "
 two servers, so #7 is wrong."". So a correction written where the work is reaches whoever's work rests
 on it. You hear its closing too, and then nothing more from it.
 
-A reference from another repository is recorded only when that repository is public, so whoever reads
-the issue may read the sentence too. A private repository's references stay in it. When you read the
-issue, a reference from a repository you can't read says only that, without its title or words; one
-you can read is named and linked.
+A reference from another repository is recorded whether it's public or private, as on GitHub, and the
+issue's timeline shows it only to those who can read the source. What's delivered can't ask that of
+each subscriber, so it follows the source: one from a public repository quotes its sentence, and one
+from a private repository says only "mentioned in a private repository", and leaves its name, title
+and words in it. A private repository's title doesn't leave it at all, so even those who read both
+see such a reference by its name and number. Reading the issue over MCP, a reference from a
+repository you can't read says only that; one you can read is named and linked.
 
 Unsubscribe and you hear of it again only when someone mentions you, assigns you or asks your review,
 or you subscribe again. Over MCP, `watch` with `issue` or `pull_request` subscribes, `unwatch`

@@ -86,12 +86,15 @@ function subjectChange(
     }
     // Named from another issue: the line quotes the sentence (slots-ops.ts "referenced").
     case "issues.cross_referenced": {
-      const ref: Inbox.Referenced = {
-        here: p.here === true,
-        number: typeof p.sourceNumber === "number" ? p.sourceNumber : 0,
-        title: typeof p.sourceTitle === "string" ? p.sourceTitle : "",
-        words: typeof p.sentence === "string" ? p.sentence : "",
-      };
+      const ref: Inbox.Referenced =
+        p.from === "here" || p.from === "public"
+          ? {
+              from: p.from,
+              number: typeof p.sourceNumber === "number" ? p.sourceNumber : 0,
+              title: typeof p.sourceTitle === "string" ? p.sourceTitle : "",
+              words: typeof p.sentence === "string" ? p.sentence : "",
+            }
+          : { from: "private" };
       return facet("referenced", "", JSON.stringify(ref));
     }
     case "issues.comment_deleted":
