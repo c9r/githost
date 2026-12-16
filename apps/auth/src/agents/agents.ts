@@ -14,8 +14,11 @@ import type * as Budget from "../budget/budget.ts";
 import type * as Credential from "../credential/credential.ts";
 import type * as Session from "../session/session.ts";
 
-/** Most agents one owner may have: a guard against a runaway, kept as a count, never counted. */
-const MAX_AGENTS = 10_000;
+/**
+ * Most live agents one owner may have, whatever its plan (docs/using/limits.md): each has its own
+ * rate limits and sessions, so the count bounds what one sign-up can multiply.
+ */
+const MAX_AGENTS = 500;
 
 /** GET /agents/:name's answer: the live agent `owner/name` names. */
 interface AgentsKey {

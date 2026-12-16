@@ -21,6 +21,30 @@ export interface AccountDef {
   readonly creatorId?: number | undefined;
   /** A sign-in join's key for a person's claim (design/directory.md, "Join keys"). */
   readonly joinKey?: string | undefined;
+  /**
+   * At most this many live accounts of this type by `creatorId`, this one included: the claim
+   * counts and inserts in one statement, so creates at once can't pass it together.
+   */
+  readonly maxByCreator?: number | undefined;
+}
+
+/** A capped claim found its creator at the cap (AccountDef.maxByCreator): nothing was written. */
+export class TooManyMade extends Error {
+  override name = "TooManyMade";
+  constructor(readonly max: number) {
+    super("already at " + String(max));
+  }
+}
+
+/** The claim's condition: no cap, or the creator under it. */
+function underCap(a: AccountDef): { sql: string; params: unknown[] } {
+  if (a.maxByCreator === undefined || a.creatorId === undefined)
+    return { sql: "1", params: [] };
+  return {
+    sql:
+      "(SELECT count(*) FROM accounts WHERE creator_id = ? AND type = ? AND retired_at IS NULL) < ?",
+    params: [a.creatorId, a.type, a.maxByCreator],
+  };
 }
 
 // The accounts export is a read, so it lives with the reads; named here too for the writers'.
@@ -34,10 +58,16 @@ const statement = <T>(q: Query<T>): Query<T> => q;
 // ---- queries ----
 
 /** A create or rename at a login that an old one redirects from takes the login: the redirect ends. */
-function endRedirectQuery(loginLc: string): Query<{ account_id: number }[]> {
+function endRedirectQuery(
+  loginLc: string,
+  cap: { sql: string; params: unknown[] } = { sql: "1", params: [] },
+): Query<{ account_id: number }[]> {
   return {
-    sql: "DELETE FROM owner_redirects WHERE login_lc = ? RETURNING account_id",
-    params: [loginLc],
+    sql:
+      "DELETE FROM owner_redirects WHERE login_lc = ? AND " +
+      cap.sql +
+      " RETURNING account_id",
+    params: [loginLc, ...cap.params],
   };
 }
 
@@ -45,10 +75,13 @@ function insertAccountQuery(
   a: AccountDef,
   at: number,
 ): Query<{ id: number }[]> {
+  const cap = underCap(a);
   return {
     sql:
       "INSERT INTO accounts (login, login_lc, type, created_at, creator_id, join_key) " +
-      "VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+      "SELECT ?, ?, ?, ?, ?, ? WHERE " +
+      cap.sql +
+      " RETURNING id",
     params: [
       a.login,
       lc(a.login),
@@ -56,6 +89,7 @@ function insertAccountQuery(
       at,
       a.creatorId ?? null,
       a.joinKey ?? null,
+      ...cap.params,
     ],
   };
 }
@@ -96,11 +130,13 @@ export async function createAccount(
 ): Promise<{ id: number; tenant: number }> {
   const l = lc(a.login);
   const [, [made], [t]] = await write(w, [
-    endRedirectQuery(l),
+    endRedirectQuery(l, underCap(a)),
     insertAccountQuery(a, at),
     insertAccountTenantQuery(l),
     insertTenantQuery(l),
   ] as const);
+  if (made === undefined && a.maxByCreator !== undefined)
+    throw new TooManyMade(a.maxByCreator);
   if (made === undefined || t === undefined)
     throw new Error("account insert returned no row");
   return { id: made.id, tenant: t.tenant };

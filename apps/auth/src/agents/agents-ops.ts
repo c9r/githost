@@ -1237,7 +1237,15 @@ async function makeOwned(
   const inserted = held === undefined;
   if (held === undefined) {
     if (AgentsSql.selectLiveCount(context.sql) >= Agents.MAX_AGENTS)
-      throw invalid("An owner has at most " + Agents.MAX_AGENTS + " agents");
+      throw new HttpError({
+        status: 422,
+        type: "too_many_agents",
+        message:
+          owner.login +
+          " has " +
+          String(Agents.MAX_AGENTS) +
+          " agents, as many as one owner may: retire one first",
+      });
     if (AgentsSql.retiredNameHeld(context.sql, body.name))
       throw new HttpError({
         status: 422,

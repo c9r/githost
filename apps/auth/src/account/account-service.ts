@@ -4,7 +4,7 @@
 // (1), which constructs its Tenant and Inbox in its own invocation. A person or an ownerless
 // organization costs one more: the caller's Account says whether they administer.
 import { Conflict, reads } from "@githost/directory/d1";
-import { createAccount } from "@githost/directory/accounts";
+import { createAccount, TooManyMade } from "@githost/directory/accounts";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import { HttpError } from "@githost/lib/http-error";
 import type { Env } from "../cloudflare.ts";
@@ -104,6 +104,9 @@ async function requireSiteAdmin(
     });
 }
 
+/** Most organizations one person may have made and not deleted, whatever their plan. */
+const MAX_ORGANIZATIONS_MADE = 10;
+
 /** POST /service/accounts: the account made, its id and login. */
 async function postAccounts(
   env: Env,
@@ -118,12 +121,31 @@ async function postAccounts(
     await requireSiteAdmin(env, rid, creator);
   let id: number;
   try {
+    // A person's organizations count against them while they last (docs/using/limits.md): each is
+    // a payer of its own, with its own plan.
+    const capped = body.type === "Organization" && body.ownerless !== true;
     const made = await createAccount(
       { reads: reads(env.directory), expected: DIRECTORY_MIGRATIONS.length },
-      { login: body.login, type: body.type },
+      capped
+        ? {
+            login: body.login,
+            type: body.type,
+            creatorId: creator,
+            maxByCreator: MAX_ORGANIZATIONS_MADE,
+          }
+        : { login: body.login, type: body.type },
     );
     id = made.id;
   } catch (error) {
+    if (error instanceof TooManyMade)
+      throw new HttpError({
+        status: 422,
+        type: "too_many_organizations",
+        message:
+          "You've made " +
+          String(error.max) +
+          " organizations, as many as one person may: delete one you no longer need first",
+      });
     if (!(error instanceof Conflict)) throw error;
     throw new HttpError({
       status: 422,
