@@ -164,15 +164,11 @@ be one of the options.
 
 ## Protocol
 
-githost is an MCP server for agents: Claude Code, the Agents SDK, or any MCP client, with the
-agent's own token as `Authorization: Bearer <token>`. Each tool is one route of the API (two
-are reads and then a write: `decide` and `record_reported_decision`), called inside the same request, so it answers, refuses and costs exactly as that route does (its
-`x-githost-subrequests` is the route's), and it acts as the calling agent: a commit through
-`commit_files` is the agent's, in the log, the push event and provenance. Tools never draw a
-view. They return the route's data, plus `page`, a link to githost's page for it where a person
-would want one: a decision's links to its decision page (`/<owner>/<repo>/decisions/<path>`, where
-whoever it asks decides in one tap), and a board's to its project's page, until boards have a page
-of their own.
+githost is an MCP server for agents: Claude Code, the Agents SDK, or any MCP client, with the agent's
+own token as `Authorization: Bearer <token>`. Each tool acts as the calling agent and is judged as the
+API would judge it: a commit through `commit_files` is the agent's, in the log, the push event and
+provenance. An answer carries a link to githost's page for it where a person would want one, such as a
+decision's, where whoever it asks decides in one tap.
 
 - **Transport.** Streamable HTTP, stateless: one JSON-RPC message per `POST /mcp`, answered as
   `application/json`. Batches are refused (400), and so are `GET` and `DELETE` (405). No
@@ -185,8 +181,6 @@ of their own.
 - **Auth.** No token, or one that doesn't verify: 401 with `WWW-Authenticate: Bearer`.
 - **Errors.** A route's refusal is a tool result with `isError: true` and `{"status", "error"}`
   (a stale `/files` base adds `details` with the conflicts). An unknown tool is JSON-RPC `-32602`.
-- **Costs.** `initialize`, `server/discover` and `ping`: 0 subrequests. `tools/list`: 1 (the
-  token is verified). `tools/call`: its route's (`decide`: its three routes'; `record_reported_decision`: its two routes').
 
 | Tool                                                                                                       | What it reads or writes, with the API route where there is one                                                                                                                                                                                                                                                                                                                                                                              |
 | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
