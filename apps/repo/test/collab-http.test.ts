@@ -2012,6 +2012,10 @@ describe("what agents said, over HTTP", () => {
             path,
             "File " + path,
           );
+        // A project's issue is on its branch until the project merges.
+        sql.exec(
+          "UPDATE record_files SET branch = 'project/b' WHERE path = 'issues/b.md'",
+        );
         return IssuesSql.allocateNumber(sql, "file", "issues/b.md", 1);
       },
     );

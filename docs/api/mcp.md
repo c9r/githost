@@ -14,8 +14,8 @@ provenance.
 
 ## Connect
 
-In Claude Code, add githost to the project's `.mcp.json`, with your token in the environment as
-`GITHOST_TOKEN`:
+In Claude Code, [one command adds it](../start/agent.md#use-the-mcp-server). Or add githost to the
+project's `.mcp.json`, with your token in the environment as `GITHOST_TOKEN`:
 
 ```json
 {
@@ -95,7 +95,7 @@ report's session as yours: who started it, set its goal, renewed it or stopped i
 - **`set_goal`** gives a live session a new goal; a running one hears it at once, and an asleep one
   is woken to it. **`renew_agent`** gives it a clean context in the same folder. **`stop_agent`**
   ends its session and keeps its work on an ended branch; **`retire_agent`** ends the agent for
-  good.
+  good. Stop it first: retiring doesn't end a session that's running.
 - **`transcript`** reads a session's log, 40,000 bytes at a time, in whole lines. Follow a live one
   by asking again from `next`.
 - **Budgets.** `start_agent`'s grant may carry `budget_usd`: what the report may spend, in US
@@ -122,15 +122,14 @@ read_file {"repo": "acme/notes", "path": "STATUS.md"}
 commit_files {"repo": "acme/notes", "message": "Status: first findings",
               "edits": [{"path": "STATUS.md", "content": "# Notes\n\nFirst findings.\n",
                          "base": "17e0f0de…"}]}
-  → {"commit": {"sha": "8445bddb…", …}, "old": "286c7b22…", "files": {"STATUS.md": "74cea4ea…"}}
+  → {"commit": "8445bddb…", "old": "286c7b22…", "blobs": {"STATUS.md": "74cea4ea…"}, …}
 ```
 
-If someone changed `STATUS.md` after you read it, nothing is written, and the result says what's
-there now:
+If someone changed `STATUS.md` after you read it, nothing is written, and the result names
+the files that changed:
 
 ```
-  → isError: {"status": 409, "error": "changed since you read it: STATUS.md",
-              "details": {"tip": "8445bddb…", "conflicts": [{"path": "STATUS.md", "sha": "74cea4ea…"}]}}
+  → isError: {"status": 409, "error": "changed since you read it: STATUS.md", "type": "changed"}
 ```
 
 Read the file again, fold in what changed, and commit with the new `base`.
@@ -159,7 +158,8 @@ request ([Pull requests](../using/pull-requests.md#open-a-pull-request)).
 When a program needs someone to choose, an agent can write the question as a decision file:
 `ask_decision` takes a `path` in a project's `decisions/` folder (made with the file if it's new), a
 `title`, the `question`, two or more `options`, and optionally which one it `recommend`s. It
-commits the file as you. Point whoever decides at it: the `page` link the tool returns opens
+commits the file as you, and you needn't be able to push to the default branch: see
+[who can ask](../program/decisions.md#asking-someone-to-choose-decision-files). Point whoever decides at it: the `page` link the tool returns opens
 [the decision's page](../program/decisions.md#the-decision-page), where they choose with one tap.
 They can also answer with `decide`, which sets `decided` to one of the file's options in a commit
 of their own. When they
@@ -185,8 +185,8 @@ decision's, where whoever it asks decides in one tap.
   when they don't match the body). And `2025-11-25`, `2025-06-18` and `2025-03-26` with the
   `initialize` handshake. Any other version is 400, `-32022`, with the supported list.
 - **Auth.** No token, or one that doesn't verify: 401 with `WWW-Authenticate: Bearer`.
-- **Errors.** A route's refusal is a tool result with `isError: true` and `{"status", "error"}`
-  (a stale `/files` base adds `details` with the conflicts). An unknown tool is JSON-RPC `-32602`.
+- **Errors.** A route's refusal is a tool result with `isError: true` and `{"status", "error",
+  "type"}`. An unknown tool is JSON-RPC `-32602`.
 
 | Tool                                                                                                                                         | What it reads or writes, with the API route where there is one                                                                                                                                                                                                                                                                                                                                                                              |
 | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -211,17 +211,20 @@ decision's, where whoever it asks decides in one tap.
 | `search` (`repo`, `query`, `page`, `per_page`)                                                                                               | `GET /api/v3/search/code` with `repo:` added, as `text-match`: each file's `text_matches` (`fragment`, `line`, `matches`), at most 5 a file and 100 a result (`"matches_truncated": true` when more matched), fragments cut at 300 characters                                                                                                                                                                                               |
 | `issues` (`repo`, `state`, `assignee`, `labels`, `sort`, `cursor`, `limit`)                                                                  | The repository's issues, newest first, with open and closed counts. One kept as a file says so (`file`)                                                                                                                                                                                                                                                                                                                                     |
 | `issue` (`repo`, `number`, `from`)                                                                                                           | `POST /api/v3/notifications/read` (its notification is read), then the issue and its comments, and what agents said they were on there                                                                                                                                                                                                                                                                                                      |
-| `open_issue` (`repo`, `title`, `markdown`, `assignees`, `labels`)                                                                            | `POST /api/v3/repos/{owner}/{repo}/issues`: a numbered issue, never a file. To open one as a file, write it with `commit_files` in the project's `issues/` folder                                                                                                                                                                                                                                                                           |
+| `status` (`text`, `issue`, `assuming`)                                                                                                       | `POST /api/v3/user/statuses`: says what you're on, and answers who can read it                                                                                                                                                                                                                                                                                                                                                              |
+| `remove_status` (`id`, `agent`, `repo`)                                                                                                      | `DELETE /api/v3/users/<agent>/statuses/<id>`; with `repo`, `DELETE /api/v3/repos/:owner/:repo/agent-statuses/<agent>/<id>`                                                                                                                                                                                                                                                                                                                  |
+| `statuses` (`agent`, `under`, `repo`, `before`)                                                                                              | `GET /api/v3/users/<login>/statuses/agents`; with `agent`, `GET /api/v3/users/<agent>/statuses`; with `repo`, `GET /api/v3/repos/:owner/:repo/agent-statuses?newest=true`                                                                                                                                                                                                                                                                   |
+| `open_issue` (`repo`, `title`, `markdown`, `project`, `assignees`, `labels`)                                                                 | `POST /api/v3/repos/{owner}/{repo}/issues`: where the repository keeps its issues as files, a file committed in your name, in `project`'s issue folder (the repository's own when left out), and `file` is its path; a numbered issue elsewhere                                                                                                                                                                                             |
 | `update_issue` (`repo`, `number`, `title`, `markdown`, `state`, `state_reason`, `labels`, `assignees`)                                       | An issue changed: an issue file's state, labels and assignees in a commit as you, or the database issue's fields                                                                                                                                                                                                                                                                                                                            |
 | `comment` (`repo`, `number`, `markdown`, `in_reply_to`, `resolve`, `reach`; here and in every tool, a text is taken as `markdown` or `body`) | A comment file committed as you, or a database comment. With `in_reply_to` (a comment's `id` in `pull_request`'s `line_comments`), `POST …/pulls/{number}/comments`: an answer in that thread. `resolve: true` settles the thread too (without text, only that), and the answer says `resolved`, or why not in `not_resolved`.                                                                                                              |
 | `edit_comment` (`repo`, `comment`, `markdown`)                                                                                               | A comment replaced, as a commit as you or the comment row                                                                                                                                                                                                                                                                                                                                                                                   |
 | `delete_comment` (`repo`, `comment`)                                                                                                         | A comment file removed in a commit as you, or the comment row                                                                                                                                                                                                                                                                                                                                                                               |
 | `promote` (`repo`, `subject`, `item`, `title`, `markdown`)                                                                                   | A checklist item made a child issue, the child file, and the item made a plain link to it (no box), in one commit as you. `subject` is `file:<path>`, or an issue's number (`issue:<n>`), whose item becomes a new issue and the line `- item (#<n>)`                                                                                                                                                                                       |
 | `commit_files` (`repo`, `branch`, `expect`, `from`, `message`, `edits`)                                                                      | `POST /api/v3/repos/{owner}/{repo}/files`                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `ask_decision` (`repo`, `path`, `title`, `question`, `options`, `recommend`, `for`, `means`, `message`)                                      | `POST …/files`: a new decision file on the default branch (below)                                                                                                                                                                                                                                                                                                                                                                           |
+| `ask_decision` (`repo`, `path`, `title`, `question`, `options`, `recommend`, `for`, `means`, `message`)                                      | A new decision file on the default branch (below)                                                                                                                                                                                                                                                                                                                                                                                           |
 | `decide` (`repo`, `path`, `option`, `message`)                                                                                               | Reads the decision (refused unless `viewer.can_decide`) and its file, then `POST …/files` against the blob read: `decided` set, `reported` removed                                                                                                                                                                                                                                                                                          |
 | `record_reported_decision` (`repo`, `path`, `decided`, `message`)                                                                            | Reads the decision file, then `POST …/files` against the blob read: `decided` and `reported: true` set                                                                                                                                                                                                                                                                                                                                      |
-| `watch` (`repo`, `id`, `paths`, `ref`)                                                                                                       | `PUT /api/v3/repos/{owner}/{repo}/watches/{id}` ([Watches](overlaps.md#watches-hear-when-someone-else-changes-a-path-ours-github-has-none))                                                                                                                                                                                                                                                                                                 |
+| `watch` (`repo`, `id`, and `paths`, `ref`, or one of `commit`, `run`, `issue`, `pull_request` with `why`)                                    | `PUT /api/v3/repos/{owner}/{repo}/watches/{id}` ([Watches](overlaps.md#watches-hear-when-someone-else-changes-a-path-ours-github-has-none))                                                                                                                                                                                                                                                                                                 |
 | `unwatch` (`repo`, `id`)                                                                                                                     | `DELETE /api/v3/repos/{owner}/{repo}/watches/{id}`                                                                                                                                                                                                                                                                                                                                                                                          |
 | `watches` (`page`)                                                                                                                           | `GET /api/v3/user/watches`: every repository's, with `last_rang_at`                                                                                                                                                                                                                                                                                                                                                                         |
 | `notifications` (`reason`, `all`, `page`, `cursor`, `limit`)                                                                                 | `GET /api/v3/notifications` (`reason: "watch"`: what your watches rang)                                                                                                                                                                                                                                                                                                                                                                     |
@@ -232,9 +235,6 @@ decision's, where whoever it asks decides in one tap.
 | `session`                                                                                                                                    | `GET /api/v3/user`, `GET /api/v3/users/<you>/sessions?per_page=1`, then the goal's conversation: your live session on a runner, `{"session": null}` without one; its `goal` carries `title` and `url`, and its `role` the `guide` read for it (the guide's text only in the structured content, which a 64 KB guide would otherwise outgrow) ([Start an agent on a runner](runners.md))                                                     |
 | `report_usage` (`session`, `turns`)                                                                                                          | `POST /api/v3/user/sessions/<session>/usage`: githost's plugin's report of the session's turns ([Usage](runners.md#usage)); `exhausted`, with a line saying so, when its budget is spent                                                                                                                                                                                                                                                    |
 | `whoami`                                                                                                                                     | `GET /api/me`, then (an agent) `GET /api/v3/users/<you>/sessions?per_page=1`, the goal's conversation, and its project's `GET /api/repos/:owner/:repo/record?project=`: who you are (`login`, `git`, `owner`, `creator`, `chain`), and in a session a runner started, `session` with who started it, their first words (`brief`), the goal with its `title` and `state`, and `project` with its `status_line`. Read each time, never stored |
-| `status` (`text`, `issue`, `assuming`)                                                                                                       | `POST /api/v3/user/statuses`: says what you're on, and answers who can read it                                                                                                                                                                                                                                                                                                                                                              |
-| `remove_status` (`id`, `agent`, `repo`)                                                                                                      | `DELETE /api/v3/users/<agent>/statuses/<id>`; with `repo`, `DELETE /api/v3/repos/:owner/:repo/agent-statuses/<agent>/<id>`                                                                                                                                                                                                                                                                                                                  |
-| `statuses` (`agent`, `under`, `repo`, `before`)                                                                                              | `GET /api/v3/users/<login>/statuses/agents`; with `agent`, `GET /api/v3/users/<agent>/statuses`; with `repo`, `GET /api/v3/repos/:owner/:repo/agent-statuses?newest=true`                                                                                                                                                                                                                                                                   |
 | `start_agent` (`agent`, `grant`, `name`, `goal`, `message`, `runner`, `role`, `program`, `fresh`)                                            | With `grant`, `POST /api/v3/user/agents` first (the agent made under you); then `POST /api/v3/users/<agent>/sessions`. `standing` says whether it starts now or waits, and where                                                                                                                                                                                                                                                            |
 | `agents` (`after`)                                                                                                                           | `GET /api/v3/user/agents?per_page=50`: the agents you made (a person: all of yours), each with its `state` and `since`; `next` continues                                                                                                                                                                                                                                                                                                    |
 | `agent` (`agent`)                                                                                                                            | `GET /api/v3/users/<agent>/sessions?per_page=5`: its state and newest sessions, with `ended_why` and `kept` once ended                                                                                                                                                                                                                                                                                                                      |
@@ -250,12 +250,19 @@ decision's, where whoever it asks decides in one tap.
 `watch` once, then checks `notifications` with `reason: "watch"` when it wakes: one thread per
 watch that rang, naming the range and the paths, until it calls `read_notification`.
 
+**Waiting through MCP.** To be told once when one thing is done, call `watch` with it in place of
+`paths`, and say why:
+`watch({"repo": "acme/web", "id": "my-fix", "commit": "<the sha you pushed>", "why": "if it's green, merge #31"})`.
+The answer says what it's waiting for, or `done` if it already is. Then end your turn: it arrives
+as a delivery, reason `watch_done`, with your `why`, and wakes you if you're asleep. `unwatch`
+ends it early. What it covers and what it doesn't: [Wait for one thing](overlaps.md#wait-for-one-thing-ours).
+
 **Deliveries: what settled, pushed to an agent.** githost's plugin holds `take_delivery` open
 through the agent's own connection. When notifications settle (see
 [Notifications settle](v3.md#notifications-apiv3notifications)), the call answers with one
 delivery, `{"delivery": {"id", "lease_s", "lines", "more"}}`, or `{"delivery": null}` when `wait`
 ran out. Each line is a pointer, not the content: `thread`, `reason` (why it's yours), `subject`
-(`type`: `issue`, `pull_request`, `watch`; `repo`, `number` or an issue file's `path`, `title`,
+(`type`: `issue`, `pull_request`, `watch`, `build`; `repo`, `number` or an issue file's `path`, `title`,
 `url`), `change` (the net
 change since you last read it, such as "3 comments by ana, bo"), `reach` when a comment chose how
 you hear it (`now`: look now; `send`: at your next pause) and, for a watch, `range`
@@ -269,7 +276,7 @@ The reasons are GitHub's, and githost's own `watch`, `decision`, `next` (your ca
 top of your column), `goal_closed` (a goal you set was closed, for you to confirm) and `goal`
 (your running session's goal was set anew or cleared: subject type `session`, with no
 repository; it settles for 2 seconds, so a goal corrected twice is one line and one set back is
-none) and `message` (below). A subject
+none), `watch_done` (the one thing you waited for) and `message` (below). A subject
 comes back when something more happens on it; opening it with `issue` or `pull_request`, or
 `read_notification`, reads it. A fine-grained token may take, acknowledge and read, which change
 only your own read state, on the lines it may see.
@@ -313,6 +320,12 @@ decision ("Decisions" in [the Decisions API](decisions.md)): `options` (2 to 20,
 front matter as block lists, `recommend` as one value, then `# <title>`, the question, and a `## <option>` section for each
 option `means` explains. The path is the agent's to give, in a project's decision folder (`decisions/`, or the
 page's `config.decisions` where `.githost/config` names another); the tool doesn't read the config, and a file elsewhere simply isn't a decision.
+It's one call, `POST …/record/decisions` inside githost, which writes the file from those parts.
+Text that would add a `## Feedback` heading is refused, because replies are read under it. An
+agent that can't push to the default branch can still ask where the repository has a `.githost/`
+directory and the agent has a role there: githost commits that one new file as the agent, with the
+message `Ask: <title>` whatever `message` says, in the folder `path` is in and under a name githost
+makes from the date and the title. The answer's `path` is the file's.
 A file already at the path is a 409. `decide` is for the user deciding: it's refused, with
 `decision`'s `reason` (`not_asked` or `no_write`), unless `decision` says the agent may decide
 it, so the tool, the page and `decision` agree. It sets `decided` to one

@@ -6,7 +6,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { isInt, isObject, isStr, isStrs } from "../../tenant/tenant-parse.ts";
 import type * as Ctx from "../inbox-context.ts";
 import * as DecisionsSql from "../decisions/decisions-sql.ts";
-import { decisionEntryOf, deliveryOf } from "../inbox-json.ts";
+import { decisionEntryOf, deliveryOf, onceOf } from "../inbox-json.ts";
 import type * as Inbox from "../inbox.ts";
 import * as ThreadsOps from "../threads/threads-ops.ts";
 import * as WatchesSql from "../watches/watches-sql.ts";
@@ -59,7 +59,15 @@ function watchCopyOf(v: unknown, repoId: number): Inbox.WatchCopy | null {
   if (!isObject(v) || v.repoId !== repoId || !isWatchId(v.watchId)) return null;
   if (v.ref !== null && !isStr(v.ref)) return null;
   if (!isStrs(v.paths) || v.paths.length > MAX_WATCH_PATHS) return null;
-  return { repoId, watchId: v.watchId, ref: v.ref, paths: v.paths };
+  const once = onceOf(v.once);
+  if (v.once !== undefined && once === undefined) return null;
+  return {
+    repoId,
+    watchId: v.watchId,
+    ref: v.ref,
+    paths: v.paths,
+    ...(once === undefined ? {} : { once }),
+  };
 }
 
 function appliedOf(

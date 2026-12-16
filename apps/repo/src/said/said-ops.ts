@@ -14,7 +14,6 @@ import { rank } from "../repo/actions.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as RecordOps from "../record/record-ops.ts";
-import * as RecordSql from "../record/record-sql.ts";
 import * as Said from "./said.ts";
 import * as SaidSql from "./said-sql.ts";
 
@@ -83,7 +82,7 @@ function issues(
   numbers: readonly number[],
   paths: readonly string[],
 ): Said.IssueNow[] {
-  const numbered = RecordSql.selectNumberedIssues(sql, numbers);
+  const numbered = IssuesSql.selectFilePaths(sql, numbers);
   const files = new Map(
     RecordOps.titles(sql, [...paths, ...numbered.map((f) => f.path)]).map(
       (f) => [f.path, f],

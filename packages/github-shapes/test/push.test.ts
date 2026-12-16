@@ -70,7 +70,7 @@ void describe("push", () => {
       ],
     );
     assert.deepEqual(p.head_commit, p.commits[1]);
-    assert.equal(p.head_commit?.message, "Change c");
+    assert.equal(p.head_commit.message, "Change c");
     assert.equal(p.head_commit.timestamp, "2026-12-14T12:00:00Z");
     assert.equal(
       p.head_commit.url,

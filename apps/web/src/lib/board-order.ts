@@ -7,12 +7,19 @@
  * it rewrites one file. When none fits (the same gap split some fifty times), it spreads the card
  * and at most two neighbors on each side evenly over the gap around them: a few more files in the
  * same commit, never a count that grows with the column.
+ *
+ * Rank is one order across every open column (product-head and design-head, 2026-12-15): what's
+ * first says what matters most, whatever its state. So a move changes as little of it as it can. A
+ * card dropped over another goes just above that one and no higher, a card sent to another column
+ * keeps its rank, and only "Move to top" goes above every open card.
  */
 /** What ordering reads of a card (lib/record.ts `Card` has these and more). */
 type Card = { path: string; column: string | null; rank: string | null };
 /** What ordering reads of a board (lib/record.ts `Board`): its columns, each with its cards. */
 type Columns<C extends Card> = {
   columns: { value: string | null; count: number; cards: C[] }[];
+  /** The column that means closed: its cards are in no one's order. Absent or null: none does. */
+  closed?: string | null;
 };
 
 /** A rank as a number, or undefined when it isn't one ("3", "-1", "2.5" are; "a", "1e3" aren't). */
@@ -185,7 +192,98 @@ export function inOrder<C extends Card, B extends Columns<C>>(board: B): B {
   };
 }
 
-/** Where a move sends a card: up or down one, to either end of its column's numbered cards, or to another column. */
+const isOpen = (board: Columns<Card>, column: string | null): boolean =>
+  column === null || column !== (board.closed ?? null);
+
+/** The card first of every open one, alone; undefined when none is, or several share first place. */
+export function firstOf<C extends Card & Placeable>(
+  board: Columns<C>,
+): C | undefined {
+  const firsts = firstsOf(
+    inRankOrder(
+      board.columns
+        .filter((c) => isOpen(board, c.value))
+        .flatMap((c) => c.cards),
+    ),
+  );
+  return firsts.length === 1 ? firsts[0] : undefined;
+}
+
+/** The ranks a card in `column` is placed among: every open card's, or the closed column's own. */
+const RANKS = new WeakMap<object, number[]>();
+function ranksBeside(
+  board: Columns<Card>,
+  column: string | null,
+  card: Card,
+): number[] {
+  const open = isOpen(board, column);
+  const target = board.columns.find((c) => c.value === column);
+  // Kept per board: a page asks this of every card for its menu.
+  const key: object = open ? board : (target ?? board);
+  let all = RANKS.get(key);
+  if (all === undefined) {
+    all = board.columns
+      .filter((c) => (open ? isOpen(board, c.value) : c === target))
+      .flatMap((c) => c.cards)
+      .flatMap((c) => rankNumber(c.rank) ?? [])
+      .sort((x, y) => x - y);
+    RANKS.set(key, all);
+  }
+  const mine = rankNumber(card.rank);
+  const at =
+    mine !== undefined && isOpen(board, card.column) === open
+      ? all.indexOf(mine)
+      : -1;
+  return at < 0 ? all : all.filter((_, i) => i !== at);
+}
+
+/**
+ * The rank for `card` at `to` among `others`, the numbered cards of `column` in order. It's the
+ * one it has when that fits there; else it goes just above the card below it when it's coming up,
+ * or just below the card above it when it's going down, passing no more of the order than that.
+ * Neighbors are renumbered only when nothing fits between two numbers.
+ */
+function rankAt(
+  board: Columns<Card>,
+  card: Card,
+  column: string | null,
+  others: Card[],
+  to: number,
+): { rank: string; renumber: { index: number; rank: string }[] } | undefined {
+  const mine = rankNumber(card.rank);
+  const ranks = others.map((k) => rankNumber(k.rank) ?? 0);
+  const above = ranks[to - 1];
+  const below = ranks[to];
+  if (
+    mine !== undefined &&
+    card.rank !== null &&
+    (above === undefined || above < mine) &&
+    (below === undefined || mine < below)
+  )
+    return { rank: card.rank, renumber: [] };
+  const all = ranksBeside(board, column, card);
+  let rank: string | undefined;
+  if (below !== undefined && (mine === undefined || mine >= below))
+    rank =
+      above === below
+        ? undefined
+        : rankBetween(
+            all.findLast((x) => x < below),
+            below,
+          );
+  else if (above !== undefined)
+    rank =
+      above === below
+        ? undefined
+        : rankBetween(
+            above,
+            all.find((x) => x > above),
+          );
+  else rank = rankBetween(all.at(-1), undefined);
+  return rank !== undefined ? { rank, renumber: [] } : slot(ranks, to);
+}
+
+/** Where a move sends a card: to the top of every open card, up or down one in its column, to the end of its column's numbered cards, or to another column. */
 export type Move =
   | { to: "top" | "up" | "down" | "bottom" }
   | { column: string };
@@ -231,16 +329,13 @@ export function placeAt(
       : others.length;
     if (to === at && mine) return { refused: "same" };
   }
-  const room = slot(
-    others.map((k) => rankNumber(k.rank) ?? 0),
-    to,
-  );
+  const room = rankAt(board, card, into, others, to);
   if (room === undefined) return { refused: "room" };
   const before = numberedOf(from.cards).findIndex((k) => k.path === path);
   const said = moving
     ? `Moved to ${titleOf(into)}`
     : to === 0
-      ? "Moved to the top"
+      ? `Moved to the top of ${titleOf(into)}`
       : before >= 0 && to <= before
         ? "Moved up"
         : "Moved down";
@@ -262,7 +357,8 @@ export function placeAt(
  */
 export type Placed = {
   column: string | null;
-  rank: string;
+  /** The rank it has after the move: its own, unwritten, when the move keeps it. */
+  rank: string | null;
   renumber: { path: string; rank: string }[];
   after: string | null;
   said: string;
@@ -282,20 +378,37 @@ export function place(
   if (from === undefined || card === undefined) return undefined;
   if ("column" in move) {
     if (move.column === card.column) return undefined;
-    // To the end of that column's numbered cards: its order is explicit, and nobody else moves.
+    // It keeps its rank: a new state says nothing of how much the card matters.
     const into = board.columns.find((c) => c.value === move.column);
-    const last = into !== undefined ? numberedOf(into.cards).at(-1) : undefined;
-    const rank = rankBetween(
-      last !== undefined ? rankNumber(last.rank) : undefined,
-      undefined,
-    );
+    const there = ordered([
+      ...(into?.cards ?? []),
+      { ...card, column: move.column },
+    ]);
+    const n = there.findIndex((k) => k.path === path);
+    return {
+      column: move.column,
+      rank: card.rank,
+      renumber: [],
+      after: there[n - 1]?.path ?? null,
+      said: `Moved to ${titleOf(move.column)}`,
+    };
+  }
+  if (move.to === "top") {
+    const all = ranksBeside(board, card.column, card);
+    const least = all[0];
+    const now = rankNumber(card.rank);
+    if (now !== undefined && (least === undefined || now < least))
+      return undefined;
+    const rank = rankBetween(undefined, least);
     return rank !== undefined
       ? {
-          column: move.column,
+          column: card.column,
           rank,
           renumber: [],
-          after: last?.path ?? null,
-          said: `Moved to ${titleOf(move.column)}`,
+          after: null,
+          said: isOpen(board, card.column)
+            ? "Moved to the top of the board"
+            : `Moved to the top of ${titleOf(card.column)}`,
         }
       : undefined;
   }
@@ -311,27 +424,20 @@ export function place(
       ? others.length
       : others.length + 1;
   const to =
-    move.to === "top"
-      ? 0
-      : move.to === "bottom"
-        ? others.length
-        : move.to === "up"
-          ? Math.max(0, at - 1)
-          : Math.min(others.length, at + 1);
+    move.to === "bottom"
+      ? others.length
+      : move.to === "up"
+        ? Math.max(0, at - 1)
+        : Math.min(others.length, at + 1);
   if (to === at) return undefined;
-  const room = slot(
-    others.map((k) => rankNumber(k.rank) ?? 0),
-    to,
-  );
+  const room = rankAt(board, card, card.column, others, to);
   if (room === undefined) return undefined;
   const said =
-    move.to === "top"
-      ? "Moved to the top"
-      : move.to === "bottom"
-        ? "Moved to the bottom"
-        : move.to === "up"
-          ? "Moved up"
-          : "Moved down";
+    move.to === "bottom"
+      ? `Moved to the bottom of ${titleOf(card.column)}`
+      : move.to === "up"
+        ? "Moved up"
+        : "Moved down";
   return {
     column: card.column,
     rank: room.rank,
@@ -345,40 +451,56 @@ export function place(
 }
 
 /** A card's column and rank as a move just committed them. */
-export type Written = { path: string; column: string | null; rank: string };
+export type Written = {
+  path: string;
+  column: string | null;
+  rank: string | null;
+};
 
 /** How many recent moves a page carries forward: the index catches up within seconds. */
 const CARRIED = 12;
 
 /**
  * Recent moves as a page carries them in its URL and its Move forms' action, one `w` each:
- * `<rank>~<column>~<path>` (an empty column is none). Only well-formed ones, the newest last, at
+ * `<rank>~<column>~<path>` (an empty column is none, and an empty rank is no number). Only well-formed ones, the newest last, at
  * most a dozen.
  */
 export const writtenParams = (written: Written[]): [string, string][] =>
   written
     .slice(-CARRIED)
-    .map((w) => ["w", `${w.rank}~${w.column ?? ""}~${w.path}`]);
+    .map((w) => [
+      "w",
+      `${rankNumber(w.rank) !== undefined ? (w.rank ?? "").trim() : ""}~${w.column ?? ""}~${w.path}`,
+    ]);
 export const writtenOf = (params: URLSearchParams): Written[] =>
   params
     .getAll("w")
     .slice(-CARRIED)
     .flatMap((s) => {
-      const m = /^(-?\d+(?:\.\d+)?)~([^~]*)~(.+)$/.exec(s);
+      const m = /^((?:-?\d+(?:\.\d+)?)?)~([^~]*)~(.+)$/.exec(s);
       return m?.[1] !== undefined && m[2] !== undefined && m[3] !== undefined
-        ? [{ rank: m[1], column: m[2] !== "" ? m[2] : null, path: m[3] }]
+        ? [
+            {
+              rank: m[1] !== "" ? m[1] : null,
+              column: m[2] !== "" ? m[2] : null,
+              path: m[3],
+            },
+          ]
         : [];
     });
 
 /**
  * The moves the board hasn't read yet: while the index catches up with a push (`pending`), it
  * still has cards where they were, so a move commits on top of what the page last drew, which
- * the page carries as `written`. Those the board already says, or names no card or column of,
- * drop out; once it isn't pending, they all do, since it has read every commit.
+ * the page carries as `written`. Those that name no card or column of it drop out; once it isn't
+ * pending, they all do, since it has read every commit. One the board already says drops out too,
+ * unless the page was just written from (`fresh`): a card moved and put back looks the same before
+ * the board has read either commit, and dropped then, it would show the first move once that's read.
  */
 export function unread<C extends Card>(
   board: Columns<C> & { pending: boolean },
   written: Written[],
+  fresh = false,
 ): Written[] {
   if (!board.pending) return [];
   const cards = new Map(
@@ -390,7 +512,7 @@ export function unread<C extends Card>(
     return (
       k !== undefined &&
       board.columns.some((c) => c.value === w.column) &&
-      (k.rank !== w.rank || k.column !== w.column)
+      (fresh || k.rank !== w.rank || k.column !== w.column)
     );
   });
 }

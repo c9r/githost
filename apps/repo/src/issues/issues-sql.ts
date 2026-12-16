@@ -393,6 +393,19 @@ function selectFilePath(sql: SqlStorage, number: number): string | undefined {
   );
 }
 
+/** The issue files holding any of `numbers`, on whichever branch each is. One read. */
+function selectFilePaths(
+  sql: SqlStorage,
+  numbers: readonly number[],
+): { readonly number: number; readonly path: string }[] {
+  return sql
+    .exec<{ number: number; path: string }>(
+      "SELECT number, path FROM issue_numbers WHERE kind = 'file' AND path IS NOT NULL AND number IN (SELECT value FROM json_each(?)) ORDER BY number",
+      JSON.stringify(numbers),
+    )
+    .toArray();
+}
+
 /** Which of `numbers` an issue file holds (issue_numbers' kind 'file' with a path). One read. */
 function selectFileNumbers(
   sql: SqlStorage,
@@ -2333,6 +2346,7 @@ function deleteClosing(sql: SqlStorage, id: number): void {
 }
 
 export {
+  selectFilePaths,
   selectRepoComments,
   selectHeadlines,
   selectTitles,
