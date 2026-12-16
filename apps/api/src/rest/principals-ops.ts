@@ -525,6 +525,13 @@ async function postReassign(
       message: 'to: the agent to hand it to, by login ("owner/name")',
     });
   const caller = await signedIn(call);
+  const by = caller.principal?.id;
+  if (by === undefined)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "Only a person or an agent hands on agents it made",
+    });
   const directory = reads(call.env.directory);
   const access = { AccountDomain: call.env.AccountDomain, token: caller.seal };
   const keyOf = async (o: string, n: string) => {
@@ -538,7 +545,7 @@ async function postReassign(
   ]);
   await reassignAgent(
     access,
-    { accountId: caller.principal?.id ?? 0 },
+    { accountId: by },
     agent.accountId,
     { to: other.accountId },
   );
