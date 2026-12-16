@@ -4096,8 +4096,8 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-orgs.ts:608",
     check:
       "POST /user/repos by an owned agent creates in its OWNER's account with the agent as admin; admin token (no account) refused 422.",
-    system: "apps/repo/src/repo/creator.ts:70",
-    anchor: "makers: [caller.id, ...caller.chain.filter(isAgentId)],",
+    system: "apps/repo/src/repo/creator.ts:74",
+    anchor: "makers: [caller.id, ...caller.chain],",
     status: "different",
     how: "[G-rest-64] As main: an owned agent creates in its owner's account (a person's or an organization's) and is the repository's admin, its role applied by the owner's Tenant in the transaction that lists the repository. Stronger in two ways: the agents of its chain are admins too, where main capped a sub-agent to no role on what it made; and an agent whose grant names repositories, or lacks administration: write, is refused 403 before anything is made, where main answered 201 and then refused its reads. An admin token is refused as on main. apps/repo/test/agent-makes.test.ts.",
     owner: "plat-fetch",
