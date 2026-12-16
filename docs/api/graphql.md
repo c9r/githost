@@ -51,7 +51,11 @@ So `comments(first: N)` and `comments(last: N)` (N ≤ 100) and the head commit'
 
 **Also served:** `Repository.labels` (by name) and `milestones`, a page
 each in one call, with `totalCount` from one more call only when the page isn't the whole list;
-`assignedActors` on issues and pull requests; and `updateIssue`, `updateIssueComment`,
+`assignedActors` on issues and pull requests; `Issue.parent`, `subIssues` and `subIssuesSummary`,
+from one read of the issue's parent and sub-issues (their number, title and state; more of one loads it);
+`Issue.issueType` with the issue, and `issueTypeId` on `createIssue` and `updateIssue`, and
+`updateIssueIssueType` (an `IssueType` id names its organization and the type there, so another
+owner's is NOT_FOUND); and `updateIssue`, `updateIssueComment`,
 `deleteIssueComment`, `addLabelsToLabelable`, `removeLabelsFromLabelable` (a read and one write,
 however many labels) and `replaceActorsForAssignable` (logins, an agent's as `owner/name`, in one
 directory read); `reopenPullRequest`, `convertPullRequestToDraft`, `markPullRequestReadyForReview`;
@@ -63,7 +67,8 @@ fields with `... on Issue` or `... on PullRequest`.
 
 **Not served here:**
 
-- `search`, Projects (always empty `projectItems`), sub-issues, issue types and dependencies (empty or null);
+- `search`, Projects (always empty `projectItems`), dependencies (empty), an organization's list
+  of issue types (use REST's `GET /orgs/{org}/issue-types`), and the sub-issue mutations (use REST's `…/sub_issues`);
 - reactions' users (counts only);
 - `commits` beyond the head commit (use `GET …/pulls/{n}/commits`);
 - creating repositories for an organization (use `POST /orgs/{org}/repos`), template repositories;

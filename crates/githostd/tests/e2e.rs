@@ -665,7 +665,10 @@ fn a_session_with_a_budget_that_woke_without_the_plugin_is_stopped() {
     let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/githost");
     let r = start_runner(
         &fake,
-        json!({ "plugin_dir": plugin, "wake_check_secs": 3 }),
+        // Long enough for the first start's plugin to ask for its token on a loaded machine (at 3 s
+        // the full suite sometimes took longer, so the start counted as without the plugin, and
+        // the wake below was refused "Renew it").
+        json!({ "plugin_dir": plugin, "wake_check_secs": 15 }),
         json!({}),
     );
     std::fs::create_dir_all(r.home.join("agents/dora")).unwrap();
@@ -677,7 +680,13 @@ fn a_session_with_a_budget_that_woke_without_the_plugin_is_stopped() {
     };
     fake.push_job(job("d1", "start"));
     assert_eq!(ack_of(&fake, "d1", 60)["ok"], true);
-    fake.wait_call(30, asleep);
+    fake.wait_call(60, asleep);
+    // The start came with the plugin: what the wake below rests on.
+    let records = std::fs::read_to_string(r.home.join("records.jsonl")).unwrap_or_default();
+    assert!(
+        !records.contains("hasn't asked for its token"),
+        "the first start's plugin didn't ask for its token in time: {records}"
+    );
 
     std::fs::write(
         r.home.join("claude/fake/knobs.json"),
@@ -687,9 +696,10 @@ fn a_session_with_a_budget_that_woke_without_the_plugin_is_stopped() {
     std::fs::write(&script, json!({ "busyMs": 60000 }).to_string()).unwrap();
     fake.state.0.lock().unwrap().calls.clear();
     fake.push_job(job("d2", "wake"));
-    assert_eq!(ack_of(&fake, "d2", 60)["ok"], true);
+    let a = ack_of(&fake, "d2", 60);
+    assert_eq!(a["ok"], true, "{a}");
     // Stopped though it's in the middle of a turn, and not woken into the same again.
-    fake.wait_call(30, asleep);
+    fake.wait_call(90, asleep);
     fake.push_job(job("d3", "wake"));
     let a = ack_of(&fake, "d3", 60);
     assert_eq!(a["ok"], false, "{a}");

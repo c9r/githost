@@ -48,6 +48,10 @@ pub trait Store: Send + Sync {
     fn put_if(&self, name: &str, bytes: &[u8], _expect: &Expect) -> Res<Put> {
         self.put(name, bytes).map(|()| Put::Stored(None))
     }
+    /// A page of the names stored, from `cursor` (the last page's), and the next page's cursor.
+    fn list(&self, _cursor: Option<&str>) -> Res<(Vec<String>, Option<String>)> {
+        Err("this store can't list what it holds".into())
+    }
 }
 
 /// What a conditional write expects to find.
@@ -187,6 +191,31 @@ impl Store for Http {
         })
     }
 
+    fn list(&self, cursor: Option<&str>) -> Res<(Vec<String>, Option<String>)> {
+        #[derive(Deserialize)]
+        struct Page {
+            names: Vec<String>,
+            cursor: Option<String>,
+        }
+        self.tries("listing what's saved", || {
+            let mut q = self
+                .http
+                .get(format!("{}/", self.url))
+                .header("Authorization", format!("Bearer {}", self.token));
+            if let Some(c) = cursor {
+                q = q.query("cursor", c);
+            }
+            let mut r = q.call().map_err(|e| e.to_string())?;
+            match r.status().as_u16() {
+                200 => {
+                    let p: Page = r.body_mut().read_json().map_err(|e| e.to_string())?;
+                    Ok((p.names, p.cursor))
+                }
+                s => Err(format!("answered {s}")),
+            }
+        })
+    }
+
     fn delete(&self, name: &str) -> Res<()> {
         let r = self
             .http
@@ -260,7 +289,18 @@ pub struct Memory {
     /// githost's address (with its trailing slash): a clone of a repository there is kept without
     /// its objects, which githost holds (clones.rs). None: every clone is kept whole.
     lean_from: Option<String>,
+    /// Files a save that failed had sent whole, as it sent them, and the packs it stored: the next
+    /// save takes any file still unchanged from here rather than sending it again (a first save of
+    /// gigabytes that fails near its end is retried every few seconds, `save_last`).
+    sent: BTreeMap<String, Entry>,
+    sent_packs: BTreeMap<String, u64>,
+    /// Whether the next save that stands lists the store and deletes the packs nothing names: what
+    /// saves that failed, here or in a container before this one, left behind.
+    sweep: bool,
 }
+
+/// The most pages of names a sweep reads: far more packs than any agent's memory holds.
+const SWEEP_PAGES: usize = 100;
 
 fn ctime(m: &fs::Metadata) -> i64 {
     m.ctime() * 1_000_000_000 + m.ctime_nsec()
@@ -412,6 +452,9 @@ impl Memory {
             last: Manifest::default(),
             tag: Expect::Any,
             lean_from: None,
+            sent: BTreeMap::new(),
+            sent_packs: BTreeMap::new(),
+            sweep: true,
         }
     }
 
@@ -575,18 +618,21 @@ impl Memory {
         let found = self.walk();
         // A file kept as it is: same size, mode and change time as when its bytes were sent.
         let same = |rel: &str, m: &fs::Metadata| -> Option<Entry> {
-            let e = self.last.entries.get(rel)?;
-            match e {
+            let fits = |e: &Entry| match e {
                 Entry::File {
                     mode,
                     ctime: c,
                     size,
                     ..
-                } if m.is_file() && *mode == m.mode() && *c == ctime(m) && *size == m.len() => {
-                    Some(e.clone())
-                }
-                _ => None,
-            }
+                } => m.is_file() && *mode == m.mode() && *c == ctime(m) && *size == m.len(),
+                _ => false,
+            };
+            // Sent by a save that failed, and unchanged since: those bytes are stored already.
+            [self.sent.get(rel), self.last.entries.get(rel)]
+                .into_iter()
+                .flatten()
+                .find(|e| fits(e))
+                .cloned()
         };
         let mut kept: BTreeMap<&String, Entry> = found
             .iter()
@@ -605,6 +651,7 @@ impl Memory {
             .last
             .packs
             .iter()
+            .chain(&self.sent_packs)
             .filter(|(name, size)| live.get(*name).copied().unwrap_or(0) * 2 < **size)
             .map(|(name, _)| name)
             .collect();
@@ -625,62 +672,100 @@ impl Memory {
             ..Manifest::default()
         };
         let mut saved = Saved::default();
-        let mut shape_changed = found.len() != self.last.entries.len();
-        for (rel, m) in &found {
-            let path = self.root.join(rel);
-            let e = if m.is_dir() {
-                Entry::Dir { mode: m.mode() }
-            } else if m.is_symlink() {
-                let Ok(to) = fs::read_link(&path) else {
-                    continue;
+        // What saves that failed sent goes in a manifest, or is deleted, though nothing changed since.
+        let mut shape_changed =
+            found.len() != self.last.entries.len() || !self.sent_packs.is_empty();
+        let sending = (|| -> Res<()> {
+            for (rel, m) in &found {
+                let path = self.root.join(rel);
+                let e = if m.is_dir() {
+                    Entry::Dir { mode: m.mode() }
+                } else if m.is_symlink() {
+                    let Ok(to) = fs::read_link(&path) else {
+                        continue;
+                    };
+                    let Some(to) = to.to_str() else { continue };
+                    Entry::Link { to: to.into() }
+                } else if let Some(e) = kept.remove(rel) {
+                    saved.files += 1;
+                    e
+                } else {
+                    // Gone, or closed to us: left out, rather than failing everything else's save.
+                    let Ok(f) = fs::File::open(&path) else {
+                        continue;
+                    };
+                    let parts = packer.add(f)?;
+                    saved.files += 1;
+                    saved.changed += 1;
+                    Entry::File {
+                        mode: m.mode(),
+                        mtime: mtime(m),
+                        // As it was before reading: a write since shows as a change next time.
+                        ctime: ctime(m),
+                        size: m.len(),
+                        parts,
+                    }
                 };
-                let Some(to) = to.to_str() else { continue };
-                Entry::Link { to: to.into() }
-            } else if let Some(e) = kept.remove(rel) {
-                saved.files += 1;
-                e
-            } else {
-                // Gone, or closed to us: left out, rather than failing everything else's save.
-                let Ok(f) = fs::File::open(&path) else {
-                    continue;
+                shape_changed |= match (&e, self.last.entries.get(rel)) {
+                    (Entry::Dir { mode: a }, Some(Entry::Dir { mode: b })) => a != b,
+                    (Entry::Link { to: a }, Some(Entry::Link { to: b })) => a != b,
+                    (Entry::File { .. }, Some(Entry::File { .. })) => false,
+                    _ => true,
                 };
-                let parts = packer.add(f)?;
-                saved.files += 1;
-                saved.changed += 1;
-                Entry::File {
-                    mode: m.mode(),
-                    mtime: mtime(m),
-                    // As it was before reading: a write since shows as a change next time.
-                    ctime: ctime(m),
-                    size: m.len(),
-                    parts,
+                next.entries.insert(rel.clone(), e);
+            }
+            if saved.changed == 0 && !shape_changed && self.last.version == VERSION {
+                return Ok(());
+            }
+            packer.flush()
+        })();
+        let (done, sent) = (packer.done, packer.sent);
+        if let Err(e) = sending {
+            // What went out whole is kept for the next save; what didn't, the sweep finds.
+            for (rel, e) in next.entries {
+                if let Entry::File { parts, .. } = &e
+                    && parts.iter().all(|p| done.contains_key(&p.pack))
+                    && !parts.is_empty()
+                {
+                    self.sent.insert(rel, e);
                 }
-            };
-            shape_changed |= match (&e, self.last.entries.get(rel)) {
-                (Entry::Dir { mode: a }, Some(Entry::Dir { mode: b })) => a != b,
-                (Entry::Link { to: a }, Some(Entry::Link { to: b })) => a != b,
-                (Entry::File { .. }, Some(Entry::File { .. })) => false,
-                _ => true,
-            };
-            next.entries.insert(rel.clone(), e);
+            }
+            self.sent_packs.extend(done);
+            self.sweep = true;
+            return Err(e);
         }
-        if saved.changed == 0 && !shape_changed && self.last.version == VERSION {
+        if done.is_empty() && saved.changed == 0 && !shape_changed && self.last.version == VERSION {
             return Ok(saved);
         }
-        packer.flush()?;
-        saved.sent = packer.sent;
-        next.packs = packer.done;
+        saved.sent = sent;
+        next.packs = done;
         for e in next.entries.values() {
             if let Entry::File { parts, .. } = e {
                 for p in parts {
-                    if let Some(size) = self.last.packs.get(&p.pack) {
+                    if let Some(size) = self
+                        .last
+                        .packs
+                        .get(&p.pack)
+                        .or(self.sent_packs.get(&p.pack))
+                    {
                         next.packs.insert(p.pack.clone(), *size);
                     }
                 }
             }
         }
         let z = compress(&serde_json::to_vec(&next).map_err(|e| e.to_string())?)?;
-        self.tag = match self.store.put_if(MANIFEST, &z, &self.tag)? {
+        let put = self.store.put_if(MANIFEST, &z, &self.tag).inspect_err(|_| {
+            // Whether it landed isn't known: what it would have used stays, for the next save
+            // and for the sweep.
+            self.sweep = true;
+            for (rel, e) in &next.entries {
+                if matches!(e, Entry::File { parts, .. } if parts.iter().any(|p| next.packs.contains_key(&p.pack))) {
+                    self.sent.insert(rel.clone(), e.clone());
+                }
+            }
+            self.sent_packs.extend(next.packs.clone());
+        })?;
+        self.tag = match put {
             Put::Stored(tag) => tag.map_or(Expect::Any, Expect::At),
             // A write that landed but whose answer was lost looks the same on its retry: it's ours
             // when what's there is what we wrote.
@@ -696,15 +781,51 @@ impl Memory {
             },
         };
         saved.sent += z.len();
-        // The new manifest stands: what only the old one used can go. One left behind is only
-        // storage.
-        for old in self.last.packs.keys() {
+        // The new manifest stands: what only the old one used can go, and what saves that failed
+        // sent and it doesn't use. One left behind is only storage, and the next sweep's.
+        for old in self.last.packs.keys().chain(self.sent_packs.keys()) {
             if !next.packs.contains_key(old) {
                 let _ = self.store.delete(old);
             }
         }
+        self.sent.clear();
+        self.sent_packs.clear();
         self.last = next;
+        // Once: a sweep that can't list (an engine without the list, say) isn't tried at every save.
+        if std::mem::take(&mut self.sweep)
+            && let Err(e) = self.sweep_store()
+        {
+            eprintln!("githostd: not swept: {e}");
+        }
         Ok(saved)
+    }
+
+    /// Delete every pack the manifest that stands doesn't name. Safe once that manifest is this
+    /// githostd's own: another saving this agent (an old container still draining) loses its next
+    /// manifest write to it, and deletes nothing then, so the packs it's sending were never to be
+    /// used. Reads and deletes one object each, outside any one request to githost.
+    fn sweep_store(&self) -> Res<usize> {
+        let mut gone = Vec::new();
+        let mut cursor: Option<String> = None;
+        for _ in 0..SWEEP_PAGES {
+            let (names, next) = self.store.list(cursor.as_deref())?;
+            gone.extend(
+                names
+                    .into_iter()
+                    .filter(|n| n.starts_with("pack-") && !self.last.packs.contains_key(n)),
+            );
+            cursor = next;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        for n in &gone {
+            self.store.delete(n)?;
+        }
+        if !gone.is_empty() {
+            eprintln!("githostd: swept {} packs no save uses", gone.len());
+        }
+        Ok(gone.len())
     }
 }
 
@@ -724,6 +845,10 @@ mod tests {
         versions: Arc<Mutex<BTreeMap<String, u64>>>,
         /// The next conditional write lands, but its answer is lost: its retry is refused.
         answer_lost: Arc<Mutex<bool>>,
+        /// Packs still to be stored before the rest are refused: a connection that goes mid-save.
+        packs_left: Arc<Mutex<Option<usize>>>,
+        /// Packs stored, all told.
+        packs_put: Arc<Mutex<usize>>,
     }
 
     impl Store for Fake {
@@ -741,6 +866,15 @@ mod tests {
         fn put(&self, name: &str, bytes: &[u8]) -> Res<()> {
             if name == MANIFEST && *self.dies.lock().unwrap() {
                 return Err("died".into());
+            }
+            if name != MANIFEST {
+                if let Some(left) = self.packs_left.lock().unwrap().as_mut() {
+                    if *left == 0 {
+                        return Err("connection reset".into());
+                    }
+                    *left -= 1;
+                }
+                *self.packs_put.lock().unwrap() += 1;
             }
             self.objects
                 .lock()
@@ -776,6 +910,28 @@ mod tests {
             }
             Ok(Put::Stored(Some(v.to_string())))
         }
+        /// Two names a page, so a sweep follows the cursor.
+        fn list(&self, cursor: Option<&str>) -> Res<(Vec<String>, Option<String>)> {
+            let objects = self.objects.lock().unwrap();
+            let names: Vec<String> = objects
+                .keys()
+                .filter(|n| cursor.is_none_or(|c| n.as_str() > c))
+                .take(2)
+                .cloned()
+                .collect();
+            let more = names.last().is_some_and(|l| objects.keys().any(|n| n > l));
+            Ok((names.clone(), more.then(|| names.last().unwrap().clone())))
+        }
+    }
+
+    fn packs_in(store: &Fake) -> usize {
+        store
+            .objects
+            .lock()
+            .unwrap()
+            .keys()
+            .filter(|n| n.starts_with("pack-"))
+            .count()
     }
 
     fn dir(name: &str) -> PathBuf {
@@ -1031,6 +1187,73 @@ mod tests {
         m.save().unwrap();
         mem(&b, &store).restore().unwrap();
         assert_eq!(fs::read(b.join("note")).unwrap(), b"second!");
+        let _ = fs::remove_dir_all(a);
+        let _ = fs::remove_dir_all(b);
+    }
+
+    #[test]
+    fn a_save_cut_short_sends_only_the_rest_next_time() {
+        let (a, b, store) = (dir("a"), dir("b"), Fake::default());
+        // Four files of a pack each: each is sent whole as its pack fills.
+        for n in ["one", "two", "three", "four"] {
+            fs::write(a.join(n), vec![n.len() as u8; PACK]).unwrap();
+        }
+        let mut m = mem(&a, &store);
+        assert!(!m.restore().unwrap());
+        *store.packs_left.lock().unwrap() = Some(2);
+        assert!(m.save().unwrap_err().contains("connection reset"));
+        assert_eq!(packs_in(&store), 2);
+        assert!(!mem(&b, &store).restore().unwrap(), "nothing stands yet");
+        // The next try sends the two files the first didn't, and nothing twice.
+        *store.packs_left.lock().unwrap() = None;
+        let s = m.save().unwrap();
+        assert_eq!((s.files, s.changed), (4, 2));
+        assert_eq!(*store.packs_put.lock().unwrap(), 4);
+        assert_eq!(packs_in(&store), 4);
+        assert!(mem(&b, &store).restore().unwrap());
+        for n in ["one", "two", "three", "four"] {
+            assert_eq!(fs::read(b.join(n)).unwrap(), vec![n.len() as u8; PACK]);
+        }
+        // One changed while the save failed is sent again, and its first bytes let go.
+        *store.packs_left.lock().unwrap() = Some(1);
+        fs::write(a.join("five"), vec![5; PACK]).unwrap();
+        fs::write(a.join("six"), vec![6; PACK]).unwrap();
+        assert!(m.save().is_err());
+        fs::write(a.join("five"), vec![55; PACK]).unwrap();
+        *store.packs_left.lock().unwrap() = None;
+        m.save().unwrap();
+        assert_eq!(packs_in(&store), 6);
+        assert!(mem(&b, &store).restore().unwrap());
+        assert_eq!(fs::read(b.join("five")).unwrap(), vec![55; PACK]);
+        assert_eq!(fs::read(b.join("six")).unwrap(), vec![6; PACK]);
+        let _ = fs::remove_dir_all(a);
+        let _ = fs::remove_dir_all(b);
+    }
+
+    #[test]
+    fn packs_saves_that_failed_left_behind_are_swept() {
+        let (a, b, store) = (dir("a"), dir("b"), Fake::default());
+        fs::write(a.join("notes"), b"one").unwrap();
+        mem(&a, &store).save().unwrap();
+        // Containers that died mid-save, before this one: their packs no manifest names.
+        for n in ["pack-dead1", "pack-dead2", "pack-dead3"] {
+            store.put(n, b"lost").unwrap();
+        }
+        let mut m = mem(&b, &store);
+        assert!(m.restore().unwrap());
+        // Nothing changed: nothing is written, and nothing swept.
+        m.save().unwrap();
+        assert_eq!(packs_in(&store), 4);
+        fs::write(b.join("notes"), b"two").unwrap();
+        m.save().unwrap();
+        let left: Vec<String> = store.objects.lock().unwrap().keys().cloned().collect();
+        assert_eq!(left.len(), 2, "{left:?}");
+        assert!(left.contains(&MANIFEST.to_string()));
+        // Swept once a container: later saves don't list the store.
+        store.put("pack-dead4", b"lost").unwrap();
+        fs::write(b.join("notes"), b"three").unwrap();
+        m.save().unwrap();
+        assert!(store.objects.lock().unwrap().contains_key("pack-dead4"));
         let _ = fs::remove_dir_all(a);
         let _ = fs::remove_dir_all(b);
     }

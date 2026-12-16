@@ -14,6 +14,13 @@ const jobsMigrations: readonly Migration[] = [
 const LEASE_MS = 120_000;
 /** Leases a job may lapse before it fails, as the runner's answer would. */
 const MAX_TRIES = 10;
+/**
+ * How long past its lease a taken job may go unanswered before it fails, however few times it was
+ * taken. A runner holding a job it's still working on doesn't take it again, so a hung one would be
+ * held forever, and every job of its agent's after it (a stop) behind it. Past githostd's longest
+ * step before an answer, a clone of 15 minutes.
+ */
+const SILENT_MS = 20 * 60_000;
 /** Done jobs kept for the runner's page. */
 const KEEP_DONE = 200;
 /** Most jobs waiting at once on one runner; past it, enqueue refuses. */
@@ -211,15 +218,16 @@ function lease(sql: SqlStorage, seq: number, until: number): JobRow {
     .one();
 }
 
-/** Leases that lapsed for the last time (at most 20 a call). */
+/** Leases that lapsed for the last time, or SILENT_MS ago (at most 20 a call). */
 function selectDead(sql: SqlStorage, now: number): JobRow[] {
   return sql
     .exec<JobRow>(
       "SELECT " +
         COLUMNS +
-        " FROM jobs WHERE state = 'leased' AND lease_until <= ? AND tries >= ? LIMIT 20",
+        " FROM jobs WHERE state = 'leased' AND (lease_until <= ? AND tries >= ? OR lease_until <= ?) LIMIT 20",
       now,
       MAX_TRIES,
+      now - SILENT_MS,
     )
     .toArray();
 }
@@ -325,6 +333,7 @@ export {
   LEASE_MS,
   MAX_OPEN_JOBS,
   MAX_TRIES,
+  SILENT_MS,
   jobsMigrations as migrations,
   busy,
   countOpen,

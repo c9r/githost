@@ -126,6 +126,9 @@ pub(crate) fn cover(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value
         None => None,
     };
     let held = |id: &ObjectId| base.as_ref().is_some_and(|idx| idx.lookup(id).is_some());
+    // The gate (flight.rs), once the fill has given its permit back: a cover is a whole clone's
+    // pack, weighed as one. A job, so it waits as long as it takes.
+    let _permit = crate::flight::builds().admit(crate::flight::build_weight(crate::flight::objects_in(&crate::objects_dir(cfg, repo).join("pack"))), crate::flight::JOB_WAIT_CAP)?;
     let up = Upload::new(
         cfg,
         &format!("{}/internal/packs/{}", cfg.gateway, r.key),
@@ -135,27 +138,29 @@ pub(crate) fn cover(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value
         inner: std::io::BufWriter::with_capacity(1 << 16, up),
         head: Vec::new(),
     };
-    let mut entries: Option<Vec<Indexed>> = r.index.then(Vec::new);
+    // Every cover stores its index beside it, a base's and a rest's: whatever is ever named in a
+    // grant has one in R2, so no engine indexes it from scratch (engine-reads.md I1).
+    let mut entries: Vec<Indexed> = Vec::new();
+    let mut built = crate::Built::default();
     let skip: Option<&dyn Fn(&ObjectId) -> bool> = if base.is_some() { Some(&held) } else { None };
     let checksum = write_pack_with(
         &db,
         &spec_of(wants.clone(), haves),
         None,
         skip,
-        entries.as_mut(),
+        Some(&mut entries),
         &mut out,
+        &mut built,
     )?;
     out.flush()?;
     let objects = out.objects()?;
     let up = out.inner.into_inner().map_err(|e| e.error().to_string())?;
     let bytes = up.finish()?;
-    if let Some(mut entries) = entries {
-        store_index(cfg, &r.key, &mut entries, &checksum)?;
-    }
+    store_index(cfg, &r.key, &mut entries, &checksum)?;
     eprintln!(
         "cover {repo}: {objects} objects, {bytes} bytes from {} roots{}{} in {:?}",
         wants.len(),
-        if r.index { ", indexed" } else { "" },
+        if r.index { ", a base" } else { "" },
         r.exclude
             .as_deref()
             .map(|b| format!(", beyond {b}"))
@@ -165,8 +170,8 @@ pub(crate) fn cover(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value
     Ok(serde_json::json!({"key": r.key, "objects": objects, "bytes": bytes}))
 }
 
-/// A base's index, stored beside it at `<repo>/cover-<name>.idx`: required, since a rest can't be
-/// built on a base without one.
+/// A cover's index, stored beside it at `<repo>/cover-<name>.idx`: required, since a rest can't be
+/// built on a base without one, and an engine that reads either never indexes it itself.
 fn store_index(cfg: &Cfg, key: &str, entries: &mut [Indexed], checksum: &ObjectId) -> Res<()> {
     let idx_key = format!(
         "{}.idx",
@@ -279,6 +284,7 @@ mod tests {
             None,
             Some(&mut entries),
             &mut base,
+            &mut crate::Built::default(),
         )
         .unwrap();
         let idx_path = dir.join("base.idx");
@@ -304,6 +310,7 @@ mod tests {
                 skip,
                 None,
                 &mut rest,
+                &mut crate::Built::default(),
             )
             .unwrap();
             rest

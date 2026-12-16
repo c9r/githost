@@ -10,7 +10,6 @@ import Time from "../Time.astro";
 import Who from "../Who.astro";
 import Answer from "./Answer.astro";
 import Belief from "./Belief.astro";
-import Tell from "./Tell.astro";
 import { kindOf, type User } from "../../lib/collab";
 import { agentShown } from "../../lib/format";
 import type { Assumed } from "../../lib/standing/assumed";
@@ -28,12 +27,12 @@ const { author, assumed, under, merged = false, correctAt } = Astro.props;
 const owner = author.agent_owner?.login;
 const called = agentShown(author.login, owner);
 const shown = assumed.map((a) => ({ ...a, ...under(a) }));
-// Every one is answered or has its own box: the comment box would be a second way to say the same.
-const elsewhere = shown.some((a) => a.answer === null && a.telling === null);
+// One still open is answered in a comment.
+const elsewhere = shown.some((a) => a.answer === null);
 ---
 <div class:list={["assumed", { merged }]}>
   <h3><Who name={author.login} kind={kindOf(author)} size={16} saidFor={owner} /> {merged ? "was" : "is"} assuming</h3>
-  <ul>{shown.map((a) => <li><Belief text={a.text} answered={a.answer !== null} /> <span class="at"><Time at={a.at} /></span>{a.answer !== null && <Answer answer={a.answer} sentTo={a.sent ? called : undefined} />}{!merged && a.telling !== null && <Tell telling={a.telling} />}</li>)}</ul>
+  <ul>{shown.map((a) => <li><Belief text={a.text} answered={a.answer !== null} /> <span class="at"><Time at={a.at} /></span>{a.answer !== null && <Answer answer={a.answer} sentTo={a.sent ? called : undefined} />}</li>)}</ul>
   {correctAt !== undefined && elsewhere && <p class="ink-links">If you know otherwise, <a href={correctAt}>tell {called}</a>.</p>}
 </div>
 <style>

@@ -39,6 +39,20 @@ function keep(
   const { context } = access;
   context.storage.transactionSync(() => {
     SaidSql.insert(context.sql, accountId, def);
+    // Naming an issue subscribes the agent to it, as taking part would: it hears what's said there
+    // until it unsubscribes itself, whatever it names next (issues-sql.ts subscribe).
+    const named = def.issue;
+    if (
+      "number" in named &&
+      IssuesSql.selectRow(context.sql, named.number) !== undefined
+    )
+      IssuesSql.subscribe(
+        context.sql,
+        named.number,
+        [accountId],
+        "status",
+        def.at,
+      );
   });
   return { visibility: context.entity.visibility };
 }

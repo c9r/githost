@@ -95,6 +95,11 @@ Your own git hooks (`.git/hooks`) still run on your machine, as always. And:
 - **A throw refuses the push, naming the hook**, unless the hook has a handler:
   `on("pre-receive", m, hook).catch((err, $, e, next) => …)` answers instead, the way a hook does.
 
+githost checks the file when it lands on the default branch, by the version of githost the host
+runs. So a file that uses an event, a matcher key or an effect newer than that version is refused
+there, naming what it doesn't know (`matcher key "work": a matcher for push has ref, paths, …`).
+Push it again once the host has been upgraded.
+
 Hooks run in the order they're registered, the last one outermost: a hook's `next` runs the ones
 registered before it. A hook that answers without calling `next` means the ones beneath it don't
 run; the push's hook runs show them as `not-reached`. githost's built-ins sit beneath them all.
@@ -141,8 +146,9 @@ an issue, `"issues.labeled"` that one.
 | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `push`                               | A branch or tag moved, however it moved: a push, a merge, a file committed through the API                                                                                                                                                                              |
 | `create`, `delete`                   | A branch or tag was made, or deleted: a `push` too                                                                                                                                                                                                                      |
-| `issues`                             | An issue: `opened`, `edited`, `closed`, `reopened`, `labeled`, `unlabeled`, `assigned`, `unassigned`, `milestoned`, `demilestoned`, `locked`, `unlocked`, and `deleted` for an issue file                                                                               |
+| `issues`                             | An issue: `opened`, `edited`, `closed`, `reopened`, `labeled`, `unlabeled`, `assigned`, `unassigned`, `milestoned`, `demilestoned`, `locked`, `unlocked`, `typed`, `untyped` (with the `type`), and `deleted` for an issue file                                         |
 | `issue_comment`                      | A comment on an issue or in a pull request's conversation: `created`, `edited`, `deleted`                                                                                                                                                                               |
+| `sub_issues`                         | An issue's sub-issues, told on both ends: `sub_issue_added`, `sub_issue_removed` (the parent's), `parent_issue_added`, `parent_issue_removed` (the sub-issue's), with `parent_issue` and `sub_issue` whole                                                              |
 | `pull_request`                       | A pull request: an issue's actions, and `synchronize` (pushed to), `ready_for_review`, `converted_to_draft`, `review_requested`, `review_request_removed`, `auto_merge_enabled`, `auto_merge_disabled`, `enqueued`, `dequeued`. A merge is `closed`, with `merged` true |
 | `pull_request_review`                | A review: `submitted`, `edited`, `dismissed`                                                                                                                                                                                                                            |
 | `pull_request_review_comment`        | A comment on a pull request's changes: `created`, `edited`, `deleted`                                                                                                                                                                                                   |
@@ -377,8 +383,7 @@ export function register(on) {
   it was due; `sender` is whoever landed `register.ts`, as whom it acts (see "Who it acts as"),
   and whose standing `start` needs.
 - **It runs only while whoever landed `register.ts` can push here.** Nobody acted, so nobody's act
-  vouches for it. Once they can't, its runs are `skipped`, saying who; someone who can push lands the
-  file again.
+  vouches for it. Once they can't, its runs are `skipped`, saying who; someone who can push lands the file again.
 - **It runs at most once each time it's due,** a little after `due_at`. A run githost missed (the
   repository's object was busy, or githost was down) isn't caught up: the hook runs once, and next at
   its next due time.

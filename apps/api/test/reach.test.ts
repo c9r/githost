@@ -105,7 +105,7 @@ describe("GET /api/v3/users/:agent/reach", () => {
     for (const roles of [
       { [MONA]: "admin", [SCOUT_ID]: "read", [HUBOT]: "write" },
       { [MONA]: "read", [SCOUT_ID]: "write", [HUBOT]: "write" },
-    ]) {
+    ] as const) {
       const w = world({ roles });
       expect(
         (

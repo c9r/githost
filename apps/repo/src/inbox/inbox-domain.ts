@@ -540,7 +540,13 @@ class InboxDomain extends DurableObject<Env> {
         }
         const deliveryId = params.deliveryId ?? "";
         // A narrowed token acks only what it could have taken: its repositories' threads.
-        SlotsOps.ack(context, deliveryId, now, scope);
+        SlotsOps.ack(
+          context,
+          deliveryId,
+          now,
+          scope,
+          principal?.kind === "agent" ? principal.session : null,
+        );
         return noContent();
       }
       case "wake": {

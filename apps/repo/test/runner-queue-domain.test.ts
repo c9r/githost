@@ -672,6 +672,83 @@ describe("jobs", () => {
     expect(f.sent[0]?.why).toContain("not acknowledged");
   });
 
+  it("fails a taken job its runner never answered, however few times it was taken, and the stop behind it goes", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 2);
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    // Taken once, and the runner went quiet holding it: no other take of it comes.
+    expect(await take()).toMatchObject({ kind: "start", session: "a-1" });
+    await ok(RN1, "POST", "/jobs", session("session"), {
+      ...start("a-1", 901, "ann"),
+      spec: {
+        kind: "stop",
+        agent: {
+          login: "ann",
+          name: "ann",
+          email: "ann@x.test",
+          budget: false,
+        },
+        session: "a-1",
+      },
+    });
+    // Behind its agent's start, the stop waits while the start's lease is young.
+    expect(await take()).toBeNull();
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      (_i: RunnerQueueDomain, state: DurableObjectState) => {
+        state.storage.sql
+          .exec(
+            "UPDATE jobs SET lease_until = ? WHERE kind = 'start' RETURNING seq",
+            Date.now() - JobsSql.SILENT_MS - 1,
+          )
+          .toArray();
+      },
+    );
+    expect(await take()).toMatchObject({ kind: "stop", session: "a-1" });
+    await drain();
+    expect(f.sent.at(-1)).toMatchObject({ session: "a-1", state: "ended" });
+    expect(f.sent.at(-1)?.why).toContain("never answered");
+  });
+
+  it("makes a renew of a start no runner took the agent's start, and ends the old one as renewed", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 2);
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    const renew = await ok(RN1, "POST", "/jobs", session("session"), {
+      ...start("a-2", 901, "ann"),
+      spec: {
+        kind: "fresh",
+        agent: {
+          login: "ann",
+          name: "ann",
+          email: "ann@x.test",
+          budget: false,
+        },
+        session: "a-2",
+        ends: "a-1",
+      },
+    });
+    expect(typeof Reflect.get(Object(renew), "jobId")).toBe("string");
+    expect(await take()).toMatchObject({ kind: "start", session: "a-2" });
+    expect(await take()).toBeNull();
+    await drain();
+    expect(f.sent).toMatchObject([
+      { session: "a-1", state: "ended", why: "renewed" },
+    ]);
+  });
+
   it("answers a retried ack as the first, and 404 for a job that isn't this runner's", async () => {
     await buildWorld();
     await take();
@@ -1460,6 +1537,40 @@ describe("a container runner", () => {
     await later(0);
     expect(f.boots.length).toBe(before + 1);
     expect(await takeAs()).toMatchObject({ kind: "stop", session: "c-1" });
+  });
+
+  it("tells auth when a session asleep on its owner's Claude limit may wake, and only with no why", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await later(0);
+    const job = await takeAs();
+    await ok(CN, "POST", "/jobs/" + idOf(job) + "/ack", seal, { ok: true });
+    const until = Date.now() + 3_600_000;
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, {
+      state: "asleep",
+      until,
+    });
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "running" });
+    // A why is a failure for good, whatever else is said; an until that isn't a time is none.
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, {
+      state: "asleep",
+      why: "API Error: 400",
+      until,
+    });
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "running" });
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, {
+      state: "asleep",
+      until: "soon",
+    });
+    await later(0);
+    expect(f.sent.map((m) => [m.state, m.why, m.until])).toEqual([
+      ["running", null, null],
+      ["asleep", null, until],
+      ["running", null, null],
+      ["asleep", "failed: API Error: 400", null],
+      ["running", null, null],
+      ["asleep", null, null],
+    ]);
   });
 
   it("takes a stop as done when the engine won't run a container for it", async () => {

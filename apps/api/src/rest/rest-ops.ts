@@ -30,7 +30,9 @@ import {
 } from "../caller/job-caller.ts";
 import { bearerOf, malformedAuthorization } from "../caller/caller.ts";
 import { chargeAddress } from "@githost/lib/shed";
+import { exportReader } from "../admin/instance-export.ts";
 import { serviceClaim } from "../claims/service-claims.ts";
+import { exportTokenReader } from "../admin/export-token.ts";
 import type { Bindings } from "../cloudflare.ts";
 import {
   MAX_BODY_BYTES,
@@ -86,11 +88,13 @@ const READ_METER: Meter = {
   conditional: false,
 };
 
-const limited = (retryAfter: number): HttpError =>
+const limited = (retryAfter: number, verify = false): HttpError =>
   new HttpError({
     status: 429,
     type: "rate-limited",
-    message: "API rate limit exceeded",
+    message: verify
+      ? "Too many new credentials were checked from this address in the last minute; try again shortly. Your own rate limit isn't spent."
+      : "API rate limit exceeded",
     retryAfter,
   });
 
@@ -107,6 +111,18 @@ interface RestCaller {
   readonly principal: Principal | undefined;
   /** The CI job whose token (GITHUB_TOKEN) `seal` is: no account. */
   readonly job?: JobClaims | undefined;
+  /**
+   * The instance's scheduled backup, on the engine's claim (admin/instance-export.ts): no seal and
+   * no principal, acting for site administrator `adminId`. Only its reads get here, and the two
+   * that serve them (export-ops.ts claimFor, org-people-ops.ts standingOf) look for it first.
+   */
+  readonly instanceExport?:
+    | {
+        readonly adminId: number;
+        /** A backup token's id (program#375), whose exports are recorded; undefined for the scheduled backup. */
+        readonly token: string | undefined;
+      }
+    | undefined;
   readonly rid: string;
   readonly now: number;
 }
@@ -139,11 +155,25 @@ async function callerOf(call: RestCall, asked: Meter): Promise<RestCaller> {
     enforceRate(request, { kind: "anonymous" }, anonymousRate(ok, now));
     return { seal: undefined, principal: undefined, rid, now };
   }
-  if (isSeal(credential))
+  if (isSeal(credential)) {
+    const reader = await exportReader(call);
+    if (reader !== undefined)
+      return {
+        seal: undefined,
+        principal: undefined,
+        instanceExport: {
+          adminId: reader.caller.principal.id,
+          token: undefined,
+        },
+        rid: reader.req.rid,
+        now: reader.req.now,
+      };
     return await jobCaller(call, credential, meter, { ip, rid, now });
+  }
   const who = await authenticate(env, credential, { ip, rid, meter, now });
   if (who.kind === "refused") throw badCredentials(who.message);
-  if (who.kind === "limited") throw limited(who.retryAfter);
+  if (who.kind === "limited")
+    throw limited(who.retryAfter, who.verify === true);
   if (who.kind === "over")
     refuseRate(
       request,
@@ -156,7 +186,15 @@ async function callerOf(call: RestCall, asked: Meter): Promise<RestCaller> {
       who.rate,
     );
   recordCredential(request, who.caller.principal);
-  refuseFineGrainedWrite(request, call.url, who.caller.principal);
+  const backup = await exportTokenReader(
+    env,
+    who.caller.principal,
+    { rid, now },
+    request,
+  );
+  // A backup's token's one write is starting and ending an export, which it's held to already.
+  if (backup === undefined)
+    refuseFineGrainedWrite(request, call.url, who.caller.principal);
   if (meter.conditional)
     recordLate(request, () => chargeAfter(env, who.caller.principal, rid));
   if (who.caller.rate !== null)
@@ -170,6 +208,15 @@ async function callerOf(call: RestCall, asked: Meter): Promise<RestCaller> {
       },
       who.caller.rate,
     );
+  // A backup's token (#375): served as the scheduled backup is, for the administrator who made it.
+  if (backup !== undefined)
+    return {
+      seal: undefined,
+      principal: undefined,
+      instanceExport: { adminId: backup.id, token: backup.token },
+      rid,
+      now,
+    };
   return {
     seal: who.caller.seal,
     principal: who.caller.principal,

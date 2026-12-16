@@ -225,6 +225,13 @@ function tenantPort(env: Env): Tenant.Port {
       );
       return which.owners.includes(accountId);
     },
+    async issueTypes(tenantId) {
+      const ref = { tenantId };
+      return TenantClient.issueTypes(
+        await tenantAccess(env, ref, "issue-types"),
+        ref,
+      );
+    },
   };
 }
 
