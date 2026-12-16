@@ -583,7 +583,8 @@ type PathsAnswer = CodeActions["mergeability"]["answer"];
 
 /**
  * A branch push's measure (one engine read, none when its pull request measured that commit): the
- * branch's paths against the default branch now (merge base..tip). In
+ * branch's paths against its open pull request's base, else the default branch, now (merge
+ * base..tip). In
  * its own transaction after: answered, the row replaces the ref's rows; refused, or failed
  * MAX_ATTEMPTS times, it folds as the push it was; failed, the step waits ENGINE_RETRY_MS.
  * Returns whether the step must wait.
@@ -594,8 +595,13 @@ async function measure(
   now: number,
 ): Promise<boolean> {
   const { sql } = context;
-  const ours =
-    RefsSql.select(sql, HEADS + context.entity.defaultBranch)?.oid ?? null;
+  // Against its open pull request's base when it has one (a stacked branch holds none of its
+  // parent's paths), as merge/compute measures it; else the default branch.
+  const pull = prOf(context, row.ref);
+  const base =
+    (pull === null ? undefined : PullsSql.selectRow(sql, pull)?.baseRef) ??
+    context.entity.defaultBranch;
+  const ours = RefsSql.select(sql, HEADS + base)?.oid ?? null;
   let answer: { paths: readonly string[] } | "refused" | null = null;
   // Its pull request's pass already measured this commit against its base: fold as the push,
   // which keeps to those paths (foldRow), with no engine read.

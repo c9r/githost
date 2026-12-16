@@ -518,6 +518,33 @@ describe("overlap: review round 1", () => {
       expect(calls).toHaveLength(2);
       expect(calls[1]?.params).toMatchObject({ ours: A, theirs: C });
       expect(rowsOf(access, "feature")).toEqual(["own.ts"]);
+      // Main changes the merged-in file again, and the branch pushes on: it doesn't stick.
+      access.context.sql.exec(
+        "UPDATE refs SET oid = ? WHERE name = 'refs/heads/main'",
+        B,
+      );
+      push(access, agent, "feature", D, changed("mains-merged.ts", "own.ts"));
+      await foldAll(access);
+      expect(calls[2]?.params).toMatchObject({ ours: B, theirs: D });
+      expect(rowsOf(access, "feature")).toEqual(["own.ts"]);
+    });
+  });
+
+  it("a stacked branch is measured against its pull request's base", async () => {
+    const calls: EngineCall[] = [];
+    await withCollab(async (plain) => {
+      seedMain(plain);
+      plain.context.sql.exec(
+        "INSERT INTO refs (name, oid) VALUES ('refs/heads/stable', ?)",
+        D,
+      );
+      const access = measuring(plain, ["own.ts"], calls);
+      push(access, agent, "feature", B, changed("own.ts", "stables.ts"));
+      await foldAll(access);
+      openPull(access, "feature", B, "stable", D);
+      push(access, agent, "feature", C, changed("next.ts", "stables.ts"));
+      await foldAll(access);
+      expect(calls.at(-1)?.params).toMatchObject({ ours: D, theirs: C });
     });
   });
 

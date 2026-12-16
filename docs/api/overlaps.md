@@ -16,8 +16,8 @@ request. Overlap is information: it never refuses a push and never calls anythin
 changes. A path counts when the pushed tip differs there from the old tip _and_ from the default
 branch's tip, so rebasing onto the default branch, or merging it in, doesn't count its changes as
 the branch's. A new branch is compared with the default branch's tip. Those paths make the push's
-own lines. Seconds later the branch is measured from the merge base of the default branch and its
-tip, and that replaces what it holds. So a branch started from an older commit, or one that merged
+own lines. Seconds later the branch is measured from the merge base of its tip and the default
+branch (or its open pull request's base), and that replaces what it holds. So a branch started from an older commit, or one that merged
 the default branch while it kept moving, holds only what it changes, as `git diff main...branch`
 lists it. Its push lines can still name a file the default branch changed, since they come
 first. A push that sets a path back
