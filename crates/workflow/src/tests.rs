@@ -280,6 +280,17 @@ fn release_trigger() {
 }
 
 #[test]
+fn pull_request_target_trigger() {
+    let w = ok("on:\n  pull_request_target:\n    types: [labeled]\n    branches: [main]\njobs:\n  a:\n    runs-on: x\n    steps: [{run: 'true'}]\n");
+    let f = w.on.pull_request_target.unwrap();
+    assert_eq!(f.types.unwrap(), vec!["labeled".to_string()]);
+    assert_eq!(f.refs.branches.unwrap(), vec!["main".to_string()]);
+    assert!(w.on.pull_request.is_none() && w.on.ignored.is_empty());
+    let e = errs("on:\n  pull_request_target:\n    tags: [v*]\njobs:\n  a:\n    runs-on: x\n    steps: [{run: x}]\n");
+    assert!(e.contains("unknown key on.pull_request_target.tags"), "{e}");
+}
+
+#[test]
 fn merge_group_trigger() {
     let w = ok("on:\n  merge_group:\n    types: [checks_requested]\n    branches: [main]\njobs:\n  a:\n    runs-on: x\n    steps: [{run: 'true'}]\n");
     let m = w.on.merge_group.unwrap();

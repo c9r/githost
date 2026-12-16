@@ -57,10 +57,83 @@ export interface RegisteredHook {
    */
   from: "anyone" | null;
   /**
-   * The agent its `$.start` starts, by login: named outside the function, so whoever merges the file
-   * can see whom it starts without running it. Absent: it starts none.
+   * The agent its `$.start` starts: named outside the function, so whoever merges the file can see
+   * whom it starts without running it. A login, or the event's assignee or requested reviewer among
+   * the agents its globs match (StartPick). Absent: it starts none.
    */
-  start?: string | undefined;
+  start?: string | StartPick | undefined;
+}
+
+/**
+ * A start whose agent the event names: one of the subject's assignees, or of a pull request's
+ * requested reviewers, that is an agent whose login one of `globs` matches (`owner/*`, `*` within a
+ * segment). The globs put the widest set it can start on the page.
+ */
+export type StartPick =
+  | { readonly assignee: readonly string[] }
+  | { readonly reviewer: readonly string[] };
+
+/** A start glob: `owner/name`, each side a login's characters or `*`. */
+export const START_GLOB = /^[\w.*-]{1,99}\/[\w.*-]{1,99}$/;
+/** The most globs one start matcher lists. */
+export const START_GLOBS = 20;
+
+/** The events whose subject is an issue or a pull request: what `{assignee}` can start from. */
+export const ASSIGNEE_EVENTS: readonly string[] = [
+  "issues",
+  "issue_comment",
+  "pull_request",
+  "pull_request_review",
+  "pull_request_review_comment",
+  "pull_request_review_thread",
+];
+/** The events whose subject can be a pull request: what `{reviewer}` can start from. */
+export const REVIEWER_EVENTS: readonly string[] = ASSIGNEE_EVENTS.filter(
+  (e) => e !== "issues",
+);
+
+/**
+ * Why a matcher's `start` can't be registered for `event`, or null. Said again inside the sandbox
+ * (which ships as source); this is repo's check of what the sandbox answered.
+ */
+export function startProblem(event: string, start: unknown): string | null {
+  const login = /^[A-Za-z0-9][\w.-]{0,98}\/[A-Za-z0-9][\w.-]{0,98}$/;
+  if (typeof start === "string")
+    return login.test(start)
+      ? null
+      : start === "assignee" || start === "reviewer"
+        ? `start: "${start}" says which agents nowhere: list them, as start: {${start}: "owner/*"}`
+        : "start is one agent's whole login, its owner's name first: \"ines/fixer\", or {assignee: globs} or {reviewer: globs}";
+  if (typeof start !== "object" || start === null || Array.isArray(start))
+    return "start is one agent's whole login, its owner's name first: \"ines/fixer\", or {assignee: globs} or {reviewer: globs}";
+  const keys = Object.keys(start);
+  const [by] = keys;
+  if (keys.length !== 1 || (by !== "assignee" && by !== "reviewer"))
+    return "start: {assignee: globs} or {reviewer: globs}, one of them";
+  const v = (start as Record<string, unknown>)[by];
+  const list = typeof v === "string" ? [v] : Array.isArray(v) ? v : null;
+  if (
+    list === null ||
+    list.length === 0 ||
+    list.length > START_GLOBS ||
+    !list.every((g) => typeof g === "string" && START_GLOB.test(g))
+  )
+    return `start: {${by}: globs}: one to ${String(START_GLOBS)} agents' logins, each side a name or *: "acme/*"`;
+  const base = event.split(".")[0] ?? "";
+  if (!(by === "assignee" ? ASSIGNEE_EVENTS : REVIEWER_EVENTS).includes(base))
+    return by === "assignee"
+      ? `start: {assignee}: ${event} isn't about an issue or a pull request, which is where assignees are`
+      : `start: {reviewer}: ${event} isn't about a pull request, which is where review requests are`;
+  return null;
+}
+
+/** Whether `login` (an agent's `owner/name`) is one `glob` matches: whole, case aside. */
+export function startGlobMatches(glob: string, login: string): boolean {
+  const re = glob
+    .split("*")
+    .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
+    .join("[^/]*");
+  return new RegExp(`^${re}$`, "i").test(login);
 }
 
 /** githost's own hooks, switched on by `.githost/config`'s `builtins:` (globs from the root). */
@@ -275,8 +348,13 @@ export type Effect =
       body: string;
     }
   | {
-      /** Start the agent the hook's matcher names (RegisteredHook.start): which one is never said here. */
+      /**
+       * Start the agent the hook's matcher names (RegisteredHook.start). A login matcher's is never
+       * said here; a StartPick's may be, as `agent`, to choose among several the event names.
+       */
       kind: "start";
+      /** With a StartPick: which of the agents the event names; absent: the only one. */
+      agent?: string;
       /** The issue it works on, by number; null: none. */
       goal: number | null;
       /** What the hook tells it. */
