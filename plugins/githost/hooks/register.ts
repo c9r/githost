@@ -581,6 +581,12 @@ export type Report = (
   turns: Turn[],
 ) => Promise<Budget | null | undefined>;
 
+/**
+ * Keeps a session's turns that githost hasn't counted where the next session finds them: none (`[]`)
+ * once they're counted. A session that dies while githost is away would otherwise lose them.
+ */
+export type Keep = (session: string, turns: readonly Turn[]) => Promise<void>;
+
 /** The budget in report_usage's answer. */
 export function parseBudget(x: unknown): Budget | null | undefined {
   if (!isObj(x) || !("budget" in x)) return undefined;
@@ -689,6 +695,9 @@ export class Meter {
   /** The live session's id; null without one (nothing to report to), undefined while unknown. */
   private readonly sessionId: () => string | null | undefined;
   private readonly now: () => Date;
+  private readonly keep: Keep;
+  /** The session whose turns are kept on disk now, until they're counted. */
+  private kept: string | undefined;
 
   constructor(
     report: Report,
@@ -696,7 +705,9 @@ export class Meter {
     now: () => Date = () => new Date(),
     heard: (budget: Budget | null | undefined, units: number) => void = () =>
       undefined,
+    keep: Keep = async () => undefined,
   ) {
+    this.keep = keep;
     this.report = report;
     this.heard = heard;
     this.sessionId = sessionId;
@@ -802,8 +813,16 @@ export class Meter {
       this.pending = this.pending.filter((t) => !turns.includes(t));
       this.heard(budget, unitsOf(turns.flatMap((t) => t.usage)));
     } catch {
-      // Kept for the next report; githost counts each turn once.
+      // Kept for the next report, and on disk for the next session; githost counts each turn once.
+      this.kept = session;
+      await this.keep(session, this.pending.filter(used)).catch(
+        () => undefined,
+      );
       return;
+    }
+    if (this.kept === session && !this.pending.some(used)) {
+      this.kept = undefined;
+      await this.keep(session, []).catch(() => undefined);
     }
     // A turn that closed while this report was out goes now, not a turn later.
     if (this.pending.length > 0) await this.sendAll();
@@ -896,12 +915,14 @@ export class Purse {
     sessionId: () => string | null | undefined,
     say: (text: string) => void,
     now: () => number = () => Date.now(),
+    keep: Keep = async () => undefined,
   ) {
     this.meter = new Meter(
       report,
       sessionId,
       () => new Date(now()),
       (budget, units) => this.hear(budget, units),
+      keep,
     );
     this.say = say;
     this.now = now;
@@ -1289,6 +1310,15 @@ export interface Host {
     sleep(ms: number): Promise<unknown>;
   };
   ui: { log(text: string): unknown };
+  store: Store;
+}
+
+/** The plugin's own store, kept between sessions (Claude Code's `$.store`). */
+export interface Store {
+  get(key: string): Promise<unknown>;
+  set(key: string, value: unknown): Promise<unknown>;
+  delete(key: string): Promise<unknown>;
+  keys(): Promise<string[]>;
 }
 
 export type Next = (e: unknown) => Promise<unknown>;
@@ -1356,6 +1386,72 @@ export const reporter =
   async (session: string, turns: Turn[]): Promise<Budget | null | undefined> =>
     parseBudget(await callWithin($, ANSWER_MS, USAGE, { session, turns }));
 
+/** Where a session's uncounted turns wait on disk: shared by the sessions on this computer. */
+const UNSENT = "unsent/";
+/** Kept this long at most: what githost never takes in a week, it won't. */
+const UNSENT_DAYS = 7;
+
+interface Unsent {
+  at: string;
+  turns: Turn[];
+}
+
+/** How the meter keeps turns on disk: in the plugin's store, by session. */
+export const keeper =
+  ($: Pick<Host, "store">, now: () => Date = () => new Date()): Keep =>
+  async (session, turns) => {
+    if (turns.length === 0) await $.store.delete(UNSENT + session);
+    else
+      await $.store.set(UNSENT + session, {
+        at: now().toISOString(),
+        turns: [...turns],
+      } satisfies Unsent);
+  };
+
+/**
+ * At a session's start: send what earlier sessions on this computer kept and githost never counted.
+ * Another agent's are refused and left for its own next session; each set is deleted once sent, or
+ * after a week. Stops at the first that can't reach githost.
+ */
+export async function resend(
+  store: Pick<Store, "get" | "keys" | "delete">,
+  report: Report,
+  current: string | null | undefined,
+  now: () => Date = () => new Date(),
+): Promise<number> {
+  let sent = 0;
+  for (const key of await store.keys()) {
+    if (!key.startsWith(UNSENT)) continue;
+    const session = key.slice(UNSENT.length);
+    if (session === current) continue;
+    const value: unknown = await store.get(key);
+    const at =
+      isObj(value) && typeof value.at === "string" ? Date.parse(value.at) : NaN;
+    const turns: Turn[] =
+      isObj(value) && Array.isArray(value.turns) ? (value.turns as Turn[]) : [];
+    if (
+      !(now().getTime() - at < UNSENT_DAYS * 86_400_000) ||
+      turns.length === 0
+    ) {
+      await store.delete(key);
+      continue;
+    }
+    try {
+      for (let rest = turns; rest.length > 0;) {
+        const batch = batchOf(rest);
+        await report(session, batch);
+        rest = rest.slice(batch.length);
+      }
+    } catch (error) {
+      if (error instanceof Refused) continue;
+      return sent;
+    }
+    await store.delete(key);
+    sent++;
+  }
+  return sent;
+}
+
 let courier: Courier | undefined;
 let purse: Purse | undefined;
 
@@ -1387,10 +1483,13 @@ export function register(on: On): void {
         (text) =>
           void $.prompt.submit({ text, wait: false }).catch(() => undefined),
         () => Date.now(),
+        keeper($),
       );
       // The goal before the first request, and a woken session's new goal
       // before anything that waited; the loop starts after.
       await c.begin().catch(() => false);
+      // Then, in the background, what an earlier session couldn't report.
+      void resend($.store, reporter($), c.session?.id).catch(() => 0);
       $.clock.every(TICK_MS, () => {
         // Held until githost answers: ask here, as the long-poll may itself still be waiting.
         if (purse?.waiting === true)

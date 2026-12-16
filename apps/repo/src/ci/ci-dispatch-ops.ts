@@ -11,8 +11,7 @@ import * as Queue from "@githost/lib/queue";
 import { HttpError } from "@githost/lib/http-error";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { isEnded } from "../refs/refs.ts";
-import { codeGrant } from "../code/code-ops.ts";
-import { headPull } from "./ci-checkout.ts";
+import { readWorkflows } from "./ci-checkout.ts";
 import * as DecisionsOps from "../decisions/decisions-ops.ts";
 import type * as Decisions from "../decisions/decisions.ts";
 import type * as Events from "../events/events.ts";
@@ -819,11 +818,7 @@ async function placehold(
   } else {
     let files: Dispatch.Workflows;
     try {
-      const answer = await context.ports.engine.code<Dispatch.Workflows>(
-        await codeGrant(context, null, "code", headPull(d.body)),
-        "workflows",
-        { commit: d.body.sha },
-      );
+      const answer = await readWorkflows<Dispatch.Workflows>(context, d.body);
       if (!answer.ok) return "runner";
       files = answer.value;
     } catch {
@@ -1043,11 +1038,7 @@ async function dispatchWorkflows(
       type: "not-found",
       message: "no dispatch " + ref.dispatchId + " in flight",
     });
-  const answer = await context.ports.engine.code<Dispatch.Workflows>(
-    await codeGrant(context, null, "code", headPull(d.body)),
-    "workflows",
-    { commit: d.body.sha },
-  );
+  const answer = await readWorkflows<Dispatch.Workflows>(context, d.body);
   if (answer.ok)
     return {
       ...answer.value,

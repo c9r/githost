@@ -124,6 +124,10 @@ function phraseOf(c: Inbox.Change, reason: string): string | undefined {
       return c.on ? "decision asked of you" : "no longer asked of you";
     case "feedback":
       return "new feedback";
+    case "merge_off":
+      return c.what === "auto_merge"
+        ? "auto-merge turned off"
+        : "out of the merge queue";
     case "answered":
       return undefined;
     case "through":

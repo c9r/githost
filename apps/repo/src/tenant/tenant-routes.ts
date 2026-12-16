@@ -129,7 +129,7 @@ const TENANT_ROUTES: readonly Route[] = [
     ],
     subrequests: 1,
     summary:
-      "{role, epoch} for ?repoId=&accountId=&chain= (≤8 ids): the lowest role over the principal and each link, with an agent's grant and its version (one read at its home Tenant, &homeId=, when that isn't this one). 400 chain-too-long; 403 no-grant for an agent whose home holds none.",
+      "{role, epoch} for ?repoId=&accountId=&chain=&writes= (≤8 ids): the lowest role over the principal and each link, with an agent's grant and its version (one read at its home Tenant, &homeId=, when that isn't this one). 400 chain-too-long; 403 no-grant for an agent whose home holds none.",
   },
   {
     aspect: "reach",
@@ -686,6 +686,15 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 3,
     summary:
       "At the principal's home: the invitations it has received from other Tenants, unexpired, oldest first, ≤100 a page with `cursor`. Each names its tenantId, where it's accepted or declined. With ?accountId=, an agent's homed here, for whoever answers for it (its person, or an owner of its org: the agent's owner from the directory, 1; the org's Tenant asked, 1); anyone else 404.",
+  },
+  {
+    aspect: "stops",
+    method: "GET",
+    path: "/stops/:accountId",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "What stopping an agent put down, at its home, while it's stopped, revoked or retired: {done, merging, pulls, running, runs}: how many pull requests it had set to merge by themselves, and how many CI runs it had started were still running then (at most 20 of each named). Counts are so far until done. For the agent, anyone in the chain the home keeps, or the Tenant's owners; the reader re-checks that it reads the repositories named. 404 for an agent that isn't stopped.",
   },
   {
     aspect: "views",

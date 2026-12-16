@@ -248,6 +248,7 @@ function said(
   data: Issues.EventData,
   type: "merge_queue.added" | "merge_queue.removed",
   now: number,
+  stopped?: Issues.StoppedAgent,
 ): void {
   IssuesSql.insertEvent(
     access.context.sql,
@@ -257,7 +258,17 @@ function said(
     now,
   );
   IssuesSql.update(access.context.sql, { number, updatedAt: now });
-  MergeOps.emitFor(access, by, type, number, { ...data }, now);
+  MergeOps.emitFor(
+    access,
+    by,
+    type,
+    number,
+    {
+      ...data,
+      ...(stopped === undefined ? {} : { tell: MergeOps.tellStopped(stopped) }),
+    },
+    now,
+  );
 }
 
 // ---- entering and leaving ----
@@ -385,6 +396,8 @@ interface Removal {
   readonly by: Pick<Issues.Acting, "actor" | "act"> | null;
   /** Leave auto-merge on (a push, a base change, a merge outside the queue). */
   readonly keepAuto?: boolean | undefined;
+  /** It leaves because the agent that entered it was stopped, which is told (MergeOps.tellStopped). */
+  readonly stopped?: Issues.StoppedAgent | undefined;
 }
 
 /**
@@ -413,9 +426,11 @@ function remove(
         event: "removed_from_merge_queue",
         code: removal.code,
         detail: removal.detail,
+        ...(removal.stopped === undefined ? {} : { stopped: removal.stopped }),
       },
       "merge_queue.removed",
       now,
+      removal.stopped,
     );
     if (removal.keepAuto !== true)
       MergeOps.disableAutoMerge(

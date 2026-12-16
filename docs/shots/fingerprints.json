@@ -126,6 +126,36 @@
       "dark.1440": "a9c80561d7bca9e2a2c8a698e1b44536",
       "light.390": "712cc983db781b14d7e51991c13cb90b",
       "dark.390": "2770b4eb5a033a37b088d7f2acfcd0f7"
+    },
+    "session-live": {
+      "light.1440": "20b27217d750d4f1da9aaecf29526490",
+      "dark.1440": "6f9d82def656163abf694c7a834e322d",
+      "light.390": "c9e679296b422cab26893045e74bbd2a",
+      "dark.390": "9961e40648b132a777179cffd7c40459"
+    },
+    "settings-runner": {
+      "light.1440": "007cd18fb4a231be26c62c0fc5b0574e",
+      "dark.1440": "be22b394b5752e29f156233453ca3897",
+      "light.390": "c7fca1c697bc8c5ac6fe20e1d42c4b21",
+      "dark.390": "1c234a3beb6b597d12c1b374fc2e1f50"
+    },
+    "session-out-of-budget": {
+      "light.1440": "128eea461e9c767630b3298453dd9a16",
+      "dark.1440": "cb08686b337b82470eabda853afd844f",
+      "light.390": "d957d291b6bb27fe42c46560abbf2fcc",
+      "dark.390": "711f0ada4c4d53bfe06e4e4b457a1687"
+    },
+    "board": {
+      "light.1440": "4ea019eed0cbaa9940671ac981feb5db",
+      "dark.1440": "555f199c6f9e39a5057be41a0f60ca22",
+      "light.390": "068abb863816e23c2ddcd9b30f736a69",
+      "dark.390": "44c045f69a4bfc83ecefc33a31ae6e9e"
+    },
+    "project": {
+      "light.1440": "4106e0b8f8b2cc95f14caadd71da9c60",
+      "dark.1440": "d0731c900a79df4ab6c372bbcad4ceec",
+      "light.390": "e2854624406f34df7ab8bcb52e9bfd85",
+      "dark.390": "67a9bb740d08d83a8216eed302440db9"
     }
   }
 }

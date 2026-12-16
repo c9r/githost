@@ -254,6 +254,10 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
         homeId: ACCOUNTS.person,
       }),
   },
+  aWorkingAgentLeftNothing: {
+    f: F.aWorkingAgentLeftNothing,
+    call: (a) => TenantClient.stopLeft(a, person, ACCOUNTS.agent),
+  },
   repoReadsAnAgentsGrant: {
     f: F.repoReadsAnAgentsGrant,
     call: (a) => TenantClient.grant(a, person, ACCOUNTS.agent),
