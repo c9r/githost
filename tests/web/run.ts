@@ -338,6 +338,11 @@ async function serve() {
     detached: true,
   });
   child.stderr.pipe(log);
+  // Its last words, for a serve that dies before it's up: elsewhere nobody can open its log.
+  let last = "";
+  child.stderr.on("data", (d: Buffer) => {
+    last = (last + d.toString()).slice(-4000);
+  });
   await new Promise<void>((resolve, reject) => {
     const t = setTimeout(() => reject(new Error("no ready line")), 600_000);
     createInterface({ input: child.stdout }).on("line", (l) => {
@@ -348,7 +353,9 @@ async function serve() {
       }
     });
     child.on("exit", (c) =>
-      reject(new Error(`serve exited ${c}; see ${join(tmp, "serve.log")}`)),
+      reject(
+        new Error(`serve exited ${c}; see ${join(tmp, "serve.log")}\n${last}`),
+      ),
     );
   });
   return child;
@@ -9098,6 +9105,44 @@ try {
       await b.post("/seen", { at: "1" });
       await b.get("/settings/agents");
       await b.get("/-/front");
+      // What a page's islands read, its downloads, GitHub's own addresses, and signing up.
+      const stranger = browser();
+      await stranger.get("/-/profile/ada");
+      for (const page of ["/join", "/join/link", "/join/refused"])
+        await stranger.get(page);
+      const atlas = "/acceptance/atlas";
+      const sid = /\/sessions\/([0-9a-f]{20})"/.exec(
+        (await b.get("/agents/ada/ada-runs?tab=sessions")).html,
+      )?.[1];
+      expect(sid !== undefined, "ada-runs lists no session");
+      const session = `agent=ada%2Fada-runs&session=${sid}`;
+      const asset = /href="([^"]*\/releases\/download\/[^"]+)"/.exec(
+        (await b.get(`${atlas}/releases`)).html,
+      )?.[1];
+      expect(asset !== undefined, "atlas's releases list no asset");
+      for (const [path, status] of [
+        [`/-/read/session?${session}`, 200],
+        [`/-/read/transcript?${session}&from=0`, 200],
+        // With no tail, the feed's head as a cursor.
+        ["/-/read/events", 410],
+        ["/-/read/activity/ada", 410],
+        [`${atlas}/actions/jobs/${ci.done.jobIds.test}/logs`, 200],
+        [`${atlas}/actions/runs/${ci.done.runId}/logs`, 200],
+        [`${atlas}/archive/main.zip`, 200],
+        [`${atlas}/raw?path=README.md`, 200],
+        [asset.replace(BASE, ""), 200],
+        [`${atlas}/similar?similar=audit`, 200],
+        [`${atlas}/compare/main...long`, 301],
+        [`${atlas}/blob/main/README.md`, 302],
+        [`${atlas}/tree/main`, 302],
+        ["/organizations/new", 200],
+        ["/orgs/guild/settings/repositories", 200],
+        ["/orgs/guild/teams", 200],
+        ["/settings/repositories", 200],
+      ] as const) {
+        const r = await b.get(path);
+        expect(r.status === status, `${path}: ${r.status}, not ${status}`);
+      }
       const b2 = browser();
       await b2.post("/signin", { name: "ada", token: ada.token });
       await b2.post("/signin/out", { next: "/signin" });
