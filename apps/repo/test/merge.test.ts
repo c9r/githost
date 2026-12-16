@@ -491,9 +491,9 @@ describe("merge: the gate", () => {
     const strict = { checks: { strict: true, contexts: [], runner: [] } };
     const ahead: Merge.MethodState = { ...clean, state: "fast-forward" };
     expect(reasons({}, strict)).toEqual(["behind"]);
-    expect(reasons({}, { checks: { ...strict.checks, strict: false } })).toEqual(
-      [],
-    );
+    expect(
+      reasons({}, { checks: { ...strict.checks, strict: false } }),
+    ).toEqual([]);
     expect(
       reasons(
         { check: { ...base.check, methods: { ...methods, merge: ahead } } },

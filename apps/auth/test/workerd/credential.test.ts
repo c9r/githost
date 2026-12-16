@@ -69,8 +69,8 @@ describe("verify's seal", () => {
         },
         body: JSON.stringify({
           name: "wide",
-          full: true,
-          permissions: {},
+          full: false,
+          permissions: { contents: "write" },
           repositories: "all",
           refs: null,
           paths: null,
