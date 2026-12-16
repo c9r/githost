@@ -290,7 +290,15 @@ async function nameTaken(
   throw new HttpError({
     status: 422,
     type: "validation",
-    message: "name already exists on this account",
+    message: "Repository creation failed.",
+    errors: [
+      {
+        resource: "Repository",
+        field: "name",
+        code: "custom",
+        message: "name already exists on this account",
+      },
+    ],
   });
 }
 

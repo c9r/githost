@@ -1,6 +1,9 @@
 // The issues aspect's tables (migrations/issues). Only this module writes them. Every cursor is
 // read (`.one()` / `.toArray()`), so no RETURNING is left unread to break the next transaction.
 // Tables hold no repo_id: the Domain is the repository, so reads fill `repoId` from the caller.
+import * as ActsSql from "../acts/acts-sql.ts";
+import * as Acts from "../acts/acts.ts";
+import { errorText } from "@githost/lib/http-error";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/issues/0001-issues.sql";
@@ -582,15 +585,24 @@ function updateIssue(sql: SqlStorage, update: IssueUpdate): void {
   }
   columns.push("updated_at = MAX(updated_at, ?)", "version = version + 1");
   values.push(update.updatedAt);
-  sql
-    .exec(
-      "UPDATE issues SET " +
-        columns.join(", ") +
-        " WHERE number = ? RETURNING number",
-      ...values,
-      update.number,
-    )
-    .toArray();
+  try {
+    sql
+      .exec(
+        "UPDATE issues SET " +
+          columns.join(", ") +
+          " WHERE number = ? RETURNING number",
+        ...values,
+        update.number,
+      )
+      .toArray();
+  } catch (error) {
+    // Said with the row and what was set: #349 on r24 (2026-12-16) threw here with no message, and
+    // nothing said which write or why.
+    throw new Error(
+      `issue #${String(update.number)}: its update (${columns.join(", ")}) failed: ${errorText(error)}`,
+      { cause: error },
+    );
+  }
 }
 
 /** The issue row alone (no labels, assignees or reactions): what ops decide from. */
@@ -1847,9 +1859,13 @@ function selectComments(
   };
 }
 
+const REPO_COMMENTS =
+  " FROM issue_comments WHERE deleted_at IS NULL AND comment_id > ? AND COALESCE(updated_at, created_at) >= ?";
+
 /**
  * One page of the repository's live comments, on every issue and pull request, oldest first, after
- * comment `after` (GitHub's `GET /repos/:o/:r/issues/comments`): the comment id's own order.
+ * comment `after` and changed at or after `since` (GitHub's `GET /repos/:o/:r/issues/comments`): the
+ * comment id's own order. Issue files' comments are the record's (RecordNumbers.repoComments).
  */
 function selectRepoComments(
   sql: SqlStorage,
@@ -1857,14 +1873,16 @@ function selectRepoComments(
   after: number,
   limit: number,
   skip = 0,
+  since = 0,
 ): Repo.Page<Issues.CommentVal> {
   const rows = sql
     .exec<CommentRow>(
       "SELECT " +
         COMMENT_COLUMNS +
-        " FROM issue_comments WHERE deleted_at IS NULL AND comment_id > ? " +
-        "ORDER BY comment_id LIMIT ? OFFSET ?",
+        REPO_COMMENTS +
+        " ORDER BY comment_id LIMIT ? OFFSET ?",
       after,
+      since,
       limit + 1,
       skip,
     )
@@ -1883,6 +1901,17 @@ function selectRepoComments(
         ? String(page[page.length - 1]?.commentId ?? 0)
         : null,
   };
+}
+
+/** How many comments selectRepoComments would pass over with no limit: what a skip spends there. */
+function countRepoComments(
+  sql: SqlStorage,
+  after: number,
+  since: number,
+): number {
+  return sql
+    .exec<{ n: number }>("SELECT COUNT(*) AS n" + REPO_COMMENTS, after, since)
+    .one().n;
 }
 
 /** An issue's last `last` live comments, oldest first: the newest read backwards, then turned. */
@@ -2950,6 +2979,7 @@ function deleteClosing(sql: SqlStorage, id: number): void {
 export {
   selectFilePaths,
   selectRepoComments,
+  countRepoComments,
   selectHeadlines,
   selectTitles,
   putClosing,
