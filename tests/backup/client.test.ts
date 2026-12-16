@@ -43,7 +43,7 @@ async function serve(
   };
 }
 
-test("an upload answered 429 is sent again, whole, and succeeds", async () => {
+void test("an upload answered 429 is sent again, whole, and succeeds", async () => {
   const s = await serve((n, _body, res) => {
     if (n === 1) res.writeHead(429, { "retry-after": "0" }).end("busy");
     else res.writeHead(200).end("{}");
@@ -64,7 +64,7 @@ test("an upload answered 429 is sent again, whole, and succeeds", async () => {
   }
 });
 
-test("an upload that never answers is given up on in time and sent again", async () => {
+void test("an upload that never answers is given up on in time and sent again", async () => {
   const s = await serve((n, _body, res) => {
     if (n === 1) return; // never answers
     res.writeHead(200).end("{}");
@@ -89,7 +89,7 @@ test("an upload that never answers is given up on in time and sent again", async
   }
 });
 
-test("a POST that never answers isn't sent twice: it fails", async () => {
+void test("a POST that never answers isn't sent twice: it fails", async () => {
   const s = await serve(() => undefined);
   try {
     await assert.rejects(
@@ -103,12 +103,12 @@ test("a POST that never answers isn't sent twice: it fails", async () => {
   }
 });
 
-test("the limit grows with the body: a minute, plus 64 KiB a second", () => {
+void test("the limit grows with the body: a minute, plus 64 KiB a second", () => {
   assert.equal(answerWithin(0), 60_000);
   assert.equal(answerWithin(64 << 20), 60_000 + 1024 * 1000);
 });
 
-test("a table's restore pages hold at most 5,000 rows and 2 MiB, and lose none", () => {
+void test("a table's restore pages hold at most 5,000 rows and 2 MiB, and lose none", () => {
   // The drill's case: 11,915 small rows, under 2 MiB together, that went as one page and were refused.
   const small = Array.from({ length: 11_915 }, (_, i) => JSON.stringify([i]));
   const pages = [...tablePages(small)];
@@ -118,7 +118,7 @@ test("a table's restore pages hold at most 5,000 rows and 2 MiB, and lose none",
   );
   assert.deepEqual(
     pages.flat(),
-    small.map((l) => JSON.parse(l)),
+    small.map((l): unknown => JSON.parse(l)),
   );
   // Large rows: the bytes bound first, and a row larger than a page still goes, alone.
   const big = ["x".repeat(30), "y".repeat(30), "z".repeat(100)].map((s) =>
@@ -131,7 +131,7 @@ test("a table's restore pages hold at most 5,000 rows and 2 MiB, and lose none",
   assert.deepEqual([...tablePages([])], []);
 });
 
-test("a body that stops coming fails in time rather than hanging", async () => {
+void test("a body that stops coming fails in time rather than hanging", async () => {
   const s = await serve((_n, _body, res) => {
     res.writeHead(200, { "content-length": "100" });
     res.write("only part of it"); // and never the rest
@@ -149,7 +149,7 @@ test("a body that stops coming fails in time rather than hanging", async () => {
   }
 });
 
-test("a body that keeps coming isn't cut off, however long it takes", async () => {
+void test("a body that keeps coming isn't cut off, however long it takes", async () => {
   const s = await serve((_n, _body, res) => {
     res.writeHead(200, { "content-length": "6" });
     let n = 0;
