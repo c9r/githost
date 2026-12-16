@@ -1667,7 +1667,20 @@ const inboxThread = (
 
 /** The caller's Inbox's threads: a watch's, a mention off any repository, and two in mona/kiosk. */
 const THREADS: readonly Inbox.Thread[] = [
-  inboxThread({ threadId: 1, reason: "watch" }),
+  inboxThread({
+    threadId: 1,
+    reason: "watch",
+    repo: { repoId: 501, tenantId: 1, visibility: "public" },
+    watch: {
+      watchId: "agents-md",
+      ref: "refs/heads/main",
+      before: "a".repeat(40),
+      after: "b".repeat(40),
+      paths: ["AGENTS.md"],
+      total: 1,
+    },
+    updatedAt: Date.UTC(2026, 11, 3),
+  }),
   inboxThread({ threadId: 2, reason: "mention" }),
   inboxThread({
     threadId: 3,
@@ -1791,7 +1804,20 @@ function answerFor(s: Sent): Answer {
   if (s.path.startsWith("/watches"))
     return {
       status: 200,
-      body: { watches: [], next: null } satisfies Inbox.WatchesAnswer,
+      body: {
+        watches: [
+          {
+            repoId: 501,
+            watchId: "agents-md",
+            ref: null,
+            paths: ["AGENTS.md"],
+            createdAt: Date.UTC(2026, 11, 1),
+            updatedAt: Date.UTC(2026, 11, 2),
+            lastRangAt: Date.UTC(2026, 11, 3),
+          },
+        ],
+        next: null,
+      } satisfies Inbox.WatchesAnswer,
     };
   if (s.path === "/deliveries/take")
     return {
@@ -2402,13 +2428,38 @@ describe("each tool", () => {
       reason: "watch",
       all: true,
     });
+    // The Inbox's page, then one directory batch for the names in it.
     expect(w.repoCalls().map((s) => [s.name, s.method, s.path])).toEqual([
       ["i101", "GET", "/threads?all=true&limit=50"],
+      ["", "BATCH", "1"],
     ]);
-    expect(at(r.body, "result", "structuredContent")).toEqual({
-      threads: THREADS.filter((t) => t.reason === "watch"),
+    // As docs/api/v3.md's GET /notifications names them (`id`, `updated_at`, `watch.id`), with the
+    // repository by its full name, as every tool names one.
+    const out = at(r.body, "result", "structuredContent");
+    expect(out).toMatchObject({
+      threads: [
+        {
+          id: "1",
+          repo: "mona/kiosk",
+          reason: "watch",
+          unread: false,
+          updated_at: "2026-12-03T00:00:00Z",
+          last_read_at: null,
+          watch: {
+            id: "agents-md",
+            ref: "refs/heads/main",
+            before: "a".repeat(40),
+            after: "b".repeat(40),
+            paths: ["AGENTS.md"],
+            total: 1,
+          },
+        },
+      ],
       next: "n",
     });
+    expect(Object.keys(at(out, "threads", 0) as object)).not.toContain(
+      "threadId",
+    );
     // What the Inbox kept back is passed on.
     const held = fakeWorld({
       inbox: () => ({
@@ -2436,12 +2487,13 @@ describe("each tool", () => {
       cursor: "n",
       limit: 10,
     });
-    expect(w.repoCalls().at(-1)?.path).toBe("/threads?cursor=n&limit=10");
+    const inboxCalls = () => w.repoCalls().filter((s) => s.to === "inbox");
+    expect(inboxCalls().at(-1)?.path).toBe("/threads?cursor=n&limit=10");
     const later = await callTool(w, w.accounts.person.token, "notifications", {
       page: 2,
     });
     expect(at(later.body, "result", "isError")).toBe(true);
-    expect(w.repoCalls()).toHaveLength(2);
+    expect(inboxCalls()).toHaveLength(2);
   });
 
   it("read_notification marks one thread read, and refuses an id that isn't one", async () => {
@@ -2687,13 +2739,28 @@ describe("each tool", () => {
       acked: true,
     });
     const listed = await callTool(w, w.accounts.agent.token, "watches", {});
+    // As docs/api/v3.md's GET /user/watches names them (`id`, `last_rang_at`), with the repository
+    // by its full name.
     expect(at(listed.body, "result", "structuredContent")).toEqual({
-      watches: [],
+      watches: [
+        {
+          repo: "mona/kiosk",
+          id: "agents-md",
+          url: "http://localhost:7800/api/v3/repos/mona/kiosk/watches/agents-md",
+          paths: ["AGENTS.md"],
+          ref: null,
+          branch: null,
+          created_at: "2026-12-01T00:00:00Z",
+          updated_at: "2026-12-02T00:00:00Z",
+          last_rang_at: "2026-12-03T00:00:00Z",
+        },
+      ],
       next: false,
     });
     expect(w.repoCalls().map((s) => [s.method, s.path])).toEqual([
       ["POST", "/deliveries/d-1/ack"],
       ["GET", "/watches?limit=100"],
+      ["BATCH", "1"],
     ]);
   });
 
