@@ -2,14 +2,16 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/claude/0001-initial.sql";
+import migration0002 from "../../migrations/claude/0002-token.sql";
 import type * as Claude from "./claude.ts";
 
 /** The claude aspect's migrations, spread into the Domain's list. Append only. */
 const claudeMigrations: readonly Migration[] = [
   { aspect: "claude", version: 1, name: "initial", sql: migration0001 },
+  { aspect: "claude", version: 2, name: "token", sql: migration0002 },
 ];
 
-const COLUMNS = "accountId, box, addedBy, addedAt";
+const COLUMNS = "accountId, box, kind, addedBy, addedAt";
 
 function selectKey(
   sql: SqlStorage,
@@ -29,11 +31,13 @@ function upsertKey(sql: SqlStorage, key: Claude.KeyRow): Claude.KeyRow {
     .exec<Claude.KeyRow>(
       "INSERT INTO ClaudeKey (" +
         COLUMNS +
-        ") VALUES (?, ?, ?, ?) ON CONFLICT (accountId) DO UPDATE SET " +
-        "box = excluded.box, addedBy = excluded.addedBy, addedAt = excluded.addedAt RETURNING " +
+        ") VALUES (?, ?, ?, ?, ?) ON CONFLICT (accountId) DO UPDATE SET " +
+        "box = excluded.box, kind = excluded.kind, addedBy = excluded.addedBy, " +
+        "addedAt = excluded.addedAt RETURNING " +
         COLUMNS,
       key.accountId,
       key.box,
+      key.kind,
       key.addedBy,
       key.addedAt,
     )
