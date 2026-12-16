@@ -175,6 +175,7 @@ function slotStateOf(v: unknown): Inbox.SlotState | undefined {
 
 const EDITED_FIELDS = ["title", "body", "labels", "milestone"] as const;
 const STATES = ["open", "closed", "decided", "merged"] as const;
+const MERGES = ["auto_merge", "queue"] as const;
 const VERDICTS = ["approved", "changes_requested", "commented"] as const;
 
 /** A watch's answer, as its facet or its change carries it. */
@@ -211,6 +212,12 @@ function changeOf(v: unknown): Inbox.Change | undefined {
       return { kind: "mentioned" };
     case "feedback":
       return { kind: "feedback" };
+    case "merge_off": {
+      const what = oneOf(MERGES, v.what);
+      return what === undefined || !isStr(v.by)
+        ? undefined
+        : { kind: "merge_off", what, by: v.by };
+    }
     case "answered":
       return isStr(v.to) ? { kind: "answered", to: v.to } : undefined;
     case "through":

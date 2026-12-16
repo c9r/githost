@@ -24,6 +24,7 @@ import type * as Reviews from "./reviews/reviews.ts";
 import type * as Tenant from "./tenant.ts";
 import { objectName } from "./tenant.ts";
 import type * as Usage from "./usage/usage.ts";
+import type * as Stops from "./stops/stops.ts";
 import type * as Views from "./views/views.ts";
 
 type Method = "GET" | "POST" | "PUT" | "DELETE";
@@ -207,6 +208,7 @@ async function tenantRole(
           accountId: q.accountId,
           chain: q.chain.join(","),
           homeId: q.homeId,
+          writes: q.writes ? 1 : null,
         }),
     )
   ).json<Reach.RoleAnswer>();
@@ -214,15 +216,22 @@ async function tenantRole(
 
 /**
  * `GET /reach/grants/:accountId` (repo `authorize`): an agent's grant and its version at its home.
- * 404 when the home holds none: refuse the agent (fail closed).
+ * 404 when the home holds none: refuse the agent (fail closed). `writes`: the repository it's asked
+ * for a write in, which the home notes, or null.
  */
 async function tenantGrant(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
   accountId: number,
+  writes: number | null,
 ): Promise<Reach.GrantAnswer> {
   return (
-    await callTenant(access, ref, "GET", "/reach/grants/" + seg(accountId))
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/reach/grants/" + seg(accountId) + query({ writes }),
+    )
   ).json<Reach.GrantAnswer>();
 }
 
@@ -685,6 +694,20 @@ async function tenantAgentRepos(
         }),
     )
   ).json<Views.AgentReposAnswer>();
+}
+
+/**
+ * `GET /stops/:accountId`, at the home (the agent, its chain, the Tenant's owners): what stopping an
+ * agent put down, and the CI runs it had started. 404 when it isn't stopped, revoked or retired.
+ */
+async function tenantStopLeft(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  accountId: number,
+): Promise<Stops.Left> {
+  return (
+    await callTenant(access, ref, "GET", "/stops/" + seg(accountId))
+  ).json<Stops.Left>();
 }
 
 /**
@@ -1228,6 +1251,7 @@ export {
   tenantPeople as people,
   tenantUsers as users,
   tenantAgentRepos as agentRepos,
+  tenantStopLeft as stopLeft,
   tenantAgentActivity as agentActivity,
   tenantReposByName as reposByName,
   tenantReviews as reviews,

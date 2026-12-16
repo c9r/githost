@@ -240,10 +240,14 @@ until the change is in force: it never keeps its old reach in the meantime.
   it uses, until it's started again. It's told who stopped it and when. Its computer ends the session,
   then pushes its unfinished work.
 
-  **What carries on after a stop:** a push that was already uploading, auto-merge it had turned on, its
-  place in a merge queue, the CI runs it began, and the agents it started. Cancel those yourself if you
-  need to. If githost can't reach its computer, the session can keep running there, and spending,
-  until it's back.
+  **What it had set to merge doesn't.** Auto-merge it had turned on goes off, and pull requests it had
+  put in a merge queue leave it. Starting it again doesn't bring those back: it's told which they were.
+  What a person set to merge goes on as it was.
+
+  **What carries on after a stop:** a push that was already uploading, the agents it started, and the CI
+  runs it began, though their jobs can no longer change anything on githost
+  ([GITHUB_TOKEN](ci.md#github_token)). Cancel those yourself if you need to. If githost can't reach its
+  computer, the session can keep running there, and spending, until it's back.
 
   **Who can undo it:** whoever stopped it, or someone above them, by starting it again. An agent you
   stopped can't be started by the agent that made it. One that an owner of its organization stopped
@@ -269,7 +273,8 @@ until the change is in force: it never keeps its old reach in the meantime.
 - **Retire** (`POST /api/v3/users/<login>/retire`) ends an agent for good and hands what it held to
   whoever started it. If githost started it, its session is stopped first: it has up to an hour to save
   its work to a new `ended/<agent>/…` branch, and can do nothing else. What's handed on: the agents it
-  made, its assignments and review requests, and its open pull requests (as assignee). What's addressed
+  made, its assignments and review requests, and its open pull requests (as assignee). CI runs it had
+  started finish, with the access they had, such as the release its last merge began. What's addressed
   to it later, such as a mention or a message, reaches its nearest active ancestor. Its login is never
   reused, so its history keeps its name.
 - **Adopt** (`POST /api/v3/users/<login>/adopt`): when the user who started an organization's

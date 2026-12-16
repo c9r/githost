@@ -6,6 +6,7 @@ import * as Acts from "../acts/acts.ts";
 import * as Audit from "@githost/lib/audit";
 import { HttpError } from "@githost/lib/http-error";
 import type * as Queue from "@githost/lib/queue";
+import type * as AgentWork from "../agent-work/agent-work.ts";
 import * as AuditActor from "../audit/audit-actor.ts";
 import * as CiActor from "../ci/ci-actor.ts";
 import * as DecisionsActor from "../decisions/decisions-actor.ts";
@@ -433,6 +434,15 @@ function parseTransfer(body: unknown): Repo.Transfer {
     toTenant: int(body["toTenant"], "toTenant"),
     generation: int(body["generation"], "generation"),
     reason,
+  };
+}
+
+/** POST /hand-back's body. */
+function parseHandBack(body: unknown): AgentWork.HandBackBody {
+  if (!isRecord(body)) return contract("Body must be an object");
+  return {
+    agentId: int(body["agentId"], "agentId"),
+    ownerId: int(body["ownerId"], "ownerId"),
   };
 }
 
