@@ -248,11 +248,6 @@ function releaseEvent(
   );
 }
 
-/**
- * Inside the caller's transaction: when the release's tag doesn't exist, check its target (422
- * otherwise) and, unless it's a draft, create the tag at the target's tip (reason "release"),
- * recorded as a push of it is.
- */
 function settleTag(
   access: Repo.ContextAccess,
   answer: CanAnswer,
@@ -288,7 +283,8 @@ function settleTag(
     });
   const actor = authorOf(answer);
   const write: Refs.Write = {
-    act: answer.act,
+    by: actor,
+    kind: subject.kind === "agent" ? "agent" : "user",
     reason: "release",
     session: null,
   };
@@ -445,7 +441,16 @@ async function createRelease(
     if (ReleasesSql.selectRowByTag(context.sql, create.tag) !== undefined)
       invalid(ALREADY_EXISTS);
     const target = create.target ?? context.entity.defaultBranch;
-    settleTag(access, answer, create.tag, target, commit, draft, checked, now);
+    settleTag(
+      access,
+      answer,
+      create.tag,
+      target,
+      commit,
+      draft,
+      checked,
+      now,
+    );
     const prerelease = create.prerelease ?? false;
     const made = ReleasesSql.insert(context.sql, {
       repoId: context.entity.repoId,
@@ -509,7 +514,16 @@ async function updateRelease(
         invalid(ALREADY_EXISTS);
     }
     if (tag !== current.tag || target !== current.target || !draft)
-      settleTag(access, answer, tag, target, commit, draft, checked, now);
+      settleTag(
+        access,
+        answer,
+        tag,
+        target,
+        commit,
+        draft,
+        checked,
+        now,
+      );
     const wasDraft = current.draft !== 0;
     const updated =
       ReleasesSql.update(context.sql, releaseId, {

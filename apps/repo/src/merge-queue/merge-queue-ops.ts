@@ -463,7 +463,9 @@ function invalidateFrom(
   for (const d of dropped) {
     const by = entries.find((e) => e.groupRef === d.ref)?.by;
     if (by !== undefined)
-      path.writeRefs(access, [{ ref: d.ref, old: d.oid, new: null }], by);
+      path.writeRefs(access, [{ ref: d.ref, old: d.oid, new: null }], by, {
+        kind: "readable",
+      });
     CiDispatchOps.groupGone(access, d.ref, now);
   }
 }
@@ -1045,6 +1047,7 @@ function land(
         access,
         [{ ref: e.groupRef, old: ask.groupHead, new: null }],
         e.enqueuer,
+        { kind: "readable" },
       );
       CiDispatchOps.groupGone(access, e.groupRef, now);
     }

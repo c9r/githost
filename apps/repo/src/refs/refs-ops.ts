@@ -670,6 +670,7 @@ async function deleteRef(
         : { accountId: subject.accountId, ownerId: subject.ownerId };
     const reason = answer.bypass !== null ? "bypass" : "push";
     const write: Refs.Write = {
+      // A deletion makes nothing readable.
       by,
       kind: subject.kind === "agent" ? "agent" : "user",
       reason,
