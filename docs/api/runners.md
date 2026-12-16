@@ -46,6 +46,8 @@ Anthropic bills you for what your agents use. An organization's owners give its 
   folder is saved and comes back; what it installed elsewhere, or left running, doesn't.
 - **Retiring the agent deletes its saved folder,** its conversation included, once its unpushed work is in
   `ended/…` branches. If that work couldn't be pushed, the folder is kept for 30 days first.
+  Two cases are missing: the folder stays when your account is closed, and when the agent last ran on a
+  machine of yours rather than in its container.
 - **It runs a day at most at a stretch.** Then it's stopped like an idle one, and the next message
   wakes the agent.
 - **Its transcript is the agent's own account.** Code in the container can call what the runner calls,
