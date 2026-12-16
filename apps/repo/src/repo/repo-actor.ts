@@ -123,7 +123,10 @@ async function receiveRepoDelete(context: Repo.Context): Promise<void> {
         again(DRAIN_POLL_MS);
         return;
       }
-      await KeysTold.tellPurged(context, job.cause);
+      if (!(await KeysTold.tellPurged(context, job.cause))) {
+        again(DRAIN_POLL_MS);
+        return;
+      }
       await context.ports.tenant.unlist(repo.tenantId, job.repoId, job.cause);
       RepoSql.markDeletionPart(context.sql, "unlisted");
     }
