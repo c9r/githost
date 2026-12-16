@@ -2017,7 +2017,19 @@ orbit(
   },
   30,
 );
-// 13. What each agent is on now. auditor leaves none, and planner names no card.
+// 13. What each agent is on now. auditor leaves none, planner names no card, and the migration planner's
+// issue has been closed.
+await api(
+  "PUT",
+  `${OT}/collaborators/${encodeURIComponent(migrator.name)}`,
+  { permission: "pull" },
+  human.token,
+);
+await says(
+  migrator,
+  "Checking that nothing still reads the old gazetteer's table.",
+  `${geo}/issues/old-gazetteer.md`,
+);
 await says(
   scout,
   "Warming the busiest 500 tiles at 07:00 in each region. The first region is done.",

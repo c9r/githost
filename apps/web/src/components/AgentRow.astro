@@ -69,7 +69,7 @@ const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
     )}
     {((said !== null && said.issue !== null) || since !== undefined) && (
       <p class="agent-meta">
-        {said !== null && said.issue !== null && <>On <a href={said.issue.href}>{said.issue.text}</a> in {said.issue.where}</>}
+        {said !== null && said.issue !== null && <>On <a href={said.issue.href}>{said.issue.text}</a> in {said.issue.where}{said.issue.closed && ", which is closed"}</>}
         {said !== null && said.issue !== null && since !== undefined && " · "}
         {since !== undefined && <>{said === null || said.issue === null ? capital(since.text) : since.text} in <a href={repoPath(since.repo)}>{since.repo}</a> <Time at={since.at} /></>}
       </p>

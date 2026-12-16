@@ -9,14 +9,20 @@ import { onRepo } from "../repo/collab";
 import type { Services } from "../services/request";
 import { titleKey, titlesToAsk, type AskedIssue } from "./titles-ask.ts";
 
-/** Each issue's title where it was read; undefined past the repositories asked, or where it's gone. */
+/** An issue as it stands now. */
+export interface IssueNow {
+  readonly title: string;
+  readonly open: boolean;
+}
+
+/** Each issue's title, and whether it's open, where it was read; undefined past the repositories asked, or where it's gone. */
 export async function readTitles(
   s: Services,
   issues: readonly AskedIssue[],
   reads: (repoId: number) => boolean,
   most: number,
-): Promise<(issue: AskedIssue) => string | undefined> {
-  const titles = new Map<string, string>();
+): Promise<(issue: AskedIssue) => IssueNow | undefined> {
+  const titles = new Map<string, IssueNow>();
   await Promise.all(
     [...titlesToAsk(issues, reads, most)].map(async ([repoId, asked]) => {
       const now = await onRepo(s, "repo issue titles", (a) =>
@@ -33,8 +39,7 @@ export async function readTitles(
           return [];
         throw e;
       });
-      for (const i of now)
-        titles.set(titleKey({ ...i.issue, repoId }), i.title);
+      for (const i of now) titles.set(titleKey({ ...i.issue, repoId }), i);
     }),
   );
   return (issue) => titles.get(titleKey(issue));

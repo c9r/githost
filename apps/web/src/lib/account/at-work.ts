@@ -22,7 +22,7 @@ import { answerTo, type Answered } from "../standing/answered";
 import { readAnswers, type Marked } from "../standing/answers";
 import { isReady } from "../standing/read";
 import type { BeliefRef } from "../repo/assumption";
-import { readTitles } from "../standing/issue-titles";
+import { readTitles, type IssueNow } from "../standing/issue-titles";
 import {
   shownFirst,
   underGuesses,
@@ -53,6 +53,8 @@ export interface Words {
     readonly text: string;
     /** The repository it's in: its name alone where it's the page's owner's. */
     readonly where: string;
+    /** It is closed now, where that was read. */
+    readonly closed: boolean;
   } | null;
   /** The guess the row shows, what nobody has answered first; just after someone answers one, that and the next. */
   readonly guesses: readonly ShownGuess[];
@@ -239,7 +241,7 @@ export async function agentsAtWork(
         ? []
         : (a.status.issue ?? []),
     );
-  const [answerBy, titleOf] = await Promise.all([
+  const [answerBy, issueNow] = await Promise.all([
     readAnswers(
       s,
       [...shown].flatMap(([id, { top }]) =>
@@ -271,7 +273,7 @@ export async function agentsAtWork(
       saidBy.set(who(agentId).login, {
         text: status.text,
         at: status.at,
-        issue: issueLink(status.issue, repos, owner.login, titleOf),
+        issue: issueLink(status.issue, repos, owner.login, issueNow),
         guesses: (guesses?.top ?? []).map((g) => ({
           text: g.text,
           ...under(g),
@@ -365,23 +367,26 @@ function issueLink(
   issue: Tenant.Status.Issue | null,
   repos: ReadonlyMap<number, string>,
   owner: string,
-  titleOf: (issue: Tenant.Status.Issue) => string | undefined,
+  issueNow: (issue: Tenant.Status.Issue) => IssueNow | undefined,
 ): Words["issue"] {
   const repo = issue === null ? undefined : repos.get(issue.repoId);
   if (issue === null || repo === undefined) return null;
   const where = repo.toLowerCase().startsWith(`${owner.toLowerCase()}/`)
     ? repo.slice(owner.length + 1)
     : repo;
+  const now = issueNow(issue);
+  const closed = now?.open === false;
   return "number" in issue
     ? {
         href: issuePath(repo, issue.number),
-        text: titleOf(issue) ?? `#${issue.number}`,
+        text: now?.title ?? `#${issue.number}`,
         where,
+        closed,
       }
     : {
         href: issueFilePath(repo, issue.path),
-        text:
-          titleOf(issue) ?? issue.path.slice(issue.path.lastIndexOf("/") + 1),
+        text: now?.title ?? issue.path.slice(issue.path.lastIndexOf("/") + 1),
         where,
+        closed,
       };
 }
