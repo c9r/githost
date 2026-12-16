@@ -628,22 +628,39 @@ for (const w of WORKERS) {
   }
 }
 const haveQueues = new Set<string>();
+/** Queues only a consumer names, which --keep-live can't see when the list is refused. */
+let queuesUnseen = false;
 for (let page = 1; ; page++) {
-  const batch = await mustJson<{ queue_name: string }[]>([
-    "queues",
-    "list",
-    "--page",
-    String(page),
-    "--per-page",
-    "100",
-  ]);
+  const args = ["queues", "list", "--page", String(page), "--per-page", "100"];
+  const r = await run(args);
+  // A deploy token may not list the account's queues (`/queues` itself, beside `/queues/**`). Then
+  // --keep-live counts the queues the live Workers send to, which exist, and creates none.
+  if (r.code !== 0 && keepLive && /\[403\]/.test(said(r))) {
+    for (const live of liveNow.values())
+      for (const q of live.queues) haveQueues.add(q);
+    queuesUnseen = true;
+    say(
+      "  the token may not list queues: counting those the live Workers send to",
+    );
+    break;
+  }
+  if (r.code !== 0) fail(`cf ${args.join(" ")} failed:\n${said(r)}`);
+  const batch = jsonOf<{ queue_name: string }[]>(r, `cf ${args.join(" ")}`);
   for (const q of batch) haveQueues.add(q.queue_name);
   if (batch.length < 100) break;
 }
 let queuesExisting = 0;
+const consumedOnly: string[] = [];
 for (const q of [...queueNames].sort())
   if (haveQueues.has(q)) queuesExisting++;
+  else if (queuesUnseen) consumedOnly.push(q);
   else await create(`queue ${q}`, ["queues", "create", "--queue-name", q]);
+if (consumedOnly.length > 0) {
+  // Unseen, not missing: only a consumer names these. One this commit adds fails its Worker's upload.
+  say(
+    `  unseen (only a consumer names them, and the token can't list queues): ${consumedOnly.join(", ")}`,
+  );
+}
 say(`  ${queueNames.size} queues; ${queuesExisting} existed`);
 
 step(
@@ -989,7 +1006,14 @@ for (const w of WORKERS) {
       const off = NS[l.binding];
       if (off === undefined)
         fail(`${w.role}: no namespace offset for rate limiter ${l.binding}`);
-      return { ...l, namespaceId: String(nsBase + off) };
+      const namespaceId = String(nsBase + off);
+      // A limiter moved to another namespace starts its counts again, or shares another instance's.
+      const was = live?.limiters[l.binding];
+      if (was !== undefined && was !== namespaceId)
+        problems.push(
+          `${workerName(w.role)}: ${l.binding} counts in namespace ${was} live, not ${namespaceId}: --namespace ${Number(was) - off}`,
+        );
+      return { ...l, namespaceId };
     }),
     // Only the secrets this instance gives or keeps: cf refuses one declared and neither had nor given.
     secrets: declared,
