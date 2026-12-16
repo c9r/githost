@@ -219,7 +219,9 @@ function noteHidden(
 ): void {
   const hidden = marks.moved && PacksSql.hasHidden(sql);
   if (!marks.kept && !hidden) return;
-  if (marks.kept) PacksSql.markUnknown(sql, "all", PacksSql.MOVED_TIP);
+  // Not the hidden packs: a deletion or a forced update only takes reach away, so no ref comes to
+  // reach into one, and a fetch's grant leaves them out while they're unmarked (packsFor).
+  if (marks.kept) PacksSql.markUnknown(sql, "visible", PacksSql.MOVED_TIP);
   if (hidden) PacksSql.markUnknown(sql, "hidden");
   noteMarked(sql, now);
 }
