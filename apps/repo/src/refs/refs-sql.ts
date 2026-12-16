@@ -120,6 +120,16 @@ const TOP = "\u{10FFFF}";
 
 /** Refs under `prefix`, by name, after `after`, at most `limit`: one range of the primary key. */
 function selectRefs(sql: SqlStorage, q: Refs.ListQuery): Refs.Val[] {
+  if (q.descending === true)
+    return sql
+      .exec<RefRow>(
+        "SELECT name, oid, peeled FROM refs WHERE name >= ? AND name < ? ORDER BY name DESC LIMIT ? OFFSET ?",
+        q.prefix,
+        q.after === "" ? q.prefix + TOP : q.after,
+        q.limit,
+        q.skip ?? 0,
+      )
+      .toArray();
   return sql
     .exec<RefRow>(
       "SELECT name, oid, peeled FROM refs WHERE name >= ? AND name > ? AND name < ? ORDER BY name LIMIT ? OFFSET ?",

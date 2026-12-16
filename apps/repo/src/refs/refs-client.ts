@@ -28,6 +28,7 @@ async function listRefs(
         query({
           prefix: q.prefix,
           after: q.after === "" ? null : q.after,
+          order: q.descending === true ? "desc" : null,
           limit: q.limit,
           skip: skipOf(q),
         }),

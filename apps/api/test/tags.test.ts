@@ -22,8 +22,14 @@ function refs(s: Sent): Answer | undefined {
   const prefix = q.get("prefix") ?? "";
   const after = q.get("after") ?? "";
   const limit = Number(q.get("limit") ?? 100);
-  const items = REFS.filter(
-    (r) => r.name.startsWith(prefix) && r.name > after,
+  const descending = q.get("order") === "desc";
+  const under = REFS.filter((r) => r.name.startsWith(prefix));
+  const items = (
+    descending
+      ? under
+          .filter((r) => after === "" || r.name < after)
+          .sort((a, b) => (a.name < b.name ? 1 : -1))
+      : under.filter((r) => r.name > after)
   ).slice(0, limit);
   const last = items.at(-1);
   return {
@@ -36,20 +42,20 @@ function refs(s: Sent): Answer | undefined {
 }
 
 describe("REST v3 tags", () => {
-  it("lists tags by name, each with the commit it names, paged by cursor", async () => {
+  it("lists tags by name descending, each with the commit it names, paged by cursor", async () => {
     const w = fakeWorld({ repo: refs });
     const auth = "Bearer " + w.accounts.person.token;
     const first = await call(w, "GET", PIN + "/tags?per_page=2", { auth });
     expect(first.status).toBe(200);
     expect(first.body).toMatchObject([
-      { name: "v1", commit: { sha: C } },
+      { name: "v2" },
       { name: "v1.1", commit: { sha: D } },
     ]);
     const link = first.headers.get("link") ?? "";
     expect(link).toMatch(/rel="next"/);
     const next = new URL(/<([^>]+)>/.exec(link)?.[1] ?? "");
     const second = await call(w, "GET", next.pathname + next.search, { auth });
-    expect(second.body).toMatchObject([{ name: "v2" }]);
+    expect(second.body).toMatchObject([{ name: "v1", commit: { sha: C } }]);
     expect(second.headers.get("link")).toBeNull();
     // per_page past 100 is GitHub's most, 100.
     const many = await call(w, "GET", PIN + "/tags?per_page=500", { auth });
