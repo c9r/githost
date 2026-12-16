@@ -60,6 +60,15 @@ const STOPPED = "its container stopped";
  * (bounded at ten minutes), before its first report.
  */
 const SILENT_MS = 20 * 60_000;
+/**
+ * The same once githostd has been heard from since this start, while githost has work open for it.
+ * It asks for work at least every 25 s from its main loop, so three minutes of nothing is decisive.
+ * Short enough that a wake it took and never answered is offered again (the queue, on the end) before
+ * the job's own bounds fail it: its container's boot ask gives up at ten minutes. With no work open,
+ * githostd may be saving on its way out (up to eight minutes) with nothing to take, so the long wait
+ * holds.
+ */
+const SILENT_BUSY_MS = 3 * 60_000;
 /** How it ended, when githostd went silent. */
 const SILENT = "githostd stopped reporting, and its container was ended";
 
@@ -440,7 +449,9 @@ class ContainerLife {
           now.at,
           now.reachedSince ?? ports.now(),
         ) >=
-        SILENT_MS
+        (seen.busy && seen.seenAt !== null && seen.seenAt >= now.at
+          ? SILENT_BUSY_MS
+          : SILENT_MS)
     ) {
       console.log(
         JSON.stringify({ event: "container-silent", agent: now.of.agentId }),
@@ -547,6 +558,7 @@ export {
   INACTIVE_MS,
   REFUSED_CALLS,
   REVOKED_STOP_CHECKS,
+  SILENT_BUSY_MS,
   SILENT_MS,
   SPENT_MS,
   STOP_CHECKS,

@@ -397,7 +397,7 @@ void describe("an agent's container", () => {
     await w.tick();
     // Everything in it killed, but the platform still says it runs: nothing reports any more.
     w.seen = w.now;
-    for (let i = 1; i < checks(Life.SILENT_MS); i++) await w.tick();
+    for (let i = 1; i < checks(Life.SILENT_BUSY_MS); i++) await w.tick();
     assert.equal(w.destroyed, 0);
     await w.tick();
     assert.equal(w.destroyed, 1);
@@ -422,15 +422,15 @@ void describe("an agent's container", () => {
     w.seen = "now";
     for (let i = 0; i < 3; i++) await w.tick();
     assert.equal(w.destroyed, 0);
-    // Silent while githost hears everyone else: ended SILENT_MS after it went quiet.
+    // Silent while githost hears everyone else: ended SILENT_BUSY_MS after it went quiet.
     w.seen = w.now;
-    for (let i = 1; i < checks(Life.SILENT_MS); i++) await w.tick();
+    for (let i = 1; i < checks(Life.SILENT_BUSY_MS); i++) await w.tick();
     assert.equal(w.destroyed, 0);
     await w.tick();
     assert.equal(w.destroyed, 1);
   });
 
-  void it("ends one still silent SILENT_MS after githost came back", async () => {
+  void it("ends one still silent SILENT_BUSY_MS after githost came back", async () => {
     const w = new World();
     await working(w);
     await w.tick();
@@ -438,11 +438,22 @@ void describe("an agent's container", () => {
     w.away.add("/api/runner");
     for (let i = 0; i < 25; i++) await w.tick();
     w.away.delete("/api/runner");
-    // Its first answer starts the count: SILENT_MS from there.
-    for (let i = 0; i < checks(Life.SILENT_MS); i++) await w.tick();
+    // Its first answer starts the count: SILENT_BUSY_MS from there.
+    for (let i = 0; i < checks(Life.SILENT_BUSY_MS); i++) await w.tick();
     assert.equal(w.destroyed, 0);
     await w.tick();
     assert.equal(w.destroyed, 1);
+  });
+
+  void it("waits the long silence for a githostd with no work open, which may be saving on its way out", async () => {
+    const w = new World();
+    await working(w);
+    await w.tick();
+    // Its session asleep, nothing to take: githostd stops by itself, and saves for minutes.
+    w.work = { open_jobs: 0, sessions: [{ state: "asleep" }] };
+    w.seen = w.now;
+    for (let i = 0; i < checks(Life.SILENT_BUSY_MS) + 2; i++) await w.tick();
+    assert.equal(w.destroyed, 0);
   });
 
   void it("gives a githostd that hasn't reported yet its restore's time from the start", async () => {

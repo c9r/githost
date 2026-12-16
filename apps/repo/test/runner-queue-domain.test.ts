@@ -1933,6 +1933,37 @@ describe("a container runner", () => {
     });
   });
 
+  it("offers a job its ended container had taken again at once, with a container booted for it", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await answered();
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "asleep" });
+    const job = firstJob("c-1");
+    await ok(CN, "POST", "/jobs", session("session"), {
+      ...job,
+      spec: { kind: "wake", agent: job.spec.agent, session: "c-1" },
+    });
+    await later(0);
+    const wake = await takeAs();
+    expect(wake).toMatchObject({ kind: "wake", session: "c-1" });
+    // Everything in the container killed as it woke the session: nothing answers the wake, and the
+    // engine hears the end only when githostd has been silent a while, past the wake's lease.
+    await later(3 * 60_000);
+    const boots = f.boots.length;
+    await endReport("githostd stopped reporting, and its container was ended");
+    await later(0);
+    expect(f.boots.length).toBe(boots + 1);
+    // The next container's first take is that wake, not its failure.
+    expect(await takeAs()).toMatchObject({
+      id: idOf(wake),
+      kind: "wake",
+      session: "c-1",
+    });
+    expect(
+      f.sent.filter((m) => m.why?.includes("never answered") === true),
+    ).toEqual([]);
+  });
+
   it("counts afresh once the session has gone to sleep by itself", async () => {
     await fresh(CN);
     await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));

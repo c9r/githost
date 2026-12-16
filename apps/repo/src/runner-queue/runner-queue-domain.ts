@@ -319,20 +319,30 @@ class RunnerQueueDomain extends DurableObject<Env> {
             context.entity.ownerId,
             Minutes.minutesCharge(context.entity.runnerId, ran, true),
           );
-        const moved = storage.transactionSync(() => [
-          // Before the reconcile, which would put them to sleep as if they'd finished.
-          ...(cut === undefined ? [] : CutOps.cutOff(context, cut, now)),
-          // A container's githostd always has the plugin: what it last said stands.
-          ...SessionsOps.reconcile(
-            context,
-            {
-              sessions: [],
-              folders: [],
-              budgets: context.entity.budgets ?? true,
-            },
-            now,
-          ).moved,
-        ]);
+        const moved = storage.transactionSync(() => {
+          // A container's githostd is gone with it, and so is any job it had taken and not answered:
+          // offered again now, with a container booted to take it, rather than left until SILENT_MS
+          // fails it ("took it and never answered") and its session is left refused.
+          if (
+            context.entity.kind === "container" &&
+            JobsOps.releaseHeld(context, now) > 0
+          )
+            BootActor.queueAsk(context, now);
+          return [
+            // Before the reconcile, which would put them to sleep as if they'd finished.
+            ...(cut === undefined ? [] : CutOps.cutOff(context, cut, now)),
+            // A container's githostd always has the plugin: what it last said stands.
+            ...SessionsOps.reconcile(
+              context,
+              {
+                sessions: [],
+                folders: [],
+                budgets: context.entity.budgets ?? true,
+              },
+              now,
+            ).moved,
+          ];
+        });
         if (moved.length > 0) this.ready(context);
         if (context.entity.kind === "container")
           await BootActor.givePlaceBack(context);
