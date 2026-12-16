@@ -7,7 +7,7 @@ import Session from "../../../../components/Session.astro";
 import Who from "../../../../components/Who.astro";
 import Icon from "../../../../components/Icon.astro";
 import Layout from "../../../../layouts/Layout.astro";
-import { bodyOf, commitPath, comparePath, pullPath, short, subject, treePath, repoParam } from "../../../../lib/format";
+import { bodyOf, pullCommitPath, comparePath, pullPath, short, subject, treePath, repoParam } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
 import { repoPage } from "../../../../lib/repo/page";
 import { shownOwner } from "../../../../lib/collab";
@@ -20,6 +20,9 @@ const oid = Astro.params.oid!;
 const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
 const code = await Astro.locals.services.code();
+// The pull request it's read from (pullCommitPath): a fork's commit is only there until it's merged.
+const pullParam = Astro.url.searchParams.get("pull") ?? "";
+const from = /^[1-9]\d{0,8}$/.test(pullParam) ? Number(pullParam) : undefined;
 // The commit (1), the pull request it landed (2: the repository by name, its pulls), and its
 // checks beside them (lib/ci/read.ts commitChecks: a page of check runs failing first and the
 // combined status, then the people they name, 3); the last two may fail alone: no checks, or no
@@ -30,7 +33,7 @@ const checksAfter = Astro.url.searchParams.get("checks_after") ?? undefined;
 const s = Astro.locals.services;
 const loaded = await load(Astro, () =>
   Promise.all([
-    code.commit(name, oid, { hl: 1 }),
+    code.commit(name, oid, { hl: 1, pull: from }),
     commitPulls(s, name, oid),
     commitChecks(s, found.repoId, oid, checksAfter).catch(() => null),
   ]),
@@ -59,7 +62,8 @@ const sessionUrl = p?.sessions.at(-1)?.url ?? null;
 const linked = Astro.locals.me !== null;
 // A file the diff budget left out loads alone on compare's fragment URL, parent to commit.
 const parent = c.parents[0];
-const loadDiff = parent === undefined ? undefined : (path: string) => `${comparePath(name, parent, c.oid)}&${new URLSearchParams({ file: path })}#files-h`;
+// Compare reads this repository alone, so a commit read from a pull request leaves such a file out.
+const loadDiff = parent === undefined || from !== undefined ? undefined : (path: string) => `${comparePath(name, parent, c.oid)}&${new URLSearchParams({ file: path })}#files-h`;
 ---
 <Layout title={`${subject(c.message)} · ${short(c.oid)}`} repo={{ name, tab: "code", code: "commits", detail: found.detail, openPulls: found.openPulls }}>
   <div class="stack-lg">
@@ -80,8 +84,8 @@ const loadDiff = parent === undefined ? undefined : (path: string) => `${compare
         </div>
         <dl class="ch-ids">
           <div><dt>Commit</dt><dd class="mono">{c.oid}</dd></div>
-          <div><dt>{c.parents.length > 1 ? "Parents" : "Parent"}</dt><dd>{c.parents.length === 0 ? "none (root commit)" : c.parents.map((p, i) => <>{i > 0 && ", "}<Oid oid={p} href={commitPath(name, p)} /></>)}</dd></div>
-          <div><dt>Files</dt><dd><a class="link" href={treePath(name, c.oid)}>Browse the tree</a></dd></div>
+          <div><dt>{c.parents.length > 1 ? "Parents" : "Parent"}</dt><dd>{c.parents.length === 0 ? "none (root commit)" : c.parents.map((p, i) => <>{i > 0 && ", "}<Oid oid={p} href={pullCommitPath(name, { number: from ?? 0, head: { fork: from !== undefined } }, p)} /></>)}</dd></div>
+          {from === undefined ? <div><dt>Files</dt><dd><a class="link" href={treePath(name, c.oid)}>Browse the tree</a></dd></div> : <div><dt>From</dt><dd><a class="link" href={pullPath(name, from)}>#{from}</a></dd></div>}
         </dl>
       </div>
       {body && <pre class="message" tabindex="0" aria-label="Commit message body">{body}</pre>}

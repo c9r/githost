@@ -66,6 +66,7 @@ import * as ObjectsSql from "../objects/objects-sql.ts";
 import { readPrefixes, storageKey } from "./git-fetch.ts";
 import {
   pathRefusal,
+  skippedRules,
   updateRefusal,
   type PushFacts,
 } from "./git-push-checks.ts";
@@ -626,6 +627,7 @@ function applyReceive(
           peeled: facts.tips.get(c.new)?.peeled ?? null,
           forced: facts.protect.get(c.ref)?.forced,
           ...(bypass.has(c.ref) ? { reason: "bypass" as const } : {}),
+          skipped: skippedRules(c, facts, rules, bypass.has(c.ref), req.admin),
           changed: changed.get(c.ref) ?? null,
         });
     }
@@ -832,6 +834,14 @@ function applyReceive(
     }
     // Other work on the paths this push changed, for the pusher now (local SQL, ≤ 5 lines).
     const told = OverlapOps.pushLines(context, applied, actor);
+    const ignored =
+      o.sessionsIgnored === 0
+        ? []
+        : [
+            "provenance: sessions_ignored=" +
+              String(o.sessionsIgnored) +
+              " (Agent-Session trailers that aren't valid session URLs)",
+          ];
     const links = [...keptLinks(applied, now), ...proposed.links];
     return {
       unpack: "ok",
@@ -847,6 +857,7 @@ function applyReceive(
       ...(hookLines.length +
         told.lines.length +
         fanout.lines.length +
+        ignored.length +
         gone.length ===
       0
         ? {}
@@ -855,6 +866,7 @@ function applyReceive(
               ...gone.map(() => "warning: deleting a non-existent ref"),
               ...hookLines,
               ...fanout.lines,
+              ...ignored,
               ...told.lines,
             ],
           }),

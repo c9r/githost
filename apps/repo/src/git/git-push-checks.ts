@@ -43,6 +43,33 @@ function protectedPush(
 }
 
 /**
+ * The parts of its branch's rule an allowed update was let past, by GitHub's rule names: the pull
+ * request requirement when can() let the pusher bypass it, and a force push an admin may make where
+ * the rule doesn't enforce admins (protectedPush).
+ */
+function skippedRules(
+  c: Command,
+  facts: PushFacts,
+  rules: readonly Protection.Summary[],
+  bypassed: boolean,
+  admin: boolean,
+): string[] {
+  const skipped = bypassed ? ["pull_request"] : [];
+  const rule = mostSpecific(normalizePattern(c.ref), rules);
+  if (
+    rule !== null &&
+    admin &&
+    !rule.enforceAdmins &&
+    !rule.forcePushes &&
+    c.old !== ZERO_OID &&
+    c.new !== ZERO_OID &&
+    facts.protect.get(c.ref)?.forced === true
+  )
+    skipped.push("non_fast_forward");
+  return skipped;
+}
+
+/**
  * A branch's, tag's or proposal's refusal under path grants, or null. `check` missing means the
  * engine didn't answer for the ref: refused, as unknown is (fail closed). What the engine excused
  * because an older commit of the default branch has it stands, for someone held to some folders, only
@@ -139,4 +166,4 @@ function updateRefusal(
 }
 
 export type { PushFacts, UpdateRefusal };
-export { pathRefusal, protectedPush, updateRefusal };
+export { pathRefusal, protectedPush, skippedRules, updateRefusal };

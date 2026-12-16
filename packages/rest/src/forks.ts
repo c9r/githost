@@ -172,8 +172,9 @@ function syncMessage(
 /**
  * `POST /repos/:owner/:repo/merge-upstream {branch}`: bring a fork's branch up to its parent's, as
  * GitHub's "Sync fork" does. The fork's Repo decides (write on the fork): a branch level with its
- * parent's is `none`, one behind is fast-forwarded, a diverged one is merged with a merge commit;
- * 409 on conflicts or a branch that moved meanwhile, 422 not a fork or no such branch upstream, 404 no such branch here. Calls: directory
+ * parent's is `none`, one behind is fast-forwarded, one it lacks is created at the parent's tip, a
+ * diverged one is merged with a merge commit; 409 on conflicts or a branch that moved meanwhile,
+ * 422 not a fork or no such branch upstream. Calls: directory
  * repoByName (1), the fork's POST /forks/merge-upstream (1), the parent's name (1).
  */
 export async function mergeUpstream(

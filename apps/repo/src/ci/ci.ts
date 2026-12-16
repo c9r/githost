@@ -148,6 +148,8 @@ interface CheckVal extends CheckRef, Repo.Versioned {
   readonly logParts: number;
   /** When a stored log expires (the retention rule), else null. Its bytes are read under a grant. */
   readonly logExpiresAt: Repo.Millis | null;
+  /** When its annotations expired with the log; null while they haven't, or when it has none. */
+  readonly annotationsExpiredAt: Repo.Millis | null;
   readonly workflowName: string | null;
   readonly runEvent: string | null;
   readonly summaryBytes: number | null;

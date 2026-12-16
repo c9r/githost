@@ -13,7 +13,7 @@ import type { CheckRun, CommitStatus } from "../../lib/api";
 import type { Blocker, Can, Pull, PullOverlap, PullReview, RequiredCheck } from "../../lib/collab";
 import { blockerChecks, checksFailing, headBranch, kindOf, ms, queueAbilities, sentenceName } from "../../lib/collab";
 import { ordinal } from "../../lib/collab-forms";
-import { commitPath, jobPath, queuePath, short, treePath } from "../../lib/format";
+import { commitPath, pullCommitPath, jobPath, queuePath, short, treePath } from "../../lib/format";
 import type { IconName } from "../icons";
 import Icon from "../Icon.astro";
 import Oid from "../Oid.astro";
@@ -192,7 +192,7 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
         </li>
         </>
       )}
-      {entry && <li class="mb-subh"><span class="mb-subh-t">This pull request</span><span class="ink-links"><Oid oid={pull.head.sha} href={commitPath(repo, pull.head.sha)} /></span></li>}
+      {entry && <li class="mb-subh"><span class="mb-subh-t">This pull request</span><span class="ink-links"><Oid oid={pull.head.sha} href={pullCommitPath(repo, pull, pull.head.sha)} /></span></li>}
       {/* A draft first: what the headline says, and the act that ends it, under it. */}
       {pull.draft && (
         <li class:list={["wait", { "has-act": canDraft }]}>

@@ -7,6 +7,7 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, inject, it } from "vitest";
 import * as AccountSql from "../../src/account/account-sql.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
+import * as Money from "./money.ts";
 import * as Claude from "../../src/claude/claude.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
 import { ACCOUNTS, type Account as Named } from "../fixtures/fixture.ts";
@@ -87,7 +88,7 @@ describe("a Claude key", () => {
       "GET",
       "/claude-key",
     );
-    expect(none.body).toEqual({ key: null, containers: true });
+    expect(none.body).toEqual({ key: null, containers: true, tokens: false });
 
     const given = await give("person", "person", "  " + KEY + "\n");
     expect(given.status).toBe(200);
@@ -99,8 +100,13 @@ describe("a Claude key", () => {
     );
     expect(read.body).toEqual(given.body);
     expect(read.body).toEqual({
-      key: { addedBy: ACCOUNTS.person, addedAt: expect.any(Number) as number },
+      key: {
+        kind: "key",
+        addedBy: ACCOUNTS.person,
+        addedAt: expect.any(Number) as number,
+      },
       containers: true,
+      tokens: false,
     });
 
     const rows = await runInDurableObject(stubOf("person"), (_i, state) =>
@@ -156,6 +162,7 @@ describe("a Claude key", () => {
       "sk-ant-oat01-stand-in",
     );
     expect(field(subscription.body, "type")).toBe("subscription-token");
+    expect(subscription.text).not.toContain("sk-ant-oat01");
     // A stand-in for Claude is never sent a key that could be real.
     const real = await give("person", "person", "sk-ant-api03-looks-real");
     expect(real.status).toBe(422);
@@ -168,6 +175,36 @@ describe("a Claude key", () => {
     );
     expect(field(read.body, "key")).toBeNull();
     expect((await give("person", "person")).status).toBe(200);
+  });
+
+  it("takes a subscription's token from a site administrator alone, unchecked, and says which kind it is", async () => {
+    await world();
+    const token = "sk-ant-oat01-stand-in-mine";
+    const refused = await give("person", "person", token);
+    expect(refused.status).toBe(422);
+    expect(field(refused.body, "type")).toBe("subscription-token");
+    expect(refused.text).toContain("Anthropic asks");
+    expect(refused.text).not.toContain(token);
+
+    const given = await give("admin", "admin", token);
+    expect(given.status).toBe(200);
+    expect(field(field(given.body, "key"), "kind")).toBe("token");
+    expect(field(given.body, "tokens")).toBe(true);
+    const rows = await runInDurableObject(stubOf("admin"), (_i, state) =>
+      state.storage.sql.exec("SELECT box, kind FROM ClaudeKey").toArray(),
+    );
+    expect(rows).toMatchObject([{ kind: "token" }]);
+    expect(
+      await openBox(
+        inject("claudeKeys"),
+        Claude.boxContext(ACCOUNTS.admin),
+        rows[0]?.["box"] as string,
+      ),
+    ).toBe(token);
+    // A stand-in for Claude is never sent a token that could be real, an administrator's either.
+    const real = await give("admin", "admin", "sk-ant-oat01-looks-real");
+    expect(real.status).toBe(422);
+    expect(real.text).toContain("made-up token");
   });
 
   it("is the person's own, and an organization's owners'", async () => {
@@ -315,6 +352,17 @@ describe("a start's pick", () => {
     );
     expect(started.status).toBe(201);
     const runnerId = String(field(started.body, "runner"));
+    // Its calls to Claude are counted at the engine's door: that's its spend.
+    await runInDurableObject(stubOf("agent"), (_i, state) => {
+      expect(
+        state.storage.sql
+          .exec(
+            "SELECT id AS session FROM Session WHERE accountId = ? AND metered = 1",
+            ACCOUNTS.agent,
+          )
+          .toArray(),
+      ).toEqual([{ session: field(started.body, "id") }]);
+    });
     expect(await sentTo(env.RunnerQueueDomain, "r" + runnerId)).toMatchObject([
       {
         body: {
@@ -463,6 +511,80 @@ describe("the engine's claim for a container", () => {
       may: false,
       why: "agent",
     });
+    // Its runner still answers for it, so the engine hears it's revoked and ends the container.
+    expect(
+      (await call("person", await container(), "POST", "/runner/container"))
+        .status,
+    ).toBe(200);
+  });
+
+  it("stops when the agent's budget is spent, its own or the one above it spends from", async () => {
+    await world();
+    await give("person", "person");
+    await pick();
+    await Money.inAccount(ACCOUNTS.agent, (context) => {
+      Money.given(context, 1_000_000);
+      Money.spent(context, 500_000);
+    });
+    expect((await spend(await container())).body).toMatchObject({ may: true });
+    await Money.inAccount(ACCOUNTS.agent, (context) => {
+      Money.spent(context, 500_000);
+    });
+    const own = await spend(await container());
+    expect(own.body).toMatchObject({ may: false, why: "budget" });
+    expect(String(field(own.body, "message"))).toMatch(/budget is spent/);
+    // None of its own, and the one above it that it spends from is spent.
+    const HOLDER = 1_099_511_730_001;
+    await Money.holder(HOLDER, 5_000_000);
+    await Money.inAccount(HOLDER, (context) => {
+      Money.spent(context, 5_000_000);
+    });
+    await Money.inAccount(ACCOUNTS.agent, (context) => {
+      Money.spendsFrom(context, HOLDER);
+    });
+    const above = await spend(await container());
+    expect(above.body).toMatchObject({ may: false, why: "budget" });
+    expect(String(field(above.body, "message"))).toMatch(/budget is spent/);
+    // Stopped, it's being let finish and keep its work, as the engine starts its container for that.
+    const stop = await call("agent", await seal("person"), "PUT", "/stop");
+    expect(stop.status).toBe(200);
+    expect((await spend(await container())).body).toMatchObject({ may: true });
+  });
+
+  it("stops with the agent's own stop, at its next call, though its container may start to save its work", async () => {
+    await world();
+    await give("person", "person");
+    await pick();
+    const ask = { call: "c1", model: "claude-opus-5-5", maxTokens: 1000 };
+    const calls = async (): Promise<unknown> =>
+      (await call("person", await container(), "POST", "/claude/spend", ask))
+        .body;
+    const starts = async (): Promise<unknown> =>
+      (await spend(await container())).body;
+    const stop = async (method: "PUT" | "DELETE"): Promise<void> => {
+      const done = await call("agent", await seal("person"), method, "/stop");
+      expect(done.status, done.text).toBeLessThan(300);
+    };
+    expect(await calls()).toMatchObject({ may: true });
+    await stop("PUT");
+    expect(await calls()).toMatchObject({
+      may: false,
+      why: "ended",
+      message: expect.stringMatching(/^This agent was stopped/) as string,
+    });
+    expect(await starts()).toMatchObject({ may: true });
+    await stop("DELETE");
+    expect(await calls()).toMatchObject({ may: true });
+    // A retired agent's session is being closed, its work saved by githostd: nothing more is asked.
+    await runInDurableObject(stubOf("agent"), (_i, state) => {
+      state.storage.sql.exec("UPDATE Account SET retiredAt = 1");
+    });
+    expect(await calls()).toMatchObject({
+      may: false,
+      why: "ended",
+      message: expect.stringMatching(/^This agent has retired/) as string,
+    });
+    expect(await starts()).toMatchObject({ may: true });
   });
 
   it("stops with a retired owner", async () => {

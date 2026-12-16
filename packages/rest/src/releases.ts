@@ -23,7 +23,7 @@ import { codeClient } from "@githost/repo/code-client";
 import { linkFacts } from "@githost/repo/issues-client";
 import type * as Releases from "@githost/repo/releases";
 import { BOUNDS as BODIES, bodiesHtml } from "./bodies.ts";
-import { flag, invalid, text, type Body } from "./body.ts";
+import { flag, invalid, oneOf, text, type Body } from "./body.ts";
 import { answered } from "./code.ts";
 import type { Deps } from "./deps.ts";
 import { namesOf, notFound, credentialed, type Names } from "./names.ts";
@@ -66,6 +66,9 @@ export type AssetUpload = (
   },
   body: ReadableStream<Uint8Array>,
 ) => Promise<Releases.AssetVal>;
+
+/** GitHub's make_latest. */
+const MAKE_LATEST = ["true", "false", "legacy"] as const;
 
 /** Which release a read names: GitHub's three ways in. */
 export type Which =
@@ -203,7 +206,7 @@ export async function getRelease(
 
 /**
  * `POST /repos/:owner/:repo/releases {tag_name, target_commitish?, name?, body?, draft?,
- * prerelease?}`: 201. The tag is made at the target when it doesn't exist (the Repo's ref write).
+ * prerelease?, make_latest?}`: 201. The tag is made at the target when it doesn't exist (the Repo's ref write).
  * GitHub's generate_release_notes and discussion_category_name are refused. Calls: 3.
  */
 export async function createRelease(
@@ -227,6 +230,7 @@ export async function createRelease(
     body: nullableText(b, "body"),
     draft: flag(b, "draft"),
     prerelease: flag(b, "prerelease"),
+    makeLatest: oneOf(b, "make_latest", MAKE_LATEST),
   });
   return await shapeOne(deps, d, made);
 }
@@ -250,6 +254,7 @@ export async function updateRelease(
     body: nullableText(b, "body"),
     draft: flag(b, "draft"),
     prerelease: flag(b, "prerelease"),
+    makeLatest: oneOf(b, "make_latest", MAKE_LATEST),
   });
   return await shapeOne(deps, d, changed);
 }

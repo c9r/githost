@@ -59,6 +59,7 @@ import * as MergeSql from "../merge/merge-sql.ts";
 import * as MergeQueueSql from "../merge-queue/merge-queue-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RefsDomain from "../refs/refs-domain.ts";
+import * as RetentionSql from "../retention/retention-sql.ts";
 import * as StoredSql from "../stored/stored-sql.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import * as ActsSql from "../acts/acts-sql.ts";
@@ -133,6 +134,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...WebhooksSql.migrations,
   ...PushHooksSql.migrations,
   ...ObjectsSql.migrations,
+  ...RetentionSql.migrations,
 ];
 
 /** A contributing aspect's routes: the rest of the path after its segment. */
@@ -512,7 +514,20 @@ class RepoDomain extends DurableObject<Env> {
     };
     if (segment === "restore")
       return json(await RepoOps.restoreRepo(access, Date.now()));
-    await RepoOps.purgeRepo(access, Date.now());
+    // The name the caller confirmed, when it says one: a stale form never purges another repository.
+    const body: unknown =
+      routing.request.headers.get("content-type")?.includes("json") === true
+        ? await readJson(routing.request)
+        : null;
+    const named =
+      typeof body === "object" && body !== null && "name" in body
+        ? body.name
+        : undefined;
+    await RepoOps.purgeRepo(
+      access,
+      Date.now(),
+      typeof named === "string" ? named : undefined,
+    );
     return new Response(null, { status: 202 });
   }
 

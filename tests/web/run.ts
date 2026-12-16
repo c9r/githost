@@ -1056,7 +1056,12 @@ try {
     ["/repos", ["atlas", "builder"]],
     ["/pulls", ["Describe the parser", "Pull requests"]],
     ["/pulls?state=closed", ["Pull requests"]],
-    ["/agents", ["builder", "critic"]],
+    // A site administrator's /agents is their own; everyone's is a tab away (plat-git, bfc1199f1).
+    ["/agents", ["Who works in your repositories", "Everyone here"]],
+    [
+      "/agents?everyone=1",
+      ["builder", "critic", "Everyone with an account here"],
+    ],
     ["/agents/acceptance-agents/builder", ['opened <a class="fe-title"']],
     ["/activity", ["builder"]],
     [
@@ -2012,6 +2017,13 @@ try {
       await git(tmp, "clone", "-q", fremote, fw);
       await git(fw, "switch", "-q", "-c", "outside");
       writeFileSync(join(fw, "OUTSIDE.md"), "from a fork\n");
+      // The workflow a pull request starts, in the fork's own commit: the base reads it there, with
+      // the fork's packs borrowed, and sends a runner only for a workflow that starts.
+      mkdirSync(join(fw, ".github/workflows"), { recursive: true });
+      writeFileSync(
+        join(fw, ".github/workflows/ci.yml"),
+        "name: CI\non: pull_request\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n",
+      );
       await git(fw, "add", ".");
       await git(fw, "commit", "-qm", "An outside change");
       await git(fw, "push", "-q", fremote, "outside");
@@ -2771,6 +2783,61 @@ try {
       ])
         expect(r.html.includes(t), `rule page: missing "${t}"`);
       const v = await audit("/acceptance/atlas/settings/branches/main", r.html);
+      expect(v.length === 0, `rule page: ${v.join("\n    ")}`);
+    },
+  );
+
+  await check(
+    "repository settings: a branch rule's merge queue turns on and off from its page, and a rule with no checks explains none",
+    async () => {
+      // A pattern no branch has, so no other check sees its rule.
+      const path = "/acceptance/atlas/settings/branches/queue-look";
+      const before = await b.get(path);
+      expect(
+        before.html.includes("Merge queue") &&
+          !before.html.includes('id="rq-help"'),
+        "rule page: no queue section, or a sources hint under no checks",
+      );
+      const on = await b.post(path, {
+        action: "queue",
+        queue: "on",
+        "q-method": "SQUASH",
+        "q-maxBuild": "3",
+        "q-minMerge": "1",
+        "q-minWait": "0",
+        "q-maxMerge": "2",
+        "q-timeout": "30",
+      });
+      expect(on.status === 303, `queue on: status ${on.status}`);
+      const shown = await b.get(path);
+      expect(
+        /id="mq-on"[^>]*checked/.test(shown.html) &&
+          /value="SQUASH"[^>]*selected/.test(shown.html) &&
+          /id="q-maxMerge"[^>]*value="2"/.test(shown.html),
+        "the queue as saved isn't what the page shows",
+      );
+      const bad = await b.post(path, {
+        action: "queue",
+        queue: "on",
+        "q-method": "SQUASH",
+        "q-maxBuild": "0",
+        "q-minMerge": "1",
+        "q-minWait": "0",
+        "q-maxMerge": "2",
+        "q-timeout": "30",
+      });
+      expect(
+        bad.status === 200 && bad.html.includes("a whole number from 1 to 100"),
+        `queue out of range: status ${bad.status}`,
+      );
+      const off = await b.post(path, { action: "queue" });
+      expect(off.status === 303, `queue off: status ${off.status}`);
+      const after = await b.get(path);
+      expect(
+        !/id="mq-on"[^>]*checked/.test(after.html),
+        "the queue is still on after turning it off",
+      );
+      const v = await audit(path, after.html);
       expect(v.length === 0, `rule page: ${v.join("\n    ")}`);
     },
   );
@@ -5125,6 +5192,44 @@ try {
           ),
         `file an issue with no issues folder yet: ${filed.status} ${filed.location}`,
       );
+      // main taking changes only by pull request: Start project puts it on its own branch and opens
+      // the pull request, and the writer lands on it, never on a git command.
+      await api(
+        "PUT",
+        "/api/v3/repos/acceptance/starts/branches/main/protection",
+        {
+          body: {
+            required_status_checks: null,
+            enforce_admins: true,
+            required_pull_request_reviews: {
+              required_approving_review_count: 1,
+            },
+            restrictions: null,
+          },
+        },
+      );
+      const proposed = await wb.post(page, {
+        op: "start",
+        name: "Coast path",
+        parent: "",
+      });
+      expect(
+        proposed.status === 303 &&
+          /^\/acceptance\/starts\/pull\/\d+\?proposed=/.test(
+            proposed.location ?? "",
+          ),
+        `start on a protected branch: ${proposed.status} ${proposed.location}`,
+      );
+      const pr = await wb.get(proposed.location!);
+      expect(
+        pr.html.includes("Project: Coast path") &&
+          pr.html.includes("project/coast-path") &&
+          pr.html.includes("Proposed.") &&
+          pr.html.includes(
+            "main takes changes by pull request, so Coast path starts here. Merge it to start the project.",
+          ),
+        "the pull request page doesn't show the proposed project",
+      );
     },
   );
 
@@ -5821,10 +5926,10 @@ try {
           rec.html.includes("Warm the tiles"),
         "the project's Record links its board, and For you lists the issue assigned to ada",
       );
-      // A project with issues reads as a project: its name as the page's one h1 with how much is
+      // A project with issues reads as a project: its title (its status heading) as the page's one h1 with how much is
       // open, the status kept short, then what's being worked, each open column's top card Next.
       expect(
-        /<h1[^>]*>launch<\/h1>/.test(rec.html) &&
+        /<h1[^>]*>Launch<\/h1>/.test(rec.html) &&
           !/<h1[^>]*class="[^"]*repo-title/.test(rec.html) &&
           /3 open · 1 in doing · updated/.test(rec.html) &&
           /class="btn[^"]*"[^>]*href="\/acceptance\/brd\/projects\/launch"|href="\/acceptance\/brd\/projects\/launch"[^>]*class="btn/.test(
@@ -8098,6 +8203,97 @@ try {
   );
 
   await check(
+    "Where agents run: a Claude key given, refused in words beside it, replaced and removed, and never in a page; axe-clean",
+    async () => {
+      const page = "/settings/runners";
+      const made = "sk-ant-stand-in-" + randomBytes(12).toString("hex");
+      const me = browser(adaClaimed.session);
+      const clean = (what: string, r: Page): Page => {
+        expect(!JSON.stringify(r).includes(made), `${what} has the key in it`);
+        return r;
+      };
+      const text = (html: string) =>
+        html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+      const give = async (key: string) =>
+        clean(
+          `give ${key.slice(0, 24)}`,
+          await me.post(page, { action: "claude-key", key }),
+        );
+      const none = clean(page, await me.get(page));
+      expect(
+        none.status === 200 &&
+          none.html.includes('id="claude-key"') &&
+          none.html.includes(">Where agents run<"),
+        `${page}: no Claude key asked for (${none.status})`,
+      );
+      expect(
+        !/id="claude-key"[^>]*type="password"/.test(none.html),
+        "the key field is a password field, which browsers offer to keep",
+      );
+      const v = await audit(page, none.html);
+      expect(v.length === 0, v.join("\n    "));
+      // ada is this githost's administrator: she's told she may paste a subscription's token, and one
+      // is kept as hers (anyone else's is refused, in auth's own tests and claude-key.test.ts).
+      expect(
+        none.html.includes("claude setup-token"),
+        "an administrator isn't told a setup-token works",
+      );
+      const token = "sk-ant-oat01-stand-in-" + randomBytes(8).toString("hex");
+      const sub = await give(token);
+      expect(
+        !JSON.stringify(sub).includes(token),
+        "the token came back in an answer",
+      );
+      const subShown = await me.get(page);
+      expect(
+        sub.status === 303 &&
+          subShown.html.includes("Claude subscription token") &&
+          !subShown.html.includes(token),
+        `an administrator's setup-token: ${sub.status}`,
+      );
+      await me.post(page, { action: "claude-remove" });
+      const refused = await give(made + "-refused");
+      expect(
+        refused.status === 422 &&
+          text(refused.html).includes("Anthropic doesn’t accept this key"),
+        `a key Anthropic refuses: ${refused.status}`,
+      );
+      const away = await give(made + "-away");
+      expect(
+        away.status === 503 &&
+          text(away.html).includes("Anthropic didn’t answer"),
+        `Anthropic away: ${away.status}`,
+      );
+      const saved = await give(made);
+      expect(
+        saved.status === 303 && saved.location!.includes("did=claude-saved"),
+        `a good key: ${saved.status} ${text(saved.html).slice(0, 200)}`,
+      );
+      const shown = clean(page, await me.get(page));
+      expect(
+        text(shown.html).includes("Claude API key") &&
+          text(shown.html).includes("You added it on") &&
+          !shown.html.includes('id="claude-key"'),
+        "the saved key's page doesn't say who added it",
+      );
+      const again = await give(made + "-two");
+      expect(again.status === 303, `replace: ${again.status}`);
+      const gone = clean(
+        "remove",
+        await me.post(page, { action: "claude-remove" }),
+      );
+      expect(
+        gone.status === 303 && gone.location!.includes("did=claude-removed"),
+        `remove: ${gone.status}`,
+      );
+      expect(
+        (await me.get(page)).html.includes('id="claude-key"'),
+        "after removing, the key isn't asked for again",
+      );
+    },
+  );
+
+  await check(
     "keys: save one, let an agent use it, change where it goes, take it away and remove it; each refusal beside its field, a stale change saves nothing, a token's session can't give, and no page ever has a key; axe-clean",
     async () => {
       const list = "/ada/e2e-new/settings/keys";
@@ -9084,8 +9280,8 @@ try {
         const r = await b.get(path);
         expect(r.status === 200, `${path}: ${r.status}`);
         expect(
-          r.html.includes(">Runners<"),
-          `${path}: no Runners in the settings nav`,
+          r.html.includes(">Where agents run<"),
+          `${path}: no Where agents run in the settings nav`,
         );
         const v = await audit(path, r.html);
         expect(v.length === 0, `${path}: ${v.join("\n    ")}`);
@@ -9165,21 +9361,39 @@ try {
         (await b.get(`${tab}&start=1`)).html.includes("web box"),
         "the Start form doesn't offer the runner",
       );
+      // A refusal is said beside its field, with what was written kept.
       const bad = await b.post(tab, {
         action: "start",
-        runner: id,
+        where: id,
         goal: "not a goal",
-        message: "",
+        message: "Read the index first.",
+        amount: "20",
       });
       expect(
-        bad.status === 303 && (bad.location ?? "").includes("failed="),
+        bad.status === 422 &&
+          bad.html.includes("An issue is owner/repo#12") &&
+          bad.html.includes("Read the index first.") &&
+          bad.html.includes('value="not a goal"'),
         `a bad goal: ${bad.status} ${bad.location}`,
+      );
+      const noAmount = await b.post(tab, {
+        action: "start",
+        where: id,
+        goal: "",
+        message: "Read the index first.",
+        amount: "lots",
+      });
+      expect(
+        noAmount.status === 422 &&
+          noAmount.html.includes("a number of dollars above zero"),
+        `no amount: ${noAmount.status}`,
       );
       const started = await b.post(tab, {
         action: "start",
-        runner: id,
+        where: id,
         goal: "",
         message: "Read the index first.",
+        amount: "20",
       });
       const page = started.location?.split("?")[0] ?? "";
       expect(
@@ -9280,8 +9494,8 @@ try {
           agents.html.includes("ada/ada-runs?tab=sessions"),
         "the Agents list doesn't show ada-runs running",
       );
-      // Fund it: an agent with no budget gets one, its headroom the amount; the card and the
-      // Sessions tab say so, and the fund form is axe-clean.
+      // Fund it: the start gave it a budget of $20 (the form's spend), and funding adds to it; the
+      // card and the Sessions tab say so, and the fund form is axe-clean.
       const funded = await b.post(tab, { action: "fund", amount: "5" });
       expect(
         funded.status === 303 && (funded.location ?? "").includes("done="),
@@ -9289,8 +9503,8 @@ try {
       );
       r = await b.get(tab);
       expect(
-        r.html.includes("$0.00 spent of $5.00") &&
-          r.html.includes("$5.00 left") &&
+        r.html.includes("$0.00 spent of $25.00") &&
+          r.html.includes("$25.00 left") &&
           r.html.includes('id="ledger-h"'),
         "the funded budget doesn't show",
       );
@@ -9352,7 +9566,7 @@ try {
       const org = "/orgs/guild/settings/runners";
       r = await b.get(org);
       expect(
-        r.status === 200 && r.html.includes("Runners"),
+        r.status === 200 && r.html.includes("Where agents run"),
         `${org}: ${r.status}`,
       );
       v = await audit(org, r.html);

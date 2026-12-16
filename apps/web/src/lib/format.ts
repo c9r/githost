@@ -281,6 +281,17 @@ export const activityPath = () => "/activity";
 /** Target: `/<owner>/<repo>/commit/<sha>`. */
 export const commitPath = (repo: string, oid: string) =>
   `${repoPath(repo)}/commit/${oid}`;
+/**
+ * A commit of pull request `pull`: commitPath's page, and for one from a fork the pull's number too,
+ * since until it's merged the commit is only in the fork.
+ */
+export const pullCommitPath = (
+  repo: string,
+  pull: { number: number; head: { fork?: boolean | undefined } },
+  oid: string,
+) =>
+  commitPath(repo, oid) +
+  (pull.head.fork === true ? `?pull=${pull.number}` : "");
 /** Target: `/<owner>/<repo>/commits/<ref>`. */
 export function commitsPath(
   repo: string,

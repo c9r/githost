@@ -67,6 +67,11 @@ interface ProjectBranch {
 interface Project {
   readonly path: string;
   readonly name: string;
+  /**
+   * The name it was started with ("Coast path" for `coast-path`): its status file's heading, when
+   * that's what the folder is named for; otherwise null, and it goes by `name`.
+   */
+  readonly title: string | null;
   readonly parent: string | null;
   readonly statusPath: string | null;
   readonly statusLine: string | null;
@@ -250,10 +255,16 @@ interface NewProject {
   readonly parent: string;
 }
 
-/** A project made: its status file's path and the commit that added it. */
+/**
+ * A project made: its status file's path and the commit that added it. Where the default branch
+ * takes only pull requests, the commit is on a branch of its own (`project/<slug>`) and `pull` is
+ * the pull request that proposes it; otherwise both are null.
+ */
 interface ProjectMade {
   readonly path: string;
   readonly commit: string;
+  readonly branch: string | null;
+  readonly pull: number | null;
 }
 
 /**
@@ -545,7 +556,10 @@ interface Description {
 interface Column {
   readonly value: string | null;
   readonly count: number;
-  /** The first PAGE_CARDS cards, by rank as a number (lower first), then path. */
+  /**
+   * The first PAGE_CARDS cards: ranked ones by rank as a number (lower first), then path; then the
+   * rest, newest added first (record-board BOARD_CARDS).
+   */
   readonly cards: readonly Card[];
   /** A state set that the schema doesn't list. */
   readonly unlisted: boolean;

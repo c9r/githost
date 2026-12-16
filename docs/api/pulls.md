@@ -411,7 +411,7 @@ GitHub enables auto-merge only through GraphQL (`enablePullRequestAutoMerge`); h
 PUT `{"merge_method"?: "merge"|"squash"|"rebase", "commit_title"?, "commit_message"?}` (whoever
 may merge into the base) → `200 pull`, whose `auto_merge` is GitHub's `{"enabled_by": user,
 "merge_method", "commit_title", "commit_message"}` (`null` when off). 422 if the pull request is
-merged, closed or a draft, or the repository doesn't allow it (`allow_auto_merge`, off until set). The repository then merges it **as the enabler**, with the enabler's
+merged, closed or a draft, or the repository doesn't allow it (`allow_auto_merge`, off until one of its admins sets it with `PATCH /api/v3/repos/{owner}/{repo}`; the refusal says so). The repository then merges it **as the enabler**, with the enabler's
 merge blockers, as soon as it has none: re-checked when a review is submitted or dismissed, a
 check on the head changes, a thread is resolved, the head or base moves, or the protection rule
 changes. A change that touches many pull requests re-checks them all, 20 at a time, each page a

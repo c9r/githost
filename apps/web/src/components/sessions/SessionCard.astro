@@ -28,6 +28,8 @@ interface Props {
   budget?: Budget | null | undefined;
   /** The viewer may start, stop, renew and wake it (the server still decides). */
   canAct: boolean;
+  /** The start form is open beside it: no second way to it. */
+  starting?: boolean;
   /** The viewer may fund it: its person or creator chain, never the agent itself (the server decides). */
   canFund?: boolean | undefined;
   /** The agent is revoked: no session can start until it's restored, at `restore` (its owner's Settings › Agents). */
@@ -35,7 +37,7 @@ interface Props {
   /** Someone stopped it: the page's stop panel says so, and offers Start it again. */
   halted?: boolean | undefined;
 }
-const { agent, compact, live, runner, canAct, usage = null, budget = null, canFund = false, revoked = null, halted = false } = Astro.props;
+const { agent, compact, live, runner, canAct, starting = false, usage = null, budget = null, canFund = false, revoked = null, halted = false } = Astro.props;
 const none = compact.state === "none" || live === undefined;
 // Out of budget is the agent's, seen through its live session: the cause a supervisor acts on.
 const exhausted = budget?.exhausted === true && !none && compact.state !== "stopping";
@@ -76,10 +78,10 @@ const words = budget !== null ? budgetWords(budget) : { spent: "", rest: "", ove
       <div class="sc-meter" aria-hidden="true"><span style={`--spent: ${Math.min(1, budget.budget > 0 ? (budget.spent + budget.allotted) / budget.budget : 1)}`} class:list={{ out: exhausted || words.over }}></span></div>
     </div>
   )}
-  {((canAct && !(none && (revoked !== null || halted))) || (canFund && limited)) && (
+  {((canAct && !(none && (revoked !== null || starting || halted))) || (canFund && limited)) && (
     <div class="sc-acts">
       {canFund && limited && <Button size="sm" variant={exhausted ? "primary" : "default"} href={`${sessionsPath(agent, { fund: "1" })}#fund`}>Fund…</Button>}
-      {!canAct ? null : none ? revoked !== null || halted ? null : (
+      {!canAct ? null : none ? revoked !== null || starting || halted ? null : (
         <Button size="sm" href={sessionsPath(agent, { start: "1" })}>Start a session…</Button>
       ) : (
         <>

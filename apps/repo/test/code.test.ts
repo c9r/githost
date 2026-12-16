@@ -29,17 +29,19 @@ import {
 } from "@githost/lib/claims";
 import { codeClient } from "../src/code/code-client.ts";
 import { MAX_TIPS } from "../src/code/code-ops.ts";
+import * as ForksSql from "../src/forks/forks-sql.ts";
 import type { EnginePort } from "../src/packs/engine-port.ts";
 import type { CodeBytes, SurfaceAccess } from "../src/packs/packs.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
-import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as Rules from "./fixtures/rules.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { handleRepoService } from "../src/service.ts";
 import { addRepo } from "./directory.ts";
 import { TEST_KEYS } from "./keys.ts";
+import { unusedForks } from "./fixtures/forks-port.ts";
 import { listPack } from "./fixtures/packs.ts";
 import { testSeal } from "./seal.ts";
 
@@ -155,7 +157,7 @@ async function repository(
         },
         1,
       );
-      ProtectionSql.put(sql, "main", null, 11, 1);
+      Rules.put(sql, "main", null, 11, 1);
     },
   );
   return calls;
@@ -859,6 +861,37 @@ describe("RepoService /code", () => {
     ]);
   });
 
+  it("answers several files' text at a ref in one engine read, and refuses a list it can't send", async () => {
+    const calls = await repository(3140, "blobs", "private", REFS, () => ({
+      ok: true,
+      value: { files: [{ path: "a.md", oid: "b".repeat(40), text: "hi" }] },
+    }));
+    const a = access(owner, serviceEngine([]));
+    const repo = { owner: "acme", name: "blobs" };
+    const read = (params: { commit: string; paths: string[] }) =>
+      codeClient.read(a, { repo, action: "blobs", params });
+    expect(
+      await read({ commit: "dev", paths: ["a.md", "a.md", "b.md"] }),
+    ).toMatchObject({
+      ok: true,
+      value: { files: [{ path: "a.md", text: "hi" }] },
+    });
+    // Each path once, at the ref's commit.
+    expect(calls.map((c) => [c.action, c.params])).toEqual([
+      ["blobs", { commit: DEV, paths: ["a.md", "b.md"] }],
+    ]);
+    for (const paths of [
+      [],
+      [""],
+      Array.from({ length: 101 }, (_, i) => String(i)),
+    ])
+      expect(await read({ commit: "dev", paths })).toMatchObject({
+        ok: false,
+        status: 400,
+      });
+    expect(calls).toHaveLength(1);
+  });
+
   it("reads HEAD as the default branch wherever a ref is taken, as git and GitHub do", async () => {
     const calls = await repository(3131, "head", "public", REFS, () => ({
       ok: true,
@@ -1101,6 +1134,102 @@ describe("RepoService /code", () => {
     expect(await read(stranger)).toMatchObject({ refused: "auth" });
     expect(streamed).toHaveLength(2);
     expect(await kept()).toBe(2);
+  });
+
+  it("reads a commit of a fork's pull with the fork's packs, and no other commit of the fork's", async () => {
+    const FORK = "r5555/f1.pack";
+    const OWN = "r3187/1700000000001-p1.pack";
+    const FIX = "7".repeat(40);
+    const SECRET = "8".repeat(40);
+    let lent = true;
+    const calls = await repository(
+      3187,
+      "forked",
+      "public",
+      REFS,
+      (action, params) =>
+        action === "compare"
+          ? { ok: true, value: { commits: [engineCommit(FIX)] } }
+          : {
+              ok: true,
+              value: {
+                ...engineCommit(String(params.oid)),
+                tree: "9".repeat(40),
+              },
+            },
+    );
+    await runInDurableObject(
+      stub(3187),
+      (instance: RepoDomain, state: DurableObjectState) => {
+        instance.ports = {
+          ...instance.portsOf(),
+          forks: {
+            ...unusedForks,
+            lend: () =>
+              Promise.resolve(
+                lent ? { keys: [FORK] } : ("unreadable" as const),
+              ),
+          },
+        };
+        instance.context = undefined;
+        const sql = state.storage.sql;
+        ForksSql.setNetwork(sql, 3187);
+        for (const [n, head] of [
+          [1, 5555],
+          [2, 3187],
+        ] as const) {
+          sql.exec(
+            "INSERT INTO issue_numbers (number, kind, at) VALUES (?, 'pull', 1)",
+            n,
+          );
+          sql.exec(
+            "INSERT INTO issues (number, is_pull, title, author_id, author_relation, state, created_at, updated_at) VALUES (?, 1, 't', 11, 'owner', 'open', 1, 1)",
+            n,
+          );
+          sql.exec(
+            "INSERT INTO pulls (number, head_ref, head_oid, head_repo_id, base_ref, base_oid, act) VALUES (?, 'fix', ?, ?, 'main', ?, 0)",
+            n,
+            FIX,
+            head,
+            MAIN,
+          );
+        }
+      },
+    );
+    /** The packs each engine call of one commit's read was granted. */
+    const read = async (oid: string, pull?: number) => {
+      const from = calls.length;
+      const r = await codeClient.read(access(owner, serviceEngine([])), {
+        repo: { owner: "acme", name: "forked" },
+        action: "commit",
+        params: { oid },
+        ...(pull === undefined ? {} : { pull }),
+      });
+      expect(r).toMatchObject({ ok: true, value: { oid } });
+      return calls
+        .slice(from)
+        .map((c) => [c.action, [...c.granted.scope.keys]]);
+    };
+    // Not the pull's: read here alone, whoever names the pull, and first, before anything is kept.
+    const asked = ["compare", [OWN, FORK]];
+    expect(await read(SECRET, 1)).toEqual([asked, ["commit", [OWN]]]);
+    // The pull's own (its commits are kept from the read above).
+    expect(await read(FIX, 1)).toEqual([["commit", [OWN, FORK]]]);
+    // A pull from this repository borrows nothing and asks nothing more.
+    expect(await read(TAGGED, 2)).toEqual([["commit", [OWN]]]);
+    // A fork that lends nothing: what this repository holds.
+    lent = false;
+    await runInDurableObject(
+      stub(3187),
+      (_: RepoDomain, state: DurableObjectState) => {
+        // Its head moved, so the comparison is a new one.
+        state.storage.sql.exec(
+          "UPDATE pulls SET head_oid = ? WHERE number = 1",
+          DEV,
+        );
+      },
+    );
+    expect(await read(DEV, 1)).toEqual([["commit", [OWN]]]);
   });
 
   it("reads a pull's own files, commits and text from its sides, under GitHub's caps", async () => {

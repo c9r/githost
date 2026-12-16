@@ -1,10 +1,11 @@
 // One branch rule in the settings (pages/[owner]/[repo]/settings/branches/[...pattern].astro), on
 // the repository's Repo object with the viewer's seal: its protected patterns and their rules
-// (ProtectionClient), written back whole with only the required checks, or the approvals, changed. The workflow job
+// (ProtectionClient), written back whole with only the required checks, the approvals or the merge queue changed. The workflow job
 // names come from the checks at the default branch's tip (RefsClient, then CiClient): a check a job
 // makes defaults to "githost runs it", so a new rule is safe without anyone knowing the field exists.
 //
-// Bounds, in subrequests: ruleView 3 (the rules, the default branch's tip, its checks); saveRule 1.
+// Bounds, in subrequests: ruleView 3 (the rules, the default branch's tip, its checks); saveRule,
+// saveLands and saveQueue 1 each.
 
 import * as CiClient from "@githost/repo/ci-client";
 import { HttpError } from "@githost/lib/http-error";
@@ -12,7 +13,12 @@ import type * as Protection from "@githost/repo/protection";
 import { mostSpecific } from "@githost/repo/patterns";
 import * as ProtectionClient from "@githost/repo/protection-client";
 import * as RefsClient from "@githost/repo/refs-client";
-import type { Lands, RequiredRow } from "../protection";
+import {
+  QUEUE_DEFAULTS,
+  type Lands,
+  type QueueForm,
+  type RequiredRow,
+} from "../protection";
 import type { Services } from "../services/request";
 import type { FoundRepo } from "./page";
 
@@ -171,6 +177,36 @@ export async function saveRule(
               .map((x) => x.context),
           }
         : null,
+    bypassTeams: rule.bypassTeams.map((t) => t.slug),
+  });
+}
+
+/** The rule's merge queue as the form shows it; GitHub's defaults when it has none. */
+export function queueView(found: Protection.Val | null): {
+  on: boolean;
+  form: QueueForm;
+} {
+  const q = found?.rule.mergeQueue ?? null;
+  if (q === null) return { on: false, form: QUEUE_DEFAULTS };
+  const { method, timeout, maxBuild, maxMerge, minMerge, minWait } = q;
+  return {
+    on: true,
+    form: { method, timeout, maxBuild, maxMerge, minMerge, minWait },
+  };
+}
+
+/** Writes `pattern`'s rule: `found`'s (or a new one), its merge queue `queue`, or none. */
+export async function saveQueue(
+  s: Services,
+  r: FoundRepo,
+  pattern: string,
+  found: Protection.Val | null,
+  queue: QueueForm | null,
+): Promise<void> {
+  const rule = found?.rule ?? NEW_RULE;
+  await putRule(s, r, pattern, {
+    ...rule,
+    mergeQueue: queue === null ? null : { ...queue, grouping: "ALLGREEN" },
     bypassTeams: rule.bypassTeams.map((t) => t.slug),
   });
 }

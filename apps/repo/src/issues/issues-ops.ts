@@ -172,6 +172,7 @@ function emit(
       payload,
       mentions,
       teamMentions,
+      countsAs: acting?.countsAs ?? null,
     },
     now,
     { act: actIdOf(access.context.sql, acting) },

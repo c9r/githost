@@ -751,6 +751,40 @@ describe("overlap: the built-in watch (the gateway's WATCHED)", () => {
   });
 });
 
+describe("overlap: a merged pull request changes the watched files", () => {
+  it("tells agents with open work of the files it changed on the default branch, and of none on another", async () => {
+    await withCollab(async (access) => {
+      const merge = (number: number, oid: string): void =>
+        access.context.storage.transactionSync(() =>
+          PullsOps.recordMerged(access, acting(OTHER, "admin"), number, {
+            at: T0 + 2,
+            by: person,
+            oid,
+            method: "merge",
+          }),
+        );
+      seedMain(access);
+      push(access, agent2, "nav", C, changed("src/nav.ts"));
+      push(access, agent, "guide", B, changed("AGENTS.md", "src/a.ts"));
+      push(access, agent, "onto-nav", D, changed("CLAUDE.md"));
+      const guide = openPull(access, "guide", B);
+      const onto = openPull(access, "onto-nav", D, "nav", C);
+      await foldAll(access);
+      const was = notices(access, AGENT2).length;
+      merge(onto, A);
+      await foldAll(access);
+      expect(notices(access, AGENT2)).toHaveLength(was);
+      merge(guide, D);
+      await foldAll(access);
+      expect(
+        notices(access, AGENT2)
+          .slice(was)
+          .map((n) => [n.subject.title, n.actor?.accountId]),
+      ).toEqual([["AGENTS.md changed on main (ddddddd)", OTHER]]);
+    });
+  });
+});
+
 describe("overlap: the feed's row (the gateway's collab.overlap)", () => {
   it("records one overlap.found per new overlap, with both refs, the shared paths and who's on each side; a repeat records none", async () => {
     await withCollab(async (access) => {

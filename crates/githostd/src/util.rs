@@ -39,6 +39,44 @@ pub fn uuid() -> String {
 }
 
 /// UTC `yyyymmddThhmmssZ`: ref-safe, sorts by time.
+/// Seconds since 1970 of an RFC 3339 time, as Claude Code writes them ("2026-12-16T01:08:42.886Z"),
+/// with any offset; fractions of a second dropped.
+pub fn parse_time(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    let num = |r: std::ops::Range<usize>| -> Option<i64> { s.get(r)?.parse().ok() };
+    if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || !matches!(b[10], b'T' | b't' | b' ') {
+        return None;
+    }
+    let (y, m, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
+    let (hh, mm, ss) = (num(11..13)?, num(14..16)?, num(17..19)?);
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || hh > 23 || mm > 59 || ss > 60 {
+        return None;
+    }
+    let mut i = 19;
+    if b.get(i) == Some(&b'.') {
+        i += 1;
+        while b.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+    }
+    let offset = match &s[i..] {
+        "Z" | "z" => 0,
+        o if o.len() == 6 && matches!(&o[..1], "+" | "-") && &o[3..4] == ":" => {
+            let v = o[1..3].parse::<i64>().ok()? * 3600 + o[4..6].parse::<i64>().ok()? * 60;
+            if o.starts_with('-') { -v } else { v }
+        }
+        _ => return None,
+    };
+    // Howard Hinnant's days_from_civil.
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + hh * 3600 + mm * 60 + ss - offset)
+}
+
 pub fn stamp(t: i64) -> String {
     let days = t.div_euclid(86_400);
     let secs = t.rem_euclid(86_400);
@@ -93,6 +131,29 @@ pub fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn times_are_read_with_their_offset() {
+        use super::parse_time;
+        assert_eq!(parse_time("2026-12-13T23:15:12.886Z"), Some(1_797_203_712));
+        assert_eq!(parse_time("2026-12-13T23:15:12Z"), Some(1_797_203_712));
+        assert_eq!(parse_time("2026-12-13T15:15:12-08:00"), Some(1_797_203_712));
+        assert_eq!(
+            parse_time("2026-12-14T00:45:12.5+01:30"),
+            Some(1_797_203_712)
+        );
+        assert_eq!(parse_time("2000-02-29T00:00:00Z"), Some(951_782_400));
+        assert_eq!(parse_time("1970-01-01T00:00:00Z"), Some(0));
+        for bad in [
+            "",
+            "2026-12-13",
+            "2026-12-13T23:15:12",
+            "2026-13-01T00:00:00Z",
+            "soon",
+        ] {
+            assert_eq!(parse_time(bad), None, "{bad}");
+        }
+    }
+
     #[test]
     fn stamps() {
         assert_eq!(super::stamp(0), "19700101T000000Z");
