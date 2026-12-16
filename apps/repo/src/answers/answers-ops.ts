@@ -16,6 +16,8 @@ import * as IssuesOps from "../issues/issues-ops.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as NotifyState from "../notify/notify-state.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as ProvenanceSql from "../provenance/provenance-sql.ts";
+import * as RecordPeople from "../record/record-people.ts";
 import * as RecordSql from "../record/record-sql.ts";
 import * as Answers from "./answers.ts";
 import * as AnswersSql from "./answers-sql.ts";
@@ -65,10 +67,27 @@ function beliefIn(front: Front | undefined): string | null {
   return agent === null || status === undefined ? null : agent + "#" + status;
 }
 
-const sameAnswer = (
+const sameGiven = (
   a: Answers.Given | undefined,
   b: Answers.Given | undefined,
 ): boolean => a?.choice === b?.choice && a?.words === b?.words;
+
+/** Whether two versions of a decision file say the same answer, to the same thing. */
+const sameAnswer = (a: Front | undefined, b: Front | undefined): boolean =>
+  sameGiven(givenIn(a), givenIn(b)) && beliefIn(a) === beliefIn(b);
+
+/**
+ * Who gave the answer a commit made: whoever pushed it here first, as githost saw. Null when that
+ * isn't known, for the commit's author is only what whoever made it wrote.
+ */
+const giverOf = (
+  sql: SqlStorage,
+  decidedSha: string | null | undefined,
+): Repo.AccountId | null =>
+  decidedSha === null || decidedSha === undefined
+    ? null
+    : (ProvenanceSql.selectCommitPushes(sql, [decidedSha]).get(decidedSha)
+        ?.agentId ?? null);
 
 /** What the Inbox's slot carries of an answer (slots-ops.ts changeFor `answer`, `told:<id>`). */
 const answerFacet = (
@@ -166,6 +185,170 @@ function answered(sql: SqlStorage, a: Answered, now: number): void {
       tell(t.accountId, t);
 }
 
+/** Answers a rebuild finds changed, at most: more are logged, and wait for their file's next change. */
+const LATE_MAX = 100;
+
+/**
+ * The record's index was rebuilt (`next`, about to replace it), which compares nothing: queue each
+ * decision whose answer isn't the one last seen, and take back those of files that are gone. The
+ * first build of a repository's index tells nobody of what was decided before it.
+ */
+function rebuilt(
+  sql: SqlStorage,
+  next: { readonly whole: boolean },
+  now: number,
+): void {
+  const known = new Map(
+    RecordSql.selectDecisionFronts(sql, "record_files").map((r) => [
+      r.path,
+      JSON.parse(r.front) as Front,
+    ]),
+  );
+  const kept = new Map(AnswersSql.selectAll(sql).map((a) => [a.path, a]));
+  const paths = new Set<string>();
+  const late: string[] = [];
+  for (const r of RecordSql.selectDecisionFronts(sql, "record_files_next")) {
+    paths.add(r.path);
+    const front = JSON.parse(r.front) as Front;
+    const was = known.get(r.path);
+    const answer = kept.get(r.path);
+    const same =
+      was !== undefined
+        ? sameAnswer(front, was)
+        : answer !== undefined
+          ? keptSame(answer, front)
+          : known.size === 0 || givenIn(front) === undefined;
+    if (!same) late.push(r.path);
+  }
+  if (late.length > LATE_MAX)
+    console.error(
+      "answers: a rebuild found " +
+        String(late.length) +
+        " answers changed; " +
+        String(LATE_MAX) +
+        " are told",
+    );
+  for (const path of late.slice(0, LATE_MAX))
+    QueueSql.enqueue(
+      sql,
+      { type: "answers/late", path } satisfies Answers.LateMessage,
+      { priority: Queue.PRIORITY_BACKGROUND },
+    );
+  if (next.whole)
+    for (const path of kept.keys())
+      if (!paths.has(path)) forgotten(sql, { path }, now);
+}
+
+/** Whether the answer kept is the one a file gives, to the same thing. */
+const keptSame = (
+  answer: Answers.Val | undefined,
+  front: Front | undefined,
+): boolean =>
+  sameGiven(
+    answer === undefined || answer.choice === null
+      ? undefined
+      : { choice: answer.choice, words: answer.words },
+    givenIn(front),
+  ) &&
+  (givenIn(front) === undefined ||
+    (answer?.belief ?? null) === beliefIn(front));
+
+/**
+ * answers/late: tell whoever a changed answer reaches, as the pass that reads a push does. Nothing
+ * when it's kept already: a pass got there first, or this ran before. Directory ≤ 3.
+ */
+async function late(
+  context: Repo.Context,
+  path: string,
+  now: number,
+): Promise<void> {
+  const { sql } = context;
+  const changed = () => {
+    const row = RecordSql.selectFileRow(sql, "record_files", path);
+    if (row === undefined || row.kind !== "decision") return undefined;
+    const front = JSON.parse(row.front) as Front;
+    return keptSame(AnswersSql.select(sql, { path }), front)
+      ? undefined
+      : { row, front };
+  };
+  const found = changed();
+  if (found === undefined) return;
+  const assumer = assumerIn(found.front);
+  const askerOf = (people: RecordPeople.People): Repo.AccountId | null =>
+    assumer !== null
+      ? people.account(assumer)
+      : (whoIn(found.row.added_by)?.accountId ?? null);
+  const people = await RecordPeople.people(
+    context,
+    [],
+    assumer === null ? [] : [assumer],
+    (p) => {
+      const id = askerOf(p);
+      return id === null ? [] : [id];
+    },
+  );
+  context.storage.transactionSync(() => {
+    const here = changed();
+    // Another answer came while the directory was asked: the pass that read it tells them.
+    if (here === undefined || !sameAnswer(here.front, found.front)) return;
+    const given = givenIn(here.front);
+    const belief = beliefIn(here.front);
+    const byId = giverOf(sql, here.row.decided_sha);
+    const before = AnswersSql.select(sql, { path });
+    const askerId = askerOf(people);
+    const askerGone = askerId !== null && people.ended.has(askerId);
+    const to = new Set([
+      ...(askerId === null || askerGone ? [] : [askerId]),
+      ...toldOf(sql, { path }, LATE_TOLD),
+    ]);
+    if (byId !== null) to.delete(byId);
+    answered(
+      sql,
+      { path, given, byId, askerId, askerGone, belief, toldIds: to },
+      now,
+    );
+    if (to.size === 0) return;
+    const own = NotifyState.payloadOf(
+      NotifyState.facet(
+        "answer",
+        answerFacet(
+          before === undefined || before.choice === null
+            ? undefined
+            : { choice: before.choice, words: before.words },
+          before?.byId ?? null,
+          belief !== null,
+        ),
+        answerFacet(given, byId, belief !== null),
+      ),
+    );
+    RecordEvent.event(
+      context,
+      {
+        type: "record.file_changed",
+        actor: byId === null ? null : { accountId: byId, ownerId: null },
+        subject: { kind: "file", id: path },
+        payload: {
+          path,
+          number: null,
+          title: here.row.title,
+          tell: [...to].map((accountId) => ({
+            accountId,
+            reason: "answer",
+            reach: "now",
+          })),
+          change: NotifyState.payloadOf(NotifyState.UNCHANGED),
+          own: Object.fromEntries([...to].map((id) => [String(id), own])),
+          look: false,
+        },
+      },
+      now,
+    );
+  });
+}
+
+/** Of those told an earlier answer, how many a late one tells. */
+const LATE_TOLD = 15;
+
 /** Who had been told the answer a file gives now, for a change of it: at most `limit` accounts. */
 function toldOf(
   sql: SqlStorage,
@@ -224,7 +407,7 @@ function mustBeDecided(sql: SqlStorage, ref: Answers.Ref): Decided {
           path: ref.path,
           choice: given.choice,
           words: given.words,
-          byId: whoIn(row.decided_by)?.accountId ?? null,
+          byId: giverOf(sql, row.decided_sha),
           at: row.decided_at ?? row.changed_at ?? Date.now(),
           belief: beliefIn(front),
         });
@@ -298,7 +481,7 @@ interface Naming {
  * named, and then, apart from them, why it may reach here.
  */
 function commentText(d: Decided, why: string, names: Naming): string {
-  const by = names.by ?? whoIn(d.row.decided_by)?.name ?? "Someone";
+  const by = names.by ?? "Someone";
   const page =
     names.origin +
     "/" +
@@ -393,7 +576,11 @@ function tell(
       reached: !target.gone,
       at: now,
     });
-    const answer = { accountId, number: input.number };
+    const answer = {
+      accountId,
+      number: input.number,
+      open: context.entity.visibility === "public",
+    };
     if (told === undefined) return { how: "already", ...answer };
     if (input.number !== null && input.repo === null)
       IssuesOps.commentOn(
@@ -481,6 +668,9 @@ export {
   answered,
   forgotten,
   givenIn,
+  giverOf,
+  late,
+  rebuilt,
   mustBeDecided,
   reply,
   sameAnswer,

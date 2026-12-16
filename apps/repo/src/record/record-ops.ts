@@ -6,7 +6,8 @@
 // the summary and the index's part), and at most two directory reads (the owner's login for the
 // status documents' links, then authors' logins), and stores both in one transaction: cost 3,
 // whatever the repository's size. The index is a diff from its
-// last tip, or a rebuild one page per compute (a rebuild tells no one).
+// last tip, or a rebuild one page per compute (a rebuild tells no one, but of an answer it finds changed:
+// AnswersOps.rebuilt).
 //
 // A repository's first build is taken at the tips of the push that armed it, not at whatever the
 // branches hold when it runs: an issue file committed in between (an open_issue right after the
@@ -547,10 +548,7 @@ function askersOf(
   return i.files.flatMap((f) => {
     if ("deleted" in f || f.kind !== "decision") return [];
     const was = priorOf(sql, f.path);
-    const same = AnswersOps.sameAnswer(
-      AnswersOps.givenIn(f.front),
-      AnswersOps.givenIn(frontOf(was?.front)),
-    );
+    const same = AnswersOps.sameAnswer(f.front, frontOf(was?.front));
     const asker = same ? null : askerOf(f, was, people);
     return asker === null ? [] : [asker];
   });
@@ -1106,9 +1104,8 @@ function tellsOf(
       // (known: false) and finds later isn't a new answer.
       const given = AnswersOps.givenIn(f.front);
       const before = AnswersOps.givenIn(frontOf(was?.front));
-      if (!AnswersOps.sameAnswer(given, before)) {
-        const who = f.decided_by ?? by;
-        const byId = who === null ? null : people.who(who.author).accountId;
+      if (!AnswersOps.sameAnswer(f.front, frontOf(was?.front))) {
+        const byId = AnswersOps.giverOf(sql, (f.decided_by ?? by)?.sha);
         const belief = AnswersOps.beliefIn(f.front);
         const askerGone = asker !== null && people.ended.has(asker);
         entry.answer = { given, byId, askerId: asker, askerGone, belief };
@@ -1116,7 +1113,7 @@ function tellsOf(
           "answer",
           AnswersOps.answerFacet(
             before,
-            parseWho(was?.decided_by ?? null)?.accountId ?? null,
+            AnswersOps.giverOf(sql, was?.decided_sha),
             belief !== null,
           ),
           AnswersOps.answerFacet(given, byId, belief !== null),
@@ -1272,7 +1269,16 @@ function tellsOf(
   }
   const result = new Map<string, FileTells>();
   for (const [path, e] of out) {
-    const look = e.actor !== null && e.tell.delete(e.actor);
+    // An answer goes to whoever asked even when its commit names them as its author, if someone else
+    // pushed it: the author is only what the commit says.
+    const giver = e.answer?.byId ?? null;
+    const forged =
+      e.actor !== null &&
+      giver !== null &&
+      giver !== e.actor &&
+      e.tell.get(e.actor) === "answer";
+    if (giver !== null) e.tell.delete(giver);
+    const look = e.actor !== null && !forged && e.tell.delete(e.actor);
     const tell = [...e.tell].slice(0, TELL_MAX).map(([accountId, reason]) => {
       const reach = e.reach.get(accountId);
       return reach === undefined
@@ -1552,6 +1558,13 @@ function applyIssues(
     RecordSql.metaSet(sql, "issues_build_sources", sources);
     return;
   }
+  AnswersOps.rebuilt(
+    sql,
+    {
+      whole: RecordSql.metaGet(sql, "issues_build_truncated") === undefined,
+    },
+    now,
+  );
   RecordSql.swapNext(sql);
   RecordSql.settleParents(sql);
   RecordSql.pruneAssignedBy(sql);

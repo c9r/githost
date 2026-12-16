@@ -99,6 +99,8 @@ interface AnswerTold {
   readonly how: AnswerToldHow;
   readonly accountId: Repo.AccountId;
   readonly number: number | null;
+  /** Anyone at all can read the answer, so work elsewhere may link to it. */
+  readonly open: boolean;
 }
 
 /** `POST /answers/reply`. */
@@ -133,6 +135,12 @@ interface AnswerMarkMessage {
   readonly tries: number;
 }
 
+/** answers/late: a decision file whose answer a rebuild of the record's index found changed. */
+interface AnswerLateMessage {
+  readonly type: "answers/late";
+  readonly path: string;
+}
+
 /** A sentence passed on, or said back: enough to say what and why, and short enough to be read. */
 const WHY_MAX = 500;
 /** Beliefs one read asks about. */
@@ -155,6 +163,7 @@ export type {
   AnswerReply as Reply,
   AnswerBelief as Belief,
   AnswerMarkMessage as MarkMessage,
+  AnswerLateMessage as LateMessage,
   ToldVal,
   ReplyVal,
 };

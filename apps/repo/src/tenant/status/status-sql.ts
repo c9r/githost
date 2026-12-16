@@ -44,6 +44,15 @@ function issueOf(row: StatusRow): Status.Issue | null {
   return row.issuePath === null ? null : { ...repository, path: row.issuePath };
 }
 
+/** Every mark kept on its guesses; readers are given the newest of each. */
+const marksOf = (row: StatusRow): Status.Answered[] =>
+  JSON.parse(row.answered) as Status.Answered[];
+
+const guessedOf = (row: StatusRow): Guesses.Guessed<Status.Answered> => ({
+  assuming: fromRow(row).assuming,
+  marks: marksOf(row),
+});
+
 function fromRow(row: StatusRow): Status.Val {
   const assuming: unknown = JSON.parse(row.assuming);
   return {
@@ -56,7 +65,7 @@ function fromRow(row: StatusRow): Status.Val {
     assuming: Array.isArray(assuming)
       ? assuming.filter((a): a is string => typeof a === "string")
       : [],
-    answered: JSON.parse(row.answered) as Status.Answered[],
+    answered: Guesses.newestMarks(marksOf(row)),
     removed:
       row.removedBy === null || row.removedAt === null
         ? null
@@ -84,24 +93,27 @@ const issueColumns = (issue: Status.Issue | null) =>
 const ASSUMING_ON =
   "agent_id = ? AND issue_repo_id IS ? AND issue_number IS ? AND issue_path IS ? AND assuming <> '[]'";
 
-/** The last an agent said on an issue that was assuming something. */
+/** Statuses looked back through for the last one that said a guess. */
+const LOOK_BACK = 20;
+
+/** The last statuses an agent said on an issue that were assuming something, newest first. */
 function selectLastAssuming(
   sql: SqlStorage,
   agentId: number,
   issue: Status.Issue | null,
-): Status.Val | undefined {
-  const row = sql
+): StatusRow[] {
+  return sql
     .exec<StatusRow>(
       "SELECT " +
         COLUMNS +
-        " FROM status WHERE " +
+        " FROM status INDEXED BY status_assuming WHERE " +
         ASSUMING_ON +
-        " ORDER BY seq DESC LIMIT 1",
+        " ORDER BY seq DESC LIMIT " +
+        String(LOOK_BACK),
       agentId,
       ...issueColumns(issue),
     )
-    .toArray()[0];
-  return row === undefined ? undefined : fromRow(row);
+    .toArray();
 }
 
 /** A guess repeated after it was answered, and before the agent moved on: statuses marked, at most. */
@@ -117,7 +129,6 @@ function markAnswered(
   from: Status.AnsweredFrom,
 ): void {
   const words = status.assuming[from.n - 1];
-  if (words === undefined) return;
   const belief = { status: status.id, n: from.n };
   const { answer, repoId } = from;
   const named = status.issue?.repoId === repoId;
@@ -125,7 +136,7 @@ function markAnswered(
     .exec<StatusRow>(
       "SELECT " +
         COLUMNS +
-        " FROM status WHERE " +
+        " FROM status INDEXED BY status_assuming WHERE " +
         ASSUMING_ON +
         " AND seq >= ? ORDER BY seq LIMIT " +
         String(REPEATS),
@@ -133,31 +144,58 @@ function markAnswered(
       ...issueColumns(status.issue),
       status.id,
     )
-    .toArray()
-    .map(fromRow);
-  for (const s of rows) {
-    const answered =
-      answer === null
-        ? s.answered.filter(
-            (m) =>
-              m.belief.status !== belief.status ||
-              m.belief.n !== belief.n ||
-              m.repoId !== repoId,
-          )
-        : Guesses.withMark(s, words, {
-            n: from.n,
-            belief,
-            repoId,
-            at: answer.at,
-            path: named ? answer.path : null,
-            byId: named ? answer.byId : null,
-          });
+    .toArray();
+  for (const row of rows)
     sql.exec(
       "UPDATE status SET answered = ? WHERE seq = ?",
-      JSON.stringify(answered),
-      s.id,
+      JSON.stringify(
+        answer === null
+          ? Guesses.withoutMark(
+              marksOf(row),
+              belief,
+              (m) => m.repoId === repoId,
+            )
+          : Guesses.withMark(
+              guessedOf(row),
+              words,
+              {
+                n: from.n,
+                belief,
+                repoId,
+                at: answer.at,
+                byId: named ? answer.byId : null,
+              },
+              (a, b) => a.repoId === b.repoId,
+            ),
+      ),
+      row.id,
     );
-  }
+}
+
+/**
+ * When a repository other than `repoId` last answered a guess, null when none has: what the
+ * repository whose issue the status named is told.
+ */
+function answeredElsewhere(
+  sql: SqlStorage,
+  guess: Guesses.Ref,
+  repoId: number,
+): number | null {
+  const row = sql
+    .exec<StatusRow>(
+      "SELECT " + COLUMNS + " FROM status WHERE seq = ?",
+      guess.status,
+    )
+    .toArray()[0];
+  const at = (row === undefined ? [] : marksOf(row))
+    .filter(
+      (m) =>
+        m.belief.status === guess.status &&
+        m.belief.n === guess.n &&
+        m.repoId !== repoId,
+    )
+    .map((m) => m.at);
+  return at.length === 0 ? null : Math.max(...at);
 }
 
 /** Keep what an agent said; a guess it repeats word for word keeps the mark of its answer. */
@@ -168,7 +206,7 @@ function insertStatus(sql: SqlStorage, said: StatusSaid): Status.Val {
       ? []
       : Guesses.carriedMarks(
           said.assuming,
-          selectLastAssuming(sql, said.agentId, issue),
+          selectLastAssuming(sql, said.agentId, issue).map(guessedOf),
         );
   return fromRow(
     sql
@@ -299,6 +337,7 @@ export {
   EARLIER,
   statusMigrations as migrations,
   insertStatus as insert,
+  answeredElsewhere,
   listStatuses as list,
   markAnswered,
   removeStatus as remove,

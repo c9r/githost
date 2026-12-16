@@ -101,9 +101,9 @@ const answeredOut = (
   answered: readonly {
     readonly n: number;
     readonly at: number;
-    readonly path: string | null;
+    readonly path?: string | null | undefined;
   }[],
-) => answered.map((a) => ({ n: a.n, at: iso(a.at), decision: a.path }));
+) => answered.map((a) => ({ n: a.n, at: iso(a.at), decision: a.path ?? null }));
 
 /** A status as REST answers it. */
 function statusOut(

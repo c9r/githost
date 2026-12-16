@@ -22,48 +22,94 @@ interface GuessMark {
   readonly at: number;
 }
 
-/** A status's guesses, and the marks on them. */
+/**
+ * A status's guesses and every mark kept on them. One guess can have several: two repositories may
+ * each hold an answer, and a repeated guess its first one's answer and its own. Each is kept until
+ * it's taken back; readers are given the newest (newestMarks).
+ */
 interface Guessed<M extends GuessMark> {
   readonly assuming: readonly string[];
-  readonly answered: readonly M[];
+  readonly marks: readonly M[];
 }
+
+/** Marks one status keeps, at most: the newest. */
+const MARKS = 20;
 
 const sameWords = (a: string, b: string): boolean =>
   a.toLowerCase() === b.toLowerCase();
 
-/** The marks a new status's guesses take from the agent's last one on that issue, by their words. */
+const sameRef = (a: GuessRef, b: GuessRef): boolean =>
+  a.status === b.status && a.n === b.n;
+
+/**
+ * The marks a new status's guesses take from `before`, the agent's last statuses on that issue,
+ * newest first: each from the last one that said the same words.
+ */
 function carriedMarks<M extends GuessMark>(
   assuming: readonly string[],
-  before: Guessed<M> | undefined,
+  before: readonly Guessed<M>[],
 ): M[] {
-  if (before === undefined) return [];
   return assuming.flatMap((words, i) => {
-    const mark = before.answered.find((m) => {
-      const said = before.assuming[m.n - 1];
-      return said !== undefined && sameWords(said, words);
-    });
-    return mark === undefined ? [] : [{ ...mark, n: i + 1 }];
+    for (const status of before) {
+      const at = status.assuming.findIndex((said) => sameWords(said, words));
+      if (at !== -1)
+        return status.marks
+          .filter((m) => m.n === at + 1)
+          .map((m) => ({ ...m, n: i + 1 }));
+    }
+    return [];
   });
 }
 
-/** A status's marks once `mark` is on each guess that says `words`; a newer mark there stays. */
+/**
+ * A status's marks once `mark` is on each guess that says `words` or that has this answer's mark
+ * already. It replaces the one from the same place about the same guess. `words` is undefined once
+ * the guess it answered has been removed: what carries its mark says so.
+ */
 function withMark<M extends GuessMark>(
   status: Guessed<M>,
-  words: string,
+  words: string | undefined,
   mark: M,
+  samePlace: (a: M, b: M) => boolean,
 ): M[] {
-  return status.assuming.flatMap((said, i) => {
-    const n = i + 1;
-    const had = status.answered.find((m) => m.n === n);
-    if (sameWords(said, words) && (had === undefined || had.at <= mark.at))
-      return [{ ...mark, n }];
-    return had === undefined ? [] : [had];
-  });
+  const same = (m: M): boolean =>
+    sameRef(m.belief, mark.belief) && samePlace(m, mark);
+  const on = status.assuming.flatMap((said, i) =>
+    (words !== undefined && sameWords(said, words)) ||
+    status.marks.some((m) => m.n === i + 1 && sameRef(m.belief, mark.belief))
+      ? [{ ...mark, n: i + 1 }]
+      : [],
+  );
+  return [...status.marks.filter((m) => !same(m)), ...on]
+    .toSorted((a, b) => b.at - a.at)
+    .slice(0, MARKS);
+}
+
+/** A status's marks without the answer `from` gave to `belief`, wherever they are in it. */
+function withoutMark<M extends GuessMark>(
+  marks: readonly M[],
+  belief: GuessRef,
+  from: (m: M) => boolean,
+): M[] {
+  return marks.filter((m) => !sameRef(m.belief, belief) || !from(m));
+}
+
+/** The newest mark of each guess, by its place. */
+function newestMarks<M extends GuessMark>(marks: readonly M[]): M[] {
+  const newest = new Map<number, M>();
+  for (const m of marks) {
+    const had = newest.get(m.n);
+    if (had === undefined || had.at < m.at) newest.set(m.n, m);
+  }
+  return [...newest.values()].toSorted((a, b) => a.n - b.n);
 }
 
 /** Whether each guess had been answered by `at`: the agent has spoken since, and moved on. */
-function settledBy<M extends GuessMark>(
-  status: Guessed<M>,
+function settledBy(
+  status: {
+    readonly assuming: readonly string[];
+    readonly answered: readonly GuessMark[];
+  },
   at: number,
 ): boolean {
   return status.assuming.every((_, i) =>
@@ -72,4 +118,4 @@ function settledBy<M extends GuessMark>(
 }
 
 export type { GuessMark as Mark, GuessRef as Ref, Guessed };
-export { carriedMarks, settledBy, withMark };
+export { carriedMarks, newestMarks, settledBy, withMark, withoutMark };

@@ -50,8 +50,29 @@ export function decisionPeople(
   ];
 }
 
-/** What followed an answer, an entry for each account: in the order they first heard, or replied. */
-export function heardOf(after: Record_.Conversation["after"], who: People) {
+/** The other repositories an answer was passed on to, by lowercase name: at most `limit`. */
+export const reposElsewhere = (
+  after: Record_.Conversation["after"],
+  limit: number,
+): string[] =>
+  [
+    ...new Set(
+      (after?.told ?? []).flatMap((t) =>
+        t.repo === null ? [] : [t.repo.toLowerCase()],
+      ),
+    ),
+  ].slice(0, limit);
+
+/**
+ * What followed an answer, an entry for each account: in the order they first heard, or replied.
+ * `reads`: of reposElsewhere, those the viewer reads. Of work in any other, the page says only that
+ * it's there: its name, and why the answer reaches it, are for its readers.
+ */
+export function heardOf(
+  after: Record_.Conversation["after"],
+  who: People,
+  reads: ReadonlySet<string>,
+) {
   const person = (id: number): Pick<Heard, "login" | "kind"> => {
     const u = who(id);
     return { login: u.login, kind: u.type === "Bot" ? "agent" : "user" };
@@ -62,18 +83,21 @@ export function heardOf(after: Record_.Conversation["after"], who: People) {
     out.set(id, e);
     return e;
   };
-  for (const t of after?.told ?? [])
+  for (const t of after?.told ?? []) {
+    const unseen = t.repo !== null && !reads.has(t.repo.toLowerCase());
     entry(t.accountId).told.push({
       at: t.at,
       work: t.work,
       elsewhere:
-        t.repo === null || t.number === null
+        t.repo === null || t.number === null || unseen
           ? null
           : { repo: t.repo, number: t.number },
       by: t.byId === null ? null : person(t.byId),
-      why: t.why,
+      why: unseen ? null : t.why,
+      unseen,
       reached: t.reached,
     });
+  }
   for (const r of after?.replies ?? [])
     entry(r.accountId).replies.push({ at: r.at, text: r.text });
   return [...out.values()];
@@ -177,6 +201,7 @@ export function decisionPageOf(
   c: Record_.Conversation,
   who: People,
   viewer: DecisionViewer,
+  reads: ReadonlySet<string>,
 ): DecisionPage | null {
   const f = c.file;
   const facts = c.decision;
@@ -201,7 +226,7 @@ export function decisionPageOf(
     built_from: null,
     assumed_by: first(f.front["assumed_by"])?.replace(/^@/, "") ?? null,
     because: d.decided === null ? null : (first(f.front["because"]) ?? null),
-    heard: d.decided === null ? [] : heardOf(c.after, who),
+    heard: d.decided === null ? [] : heardOf(c.after, who, reads),
     viewer: {
       can_decide: asked && viewer.push,
       reason: !asked ? "not_asked" : !viewer.push ? "no_write" : null,

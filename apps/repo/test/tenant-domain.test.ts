@@ -4583,7 +4583,7 @@ describe("the feed and reviews, as a reader sees them", () => {
         "earlier",
       );
     };
-    const answer = { at: Date.now() - 1000, path: "decisions/a.md", byId: 3 };
+    const answer = { at: Date.now() - 1000, byId: 3 };
     const put = async (
       id: number,
       n: number,
@@ -4601,8 +4601,8 @@ describe("the feed and reviews, as a reader sees them", () => {
     };
     const first = await say("A year is enough.", "Nobody calls v1.");
     const again = await say("a year is enough.");
-    // A commit in any repository can name any agent's guess: only the one the status named, or the
-    // owner's own, is taken at its word, and only about that agent.
+    // A commit in any repository can name any agent's guess: one the status didn't name, and that isn't
+    // the owner's, is taken at its word only about an answer from someone the agent answers to.
     expect(await put(first, 1, { repoId: 999_999 })).toBe(404);
     expect(await put(first, 1, { agentId: A.person })).toBe(404);
     expect(await put(first, 9)).toBe(204);
@@ -4648,27 +4648,76 @@ describe("the feed and reviews, as a reader sees them", () => {
     expect(await read(third)).toMatchObject({ answered: [{ n: 1 }] });
   });
 
-  it("doesn't say where an answer is, or whose, when it's not in the repository the status named", async () => {
+  it("says when a guess was answered wherever that was, and whose only for the repository the status named", async () => {
     const home = tenantName("person");
-    const said: unknown = await ok(home, "POST", "/statuses", as("agent"), {
-      text: "On it",
-      issue: null,
-      assuming: ["A year is enough."],
-    });
-    const id = String(Reflect.get(Object(said), "id"));
-    await ok(home, "PUT", `/statuses/${id}/answered`, repoSvc("status"), {
-      repoId: REPOS.personRepo,
-      agentId: A.agent,
-      n: 1,
-      answer: { at: 5, path: "decisions/a-year-isnt.md", byId: 3 },
-    });
-    expect(
-      await ok(home, "GET", "/statuses/" + id, as("person")),
-    ).toMatchObject({
-      answered: [
-        { n: 1, at: 5, repoId: REPOS.personRepo, path: null, byId: null },
-      ],
-    });
+    const say = async (issue: unknown): Promise<number> =>
+      Number(
+        Reflect.get(
+          Object(
+            await ok(home, "POST", "/statuses", as("agent"), {
+              text: "On it",
+              issue,
+              assuming: ["A year is enough."],
+            }),
+          ),
+          "id",
+        ),
+      );
+    const answered = async (id: number): Promise<unknown> =>
+      Reflect.get(
+        Object(await ok(home, "GET", "/statuses/" + String(id), as("person"))),
+        "answered",
+      );
+    const put = async (
+      id: number,
+      repoId: number,
+      answer: { at: number; byId: number | null } | null,
+    ): Promise<number> => {
+      const r = await call(
+        home,
+        "PUT",
+        `/statuses/${String(id)}/answered`,
+        repoSvc("status"),
+        { repoId, agentId: A.agent, n: 1, answer },
+      );
+      await r.text();
+      return r.status;
+    };
+    const belief = (status: number) => ({ status, n: 1 });
+
+    // No issue: the owner's own repository counts, and any other where the owner answered.
+    const alone = await say(null);
+    expect(await put(alone, REPOS.personRepo, { at: 5, byId: 3 })).toBe(204);
+    expect(await answered(alone)).toEqual([
+      {
+        n: 1,
+        belief: belief(alone),
+        at: 5,
+        repoId: REPOS.personRepo,
+        byId: null,
+      },
+    ]);
+    expect(await put(alone, 999_999, { at: 6, byId: 3 })).toBe(404);
+    expect(await put(alone, 999_999, { at: 6, byId: null })).toBe(404);
+    expect(await put(alone, 999_999, { at: 6, byId: A.person })).toBe(204);
+    expect(await answered(alone)).toMatchObject([{ at: 6, repoId: 999_999 }]);
+    // Taken back there, the first answer stands.
+    expect(await put(alone, 999_999, null)).toBe(204);
+    expect(await answered(alone)).toMatchObject([
+      { at: 5, repoId: REPOS.personRepo },
+    ]);
+
+    // The status that first said it can be removed: taking the answer back still clears its repeats.
+    const issue = { repoId: REPOS.personRepo, repo: "person/r", number: 9 };
+    const first = await say(issue);
+    expect(await put(first, REPOS.personRepo, { at: 7, byId: 3 })).toBe(204);
+    const again = await say(issue);
+    await ok(home, "DELETE", "/statuses/" + String(first), as("person"));
+    expect(await answered(again)).toMatchObject([
+      { belief: belief(first), at: 7, byId: 3 },
+    ]);
+    expect(await put(first, REPOS.personRepo, null)).toBe(204);
+    expect(await answered(again)).toEqual([]);
   });
 
   it("reads the latest with whoever spoke last first across pages, and the silent after them", async () => {
