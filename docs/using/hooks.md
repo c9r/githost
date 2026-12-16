@@ -300,6 +300,8 @@ Anyone who may push to the default branch, as with the rest of its code. `.githo
   that asks for a pull request and a review asks it of `register.ts` too.
 - **A [path grant](../api/auth.md#path-grants) still holds.** A writer limited to some folders
   changes the hooks only if those folders take in `.githost/`.
+- **A CI job can't change `register.ts`,** on any branch, as it can't change a workflow: its token would
+  leave behind code that outlives the run.
 - **A hook can protect its own file,** since the hooks already registered judge the push that would
   change them:
 
