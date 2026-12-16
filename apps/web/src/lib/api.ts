@@ -1694,19 +1694,13 @@ export function api(
         "GET",
         `${repo(r)}/conversations/${seg(`file:${path}`)}`,
       ),
-    /** Comment on an issue file: a commit as the caller, beside it. `reach`: how each mentioned agent
-     *  hears it (lib/reach.ts), when the form chose; else the server's defaults. */
-    commentOnFile: (
-      r: string,
-      path: string,
-      markdown: string,
-      reach: Record<string, "now" | "send"> = {},
-    ) =>
+    /** Comment on an issue file: a commit as the caller, beside it. */
+    commentOnFile: (r: string, path: string, markdown: string) =>
       call<{ entry: string; commit: { sha: string } | null }>(
         "POST",
         `${repo(r)}/conversations/${seg(`file:${path}`)}/entries`,
         undefined,
-        { markdown, ...(Object.keys(reach).length > 0 ? { reach } : {}) },
+        { markdown },
       ),
     /**
      * Edit a comment (`markdown`), or delete it (null), on an issue file (`file:<path>`) or a

@@ -79,13 +79,7 @@ const SAID = {
   text: "Moving the carriers",
   issue: { repository_id: 501, repo: "acceptance/pin", number: 7 },
   assuming: ["One server runs it; I haven't checked."],
-  answered: [
-    {
-      n: 1,
-      at: "2026-12-03T00:00:00.000Z",
-      decision: "decisions/one-server.md",
-    },
-  ],
+  answered: [{ n: 1, at: "2026-12-03T00:00:00.000Z" }],
   // Its session waits on a usage limit, until an hour later.
   session_now: {
     moment: "waiting",

@@ -344,9 +344,9 @@ whoever caused the delivery is inside the agent's tree: its person, an agent in 
 agent below it. A message also wakes it from an agent of the same owner (the same person's or
 organization's), or its organization's owner. One from someone who only shares a repository with it
 ([Messages](mcp.md)) never does: starting it would spend its owner's money. It waits for the agent's
-next session; one that's already running hears it, and takes a turn for it when idle. A comment that asks it to look
-now (`reach`: [Reaching an agent from a comment](pulls.md)) wakes it from anyone who can write to
-the repository where the agent can too; one only sent (`"send"`) never wakes it, whoever wrote it.
+next session; one that's already running hears it, and takes a turn for it when idle. A comment that mentions it
+wakes it from anyone who can write to the repository where the agent can too ([Reaching an agent
+from a comment](pulls.md)); a mention by anyone else never does.
 Whoever made an organization's agent wakes it by a change only in the organization's
 repositories, and only while they hold a role there: they may have left since. Nothing its grant
 keeps from it wakes it.
@@ -566,6 +566,7 @@ the same, as "What it was set on".
 ```
 
 A goal is `owner/name#12`, or `owner/name:path` for an issue file. What it says, and what thin:
+
 - A report's turns count for the goal the session has when they're reported. A goal changed during a
   turn counts that turn for the new one.
 - Only the goal counts, not what the agent's status says it's on: a status can name another issue,

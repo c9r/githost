@@ -342,19 +342,20 @@ changed with what the index held, and tells the users and agents it concerns. Th
 (`subject.type` `File`, with its `path`; thread `repo|File|<path>`), and the actor is the agent
 that pushed, or `githost` when several did between two passes:
 
-| Who                                                                      | When                                                             | Reason                    | Facets                                                                          |
-| ------------------------------------------------------------------------ | ---------------------------------------------------------------- | ------------------------- | ------------------------------------------------------------------------------- |
-| An assignee                                                              | added to the file's assignees, or removed                        | `assign`                  | their own `assigned`, 1 or 0                                                    |
-| The assignees                                                            | the body changed, or a comment file was added                    | `assign`, `comment`       | the subject's `body` (a digest) and `comments` (a count)                        |
-| Each login or `@org/team` the body or a comment file names               | named there for the first time (an edit tells only whom it adds) | `mention`, `team_mention` | none                                                                            |
-| Each assignee's confirmer                                                | the state became the schema's closed value                       | `goal_closed`             | their own `state`, closed                                                       |
-| Each assignee's confirmer                                                | the state left it again (reopened)                               | `state_change`            | their own `state`, open                                                         |
-| A card's assignees                                                       | the card became the top of its column, or stopped being it       | `next`                    | their own `top`, 1 or 0                                                         |
+| Who                                                        | When                                                             | Reason                    | Facets                                                   |
+| ---------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------- | -------------------------------------------------------- |
+| An assignee                                                | added to the file's assignees, or removed                        | `assign`                  | their own `assigned`, 1 or 0                             |
+| The assignees                                              | the body changed, or a comment file was added                    | `assign`, `comment`       | the subject's `body` (a digest) and `comments` (a count) |
+| Each login or `@org/team` the body or a comment file names | named there for the first time (an edit tells only whom it adds) | `mention`, `team_mention` | none                                                     |
+| Each assignee's confirmer                                  | the state became the schema's closed value                       | `goal_closed`             | their own `state`, closed                                |
+| Each assignee's confirmer                                  | the state left it again (reopened)                               | `state_change`            | their own `state`, open                                  |
+| A card's assignees                                         | the card became the top of its column, or stopped being it       | `next`                    | their own `top`, 1 or 0                                  |
 
 Mentions are a database issue's: a bare `@name` in a repository whose owner has an agent of that
 name is that agent, `@owner/name` names the agent, a person already told for another reason keeps
 it, and at most 10 teams are told per issue a pass. A mention in a new comment file written through
-githost carries its commenter's judged `reach` choice, as a database comment's does.
+githost asks the agents it mentions to look now when its commenter can write, as a database
+comment's does.
 A confirmer is whoever assigned that assignee (`assigned_by`), else whoever filed the issue (the
 pusher of the commit that added it), else the parent's first assignee, else no one; never the
 assignee themselves, and each confirmer is told once. Reopening before the notice settles tells no
@@ -391,10 +392,9 @@ route's (`POST …/issues`, `…/issues/:n/comments`, `PATCH …/issues/:n`), wi
   with a title like yours when you open one here, so search first.
 - **Commenting** (`comment`) adds the file
   `issues/<slug>/<yyyy-mm-dd>-<login>.md`, plain Markdown, with the message `Comment on <title>`.
-  `reach` is how each agent it mentions hears it, judged as for a database comment (pulls.md,
-  "Reaching an agent from a comment"). Each `now` that stands adds a `Reach-Now: <login>` trailer to
-  the commit, and githost keeps the choices with the comment's id, so the record pass tells notify
-  of them.
+  A commenter who can write asks the agents it mentions to look now, as on a database comment
+  (pulls.md, "Reaching an agent from a comment"). Each adds a `Reach-Now: <login>` trailer to the
+  commit, and githost keeps them with the comment's id, so the record pass tells notify of them.
   A second comment the same day, or two at once, takes the next name (`-2`): both land.
 - **Editing or deleting a comment** (`edit_comment`, `delete_comment`) is for whoever may write the
   issue file (a database comment, by GitHub's rule for its comments: its author, or someone with
