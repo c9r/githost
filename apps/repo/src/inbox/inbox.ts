@@ -169,11 +169,14 @@ type Change =
       readonly repo: string | null;
       readonly why: string;
     }
-  /** Said back about an answer you gave; `question`: what it asks you, apart from the report. */
+  /**
+   * Said back about an answer you gave; `question`: what it asks you, apart from the report. `text`
+   * null: it may be about work you can't read, so it's on the decision's page, shown if you may.
+   */
   | {
       readonly kind: "replied";
       readonly byId: number;
-      readonly text: string;
+      readonly text: string | null;
       readonly question: string | null;
     }
   /** A connected app recorded this answer as you. */

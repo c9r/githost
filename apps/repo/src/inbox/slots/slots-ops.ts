@@ -845,9 +845,11 @@ function say(c: Inbox.Change): string {
         quoted(c.choice, c.words)
       );
     case "replied":
-      return c.question === null
-        ? "replied: " + flatWords(c.text)
-        : "asks you: " + flatWords(c.question);
+      return c.question !== null
+        ? "asks you: " + flatWords(c.question)
+        : c.text === null
+          ? "replied; read it on the decision's page"
+          : "replied: " + flatWords(c.text);
     case "recorded":
       return "recorded as your answer: " + c.to;
     case "through":

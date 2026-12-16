@@ -173,8 +173,8 @@ everybody's page says so. For a retired agent it says nobody is there to tell.
 Each reply reaches whoever gave the answer, in their inbox, where the replies to one answer gather
 in one thread. A reply can ask them something apart from its report. Those questions are listed
 above everything else on the page, and come first in the inbox, so they aren't lost among the replies
-that only report. A reply from someone told about work in a repository whoever answered may not be
-able to read is kept on the page but not sent.
+that only report. A reply from someone told about work in another repository reaches them without
+its words, since it may be about work they can't read: the page shows it to them if they can.
 Whoever could decide it can **Take it back**: the decision is open again, everyone who was told the
 answer is told that, and the file keeps a line under `## Feedback` that it was answered and taken back.
 

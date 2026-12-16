@@ -678,15 +678,16 @@ function reply(
       at: now,
     });
     // It's said to whoever gave the answer, so it reaches them: one thread for the decision, where
-    // the replies to it gather. Not when the replier was told of work in another repository: the page
-    // hides that reply from anyone who can't read there (Answers.seenBy), and this can't check.
+    // the replies to it gather. When the replier was told of work in another repository, the page
+    // shows that reply only to someone who can read there (Answers.seenBy), which this can't check:
+    // they hear that it came, without its words, and the page shows it if they may see it.
     const giver = d.answer.byId;
     const elsewhere = AnswersSql.selectTold(
       sql,
       d.answer,
       Answers.TOLD_MAX,
     ).some((t) => t.accountId === acting.actor.accountId && t.repo !== null);
-    if (giver !== null && giver !== acting.actor.accountId && !elsewhere)
+    if (giver !== null && giver !== acting.actor.accountId)
       RecordEvent.event(
         context,
         {
@@ -711,8 +712,8 @@ function reply(
                   "",
                   JSON.stringify({
                     byId: acting.actor.accountId,
-                    text: replied.text,
-                    question: replied.question,
+                    text: elsewhere ? null : replied.text,
+                    question: elsewhere ? null : replied.question,
                   }),
                 ),
               ),

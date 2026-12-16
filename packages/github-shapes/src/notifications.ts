@@ -51,11 +51,11 @@ export type ChangeFacts =
       readonly repo: string | null;
       readonly why: string;
     }
-  /** Said back about an answer you gave; `question`: what it asks you, apart from the report. */
+  /** Said back about an answer you gave; `question`: what it asks you, apart from the report. `text` null: read it on the page. */
   | {
       readonly kind: "replied";
       readonly byId: number;
-      readonly text: string;
+      readonly text: string | null;
       readonly question: string | null;
     }
   | {
@@ -384,6 +384,7 @@ function repliesOf(t: LineFacts, s: DeliveryShaping) {
       const by = s.people(c.byId)?.login;
       return {
         ...(by === undefined ? {} : { by }),
+        /** null: it may be about work you can't read; the decision's page shows it if you may. */
         text: c.text,
         ...(c.question === null ? {} : { question: c.question }),
       };

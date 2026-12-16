@@ -237,7 +237,7 @@ function changeOf(v: unknown): Inbox.Change | undefined {
     case "told":
       return answerOf(v.kind, v);
     case "replied":
-      return isInt(v.byId) && isStr(v.text) && isStrOrNull(v.question)
+      return isInt(v.byId) && isStrOrNull(v.text) && isStrOrNull(v.question)
         ? {
             kind: "replied",
             byId: v.byId,

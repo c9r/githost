@@ -101,7 +101,8 @@ export interface Line {
 /** Said back about an answer the agent gave, in its writer's words. */
 export interface Reply {
   by: string;
-  text: string;
+  /** Undefined: it's on the decision's page, shown if the agent may read it. */
+  text: string | undefined;
   /** What it asks the agent, apart from the rest. */
   question: string | undefined;
 }
@@ -198,12 +199,11 @@ function parseLine(x: unknown): Line | undefined {
     request: str(x, "request") ?? "",
     replies: Array.isArray(x.replies)
       ? x.replies.flatMap((r) => {
-          const text = isObj(r) ? str(r, "text") : undefined;
-          return isObj(r) && text !== undefined
+          return isObj(r)
             ? [
                 {
                   by: str(r, "by") ?? "someone",
-                  text,
+                  text: str(r, "text"),
                   question: str(r, "question"),
                 },
               ]
@@ -453,8 +453,9 @@ export function renderLine(l: Line): string {
         ...(r.question === undefined
           ? []
           : [`  ${flat(r.by, 80)} asks you: ${flat(r.question, MAX_WORDS)}`]),
-        `  ${flat(r.by, 80)} replied:`,
-        `  > ${flat(r.text, MAX_WORDS)}`,
+        ...(r.text === undefined
+          ? [`  ${flat(r.by, 80)} replied; read it on the decision's page.`]
+          : [`  ${flat(r.by, 80)} replied:`, `  > ${flat(r.text, MAX_WORDS)}`]),
       ]),
       `  Read: ${readAt(l)}`,
     ].join("\n");

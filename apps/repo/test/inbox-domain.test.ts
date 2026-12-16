@@ -2169,6 +2169,37 @@ describe("taking without the channel, and a narrowed token", () => {
     );
   });
 
+  it("tells whoever answered nothing of a reply in a private repository they can no longer read", async () => {
+    const name = await fresh("stranger");
+    const secret: Inbox.RepoRef = {
+      ...personRepo,
+      repoId: 779,
+      visibility: "private",
+    };
+    fake.readable.set(779, false);
+    await deliver(
+      name,
+      delivery(1, {
+        event: "gone-1",
+        repo: secret,
+        reason: "reply",
+        state: {
+          v: 1,
+          now: {
+            "replied:1": JSON.stringify({
+              byId: A.agent,
+              text: "I looked.",
+              question: "Change the totals too?",
+            }),
+          },
+          was: { "replied:1": "" },
+        },
+      }),
+    );
+    await settle(name);
+    expect(await unread(name, "stranger")).toBe(0);
+  });
+
   it("keeps a waiting answer when its repository is muted, and lets nothing else named like one through", async () => {
     const name = await fresh("agent");
     const done = { what: "closed", how: "", askedAt: 0, why: "then merge #3" };

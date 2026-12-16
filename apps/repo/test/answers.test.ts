@@ -458,16 +458,28 @@ describe("answers: a reply reaches whoever answered", () => {
     );
   });
 
-  it("sends nothing when whoever answered replies, or when the replier was told of work in another repository", async () => {
+  it("sends nothing when whoever answered replies", async () => {
+    const out = await withCollab((access) => {
+      decide(access, postgres);
+      const after = EventsSql.lastSeq(access.context.sql);
+      say(access, acting(PERSON, "write"), null, T0 + 2);
+      return heard(access, after).length;
+    });
+    expect(out).toBe(0);
+  });
+
+  it("sends a reply about work in another repository without its words: the page shows them to whoever may read there", async () => {
     const out = await withCollab((access) => {
       decide(access, postgres);
       pass(access, { repo: "acme/private", number: 3, accountId: OTHER });
       const after = EventsSql.lastSeq(access.context.sql);
-      say(access, acting(PERSON, "write"), null, T0 + 2);
       say(access, acting(OTHER, "read"), "Change it there too?", T0 + 3);
-      return heard(access, after).length;
+      return heard(access, after).map((h) => JSON.stringify(h.delivery.state));
     });
-    expect(out).toBe(0);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toContain('\\"text\\":null');
+    expect(out[0]).not.toContain("Change it there too?");
+    expect(out[0]).not.toContain("I looked through this repository.");
   });
 });
 
