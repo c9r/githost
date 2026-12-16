@@ -772,14 +772,6 @@ export type CodeRecordAnswer =
       }[];
       branches_total: number;
       activity: (CodeRecordCommit & { branch: string; project: string })[];
-      for_you: {
-        path: string;
-        branch: string;
-        project: string | null;
-        line: number;
-        text: string;
-        last: CodeRecordCommit | null;
-      }[];
       issues: CodeRecordIssues | null;
     }
   | {
@@ -1470,11 +1462,12 @@ export type Job =
       kept?: string;
     } & Split)
   /**
-   * A read-only connectivity check from the roots stored at `rootsKey` (reclaim.rs check): every
-   * object they reach that no live pack holds, named with its root. Writes nothing; an
-   * administrator's, to say of a repository that lost objects which ids to push back.
+   * A read-only connectivity check from the roots stored at `rootsKey` (reclaim.rs check), over
+   * exactly the listed packs: every object they reach that no listed pack holds, and with the split,
+   * every object a visible root reaches that only a hidden pack holds (set apart), each named with
+   * its root. Writes nothing; an administrator's, to say of a repository which objects it lost.
    */
-  | { kind: "check"; rootsKey: string }
+  | ({ kind: "check"; rootsKey: string } & Split)
   /**
    * What still holds `commit`, of the roots stored at `rootsKey` (reaches.rs): read-only, for
    * removing a commit for good. With `files`, also exact copies of the files it brought in, held by
@@ -1599,10 +1592,16 @@ export interface CheckResult {
   roots: number;
   /** Objects missing, all of them. */
   missing_total: number;
-  /** False when more were missing than `missing` names (CHECK_MISSING, 500). */
+  /** False when more were missing or set apart than the lists name (CHECK_MISSING, 250 each). */
   complete: boolean;
   /** The first missing objects, each with the root it hangs from (`is_root`: the root itself). */
   missing: { id: string; root: string; is_root: boolean }[];
+  /**
+   * Objects a visible root reaches that only a hidden pack holds: stored, but a clone or a push that
+   * needs one fails. 0 and [] from an engine from before the split's check.
+   */
+  set_apart_total: number;
+  set_apart: { id: string; root: string; is_root: boolean }[];
 }
 /** What holds a commit (reaches.rs), or what the id is when it isn't a commit's. */
 export type ReachesResult = HoldsResult | NotCommitResult;

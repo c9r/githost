@@ -729,10 +729,12 @@ describe("ci/dispatch", () => {
     expect(await fetched(jobSeal, [B])).toMatchObject(borrowed);
     // Beside its base, for a paths filter.
     expect(await fetched(jobSeal, [B, A])).toMatchObject(borrowed);
-    // Never another commit of the fork's by its name, beside its own or alone.
+    // Never another commit of the fork's by its name, beside its own or alone: the engine judges an
+    // id nobody pushed here (reads by id) against this repository's own packs, never the fork's.
     const other = "e".repeat(40);
-    expect(await fetched(jobSeal, [B, other])).toMatchObject(own);
-    expect(await fetched(jobSeal, [other])).toMatchObject(own);
+    const judged = { engine: { scope: { keys: [OWN_PACK] } } };
+    expect(await fetched(jobSeal, [B, other])).toMatchObject(judged);
+    expect(await fetched(jobSeal, [other])).toMatchObject(judged);
 
     // Anyone else reads this repository's own packs, the owner too.
     expect(await fetched(await personSeal(), [B])).toMatchObject(own);

@@ -2027,6 +2027,39 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
         state: "active",
       } satisfies Reach.Member,
     };
+  // The org's audit log: one repository made by mona, and more before it.
+  if (
+    s.method === "GET" &&
+    (s.path === "/audit" || s.path.startsWith("/audit?"))
+  )
+    return {
+      status: 200,
+      body: {
+        entries: [
+          {
+            seq: 9,
+            origin: "r501",
+            entry: {
+              v: 1,
+              act: "act-1",
+              at: 1_700_000_000_000,
+              by: { kind: "user", id: 101, owner: null, chain: [] },
+              admin: false,
+              through: { kind: "signed-in", id: null, session: null },
+              from: { act: null, why: "repository-made" },
+              what: "role",
+              who: { kind: "account", id: 101 },
+              on: { kind: "repository", id: 501 },
+              before: null,
+              after: { role: "admin" },
+            },
+            names: [{ id: 101, name: "mona" }],
+            repository: "pin",
+          },
+        ],
+        next: 9,
+      },
+    };
   if (s.method === "GET" && s.path.startsWith("/reach/teams?"))
     return {
       status: 200,
@@ -2235,9 +2268,7 @@ async function fakeTenant(
       text: "Moving the carriers",
       issue: { repoId: 501, repo: "acceptance/pin", number: 7 },
       assuming: ["One server runs it; I haven't checked."],
-      answered: [
-        { n: 1, at: Date.UTC(2026, 11, 3), path: "decisions/one-server.md" },
-      ],
+      answered: [{ n: 1, at: Date.UTC(2026, 11, 3) }],
       removed: null,
       sessionNow: {
         moment: "waiting",
@@ -2655,7 +2686,6 @@ const RECORD_SUMMARY: RecordPage.Summary = {
   branchesTotal: 2,
   branchesTruncated: true,
   activity: [{ ...RECORD_COMMIT, branch: "refs/heads/main", project: "" }],
-  forYou: [],
   project: null,
   projects: [],
   projectsTotal: 0,
@@ -2674,6 +2704,8 @@ const CHECKED: Omit<Extract<CheckState, { objects: number }>, "id"> = {
   missing_total: 1,
   complete: true,
   missing: [{ id: "9".repeat(40), root: "1".repeat(40), is_root: false }],
+  set_apart_total: 0,
+  set_apart: [],
 };
 
 /** Reclaim's state as repo's GET /packs/reclaim answers it (Packs.ReclaimState). */
@@ -2844,6 +2876,9 @@ async function fakeRepo(
   // An administrator's read of reclaim's state: what repo's route answers.
   if (s.method === "GET" && s.path === "/packs/reclaim")
     return { status: 200, body: RECLAIM_STATE };
+  // An administrator's ask for reclaim's next scan: its state as it then stands.
+  if (s.method === "POST" && s.path === "/packs/reclaim")
+    return { status: 202, body: RECLAIM_STATE };
   // An administrator's connectivity check: started, then read by id (`done` has ended).
   if (s.method === "POST" && s.path === "/packs/check")
     return {
@@ -3718,6 +3753,7 @@ function fakePulls(s: Sent): Answer | undefined {
         oid: "f".repeat(40),
         method: "squash",
         merged: true,
+        bypass: null,
       } satisfies Merge.Done,
     };
   if (s.method === "GET" && /^\/pulls\/\d+\/reviews(\?|$)/.test(path))

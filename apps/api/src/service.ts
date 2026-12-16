@@ -247,7 +247,11 @@ async function routeAdmin(routing: ApiRouting): Promise<Response> {
     repo !== undefined &&
     kept === "reclaim"
   )
-    return get ? await AdminRepos.getReclaimState(call, repo) : notAllowed();
+    return get
+      ? await AdminRepos.getReclaimState(call, repo)
+      : routing.request.method === "POST"
+        ? await AdminRepos.postReclaim(call, repo)
+        : notAllowed();
   if (
     s.length === 3 &&
     area === "repos" &&
@@ -832,6 +836,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
         : await get(() => RestOps.getOrgRepos(call, b));
     if (s.length === 3 && c === "members")
       return await get(() => RestOps.getOrgMembers(call, b));
+    if (s.length === 3 && c === "audit-log")
+      return await get(() => OrgPeopleOps.getAuditLog(call, b));
     if (s.length === 3 && c === "teams")
       return method === "POST"
         ? await OrgV3Ops.postTeam(call, b)

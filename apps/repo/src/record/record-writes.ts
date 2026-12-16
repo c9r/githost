@@ -462,12 +462,8 @@ async function comment(
     RecordText.commentPath(input.issue, caller.login, at, n),
   );
   const text = RecordText.commentText(input.body);
-  // A `now` stands from one who can write here (issues-reach.ts), and not from one githost commits for.
-  const reach = IssuesReach.judgeReach(
-    input.mentions,
-    input.reach,
-    answer.behalf !== true,
-  );
+  // Asked to look now by one who can write here (issues-reach.ts), and not by one githost commits for.
+  const reach = IssuesReach.judgeReach(input.mentions, answer.behalf !== true);
   const message =
     `Comment on ${issue.title}` + (await trailers(context, reach));
   const committed = await commit(

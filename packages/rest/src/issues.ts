@@ -23,13 +23,7 @@ import * as IssuesClient from "@githost/repo/issues-client";
 import type * as Issues from "@githost/repo/issues";
 import type { Deps } from "./deps.ts";
 import { count, flag, invalid, oneOf, text, texts, type Body } from "./body.ts";
-import {
-  namesOf,
-  notFound,
-  reachAsked,
-  repoAndMentions,
-  writeNames,
-} from "./names.ts";
+import { namesOf, notFound, repoAndMentions, writeNames } from "./names.ts";
 import {
   cursorOf,
   idKeyOf,
@@ -236,8 +230,7 @@ export async function editIssue(
 }
 
 /**
- * `POST /repos/:owner/:repo/issues/:number/comments {body, reach?}`; `reach` is ours: how each agent
- * it mentions hears it. 3 calls.
+ * `POST /repos/:owner/:repo/issues/:number/comments {body}`. 3 calls.
  */
 export async function createComment(
   deps: Deps,
@@ -248,11 +241,10 @@ export async function createComment(
 ) {
   const body = text(b, "body");
   if (body === undefined || body === "") throw invalid("body is required");
-  const reach = reachAsked(b["reach"]);
   const { repo, mentionsIn } = await repoAndMentions(deps, owner, name, [body]);
   const comment = await IssuesClient.commentOn(collab(deps), repo.id, number, {
     body,
-    ...mentionsIn(body, reach),
+    ...mentionsIn(body),
   });
   return commentShape(await shaping(deps, repo, commentIds(comment)), comment);
 }
@@ -979,6 +971,10 @@ function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
       ? { reason: d.code, detail: d.detail }
       : {}),
     ...(d.event === "auto_merge_refused" ? { reason: d.reason } : {}),
+    // Ours: a merge past its base's rule, what it skipped and the required checks that hadn't passed.
+    ...(d.event === "merged" && d.bypass !== undefined
+      ? { bypass: d.bypass }
+      : {}),
   };
 }
 

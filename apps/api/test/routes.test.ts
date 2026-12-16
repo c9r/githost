@@ -80,13 +80,7 @@ const SAID = {
   text: "Moving the carriers",
   issue: { repository_id: 501, repo: "acceptance/pin", number: 7 },
   assuming: ["One server runs it; I haven't checked."],
-  answered: [
-    {
-      n: 1,
-      at: "2026-12-03T00:00:00.000Z",
-      decision: "decisions/one-server.md",
-    },
-  ],
+  answered: [{ n: 1, at: "2026-12-03T00:00:00.000Z" }],
   // Its session waits on a usage limit, until an hour later.
   session_now: {
     moment: "waiting",
@@ -1603,6 +1597,12 @@ const ORG_PEOPLE_CASES: readonly Case[] = (
       "/api/admin/orgs/:org/members/:login",
       "/api/admin/orgs/acceptance/members/mona",
       { role: "member" },
+    ],
+    [
+      "GET",
+      "/api/v3/orgs/:org/audit-log",
+      "/api/v3/orgs/acceptance/audit-log?what=role&why=repository-made",
+      undefined,
     ],
     [
       "PUT",
@@ -3876,6 +3876,7 @@ describe("each route's subrequest bound", () => {
       ),
     ).toEqual({
       "/api/v3": 3,
+      "/api/v3/orgs/:org/audit-log": 3 + OrgPeople.ROUTE_CALLS.auditLog,
       "/api/v3/user": 3 + Users.BOUNDS.getViewer,
       "/api/v3/user/plan": 3 + Plans.BOUNDS.viewerPlan,
       "/api/v3/users/:username": 3 + Users.BOUNDS.getUser,

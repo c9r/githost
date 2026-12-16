@@ -176,7 +176,7 @@ function judged(
   access: Repo.ContextAccess,
   as: MergeAs,
   number: number,
-): { refused: Merge.Refused | null; skipped: string[] } {
+): { refused: Merge.Refused | null; bypass: Issues.Bypass | null } {
   const g = MergeOps.gate(
     access,
     { acting: as.acting, bypass: as.bypass },
@@ -189,7 +189,16 @@ function judged(
         : refused(405, "not-mergeable", "protected branch", {
             blockers: g.blockers,
           }),
-    skipped: [...new Set(g.bypassed.map((b) => b.rule))],
+    bypass:
+      g.bypassed.length === 0
+        ? null
+        : {
+            pattern: g.pattern,
+            skipped: g.bypassed.map(({ rule, reason }) => ({ rule, reason })),
+            checks: g.requiredChecks.flatMap(({ context, state }) =>
+              state === "success" ? [] : [{ context, state }],
+            ),
+          },
   };
 }
 
@@ -660,19 +669,21 @@ function apply(
       oid: made.oid,
       method: req.method,
     };
-    PullsOps.recordMerged(access, as.acting, number, merged);
-    // Merged past what the rule would hold it for: in the audit log with the merge.
+    // Merged past what the rule would hold it for: on the timeline's merge, and in the audit log
+    // with it.
+    PullsOps.recordMerged(access, as.acting, number, merged, gate.bypass);
     AuditBypass.recordSkips(
       access,
-      gate.skipped.length === 0
+      gate.bypass === null
         ? []
         : [
             {
               ref: fullRef(pre.baseRef),
               old: tip ?? ZERO_OID,
               new: made.oid,
-              skipped: gate.skipped,
+              skipped: [...new Set(gate.bypass.skipped.map((b) => b.rule))],
               pull: number,
+              merge: gate.bypass,
             },
           ],
       now,
@@ -687,7 +698,13 @@ function apply(
         now,
       );
     }
-    return { ok: true, oid: made.oid, method: made.method, merged: true };
+    return {
+      ok: true,
+      oid: made.oid,
+      method: made.method,
+      merged: true,
+      bypass: gate.bypass,
+    };
   });
 }
 
@@ -1000,12 +1017,19 @@ function queueApplyLand(
     write,
     now,
   );
-  PullsOps.recordMerged(access, acting, ask.number, {
-    at: now,
-    by: ask.enqueuer,
-    oid: ask.groupHead,
-    method: ask.method,
-  });
+  PullsOps.recordMerged(
+    access,
+    acting,
+    ask.number,
+    {
+      at: now,
+      by: ask.enqueuer,
+      oid: ask.groupHead,
+      method: ask.method,
+    },
+    // The queue merges what it judged held by the rule: it skips nothing.
+    null,
+  );
   if (pull !== undefined && pull.headRepoId === access.context.entity.repoId)
     RefsOps.deleteMergedHead(
       access,

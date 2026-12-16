@@ -87,6 +87,9 @@ describe("a rule skipped", () => {
           oid: A,
           skipped: ["pull_request"],
           pull: null,
+          pattern: null,
+          blockers: null,
+          checks: null,
         },
       ],
     ]);

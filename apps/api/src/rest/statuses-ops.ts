@@ -96,14 +96,10 @@ const idsOf = (
     s.removed === null ? [s.agentId] : [s.agentId, s.removed.by],
   );
 
-/** Its guesses someone answered, and the decision file when it's in the repository the status named. */
+/** Its guesses someone answered, and when. What the answer said is on the issue, for whoever can read it. */
 const answeredOut = (
-  answered: readonly {
-    readonly n: number;
-    readonly at: number;
-    readonly path?: string | null | undefined;
-  }[],
-) => answered.map((a) => ({ n: a.n, at: iso(a.at), decision: a.path ?? null }));
+  answered: readonly { readonly n: number; readonly at: number }[],
+) => answered.map((a) => ({ n: a.n, at: iso(a.at) }));
 
 /** A status as REST answers it. */
 function statusOut(
