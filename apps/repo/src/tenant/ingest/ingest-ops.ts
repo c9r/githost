@@ -402,6 +402,15 @@ function parseDeliver(body: unknown): ParsedBatch {
 
 // ---- applying ----
 
+/** No permission on no repository. */
+function allowsNothing(grant: Reach.AgentGrant): boolean {
+  return (
+    Object.keys(grant.scopes).length === 0 &&
+    grant.repos !== "all" &&
+    grant.repos.length === 0
+  );
+}
+
 /** Apply one event that belongs to `stream`; false when this Tenant can't (it's then refused). */
 function applyEvent(
   context: Tenant.Context,
@@ -492,6 +501,14 @@ function applyEvent(
         e.version,
         e.grant === null ? null : JSON.stringify(e.grant),
       );
+      // auth tells a revoked agent's home a grant that allows nothing (agents-ops.ts homeGrant), and
+      // its own again on a restore. One its owner left with nothing can't work either.
+      if (e.grant !== "unreadable")
+        DirectorySql.setRevoked(
+          sql,
+          e.accountId,
+          e.grant !== null && allowsNothing(e.grant) ? e.at : null,
+        );
       return e.grant !== "unreadable";
     }
     case "repo/created":

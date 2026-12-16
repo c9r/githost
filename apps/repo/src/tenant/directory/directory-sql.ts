@@ -10,6 +10,7 @@ import migration0006 from "../../../migrations/directory/0006-chains.sql";
 import migration0007 from "../../../migrations/directory/0007-creator.sql";
 import migration0008 from "../../../migrations/directory/0008-retired.sql";
 import migration0009 from "../../../migrations/directory/0009-said.sql";
+import migration0010 from "../../../migrations/directory/0010-revoked.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as ReachSql from "../reach/reach-sql.ts";
 import type * as Directory from "./directory.ts";
@@ -24,6 +25,7 @@ const directoryMigrations: readonly Migration[] = [
   { aspect: "directory", version: 7, name: "creator", sql: migration0007 },
   { aspect: "directory", version: 8, name: "retired", sql: migration0008 },
   { aspect: "directory", version: 9, name: "said", sql: migration0009 },
+  { aspect: "directory", version: 10, name: "revoked", sql: migration0010 },
 ];
 
 /** A repository as stored: the entry without its owner's login, which accounts or the reader resolves. */
@@ -314,6 +316,20 @@ function retireAccount(sql: SqlStorage, accountId: number, at: number): void {
   );
 }
 
+/** The agent was revoked at `at` (the first time stands), or, with null, works again. */
+function setRevoked(
+  sql: SqlStorage,
+  accountId: number,
+  at: number | null,
+): void {
+  sql.exec(
+    "UPDATE accounts SET revoked_at = ? WHERE account_id = ? AND (revoked_at IS NULL) = ?",
+    at,
+    accountId,
+    at === null ? 0 : 1,
+  );
+}
+
 /** An agent's chain from auth's tree (null: none, or unreadable), as account/chain carries it. */
 function setChain(
   sql: SqlStorage,
@@ -434,29 +450,29 @@ function selectAgentsOf(
 }
 
 /**
- * An owner's agents that haven't retired, whoever spoke last first and then those that haven't, past
+ * An owner's agents at work (not retired or revoked), whoever spoke last first and then those that haven't, past
  * one: accounts_working's range, read backwards, named because
- * SQLite would take accounts_owner's, which holds the retired too.
+ * SQLite would take accounts_owner's, which holds the others too.
  */
 const AGENTS_OF =
   "SELECT account_id AS id, said_seq AS said FROM accounts INDEXED BY accounts_working " +
-  "WHERE kind = 'Bot' AND retired_at IS NULL " +
+  "WHERE kind = 'Bot' AND retired_at IS NULL AND revoked_at IS NULL " +
   "AND owner_id = ? AND (said_seq, account_id) < (?, ?) " +
   "ORDER BY said_seq DESC, account_id DESC LIMIT ?";
 /**
- * The agents one account made (the first link of an agent's chain) that haven't retired, in the same
+ * The agents one account made (the first link of an agent's chain) that are at work, in the same
  * order: accounts_creator's range. `+owner_id` keeps SQLite off the indexes on the owner, whose ranges
  * are every agent the owner has.
  */
 const AGENTS_MADE_BY =
-  "SELECT account_id AS id, said_seq AS said FROM accounts WHERE chain IS NOT NULL AND retired_at IS NULL " +
+  "SELECT account_id AS id, said_seq AS said FROM accounts WHERE chain IS NOT NULL AND retired_at IS NULL AND revoked_at IS NULL " +
   "AND json_extract(chain, '$[0]') = ? AND kind = 'Bot' AND +owner_id = ? " +
   "AND (said_seq, account_id) < (?, ?) ORDER BY said_seq DESC, account_id DESC LIMIT ?";
 
 /** An agent's place in those lists: the newest thing it said (status.seq, 0 for nothing), and its id. */
 type AgentPlace = { readonly said: number; readonly id: number };
 
-/** The agents `ownerId` has here, or those `creatorId` made, past `after`: none retired. */
+/** The agents `ownerId` has here, or those `creatorId` made, past `after`: none retired or revoked. */
 function selectAgentIds(
   sql: SqlStorage,
   ownerId: number,
@@ -499,6 +515,7 @@ export {
   AGENTS_MADE_BY,
   AGENTS_OF,
   retireAccount,
+  setRevoked,
   selectRepoFull,
   setChain,
   selectChain,
