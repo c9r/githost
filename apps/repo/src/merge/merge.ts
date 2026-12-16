@@ -122,6 +122,11 @@ interface Gate {
   readonly checked: boolean;
   /** The head and base tip the gate judged: MergePath merges only if neither moved. */
   readonly head: Repo.Oid;
+  /**
+   * The commit approvals and checks are of, where the head is issues and comments after it: `since`
+   * of them, which changed no code. Null when the head is that commit.
+   */
+  readonly code: { readonly oid: Repo.Oid; readonly since: number } | null;
   readonly tip: Repo.Oid | null;
   /** Blockers `who` may skip (bypass), shown and not enforced. */
   readonly bypassed: readonly Blocker[];

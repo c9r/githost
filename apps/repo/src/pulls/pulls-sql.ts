@@ -20,6 +20,7 @@ import migration0007 from "../../migrations/pulls/0007-thread-count.sql";
 import migration0008 from "../../migrations/pulls/0008-proposals.sql";
 import migration0009 from "../../migrations/pulls/0009-review-comments-review.sql";
 import migration0010 from "../../migrations/pulls/0010-counts-unknown.sql";
+import migration0011 from "../../migrations/pulls/0011-code-oid.sql";
 import * as IssuesReach from "../issues/issues-reach.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
@@ -44,6 +45,7 @@ const pullsMigrations: readonly Migration[] = [
     sql: migration0009,
   },
   { aspect: "pulls", version: 10, name: "counts-unknown", sql: migration0010 },
+  { aspect: "pulls", version: 11, name: "code-oid", sql: migration0011 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -342,12 +344,13 @@ type PullInsert = {
 function insertPull(sql: SqlStorage, pull: PullInsert): void {
   sql
     .exec(
-      "INSERT INTO pulls (number, head_ref, head_oid, head_repo_id, base_ref, base_oid, draft, " +
+      "INSERT INTO pulls (number, head_ref, head_oid, code_oid, head_repo_id, base_ref, base_oid, draft, " +
         "maintainer_can_modify, waiting_on, act, topic) " +
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING number",
       pull.number,
       pull.head.ref,
       pull.head.oid,
+      ProvenanceSql.codeOf(sql, pull.head.oid),
       pull.head.repoId,
       pull.base.ref,
       pull.base.oid,
@@ -412,8 +415,8 @@ function updatePull(sql: SqlStorage, update: PullUpdate): void {
   const columns: string[] = [];
   const values: (string | number | null)[] = [];
   if (update.headOid !== undefined) {
-    columns.push("head_oid = ?");
-    values.push(update.headOid);
+    columns.push("head_oid = ?", "code_oid = ?");
+    values.push(update.headOid, ProvenanceSql.codeOf(sql, update.headOid));
   }
   if (update.headGoneAt !== undefined) {
     columns.push("head_gone_at = ?");
@@ -497,6 +500,19 @@ function updatePull(sql: SqlStorage, update: PullUpdate): void {
       update.number,
     )
     .toArray();
+}
+
+/**
+ * The head follows a commit that stands for the same code (Refs.Write.standsFor): no new revision, so
+ * what was decided at this one stands. Its size and mergeability are the new head's to compute.
+ */
+function followHead(sql: SqlStorage, number: number, head: Repo.Oid): void {
+  sql.exec(
+    "UPDATE pulls SET head_oid = ?, commits = NULL, additions = NULL, deletions = NULL, " +
+      "changed_files = NULL, version = version + 1 WHERE number = ?",
+    head,
+    number,
+  );
 }
 
 function selectPullRow(sql: SqlStorage, number: number): PullRow | undefined {
@@ -2180,7 +2196,7 @@ const ROOTS: readonly string[] = [
   "SELECT rowid AS k, merged_oid AS oid FROM pulls WHERE merged_oid IS NOT NULL",
 ];
 
-/** The open pulls whose head is at `oid`, by number, at most `limit` (the pulls_head_oid index). */
+/** The open pulls whose head has `oid`'s code, by number, at most `limit` (the pulls_code_oid index). */
 function selectOpenAtHead(
   sql: SqlStorage,
   oid: Repo.Oid,
@@ -2189,8 +2205,8 @@ function selectOpenAtHead(
   return sql
     .exec<{ number: number }>(
       "SELECT p.number FROM pulls p JOIN issues i ON i.number = p.number " +
-        "WHERE p.head_oid = ? AND p.merged_at IS NULL AND i.state = 'open' ORDER BY p.number LIMIT ?",
-      oid,
+        "WHERE p.code_oid = ? AND p.merged_at IS NULL AND i.state = 'open' ORDER BY p.number LIMIT ?",
+      ProvenanceSql.codeOf(sql, oid),
       limit,
     )
     .toArray()
@@ -2212,6 +2228,7 @@ export {
   VERSIONS_TABLE,
   nextId,
   insertPull as insert,
+  followHead,
   selectOpenProposal,
   selectAct,
   updatePull as update,

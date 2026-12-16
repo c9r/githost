@@ -5,6 +5,7 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/merge/0001-merge.sql";
 import migration0002 from "../../migrations/merge/0002-auto-merge-decision.sql";
+import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Pulls from "../pulls/pulls.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Merge from "./merge.ts";
@@ -284,8 +285,8 @@ function selectAutoMergeAtHead(
     .exec<{ number: number }>(
       "SELECT a.number FROM auto_merge a JOIN pulls p ON p.number = a.number " +
         "JOIN issues i ON i.number = a.number " +
-        "WHERE p.head_oid = ? AND p.merged_at IS NULL AND i.state = 'open' ORDER BY a.number LIMIT ?",
-      oid,
+        "WHERE p.code_oid = ? AND p.merged_at IS NULL AND i.state = 'open' ORDER BY a.number LIMIT ?",
+      ProvenanceSql.codeOf(sql, oid),
       limit,
     )
     .toArray()

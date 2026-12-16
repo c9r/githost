@@ -3085,6 +3085,22 @@ describe("record: issue files by number", () => {
         as: "issue",
         act: { role: "read" },
       });
+      // It stands for the code under the owner's issue and this comment, so checks there hold here;
+      // the owner's, who could push it, is marked the same and names no role.
+      const opened = ProvenanceSql.selectCommitPushes(sql, [made.commit]).get(
+        made.commit,
+      );
+      expect(opened).toMatchObject({ as: "issue", role: null });
+      const under = ProvenanceSql.standsFor(sql, made.commit);
+      expect(under?.since).toBe(1);
+      expect(ProvenanceSql.standsFor(sql, row?.added_sha ?? "")).toEqual({
+        oid: under?.oid,
+        since: 2,
+      });
+      // Markdown anywhere else, or anything but Markdown beside an issue, is code's.
+      for (const p of ["README.md", "issues/views.yaml", "docs/issues/a.md"])
+        expect(RecordOps.changesNoCode(sql, [path, p])).toBe(false);
+      expect(RecordOps.changesNoCode(sql, [path])).toBe(true);
       await keep(fake, path, RecordText.commentText(forged));
 
       // Her own comment is hers to change, and nobody else's is; a triager's role doesn't change hers.

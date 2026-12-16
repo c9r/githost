@@ -28,6 +28,7 @@ import {
   acting,
   eventTypes,
   queued,
+  PERSON,
   thrown,
   withAct,
   withCollab,
@@ -36,6 +37,8 @@ import {
 const A = "a".repeat(40);
 const G1 = "1".repeat(40);
 const G2 = "2".repeat(40);
+const M1 = "8".repeat(40);
+const M2 = "9".repeat(40);
 
 const config: Protection.QueueConfig = {
   timeout: 60,
@@ -842,6 +845,46 @@ describe("merge queue: what moves under it", () => {
       code: "QUEUE_CLEARED",
       detail: "main was deleted",
     });
+  });
+
+  it("a comment on a queued pull's branch keeps its place: its group is built again on the new head", async () => {
+    const out = await withCollab(async (access) => {
+      world(access);
+      protect(access, config);
+      const a = open(access, "a", G1);
+      const b = open(access, "b", G2);
+      const calls: FakeCalls = { groups: [], lands: [], refs: [] };
+      const path = fakePath([{ ok: true, oid: M1 }], LANDS, calls);
+      MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
+      MergeQueueOps.enqueue(access, path, owner, b, {}, T0);
+      await drain(access, path, 1);
+      const said = "5".repeat(40);
+      MergeQueueOps.pushedHead(
+        access,
+        path,
+        acting(PERSON, "read"),
+        { branch: "a", before: G1, after: said, forced: false, quiet: true },
+        T0 + 1,
+      );
+      await drain(access, fakePath([{ ok: true, oid: M2 }], LANDS, calls), 1);
+      return {
+        a,
+        b,
+        said,
+        entries: MergeQueueSql.selectBase(access.context.sql, "main").map(
+          (e) => [e.number, e.head],
+        ),
+        groups: calls.groups.map((g) => [g.number, g.head]),
+      };
+    });
+    expect(out.entries).toEqual([
+      [out.a, out.said],
+      [out.b, G2],
+    ]);
+    expect(out.groups).toEqual([
+      [out.a, G1],
+      [out.a, out.said],
+    ]);
   });
 
   it("only the tick due now runs: a superseded one is a no-op", async () => {

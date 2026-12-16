@@ -35,6 +35,8 @@ interface GateVerdicts {
 }
 
 interface GateInput extends GateVerdicts {
+  /** The commit the head stands for (Merge.Gate.code); absent, itself. */
+  readonly code?: Merge.Gate["code"] | undefined;
   readonly number: number;
   /** The rule's pattern and rule for the base, or null when it's unprotected. */
   readonly protection: {
@@ -435,6 +437,7 @@ function evaluate(input: GateInput): Merge.Gate {
     strict: checks?.strict === true,
     checked,
     head: pull.head,
+    code: input.code ?? null,
     tip: input.tip,
     bypassed,
     blockers: remaining,

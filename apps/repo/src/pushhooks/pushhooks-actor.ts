@@ -115,8 +115,9 @@ function refMoved(
   now: number,
 ): void {
   // Nothing a hook does sets off a `pushed` hook: no loops.
-  // Nor does an issue or a comment githost wrote, which is an issue event and not a push.
-  if (write.hook !== undefined || write.as !== undefined) return;
+  // Nor does an issue or a comment githost wrote for someone who can't push. One by someone who can
+  // still does, until issue files have events of their own for a hook to ask for.
+  if (write.hook !== undefined || write.role !== undefined) return;
   // Nor does saved work (refs.ts isEnded): it starts nothing.
   if (isEnded(c.name)) return;
   const { sql } = access.context;

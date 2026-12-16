@@ -100,6 +100,12 @@ interface RefCounts {
   readonly tags: number;
 }
 
+/** The code commit under one or more issue commits, and how many of those there are. */
+interface StandsFor {
+  readonly oid: string;
+  readonly since: number;
+}
+
 /** Who moves the refs and why: recorded on each command's ref_log row. */
 interface RefWrite {
   readonly by: Repo.Actor | null;
@@ -120,6 +126,10 @@ interface RefWrite {
   /**
    * What githost wrote, where it isn't a push: an issue or a comment. `push` hooks judge it as any
   readonly as?: "issue" | undefined;
+   * The commit this one stands for, where an issue route made it and checked that every path it writes
+   * is an issue's or a question's Markdown: it changes no code, so checks and approvals there hold
+   * here, and the pulls it heads move quietly. Never set for a pushed commit, whatever it changes.
+  readonly standsFor?: StandsFor | undefined;
    */
 }
 
@@ -276,6 +286,7 @@ export type {
   RefResult as Result,
   RefLogQuery as LogQuery,
   RefWrite as Write,
+  StandsFor,
   RefListQuery as ListQuery,
   RefCounts as Counts,
   Branch,

@@ -30,6 +30,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { recorded } from "../repo/acting.ts";
 import { matchesAny } from "../repo/patterns.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as Pulls from "./pulls.ts";
 import * as PullsChecks from "./pulls-checks.ts";
 import * as PullsSql from "./pulls-sql.ts";
@@ -775,6 +776,21 @@ function moveHead(
 }
 
 /**
+ * The head gained a commit that changes no code (Refs.Write.standsFor): the pull follows it at the
+ * same revision, so its reviews and its decision stand. No event: the issue's own says what happened.
+ */
+function followHead(
+  access: Repo.ContextAccess,
+  number: number,
+  head: Repo.Oid,
+  now: number,
+): void {
+  PullsSql.followHead(access.context.sql, number, head);
+  if (!refreshWaiting(access, number))
+    ReplicationOps.recordReview(access.context, number, now);
+}
+
+/**
  * The engine's facts for a head: stored only while that's still the head. No pull event records
  * them, so when they change what the Tenant's review lists show (mergeability, the size, whose
  * move it is: a conflict waits on the author), its entry is sent here, as checksChanged sends one.
@@ -1267,10 +1283,9 @@ function settleReview(
     body,
     // A review of an older head counts at that head's revision, so it never decides the current one
     // (0 for a head no revision recorded).
-    revision:
-      commitOid === row.headOid
-        ? row.revision
-        : (PullsSql.selectRevisionOf(sql, row.number, commitOid) ?? 0),
+    revision: ProvenanceSql.sameCode(sql, commitOid, row.headOid)
+      ? row.revision
+      : (PullsSql.selectRevisionOf(sql, row.number, commitOid) ?? 0),
     commitOid,
     teams,
     act: acting.act,
@@ -1809,7 +1824,7 @@ function commentOnLine(
     if (
       comment.inReplyTo === undefined &&
       comment.commitOid !== undefined &&
-      comment.commitOid !== row.headOid
+      !ProvenanceSql.sameCode(context.sql, comment.commitOid, row.headOid)
     )
       conflict(
         "the head has moved since this diff was read: reload it and comment on the new head",
@@ -2693,6 +2708,7 @@ export {
   editPull,
   mayJudge,
   moveHead,
+  followHead,
   recordFacts,
   turnAt,
   markHeadGone,

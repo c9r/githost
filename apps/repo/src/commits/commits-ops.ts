@@ -438,6 +438,10 @@ async function commitFiles(
             },
           };
         }
+        const under =
+          req.noCode === true && tip !== null
+            ? (ProvenanceSql.standsFor(sql, tip) ?? { oid: tip, since: 0 })
+            : undefined;
         const write: Refs.Write = {
           by: actor,
           kind: actor.ownerId === null ? "user" : "agent",
@@ -451,6 +455,9 @@ async function commitFiles(
           ...(req.hook === undefined ? {} : { hook: req.hook }),
           ...(req.as === undefined ? {} : { as: req.as }),
           ...(req.role === undefined ? {} : { role: req.role }),
+          ...(under === undefined
+            ? {}
+            : { standsFor: { oid: under.oid, since: under.since + 1 } }),
         };
         const [result] = RefsOps.apply(
           access,

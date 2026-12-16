@@ -12,12 +12,18 @@ import type {
   Granted,
 } from "@githost/engine/contract";
 import { describe, expect, it } from "vitest";
+import * as CiOps from "../src/ci/ci-ops.ts";
+import * as CiSql from "../src/ci/ci-sql.ts";
+import * as MergeOps from "../src/merge/merge-ops.ts";
+import * as MergeSql from "../src/merge/merge-sql.ts";
+import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
 import * as ProtectionSql from "../src/protection/protection-sql.ts";
 import * as Protection from "../src/protection/protection.ts";
 import * as PullsActor from "../src/pulls/pulls-actor.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
+import * as RefsSql from "../src/refs/refs-sql.ts";
 import type * as Refs from "../src/refs/refs.ts";
 import { ZERO_OID } from "../src/refs/refs.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
@@ -38,6 +44,7 @@ const A = "a".repeat(40);
 const H1 = "1".repeat(40);
 const H2 = "2".repeat(40);
 const H3 = "3".repeat(40);
+const H4 = "4".repeat(40);
 
 const push: Refs.Write = {
   act: actOf(AGENT, OWNER),
@@ -126,6 +133,40 @@ function move(
       true,
     );
     expect(r?.ok).toBe(true);
+  });
+}
+
+/** PERSON comments on an issue on `topic`: what CommitsOps does with a commit its route checked. */
+function say(
+  access: Repo.ContextAccess,
+  old: string,
+  next: string,
+  now: number,
+): void {
+  const { sql } = access.context;
+  access.context.storage.transactionSync(() => {
+    const under = ProvenanceSql.standsFor(sql, old) ?? { oid: old, since: 0 };
+    const write: Refs.Write = {
+      ...push,
+      act: actOf(PERSON),
+      as: "issue",
+      standsFor: { oid: under.oid, since: under.since + 1 },
+    };
+    const [r] = RefsOps.apply(
+      access,
+      [{ name: "refs/heads/topic", old, new: next, forced: false }],
+      write,
+      now,
+      true,
+    );
+    expect(r?.ok).toBe(true);
+    ProvenanceSql.recordCommits(
+      sql,
+      [next],
+      write,
+      RefsSql.lastLogSeq(sql),
+      now,
+    );
   });
 }
 
@@ -358,5 +399,99 @@ describe("a push to a pull's head", () => {
     expect(out.tries).toEqual([0, 1, 2, 3, 4]);
     expect(out.left).toBe(0);
     expect(out.current).toEqual([]);
+  });
+
+  it("a comment on the branch moves the head and nothing else: revision, approval, checks and auto-merge stay, until code is pushed", async () => {
+    const out = await withCollab(async (access) => {
+      const { sql } = access.context;
+      const n = world(access);
+      ProtectionSql.put(
+        sql,
+        "main",
+        {
+          ...Protection.MIGRATED,
+          reviews: {
+            count: 1,
+            dismissStale: true,
+            lastPush: true,
+            codeOwners: false,
+          },
+          checks: { strict: false, contexts: ["ci/test"], runner: [] },
+          mergeQueue: null,
+        },
+        OWNER,
+        T0,
+      );
+      const post = (oid: string, state: "success" | "pending", at: number) =>
+        CiOps.createStatus(
+          access,
+          acting(AGENT, "write", OWNER),
+          oid,
+          { state, context: "ci/test" },
+          at,
+        );
+      const look = () => {
+        const row = PullsSql.selectRow(sql, n);
+        const gate = MergeOps.gate(access, { acting: null, bypass: false }, n);
+        return {
+          head: row?.headOid,
+          revision: row?.revision,
+          code: gate.code,
+          approvals: gate.approvals,
+          check: gate.requiredChecks[0]?.state,
+          state: CiSql.commitStates(sql, [row?.headOid ?? ""])[0]?.state,
+          auto: MergeSql.selectAutoMerge(sql, n) !== null,
+        };
+      };
+      post(H1, "pending", T0 + 1);
+      MergeOps.enableAutoMerge(
+        access,
+        acting(AGENT, "write", OWNER),
+        n,
+        { method: "merge" },
+        T0 + 1,
+      );
+      say(access, H1, H2, T0 + 2);
+      // Reviewed on the page as it was before the comment: the code is the code they read.
+      PullsOps.submitReview(
+        access,
+        acting(PERSON, "write"),
+        n,
+        { event: "APPROVE", body: "", commitOid: H1 },
+        T0 + 3,
+      );
+      say(access, H2, H3, T0 + 4);
+      const before = look();
+      // CI reports where the code is, and the pull whose head is two comments on hears of it.
+      sql.exec("DELETE FROM actor_queue WHERE type = 'merge/auto'");
+      MergeSql.clearAttempt(sql, n);
+      post(H1, "success", T0 + 5);
+      const tried = sql
+        .exec<{ n: number }>(
+          "SELECT COUNT(*) AS n FROM actor_queue WHERE type = 'merge/auto'",
+        )
+        .one().n;
+      const passed = look();
+      move(access, H3, H4, false, T0 + 6);
+      return { before, tried, passed, pushed: look() };
+    });
+    const same = {
+      head: H3,
+      revision: 1,
+      code: { oid: H1, since: 2 },
+      approvals: [PERSON],
+      auto: true,
+    };
+    expect(out.before).toEqual({ ...same, check: "pending", state: "pending" });
+    expect(out.tried).toBe(1);
+    expect(out.passed).toEqual({ ...same, check: "success", state: "success" });
+    expect(out.pushed).toMatchObject({
+      head: H4,
+      revision: 2,
+      code: null,
+      approvals: [],
+      check: "pending",
+      state: null,
+    });
   });
 });
