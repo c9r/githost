@@ -579,9 +579,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/claude-key",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "{key}: the Claude API key the account's agents run on in githost's containers, kept sealed to the engine and answered to nobody: the person itself, or an org owner (whichMembers).",
+      "{key}: the Claude API key the account's agents run on in githost's containers, checked with Anthropic first (GET /v1/models, 1; 422 key-refused, 503 anthropic-away), kept sealed to the engine and answered to nobody: the person itself, or an org owner (whichMembers, 1).",
   },
   {
     aspect: "claude",
@@ -774,9 +774,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     path: "/session/usage",
     whileStopped: true,
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 1,
+    subrequests: 6,
     summary:
-      "The agent itself reports its turns' usage on a session, its own or, late, one of its sessions that has ended: each turn once (a retry counts once), priced, and spent from its budget. The turn that spends the budget tells its creator's Inbox (1), once. A report that records turns marks the owner's list to hear it (session/listed, from the agent's queue afterwards).",
+      "The agent itself reports its turns' usage on a session, its own or, late, one of its sessions that has ended: each turn once (a retry counts once), priced, and written to the budget it spends from: its own, or one above it (POST /budget/below/spend, 1, and 1 for each it's passed on to), 503 when that can't be reached, so the same report is sent again. Answers how that budget stands. Who hears that it's spent or running low hears it from the budget's queue. What an agent in githost's own container used is counted at its door instead (POST /usage/claude). A report that records turns marks the owner's list to hear it (session/listed, from the agent's queue afterwards).",
   },
   {
     aspect: "usage",
@@ -883,6 +883,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "At the budget an agent below spends from (auth `budget`, for that agent): what its calls cost, each entry once however often it's sent, or who to ask instead as POST /budget/below/ask answers. With `letGo`, this budget let the call go, and takes its cost though the agent has a share of its own by now. Who hears that it's spent or running low hears it from this account's queue.",
+  },
+  {
+    aspect: "budget",
+    method: "POST",
+    path: "/budget/fund",
+    accepts: [principal, service(FRONTS, "budget")],
+    subrequests: 8,
+    summary:
+      "At an agent above: an agent below with no budget of its own spent (auth `budget`, for that agent). Answers whether this agent's budget holds it; if it does, it takes what's new to it, once however often it's sent. The turn that spends it tells this agent's creator (1).",
   },
   {
     aspect: "plan",

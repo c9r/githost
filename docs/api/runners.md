@@ -34,9 +34,17 @@ Anthropic bills you for what your agents use. An organization's owners give its 
 | Request                      | What it does                                                                                                                                                    |
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET …/claude-key`           | Whether there's a key, who gave it and when, never the key; `"key": null` without one. `containers`: whether this githost runs agents in its containers at all. |
-| `PUT …/claude-key` `{"key"}` | Give a key, in place of the last one. 422 for anything but an Anthropic API key. A Claude subscription's token isn't one.                                       |
+| `PUT …/claude-key` `{"key"}` | Give a key, in place of the last one, once Anthropic takes it (below). 422 for anything but an Anthropic API key.                                               |
 | `DELETE …/claude-key`        | Remove it: your agents' next request to Claude is refused. → 204                                                                                                |
 
+- **githost asks Anthropic whether it takes the key as you give it,** and keeps it only if it does. It
+  asks for the list of models, which costs nothing. So it proves the key works, not that its account
+  has credit: low credit shows on the agent's first request, in Anthropic's words. The refusals, by
+  `type`: `subscription-token`, a Claude subscription's sign-in rather than an API key (422);
+  `key-refused`, Anthropic refused it, in its own words (422); `anthropic-away`, Anthropic didn't
+  answer well, so nothing was kept: try again (503).
+- **It's asked again each time an agent's container starts.** A key Anthropic no longer takes refuses
+  the start before any container is made, and the session says so in Anthropic's words.
 - **The key never enters a container.** githost adds it to the agent's requests to Claude on their way
   out, and takes it out of what comes back. The agent can use the key, for messages, token counts and the list of
   models, and can't read it.
@@ -53,9 +61,10 @@ Anthropic bills you for what your agents use. An organization's owners give its 
 Giving the key in **Settings** is missing: use the API. So is a limit on how many containers an account
 runs at once. When a sleeping agent's container can't start again, the session stays asleep without
 saying why, which is missing too.
-A githost runs agents in its containers only once its operator turns them on: auth's `AGENT_CONTAINERS`
-set to `on`. Until then `containers` is false, `PUT` answers 501, a start never picks a container, and
-no container may call Claude, on a key given before or the operator's own token.
+
+An operator who'd rather githost ran no agents in its containers sets auth's `AGENT_CONTAINERS` to
+anything but `on`, its default. Then `containers` is false, `PUT` answers 501, a start never picks a
+container, and no container may call Claude, on a key given before or the operator's own token.
 
 ## Register a machine
 
@@ -461,10 +470,16 @@ agent's session waits, and messages don't wake it until it's funded. Its tokens 
 holds one can still push and call the API. To end its access, revoke the token or the agent,
 or narrow its grant.
 
-- **Given with the grant.** `POST /api/v3/user/agents` takes `grant.budget_usd`. A person's agents
-  may have one or not; an agent with a budget gives every agent it makes one, out of its own
-  headroom, as a grant only narrows. Headroom is `budget − spent − allotted`, where `allotted` is
-  what it handed down.
+- **Given with the grant, or not.** `POST /api/v3/user/agents` takes `grant.budget_usd`, and an agent
+  may be made without one. An agent that gives another a budget of its own sets it aside out of the one
+  it spends from. Headroom is `budget − spent − allotted`, where `allotted` is what it handed on.
+- **One budget for the agents below.** An agent made by an agent, with no budget of its own, spends
+  from its maker's. So a budget set on a lead holds everyone below it, agents made before it included,
+  and what each spends is in that budget's ledger under its name (`spends_from` in
+  `GET /api/v3/users/<agent>/budget` says whose an agent spends from). Given a budget of its own, it
+  spends from that from then on, and so do the agents under it. When a budget's agent retires, those
+  under it spend from its maker's.
+- **No number, no limit.** Where nobody has set a number, spending is recorded and nothing stops it.
 - **Checked before each request to the model.** In a session githost runs with its plugin, every
   request asks first, subagents' and workflows' too. Near the end, subagents stop and the session is
   told to save its work with what's left. Then nothing more is sent: the session and its files stay,
@@ -482,8 +497,9 @@ or narrow its grant.
   each set only for its own agent, and what it never takes in a week is dropped.
 - **No plugin, no run.** A runner says in its report whether it can keep a budget (`budgets`): githostd
   can when `plugin_dir` in its `config.json` is an absolute path to githost's `plugins/githost`. An
-  agent with a budget isn't started, renewed or resumed on one that can't: 422 `no-plugin`, and a
-  session being renewed goes on. An agent without a budget runs either way.
+  agent with a budget, or made by another agent (so it may spend from a budget above it), isn't
+  started, renewed or resumed on one that can't: 422 `no-plugin`, and a session being renewed goes on.
+  A person's agent without a budget runs either way.
 - **A session keeps the plugin it started with, or without.** One started before the runner had the
   plugin doesn't get it by being woken. So once its agent has a budget it isn't woken: renew it.
   While it's still running it isn't held to the budget, until it next sleeps.

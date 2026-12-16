@@ -39,6 +39,8 @@ class World {
   spend: unknown = { may: true, ownerId: OF.ownerId, box };
   /** Paths githost doesn't answer. */
   away = new Set<string>();
+  /** Anthropic refuses the key. */
+  keyRefused = false;
   #exit: PromiseWithResolvers<void> = Promise.withResolvers<void>();
   life = this.restart();
 
@@ -90,6 +92,15 @@ class World {
         send: (request) => {
           const { pathname } = new URL(request.url);
           this.calls.push(`${request.method} ${pathname}`);
+          if (pathname === "/v1/models")
+            return Promise.resolve(
+              this.keyRefused
+                ? Response.json(
+                    { type: "error", error: { message: "invalid x-api-key" } },
+                    { status: 401 },
+                  )
+                : Response.json({ data: [] }),
+            );
           if (this.away.has(pathname))
             return Promise.resolve(new Response("away", { status: 500 }));
           return Promise.resolve(
@@ -135,7 +146,7 @@ void describe("an agent's container", () => {
     ]);
     await w.life.boot(OF);
     assert.equal(w.starts, 1);
-    assert.deepEqual(w.calls, ["POST /api/runner/claude"]);
+    assert.deepEqual(w.calls, ["POST /api/runner/claude", "GET /v1/models"]);
   });
 
   void it("isn't started when the agent may not call Claude, and says why", async () => {
@@ -148,6 +159,18 @@ void describe("an agent's container", () => {
     w.away.add("/api/runner/claude");
     assert.equal((await w.life.boot(OF)).kind, "retry");
     assert.equal(w.starts, 0);
+  });
+
+  void it("isn't started on a key Anthropic refuses, saying so in its words", async () => {
+    const w = new World();
+    w.keyRefused = true;
+    assert.deepEqual(await w.life.boot(OF), {
+      kind: "refused",
+      message: "Anthropic refused this agent's Claude key: invalid x-api-key",
+    });
+    assert.equal(w.starts, 0);
+    w.keyRefused = false;
+    assert.equal((await w.life.boot(OF)).kind, "up");
   });
 
   void it("says why it couldn't start, and starts when asked again", async () => {

@@ -1112,8 +1112,8 @@ describe("everything a webhook is told", () => {
 });
 
 describe("a file registered before `push` was the webhook's", () => {
-  it("is refused by name until someone changes it, rather than refusing nothing", async () => {
-    const problem = await inWorld(
+  it("keeps working: a refusing `push` is `pre-receive`, and a `pushed` reaction is `push`", async () => {
+    const got = await inWorld(
       () => undefined,
       (w) => {
         const { storage, sql } = w.access.context;
@@ -1141,6 +1141,18 @@ describe("a file registered before `push` was the webhook's", () => {
                   catches: false,
                   from: null,
                 },
+                {
+                  module: "register.ts",
+                  name: "tell",
+                  // Gone since: only an old registration has it.
+                  event: "pushed" as "push",
+                  ref: null,
+                  paths: null,
+                  content: false,
+                  partial: false,
+                  catches: false,
+                  from: null,
+                },
               ],
               builtins: { "keep-comments": null },
             },
@@ -1152,13 +1164,22 @@ describe("a file registered before `push` was the webhook's", () => {
         applyAspectMigrations(storage, PushHooksSql.migrations);
         const stored = PushHooksSql.selectRegistration(sql);
         return Promise.resolve(
-          stored === null ? null : registrationProblem(stored.registration),
+          stored === null
+            ? null
+            : {
+                problem: registrationProblem(stored.registration),
+                events: stored.registration.hooks.map((h) => [h.name, h.event]),
+              },
         );
       },
     );
-    expect(problem).toBe(
-      'freeze: a hook that refuses pushes is now on("pre-receive", …), and one that reacts to them is on("push", …)',
-    );
+    expect(got).toEqual({
+      problem: null,
+      events: [
+        ["freeze", "pre-receive"],
+        ["tell", "push"],
+      ],
+    });
   });
 });
 

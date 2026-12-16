@@ -77,6 +77,8 @@ export type Presign = {
   url: URL;
   /** Extra query parameters, signed with the rest. */
   query?: Record<string, string>;
+  /** The request's exact Content-Length, signed with the host: a PUT of any other length fails. */
+  contentLength?: number;
   region: string;
   service: string;
   credentials: S3Credentials;
@@ -86,7 +88,7 @@ export type Presign = {
   expires: number;
 };
 
-/** A presigned URL: only the host header is signed, and the payload isn't. */
+/** A presigned URL: the host header is signed, and a PUT's length when it's given; the payload isn't. */
 export async function presign(p: Presign): Promise<string> {
   const stamp = p.at.toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
   const day = stamp.slice(0, 8);
@@ -97,7 +99,8 @@ export async function presign(p: Presign): Promise<string> {
     "X-Amz-Credential": `${p.credentials.accessKeyId}/${scope}`,
     "X-Amz-Date": stamp,
     "X-Amz-Expires": String(p.expires),
-    "X-Amz-SignedHeaders": "host",
+    "X-Amz-SignedHeaders":
+      p.contentLength === undefined ? "host" : "content-length;host",
   };
   const query = Object.keys(params)
     .map((k) => [enc(k), enc(params[k] ?? "")] as const)
@@ -112,8 +115,10 @@ export async function presign(p: Presign): Promise<string> {
     p.method,
     path,
     query,
-    `host:${p.url.host}\n`,
-    "host",
+    (p.contentLength === undefined
+      ? ""
+      : `content-length:${String(p.contentLength)}\n`) + `host:${p.url.host}\n`,
+    p.contentLength === undefined ? "host" : "content-length;host",
     "UNSIGNED-PAYLOAD",
   ].join("\n");
   const toSign = [
@@ -132,12 +137,13 @@ export async function presign(p: Presign): Promise<string> {
   return `${p.url.origin}${path}?${query}&X-Amz-Signature=${signature}`;
 }
 
-/** A presigned PUT of one part of a multipart upload to R2, path style. */
+/** A presigned PUT of one part of a multipart upload to R2, path style, of exactly `bytes`. */
 export function presignPart(
   r2: DirectR2,
   key: string,
   uploadId: string,
   part: number,
+  bytes: number,
   at: Date,
   expires: number,
 ): Promise<string> {
@@ -148,6 +154,7 @@ export function presignPart(
     method: "PUT",
     url,
     query: { partNumber: String(part), uploadId },
+    contentLength: bytes,
     region: "auto",
     service: "s3",
     credentials: r2,

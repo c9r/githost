@@ -8,7 +8,12 @@
 //   repository's openness isn't one.
 //
 // No seal is read, so nothing here can tell a seal older than a grant: what counts is the grant now.
-import { isAgentId } from "@githost/directory/read";
+import {
+  type DirectoryRepo,
+  isAgentId,
+  reads,
+  reposByIds,
+} from "@githost/directory/read";
 import type { Principal } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import * as KeysClient from "../../keys/keys-client.ts";
@@ -134,13 +139,22 @@ async function agentKeyUses(
       ),
     })),
   );
+  const named = await reposByIds(
+    reads(env.directory),
+    given.flatMap(({ repoId, keys }) => (keys.length === 0 ? [] : [repoId])),
+  );
   // As its home has it now: what it had when it was revoked isn't its again.
   const endedAt = ReachSql.selectGrant(sql, accountId)?.endedAt ?? null;
   const repos = given.flatMap(({ repoId, keys }) => {
     const has = keys.filter((k) => endedAt === null || k.givenAt > endedAt);
     if (has.length === 0) return [];
     return [
-      { repoId, mayTakeAway: mayManage(context, reader, repoId), keys: has },
+      {
+        repoId,
+        fullName: fullNameOf(named.get(repoId)),
+        mayTakeAway: mayManage(context, reader, repoId),
+        keys: has,
+      },
     ];
   });
   return {
@@ -148,6 +162,10 @@ async function agentKeyUses(
     next: listed.length > asked.length ? (asked.at(-1) ?? null) : null,
   };
 }
+
+/** `rhea/ledger`, as a page names a repository. */
+const fullNameOf = (repo: DirectoryRepo | undefined): string | null =>
+  repo === undefined ? null : repo.owner + "/" + repo.name;
 
 /** Whether `reader`'s role lets them manage the repository's secrets; null: not ours to say. */
 function mayManage(
