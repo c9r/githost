@@ -124,6 +124,50 @@ const capacity = {
   match: ["type"],
 } satisfies Fixture<Runner.Capacity, Runner.View>;
 
+const allowAgent = {
+  name: "a person lets their agent start agents on their computer",
+  method: "PUT",
+  route: "/runners/:id/allowed/:accountId",
+  path: "/runners/r1/allowed/" + String(ACCOUNTS.agent),
+  account: "person",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: null,
+  status: 200,
+  answer: {
+    createdBy: ACCOUNTS.person,
+    allowed: [
+      { allowedId: ACCOUNTS.agent, addedBy: ACCOUNTS.person, addedAt: 0 },
+    ],
+  },
+  match: ["createdBy"],
+} satisfies Fixture<null, Runner.AllowedList>;
+
+const allowedList = {
+  name: "a person reads who may start agents on their computer",
+  method: "GET",
+  route: "/runners/:id/allowed",
+  path: "/runners/r1/allowed",
+  account: "person",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: null,
+  status: 200,
+  answer: { createdBy: ACCOUNTS.person, allowed: [] },
+  match: ["createdBy", "allowed"],
+} satisfies Fixture<null, Runner.AllowedList>;
+
+const disallow = {
+  name: "a person takes someone off their computer's list",
+  method: "DELETE",
+  route: "/runners/:id/allowed/:accountId",
+  path: "/runners/r1/allowed/" + String(ACCOUNTS.agent),
+  account: "person",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: null,
+  status: 200,
+  answer: { createdBy: ACCOUNTS.person, allowed: [] },
+  match: ["createdBy", "allowed"],
+} satisfies Fixture<null, Runner.AllowedList>;
+
 const remove = {
   name: "a person removes their runner",
   method: "DELETE",
@@ -273,6 +317,9 @@ const RUNNER_FIXTURES = {
   getMissing,
   resize,
   capacity,
+  allowAgent,
+  allowedList,
+  disallow,
   remove,
   verifyRunner,
   verifyOrgRunner,
