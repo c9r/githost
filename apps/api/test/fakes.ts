@@ -380,6 +380,20 @@ async function jobKeySeal(): Promise<string> {
   });
 }
 
+/** The engine's claim for a repository's mirror's key door, which names nobody. */
+async function mirrorKeySeal(): Promise<string> {
+  const key = await importSigningKey(testServiceKeys("engine"), {
+    iss: "engine",
+    ring: "service",
+  });
+  return await signClaims(key, {
+    sub: { kind: "service", purpose: "mirror-key", anonymous: true },
+    aud: ["api", "repo"],
+    exp: Date.now() + 60_000,
+    rid: "test-" + String(++sealsSigned),
+  });
+}
+
 /** A principal seal as auth signs it, for `aud`. */
 async function sealFor(
   principal: Principal,
@@ -4165,6 +4179,7 @@ export {
   field,
   jobKeySeal,
   keyUseSeal,
+  mirrorKeySeal,
   newToken,
   update,
 };

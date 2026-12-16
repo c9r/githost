@@ -128,6 +128,33 @@ const KEYS_ROUTES: readonly Route[] = [
   {
     aspect: "keys",
     method: "PUT",
+    path: "/keys/:number(\\d+)/mirror",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary:
+      "Let the repository's mirror push with the key, through the engine's key door: Keys.MirrorBody (the write alone; who gives it is its actor). Keys.View.",
+  },
+  {
+    aspect: "keys",
+    method: "DELETE",
+    path: "/keys/:number(\\d+)/mirror",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary:
+      "Take it away from the mirror: its next use fails, and no push starts with it. 204; 404 when it wasn't given.",
+  },
+  {
+    aspect: "keys",
+    method: "GET",
+    path: "/mirror/:name",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary:
+      "For Repo's mirror: this repository's key :name as a stand-in takes it, and who gave it to the mirror: Keys.MirrorKeyAnswer, both null unless it's given to the mirror now. Never a key.",
+  },
+  {
+    aspect: "keys",
+    method: "PUT",
     path: "/keys/:number(\\d+)/users/:agentId(\\d+)",
     accepts: [MANAGE],
     subrequests: 3,
@@ -165,10 +192,14 @@ const KEYS_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/use",
     // The engine names the agent from how it started the container, never from what the container says.
-    accepts: [service(["engine"], "key"), service(["engine"], "job-key")],
+    accepts: [
+      service(["engine"], "key"),
+      service(["engine"], "job-key"),
+      service(["engine"], "mirror-key"),
+    ],
     subrequests: 1,
     summary:
-      "May each of these requests of an agent's (at most 32) carry its key now: Keys.UseBody to Keys.UseAnswer, in order. Asks the Tenant once (1). On the engine's job-key claim, a CI job's: Keys.JobUseBody, judged by the job's row here, with no call.",
+      "May each of these requests of an agent's (at most 32) carry its key now: Keys.UseBody to Keys.UseAnswer, in order. Asks the Tenant once (1). On the engine's job-key claim, a CI job's: Keys.JobUseBody, judged by the job's row here, with no call. On its mirror-key claim, the repository's mirror's: Keys.MirrorUseBody, only this repository's keys given to the mirror, with no call.",
   },
   {
     aspect: "keys",
@@ -289,6 +320,24 @@ const REPO_KEYS_ROUTES: readonly Route[] = [
   {
     aspect: "keys",
     method: "PUT",
+    path: "/keys/:number(\\d+)/mirror",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "Let the repository's mirror push with a key (secrets:write, a person who chose to): {}. Keys.View.",
+  },
+  {
+    aspect: "keys",
+    method: "DELETE",
+    path: "/keys/:number(\\d+)/mirror",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "Take a key away from the repository's mirror (secrets:write). 204; 404 when it wasn't given.",
+  },
+  {
+    aspect: "keys",
+    method: "PUT",
     path: "/keys/:number(\\d+)/users/:agentId(\\d+)",
     accepts: [principal],
     subrequests: 2,
@@ -363,6 +412,24 @@ const REPO_KEYS_ROUTES: readonly Route[] = [
     subrequests: 3,
     summary:
       "Take a key away from the repository's workflows, by its name (secrets:write). 204.",
+  },
+  {
+    aspect: "keys",
+    method: "PUT",
+    path: "/keys/named/:name/mirror",
+    accepts: [principal],
+    subrequests: 3,
+    summary:
+      "Let the repository's mirror push with a key, by its name (secrets:write, a person who chose to): {}. Keys.View.",
+  },
+  {
+    aspect: "keys",
+    method: "DELETE",
+    path: "/keys/named/:name/mirror",
+    accepts: [principal],
+    subrequests: 3,
+    summary:
+      "Take a key away from the repository's mirror, by its name (secrets:write). 204; 404 when it wasn't given.",
   },
   {
     aspect: "keys",
