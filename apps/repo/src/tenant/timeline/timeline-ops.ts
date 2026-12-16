@@ -386,6 +386,7 @@ function list(
           why: r.why,
           until: r.until,
           detail: r.detail,
+          by: r.byId,
         },
       });
   }

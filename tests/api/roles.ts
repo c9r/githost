@@ -1,4 +1,4 @@
-// A session's role (V11; apps/gateway/src/runners/guide.ts), against the real engine: a start
+// A session's role (V11; apps/repo/src/record/record-guide.ts), against the real engine: a start
 // with a role records its guide, read from the program's repository at its tip: the role's file,
 // githost's own section, then CLAUDE.md with its `@` imports in place. A renew reads the current
 // file; a role set mid-session is read then; a guide past 64 KB is cut, saying so; a missing role
@@ -26,21 +26,17 @@ export async function run(t: Helpers): Promise<void> {
   await check(
     "roles: a session's guide is its role, githost's section and the program's CLAUDE.md with its imports, at a commit",
     async () => {
-      const ada = await ok<{ name: string; token: string }>(
-        "POST",
-        "/api/users",
-        { body: { login: `ro-ada-${R}` } },
-      );
+      const ada = await t.mk("ro-ada", "user");
       // ada's agent: `ada…/ro-lead-…` (scoped agents).
       const lead = `${ada.name}/ro-lead-${R}`;
       await ok("POST", "/api/v3/user/agents", {
         auth: bearer(ada),
-        body: { login: lead },
+        body: { name: `ro-lead-${R}` },
       });
       const name = `ro-${R}`;
-      const program = `acceptance/${name}`;
-      await ok("POST", "/api/repos", {
-        body: { name, writers: [ada.name], readers: [lead] },
+      const program = await t.mkRepo(name, {
+        writers: [ada.name],
+        readers: [lead],
       });
       const files = async (
         tip: string | null,
@@ -69,27 +65,39 @@ export async function run(t: Helpers): Promise<void> {
       );
 
       // Refused: no such role; a role with no program to read it from.
-      const none = await call("POST", `/api/v3/users/${lead}/sessions`, {
-        auth: bearer(ada),
-        body: { runner: runner.id, role: "nobody", program },
-      });
+      const none = await call(
+        "POST",
+        `/api/v3/users/${encodeURIComponent(lead)}/sessions`,
+        {
+          auth: bearer(ada),
+          body: { runner: runner.id, role: "nobody", program },
+        },
+      );
       eq(none.status, 422, `a missing role (${none.text})`);
       t.expect(/roles\/nobody\.md/.test(none.text), "names the file");
-      const orphan = await call("POST", `/api/v3/users/${lead}/sessions`, {
-        auth: bearer(ada),
-        body: { runner: runner.id, role: "lead" },
-      });
+      const orphan = await call(
+        "POST",
+        `/api/v3/users/${encodeURIComponent(lead)}/sessions`,
+        {
+          auth: bearer(ada),
+          body: { runner: runner.id, role: "lead" },
+        },
+      );
       eq(orphan.status, 422, "a role with no program");
 
-      const started = await ok<S>("POST", `/api/v3/users/${lead}/sessions`, {
-        auth: bearer(ada),
-        body: { runner: runner.id, role: "lead", program },
-      });
+      const started = await ok<S>(
+        "POST",
+        `/api/v3/users/${encodeURIComponent(lead)}/sessions`,
+        {
+          auth: bearer(ada),
+          body: { runner: runner.id, role: "lead", program },
+        },
+      );
       const read = async () =>
         (
           await ok<{ sessions: S[] }>(
             "GET",
-            `/api/v3/users/${lead}/sessions?per_page=1`,
+            `/api/v3/users/${encodeURIComponent(lead)}/sessions?per_page=1`,
             { auth: bearer(ada) },
           )
         ).sessions[0]!;
@@ -132,7 +140,7 @@ export async function run(t: Helpers): Promise<void> {
       ]);
       const renewed = await ok<S>(
         "POST",
-        `/api/v3/users/${lead}/sessions/${started.id}/renew`,
+        `/api/v3/users/${encodeURIComponent(lead)}/sessions/${started.id}/renew`,
         { auth: bearer(ada), body: {} },
       );
       s = await read();
@@ -156,7 +164,7 @@ export async function run(t: Helpers): Promise<void> {
       });
       const set = await ok<S>(
         "PATCH",
-        `/api/v3/users/${lead}/sessions/${renewed.id}`,
+        `/api/v3/users/${encodeURIComponent(lead)}/sessions/${renewed.id}`,
         { auth: bearer(ada), body: { role: "worker" } },
       );
       eq(set.role, "worker", "set anew");
@@ -171,7 +179,7 @@ export async function run(t: Helpers): Promise<void> {
       ]);
       const big = await ok<S>(
         "PATCH",
-        `/api/v3/users/${lead}/sessions/${renewed.id}`,
+        `/api/v3/users/${encodeURIComponent(lead)}/sessions/${renewed.id}`,
         { auth: bearer(ada), body: { role: "big" } },
       );
       const bt = big.guide?.text ?? "";

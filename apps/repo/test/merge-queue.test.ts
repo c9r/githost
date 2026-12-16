@@ -337,7 +337,11 @@ describe("merge queue: entering", () => {
       protect(access, config);
       const a = open(access, "a", G1);
       const calls: FakeCalls = { groups: [], lands: [], refs: [] };
-      const path = fakePath([{ ok: true, oid: "3".repeat(40) }], LANDS, calls);
+      const path = fakePath(
+        [{ ok: true, oid: "3".repeat(40) }],
+        LANDS,
+        calls,
+      );
       const agent: MergeQueueOps.Enterer = {
         acting: acting(AGENT, "write", OWNER),
         bypass: false,

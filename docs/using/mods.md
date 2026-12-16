@@ -95,6 +95,11 @@ Your own git hooks (`.git/hooks`) still run on your machine, as always. And:
 - **A throw refuses the push, naming the hook**, unless the hook has a handler:
   `on("pre-receive", m, hook).catch((err, $, e, next) => …)` answers instead, the way a hook does.
 
+githost checks the file when it lands on the default branch, by the version of githost the host
+runs. So a file that uses an event, a matcher key or an effect newer than that version is refused
+there, naming what it doesn't know (`matcher key "work": a matcher for push has ref, paths, …`).
+Push it again once the host has been upgraded.
+
 Hooks run in the order they're registered, the last one outermost: a hook's `next` runs the ones
 registered before it. A hook that answers without calling `next` means the ones beneath it don't
 run; the push's hook runs show them as `not-reached`. githost's built-ins sit beneath them all.
@@ -189,6 +194,10 @@ an issue, `"issues.labeled"` that one.
   ```
 
   A hook notifies at most 5 times a run, so tell the newest five, or gather the rest in one notice.
+  githost's own repository runs this as its `mainMoved` mod, in its
+  [`.githost/register.ts`](https://githost.ai/githost/githost/blob/main/.githost/register.ts): it
+  groups the work by person, names four of them with their branches, and tells everyone past them
+  in one shared notice.
 
 - **Saved work sets nothing off:** a push to `ended/…`, where a stopped agent's unfinished work is kept.
 - **A draft release is heard only while whoever landed `register.ts` can write here,** since
