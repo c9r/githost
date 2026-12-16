@@ -149,10 +149,10 @@ async function postFetch(
       headers: {
         Authorization: request.headers.get("Authorization") ?? "",
         "Content-Type": "application/json",
-        // No `accept: LINES`: a clone with no cover ready has the engine build it, while one is
-        // asked for, rather than waiting on it. A repository pushed to faster than a cover is built
-        // (program, on githost.ai) never got one, and its clones failed. The relay stays (waited),
-        // for when a cover survives the pushes made while it's built.
+        // Lines: a clone waits only for a rest beside a base, a fetch's work, built in seconds
+        // (cover-ops.ts). With no base, RepoDomain has the engine build it while one is asked for:
+        // a repository pushed to faster than a whole-history pack is built would never be served.
+        Accept: LINES,
       },
       body: JSON.stringify(head),
     },

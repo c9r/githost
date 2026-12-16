@@ -85,12 +85,13 @@ async function planFetch(
         ...(await CoverOps.concatOf(context, forId, packs, c)),
       };
     // None: one is asked for, so the clones after this one stream it. A caller that takes lines
-    // waits for it, told how it goes; any other has the engine build this one, as before.
-    const jobId = CoverOps.ask(context, now);
-    if (jobId !== undefined && canWait)
+    // waits for a rest beside a base, a fetch's work, told how it goes; for a base, or with any
+    // other caller, the engine builds this one, as before.
+    const asked = CoverOps.ask(context, now);
+    if (asked?.waits === true && canWait)
       return {
         wait: {
-          jobId,
+          jobId: asked.jobId,
           stream: { acks: [], ready: true, shallowInfo: NO_SHALLOW },
         },
       };
