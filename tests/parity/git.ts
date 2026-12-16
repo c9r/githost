@@ -3023,7 +3023,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:2048",
+    system: "apps/auth/src/session/session-ops.ts:2053",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -5696,7 +5696,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/pulls/protection.ts:928",
     check:
       "Branch/pattern path parameter: `*rest` captures slashes, so `branches/release/*/protection` names pattern release/*.",
-    system: "apps/api/src/service.ts:1568",
+    system: "apps/api/src/service.ts:1577",
     anchor:
       "// A branch may hold slashes, plain or encoded: …/branches/<b…>/protection, …/branches/<b…>.",
     status: "same",
