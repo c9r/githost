@@ -441,7 +441,24 @@ fn failed_turn(conversation: &Path) -> Option<Failed> {
         || last["error"] == json!("rate_limit")
         || text.contains("hit your limit")
         || text.contains("usage limit");
-    Some(Failed { text, passing })
+    // When the limit resets, as Claude Code noted it: seconds or milliseconds since the epoch, or
+    // a time in words.
+    let resets = &last["apiErrorParams"]["rate_limit_info"]["resetsAt"];
+    let until = resets
+        .as_i64()
+        .map(|n| if n < 100_000_000_000 { n * 1000 } else { n })
+        .or_else(|| {
+            resets
+                .as_str()
+                .and_then(crate::util::parse_time)
+                .map(|t| t * 1000)
+        })
+        .filter(|_| passing);
+    Some(Failed {
+        text,
+        passing,
+        until,
+    })
 }
 
 /// How the conversation's last turn failed: what Claude Code said, and whether it passes.
@@ -450,6 +467,8 @@ struct Failed {
     text: String,
     /// A limit or an outage: the next message may get through, so it's what wakes the session.
     passing: bool,
+    /// When a limit resets (epoch ms), if Claude Code said.
+    until: Option<i64>,
 }
 
 /// How githost's plugin answers in the model's place once the agent's budget is spent
@@ -637,8 +656,10 @@ impl Runner {
         if !self.untold.lock().unwrap().contains(session) || !self.save() {
             return;
         }
+        let mut until = None;
         let why = self.session(session).and_then(|s| {
             let failed = self.transcript_path(&s).and_then(|p| failed_turn(&p));
+            until = failed.as_ref().and_then(|f| f.until);
             match (failed, self.unheard(&s)) {
                 // A limit or an outage: a plain sleep, so what it's sent next wakes it, and its
                 // backoff bounds the wakes while the limit holds. Said in the runner's report.
@@ -669,7 +690,10 @@ impl Runner {
                 (None, None) => None,
             }
         });
-        match self.api.state(session, "asleep", why.as_deref()) {
+        match self
+            .api
+            .state_until(session, "asleep", why.as_deref(), until)
+        {
             Ok(()) => {
                 self.untold.lock().unwrap().remove(session);
             }
@@ -2774,6 +2798,7 @@ mod tests {
             Some(Failed {
                 text: text.to_string(),
                 passing,
+                until: None,
             })
         };
         assert_eq!(failed_turn(&p), told("API Error: 400 away", false));
@@ -2790,6 +2815,23 @@ mod tests {
             std::fs::write(&p, [said, &record.to_string(), after].join("\n")).unwrap();
             assert_eq!(failed_turn(&p), told(text, passing), "{status}");
         }
+        // A limit that says when it resets, in seconds or milliseconds.
+        for resets in [json!(1_797_400_000), json!(1_797_400_000_000_i64)] {
+            let record = json!({"type": "assistant", "isApiErrorMessage": true, "apiErrorStatus": 429,
+                "apiErrorParams": {"rate_limit_info": {"resetsAt": resets}},
+                "message": {"content": [{"type": "text", "text": "You've hit your limit"}]}});
+            std::fs::write(&p, [said, &record.to_string(), after].join("\n")).unwrap();
+            assert_eq!(
+                failed_turn(&p).and_then(|f| f.until),
+                Some(1_797_400_000_000)
+            );
+        }
+        // A failure for good has no time to wait for.
+        let record = json!({"type": "assistant", "isApiErrorMessage": true, "apiErrorStatus": 400,
+            "apiErrorParams": {"rate_limit_info": {"resetsAt": 1_797_400_000}},
+            "message": {"content": [{"type": "text", "text": "API Error: 400"}]}});
+        std::fs::write(&p, [said, &record.to_string(), after].join("\n")).unwrap();
+        assert_eq!(failed_turn(&p).and_then(|f| f.until), None);
         std::fs::write(&p, [said, failed, after].join("\n")).unwrap();
         // It went on afterwards.
         std::fs::write(&p, [said, failed, said, answered, after].join("\n")).unwrap();
