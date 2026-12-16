@@ -252,7 +252,7 @@ void describe("a register.ts on serve:system, from docs/using/hooks.md", () => {
     });
     ok(pushed.ok, pushed.said);
     const comment = await commentOn("notes", pull, /Decisions on main changed/);
-    strictEqual(field(comment, "user", "login"), "cy");
+    strictEqual(field(comment, "user", "login"), "acceptance-agents/cy");
     match(
       String(field(comment, "body")),
       /^<sub>register\.ts's hook decisionsChanged, on cy's push<\/sub>/,
@@ -287,7 +287,7 @@ void describe("a register.ts on serve:system, from docs/using/hooks.md", () => {
       labels: ["bug"],
     });
     const comment = await commentOn("tracker", issue, /steps to reproduce/);
-    strictEqual(field(comment, "user", "login"), "ana");
+    strictEqual(field(comment, "user", "login"), "acceptance-agents/ana");
     match(String(field(comment, "body")), /hook needsSteps, when cy labeled/);
   });
 });
