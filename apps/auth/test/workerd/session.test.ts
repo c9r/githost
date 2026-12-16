@@ -2678,6 +2678,31 @@ describe("a session's moments, for its supervisors", () => {
     expect(await moments()).toEqual([{ moment: "resumed", ...plain }]);
   });
 
+  it("are each queued for delivery to the home as they're kept, not left for the next thing", async () => {
+    await world();
+    const id = await started();
+    const queued = (): Promise<number> =>
+      inAccount(AGENT, (c) => {
+        const n = c.sql
+          .exec<{ n: number }>(
+            "SELECT COUNT(*) AS n FROM actor_queue WHERE type = 'stream/deliver'",
+          )
+          .one().n;
+        // Delivered, as the queue would: the mark cleared, nothing left queued.
+        c.sql.exec("DELETE FROM actor_queue WHERE type = 'stream/deliver'");
+        c.sql.exec("UPDATE StreamCursor SET dueAt = NULL");
+        return n;
+      });
+    await queued();
+    await move(moveOf(id, 1, "running"));
+    expect(await queued()).toBe(1);
+    // A plain sleep is no moment: nothing to deliver.
+    await move(moveOf(id, 2, "asleep"));
+    expect(await queued()).toBe(0);
+    await move(moveOf(id, 3, "ended", { why: "stopped" }));
+    expect(await queued()).toBe(1);
+  });
+
   it("say who stopped it, at the end the stop asked for, and nobody at any other", async () => {
     await world();
     const id = await started();
