@@ -487,6 +487,8 @@ const ACCOUNT_ROUTES: readonly Route[] = [
       principal,
       service(FRONTS, "tree"),
       service(["auth"], "inbox/wake"),
+      // A mod's start: whether the agent that picked the one it starts is below it.
+      service(["auth"], "mod-start"),
     ],
     subrequests: 3,
     summary:
