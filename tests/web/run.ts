@@ -7282,10 +7282,18 @@ try {
         (await lsRemote(keys.token)).code !== 0,
         "revoked token still works for git",
       );
+      // A revoked agent isn't at work, so the Agents page leaves it out once its home has heard (until
+      // then, it's marked); its own page says so at once.
       const list = await b.get("/agents");
       expect(
-        /ada-keys[\s\S]{0,400}>Revoked</.test(list.html),
-        `agents page doesn't show revoked: ${list.html.slice(list.html.indexOf("ada-keys") - 200, list.html.indexOf("ada-keys") + 1200)}`,
+        !list.html.includes("ada-keys") ||
+          /ada-keys[\s\S]{0,400}>Revoked</.test(list.html),
+        "a revoked agent is listed as at work",
+      );
+      const own = await b.get(at);
+      expect(
+        own.html.includes(">Revoked<"),
+        "its page doesn't say it's revoked",
       );
       const res = await fetch(BASE + "/settings/agents", {
         method: "POST",
