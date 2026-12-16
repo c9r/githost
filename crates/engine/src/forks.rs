@@ -112,6 +112,10 @@ pub fn adopt(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<Value> {
     let (_source, _using) = (Using::new(cfg, &r.source), Using::new(cfg, repo));
     adopt_local(cfg, &r.source, &r.from)?;
     adopt_local(cfg, repo, &r.packs)?;
+    // Copied as stored into the fork's own pack, which it keeps once the base lets go: a cached
+    // pack a fill took by ranges is read through first (main.rs `verify_filled`).
+    crate::verify_filled(cfg, &r.source, &r.from)?;
+    crate::verify_filled(cfg, repo, &r.packs)?;
     let mut packs = ranged::open(cfg, &r.source, &r.from)?;
     packs.extend(ranged::open(cfg, repo, &r.packs)?);
     let gateway = ranged::Gateway(cfg);

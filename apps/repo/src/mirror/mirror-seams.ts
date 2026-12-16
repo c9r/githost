@@ -1,3 +1,4 @@
+// mirror user (KeysClient.mirrorKey) is here, the key refuses: a push without its key's say-so never
 // What a mirror's push needs from the keys, one call. The key is the keys object's say-so
 // (KeysClient.mirrorKey): only this repository's own key, and only while it's given to the mirror; taken
 // away, the next push doesn't start and the door's next use fails.
