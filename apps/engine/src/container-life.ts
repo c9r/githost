@@ -82,6 +82,11 @@ interface LifeRecord {
   readonly failed: string | null;
   /** When it was seen to end, ms; absent until it is, or when the alarm found it gone. */
   readonly endedAt?: number | undefined;
+  /**
+   * Since when this object has reached githost without a gap, ms; absent while it can't, or before
+   * its first check. githostd can't report while githost is away either, so silence counts from here.
+   */
+  readonly reachedSince?: number | undefined;
   /** Its minutes are charged up to here, ms; absent: none yet, from its start. */
   readonly chargedTo?: number | undefined;
 }
@@ -413,16 +418,29 @@ class ContainerLife {
       console.error("container check", record.of.agentId, error);
       return undefined;
     });
-    const now = ports.read();
-    if (now === undefined || now.start !== record.start || !now.up) return;
-    // Running to the platform, but githostd hasn't reported for SILENT_MS: whatever runs there, it
+    const read = ports.read();
+    if (read === undefined || read.start !== record.start || !read.up) return;
+    // githost answered; a gap (no answer, or a refusal) starts the count again when it next does.
+    const reached = seen !== undefined && seen !== "refused";
+    const now: LifeRecord = {
+      ...read,
+      reachedSince: reached ? (read.reachedSince ?? ports.now()) : undefined,
+    };
+    // Running to the platform, but githostd hasn't reported for SILENT_MS while githost could hear
+    // it (counted from githost's return after an outage, which silences every runner): whatever runs there, it
     // isn't githostd taking jobs (seen when everything in it was killed but the platform's view). Its
     // session would be held for its longest stretch, a day, so it's ended, and its session woken.
     if (
       seen !== undefined &&
       seen !== "refused" &&
       now.stopping === null &&
-      ports.now() - Math.max(seen.seenAt ?? now.at, now.at) >= SILENT_MS
+      ports.now() -
+        Math.max(
+          seen.seenAt ?? now.at,
+          now.at,
+          now.reachedSince ?? ports.now(),
+        ) >=
+        SILENT_MS
     ) {
       console.log(
         JSON.stringify({ event: "container-silent", agent: now.of.agentId }),

@@ -359,6 +359,15 @@ const queueAccess = (
   token: who.seal,
 });
 
+/** The later of a runner's last report and its last ask for work, ms; null when neither is known. */
+function lastHeard(
+  seenAt: number | null,
+  askedAt: number | undefined,
+): number | null {
+  const heard = Math.max(seenAt ?? 0, askedAt ?? 0);
+  return heard > 0 ? heard : null;
+}
+
 /** GET /api/runner: the runner and its live sessions, each agent by its login. */
 async function view(call: ProtocolCall, who: Verified): Promise<Response> {
   const v = await RunnerQueueClient.view(queueAccess(call, who), {
@@ -391,8 +400,10 @@ async function view(call: ProtocolCall, who: Verified): Promise<Response> {
       native_id: s.nativeId,
     })),
     open_jobs: v.openJobs,
-    // When it last reported (ms): the engine ends a container whose githostd has gone silent.
-    seen_at: v.runner.seenAt,
+    // When it was last heard from (ms), reporting or asking for work: the engine ends a container
+    // whose githostd has gone silent. Asking counts too, so a report path failing on githost's side
+    // doesn't make a live githostd look dead.
+    seen_at: lastHeard(v.runner.seenAt, v.askedAt),
     // A container's one agent, for the engine, which ends the container (its container-life.ts).
     ...(ends === undefined
       ? {}
