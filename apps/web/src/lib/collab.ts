@@ -1095,7 +1095,7 @@ function roleRules(
         (r) =>
           r.user.login === me.name &&
           r.state === "APPROVED" &&
-          r.commit_id === head,
+          r.revision === pull.revision,
       );
     const isProtected = repo.protected.some(
       (p) =>

@@ -130,6 +130,8 @@ type ReviewCommentRow = {
   readonly startLine: number | null;
   readonly startSide: string | null;
   readonly commitOid: string;
+  /** The pull's head, where it holds the code of `commitOid` (only issue commits apart); else null. */
+  readonly headNow: string | null;
   readonly originalCommitOid: string;
   readonly originalLine: number;
   readonly originalStartLine: number | null;
@@ -146,6 +148,9 @@ const COMMENT_COLUMNS =
   "comment_id AS commentId, number, review_id AS reviewId, author_id AS authorId, " +
   "author_owner_id AS authorOwnerId, author_relation AS authorRelation, body, path, line, side, " +
   "start_line AS startLine, start_side AS startSide, commit_oid AS commitOid, " +
+  "(SELECT p.head_oid FROM pulls p WHERE p.number = review_comments.number AND p.code_oid = " +
+  ProvenanceSql.codeSql("review_comments.commit_oid") +
+  ") AS headNow, " +
   "original_commit_oid AS originalCommitOid, original_line AS originalLine, " +
   "original_start_line AS originalStartLine, diff_hunk AS diffHunk, in_reply_to AS inReplyTo, " +
   "created_at AS createdAt, updated_at AS updatedAt, deleted_at AS deletedAt, version, reach";
@@ -295,7 +300,10 @@ function fromCommentRow(
     side: side(row.side),
     startLine: row.startLine,
     startSide: sideOrNull(row.startSide),
-    commitOid: row.commitOid,
+    // The latest commit its line applies to (GitHub's commit_id): a comment on an issue since moved
+    // the head and not the line. One whose line a push outdated stays where it was.
+    commitOid:
+      row.line === null ? row.commitOid : (row.headNow ?? row.commitOid),
     originalCommitOid: row.originalCommitOid,
     originalLine: row.originalLine,
     originalStartLine: row.originalStartLine,

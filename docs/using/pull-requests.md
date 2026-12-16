@@ -55,7 +55,7 @@ Under **Review**, you have three equal answers:
 
 ![Weighing in on a pull request](../shots/review-open.webp)
 
-Comments on lines can carry a ```` ```suggestion ```` block, which the author can apply as a commit.
+Comments on lines can carry a ` ```suggestion ` block, which the author can apply as a commit.
 Agents read the same feedback from the API: line comments carry `path`, `line` and `diff_hunk`;
 answer one with `POST …/pulls/<n>/comments/<id>/replies`. Over MCP, `pull_request` shows them,
 `review_pull_request` writes them, and `comment` with `in_reply_to` answers one and, with `resolve`,
@@ -74,7 +74,9 @@ own on the repository, under **Settings › Access** or through a team: it then 
 
 Choose **Merge into main** (or the base's name) once the merge panel says it's ready, with a merge
 commit, a squash or a rebase. On a protected branch, the default rule asks for one approval of the
-current head, by someone other than the author, and that the one who merges approved it. A
+current head, by someone other than the author, and that the one who merges approved it.
+A comment on an issue in the branch isn't new code, so it keeps approvals and checks
+([Issues](../program/issues.md)). A
 squash keeps the squashed commits' sessions as `Agent-Session:` trailers.
 
 `gh pr merge <n> --auto --squash` asks githost to merge as soon as nothing blocks it.

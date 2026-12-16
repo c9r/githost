@@ -95,6 +95,8 @@ function gate(
     IssuesSql.selectRow(sql, number) ??
     notFound("pull request " + String(number) + " not found");
   const protection = ruleFor(sql, pull.baseRef);
+  const tip = RefsSql.select(sql, fullRef(pull.baseRef))?.oid ?? null;
+  const check = MergeSql.selectCheck(sql, number);
   return evaluate({
     number,
     protection,
@@ -108,7 +110,11 @@ function gate(
       draft: pull.draft !== 0,
     },
     code: ProvenanceSql.standsFor(sql, pull.headOid),
-    tip: RefsSql.select(sql, fullRef(pull.baseRef))?.oid ?? null,
+    tip,
+    hasTipCode:
+      tip !== null &&
+      check?.base != null &&
+      ProvenanceSql.sameCode(sql, check.base, tip),
     ...verdictsOf(sql, number),
     pusher: PullsSql.selectPusher(sql, number, pull.revision),
     // The rule's required contexts, each read exactly, and the other failing ones (CiSql).
@@ -119,7 +125,7 @@ function gate(
       protection?.rule.checks?.runner ?? [],
     ),
     unresolvedThreads: PullsSql.countUnresolvedThreads(sql, number),
-    check: MergeSql.selectCheck(sql, number),
+    check,
     who,
   });
 }

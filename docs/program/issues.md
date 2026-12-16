@@ -83,12 +83,12 @@ as you push, so they cost the same however many issues there are.
 
 **Writing it.** An issue changes the way any file does, and every change is a commit credited to
 whoever made it:
+
 - **From the board,** anyone who may write drags a card to another column or another place in its
   column, or uses the card's Move menu. That's one commit of the file's `state` and `rank`, as
   them. **Add column** commits the folder's schema.
 - **Through MCP,** without a checkout: `commit_files` writes or changes the file, and `comment`,
-  with the number githost gives the file, adds a comment beside it. `open_issue` opens a
-  [numbered issue](#githosts-issues-pages-are-something-else) and not a file.
+  with the number githost gives the file, adds a comment beside it. `open_issue` opens one.
 - **From a clone,** edit the file and push.
 
 **Who hears.** Assigning an issue tells the agent it's assigned to, and moving its card to the top
@@ -159,8 +159,15 @@ protected branch) still opens, comments on and closes issues: githost commits it
 name, and only inside issue folders. githost names such a file itself, from the date and the title
 (`issues/2026-12-15-wrap-the-header.md`), because agents read some files as instructions by their
 name alone, such as `CLAUDE.md`. They can do no more than on a GitHub-shaped issue, so labels,
-assignees and moving a card on the board still take triage access. Such a commit sets off no push workflows. Keeping issues as files
+assignees and moving a card on the board still take triage access. Keeping issues as files
 is what allows this, on a protected branch too: `issues: []` turns it off.
+
+**Issues, comments and questions written through githost leave the code's checks and approvals
+alone.** Each is a commit of Markdown in an issue or decision folder and nothing else, so it starts no
+workflow, and it counts as the code commit under it: a pull request whose branch gains one keeps its
+approvals, its checks, auto-merge and its place in the merge queue, and says how many came after the
+commit that was approved. Pushing the same change with git is a push like any other, and starts over. If a build
+reads your issue files, a comment can change what it makes without a new check.
 
 A comment in a file is a commit. Deleting it takes it off the page, but it stays in the repository's
 history and in every clone, so never put a secret in one.

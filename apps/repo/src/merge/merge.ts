@@ -61,6 +61,8 @@ interface Owners {
 interface Check {
   readonly head: Repo.Oid;
   readonly tip: Repo.Oid;
+  /** The commit the head and the tip share; absent, not known. */
+  readonly base?: Repo.Oid | null | undefined;
   readonly methods: Methods;
   /** null until resolved (or when the base's rule doesn't ask for code owners). */
   readonly owners: Owners | null;

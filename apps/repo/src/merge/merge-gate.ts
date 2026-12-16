@@ -37,6 +37,8 @@ interface GateVerdicts {
 interface GateInput extends GateVerdicts {
   /** The commit the head stands for (Merge.Gate.code); absent, itself. */
   readonly code?: Merge.Gate["code"] | undefined;
+  /** The base gained only issues and comments since the commit the head shares with it. */
+  readonly hasTipCode?: boolean | undefined;
   readonly number: number;
   /** The rule's pattern and rule for the base, or null when it's unprotected. */
   readonly protection: {
@@ -359,9 +361,10 @@ function evaluate(input: GateInput): Merge.Gate {
       });
   }
 
-  // Strict: the head must contain the base's tip (its merge would be a fast-forward).
+  // Strict: the head must contain the base's tip (its merge would be a fast-forward), or all its code.
   const behind =
     input.tip !== null &&
+    input.hasTipCode !== true &&
     methods !== null &&
     methods.merge.state !== "fast-forward" &&
     methods.merge.state !== "up-to-date";
