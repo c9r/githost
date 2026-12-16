@@ -2733,6 +2733,7 @@ describe("report_usage", () => {
               output: 20,
               cacheCreation: 0,
               cacheRead: 30,
+              cacheCreation1h: 0,
             },
           ],
         },

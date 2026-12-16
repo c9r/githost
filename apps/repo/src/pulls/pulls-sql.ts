@@ -2189,6 +2189,19 @@ export type {
   ReviewCommentInsert,
   Reviewers,
 };
+/** Whether a pull request's head or merge is `oid`: what its page shows (pulls_head_oid, pulls_merged_oid). */
+function selectShows(sql: SqlStorage, oid: string): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM pulls WHERE head_oid = ? UNION ALL SELECT 1 FROM pulls WHERE merged_oid = ? LIMIT 1",
+        oid,
+        oid,
+      )
+      .toArray().length > 0
+  );
+}
+
 /** A pull merged by one of `oids`: its number, merger and body (pulls_merged_oid). */
 type MergedByRow = {
   readonly number: number;
@@ -2241,6 +2254,7 @@ function selectOpenAtHead(
 }
 
 export {
+  selectShows,
   countReviewComments,
   ROOTS,
   selectDrafts,

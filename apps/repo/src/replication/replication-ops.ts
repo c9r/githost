@@ -99,6 +99,25 @@ function record(
 }
 
 /**
+ * A push took back tags that get no event (pushFanout's `quiet`): tell the payer's Tenant, in the
+ * caller's transaction, so its feed stops naming what they pointed at.
+ */
+function recordTagsReplaced(
+  context: Recording,
+  repo: Repo.Val,
+  now: number,
+): void {
+  const dest = tenantDest(repo);
+  ReplicationSql.append(
+    context.sql,
+    dest,
+    { type: "repo/tags-replaced", repoId: repo.repoId },
+    now,
+  );
+  scheduleDelivery(context, destKey(dest), now, 0);
+}
+
+/**
  * The outbox notify puts on (notify.ts): each `inbox:<accountId>` it names becomes that principal's
  * Inbox stream at the repository's generation, queued like the Tenant's.
  */
@@ -378,6 +397,7 @@ export {
   recordFacts,
   recordMakers,
   recordReview,
+  recordTagsReplaced,
   scheduleDelivery,
   tenantDest,
 };

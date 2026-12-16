@@ -2,7 +2,6 @@
 // them, and their results. The compare-and-swap runs inside the caller's transactionSync, with the
 // pack row (plat-pack's receive) or the merge's commit, so refs never point at objects not listed.
 import type * as Repo from "../repo/repo.ts";
-import type * as Reach from "../tenant/reach/reach.ts";
 
 /** The all-zero id: a ref that doesn't exist (as `old`, a create; as `new`, a delete). */
 const ZERO_OID = "0".repeat(40);
@@ -193,6 +192,20 @@ interface KeptRemoved {
   readonly removed: number;
 }
 
+/**
+ * A removal of kept tips before they expired: one (its ref and when it was replaced), or every one
+ * kept then (both null). Never the tips' ids.
+ */
+interface KeptRemoval {
+  readonly id: number;
+  readonly ref: string | null;
+  readonly replacedAt: Repo.Millis | null;
+  readonly removed: number;
+  /** null: a site administrator's. */
+  readonly by: Repo.Actor | null;
+  readonly at: Repo.Millis;
+}
+
 /** What a restore did: the ref and the tip it points at now. */
 interface KeptRestored {
   readonly ref: string;
@@ -272,6 +285,7 @@ export type {
   KeptRestore,
   KeptRestored,
   KeptExpired,
+  KeptRemoval,
   KeptRemoved,
   RefDeleted as Deleted,
 };

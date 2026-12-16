@@ -1,4 +1,4 @@
--- An agent's activity keeps the words of what it posted on one row too (migrations/feed/0004-words.sql):
+-- An agent's activity keeps the words of what it posted on one row too (migrations/feed/0005-words.sql):
 -- found by the repository and the comment or review, whichever Tenant sent it. The terms are
 -- POSTED_SQL's, word for word.
 CREATE INDEX actor_feed_posted ON actor_feed (account_id, repo_id, subject_kind, subject_id)

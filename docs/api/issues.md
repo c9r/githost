@@ -78,7 +78,7 @@ line says so).
 type IssueSchema = {
   project: string;
   schema: object;              // the JSON Schema, as JSON
-  source: string;              // the file it was read from, or or "default"
+  source: string;              // the file it was read from, or "default"
   text: string;                // the file's text, or the default's bytes: commit it as it is
   write_to: string;            // <this project's issue folder>/schema.yaml
   state: { key: string; values: string[]; closed: string | null };   // the columns, in order; the last is closed

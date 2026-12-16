@@ -112,7 +112,7 @@ interface CommitPush {
   readonly origin: string | null;
   /** The ref that carried it in (refs/heads/main), or null when that isn't known. */
   readonly ref: string | null;
-  /** The app a person's connection made it through (refs migration 0010), or null. */
+  /** The app a person's connection made it through (refs migration 0011), or null. */
   readonly app: string | null;
   readonly at: number;
   readonly seq: number;

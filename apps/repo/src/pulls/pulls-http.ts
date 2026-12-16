@@ -18,6 +18,7 @@ import {
   writerOrJob,
 } from "../issues/issues-http.ts";
 import * as Parse from "../issues/issues-parse.ts";
+import * as IssuesOps from "../issues/issues-ops.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Issues from "../issues/issues.ts";
 import { actingOf, readerOf } from "../repo/acting.ts";
@@ -322,14 +323,18 @@ async function routePulls(
         number(),
       );
       return json(
-        PullsOps.readPullPage(access, readerOf(access, answer), number(), {
-          // Checked here (400), read again by the window.
-          timelineAfter:
-            Parse.timelineCursor(url, "timeline_after") === undefined
-              ? undefined
-              : (url.searchParams.get("timeline_after") ?? undefined),
-          timelineFrom: Parse.queryInt(url, "timeline_from"),
-        }),
+        IssuesOps.withholdPage(
+          access,
+          answer.withheld,
+          PullsOps.readPullPage(access, readerOf(access, answer), number(), {
+            // Checked here (400), read again by the window.
+            timelineAfter:
+              Parse.timelineCursor(url, "timeline_after") === undefined
+                ? undefined
+                : (url.searchParams.get("timeline_after") ?? undefined),
+            timelineFrom: Parse.queryInt(url, "timeline_from"),
+          }),
+        ),
       );
     }
     case "PATCH /pulls/:number(\\d+)": {

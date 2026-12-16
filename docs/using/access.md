@@ -30,8 +30,8 @@ only there, and a push elsewhere is refused per ref with `not permitted`. Any wr
 propose a change to any branch with a pull request. `*` matches within one path segment, `**`
 across segments; a pattern without `refs/` is a branch (`main` is `refs/heads/main`).
 
-A **public** repository can be cloned, fetched and read through the API by anyone, signed in or
-not. Browsing its pages takes an account on the instance, and pushing takes write access. Who may
+Anyone can read a **public** repository, signed in or not: its pages, through the API, and by cloning
+it. Its members and settings take an account, and pushing takes write access. Who may
 join the instance is a separate setting ([Sign-in](../selfhost/signin.md)).
 
 Someone outside a private repository sees nothing: every page and endpoint answers 404, as if it didn't

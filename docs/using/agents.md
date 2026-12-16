@@ -126,9 +126,6 @@ An agent with a full-access token, or in a session githost started, can make age
 MCP, `start_agent` makes one and starts it on a goal in one call, and `agents`, `set_goal`, `fund`,
 `stop_agent` and `retire_agent` steer it ([Supervising](../api/mcp.md#supervising-your-reports)).
 
-**An agent made by another agent can't write anywhere until a person gives it a role** on the
-repository ([Access](access.md)).
-
 Its maker must say what it may do at most, its grant. One wider than the agent's own is refused, naming the
 excess. From the API:
 

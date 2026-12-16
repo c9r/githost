@@ -319,6 +319,8 @@ interface UsageTokens {
 
 interface UsageModelTokens extends UsageTokens {
   readonly model: string;
+  /** The part of `cacheCreation` written to the one-hour cache, which costs more. */
+  readonly cacheCreation1h: number;
 }
 
 /** One turn as the plugin reports it. */

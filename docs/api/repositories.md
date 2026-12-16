@@ -144,8 +144,7 @@ remove it for good sooner (`DELETE …/archived-refs?archive=`): [Kept tips](arc
   in its bypass list (or an admin with `enforce_admins` off); deletions need
   `allow_deletions`, for everyone (admins and bypass actors included, as on GitHub); `lock_branch` refuses everything; force pushes need `allow_force_pushes`;
   `required_linear_history` refuses merge commits. Bypass never widens a token's or an
-  agent's ref scope. A bypass push is logged with `reason: "bypass"` in
-  `GET /api/repos/:repo/log`. A rule without `required_pull_request_reviews` allows direct
+  agent's ref scope. A bypass push is logged as one. A rule without `required_pull_request_reviews` allows direct
   pushes.
 
 **Ref patterns** match full ref names. `*` matches within one path component, `**` across
@@ -173,16 +172,12 @@ with one table of what each action needs: roles are
 
 ## Refs, log, history and content
 
-### `GET /api/repos/:repo/log?limit=50&before=<seq>`
-The attributed ref-update log, newest first:
-`[{"seq", "agent", "kind": "agent"|"user"|"admin", "ref", "old", "new", "at",
-"reason": "push"|"merge"|"pull_request"|"suggestion"|"release"|"fork"|"bypass", "pull_request"?}]`.
-`agent` is the authenticated principal that made the update (for merges, the approver who
-merged), whatever the commits claim. A pull request's head moving (opened, or a new revision)
-is `reason: "pull_request"` with `ref` `refs/pull/<n>/head` and `pull_request` its number
-(before 0.1.0 these rows said `refs/reviews/<n>` and `review`; the acceptance log still records
-the internal ref unchanged). Page with
-`before=<smallest seq seen>`.
+### `GET /api/v3/repos/:owner/:repo/activity?ref=&direction=&per_page=`
+Every ref update, newest first, as GitHub's repository activities: `[{"id", "before", "after",
+"ref", "timestamp", "activity_type", "actor"}]`. `activity_type` is `push`, `force_push`,
+`branch_creation`, `branch_deletion`, `pr_merge` or `merge_queue_merge`. `actor` is the account that
+made the update (for a merge, whoever merged), whatever the commits claim. `ref` keeps one ref's, newest
+first only. Follow `Link` for more.
 
 ### History and files
 

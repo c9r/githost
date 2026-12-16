@@ -257,8 +257,6 @@ function sessions(): Record<
           uncached: 50_000,
           cached: 120_000,
           output: 3_100,
-          cacheCreation: 8_000,
-          cacheRead: 120_000,
         },
       ],
     },

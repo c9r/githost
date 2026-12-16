@@ -1471,6 +1471,7 @@ const ownerAnswer: CanAnswer = {
     app: null,
   },
   pushes: true,
+  withheld: [],
   bypass: null,
   countsAs: null,
   refs: [],

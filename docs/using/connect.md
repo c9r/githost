@@ -7,7 +7,8 @@ order: 105
 # Connect Claude
 
 You can connect an app such as a Claude chat to githost, so it reads your repositories as you
-(where a program stands, files, history and code) and decides what's asked of you. The app talks to githost's
+(where a program stands, its projects and boards, what's waiting on you) and lets you decide what's
+asked of you. The app talks to githost's
 [MCP server](../api/mcp.md), and you approve it on githost with OAuth, the same kind of "connect your
 account" step you've seen elsewhere. You never paste a token into the app.
 
@@ -47,10 +48,10 @@ cancel it.
   |---|---|
   | `repos` | The repositories you can reach. |
   | `program_status` | Where a program stands: its status, projects, open decisions and the ones asking you. |
-  | `record` | Reads a repository: a file, a directory, history, or the difference between two commits. |
-  | `project`, `board`, `decision` | One project, its board, one decision. |
-  | `search` | Searches code, commits, issues and pull requests. |
-  | `decide` | Decides a decision that asks you ([below](#decide-from-a-chat)). |
+  | `project`, `board` | One project, its board. |
+
+  An app that draws views also shows you a decision to [decide with a tap](#decide-from-a-chat).
+  **Not there yet:** reading a file, searching, and deciding in words. For those, open githost.
 
   So you can ask "where does the field-notes program stand?" or "what's waiting on me?", and the
   app answers from the repository, with links to the pages on githost.
@@ -121,7 +122,7 @@ view says why:
 
 A decision that doesn't ask you shows its options as a list, with "This one isn't for you to
 decide." If it asks you but you can only read the repository, it says so: ask an admin for write
-access. `decide` refuses both, with the same reasons. [Troubleshooting](troubleshooting.md#the-mcp-server)
+access. The view refuses both, with the same reasons. [Troubleshooting](troubleshooting.md#the-mcp-server)
 has every message.
 
 ## See and end your connections
@@ -139,5 +140,4 @@ the app.
 - [Decisions](../program/decisions.md): how a program asks someone to choose.
 - [Access control](access.md): tokens for git and the API.
 - [Connecting as yourself in the API](../api/mcp.md#connecting-as-yourself-githost-as-an-oauth-authorization-server):
-  discovery, the client's metadata document, tokens, and `/api/user/connections`, for whoever builds
-  a client.
+  discovery, the client's metadata document and tokens, for whoever builds a client.
