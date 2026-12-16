@@ -109,6 +109,8 @@ interface Tenant {
   paths: readonly string[];
   /** The caller's own grant names `.githost/` (the Tenant's `hooks`). */
   hooks: boolean;
+  /** Whom a required review counts the caller as (the Tenant's `countsAs`). */
+  countsAs: { readonly accountId: number; readonly login: string } | null;
 }
 
 let next = 950;
@@ -127,6 +129,7 @@ async function repository(
     role: "write",
     paths: [],
     hooks: false,
+    countsAs: null,
   };
   const stub = domain(repoId);
   await runInDurableObject(stub, (instance: RepoDomain) => {
@@ -154,6 +157,7 @@ async function repository(
                   },
                 ],
           hooks: tenant.hooks,
+          countsAs: tenant.countsAs,
           grantVersion: null,
           grant: null,
           teams: [],
@@ -751,6 +755,40 @@ describe("RepoService POST /git/receive", () => {
             .one().n,
       ),
     ).toBe(1);
+    // Tags made need no word; tags moved or deleted do, once for them all: their earlier events
+    // name what they pointed at (feed_replaced).
+    const told = () =>
+      sql(
+        r.repoId,
+        (s) =>
+          s
+            .exec<{ n: number }>(
+              "SELECT count(*) AS n FROM replication_out WHERE event LIKE '%repo/tags-replaced%'",
+            )
+            .one().n,
+      );
+    expect(await told()).toBe(0);
+    // And the pusher hears until when the old commits are served, and where to end that: once.
+    expect(
+      await push(
+        claim,
+        r.name,
+        tags.map((u) => ({ ref: u.ref, old: A, new: ZERO_OID })),
+        engine,
+      ),
+    ).toMatchObject({
+      report: {
+        links: [
+          {
+            text: expect.stringMatching(
+              /^New clones, and anyone with a SHA, can still get the old commits until \w+ \d+, \d{4}\. An administrator can remove them now$/,
+            ),
+            path: "/log",
+          },
+        ],
+      },
+    });
+    expect(await told()).toBe(1);
     // Past the first 20 refs (the default branch apart), events start no runs.
     const branches = Array.from(
       { length: 25 },
@@ -1886,6 +1924,41 @@ describe("RepoService POST /git/receive", () => {
       "refs/for/main",
       "refs/heads/odd",
     ]);
+  });
+
+  it("keeps whom a required review counts the pusher as, on the pull it opens and each head it pushes", async () => {
+    const r = await repository("private", [["refs/heads/main", A]]);
+    const { engine } = fakeEngine((h) =>
+      stored(h, {
+        tips: h.commands.map((c) => ({
+          oid: c.new,
+          kind: "commit",
+          peeled: null,
+          subject: "Add the thing",
+        })),
+      }),
+    );
+    const lead = { accountId: OTHER_ID, login: "other" };
+    const kept = () =>
+      sql(r.repoId, (s) => ({
+        pushers: [1, 2].map((n) => PullsSql.selectPusher(s, 1, n)?.countsAs),
+      }));
+    const claim = await pushClaim(OTHER);
+    r.tenant.countsAs = lead;
+    await push(
+      claim,
+      r.name,
+      [{ ref: "refs/for/main", old: ZERO_OID, new: B }],
+      engine,
+    );
+    r.tenant.countsAs = null;
+    await push(
+      claim,
+      r.name,
+      [{ ref: "refs/for/main", old: ZERO_OID, new: C }],
+      engine,
+    );
+    expect(await kept()).toEqual({ author: lead, pushers: [lead, null] });
   });
 
   it("opens a pull request from a push to refs/for/<branch>, titled by the commit, and updates it on the next", async () => {

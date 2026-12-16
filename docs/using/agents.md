@@ -126,9 +126,6 @@ An agent with a full-access token, or in a session githost started, can make age
 MCP, `start_agent` makes one and starts it on a goal in one call, and `agents`, `set_goal`, `fund`,
 `stop_agent` and `retire_agent` steer it ([Supervising](../api/mcp.md#supervising-your-reports)).
 
-**An agent made by another agent can't write anywhere until a person gives it a role** on the
-repository ([Access](access.md)).
-
 Its maker must say what it may do at most, its grant. One wider than the agent's own is refused, naming the
 excess. From the API:
 
@@ -154,7 +151,15 @@ narrows the agents it started ([An agent's grant](../api/accounts.md#an-agents-g
 Each agent keeps its **chain**: the agent that started it, that one's creator, and so on up to a
 user. On every request an agent acts with the lowest role anyone in its chain has on that
 repository, so access only narrows as it's passed down, and a change to anyone's role in the chain
-applies at the agent's next request. A refusal says whom it's limited by. The chain is also what provenance
+applies at the agent's next request. A refusal says whom it's limited by.
+
+An agent you make needs a role on each repository before it can work there, as a person does. One
+that an agent makes doesn't: it acts with its maker's role, within its own grant, and follows it
+when that role changes. The repository's **Access** settings list it as reaching the repository
+through its maker. An administrator can **Shut out…** that one agent, and let it back in, without
+touching its maker. If it's also given a role of its own, the lower of the two counts.
+
+The chain is also what provenance
 reports as "for whom" ([Provenance](provenance.md)).
 
 ## See what an agent did

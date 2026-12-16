@@ -152,6 +152,7 @@ async function repository(): Promise<{
             refs: [],
             paths: [],
             hooks: false,
+            countsAs: null,
             grantVersion: 0,
             grant: null,
             teams: [],
@@ -1082,12 +1083,13 @@ describe("the delivery log's caps (G-510, G-514)", () => {
 
 const OID = { old: "a".repeat(40), new: "b".repeat(40), tip: "c".repeat(40) };
 
-const acting = (accountId: number): Issues.Acting => ({
-  actor: { accountId, ownerId: null },
-  role: "admin",
-  relation: "collaborator",
-  refs: [],
-});
+const acting = (accountId: number): Issues.Acting =>
+  recorded({
+    actor: { accountId, ownerId: null },
+    role: "admin",
+    relation: "collaborator",
+    act: actOf(accountId, null, { role: "admin" }),
+  });
 
 /** An engine commit. */
 const commit = (oid: string, message: string) => ({
@@ -1408,7 +1410,11 @@ describe("delivery bodies are GitHub's", () => {
       RefsSql.apply(
         access.context.sql,
         [{ name: "refs/heads/main", old: "0".repeat(40), new: OID.new }],
-        { by: null, kind: "user", reason: "push", session: null, chain: [] },
+        {
+          act: Acts.nobody,
+          reason: "push",
+          session: null,
+        },
         3000,
         true,
       );
@@ -1485,7 +1491,11 @@ describe("push bodies", () => {
       RefsSql.apply(
         access.context.sql,
         [{ name: "refs/heads/main", old: "0".repeat(40), new: OID.old }],
-        { by: null, kind: "user", reason: "push", session: null, chain: [] },
+        {
+          act: Acts.nobody,
+          reason: "push",
+          session: null,
+        },
         3000,
         true,
       );

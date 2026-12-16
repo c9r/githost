@@ -151,6 +151,7 @@ async function world(): Promise<World> {
                 refs: [],
                 paths: [],
                 hooks: false,
+                countsAs: null,
                 grantVersion: w.versions.get(q.accountId) ?? null,
                 grant: null,
                 teams: [],
@@ -775,6 +776,7 @@ describe("ci/dispatch", () => {
             waitingOn: { kind: "reviewers", accounts: [] },
             authorChain: [],
             topic: null,
+            countsAs: null,
           });
           return number;
         };
@@ -1456,7 +1458,9 @@ const ownerAnswer: CanAnswer = {
     chain: [],
   },
   pushes: true,
+  withheld: [],
   bypass: null,
+  countsAs: null,
   refs: [],
   paths: pathGate([], "admin", () => false, false),
 };
@@ -2756,6 +2760,7 @@ describe("a fork's runs", () => {
             waitingOn: { kind: "reviewers", accounts: [] },
             authorChain: chain,
             topic: null,
+            countsAs: null,
           });
           RecordEvent.event(
             context,
@@ -2803,6 +2808,7 @@ describe("a fork's runs", () => {
     actor,
     role: "write",
     relation: "collaborator",
+    countsAs: null,
     refs: [],
   });
 

@@ -22,6 +22,7 @@ import * as PullsChecks from "../src/pulls/pulls-checks.ts";
 import * as ProtectionSql from "../src/protection/protection-sql.ts";
 import * as Protection from "../src/protection/protection.ts";
 import type * as Repo from "../src/repo/repo.ts";
+import type * as Reach from "../src/tenant/reach/reach.ts";
 import {
   AGENT,
   OTHER,
@@ -56,6 +57,7 @@ const base = {
   protection: null,
   pull: {
     author: AGENT,
+    authorCountsAs: null,
     baseRef: "main",
     head: B,
     revision: 1,
@@ -64,7 +66,7 @@ const base = {
   tip: A,
   verdicts: [],
   verdictsCut: false,
-  pusher: AGENT,
+  pusher: { accountId: AGENT, countsAs: null },
   checks: [],
   unresolvedThreads: 0,
   check: { head: B, tip: A, methods, owners: null, at: T0 },
@@ -75,10 +77,15 @@ const approved = (authorId: number, authorOwnerId: number | null = null) => ({
   authorId,
   authorOwnerId,
   authorChain: [] as number[],
+  countsAs: null as Reach.CountsAs | null,
   state: "APPROVED",
   revision: 1,
   teams: [] as number[],
 });
+
+const never = (): never => {
+  throw new Error("the migrated rule has reviews");
+};
 
 const protectedBy = (rule: Protection.Rule) => ({
   pattern: "refs/heads/main",
@@ -148,6 +155,109 @@ describe("merge: the gate", () => {
       ["required_pull_request_reviews", "approval required", "pull"],
     ]);
     expect(g.mergeableState).toBe("blocked");
+  });
+
+  it("lets the author merge once someone else has approved", () => {
+    const g = evaluate({
+      ...base,
+      protection: protectedBy(Protection.MIGRATED),
+      pull: { ...base.pull, author: OWNER },
+      verdicts: [approved(OTHER)],
+      who: { acting: acting(OWNER, "write"), bypass: false },
+    });
+    expect(g.approvals).toEqual([OTHER]);
+    expect(g.blockers).toEqual([]);
+  });
+
+  describe("counts an agent nobody gave a role as the agent above it that was given one", () => {
+    const LEAD = 2 ** 40 + 1;
+    const WORKER = LEAD + 1;
+    const SIBLING = LEAD + 2;
+    const lead: Reach.CountsAs = { accountId: LEAD, login: "ines/lead" };
+    const rule = (
+      over: Partial<NonNullable<Protection.Rule["reviews"]>> = {},
+    ) =>
+      protectedBy({
+        ...Protection.MIGRATED,
+        reviews: {
+          ...(Protection.MIGRATED.reviews ?? never()),
+          ...over,
+        },
+      });
+    const by = (
+      authorId: number,
+      chain: number[],
+      countsAs: Reach.CountsAs | null,
+    ) => ({ ...approved(authorId, OWNER), authorChain: chain, countsAs });
+    const sibling = by(SIBLING, [LEAD, OWNER], lead);
+    const gate = (
+      author: number,
+      authorCountsAs: Reach.CountsAs | null,
+      verdicts: ReturnType<typeof by>[],
+      more: Partial<Parameters<typeof evaluate>[0]> = {},
+    ): Merge.Gate =>
+      evaluate({
+        ...base,
+        protection: rule(),
+        pull: { ...base.pull, author, authorCountsAs },
+        verdicts,
+        ...more,
+      });
+    const hint = (g: Merge.Gate): string | undefined =>
+      g.blockers.find((b) => b.rule === "required_pull_request_reviews")?.hint;
+
+    it("takes no approval from the same maker's agents, nor from the maker, and says whose it counts as", () => {
+      for (const verdict of [sibling, by(LEAD, [OWNER], null)]) {
+        const g = gate(WORKER, lead, [verdict]);
+        expect(g.approvals).toEqual([]);
+        expect(hint(g)).toBe(
+          "main is protected: it needs 1 more approving review of head bbbbbbbb from someone with write access" +
+            ". 1 approval counts as ines/lead's, and so does the pull request: an agent given a role of its own here counts as itself",
+        );
+      }
+    });
+
+    it("takes the person's, another lead's, and that of an agent given its own role, its maker's pull request included", () => {
+      const own = by(SIBLING, [LEAD, OWNER], null);
+      expect(gate(WORKER, lead, [approved(OWNER)]).approvals).toEqual([OWNER]);
+      expect(
+        gate(WORKER, lead, [by(LEAD + 9, [OWNER], null)]).approvals,
+      ).toEqual([LEAD + 9]);
+      expect(gate(WORKER, lead, [own]).approvals).toEqual([SIBLING]);
+      expect(gate(LEAD, null, [own]).approvals).toEqual([SIBLING]);
+      expect(gate(LEAD, null, [sibling]).approvals).toEqual([]);
+      // A person's agents never approve for them, whatever role they're given.
+      expect(gate(OWNER, null, [own]).approvals).toEqual([]);
+    });
+
+    it("counts approvals that count as one once", () => {
+      const g = gate(OTHER, null, [sibling, by(WORKER, [LEAD, OWNER], lead)], {
+        protection: rule({ count: 2 }),
+      });
+      expect(g.approvals).toHaveLength(1);
+      expect(hint(g)).toContain(
+        ". 2 approvals count as ines/lead's, so as one: an agent given",
+      );
+    });
+
+    it("holds the last pusher to it", () => {
+      const pushed = {
+        protection: rule({ lastPush: true }),
+        pusher: { accountId: WORKER, countsAs: lead },
+      };
+      const g = gate(OTHER, null, [sibling], pushed);
+      expect(g.approvals).toEqual([]);
+      expect(hint(g)).toContain(
+        "1 approval counts as ines/lead's, and so does its last push",
+      );
+      // The author's own push is the author's side, even where it counts as itself by then.
+      expect(
+        gate(WORKER, lead, [approved(OWNER)], {
+          ...pushed,
+          pusher: { accountId: WORKER, countsAs: null },
+        }).approvals,
+      ).toEqual([OWNER]);
+    });
   });
 
   it("blocks rather than weigh part of the verdicts when more reviewers reviewed than it reads", () => {
@@ -640,7 +750,6 @@ describe("merge: the one door for ref writes", () => {
         act: actOf(OWNER),
         reason: "push" as const,
         session: null,
-        chain: [],
       };
       const zero = "0".repeat(40);
       access.context.storage.transactionSync(() =>

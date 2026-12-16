@@ -107,6 +107,11 @@ interface RefWrite {
   /** The session its writer gave: a push's option, or the seal's. A claim, where the act's isn't. */
   readonly session: string | null;
   readonly chain: readonly Repo.AccountId[];
+  /**
+   * can()'s `countsAs`: whom a required review counts `by` as; null, itself. Never left out: a write
+   * that forgot it would count an agent nobody gave a role as itself.
+   */
+  readonly countsAs: Reach.CountsAs | null;
   /** Who, by name as their seal said: the acceptance log's `agent`. Absent: no one by name. */
   readonly login?: string | null | undefined;
   /** A `pushed` hook's own write, by its name (pushhooks-actor.ts): it sets off no `pushed` hook. */
@@ -183,6 +188,20 @@ interface KeptExpired {
 /** DELETE /refs/kept's and /refs/kept/:seq's answer (202): how many kept tips it removes. */
 interface KeptRemoved {
   readonly removed: number;
+}
+
+/**
+ * A removal of kept tips before they expired: one (its ref and when it was replaced), or every one
+ * kept then (both null). Never the tips' ids.
+ */
+interface KeptRemoval {
+  readonly id: number;
+  readonly ref: string | null;
+  readonly replacedAt: Repo.Millis | null;
+  readonly removed: number;
+  /** null: a site administrator's. */
+  readonly by: Repo.Actor | null;
+  readonly at: Repo.Millis;
 }
 
 /** What a restore did: the ref and the tip it points at now. */
@@ -264,6 +283,7 @@ export type {
   KeptRestore,
   KeptRestored,
   KeptExpired,
+  KeptRemoval,
   KeptRemoved,
   RefDeleted as Deleted,
 };

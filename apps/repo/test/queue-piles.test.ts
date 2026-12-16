@@ -158,7 +158,7 @@ describe("work asked for while it waits", () => {
         { type: "refs/expire-kept" },
         { priority: Queue.PRIORITY_BACKGROUND, scheduled: now + HOUR_MS },
       );
-      for (let i = 0; i < 5; i++) RefsSql.askExpireKept(sql, now, now + i);
+      for (let i = 0; i < 5; i++) RefsSql.askExpireKept(sql, now, null, now + i);
       expect(waiting(sql, "refs/expire-kept")).toEqual([now]);
       expect(
         sql
