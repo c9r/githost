@@ -323,6 +323,7 @@ const UNDER_USER = new Set([
   "retire",
   "repository_invitations",
   "adopt",
+  "stop",
   "budget",
   "messages",
 ]);
@@ -487,6 +488,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     const { login, what, rest } = under;
     if (what === "sessions" && login.includes("/") && rest.length <= 3)
       return await SessionsOps.sessionsRoute(call, login, rest);
+    if (what === "stop" && login.includes("/") && rest.length === 0)
+      return await SessionsOps.stopRoute(call, login);
     if (what === "tokens" && rest.length <= 1)
       return await TokensOps.tokensRoute(
         call,
@@ -541,6 +544,14 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     s[3] === "agents"
   )
     return await get(() => TokensOps.getTokenAgents(call, c));
+  if (
+    s.length === 4 &&
+    a === "user" &&
+    b === "tokens" &&
+    c !== undefined &&
+    s[3] === "runners"
+  )
+    return await get(() => TokensOps.getTokenRunners(call, c));
   if (a === "user" && b === "tokens" && (s.length === 2 || s.length === 3))
     return await TokensOps.tokensRoute(call, { kind: "self" }, c);
   if (

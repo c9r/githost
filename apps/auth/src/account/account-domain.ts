@@ -45,6 +45,7 @@ import * as RunnerSql from "../runner/runner-sql.ts";
 import * as SessionDomain from "../session/session-domain.ts";
 import * as SessionOps from "../session/session-ops.ts";
 import * as SessionSql from "../session/session-sql.ts";
+import * as StopSql from "../stop/stop-sql.ts";
 import * as TranscriptDomain from "../transcript/transcript-domain.ts";
 import * as TranscriptSql from "../transcript/transcript-sql.ts";
 import * as TreeDomain from "../tree/tree-domain.ts";
@@ -73,6 +74,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...RunnerSql.migrations,
   ...ConnectorSql.migrations,
   ...SessionSql.migrations,
+  ...StopSql.migrations,
   ...TranscriptSql.migrations,
   ...TreeSql.migrations,
   ...PlanSql.migrations,
@@ -232,6 +234,18 @@ class AccountDomain extends DurableObject<Env> {
           params["tokenId"] ?? "",
           request,
         );
+      case "GET /tokens/:tokenId/runners":
+        return CredentialDomain.getTokenRunners(
+          access,
+          params["tokenId"] ?? "",
+          url.searchParams,
+        );
+      case "POST /tokens/:tokenId/runners":
+        return await CredentialDomain.postTokenRunner(
+          access,
+          params["tokenId"] ?? "",
+          request,
+        );
       case "POST /tokens/replace":
         return await AgentsDomain.postTokensReplace(access);
       case "POST /tokens/made-by":
@@ -311,6 +325,10 @@ class AccountDomain extends DurableObject<Env> {
         return await SessionDomain.postSession(access, request);
       case "DELETE /session":
         return await SessionDomain.deleteSession(access);
+      case "PUT /stop":
+        return await SessionDomain.putStop(access);
+      case "DELETE /stop":
+        return await SessionDomain.deleteStop(access);
       case "PUT /session/goal":
         return await SessionDomain.putGoal(access, request);
       case "PUT /session/role":
@@ -492,7 +510,15 @@ class AccountDomain extends DurableObject<Env> {
         creatorId: body.creatorId,
         chain: body.chain,
       });
-      if (body.budget !== undefined && body.budget !== null)
+      BudgetMoneyOps.construct(
+        context,
+        {
+          amount: body.budget ?? null,
+          by: body.creatorId,
+          budgetId: body.budgetId ?? null,
+        },
+        now,
+      );
       // Its home keeps its chain: who may read its pages there is auth's tree, not a caller's word.
       StreamOps.record(
         context,

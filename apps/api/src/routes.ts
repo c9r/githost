@@ -3611,6 +3611,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   {
     aspect: "principals",
     method: "GET",
+    path: "/api/v3/user/tokens/:token_id/runners",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The runners one of the caller's tokens registered, for them or an organization, revoked token or not, by id (?after=&limit=, ≤100 a page): auth's GET /tokens/:id/runners (1), which takes a full credential, and their owners' names (1). 200 {runners: [{id, name, owner, at}], next}.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
     path: "/api/v3/users/:login/tokens",
     accepts: [raw],
     subrequests: CALLER_CALLS + 4,
@@ -3643,6 +3652,24 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 3,
     summary:
       "{reason?}: end an agent for good: its owner by login (1), the agent at its owner (1), auth's POST /retire at its Account (1), which decides who may and hands what it held up in its own saga. 202.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/users/:agent/stop",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Stop the agent, with a session or without one: the agent by login (1), auth's PUT /stop (1), which decides who may. Until it's started again it reads and saves its work, and nothing else. 202, with the stop and the session it's ending.",
+  },
+  {
+    aspect: "principals",
+    method: "DELETE",
+    path: "/api/v3/users/:agent/stop",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Lift the agent's stop without starting a session, for one working outside githost: the agent by login (1), auth's DELETE /stop (1), which decides who may. 204.",
   },
   {
     aspect: "principals",

@@ -226,8 +226,17 @@ function grantEvent(
   accountId: number,
   version: number,
   grant: Reach.AgentGrant | null,
+  stopped: Reach.AgentStop | null = null,
 ): Ingest.StreamEvent {
-  return { type: "account/grant", seq, at: 0, accountId, version, grant };
+  return {
+    type: "account/grant",
+    seq,
+    at: 0,
+    accountId,
+    version,
+    grant,
+    stopped,
+  };
 }
 
 function created(
@@ -1294,7 +1303,46 @@ describe("agents' grants", () => {
       accountId: A.agent,
       version: 7,
       grant: narrower,
+      stopped: null,
     });
+  });
+
+  it("keeps an agent's stop with its grant until it's started again; one it can't read refuses the agent", async () => {
+    const t = tenantName("person");
+    const stopped = { at: 5, by: "mona" };
+    const stream = { kind: "account" as const, id: A.agent };
+    await deliver(t, stream, [grantEvent(3, A.agent, 7, null, stopped)]);
+    const held = { accountId: A.agent, grant: null };
+    expect(await grants(t, A.agent)).toEqual({ ...held, version: 7, stopped });
+    await deliver(t, stream, [grantEvent(4, A.agent, 8, null)]);
+    expect(await grants(t, A.agent)).toEqual({
+      ...held,
+      version: 8,
+      stopped: null,
+    });
+    const res = await call(
+      t,
+      "POST",
+      "/replication/deliver",
+      auth("replication"),
+      {
+        stream,
+        events: [
+          { ...grantEvent(5, A.agent, 9, null), stopped: { at: "now" } },
+        ],
+      },
+    );
+    expect(await res.json()).toEqual({ acked: 5, refused: [5] });
+    expect(
+      (
+        await call(
+          t,
+          "GET",
+          "/reach/grants/" + String(A.agent),
+          repoSvc("authorize"),
+        )
+      ).status,
+    ).toBe(404);
   });
 
   it("answers 404 for an account that isn't an agent homed there", async () => {
@@ -1382,6 +1430,7 @@ describe("agents' grants", () => {
       accountId: A.agent,
       version: seq + 10,
       grant: AGENT_GRANT,
+      stopped: null,
     });
   });
 

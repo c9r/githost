@@ -276,6 +276,22 @@ const CREDENTIAL_CASES: Readonly<Record<keyof typeof CredentialF, Case>> = {
         sent,
       ),
   },
+  theRunnersATokenRegistered: {
+    f: CredentialF.theRunnersATokenRegistered,
+    call: (sent) =>
+      CALLS["GET /tokens/:tokenId/runners"](
+        CredentialF.theRunnersATokenRegistered,
+        sent,
+      ),
+  },
+  authRecordsARunnerUnderAToken: {
+    f: CredentialF.authRecordsARunnerUnderAToken,
+    call: (sent) =>
+      CALLS["POST /tokens/:tokenId/runners"](
+        CredentialF.authRecordsARunnerUnderAToken,
+        sent,
+      ),
+  },
   anAgentSPersonOwnerRevokesTheAgentSToken: {
     f: CredentialF.anAgentSPersonOwnerRevokesTheAgentSToken,
     call: (sent) =>
@@ -680,6 +696,18 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
   startStranger: {
     f: SessionF.startStranger,
     call: (sent) => CALLS["POST /session"](SessionF.startStranger, sent),
+  },
+  stop: {
+    f: SessionF.stop,
+    call: (sent) => CALLS["PUT /stop"](SessionF.stop, sent),
+  },
+  stopStranger: {
+    f: SessionF.stopStranger,
+    call: (sent) => CALLS["PUT /stop"](SessionF.stopStranger, sent),
+  },
+  liftStop: {
+    f: SessionF.liftStop,
+    call: (sent) => CALLS["DELETE /stop"](SessionF.liftStop, sent),
   },
   moved: {
     f: SessionF.moved,

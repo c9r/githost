@@ -189,14 +189,14 @@ type TreeCascade =
     };
 
 /**
- * Why an agent is stopped: an organization's agent does at most what each of its chain may there, so
- * when the person its chain starts from leaves, it can do nothing, until an owner adopts it or they
- * rejoin. Asked of the organization's Tenant each time, never kept.
+ * Why an agent is stopped. Someone stopped it: it may read and save its work until it's started
+ * again (src/stop/). Or its creator left: an organization's agent does at most what each of its
+ * chain may there, so when the person its chain starts from leaves, it can do nothing, until an owner
+ * adopts it or they rejoin. That one is asked of the organization's Tenant each time, never kept.
  */
-interface TreeStopped {
-  readonly reason: "creator_left";
-  readonly orgId: number;
-}
+type TreeStopped =
+  | { readonly reason: "stopped"; readonly at: number; readonly by: string }
+  | { readonly reason: "creator_left"; readonly orgId: number };
 
 /** Most narrowings one tree answer lists; `narrowedMore` says there are more. */
 const MAX_NARROWED_SHOWN = 50;

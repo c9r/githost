@@ -2570,7 +2570,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/dispatchtoken.ts:24",
     check:
       "Runner door: dispatch token covers only its repository and its dispatchId (221)",
-    system: "packages/lib/src/claims.ts:1524",
+    system: "packages/lib/src/claims.ts:1533",
     anchor: "if (sealed.repoId !== repoId || sealed.dispatch !== dispatch)",
     status: "same",
     how: "[G-ci-46] ",
@@ -2731,7 +2731,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/runners/runner-api.ts:51",
     check: "runner calls need a `ghn_` runner credential, else 401.",
-    system: "apps/auth/src/runner/runner-ops.ts:278",
+    system: "apps/auth/src/runner/runner-ops.ts:334",
     anchor: "): Promise<Runner.Verified> {",
     status: "different",
     how: "[G-ci-60] The check is the system's (auth's verifyRunner takes only kind `n`, this version, this account), and the runner protocol isn't served yet (api's routeRunner answers 404 except the CI log route), so nothing a bad credential could reach is open. Fails closed; no agent session can run until it's wired.",
@@ -2743,7 +2743,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:4098",
     check:
       "verifyRunner: hash matches a runner row that isn't revoked; owner isn't a Bot and isn't revoked.",
-    system: "apps/auth/src/runner/runner-ops.ts:287",
+    system: "apps/auth/src/runner/runner-ops.ts:343",
     anchor: "throw badCredentials();",
     status: "same",
     how: "[G-ci-61] SYSTEM also refuses a retired owner (293).",
@@ -2803,9 +2803,8 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/accounts/account.ts:4048",
     check: "at most MAX_RUNNERS (100) per account, else 422.",
-    system: "apps/auth/src/runner/runner-ops.ts:185",
-    anchor:
-      "if (RunnerSql.countLive(context.sql, entity.accountId) >= Runner.MAX_RUNNERS)",
+    system: "apps/auth/src/runner/runner-ops.ts:226",
+    anchor: "RunnerSql.countLive(context.sql, context.entity.accountId) >=",
     status: "same",
     how: "[G-ci-66] ",
     owner: "plat-md",
@@ -3026,7 +3025,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:1282",
+    system: "apps/auth/src/session/session-ops.ts:1355",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -3168,7 +3167,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:4114",
     check:
       "starting, stopping or renewing a session (which enqueues runner jobs) needs mayRun: person, chain while entitled, site admin.",
-    system: "apps/auth/src/session/session-ops.ts:303",
+    system: "apps/auth/src/session/session-ops.ts:309",
     anchor:
       "* mayRun: the principal acting when it is this agent's person owner, an account in its chain, or a",
     status: "same",
@@ -3426,7 +3425,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/auth/authorize.ts:143",
     check:
       "A token's tail must name a login an account could have, refused with no DO call.",
-    system: "apps/auth/src/credential/credential-ops.ts:68",
+    system: "apps/auth/src/credential/credential-ops.ts:72",
     anchor: "parsed.accountId !== context.entity.accountId ||",
     status: "same",
     how: "[G-rest-7] SYSTEM parses the accountId tail and checks it against the Account. Note: pre-phase-2 login-tailed tokens fail `verifiable` (TOKEN_VERSION), so old tokens -> 401 unless migrated (apps/auth/src/credential/credential.ts:41).",
@@ -5702,7 +5701,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/pulls/protection.ts:928",
     check:
       "Branch/pattern path parameter: `*rest` captures slashes, so `branches/release/*/protection` names pattern release/*.",
-    system: "apps/api/src/service.ts:995",
+    system: "apps/api/src/service.ts:1003",
     anchor: 'if (tail.length === 1 && tail[0] === "collaborators")',
     status: "different",
     how: "[G-rest-201] Stricter: the branch is one path segment, so PUT /branches/release/v1/protection gets 404 unless the client encodes `/`; a slash pattern can't be protected, read or unprotected by a client that doesn't. Fails closed.",

@@ -2806,6 +2806,23 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  {
+    method: "GET",
+    route: "/api/v3/user/tokens/:token_id/runners",
+    name: "the runners a token registered",
+    exact: false,
+    async run() {
+      const w = fakeWorld({ account: tokenAccount });
+      const r = await call(
+        w,
+        "GET",
+        "/api/v3/user/tokens/" + TOKEN_ID + "/runners",
+        { auth: "Bearer " + w.accounts.person.token },
+      );
+      expect(r.status).toBe(200);
+      return w;
+    },
+  },
   // Fine-grained tokens (tokens-ops.ts): the caller's own, and an agent's by its login.
   ...(
     [
@@ -2933,6 +2950,18 @@ const CASES: readonly Case[] = [
         "/api/v3/users/:agent/budget",
         "/api/v3/users/mona/scout/budget",
         { amount_usd: 1 },
+      ],
+      [
+        "POST",
+        "/api/v3/users/:agent/stop",
+        "/api/v3/users/mona/scout/stop",
+        undefined,
+      ],
+      [
+        "DELETE",
+        "/api/v3/users/:agent/stop",
+        "/api/v3/users/mona/scout/stop",
+        undefined,
       ],
       [
         "POST",

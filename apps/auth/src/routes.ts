@@ -192,6 +192,24 @@ const ACCOUNT_ROUTES: readonly Route[] = [
       "auth, for this account, records {agentId} under the token that is about to issue that agent a token. A repeat changes nothing. 204.",
   },
   {
+    aspect: "credential",
+    method: "GET",
+    path: "/tokens/:tokenId/runners",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "The runners a personal token (or a session it opened) registered, for the person or an organization, by id (?after=&limit=, ≤100 a page), live or revoked token: the account itself, on a full credential.",
+  },
+  {
+    aspect: "credential",
+    method: "POST",
+    path: "/tokens/:tokenId/runners",
+    accepts: [service(["auth"], "runner")],
+    subrequests: 0,
+    summary:
+      "auth, for this account, records {ownerId, runnerId, name} under the token that is about to register that runner for an organization. A repeat changes nothing. 204.",
+  },
+  {
     aspect: "agents",
     method: "POST",
     path: "/tokens/replace",
@@ -474,9 +492,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/runners",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Register a runner: the person itself, or an org owner (whichMembers). Its credential is answered once.",
+      "Register a runner: the person itself, or an org owner (whichMembers, 1). Its credential is answered once. Registered on a personal token, it's recorded under it, at the person's Account when the runner is an organization's (1).",
   },
   {
     aspect: "runner",
@@ -533,9 +551,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/session",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 6,
+    subrequests: 7,
     summary:
-      "Start the agent's session (mayRun: its person owner or its chain, or an administrator, whose own Account says so, 1): the owner's /runners/pick when no runner is named and none is resumed or renewed, then RunnerQueue's enqueue. A goal's repository says how its transcript is kept (the directory 1, the Repo's GET /record/transcripts 1; 503 when it doesn't answer). A refused enqueue is undone here.",
+      "Start the agent's session (its person owner, its chain, an owner of its organization, or an administrator: its organization's Tenant 1, their own Account 1). A stopped agent's is started by whoever may undo the stop (403 stopped), which lifts it and reaches its home Tenant (1): the owner's /runners/pick when no runner is named and none is resumed or renewed, then RunnerQueue's enqueue. A goal's repository says how its transcript is kept (the directory 1, the Repo's GET /record/transcripts 1; 503 when it doesn't answer). A refused enqueue is undone here.",
   },
   {
     aspect: "session",
@@ -543,8 +561,25 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     path: "/session",
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 4,
+    summary: "Stop the agent by its session (404 without one): as PUT /stop.",
+  },
+  {
+    aspect: "stop",
+    method: "PUT",
+    path: "/stop",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 4,
     summary:
-      "Stop it (mayRun, an administrator's check 1): RunnerQueue's stop job. Its grant version reaches its home Tenant (1) first, so the stop bites on the agent's next request.",
+      "Stop the agent, with a session or without one (its person owner, its chain, an owner of its organization, or an administrator: its organization's Tenant 1, their own Account 1). Until it's started again every token of its own may read and save its work, and nothing else. Its grant version and the stop reach its home Tenant (1) first, so it bites on the agent's next request; then RunnerQueue's stop job (1).",
+  },
+  {
+    aspect: "stop",
+    method: "DELETE",
+    path: "/stop",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 3,
+    summary:
+      "Lift the agent's stop without starting a session, for one working outside githost: whoever may start it again (403 stopped), as POST /session judges it (2). It reaches its home Tenant (1) before this answers.",
   },
   {
     aspect: "session",
@@ -875,6 +910,7 @@ const NARROWING: readonly {
   { method: "POST", path: "/tokens/made-by" },
   { method: "POST", path: "/tokens/replace" },
   { method: "DELETE", path: "/session" },
+  { method: "PUT", path: "/stop" },
   { method: "POST", path: "/revoke" },
   { method: "POST", path: "/retire" },
 ];
@@ -1137,7 +1173,7 @@ const SERVICE_ROUTES: readonly Route[] = [
     accepts: [service(["web", "api"], "admin")],
     subrequests: 3,
     summary:
-      "A one-time sign-in link for an existing person (`{login, hours?}`), replacing any they had: administrators (1), the person in the directory (1), the link's hash in signin (1). Its URL is shown once.",
+      "A one-time sign-in link for an existing person (`{login, hours?}`), replacing any they had, in a session the administrator signed in to (the claim acts on its seal; 403 for any token): administrators (1), the person in the directory (1), the link's hash in signin (1). Its URL is shown once.",
   },
   {
     aspect: "signin",
@@ -1178,12 +1214,10 @@ const SERVICE_ROUTES: readonly Route[] = [
     aspect: "signin",
     method: "DELETE",
     path: "/service/signin/identities/:provider/:subject",
-    // web's only: web's claims act on a signed-in browser's seal, so a leaked token, which reaches
-    // api, can't strip someone's ways in. (A seal can't tell a session from a full token.)
     accepts: [service(["web"], "identities")],
     subrequests: 1,
     summary:
-      "Unlink an identity, unless it's the last way in (409): from a signed-in browser (web) only.",
+      "Unlink an identity, unless it's the last way in (409): in a session the person signed in to (403 for one a token opened).",
   },
   {
     aspect: "agents",
@@ -1219,7 +1253,7 @@ const SERVICE_ROUTES: readonly Route[] = [
     accepts: [service(["web"], "consent")],
     subrequests: 1,
     summary:
-      "Approve or deny: the account's /connector/codes makes the code; the answer is the client's redirect.",
+      "Approve, in a session the person signed in to (403 for one a token opened), or decline: the account's /connector/codes makes the code; the answer is the client's redirect.",
   },
   {
     aspect: "oauth",
