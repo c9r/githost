@@ -1100,19 +1100,29 @@ export async function v3Checks(t: Helpers) {
         404,
         "someone else can't accept it",
       );
-      const inbox = (
-        await asMo.rest.activity.listNotificationsForAuthenticatedUser({
-          all: true,
-        })
-      ).data;
-      // Gap: an invitation never reaches the invitee's inbox (the notification list is empty).
-      gap(
-        inbox.some(
+      // An Inbox line settles before it shows (an invitation, as an ask, in about 2 s): read it up to
+      // 40 times, a quarter second apart.
+      const notifications = async () =>
+        (
+          await asMo.rest.activity.listNotificationsForAuthenticatedUser({
+            all: true,
+          })
+        ).data;
+      const invited = (l: Awaited<ReturnType<typeof notifications>>) =>
+        l.some(
           (n) =>
             n.subject.type === "RepositoryInvitation" &&
             n.reason === "invitation" &&
             n.repository.full_name === `${uma.name}/own`,
-        ),
+        );
+      let inbox = await notifications();
+      for (let i = 0; i < 40 && !invited(inbox); i++) {
+        await new Promise((r) => setTimeout(r, 250));
+        inbox = await notifications();
+      }
+      // Gap until plat-git's invites-1 lands (#7): an invitation never reached the invitee's inbox.
+      gap(
+        invited(inbox),
         true,
         `an invitation notification in ${JSON.stringify(inbox.map((n) => [n.subject.type, n.reason]))}`,
       );
