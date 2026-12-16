@@ -1,5 +1,5 @@
-// githost as its own OAuth authorization server for /mcp: the owner's connector (apps/gateway/src/
-// oauth/, accounts/connector.ts; program projects/platform/notebooks/mcp.md). What an owner and a
+// githost as its own OAuth authorization server for /mcp: the owner's connector (apps/auth/src/
+// oauth/, connector/; program projects/platform/notebooks/mcp.md). What an owner and a
 // client like claude.ai rely on:
 // - discovery: /mcp's 401 names the protected-resource metadata, which names githost as the
 //   authorization server, whose metadata says S256 PKCE, public clients, client ID metadata documents;
@@ -21,7 +21,7 @@
 //   live show_decision, decides with a real tap as the owner;
 // - Settings → Connections lists it, and ending it stops its tokens at once.
 // The time rules (code and token lifetimes, the grace window, the idle and one-year limits) are unit
-// tests over the same functions (apps/gateway/test/connector.test.ts).
+// tests over the same functions (apps/auth/test/workerd/oauth.test.ts).
 import { createServer, type Server } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";

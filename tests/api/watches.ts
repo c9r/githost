@@ -1,4 +1,4 @@
-// Watches (apps/gateway/src/watches/store.ts, docs/api/record.md "Watches"), end to end through
+// Watches (apps/repo/src/watches/, docs/api/record.md "Watches"), end to end through
 // real git pushes and server-side commits on a real serve: an agent watches AGENTS.md, another
 // agent's push rings it once (reason `watch`, one thread per watch), later pushes only widen that
 // thread, its own push never rings it, reading the thread re-arms it, a watch on a branch hears

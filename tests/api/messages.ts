@@ -1,4 +1,4 @@
-// Messages (apps/gateway/src/events/messages.ts; docs/api/mcp.md "Messages"): one account's words
+// Messages (apps/api/src/rest/messages-ops.ts; docs/api/mcp.md "Messages"): one account's words
 // to another under the same root, delivered whole as one line in the recipient's channel. A
 // program's tree: a person, their lead, the lead's worker, and a sibling the person made; an
 // outsider and the outsider's agent are told there's no such account.
