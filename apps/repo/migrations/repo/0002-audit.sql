@@ -20,3 +20,14 @@ END;
 -- The act each saga finishes, which goes with what it does elsewhere (JSON, an Audit.Cause).
 ALTER TABLE repo_deletion ADD COLUMN cause TEXT;
 ALTER TABLE repo_transfer ADD COLUMN cause TEXT;
+
+-- What stands already, said once, by nobody; a new repository, or one being restored, has no row yet.
+-- Its owner's Tenant gets these copies with the next change's.
+INSERT OR IGNORE INTO audit_act (id, head, homes) SELECT 1, json_object('v', 1, 'act', lower(hex(randomblob(16))),
+  'at', CAST(unixepoch('subsec') * 1000 AS INTEGER), 'by', NULL, 'admin', json('false'),
+  'through', NULL, 'from', json_object('act', NULL, 'why', 'already-there')), json_array(tenant_id) FROM repo;
+INSERT INTO audit_entry SELECT 'visibility', NULL, NULL, 'repository', repo_id, NULL,
+  json_object('visibility', visibility) FROM repo;
+INSERT INTO audit_entry SELECT 'owner', NULL, NULL, 'repository', repo_id, NULL,
+  json_object('ownerId', owner_id) FROM repo;
+DELETE FROM audit_act WHERE json_extract(head, '$.from.why') = 'already-there';
