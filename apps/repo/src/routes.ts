@@ -128,8 +128,14 @@ const CONSUMERS: readonly Consumer[] = [
   ...DEAD_CONSUMERS,
 ];
 
-/** The production subrequest limit every invocation stays comfortably within (charter). */
-const SUBREQUEST_CEILING = 17;
+/**
+ * The hard cap on any one invocation's declared subrequests: 1% of Workers Paid's 10,000 (Cloudflare's
+ * limits, 2026-02). What the gate catches is a count that grows: each route declares a fixed count,
+ * with its bound stated beside it (git-table.ts: /git/receive's 31, held by git's 100 MB body to 20
+ * parts), and a fixed count is fine at any size under this. It was 17, our own margin, never
+ * Cloudflare's.
+ */
+const SUBREQUEST_CEILING = 100;
 
 function maxSubrequests(): number {
   return Math.max(
