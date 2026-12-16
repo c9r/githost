@@ -4,6 +4,7 @@
 // inbox/inbox.ts), read structurally; they carry ids, and a front hands the shapes the names its
 // one bulk directory read found. A name it didn't find is left out, never invented.
 import { iso } from "./time.ts";
+import { decisionSlug } from "@githost/lib/decision-page";
 import type { Account } from "./users.ts";
 
 /** One change to a subject since its reader last saw it (Inbox.Change). */
@@ -313,7 +314,7 @@ const decisionPage = (origin: string, repo: string, path: string): string =>
   "/" +
   repo +
   "/decisions/" +
-  path.split("/").map(encodeURIComponent).join("/");
+  decisionSlug(path).split("/").map(encodeURIComponent).join("/");
 
 /** Asking for the telling as plainly as the finding: an agent that finds the work and says so only to whoever answered has told nobody it's about (program projects/brand/front/takeover-trial.md). */
 const PASS_ON =

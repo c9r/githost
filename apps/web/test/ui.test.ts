@@ -233,8 +233,10 @@ const PAGES: readonly (readonly [
   ["/acceptance/atlas/issues?state=closed", "Issues"],
   ["/acceptance/atlas/issues/new", "New issue"],
   ["/acceptance/atlas/queue/main", "Merge queue for main"],
+  ["/acceptance/atlas/decisions/release.md", "Ship 0.2 this week?"],
+  // An older address, with the root's decisions folder named twice, still reaches the decision.
   ["/acceptance/atlas/decisions/decisions/release.md", "Ship 0.2 this week?"],
-  ["/acceptance/atlas/decisions/decisions/nope.md", "Page not found"],
+  ["/acceptance/atlas/decisions/nope.md", "Page not found"],
   ["/acceptance/atlas/issues/issues/csv/quoting.md", "Quote-aware fields"],
   ["/acceptance/atlas/issues/issues/csv/nope.md", "Page not found"],
   ["/acceptance/atlas/projects", "Every project: board"],
@@ -2973,7 +2975,7 @@ void describe("server rendering", () => {
       "the take-back form carries the blob it was drawn from",
     );
     const takeBack = (from: string) =>
-      fetch(`${base}/acceptance/atlas/decisions/decisions/pricing.md`, {
+      fetch(`${base}/acceptance/atlas/decisions/pricing.md`, {
         method: "POST",
         body: new URLSearchParams({ action: "back", base: from }),
         headers: {
