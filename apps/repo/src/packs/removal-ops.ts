@@ -39,6 +39,7 @@ import * as RefsSql from "../refs/refs-sql.ts";
 import * as StoredSql from "../stored/stored-sql.ts";
 import * as Holders from "./holders.ts";
 import type * as Removal from "./removal.ts";
+import * as CoverOps from "./cover-ops.ts";
 import { JOB_DEADLINE_MS, type SwapMessage } from "./jobs.ts";
 import * as JobsOps from "./jobs-ops.ts";
 import * as PacksSql from "./packs-sql.ts";
@@ -640,6 +641,8 @@ function round(
 
 /** Released: nothing holds it, nor does the removal any more, so reclaim is asked to drop it. */
 function release(sql: SqlStorage, id: number, now: number): void {
+  // A clone's cover built before now may hold the removed commit, and no ref_log row says so.
+  CoverOps.dropAll(sql, "a removal released", now);
   PacksSql.setRemovalState(sql, id, "removing", null);
   ReclaimOps.askReclaim(sql, now);
 }

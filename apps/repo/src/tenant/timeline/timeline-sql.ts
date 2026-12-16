@@ -76,6 +76,39 @@ function selectMessages(
     .toArray();
 }
 
+type ActRow = {
+  readonly seq: number;
+  readonly at: number;
+  readonly agentId: number;
+  /** The entry as it was written (lib's Audit.Entry, from whichever version wrote it). */
+  readonly entry: string;
+};
+
+/**
+ * What was done to `agentIds` (the caller bounds them), as the audit log's copies here have it
+ * (auth's entries `on` an agent), older than `before` by (at, seq), newest first. One range of the
+ * log's index on `on` per agent; an agent's acts are few (made, goals, stops, funds), so its range
+ * is sorted by when, not read in order.
+ */
+function selectActsOf(
+  sql: SqlStorage,
+  agentIds: readonly number[],
+  before: readonly [number, number],
+  limit: number,
+): ActRow[] {
+  return sql
+    .exec<ActRow>(
+      "SELECT seq, json_extract(entry, '$.at') AS at, json_extract(entry, '$.on.id') AS agentId, " +
+        "entry FROM audit_log WHERE json_extract(entry, '$.on.kind') = 'agent' " +
+        "AND json_extract(entry, '$.on.id') IN (SELECT value FROM json_each(?)) " +
+        "AND (json_extract(entry, '$.at'), seq) < (?, ?) ORDER BY at DESC, seq DESC LIMIT ?",
+      JSON.stringify(agentIds),
+      ...before,
+      limit,
+    )
+    .toArray();
+}
+
 /** Whether `accountId` has a message with `other`, either way: one index seek. */
 function spokeWith(sql: SqlStorage, accountId: number, other: number): boolean {
   return (
@@ -89,9 +122,10 @@ function spokeWith(sql: SqlStorage, accountId: number, other: number): boolean {
   );
 }
 
-export type { MessageRow };
+export type { ActRow, MessageRow };
 export {
   insertMessage,
+  selectActsOf,
   selectMessages,
   spokeWith,
   timelineMigrations as migrations,
