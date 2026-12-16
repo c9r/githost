@@ -483,6 +483,7 @@ describe("releases", () => {
     const f = fakes();
     const asked: unknown[] = [];
     const OLD = "c".repeat(40);
+    const SOME_OLD: unknown = expect.objectContaining({ oid: OLD });
     const ports: Repo.Ports = {
       ...f.ports,
       engine: { ...noEngine, code: reachFake(asked, [OLD]) },
@@ -499,9 +500,7 @@ describe("releases", () => {
     expect(asked).toEqual([]);
     expect((await post({ tag: "v0", target: OLD })).status).toBe(201);
     expect(await tagOid(stub, "v0")).toBe(OLD);
-    expect(asked).toEqual([
-      { action: "reach", params: expect.objectContaining({ oid: OLD }) },
-    ]);
+    expect(asked).toEqual([{ action: "reach", params: SOME_OLD }]);
     // A commit that isn't here; and one nobody asks the engine about without the right to write.
     expect(await post({ tag: "v9", target: "d".repeat(40) })).toMatchObject({
       status: 422,
