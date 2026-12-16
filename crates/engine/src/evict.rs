@@ -15,6 +15,9 @@
 //!
 //! A directory is moved aside under the lock every `Using` takes first (so no request starts on it
 //! meanwhile), then deleted with no lock held.
+//!
+//! Only a fill makes room. A disk that grows from receives or a repack's output, with no fill,
+//! relies on flight.rs's disk check, which refuses a build rather than evicting.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
