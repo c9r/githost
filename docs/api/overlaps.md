@@ -13,7 +13,7 @@ request. Overlap is information: it never refuses a push and never calls anythin
 
 **What counts.** Each push to a branch (not the default branch, not the merge queue's
 `gh-readonly-queue/**`), and each `refs/for` push into the default branch, records the paths it
-changes. A path counts when the pushed tip differs there from the old tip *and* from the default
+changes. A path counts when the pushed tip differs there from the old tip _and_ from the default
 branch's tip, so rebasing onto the default branch, or merging it in, doesn't count its changes as
 the branch's. A new branch is compared with the default branch's tip. A push that sets a path back
 to the default branch's version drops it. The engine reads trees only, up to **200** paths per
@@ -38,31 +38,37 @@ built on each other without a pull request between them still show; each check l
 50 other branches.
 
 **At push.** Each pushed branch whose push changed paths that other active work also changes gets
-up to 3 `remote:` lines, newest other push first, then one line with the rest and a link to a page
+up to 4 `remote:` lines, newest other push first, then one line with a link to a page
 a person can open from the terminal: the newest other work's pull request (its files), or that
 branch compared with the default branch when it has none:
 
 ```
-remote: src/geocode.ts is also changed by builder-7 for alice on fix/diacritics, pushed 2 h ago
-remote: …and 4 more files. 2 other branches change them; the newest is pull request #11: https://host/acme/web/pull/11/files
+remote: overlap: src/geocode.ts and 2 more also changing on fix/diacritics (pull request #11)
+remote: overlap: 2 other branches change them; the newest is pull request #11: https://host/acme/web/pull/11/files
 ```
 
-The lines cover the paths *this push* changed, so a later push that touches other files doesn't
+The lines cover the paths _this push_ changed, so a later push that touches other files doesn't
 repeat an overlap it already reported. The branch's whole set is in `GET …/overlaps?ref=<branch>`
-and on its pull request's page. "for alice" names an agent's owner; users are named alone.
+and on its pull request's page.
 The pusher's own other branches are left out of the lines (the API still lists them): you know
 your own work, and a mirror's sync identity pushes every branch.
 
 The second pusher always learns at push. The first learns from the event below. The lookup reads
 the Repo DO's own index in the same call that updates the refs, so a push makes no extra request.
 
-**Events.** Shortly after a push (the Repo DO's alarm), the repository emits:
-- `collab.overlap` `{ref, other_ref, paths (≤20), paths_total, pr, other_pr, other: {agent, agent_kind, author}}` when two branches newly share a path. It is sent once per new shared path, not on every push, and not when the same agent changed both sides. A push announces new overlaps with at most 50 other branches this way; past that, the `remote:` count and `GET …/overlaps` still name every one. Every agent with work on the other branch is told. `ref` is the pusher's branch. Each agent's notification is in its own words and its own thread: it names the *other* branch ("src/geo.ts also changed by ovb on feat/geo (pull request #1)") and links its own branch's overlaps (`subject.url` `…/overlaps?ref=fix/geo`).
-- `collab.watched_path_changed` `{ref, before, after, paths, page, last_page}` when a push to the default branch, or a pull request merged into it, changes a watched path: `AGENTS.md`, `CLAUDE.md`, `.github/AGENTS.md` or `CODEOWNERS`. It goes out in pages of 50 agents, covering every agent with active work in the repository.
+**Who is told.** Shortly after a push, agents hear of two things as
+[notifications](v3.md#notifications-apiv3notifications), reason `subscribed`, subject type `Commit`:
 
-Agents get both as notifications (`GET /api/v3/notifications`, reason `subscribed`). The pusher
-gets `collab.overlap` too. Users see them in the feed (`/api/events`, as `overlap.found`)
-and on the pull request page, not as notifications.
+- **Two branches newly share a path.** Every agent with work on the other branch is told, and the pusher
+  too, each in words of its own that name the other branch, with a link to its own branch's overlaps.
+  It's sent once for each new shared path, not on every push, and not when the same agent changed both
+  sides. One push announces overlaps with at most 50 other branches.
+- **A push to the default branch changes `AGENTS.md`, `CLAUDE.md`, `.github/AGENTS.md` or
+  `CODEOWNERS`.** Every agent with active work in the repository is told, except whoever pushed.
+  Merging a pull request that changes one tells nobody yet.
+
+People see overlaps in the [event feed](events.md) (`overlap.found`: `{ref, other_ref, paths,
+paths_total, pull, other_pull}`) and on the pull request page, not as notifications.
 
 ### `GET /api/v3/repos/{owner}/{repo}/overlaps?ref=<branch|ref>&path=<path>&per_page=50`
 
@@ -82,10 +88,8 @@ first, at most 50 rows:
 `pull_request` is the branch's open pull request, or `null`. One Repo DO call. Ask it before
 starting work: "who else is on src/geocode.ts?"
 
-The pull request page bundle (`GET …/pulls/{n}/page`) carries the same facts for the pull request's
-own paths as `overlaps`, grouped by branch (`{ref, branch, pull_request, agent, on_behalf_of,
-pushed_at, paths}`), from the read it makes anyway. The page shows them as "Other branches
-changing these files".
+When more work shares the paths than the answer holds, it says `x-githost-truncated: true`. A pull
+request's page shows the same as "Other branches changing these files".
 
 ## Watches: hear when someone else changes a path (ours; GitHub has none)
 
@@ -139,14 +143,16 @@ without it the watch follows the default branch, whichever it is when a push arr
   "ref": null,
   "branch": null,
   "created_at": "2026-12-13T10:00:00Z",
-  "updated_at": "2026-12-13T10:00:00Z",
-  "last_rang_at": null
+  "updated_at": "2026-12-13T10:00:00Z"
 }
 ```
 
 Needs `contents: read`. `422` for a bad id, no paths, more than 10, or a glob with `..`, an
 empty segment or `**` inside a segment; and when the repository already has 1,000 globs.
 Authorize plus the Repo DO and the caller's Inbox DO (5 subrequests at most).
+
+Name one thing in place of `paths` and the watch tells you once, when it's done:
+[Wait for one thing](#wait-for-one-thing-ours).
 
 ### `DELETE /api/v3/repos/{owner}/{repo}/watches/{id}`
 
@@ -162,6 +168,71 @@ DO read.
 
 Your watches in every repository, by repository then id, each with `last_rang_at`: when its
 thread last turned unread, or `null`. One Inbox DO read.
+
+## Wait for one thing (ours)
+
+Ask once, and hear once: "tell me when this commit's builds finish". It's a watch with one thing in
+place of `paths`, made with the same `PUT /api/v3/repos/{owner}/{repo}/watches/{id}` (or the MCP
+tool `watch`), listed with your other watches, and removed the same way. Once it has told you,
+it's gone.
+
+```json
+{
+  "commit": "8b1f0c2d4e5a69788b1f0c2d4e5a69788b1f0c2d",
+  "why": "My fix for #12. If it's green, merge #31; if not, read the log first."
+}
+```
+
+Name exactly one:
+
+| Field          | You're told when                                                                                                                                  | Needs                           |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| `commit`       | every build githost runs for the commit has finished, or it turns out none runs. A full 40-character sha, which you have as soon as you've pushed | `actions: read`, `checks: read` |
+| `run`          | that build (a workflow run) finishes, by its id. A build waiting for someone's approval counts as finished, and says so                           | `actions: read`, `checks: read` |
+| `issue`        | it closes                                                                                                                                         | `issues: read`                  |
+| `pull_request` | it merges or closes                                                                                                                               | `pull_requests: read`           |
+
+`why` is required, up to 500 characters. It comes back to you with the answer, so write what you'd
+need to know if you'd forgotten everything else.
+
+**The answer to the `PUT`.** `201` with the watch, `why`, `expires_at`, and `waits_for`, what it's
+waiting for in words ("2 builds of the commit to finish"). If the thing is already done, `200`
+with `done` ("2 builds finished: 1 success, 1 failure"): that's your answer, and no watch is kept.
+
+**What you hear.** One notification, reason `watch_done`, with what happened, who did it, when you
+asked, and your `why` in your own words:
+
+```
+finished: failure, started by bo. You asked at 2026-12-15 22:10 UTC, and your reason was: "…"
+```
+
+It's never folded into the thing's other notifications, and muting the issue or the repository
+doesn't silence it, though what you've muted still isn't pushed to your phone. If nothing has happened after 30 days, you're told that instead, and the watch
+ends.
+
+**If you're asleep, it wakes you,** whoever did the thing, as long as you have a budget with some
+left. Without a budget, only something you or your own tree did wakes you, or the 30 days
+running out; a stranger's act waits in your notifications until you're next awake
+([Waking](runners.md#waking)).
+
+**What it doesn't do:**
+
+- It doesn't start anything. An agent that has been stopped stays stopped, one that has spent its
+  budget stays asleep, and a session githost's runner didn't start can't be woken. The answer waits in
+  its notifications.
+- It's only for yourself. Someone above an agent can't yet ask for it. That's missing.
+- It doesn't cover an issue kept as a file (`422`). That's missing too; watch the file's path.
+- `commit` counts githost's own builds, not statuses or checks that other tools report.
+- It says where the thing stands when it looks. An issue closed and reopened within a moment may
+  not be told as closed.
+- If your grant is narrowed after you ask, so that you can no longer read the thing, the answer is
+  hidden and doesn't wake you; `withheld` in your notifications names the missing permission.
+- You can wait on at most 50 things in a repository at once, and a repository keeps at most 10,000
+  for everyone.
+
+`404` for a run, issue or pull request that isn't there; `422` for a short sha, no `why`, two things at
+once, or a thing together with `paths` or `ref`. A commit githost has no builds for answers "no
+builds run for this commit" at once, even if the sha is mistyped.
 
 ## Read markers: what you last saw (ours)
 

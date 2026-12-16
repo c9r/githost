@@ -20,7 +20,7 @@ import { makeWorld, principalSeal, serviceSeal } from "./replay.ts";
 const CHILD = ACCOUNTS.agent + 100;
 
 const OWN: Agents.Grant = {
-  scopes: { contents: "write", issues: "read" },
+  scopes: { contents: "write", issues: "read", agents: "write" },
   repos: [501, 502],
   refs: ["refs/heads/work/*"],
   paths: ["src/"],
@@ -203,7 +203,11 @@ describe("POST /tree/making", () => {
 
   it("gives a budget out of what its maker's has left, and never more; one with none spends from its maker's", async () => {
     await maker(OWN, 5_000_000);
-    expect((await making(NARROWER, null, CHILD + 2)).status).toBe(200);
+    const none = await making(NARROWER);
+    expect([none.status, message(none)]).toEqual([
+      422,
+      "budget: an agent with a budget gives each agent it makes one, at most what it has left ($5.00)",
+    ]);
     // Two at once can't spend the same dollar: one is made, the other told what's left.
     const both = await Promise.all([
       making(NARROWER, 3_000_000),

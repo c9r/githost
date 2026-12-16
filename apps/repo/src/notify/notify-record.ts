@@ -67,6 +67,7 @@ interface Told {
   readonly accountId: number;
   readonly reason: Inbox.Reason;
   readonly reach: Inbox.ReachChoice | null;
+  readonly mine?: boolean;
 }
 
 const reachOf = (v: unknown): Inbox.ReachChoice | null =>
@@ -74,13 +75,14 @@ const reachOf = (v: unknown): Inbox.ReachChoice | null =>
 
 /**
  * How `accountId` was asked to hear an event's text: its payload's judged choices (issues-reach.ts),
- * which name only those it mentions.
+ * which name only those it mentions; or one for everyone it tells (a hook's comment).
  */
 function choiceFor(
   event: Events.Val,
   accountId: number,
 ): Inbox.ReachChoice | null {
   const reach = event.payload.reach;
+  if (reach === "send") return reach;
   return typeof reach === "object" && reach !== null
     ? reachOf(Reflect.get(reach, String(accountId)))
     : null;
@@ -98,7 +100,12 @@ function toldOf(event: Events.Val): Told[] {
     const given: unknown = Reflect.get(t, "reason");
     const reason = TOLD_REASONS.find((r) => r === given);
     if (typeof accountId === "number" && reason !== undefined)
-      out.push({ accountId, reason, reach: reachOf(Reflect.get(t, "reach")) });
+      out.push({
+        accountId,
+        reason,
+        reach: reachOf(Reflect.get(t, "reach")),
+        ...(Reflect.get(t, "mine") === true ? { mine: true } : {}),
+      });
   }
   return out;
 }

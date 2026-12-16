@@ -131,6 +131,24 @@ const TENANT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "reach",
+    method: "GET",
+    path: "/reach/key-standing",
+    accepts: [service(["repo"], "authorize")],
+    subrequests: 1,
+    summary:
+      "May an agent use a repository's keys now: ?repoId=&accountId=&homeId= to Reach.KeyStanding. Its grant and every agent's above it, at its home (1 when that isn't this one), then everyone's role here.",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
+    path: "/reach/key-grant",
+    accepts: [service(["repo"], "authorize")],
+    subrequests: 0,
+    summary:
+      "key-standing's half at the agent's home: Reach.KeyGrant. An agent not homed here, or with no grant or chain kept, may not.",
+  },
+  {
+    aspect: "reach",
     method: "POST",
     path: "/reach/members/which",
     whileStopped: true,
@@ -376,6 +394,15 @@ const TENANT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "reach",
+    method: "GET",
+    path: "/reach/repos/:repoId/shut-out",
+    accepts: [principal, service(["api"], "admin")],
+    subrequests: 1,
+    summary:
+      "A page of the agents shut out of a repository, by account id (?after, ?limit ≤100): {accountIds, next}, for its export (a repository admin, or a site administrator's backup through api).",
+  },
+  {
+    aspect: "reach",
     method: "POST",
     path: "/reach/access/:repoId",
     accepts: [service(["api"], "acceptance")],
@@ -408,7 +435,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [service(["api"], "admin")],
     subrequests: 1 + TOLD_AT_ONCE,
     summary:
-      "A direct grant restored from a backup (a site administrator, whom api has asked auth about): written as it was, with no invitation for a person new to the repository or another owner's agent. An agent's home is read from the directory once (1).",
+      "A direct grant restored from a backup (a site administrator, whom api has asked auth about): written as it was, with no invitation for a person new to the repository or another owner's agent. An agent's home is read from the directory once (1). With `role: null`, an agent shut out again, unless it has a grant here now; 400 for a person.",
   },
   {
     aspect: "reach",

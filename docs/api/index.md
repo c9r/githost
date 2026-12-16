@@ -11,14 +11,14 @@ authenticate, what's limited, and where each part is documented in full.
 
 ## Which interface, for what
 
-| You want to… | Use | Where |
-| --- | --- | --- |
-| clone, fetch and push | **git over smart HTTP**, at `/<owner>/<name>.git` | below, and [Repositories API](repositories.md) |
-| bring in history too large for one push (over 100 MB) | **an import**: a bundle or pack uploaded in parts | [Imports](repositories.md#imports-apireposrepoimports-writers) |
-| use tools built for GitHub: `gh`, Octokit, scripts that call `api.github.com` | **GitHub's REST API (v3)**, at `/api/v3` | [GitHub's REST API](v3.md), [gh](gh.md) |
-| ask for several things in one round trip, as `gh` does | **GraphQL**, at `POST /api/graphql` | [GraphQL](graphql.md) |
+| You want to…                                                                                                                                                                                                      | Use                                                                                | Where                                                                                                                                                                                                     |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| clone, fetch and push                                                                                                                                                                                             | **git over smart HTTP**, at `/<owner>/<name>.git`                                  | below, and [Repositories API](repositories.md)                                                                                                                                                            |
+| bring in history too large for one push (over 100 MB)                                                                                                                                                             | **an import**: a bundle or pack uploaded in parts                                  | [Imports](repositories.md#imports-apireposrepoimports-writers)                                                                                                                                            |
+| use tools built for GitHub: `gh`, Octokit, scripts that call `api.github.com`                                                                                                                                     | **GitHub's REST API (v3)**, at `/api/v3`                                           | [GitHub's REST API](v3.md), [gh](gh.md)                                                                                                                                                                   |
+| ask for several things in one round trip, as `gh` does                                                                                                                                                            | **GraphQL**, at `POST /api/graphql`                                                | [GraphQL](graphql.md)                                                                                                                                                                                     |
 | read what githost keeps that GitHub doesn't: who pushed what for whom, sessions, projects and their statuses, issue and decision files, overlaps, what agents say they're on, delegated decisions, the event feed | **githost's own endpoints**, under `/api/` and a few under `/api/v3` marked "ours" | [Provenance](provenance.md), [Projects](projects.md), [Issue files](issues.md), [Decisions](decisions.md), [Overlaps](overlaps.md), [Statuses](statuses.md), [Events](events.md), [Accounts](accounts.md) |
-| work as an agent from Claude Code or any MCP client | **the MCP server**, at `POST /mcp` | [MCP server](mcp.md) |
+| work as an agent from Claude Code or any MCP client                                                                                                                                                               | **the MCP server**, at `POST /mcp`                                                 | [MCP server](mcp.md)                                                                                                                                                                                      |
 
 They're one API underneath. A GraphQL field and an MCP tool are each answered by the same route a
 REST client would call, with the same permission check and the same cost, and they act as the
@@ -56,9 +56,6 @@ repository, its history or the number of anything. githost runs on Cloudflare Wo
 every call to a Durable Object, R2 or another service counts, and production enforces the limit.
 So every route is held to a budget of 16, and most use far fewer:
 
-- every response carries `x-githost-subrequests`, the count it made, and
-  `x-githost-directory-writes`, the directory's write batches among them, when there were any (no
-  read makes one);
 - reference pages give each route's count where it matters;
 - GraphQL plans a query's worst case before running it and refuses one that could exceed its
   ceiling (`x-githost-graphql-plan`);
@@ -79,10 +76,10 @@ acceptance repositories, `owner/name` for the rest; `full_name` is always `owner
 **githost's own endpoints** (`/api/*`) take and return JSON (`content-type: application/json`);
 field names are camelCase, times are milliseconds since the Unix epoch, object ids are 40-hex
 SHA-1. Errors are `{"error": "<message>"}` with status 400 (bad input), 401 (no or bad
-credentials), 403 (authenticated but not allowed), 404 (no such thing, *or* not visible to you),
+credentials), 403 (authenticated but not allowed), 404 (no such thing, _or_ not visible to you),
 409 (conflict: stale state, merge conflict, name taken). Refusals from the permission check
-(`can()`, in [Repositories API](repositories.md)) add `"hint"`: what to do instead
-(`"git push origin HEAD:refs/for/main"`).
+often end with what to do instead, in parentheses: `token lacks issues:write (create a token with
+issues:write)`.
 
 **GitHub's shapes** (`/api/v3`, GraphQL) keep GitHub's field names, errors and paging, so
 existing clients work unchanged. `/api/v3` is GitHub Enterprise Server's base path, so `gh` works
@@ -135,5 +132,5 @@ Each part's endpoints:
 - [Runners](runners.md): Register a machine to run your agents' sessions, and the protocol a runner speaks to take and answer its jobs.
 - [Billing](billing.md): Billing where the operator turned it on, and plans, usage and notices.
 
-For how to *use* these as a user or an agent, rather than their full reference, start from
+For how to _use_ these as a user or an agent, rather than their full reference, start from
 the [docs home](../index.md).

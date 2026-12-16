@@ -20,6 +20,15 @@ function titleOf(s: Settled): string {
   return head + cut(s.subject.title, Math.max(12, TITLE_MAX - head.length));
 }
 
+/**
+ * It tells a decision's asker what came of it: only a decision is decided or given feedback, and
+ * its asker hears of both as a change or a comment.
+ */
+const toAsker = (s: Settled): boolean =>
+  s.change.items.some(
+    (c) => c.kind === "feedback" || (c.kind === "state" && c.to === "decided"),
+  );
+
 /** Why it's yours, in GitHub's words for the reason. */
 function whyOf(s: Settled): string {
   switch (s.reason) {
@@ -33,15 +42,17 @@ function whyOf(s: Settled): string {
     case "author":
       return "You opened it";
     case "comment":
-      return "You commented";
+      return toAsker(s) ? "You asked" : "You commented";
     case "hook": {
       const said = s.change.items.find((c) => c.kind === "said");
       return said?.kind === "said"
-        ? "register.ts's hook " + said.hook
+        ? "register.ts's hook " +
+            said.hook +
+            (said.on === null ? "" : ", " + said.on)
         : "A hook in this repository";
     }
     case "state_change":
-      return "You closed or reopened it";
+      return toAsker(s) ? "You asked" : "You closed or reopened it";
     case "delegated":
       return "An agent you made";
     case "watch": {
@@ -49,8 +60,13 @@ function whyOf(s: Settled): string {
       const glob = range?.kind === "range" ? range.globs?.[0] : undefined;
       return glob === undefined ? "Watching" : "Watching " + globWords(glob);
     }
-    case "decision":
-      return "Decision needed";
+    case "decision": {
+      // Told of their own act because an app made it as them: what it recorded, first.
+      const mine = s.change.items.find((c) => c.kind === "recorded");
+      return mine?.kind === "recorded"
+        ? "Recorded as your answer: " + mine.to
+        : "Decision needed";
+    }
     case "answer":
       return "An answer for you";
     case "next":
@@ -61,6 +77,8 @@ function whyOf(s: Settled): string {
       return "Your goal";
     case "message":
       return "Message";
+    case "watch_done":
+      return "You asked to be told";
     case "subscribed":
     case "manual":
       return "Subscribed";
@@ -119,6 +137,10 @@ function phraseOf(c: Inbox.Change, reason: string): string | undefined {
         ": " +
         c.choice
       );
+    case "recorded":
+      return undefined;
+    case "through":
+      return "through " + c.app;
     case "head":
       return c.commits === undefined
         ? "new commits"
@@ -138,6 +160,8 @@ function phraseOf(c: Inbox.Change, reason: string): string | undefined {
       return undefined;
     case "said":
       return reason === "hook" ? undefined : c.text;
+    case "done":
+      return c.what;
     case "event":
       return c.reason.replace(/_/g, " ");
   }
@@ -154,6 +178,13 @@ function globWords(glob: string): string {
 /** "You were mentioned · 3 new comments". */
 function bodyOf(s: Settled): string {
   const said = s.change.items
+    .filter(
+      (c) =>
+        c.kind === "through" ||
+        // An answer says that it's decided, or open again.
+        (!(c.kind === "state" && s.reason === "answer") &&
+          !s.change.items.some((x) => x.kind === "recorded")),
+    )
     .map((c) => phraseOf(c, s.reason))
     .filter((p): p is string => p !== undefined)
     .slice(0, 2);

@@ -4,7 +4,8 @@
  * and why (in the words of whoever passed it on), and what it said back, as it said it. Facts and
  * times only: someone who hasn't answered is still working, not at fault, so nothing here is colored
  * or counted against anyone. What githost knows is who it told, never who it should have: that's in
- * the asker's own reply, where it says where it looked.
+ * the asker's own reply, where it says where it looked. Every reader is told the list may not be
+ * whole, whether or not anything was left out of theirs.
  *
  * @example <DecisionHeard repo="acme/app" heard={d.heard} decider="dave" />
  */
@@ -24,6 +25,7 @@ const { repo, heard, decider, belief = false } = Astro.props;
 ---
 <section class="dh" aria-labelledby="dh-h">
   <h2 id="dh-h">Who this was sent to</h2>
+  <p class="small muted dh-note">As far as you can see: work in a repository you can't read isn't listed.</p>
   <ul class="dh-list">
     {heard.map((h) => (
       <li class="sheet padded dh-one">
@@ -32,7 +34,6 @@ const { repo, heard, decider, belief = false } = Astro.props;
           <p class="small muted dh-told">
             {t.work !== null && <><a href={t.work.isPull ? pullPath(repo, t.work.number) : issuePath(repo, t.work.number)}>{t.work.title} #{t.work.number}</a> ({t.work.state}). </>}
             {t.elsewhere !== null && <><a href={issuePath(t.elsewhere.repo, t.elsewhere.number)}>{t.elsewhere.repo}#{t.elsewhere.number}</a>. </>}
-            {t.unseen && <>Work in a repository you can't see. </>}
             {!t.reached ? "This agent is retired, so nobody is there to tell."
             : t.by === null && h.login === decider ? <>Asked, and wrote the answer down <Time at={t.at} />.</>
             : t.by === null ? <>{t.why === null ? belief ? "Was assuming this. Sent" : "Asked this. Sent" : "Sent"} <Time at={t.at} />.</>
@@ -50,6 +51,7 @@ const { repo, heard, decider, belief = false } = Astro.props;
   .dh > h2 { font-size: var(--text-md); font-weight: var(--fw-semibold); margin: 0 0 var(--space-2); }
   .dh-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); max-inline-size: var(--measure); }
   .dh-one { display: flex; flex-direction: column; gap: var(--space-2); }
+  .dh-note { margin: 0 0 var(--space-2); }
   .dh-who, .dh-told { margin: 0; }
   .dh-why { display: block; overflow-wrap: anywhere; }
   .dh-reply { margin: 0; padding: 0; border: 0; white-space: pre-line; overflow-wrap: anywhere; color: var(--fg-default); }

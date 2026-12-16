@@ -14,6 +14,7 @@ you can't read. githost adds one field to commit objects: `pushed_by` (`{agent, 
 pushed it).
 
 ### `GET /api/v3/repos/{owner}/{repo}/contents/{path}?ref=<ref>`
+
 A directory: `[{"type": "file"|"dir"|"symlink"|"submodule", "size", "name", "path", "sha",
 "url", "git_url", "html_url", "download_url", "_links"}]`. A file: the same fields plus
 `"content"` (base64) and `"encoding": "base64"`. Above 1 MB, `"content": ""` and
@@ -24,15 +25,16 @@ A directory lists at most 1,000 entries, as GitHub's does. Past that the body is
 `Link: <…/git/trees/{tree sha}>; rel="tree"` points at the full listing.
 
 ### `POST /api/v3/repos/{owner}/{repo}/files` (writers): a commit githost makes for you
+
 `{"branch"?, "expect", "from"?, "message"?, "edits": [{"path", "content" | "content_base64" | "delete": true,
-"mode"?: "100644"|"100755", "base"?}]}` → `201 {"commit": {"sha", "tree", "author", …}, "old",
+"mode"?: "100644"|"100755", "base"?}]}` → `201 {"commit": {"sha", "url", "html_url", "tree", "message"}, "old",
 "files": {path: blob sha}}`. One commit of up to 100 files and 1 MiB of content on `branch` (the
 default branch if absent), whose author, committer and pusher is you; the log and the `push`
 event say so. `expect` is the branch tip you read (null only for an empty repository's first
 commit). `base` is the blob you read at that path, or null if it didn't exist. With every edit's
 `base` given, the commit goes on whatever the tip is now as long as those files are unchanged
 (and `expect` may be left out);
-otherwise `409 {"tip", "conflicts": [{"path", "sha"}]}` says what is there now, and nothing is
+otherwise `409 {"type": "changed", "message"}` names the files that changed, and nothing is
 written. Without `base`, the branch must still be at `expect`. Refused with 422: paths that
 aren't normalized or have a `.git` segment, a file where a directory is (or the reverse), a
 delete of a missing file, other modes; 413 past 1 MiB. Permission and branch protection are a
@@ -40,61 +42,69 @@ push's (a new branch's, with `from`). Larger changes and merges are git's.
 
 **A new branch: `from`.** With `from` (a branch name, plain or `refs/heads/…`, or a commit id) and
 `branch` naming a branch that doesn't exist, the commit starts `branch` at `from`: its parent is
-`from`, each edit's `base` is read there, and the ref update is a creation (`old` all zeros).
+`from`, each edit's `base` is read there, and the ref update is a creation (`old` is null).
 `expect` is left out or null. 422 when `branch` exists or `from` is no commit here; 404 when
 `from` names no branch.
 
 ### `PUT` and `DELETE /api/v3/repos/{owner}/{repo}/contents/{path}` (writers)
+
 GitHub's "create or update file contents" (`{"message", "content": base64, "sha"?, "branch"?}` →
 201 created or 200 updated, `{"content", "commit"}`) and "delete a file" (`{"message", "sha",
 "branch"?}` → 200 `{"content": null, "commit"}`): one-file commits through the same call. `sha` is
 the blob being replaced, required when the file exists (422 without it, 409 when it's stale).
 
 ### `GET /api/v3/repos/{owner}/{repo}/git/trees/{sha}?recursive=1`
+
 `{"sha", "url", "tree": [{"path", "mode", "type": "blob"|"tree"|"commit", "sha", "size"?,
 "url"?}], "truncated"}`. `sha` is a tree, commit, or ref name. Truncated past 100,000
-entries.
+entries, or 7 MB of them.
 
 ### `GET /api/v3/repos/{owner}/{repo}/git/blobs/{sha}`
-`{"sha", "node_id", "size", "url", "content", "encoding": "base64"}`. 422 above 64 MiB (fetch
-it raw). `Accept: application/vnd.github.raw` returns the bytes.
+
+`{"sha", "node_id", "size", "url", "content", "encoding": "base64"}`. `Accept:
+application/vnd.github.raw` returns the bytes. Above 100 MB, either way, 403 `too_large`.
 
 ### `GET /api/v3/repos/{owner}/{repo}/commits?sha=<ref>&path=<path>&per_page=30&page=1`
+
 GitHub commit objects, newest first, filtered by `path` as in history by path above.
 `per_page` is at most 100. Follow the `Link: rel="next"` header: it carries a cursor, so each
 page costs the same. A bare `page=N` works while it lies within one request's walk, and is
 422 beyond that.
 
 ### `GET /api/v3/repos/{owner}/{repo}/commits/{ref}`
+
 One commit with `"stats"` and `"files"`: GitHub's file shape, `{"sha", "filename", "status":
 "added"|"removed"|"modified"|"renamed"|"copied", "additions", "deletions", "changes",
-"blob_url", "raw_url", "contents_url", "patch"?, "previous_filename"?}`. As GitHub: the first
-300 files, and past them `Link` headers (`rel="next"`, `rel="last"`) to the rest in pages of 100
-(`?per_page=` at most 100, and `?page=`), up to 3,000 files. `stats` counts every file. A commit
-of more than 3,000 files says so in `x-githost-truncated: 3000 of <n> files listed`.
+"blob_url", "raw_url", "contents_url", "patch"?, "previous_filename"?}`. It lists the
+first 300 files (`?per_page=` and `?page=` page through those). `total_files` says how many the commit
+changes, and `files_truncated` whether the list stops short of them. `stats` counts every file.
 
 ### `GET /api/v3/repos/{owner}/{repo}/compare/{base}...{head}?page=1&per_page=250`
+
 `{"url", "html_url", "permalink_url", "diff_url", "patch_url", "base_commit": {"sha", "url"},
 "merge_base_commit": {"sha", "url"}, "status", "ahead_by", "behind_by", "total_commits",
 "commits": [commit], "files": [file]}`. Commits are oldest first, ≤250 a page, with Link
-paging. Files are on page 1 only (≤300), as on GitHub; past 300, `x-githost-truncated` says
-`300 of <n> files listed`. Counting stops at 100,000 commits: past it the header says `ahead_by`,
-`behind_by` and `total_commits` are lower bounds. `base_commit` and `merge_base_commit` carry only
+paging. Files are on page 1 only (≤300), as on GitHub; past 300, `files_truncated` is true
+and `total_files` says how many there are. Counting stops at 100,000 commits: past it `counts_capped` is
+true, and `ahead_by`, `behind_by` and `total_commits` are lower bounds. `base_commit` and `merge_base_commit` carry only
 `sha` and `url`. `owner:branch` is accepted, and the owner ignored. 404 when there is no common
 ancestor.
 
 ### `GET /api/v3/repos/{owner}/{repo}/tarball/{ref}` and `…/zipball/{ref}`
+
 The archive itself (200, streamed: no redirect as on github.com, so clients needn't follow
 one), as the archive endpoint above. `ref` defaults to the default branch.
 
 ### `GET /api/v3/repos/{owner}/{repo}/readme` and `…/readme/{dir}?ref=<ref>`
+
 The README as a contents file (as `contents/{path}`). With `Accept: application/vnd.github.html`,
 the rendering above inside `<div id="readme" class="markdown-body">`, of the first 512 KiB:
-a longer README ends with a line saying so, and `x-githost-truncated: the first 512 KiB rendered`;
+a longer README ends with a line saying so, and `x-githost-truncated: 512 KiB`;
 with
 `application/vnd.github.raw`, the bytes. 404 when there is none.
 
 ### `GET /api/v3/repos/{owner}/{repo}/blame/{path}?ref=&ranges=` (our addition)
+
 The blame above. GitHub offers blame only through GraphQL.
 
 ## Code search (`/api/v3`, GitHub's shapes)
@@ -102,11 +112,8 @@ The blame above. GitHub offers blame only through GraphQL.
 Search follows GitHub's REST API, under `/api/v3`, with GitHub's fields and errors
 ([conventions](index.md#conventions)): status 401, 404 or 422.
 
-**Search is per repository.** githost keeps a repository's code, commits, issues and pull
-requests with the repository itself, not in one index of everything (PRODUCT.md "What githost
-holds globally"). So code, commit, and issue and pull request text searches name the
-repositories they search with `repo:owner/name` (or `repo:<name>` for the acceptance org's),
-**up to 5**. A query without one is GitHub's Validation Failed:
+**Code and commit search name their repositories,** with `repo:owner/name`, **up to 5**. A query without
+one is GitHub's Validation Failed:
 
 ```json
 {"message": "Validation Failed", "errors": [{"resource": "Search", "field": "q", "code": "missing",
@@ -115,17 +122,11 @@ repositories they search with `repo:owner/name` (or `repo:<name>` for the accept
 
 Every named repository must exist and be readable by you, or the answer is 422 (GitHub's
 "cannot be searched" error), so an outsider learns nothing about a repository's existence or
-contents. **Signed out**, code, commit, and issue and pull request searches answer when every
-`repo:` names a public repository, as that repository's pages do, through the same scrub as any
-anonymous answer; a private or missing one answers 404, as its pages do, and a search without
-`repo:` asks for one (422), as signed in. Each `repo:` is one call to that repository, which
-checks your access and runs the query in the same call: a search costs your credential check (the
-anonymous limit, signed out), ≤5 repository calls and, for code and commits, one engine call,
-**7 subrequests at most**, signed in or out.
-Repository search (`/search/repositories`) stays across everything you can read. So does
-**your own involvement**: an issue search with no `repo:` whose involvement qualifiers all name you
-(`@me` or your login) or an agent you own is answered from your own inbox (see
-`/search/issues` below), e.g. `involves:@me is:open`.
+contents. **Signed out**, they answer when every `repo:` names a public repository; a private
+or missing one is 404.
+
+[Repository search](#repository-commit-and-issue-search-apiv3-githubs-shapes) and issue search cover
+everything you can read, with or without `repo:`.
 
 Code search reads the **default branch**, as indexed after its last push or merge there
 (usually within a few seconds; see `search/index/:owner/:repo` below).
@@ -159,7 +160,8 @@ As [GitHub's `/search/code`](https://docs.github.com/rest/search/search#search-c
   (ours), and the answer counts every such file in what it searched as `path_only_files`
   (ours, left out when there are none), so a search that found nothing in them says they
   were there.
-- **Paging:** `per_page` ≤ 100; only the first 1000 results are available (422 past that).
+- **Paging:** `per_page` ≤ 100; only the first 1,000 results are available, or the first 100 with more than one `repo:`
+  (422 past that).
   `Link` has `prev`, `next`, `last` and `first` as GitHub's.
 - **Cost:** your credential check 1, each named repository 1 (access and its index's manifest),
   the engine 1: 3 for one repository, 7 for five.
@@ -178,9 +180,10 @@ read the repository. 2 subrequests.
 As [GitHub's `/search/repositories`](https://docs.github.com/rest/search/search#search-repositories):
 `{total_count, incomplete_results, items: [{name, full_name, private, visibility, owner, html_url, url, description, default_branch, created_at, updated_at, pushed_at, fork, score}]}`.
 Words match repository names and descriptions, as whole words or prefixes. Qualifiers: `in:name`, `in:description`, `org:acceptance`/`user:acceptance`,
-`repo:<name>`, `pushed:` and `created:` with GitHub's date syntax (`>2026-01-01`, `>=`, `<`,
+and `pushed:` with GitHub's date syntax (`>2026-01-01`, `>=`, `<`,
 `<=`, `2026-01-01..2026-02-01`, `2026-01-01`). Qualifiers alone are a valid query
-(`q=org:acceptance`). `sort=updated` orders by last push; otherwise best match. A repository is
+(`q=org:acceptance`). `sort=updated` orders by last push; otherwise best match. Any other qualifier is ignored.
+Only the first 100 results are available (422 past that). A repository is
 searchable by name as soon as it's created, before anything is pushed; a new description is
 found a few seconds after it's saved. `pushed_at` moves in steps of an hour: a repository pushed
 to every minute shows the first push of each hour (the cost of not writing the shared list on
@@ -201,65 +204,29 @@ from each repository's default branch, indexed shortly after each push there. Wo
 message. Qualifiers: `repo:`, `org:`/`user:`, `author:`/`committer:` (name or email),
 `author-name:`, `author-email:`, `committer-name:`, `committer-email:`, `author-date:`,
 `committer-date:` (date syntax as above), `merge:true|false`, `hash:<prefix>`. `repo:` is
-required (up to 5; see "Search is per repository" above). Commits a force push removes from
+required (up to 5). Commits a force push removes from
 the default branch stay searchable. Messages and signatures are read from git for the page
 shown, so the index keeps only what a query filters on. `incomplete_results` is `true` while
 the commit walk is behind the default branch. 3 subrequests for one repository (credential
 check, the repository, the engine), 7 for five.
 
-It searches every repository you hold a role on: your own, your orgs', and those you
-collaborate on, private ones included. It answers from your own tenant in 2 subrequests (your
-credential and that tenant), with an exact `total_count` and best match, however many
-repositories you read. `repo:` (at most 5) must name repositories you can read (422 otherwise),
-public ones you hold no role on included; that adds 1 + named repositories + owners for the
-access check and one query of the accounts database for the public ones. Best match is
-approximate when `repo:` names repositories you hold no role on (their scores come from another
-index); `sort=updated` is exact. A site administrator
-searches every public repository (the accounts database keeps public repositories' facts) and
-their own private ones, 3 subrequests; to reach a private repository they hold no role on, they
-name it with `repo:`, which asks that repository's tenant.
-
 ### `GET /api/v3/search/issues?q=<query>&sort=created|updated|comments&order=desc`
 
 As [GitHub's `/search/issues`](https://docs.github.com/rest/search/search#search-issues-and-pull-requests):
-items are issue objects (`number`, `title`, `body`, `state`, `state_reason`, `user`, `labels`,
-`assignee(s)`, `comments`, `created_at`, `updated_at`, `closed_at`, `html_url`, `url`,
-`repository_url`; pull requests add `draft` and `pull_request: {url, html_url, diff_url,
-patch_url, merged_at}`), plus `repository` and `score`. Words match titles and bodies, or one
-comment (every word in the title and body, or every word in a single comment). Qualifiers:
-`is:issue|pr|open|closed|merged|unmerged|draft`, `type:issue|pr`, `state:open|closed`,
-`draft:true|false`, `author:`, `assignee:`, `mentions:` (an `@login` in the title, body or a
-comment), `commenter:`, `review-requested:`, `involves:` (any of those), with a login or `@me`,
-`label:` (repeat for all of several), `no:label|assignee`, `in:title|body|comments`,
+items are issue objects (`number`, `title`, `state`, `user`, `labels`, `comments`, `created_at`, `updated_at`, `closed_at`, `html_url`, `url`,
+`repository_url`; pull requests add `draft` and `pull_request: {url, html_url, merged_at}`).
+`body` is always null and `assignees` empty here: open the item for them. Words match
+titles. Qualifiers:
+`is:issue|pr|open|closed|merged|unmerged|draft`,
+`draft:true|false`, `author:`, `assignee:`, `mentions:`, `commenter:`, `review-requested:`, `involves:` (any of those), with a login or `@me`,
+`label:` (repeat for all of several), `no:label|assignee`,
 `comments:` (`>3`, `1..5`), `created:`, `updated:`, `closed:`, `merged:` (date syntax as
-above), and `repo:` (required, up to 5; see "Search is per repository" above). Without
+above), and `repo:` (at most one; without it, every repository you can read). Any other qualifier is ignored.
+Only the first 100 results are available (422 past that). Without
 `is:issue` or `is:pr` it answers both (GitHub now asks for one; we don't).
 
 In a private repository, a token or an agent's grant finds issues only with its `issues`
 permission, and pull requests only with `pull_requests`, as their own pages ask. That covers
 `total_count` and the words too. When it lacks one, the answer adds `withheld`, such as
 `["issues"]` (githost's own field), so an empty search isn't taken for "no such issue". A
-public repository's are found by anyone. 2 subrequests for one repository (credential check, the repository), 6
-for five. A change is searchable as soon as it's written: the repository indexes its own issues
-and comments in the same write. After an upgrade, a repository indexes what it already had in
-the background, a page at a time; until it's done, answers from it say `incomplete_results: true`.
-
-**Your involvement, across repositories.** Without `repo:`, `/search/issues` answers for the
-items that involve you or an agent you own: at least one of `author:`, `assignee:`, `mentions:`,
-`commenter:`, `review-requested:` or `involves:`, each with `@me`, your login, or the login of
-an agent you own (someone else's login is 422, as is naming no one). Also: `is:`, `type:`,
-`state:`, `draft:`, `label:`, `no:label|assignee`, `comments:`, the date qualifiers, and words,
-which match **titles** only (bodies and comments are searched with `repo:`). Items come from
-repositories you can still read, with `body: null` (open the item for it). They're kept in your
-own inbox, updated when an item changes in a way the search can see (its title, state, labels,
-assignees, draft or participants): you're involved once you author it, are
-assigned, are asked to review, comment, or are mentioned, and so are the owners of agents who
-are. `mentions:` counts mentions in the description and in comments. Every participant gets its updates. An item
-keeps up to 200 each of its requested reviewers, commenters and mentioned logins (in login order);
-the rest aren't found through that item by involvement search, though a `repo:` search still finds them. After an upgrade, each repository sends its open items in the background, a
-page at a time, at its next activity; closed items enter at their next change. A new comment
-alone doesn't send the item again, so `sort=updated`, `updated:`, `comments:` and `sort=comments`
-are accurate to the hour: they move when something else changes, or once an hour of activity has
-passed. 3 subrequests
-(credential check, your readable repositories, your inbox), 4 when you name an agent;
-past 500 readable repositories, `incomplete_results: true`.
+public repository's are found by anyone.

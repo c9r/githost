@@ -150,6 +150,28 @@ const REPLY_MAX = 2000;
 const TOLD_MAX = 100;
 const REPLIES_MAX = 200;
 
+/**
+ * What followed an answer, as someone who reads only `reads` of the other repositories (by lowercase
+ * name) is given it. Work in any other is left out, with whatever its author said back from then on,
+ * which may say as much. Nothing marks what's missing, so whoever shows this says to everyone that it
+ * may not be everybody.
+ */
+function seenBy(
+  after: AnswerAfter | null | undefined,
+  reads: ReadonlySet<string>,
+): AnswerAfter {
+  if (after === null || after === undefined) return { told: [], replies: [] };
+  const hidden = after.told.filter(
+    (t) => t.repo !== null && !reads.has(t.repo.toLowerCase()),
+  );
+  return {
+    told: after.told.filter((t) => !hidden.includes(t)),
+    replies: after.replies.filter(
+      (r) => !hidden.some((t) => t.accountId === r.accountId && t.at <= r.at),
+    ),
+  };
+}
+
 export type {
   AnswerAbout as About,
   AnswerGiven as Given,
@@ -167,4 +189,12 @@ export type {
   ToldVal,
   ReplyVal,
 };
-export { BELIEFS_MAX, REPLIES_MAX, REPLY_MAX, TOLD_MAX, WHY_MAX, parseBelief };
+export {
+  BELIEFS_MAX,
+  REPLIES_MAX,
+  REPLY_MAX,
+  TOLD_MAX,
+  WHY_MAX,
+  parseBelief,
+  seenBy,
+};

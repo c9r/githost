@@ -26,6 +26,7 @@ import type {
   CodeRecordPlaces,
   CodeRecordProject,
 } from "@githost/engine/contract";
+import { isAgentId } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as AnswersOps from "../answers/answers-ops.ts";
 import * as NotifyState from "../notify/notify-state.ts";
@@ -41,6 +42,7 @@ import type * as Repo from "../repo/repo.ts";
 import * as RecordBoard from "./record-board.ts";
 import {
   configOf,
+  rolesOf,
   settingWarnings,
   transcriptDaysOf,
 } from "./record-config.ts";
@@ -49,14 +51,14 @@ import * as RecordList from "./record-list.ts";
 import * as RecordPeople from "./record-people.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as RecordSchema from "./record-schema.ts";
-import type { Role } from "../repo/actions.ts";
+import { rank, type Role } from "../repo/actions.ts";
 import * as RecordSql from "./record-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import * as Record_ from "./record.ts";
 
 const HEADS = "refs/heads/";
 const QUEUE_REFS = "refs/heads/gh-readonly-queue/";
-/** An armed mark older than this lost its message: arming again replaces it. */
+/** An armed mark older than this may have lost its message: arming again looks for it. */
 const ARM_STALE_MS = 60_000;
 
 type Tips = [string, string][];
@@ -65,12 +67,15 @@ type PresentFile = Exclude<CodeRecordFile, { deleted: true }>;
 
 // ---- keeping it current ----
 
-/** Arm record/compute at `due` unless one is armed (a mark older than ARM_STALE_MS lost its message). */
+/**
+ * Arm record/compute at `due` unless one is armed. Past ARM_STALE_MS its message was lost, or waits
+ * in a queue that's behind: ensure tells which, and queues another only for one that's gone.
+ */
 function arm(sql: SqlStorage, due: number, now: number): void {
   const armed = RecordSql.metaGet(sql, "armed");
   if (armed !== undefined && Number(armed) > now - ARM_STALE_MS) return;
   RecordSql.metaSet(sql, "armed", String(due));
-  QueueSql.enqueue(
+  QueueSql.ensure(
     sql,
     { type: "record/compute" },
     { priority: Queue.PRIORITY_BACKGROUND, scheduled: due },
@@ -281,6 +286,8 @@ function shape(
     body: {
       config: configOf(parsed),
       transcriptDays: transcriptDaysOf(parsed),
+      roles: rolesOf(parsed),
+      marked: raw.config.tree !== null,
       ref: raw.ref,
       builtFrom: raw.built_from,
       configError: "error" in parsed ? parsed.error : null,
@@ -992,6 +999,29 @@ interface Told {
   readonly reason: Inbox.Reason;
   /** How a mentioned agent hears it, when a comment githost wrote chose (issues-reach.ts). */
   readonly reach?: Issues.ReachChoice;
+  /** The actor, told of an act a connected app made as them. */
+  readonly mine?: true;
+}
+
+/** A person's answer a connected app recorded: the app, and who it answered as. */
+interface AppAnswer {
+  readonly app: string;
+  readonly as: Repo.AccountId;
+}
+
+/**
+ * How the commit `sha` came, when it was through a connected app: provenance's record of the
+ * caller, never the commit message. One read by key.
+ */
+function appAnswerOf(
+  sql: SqlStorage,
+  sha: string | null | undefined,
+): AppAnswer | undefined {
+  if (sha == null) return undefined;
+  const push = ProvenanceSql.selectCommitPushes(sql, [sha]).get(sha);
+  return push === undefined || push.app === null || push.agentId === null
+    ? undefined
+    : { app: push.app, as: push.agentId };
 }
 
 /** Whom one file's event tells, and what it changed, as facets (notify-state.ts). */
@@ -1046,9 +1076,15 @@ function tellsOf(
     readonly tell: Map<number, Inbox.Reason>;
     readonly reach: Map<number, Issues.ReachChoice>;
     readonly own: Map<number, NotifyState.Change>;
+    /** Told only by hooks' comments, which wait (IssuesReach.WAITS), so far. */
+    readonly waiting: Set<number>;
     comments: number;
     change: NotifyState.Change;
     answer: FileTells["answer"];
+    /** The actor is told too: a connected app acted as them. */
+    mine: boolean;
+    /** Whom a connected app answered as: told, though the answer is theirs. */
+    through: Repo.AccountId | null;
   }
   const out = new Map<string, Entry>();
   const entryOf = (path: string, actor: Repo.AccountId | null): Entry => {
@@ -1059,9 +1095,12 @@ function tellsOf(
       tell: new Map(),
       reach: new Map(),
       own: new Map(),
+      waiting: new Set(),
       comments: 0,
       change: NotifyState.UNCHANGED,
       answer: null,
+      mine: false,
+      through: null,
     };
     out.set(path, entry);
     return entry;
@@ -1150,6 +1189,47 @@ function tellsOf(
           wasDecided ? "decided" : "open",
           isDecided ? "decided" : "open",
         );
+      // Answered from a connected app: said to everyone told, and to the one it answered as, who is
+      // otherwise never told of their own act, so an answer they didn't give is noticed. One taken
+      // back, or given again on the page, takes both facets with it.
+      const through = isDecided
+        ? appAnswerOf(sql, f.decided_by?.sha)
+        : undefined;
+      const throughBefore = wasDecided
+        ? appAnswerOf(sql, was?.decided_sha)
+        : undefined;
+      if (through?.app !== throughBefore?.app)
+        entry.change = NotifyState.both(
+          entry.change,
+          NotifyState.facet(
+            "through",
+            throughBefore?.app ?? "",
+            through?.app ?? "",
+          ),
+        );
+      const as = through?.as ?? throughBefore?.as;
+      if (as !== undefined) {
+        const said =
+          through === undefined ? "" : (firstOf(f.front["decided"]) ?? "");
+        const prior =
+          throughBefore?.as !== as
+            ? ""
+            : (firstOf(frontOf(was?.front)?.["decided"]) ?? "");
+        if (said !== prior) {
+          own.set(
+            as,
+            NotifyState.both(
+              own.get(as) ?? NotifyState.UNCHANGED,
+              NotifyState.facet("answered", prior, said),
+            ),
+          );
+          if (said !== "") {
+            tell.set(as, "decision");
+            entry.mine = as === entry.actor;
+            entry.through = as;
+          }
+        }
+      }
       if (f.feedback_added === true)
         entry.change = NotifyState.both(
           entry.change,
@@ -1184,8 +1264,19 @@ function tellsOf(
         ? null
         : people.who(f.changed_by.author).accountId;
     const entry = entryOf(subject, actor);
+    // A hook's comment waits for each agent's next pause, until something else is told with it.
+    const waits =
+      f.kind === "comment" &&
+      IssuesReach.waitsFor(RecordSql.selectCommentReach(sql, f.path));
     const tell = (ids: readonly number[], reason: Inbox.Reason) => {
-      for (const id of ids) if (!entry.tell.has(id)) entry.tell.set(id, reason);
+      for (const id of ids) {
+        if (!waits && entry.waiting.delete(id)) entry.reach.delete(id);
+        if (entry.tell.has(id)) continue;
+        entry.tell.set(id, reason);
+        if (!waits) continue;
+        entry.waiting.add(id);
+        entry.reach.set(id, "send");
+      }
     };
     const was = prior(f.path);
     const before = new Set(mentionsOf(was?.body ?? ""));
@@ -1277,13 +1368,17 @@ function tellsOf(
       giver !== null &&
       giver !== e.actor &&
       e.tell.get(e.actor) === "answer";
-    if (giver !== null) e.tell.delete(giver);
-    const look = e.actor !== null && !forged && e.tell.delete(e.actor);
+    if (giver !== null && giver !== e.through) e.tell.delete(giver);
+    const look =
+      e.actor !== null && !forged && !e.mine && e.tell.delete(e.actor);
     const tell = [...e.tell].slice(0, TELL_MAX).map(([accountId, reason]) => {
       const reach = e.reach.get(accountId);
-      return reach === undefined
-        ? { accountId, reason }
-        : { accountId, reason, reach };
+      return {
+        accountId,
+        reason,
+        ...(reach === undefined ? {} : { reach }),
+        ...(e.mine && accountId === e.actor ? { mine: true as const } : {}),
+      };
     });
     if (tell.length > 0 || look || e.answer !== null)
       result.set(path, {
@@ -1369,7 +1464,15 @@ function nextTells(
       ...e,
       own,
       look: e.look || (e.actor !== null && ids.includes(e.actor)),
-      tell: [...e.tell, ...more].slice(0, TELL_MAX),
+      // Their turn doesn't wait, though a hook's comment on the same card would have.
+      tell: [
+        ...e.tell.map((t) =>
+          t.reach === "send" && ids.includes(t.accountId)
+            ? { accountId: t.accountId, reason: t.reason }
+            : t,
+        ),
+        ...more,
+      ].slice(0, TELL_MAX),
     });
   };
   for (const key of new Set([...before.keys(), ...after.keys()])) {
@@ -1508,6 +1611,7 @@ function applyIssues(
               accountId: x.accountId,
               reason: x.reason,
               ...(x.reach === undefined ? {} : { reach: x.reach }),
+              ...(x.mine === undefined ? {} : { mine: true }),
             })),
             // What it changed, for notify's lines (notify-state.ts changesOf).
             change: NotifyState.payloadOf(change),
@@ -1661,7 +1765,16 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
             raw.githost === true ? askersOf(sql, raw.issues, found) : [],
         );
   const who = people.who;
+  const workers = new Set(
+    raw === null
+      ? []
+      : emailsOf(raw).flatMap((email) => {
+          const { accountId } = who({ name: "", email });
+          return accountId !== null && isAgentId(accountId) ? [accountId] : [];
+        }),
+  );
   context.storage.transactionSync(() => {
+    RecordSql.putWorkers(sql, [...workers], now);
     if (raw === null || raw.githost !== true) {
       // No branches, or no default branch: nothing to read. Kept as a row, so a read isn't pending.
       RecordSql.putSummary(sql, false, null, g, now);
@@ -1790,6 +1903,7 @@ function factsOf(
               push === undefined || push.agentId === null
                 ? null
                 : { accountId: push.agentId, ownerId: push.ownerId },
+            app: push?.app ?? null,
           },
     known: r.known !== 0,
     feedback: signedOf(r.feedback_sha, r.feedback_at, r.feedback_by),
@@ -1902,6 +2016,8 @@ function assignedOf(
         due,
         // A due that isn't a date (`next week`) is never past: only YYYY-MM-DD compares as text.
         pastDue: due !== null && DATE.test(due) && due < today,
+        rank: text(k.rank),
+        comments: RecordSql.countComments(sql, r.path),
       };
     });
   return {
@@ -2022,6 +2138,7 @@ function summary(
         : { ...here.project, below: RecordSql.countBelow(sql, project) },
     projects: children.items,
     projectsTotal: children.total,
+    workers: RecordSql.selectWorkers(sql),
     projectActivity: projectActivity.slice(0, Record_.PAGE_ACTIVITY),
     activityMore: projectActivity.length > Record_.PAGE_ACTIVITY,
     decisions:
@@ -2061,6 +2178,7 @@ function projects(
     next:
       rows.length > Record_.PROJECTS_PAGE ? (items.at(-1)?.path ?? null) : null,
     truncated: stored?.projectsTruncated ?? false,
+    workers: RecordSql.selectWorkers(sql),
     pending: row === undefined,
   };
 }
@@ -2095,6 +2213,8 @@ function conversation(
   access: Repo.ContextAccess,
   path: string,
   role: Role,
+  /** They hold a role here somebody gave them, rather than reading what's public. */
+  inside = false,
 ): Record_.Conversation {
   const { sql } = access.context;
   armOwed(sql);
@@ -2125,14 +2245,22 @@ function conversation(
     ...(r.kind === "issue"
       ? familyOf(sql, r)
       : { parent: null, children: null, schema: null }),
-    viewer: viewerOf(role),
+    viewer: viewerOf(role, inside && r.kind === "issue"),
   };
 }
 
-/** Every record write is a commit on the default branch: contents:write, whichever it is. */
-function viewerOf(role: Role): Record_.ConversationViewer {
-  const write = role === "write" || role === "maintain" || role === "admin";
-  return { admin: role === "admin", write, comment: write, triage: write };
+/**
+ * Every record write is a commit: contents:write. On an issue, githost also
+ * commits for someone with a role here who can't (RecordNumbers.writerOf).
+ */
+function viewerOf(role: Role, has: boolean): Record_.ConversationViewer {
+  const write = rank(role) >= rank("write");
+  return {
+    admin: role === "admin",
+    write,
+    comment: write || has,
+    triage: write || (has && rank(role) >= rank("triage")),
+  };
 }
 
 /** The keys `project`'s effective schema reads its issues by; the defaults without a pass. */
@@ -2292,6 +2420,45 @@ function issuesFolderOf(sql: SqlStorage): string | null {
   return (JSON.parse(row.body) as Record_.Stored).config.issues;
 }
 
+/**
+ * Whether a new issue here belongs in a file: the repository has a `.githost/` directory, and its
+ * config doesn't turn issue files off. That directory is the owner's yes. Without it this is an
+ * ordinary repository, and an `issues/` folder of its own means nothing to a new issue.
+ */
+function keepsIssueFiles(sql: SqlStorage): boolean {
+  if (issuesFolderOf(sql) === null) return false;
+  const row = RecordSql.selectSummary(sql);
+  return (
+    row !== undefined &&
+    (JSON.parse(row.body) as Record_.Stored).marked === true
+  );
+}
+
+/**
+ * The decisions folder githost files questions in, for those who can't push: null without a
+ * `.githost/` directory (as for issues), or where the config turns decisions off.
+ */
+function questionsFolderOf(sql: SqlStorage): string | null {
+  const row = RecordSql.selectSummary(sql);
+  if (row === undefined || row.githost === 0) return null;
+  const stored = JSON.parse(row.body) as Record_.Stored;
+  return stored.marked === true ? stored.config.decisions : null;
+}
+
+/** Whether `path` is in `folder` of the root or of a project the record has (the engine's project_of). */
+function inProjectFolder(
+  sql: SqlStorage,
+  path: string,
+  folder: string,
+): boolean {
+  if (path.startsWith(folder + "/")) return true;
+  const between = "/" + folder + "/";
+  for (let i = path.indexOf(between); i > 0; i = path.indexOf(between, i + 1))
+    if (RecordSql.selectProject(sql, path.slice(0, i)) !== undefined)
+      return true;
+  return false;
+}
+
 /** GET /record/board: 404 for a project the record doesn't have. */
 function board(
   access: Repo.ContextAccess,
@@ -2300,8 +2467,10 @@ function board(
   now: number,
   /** A view's query, and the viewer's login for `@me`. */
   view: { readonly q: string; readonly me: string | undefined } | null = null,
-  /** Whether the viewer may write a path on the default branch; null when they can't write. */
-  writes: ((path: string) => boolean) | null = null,
+  /** Why the viewer can't move a card; null when they move none. */
+  writes: RecordBoard.Writes | null = null,
+  /** Whether they may push a path on the default branch. */
+  pushes: ((path: string) => boolean) | null = null,
 ): Record_.Board {
   const { sql } = access.context;
   if (project !== "" && RecordSql.selectProject(sql, project) === undefined)
@@ -2318,6 +2487,7 @@ function board(
     now,
     view,
     writes,
+    pushes,
   );
   // Pending while the index is behind the default branch's tip too, not only while it rebuilds: a
   // page drawn straight after a commit (a card moved) shows what that commit wrote until the index
@@ -2413,6 +2583,9 @@ function similar(access: Repo.ContextAccess, title: string): Record_.Similar {
 }
 
 export {
+  inProjectFolder,
+  keepsIssueFiles,
+  questionsFolderOf,
   issueKeysOf,
   assigneesOf,
   quietPaths,

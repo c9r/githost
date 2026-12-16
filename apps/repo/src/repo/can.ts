@@ -10,10 +10,12 @@
 // A credential never sees less than a visitor with none: where a token, an agent's grant or a job's
 // token doesn't reach a public repository (or lacks the permission), a read is decided again as the
 // anonymous visitor's, and a write is forbidden.
-import type {
-  Claims,
-  Principal as ClaimsPrincipal,
-  Token as ClaimsToken,
+import {
+  stoppedRefusal,
+  type Claims,
+  type Principal as ClaimsPrincipal,
+  type Stopped as ClaimsStopped,
+  type Token as ClaimsToken,
 } from "@githost/lib/claims";
 import { isAgentId, JOB_ID, JOB_LOGIN } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
@@ -37,7 +39,12 @@ import {
   rank,
   type Role,
 } from "./actions.ts";
-import { pathGate, type PathGate, type PathScope } from "./path-gate.ts";
+import {
+  JOB_SCOPE,
+  pathGate,
+  type PathGate,
+  type PathScope,
+} from "./path-gate.ts";
 import { matchesAny, mostSpecific, normalizePattern } from "./patterns.ts";
 import type * as Repo from "./repo.ts";
 
@@ -69,6 +76,8 @@ interface CanSubject {
   readonly login: string | null;
   readonly kind: CanSubjectKind;
   readonly chain: readonly Repo.AccountId[];
+  /** The app a person's connection acts through, by the name they approved; null for anyone else. */
+  readonly app: string | null;
 }
 
 /** What can() answers on success. */
@@ -85,6 +94,11 @@ interface CanAnswer {
   readonly bypass: string | null;
   /** The caller's path limits, for the write's changed paths. */
   readonly paths: PathGate;
+  /**
+   * can()'s check of `ref`, by the facts already read: the refusal thrown, or the pattern bypassed.
+   * For a route that learns its ref after can() (asked without one), or asks about several.
+   */
+  readonly on: (ref: string) => string | null;
   /**
    * The caller could push here: the write role, and contents:write on its token, job token and
    * agent grant (each it has). What a text's reach "now" asks of its writer (main's contents:write).
@@ -129,8 +143,8 @@ interface CanFacts {
   readonly arranged: Acts.Def | null;
   /** A CI job's permissions. */
   readonly jobPerms: CanPerms | null;
-  /** The caller was stopped: it reads, and saves its work to ended/. */
-  readonly stopped: boolean;
+  /** The caller's stop, if it was stopped: it reads, and saves its work to ended/. */
+  readonly stopped: ClaimsStopped | null;
 }
 
 type CanFactsBase = Omit<CanFacts, "role" | "reach" | "grant" | "latest">;
@@ -157,6 +171,7 @@ const NO_ONE: CanSubject = {
   login: null,
   kind: "anonymous",
   chain: [],
+  app: null,
 };
 
 /**
@@ -181,6 +196,7 @@ function subjectOf(access: Repo.ContextAccess): CanSubject {
         login: c.login,
         kind: c.kind,
         chain: c.chain,
+        app: c.credential.kind === "connector" ? c.credential.app : null,
       };
     case "service":
       // Acting for an id, or for a signed-out caller (a service claim on a seal was unwrapped).
@@ -222,7 +238,7 @@ async function factsOf(
     token: principal?.token ?? null,
     grantVersion: principal?.grantVersion ?? null,
     jobPerms: c?.kind === "job" ? c.perms : null,
-    stopped: principal?.stopped !== undefined,
+    stopped: principal?.stopped ?? null,
   };
   // A job's token holds write here while its job runs (its run's current attempt, not completed),
   // and nothing once it ends or a re-run replaces it (mint.ts promises this check).
@@ -543,7 +559,12 @@ function checkEnded(s: CanSubject, ref: string, params: CanParams): void {
  * What a stopped agent may do here, as a list of what's allowed: read, and save its work to a new
  * ended/ branch (checkEnded, at each ref). Anything else is refused, whatever its role.
  */
-function checkStopped(action: Action, params: CanParams): void {
+function checkStopped(
+  f: CanFacts,
+  stopped: ClaimsStopped,
+  action: Action,
+  params: CanParams,
+): void {
   if (action.endsWith(":read")) return;
   // Without a ref it's the coarse check: the push names each ref next.
   if (
@@ -551,12 +572,7 @@ function checkStopped(action: Action, params: CanParams): void {
     (params.ref === undefined || isEnded(normalizePattern(params.ref)))
   )
     return;
-  refuse(
-    403,
-    "forbidden",
-    "this agent was stopped",
-    "it can read, and save its work to ended/<agent>/<time>",
-  );
+  throw stoppedRefusal(f.subject.login ?? "<agent>", stopped);
 }
 
 /** Ref pattern lists that limit the caller's writes; a ref must match every one. */
@@ -587,6 +603,8 @@ function pathScopes(f: CanFacts): PathScope[] {
     out.push({ source: "this token", paths: f.token.paths });
   if (f.grant !== null && f.grant.paths !== null)
     out.push({ source: `${me}'s agent grant`, paths: f.grant.paths });
+  if (f.jobPerms !== null) out.push(JOB_SCOPE);
+  if (f.arranged !== null) out.push(...Acts.pathScopesOf(f.arranged));
   return out;
 }
 
@@ -890,6 +908,7 @@ function canStill(
       // By its id: an owner missing from a row never makes an agent a person.
       kind:
         isAgentId(actor.accountId) || actor.ownerId !== null ? "agent" : "user",
+      app: null,
       chain,
     },
     action,
@@ -1046,7 +1065,7 @@ async function canAs(
   if (subject.kind === "anonymous" && !action.endsWith(":read"))
     refuse(401, "unauthenticated", "authentication required");
   if (lacks !== null) refuse(403, "forbidden", lacks.message, lacks.hint);
-  if (f.stopped) checkStopped(action, params);
+  if (f.stopped !== null) checkStopped(f, f.stopped, action, params);
   if (rank(role) < rank(rule.min)) {
     const readOnly =
       rank(role) < rank("write") && rank(rule.min) >= rank("write");
@@ -1061,10 +1080,11 @@ async function canAs(
   }
   // Without a ref this is the coarse check (may the caller do it to some ref?); callers check each
   // ref they touch again.
-  const bypass =
-    rule.ref !== undefined && params.ref !== undefined
-      ? checkRef(access, f, role, rule, normalizePattern(params.ref), params)
-      : null;
+  const on = (ref: string, how: CanParams = {}): string | null =>
+    rule.ref === undefined
+      ? null
+      : checkRef(access, f, role, rule, normalizePattern(ref), how);
+  const bypass = params.ref === undefined ? null : on(params.ref, params);
   const defaultRef = `refs/heads/${repo.defaultBranch}`;
   const push = ACTIONS["contents:write"];
   const holds = (asked: ActionRule): boolean =>
@@ -1089,6 +1109,7 @@ async function canAs(
     pushes,
     withheld,
     act: actOf(access, f, role),
+    on: (ref) => on(ref),
     refs: refScopes(f, false),
     paths: pathGate(
       pathScopes(f),
@@ -1108,6 +1129,7 @@ export type {
   CanFacts as Facts,
 };
 export {
+  actOfMaker,
   allows,
   forgetRoles,
   callerOf,

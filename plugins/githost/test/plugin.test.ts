@@ -294,6 +294,36 @@ void describe("the message", () => {
     );
   });
 
+  void test("a watch's answer keeps the agent's whole reason, on one line", () => {
+    const why = "x".repeat(490) + "\nlast";
+    const d = parseDelivery({
+      delivery: {
+        id: "w",
+        lines: [
+          {
+            thread: "9",
+            reason: "watch_done",
+            subject: {
+              type: "build",
+              repo: "acme/web",
+              title: "Build 41",
+              url: "https://git.example.com/acme/web/actions/runs/41",
+            },
+            change: `finished: success, started by bo. You asked at 2026-12-15 22:10 UTC, and your reason was: "${why}"`,
+          },
+        ],
+        more: 0,
+      },
+    });
+    assert.ok(d !== null && d !== undefined);
+    const lines = render(d).split("\n");
+    assert.equal(lines.length, 2);
+    assert.equal(
+      lines[1],
+      `- acme/web build "Build 41": you asked to be told; finished: success, started by bo. You asked at 2026-12-15 22:10 UTC, and your reason was: "${why.replace("\n", " ")}". Read: https://git.example.com/acme/web/actions/runs/41`,
+    );
+  });
+
   void test("a change that already says why it's yours says it once", () => {
     const d = parseDelivery({
       delivery: {
@@ -333,6 +363,38 @@ void describe("the message", () => {
     } finally {
       await s.close();
     }
+  });
+
+  void test("an answer a connected app recorded says through which", () => {
+    const d = parseDelivery({
+      delivery: {
+        id: "a",
+        lines: [
+          {
+            thread: "9",
+            reason: "answer",
+            subject: {
+              type: "decision",
+              repo: "acme/web",
+              path: "decisions/ship.md",
+              title: "Ship it?",
+              url: "https://g.example/acme/web/decisions/ship.md",
+            },
+            change: "answered hold by ana",
+            answers: [
+              { answer: "hold", by: "ana", through: "Claude (claude.ai)" },
+            ],
+            request: "",
+          },
+        ],
+        more: 0,
+      },
+    });
+    assert.ok(d !== null && d !== undefined);
+    assert.equal(
+      render(d).split("\n")[2],
+      "  ana, through Claude (claude.ai), answered: hold",
+    );
   });
 
   void test("nothing a title says starts a line of its own", () => {
@@ -1065,6 +1127,29 @@ void describe("metering", () => {
     assert.equal(counted, 260);
   });
 
+  void test("helpers' tokens count with the main conversation's; what's used after the last turn goes as the session ends", async () => {
+    const sent: Turn[] = [];
+    const m = new Meter(
+      async (_session, turns) => void sent.push(...turns),
+      () => "s1",
+    );
+    m.add(used("claude-opus-5-5", 3), undefined);
+    m.add(used("claude-opus-5-5", 4), undefined);
+    await m.completed();
+    assert.deepEqual(
+      sent.splice(0).map((t) => t.usage.map((u) => [u.model, u.input_tokens])),
+      [[["claude-opus-5-5", 7]]],
+    );
+    m.add(used("claude-opus-5-5", 5), undefined);
+    await m.over();
+    assert.deepEqual(
+      sent.splice(0).map((t) => [t.state, t.usage[0]?.input_tokens]),
+      [["idle", 5]],
+    );
+    await m.over();
+    assert.equal(sent.length, 0);
+  });
+
   void test("a session no runner started reports nothing, and keeps nothing", async () => {
     let calls = 0;
     const m = new Meter(
@@ -1414,7 +1499,6 @@ void describe("in Claude Code", () => {
         },
         {
           model: "claude-haiku-5-5",
-          requests: 1,
           input_tokens: 10,
           output_tokens: 2,
           cache_read_input_tokens: 100,

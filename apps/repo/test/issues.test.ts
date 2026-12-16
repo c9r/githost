@@ -560,6 +560,7 @@ describe("actingOf", () => {
         login: null,
         kind: "user" as const,
         chain: [],
+        app: null,
       });
       const answer = (accountId: number, role: "read" | "write") => ({
         role,
@@ -569,6 +570,7 @@ describe("actingOf", () => {
         withheld: [],
         bypass: null,
         act: actOf(accountId, null, { role }),
+        on: () => null,
         refs: [],
         paths: pathGate([], role, () => false, false),
       });
@@ -593,11 +595,13 @@ describe("actingOf", () => {
             login: null,
             kind: "user" as const,
             chain: [],
+            app: null,
           },
           pushes: true,
           withheld: [],
           bypass: null,
           act: Acts.nobody,
+          on: () => null,
           refs: [],
           paths: pathGate([], "write", () => false, false),
         });

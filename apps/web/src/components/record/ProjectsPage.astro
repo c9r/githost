@@ -62,7 +62,10 @@ const projectLabel = (x: string) => (project !== "" && x.startsWith(`${project}/
 const mine = f.mine || (p.me !== undefined && f.assignee !== null && f.assignee.replace(/^@/, "").toLowerCase() === p.me.toLowerCase());
 // Filters set by the shortcuts (assignee, label, project; Mine is an assignee): the phone's Filter says how many.
 const setCount = [f.assignee, f.label, f.project].filter((v) => v !== null).length;
-const steer = p.canSteer ? { action: p.action, focus: p.error === undefined ? p.moved?.path : undefined } : undefined;
+// Every card held for one reason (a locked branch) is the board's to say, once; else each says its own.
+const held = new Set(p.all.map((k) => k.held));
+const heldAll = p.canSteer && held.size === 1 ? [...held][0] ?? null : null;
+const steer = p.canSteer && heldAll === null ? { action: p.action, focus: p.error === undefined ? p.moved?.path : undefined, first: p.error === undefined ? p.moved?.first : undefined } : undefined;
 const startId = p.canStart ? "start-project" : undefined;
 const folders = p.projects.map((x) => x.path).filter((x) => x !== "");
 const LANES: [Lanes, string][] = [["none", "None"], ["assignee", "Assignee"], ["project", "Project"], ["parent", "Goal"]];
@@ -270,6 +273,7 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
           </p>
           {p.canColumns && a.view === "board" && a.lanes === "none" && <BoardAddColumn action={p.action} before={board.closed !== null ? titleOf(board.closed) : null} open={p.columnForm?.op === "add" ? p.columnForm : undefined} />}
         </div>
+        {heldAll !== null && <p class="board-held-all small muted"><Icon name="lock" /> Cards here can't be moved. {heldAll}</p>}
         {totalAll === 0 ? (
           <Blankslate icon="issue-opened" title="No issues yet" level={2}>
             An issue is a Markdown file in a project's issue folder, with <code>{board.column}:</code> in its front matter. <a href={treePath(name, p.base, project)}>Browse {project !== "" ? project : "the files"}</a>
@@ -285,11 +289,11 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
         ) : roadmap ? (
           <BoardRoadmap repo={name} board={board} group={a.group} sort={a.order} zoom={a.zoom} at={a.at} today={p.today} href={(c) => p.href(c)} steer={steer} written={p.dated} />
         ) : list ? (
-          <BoardTable repo={name} board={board} group={a.group} sort={a.sort} fields={shown} href={p.href} steer={steer} file={p.canSteer ? { project } : undefined} />
+          <BoardTable repo={name} board={board} group={a.group} sort={a.sort} fields={shown} href={p.href} steer={steer} file={p.canFile ? { project } : undefined} />
         ) : (
-          <BoardColumns repo={name} board={board} base={p.base} me={p.me} lanes={a.lanes} cardHide={a.cardHide} steer={steer} file={p.canSteer ? { project } : undefined} more={(s) => p.href({ view: "list" }) + (s !== null ? `#${encodeURIComponent(s)}` : "")} edit={p.canColumns && a.lanes === "none" ? { action: p.action, open: p.columnForm } : undefined} hide={{ hidden: a.hide, href: (hide) => p.href({ hide }) }} />
+          <BoardColumns repo={name} board={board} base={p.base} me={p.me} lanes={a.lanes} cardHide={a.cardHide} steer={steer} file={p.canFile ? { project } : undefined} more={(s) => p.href({ view: "list" }) + (s !== null ? `#${encodeURIComponent(s)}` : "")} edit={p.canColumns && a.lanes === "none" ? { action: p.action, open: p.columnForm } : undefined} hide={{ hidden: a.hide, href: (hide) => p.href({ hide }) }} />
         )}
-        {p.canSteer && !roadmap && <BoardDrag />}
+        {steer !== undefined && !roadmap && <BoardDrag />}
       </>
     )}
 
@@ -305,6 +309,7 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
   </div>
 </Layout>
 <style>
+  .board-held-all { display: flex; align-items: center; gap: var(--space-2); margin: var(--space-2) 0 var(--space-3); }
   .projects { min-width: 0; }
   .pj-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); }
   .pj-where { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }

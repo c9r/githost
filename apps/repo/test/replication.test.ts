@@ -20,6 +20,7 @@ import type * as Events from "../src/events/events.ts";
 import * as RecordEvent from "../src/events/record.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
+import * as PacksSql from "../src/packs/packs-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
@@ -83,6 +84,7 @@ async function withRepo<T>(
         ...IssuesSql.migrations,
         ...PullsSql.migrations,
         ...RefsSql.migrations,
+        ...PacksSql.migrations,
         ...StoredSql.migrations,
         ...RepoSql.migrations,
         ...ReplicationSql.migrations,
@@ -421,6 +423,48 @@ describe("replication: recording", () => {
     });
   });
 
+  it("clears a pack's stray tip when a ref reaches it, but not for a merge queue group's own ref", async () => {
+    const G = "9".repeat(40);
+    const zero = "0".repeat(40);
+    const out = await withRepo((access) => {
+      const { sql } = access.context;
+      PacksSql.insert(
+        sql,
+        {
+          key: "r1/group.pack",
+          objects: 1,
+          bytes: 100,
+          agent: "x",
+          cut: null,
+          merged: null,
+          stray: [G],
+        },
+        PacksSql.UNCOUNTED,
+        T0,
+      );
+      const after = (name: string): readonly string[] | undefined => {
+        RefsOps.apply(
+          access,
+          [{ name, old: zero, new: G, forced: false }],
+          {
+            act: actOf(OWNER),
+            reason: "queue",
+            session: null,
+          },
+          T0 + 1,
+          true,
+        );
+        return PacksSql.select(sql)[0]?.stray;
+      };
+      return {
+        group: after("refs/heads/gh-readonly-queue/main/pr-2-" + G),
+        landed: after("refs/tags/landed"),
+      };
+    });
+    // The group's ref goes with the group, and may go before it lands.
+    expect(out).toEqual({ group: [G], landed: undefined });
+  });
+
   it("carries the row's last push and refs, leaving out review refs and writes that aren't pushes", async () => {
     const out = await withRepo((access) => {
       const { sql } = access.context;
@@ -660,6 +704,42 @@ describe("replication: delivery", () => {
     });
     expect(out.result).toBe("done");
     expect(out.drained).toBe(true);
+  });
+});
+
+describe("replication: the feed", () => {
+  it("leaves out whom an event tells and what each hears, which are notify's", async () => {
+    const out = await withRepo((access) => {
+      RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
+      RecordEvent.event(
+        access.context,
+        {
+          type: "answers.told",
+          actor: { accountId: OWNER, ownerId: null },
+          subject: { kind: "file", id: "decisions/ship.md" },
+          payload: {
+            path: "decisions/ship.md",
+            title: "Ship?",
+            number: null,
+            tell: [{ accountId: AGENT, reason: "answer", reach: "send" }],
+            own: { [String(AGENT)]: { why: "It reads acme/secret#12." } },
+          },
+        },
+        T0 + 1,
+        byOf(access.context.sql),
+      );
+      return ReplicationSql.selectPending(
+        access.context.sql,
+        DEST,
+        0,
+        parseEvent,
+      ).findLast((e) => isObject(e) && e.type === "feed/event");
+    });
+    expect(out).toMatchObject({
+      kind: "answers.told",
+      payload: { path: "decisions/ship.md", title: "Ship?", number: null },
+    });
+    expect(JSON.stringify(out)).not.toMatch(/tell|own|secret/);
   });
 });
 

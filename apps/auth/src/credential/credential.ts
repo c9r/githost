@@ -390,7 +390,8 @@ interface CredentialSessionOpened {
 }
 
 /**
- * When a new token stops working: auth's default (DEFAULT_TOKEN_MS, 90 days), a time within a
+ * When a new token stops working: auth's default (DEFAULT_TOKEN_MS, 90 days, for a person's; never
+ * for an agent's, or with the token that gives it), a time within a
  * year (MAX_TOKEN_MS), or never, which an agent's token may be (an agent supervisor runs for months
  * on one token) and a person's fine-grained one (as GitHub's), but never a person's full token.
  */
@@ -437,6 +438,28 @@ interface CredentialTokenAgents {
 /** POST /tokens/:tokenId/agents: the agent the token made, issued a token for or changed the grant of. */
 interface CredentialTokenAgentBody {
   readonly agentId: number;
+}
+
+/** A runner a token registered, and when. A type, so it is a row. */
+type CredentialTokenRunner = {
+  /** Whose runner it is: this person, or an organization. */
+  readonly ownerId: number;
+  readonly runnerId: string;
+  readonly name: string;
+  readonly at: number;
+};
+
+/** GET /tokens/:tokenId/runners: a page by runner id; `next` is the `after` of the next, null: last. */
+interface CredentialTokenRunners {
+  readonly runners: readonly CredentialTokenRunner[];
+  readonly next: string | null;
+}
+
+/** POST /tokens/:tokenId/runners: the runner the token is registering for an organization. */
+interface CredentialTokenRunnerBody {
+  readonly ownerId: number;
+  readonly runnerId: string;
+  readonly name: string;
 }
 
 /** POST /tokens' answer: the token's text, shown once, and the token. */
@@ -498,6 +521,9 @@ export type {
   CredentialTokenAgent as TokenAgent,
   CredentialTokenAgents as TokenAgents,
   CredentialTokenAgentBody as TokenAgentBody,
+  CredentialTokenRunner as TokenRunner,
+  CredentialTokenRunners as TokenRunners,
+  CredentialTokenRunnerBody as TokenRunnerBody,
   TokenExpiry as Expiry,
   CredentialTokenCreated as TokenCreated,
   CredentialTokenRotated as TokenRotated,

@@ -25,6 +25,7 @@ import * as SecretsOps from "./rest/ci-secrets-ops.ts";
 import * as CiOps from "./rest/ci-ops.ts";
 import * as IssuesOps from "./rest/issues-ops.ts";
 import * as PullsOps from "./rest/pulls-ops.ts";
+import * as ReviewsOps from "./rest/reviews-ops.ts";
 import * as CodeOps from "./rest/code-ops.ts";
 import * as ContentsOps from "./rest/contents-ops.ts";
 import * as ProvenanceOps from "./rest/provenance-ops.ts";
@@ -59,6 +60,7 @@ import {
   settleRate,
 } from "./rest/rate-http.ts";
 import { answerStranger } from "./rest/strangers.ts";
+import * as KeyOps from "./runner/key-ops.ts";
 import * as RunnerOps from "./runner/runner-ops.ts";
 import { runnerProtocol } from "./runner/runner-protocol.ts";
 import { postGraphql } from "./graphql/graphql-ops.ts";
@@ -324,7 +326,9 @@ const UNDER_USER = new Set([
   "retire",
   "repository_invitations",
   "adopt",
+  "stop",
   "budget",
+  "usage",
   "messages",
 ]);
 
@@ -498,6 +502,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return routing.request.method === "DELETE"
         ? await StatusesOps.deleteStatus(call, login, rest[0])
         : notAllowed();
+    if (what === "stop" && login.includes("/") && rest.length === 0)
+      return await SessionsOps.stopRoute(call, login);
     if (what === "tokens" && rest.length <= 1)
       return await TokensOps.tokensRoute(
         call,
@@ -526,6 +532,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await MessagesOps.postMessage(call, login);
     if (what === "budget" && rest.length === 0 && login.includes("/"))
       return await SessionsOps.budgetRoute(call, login);
+    if (what === "usage" && rest.length === 0 && login.includes("/"))
+      return await SessionsOps.usageRoute(call, login);
     const slash = login.indexOf("/");
     if (what === "retire" && rest.length === 0 && slash > 0)
       return await post(() =>
@@ -552,6 +560,14 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     s[3] === "agents"
   )
     return await get(() => TokensOps.getTokenAgents(call, c));
+  if (
+    s.length === 4 &&
+    a === "user" &&
+    b === "tokens" &&
+    c !== undefined &&
+    s[3] === "runners"
+  )
+    return await get(() => TokensOps.getTokenRunners(call, c));
   if (a === "user" && b === "tokens" && (s.length === 2 || s.length === 3))
     return await TokensOps.tokensRoute(call, { kind: "self" }, c);
   if (
@@ -1166,6 +1182,17 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
           : CiOps.getJobLogsLive(call, b, c, jobId),
       );
     }
+    // What a job wrote to its step summary: …/actions/jobs/:id/summary.
+    if (
+      tail.length === 4 &&
+      tail[0] === "actions" &&
+      tail[1] === "jobs" &&
+      tail[2] !== undefined &&
+      tail[3] === "summary"
+    ) {
+      const jobId = tail[2];
+      return await get(() => CiOps.getJobSummary(call, b, c, jobId));
+    }
     // A run's logs, its latest attempt's or one attempt's: …/runs/:id[/attempts/:n]/logs.
     if (
       (tail.length === 4 || tail.length === 6) &&
@@ -1442,8 +1469,28 @@ async function routePulls(
       return await only("GET", () =>
         PullsOps.listRepoComments(call, owner, name),
       );
-    if (s.length === 3 && c !== undefined)
-      return await only("GET", () => PullsOps.getComment(call, owner, name, c));
+    if (s.length === 3 && c !== undefined) {
+      if (method === "GET")
+        return await PullsOps.getComment(call, owner, name, c);
+      if (method === "PATCH")
+        return await ReviewsOps.patchComment(call, owner, name, c);
+      if (method === "DELETE")
+        return await ReviewsOps.deleteComment(call, owner, name, c);
+      return notAllowed();
+    }
+    if (c === undefined || id !== "reactions") return notFound();
+    if (s.length === 4) {
+      if (method === "GET")
+        return await ReviewsOps.listReactions(call, owner, name, c);
+      if (method === "POST")
+        return await ReviewsOps.postReaction(call, owner, name, c);
+      return notAllowed();
+    }
+    if (s.length === 5 && e !== undefined)
+      return await only("DELETE", () =>
+        ReviewsOps.deleteReaction(call, owner, name, c, e),
+      );
+    return notFound();
   }
   if (n === undefined) return notFound();
   if (s.length === 2) {
@@ -1470,14 +1517,65 @@ async function routePulls(
       );
     return notAllowed();
   }
-  if (s.length === 4 && c === "reviews" && id !== undefined)
+  if (s.length === 4 && c === "reviews" && id !== undefined) {
+    if (method === "GET")
+      return await PullsOps.getReview(call, owner, name, n, id);
+    if (method === "PUT")
+      return await ReviewsOps.putReview(call, owner, name, n, id);
+    if (method === "DELETE")
+      return await ReviewsOps.deleteReview(call, owner, name, n, id);
+    return notAllowed();
+  }
+  if (s.length === 5 && c === "reviews" && id !== undefined) {
+    if (e === "comments") {
+      if (method === "GET")
+        return await PullsOps.listReviewComments(call, owner, name, n, id);
+      if (method === "POST")
+        return await ReviewsOps.postReviewComment(call, owner, name, n, id);
+      return notAllowed();
+    }
+    if (e === "events")
+      return await only("POST", () =>
+        ReviewsOps.postEvent(call, owner, name, n, id),
+      );
+    if (e === "dismissals")
+      return await only("PUT", () =>
+        ReviewsOps.putDismissal(call, owner, name, n, id),
+      );
+    return notFound();
+  }
+  if (s.length === 3 && c === "threads")
     return await only("GET", () =>
-      PullsOps.getReview(call, owner, name, n, id),
+      ReviewsOps.listThreads(call, owner, name, n),
     );
-  if (s.length === 5 && c === "reviews" && id !== undefined && e === "comments")
-    return await only("GET", () =>
-      PullsOps.listReviewComments(call, owner, name, n, id),
+  if (
+    s.length === 5 &&
+    c === "threads" &&
+    id !== undefined &&
+    e === "resolution"
+  ) {
+    if (method === "PUT" || method === "DELETE")
+      return await ReviewsOps.changeResolution(
+        call,
+        owner,
+        name,
+        n,
+        id,
+        method === "PUT",
+      );
+    return notAllowed();
+  }
+  if (s.length === 3 && c === "suggestions")
+    return await only("POST", () =>
+      ReviewsOps.postSuggestions(call, owner, name, n),
     );
+  if (s.length === 3 && c === "auto-merge") {
+    if (method === "PUT")
+      return await ReviewsOps.putAutoMerge(call, owner, name, n);
+    if (method === "DELETE")
+      return await ReviewsOps.deleteAutoMerge(call, owner, name, n);
+    return notAllowed();
+  }
   if (s.length === 4 && c === "threads" && id !== undefined)
     return await only("GET", () =>
       PullsOps.getThread(call, owner, name, n, id),
@@ -1849,6 +1947,11 @@ async function routeRunner(routing: ApiRouting): Promise<Response> {
   const s = segmentsOf(routing.path);
   if (s === undefined) return notFound();
   const [ci, dispatches, id, jobs, jobId, log, parts, seq] = s;
+  // The engine's question about a saved key (key-ops.ts).
+  if (s.length === 2 && ci === "keys" && dispatches === "use")
+    return routing.request.method === "POST"
+      ? await KeyOps.postKeyUse(routing)
+      : notAllowed();
   // download-artifact's reads: …/dispatches/:id/runs/:runId/artifacts, …/dispatches/:id/artifacts/:id/zip.
   if (
     s.length === 6 &&

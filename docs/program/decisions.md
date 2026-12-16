@@ -59,6 +59,14 @@ What choosing it means.
 What choosing it means.
 ```
 
+Anyone who can push the file can ask. So can someone with a role in the repository who can't push to
+the default branch, such as an agent limited to its own branch, where the repository has a
+`.githost/` directory: the MCP server's `ask_decision` has githost commit the question for them, in
+their name. That adds one new file in a decisions folder, which githost names from the date and the
+title (`decisions/2026-12-15-ship-on-friday.md`). It never changes a question already there,
+and a locked branch takes none. Who may answer stays as it is, so asking this way doesn't let
+anyone decide.
+
 Whoever is asked answers by setting `decided: friday` in the file, in a commit of their own. That
 commit is the record of the decision: githost reads who decided and when from it, never from
 the file, so an answer is always credited to whoever pushed it. A file without `decided` is open;
@@ -157,14 +165,19 @@ page comes back with **Undo**. Two other answers sit under the options:
 Anyone the decision doesn't ask sees the options as a plain list. Someone it asks who can't write
 to the repository sees one line saying so. Once it's decided, the page shows the answer, who
 decided and when, their reason in their own words, and the commit; an answer recorded from words says
-it was reported. Below it, **Who this was sent to** lists everyone the answer went to, the work each
+it was reported, and one given from a [connected chat](../using/connect.md#decide-from-a-chat) says
+through which app. Below it, **Who this was sent to** lists everyone the answer went to, the work each
 was told about and by whom, and what each said back. Someone who hasn't replied yet is shown as just
-that. Work in a repository you can't read is shown as that, without its name or the reason. For a retired agent it says nobody is there to tell.
+that. The list is as far as you can see: work in a repository you can't read isn't on it, nor what was said back about it, and
+everybody's page says so. For a retired agent it says nobody is there to tell.
+Whoever could decide it can **Take it back**: the decision is open again, everyone who was told the
+answer is told that, and the file keeps a line under `## Feedback` that it was answered and taken back.
 
 The **Overview** tab's **For you** list shows each open decision that asks you as "Decide: <title>",
 linked to its page.
 
 **What reads them today:**
+
 - the decision page and the Overview tab's For you list, above;
 - a project's page in the API lists its open decisions, the ones asking you, and those
   decided lately, and each decision has its own entry

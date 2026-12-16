@@ -182,6 +182,7 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   record_comment_ids: {},
   record_renames: {},
   record_assigned: { assigned_by: "account" },
+  record_workers: { account_id: "account" },
 
   // Packs: the pack index. The objects travel as R2 objects.
   // ? Exported (as main did) rather than rebuilt by listing the restored objects: its counts and cuts
@@ -305,6 +306,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "CI work in flight: a dispatch's queued runs before a runner takes it",
   ci_dispatch_watch:
     "CI work in flight: when each sent dispatch's runner was last heard from",
+  ci_job_rates:
+    "CI work in flight: what running jobs' tokens have used of the API this hour",
   ci_concurrency:
     "CI work in flight: who holds and who waits on a concurrency group",
   ci_caches:

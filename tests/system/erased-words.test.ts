@@ -18,7 +18,7 @@ import {
   claimIdp,
   signInByLink,
 } from "../signin/claim.ts";
-import { countSubrequests } from "./subrequests.ts";
+import { alarmsQuiet, countSubrequests } from "./subrequests.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
 const CODE = randomBytes(32).toString("base64url");
@@ -50,33 +50,13 @@ void describe("words taken back, as a stranger reads", () => {
   /** The pull request's head. */
   let head = "";
 
-  /**
-   * Wait until the Repo's alarms have been still for a moment, or ten seconds: the trace can count an
-   * alarm's calls against a request that overlaps it (subrequests.ts WAIVERS), and the last case
-   * holds each request to its bound.
-   */
-  async function quiet(): Promise<void> {
-    const end = Date.now() + 10_000;
-    while (Date.now() < end) {
-      const { invocations } = await countSubrequests(base);
-      const since = Date.now() - 500;
-      if (
-        !invocations.some(
-          (i) => i.name === "alarm" && (i.end === null || i.end > since),
-        )
-      )
-        return;
-      await new Promise((r) => setTimeout(r, 200));
-    }
-  }
-
   async function did(
     credential: string,
     method: string,
     path: string,
     body?: unknown,
   ): Promise<unknown> {
-    if (method !== "GET") await quiet();
+    if (method !== "GET") await alarmsQuiet(base);
     const res = await fetch(base + path, {
       method,
       redirect: "manual",
@@ -148,7 +128,7 @@ void describe("words taken back, as a stranger reads", () => {
   ): Promise<string[]> {
     const end = Date.now() + 10_000;
     for (;;) {
-      await quiet();
+      await alarmsQuiet(base);
       const now = await found(pull, issue, feedOnly);
       if (JSON.stringify(now) === JSON.stringify(want) || Date.now() > end)
         return now;
@@ -186,12 +166,16 @@ void describe("words taken back, as a stranger reads", () => {
       });
     });
     ok(up, "serve exited before ready:\n" + tail);
-    ada = (await claimFirstAdminSession(base, CODE, OWNER)).token;
+    const admin = await claimFirstAdminSession(base, CODE, OWNER);
+    ada = admin.token;
     const person = async (
       login: string,
     ): Promise<{ token: string; session: string }> => {
       await did(ada, "POST", "/api/v3/admin/users", { login });
-      const link = await did(ada, "POST", "/api/admin/signin/links", { login });
+      // A sign-in link is made in a session the administrator signed in to, never with a token.
+      const link = await did(admin.session, "POST", "/api/admin/signin/links", {
+        login,
+      });
       return signInByLink(base, String(field(link, "url")), login, login);
     };
     sam = await person(STRANGER);
@@ -292,17 +276,27 @@ void describe("words taken back, as a stranger reads", () => {
       );
     const edited = await comment("edited");
     const deleted = await comment("deleted");
-    await did(ada, "POST", `${REPO}/pulls/${String(pull)}/comments`, {
-      body: secret("line"),
-      path: "a.txt",
-      line: 1,
-      side: "RIGHT",
-      commit_id: head,
-    });
-    await did(bob.token, "POST", `${REPO}/pulls/${String(pull)}/reviews`, {
-      body: secret("review"),
-      event: "COMMENT",
-    });
+    const line = String(
+      field(
+        await did(ada, "POST", `${REPO}/pulls/${String(pull)}/comments`, {
+          body: secret("line"),
+          path: "a.txt",
+          line: 1,
+          side: "RIGHT",
+          commit_id: head,
+        }),
+        "id",
+      ),
+    );
+    const review = String(
+      field(
+        await did(bob.token, "POST", `${REPO}/pulls/${String(pull)}/reviews`, {
+          body: secret("review"),
+          event: "COMMENT",
+        }),
+        "id",
+      ),
+    );
     const all = ["body", "deleted", "edited", "line", "review"];
     deepStrictEqual(await until(all, pull, issue), all);
     // The pages drawn from the feed quote each comment and review (not an issue's own text), so
@@ -317,13 +311,19 @@ void describe("words taken back, as a stranger reads", () => {
       body: "never mind",
     });
     await did(ada, "DELETE", `${REPO}/issues/comments/${deleted}`);
-    // A line comment and a review can't be edited or deleted over the API yet: when they can
-    // (proposal/plat-fetch/pull-reviews-1), take them back here too and expect none.
-    const left = ["line", "review"];
-    deepStrictEqual(await until(left, pull, issue), left);
-    // And once everything queued has had time to arrive, still only those.
+    await did(ada, "DELETE", `${REPO}/pulls/comments/${line}`);
+    await did(
+      bob.token,
+      "PUT",
+      `${REPO}/pulls/${String(pull)}/reviews/${review}`,
+      {
+        body: "never mind",
+      },
+    );
+    deepStrictEqual(await until([], pull, issue), []);
+    // And once everything queued has had time to arrive, still none.
     await new Promise((r) => setTimeout(r, 3_000));
-    deepStrictEqual(await found(pull, issue), left);
+    deepStrictEqual(await found(pull, issue), []);
   });
 
   void it("kept every invocation within its bound", async () => {
