@@ -17,6 +17,7 @@ const SIGNIN_MIGRATIONS: readonly string[] = [
   "0001-signin.sql",
   "0002-joins.sql",
   "0003-links.sql",
+  "0004-device.sql",
 ];
 
 /** Most identities one person may link, and most invites listed. */

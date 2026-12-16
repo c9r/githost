@@ -239,6 +239,7 @@ async function inWorld<T>(
                 refs: [],
                 paths: [],
                 countsAs: null,
+                cappedBy: null,
                 grantVersion: 0,
                 grant: null,
                 teams: [],
