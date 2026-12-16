@@ -83,8 +83,6 @@ const RULES: readonly Rule[] = [
       "tsconfig.base.json",
       ".oxlintrc.json",
       "scripts/build.ts",
-      "scripts/serve.ts",
-      "scripts/old-gateway.ts",
       "scripts/bin-cache.ts",
       "scripts/env.ts",
       "scripts/workers.ts",
@@ -112,7 +110,6 @@ const RULES: readonly Rule[] = [
     ],
     suites: ["cargo", ...SERVED],
   },
-  { paths: ["apps/gateway/"], suites: SERVED },
   // What makes the web UI's Worker and its config (dist/server/wrangler.json): the selfhost dry run
   // renders its production config from that and deploys it.
   {

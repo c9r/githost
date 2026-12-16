@@ -521,7 +521,7 @@ mkdirSync(bin);
 if (chosen.some((s) => s.prebuilt === true)) {
   for (const n of ["githost-engine", "githost-runner"])
     copyFileSync(join(targetDir, "release", n), join(bin, n));
-  // The web UI's Build Output, which serve reads as <bin>/web/.cloudflare/output (scripts/serve.ts).
+  // The web UI's Build Output, which serve reads as <bin>/web/.cloudflare/output (scripts/serve-system.ts).
   cpSync(
     join(root, "apps/web/.cloudflare/output"),
     join(bin, "web/.cloudflare/output"),
