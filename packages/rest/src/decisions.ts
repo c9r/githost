@@ -6,7 +6,6 @@
 // users, each in one directory read.
 
 import { repoAndLogins, type DirectoryRepo } from "@githost/directory/read";
-import { decisionSlug } from "@githost/lib/record-page";
 import { simpleUser, type Account } from "@githost/github-shapes/users";
 import { iso } from "@githost/github-shapes/time";
 import * as DecisionsClient from "@githost/repo/decisions-client";
@@ -32,11 +31,7 @@ export const BOUNDS = {
 /** Repositories with open decisions asked of one caller that one answer looks in (main's MAX_DECISION_REPOS). */
 const MAX_DECISION_REPOS = 100;
 
-const KINDS: readonly Decisions.Kind[] = [
-  "review",
-  "merge",
-  "run_approval",
-];
+const KINDS: readonly Decisions.Kind[] = ["review", "merge", "run_approval"];
 const ACTS: readonly Decisions.Act[] = [
   "approve",
   "feedback",
@@ -263,7 +258,7 @@ export async function getDecision(
 }
 
 /**
- * `POST /repos/:owner/:repo/decisions {kind: ask | merge, subject, asked_of, question?}`: a
+ * `POST /repos/:owner/:repo/decisions {kind: merge, subject, asked_of, question?}`: a
  * decision asked as the caller. 401 for anonymous; 422 for a malformed ask or an unknown login.
  * Calls: the directory (the repository and asked_of, 1), the Repo's POST /decisions (1), the
  * directory's logins (1): 3.
@@ -346,6 +341,18 @@ export async function actOnDecision(
   return decisionShape(await shaping(deps, repo, [d]), d);
 }
 
+/** Where a held decision is decided, from its card's subject: the pull request, issue or run, or the repository. */
+function subjectPath(subject: unknown): string {
+  if (typeof subject !== "object" || subject === null) return "";
+  const kind: unknown = Reflect.get(subject, "kind");
+  const number: unknown = Reflect.get(subject, "number");
+  if (typeof number !== "number" || !Number.isSafeInteger(number)) return "";
+  if (kind === "pull") return "/pull/" + String(number);
+  if (kind === "issue") return "/issues/" + String(number);
+  if (kind === "run") return "/actions/runs/" + String(number);
+  return "";
+}
+
 /**
  * `GET /api/user/decisions?state=open&per_page=&page=` (main's api/user-decisions.ts): the open
  * decisions asked of the caller, oldest asked first, in repositories they read now. Readability is
@@ -386,11 +393,10 @@ export async function userDecisions(deps: Deps, q: URLSearchParams) {
     cursor: String((page - 1) * perPage),
     limit: perPage,
   });
-  const seg = (p: string): string =>
-    p.split("/").map(encodeURIComponent).join("/");
   const items = got.decisions.flatMap((d) => {
     const full = names.get(d.repoId);
     if (full === undefined || !d.open) return [];
+    const where = subjectPath(d.card["subject"]);
     return [
       {
         ...d.card,
@@ -399,9 +405,8 @@ export async function userDecisions(deps: Deps, q: URLSearchParams) {
         page:
           deps.origin +
           "/" +
-          seg(full) +
-          "/decisions/" +
-          seg(decisionSlug(d.path)),
+          full.split("/").map(encodeURIComponent).join("/") +
+          where,
       },
     ];
   });

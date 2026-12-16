@@ -14,11 +14,7 @@ import * as Decisions from "./decisions.ts";
 import * as DecisionsOps from "./decisions-ops.ts";
 import { DECISIONS_ROUTES } from "./decisions-routes.ts";
 
-const KINDS: readonly Decisions.Kind[] = [
-  "review",
-  "merge",
-  "run_approval",
-];
+const KINDS: readonly Decisions.Kind[] = ["review", "merge", "run_approval"];
 const ACTS: readonly Decisions.Act[] = [
   "approve",
   "feedback",

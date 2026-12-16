@@ -646,7 +646,7 @@ function selectFiles(
 /** How many files of `kind` in `project` and below are open and closed (`state:` is `closed`). */
 function countFiles(
   sql: SqlStorage,
-  kind: "issue" | "decision",
+  kind: "issue",
   project: string,
   closed: string,
   filter: FileFilter = { label: null, assignee: null, author: null },

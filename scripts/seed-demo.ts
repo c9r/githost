@@ -159,7 +159,7 @@ const mk = async (
   });
 // Provenance (docs/api/record.md "Provenance"): ines leads the launch and runs planner, builder-7,
 // scout and old-indexer (revoked mid-week), so their pushes read "builder-7 for ines". She's the
-// person the shots sign in as, a site administrator, and the one the decisions ask. rhea, a
+// person the shots sign in as, a site administrator, and the one the questions ask. rhea, a
 // teammate, approves ines's agents' work (the author rule stops ines approving her own agents) and
 // runs docs-writer; pat runs billing, with ledger-bot. So the Overview shows a team's agents.
 const human = await mk("ines", "user", true);
@@ -1441,8 +1441,8 @@ const kept = {
 };
 // ---- orbit, the program's repository, over the week (program repo
 // projects/product/notebooks/demo-seed-2026-12-13.md). Its .githost/config names its places, so it has a
-// Record home; its projects hold their plans, statuses, issues (files, with a schema in billing),
-// decisions and notebooks. The week's events come in their order, so the feeds read as the team's work.
+// Record home; its projects hold their plans, statuses, issues (files, with a schema in billing;
+// a question for a person is one too) and notebooks. The week's events come in their order, so the feeds read as the team's work.
 SHIFT = 0;
 const ORBIT_WRITERS = [
   "planner",
@@ -1677,9 +1677,9 @@ await orbit(
   "Start the orbit program: plan, status, issues",
   {
     ".githost/config":
-      "status: STATUS.md\nplan: PLAN.md\nissues: issues/\ndecisions: decisions/\nbranch: project/{name}\n",
+      "status: STATUS.md\nplan: PLAN.md\nissues: issues/\nbranch: project/{name}\n",
     "AGENTS.md":
-      "# Working in orbit\n\nRead the plan, then the status, then your issues. Claim an issue by adding yourself to its assignees, in a commit of your own. Work on your project's branch (project/<name>); main is merged from them by pull request.\n\nAsk a person for a decision with a file in your project's decisions/, not in a message.\n",
+      "# Working in orbit\n\nRead the plan, then the status, then your issues. Claim an issue by adding yourself to its assignees, in a commit of your own. Work on your project's branch (project/<name>); main is merged from them by pull request.\n\nAsk a person in an issue assigned to them and labeled question, not in a message.\n",
     "PLAN.md":
       '---\ntitle: Reverse geocoding GA\nowner: ines\n---\n\n# Reverse geocoding, generally available by the 20th\n\nThe maps product answers "what\'s here?" for any point: the nearest named place, its distance, and the street when there is one. Customers have asked for it since the summer, and routing needs it for pickups.\n\n## Order\n\n1. **Geocoding:** radius search, the antimeridian, a warm tile cache.\n2. **Billing:** reverse lookups on the invoice, per thousand.\n3. **Launch:** the note, the price, the date.\n\n## Out of scope\n\nAddresses inside buildings, and anything offline.\n',
     "STATUS.md":
@@ -1750,14 +1750,26 @@ await orbit(
   },
   2 * D + 18 * H,
 );
-// builder-7 asks ines about the cache TTL (she answers it from her phone, mid-week).
-const TTL =
-  "---\noptions: [honor, cap-10-min]\nrecommend: honor\nfor: [ines]\n---\n# Cache TTL: honor the provider's max-age?\n\nThe tile provider now sends max-age, from 10 minutes to a day. atlas caps everything at 10 minutes.\n\n## honor\n\nKeep tiles as long as the provider says. Fewer cold tiles; a corrected tile can take up to a day to show.\n\n## cap-10-min\n\nKeep the 10-minute cap. Corrections show fast; the cache stays colder.\n";
+// builder-7 asks ines about the cache TTL in an issue (she answers it from her phone, mid-week).
+/** The cache TTL question, open, or with `notes` when answered. */
+const ttl = (state: string, notes: string[] = []) =>
+  issue(
+    {
+      state,
+      rank: 9,
+      assignees: ["ines"],
+      labels: ["question"],
+      parent: GA,
+    },
+    "Cache TTL: honor the provider's max-age?",
+    "The tile provider now sends max-age, from 10 minutes to a day. atlas caps everything at 10 minutes.\n\n- **honor:** keep tiles as long as the provider says. Fewer cold tiles; a corrected tile can take up to a day to show.\n- **cap-10-min:** keep the 10-minute cap. Corrections show fast; the cache stays colder.\n\nbuilder-7 recommends honor.\n\nDone when: ines has chosen.",
+    notes,
+  );
 await orbit(
   builder,
   "main",
   "geocoding: ask ines about the cache TTL",
-  { [`${geo}/decisions/cache-ttl.md`]: TTL },
+  { [`${geo}/issues/cache-ttl.md`]: ttl("todo") },
   2 * D + 16 * H,
 );
 // 2. scout measures against staging with its own script, writes the notebook, and closes its issue.
@@ -1837,24 +1849,32 @@ await clock(2 * D + H);
 git(A, "push", "-q", "origin", "HEAD:refs/heads/feat/radius");
 // 4. builder-7 asks ines how far reverse lookups reach; ines answers the TTL from her phone, and
 // builder-7's next push follows the answer.
-const RADIUS =
-  "---\noptions: [2-km, 5-km]\nrecommend: 2-km\nfor: [ines]\n---\n# Reverse lookups: answer within 2 km, or 5?\n\nOut at sea and in the desert, nothing is named within 2 km, and callers get a 404. scout's [latency notebook](../notebooks/latency.md) has the numbers.\n\n## 2-km\n\nKeep 2 km. A 404 says plainly that nothing is near, and the p95 stays at 74 ms.\n\n## 5-km\n\nReach 5 km. Fewer 404s, but the search reads about six times the index and the p95 nears the budget.\n";
+const RADIUS = issue(
+  {
+    state: "todo",
+    rank: 10,
+    assignees: ["ines"],
+    labels: ["question"],
+    parent: GA,
+  },
+  "Reverse lookups: answer within 2 km, or 5?",
+  "Out at sea and in the desert, nothing is named within 2 km, and callers get a 404. scout's [latency notebook](../notebooks/latency.md) has the numbers.\n\n- **2 km:** a 404 says plainly that nothing is near, and the p95 stays at 74 ms.\n- **5 km:** fewer 404s, but the search reads about six times the index and the p95 nears the budget.\n\nbuilder-7 recommends 2 km.\n\nDone when: ines has chosen.",
+);
 await orbit(
   builder,
   "project/geocoding",
   "geocoding: ask ines how far reverse lookups reach",
-  { [`${geo}/decisions/reverse-radius.md`]: RADIUS },
+  { [`${geo}/issues/reverse-radius.md`]: RADIUS },
   D + 20 * H,
 );
 await orbit(
   ines,
   "project/geocoding",
-  "geocoding: decide the cache TTL: honor",
+  "geocoding: ines answers the cache TTL: honor",
   {
-    [`${geo}/decisions/cache-ttl.md`]: TTL.replace(
-      "for: [ines]\n",
-      "for: [ines]\ndecided: honor\n",
-    ),
+    [`${geo}/issues/cache-ttl.md`]: ttl("done", [
+      "Wednesday, ines: honor. A corrected tile taking a day is fine for now.",
+    ]),
   },
   D + 18 * H,
 );
@@ -1957,7 +1977,7 @@ await orbit(
   "AGENTS.md: say what done means",
   {
     "AGENTS.md":
-      "# Working in orbit\n\nRead the plan, then the status, then your issues. Claim an issue by adding yourself to its assignees, in a commit of your own. Work on your project's branch (project/<name>); main is merged from them by pull request.\n\nAn issue is done when its \"Done when\" holds. Close it with `state: done` and a last note saying what landed.\n\nAsk a person for a decision with a file in your project's decisions/, not in a message.\n",
+      '# Working in orbit\n\nRead the plan, then the status, then your issues. Claim an issue by adding yourself to its assignees, in a commit of your own. Work on your project\'s branch (project/<name>); main is merged from them by pull request.\n\nAn issue is done when its "Done when" holds. Close it with `state: done` and a last note saying what landed.\n\nAsk a person in an issue assigned to them and labeled question, not in a message.\n',
   },
   D + H,
 );
@@ -2065,8 +2085,16 @@ await orbit(
       "state: doing",
       "state: blocked",
     ),
-    [`${bill}/decisions/cutover-week.md`]:
-      "---\noptions: [week-49, week-50]\nrecommend: week-50\nfor: [pat]\n---\n# Billing cutover: week 49 or week 50?\n\nBilling moves its regions from its own table onto geocoding. The mapping is written and tested; the runbook waits on the week.\n\n## week-49\n\nCut over next week. Reverse lookups launch on the 20th, so billing changes before them.\n\n## week-50\n\nWait a week, so reverse lookups land first and the fleet changes once.\n",
+    [`${bill}/issues/cutover-week.md`]: issue(
+      {
+        state: "todo",
+        rank: 4,
+        assignees: ["pat"],
+        labels: ["question"],
+      },
+      "Billing cutover: week 49 or week 50?",
+      "Billing moves its regions from its own table onto geocoding. The mapping is written and tested; the runbook waits on the week.\n\n- **week 49:** cut over next week. Reverse lookups launch on the 20th, so billing changes before them.\n- **week 50:** wait a week, so reverse lookups land first and the fleet changes once.\n\nledger-bot recommends week 50.\n\nDone when: pat has chosen, and the runbook says the week.",
+    ),
   },
   H,
 );
@@ -2078,7 +2106,7 @@ await orbit(
   "main",
   "Status: where the launch stands",
   {
-    "STATUS.md": `# Status\n\nReverse geocoding is on track for the 20th. atlas at ${atlasAt} has forward lookups live; radius search is in review there.\n\n## Open questions\n\n- How far reverse lookups reach: [2 km or 5](projects/geocoding/decisions/reverse-radius.md).\n\n## Projects\n\n- **geocoding:** plan v2 merged; warm tiles first, then the antimeridian.\n- **billing:** the invoice line is in the dry run; the runbook waits on pat's cutover week.\n\n## Main issues\n\n- [Reverse geocoding GA](issues/reverse-ga.md)\n- [Write the launch note](issues/launch-note.md)\n`,
+    "STATUS.md": `# Status\n\nReverse geocoding is on track for the 20th. atlas at ${atlasAt} has forward lookups live; radius search is in review there.\n\n## Open questions\n\n- How far reverse lookups reach: [2 km or 5](projects/geocoding/issues/reverse-radius.md).\n\n## Projects\n\n- **geocoding:** plan v2 merged; warm tiles first, then the antimeridian.\n- **billing:** the invoice line is in the dry run; the runbook waits on pat's cutover week.\n\n## Main issues\n\n- [Reverse geocoding GA](issues/reverse-ga.md)\n- [Write the launch note](issues/launch-note.md)\n`,
   },
   30,
 );

@@ -273,9 +273,6 @@ export const reposPath = () => "/repos";
 /** Pull requests across the repositories you can read. */
 export const pullsPath = (state?: string) =>
   `/pulls${state !== undefined && state !== "" ? `?state=${seg(state)}` : ""}`;
-/** A decision's option as its file names it ("2-km"), as a sentence says it: "2 km". Words are left alone. */
-export const optionShown = (o: string): string =>
-  /\s/.test(o) ? o : o.replace(/-/g, " ");
 /** Agents and people who share a repository with you. */
 export const agentsPath = () => "/agents";
 /** The live activity feed. */

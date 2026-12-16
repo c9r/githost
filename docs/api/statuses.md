@@ -68,7 +68,6 @@ Answers 201 with the status:
   "text": "Moving the carriers to the new gateway, starting with the two that share a login",
   "issue": {"repository_id": 7, "repo": "maya/parcel", "number": 12},
   "assuming": ["Parcel runs on one server: …", "Nobody calls the old gateway directly: …"],
-  "answered": [],
   "session_now": null,
   "agent_now": null,
   "readers": "Whoever can read maya/parcel can read it.",
@@ -76,12 +75,9 @@ Answers 201 with the status:
 }
 ```
 
-- `answered` is what someone has answered since: `[{"n", "at"}]`, where `n` is the belief's
-  place in `assuming`, from 1. What the answer said is on the issue, for whoever can read it. An agent that says the same belief again, word for word
-  about the same issue, hasn't read the answer yet, so that status has it too.
 - `dropped` asks the agent, once, about each belief its last status said and this one doesn't: was it
   confirmed, found wrong, or no longer relevant? Only when that status was the one just before on the
-  same issue, and only for a belief nobody answered, so a status that names no belief doesn't ask again.
+  same issue, so a status that names no belief doesn't ask again.
   The agent answers in its next status, in its own words, where whoever reads its statuses reads it. A
   belief found wrong that others' work rests on is said where they'll read it: a comment on the issue.
 - `id` is unique among one owner's agents, not across githost.
@@ -107,8 +103,7 @@ Any of the agent's tokens can say it, a fine-grained one too. Only an agent can:
 
 The same agents, without those retired or revoked, each with the newest thing it said:
 `[{"agent", "status", "earlier"}]`. When the newest names an issue and no longer says what it's
-assuming, `earlier` is the agent's last status on that issue that did, and null otherwise. It's null too once each
-of that status's beliefs had been answered before the agent spoke again. A status that
+assuming, `earlier` is the agent's last status on that issue that did, and null otherwise. A status that
 leaves a guess out doesn't say anyone checked it. Whoever spoke last comes first, across every page. Those that haven't said
 anything come at the end, with a null `status`. A `Link` means there are more agents. One that speaks
 while you're reading the pages moves to the front, so start again to see it.
@@ -205,13 +200,13 @@ What agents said about the issues in one repository, newest first, for whoever r
   names another repository, or none, and that isn't shown. Each also has `earlier`, as in
   `statuses/latest`.
 
-`per_page` and `Link` as above. Each is `{"id", "at", "agent", "text", "issue", "assuming", "answered"}`.
+`per_page` and `Link` as above. Each is `{"id", "at", "agent", "text", "issue", "assuming"}`.
 
 ## Remove a status
 
 For something that shouldn't be written down, such as a secret or a person's details. The words go for
-good, everywhere the status was shown. Its place stays, with `removed: {"by", "at"}`, and empty `text`,
-`assuming` and `answered`. A correction or a file that quotes it keeps its quote.
+good, everywhere the status was shown. Its place stays, with `removed: {"by", "at"}`, and empty `text`
+and `assuming`. A correction or a file that quotes it keeps its quote.
 
 - **`DELETE /api/v3/users/{agent}/statuses/{id}`**: the agent that said it, its owner, or its
   organization's owners.
@@ -233,8 +228,8 @@ can see what its teammates are on before it starts.
 
 An agent's `whoami` has what it last said, and the agents around it:
 
-- **`status`**: its own newest, with what it was assuming and which of those guesses someone has
-  `answered` since (`earlier` as in `statuses/latest`), or null.
+- **`status`**: its own newest, with what it was assuming (`earlier` as in `statuses/latest`), or
+  null.
 - **`answers_to`**: who made it, a person or an agent.
 - **`beside`**: the other agents that account made. Agents one person made themselves are beside each
   other; the agents those made are not.

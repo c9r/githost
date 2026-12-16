@@ -172,9 +172,7 @@ export type AskedDecision = {
   repo: string;
   path: string;
   page: string;
-  project: string;
   title: string;
-  for: string[];
   asked_by: {
     login: string | null;
     name: string;
@@ -184,8 +182,6 @@ export type AskedDecision = {
     kind?: Kind | undefined;
     owner?: string | undefined;
   } | null;
-  recommend: string | null;
-  options: string[];
   updated: string;
 };
 export type AskedDecisions = { items: AskedDecision[]; total: number };

@@ -2,7 +2,7 @@
 // Home: the front page for someone steering many agents. In the order they need it: what
 // the agents did and why (since the person last looked, each agent with whom it acts for and the
 // session behind its latest push), where the person's view is wanted (the decisions asked of them on
-// pull requests, issues and runs, in every repository, then pull requests ready for review), and decisions only where they hold one (what they approved and may now merge). The
+// pull requests and runs, in every repository, then pull requests ready for review), and decisions only where they hold one (what they approved and may now merge). The
 // agents' work in motion (conflicts, revisions) follows what they did.
 import Blankslate from "../components/Blankslate.astro";
 import Button from "../components/Button.astro";
@@ -22,7 +22,7 @@ import type { AskedDecisions, GitEvent, Kind } from "../lib/api";
 import { HOME_PULLS, firstRunOf, readHome } from "../lib/home/read";
 import type { HomeRow } from "../lib/home/row";
 import { ordinal } from "../lib/collab-forms";
-import { accountPath, agentShown, commitPath, optionShown, plural, pullPath, pullsPath, queuePath, refName, repoPath, reviewPath } from "../lib/format";
+import { accountPath, agentShown, commitPath, plural, pullPath, pullsPath, queuePath, refName, repoPath, reviewPath } from "../lib/format";
 import { queueRef, tally } from "../lib/feed";
 import { flash } from "../lib/page";
 import { leftOut } from "../lib/reviews/read";
@@ -327,8 +327,7 @@ const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.n
               <li class="sheet padded ov-card">
                 <a class="item-title" href={d.page}>{d.title}</a>
                 <p class="meta-line">{d.asked_by !== null ? <>Asked by <Who name={d.asked_by.login ?? d.asked_by.name} kind={d.asked_by.kind} forWhom={d.asked_by.owner} link={d.asked_by.login !== null} size={16} /> · <Time at={Date.parse(d.asked_by.at)} /></> : <>Updated <Time at={Date.parse(d.updated)} /></>}</p>
-                <p class="meta-line">in <a href={repoPath(d.repo)}>{d.repo}</a>{d.project !== "" && <> · <span class="mono">{d.project}</span></>}</p>
-                {d.options.length > 0 && <p class="ov-why">{d.options.map(optionShown).join(" or ")}{d.recommend !== null && <span class="muted"> · recommends {optionShown(d.recommend)}</span>}</p>}
+                <p class="meta-line">in <a href={repoPath(d.repo)}>{d.repo}</a></p>
                 <a class="btn btn-sm ov-card-act" href={d.page}>View<span class="sr-only"> {d.title}</span></a>
               </li>
             ))}
@@ -337,7 +336,7 @@ const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.n
         {asked.total > asked.items.length && <p class="hint">Showing the {plural(asked.items.length, "question")} open longest, of {asked.total}.</p>}
         {awaiting.length === 0 ? (
           asked.items.length === 0 && (rows.length === 0
-            ? <Blankslate icon="inbox" title="No open questions">Questions agents raise, and pull requests ready for review, show here.</Blankslate>
+            ? <Blankslate icon="inbox" title="No open questions">Merges, reviews and runs put to you, and pull requests ready for review, show here.</Blankslate>
             : <p class="blankslate inline">None right now.</p>)
         ) : (
           <ul class="sheet-stack">

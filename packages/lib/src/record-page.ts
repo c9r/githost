@@ -1,11 +1,10 @@
-// A record file's page is under a route named for its folder: a decision's under `/decisions/`, an issue
-// file's under `/issues/`. So a file in that folder at the repository's root is addressed without the
-// folder's name again: `decisions/ship.md` is …/decisions/ship.md, not …/decisions/decisions/ship.md,
-// and `issues/csv/quoting.md` is …/issues/csv/quoting.md. Every other path is addressed whole, a
-// project's included.
+// A record file's page is under a route named for its folder: an issue file's under `/issues/`. So a
+// file in that folder at the repository's root is addressed without the folder's name again:
+// `issues/csv/quoting.md` is …/issues/csv/quoting.md, not …/issues/issues/csv/quoting.md. Every other
+// path is addressed whole, a project's included.
 
 /** The folders whose files have pages under a route of the same name. */
-export type RecordFolder = "decisions" | "issues";
+export type RecordFolder = "issues";
 
 /** The part of a file's page address after `/<folder>/`, unencoded. */
 export function pageSlug(folder: RecordFolder, path: string): string {
@@ -30,10 +29,6 @@ export function pathsFor(
     ? [slug, root + slug]
     : [root + slug, slug];
 }
-
-/** A decision's page address after `/decisions/`: the links repo's answers and deliveries still make, until the decision files go. */
-export const decisionSlug = (path: string): string =>
-  pageSlug("decisions", path);
 
 /** An issue file's page address after `/issues/`. */
 export const issueSlug = (path: string): string => pageSlug("issues", path);

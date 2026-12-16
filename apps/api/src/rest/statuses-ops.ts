@@ -96,11 +96,6 @@ const idsOf = (
     s.removed === null ? [s.agentId] : [s.agentId, s.removed.by],
   );
 
-/** Its guesses someone answered, and when. What the answer said is on the issue, for whoever can read it. */
-const answeredOut = (
-  answered: readonly { readonly n: number; readonly at: number }[],
-) => answered.map((a) => ({ n: a.n, at: iso(a.at) }));
-
 /** A status as REST answers it. */
 function statusOut(
   s: TenantClient.Status.Val,
@@ -124,7 +119,6 @@ function statusOut(
               : { path: s.issue.path }),
           },
     assuming: s.assuming,
-    answered: answeredOut(s.answered),
     ...removedOut(s.removed, login),
     session_now: sessionNowOut(s.sessionNow),
     agent_now:
@@ -426,7 +420,6 @@ async function getRepoStatuses(
     text: s.text,
     issue: s.issue,
     assuming: s.assuming,
-    answered: answeredOut(s.answered),
     ...removedOut(s.removed, login),
   });
   return json(

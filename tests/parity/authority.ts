@@ -805,7 +805,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1965",
       check:
         "Grants given at repository creation may name only agents the creator or the owner owns (threat review H6); others must be invited.",
-      system: "apps/repo/src/repo/repo-messages.ts:381",
+      system: "apps/repo/src/repo/repo-messages.ts:376",
       anchor: "function parseCreate(body: unknown): RepoCreate {",
       status: "different",
       how: "The system's create body takes no grants or collaborators at all; every grant goes through invitations afterwards, so no one can be added directly at creation.",
@@ -2902,7 +2902,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/decisions.ts:243",
       check:
         "POST /repos/:o/:r/decisions/:id (approve/feedback/delegate/take_back) requires can(issues:write).",
-      system: "apps/repo/src/decisions/decisions-http.ts:132",
+      system: "apps/repo/src/decisions/decisions-http.ts:127",
       anchor: "const answer =",
       status: "different",
       how: "issues:write for most acts; approving a merge decision asks can(pulls:merge) on the pull's base ref (:130-137), stricter than main, which only re-checked write at auto-merge time.",
@@ -2926,11 +2926,10 @@ export const area: Area = {
       main: "apps/gateway/src/api/decisions.ts:199",
       check:
         "POST /decisions accepts only kind ask or merge, so callers cannot forge review or run_approval decisions.",
-      system: "apps/repo/src/decisions/decisions-http.ts:32",
-      anchor:
-        'kind: Parse.oneOf(["ask", "merge"] as const, b["kind"], "kind"),',
-      status: "same",
-      how: "",
+      system: "apps/repo/src/decisions/decisions-http.ts:28",
+      anchor: 'kind: Parse.oneOf(["merge"] as const, b["kind"], "kind"),',
+      status: "different",
+      how: "POST /decisions accepts only kind merge: the ask kind went with the decision files (back-word, landing 2), and asking happens in an issue or a comment that mentions whom it asks. Review and run_approval are still made only by their own flows, so neither can be forged.",
       owner: "collab-port",
     },
     {
@@ -2951,8 +2950,9 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:7356",
       check:
         "POST /decisions kind merge is refused unless the subject is an open, unmerged pull request.",
-      system: "apps/repo/src/decisions/decisions-ops.ts:326",
-      anchor: 'input.kind === "merge" &&',
+      system: "apps/repo/src/decisions/decisions-ops.ts:318",
+      anchor:
+        'if (pull === undefined || pull.mergedAt !== null || issue.state !== "open")',
       status: "same",
       how: "",
       owner: "collab-port",
@@ -3011,7 +3011,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:7422",
       check:
         "POST /decisions/:id approve on an open run_approval decision is refused (409): runs are approved on the run's own endpoint, which applies the author rule.",
-      system: "apps/repo/src/decisions/decisions-ops.ts:371",
+      system: "apps/repo/src/decisions/decisions-ops.ts:363",
       anchor: 'if (d.kind === "run_approval" && input.action === "approve")',
       status: "same",
       how: "",
@@ -3082,7 +3082,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1152",
       check:
         "GET /api/user/decisions (decisions asked of the caller across repositories) exists on the API for any credential, 401 for anonymous (user-decisions.ts:74).",
-      system: "packages/rest/src/decisions.ts:378",
+      system: "packages/rest/src/decisions.ts:382",
       anchor: "const found = await readReadable(deps.reads, {",
       status: "same",
       how: "GET /api/user/decisions (apps/api rest/decisions-ops.ts) answers any credential and gives 401 for anonymous (signedIn, :356). Readability is decided at the read, as main's readableEach did. The Inbox names the repositories holding the caller's open decisions (at most 100; past that incomplete_results), and repo's readable read on their seal (:371) keeps those they read now, with current names. Only those ids are asked of the Inbox, and none at all when none is readable. A narrowed token sees only its own repositories (the Inbox's scope).",
@@ -3201,7 +3201,7 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/events/inbox.ts:1110",
       check: "GET /notifications?wait holds at most WAIT_MAX_S (50) seconds.",
-      system: "packages/rest/src/notifications.ts:435",
+      system: "packages/rest/src/notifications.ts:426",
       anchor: "export const WAIT_MAX_S = 50;",
       status: "same",
       how: "The front holds the wait on the Inbox's hibernating channel (repo/inbox waitForDelivery); api refuses a longer one with 422.",
@@ -3345,7 +3345,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:2468",
       check:
         "readersOf (notify consumer, inbox, forks): notification recipients are filtered to those who read the repository (public: all; else rank > 0 or site admin).",
-      system: "apps/repo/src/inbox/slots/slots-ops.ts:1073",
+      system: "apps/repo/src/inbox/slots/slots-ops.ts:976",
       anchor:
         "const answer = await context.ports.tenant.roles(turn.tenantId, {",
       status: "different",
@@ -3469,7 +3469,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:348",
       check:
         "The index keeps a repository description at most MAX_REPO_DESCRIPTION 350 characters (sliced).",
-      system: "apps/repo/src/repo/repo-messages.ts:226",
+      system: "apps/repo/src/repo/repo-messages.ts:221",
       anchor: "const MAX_DESCRIPTION = 350;",
       status: "different",
       how: "The repository refuses a description over 350 characters at the write (422), so no longer one reaches the Tenant.",
@@ -3518,7 +3518,7 @@ export const area: Area = {
       main: "apps/gateway/src/directory/repos-d1.ts:235",
       check:
         "createRepo ownedBy (threat review H6): grants named when a repository is made (POST /api/repos writers) may only be agents the creator or the owner owns (ownerless agents only for site admins); others must be invited later (422).",
-      system: "apps/repo/src/repo/repo-messages.ts:392",
+      system: "apps/repo/src/repo/repo-messages.ts:387",
       anchor: 'description: description(body["description"]) ?? null,',
       status: "different",
       how: "No creation route in the system takes grants: repo's parseCreate reads only owner, name, visibility and description. So nobody is added at once when a repository is made, and every grant goes through PUT /collaborators, where a person who holds no role is invited (201). H6 holds for everyone, not only for agents someone else owns, which is stronger. If a creation route ever takes writers again, it must bring the ownedBy rule with it.",
@@ -4098,7 +4098,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/api/v3-repos.ts:167",
       check: "PATCH repo: description at most 350 characters.",
-      system: "apps/repo/src/repo/repo-messages.ts:233",
+      system: "apps/repo/src/repo/repo-messages.ts:228",
       anchor: "characters(d, MAX_DESCRIPTION + 1) > MAX_DESCRIPTION",
       status: "same",
       how: "",
@@ -4783,7 +4783,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1243",
       check:
         "PATCH and DELETE /issues/comments/:id on an issue-file comment (id > FILE_COMMENT_BASE): only the comment file's author or a caller with issues:triage, then a conversation commit as the caller.",
-      system: "apps/repo/src/record/record-numbers.ts:1032",
+      system: "apps/repo/src/record/record-numbers.ts:976",
       anchor: "async function editComment(",
       status: "different",
       how: "Reachable by REST comment id: editComment and deleteComment (record-numbers.ts) ask can() for contents:write on the default branch, then commit as the caller against the blob read. Everyone who may write there has triage, so it's as strict as author-or-triage, and stricter for an author who has lost write.",
@@ -5056,7 +5056,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1186",
       check:
         "PATCH /issues/:n on an issue file refuses title/body changes (422): its text changes only by a commit.",
-      system: "apps/repo/src/record/record-numbers.ts:931",
+      system: "apps/repo/src/record/record-numbers.ts:875",
       anchor: "if (patch.title !== undefined || patch.body !== undefined)",
       status: "same",
       how: "PATCH /issues/:n on an issue file's number refuses a title or body (422), naming the file to commit to (record-numbers.ts edit).",
@@ -6525,7 +6525,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:1029",
       check:
         "POST /conversations/:subject/promote: item is 1 to 1,024 characters and title at most 256 (routes.ts:1031).",
-      system: "apps/repo/src/record/record-http.ts:1063",
+      system: "apps/repo/src/record/record-http.ts:1033",
       anchor: 'if (item === "" || item.length > 1024)',
       status: "same",
       how: "",
@@ -6705,7 +6705,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/decisions.ts:243",
       check:
         "POST /decisions/:id (approve, feedback, delegate, take_back) requires issues:write.",
-      system: "apps/repo/src/decisions/decisions-http.ts:132",
+      system: "apps/repo/src/decisions/decisions-http.ts:127",
       anchor: "const answer =",
       status: "different",
       how: "Stronger: approving a merge decision also requires pulls:merge on the pull's base (decisions-http.ts:137); every other act requires issues:write.",
@@ -6717,11 +6717,10 @@ export const area: Area = {
       main: "apps/gateway/src/api/decisions.ts:199",
       check:
         "POST /decisions only asks decisions of kind ask or merge (review and run_approval are created by their own flows).",
-      system: "apps/repo/src/decisions/decisions-http.ts:32",
-      anchor:
-        'kind: Parse.oneOf(["ask", "merge"] as const, b["kind"], "kind"),',
-      status: "same",
-      how: "",
+      system: "apps/repo/src/decisions/decisions-http.ts:28",
+      anchor: 'kind: Parse.oneOf(["merge"] as const, b["kind"], "kind"),',
+      status: "different",
+      how: "POST /decisions accepts only kind merge: the ask kind went with the decision files (back-word, landing 2), and asking happens in an issue or a comment that mentions whom it asks. Review and run_approval are still made only by their own flows, so neither can be forged.",
       owner: "collab-port",
     },
     {
@@ -6741,7 +6740,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo/decisions.ts:886",
       check:
         "A decision act's note is at most 2,000 characters (also api/decisions.ts:257).",
-      system: "apps/repo/src/decisions/decisions-ops.ts:363",
+      system: "apps/repo/src/decisions/decisions-ops.ts:355",
       anchor: "if (note.length > Decisions.NOTE_CHARS)",
       status: "same",
       how: "",
@@ -6777,8 +6776,9 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:7355",
       check:
         "A merge decision is asked only on an open, unmerged pull request.",
-      system: "apps/repo/src/decisions/decisions-ops.ts:326",
-      anchor: 'input.kind === "merge" &&',
+      system: "apps/repo/src/decisions/decisions-ops.ts:318",
+      anchor:
+        'if (pull === undefined || pull.mergedAt !== null || issue.state !== "open")',
       status: "same",
       how: "",
       owner: "collab-port",
@@ -6789,7 +6789,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:7423",
       check:
         "Approving an open run_approval decision through POST /decisions/:id is refused with 409: the run's own approve endpoint does it.",
-      system: "apps/repo/src/decisions/decisions-ops.ts:371",
+      system: "apps/repo/src/decisions/decisions-ops.ts:363",
       anchor: 'if (d.kind === "run_approval" && input.action === "approve")',
       status: "same",
       how: "",
@@ -8644,7 +8644,7 @@ export const area: Area = {
       system: "apps/mcp/src/tools/record-tool.ts:145",
       anchor: 'name: "program_status"',
       status: "same",
-      how: "program_status is record under the connector's name: the Repo's GET /record as the caller (S(mcp, collab)), so the route's contents:read is the tool's. The connector also sees record's reads, project, board, decision, search and decide, as main's did.",
+      how: "program_status is record under the connector's name: the Repo's GET /record as the caller (S(mcp, collab)), so the route's contents:read is the tool's. The connector also sees record's reads, project, board, search, issue and comment, and its agents' tools; main's decision and decide went with the decision files (back-word, landing 1 of 2).",
       owner: "plat-record",
     },
     {
@@ -8678,7 +8678,7 @@ export const area: Area = {
         "Decision-writing tools (ask_decision, decide, record_reported_decision) refuse a path that isn't a relative .md file or has empty/./.. segments, and an option/answer that is empty, multi-line or over 200 chars (choiceError, tools.ts:1664).",
       system: null,
       status: "declined",
-      how: "The decision-writing tools (ask_decision, decide, record_reported_decision) are gone with the decision files (back-word, landing 1 of 2), so no MCP tool takes a decision path or option. The Repo's own checks on a question's file (record-ask.ts, A-716) go with its store in landing 2.",
+      how: "The decision-writing tools (ask_decision, decide, record_reported_decision) are gone with the decision files (back-word, landing 1 of 2), so no MCP tool takes a decision path or option. The Repo's own checks on a question's file (record-ask.ts, A-716) went with its store in landing 2.",
       owner: "plat-record",
     },
     {
@@ -8687,10 +8687,9 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:1749",
       check:
         "ask_decision refuses options outside 2..20 or not distinct, a recommend not among the options, `for` entries that aren't logins (tools.ts:1770), and `means` keys that aren't options (tools.ts:1781); decide refuses an answer not among the file's options (tools.ts:1954).",
-      system: "apps/repo/src/record/record-ask.ts:57",
-      anchor: "function fileOf(q: Record_.Question): {",
-      status: "same",
-      how: "The Repo writes the question's file and judges its parts (record-ask.ts): ask_decision refuses options outside 2..20 or not distinct, a recommend not among them, for entries that aren't logins, means keys that aren't options, and text that would add a Feedback heading; decide and record_reported_decision refuse an answer not among the file's options.",
+      system: null,
+      status: "declined",
+      how: "ask_decision, decide and record_reported_decision are gone with the decision files (back-word, landing 1 of 2), and the Repo's checks on a question's file (record-ask.ts) went with its store in landing 2, so nothing takes a decision's options or answer. A person who should choose is asked in an issue or a comment that mentions them.",
       owner: "plat-record",
     },
     {

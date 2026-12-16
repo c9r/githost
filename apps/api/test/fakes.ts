@@ -2299,7 +2299,6 @@ async function fakeTenant(
       text: "Moving the carriers",
       issue: { repoId: 501, repo: "acceptance/pin", number: 7 },
       assuming: ["One server runs it; I haven't checked."],
-      answered: [{ n: 1, at: Date.UTC(2026, 11, 3) }],
       removed: null,
       sessionNow: {
         moment: "waiting",
@@ -2837,7 +2836,6 @@ async function fakeRepo(
             text: "",
             issue: { number: 7 },
             assuming: [],
-            answered: [],
             removed: { by: 101, at: Date.UTC(2026, 11, 4) },
           },
         ],

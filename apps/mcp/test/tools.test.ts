@@ -878,7 +878,6 @@ const SCOUT_STATUS: Said.Val = {
   text: "Moving the carriers",
   issue: { number: 7 },
   assuming: ["One server runs it; I haven't checked."],
-  answered: [],
   removed: null,
 };
 
@@ -1100,18 +1099,16 @@ function repoAnswer(s: Sent): Answer {
   if (s.path.startsWith("/record/file?"))
     return {
       status: 200,
-      body: conversation(
-        {
-          ...recordFile({
-            path: "issues/a.md",
-            oid: "f".repeat(40),
-            kind: "issue",
-            title: "A",
-          }),
-          body: "",
-          bodyTruncated: false,
-        },
-      ),
+      body: conversation({
+        ...recordFile({
+          path: "issues/a.md",
+          oid: "f".repeat(40),
+          kind: "issue",
+          title: "A",
+        }),
+        body: "",
+        bodyTruncated: false,
+      }),
     };
   if (s.path === "/issues/7/promote")
     return {
@@ -1456,15 +1453,6 @@ const SAID: Tenant.Status.Val = {
   text: "Moving the carriers",
   issue: { repoId: 501, repo: "mona/kiosk", number: 7 },
   assuming: ["One server runs it; I haven't checked."],
-  answered: [
-    {
-      n: 1,
-      belief: { status: 4, n: 1 },
-      at: Date.UTC(2026, 11, 4),
-      repoId: 501,
-      byId: 101,
-    },
-  ],
   removed: null,
   sessionNow: null,
   agentNow: null,
@@ -2160,13 +2148,6 @@ describe("each tool", () => {
           text: "Moving the carriers",
           issue: "mona/kiosk#7",
           assuming: ["One server runs it; I haven't checked."],
-          // The home keeps which repository answered, never the decision file's path.
-          answered: [
-            {
-              assuming: "One server runs it; I haven't checked.",
-              at: "2026-12-04T00:00:00.000Z",
-            },
-          ],
           session: null,
           session_now: null,
         },
@@ -2247,7 +2228,6 @@ describe("each tool", () => {
                     text: "Moving the carriers",
                     issue: { number: 7 },
                     assuming: ["One server; not checked."],
-                    answered: [],
                     removed: null,
                   },
                 ],
@@ -2681,13 +2661,6 @@ describe("the issue tools", () => {
       text,
       issue: { number: 7 },
       assuming,
-      answered: assuming.map((_, i) => ({
-        n: i + 1,
-        belief: { status: statusId, n: i + 1 },
-        at: Date.UTC(2026, 11, 9),
-        path: null,
-        byId: null,
-      })),
       removed: null,
     });
     const read = async (
@@ -2724,12 +2697,6 @@ describe("the issue tools", () => {
         at: "2026-12-03T00:00:00.000Z",
         text: "Starting",
         assuming: ["One server; not checked."],
-        answered: [
-          {
-            assuming: "One server; not checked.",
-            at: "2026-12-09T00:00:00.000Z",
-          },
-        ],
       },
     ]);
     // It says they couldn't be read, so it doesn't look as if nobody said anything.
@@ -4782,15 +4749,8 @@ describe("whoami", () => {
     expect(at(out, "status")).toMatchObject({
       text: "Moving the carriers",
       assuming: SAID.assuming,
-      // Each with what someone has answered since.
-      answered: [
-        { assuming: SAID.assuming[0], at: "2026-12-04T00:00:00.000Z" },
-      ],
       earlier: {
         assuming: SAID.assuming,
-        answered: [
-          { assuming: SAID.assuming[0], at: "2026-12-04T00:00:00.000Z" },
-        ],
       },
     });
     expect(at(out, "answers_to")).toEqual({ login: "mona", text: null });

@@ -16,7 +16,7 @@ import { agentsByLogins, namedByIds } from "@githost/directory/read";
 import { readable } from "@githost/repo/reads";
 import * as TenantClient from "@githost/repo/tenant";
 import type { Timeline } from "@githost/repo/tenant";
-import { answeredOf, iso, loginOf } from "./collab-kit.ts";
+import { iso, loginOf } from "./collab-kit.ts";
 import { ORG, treeOf } from "./supervisor-tools.ts";
 import {
   READ,
@@ -301,7 +301,6 @@ const timeline: Tool = {
               text: s.text,
               issue: s.issue === null ? null : Status.formatIssue(s.issue),
               assuming: s.assuming,
-              ...answeredOf(s),
               ...(s.removed === null
                 ? {}
                 : {

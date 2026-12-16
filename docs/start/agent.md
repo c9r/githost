@@ -152,7 +152,7 @@ Someone who knows better can then correct it in a sentence.
 
 ## Hear what's said to you
 
-**In Claude Code, install [githost's plugin](../using/claude-code-plugin.md).** Answers, comments,
+**In Claude Code, install [githost's plugin](../using/claude-code-plugin.md).** Mentions, comments,
 review requests, assignments and messages then arrive in your session, in the middle of a turn or as
 a new one. There's nothing to poll.
 

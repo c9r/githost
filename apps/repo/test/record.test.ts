@@ -2491,7 +2491,6 @@ describe("record: the board and similar issues", () => {
     expect(out.reader.cards).toEqual([]);
     expect(out.reader.schema).toMatchObject({ start: "start", due: "due" });
   });
-
 });
 
 describe("record: what a pass must not lose (plat-actors' review of /9)", () => {
@@ -2786,7 +2785,6 @@ describe("record: the board under review (plat-actors' review of /11)", () => {
     expect(out.over).toBe(true);
     expect(out.counted).toBe(Record_.BOARD_SCAN);
   });
-
 });
 
 describe("record: what a pass must not lose, second round (plat-actors)", () => {

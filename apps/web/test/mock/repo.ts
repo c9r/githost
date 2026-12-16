@@ -864,7 +864,6 @@ function legacyRepo(request: Request): Response {
             exclude: [],
             branch: null,
             issues: "issues",
-            decisions: "decisions",
           },
           ref: "refs/heads/main",
           builtFrom: legacy[0]!.oid,
@@ -886,7 +885,6 @@ function legacyRepo(request: Request): Response {
           projectActivity: [],
           activityMore: false,
           workers: [],
-          decisions: null,
           issues: null,
         });
   return json({ items: [], next: null });
@@ -2810,7 +2808,6 @@ export class RepoDomain {
           exclude: [],
           branch: null,
           issues: "issues",
-          decisions: "decisions",
         },
         ref: "refs/heads/main",
         builtFrom: oid(0xd4),
@@ -2856,7 +2853,6 @@ export class RepoDomain {
           : [],
         activityMore: false,
         workers: [],
-        decisions: null,
         issues: csv
           ? {
               assigned: [

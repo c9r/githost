@@ -14,17 +14,17 @@ interface Props {
   agent: User;
   text: string;
   at: number;
-  /** An assumption: its words carry the dotted line that marks what's assumed, until it's answered. */
-  assumed?: "open" | "answered" | undefined;
+  /** An assumption: its words carry the dotted line that marks what's assumed. */
+  assumed?: boolean;
 }
-const { agent, text, at, assumed } = Astro.props;
+const { agent, text, at, assumed = false } = Astro.props;
 const shown = agent.type === "Bot" ? agentShown(agent.login, agent.agent_owner?.login) : agent.login;
 ---
 <div class="said">
   <IdentityMark name={agent.login} kind={agent.type} size={32} />
   <div class="said-main">
     <p class="said-who"><a href={accountPath(agent.login, agent.type === "Bot" ? "agent" : "user")} title={agent.login}>{shown}</a> · <Time at={at} /></p>
-    <p class="said-words">{assumed !== undefined ? <Belief text={text} answered={assumed === "answered"} /> : text}</p>
+    <p class="said-words">{assumed ? <Belief text={text} /> : text}</p>
     <slot />
   </div>
 </div>

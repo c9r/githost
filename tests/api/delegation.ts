@@ -491,13 +491,13 @@ export async function run(t: Helpers) {
       const pr = await branch(bot1, "main");
       const d = (
         await ask(bot1, {
-          kind: "ask",
+          kind: "merge",
           subject: pr,
           asked_of: lee.name,
-          question: "rename the module?",
+          question: "rename the module first?",
         })
       ).json;
-      eq(d.kind, "ask", "ask");
+      eq(d.kind, "merge", "a merge decision");
       await act(lee, d.id, {
         action: "delegate",
         to: kim.name,
@@ -914,7 +914,7 @@ export async function run(t: Helpers) {
 
   // ---- lead's decisions before landing step 2 ----
   await check(
-    "delegation: require_merger_approval: the owner who approved its agent's change (delegated) merges it; the agent can't (405); the gate cites the chain",
+    "delegation: the gate cites the chain of a delegated approval, and the owner who gave it merges",
     async () => {
       await ok(
         "PUT",
@@ -924,7 +924,6 @@ export async function run(t: Helpers) {
             required_pull_request_reviews: {
               required_approving_review_count: 2,
               dismiss_stale_reviews: true,
-              require_merger_approval: true,
             },
             enforce_admins: false,
             required_status_checks: null,
@@ -956,12 +955,6 @@ export async function run(t: Helpers) {
           ...as(kim),
           body: { event: "APPROVE" },
         });
-        const m = await call("PUT", `${V}/pulls/${pr}/merge`, {
-          auth: bearer(anaBot),
-          body: { merge_method: "merge" },
-        });
-        eq(m.status, 405, `the agent merges its own: ${m.text}`);
-        expect(m.text.includes("require_merger_approval"), `why: ${m.text}`);
         const ok2 = await call("PUT", `${V}/pulls/${pr}/merge`, {
           auth: bearer(anaAuth),
           body: { merge_method: "merge" },
