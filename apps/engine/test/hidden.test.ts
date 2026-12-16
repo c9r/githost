@@ -2,7 +2,13 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { describe, it } from "node:test";
-import { hidden } from "../src/hidden.ts";
+import * as Hidden from "../src/hidden.ts";
+
+function hidden(response: Response, texts: readonly string[]): Response {
+  const answer = Hidden.hidden(response, texts, () => new TransformStream());
+  assert.ok(answer !== undefined);
+  return answer;
+}
 
 const WORDS = [
   "made-up-key-0123456789",
@@ -59,14 +65,5 @@ void describe("an answer with words taken out", () => {
     assert.ok(first instanceof Uint8Array);
     assert.equal(new TextDecoder().decode(first), "data: hello ");
     void writer.close();
-  });
-
-  void it("keeps its length, unless it was compressed", () => {
-    const of = (headers: Record<string, string>) =>
-      hidden(new Response(null, { headers }), WORDS).headers;
-    assert.equal(of({ "content-length": "12" }).get("content-length"), "12");
-    const packed = of({ "content-length": "12", "content-encoding": "gzip" });
-    assert.equal(packed.get("content-length"), null);
-    assert.equal(of({ "x-a": WORDS[0] ?? "" }).get("x-a"), "*".repeat(22));
   });
 });

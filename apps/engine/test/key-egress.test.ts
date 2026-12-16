@@ -68,6 +68,7 @@ async function call(
         { key: "k1", standIn: ONE },
         { key: "k2", standIn: TWO },
       ],
+      sized: () => new TransformStream(),
       opens: JSON.stringify(ring.ring),
       ask: (question) => {
         asked.push(question.key);
@@ -288,6 +289,7 @@ void describe("what comes back", () => {
       btoa("us:" + REAL),
       btoa("x" + REAL + "yz"),
       encodeURIComponent(REAL),
+      REAL.replaceAll("/", "\\/"),
       Buffer.from(REAL).toString("hex"),
       Buffer.from("ab" + REAL).toString("base64url"),
     ].join("\n");

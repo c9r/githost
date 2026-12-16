@@ -94,7 +94,7 @@ const hexOf = (text: string): string =>
 
 /**
  * How a service that repeats a request may write `value`: as it is, in base64 wherever it starts in what
- * was encoded, escaped for an address, or in hex. A second layer: it can be written in ways not here,
+ * was encoded, escaped for an address or (by PHP) for JSON, or in hex. A second layer: it can be written in ways not here,
  * and the named paths are what keep a request from being repeated.
  */
 function formsOf(value: string): readonly string[] {
@@ -112,6 +112,7 @@ function formsOf(value: string): readonly string[] {
         ...base64,
         ...base64.map((t) => t.replaceAll("+", "-").replaceAll("/", "_")),
         encodeURIComponent(value),
+        value.replaceAll("/", "\\/"),
         hexOf(value),
       ].filter((t) => t.length >= 8),
     ),

@@ -94,8 +94,24 @@ function starring(words: Words): TransformStream {
   });
 }
 
-/** `response` with stars for each of `texts`, in its headers and its body. */
-function hidden(response: Response, texts: readonly string[]): Response {
+/**
+ * A stream that passes exactly so many bytes (workerd's FixedLengthStream): without one, the runtime sends
+ * a streamed answer with no length, whatever its headers say.
+ */
+type HiddenSized = (bytes: number) => TransformStream;
+
+/** Encodings the runtime undoes as an answer's body is read (test/hidden-workerd.test.ts). */
+const DECODED: readonly string[] = ["gzip", "br"];
+
+/**
+ * `response` with stars for each of `texts`, in its headers and its body. Undefined when the service
+ * compressed it, though it was asked not to, in a way that can't be read here.
+ */
+function hidden(
+  response: Response,
+  texts: readonly string[],
+  sized: HiddenSized,
+): Response | undefined {
   const words = wordsOf(texts);
   if (words === undefined) return response;
   const headers = new Headers();
@@ -107,16 +123,23 @@ function hidden(response: Response, texts: readonly string[]): Response {
         value,
       ),
     );
-  // A service that compressed it anyway: it's read decoded, so neither is true of what's sent on.
-  if (headers.has("content-encoding")) {
+  const encoding = headers.get("content-encoding") ?? "identity";
+  if (encoding !== "identity" && response.body !== null) {
+    if (!DECODED.includes(encoding)) return undefined;
+    // Read decoded, so neither is true of what's sent on.
     headers.delete("content-encoding");
     headers.delete("content-length");
   }
-  return new Response(response.body?.pipeThrough(starring(words)) ?? null, {
-    status: response.status,
-    statusText: response.statusText,
-    headers,
-  });
+  const { body } = response;
+  const stars = body?.pipeThrough(starring(words)) ?? null;
+  const length = headers.get("content-length");
+  return new Response(
+    stars === null || length === null
+      ? stars
+      : stars.pipeThrough(sized(Number(length))),
+    { status: response.status, statusText: response.statusText, headers },
+  );
 }
 
+export type { HiddenSized as Sized };
 export { hidden };

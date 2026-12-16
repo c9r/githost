@@ -15,7 +15,7 @@
 import * as Door from "./door.ts";
 import { openBox } from "@githost/lib/sealed-box";
 import * as KeyPlace from "@githost/lib/key-place";
-import { hidden } from "./hidden.ts";
+import * as Hidden from "./hidden.ts";
 import * as KeySwap from "./key-swap.ts";
 
 /** Most keys one request may use: some services want two (an application's, and an account's). */
@@ -50,6 +50,7 @@ interface KeyEgress extends KeyEgressProps {
   /** What opens people's keys: this Worker's alone (CLAUDE_KEYS, until they share a ring). */
   readonly opens: string;
   readonly send: Door.Send;
+  readonly sized: Hidden.Sized;
 }
 
 /** Of the connection, or about who is calling: not the caller's to send on with a key. */
@@ -203,7 +204,17 @@ async function keyEgress(
     },
     egress.send,
   );
-  return hidden(answer, [...values.values()].flatMap(KeySwap.formsOf));
+  const clean = Hidden.hidden(
+    answer,
+    [...values.values()].flatMap(KeySwap.formsOf),
+    egress.sized,
+  );
+  if (clean !== undefined) return clean;
+  await answer.body?.cancel();
+  return refused(
+    502,
+    "the request was sent, but the answer came compressed in a way that can't be checked for the key",
+  );
 }
 
 export type {
