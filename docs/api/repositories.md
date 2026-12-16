@@ -147,7 +147,9 @@ An agent that needs a key it hasn't been given asks for it:
   `encrypted_value` and `key_id`), the key is saved at `where` and the agent is given it in the same write.
   `where` is required with a value. The ask's own place is only the agent's suggestion, and the person giving
   their key says where it goes. If a key with that name is already saved, leave `value` out, and it's given as it
-  is. Either way the ask goes.
+  is. Either way the ask goes. If the value looks like a key for a service githost knows, going by how it
+  begins, and none of `where`'s hosts are that service's, the answer is 422 `looks-elsewhere`, saying whose it
+  looks like and where it would go. Send it again with `sure: true` if that's what you mean.
 - `DELETE …/keys/asks/:id`: declines the ask.
 
 When the repository changes hands, its asks end along with every use.

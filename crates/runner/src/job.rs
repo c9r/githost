@@ -108,10 +108,10 @@ impl Reports {
                 if l.at.elapsed() < every * 2 || Instant::now() > l.until {
                     continue;
                 }
-                if let Some(s) = &l.status {
-                    if gw.job_status(s).is_ok_and(|r| r.cancel) {
-                        cancel.store(true, Ordering::Relaxed);
-                    }
+                if let Some(s) = &l.status
+                    && gw.job_status(s).is_ok_and(|r| r.cancel)
+                {
+                    cancel.store(true, Ordering::Relaxed);
                 }
                 l.at = Instant::now();
             }
@@ -244,7 +244,7 @@ enum Post {
     /// actions/cache's save, if the job succeeds.
     Cache(PostSave),
     /// A JavaScript action's post script.
-    Action(actions::PostAction),
+    Action(Box<actions::PostAction>),
 }
 
 /// An actions/cache step's save, run as its post step.
@@ -646,10 +646,10 @@ impl Runner<'_> {
                     false
                 }
             };
-            if let Some(n) = &step.name {
-                if let Ok(n) = expr::eval_string(n, &scope) {
-                    self.steps[i].name = self.log.masker.mask_str(&n);
-                }
+            if let Some(n) = &step.name
+                && let Ok(n) = expr::eval_string(n, &scope)
+            {
+                self.steps[i].name = self.log.masker.mask_str(&n);
             }
             if !run_it || (timed_out && !cond.contains("always()")) {
                 self.steps[i].status = "completed".into();
@@ -1144,9 +1144,9 @@ impl Runner<'_> {
             self.log.tick();
             self.heartbeat();
         }
-        for i in 0..2 {
-            if !partial[i].is_empty() {
-                let chunk = std::mem::take(&mut partial[i]);
+        for part in &mut partial {
+            if !part.is_empty() {
+                let chunk = std::mem::take(part);
                 self.handle_line(&chunk);
             }
         }
@@ -1206,7 +1206,7 @@ impl Runner<'_> {
                 self.annotate(cmd, &prop, data);
                 let mut loc = String::new();
                 if let Some(f) = prop("file") {
-                    loc = format!("{f}");
+                    loc = f.to_string();
                     if let Some(l) = prop("line") {
                         loc.push_str(&format!(":{l}"));
                     }
