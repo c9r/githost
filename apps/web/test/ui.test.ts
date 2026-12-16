@@ -621,7 +621,10 @@ void describe("server rendering", () => {
       });
     const page = async () => {
       const r = await fetch(`${base}/agents/ada/builder-1`, { headers });
-      return { calls: Number(r.headers.get("x-githost-web-subrequests")), html: await r.text() };
+      return {
+        calls: Number(r.headers.get("x-githost-web-subrequests")),
+        html: await r.text(),
+      };
     };
     // Stop is one press, with nothing to confirm, beside its session.
     const before = await page();
@@ -636,17 +639,32 @@ void describe("server rendering", () => {
     const after = await page();
     // The stop's own reads stay small: what it put down, and the agents it started.
     assert.ok(after.calls <= 18, `calls ${String(after.calls)}`);
-    const panel = after.html.slice(after.html.indexOf('id="halt-h"'), after.html.indexOf("</section>", after.html.indexOf('id="halt-h"')));
+    const panel = after.html.slice(
+      after.html.indexOf('id="halt-h"'),
+      after.html.indexOf("</section>", after.html.indexOf('id="halt-h"')),
+    );
     // Its session is still running here: githost is asking its computer to stop it.
     assert.match(panel, /Asking [^<]+ to stop\./);
-    assert.match(panel, /You stopped it <time[^>]*>[^<]*<\/time>\. It can(?:'|&#39;)t change anything on githost now\./);
+    assert.match(
+      panel,
+      /You stopped it <time[^>]*>[^<]*<\/time>\. It can(?:'|&#39;)t change anything on githost now\./,
+    );
     // What it had set to merge by itself, so far: atlas's pull request by name, the other counted.
-    assert.match(panel, /So far: it had set 2 pull requests to merge by themselves\. That(?:'|&#39;)s off now/);
-    assert.match(panel, /href="\/acceptance\/atlas\/pull\/3"[^>]*>Fold diacritics in lookups</);
+    assert.match(
+      panel,
+      /So far: it had set 2 pull requests to merge by themselves\. That(?:'|&#39;)s off now/,
+    );
+    assert.match(
+      panel,
+      /href="\/acceptance\/atlas\/pull\/3"[^>]*>Fold diacritics in lookups</,
+    );
     assert.doesNotMatch(panel, /A title nobody here reads/);
     assert.match(panel, /and 1 more/);
-    assert.match(panel, /1 CI run it started is still running\. They can(?:'|&#39;)t change anything on githost\./);
-    assert.match(panel, /href="\/acceptance\/atlas\/actions\/runs\/23"[^>]*>ship</);
+    assert.match(panel, /1 CI run it started is being cancelled\./);
+    assert.match(
+      panel,
+      /href="\/acceptance\/atlas\/actions\/runs\/23"[^>]*>ship</,
+    );
     // Stopped, it offers no Stop and no Renew; Start it again waits until its session has ended.
     assert.doesNotMatch(after.html, /name="action" value="stop"/);
     assert.doesNotMatch(after.html, /Renew…/);
