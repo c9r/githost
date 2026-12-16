@@ -5,6 +5,7 @@
 // with a kind, so a cursor from one list is refused by another rather than misread.
 
 import { HttpError } from "@githost/lib/http-error";
+import { MAX_SKIP } from "@githost/lib/page-skip";
 
 export interface Page<T> {
   readonly items: readonly T[];
@@ -23,6 +24,11 @@ export interface PageQuery {
   readonly cursor?: string | undefined;
   /** 1–MAX_LIMIT; DEFAULT_LIMIT when absent. */
   readonly limit?: number | undefined;
+  /**
+   * The page's number from 1, as GitHub's scripts ask (`page=3`); absent with a cursor. A list that
+   * can count reads it with spanOf, by its own page size; limitOf refuses it for one that can't.
+   */
+  readonly page?: number | undefined;
 }
 
 /** GitHub's default and largest `per_page`. */
@@ -46,7 +52,8 @@ export type CursorKind =
   | "people"
   | "forks"
   | "deleted"
-  | "ci";
+  | "ci"
+  | "reactions";
 
 const PREFIX: Readonly<Record<CursorKind, string>> = {
   name: "n",
@@ -61,16 +68,48 @@ const PREFIX: Readonly<Record<CursorKind, string>> = {
   forks: "f",
   deleted: "d",
   ci: "c",
+  reactions: "e",
 };
 
 const invalid = (message: string): HttpError =>
   new HttpError({ status: 422, type: "validation", message });
 
-/** The page size asked, or the default; out of range is refused, never cut. */
+/**
+ * The page size asked, or the default; out of range is refused, never cut. A page asked by its
+ * number is refused too: this list can't count to it (its pages can end early, or it's merged), and
+ * the first page in its place would read as that one.
+ */
 export function limitOf(q: PageQuery): number {
+  if (q.page !== undefined && q.page !== 1)
+    throw invalid(
+      "this list has no page numbers: follow the Link header's next",
+    );
+  return sizeOf(q);
+}
+
+/** A page's size and the items before it, for a list that counts at most `most` of them. */
+export function spanOf(
+  q: PageQuery,
+  most: number = MAX_SKIP,
+): { readonly limit: number; readonly skip: number } {
+  const limit = sizeOf(q);
+  const page = q.page ?? 1;
+  if (!Number.isSafeInteger(page) || page < 1)
+    throw invalid("page must be 1 or more");
+  const skip = (page - 1) * limit;
+  if (skip > most)
+    throw invalid(
+      "page numbers reach the first " +
+        most.toLocaleString("en-US") +
+        " items of this list: follow the Link header's next past them",
+    );
+  return { limit, skip };
+}
+
+function sizeOf(q: PageQuery): number {
   const n = q.limit ?? DEFAULT_LIMIT;
   if (!Number.isInteger(n) || n < 1 || n > MAX_LIMIT)
-    throw invalid("limit must be 1 to " + String(MAX_LIMIT));
+    throw invalid("per_page must be 1 to " + String(MAX_LIMIT));
   return n;
 }
 

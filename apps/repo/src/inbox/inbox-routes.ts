@@ -55,18 +55,45 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/deliver",
     accepts: [service(["repo", "auth"], "deliver")],
+    subrequests: 2,
+    summary:
+      "A notification arriving (the notify-deliver consumer, invitations, messages; auth's account notices). Idempotent by event; sets marks, and settling runs on the queue. A retired agent's goes on to who stands in for it: the directory and their Inbox.",
+  },
+  {
+    aspect: "inbox",
+    method: "PUT",
+    path: "/retired",
+    accepts: [service(["auth"], "retire")],
     subrequests: 0,
     summary:
-      "A notification arriving (the notify-deliver consumer, invitations, messages; auth's account notices). Idempotent by event; sets marks, and settling runs on the queue.",
+      "The agent is retired (its Account's tree/step). Idempotent. From then on this Inbox passes on what's addressed to it, and keeps nothing; what it hadn't heard goes the same way, a page at a time on its queue.",
+  },
+  {
+    aspect: "heir",
+    method: "POST",
+    path: "/forwarded/deliveries",
+    accepts: [service(["repo"], "forward")],
+    subrequests: 2,
+    summary:
+      "From a retired agent's Inbox: what was addressed to it, for its nearest active ancestor. Idempotent by event. Retired itself since, this one passes it on.",
+  },
+  {
+    aspect: "heir",
+    method: "POST",
+    path: "/forwarded/message",
+    accepts: [service(["repo"], "forward")],
+    subrequests: 9,
+    summary:
+      "From a retired agent's Inbox: a message to it. Whether its sender may message this account is asked as of one sent here (the directory, and an organization's Tenant).",
   },
   {
     aspect: "stream",
     method: "POST",
     path: "/replication/deliver",
     accepts: [service(["repo"], "replication")],
-    subrequests: 0,
+    subrequests: 2,
     summary:
-      "A Repo's notifications for this principal, in seq order through its outbox (notify at ingest): applied in one transaction and acked, a resend acked again, a gap answered resendFrom.",
+      "A Repo's notifications for this principal, in seq order through its outbox (notify at ingest): applied in one transaction and acked, a resend acked again, a gap answered resendFrom. A retired agent's goes on to who stands in for it, before the ack: the directory and their Inbox.",
   },
   {
     aspect: "decisions",
@@ -138,9 +165,9 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/messages",
     accepts: [principal, service(FRONTS, "inbox")],
-    subrequests: 2,
+    subrequests: 9,
     summary:
-      "A message from the principal to this Inbox's owner, as a Message thread. Mutes apply. The directory says where both stand, and an organization's Tenant who's in it when that settles it.",
+      "A message from the principal to this Inbox's owner, as a Message thread. Mutes apply. The directory says where both stand (1), and an organization's Tenant who's in it when that settles it (1); otherwise whether each was given a role in one repository, by their homes (2) and the Tenants they have in common (≤3). To a retired agent, it goes to who stands in for it (the directory, their Inbox), and the answer says who.",
   },
   {
     aspect: "channel",

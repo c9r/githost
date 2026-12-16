@@ -24,6 +24,7 @@ import {
   cursorOf,
   idKeyOf,
   limitOf,
+  spanOf,
   type Page,
   type PageQuery,
 } from "./page.ts";
@@ -159,14 +160,14 @@ export async function archivedRefs(
     throw invalid(
       "ref must be a branch or tag: refs/heads/<branch> or refs/tags/<tag>",
     );
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const after = idKeyOf(q);
   const before = after === 0 ? undefined : after;
   const d = await repoNamed(deps, owner, name);
   const page =
     f.deleted === true
-      ? await listDeleted(deps.collab, d.id, { before, limit })
-      : await listKept(deps.collab, d.id, { ref: f.ref, before, limit });
+      ? await listDeleted(deps.collab, d.id, { before, limit, skip })
+      : await listKept(deps.collab, d.id, { ref: f.ref, before, limit, skip });
   const people = await peopleOf(deps, page.items);
   return {
     items: page.items.map((k) => keptShape(deps.origin, people, k)),
@@ -231,7 +232,7 @@ export async function removeArchived(
 }
 
 /**
- * GitHub's `DELETE /repos/:owner/:repo/git/refs/:ref` (`heads/<branch>` or `tags/<tag>`, as gh's
+ * GitHub's `DELETE /repos/:owner/:repo/git/refs/*ref` (`heads/<branch>` or `tags/<tag>`, as gh's
  * `pr merge --delete-branch` sends it): the Repo deletes it as a push of its deletion would be
  * (contents:write on the ref, protection's allow_deletions), and keeps its tip, so
  * archived-refs/restore undoes it. 422 "Reference does not exist" as GitHub answers, and for the
