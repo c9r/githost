@@ -7638,6 +7638,35 @@ describe("the feed and reviews, as a reader sees them", () => {
     });
   });
 
+  it("answers one repository's invitations to whoever can't read it as if it weren't there", async () => {
+    const t = tenantName("org");
+    const of = "/reach/invitations?kind=repo&repoId=" + String(REPOS.orgRepo);
+    const missing =
+      "/reach/invitations?kind=repo&repoId=" + String(REPOS.orgRepo + 999);
+    // The stranger's own org invitation doesn't make the private repository theirs to see.
+    for (const path of [of, missing]) {
+      const r = await call(t, "GET", path, as("stranger"));
+      expect(r.status).toBe(404);
+      await r.text();
+    }
+    // A member reads it by the org's base role: an empty list, not an absence.
+    expect(await ok(t, "GET", of, as("member"))).toEqual({
+      invitations: [],
+      more: false,
+      omitted: false,
+    });
+    // Invited to it, the stranger sees their own invitation.
+    await ok(t, "POST", "/reach/invitations", as("person"), {
+      kind: "repo",
+      repoId: REPOS.orgRepo,
+      inviteeId: A.stranger,
+      role: "read",
+    });
+    expect(await ok(t, "GET", of, as("stranger"))).toMatchObject({
+      invitations: [{ inviteeId: A.stranger, answerable: true }],
+    });
+  });
+
   it("changes a repository's reach only within the caller's chain, token and grant", async () => {
     const t = tenantName("org");
     const sealed = async (
