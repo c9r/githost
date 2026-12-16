@@ -13,11 +13,11 @@ async function startSession(
   access: Client.AccountAccess,
   ref: Account.Ref,
   body: Session.StartBody,
-): Promise<Session.View> {
+): Promise<Session.Started> {
   const response = await Client.callAccount(access, ref, "POST", "/session", {
     json: body,
   });
-  return response.json<Session.View>();
+  return response.json<Session.Started>();
 }
 
 /** `DELETE /session`: stop it; answers once its home Tenant has the new grant version. */
@@ -69,7 +69,7 @@ async function setSessionRole(
   access: Client.AccountAccess,
   ref: Account.Ref,
   body: Session.RoleBody,
-): Promise<Session.View> {
+): Promise<Session.Started> {
   const response = await Client.callAccount(
     access,
     ref,
@@ -77,7 +77,7 @@ async function setSessionRole(
     "/session/role",
     { json: body },
   );
-  return response.json<Session.View>();
+  return response.json<Session.Started>();
 }
 
 /** `POST /session/wake`: wake its asleep session now. */

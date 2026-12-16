@@ -4581,7 +4581,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{runner?, goal?, message?, role?, program?, repos?, fresh?}: start it, resuming its stopped session unless fresh: the agent by login (1), auth's POST /session (1), which decides who may and queues the runner's job, the names (1). 201.",
+      "{runner?, goal?, message?, role?, program?, repos?, fresh?}: start it, resuming its stopped session unless fresh: the agent by login (1), auth's POST /session (1), which decides who may and records it, its guide read and its runner's job queued from the agent's queue, the names (1). 202 with `pending`; 200 for the same start asked again while its session is live.",
   },
   {
     aspect: "principals",

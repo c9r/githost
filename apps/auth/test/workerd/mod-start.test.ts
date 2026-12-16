@@ -2,7 +2,11 @@
 // (POST /session/mod), which starts it as whoever landed register.ts, or says why not, once per key;
 // the answer goes back to the repository's hook run (POST /push-hooks/start-answer).
 import type * as Inbound from "@githost/lib/inbound";
-import { env, runInDurableObject } from "cloudflare:test";
+import {
+  env,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import { AccountDomain } from "../../src/account/account-domain.ts";
@@ -89,8 +93,9 @@ async function answers(): Promise<unknown[]> {
     .map((s) => s.body);
 }
 
-/** The jobs r1's queue was sent. */
+/** The jobs r1's queue was sent, once the agent's own queue has queued what it had (session/prepare). */
 async function jobs(): Promise<unknown[]> {
+  await runDurableObjectAlarm(env.AccountDomain.getByName("a" + String(AGENT)));
   return (await sentTo(env.RunnerQueueDomain, "rr1"))
     .filter((s) => s.method === "POST" && s.path === "/jobs")
     .map((s) => s.body);

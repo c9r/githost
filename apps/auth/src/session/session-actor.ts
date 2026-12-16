@@ -53,7 +53,18 @@ interface SessionRetireMessage {
   readonly attempt?: number | undefined;
 }
 
+/**
+ * Prepare a start or recast: read its role's guide, then queue a start's job on its runner
+ * (SessionPrepare holds what's left); `attempt`: failures before it.
+ */
+interface SessionPrepareMessage {
+  readonly type: "session/prepare";
+  readonly session: string;
+  readonly attempt?: number | undefined;
+}
+
 type SessionMessage =
+  | SessionPrepareMessage
   | SessionListedMessage
   | SessionLineMessage
   | SessionStopMessage
@@ -61,6 +72,11 @@ type SessionMessage =
   | SessionRetireMessage;
 
 const sessionPolicies: Queue.Policies<SessionMessage> = {
+  "session/prepare": {
+    kind: "must-not-be-lost",
+    why: "A start answers once its session is recorded, and only this reads its guide and queues its runner's job: if it's lost, the session stays starting for good and the agent never runs. Queued because a program's engine may take minutes to read a guide, longer than a request should wait, and so a failed read or enqueue is tried again with backoff. The receiver never throws: a try that may pass later queues its own successor, and one refused for good, or still failing after ten minutes, ends the start as failed, so none is left starting.",
+    cost: 3,
+  },
   "session/listed": {
     kind: "must-not-be-lost",
     why: "The owner's list and pick count the agent as it was last told, and nothing else tells it if this is lost: an agent whose last change was its end would count as running for good. So the mark stays set until the owner has the generation told. Queued because a failed push is tried again with backoff. The receiver never throws: a failed or overtaken push queues its own successor.",
@@ -93,6 +109,8 @@ async function receiveSessionMessage(
   message: SessionMessage,
 ): Promise<void> {
   switch (message.type) {
+    case "session/prepare":
+      return await SessionOps.tellPrepare(access.context, message);
     case "session/listed":
       return await SessionOps.tellListed(access.context, message.attempt ?? 0);
     case "session/line":
@@ -112,6 +130,7 @@ async function receiveSessionMessage(
 
 export type {
   SessionMessage as Message,
+  SessionPrepareMessage as PrepareMessage,
   SessionListedMessage as ListedMessage,
   SessionLineMessage as LineMessage,
   SessionStopMessage as StopMessage,

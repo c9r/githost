@@ -50,6 +50,15 @@ const RECORD_ROUTES: readonly Route[] = [
   {
     aspect: "record",
     method: "GET",
+    path: "/record/guide/check",
+    accepts: [service(["auth"], "session")],
+    subrequests: 1,
+    summary:
+      "?role=: whether a start may read that role's guide, as the caller it acts for (contents:read, 1), with no file read: the role's name, a default branch with commits, and a config that parses. auth asks it on the starter's seal before it records a start, and reads the guide itself from the start's queue (GET /record/guide). 204, or 422 no-role saying why.",
+  },
+  {
+    aspect: "record",
+    method: "GET",
     path: "/record/files",
     accepts: read,
     subrequests: 1,

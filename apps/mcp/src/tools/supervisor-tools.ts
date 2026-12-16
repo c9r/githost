@@ -772,7 +772,7 @@ const startAgent: Tool = {
       making === null ? await reportOf(ctx, a) : await makeAgent(ctx, making);
     if (!isReport(report)) return report;
     const made = making !== null;
-    let started: Session.View;
+    let started: Session.Started;
     try {
       started = await ctx.call("auth", (token) =>
         SessionClient.startSession(
@@ -818,13 +818,17 @@ const startAgent: Tool = {
         state: started.state,
         runner: started.runner,
         resumes: started.resumes,
+        pending: started.pending,
       },
       (made ? "Made and started " : "Started ") +
         report.login +
         " on runner " +
         started.runner +
         (started.state === "starting"
-          ? ": it starts when its runner takes it."
+          ? ": it starts when its runner takes it" +
+            (started.pending.includes("guide")
+              ? ", once its role's guide is read; a start that can't finish ends failed, and `agent` says why."
+              : ".")
           : "."),
     );
   },
@@ -1370,6 +1374,7 @@ const renewAgent: Tool = {
         session: renewed.id,
         state: renewed.state,
         renews: renewed.renews,
+        pending: renewed.pending,
       },
       "Renewed " + report.login + " on runner " + renewed.runner + ".",
     );

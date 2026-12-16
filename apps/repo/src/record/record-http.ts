@@ -617,6 +617,9 @@ async function routeRecord(
           login: reader.subject.login,
         }),
       );
+    case "GET /record/guide/check":
+      RecordGuide.checkGuide(access, url.searchParams.get("role") ?? "");
+      return new Response(null, { status: 204 });
     case "GET /record/guide":
       return json(
         await RecordGuide.guide(
