@@ -54,11 +54,51 @@ const CLAIM = envOr("ADMIN_CLAIM", randomBytes(32).toString("base64url"));
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const tmp = mkdtempSync(join(tmpdir(), "githost-web-"));
 // Removed on every exit path (success, failure, SIGINT, SIGTERM, SIGHUP); the path is printed so
-// cleanup goes by recorded path, never by glob.
+// cleanup goes by recorded path, never by glob. A failed run keeps its serve log first.
 console.log(`INFO temp dir ${tmp}`);
-process.on("exit", () =>
-  rmSync(tmp, { recursive: true, force: true, maxRetries: 3 }),
-);
+process.on("exit", (code) => {
+  if (code !== 0) keepServeLog();
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+});
+
+/**
+ * A failed run's serve log, kept where the temp dir's removal can't take it (WEB_SERVE_LOG, or
+ * .web-logs/ in the checkout), and the lines that explain a refused push printed here, so a CI log
+ * that can't be opened afterwards still says them. An intermittent failure is caught only by the
+ * run it happens in: the engine's `receive <repo>: missing object <id>: not among the pack's N
+ * objects, nor in M of K listed packs` decides whether the pack or its indexing lost the object.
+ */
+function keepServeLog(): void {
+  let text: string;
+  try {
+    text = readFileSync(join(tmp, "serve.log"), "utf8");
+  } catch {
+    return;
+  }
+  const kept = envOr(
+    "WEB_SERVE_LOG",
+    join(
+      root,
+      ".web-logs",
+      `serve-${new Date().toISOString().replace(/[:.]/g, "-")}.log`,
+    ),
+  );
+  try {
+    mkdirSync(dirname(kept), { recursive: true });
+    writeFileSync(kept, text);
+    console.log(`INFO serve log kept at ${kept}`);
+  } catch (e) {
+    console.log(
+      `INFO serve log not kept: ${e instanceof Error ? e.message : String(e)}`,
+    );
+  }
+  const telling = text
+    .split("\n")
+    .filter((l) => /missing object|panicked|Uncaught/.test(l))
+    .slice(-40);
+  if (telling.length > 0)
+    console.log(`INFO from the serve log:\n${telling.join("\n")}`);
+}
 const exits: [NodeJS.Signals, number][] = [
   ["SIGINT", 130],
   ["SIGTERM", 143],
