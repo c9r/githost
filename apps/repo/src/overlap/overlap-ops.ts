@@ -447,6 +447,39 @@ function whereOf(ref: string, pr: number | null): string {
   );
 }
 
+/** How long ago `at` was, as a line says it: "just now", "5 min ago", "3 h ago", "2 days ago". */
+function agoOf(at: number, now: number): string {
+  const min = Math.floor((now - at) / 60_000);
+  if (min < 1) return "just now";
+  if (min < 60) return String(min) + " min ago";
+  const h = Math.floor(min / 60);
+  if (h < 48) return String(h) + " h ago";
+  return String(Math.floor(h / 24)) + " days ago";
+}
+
+/**
+ * Who last pushed `other`'s work on these paths and how long ago, for a push's line: ", by
+ * owner/agent, pushed 5 min ago". An owned agent's login names its owner. The login is the one its
+ * push kept (one indexed read); a push that kept none says only when.
+ */
+function whoAndWhen(
+  context: Context,
+  other: string,
+  rows: readonly OverlapSql.PathRow[],
+  now: number,
+): string {
+  const last = rows.reduce((a, b) => (b.pushedAt > a.pushedAt ? b : a));
+  const login =
+    last.agentId === null
+      ? null
+      : RefsSql.selectPusherLogin(context.sql, other, last.agentId);
+  return (
+    (login === null ? "" : ", by " + login) +
+    ", pushed " +
+    agoOf(last.pushedAt, now)
+  );
+}
+
 /** Where a notice points: the API's overlaps for the told side's own ref (its thread, too). */
 const overlapsUrl = (repoId: number, ref: string): string =>
   "/repos/" +
@@ -877,7 +910,8 @@ const cut = (s: string): string =>
  * What a push tells its pusher at once (git-receive's report, band 2): for its updated branches,
  * the other open work already changing the paths it changed, one line per other ref, then a link
  * to the newest of them as a person reads it (its pull request's files, else the branch compared
- * with the default), which git completes with the repository's own URL. Not the pusher's own other
+ * with the default), which git completes with the repository's own URL. Each line names who last
+ * pushed there and how long ago (one indexed read of ref_log per line). Not the pusher's own other
  * branches, nor one line of work. ≤ PUSH_LINES lines of ≤ LINE_CHARS with the link; local SQL
  * only, ≤ LOOKUP_ROWS rows and the newest ≤ PUSH_REFS other refs per updated ref (≤ PUSH_LINES of them).
  */
@@ -940,7 +974,8 @@ function pushLines(
               ? " and " + String(names.length - 1) + " more"
               : "") +
             " also changing on " +
-            whereOf(other, prOf(context, other)),
+            whereOf(other, prOf(context, other)) +
+            whoAndWhen(context, other, rows, now),
         ),
       );
     }

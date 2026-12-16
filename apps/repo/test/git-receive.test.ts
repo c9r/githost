@@ -1757,13 +1757,22 @@ describe("RepoService POST /git/receive", () => {
       ["refs/heads/main", A],
       ["refs/heads/maps", C],
     ]);
-    await sql(r.repoId, (s) =>
+    await sql(r.repoId, (s) => {
       s.exec(
         "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES ('refs/heads/maps', 'src/map.ts', ?, NULL, ?)",
         OTHER_ID,
-        Date.now() - 60_000, // pushed within the week: open work
-      ),
-    );
+        Date.now() - 300_000, // pushed within the week: open work
+      );
+      // Who pushed it, as their push kept their login: the line names them.
+      s.exec(
+        "INSERT INTO ref_log (ref, old, new, agent_id, agent_owner_id, at, act) VALUES ('refs/heads/maps', ?, ?, ?, NULL, ?, ?)",
+        ZERO_OID,
+        C,
+        OTHER_ID,
+        Date.now() - 300_000,
+        ActsSql.put(s, actOf(OTHER_ID, null, { login: "octo/mapper" })),
+      );
+    });
     const { engine } = fakeEngine((h) =>
       stored(h, {
         paths: [
@@ -1785,7 +1794,9 @@ describe("RepoService POST /git/receive", () => {
       report: {
         unpack: "ok",
         refs: [{ ref: "refs/heads/geo", ok: true }],
-        messages: ["overlap: src/map.ts also changing on maps"],
+        messages: [
+          "overlap: src/map.ts also changing on maps, by octo/mapper, pushed 5 min ago",
+        ],
         link: {
           text: "overlap: see maps compared with main",
           path: "/compare?base=main&head=maps",
@@ -1809,7 +1820,7 @@ describe("RepoService POST /git/receive", () => {
           "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES (?, 'src/map.ts', ?, NULL, ?)",
           `refs/heads/${n}`,
           OTHER_ID,
-          Date.now() - 60_000 + i, // within the week, o24 the newest
+          Date.now() - 330_000 + i, // within the week, o24 the newest
         ),
       );
     });
@@ -1831,7 +1842,8 @@ describe("RepoService POST /git/receive", () => {
         unpack: "ok",
         refs: [{ ref: "refs/heads/geo", ok: true }],
         messages: ["o24", "o23", "o22", "o21"].map(
-          (n) => `overlap: src/map.ts also changing on ${n}`,
+          // No push of theirs kept a login here: only when.
+          (n) => `overlap: src/map.ts also changing on ${n}, pushed 5 min ago`,
         ),
         link: {
           text: "overlap: 20 other branches change them; the newest is o24 compared with main",
