@@ -10,7 +10,7 @@ import type {
   DurableObjectState,
   DurableObjectStub,
 } from "@cloudflare/workers-types";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type { Principal } from "@githost/lib/claims";
@@ -1733,6 +1733,8 @@ describe("forks", () => {
     });
     const forkId = (forked.body as Forks.Created).repoId;
     const forkPack = `r${String(forkId)}/f1.pack`;
+    // A fork of a fork: it lists a pack of the repository between.
+    const betweenPack = "r990304/b1.pack";
     const feature = oid(0xfade);
     await runInDurableObject(
       domain(forkId),
@@ -1793,6 +1795,8 @@ describe("forks", () => {
                 duplicates: 0,
                 commits: [feature],
                 fastForward: true,
+                tooLarge: false,
+                headMissing: false,
                 forgotten: [],
               };
             },
@@ -1817,7 +1821,12 @@ describe("forks", () => {
           ForksOps.headGone(
             access,
             forkId,
-            [{ key: forkPack, objects: 1, bytes: 10, duplicates: 0 }],
+            [forkPack, betweenPack].map((key) => ({
+              key,
+              objects: 1,
+              bytes: 10,
+              duplicates: 0,
+            })),
             false,
             Date.now(),
           ),
@@ -1825,8 +1834,8 @@ describe("forks", () => {
         expect(PacksSql.select(context.sql).map((p) => p.key)).toEqual([
           parentPack,
         ]);
-        // The adopt chain: the pull, then the release.
-        for (let i = 0; i < 3; i++) {
+        // The adopt chain: the pull, then a release for each owner.
+        for (let i = 0; i < 4; i++) {
           const [row] = context.sql
             .exec<{ id: number; payload: string }>(
               "SELECT messageId AS id, payload FROM actor_queue WHERE type = 'forks/adopt' ORDER BY messageId",
@@ -1852,11 +1861,11 @@ describe("forks", () => {
     expect(adopted).toEqual([
       {
         source: `r${String(forkId)}`,
-        from: [forkPack],
+        from: [forkPack, betweenPack],
         head: [feature],
         // The pull's base and the default branch's tip: here both main.
         have: [oid(9999)],
-        keys: [parentPack, forkPack],
+        keys: [parentPack, forkPack, betweenPack],
       },
     ]);
     // The adopted pack is the base's own; the head's own pack never listed here, and given back.
@@ -1867,6 +1876,8 @@ describe("forks", () => {
     expect(released).toEqual([
       { holder: parentId, keys: [forkPack] },
       { deleted: `r${String(forkId)}`, keys: [forkPack] },
+      { holder: parentId, keys: [betweenPack] },
+      { deleted: "r990304", keys: [betweenPack] },
     ]);
     expect(
       await runInDurableObject(
@@ -1876,4 +1887,157 @@ describe("forks", () => {
       ),
     ).not.toBeNull();
   });
+
+  it.each([
+    { missing: "headMissing", id: 4305, login: "adopter-missing" },
+    { missing: "tooLarge", id: 4306, login: "adopter-large" },
+  ] as const)(
+    "keeps a deleted private head's packs when a pull's head isn't adopted: $missing",
+    async ({ missing, id, login }) => {
+      await addAccount(env.directory, { id, login });
+      const who = user(id, login);
+      const claim = await createClaim(who);
+      const made = await service("/repos", claim, {
+        owner: { id },
+        name: "adopting",
+        visibility: "public",
+      });
+      const parentId = (made.body as { repoId: number }).repoId;
+      const parentPack = `r${String(parentId)}/p1.pack`;
+      await seed(parentId, 2, parentPack);
+      const forked = await service("/forks", claim, {
+        parent: { id: parentId },
+        owner: { id },
+        name: "adopting-fork",
+      });
+      const forkId = (forked.body as Forks.Created).repoId;
+      const forkPack = `r${String(forkId)}/f1.pack`;
+      const feature = oid(0xfade);
+      await runInDurableObject(
+        domain(forkId),
+        (_: RepoDomain, state: DurableObjectState) => {
+          RefsSql.apply(
+            state.storage.sql,
+            [{ name: "refs/heads/feature", old: ZERO_OID, new: feature }],
+            {
+              act: Acts.nobody,
+              reason: "push",
+              session: null,
+            },
+            Date.now(),
+            false,
+          );
+          addPack(state.storage.sql, forkPack);
+        },
+      );
+      const opened = await domain(parentId).fetch("https://repo/pulls", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + (await seal(who)),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          title: "From the fork",
+          head: { ref: "feature", repoId: forkId, oid: feature },
+          base: { ref: "main", repoId: parentId },
+        }),
+      });
+      expect(opened.status).toBe(201);
+      const number = (await opened.json<{ number: number }>()).number;
+
+      // The head was private when deleted: the base marks the pull and lists nothing of it.
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      const adopted: unknown[] = [];
+      const released: unknown[] = [];
+      const listed = await runInDurableObject(
+        domain(parentId),
+        async (instance: RepoDomain) => {
+          const real = instance.portsOf();
+          instance.ports = {
+            ...real,
+            tenant,
+            engine: {
+              ...real.engine,
+              adopt: async (req) => {
+                adopted.push({
+                  source: req.source,
+                  from: req.from,
+                  head: req.head,
+                  have: req.have,
+                  keys: req.scope.keys,
+                });
+                return {
+                  key: req.key,
+                  objects: 0,
+                  bytes: 0,
+                  duplicates: 0,
+                  commits: [],
+                  fastForward: false,
+                  tooLarge: missing === "tooLarge",
+                  headMissing: missing === "headMissing",
+                  forgotten: [],
+                };
+              },
+              deletePacks: async (repo, keys) => {
+                released.push({ deleted: repo, keys });
+                return keys.length;
+              },
+            },
+            forks: {
+              ...real.forks,
+              release: async (_n, holder, keys) => {
+                released.push({ holder, keys });
+                return keys;
+              },
+            },
+          };
+          instance.context = undefined;
+          const context = instance.initContext();
+          if (context === undefined) throw new Error("no base");
+          const access = { context, claims: undefined, iss: undefined };
+          expect(
+            ForksOps.headGone(
+              access,
+              forkId,
+              [{ key: forkPack, objects: 1, bytes: 10, duplicates: 0 }],
+              false,
+              Date.now(),
+            ),
+          ).toEqual({ marked: 1, more: false });
+          expect(PacksSql.select(context.sql).map((p) => p.key)).toEqual([
+            parentPack,
+          ]);
+          // The adopt chain: the pull, then the release.
+          for (let i = 0; i < 3; i++) {
+            const [row] = context.sql
+              .exec<{ id: number; payload: string }>(
+                "SELECT messageId AS id, payload FROM actor_queue WHERE type = 'forks/adopt' ORDER BY messageId",
+              )
+              .toArray();
+            if (row === undefined) break;
+            context.sql.exec(
+              "DELETE FROM actor_queue WHERE messageId = ?",
+              row.id,
+            );
+            await ForksAdopt.adoptStep(
+              context,
+              JSON.parse(row.payload) as ForksAdopt.AdoptMessage,
+              Date.now(),
+            );
+          }
+          const keys = PacksSql.select(context.sql).map((p) => p.key);
+          instance.ports = real;
+          instance.context = undefined;
+          return keys;
+        },
+      );
+      expect(adopted).toHaveLength(1);
+      expect(listed).toEqual([parentPack]);
+      expect(released).toEqual([]);
+      expect(logged.mock.calls.flat().join()).toContain(
+        `pull ${String(number)}: its head ${feature}`,
+      );
+      logged.mockRestore();
+    },
+  );
 });

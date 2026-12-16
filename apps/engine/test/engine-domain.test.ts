@@ -1016,10 +1016,13 @@ void describe("engine clients", () => {
       have: string[],
       from = [source],
       purpose: Purpose = "push",
-    ): Promise<Response> =>
-      client("adopt", {
-        grant: await grant(purpose, scope, TARGET, TARGET),
-        scope,
+      maxBytes?: number,
+      packs: string[] = [],
+    ): Promise<Response> => {
+      const reads: GrantScope = { ...scope, keys: [...scope.keys, ...packs] };
+      return client("adopt", {
+        grant: await grant(purpose, reads, TARGET, TARGET),
+        scope: reads,
         objects: 0,
         bytes: 0,
         source: REPO,
@@ -1028,7 +1031,9 @@ void describe("engine clients", () => {
         have,
         ancestor: null,
         key,
+        maxBytes,
       });
+    };
     const key = `${TARGET}/1700000000005-0000-adopt.pack`;
     const res = await adopt(key, []);
     assert.equal(res.status, 200, await res.clone().text());
@@ -1059,9 +1064,49 @@ void describe("engine clients", () => {
     );
     // What the target holds already: nothing new, nothing stored.
     const none = `${TARGET}/1700000000006-0000-adopt.pack`;
-    const held = record(await (await adopt(none, [main])).json());
+    const held = record(
+      await (
+        await adopt(none, [main], [source], "push", undefined, [key])
+      ).json(),
+    );
     assert.equal(held.objects, 0);
+    assert.equal(held.tooLarge, false);
     assert.equal(await bucket.head(`packs/${none}`), null);
+    // More bytes than the caller allows: said so, and nothing stored.
+    const large = record(
+      await (await adopt(none, [], [source], "push", 100)).json(),
+    );
+    assert.equal(large.tooLarge, true);
+    assert.equal(large.objects, 0);
+    assert.equal(await bucket.head(`packs/${none}`), null);
+    // A fork of a fork: the source is r4, which lists only REPO's pack.
+    const forkOfFork: GrantScope = {
+      read: ["r3", "r4"],
+      keys: [source],
+      forget: [],
+    };
+    const third = `r3/1700000000007-0000-adopt.pack`;
+    const across = await client("adopt", {
+      grant: await grant("push", forkOfFork, "r3", "r3"),
+      scope: forkOfFork,
+      objects: 0,
+      bytes: 0,
+      source: "r4",
+      from: [source],
+      head: [main],
+      have: [],
+      ancestor: null,
+      key: third,
+    });
+    assert.equal(across.status, 200, await across.clone().text());
+    const carried = record(await across.json());
+    assert.equal(carried.headMissing, false);
+    assert.equal(carried.objects, v.objects);
+    assert.ok((await bucket.head(`packs/${third}`)) !== null, "r3's pack");
+    // The target's own pack is never the source's.
+    const self = await adopt(none, [], [key], "push", undefined, [key]);
+    assert.equal(self.status, 403);
+    await self.body?.cancel();
     // A source pack the grant doesn't name, and a grant that writes nothing, are refused.
     const outside = await adopt(none, [], [`${REPO}/1-unnamed.pack`]);
     assert.equal(outside.status, 403);

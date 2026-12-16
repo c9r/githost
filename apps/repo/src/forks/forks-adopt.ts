@@ -27,6 +27,8 @@ interface ForksAdoptMessage {
   readonly head: number;
   readonly keys: readonly string[];
   readonly after: number;
+  /** A pull before `after` couldn't be adopted, so the head's packs stay held for it. */
+  readonly unadopted?: true | undefined;
 }
 
 /** Queue the adoption of `head`'s pulls here, from its first (in the caller's transaction). */
@@ -81,12 +83,21 @@ async function adoptStep(
     bytes: 0,
   });
   context.storage.transactionSync(() => {
+    let step = m;
     const held = PacksSql.takeReceive(sql, receive.id);
     if (held === undefined)
       throw new Error("forks/adopt: the receive expired; the step retries");
     if (adopted.objects === 0) {
       PacksSql.insertGarbage(sql, held.packKey, "nothing to adopt", now);
       PacksActor.enqueueSettle(context, held, 0);
+      // Nothing new is the base's already; nothing found, or too much, leaves the pull on the
+      // head's packs alone.
+      if (adopted.headMissing || adopted.tooLarge) {
+        console.error(
+          `forks/adopt: r${String(context.entity.repoId)} pull ${String(number)}: its head ${pull.headOid} ${adopted.tooLarge ? "is too large to adopt" : `is in none of the packs of r${String(m.head)}`}; they're kept`,
+        );
+        step = { ...m, unadopted: true };
+      }
     } else {
       PacksSql.insert(
         sql,
@@ -104,7 +115,7 @@ async function adoptStep(
       JobsOps.noteInsert(sql, now);
       PacksActor.enqueueSettle(context, held, adopted.bytes);
     }
-    enqueueNext(sql, m, number);
+    enqueueNext(sql, step, number);
   });
 }
 
@@ -128,20 +139,31 @@ function enqueueNext(
   );
 }
 
-/** Every pull adopted: the head's packs go back to the ledger, and what no one holds is deleted. */
+/**
+ * Every pull seen to: the head's packs go back to the ledger, and what no one holds is deleted. One
+ * owner's a step, as a purge releases what it borrowed: a fork of a fork lists packs of each
+ * repository above it, and a delete's grant names one.
+ */
 async function releaseHead(
   context: Repo.Context,
   m: ForksAdoptMessage,
 ): Promise<void> {
+  // A pull's head may be in them alone, and a release can't be undone: they stay in the ledger as
+  // this repository's. Nothing lists them, so its own purge doesn't give them back either.
+  if (m.unadopted === true) return;
   const networkId = ForksSql.selectNetwork(context.sql);
-  if (networkId === undefined || m.keys.length === 0) return;
+  const [first] = m.keys;
+  if (networkId === undefined || first === undefined) return;
+  const owner = first.slice(0, first.indexOf("/"));
+  const owned = m.keys.filter((k) => k.startsWith(owner + "/"));
+  const rest = m.keys.filter((k) => !k.startsWith(owner + "/"));
   const freed = await context.ports.forks.release(
     networkId,
     context.entity.repoId,
-    m.keys,
+    owned,
   );
-  if (freed.length > 0)
-    await context.ports.engine.deletePacks(storageKey(m.head), freed);
+  if (freed.length > 0) await context.ports.engine.deletePacks(owner, freed);
+  if (rest.length > 0) next(context, { ...m, keys: rest }, m.after);
 }
 
 export type { ForksAdoptMessage as AdoptMessage };
