@@ -2308,7 +2308,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "A line comment's reactions, the first per_page, newest first: rest listCommentReactions (≤3).",
+      "A line comment's reactions (?content), a page, oldest first: rest listCommentReactions (≤3).",
   },
   {
     aspect: "rest",
@@ -2395,9 +2395,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/pulls/:number/reviews",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 4,
+    subrequests: CALLER_CALLS + 5,
     summary:
-      "A page of submitted reviews, oldest first, the caller's own pending one last: rest listReviews (≤4). Link rel=next.",
+      "A page of submitted reviews, oldest first, the caller's own pending one last: rest listReviews (≤5). Link rel=next.",
   },
   {
     aspect: "rest",
@@ -3407,7 +3407,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "?content: a comment's reactions, the first per_page: rest listReactions (≤3).",
+      "?content: a page of a comment's reactions: rest listReactions (≤3).",
   },
   {
     aspect: "rest",
@@ -3425,7 +3425,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "?content: an issue's reactions, the first per_page: rest listReactions (≤3).",
+      "?content: a page of an issue's reactions: rest listReactions (≤3).",
   },
   {
     aspect: "rest",
@@ -3726,6 +3726,60 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   {
     aspect: "principals",
     method: "GET",
+    path: "/api/v3/user/claude-key",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Whether the person's agents have a Claude key to run on in githost's containers, who gave it and when, never the key: auth's GET /claude-key (1), the giver's name (1).",
+  },
+  {
+    aspect: "principals",
+    method: "PUT",
+    path: "/api/v3/user/claude-key",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{key}: give it, or replace the one there. auth's PUT /claude-key (1), which checks who may and seals it, the giver's name (1).",
+  },
+  {
+    aspect: "principals",
+    method: "DELETE",
+    path: "/api/v3/user/claude-key",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "Forget it: those agents' next call to Claude is refused. auth's DELETE /claude-key (1). 204.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/orgs/:org/claude-key",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Whether the organization's agents have a Claude key to run on in githost's containers, who gave it and when, never the key: auth's GET /claude-key (1), the org's id from the directory (1), the giver's name (1).",
+  },
+  {
+    aspect: "principals",
+    method: "PUT",
+    path: "/api/v3/orgs/:org/claude-key",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{key}: give it, or replace the one there. auth's PUT /claude-key (1), which checks who may and seals it, the org's id from the directory (1), the giver's name (1).",
+  },
+  {
+    aspect: "principals",
+    method: "DELETE",
+    path: "/api/v3/orgs/:org/claude-key",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Forget it: those agents' next call to Claude is refused. auth's DELETE /claude-key (1), the org's id from the directory (1). 204.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
     path: "/api/v3/users/:agent/sessions",
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
@@ -3946,7 +4000,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "{text}: a message to someone under the same root, 1 to 16,384 bytes, never to yourself (422): the recipient by login (1), the Inbox's POST /messages at the recipient on the caller's seal (1), which decides who may. 201.",
+      "{text}: a message to one of your own or someone you share a repository with, 1 to 16,384 bytes, never to yourself (422): the recipient by login (1), the Inbox's POST /messages at the recipient on the caller's seal (1), which decides who may. A retired agent's goes to who stands in for it, and the answer names them. 201.",
   },
   {
     aspect: "principals",
@@ -4260,9 +4314,10 @@ const RUNNER_ROUTES: readonly Route[] = [
     summary:
       "Abandon an entry's upload ({uploadId}), passed on to RepoService (1). 204.",
   },
-  // The runner protocol (runner/runner-protocol.ts), on a registered runner's credential: auth's
-  // POST /runner/verify at its owner (1) turns it into the runner's seal, or a refusal charges the
-  // address (the limiter, 1) and answers 401 or 429 with nothing more.
+  // The runner protocol (runner/runner-protocol.ts), on a registered runner's credential, or on the
+  // engine's claim for an agent's container: auth's POST /runner/verify or /runner/container at its
+  // owner (1) turns it into the runner's seal, or a refusal charges the address (the limiter, 1) and
+  // answers 401 or 429 with nothing more.
   {
     aspect: "runner",
     method: "GET",
@@ -4271,6 +4326,15 @@ const RUNNER_ROUTES: readonly Route[] = [
     subrequests: 3,
     summary:
       "The runner as githost has it: verify (1), its RunnerQueue's view (1), its owner's and agents' names from the directory (1).",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/claude",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "The engine asking whether a container's agent may call Claude now, on its claim for that container alone: auth's POST /claude/spend at the owner (1), which answers the owner's key sealed to the engine, or why not.",
   },
   {
     aspect: "runner",

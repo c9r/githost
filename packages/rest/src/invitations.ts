@@ -36,6 +36,7 @@ import {
   idKeyOf,
   keyOf,
   limitOf,
+  spanOf,
   type Page,
   type PageQuery,
 } from "./page.ts";
@@ -65,6 +66,8 @@ export async function listReceivedInvitations(
   agent: { readonly accountId: number; readonly ownerId: number } | null = null,
 ): Promise<Page<ReturnType<typeof invitationShape>>> {
   const viewer = signedIn(deps);
+  // The home Tenant cuts the pages, so there's no counting to one by its number: refused.
+  limitOf(q);
   // An agent's are at its home, its owner's Tenant, which shows them to whoever answers for it.
   const inviteeId = agent?.accountId ?? viewer.accountId;
   const page = await receivedInvitations(
@@ -331,10 +334,12 @@ export async function userMemberships(
 ): Promise<Page<ReturnType<typeof membershipOf>>> {
   const viewer = signedIn(deps);
   if (isAgentId(viewer.accountId)) return emptyPage();
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const after = idKeyOf(q);
   const [pending, sources] = await Promise.all([
-    state === "active" || after > 0 ? [] : pendingOf(deps, viewer.accountId),
+    state === "active" || after > 0 || skip > 0
+      ? []
+      : pendingOf(deps, viewer.accountId),
     state === "pending"
       ? []
       : viewSources(deps.tenant, { tenantId: viewer.accountId }).then(
@@ -345,7 +350,7 @@ export async function userMemberships(
     .map((s) => s.sourceId)
     .filter((id) => id > after)
     .sort((a, b) => a - b);
-  const page = ids.slice(0, limit);
+  const page = ids.slice(skip, skip + limit);
   const roles = new Map(sources.map((s) => [s.sourceId, s.role]));
   const names = await namesOf(
     deps,
@@ -382,7 +387,9 @@ export async function userMemberships(
   return {
     items,
     next:
-      ids.length > limit && last !== undefined ? cursorOf("id", last) : null,
+      ids.length > skip + limit && last !== undefined
+        ? cursorOf("id", last)
+        : null,
   };
 }
 
