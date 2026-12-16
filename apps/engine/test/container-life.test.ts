@@ -430,6 +430,24 @@ void describe("an agent's container", () => {
     assert.equal(w.destroyed, 1);
   });
 
+  void it("doesn't end a busy one silent through a deploy's 5-minute gap in githost's answers", async () => {
+    const w = new World();
+    await working(w);
+    await w.tick();
+    // A changeover: githostd's takes and reports fail, and so does the check's read.
+    w.seen = w.now;
+    w.away.add("/api/runner");
+    for (let i = 0; i < 5; i++) await w.tick();
+    assert.equal(w.destroyed, 0);
+    w.away.delete("/api/runner");
+    // githostd's next report comes some way into githost's return, short of SILENT_BUSY_MS.
+    for (let i = 1; i < checks(Life.SILENT_BUSY_MS); i++) await w.tick();
+    assert.equal(w.destroyed, 0);
+    w.seen = "now";
+    for (let i = 0; i < 25; i++) await w.tick();
+    assert.equal(w.destroyed, 0);
+  });
+
   void it("ends one still silent SILENT_BUSY_MS after githost came back", async () => {
     const w = new World();
     await working(w);
