@@ -195,8 +195,12 @@ async function keyEgress(
       search: url.search,
       add: {
         ...KeySwap.swapped(request.headers, egress.standIns, values),
-        // Asked for plain, so what's hidden can be found.
-        "accept-encoding": "identity",
+        // Ask for gzip only, nothing we can't undo, and `send` keeps the answer encoded
+        // (encodeResponseBody: "manual"). So a content-encoding that comes back means the body really is
+        // still compressed — measured on Cloudflare: with "identity" the edge decodes and, in production,
+        // strips the header, but locally keeps it stale, which hidden.ts can't tell from a readable answer.
+        // Asking for gzip and keeping it raw makes the two the same, and the key is found under the gzip.
+        "accept-encoding": "gzip",
       },
       using: "key " + keys.join(" "),
       // Taken out below, in one pass and without changing the answer's length.
@@ -217,10 +221,25 @@ async function keyEgress(
   );
 }
 
+/**
+ * The `send` the key door must use: an ordinary fetch that asks the runtime to leave the answer's body
+ * encoded as the origin sent it (`encodeResponseBody: "manual"`). hidden.ts reads the body to find the key,
+ * and without this the runtime decodes gzip and brotli on the way in and may leave a stale content-encoding
+ * header, so hidden.ts can't tell a readable answer from a still-compressed one and refuses it. Measured on
+ * Cloudflare, the option takes effect only on the fetch call, never on the Request object, which is why the
+ * door (which builds the Request) can't set it and whoever does the sending must. Whatever wires a
+ * ContainerEgress for the key door passes this as `send`.
+ */
+const egressSend: Door.Send = (request) =>
+  // encodeResponseBody is a workerd fetch option. The engine's runtime RequestInit has it; the test
+  // tsconfig compiles against Node's, which doesn't, so it's widened here for both.
+  // oxlint-disable-next-line typescript/no-unnecessary-type-assertion
+  fetch(request, { encodeResponseBody: "manual" } as RequestInit);
+
 export type {
   KeyAnswer as Answer,
   KeyEgressProps as Props,
   KeyEgress as Egress,
   KeyQuestion as Question,
 };
-export { MAX_KEYS, keyEgress };
+export { MAX_KEYS, egressSend, keyEgress };

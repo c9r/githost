@@ -349,3 +349,25 @@ void describe("a stand-in", () => {
     await assert.rejects(of({ prefix: "abc", length: 12, alphabet: "hex" }));
   });
 });
+
+void describe("egressSend", () => {
+  void it("asks the runtime to leave the answer compressed, so hidden.ts gets what the origin sent", async () => {
+    // Measured on Cloudflare: without this the edge decodes gzip/br on the way in, and the body reaches
+    // hidden.ts already decoded (with a stale header locally), which it then refuses. The option takes
+    // effect only on the fetch call, so a send that drops it must fail here.
+    const seen: Record<string, unknown>[] = [];
+    const real = globalThis.fetch;
+    // oxlint-disable-next-line typescript/no-unnecessary-type-assertion
+    globalThis.fetch = ((_input: unknown, init?: unknown) => {
+      seen.push((init ?? {}) as Record<string, unknown>);
+      return Promise.resolve(new Response("ok"));
+    }) as typeof fetch;
+    try {
+      await KeyEgress.egressSend(new Request("https://api.example.com/v1/me"));
+    } finally {
+      globalThis.fetch = real;
+    }
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0]?.encodeResponseBody, "manual");
+  });
+});
