@@ -8,6 +8,8 @@
 //     422            it can't be started, and asking again won't help: why
 //     501            this githost runs no containers
 //     503            not now: why
+//   POST /forget, the same body    the agent is retired: end it for good and delete its saved folder
+//     202            taken; the alarm does it, a page of the folder at a time
 //
 // The container is on the internet, as its agent would be on a person's computer, and holds no
 // lasting secret: what needs one goes through ContainerEgress (agent-egress.ts).
@@ -20,9 +22,9 @@ import {
 } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
+import { prefixOf } from "./agent-egress.ts";
 import type * as AgentGithost from "./agent-githost.ts";
 import * as AgentKeys from "./agent-keys.ts";
-import type * as KeySwap from "./key-swap.ts";
 import type { EngineEnv } from "./cloudflare.ts";
 import { GATEWAY_HOST, agentStart } from "./agent-start.ts";
 import { StartOnce } from "./container-start.ts";
@@ -30,6 +32,14 @@ import * as ContainerLife from "./container-life.ts";
 
 /** repo's seal on a boot, acting for the agent (routes.ts CONTAINER_ROUTES). */
 const BOOT = { iss: ["repo"], purpose: "container.boot" } as const;
+const FORGET = { iss: ["repo"], purpose: "container.forget" } as const;
+/** Set once the agent is retired: "due" until its folder is gone, then "done". */
+const FORGOTTEN = "forgotten";
+/** Objects deleted at a time: R2's most for one list and one delete. */
+const FORGET_PAGE = 1000;
+/** Between ending the container and the first page, so its last write has landed. */
+const FORGET_AFTER_MS = 10_000;
+const FORGET_AGAIN_MS = 60_000;
 /** The life's record, in the object's storage. */
 const RECORD = "container";
 
@@ -68,30 +78,6 @@ function githostOf(env: EngineEnv): AgentGithost.Githost {
   };
 }
 
-/** What a KeyDoor is given: key-egress.ts's props, and whose container it is, to ask about its keys. */
-interface KeyDoorProps {
-  readonly of: AgentGithost.Of;
-  readonly who: string;
-  readonly host: string;
-  readonly standIns: readonly KeySwap.StandIn[];
-}
-
-/**
- * Hosts a key never takes in an agent's container: githost's own, which githostd calls with the agent's
- * credential, and Claude's, which ContainerEgress answers. An intercept there would be a second door.
- */
-function answeredElsewhere(env: EngineEnv): ReadonlySet<string> {
-  const hosts = new Set<string>();
-  for (const origin of [env.RUNNER_GATEWAY, env.CLAUDE_API])
-    try {
-      hosts.add(new URL(origin).hostname.toLowerCase());
-    } catch {
-      // not set here: nothing to keep out
-    }
-  hosts.add("api.anthropic.com");
-  return hosts;
-}
-
 class ContainerDomain extends DurableObject<EngineEnv> {
   private readonly starts = new StartOnce();
   /** Undefined where no Container is bound (local development, tests, an instance without them). */
@@ -115,12 +101,16 @@ class ContainerDomain extends DurableObject<EngineEnv> {
               githostOf(env),
               of,
               env.KEYS_PRIVATE_KEYS,
-              answeredElsewhere(env),
+              AgentKeys.answeredElsewhere([env.RUNNER_GATEWAY, env.CLAUDE_API]),
             );
             for (const [host, standIns] of keys.hosts)
               await container.interceptOutboundHttps(
                 host,
-                this.keyDoor(of, host, standIns),
+                AgentKeys.keyDoor(this.ctx.exports, {
+                  caller: { kind: "agent", of },
+                  host,
+                  standIns,
+                }),
               );
             return agentStart(
               container.images["agent"],
@@ -140,8 +130,13 @@ class ContainerDomain extends DurableObject<EngineEnv> {
       write: (record) => {
         kv.put(RECORD, record);
       },
+      // Once it's being forgotten the alarm is that work's.
       alarmAt: (ms) =>
-        ms === null ? ctx.storage.deleteAlarm() : ctx.storage.setAlarm(ms),
+        kv.get(FORGOTTEN) !== undefined
+          ? Promise.resolve()
+          : ms === null
+            ? ctx.storage.deleteAlarm()
+            : ctx.storage.setAlarm(ms),
       now: () => Date.now(),
       maxMs: maxMsOf(env.AGENT_MAX_MINUTES),
       githost: githostOf(env),
@@ -150,31 +145,6 @@ class ContainerDomain extends DurableObject<EngineEnv> {
     // Cloudflare stops a container shortly after its object goes idle unless told otherwise, and a
     // restarted object (a deploy, an eviction) has to say it again.
     void ctx.blockConcurrencyWhile(() => life.resume());
-  }
-
-  /** KeyDoor (index.ts), for one host's calls: whose container calls it, and the stand-ins that go there. */
-  private keyDoor(
-    of: AgentGithost.Of,
-    host: string,
-    standIns: readonly KeySwap.StandIn[],
-  ): Fetcher {
-    const door: unknown = Reflect.get(this.ctx.exports, "KeyDoor");
-    const fetcher: unknown =
-      typeof door === "function"
-        ? Reflect.apply(door, undefined, [
-            {
-              props: {
-                of,
-                who: AgentKeys.whoOf(of),
-                host,
-                standIns,
-              } satisfies KeyDoorProps,
-            },
-          ])
-        : door;
-    if (!isFetcher(fetcher))
-      throw new Error("ContainerDomain: no KeyDoor in ctx.exports");
-    return fetcher;
   }
 
   /** ContainerEgress, knowing whose container calls it. */
@@ -192,28 +162,71 @@ class ContainerDomain extends DurableObject<EngineEnv> {
   override async fetch(request: Request): Promise<Response> {
     try {
       const { pathname } = new URL(request.url);
-      if (pathname !== "/boot")
+      if (pathname !== "/boot" && pathname !== "/forget")
         throw new HttpError({ status: 404, message: "Not found" });
       if (request.method !== "POST")
         throw new HttpError({ status: 405, message: "POST only" });
-      return await this.boot(request);
+      return pathname === "/boot"
+        ? await this.boot(request)
+        : await this.forget(request);
     } catch (error) {
       return toHttpErrorResponse(error);
     }
   }
 
   override async alarm(): Promise<void> {
-    await this.life?.check();
+    if (this.ctx.storage.kv.get(FORGOTTEN) === "due")
+      await this.forgetPage().catch(async (error: unknown) => {
+        console.error("container forget", this.ctx.id.name, error);
+        await this.ctx.storage.setAlarm(Date.now() + FORGET_AGAIN_MS);
+      });
+    else await this.life?.check();
   }
 
-  private async boot(request: Request): Promise<Response> {
+  /** End the container, then delete its folder a page at a time, until a list finds nothing. */
+  private async forgetPage(): Promise<void> {
+    const { ctx, env } = this;
+    if (ctx.container?.running === true) {
+      await ctx.container.destroy();
+      await ctx.storage.setAlarm(Date.now() + FORGET_AFTER_MS);
+      return;
+    }
+    const { name } = ctx.id;
+    if (name === undefined) throw new Error("ContainerDomain: no name");
+    const { objects } = await env.folders.list({
+      prefix: prefixOf(name),
+      limit: FORGET_PAGE,
+    });
+    if (objects.length === 0) {
+      ctx.storage.kv.put(FORGOTTEN, "done");
+      return;
+    }
+    await env.folders.delete(objects.map((object) => object.key));
+    await ctx.storage.setAlarm(Date.now());
+  }
+
+  private async forget(request: Request): Promise<Response> {
+    await this.sealed(request, FORGET);
+    const { kv } = this.ctx.storage;
+    if (kv.get(FORGOTTEN) === undefined) {
+      kv.put(FORGOTTEN, "due");
+      await this.ctx.storage.setAlarm(Date.now());
+    }
+    return new Response(null, { status: 202 });
+  }
+
+  /** Whose container the call is about, its seal checked for this call and that agent. */
+  private async sealed(
+    request: Request,
+    call: typeof BOOT | typeof FORGET,
+  ): Promise<AgentGithost.Of> {
     const keys = await importIssuerKeys(
       this.env.PRINCIPAL_PUBLIC_KEYS,
       this.env.SERVICE_PUBLIC_KEYS,
     );
     const { acting } = requireService(
       await getAuthClaims(request, { keys, self: "engine" }),
-      BOOT,
+      call,
     );
     const of = this.bootOf(await request.json());
     if (acting.kind !== "for" || acting.id !== of.agentId)
@@ -221,6 +234,17 @@ class ContainerDomain extends DurableObject<EngineEnv> {
         status: 403,
         type: "service-refused",
         message: "A boot is for the agent its seal acts for",
+      });
+    return of;
+  }
+
+  private async boot(request: Request): Promise<Response> {
+    const of = await this.sealed(request, BOOT);
+    if (this.ctx.storage.kv.get(FORGOTTEN) !== undefined)
+      throw new HttpError({
+        status: 422,
+        type: "retired",
+        message: "this agent is retired, and its saved folder deleted",
       });
     if (this.life === undefined)
       throw new HttpError({
@@ -276,5 +300,4 @@ class ContainerDomain extends DurableObject<EngineEnv> {
   }
 }
 
-export type { KeyDoorProps };
 export { ContainerDomain, githostOf };

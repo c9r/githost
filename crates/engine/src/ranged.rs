@@ -772,6 +772,7 @@ mod tests {
     }
 
     /// The gateway's pack routes over `stored`, recording each request as "METHOD key range".
+    #[allow(clippy::type_complexity)]
     fn gateway(stored: HashMap<String, Vec<u8>>) -> (String, Arc<Mutex<Vec<String>>>, Arc<Mutex<HashMap<String, Vec<u8>>>>) {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let url = format!("http://{}", server.server_addr().to_ip().unwrap());

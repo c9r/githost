@@ -490,10 +490,8 @@ pub fn ls_refs_page(args: &[String], head: Option<&AdvertisedRef>, refs: &[Adver
     }
     for x in refs.iter().filter(|x| wanted(&x.name)) {
         let mut line = format!("{} {}", x.oid, x.name);
-        if peel {
-            if let Some(p) = &x.peeled {
-                line.push_str(&format!(" peeled:{p}"));
-            }
+        if peel && let Some(p) = &x.peeled {
+            line.push_str(&format!(" peeled:{p}"));
         }
         line.push('\n');
         push_pkt(&mut out, line.as_bytes());

@@ -63,6 +63,16 @@ function hookProblem(h: unknown): string | null {
   // Absent from one registered before issues could be reacted to.
   if (h.from !== undefined && h.from !== null && h.from !== "anyone")
     return `${h.name}: from is "anyone" or left out`;
+  if (h.start !== undefined) {
+    if (h.event === "pre-receive")
+      return `${h.name}: a hook that judges a push starts no agent`;
+    if (
+      typeof h.start !== "string" ||
+      !h.start.includes("/") ||
+      !LOGIN.test(h.start)
+    )
+      return `${h.name}: start is one agent's whole login: "owner/agent"`;
+  }
   const r =
     globs(h.ref, REF_GLOB_CHARS, `${h.name}: ref`) ??
     globs(h.paths, 1024, `${h.name}: paths`);
@@ -104,6 +114,7 @@ export function checkRegistered(
       partial: x.partial,
       catches: x.catches,
       from: x.from === "anyone" ? "anyone" : null,
+      ...(x.start === undefined ? {} : { start: x.start }),
     });
   }
   const total = out.reduce(
@@ -279,7 +290,22 @@ function effectOf(v: unknown): Effect | string {
       body: clean(v.body),
     };
   }
-  return "an effect is a notice or a comment";
+  if (v.kind === "start") {
+    const { goal } = v;
+    if (
+      goal !== null &&
+      (typeof goal !== "number" || !Number.isSafeInteger(goal) || goal < 1)
+    )
+      return "$.start: goal is an issue's number";
+    if (
+      typeof v.message !== "string" ||
+      v.message === "" ||
+      v.message.length > EFFECT_CAPS.startChars
+    )
+      return `$.start: the message is 1 to ${EFFECT_CAPS.startChars} characters`;
+    return { kind: "start", goal, message: clean(v.message) };
+  }
+  return "an effect is a notice, a comment or a start";
 }
 
 /**
@@ -326,7 +352,10 @@ export function checkReactions(
         ),
         ms,
       };
-    if (list.length - notices.length > EFFECT_CAPS.comments)
+    const starts = list.filter((e) => isObject(e) && e.kind === "start");
+    if (starts.length > EFFECT_CAPS.starts)
+      return { ...failed("$.start: one start a reaction"), ms };
+    if (list.length - notices.length - starts.length > EFFECT_CAPS.comments)
       return {
         ...failed(
           `$.comment: at most ${EFFECT_CAPS.comments} comments a reaction`,

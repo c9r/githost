@@ -2,12 +2,12 @@
 //
 // A re-run is a dispatch, like any start: it repeats the dispatch that first registered the run, with
 // `workflow` set to the run's and `rerun` naming the run and, for a partial re-run, the jobs (the
-// runner adds the jobs that need them). It's admitted at the payer's Tenant and sent like any other
-// (ci-dispatch-ops.ts sendDue); when the runner registers it, the run starts its next attempt
-// (registerRerun). The run's page shows the dispatch while it waits (RunVal.dispatch).
+// jobs that need them are added). It's admitted at the payer's Tenant and planned like any other
+// (ci-dispatch-ops.ts sendDue), and then the run starts its next attempt. The run's page shows the
+// dispatch while it waits (RunVal.dispatch).
 //
-// A cancel marks the run. The runner hears it in the answer to its next job report ({cancel: true})
-// and stops; jobs it never reports stay as they were, as on GitHub when a runner is gone.
+// A cancel marks the run, ends its jobs that never started, and tells those that run to stop
+// (ci-cancel-ops.ts).
 //
 // An approval lets a run that waits for one (a fork's pull whose author can't write here, held
 // at registration) start: it's recorded on the run and in its run_approval decisions, under the
@@ -22,10 +22,12 @@ import type { Answer as CanAnswer } from "../repo/can.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
+import * as CiCancelOps from "./ci-cancel-ops.ts";
 import * as CiDefaultOps from "./ci-default-ops.ts";
 import * as CiDispatchOps from "./ci-dispatch-ops.ts";
 import type * as Dispatch from "./ci-dispatch.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
+import * as CiRerun from "./ci-rerun.ts";
 import * as WatchesOnceArm from "../watches/watches-once-arm.ts";
 import * as CiJobsOps from "./ci-jobs-ops.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
@@ -56,7 +58,8 @@ function fail(status: number, type: string, message: string): never {
 
 /**
  * POST /ci/runs/:id/rerun, /rerun-failed-jobs, /ci/jobs/:id/rerun: one transaction, no subrequest.
- * 409 while the run is still going or a re-run of it waits; 422 when there's nothing to run again.
+ * 409 while the run is still going or a re-run of it waits; 422 when there's nothing to run again
+ * or its workflow is off; 403 past 30 days (CiRerun.rerunClosed).
  */
 function rerun(
   access: Repo.ContextAccess,
@@ -89,9 +92,8 @@ function rerun(
     const waiting = CiDispatchSql.rerunWaiting(sql, runId)?.state;
     if (waiting === "pending" || waiting === "sent")
       fail(409, "conflict", "a re-run of this run is already waiting to start");
-    const workflow = CiRunsSql.selectWorkflow(sql, repoId, run.workflowId);
-    if (workflow?.state !== "active")
-      fail(422, "validation", "the workflow is disabled: enable it to re-run");
+    const closed = CiRerun.rerunClosed(run, now);
+    if (closed !== null) fail(closed.status, closed.type, closed.message);
     const first =
       CiDispatchSql.firstDispatchOf(sql, runId) ??
       fail(
@@ -107,7 +109,7 @@ function rerun(
         runId,
         run.attempt,
         0,
-        CiDispatchOps.MAX_JOBS,
+        CiJobsOps.MAX_JOBS,
       );
       const picked =
         ask.kind === "failed"
@@ -122,7 +124,7 @@ function rerun(
       if (picked.length === 0)
         fail(422, "validation", "no job of the run's latest attempt failed");
       // A run that couldn't start has no job of its own to pick: the whole workflow runs again.
-      if (!picked.some((j) => j.key === CiDispatchOps.WORKFLOW_JOB))
+      if (!picked.some((j) => j.key === CiJobsOps.WORKFLOW_JOB))
         jobs = picked.flatMap((j) => (j.key === null ? [] : [j.key]));
     }
     const dispatchId = queueRerun(
@@ -358,7 +360,7 @@ function approve(
 }
 
 /**
- * POST /ci/runs/:id/cancel: the run is marked, and its runner stops at its next report. A re-run
+ * POST /ci/runs/:id/cancel: the run is marked, and its jobs end or are told to stop. A re-run
  * still waiting to start is cancelled with it. 409 for a run that's done.
  */
 function cancel(
@@ -384,7 +386,7 @@ function cancel(
       WatchesOnceArm.dispatchMoved(sql, waiting.body);
     } else if (run.status === "completed")
       fail(409, "conflict", "the run has finished: there's nothing to cancel");
-    if (run.status !== "completed") CiRunsSql.requestCancel(sql, runId, now);
+    CiCancelOps.cancelRun(access, runId, now);
     return CiRunsSql.selectRun(sql, repoId, runId) ?? run;
   });
 }

@@ -192,7 +192,7 @@ export async function egress(
   if (key === undefined) return notFound();
   if (
     kind === "packs"
-      ? !validPackKey(key) && !validIndexKey(key)
+      ? !validPackKey(key) && !validIndexKey(key) && !validReachKey(key)
       : !validSegmentKey(key)
   )
     return notFound();

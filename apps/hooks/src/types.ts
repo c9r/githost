@@ -56,6 +56,11 @@ export interface RegisteredHook {
    * write did.
    */
   from: "anyone" | null;
+  /**
+   * The agent its `$.start` starts, by login: named outside the function, so whoever merges the file
+   * can see whom it starts without running it. Absent: it starts none.
+   */
+  start?: string | undefined;
 }
 
 /** githost's own hooks, switched on by `.githost/config`'s `builtins:` (globs from the root). */
@@ -178,7 +183,7 @@ export interface EngineHooks {
   githost?: EngineGithost | undefined;
 }
 
-// ---- what a hook sees (docs/using/hooks.md) ----
+// ---- what a hook sees (docs/using/mods.md) ----
 
 export interface HookChange {
   path: string;
@@ -268,6 +273,14 @@ export type Effect =
       /** A pull request's or a database issue's number. */
       on: { pull: number } | { issue: number };
       body: string;
+    }
+  | {
+      /** Start the agent the hook's matcher names (RegisteredHook.start): which one is never said here. */
+      kind: "start";
+      /** The issue it works on, by number; null: none. */
+      goal: number | null;
+      /** What the hook tells it. */
+      message: string;
     };
 
 /** The caps on a reaction's effects: past one, `$` throws naming it (nothing is cut). */
@@ -275,6 +288,8 @@ export const EFFECT_CAPS = {
   recipients: 50,
   notices: 5,
   comments: 3,
+  starts: 1,
+  startChars: 4000,
   commentChars: 8192,
   textChars: 500,
   keyChars: 100,

@@ -92,6 +92,10 @@ void test("what's wrong is said by field, every field at once", () => {
       ["requests"],
       requests,
     );
+  // Neither "only these" nor "any" chosen, as an ask that named no requests starts.
+  deepStrictEqual(problemsOf({ any: null, requests: "GET /v1/x" }), [
+    "requests",
+  ]);
   deepStrictEqual(
     problemsOf({ hosts: "", how: "header", any: false }).toSorted(),
     ["header", "hosts", "requests"],
@@ -171,4 +175,20 @@ void test("each refusal lands on its field; one with no words here is said as re
   deepStrictEqual(refusal({ type: "conflict", message: "As repo says" }, at), {
     form: "As repo says.",
   });
+});
+
+void test("a name programs use for something else is refused before anything is sent", () => {
+  strictEqual(nameProblem("TIDEWATER_KEY"), undefined);
+  strictEqual(nameProblem("NPM_TOKEN"), undefined);
+  ok(
+    nameProblem("LD_PRELOAD")?.startsWith(
+      "A key’s name can’t start with LD_",
+    ) === true,
+  );
+  ok(nameProblem("HTTPS_PROXY")?.includes("_PROXY") === true);
+  ok(nameProblem("PATH")?.endsWith("for something else.") === true);
+  strictEqual(
+    nameProblem("A".repeat(129)),
+    "A name has at most 128 characters.",
+  );
 });

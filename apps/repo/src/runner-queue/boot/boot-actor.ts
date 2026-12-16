@@ -13,6 +13,10 @@
 // the next ask.
 //
 // Interleaving
+// - await ports.askPlace (placed): requests run meanwhile; a container that asked for work since has
+//   its place all the same, which it renews at its next report.
+// - await ports.admitMinutes, on a wait's first ask: requests run meanwhile; a refusal fails what
+//   waits then, which is what it would have started.
 // - await ports.boot: requests run meanwhile; the container may take the job, or another may be
 //   queued. After it, what waits is read afresh.
 import * as Queue from "@githost/lib/queue";
@@ -55,7 +59,12 @@ function queueAsk(context: Ctx.Context, at: number): void {
 }
 
 /** The waiting jobs fail, and the wait is over; what's still open gets an ask of its own. */
-function giveUp(context: Ctx.Context, why: string, now: number): void {
+function giveUp(
+  context: Ctx.Context,
+  why: string,
+  nothingRuns: boolean,
+  now: number,
+): void {
   console.error(
     JSON.stringify({
       event: "runner-queue/boot-failed",
@@ -64,7 +73,12 @@ function giveUp(context: Ctx.Context, why: string, now: number): void {
     }),
   );
   context.storage.transactionSync(() => {
-    JobsOps.failWaiting(context, "githost couldn't run it: " + why, now);
+    JobsOps.failWaiting(
+      context,
+      "githost couldn't run it: " + why,
+      nothingRuns,
+      now,
+    );
     BootSql.settle(context.sql);
     if (JobsSql.countOpen(context.sql) > 0) queueAsk(context, now);
   });
@@ -86,13 +100,25 @@ async function receiveAsk(context: Ctx.Context): Promise<void> {
   });
   if (asked === undefined || agentId === null) return;
   if (asked.since !== null && now - asked.since >= GIVE_UP_MS) {
-    giveUp(context, asked.lastError ?? NEVER_ASKED, now);
+    giveUp(context, asked.lastError ?? NEVER_ASKED, false, now);
     return;
   }
+  // What would start a session needs its owner's minutes, asked once a wait (its first ask), and a
+  // place among its owner's agents running at once. A stop or a retire is never held up for either.
+  const starts = JobsSql.countQueuedEnds(sql, now) === 0;
+  if (starts && asked.asks === 1) {
+    const refused = await context.ports.admitMinutes(ownerId);
+    if (refused !== null) {
+      giveUp(context, refused, true, Date.now());
+      return;
+    }
+  }
+  if (starts && !(await placed(context, runnerId, ownerId))) return;
   const answer = await context.ports.boot({ runnerId, ownerId, agentId });
   const after = Date.now();
   if (answer.kind === "refused") {
-    giveUp(context, answer.error, after);
+    // The engine refuses only what isn't running (container-life.ts boot).
+    giveUp(context, answer.error, true, after);
     return;
   }
   storage.transactionSync(() => {
@@ -101,6 +127,81 @@ async function receiveAsk(context: Ctx.Context): Promise<void> {
     const wait = Math.min(ASK_MAX_MS, ASK_FIRST_MS * 2 ** (asked.asks - 1));
     queueAsk(context, after + wait);
   });
+}
+
+/** How long before its place runs out a container's report renews it. */
+const RENEW_MS = 10 * 60_000;
+
+/**
+ * Whether the container has a place among its owner's agents running at once, or has just been
+ * given one. Without, the wait is for a place: it's never given up on, and asks again each
+ * ASK_MAX_MS, saying what it waits for. No answer from the Tenant isn't a no: it boots.
+ */
+async function placed(
+  context: Ctx.Context,
+  runnerId: string,
+  ownerId: number,
+): Promise<boolean> {
+  const { sql, storage } = context;
+  const until = BootSql.selectPlaceUntil(sql);
+  if (until !== null && until > Date.now()) return true;
+  const answer = await context.ports.askPlace(ownerId, runnerId, {
+    holds: false,
+    wants: true,
+  });
+  const after = Date.now();
+  if (answer === undefined) return true;
+  if (answer.granted.includes(runnerId)) {
+    storage.transactionSync(() => {
+      BootSql.setPlaceUntil(sql, answer.until);
+    });
+    return true;
+  }
+  storage.transactionSync(() => {
+    if (JobsSql.countOpen(sql) === 0) return;
+    BootSql.restartWait(sql, after);
+    BootSql.recordAnswer(
+      sql,
+      "waiting for a place: " +
+        String(answer.taken) +
+        " of its owner's " +
+        String(answer.places) +
+        " agents at once are running",
+    );
+    queueAsk(context, after + ASK_MAX_MS);
+  });
+  return false;
+}
+
+/** A container's report: its place renewed when it's near its end, or taken if it holds none. */
+async function renewPlace(context: Ctx.Context, now: number): Promise<void> {
+  const { agentId, ownerId, runnerId } = context.entity;
+  if (agentId === null) return;
+  const until = BootSql.selectPlaceUntil(context.sql);
+  if (until !== null && until - now > RENEW_MS) return;
+  const answer = await context.ports.askPlace(ownerId, runnerId, {
+    holds: true,
+    wants: false,
+  });
+  if (answer !== undefined)
+    context.storage.transactionSync(() => {
+      BootSql.setPlaceUntil(context.sql, answer.until);
+    });
+}
+
+/** The container is gone: its place goes back for the next of its owner's agents. */
+async function givePlaceBack(context: Ctx.Context): Promise<void> {
+  const { agentId, ownerId, runnerId } = context.entity;
+  if (agentId === null) return;
+  const answer = await context.ports.askPlace(ownerId, runnerId, {
+    holds: false,
+    wants: false,
+  });
+  // Not heard: it runs out within its lease anyway.
+  if (answer !== undefined)
+    context.storage.transactionSync(() => {
+      BootSql.setPlaceUntil(context.sql, null);
+    });
 }
 
 /** The aspect's one message: `boot/ask`. */
@@ -125,6 +226,8 @@ export {
   GIVE_UP_MS,
   NEVER_ASKED,
   bootPolicies as policies,
+  givePlaceBack,
   queueAsk,
+  renewPlace,
   receiveBootMessage as receive,
 };

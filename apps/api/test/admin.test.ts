@@ -1123,6 +1123,7 @@ describe("an administrator's restored agent grant (PUT /api/admin/accounts/:logi
           refs: ["refs/heads/main"],
           paths: ["docs/"],
           expires_at: "2099-01-01T00:00:00.000Z",
+          make_repositories: false,
         },
       },
     ]);
@@ -1143,6 +1144,7 @@ describe("an administrator's restored agent grant (PUT /api/admin/accounts/:logi
         refs: ["refs/heads/main"],
         paths: ["docs/"],
         expiresAt: Date.parse("2099-01-01T00:00:00.000Z"),
+        makesRepos: false,
       },
       version: null,
     });
@@ -1314,6 +1316,64 @@ describe("an account as a backup carries it (B-17..B-20)", () => {
     expect(r.status).toBe(404);
   });
 
+  it("reads and raises one account's caps, saying who changed each and why; 404 to anyone else", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    const got = await call(w, "GET", "/api/v3/admin/accounts/mona/caps", {
+      auth,
+    });
+    expect(got.status).toBe(200);
+    expect(got.body).toMatchObject({
+      account: "mona",
+      caps: {
+        agents: { limit: 500, default: 500, changed: null },
+        repositories: { limit: 1_000, default: 1_000, changed: null },
+      },
+      changes: [],
+    });
+    const set = await call(w, "PUT", "/api/v3/admin/accounts/mona/caps", {
+      auth,
+      body: { agents: 2_000, tokens: null, reason: "runs a program" },
+    });
+    expect(set.status).toBe(200);
+    expect(w.sent.at(-1)?.body).toEqual({
+      caps: { agents: 2_000, tokens: null },
+      reason: "runs a program",
+    });
+    expect(set.body).toMatchObject({
+      caps: {
+        agents: {
+          limit: 2_000,
+          default: 500,
+          changed: {
+            cap: "agents",
+            limit: 2_000,
+            by: "ada",
+            reason: "runs a program",
+            at: "2026-12-15T00:00:00.000Z",
+          },
+        },
+      },
+    });
+    // A cap misspelled is refused here, before auth is asked.
+    const before = w.sent.length;
+    const typo = await call(w, "PUT", "/api/v3/admin/accounts/mona/caps", {
+      auth,
+      body: { agent: 2_000 },
+    });
+    expect(typo.status).toBe(422);
+    expect(w.sent.slice(before).map((x) => x.path)).not.toContain("/caps");
+    const person = "Bearer " + w.accounts.person.token;
+    expect(
+      (
+        await call(w, "PUT", "/api/v3/admin/accounts/mona/caps", {
+          auth: person,
+          body: { agents: 2_000 },
+        })
+      ).status,
+    ).toBe(404);
+  });
+
   it("reads and sets a plan; a restored one is an administrator's, keeping its reason and time", async () => {
     const w = fakeWorld();
     const auth = "Bearer " + w.accounts.admin.token;
@@ -1347,6 +1407,52 @@ describe("an account as a backup carries it (B-17..B-20)", () => {
       reason: "bought",
       at: Date.parse("2026-01-01T00:00:00.000Z"),
     });
+  });
+
+  it("reads and sets how much runs at once for an account, jobs and sessions apart", async () => {
+    const w = fakeWorld();
+    const PLACES = "/api/v3/admin/accounts/mona/places";
+    const auth = "Bearer " + w.accounts.admin.token;
+    const asked = () => w.sent.filter((s) => s.path === "/places");
+    const got = await call(w, "GET", PLACES, { auth });
+    expect(got.body).toEqual({
+      account: "mona",
+      jobs: { places: 20, taken: 3, waiting: 1 },
+      sessions: { places: 20, taken: 0, waiting: 0 },
+    });
+    const read = asked()[0];
+    if (read === undefined) throw new Error("no call");
+    expect(await claimAt(read, "repo")).toEqual({
+      iss: "api",
+      purpose: "places",
+      acting: "for",
+    });
+    const set = await call(w, "PUT", PLACES, {
+      auth,
+      body: { jobs: 100, sessions: null },
+    });
+    expect(set.status).toBe(200);
+    expect(asked().map((s) => [s.method, s.body])).toEqual([
+      ["GET", null],
+      ["PUT", { kind: "job", places: 100 }],
+      ["PUT", { kind: "session", places: null }],
+    ]);
+    // Neither is set when one is wrong.
+    for (const body of [
+      {},
+      { jobs: 100, sessions: -1 },
+      { jobs: 10_001 },
+      { jobs: "100" },
+    ])
+      expect([
+        body,
+        (await call(w, "PUT", PLACES, { auth, body })).status,
+      ]).toEqual([body, 422]);
+    for (const who of ["person", "agent"] as const) {
+      const other = "Bearer " + w.accounts[who].token;
+      expect((await call(w, "GET", PLACES, { auth: other })).status).toBe(404);
+    }
+    expect(asked()).toHaveLength(3);
   });
 
   it("sets rate caps, and refuses a malformed one before asking", async () => {

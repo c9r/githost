@@ -18,9 +18,13 @@ import {
   type Token as ClaimsToken,
 } from "@githost/lib/claims";
 import { isAgentId, JOB_ID, JOB_LOGIN } from "@githost/directory/read";
-import { HttpError, type RefusalCode } from "@githost/lib/http-error";
+import {
+  HttpError,
+  acceptedPermissions,
+  type RefusalCode,
+} from "@githost/lib/http-error";
 import { ENDED, isEnded } from "../refs/refs.ts";
-import * as CiDispatchSql from "../ci/ci-dispatch-sql.ts";
+import * as Acts from "../acts/acts.ts";
 import * as CiRunsSql from "../ci/ci-runs-sql.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
@@ -42,6 +46,7 @@ import {
 import {
   JOB_SCOPE,
   pathGate,
+  workflowsScope,
   type PathGate,
   type PathScope,
 } from "./path-gate.ts";
@@ -92,6 +97,12 @@ interface CanAnswer {
   readonly subject: CanSubject;
   /** The protection pattern whose pull request requirement this write bypasses, if any. */
   readonly bypass: string | null;
+  /**
+   * What of that pattern's rule a write to `ref` is let past, by GitHub's rule names
+   * (`pull_request`, `non_fast_forward`): written to the audit log with the move. [] for none, or
+   * without a ref.
+   */
+  readonly skipped: readonly string[];
   /** The caller's path limits, for the write's changed paths. */
   readonly paths: PathGate;
   /**
@@ -155,11 +166,13 @@ function refuse(
   message: string,
   hint?: string,
   code?: RefusalCode,
+  accepted?: string,
 ): never {
   throw new HttpError({
     status,
     type,
     code,
+    accepted,
     message: hint === undefined ? message : `${message} (${hint})`,
   });
 }
@@ -209,7 +222,7 @@ function subjectOf(access: Repo.ContextAccess): CanSubject {
     case "job":
       return { ...NO_ONE, kind: "job" };
     case "runner":
-    case "dispatch":
+    case "report":
     case "packs":
       return NO_ONE;
   }
@@ -260,25 +273,6 @@ async function factsOf(
       latest: null,
     };
   }
-  // A CI dispatch's claims read their own repository while the dispatch is in flight (sent, and
-  // its runs not long finished: CiDispatchSql.isLive, as its runner routes hold it): the runner's
-  // checkout of its commit, as main's /internal/ci/git door allowed. Never more.
-  if (c?.kind === "dispatch")
-    return {
-      ...base,
-      role:
-        c.repoId === repo.repoId &&
-        CiDispatchSql.isLive(
-          access.context.sql,
-          { dispatchId: c.dispatch },
-          Date.now(),
-        )
-          ? "read"
-          : null,
-      reach: null,
-      grant: null,
-      latest: null,
-    };
   const floor: Role | null =
     repo.visibility === "public" ||
     (repo.visibility === "internal" && subject.accountId !== null)
@@ -697,6 +691,24 @@ function pathScopes(f: CanFacts): PathScope[] {
     out.push({ source: "this token", paths: f.token.paths });
   if (f.grant !== null && f.grant.paths !== null)
     out.push({ source: `${me}'s agent grant`, paths: f.grant.paths });
+  // Workflows and hooks run with the repository's secrets: a narrowed credential changes them only
+  // with workflows: write, as GitHub's fine-grained tokens do.
+  if (f.token !== null && f.token.scopes["workflows"] !== "write")
+    out.push(
+      workflowsScope(
+        "this token",
+        "create a token with workflows: write",
+        "token_limit",
+      ),
+    );
+  if (f.grant !== null && f.grant.scopes["workflows"] !== "write")
+    out.push(
+      workflowsScope(
+        `${me}'s agent grant`,
+        "the agent's creator can give its grant workflows: write",
+        "agent_grant",
+      ),
+    );
   if (f.jobPerms !== null) out.push(JOB_SCOPE);
   if (f.arranged !== null) out.push(...Acts.pathScopesOf(f.arranged));
   return out;
@@ -813,6 +825,24 @@ function queueOwns(rules: readonly Protection.Summary[], ref: string): boolean {
     if (mostSpecific(`refs/heads/${rest.slice(0, i)}`, rules)?.queue === true)
       return true;
   return false;
+}
+
+/**
+ * What of its rule a write to `ref` that checkRef let through skipped: a force push the rule
+ * doesn't allow (an admin's, where admins aren't held to it), and the pull request requirement.
+ */
+function skippedAt(
+  access: Repo.ContextAccess,
+  ref: string,
+  params: CanParams,
+): string[] {
+  const rules = ProtectionSql.list(access.context.sql).map(protectionSummary);
+  const p = mostSpecific(ref, rules);
+  if (p === null || params.delete === true) return [];
+  return [
+    ...(p.pr ? ["pull_request"] : []),
+    ...(params.force === true && !p.forcePushes ? ["non_fast_forward"] : []),
+  ];
 }
 
 /**
@@ -1184,8 +1214,16 @@ async function canAs(
   // Anonymous callers (public repositories) only read.
   if (subject.kind === "anonymous" && !action.endsWith(":read"))
     refuse(401, "unauthenticated", "authentication required");
+  // What the action takes, in GitHub's header, so the holder learns what to ask for.
   if (lacks !== null)
-    refuse(403, "forbidden", lacks.message, lacks.hint, lacks.code);
+    refuse(
+      403,
+      "forbidden",
+      lacks.message,
+      lacks.hint,
+      lacks.code,
+      acceptedPermissions([rule.token]),
+    );
   if (f.stopped !== null) checkStopped(f, f.stopped, action, params);
   if (rank(role) < rank(rule.min)) {
     const readOnly =
@@ -1207,6 +1245,10 @@ async function canAs(
       ? null
       : checkRef(access, f, role, rule, normalizePattern(ref), how);
   const bypass = params.ref === undefined ? null : on(params.ref, params);
+  const skipped =
+    bypass === null || params.ref === undefined || rule.ref !== "write"
+      ? []
+      : skippedAt(access, normalizePattern(params.ref), params);
   const push = ACTIONS["contents:write"];
   const holds = (asked: ActionRule): boolean =>
     [
@@ -1227,6 +1269,7 @@ async function canAs(
     inside: insideOf(f, repo),
     subject,
     bypass,
+    skipped,
     pushes,
     withheld,
     act: actOf(access, f, role),

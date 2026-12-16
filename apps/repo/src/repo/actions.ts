@@ -141,8 +141,14 @@ export const ACTIONS = {
     token: [["repository_hooks", "write"]],
   },
   "settings:write": {
-    does: "changing this repository's settings or branch protection",
+    does: "changing this repository's settings",
     min: "maintain",
+    token: [["administration", "write"]],
+  },
+  // GitHub's: only an admin manages branch protection and rulesets; maintain can't.
+  "rules:admin": {
+    does: "changing branch protection or rulesets",
+    min: "admin",
     token: [["administration", "write"]],
   },
   "members:admin": {
@@ -169,4 +175,5 @@ export const TOKEN_PERMISSIONS = [
   "repository_hooks",
   "administration",
   "metadata",
+  "workflows",
 ] as const;

@@ -1,6 +1,9 @@
 // An agent's sessions and the runners they run on (docs/api/runners.md), read and written through
 // /api/v3. This adapter is the only place that knows the shapes. Each call is one subrequest.
 import { ApiError, type Api } from "./api";
+import { usd, usdExact, usdRow } from "./money";
+
+export { usd, usdExact, usdRow };
 
 type Json = Record<string, unknown>;
 
@@ -55,6 +58,60 @@ export interface AgentSession {
   resumes: string | null;
   resumed: boolean | null;
   freshWhy: string | null;
+  /** What its runner kept of its work when it ended, repository by repository; null before an end. */
+  kept: Kept[] | null;
+}
+
+/** One repository's work at a session's end, as its runner kept it (or couldn't). */
+export interface Kept {
+  /** The repository's folder, relative to the agent's. */
+  folder: string;
+  /** The repository on githost, owner/name, where the runner said. */
+  repository: string | null;
+  /** The ended branch it was pushed to, and its commit; null when nothing was pushed. */
+  ref: string | null;
+  sha: string | null;
+  /** Not kept: nothing to keep, skipped or failed; null when kept. */
+  result: "nothing" | "skipped" | "failed" | null;
+  notes: string[];
+}
+
+/** A kept entry from the API (`kept` on a session), or null when it isn't one. */
+export function keptOf(v: unknown): Kept | null {
+  if (typeof v !== "object" || v === null) return null;
+  const o = v as Record<string, unknown>;
+  if (typeof o.repo !== "string") return null;
+  const result =
+    o.result === "nothing" || o.result === "skipped" || o.result === "failed"
+      ? o.result
+      : null;
+  return {
+    folder: o.repo,
+    repository: str(o.repository),
+    ref: str(o.ref),
+    sha: str(o.sha),
+    result,
+    notes: Array.isArray(o.notes)
+      ? o.notes.filter((n): n is string => typeof n === "string")
+      : [],
+  };
+}
+
+/** A session's kept work from the API: null when it has none to say. */
+export function keptListOf(v: unknown): Kept[] | null {
+  if (!Array.isArray(v)) return null;
+  return v.flatMap((k) => {
+    const one = keptOf(k);
+    return one === null ? [] : [one];
+  });
+}
+
+/** What happened to one repository's work, in a few words, beside its branch when it has one. */
+export function keptWords(k: Kept): string {
+  if (k.result === "nothing") return "nothing to keep: all of it was pushed";
+  if (k.result === "skipped") return "not kept";
+  if (k.result === "failed") return "couldn't be kept";
+  return "kept on";
 }
 
 export interface Role {
@@ -172,23 +229,6 @@ function ledgerOf(v: unknown): LedgerEntry[] {
     }));
 }
 
-/** "$12.40", "$0.04", "$1,250": notional dollars as a person reads them. */
-export function usd(n: number): string {
-  const cents = Math.abs(n) < 1000;
-  return `$${n.toLocaleString("en-US", { minimumFractionDigits: cents ? 2 : 0, maximumFractionDigits: cents ? 2 : 0 })}`;
-}
-
-/**
- * Dollars as exact as the ledger keeps them: cents, or to the tenth of a cent where the amount has
- * one ($0.435), so a ledger's rows add up to the totals beside them. Rounded only here, for display.
- */
-export function usdExact(n: number): string {
-  const r = Math.round(n * 10_000) / 10_000;
-  const whole = (k: number) => Math.abs(r * k - Math.round(r * k)) < 1e-6;
-  const d = whole(100) ? 2 : whole(1000) ? 3 : 4;
-  return `$${r.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d })}`;
-}
-
 /**
  * A budget in words, the same everywhere: "$12.40 spent of $50.00", then what's left ("$37.60
  * left") or, as turns overshoot, what's over ("$0.37 over"). Handed down counts as gone.
@@ -290,6 +330,7 @@ export function sessionOf(s: Json): AgentSession {
     resumes: str(s.resumes),
     resumed: typeof s.resumed === "boolean" ? s.resumed : null,
     freshWhy: str(s.fresh_why),
+    kept: keptListOf(s.kept),
   };
 }
 

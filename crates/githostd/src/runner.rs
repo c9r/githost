@@ -10,7 +10,7 @@ use crate::util::{now, record, stamp};
 use crate::{disk, ended, sweep};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,6 +18,13 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 pub type Res<T> = Result<T, String>;
+
+/// Words given to Claude Code, and when.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Words {
+    pub at: i64,
+    pub text: String,
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Session {
@@ -29,6 +36,14 @@ pub struct Session {
     pub workdir: PathBuf,
     /// `running` or `asleep`.
     pub state: String,
+    /// Its container ended while it ran, so it may have stopped in the middle of something. Until a
+    /// wake tells it.
+    #[serde(default)]
+    pub cut: bool,
+    /// What it was launched with, until it answers: kept awake for it, and told again at its next
+    /// wake if it never did.
+    #[serde(default)]
+    pub unheard: Option<Words>,
     pub started: i64,
     /// When the runner last started or woke it, until the session's MCP asks for its token.
     #[serde(default)]
@@ -48,6 +63,13 @@ pub struct Session {
     /// the earlier session's transcript).
     #[serde(default)]
     pub transcript_base: u64,
+    /// Where githost's transcript stood at `transcript_base`: 0, or after a copy (`copied_from`) the
+    /// bytes githost already had from the conversation it copied.
+    #[serde(default)]
+    pub transcript_at_base: u64,
+    /// The conversation `transcript_base` is a place in, once anything was sent from it.
+    #[serde(default)]
+    pub transcript_file: String,
     /// The githost session whose settings files the conversation was launched with, when it isn't
     /// this one: a resume after a stop reuses the old launch's `--settings` and `--mcp-config`
     /// paths, so this session's credentials are written there.
@@ -58,6 +80,9 @@ pub struct Session {
     /// runner can't tell (a session taken back from githost).
     #[serde(default)]
     pub plugin: bool,
+    /// What its role's program gives it (kit.rs), kept for every launch of the session.
+    #[serde(default)]
+    pub kit: crate::kit::Kit,
 }
 
 fn yes() -> bool {
@@ -91,6 +116,11 @@ pub struct State {
     /// second push would be refused, its work not kept.
     #[serde(default)]
     pub ended_at: BTreeMap<String, i64>,
+    /// A copy Claude Code went on in at a wake (harness.rs `wake`), by its conversation id, with the
+    /// conversation it copied. Until the copy takes a turn it writes no file of its own, and that
+    /// conversation is still the other one.
+    #[serde(default)]
+    pub copied_from: BTreeMap<String, String>,
 }
 
 /// The time for an agent's next `ended/<login>/<time>` branch: now, or one second past its last
@@ -135,6 +165,21 @@ fn at_capacity(capacity: usize) -> String {
 /// The longest a repository's clone may take before the start fails.
 const CLONE_TIMEOUT: Duration = Duration::from_secs(900);
 
+/// How long a session may take to begin on what it was launched with before it's put to sleep.
+const BEGIN_SECS: i64 = 600;
+/// How long one launched with words may be listed with no process before it counts as gone: a busy
+/// machine took more than `LAUNCH_SECS`, and the words were lost with the container.
+const BEGIN_LISTED_SECS: i64 = 60;
+
+/// Tries in a row without an answer before a report says so: about half a minute of them.
+const UNANSWERED: usize = 6;
+
+const UNSAVED: &str = "saving the agent's memory failed";
+
+/// How long a container's last save is tried for. githost ends a container that won't go about this
+/// long after it has no work (apps/engine container-life.ts).
+const LAST_SAVE: Duration = Duration::from_secs(8 * 60);
+
 /// The most jobs in flight at once, each on its own thread.
 const MAX_JOBS: usize = 16;
 
@@ -164,6 +209,8 @@ pub struct Runner {
     git_http: ureq::Agent,
     last_report: Mutex<i64>,
     warnings: Mutex<Vec<String>>,
+    /// Sessions asleep here that githost still takes for running (`tell_asleep`).
+    untold: Mutex<BTreeSet<String>>,
     /// The helpers' address once bound.
     helper: Mutex<String>,
     /// Where githost serves MCP, once it has said (`mcp_url`).
@@ -247,6 +294,11 @@ pub fn folder_for(root: &Path, login: &str) -> Res<PathBuf> {
     Ok(parts.iter().fold(root.to_path_buf(), |p, x| p.join(x)))
 }
 
+/// What Claude Code writes in ~/.claude about its running processes. After a kill these say the
+/// conversation is open "on another machine or container", and a resume then opens a copy of it,
+/// under another id and without its settings, plugin or tools.
+const CLAUDE_PROCESSES: [&str; 4] = ["sessions", "daemon", "daemon.lock", "daemon.status.json"];
+
 /// In a container, before anything runs: the agent's memory put back (its home folder, which holds
 /// githostd's own), and Claude Code's first-run state for an agent that's new.
 pub fn remember(home: &Path, cfg: &Config, token: &str) -> Res<Memory> {
@@ -259,7 +311,8 @@ pub fn remember(home: &Path, cfg: &Config, token: &str) -> Res<Memory> {
             person.display()
         ));
     }
-    let skip = vec![
+    let processes = CLAUDE_PROCESSES.map(|p| person.join(".claude").join(p));
+    let mut skip = vec![
         // Made again by whoever needs them.
         person.join(".cache"),
         person.join(".npm/_cacache"),
@@ -270,6 +323,7 @@ pub fn remember(home: &Path, cfg: &Config, token: &str) -> Res<Memory> {
         // githost's to keep. It ends with the container.
         person.join(".claude/.credentials.json"),
     ];
+    skip.extend(processes.clone());
     let store = crate::memory::Http::new(&format!("{}/disk", c.gateway), token);
     let mut memory = Memory::new(&person, skip, Box::new(store));
     let from = std::time::Instant::now();
@@ -285,6 +339,14 @@ pub fn remember(home: &Path, cfg: &Config, token: &str) -> Res<Memory> {
         },
         from.elapsed().as_millis()
     );
+    // One saved before these were skipped has them still.
+    for p in &processes {
+        if p.is_dir() {
+            std::fs::remove_dir_all(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        } else if p.exists() {
+            std::fs::remove_file(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        }
+    }
     let state = crate::trust::state_file();
     if !state.exists() {
         if let Some(d) = state.parent() {
@@ -299,12 +361,114 @@ pub fn remember(home: &Path, cfg: &Config, token: &str) -> Res<Memory> {
         let mut st: State =
             serde_json::from_slice(&b).map_err(|e| format!("{}: {e}", record.display()))?;
         for s in st.sessions.values_mut() {
-            s.state = "asleep".into();
+            lay_down(s);
         }
         crate::util::write_private(&record, &serde_json::to_vec_pretty(&st).unwrap())
             .map_err(|e| e.to_string())?;
     }
     Ok(memory)
+}
+
+/// A session as the last container's record has it, in a new one: asleep, and cut off if it ran.
+fn lay_down(s: &mut Session) {
+    s.cut |= s.state == "running";
+    s.state = "asleep".into();
+}
+
+const CUT_OFF: &str = "The machine you were working on stopped";
+
+/// What a woken session is told when its last container ended under it, and how, when githost said.
+/// Resumed without a word, Claude Code waits: nothing tells it that its turn was cut off.
+fn cut_off(how: Option<&str>) -> String {
+    format!(
+        "{CUT_OFF} while this session was running{}. You're on a new \
+         one, in the same conversation. Your home folder is as it was last saved, which may be a \
+         minute or so before the stop: your last changes may be missing, commands that were running \
+         are gone, and so are packages you installed outside your home folder, node_modules that \
+         were installed rather than committed, and build output such as target. \
+         What you had already pushed or posted did happen. Check where things stand before you \
+         repeat anything, then carry on. If you had finished, end your turn.",
+        how.map(|h| format!(" ({h})")).unwrap_or_default()
+    )
+}
+
+/// The end of a conversation file, its last record first.
+fn last_records(conversation: &Path) -> Vec<serde_json::Value> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut b = Vec::new();
+    let read = || -> std::io::Result<Vec<u8>> {
+        let mut f = std::fs::File::open(conversation)?;
+        let len = f.metadata()?.len();
+        f.seek(SeekFrom::Start(len.saturating_sub(256 << 10)))?;
+        f.read_to_end(&mut b)?;
+        Ok(b)
+    };
+    String::from_utf8_lossy(&read().unwrap_or_default())
+        .lines()
+        .rev()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect()
+}
+
+/// A record of something said, by either side, rather than one of Claude Code's own.
+fn is_said(v: &serde_json::Value) -> bool {
+    matches!(v["type"].as_str(), Some("assistant" | "user"))
+}
+
+/// What Claude Code said when the conversation's last turn ended in an error instead of an answer.
+/// Its process ends as after any turn, so without this the session looks asleep with its work done.
+fn failed_turn(conversation: &Path) -> Option<String> {
+    let last = last_records(conversation).into_iter().find(is_said)?;
+    if last["isApiErrorMessage"] != json!(true) {
+        return None;
+    }
+    let text = last["message"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or("an error");
+    Some(text.chars().take(200).collect())
+}
+
+/// Whether Claude has answered in the conversation since `at`, be it with an error.
+fn answered_since(conversation: &Path, at: i64) -> bool {
+    last_records(conversation)
+        .iter()
+        .find(|v| v["type"] == "assistant")
+        .and_then(|v| v["timestamp"].as_str())
+        // Unreadable, it counts as not answered: held at most BEGIN_SECS, where a lost word is never
+        // heard of again.
+        .and_then(crate::util::parse_time)
+        .is_some_and(|t| t >= at)
+}
+
+/// How many times Claude Code has asked Claude since anything was last said: more than a few, and
+/// its asks are failing (it logs each try, and why only once it gives up).
+fn unanswered(conversation: &Path) -> usize {
+    last_records(conversation)
+        .iter()
+        .take_while(|v| !is_said(v))
+        .filter(|v| v["type"] == "api-request")
+        .count()
+}
+
+/// Where a copy of a conversation goes past the one it copied: the end of the copy's last line holding
+/// a record of the original. Claude Code keeps each record's `uuid` when it writes a copy.
+fn after_copied(copy: &[u8], copied: &[u8]) -> u64 {
+    let id = |l: &[u8]| -> Option<String> {
+        serde_json::from_slice::<serde_json::Value>(l).ok()?["uuid"]
+            .as_str()
+            .map(String::from)
+    };
+    let known: std::collections::HashSet<String> =
+        copied.split(|&b| b == b'\n').filter_map(id).collect();
+    let mut at = 0;
+    let mut end = 0;
+    for l in copy.split_inclusive(|&b| b == b'\n') {
+        at += l.len();
+        if id(l.strip_suffix(b"\n").unwrap_or(l)).is_some_and(|u| known.contains(&u)) {
+            end = at;
+        }
+    }
+    end as u64
 }
 
 /// How long after its launch a session may take to be listed as alive.
@@ -354,6 +518,7 @@ impl Runner {
             git_http,
             last_report: Mutex::new(0),
             warnings: Mutex::default(),
+            untold: Mutex::default(),
             helper: Mutex::default(),
             mcp: Mutex::default(),
             unresumable: Mutex::default(),
@@ -381,26 +546,97 @@ impl Runner {
     }
 
     /// Save the agent's memory, in a container. Called before githost hears that a session sleeps or
-    /// a job is done, because from then on the container may be stopped.
-    fn save(&self) {
-        let Some(m) = &self.memory else { return };
+    /// a job is done, because from then on the container may be stopped. False: it isn't saved, and
+    /// what changed since the last save is only on this disk.
+    fn save(&self) -> bool {
+        let Some(m) = &self.memory else { return true };
         let from = std::time::Instant::now();
         match m.lock().unwrap().save() {
-            Ok(s) if s.sent == 0 => {}
-            Ok(s) => eprintln!(
-                "githostd: saved {} of {} files, {} bytes sent, {} ms",
-                s.changed,
-                s.files,
-                s.sent,
-                from.elapsed().as_millis()
-            ),
+            Ok(s) => {
+                if s.sent > 0 {
+                    eprintln!(
+                        "githostd: saved {} of {} files, {} bytes sent, {} ms",
+                        s.changed,
+                        s.files,
+                        s.sent,
+                        from.elapsed().as_millis()
+                    );
+                }
+                true
+            }
             // The next save takes everything this one didn't. The person sees it in the report.
             Err(e) => {
-                let w = format!("saving the agent's memory failed: {e}");
+                let w = format!("{UNSAVED}: {e}");
                 eprintln!("githostd: {w}");
-                self.warnings.lock().unwrap().push(w);
+                // Once a report, however many saves failed since the last one.
+                let mut warnings = self.warnings.lock().unwrap();
+                warnings.retain(|x| !x.starts_with(UNSAVED));
+                warnings.push(w);
+                false
             }
         }
+    }
+
+    /// Whether a session sleeps here that githost still takes for running. One woken or ended since
+    /// isn't owed: its job's answer says where it stands.
+    fn owes_word(&self) -> bool {
+        let untold = self.untold.lock().unwrap().clone();
+        self.sessions()
+            .iter()
+            .any(|s| s.state == "asleep" && untold.contains(&s.session))
+    }
+
+    /// Tell githost a session is asleep, if it hasn't heard: once its memory is saved, because from
+    /// then on its container may go, and its disk with it. What fails, the next tick does again.
+    /// Called with the agent's lock held.
+    fn tell_asleep(&self, session: &str) {
+        if !self.untold.lock().unwrap().contains(session) || !self.save() {
+            return;
+        }
+        let why = self.session(session).and_then(|s| {
+            let failed = self.transcript_path(&s).and_then(|p| failed_turn(&p));
+            match (failed, self.unheard(&s)) {
+                (Some(e), _) => Some(format!("its last turn failed: {e}")),
+                (None, Some(_)) => Some("it never answered what it was last told".into()),
+                (None, None) => None,
+            }
+        });
+        match self.api.state(session, "asleep", why.as_deref()) {
+            Ok(()) => {
+                self.untold.lock().unwrap().remove(session);
+            }
+            Err(e) => {
+                // It has no such session, and won't have: there's nobody to tell.
+                if e.contains("githost answered 404") {
+                    self.untold.lock().unwrap().remove(session);
+                }
+                record(
+                    &self.home,
+                    json!({ "warning": format!("telling githost {session} is asleep: {e}") }),
+                );
+            }
+        }
+    }
+
+    /// Save before the container ends, trying again while githost is away: this disk goes with it.
+    /// False when it gave up after `within`.
+    fn save_last(&self, within: Duration, between: Duration) -> bool {
+        let from = std::time::Instant::now();
+        while !self.save() {
+            if from.elapsed() >= within {
+                return false;
+            }
+            std::thread::sleep(between);
+        }
+        true
+    }
+
+    /// SIGTERM or SIGINT: stop, saving at once rather than when the jobs and the long poll are done.
+    /// Cloudflare's stop for inactivity kills the container about 5 s after its SIGTERM (measured
+    /// 2026-12-15; program projects/runner/notebooks/reliability.md).
+    pub fn stop_by_signal(&self) {
+        self.stopping.store(true, Ordering::Relaxed);
+        self.save();
     }
 
     /// The agent's lock (see `agents`).
@@ -630,16 +866,31 @@ impl Runner {
             settings["env"]["ANTHROPIC_BASE_URL"] = json!(format!("{}/claude", c.gateway));
             settings["env"]["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = json!("1");
             settings["env"]["DISABLE_AUTOUPDATER"] = json!("1");
-        }
-        let mcp = json!({
-            "mcpServers": {
-                "githost": {
-                    "type": "http",
-                    "url": self.mcp_url()?,
-                    "headersHelper": format!("{exe} token --socket {sock} --session {}", s.nonce)
+            // Claude Code's own ten tries last about three minutes, and then its turn ends where it
+            // was. An hour of them rides out githost, or Claude, being away.
+            settings["env"]["CLAUDE_CODE_MAX_RETRIES"] = json!("100");
+            // The image's browsers (browsers/browsers.ts), where it has them.
+            for k in [
+                "GITHOST_BROWSER",
+                "GITHOST_PLAYWRIGHT",
+                "GITHOST_PLAYWRIGHT_VERSION",
+            ] {
+                if let Some(v) = person(k) {
+                    settings["env"][k] = json!(v);
                 }
             }
-        });
+        }
+        let container = self.cfg.container.is_some();
+        let settings = crate::kit::settings(settings, &s.kit, container);
+        let mcp = crate::kit::mcp(
+            json!({
+                "type": "http",
+                "url": self.mcp_url()?,
+                "headersHelper": format!("{exe} token --socket {sock} --session {}", s.nonce)
+            }),
+            &s.kit,
+            container,
+        );
         let (sp, mp) = (dir.join("settings.json"), dir.join("mcp.json"));
         crate::util::write_private(&sp, &serde_json::to_vec_pretty(&settings).unwrap())
             .map_err(|e| e.to_string())?;
@@ -678,6 +929,19 @@ impl Runner {
 
     fn launch(&self, s: &Session, prompt: String) -> Res<Launch> {
         let (settings, mcp) = self.files(s)?;
+        // Trusting the agents' root covers a folder only while it isn't a git repository: one that
+        // has become a clone takes its trust from itself, and `claude` refuses it ("Workspace not
+        // trusted"), as a resume did on run.githost.ai. So each launch trusts the folder itself.
+        if let Err(e) = std::fs::create_dir_all(&s.workdir)
+            .map_err(|e| e.to_string())
+            .and_then(|()| s.workdir.canonicalize().map_err(|e| e.to_string()))
+            .and_then(|dir| crate::trust::trust(&crate::trust::state_file(), &dir))
+        {
+            record(
+                &self.home,
+                json!({ "warning": format!("trusting {}: {e}", s.workdir.display()) }),
+            );
+        }
         Ok(Launch {
             workdir: s.workdir.clone(),
             prompt,
@@ -687,6 +951,28 @@ impl Runner {
             mcp,
             env: self.base_env(),
         })
+    }
+
+    /// What a session was launched with and hasn't answered, as its conversation has it.
+    fn unheard<'a>(&self, s: &'a Session) -> Option<&'a Words> {
+        s.unheard.as_ref().filter(|w| {
+            !self
+                .transcript_path(s)
+                .is_some_and(|p| answered_since(&p, w.at))
+        })
+    }
+
+    /// Note what a session is about to be launched with (`Session::unheard`).
+    fn telling(&self, session: &str, text: String) -> String {
+        self.with_state(|st| {
+            if let Some(x) = st.sessions.get_mut(session) {
+                x.unheard = (!text.is_empty()).then(|| Words {
+                    at: now(),
+                    text: text.clone(),
+                });
+            }
+        });
+        text
     }
 
     fn prompt(&self, job: &Job) -> String {
@@ -874,14 +1160,19 @@ impl Runner {
             nonce: crate::util::hex(&crate::util::rand_bytes::<24>()),
             workdir: workdir.clone(),
             state: "running".into(),
+            cut: false,
+            unheard: None,
             started: now(),
             launched_at: Some(now()),
             woken: 0,
             transcript_offset: 0,
             transcripts: job.transcripts != Some(false),
             transcript_base: 0,
+            transcript_at_base: 0,
+            transcript_file: String::new(),
             files_of: None,
             plugin: self.budget_plugin().is_ok(),
+            kit: job.kit.clone().unwrap_or_default(),
         };
         // The session is the runner's from here, so the helpers answer for it while it clones.
         // Capacity is checked again as the slot is taken: other agents' starts run alongside.
@@ -896,7 +1187,7 @@ impl Runner {
         let r = (|| {
             self.token_for(&session)?;
             self.clone_repos(&s, &job.repos)?;
-            let l = self.launch(&s, self.prompt(job))?;
+            let l = self.launch(&s, self.telling(&session, self.prompt(job)))?;
             self.claude.start(&l)
         })();
         match r {
@@ -1031,20 +1322,33 @@ impl Runner {
             nonce: crate::util::hex(&crate::util::rand_bytes::<24>()),
             workdir: workdir.clone(),
             state: "running".into(),
+            cut: false,
+            unheard: None,
             started: now(),
             launched_at: Some(now()),
             woken: 0,
             transcript_offset: 0,
             transcripts: job.transcripts != Some(false),
             transcript_base: 0,
+            transcript_at_base: 0,
+            transcript_file: String::new(),
             files_of: files_of.or(job.resumes.clone()),
             plugin,
+            kit: job.kit.clone().unwrap_or_default(),
         };
         let Some(old) = self.transcript_path(&s) else {
             return fresh(format!("no conversation {native_id} in its folder"));
         };
+        // A copy that never took a turn: its conversation is the one it copied.
+        if let Some(stem) = old.file_stem().and_then(|x| x.to_str())
+            && stem != s.native.session_id
+        {
+            s.native.session_id = stem.to_string();
+        }
         let old_len = std::fs::metadata(&old).map(|m| m.len()).unwrap_or(0);
         s.transcript_base = old_len;
+        // If Claude Code goes on in a copy, githost's transcript begins after what it copied.
+        s.transcript_file = s.native.session_id.clone();
         let capacity = self.cfg.capacity;
         self.with_state(|st| {
             if running_in(st) >= capacity {
@@ -1056,13 +1360,17 @@ impl Runner {
         let r = (|| {
             self.token_for(&session)?;
             self.clone_repos(&s, &job.repos)?;
-            let l = self.launch(&s, self.prompt(job))?;
+            let l = self.launch(&s, self.telling(&session, self.prompt(job)))?;
             self.claude.wake(&s.native, &l)
         })();
         match r {
             Ok(native) => {
                 self.with_state(|st| {
                     st.ended.remove(&job.agent.login);
+                    if native.session_id != s.native.session_id {
+                        st.copied_from
+                            .insert(native.session_id.clone(), s.native.session_id.clone());
+                    }
                     if let Some(x) = st.sessions.get_mut(&session) {
                         x.native = native.clone();
                     }
@@ -1132,10 +1440,33 @@ impl Runner {
         self.at_capacity()?;
         self.check_disk()?;
         self.token_for(&session)?;
-        let l = self.launch(&s, String::new())?;
+        let mut told = String::new();
+        if s.cut || job.cut.is_some() {
+            told = cut_off(job.cut.as_deref());
+        }
+        match self.unheard(&s).filter(|w| !w.text.starts_with(CUT_OFF)) {
+            Some(w) => {
+                self.telling(&session, w.text.clone());
+                told += &format!(
+                    "\n\nThe conversation as saved has no answer from you to this, so here it is again. \
+                     You may have begun on it:\n{}",
+                    w.text
+                );
+            }
+            None => {
+                self.telling(&session, told.clone());
+            }
+        }
+        let l = self.launch(&s, told.trim_start().to_string())?;
         let native = self.claude.wake(&s.native, &l)?;
+        self.untold.lock().unwrap().remove(&session);
         self.with_state(|st| {
+            if native.session_id != s.native.session_id {
+                st.copied_from
+                    .insert(native.session_id.clone(), s.native.session_id.clone());
+            }
             if let Some(x) = st.sessions.get_mut(&session) {
+                x.cut = false;
                 x.native = native.clone();
                 x.state = "running".into();
                 x.launched_at = Some(now());
@@ -1372,11 +1703,24 @@ impl Runner {
                         || (!s.native.id.is_empty() && r.id.as_deref() == Some(&s.native.id))
                 });
                 let mut alive = row.map(|r| r.alive()).unwrap_or(false);
+                // Claude Code can show idle for a while before its first turn begins, longer on a
+                // busy machine. Stopped then, what it was told would be lost, its job answered ok.
+                let unheard = self.unheard(&s);
+                if s.unheard.is_some() && unheard.is_none() {
+                    self.with_state(|st| {
+                        if let Some(x) = st.sessions.get_mut(&s.session) {
+                            x.unheard = None;
+                        }
+                    });
+                }
+                let unheard_at = unheard.map(|w| w.at);
+                let beginning = unheard_at.is_some_and(|at| now() - at < BEGIN_SECS);
                 // Idle, as Row::may_sleep says. Claude Code would keep the finished process for an
                 // hour; stop it, keeping the conversation, and it's asleep.
                 if s.state == "running"
                     && alive
                     && self.cfg.idle_sleep_secs > 0
+                    && !beginning
                     && row
                         .map(|r| r.may_sleep(self.quiet_for(&s), self.cfg.idle_sleep_secs as i64))
                         .unwrap_or(false)
@@ -1391,24 +1735,31 @@ impl Runner {
                 }
                 // One launched since the list was made isn't in it, and a new one takes a moment to
                 // be: called asleep, its container would end under it.
-                let launching = s.launched_at.is_some_and(|at| at + LAUNCH_SECS > listed_at);
+                let launching = s.launched_at.is_some_and(|at| at + LAUNCH_SECS > listed_at)
+                    || unheard_at.is_some_and(|at| at + BEGIN_LISTED_SECS > listed_at);
                 if s.state == "running" && !alive && !launching {
                     let swept = sweep::sweep(&s.nonce, &s.workdir, &[], Duration::from_secs(5));
                     self.upload_transcript(&s, false);
+                    // Before its state changes: the container ends when nothing runs and githost
+                    // has been told so.
+                    self.untold.lock().unwrap().insert(s.session.clone());
                     self.with_state(|st| {
                         if let Some(x) = st.sessions.get_mut(&s.session) {
                             x.state = "asleep".into();
                         }
                     });
-                    self.save();
-                    let _ = self.api.state(&s.session, "asleep", None);
+                    self.tell_asleep(&s.session);
                     record(
                         &self.home,
                         json!({ "session": s.session, "agent": s.agent.login, "state": "asleep", "swept": swept }),
                     );
                     continue;
                 }
+                if s.state == "asleep" && !alive {
+                    self.tell_asleep(&s.session);
+                }
                 if s.state == "asleep" && alive {
+                    self.untold.lock().unwrap().remove(&s.session);
                     self.with_state(|st| {
                         if let Some(x) = st.sessions.get_mut(&s.session) {
                             x.state = "running".into();
@@ -1516,7 +1867,14 @@ impl Runner {
 
     pub fn report(&self) {
         *self.last_report.lock().unwrap() = now();
-        let mut sessions: Vec<serde_json::Value> = self.sessions().iter().map(|s| json!({ "session": s.session, "agent": s.agent.login, "native_id": s.native.session_id, "state": s.state })).collect();
+        let untold = self.untold.lock().unwrap().clone();
+        // One whose sleep githost hasn't heard of isn't said to be asleep here either: it may not be
+        // saved yet.
+        let state = |s: &Session| match untold.contains(&s.session) {
+            true => "running".to_string(),
+            false => s.state.clone(),
+        };
+        let mut sessions: Vec<serde_json::Value> = self.sessions().iter().map(|s| json!({ "session": s.session, "agent": s.agent.login, "native_id": s.native.session_id, "state": state(s) })).collect();
         let gone: Vec<serde_json::Value> = std::mem::take(&mut *self.unresumable.lock().unwrap());
         sessions.extend(gone.iter().cloned());
         let mut folders: Vec<serde_json::Value> = self
@@ -1537,7 +1895,18 @@ impl Runner {
                 |(l, f)| json!({ "agent": l, "bytes": disk::size(&f.workdir), "ended": true }),
             ),
         );
-        let warnings: Vec<String> = std::mem::take(&mut *self.warnings.lock().unwrap());
+        let mut warnings: Vec<String> = std::mem::take(&mut *self.warnings.lock().unwrap());
+        for s in self.sessions().iter().filter(|s| s.state == "running") {
+            let tries = self.transcript_path(s).map_or(0, |p| unanswered(&p));
+            if tries >= UNANSWERED {
+                warnings.push(format!(
+                    "{} is waiting for Claude, which hasn't answered {tries} tries: it may be \
+                     unreachable, over its limit or refusing the key. Claude Code goes on trying \
+                     for about an hour.",
+                    s.agent.login
+                ));
+            }
+        }
         let body = json!({ "sessions": sessions, "folders": folders, "disk_free": disk::free(&self.root()), "capacity": self.cfg.capacity, "warnings": warnings, "budgets": self.budget_plugin().is_ok() });
         match self.api.report(&body) {
             Ok(a) => {
@@ -1594,9 +1963,21 @@ impl Runner {
                 PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".claude")
             });
         let projects = base.join("projects");
-        let file = format!("{}.jsonl", s.native.session_id);
-        let cwd: String = s
-            .workdir
+        let copied = self.with_state(|st| st.copied_from.clone());
+        // The copy's own file once it has one; until then, what it copied (a few copies deep, at most).
+        let mut id = s.native.session_id.clone();
+        for _ in 0..8 {
+            if let Some(p) = Self::conversation_file(&projects, &id, &s.workdir) {
+                return Some(p);
+            }
+            id = copied.get(&id)?.clone();
+        }
+        None
+    }
+
+    fn conversation_file(projects: &Path, id: &str, workdir: &Path) -> Option<PathBuf> {
+        let file = format!("{id}.jsonl");
+        let cwd: String = workdir
             .display()
             .to_string()
             .chars()
@@ -1607,7 +1988,7 @@ impl Runner {
             return Some(p);
         }
         // Long folder names are truncated and hashed by Claude Code: look for the file instead.
-        std::fs::read_dir(&projects)
+        std::fs::read_dir(projects)
             .ok()?
             .flatten()
             .map(|d| d.path().join(&file))
@@ -1672,8 +2053,28 @@ impl Runner {
         let Ok(whole) = std::fs::read(&path) else {
             return;
         };
-        let data = &whole[(s.transcript_base as usize).min(whole.len())..];
-        let mut off = s.transcript_offset.min(data.len() as u64);
+        let file = path
+            .file_stem()
+            .and_then(|x| x.to_str())
+            .unwrap_or_default()
+            .to_string();
+        let (mut base, mut at_base) = (s.transcript_base, s.transcript_at_base);
+        // Claude Code went on in a copy, which writes the whole conversation again under its own id:
+        // githost has the copied part already, so what's new begins after it.
+        if !s.transcript_file.is_empty() && s.transcript_file != file {
+            let copied = path
+                .parent()
+                .map(|d| d.join(format!("{}.jsonl", s.transcript_file)))
+                .and_then(|p| std::fs::read(p).ok())
+                .unwrap_or_default();
+            base = after_copied(&whole, &copied);
+            at_base = s.transcript_offset;
+        }
+        let data = &whole[(base as usize).min(whole.len())..];
+        let mut off = s
+            .transcript_offset
+            .saturating_sub(at_base)
+            .min(data.len() as u64);
         // Bounded: a piece per 4 MiB, plus a few offset corrections from githost.
         for _ in 0..(data.len() >> 22) + 4 {
             let end = (off as usize + (4 << 20)).min(data.len());
@@ -1683,11 +2084,17 @@ impl Runner {
             }
             match self
                 .api
-                .transcript(&s.session, off, &data[off as usize..end], fin)
+                .transcript(&s.session, at_base + off, &data[off as usize..end], fin)
             {
                 Ok(()) if fin => break,
                 Ok(()) => off = end as u64,
-                Err(Ok(have)) if have <= data.len() as u64 && have != off => off = have,
+                Err(Ok(have))
+                    if have >= at_base
+                        && have - at_base <= data.len() as u64
+                        && have - at_base != off =>
+                {
+                    off = have - at_base
+                }
                 Err(Err(m)) if m.contains("answered 413") => {
                     // Over githost's caps: it takes no more of this transcript. Say so once.
                     self.transcript_refused
@@ -1705,7 +2112,10 @@ impl Runner {
         }
         self.with_state(|st| {
             if let Some(x) = st.sessions.get_mut(&s.session) {
-                x.transcript_offset = off;
+                x.transcript_offset = at_base + off;
+                x.transcript_base = base;
+                x.transcript_at_base = at_base;
+                x.transcript_file = file;
             }
         });
     }
@@ -1773,14 +2183,19 @@ impl Runner {
                 } else {
                     "asleep".into()
                 },
+                cut: false,
+                unheard: None,
                 started: now(),
                 launched_at: None,
                 woken: 0,
                 transcript_offset: 0,
                 transcripts: true,
                 transcript_base: 0,
+                transcript_at_base: 0,
+                transcript_file: String::new(),
                 files_of: None,
                 plugin: false,
+                kit: crate::kit::Kit::default(),
             };
             if row.is_none() && self.transcript_path(&s).is_none() {
                 self.unresumable(
@@ -1891,6 +2306,7 @@ impl Runner {
                     // Nothing to do, and nothing came while it waited: the container can go.
                     if self.cfg.container.is_some()
                         && self.running() == 0
+                        && !self.owes_word()
                         && jobs.iter().all(|j| j.is_finished())
                     {
                         break;
@@ -1916,7 +2332,7 @@ impl Runner {
         if let Some(saver) = saver {
             let _ = saver.join();
         }
-        self.save();
+        let saved = self.save_last(LAST_SAVE, Duration::from_secs(5));
         if !crate::helper::is_tcp(&self.helper_addr()) {
             let _ = std::fs::remove_file(self.helper_addr());
         }
@@ -1924,13 +2340,165 @@ impl Runner {
             &self.home,
             json!({ "stopped": if idle { "idle" } else { "signal" }, "sessions_left_running": self.running() }),
         );
+        if !saved {
+            return Err("the agent's memory couldn't be saved before its container ended".into());
+        }
         Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{mcp_allowed, next_ended_at};
+    use super::*;
+
+    /// githost's storage, away for the first `away` writes.
+    struct Away {
+        away: Arc<Mutex<usize>>,
+        manifests: Arc<Mutex<usize>>,
+    }
+
+    impl crate::memory::Store for Away {
+        fn get(&self, _: &str) -> Res<Option<Vec<u8>>> {
+            Ok(None)
+        }
+        fn put(&self, name: &str, _: &[u8]) -> Res<()> {
+            let mut away = self.away.lock().unwrap();
+            if *away > 0 {
+                *away -= 1;
+                return Err("answered 503".into());
+            }
+            if name == "manifest" {
+                *self.manifests.lock().unwrap() += 1;
+            }
+            Ok(())
+        }
+        fn delete(&self, _: &str) -> Res<()> {
+            Ok(())
+        }
+    }
+
+    fn with_storage_away(name: &str, away: usize) -> (Arc<Runner>, Arc<Mutex<usize>>) {
+        let root = std::env::temp_dir().join(format!("githostd-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("work.txt"), "half").unwrap();
+        let manifests = Arc::new(Mutex::new(0));
+        let store = Away {
+            away: Arc::new(Mutex::new(away)),
+            manifests: manifests.clone(),
+        };
+        let memory = Memory::new(&root, vec![], Box::new(store));
+        let r = Runner::new(root.join("home"), Config::default(), "t", Some(memory));
+        (r, manifests)
+    }
+
+    #[test]
+    fn the_last_save_waits_for_githost_to_come_back() {
+        let (r, manifests) = with_storage_away("last-save", 3);
+        assert!(r.save_last(Duration::from_secs(60), Duration::from_millis(1)));
+        assert_eq!(*manifests.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn a_last_save_that_never_lands_is_a_failure_not_an_ordinary_end() {
+        let (r, manifests) = with_storage_away("never-saved", usize::MAX);
+        assert!(!r.save_last(Duration::from_millis(20), Duration::from_millis(1)));
+        assert_eq!(*manifests.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn a_copy_goes_on_after_the_records_it_copied() {
+        // As Claude Code 2.1.348 writes a copy: its own bookkeeping first, the original's records with
+        // their uuids, then what the copy said.
+        let original = [
+            r#"{"type":"mode"}"#,
+            r#"{"type":"user","uuid":"u1"}"#,
+            r#"{"type":"assistant","uuid":"a1"}"#,
+            r#"{"type":"api-request-blob"}"#,
+        ]
+        .join("\n")
+            + "\n";
+        let head = [
+            r#"{"type":"custom-title"}"#,
+            r#"{"type":"user","uuid":"u1","sessionId":"copy"}"#,
+            r#"{"type":"assistant","uuid":"a1","sessionId":"copy"}"#,
+        ]
+        .join("\n")
+            + "\n";
+        let new = r#"{"type":"user","uuid":"u2"}"#.to_string() + "\n";
+        let copy = head.clone() + &new;
+        assert_eq!(
+            after_copied(copy.as_bytes(), original.as_bytes()),
+            head.len() as u64
+        );
+        // Nothing in common: the copy is all new.
+        assert_eq!(after_copied(new.as_bytes(), original.as_bytes()), 0);
+    }
+
+    #[test]
+    fn a_turn_that_failed_or_waits_is_told_from_one_that_answered() {
+        let p = std::env::temp_dir().join(format!("githostd-turn-{}.jsonl", std::process::id()));
+        let said = r#"{"type":"user","message":{"content":"go"}}"#;
+        // As Claude Code 2.1.348 writes it.
+        let failed = r#"{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"API Error: 400 away"}]},"isApiErrorMessage":true,"apiErrorStatus":400}"#;
+        let after = r#"{"type":"system","subtype":"turn_duration"}"#;
+        let answered =
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]}}"#;
+        std::fs::write(&p, [said, failed, after].join("\n")).unwrap();
+        assert_eq!(failed_turn(&p).as_deref(), Some("API Error: 400 away"));
+        // It went on afterwards.
+        std::fs::write(&p, [said, failed, said, answered, after].join("\n")).unwrap();
+        assert_eq!(failed_turn(&p), None);
+        assert_eq!(failed_turn(Path::new("/nowhere")), None);
+        // Answered before it was told, and after.
+        let at = |t: &str| format!(r#"{{"type":"assistant","timestamp":"{t}","message":{{}}}}"#);
+        std::fs::write(&p, at("2026-12-16T01:08:42.886Z")).unwrap();
+        let told = 1_797_383_322; // 01:08:42
+        assert!(answered_since(&p, told));
+        assert!(!answered_since(&p, told + 1));
+        // Asking, and asking again.
+        let ask = r#"{"type":"api-request","params":{}}"#;
+        std::fs::write(&p, [ask, answered, said, ask, after, ask, ask].join("\n")).unwrap();
+        assert_eq!(unanswered(&p), 3);
+        assert_eq!(unanswered(Path::new("/nowhere")), 0);
+    }
+
+    #[test]
+    fn saves_that_keep_failing_are_one_warning() {
+        let (r, _) = with_storage_away("warnings", usize::MAX);
+        for _ in 0..5 {
+            assert!(!r.save());
+        }
+        assert_eq!(r.warnings.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_signal_saves_at_once() {
+        let (r, manifests) = with_storage_away("signal", 0);
+        r.stop_by_signal();
+        assert_eq!(*manifests.lock().unwrap(), 1);
+        assert!(r.stopping.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn only_a_session_that_was_running_was_cut_off_and_stays_so_until_its_told() {
+        let session = |state: &str| -> Session {
+            serde_json::from_value(json!({
+                "session": "s1", "agent": { "login": "a1", "name": "a1", "email": "a1@x.example" },
+                "native": { "id": "", "session_id": "n1" }, "nonce": "n", "workdir": "/w",
+                "state": state, "started": 0
+            }))
+            .unwrap()
+        };
+        let mut ran = session("running");
+        lay_down(&mut ran);
+        assert!(ran.cut && ran.state == "asleep");
+        // Another container died before it could be woken.
+        lay_down(&mut ran);
+        assert!(ran.cut);
+        let mut slept = session("asleep");
+        lay_down(&mut slept);
+        assert!(!slept.cut);
+    }
 
     #[test]
     fn a_sessions_token_goes_to_mcp_only_over_https_unless_githost_is_local() {

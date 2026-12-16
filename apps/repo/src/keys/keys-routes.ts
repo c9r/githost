@@ -7,6 +7,49 @@ const MANAGE = service(["repo"], "keys");
 const KEYS_ROUTES: readonly Route[] = [
   {
     aspect: "keys",
+    method: "POST",
+    path: "/asks",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary:
+      "The agent the claim is for asks for a key: Keys.AskBody and whose the repository is. 201 Keys.Ask; asked again, it replaces the last. 409 has-it, 422 asks-full.",
+  },
+  {
+    aspect: "keys",
+    method: "GET",
+    path: "/asks",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary: "What agents have asked for, oldest first: Keys.AsksAnswer.",
+  },
+  {
+    aspect: "keys",
+    method: "PUT",
+    path: "/asks/:id(\\d+)",
+    accepts: [MANAGE],
+    subrequests: 2,
+    summary:
+      "Answer an ask (Keys.AnswerBody): the key saved, with value, and the agent given it in one write, or the one saved already given. The payer's Tenant (1) and the agent's home (1). Keys.View.",
+  },
+  {
+    aspect: "keys",
+    method: "DELETE",
+    path: "/asks/:id(\\d+)",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary: "Decline an ask. 204.",
+  },
+  {
+    aspect: "keys",
+    method: "GET",
+    path: "/keys/:number(\\d+)/uses",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary:
+      "The record of use, latest first, a page of Keys.USED_PAGE (?after= from the last page): Keys.UsedAnswer.",
+  },
+  {
+    aspect: "keys",
     method: "PUT",
     path: "/owner",
     accepts: [MANAGE],
@@ -67,6 +110,24 @@ const KEYS_ROUTES: readonly Route[] = [
   {
     aspect: "keys",
     method: "PUT",
+    path: "/keys/:number(\\d+)/workflows",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary:
+      "Let the repository's workflows use the key: a trusted plan's CI job, from its next start. Keys.WorkflowsBody; Keys.View.",
+  },
+  {
+    aspect: "keys",
+    method: "DELETE",
+    path: "/keys/:number(\\d+)/workflows",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary:
+      "Take it away from workflows: a running job's next use fails, and no job starts with it. 204; 404 when it wasn't given.",
+  },
+  {
+    aspect: "keys",
+    method: "PUT",
     path: "/keys/:number(\\d+)/users/:agentId(\\d+)",
     accepts: [MANAGE],
     subrequests: 3,
@@ -116,7 +177,7 @@ const KEYS_ROUTES: readonly Route[] = [
     accepts: [MANAGE],
     subrequests: 0,
     summary:
-      "As Repo's ci/pump starts a trusted plan's job: Keys.JobBody. Keys.JobAnswer: the saved keys its workflow names, less any a workflow secret of that name shadows (named in `shadowed`), at most 32. The job may use them until endsAt or DELETE. Repeating it is the same.",
+      "As Repo's ci/pump starts a trusted plan's job: Keys.JobBody. Keys.JobAnswer: the keys given to workflows that its workflow names, less any a workflow secret of that name shadows (named in `shadowed`), at most 32. The job may use them until endsAt or DELETE. Repeating it is the same.",
   },
   {
     aspect: "keys",
@@ -131,6 +192,40 @@ const KEYS_ROUTES: readonly Route[] = [
 
 /** Repo's own, for people: `can()` (at most 1), then the keys object (1). */
 const REPO_KEYS_ROUTES: readonly Route[] = [
+  {
+    aspect: "keys",
+    method: "POST",
+    path: "/keys/asks",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "An agent with a role here asks for a key it lacks: {name, where, why}. 201 Keys.Ask. People see it on the keys page.",
+  },
+  {
+    aspect: "keys",
+    method: "GET",
+    path: "/keys/asks",
+    accepts: [principal],
+    subrequests: 2,
+    summary: "What agents have asked for (secrets:write): Keys.AsksAnswer.",
+  },
+  {
+    aspect: "keys",
+    method: "PUT",
+    path: "/keys/asks/:id(\\d+)",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "Answer an ask (secrets:write, a person who chose to): {value?, where?, until?}. Keys.View.",
+  },
+  {
+    aspect: "keys",
+    method: "DELETE",
+    path: "/keys/asks/:id(\\d+)",
+    accepts: [principal],
+    subrequests: 2,
+    summary: "Decline an ask (secrets:write). 204.",
+  },
   {
     aspect: "keys",
     method: "GET",
@@ -176,6 +271,24 @@ const REPO_KEYS_ROUTES: readonly Route[] = [
   {
     aspect: "keys",
     method: "PUT",
+    path: "/keys/:number(\\d+)/workflows",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "Let the repository's workflows use a key (secrets:write, a person who chose to): {until?}. Keys.View.",
+  },
+  {
+    aspect: "keys",
+    method: "DELETE",
+    path: "/keys/:number(\\d+)/workflows",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "Take a key away from the repository's workflows (secrets:write). 204.",
+  },
+  {
+    aspect: "keys",
+    method: "PUT",
     path: "/keys/:number(\\d+)/users/:agentId(\\d+)",
     accepts: [principal],
     subrequests: 2,
@@ -189,6 +302,85 @@ const REPO_KEYS_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 2,
     summary: "Take an agent's use of a key away (secrets:write). 204.",
+  },
+  {
+    aspect: "keys",
+    method: "GET",
+    path: "/keys/:number(\\d+)/uses",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "Who used a key and when (secrets:write): Keys.UsedAnswer, latest first; ?after= for the next page.",
+  },
+  {
+    aspect: "keys",
+    method: "GET",
+    path: "/keys/named/:name/uses",
+    accepts: [principal],
+    subrequests: 3,
+    summary:
+      "Who used a key and when, by its name (secrets:write): Keys.UsedAnswer.",
+  },
+  {
+    aspect: "keys",
+    method: "GET",
+    path: "/keys/named/:name",
+    accepts: [principal],
+    subrequests: 3,
+    summary: "One key by its name (secrets:write): Keys.View.",
+  },
+  {
+    aspect: "keys",
+    method: "PUT",
+    path: "/keys/named/:name",
+    accepts: [principal],
+    subrequests: 3,
+    summary:
+      "Save a key by its name, or change the one of that name (secrets:write, a person who chose to: keys-http.ts): {value, or encrypted_value and key_id sealed to the repository's public key; where (a new key's place, or another); about?}. 201 Keys.View when new, else 200. A value that doesn't open is 422, and never kept.",
+  },
+  {
+    aspect: "keys",
+    method: "DELETE",
+    path: "/keys/named/:name",
+    accepts: [principal],
+    subrequests: 3,
+    summary: "Remove a key by its name (secrets:write). 204.",
+  },
+  {
+    aspect: "keys",
+    method: "PUT",
+    path: "/keys/named/:name/workflows",
+    accepts: [principal],
+    subrequests: 3,
+    summary:
+      "Let the repository's workflows use a key, by its name (secrets:write, a person who chose to): {until?}. Keys.View.",
+  },
+  {
+    aspect: "keys",
+    method: "DELETE",
+    path: "/keys/named/:name/workflows",
+    accepts: [principal],
+    subrequests: 3,
+    summary:
+      "Take a key away from the repository's workflows, by its name (secrets:write). 204.",
+  },
+  {
+    aspect: "keys",
+    method: "PUT",
+    path: "/keys/named/:name/users/:agentId(\\d+)",
+    accepts: [principal],
+    subrequests: 3,
+    summary:
+      "Let an agent use a key, by its name (secrets:write, a person who chose to): {ownerId, until?}. Keys.View.",
+  },
+  {
+    aspect: "keys",
+    method: "DELETE",
+    path: "/keys/named/:name/users/:agentId(\\d+)",
+    accepts: [principal],
+    subrequests: 3,
+    summary:
+      "Take an agent's use of a key away, by its name (secrets:write). 204.",
   },
 ];
 

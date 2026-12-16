@@ -4,7 +4,9 @@
   "type": "module",
   "exports": {
     "./contract": "./src/engine.ts",
-    "./client": "./src/engine-client.ts"
+    "./client": "./src/engine-client.ts",
+    "./plan": "./src/plan.ts",
+    "./plan-client": "./src/plan-client.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p test",

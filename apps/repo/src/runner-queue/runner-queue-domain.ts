@@ -37,6 +37,9 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import { isService, matchRoute, requireAccepted } from "../route-guard.ts";
 import { readObject } from "../tenant/tenant-parse.ts";
 import * as BootActor from "./boot/boot-actor.ts";
+import * as Minutes from "./boot/minutes.ts";
+import * as CutOps from "./boot/cut-ops.ts";
+import * as ForgetActor from "./boot/forget-actor.ts";
 import * as BootSql from "./boot/boot-sql.ts";
 import * as JobsOps from "./jobs/jobs-ops.ts";
 import * as JobsSql from "./jobs/jobs-sql.ts";
@@ -62,7 +65,10 @@ const MIGRATIONS: readonly Migration[] = [
 ];
 
 /** The Domain's messages: the outbox's send, and a `container` runner's boot. */
-type RunnerQueueMessage = OutboxActor.Message | BootActor.Message;
+type RunnerQueueMessage =
+  | OutboxActor.Message
+  | BootActor.Message
+  | ForgetActor.Message;
 
 async function receive(
   access: Queue.ReceiveAccess<Ctx.Context>,
@@ -73,6 +79,8 @@ async function receive(
       return OutboxActor.receive(access, message);
     case "boot/ask":
       return BootActor.receive(access, message);
+    case "boot/forget":
+      return ForgetActor.receive(access, message);
     default:
       throw new Error(
         "Unknown actor-queue message: " + JSON.stringify(message),
@@ -83,6 +91,7 @@ async function receive(
 const POLICIES: Queue.Policies<RunnerQueueMessage> = {
   ...OutboxActor.policies,
   ...BootActor.policies,
+  ...ForgetActor.policies,
 };
 
 const json = (body: unknown, status = 200): Response =>
@@ -250,10 +259,10 @@ class RunnerQueueDomain extends DurableObject<Env> {
         return json(answer);
       }
       case "PUT /sessions/:sessionId/state": {
-        const state = Parse.parseState(await readObject(request));
+        const body = Parse.parseState(await readObject(request));
         const sessionId = params.sessionId ?? "";
         const out = storage.transactionSync(() =>
-          SessionsOps.sessionState(context, sessionId, state, now),
+          SessionsOps.sessionState(context, sessionId, body, now),
         );
         if (!out.found) return notFound();
         if (out.moved !== undefined) this.ready(context);
@@ -272,7 +281,48 @@ class RunnerQueueDomain extends DurableObject<Env> {
           SessionsOps.reconcile(context, report, now),
         );
         if (out.moved.length > 0) this.ready(context);
+        if (context.entity.kind === "container")
+          await BootActor.renewPlace(context, now);
         return json(out.answer);
+      }
+      case "POST /ran": {
+        const ran = Parse.parseRan(
+          Reflect.get(await readObject(request), "ran"),
+        );
+        if (context.entity.agentId !== null)
+          await context.ports.chargeMinutes(
+            context.entity.ownerId,
+            Minutes.minutesCharge(context.entity.runnerId, ran, false),
+          );
+        return noContent();
+      }
+      case "POST /ended": {
+        const { cut, ran } = Parse.parseEnded(await readObject(request));
+        // Its minutes first: a charge that fails answers an error, and the engine tells it again,
+        // charged once by its key, before anything here moves.
+        if (ran !== undefined && context.entity.agentId !== null)
+          await context.ports.chargeMinutes(
+            context.entity.ownerId,
+            Minutes.minutesCharge(context.entity.runnerId, ran, true),
+          );
+        const moved = storage.transactionSync(() => [
+          // Before the reconcile, which would put them to sleep as if they'd finished.
+          ...(cut === undefined ? [] : CutOps.cutOff(context, cut, now)),
+          // A container's githostd always has the plugin: what it last said stands.
+          ...SessionsOps.reconcile(
+            context,
+            {
+              sessions: [],
+              folders: [],
+              budgets: context.entity.budgets ?? true,
+            },
+            now,
+          ).moved,
+        ]);
+        if (moved.length > 0) this.ready(context);
+        if (context.entity.kind === "container")
+          await BootActor.givePlaceBack(context);
+        return noContent();
       }
       default:
         return notFound();

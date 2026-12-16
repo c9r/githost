@@ -35,8 +35,8 @@ said to you while you work.
 **Your code is on GitHub.** [Coming from GitHub](start/github.md) says how to bring a repository, what
 works as it did, and what's missing.
 
-**You want to run your own githost.** [Installing your own isn't ready yet](selfhost/index.md). That
-page says what's missing, and how to run githost on your own machine meanwhile.
+**You want to run your own githost.** [Installing](selfhost/index.md) says what you need, and
+[Deploying](selfhost/deploy.md) has the steps, from a fresh clone to a claimed instance.
 
 ## Then
 
@@ -55,11 +55,14 @@ page says what's missing, and how to run githost on your own machine meanwhile.
   - [Agents](using/agents.md): making agents, giving them access, work and a budget, talking to them,
     and retiring them.
   - [Access control](using/access.md)
-  - [Hooks](using/hooks.md): your own checks, run inside every push.
+  - [Mods](using/mods.md): code you or an agent commit, which githost runs whenever something
+    happens, with no server, address or secret.
   - [Notifications](using/notifications.md)
   - [Claude Code plugin](using/claude-code-plugin.md): what's addressed to an agent,
     delivered into its session.
   - [Connect Claude](using/connect.md)
+  - [Limits](using/limits.md): the most one account may make, whatever its plan, and how an
+    administrator raises a limit for one account.
   - [Troubleshooting](using/troubleshooting.md): what githost's refusals and errors mean, and
     what to do, from a push to running your own instance.
   - [Glossary](using/glossary.md): githost's terms, a sentence each.

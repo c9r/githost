@@ -451,7 +451,7 @@ export function userSettingsNav(
     },
     {
       key: "runners",
-      label: "Runners",
+      label: "Where agents run",
       icon: "device-desktop",
       href: settingsPath("runners"),
       enabled: true,
@@ -508,7 +508,7 @@ export function repoSettingsNav(
       label: "Branches",
       icon: "git-branch",
       href: repoSettingsPath(repo, "branches"),
-      enabled: settings,
+      enabled: detail === undefined || viewerCan(detail, "rules:admin"),
     },
     {
       key: "actions",

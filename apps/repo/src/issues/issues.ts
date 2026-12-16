@@ -315,6 +315,12 @@ type IssueEventData =
     }
   | { readonly event: "reopened" }
   | {
+      /** Moved on the repository's board, GitHub's project card event: from a column (null: none the board had) to another. */
+      readonly event: "moved_columns_in_project";
+      readonly column: string;
+      readonly from: string | null;
+    }
+  | {
       readonly event: "labeled" | "unlabeled";
       readonly label: { readonly name: string; readonly color: string };
     }

@@ -32,7 +32,6 @@ async function readTranscripts(
   ).json<Record_.Transcripts>();
 }
 
-/** `GET /record/guide`: a role's guide (auth's, on the starter's seal). */
 async function readGuide(
   access: CollabAccess,
   repoId: number,
@@ -129,6 +128,9 @@ async function readBoard(
     readonly due?: string | undefined;
     /** A view's written query (@githost/lib/view-query). */
     readonly q?: string | undefined;
+    /** One column's cards (a state; "" those with none) from `offset`, a page of them. */
+    readonly column?: string | undefined;
+    readonly offset?: number | undefined;
   } = {},
 ): Promise<Record_.Board> {
   return (
@@ -141,6 +143,8 @@ async function readBoard(
           project: filter.project ?? null,
           due: filter.due ?? null,
           q: filter.q ?? null,
+          column: filter.column ?? null,
+          offset: filter.offset === undefined ? null : String(filter.offset),
         }),
     )
   ).json<Record_.Board>();

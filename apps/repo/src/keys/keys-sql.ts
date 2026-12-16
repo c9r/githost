@@ -8,6 +8,10 @@ import migration0002 from "../../migrations/keys/0002-shape.sql";
 import migration0003 from "../../migrations/keys/0003-audit.sql";
 import migration0004 from "../../migrations/keys/0004-jobs.sql";
 import migration0005 from "../../migrations/keys/0005-audit-send.sql";
+import migration0006 from "../../migrations/keys/0006-used.sql";
+import migration0007 from "../../migrations/keys/0007-asks.sql";
+import migration0008 from "../../migrations/keys/0008-sent-despite.sql";
+import migration0009 from "../../migrations/keys/0009-workflows.sql";
 import type * as Keys from "./keys.ts";
 
 /** Append only. */
@@ -17,6 +21,15 @@ const migrations: readonly Migration[] = [
   { aspect: "keys", version: 3, name: "audit", sql: migration0003 },
   { aspect: "keys", version: 4, name: "jobs", sql: migration0004 },
   { aspect: "keys", version: 5, name: "audit-send", sql: migration0005 },
+  { aspect: "keys", version: 6, name: "used", sql: migration0006 },
+  { aspect: "keys", version: 7, name: "asks", sql: migration0007 },
+  {
+    aspect: "keys",
+    version: 8,
+    name: "sent-despite",
+    sql: migration0008,
+  },
+  { aspect: "keys", version: 9, name: "workflows", sql: migration0009 },
 ];
 
 type KeyRow = {
@@ -131,12 +144,17 @@ function selectKeys(sql: SqlStorage): readonly Keys.Val[] {
     .map(fromKeyRow);
 }
 
-function insertKey(sql: SqlStorage, key: Keys.Def): Keys.Val {
+/** `sentDespite`: the service the value looked like the key of, when the person sent it elsewhere anyway. */
+function insertKey(
+  sql: SqlStorage,
+  key: Keys.Def,
+  sentDespite: string | null = null,
+): Keys.Val {
   return fromKeyRow(
     sql
       .exec<KeyRow>(
         "INSERT INTO keys_saved (number, name, about, box, place, shape, version, saved_by, saved_at, " +
-          "changed_by, changed_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?) RETURNING " +
+          "changed_by, changed_at, sent_despite) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?) RETURNING " +
           KEY_COLUMNS,
         key.number,
         key.name,
@@ -148,6 +166,7 @@ function insertKey(sql: SqlStorage, key: Keys.Def): Keys.Val {
         key.savedAt,
         key.savedBy,
         key.savedAt,
+        sentDespite,
       )
       .one(),
   );
@@ -182,6 +201,10 @@ function deleteKey(sql: SqlStorage, ref: Keys.Ref): boolean {
       "DELETE FROM keys_users WHERE number = ? RETURNING number",
       ref.number,
     )
+    .toArray();
+  deleteWorkflows(sql, ref);
+  sql
+    .exec("DELETE FROM keys_used WHERE number = ? RETURNING number", ref.number)
     .toArray();
   return (
     sql
@@ -356,9 +379,12 @@ function selectJobKeys(
   return new Set(
     sql
       .exec<{ number: number }>(
+        // Given to workflows still: taken away, the job's next use fails.
         "SELECT k.number FROM keys_jobs j JOIN keys_job_keys k ON k.job_id = j.job_id " +
-          "WHERE j.job_id = ? AND j.ends_at > ?",
+          "JOIN keys_workflows w ON w.number = k.number " +
+          "WHERE j.job_id = ? AND j.ends_at > ? AND (w.until IS NULL OR w.until > ?)",
         jobId,
+        now,
         now,
       )
       .toArray()
@@ -385,7 +411,88 @@ function deleteJobs(sql: SqlStorage): void {
 /** Every key and every use of one, each with its entry: the repository is purged. */
 function deleteKeys(sql: SqlStorage): void {
   deleteUsers(sql);
+  deleteAllWorkflows(sql);
   sql.exec("DELETE FROM keys_saved RETURNING number").toArray();
+}
+
+type WorkflowsRow = {
+  readonly number: number;
+  readonly givenBy: number;
+  readonly givenAt: number;
+  readonly until: number | null;
+};
+
+const WORKFLOWS_COLUMNS =
+  "number, given_by AS givenBy, given_at AS givenAt, until";
+
+/** Key `number` given to the repository's workflows, until `until` (null: until taken away). */
+function putWorkflows(sql: SqlStorage, row: WorkflowsRow): WorkflowsRow {
+  return sql
+    .exec<WorkflowsRow>(
+      "INSERT INTO keys_workflows (number, given_by, given_at, until) VALUES (?, ?, ?, ?) " +
+        "ON CONFLICT (number) DO UPDATE SET given_by = excluded.given_by, given_at = excluded.given_at, " +
+        "until = excluded.until RETURNING " +
+        WORKFLOWS_COLUMNS,
+      row.number,
+      row.givenBy,
+      row.givenAt,
+      row.until,
+    )
+    .one();
+}
+
+/** Each key given to workflows (or only `number`'s), by number. */
+function selectWorkflows(
+  sql: SqlStorage,
+  number?: number,
+): Map<number, WorkflowsRow> {
+  const rows =
+    number === undefined
+      ? sql.exec<WorkflowsRow>(
+          "SELECT " + WORKFLOWS_COLUMNS + " FROM keys_workflows",
+        )
+      : sql.exec<WorkflowsRow>(
+          "SELECT " +
+            WORKFLOWS_COLUMNS +
+            " FROM keys_workflows WHERE number = ?",
+          number,
+        );
+  return new Map(rows.toArray().map((r) => [r.number, r]));
+}
+
+/** Whether it was there to take away. */
+function deleteWorkflows(sql: SqlStorage, ref: Keys.Ref): boolean {
+  return (
+    sql
+      .exec(
+        "DELETE FROM keys_workflows WHERE number = ? RETURNING number",
+        ref.number,
+      )
+      .toArray().length > 0
+  );
+}
+
+function deleteAllWorkflows(sql: SqlStorage): void {
+  sql.exec("DELETE FROM keys_workflows RETURNING number").toArray();
+}
+
+/** When each key (or only `number`) was last sent with by a CI job. */
+function selectJobsLastSent(
+  sql: SqlStorage,
+  number?: number,
+): Map<number, number> {
+  const rows =
+    number === undefined
+      ? sql.exec<{ readonly number: number; readonly at: number }>(
+          "SELECT number, MAX(last_sent_at) AS at FROM keys_used " +
+            "WHERE who_kind = 'job' AND last_sent_at IS NOT NULL GROUP BY number",
+        )
+      : sql.exec<{ readonly number: number; readonly at: number }>(
+          "SELECT number, MAX(last_sent_at) AS at FROM keys_used " +
+            "WHERE number = ? AND who_kind = 'job' AND last_sent_at IS NOT NULL GROUP BY number",
+          number,
+        );
+  return new Map(rows.toArray().map((r) => [r.number, r.at]));
 }
 
 /** This object's name (`r7`), which its keys' ids start with; undefined before the first key. */
@@ -418,8 +525,235 @@ function putSendFailed(sql: SqlStorage, failed: number): void {
     .toArray();
 }
 
+/** Rows of the record of use older than the cut that one write clears, at most. */
+const PRUNE_USED = 50;
+
+/** Count each use into its hour's row; then clear a few rows from before `keepFrom`. */
+function recordUses(
+  sql: SqlStorage,
+  uses: readonly Keys.UseRecord[],
+  now: number,
+  keepFrom: number,
+): void {
+  const hour = now - (now % 3_600_000);
+  for (const u of uses)
+    sql
+      .exec(
+        "INSERT INTO keys_used (number, who_kind, who_id, hour, host, call, sent, refused, last_at, last_sent_at, why) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+          "ON CONFLICT (number, who_kind, who_id, hour, host, call) DO UPDATE SET " +
+          "sent = sent + excluded.sent, refused = refused + excluded.refused, last_at = excluded.last_at, " +
+          "last_sent_at = coalesce(excluded.last_sent_at, last_sent_at), why = coalesce(excluded.why, why) RETURNING number",
+        u.number,
+        u.by.kind,
+        u.by.id,
+        hour,
+        u.host,
+        u.call,
+        u.why === null ? 1 : 0,
+        u.why === null ? 0 : 1,
+        now,
+        u.why === null ? now : null,
+        u.why,
+      )
+      .toArray();
+  sql
+    .exec(
+      "DELETE FROM keys_used WHERE rowid IN (SELECT rowid FROM keys_used WHERE hour < ? LIMIT ?) RETURNING number",
+      keepFrom,
+      PRUNE_USED,
+    )
+    .toArray();
+}
+
+type UsedRow = {
+  readonly kind: "agent" | "job";
+  readonly id: number;
+  readonly hour: number;
+  readonly host: string;
+  readonly call: string;
+  readonly sent: number;
+  readonly refused: number;
+  readonly lastAt: number;
+  readonly lastSentAt: number | null;
+  readonly why: string | null;
+};
+
+/** Where a page of the record ends: the last row's time and its rowid. */
+interface UsedCursor {
+  readonly at: number;
+  readonly row: number;
+}
+
+/** One key's record, latest first: `limit` rows after `after` (null: from the latest). */
+function selectUsed(
+  sql: SqlStorage,
+  ref: Keys.Ref,
+  after: UsedCursor | null,
+  limit: number,
+): { readonly used: Keys.Used; readonly cursor: UsedCursor }[] {
+  const at = after?.at ?? Number.MAX_SAFE_INTEGER;
+  const row = after?.row ?? Number.MAX_SAFE_INTEGER;
+  return sql
+    .exec<UsedRow & { readonly row: number }>(
+      "SELECT rowid AS row, who_kind AS kind, who_id AS id, hour, host, call, sent, refused, last_at AS lastAt, " +
+        "last_sent_at AS lastSentAt, why FROM keys_used WHERE number = ? AND (last_at < ? OR (last_at = ? AND rowid < ?)) " +
+        "ORDER BY last_at DESC, rowid DESC LIMIT ?",
+      ref.number,
+      at,
+      at,
+      row,
+      limit,
+    )
+    .toArray()
+    .map(({ row: r, kind, id, ...rest }) => ({
+      used: { by: { kind, id }, ...rest },
+      cursor: { at: rest.lastAt, row: r },
+    }));
+}
+
+/** When each agent last sent a request with key `number` (none refused counts). */
+function selectLastSent(sql: SqlStorage, number: number): Map<number, number> {
+  return new Map(
+    sql
+      .exec<{ readonly id: number; readonly at: number }>(
+        "SELECT who_id AS id, MAX(last_sent_at) AS at FROM keys_used " +
+          "WHERE number = ? AND who_kind = 'agent' AND last_sent_at IS NOT NULL GROUP BY who_id",
+        number,
+      )
+      .toArray()
+      .map((r) => [r.id, r.at]),
+  );
+}
+
+/** When each key (or only `number`) was last sent with, by anyone. */
+function selectKeysLastSent(
+  sql: SqlStorage,
+  number?: number,
+): Map<number, number> {
+  return new Map(
+    sql
+      .exec<{ readonly number: number; readonly at: number }>(
+        "SELECT number, MAX(last_sent_at) AS at FROM keys_used WHERE last_sent_at IS NOT NULL" +
+          (number === undefined ? "" : " AND number = ?") +
+          " GROUP BY number",
+        ...(number === undefined ? [] : [number]),
+      )
+      .toArray()
+      .map((r) => [r.number, r.at]),
+  );
+}
+
+type AskRow = {
+  readonly id: number;
+  readonly agentId: number;
+  readonly ownerId: number;
+  readonly name: string;
+  readonly place: string;
+  readonly why: string;
+  readonly askedAt: number;
+};
+
+const ASK_COLUMNS =
+  "id, agent_id AS agentId, owner_id AS ownerId, name, place, why, asked_at AS askedAt";
+
+function fromAskRow(row: AskRow): Keys.Ask {
+  const place = KeyPlace.readPlace(JSON.parse(row.place));
+  if (typeof place === "string") throw new Error("ask row: " + place);
+  return { ...row, place };
+}
+
+/** An agent's ask, replacing its last for that name. */
+function putAsk(sql: SqlStorage, ask: Omit<Keys.Ask, "id">): Keys.Ask {
+  return fromAskRow(
+    sql
+      .exec<AskRow>(
+        "INSERT INTO keys_asks (agent_id, owner_id, name, place, why, asked_at) VALUES (?, ?, ?, ?, ?, ?) " +
+          "ON CONFLICT (agent_id, name) DO UPDATE SET owner_id = excluded.owner_id, place = excluded.place, " +
+          "why = excluded.why, asked_at = excluded.asked_at RETURNING " +
+          ASK_COLUMNS,
+        ask.agentId,
+        ask.ownerId,
+        ask.name,
+        JSON.stringify(ask.place),
+        ask.why,
+        ask.askedAt,
+      )
+      .one(),
+  );
+}
+
+function selectAsk(sql: SqlStorage, id: number): Keys.Ask | undefined {
+  const row = sql
+    .exec<AskRow>("SELECT " + ASK_COLUMNS + " FROM keys_asks WHERE id = ?", id)
+    .toArray()[0];
+  return row === undefined ? undefined : fromAskRow(row);
+}
+
+/** Every open ask, oldest first (at most MAX_ASKS). */
+function selectAsks(sql: SqlStorage): Keys.Ask[] {
+  return sql
+    .exec<AskRow>("SELECT " + ASK_COLUMNS + " FROM keys_asks ORDER BY id")
+    .toArray()
+    .map(fromAskRow);
+}
+
+/** Whether `agentId` has an open ask for `name`, which a new one would replace rather than add to. */
+function hasAsk(sql: SqlStorage, agentId: number, name: string): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM keys_asks WHERE agent_id = ? AND name = ?",
+        agentId,
+        name,
+      )
+      .toArray().length > 0
+  );
+}
+
+function countAsksBy(sql: SqlStorage, agentId: number): number {
+  return sql
+    .exec<{ readonly n: number }>(
+      "SELECT count(*) AS n FROM keys_asks WHERE agent_id = ?",
+      agentId,
+    )
+    .one().n;
+}
+
+function countAsks(sql: SqlStorage): number {
+  return sql
+    .exec<{ readonly n: number }>("SELECT count(*) AS n FROM keys_asks")
+    .one().n;
+}
+
+function deleteAsk(sql: SqlStorage, id: number): boolean {
+  return (
+    sql.exec("DELETE FROM keys_asks WHERE id = ? RETURNING id", id).toArray()
+      .length > 0
+  );
+}
+
+/** No ask stands: the repository changed hands. */
+function deleteAsks(sql: SqlStorage): void {
+  sql.exec("DELETE FROM keys_asks RETURNING id").toArray();
+}
+
+export type { UsedCursor, WorkflowsRow };
 export {
+  countAsks,
+  countAsksBy,
+  deleteAsk,
+  deleteAsks,
+  hasAsk,
+  putAsk,
+  selectAsk,
+  selectAsks,
   countKeys,
+  recordUses,
+  selectKeysLastSent,
+  selectLastSent,
+  selectUsed,
+  deleteAllWorkflows,
   deleteKeys,
   putSendFailed,
   selectScope,
@@ -445,4 +779,8 @@ export {
   takeNumber,
   updateKey,
   upsertUser,
+  putWorkflows,
+  selectWorkflows,
+  deleteWorkflows,
+  selectJobsLastSent,
 };

@@ -75,11 +75,27 @@ interface JobAgent {
 /** One repository's work at a session's end, as the runner kept it (or couldn't). */
 interface KeptWork {
   readonly repo: string;
+  /** The repository on githost, `owner/name`: from the URL the runner pushed to. */
+  readonly repository?: string | undefined;
   readonly ref?: string | undefined;
   readonly sha?: string | undefined;
   readonly result?: "nothing" | "skipped" | "failed" | undefined;
   readonly notes?: readonly string[] | undefined;
 }
+
+/**
+ * What a role's program gives its agents beyond githost's own: `.githost/settings.json` (Claude Code
+ * settings) and `.githost/mcp.json`'s `mcpServers`, read with its guide at the same commit. The
+ * runner lays them under its own (crates/githostd/src/kit.rs). Never a secret: they're files in a
+ * repository.
+ */
+interface JobKit {
+  readonly settings?: { readonly [key: string]: unknown } | undefined;
+  readonly mcpServers?: { readonly [name: string]: unknown } | undefined;
+}
+
+/** A kit's most bytes, as JSON: a program's settings and servers are a few lines each. */
+const MAX_KIT = 32 * 1024;
 
 /** A job as the runner takes it (the runner's wire). */
 interface Job {
@@ -98,6 +114,10 @@ interface Job {
   /** Whose act queued it; none for a wake a delivery asked for. */
   readonly by?: string | undefined;
   readonly transcripts?: false | undefined;
+  /** A wake's: how its container stopped in the middle of its work, in words (boot/cut-ops.ts). */
+  readonly cut?: string | undefined;
+  /** A start's, renew's or resume's in a role whose program gives one. */
+  readonly kit?: JobKit | undefined;
   readonly lease_until: number;
 }
 
@@ -202,6 +222,8 @@ interface AckAnswer {
 /** `PUT /sessions/:id/state`. */
 interface StateBody {
   readonly state: "running" | "asleep";
+  /** Asleep because its last turn failed for good, and how. Absent: it finished what it was doing. */
+  readonly why?: string | undefined;
 }
 
 /** `GET /sessions/:id/agent`: the agent whose session it is (ended ones too, while kept). */
@@ -225,6 +247,30 @@ interface Report {
   readonly disk_free?: number | undefined;
   /** It has githost's plugin, which counts what an agent spends and stops it at its budget. */
   readonly budgets: boolean;
+}
+
+/**
+ * `POST /ended`: the container is gone, from the engine alone. Apart from the report, which code in the
+ * container can send: a `cut` starts the container again.
+ */
+interface EndedBody {
+  /** Nobody asked it to end: how it did. What was running was cut off. */
+  readonly cut?: string | undefined;
+  /**
+   * When the container started and ended, in ms: its minutes, charged once to its owner's minutes
+   * (CI's), keyed by its start. Absent from an engine that doesn't say: nothing is charged.
+   */
+  readonly ran?: Ran | undefined;
+}
+
+/**
+ * A stretch of a container's run, in ms: it started at `start`, and this charges `from` to `to`.
+ * Charged each hour while it runs (POST /ran) and the rest as it ends (POST /ended).
+ */
+interface Ran {
+  readonly start: number;
+  readonly from: number;
+  readonly to: number;
 }
 
 /** Most sessions and folders one report may carry (413 past it). */
@@ -275,6 +321,7 @@ export type {
   JobKind,
   Goal,
   JobAgent,
+  JobKit,
   KeptWork,
   Job,
   JobSpec,
@@ -290,6 +337,8 @@ export type {
   AckAnswer,
   StateBody,
   SessionAgentAnswer,
+  EndedBody,
+  Ran,
   Report,
   ReportAnswer,
   ViewAnswer,
@@ -299,6 +348,7 @@ export type {
 export {
   JOB_KINDS,
   MAX_CAPACITY,
+  MAX_KIT,
   REPORT_MAX_FOLDERS,
   REPORT_MAX_SESSIONS,
   RUNNER_KINDS,

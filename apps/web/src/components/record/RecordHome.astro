@@ -128,12 +128,13 @@ const since = steering && statusAt !== undefined ? (board?.columns.flatMap((c) =
 const me = Astro.locals.me?.name;
 // Reordering, here as on the board: its Move menu posts to the board page, which comes back there.
 const steer = steering && me !== undefined && canWrite ? { action: boardPath(name, path) } : undefined;
-const title = project?.name || path.split("/").at(-1) || path;
+// The name it was started with ("Coast path"), else its folder's.
+const title = project?.title || project?.name || path.split("/").at(-1) || path;
 const crumbs = path
   ? [
       { label: rootName, href: recordPath(name) },
       ...(project?.parent ? [{ label: project.parent, href: recordPath(name, project.parent) }] : []),
-      { label: project?.name || path },
+      { label: title },
     ]
   : [];
 ---

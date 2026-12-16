@@ -1,6 +1,7 @@
 // The Keys pages' forms, read and put into words: where a key may go as someone types it, and what's
 // wrong beside the field it's about. Pure, so it's tested without a Worker. The key itself is read here
 // and goes to repo; it's never in what a form is filled with again (KeyTyped has no place for one).
+import { refusedName } from "@githost/lib/key-names";
 import * as KeyPlace from "@githost/lib/key-place";
 import { formText } from "./form.ts";
 
@@ -54,7 +55,8 @@ export interface KeyTyped {
   readonly hosts: string;
   readonly how: KeyHow;
   readonly header: string;
-  readonly any: boolean;
+  /** Any request (true), only the named ones (false), or neither chosen yet (null). */
+  readonly any: boolean | null;
   readonly requests: string;
 }
 
@@ -106,6 +108,9 @@ export function headerText(h: KeyPlace.Header): string {
 const isHow = (v: string): v is KeyHow =>
   v === "bearer" || v === "basic" || v === "header" || v === "held";
 
+const useOf = (use: string): boolean | null =>
+  use === "any" ? true : use === "named" ? false : null;
+
 export function readTyped(form: FormData): KeyTyped {
   const how = formText(form, "how", "bearer");
   return {
@@ -114,7 +119,7 @@ export function readTyped(form: FormData): KeyTyped {
     hosts: formText(form, "hosts").trim(),
     how: isHow(how) ? how : "bearer",
     header: formText(form, "header").trim(),
-    any: formText(form, "use") === "any",
+    any: useOf(formText(form, "use")),
     requests: formText(form, "requests").trim(),
   };
 }
@@ -196,9 +201,15 @@ export function readWhere(
           ];
   if (typed.how === "header" && typed.header === "")
     problems.header = "Name the header, such as X-Api-Key.";
-  const requests = typed.any
-    ? { calls: null }
-    : readRequests(typed.requests, held?.calls ?? []);
+  const requests =
+    typed.any === null
+      ? {
+          problem:
+            "Choose what it may be used for there: only the requests you name, or any request.",
+        }
+      : typed.any
+        ? { calls: null }
+        : readRequests(typed.requests, held?.calls ?? []);
   if ("problem" in requests) problems.requests = requests.problem;
   if ("problem" in requests || Object.keys(problems).length > 0)
     return { problems };
@@ -239,11 +250,16 @@ export function readKey(form: FormData): { key: string } | { problem: string } {
 }
 
 export function nameProblem(name: string): string | undefined {
-  if (/^[A-Za-z_][A-Za-z0-9_]{0,254}$/.test(name))
-    return /^github_/i.test(name)
-      ? "Names that start with GITHUB_ are taken."
-      : undefined;
-  return "Use letters, digits and underscores, and don’t start with a digit.";
+  if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name))
+    return name.length > 128
+      ? "A name has at most 128 characters."
+      : "Use letters, digits and underscores, and don’t start with a digit.";
+  if (/^github_/i.test(name)) return "Names that start with GITHUB_ are taken.";
+  // The one list repo refuses too (a key's name is a variable in an agent's container).
+  const refused = refusedName(name);
+  return refused === null
+    ? undefined
+    : `${refused.charAt(0).toUpperCase()}${refused.slice(1).replace(/'/g, "’")}.`;
 }
 
 /** The end of a day someone chose (YYYY-MM-DD, UTC as the pages say dates); null for none chosen. */
@@ -311,7 +327,7 @@ export function refusal(
       return { agent: e.message + "." };
     case "sign-in-needed":
       return {
-        form: "Sign in yourself to do this. A token isn’t enough to give or change a key.",
+        form: "This token can’t give or change a key: it wasn’t made by you while signed in. Sign in yourself, or use a token you made while signed in.",
       };
     case "repo-moved":
       return {

@@ -47,6 +47,9 @@ async function receiveAccountMessage(
     case "budget/close":
     case "budget/land":
     case "budget/low":
+    case "budget/raised":
+    case "budget/spend":
+    case "budget/spent":
       return await BudgetActor.receive(access, message);
     case "notice/page":
       return await NoticeActor.receive(access, message);

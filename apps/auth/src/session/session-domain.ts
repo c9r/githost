@@ -131,6 +131,11 @@ async function getToken(
   );
 }
 
+/** GET /session/ends. */
+async function getEnds(access: Account.ContextAccess): Promise<Response> {
+  return AccountOps.json(await SessionOps.endsOf(access));
+}
+
 /** POST /session/moved: the githost-session-moved message, as its consumer passes it on. */
 async function postMoved(
   access: Account.ContextAccess,
@@ -145,6 +150,21 @@ async function postMoved(
     });
   await SessionOps.sessionMoved(access, body, Date.now());
   return new Response(null, { status: 204 });
+}
+
+/** POST /session/mod: a mod's start, answered as {key, session, why}. */
+async function postMod(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = await AccountOps.readJson(request);
+  if (!Inbound.isModStartMessage(body))
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "A mod-start message",
+    });
+  return Response.json(await SessionOps.startByMod(access, body, Date.now()));
 }
 
 /** POST /session/wake-check. */
@@ -185,8 +205,10 @@ export {
   getList,
   getReach,
   getSession,
+  getEnds,
   getToken,
   postHeard,
+  postMod,
   postMoved,
   postSession,
   postUndo,

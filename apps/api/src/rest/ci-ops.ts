@@ -472,6 +472,53 @@ async function getRuleset(
   );
 }
 
+/** A ruleset id from the path: GitHub's are integers; anything else is no ruleset (404). */
+function rulesetIdOf(id: string): number {
+  const n = /^\d{1,10}$/.test(id) ? Number(id) : NaN;
+  if (!Number.isSafeInteger(n))
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not Found",
+    });
+  return n;
+}
+
+/** @route POST /api/v3/repos/:owner/:repo/rulesets */
+async function createRuleset(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const { deps, body } = await writing(call);
+  return json(await Branches.createRuleset(deps, owner, name, body), 201);
+}
+
+/** @route PUT /api/v3/repos/:owner/:repo/rulesets/:ruleset_id */
+async function updateRuleset(
+  call: RestCall,
+  owner: string,
+  name: string,
+  id: string,
+): Promise<Response> {
+  const n = rulesetIdOf(id);
+  const { deps, body } = await writing(call);
+  return json(await Branches.updateRuleset(deps, owner, name, n, body));
+}
+
+/** @route DELETE /api/v3/repos/:owner/:repo/rulesets/:ruleset_id */
+async function deleteRuleset(
+  call: RestCall,
+  owner: string,
+  name: string,
+  id: string,
+): Promise<Response> {
+  const n = rulesetIdOf(id);
+  const { deps } = await writing(call);
+  await Branches.deleteRuleset(deps, owner, name, n);
+  return new Response(null, { status: 204 });
+}
+
 /**
  * @route POST /api/v3/repos/:owner/:repo/actions/workflows/:workflow_id/dispatches
  *
@@ -781,6 +828,22 @@ async function postRunAction(
   return json({}, 201);
 }
 
+/**
+ * @route POST /api/v3/repos/:owner/:repo/actions/jobs/:job_id/rerun
+ *
+ * GitHub's answer: 201 {}. Its `enable_debug_logging` is read by no runner here, so it's ignored.
+ */
+async function postJobRerun(
+  call: RestCall,
+  owner: string,
+  name: string,
+  jobId: string,
+): Promise<Response> {
+  const { deps } = await writing(call);
+  await Actions.rerunJob(deps, owner, name, jobId);
+  return json({}, 201);
+}
+
 /** @route GET /api/v3/repos/:owner/:repo/check-runs/:check_run_id */
 async function getCheckRun(
   call: RestCall,
@@ -913,6 +976,9 @@ async function getCommitStates(
 }
 
 export {
+  createRuleset,
+  updateRuleset,
+  deleteRuleset,
   putWorkflowEnabled,
   getCheckRun,
   getCombinedStatus,
@@ -928,6 +994,7 @@ export {
   listRuns,
   listWorkflows,
   postRunAction,
+  postJobRerun,
   getBranch,
   getBranchRules,
   getRuleset,

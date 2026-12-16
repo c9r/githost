@@ -181,7 +181,7 @@ async function index(context: Repo.Context): Promise<void> {
       const t = Date.now();
       PacksSql.endJob(sql, job.jobId, "refused", reason);
       refused(sql, reason, t);
-      // A reclaim step that found this job running goes now.
+      // A reclaim step or a removal's look that found this job running goes now.
       ReclaimOps.afterJob(sql, t);
     });
   }

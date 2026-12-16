@@ -2,9 +2,11 @@
 // people do with them. Repo decides who may (secrets:write; a person signed in, to give or change one).
 // Nothing here ever holds a key but the body of the call that saves it.
 //
-// Bounds, in subrequests: keysList 3 (the keys, whether there are workflow secrets, the names);
+// Bounds, in subrequests: keysList 4 (the keys, whether there are workflow secrets, the asks, the names);
 // keyPage 2 (the key, the names), and with the agents it can be given to 1 more (the Tenant's people);
-// saveKey, changeKey, removeKey and takeKey 1; giveKey 2 (the directory's agent, then Repo).
+// saveKey, changeKey, removeKey and takeKey 1; giveKey 2 (the directory's agent, then Repo); keyUses 2
+// (the record, then the agents' names); keyAsks 2 (the asks, then the agents' names); answerAsk and
+// declineAsk 1.
 import {
   agentsByLogins,
   isAgentId,
@@ -13,6 +15,7 @@ import {
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as CiClient from "@githost/repo/ci-client";
+import type * as KeyPlace from "@githost/lib/key-place";
 import type * as Keys from "@githost/repo/keys";
 import * as KeysClient from "@githost/repo/keys-repo-client";
 import * as Tenant from "@githost/repo/tenant";
@@ -44,6 +47,8 @@ export interface KeyUser {
   /** The last moment it may; null: until it's taken away. */
   readonly until: number | null;
   readonly mayPassOn: boolean;
+  /** When it last sent a request with the key; null if never (the list doesn't say, so null there). */
+  readonly lastUsedAt: number | null;
 }
 
 export interface KeyRow {
@@ -53,6 +58,8 @@ export interface KeyRow {
   readonly hosts: readonly string[];
   readonly users: readonly KeyUser[];
   readonly userCount: number;
+  /** When anyone last sent a request with it; null: never. */
+  readonly lastUsedAt: number | null;
 }
 
 export interface KeyList {
@@ -61,6 +68,8 @@ export interface KeyList {
   readonly workflowSecrets: boolean;
   /** False on an instance that can't keep keys: there's nothing to offer but to say so. */
   readonly canSave: boolean;
+  /** Agents' asks for keys they lack, latest first. */
+  readonly asks: readonly KeyAsk[];
 }
 
 const loginOf = (n: Named, id: number): string | undefined =>
@@ -73,6 +82,7 @@ const userOf = (s: Services, n: Named, u: Keys.UserView): KeyUser => ({
   fromViewer: u.fromId === null && u.givenBy === s.viewerId,
   until: u.until,
   mayPassOn: u.mayPassOn,
+  lastUsedAt: u.lastUsedAt,
 });
 
 const userIds = (u: Keys.UserView): number[] => [
@@ -86,16 +96,17 @@ async function names(s: Services, ids: readonly number[]): Promise<Named> {
 }
 
 export async function keysList(s: Services, r: FoundRepo): Promise<KeyList> {
-  const [answer, secrets] = await Promise.all([
+  const [answer, secrets, asked] = await Promise.all([
     onRepo(s, "repo keys", (a) => KeysClient.list(a, r.repoId)),
     onRepo(s, "repo workflow secrets", (a) =>
       CiClient.listSecrets(a, r.repoId, 1, 0),
     ),
+    onRepo(s, "repo key asks", (a) => KeysClient.asks(a, r.repoId)),
   ]);
-  const n = await names(
-    s,
-    answer.keys.flatMap((k) => k.users.flatMap(userIds)),
-  );
+  const n = await names(s, [
+    ...answer.keys.flatMap((k) => k.users.flatMap(userIds)),
+    ...asked.asks.map((x) => x.agentId),
+  ]);
   return {
     keys: answer.keys.map((k) => ({
       number: k.number,
@@ -104,9 +115,13 @@ export async function keysList(s: Services, r: FoundRepo): Promise<KeyList> {
       hosts: k.where.hosts,
       users: k.users.map((u) => userOf(s, n, u)),
       userCount: k.userCount,
+      lastUsedAt: k.lastUsedAt,
     })),
     workflowSecrets: secrets.totalCount > 0,
     canSave: answer.canSave,
+    asks: asked.asks
+      .map((x) => askOf(n, x))
+      .toSorted((x, y) => y.askedAt - x.askedAt),
   };
 }
 
@@ -139,6 +154,8 @@ export interface KeyPage {
   readonly saved: KeyAct;
   readonly changed: KeyAct;
   readonly users: readonly KeyUser[];
+  /** When anyone last sent a request with it; null: never. */
+  readonly lastUsedAt: number | null;
 }
 
 const actOf = (s: Services, n: Named, by: number, at: number): KeyAct => ({
@@ -174,6 +191,62 @@ export async function keyPage(
     saved: actOf(s, n, k.savedBy, k.savedAt),
     changed: actOf(s, n, k.changedBy, k.changedAt),
     users: k.users.map((u) => userOf(s, n, u)),
+    lastUsedAt: k.lastUsedAt,
+  };
+}
+
+/** One row of a key's record of use: who, in an hour, to which host and call, sent and refused. */
+export interface KeyUse {
+  /** An agent's `owner/name`, or a CI job's id; undefined for an agent the directory has no more. */
+  readonly by:
+    | { readonly kind: "agent"; readonly login: string | undefined }
+    | { readonly kind: "job"; readonly id: number };
+  readonly hour: number;
+  readonly host: string;
+  /** The place's name for the call, or the method alone: never the path. */
+  readonly call: string;
+  readonly sent: number;
+  readonly refused: number;
+  readonly lastAt: number;
+  /** The last refusal's reason, as the agent was told it. */
+  readonly why: string | null;
+}
+
+/** A page of a key's record of use, latest first, and where the next starts (null at the end). */
+export interface KeyUses {
+  readonly uses: readonly KeyUse[];
+  readonly after: string | null;
+}
+
+/** Who used key `number` and when (2: the record, then the agents' names). */
+export async function keyUses(
+  s: Services,
+  r: FoundRepo,
+  number: number,
+  after: string | null,
+): Promise<KeyUses> {
+  const a = await onRepo(s, "repo key uses", (access) =>
+    KeysClient.used(access, r.repoId, { number }, after),
+  );
+  const n = await names(
+    s,
+    a.uses.filter((u) => u.by.kind === "agent").map((u) => u.by.id),
+  );
+  return {
+    uses: a.uses.map((u) => ({
+      by:
+        u.by.kind === "agent"
+          ? { kind: "agent", login: loginOf(n, u.by.id) }
+          : { kind: "job", id: u.by.id },
+      hour: u.hour,
+      host: u.host,
+      call: u.call,
+      sent: u.sent,
+      refused: u.refused,
+      lastAt: u.lastAt,
+      why: u.why,
+    })),
+    after: a.after,
   };
 }
 
@@ -287,4 +360,80 @@ export const removeKey = (
     onRepo(s, "repo remove key", (a) =>
       KeysClient.remove(a, r.repoId, { number }),
     ),
+  );
+
+/** An agent's ask for a key it lacks, as a person answers it. */
+export interface KeyAsk {
+  readonly id: number;
+  /** `owner/name`; undefined when the directory has it no more. */
+  readonly agent: string | undefined;
+  readonly name: string;
+  /** Where the agent would have it go: its suggestion, never what's saved. */
+  readonly place: KeyPlace.Place;
+  /** Why, in the agent's words. */
+  readonly why: string;
+  readonly askedAt: number;
+  /** The service githost knows by this name, and the hosts its keys go to; null for a name it doesn't know. */
+  readonly usual: {
+    readonly service: string;
+    readonly hosts: readonly string[];
+  } | null;
+  /** Every asked host is one of the usual ones, compared whole. */
+  readonly usualHosts: boolean;
+}
+
+/** The asks waiting here, latest first, their agents named (2: the asks, then the names). */
+export async function keyAsks(
+  s: Services,
+  r: FoundRepo,
+): Promise<readonly KeyAsk[]> {
+  const a = await onRepo(s, "repo key asks", (access) =>
+    KeysClient.asks(access, r.repoId),
+  );
+  const n = await names(
+    s,
+    a.asks.map((x) => x.agentId),
+  );
+  return a.asks
+    .map((x) => askOf(n, x))
+    .toSorted((x, y) => y.askedAt - x.askedAt);
+}
+
+const askOf = (n: Named, x: Keys.AskView): KeyAsk => ({
+  id: x.id,
+  agent: loginOf(n, x.agentId),
+  name: x.name,
+  place: x.place,
+  why: x.why,
+  askedAt: x.askedAt,
+  usual: x.usual,
+  usualHosts: x.usualHosts,
+});
+
+/**
+ * Give the agent what it asked for: with `value`, a key of that name saved at `where` (the person's,
+ * never the ask's) in the same write; without, the one saved already (1).
+ */
+export const answerAsk = (
+  s: Services,
+  r: FoundRepo,
+  id: number,
+  body: {
+    readonly value: string | null;
+    readonly where: KeyPlace.Place | null;
+    readonly until: number | null;
+    /** The person saw that the key looks like another service's and sends it there anyway. */
+    readonly sure?: boolean;
+  },
+): Promise<Keys.View> =>
+  onRepo(s, "repo answer ask", (a) => KeysClient.answer(a, r.repoId, id, body));
+
+/** Decline the ask: the agent hears no (1). A 404 is an ask gone already. */
+export const declineAsk = (
+  s: Services,
+  r: FoundRepo,
+  id: number,
+): Promise<void> =>
+  gone(
+    onRepo(s, "repo decline ask", (a) => KeysClient.decline(a, r.repoId, id)),
   );

@@ -80,7 +80,7 @@ each page shows what's there, with a blank slate that says how it starts when no
   filters are in the URL too.
 - `/projects/<path>`: a project's board, the same page at its scope. `/projects/<path>/overview` is
   its status, plan, sub-projects and latest changes; the root's is the Overview.
-- `/issues/<path>.md`: an issue file, beside `/issues/<n>` for a database issue.
+- `/issues/<path>.md`: an issue file, beside `/issues/<n>` for a database issue. `<path>` leaves out the root's `issues/` folder (`@githost/lib/record-page`), as a decision's page leaves out `decisions/`; a root file's address is one segment, which `[n].astro` hands to the file's page.
 - `/record`, `/record/<path>`, `/board` and `/board/<path>` answer 301 to where they are now.
 
 `/projects/<path>/overview` is always an overview, and `/projects/<path>/board` (the older board
@@ -891,6 +891,7 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `activity.astro`                                | 3       |
 | `agents/[...name].astro`                        | 8       |
 | `agents/[...name]/sessions/[id].astro`          | 7       |
+| `agents/assumption.astro`                       | 7       |
 | `agents/index.astro`                            | 6       |
 | `index.astro`                                   | 6       |
 | `new.astro`                                     | 4       |

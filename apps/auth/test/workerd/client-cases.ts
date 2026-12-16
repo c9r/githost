@@ -6,6 +6,7 @@ import type { AnyFixture, Sent } from "./client-replay.ts";
 import { ACCOUNT_FIXTURES as AccountF } from "../fixtures/account.ts";
 import { CREDENTIAL_FIXTURES as CredentialF } from "../fixtures/credential.ts";
 import { RATELIMIT_FIXTURES as RatelimitF } from "../fixtures/ratelimit.ts";
+import { CAPS_FIXTURES as CapsF } from "../fixtures/caps.ts";
 import { SERVICE_FIXTURES as ServiceF } from "../fixtures/service.ts";
 import { AGENTS_FIXTURES as AgentsF } from "../fixtures/agents.ts";
 import { RUNNER_FIXTURES as RunnerF } from "../fixtures/runner.ts";
@@ -422,6 +423,19 @@ const RATELIMIT_CASES: Readonly<Record<keyof typeof RatelimitF, Case>> = {
     call: (sent) =>
       CALLS["PUT /rate"](RatelimitF.anOwnerCanTSetTheSecondaryLimit, sent),
   },
+  anAgentLeasesFromItsOwnerSSharedBucket: {
+    f: RatelimitF.anAgentLeasesFromItsOwnerSSharedBucket,
+    call: (sent) =>
+      CALLS["POST /rate/lease"](
+        RatelimitF.anAgentLeasesFromItsOwnerSSharedBucket,
+        sent,
+      ),
+  },
+  aStrangerCanTLeaseFromIt: {
+    f: RatelimitF.aStrangerCanTLeaseFromIt,
+    call: (sent) =>
+      CALLS["POST /rate/lease"](RatelimitF.aStrangerCanTLeaseFromIt, sent),
+  },
   aFrontResolvesOwnerNameAtTheOwner: {
     f: RatelimitF.aFrontResolvesOwnerNameAtTheOwner,
     call: (sent) =>
@@ -614,6 +628,10 @@ const AGENTS_CASES: Readonly<Record<keyof typeof AgentsF, Case>> = {
     f: AgentsF.list,
     call: (sent) => CALLS["GET /agents"](AgentsF.list, sent),
   },
+  tree: {
+    f: AgentsF.tree,
+    call: (sent) => CALLS["GET /agents"](AgentsF.tree, sent),
+  },
   retire: {
     f: AgentsF.retire,
     call: (sent) => CALLS["POST /retire"](AgentsF.retire, sent),
@@ -795,9 +813,17 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
     f: SessionF.wakeCheck,
     call: (sent) => CALLS["POST /session/wake-check"](SessionF.wakeCheck, sent),
   },
+  mod: {
+    f: SessionF.mod,
+    call: (sent) => CALLS["POST /session/mod"](SessionF.mod, sent),
+  },
   listed: {
     f: SessionF.listed,
     call: (sent) => CALLS["PUT /session/listed"](SessionF.listed, sent),
+  },
+  ends: {
+    f: SessionF.ends,
+    call: (sent) => CALLS["GET /session/ends"](SessionF.ends, sent),
   },
   sessionToken: {
     f: SessionF.sessionToken,
@@ -806,6 +832,10 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
   usage: {
     f: SessionF.usage,
     call: (sent) => CALLS["POST /session/usage"](SessionF.usage, sent),
+  },
+  claudeUsed: {
+    f: SessionF.claudeUsed,
+    call: (sent) => CALLS["POST /usage/claude"](SessionF.claudeUsed, sent),
   },
   usageDays: {
     f: SessionF.usageDays,
@@ -849,6 +879,14 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
     f: SessionF.belowAsk,
     call: (sent) => CALLS["POST /budget/below/ask"](SessionF.belowAsk, sent),
   },
+  setBudget: {
+    f: SessionF.setBudget,
+    call: (sent) => CALLS["PUT /budget"](SessionF.setBudget, sent),
+  },
+  above: {
+    f: SessionF.above,
+    call: (sent) => CALLS["POST /budget/above"](SessionF.above, sent),
+  },
   sessionById: {
     f: SessionF.sessionById,
     call: (sent) => CALLS["GET /session/:id"](SessionF.sessionById, sent),
@@ -871,10 +909,40 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
   },
 };
 
+const CAPS_CASES: Readonly<Record<keyof typeof CapsF, Case>> = {
+  anAdministratorReadsAPersonSCaps: {
+    f: CapsF.anAdministratorReadsAPersonSCaps,
+    call: (sent) =>
+      CALLS["GET /caps"](CapsF.anAdministratorReadsAPersonSCaps, sent),
+  },
+  aPersonReadsTheirOwnCaps: {
+    f: CapsF.aPersonReadsTheirOwnCaps,
+    call: (sent) => CALLS["GET /caps"](CapsF.aPersonReadsTheirOwnCaps, sent),
+  },
+  aStrangerCanTReadThem: {
+    f: CapsF.aStrangerCanTReadThem,
+    call: (sent) => CALLS["GET /caps"](CapsF.aStrangerCanTReadThem, sent),
+  },
+  anAdministratorSTokenCanTRaiseOne: {
+    f: CapsF.anAdministratorSTokenCanTRaiseOne,
+    call: (sent) =>
+      CALLS["PUT /caps"](CapsF.anAdministratorSTokenCanTRaiseOne, sent),
+  },
+  aPersonCanTRaiseTheirOwn: {
+    f: CapsF.aPersonCanTRaiseTheirOwn,
+    call: (sent) => CALLS["PUT /caps"](CapsF.aPersonCanTRaiseTheirOwn, sent),
+  },
+  anAgentHasNoCapsOfItsOwn: {
+    f: CapsF.anAgentHasNoCapsOfItsOwn,
+    call: (sent) => CALLS["PUT /caps"](CapsF.anAgentHasNoCapsOfItsOwn, sent),
+  },
+};
+
 const CASES: readonly Case[] = [
   ...Object.values(ACCOUNT_CASES),
   ...Object.values(CREDENTIAL_CASES),
   ...Object.values(RATELIMIT_CASES),
+  ...Object.values(CAPS_CASES),
   ...Object.values(SERVICE_CASES),
   ...Object.values(AGENTS_CASES),
   ...Object.values(RUNNER_CASES),

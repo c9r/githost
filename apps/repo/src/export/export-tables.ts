@@ -115,6 +115,16 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   decision_hops: { from_id: "account", to_id: "account" },
   decisions_versions: { actor: "account" },
 
+  // Answers: what followed a decision file's answer. The answer itself is in the file; who was told of
+  // it and what each said back is only here.
+  answers: { by_id: "account" },
+  answer_told: { account_id: "account", by_id: "account" },
+  answer_replies: { account_id: "account" },
+  // What agents said they were on about the issues here: read as comments on them are, so carried as
+  // they are, and renumbered by the restore (restore-remap.ts). One that was removed has no words left
+  // to carry.
+  said: { home_id: "account", agent_id: "account", removed_by: "account" },
+
   // CI: workflows, runs, suites, check runs and jobs, statuses (history; logs travel as R2 objects).
   ci_workflows: {},
   // The repository's log retention, in days: a setting.
@@ -202,6 +212,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "which hooks have acted on which of the source's events: delivery bookkeeping for events the target never saw",
   push_hook_spent:
     "what each hook has done about one cause lately: a limit's count, started afresh on the target",
+  push_hook_starts:
+    "the agents hooks asked to start lately: a limit's count, and answers awaited from the source's auth",
 
   // Repository state that is the source's alone: its delete, restore and transfer sagas.
   repo_deletion: "a deletion in progress",
@@ -312,10 +324,11 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   ci_dispatch_armed: "CI work in flight: the dispatcher's mark",
   ci_dispatches: "CI work in flight: a restore must not start runs",
   ci_registrations: "CI work in flight",
-  ci_placeholders:
-    "CI work in flight: a dispatch's queued runs before a runner takes it",
-  ci_dispatch_watch:
-    "CI work in flight: when each sent dispatch's runner was last heard from",
+  ci_plans:
+    "CI work in flight: what an unfinished run goes on with; a restore must not start its jobs",
+  ci_job_plans:
+    "CI work in flight: where each job of an unfinished run is, its container included",
+  ci_pump: "CI work in flight: the one queued pump's mark",
   ci_listeners:
     "derived: read again from the default branch's workflows at the next push or issue",
   ci_schedules:
@@ -374,6 +387,10 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
 
 /** Columns holding JSON that names ids (account/repo/network) inside it: restore must rewrite them. */
 const JSON_IDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  said: {
+    answered:
+      "array of {n, belief: {status, n}, at, path, byId}: byId an account, or null",
+  },
   acts: {
     chain: "array of account ids (an agent's chain, its maker first)",
   },

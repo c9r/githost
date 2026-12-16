@@ -10,6 +10,7 @@ import migration0001 from "../../migrations/pushhooks/0001-pushhooks.sql";
 import migration0002 from "../../migrations/pushhooks/0002-pushed.sql";
 import migration0003 from "../../migrations/pushhooks/0003-landings.sql";
 import migration0004 from "../../migrations/pushhooks/0004-spent.sql";
+import migration0005 from "../../migrations/pushhooks/0005-starts.sql";
 import {
   REGISTERING_PER_DAY,
   RUNS_MAX,
@@ -25,6 +26,7 @@ const pushhooksMigrations: readonly Migration[] = [
   { aspect: "pushhooks", version: 2, name: "pushed", sql: migration0002 },
   { aspect: "pushhooks", version: 3, name: "landings", sql: migration0003 },
   { aspect: "pushhooks", version: 4, name: "spent", sql: migration0004 },
+  { aspect: "pushhooks", version: 5, name: "starts", sql: migration0005 },
 ];
 
 const DAY_MS = 86_400_000;
@@ -185,18 +187,90 @@ function insertRuns(
 
 /**
  * Something a hook asked for couldn't be done, found after its run was recorded (its effects are
- * their own messages): the run becomes `threw`, its message saying so.
+ * their own messages): the run becomes `threw`, its message saying so after what it logged.
  */
 function failRun(sql: SqlStorage, seq: number, why: string): void {
   sql.exec(
     `UPDATE push_hook_runs SET
-       message = substr(CASE WHEN outcome = 'pass' OR message IS NULL THEN ?1
-                             ELSE message || '; ' || ?1 END, 1, 2000),
+       message = substr(CASE WHEN message IS NULL THEN ?1 ELSE message || '; ' || ?1 END, 1, 2000),
        outcome = CASE WHEN outcome = 'pass' THEN 'threw' ELSE outcome END
      WHERE seq = ?2`,
     why,
     seq,
   );
+}
+
+/** What a hook said, added to its run without changing how it came out. */
+function noteRun(sql: SqlStorage, seq: number, said: string): void {
+  sql.exec(
+    `UPDATE push_hook_runs SET
+       message = substr(CASE WHEN message IS NULL THEN ?1 ELSE message || '; ' || ?1 END, 1, 2000)
+     WHERE seq = ?2`,
+    said,
+    seq,
+  );
+}
+
+/**
+ * Something a hook asked for that wasn't done, put first on its run without changing how it came out:
+ * a run that passed is listed as one, so its message must show this before a long log that's cut.
+ */
+function headRun(sql: SqlStorage, seq: number, said: string): void {
+  sql.exec(
+    `UPDATE push_hook_runs SET
+       message = substr(CASE WHEN message IS NULL THEN ?1 ELSE ?1 || '; ' || message END, 1, 2000)
+     WHERE seq = ?2`,
+    said,
+    seq,
+  );
+}
+
+/** How many agents `hook` asked to start since `since`. */
+function startsSince(sql: SqlStorage, hook: string, since: number): number {
+  return sql
+    .exec<{ n: number }>(
+      "SELECT count(*) AS n FROM push_hook_starts WHERE hook = ? AND at >= ?",
+      hook,
+      since,
+    )
+    .one().n;
+}
+
+/** A start asked for, in the transaction that records its run. Drops what's past a day. */
+function insertStart(
+  sql: SqlStorage,
+  start: {
+    readonly key: string;
+    readonly run: number;
+    readonly hook: string;
+    readonly agent: string;
+  },
+  now: number,
+): void {
+  sql.exec("DELETE FROM push_hook_starts WHERE at < ?", now - DAY_MS);
+  sql.exec(
+    "INSERT OR IGNORE INTO push_hook_starts (key, run, hook, agent, at) VALUES (?, ?, ?, ?, ?)",
+    start.key,
+    start.run,
+    start.hook,
+    start.agent,
+    now,
+  );
+}
+
+/** auth's answer to a start, taken once: the start, the first time; undefined after, or for none. */
+function answerStart(
+  sql: SqlStorage,
+  key: string,
+  now: number,
+): { readonly run: number; readonly agent: string } | undefined {
+  return sql
+    .exec<{ run: number; agent: string }>(
+      "UPDATE push_hook_starts SET answered = ? WHERE key = ? AND answered IS NULL RETURNING run, agent",
+      now,
+      key,
+    )
+    .toArray()[0];
 }
 
 type RunDbRow = {
@@ -355,6 +429,11 @@ function putSpent(
 }
 
 export {
+  answerStart,
+  insertStart,
+  noteRun,
+  headRun,
+  startsSince,
   countRegistering,
   putSpent,
   selectPushedApplied,

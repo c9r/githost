@@ -1,6 +1,6 @@
 // Push hooks (src/pushhooks/; githost's own, GitHub has none): what the repository's
 // .githost/register.ts registered, and every hook run githost witnessed, newest first.
-// docs/using/hooks.md. One Repo DO call, ≤ 100 runs a page.
+// docs/using/mods.md. One Repo DO call, ≤ 100 runs a page.
 import { iso } from "./shapes";
 import { ghFail, ghJson, type Route, type V3Ctx } from "./v3";
 
@@ -32,7 +32,7 @@ async function listPushHooks(c: V3Ctx): Promise<Response> {
             hooks: reg.hooks,
             builtins: reg.builtins,
           },
-    // New register.ts files registered today (UTC), of the day's limit (docs/using/hooks.md).
+    // New register.ts files registered today (UTC), of the day's limit (docs/using/mods.md).
     registering: {
       today: got.registering.count,
       limit: got.registering.limit,

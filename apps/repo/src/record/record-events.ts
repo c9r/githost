@@ -39,6 +39,7 @@ import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type * as RecordPeople from "./record-people.ts";
+import * as RecordNumbers from "./record-numbers.ts";
 import * as RecordOps from "./record-ops.ts";
 import * as RecordSql from "./record-sql.ts";
 import type * as Record_ from "./record.ts";
@@ -67,6 +68,11 @@ interface Doer {
   readonly actor: Repo.Actor | null;
   readonly act: Acts.Val;
   readonly foreign: boolean;
+  /**
+   * Whether the change came in a commit pushed with git, whose author line names anyone; false when
+   * githost committed it for an act through the API or MCP (the row's `as`), which is theirs alone.
+   */
+  readonly pushed: boolean;
 }
 
 /** An issue file as events compare it. */
@@ -105,6 +111,7 @@ const doerOf = (r: ProvenanceSql.CommitPush): Doer => ({
     r.agentId === null ? null : { accountId: r.agentId, ownerId: r.ownerId },
   act: r.act,
   foreign: isForeign(r),
+  pushed: r.as !== "issue",
 });
 
 const byOf = (d: Doer): Events.By =>
@@ -191,7 +198,7 @@ function doersOf(
       first !== undefined &&
       pulls.length < MERGES &&
       pulls.every((p) => p.opener.accountId === first.opener.accountId)
-        ? { actor: first.opener, standing: "stranger" }
+        ? openers(first)
         : moverOf(sql, rows, branch, passed);
     branches.set(branch, doer);
     return doer;
@@ -201,15 +208,13 @@ function doersOf(
     const push = pushOf(merge?.headOid ?? sha);
     if (push !== undefined) return doerOf(push);
     if (merge !== undefined)
-      return {
-        actor: { accountId: merge.authorId, ownerId: merge.authorOwnerId },
-        standing: "stranger",
-      };
+      return openers({
+        number: merge.number,
+        opener: { accountId: merge.authorId, ownerId: merge.authorOwnerId },
+      });
     const headed =
       sha === "" ? undefined : PullsSql.selectMergedWithHead(sql, sha);
-    return headed === undefined
-      ? landed(branch)
-      : { actor: headed.opener, standing: "stranger" };
+    return headed === undefined ? landed(branch) : openers(headed);
   };
 }
 
@@ -226,6 +231,7 @@ function moverOf(
     actor: Acts.actorOf(last),
     act: tip !== undefined && tip.act.hook !== null ? tip.act : last,
     foreign: true,
+    pushed: tip === undefined || tip.as !== "issue",
   };
 }
 
@@ -243,7 +249,7 @@ function oneOf(doers: readonly Doer[], mover: Doer): Doer {
         standingOf(d) === standingOf(first),
     )
   )
-    return first;
+    return { ...first, pushed: doers.every((d) => d.pushed) };
   const hook = doers.find((d) => d.act.hook !== null);
   return hook === undefined ? mover : { ...mover, act: hook.act };
 }
@@ -315,7 +321,20 @@ function eventsOf(
     )
       of(f.issue, f.branch).comments.add(f.path);
   }
-  if (subjects.size === 0) return () => [];
+  // An issue file deleted, not moved: its last row, read while it's there, is what's told of it.
+  const movedOff = new Set(moved.values());
+  const gone: {
+    readonly row: RecordSql.NumberedRow;
+    readonly branch: string;
+  }[] = i.files.flatMap((f) => {
+    if (!("deleted" in f) || f.kind !== "issue" || movedOff.has(f.path))
+      return [];
+    const row = RecordNumbers.numberedRow(sql, f.path);
+    return row === undefined
+      ? []
+      : [{ row, branch: row.branch ?? defaultBranch }];
+  });
+  if (subjects.size === 0 && gone.length === 0) return () => [];
   // The engine walks newest first.
   const steps = new Map<string, CodeRecordHistoryEntry[]>();
   for (const e of [...(i.history?.entries ?? [])].reverse()) {
@@ -340,22 +359,47 @@ function eventsOf(
     return k;
   };
   // Numbers and comment ids are given as the files are written, so events are made after.
-  return () =>
-    [...subjects.values()].flatMap((s) =>
+  return () => [
+    ...[...subjects.values()].flatMap((s) =>
       raisedFor(sql, s, steps.get(s.path) ?? [], {
         cut: cut.has(s.path),
         keys: keysOf(s.now?.project ?? s.was?.project ?? ""),
+        // A moved issue was open or closed by its old project's schema.
+        wasKeys: keysOf(s.was?.project ?? s.now?.project ?? ""),
         doer: (sha) => doer(sha, s.branch),
         mover: doer("", s.branch),
         account: people.account,
         push: i.built_from,
       }),
-    );
+    ),
+    // History has no entries for a file that's gone: whoever brought the push's tip deleted it.
+    ...gone.map(({ row, branch }): Raised => {
+      const by = doer(i.built_from, branch);
+      return {
+        by: byOf(by),
+        event: {
+          type: "issues.deleted",
+          actor: by.actor,
+          subject: { kind: "issue", id: String(row.number) },
+          payload: {
+            title: row.title,
+            was: { ...row },
+            file: row.path,
+            commit: null,
+            push: i.built_from,
+            pushed: by.pushed,
+          },
+        },
+      };
+    }),
+  ];
 }
 
 interface Told {
   readonly cut: boolean;
   readonly keys: Record_.IssueKeys;
+  /** The schema the file was judged by before: its old project's, when it moved between them. */
+  readonly wasKeys: Record_.IssueKeys;
   readonly doer: (sha: string) => Doer;
   readonly mover: Doer;
   readonly account: (name: string) => Repo.AccountId | null;
@@ -392,14 +436,28 @@ function raisedFor(
         actor: by.actor,
         subject,
         // `push`: what a hook's effects are counted over (pushhooks-effects.ts).
-        payload: { ...payload, file: s.path, commit: sha, push: t.push },
+        payload: {
+          ...payload,
+          file: s.path,
+          commit: sha,
+          push: t.push,
+          pushed: by.pushed,
+        },
       },
     });
   };
-  let at: State =
+  const wasFront =
     s.was === undefined
+      ? undefined
+      : (JSON.parse(s.was.front) as Record_.Front);
+  let at: State =
+    wasFront === undefined
       ? { closed: false, labels: [], assignees: [] }
-      : stateOf(JSON.parse(s.was.front) as Record_.Front);
+      : {
+          ...stateOf(wasFront),
+          closed:
+            firstOf(wasFront[t.wasKeys.state.key]) === t.wasKeys.state.closed,
+        };
   let opened = s.was !== undefined;
   let edited = false;
   const heard = new Set<string>();

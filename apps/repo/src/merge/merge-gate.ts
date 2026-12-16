@@ -247,13 +247,18 @@ function evaluate(input: GateInput): Merge.Gate {
     v.authorId === id ||
     v.authorOwnerId === id ||
     (!isAgentId(id) && v.authorChain.includes(id));
-  const fresh = input.verdicts.filter(
+  const current = input.verdicts.filter(
     (v) =>
       v.state === "APPROVED" &&
-      !theirs(v, pull.author) &&
-      !pull.runPeople.some((id) => theirs(v, id)) &&
       (reviews?.dismissStale !== true || v.revision === pull.revision),
   );
+  // An agent acting for the author (or for whom a run that opened it acts) may approve, and the
+  // review is theirs; it never counts, and the hint says so.
+  const actingFor = (v: Verdict): boolean =>
+    theirs(v, pull.author) || pull.runPeople.some((id) => theirs(v, id));
+  const fresh = current.filter((v) => !actingFor(v));
+  // The hint's clause names only the author's agents: the run's people are named before it.
+  const forAuthor = current.filter((v) => theirs(v, pull.author)).length;
   const counted = fresh.filter((v) => {
     const side = sideOf(v);
     return !authors.has(side) && !pushers.has(side);
@@ -300,7 +305,7 @@ function evaluate(input: GateInput): Merge.Gate {
       add({
         rule: "required_pull_request_reviews",
         reason: "approval required",
-        hint: `${base} is protected: it needs ${String(more)} more approving ${plural(more, "review", "reviews")} of head ${short(pull.head)} from someone with write access${pull.runPeople.length === 0 ? "" : " other than the people the workflow run that opened it acts for"}${lastPushed ? " other than its last pusher" : ""}${countedHint(sides, authors, pushers)}`,
+        hint: `${base} is protected: it needs ${String(more)} more approving ${plural(more, "review", "reviews")} of head ${short(pull.head)} from someone with write access${pull.runPeople.length === 0 ? "" : " other than the people the workflow run that opened it acts for"}${lastPushed ? " other than its last pusher" : ""}${countedHint(sides, authors, pushers)}${forAuthor === 0 ? "" : `. ${String(forAuthor)} ${plural(forAuthor, "approval is by an agent", "approvals are by agents")} acting for the author, which ${plural(forAuthor, "doesn't", "don't")} count`}`,
         scope: "pull",
       });
     }

@@ -97,6 +97,16 @@ function projectOf(sql: SqlStorage, path: string): string {
   );
 }
 
+/** Issue file `path` as a numbered row; undefined when it isn't one (any more). */
+function numberedRow(
+  sql: SqlStorage,
+  path: string,
+): RecordSql.NumberedRow | undefined {
+  const project = RecordSql.selectFileRow(sql, "record_files", path)?.project;
+  const [by] = project === undefined ? [] : closedBy(sql, [project]);
+  return by === undefined ? undefined : RecordSql.selectNumbered(sql, by, path);
+}
+
 function rowAt(sql: SqlStorage, path: string): RecordSql.NumberedRow {
   const [by] = closedBy(sql, [projectOf(sql, path)]);
   return (
@@ -415,9 +425,13 @@ async function behalfOf(
         ? "this issue is a file, and changing it takes a role in the repository"
         : "a question is a file here, and asking takes a role in the repository",
     );
+  // Consent to githost's files is the owner's, never a role's: a file on the default branch of a
+  // mirror, or of a repository shared with GitHub, splits the two. So say what to do instead.
   if (paths === null)
     return forbidden(
-      `this repository has no folder githost commits ${what}s to for you: ask someone who can push`,
+      what === "question"
+        ? "This repository doesn't keep decisions yet. Open an issue with your question, or ask an admin to let githost keep decisions here."
+        : "This repository doesn't keep issues as files yet. Open a numbered issue, or ask an admin to let githost keep issues here.",
     );
   return RecordWrites.writerOf(
     access.context,
@@ -1104,6 +1118,8 @@ async function list(
 }
 
 export {
+  numberedRow,
+  issuesOf,
   askerOf,
   writerOf,
   editorOf,

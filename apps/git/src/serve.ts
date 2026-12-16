@@ -35,6 +35,7 @@ import {
   GIT_PERIOD_S,
 } from "@githost/lib/shed";
 import { isSeal } from "@githost/lib/claims";
+import { HttpError } from "@githost/lib/http-error";
 import type { Fetcher } from "@cloudflare/workers-types";
 
 /** RepoService calls per request at most: the first, then grant-pending's waits and grant-stale's one retry. */
@@ -129,6 +130,26 @@ function text(status: number, body: string): Response {
   return new Response(`${body}\n`, { status, headers: NO_CACHE });
 }
 
+/** Seconds git is told to wait on a 503 that names none. */
+const UNAVAILABLE_RETRY_S = 5;
+
+/**
+ * What git answers for an error a call threw: a 503 (a seal a Worker can't open while a deploy
+ * changes over, at auth or repo) stays a 503 with Retry-After, so the client can try again once
+ * it's over; anything else is a 500.
+ */
+export function failedResponse(e: unknown): Response {
+  if (e instanceof HttpError && e.status === 503)
+    return new Response(`${e.message}\n`, {
+      status: 503,
+      headers: {
+        "retry-after": String(e.retryAfter ?? UNAVAILABLE_RETRY_S),
+        ...NO_CACHE,
+      },
+    });
+  return text(500, "internal error");
+}
+
 /**
  * The credential a request presents, as main's credentials.ts reads one: `Authorization: Basic`'s
  * password (or the username when it's empty: a token alone), `Bearer <t>` or `token <t>`. null:
@@ -170,6 +191,12 @@ const SEALS_HANDED_OUT: ReadonlySet<string> = new Set(["job", "dispatch"]);
  * what it may do (repo verifies it). null when it can't be read.
  */
 export function unverifiedKind(seal: string): string | null {
+  const sub = unverifiedSubject(seal);
+  return sub !== null && typeof sub.kind === "string" ? sub.kind : null;
+}
+
+/** A seal's subject, read without verifying; null when it can't be read. */
+function unverifiedSubject(seal: string): Record<string, unknown> | null {
   const payload = seal.split(".")[1];
   if (payload === undefined) return null;
   try {
@@ -183,10 +210,51 @@ export function unverifiedKind(seal: string): string | null {
       ),
     );
     const sub: unknown = isObject(v) ? v.sub : undefined;
-    return isObject(sub) && typeof sub.kind === "string" ? sub.kind : null;
+    return isObject(sub) ? sub : null;
   } catch {
     return null;
   }
+}
+
+/** Who made a request, for its log line: never its credential. */
+interface LoggedCaller {
+  readonly caller: string;
+  readonly id: number | null;
+  readonly login: string | null;
+  readonly owner: number | null;
+}
+
+const callers = new WeakMap<Request, LoggedCaller>();
+
+/**
+ * Who made `req`, once serveGit knew: from the seal auth signed for it, read without verifying
+ * (auth or repo verifies it; this only names it in a log), or a job's or dispatch's kind.
+ */
+export function loggedCaller(req: Request): LoggedCaller {
+  return (
+    callers.get(req) ?? {
+      caller: "unauthenticated",
+      id: null,
+      login: null,
+      owner: null,
+    }
+  );
+}
+
+function noteCaller(req: Request, caller: Caller): void {
+  const sub =
+    caller.kind === "credential" ? unverifiedSubject(caller.seal) : null;
+  callers.set(req, {
+    caller:
+      caller.kind === "anonymous"
+        ? "anonymous"
+        : typeof sub?.kind === "string"
+          ? sub.kind
+          : "credential",
+    id: typeof sub?.id === "number" ? sub.id : null,
+    login: typeof sub?.login === "string" ? sub.login : null,
+    owner: typeof sub?.owner === "number" ? sub.owner : null,
+  });
 }
 
 function isObject(v: unknown): v is Record<string, unknown> {
@@ -284,6 +352,7 @@ export async function serveGit(
     await req.body?.cancel();
     return caller;
   }
+  noteCaller(req, caller);
   // A push is always someone's: git asks for credentials before anything else.
   if (service === "receive-pack" && caller.kind === "anonymous") {
     await req.body?.cancel();
