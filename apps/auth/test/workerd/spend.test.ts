@@ -1850,9 +1850,31 @@ describe("setting a budget to a number", () => {
     await world();
     await funded(5e6);
     await spendMicros(ACCOUNTS.agent, 4.9e6);
-    // $0.10 left: githost hasn't counted it spent, but a step costs more, so its plugin has stopped.
+    // Asleep with $0.10 left: a raise isn't worth waking it for (sh-sysdog's ld-kill2 spent $0.29
+    // reading one). It reads its budget when it next wakes.
+    await inAgent(ACCOUNTS.agent, (context) => {
+      SessionSql.writeCompact(context.sql, ACCOUNTS.agent, {
+        state: "asleep",
+        since: 1,
+        session: "s1",
+      });
+    });
+    expect((await set(ACCOUNTS.agent, "person", 6e6, 5e6)).body).toMatchObject({
+      set: true,
+      resumed: false,
+    });
+    expect(await titles(ACCOUNTS.agent)).toEqual([]);
+    // Running with $0.10 left: githost hasn't counted it spent, but its plugin may have stopped it on
+    // its own count, with its use not yet reported, and only this tells it to go on.
+    await inAgent(ACCOUNTS.agent, (context) => {
+      SessionSql.writeCompact(context.sql, ACCOUNTS.agent, {
+        state: "running",
+        since: 2,
+        session: "s1",
+      });
+    });
     expect((await stateOf(ACCOUNTS.agent)).exhaustedAt).toBeNull();
-    expect((await set(ACCOUNTS.agent, "person", 8e6, 5e6)).body).toMatchObject({
+    expect((await set(ACCOUNTS.agent, "person", 8e6, 6e6)).body).toMatchObject({
       set: true,
       resumed: false,
     });
@@ -1886,6 +1908,12 @@ describe("setting a budget to a number", () => {
     await funded(5e6);
     await spendMicros(ACCOUNTS.agent, 1e6);
     await inAgent(ACCOUNTS.agent, (context) => {
+      // Its session is up: a raise or a lowering is news to it.
+      SessionSql.writeCompact(context.sql, ACCOUNTS.agent, {
+        state: "running",
+        since: 1,
+        session: "s1",
+      });
     });
     // Someone else changed it first: nothing moves, and the answer is the number as it stands.
     expect((await set(ACCOUNTS.agent, "person", 3e6, 4e6)).body).toMatchObject({
