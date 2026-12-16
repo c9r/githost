@@ -48,6 +48,22 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     f: F.removingNoWatchIsNotFound,
     call: (a) => WatchesClient.deleteWatch(a, R, "none"),
   },
+  waitingOnNoSuchRunIsNotFound: {
+    f: F.waitingOnNoSuchRunIsNotFound,
+    call: (a) =>
+      WatchesClient.putOnce(a, R, "build", {
+        thing: "run/999999",
+        why: "then I'll merge",
+      }),
+  },
+  waitingOnACommitNothingBuildsIsDone: {
+    f: F.waitingOnACommitNothingBuildsIsDone,
+    call: (a) =>
+      WatchesClient.putOnce(a, R, "quiet", {
+        thing: `commit/${"9".repeat(40)}`,
+        why: "then I'll merge",
+      }),
+  },
 };
 
 describe("the watches client", () => {

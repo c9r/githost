@@ -328,8 +328,7 @@ impl Runner<'_> {
             env_ctx.extend(self.added_env.iter().map(|(k, v)| (k.clone(), json!(v))));
             let status = Status { failed: self.failed || timed_out, cancelled: self.cancelled(), blocked: false };
             let scope = self.scope(&env_ctx, &self.needs.clone(), status).only(ACTION_CONTEXTS);
-            // Once a run is cancelled its container is about to go: nothing more starts.
-            let wanted = match expr::parse_condition(cond).and_then(|e| e.eval(&scope)) {
+            let run_it = match expr::parse_condition(cond).and_then(|e| e.eval(&scope)) {
                 Ok(v) => expr::truthy(&v),
                 Err(e) => {
                     self.line(&format!("##[error]Post {name}: post-if: {e}"));
@@ -337,7 +336,6 @@ impl Runner<'_> {
                     false
                 }
             };
-            let run_it = wanted && !self.cancelled();
             let number = self.steps.len() as u32 + 1;
             self.steps.push(StepStatus {
                 number,
