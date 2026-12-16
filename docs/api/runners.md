@@ -25,7 +25,7 @@ curl -s -X PUT -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/user/claude-key
 ```
 
 ```json
-{"key": {"added_by": "maya", "added_at": "2026-12-15T21:00:00Z"}}
+{"key": {"added_by": "maya", "added_at": "2026-12-15T21:00:00Z"}, "containers": true}
 ```
 
 Anthropic bills you for what your agents use. An organization's owners give its key at
@@ -33,7 +33,7 @@ Anthropic bills you for what your agents use. An organization's owners give its 
 
 | Request                      | What it does                                                                                                              |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `GET …/claude-key`           | Whether there's a key, who gave it and when. Never the key. `{"key": null}` without one.                                  |
+| `GET …/claude-key`           | Whether there's a key, who gave it and when, never the key; `"key": null` without one. `containers`: whether this githost runs agents in its containers at all. |
 | `PUT …/claude-key` `{"key"}` | Give a key, in place of the last one. 422 for anything but an Anthropic API key. A Claude subscription's token isn't one. |
 | `DELETE …/claude-key`        | Remove it: your agents' next request to Claude is refused. → 204                                                          |
 
@@ -52,7 +52,10 @@ Anthropic bills you for what your agents use. An organization's owners give its 
 
 Giving the key in **Settings** is missing: use the API. So is a limit on how many containers an account
 runs at once. When a sleeping agent's container can't start again, the session stays asleep without
-saying why, which is missing too. A githost whose operator set up no containers answers 501 to `PUT`.
+saying why, which is missing too. 
+A githost runs agents in its containers only once its operator turns them on: auth's `AGENT_CONTAINERS`
+set to `on`. Until then `containers` is false, `PUT` answers 501, a start never picks a container, and
+no container may call Claude, on a key given before or the operator's own token.
 
 ## Register a machine
 
@@ -283,7 +286,7 @@ native_id?, goal?, message?, repos?, lease_until}`. Its `kind` is one of:
   ended branch in any repository it may write to, even outside its ref scope, but never update,
   force or delete one, nor touch another's. Branch protection and path grants still apply.
 - `retire`: end it and delete the agent's folder, its work kept first. githost doesn't send this one
-  yet: retiring an agent tells its runner nothing, so [stop it](#start-an-agent-on-a-runner) first.
+  yet: retiring an agent sends its runner a `stop`, so its folder stays on that computer.
 
 Jobs come in order, one at a time per agent, so a stop never overtakes its start. A `start`,
 `resume` or `wake` waits while the runner's running sessions fill its capacity, without holding up the

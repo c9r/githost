@@ -87,7 +87,7 @@ describe("a Claude key", () => {
       "GET",
       "/claude-key",
     );
-    expect(none.body).toEqual({ key: null });
+    expect(none.body).toEqual({ key: null, containers: true });
 
     const given = await give("person", "person", "  " + KEY + "\n");
     expect(given.status).toBe(200);
@@ -100,6 +100,7 @@ describe("a Claude key", () => {
     expect(read.body).toEqual(given.body);
     expect(read.body).toEqual({
       key: { addedBy: ACCOUNTS.person, addedAt: expect.any(Number) as number },
+      containers: true,
     });
 
     const rows = await runInDurableObject(stubOf("person"), (_i, state) =>
@@ -167,6 +168,54 @@ describe("a Claude key", () => {
       "/claude-key",
     );
     expect(peek.status).toBe(403);
+  });
+});
+
+describe("an instance whose operator hasn't turned containers on", () => {
+  /** Run `f` with AGENT_CONTAINERS set to `to` at the person's object, and put it back. */
+  async function with_(to: string, f: () => Promise<void>): Promise<void> {
+    const set = (v: string) =>
+      runInDurableObject(stubOf("person"), (instance) => {
+        Reflect.set(
+          Reflect.get(instance, "env") as object,
+          "AGENT_CONTAINERS",
+          v,
+        );
+      });
+    await set(to);
+    try {
+      await f();
+    } finally {
+      await set("on");
+    }
+  }
+
+  it("takes no key, picks no container, and lets none call Claude, a key given before included", async () => {
+    await world();
+    await give("person", "person");
+    await storeRunner("person", false);
+    const bearer = await container();
+    await pick();
+    expect(field((await spend(bearer)).body, "may")).toBe(true);
+    for (const off of ["", "off", "true"])
+      await with_(off, async () => {
+        const read = await call(
+          "person",
+          await seal("person"),
+          "GET",
+          "/claude-key",
+        );
+        expect(field(read.body, "containers"), off).toBe(false);
+        const again = await give("person", "person");
+        expect(again.status, off).toBe(501);
+        expect(field(again.body, "type")).toBe("no-containers");
+        expect(await pick()).toMatchObject({ id: "r1", container: null });
+        expect((await spend(bearer)).body).toMatchObject({
+          may: false,
+          why: "off",
+        });
+      });
+    expect(field((await spend(bearer)).body, "may")).toBe(true);
   });
 });
 
