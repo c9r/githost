@@ -1124,6 +1124,10 @@ fn settle(flight: &Flight) {
     if flight.r2 {
         return;
     }
+    // Dropped already by another's settle: it can't drop the one that dropped it.
+    if !map.values().any(|fl| std::ptr::eq(Arc::as_ptr(fl), flight)) {
+        return;
+    }
     let mine = lock(&flight.state).idle.unwrap_or_else(Instant::now);
     map.retain(|_, fl| {
         if std::ptr::eq(Arc::as_ptr(fl), flight) || fl.repo != flight.repo || fl.r2 {
