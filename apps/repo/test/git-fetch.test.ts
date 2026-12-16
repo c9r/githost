@@ -35,6 +35,9 @@ import { TEST_KEYS } from "./keys.ts";
 import { type Listed, listPack } from "./fixtures/packs.ts";
 import { testSeal } from "./seal.ts";
 
+/** Whatever packs the fixture lists: what a check is made against, beside the ids it names. */
+const ANY_KEYS: unknown = expect.any(Array);
+
 const BASE = "1".repeat(40);
 const MAIN = "2".repeat(40);
 const TAG = "5".repeat(40);
@@ -334,7 +337,7 @@ describe("RepoService POST /git/fetch", () => {
     );
     expect(got).toEqual({
       status: 200,
-      lines: [NEGOTIATED, { pack: true }, "PACK streamed"],
+      lines: [NEGOTIATED, { pack: true, bytes: 2968 }, "PACK streamed"],
     });
     expect(calls.uploadPack).toEqual([]);
     const [concat] = calls.concat;
@@ -367,7 +370,7 @@ describe("RepoService POST /git/fetch", () => {
     );
     expect(got.lines).toEqual([
       { stream: { ...NEGOTIATED.stream, acks: [BASE] } },
-      { pack: true },
+      { pack: true, bytes: 2000 },
       "PACK streamed",
     ]);
     expect(calls.concat.map((c) => c.packs)).toEqual([
@@ -419,11 +422,39 @@ describe("RepoService POST /git/fetch", () => {
     ).toEqual([]);
   });
 
+  it("has the engine check a want no ref, kept tip or pull request is at, rather than stream packs for it", async () => {
+    const OTHER = "9".repeat(40);
+    for (const haves of [[], [BASE]]) {
+      const { engine, calls } = fakeEngine();
+      await postFetch(
+        await gitClaim(true),
+        fetchHead("widgets", { wants: [MAIN, OTHER], haves }),
+        engine,
+      );
+      expect(calls.concat, "no stored pack streams for it").toEqual([]);
+      const [call] = calls.uploadPack;
+      // Only the id nothing here is at goes to the engine's check: MAIN is a branch's.
+      expect(call?.head.readable).toEqual({
+        reach: null,
+        fresh: ANY_KEYS,
+        ids: [OTHER],
+      });
+    }
+    // A want that is: nothing to check, and streamed as before.
+    const { engine, calls } = fakeEngine();
+    await postFetch(
+      await gitClaim(true),
+      fetchHead("widgets", { wants: [MAIN] }),
+      engine,
+    );
+    expect(calls.uploadPack).toEqual([]);
+  });
+
   it("passes the engine's whole answer through, bytes unframed", async () => {
     const { engine, calls } = fakeEngine("whole");
     const got = await postFetch(
       await gitClaim(true),
-      fetchHead("messy"),
+      fetchHead("widgets", { deepen: 1 }),
       engine,
     );
     expect(got.lines).toEqual([

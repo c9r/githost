@@ -182,6 +182,22 @@ const repoClaim = (sub: Sub): Promise<string> =>
 type Stub = DurableObjectStub<RepoDomain>;
 
 /** Construct `r<repoId>`, OWNER's and public, with main at A and dev at B. */
+/**
+ * The engine's `reach` (objects-own.ts reachOf): each of `reached` is a commit the repository's tips
+ * reach; any other id is a commit stored here that nothing reaches. Every call is put in `asked`.
+ */
+function reachFake(asked: unknown[], reached: readonly string[]) {
+  return async <T>(_g: unknown, action: string, params: unknown) => {
+    asked.push({ action, params });
+    const { oid } = params as { readonly oid: string };
+    const known = reached.includes(oid);
+    return {
+      ok: true as const,
+      value: { kind: "commit", known, forward: null } as T,
+    };
+  };
+}
+
 async function repo(repoId: number, f: Fakes, ownerId = OWNER): Promise<Stub> {
   const stub = env.RepoDomain.getByName("r" + String(repoId)) as Stub;
   await runInDurableObject(stub, (instance: RepoDomain) => {
@@ -491,19 +507,10 @@ describe("releases", () => {
     const f = fakes();
     const asked: unknown[] = [];
     const OLD = "c".repeat(40);
+    const SOME_OLD: unknown = expect.objectContaining({ oid: OLD });
     const ports: Repo.Ports = {
       ...f.ports,
-      engine: {
-        ...noEngine,
-        code: async <T>(_g: unknown, action: string, params: unknown) => {
-          asked.push({ action, params });
-          const { oids } = params as { readonly oids: readonly string[] };
-          return {
-            ok: true as const,
-            value: oids.map((oid) => (oid === OLD ? { oid } : null)) as T,
-          };
-        },
-      },
+      engine: { ...noEngine, code: reachFake(asked, [OLD]) },
     };
     const stub = await repo(nextRepo++, { ...f, ports });
     const post = (body: unknown): Promise<Answer> =>
@@ -517,7 +524,7 @@ describe("releases", () => {
     expect(asked).toEqual([]);
     expect((await post({ tag: "v0", target: OLD })).status).toBe(201);
     expect(await tagOid(stub, "v0")).toBe(OLD);
-    expect(asked).toEqual([{ action: "commits", params: { oids: [OLD] } }]);
+    expect(asked).toEqual([{ action: "reach", params: SOME_OLD }]);
     // A commit that isn't here; and one nobody asks the engine about without the right to write.
     expect(await post({ tag: "v9", target: "d".repeat(40) })).toMatchObject({
       status: 422,
@@ -534,20 +541,38 @@ describe("releases", () => {
     expect(asked).toHaveLength(2);
   });
 
+  it("a release's target is a commit here", async () => {
+    const f = fakes();
+    const asked: unknown[] = [];
+    // Stored, as a commit a force push took back is, and reached by nothing here.
+    const STORED = "e".repeat(40);
+    const ports: Repo.Ports = {
+      ...f.ports,
+      engine: { ...noEngine, code: reachFake(asked, []) },
+    };
+    const stub = await repo(nextRepo++, { ...f, ports });
+    const post = (body: unknown): Promise<Answer> =>
+      as(stub, OWNER, "POST", "/releases", body);
+    const refused = await post({ tag: "v0", target: STORED });
+    const never = await post({ tag: "v0", target: "d".repeat(40) });
+    expect(refused).toMatchObject({ status: 422 });
+    // Answered as one never pushed, word for word but the id.
+    expect(JSON.stringify(refused.body).replaceAll(STORED, "X")).toBe(
+      JSON.stringify(never.body).replaceAll("d".repeat(40), "X"),
+    );
+    expect(await tagOid(stub, "v0")).toBeNull();
+    // Nor as a draft's target.
+    const draft = await post({ tag: "v0", target: STORED, draft: true });
+    expect(draft.status).toBe(422);
+    expect(asked.length).toBeGreaterThan(0);
+  });
+
   it("tags only what a branch or a tag has been at, for a writer limited to some paths", async () => {
     const f = fakes(new Map([[MEMBER, "write"]]), true, ["docs/"]);
     const OLD = "c".repeat(40);
     const ports: Repo.Ports = {
       ...f.ports,
-      engine: {
-        ...noEngine,
-        code: async <T>(_g: unknown, _action: string, params: unknown) => ({
-          ok: true as const,
-          value: (params as { readonly oids: readonly string[] }).oids.map(
-            (oid) => ({ oid }),
-          ) as T,
-        }),
-      },
+      engine: { ...noEngine, code: reachFake([], [OLD]) },
     };
     const stub = await repo(nextRepo++, { ...f, ports });
     const post = (body: unknown): Promise<Answer> =>

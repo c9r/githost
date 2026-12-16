@@ -6,7 +6,7 @@
 import type { CodeActions, MakeObject } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
 import { codeGrant } from "../code/code-ops.ts";
-import * as PacksSql from "../packs/packs-sql.ts";
+import { isOwn } from "../packs/readable-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -18,16 +18,6 @@ import * as ObjectsSql from "./objects-sql.ts";
  * as missing, though a push could still name it.
  */
 const MAX_TIPS = 10_000;
-
-function isOwn(context: Repo.Context, oid: Repo.Oid): boolean {
-  return (
-    ObjectsSql.isMade(context.sql, oid) ||
-    PacksSql.isRoot(
-      context.sql,
-      oid,
-    )
-  );
-}
 
 function tipsOf(context: Repo.Context): Repo.Oid[] {
   const { sql, entity } = context;

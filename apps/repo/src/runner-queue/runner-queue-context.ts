@@ -2,6 +2,7 @@
 // outside its own storage. Kept apart from the contract (runner-queue.ts), which callers import.
 import type * as Places from "../tenant/places/places.ts";
 import type * as Usage from "../tenant/usage/usage.ts";
+import type { AgentImage } from "@githost/lib/agent-image";
 import type { AgentSize } from "@githost/lib/agent-size";
 import type * as Inbound from "@githost/lib/inbound";
 import type {
@@ -20,6 +21,8 @@ interface RunnerQueueBoot {
   readonly agentId: number;
   /** A boot's: the size the container starts at next; absent, the engine keeps what it has. */
   readonly size?: AgentSize | undefined;
+  /** A boot's: the image the container starts with next; absent, the engine keeps what it has. */
+  readonly image?: AgentImage | undefined;
 }
 
 /**

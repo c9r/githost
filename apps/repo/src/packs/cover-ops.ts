@@ -16,7 +16,11 @@
 //    live (so the packs listed since were counted against them: no object twice) and no ref has
 //    moved away since its roots were read (so it holds nothing no ref reaches: clone-carries.md).
 //    Otherwise it's dropped, its key garbage, and the next clone asks for another.
-import type { Job, PackJobReport } from "@githost/engine/contract";
+import {
+  concatBytes,
+  type Job,
+  type PackJobReport,
+} from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -99,10 +103,6 @@ function covered(
     return undefined;
   return { cover: ready, since: stream.packs };
 }
-
-/** The concatenated pack's length: one header and trailer for all, each pack's entries. */
-const concatBytes = (sizes: readonly number[]): number =>
-  12 + sizes.reduce((n, b) => n + b - 32, 0) + 20;
 
 /** A cover's concat plan: the grant, the keys, the summed count and the length. */
 async function concatOf(

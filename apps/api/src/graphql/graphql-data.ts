@@ -836,7 +836,7 @@ class GraphqlData {
   }
 
   /**
-   * `createRepository`: REST's createUserRepo (@githost/rest, its BOUNDS: 3 at most), on the caller's
+   * `createRepository`: REST's createUserRepo (@githost/rest, its BOUNDS: 4 at most), on the caller's
    * seal: repo's service and the Tenant decide who may create, the token's limits included.
    */
   async createRepository(
