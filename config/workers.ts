@@ -167,7 +167,12 @@ export const WORKERS: readonly WorkerSpec[] = [
     version: true,
     binds: [
       edge("hooks"),
-      edge("engine", ["EngineDomain", "JobDomain", "ContainerDomain"]),
+      edge("engine", [
+        "EngineDomain",
+        "EngineReader",
+        "JobDomain",
+        "ContainerDomain",
+      ]),
     ],
   },
   {
@@ -183,8 +188,10 @@ export const WORKERS: readonly WorkerSpec[] = [
     dir: "apps/engine",
     // RunnerDomain is retired: defined for one release more, while a repo from before jobs-apart
     // still binds it, and then declared deleted (runner-domain.ts).
+    // EngineReader: the pool of read-only engines that build fetches (engine-reader.ts).
     defines: [
       "EngineDomain",
+      "EngineReader",
       "JobDomain",
       "ContainerDomain",
       "RunnerDomain",

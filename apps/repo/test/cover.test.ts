@@ -285,7 +285,7 @@ describe("a clone's cover", () => {
     await messy(951, started);
     // No base: one is asked for, a whole history's work, so this clone has the engine build its pack.
     const first = lineReader(await fetchPlan(951, cloneHead(951), true));
-    expect(Object.keys((await first()) as object)).toEqual(["engine"]);
+    expect(Object.keys((await first()) as object)).toEqual(["engine", "affinity"]);
     const base = await inRepo(951, (c) =>
       CoverSql.selectCoverBuilding(c.sql, "base"),
     );
@@ -349,7 +349,7 @@ describe("a clone's cover", () => {
     const old = await (
       await fetchPlan(951, cloneHead(951), false)
     ).json<object>();
-    expect(Object.keys(old)).toEqual(["engine"]);
+    expect(Object.keys(old)).toEqual(["engine", "affinity"]);
     expect(
       await inRepo(
         951,
@@ -690,6 +690,7 @@ function concatOnly(concats: ConcatRequest[]): EnginePort {
   const no = (): Promise<never> => Promise.reject(new Error("not a concat"));
   return {
     domain: { receivePack: no, uploadPack: no, code: no, importPack: no },
+    reader: { uploadPack: no },
     service: {
       concat: (_, req) => {
         concats.push(req);
