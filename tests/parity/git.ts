@@ -6068,7 +6068,7 @@ const REST: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/hooks/store.ts:233",
     check: "at most MAX_HOOKS=20 hooks per repository.",
-    system: "apps/repo/src/webhooks/webhooks-ops.ts:147",
+    system: "apps/repo/src/webhooks/webhooks-ops.ts:181",
     anchor:
       'invalid("a repository has at most " + String(MAX_HOOKS) + " webhooks");',
     status: "same",
@@ -6103,7 +6103,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/hooks/api.ts:349",
     check:
       "redelivery refused 422 when the stored payload was cut and the event expired.",
-    system: "apps/repo/src/webhooks/webhooks-ops.ts:258",
+    system: "apps/repo/src/webhooks/webhooks-ops.ts:297",
     anchor: "if (!d.redeliverable)",
     status: "different",
     how: "[G-rest-236] Same 422 when the stored body was cut and its event has gone. The system keeps repository events (repo_events) without main's 7-day outbox expiry, so a cut body's redelivery is rebuilt from its event for as long as the delivery is kept (30 days).",

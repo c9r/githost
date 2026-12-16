@@ -34,7 +34,7 @@ import type * as PushHooksEffects from "../src/pushhooks/pushhooks-effects.ts";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import type { HooksService } from "@githost/hooks/client";
 import { MIGRATED } from "../src/protection/protection.ts";
-import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as Rules from "./fixtures/rules.ts";
 import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
 import * as IssuesHttp from "../src/issues/issues-http.ts";
@@ -952,7 +952,7 @@ describe("record: writes", () => {
       const rae = user(RAE, "rae");
       const n = String(IssuesSql.selectFileNumber(sql, path));
       const lock = (name: string, on: boolean) =>
-        ProtectionSql.put(
+        Rules.put(
           sql,
           name,
           on ? { ...MIGRATED, enforceAdmins: false, lock: true } : null,
@@ -3100,7 +3100,7 @@ describe("record: issue files by number", () => {
       expect((await open({ title: "x", project: "nowhere" })).status).toBe(404);
 
       // A protected branch takes no push from them; their issue is a file all the same.
-      ProtectionSql.put(access.context.sql, "main", null, OWNER, T0);
+      Rules.put(access.context.sql, "main", null, OWNER, T0);
       const kept = await open({ title: "Second" });
       expect(kept.status).toBe(201);
       expect(at(kept.json, "file", "path")).toMatch(
@@ -3313,7 +3313,7 @@ describe("record: issue files by number", () => {
 
       // A locked branch takes nothing from anyone, whoever commits it; a new issue is a numbered one.
       const lockedAt = RefsSql.select(sql, "refs/heads/main")?.oid;
-      ProtectionSql.put(
+      Rules.put(
         sql,
         "main",
         { ...MIGRATED, enforceAdmins: false, lock: true },
@@ -3356,7 +3356,7 @@ describe("record: issue files by number", () => {
         },
       });
       expect(RefsSql.select(sql, "refs/heads/main")?.oid).toBe(lockedAt);
-      ProtectionSql.put(sql, "main", null, OWNER, T0);
+      Rules.put(sql, "main", null, OWNER, T0);
 
       // Someone nobody gave a role writes to no file.
       const tip = RefsSql.select(sql, "refs/heads/main")?.oid;
@@ -3508,7 +3508,7 @@ describe("record: issue files by number", () => {
       expect(front["options"]).toEqual(quoted.options);
 
       // A locked branch takes no question from them.
-      ProtectionSql.put(
+      Rules.put(
         sql,
         "main",
         { ...MIGRATED, enforceAdmins: false, lock: true },

@@ -14,7 +14,7 @@ import type * as Path from "../src/merge-queue/merge-queue-path.ts";
 import * as MergeQueueSql from "../src/merge-queue/merge-queue-sql.ts";
 import * as MergeSql from "../src/merge/merge-sql.ts";
 import * as MergeOps from "../src/merge/merge-ops.ts";
-import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as Rules from "./fixtures/rules.ts";
 import * as Protection from "../src/protection/protection.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
@@ -53,7 +53,7 @@ function protect(
   contexts: readonly string[] = [],
   more: Partial<Protection.Rule> = {},
 ): void {
-  ProtectionSql.put(
+  Rules.put(
     access.context.sql,
     "main",
     {

@@ -12,7 +12,7 @@ import type {
   Granted,
 } from "@githost/engine/contract";
 import { describe, expect, it } from "vitest";
-import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as Rules from "./fixtures/rules.ts";
 import * as Protection from "../src/protection/protection.ts";
 import * as PullsActor from "../src/pulls/pulls-actor.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
@@ -298,7 +298,7 @@ describe("a push to a pull's head", () => {
     const out = await withCollab(async (access) => {
       const { sql } = access.context;
       const n = world(access);
-      ProtectionSql.put(
+      Rules.put(
         sql,
         "main",
         {

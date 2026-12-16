@@ -33,7 +33,7 @@ import type { EnginePort } from "../src/packs/engine-port.ts";
 import type { CodeBytes, SurfaceAccess } from "../src/packs/packs.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
-import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as Rules from "./fixtures/rules.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
@@ -154,7 +154,7 @@ async function repository(
         },
         1,
       );
-      ProtectionSql.put(sql, "main", null, 11, 1);
+      Rules.put(sql, "main", null, 11, 1);
     },
   );
   return calls;

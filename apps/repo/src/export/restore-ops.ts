@@ -18,6 +18,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type { R2UploadedPart } from "@cloudflare/workers-types";
+import * as AuditActs from "../audit/audit-acts.ts";
 import * as RecordEvent from "../events/record.ts";
 import { storageKey } from "../git/git-fetch.ts";
 import * as CollectOps from "../packs/collect-ops.ts";
@@ -294,7 +295,9 @@ async function commit(
       message: held.message,
     });
   const now = Date.now();
-  const committed = context.storage.transactionSync(() => {
+  // Its protection rules come with it, as the restorer's (the audit log).
+  const params = { now, from: { act: null, why: "restored" } } as const;
+  const committed = AuditActs.byCaller(access, params, () => {
     // Another commit of the same restore got here first: it's done.
     if (RestoreSql.select(context.sql, id) === undefined)
       return noSuchRestore();

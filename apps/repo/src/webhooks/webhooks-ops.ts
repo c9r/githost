@@ -15,9 +15,12 @@ import {
   type SubjectKind,
   type WebhookEvent,
 } from "@githost/github-shapes/webhooks";
+import type * as Audit from "@githost/lib/audit";
+import * as AuditSql from "@githost/lib/audit-sql";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
+import * as AuditActs from "../audit/audit-acts.ts";
 import * as RecordEvent from "../events/record.ts";
 import * as EventsSql from "../events/events-sql.ts";
 import type * as Events from "../events/events.ts";
@@ -122,6 +125,40 @@ function record(
   );
 }
 
+/**
+ * The hook as the audit log has it: where it sends what happens here, by host, since a hook's path may
+ * be its receiver's secret. `version` climbs with every edit, so a new path or secret shows as one.
+ */
+const audited = (h: Webhooks.Val | undefined): Audit.State | null =>
+  h === undefined
+    ? null
+    : {
+        webhookId: h.webhookId,
+        host: new URL(h.config.url).host,
+        events: h.events,
+        active: h.active,
+        insecureSsl: h.config.insecureSsl,
+        hasSecret: h.config.hasSecret,
+        version: h.version,
+      };
+
+/** Write the change to `webhookId` in the audit log: `before` it, and as it is now. */
+function audit(
+  context: Repo.Context,
+  webhookId: number,
+  before: Webhooks.Val | undefined,
+): void {
+  const { repoId } = context.entity;
+  const after = WebhooksSql.select(context.sql, repoId, webhookId)?.val;
+  AuditSql.entry(context.sql, {
+    what: "webhook",
+    who: null,
+    on: { kind: "repository", id: repoId },
+    before: audited(before),
+    after: audited(after),
+  });
+}
+
 function stored(access: Repo.ContextAccess, webhookId: number): Webhooks.Val {
   return (
     WebhooksSql.select(
@@ -141,10 +178,11 @@ async function createHook(
 ): Promise<Webhooks.Val> {
   const fields = await resolve(access, undefined, write);
   const { context } = access;
-  const hook = context.storage.transactionSync(() => {
+  const hook = AuditActs.byCaller(access, { now }, () => {
     if (WebhooksSql.count(context.sql) >= MAX_HOOKS)
       invalid("a repository has at most " + String(MAX_HOOKS) + " webhooks");
     const id = WebhooksSql.insert(context.sql, fields, now);
+    audit(context, id, undefined);
     record(access, acting, "webhooks.created", id, now);
     return stored(access, id);
   });
@@ -165,7 +203,7 @@ async function updateHook(
   const before =
     WebhooksSql.select(context.sql, repoId, webhookId) ?? notFound();
   const fields = await resolve(access, before, write);
-  return context.storage.transactionSync(() => {
+  return AuditActs.byCaller(access, { now }, () => {
     const current = WebhooksSql.select(context.sql, repoId, webhookId);
     // Deleted or changed meanwhile: a 404, or a 409 to read it again.
     if (current === undefined) return notFound();
@@ -176,6 +214,7 @@ async function updateHook(
         message: "the webhook changed while this write was checked",
       });
     WebhooksSql.update(context.sql, webhookId, fields, now);
+    audit(context, webhookId, current.val);
     record(access, acting, "webhooks.edited", webhookId, now);
     return stored(access, webhookId);
   });
@@ -189,8 +228,11 @@ function deleteHook(
   now: Repo.Millis,
 ): void {
   const { context } = access;
-  context.storage.transactionSync(() => {
+  AuditActs.byCaller(access, { now }, () => {
+    const { repoId } = context.entity;
+    const before = WebhooksSql.select(context.sql, repoId, webhookId)?.val;
     if (!WebhooksSql.remove(context.sql, webhookId)) notFound();
+    audit(context, webhookId, before);
     record(access, acting, "webhooks.deleted", webhookId, now);
   });
 }

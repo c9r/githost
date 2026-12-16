@@ -19,7 +19,7 @@ import * as ReplicationTranslate from "../src/replication/replication-translate.
 import { NONE_ADDED } from "../src/replication/replication-translate.ts";
 import type * as Reviews from "../src/tenant/reviews/reviews.ts";
 import * as PullsChecks from "../src/pulls/pulls-checks.ts";
-import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as Rules from "./fixtures/rules.ts";
 import * as Protection from "../src/protection/protection.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
@@ -865,7 +865,7 @@ describe("merge: auto-merge", () => {
   it("reads required checks from ci: absent is pending; a passing check run or status passes it, as on main", async () => {
     const out = await withCollab((access) => {
       const n = openPull(access);
-      ProtectionSql.put(
+      Rules.put(
         access.context.sql,
         "main",
         {
@@ -998,7 +998,7 @@ describe("merge: auto-merge", () => {
       const n = openPull(access);
       const { sql } = access.context;
       const repoId = access.context.entity.repoId;
-      ProtectionSql.put(
+      Rules.put(
         sql,
         "main",
         {

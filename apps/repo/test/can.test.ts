@@ -18,7 +18,7 @@ import type {
   Token as ClaimsToken,
 } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
-import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as Rules from "./fixtures/rules.ts";
 import { MIGRATED } from "../src/protection/protection.ts";
 import type * as Protection from "../src/protection/protection.ts";
 import { type Action, ACTIONS } from "../src/repo/actions.ts";
@@ -250,13 +250,7 @@ async function decideCounted(
         },
       };
       (c.patterns ?? []).forEach((pattern, i) => {
-        ProtectionSql.put(
-          state.storage.sql,
-          pattern,
-          c.rules?.[i] ?? null,
-          OWNER,
-          1,
-        );
+        Rules.put(state.storage.sql, pattern, c.rules?.[i] ?? null, OWNER, 1);
       });
       const built = instance.initContext();
       if (built === undefined) throw new Error("not constructed");
