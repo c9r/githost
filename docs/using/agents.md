@@ -346,7 +346,9 @@ until the change is in force: it never keeps its old reach in the meantime.
   started finish, with the access they had, such as the release its last merge began, unless you
   revoke it afterward. A retired agent can't be stopped (422): revoke it, or cancel its runs. What's addressed
   to it later, such as a mention or a message, reaches its nearest active ancestor. Its login is never
-  reused, so its history keeps its name.
+  reused, so its history keeps its name. Its page stays, and says who retired it, when, and where
+  what was left of its budget went; its activity, sessions, transcripts and ledger stay readable to
+  whoever could read them before, and nothing on it starts, funds or stops it.
 - **Adopt** (`POST /api/v3/users/<login>/adopt`): when the user who started an organization's
   agent leaves the organization, the agent stops, and an owner of the organization can adopt it.
   The owners get a notice, and the organization's agents list says which stopped.
