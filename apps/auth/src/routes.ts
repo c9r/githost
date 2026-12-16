@@ -99,7 +99,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/verify",
     accepts: [raw],
-    subrequests: 0,
+    // An agent's owner, asked for a lease of its shared bucket and asked once more when that
+    // lease is spent at once (RateLimitOps.chargeShared): once per 200 requests, two at most.
+    subrequests: 2,
     summary:
       "A raw token (the bearer) to a principal seal for `aud`, charging the request's meter.",
   },
@@ -108,7 +110,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/verify/front",
     accepts: [service(["auth"], "verify")],
-    subrequests: 0,
+    // An agent's owner, asked for a lease of its shared bucket and asked once more when that
+    // lease is spent at once (RateLimitOps.chargeShared): once per 200 requests, two at most.
+    subrequests: 2,
     summary:
       "auth's service scope verifying a raw token for a front: {credential, aud, rid, meter, via}, `via` the front's iss from its own claim. As /verify, and a connector token only via mcp.",
   },
@@ -242,7 +246,8 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     path: "/rate/charge",
     whileStopped: true,
     accepts: [service(FRONTS, "rate")],
-    subrequests: 0,
+    // As /verify: an agent's owner, for its lease.
+    subrequests: 2,
     summary:
       "Charge a request a front serves on a seal it holds, as verify charges the first: the rate state, refused or not. On the seal of this account, with the credential's SHA-256 (hex): 401 once that credential no longer stands (revoked, expired, its account ended), so a cached seal outlives none of them.",
   },
@@ -255,6 +260,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "Charge a request whose cost was known only at its end. `for` must be this account.",
+  },
+  {
+    aspect: "ratelimit",
+    method: "POST",
+    path: "/rate/lease",
+    accepts: [service(["auth"], "lease")],
+    subrequests: 0,
+    summary:
+      "{resource, want}: at an agent's owner, from the agent's Account (auth's claim `for` the agent, one of this owner's): up to `want`, at most 200, of the bucket all the owner's agents share (`requests` an hour, its caps), never more than it has left. {granted, limit, used, reset}; 403 for anyone else.",
   },
   {
     aspect: "ratelimit",
@@ -714,7 +728,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 1,
     summary:
-      "The agent's current session: the agent itself, its person owner or its chain (an administrator would cost a call, and reads make none).",
+      "The agent's current session: the agent itself, its person owner, its chain or an owner of its organization (the organization's Tenant says, 1; an administrator would cost another).",
   },
   {
     aspect: "session",
@@ -765,11 +779,11 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/session/mod",
     accepts: [service(["auth"], "mod-start")],
+    subrequests: 6,
     // Whether the organization's people may (1), the lander's grant (≤ 1), the goal's repository's
     // keeping (2), the owner's runner pick (1) and the runner's queue (1). With no budget of its own,
     // the one it spends from (1, and 1 more when it's passed on). An agent that picked it
     // (start: {assignee}), its chain (1).
-    subrequests: 9,
     summary:
       "A repository's mod asked to start this agent (githost-mod-start): started as whoever landed its register.ts, if they could start it by hand, or refused in a sentence. Answered once per key: {key, session, why}.",
   },
