@@ -87,23 +87,73 @@ function selectEventsAfter(
 }
 
 /**
- * Delete events from before `cutoff`, oldest first, at most `limit`: how many went. The newest stays
- * whatever its age, since its seq says where a restore's numbering goes on from.
+ * The kinds a prune takes: the many, each with who did it and when in a table nothing expires. Every
+ * other kind stays for good, since for some this log is all there is: who changed a protection rule,
+ * a webhook, a release, a label or the repository's settings, and who edited or deleted a comment.
+ * Add a kind only with the table that has its record.
  */
-function pruneEvents(sql: SqlStorage, cutoff: number, limit: number): number {
-  return sql
-    .exec(
-      "DELETE FROM repo_events WHERE seq IN (SELECT seq FROM repo_events WHERE seq < " +
-        "(SELECT MAX(seq) FROM repo_events) ORDER BY seq LIMIT ?) AND at < ? RETURNING seq",
+const RECORDED_ELSEWHERE: readonly Events.Def["type"][] = [
+  // ref_log
+  "refs.pushed",
+  // ci_runs, ci_checks (jobs too), ci_suites, ci_statuses
+  "runs.requested",
+  "runs.in_progress",
+  "runs.completed",
+  "jobs.queued",
+  "jobs.waiting",
+  "jobs.in_progress",
+  "jobs.completed",
+  "suites.completed",
+  "checks.created",
+  "checks.completed",
+  "statuses.created",
+  // issues, comments, reviews, review_comments
+  "issues.opened",
+  "issues.comment_created",
+  "pulls.opened",
+  "pulls.synchronized",
+  "pulls.review_submitted",
+  "pulls.review_comment_created",
+];
+
+/**
+ * Read at most `limit` events on from `after`, those from before `cutoff`, and delete the ones
+ * RECORDED_ELSEWHERE: the last seq read, or null when there was none to read. What stays is read
+ * once, so a step costs a page however much the log keeps. The newest isn't read whatever its age,
+ * since its seq says where a restore's numbering goes on from.
+ */
+function pruneEvents(
+  sql: SqlStorage,
+  after: number,
+  cutoff: number,
+  limit: number,
+): number | null {
+  const { last } = sql
+    .exec<{ readonly last: number | null }>(
+      "SELECT MAX(seq) AS last FROM (SELECT seq, at FROM repo_events WHERE seq > ? AND seq < " +
+        "(SELECT MAX(seq) FROM repo_events) ORDER BY seq LIMIT ?) WHERE at < ?",
+      after,
       limit,
       cutoff,
     )
-    .toArray().length;
+    .one();
+  if (last === null) return null;
+  sql.exec(
+    "DELETE FROM repo_events WHERE seq > ? AND seq <= ? AND type IN (SELECT value FROM json_each(?))",
+    after,
+    last,
+    JSON.stringify(RECORDED_ELSEWHERE),
+  );
+  return last;
 }
 
-/** Whether the log holds anything a prune will take in time. */
-function anyToPrune(sql: SqlStorage): boolean {
-  return sql.exec("SELECT 1 FROM repo_events LIMIT 2").toArray().length === 2;
+/** Whether the log holds anything after `after` that a prune will read in time. */
+function anyToPrune(sql: SqlStorage, after: number): boolean {
+  return (
+    sql
+      .exec("SELECT 1 FROM repo_events WHERE seq > ? LIMIT 2", after)
+      .toArray().length === 2
+  );
 }
 
 /** The newest seq, or 0. */

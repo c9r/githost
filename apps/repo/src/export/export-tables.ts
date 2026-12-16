@@ -215,7 +215,7 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
 
   // Events: delivery.
   repo_retention:
-    "when the source's next retention step is due, and the size last warned about: the target's own events arm its own",
+    "when the source's next retention step is due, how far it read, and the size last warned about: the target's own events arm its own",
   repo_event_cursor:
     "how far the source's Tenant acked the stream: the target's starts its own",
 

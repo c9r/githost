@@ -3,7 +3,7 @@
 //
 // Cloudflare holds an object's SQLite to 10 GB, and a repository that reaches it can't be written to.
 // What the docs keep forever (docs/selfhost/retention.md) stays; the rest goes by age here, a page of a fixed size
-// in each step, however much a day wrote. A step that deleted something is followed by the next at
+// in each step, however much a day wrote. A step that got through some is followed by the next at
 // once, and one that found nothing looks again in a day, until nothing is left to expire.
 //
 // Site administrators hear the warning, in their notifications, at each WARN_EVERY the database
@@ -19,11 +19,12 @@ import * as RetentionSql from "./retention-sql.ts";
 
 const DAY_MS = 24 * 3600_000;
 /**
- * The event log keeps this long: as long as a webhook's deliveries, which can be sent again from it
- * (WebhooksSql.DELIVERY_KEEP_MS). The feed and notifications have copies of their own.
+ * The event log keeps what's recorded elsewhere this long: as long as a webhook's deliveries, which
+ * can be sent again from it (WebhooksSql.DELIVERY_KEEP_MS). What only it records, it keeps for good
+ * (EventsSql.RECORDED_ELSEWHERE).
  */
 const EVENTS_KEEP_MS = 30 * DAY_MS;
-/** The most rows of each table one step deletes. */
+/** The most rows of each table one step reads or deletes. */
 const PRUNE_PAGE = 1000;
 /** Warn at each of these the database passes. */
 const WARN_EVERY = 2 * 1024 ** 3;
@@ -52,10 +53,12 @@ async function step(context: Repo.Context, now: number): Promise<void> {
   const { sql } = context;
   context.storage.transactionSync(() => {
     RetentionSql.setDue(sql, null);
-    const gone = EventsSql.prune(sql, now - EVENTS_KEEP_MS, PRUNE_PAGE);
+    const from = RetentionSql.selectEventsRead(sql);
+    const read = EventsSql.prune(sql, from, now - EVENTS_KEEP_MS, PRUNE_PAGE);
+    if (read !== null) RetentionSql.setEventsRead(sql, read);
     const annotations = CiSql.pruneAnnotations(sql, now, PRUNE_PAGE);
-    if (gone > 0 || annotations > 0) arm(context, now);
-    else if (EventsSql.anyToPrune(sql) || CiSql.anyAnnotations(sql))
+    if (read !== null || annotations > 0) arm(context, now);
+    else if (EventsSql.anyToPrune(sql, from) || CiSql.anyAnnotations(sql))
       arm(context, now + DAY_MS);
   });
   await warn(context, now, WARN_EVERY);

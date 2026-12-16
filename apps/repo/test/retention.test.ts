@@ -10,12 +10,17 @@ import { T0, queued, withCollab } from "./fixtures/collab-world.ts";
 const NOW = T0 + 40 * RetentionOps.DAY_MS;
 
 /** `count` events at `at`, in the log alone. */
-function events(access: Repo.ContextAccess, count: number, at: number): void {
+function events(
+  access: Repo.ContextAccess,
+  count: number,
+  at: number,
+  type: "issues.opened" | "protection.edited" = "issues.opened",
+): void {
   for (let i = 0; i < count; i++)
     EventsSql.append(
       access.context.sql,
       {
-        type: "issues.opened",
+        type,
         actor: null,
         subject: { kind: "issue", id: String(i) },
         payload: {},
@@ -57,6 +62,32 @@ describe("the event log's retention", () => {
       take(access);
       await RetentionOps.step(access.context, NOW);
       expect(steps(access)).toEqual([NOW + RetentionOps.DAY_MS]);
+    });
+  });
+
+  it("keeps for good what only the log records, and reads past it once", async () => {
+    await withCollab(async (access) => {
+      const { sql } = access.context;
+      sql.exec("DELETE FROM repo_events");
+      const page = RetentionOps.PRUNE_PAGE;
+      // More than a page of what stays, so a step that read it again would never get past it.
+      events(access, page + 1, T0, "protection.edited");
+      events(access, 3, T0);
+      events(access, 1, NOW);
+      for (let i = 0; i < 3; i++) {
+        take(access);
+        await RetentionOps.step(access.context, NOW);
+      }
+      const types = sql
+        .exec<{ type: string; n: number }>(
+          "SELECT type, COUNT(*) AS n FROM repo_events GROUP BY type ORDER BY type",
+        )
+        .toArray();
+      expect(types).toEqual([
+        { type: "issues.opened", n: 1 },
+        { type: "protection.edited", n: page + 1 },
+      ]);
+      expect(steps(access)).toEqual([]);
     });
   });
 

@@ -3,7 +3,7 @@
 // with its rank, so every read here is an index walk of what counts, however often a check reran.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { JobPerms } from "@githost/lib/claims";
-import migration0021 from "../../migrations/ci/0021-annotations-gone.sql";
+import migration0022 from "../../migrations/ci/0022-annotations-gone.sql";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/ci/0001-checks.sql";
 import migration0002 from "../../migrations/ci/0002-runs.sql";
@@ -55,7 +55,7 @@ const ciMigrations: readonly Migration[] = [
   { aspect: "ci", version: 18, name: "placeholders", sql: migration0018 },
   { aspect: "ci", version: 19, name: "dispatch-watch", sql: migration0019 },
   { aspect: "ci", version: 20, name: "group-dispatches", sql: migration0020 },
-  { aspect: "ci", version: 21, name: "annotations-gone", sql: migration0021 },
+  { aspect: "ci", version: 22, name: "annotations-gone", sql: migration0022 },
 ];
 
 /** The most failing contexts besides the required ones that one read reports (GitHub's checks box). */

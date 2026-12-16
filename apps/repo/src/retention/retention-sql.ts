@@ -1,4 +1,5 @@
-// The repository's retention: when its next step is due, and the size last warned about. The rows it
+// The repository's retention: when its next step is due, how far into the event log it
+// has read, and the size last warned about. The rows it
 // deletes belong to the aspects that own them, each through its own -sql module.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
@@ -31,6 +32,24 @@ function setDue(sql: SqlStorage, due: number | null): void {
   sql.exec(
     "INSERT INTO repo_retention (id, due) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET due = excluded.due",
     due,
+  );
+}
+
+/** The last event a step read; 0 for none. */
+function selectEventsRead(sql: SqlStorage): number {
+  return (
+    sql
+      .exec<{ readonly seq: number }>(
+        "SELECT events_read AS seq FROM repo_retention WHERE id = 1",
+      )
+      .toArray()[0]?.seq ?? 0
+  );
+}
+
+function setEventsRead(sql: SqlStorage, seq: number): void {
+  sql.exec(
+    "INSERT INTO repo_retention (id, events_read) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET events_read = excluded.events_read",
+    seq,
   );
 }
 
@@ -82,8 +101,10 @@ function selectLargest(
 export {
   retentionMigrations as migrations,
   selectDue,
+  selectEventsRead,
   selectLargest,
   selectWarned,
   setDue,
+  setEventsRead,
   setWarned,
 };
