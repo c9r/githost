@@ -337,7 +337,12 @@ function requireWithinCreator(
       );
     const excess = excessOf(held.grant, grant);
     if (excess.length > 0)
-      throw invalid("grant: exceeds its creator's (" + excess.join(", ") + ")");
+      throw new HttpError({
+        status: 422,
+        type: "invalid",
+        message: "grant: exceeds its creator's (" + excess.join(", ") + ")",
+        code: "agent_grant",
+      });
   }
   TreeSql.setHeard(sql, creatorId, held.version);
 }

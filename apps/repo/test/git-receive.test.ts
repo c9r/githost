@@ -971,8 +971,11 @@ describe("RepoService POST /git/receive", () => {
             ref: "refs/heads/plants",
             error:
               "a workflow's GITHUB_TOKEN can't create or change .github/workflows/ or .githost/register.ts; this changes .github/workflows/new.yml",
+            code: "path_limit",
           },
         ],
+        // What a program reads: git shows no code of its own.
+        messages: ["githost: refusal code: path_limit"],
       },
     });
     // A release job on an old branch tags the commit it runs on, whatever main's workflows are now: the
@@ -3537,6 +3540,8 @@ describe("a stopped agent's push", () => {
 });
 
 describe("updateRefusal", () => {
+  const why = (...asked: Parameters<typeof updateRefusal>): string | null =>
+    updateRefusal(...asked)?.error ?? null;
   const rule: Protection.Summary = {
     pattern: "refs/heads/main",
     pr: false,
@@ -3562,18 +3567,14 @@ describe("updateRefusal", () => {
   const update = { ref: "refs/heads/main", old: A, new: B };
 
   it("holds a protected branch's force and linear-history rules, failing closed", () => {
-    expect(
-      updateRefusal(update, facts(false, false), [rule], [], none),
-    ).toBeNull();
-    expect(
-      updateRefusal(update, facts(true, false), [rule], [], none),
-    ).toContain("force pushes are not allowed");
+    expect(why(update, facts(false, false), [rule], [], none)).toBeNull();
+    expect(why(update, facts(true, false), [rule], [], none)).toContain(
+      "force pushes are not allowed",
+    );
     // An admin may force-push past a rule that doesn't enforce admins, as on GitHub; not where it does.
+    expect(why(update, facts(true, false), [rule], [], none, true)).toBeNull();
     expect(
-      updateRefusal(update, facts(true, false), [rule], [], none, true),
-    ).toBeNull();
-    expect(
-      updateRefusal(
+      why(
         update,
         facts(true, false),
         [{ ...rule, enforceAdmins: true }],
@@ -3582,14 +3583,14 @@ describe("updateRefusal", () => {
         true,
       ),
     ).toContain("force pushes are not allowed");
+    expect(why(update, facts(false, true), [rule], [], none)).toContain(
+      "merge commits are not allowed",
+    );
+    expect(why(update, facts(false, null), [rule], [], none)).toContain(
+      "couldn't verify linear history",
+    );
     expect(
-      updateRefusal(update, facts(false, true), [rule], [], none),
-    ).toContain("merge commits are not allowed");
-    expect(
-      updateRefusal(update, facts(false, null), [rule], [], none),
-    ).toContain("couldn't verify linear history");
-    expect(
-      updateRefusal(
+      why(
         update,
         { ...facts(false, false), protect: new Map() },
         [rule],
@@ -3617,7 +3618,7 @@ describe("updateRefusal", () => {
       ]),
     });
     const refuse = (f: ReturnType<typeof changing>, ruled = true) =>
-      updateRefusal(update, f, [], [], none, false, ruled);
+      why(update, f, [], [], none, false, ruled);
     expect(refuse(changing([".githost/register.ts", "README.md"]))).toContain(
       "only a repository admin, or a grant naming .githost/, can change the hooks",
     );

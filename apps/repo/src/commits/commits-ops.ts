@@ -276,7 +276,13 @@ async function commitFiles(
       req.edits.map((e) => e.path),
       true,
     );
-    if (!paths.ok) fail(403, "forbidden", paths.reason);
+    if (!paths.ok)
+      throw new HttpError({
+        status: 403,
+        type: "forbidden",
+        message: paths.reason,
+        code: "path_limit",
+      });
   }
   // A CI job's token commits as github-actions[bot], the author that is no account (acting.ts).
   const actor = authorOf(answer);

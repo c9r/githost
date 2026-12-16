@@ -158,6 +158,7 @@ function planLimitResponse(
     {
       message: error.message,
       type: error.type,
+      code: limit.code,
       hint: limit.page,
       plan_limit: {
         code: limit.code,
