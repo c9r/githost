@@ -509,7 +509,13 @@ describe("a clone's cover", () => {
     await inRepo(953, (c) => {
       c.sql.exec("DELETE FROM packs WHERE key = ?", pack(953, 1, null).key);
       const live = PacksSql.select(c.sql);
-      expect(CoverOps.covered(c.sql, live, [MAIN], 4)).toBeUndefined();
+      // The rest goes; a clone that wants only the base's tip is served the base alone.
+      expect(CoverOps.covered(c.sql, live, [MAIN], 4)).toMatchObject({
+        base: { id: base.id },
+        rest: undefined,
+        since: [],
+      });
+      expect(CoverOps.covered(c.sql, live, [MAIN, BASE], 4)).toBeUndefined();
       expect(CoverSql.selectCoverByJob(c.sql, rest.jobId)?.state).toBe(
         "dropped",
       );
