@@ -56,6 +56,10 @@ import type * as Repo from "@githost/repo/repo";
 import type * as Ci from "@githost/repo/ci";
 import type { CheckPage, listArtifacts } from "@githost/repo/ci-client";
 import type * as Protection from "@githost/repo/protection";
+import type * as ExportClient from "@githost/repo/export-client";
+import type * as Forks from "@githost/repo/forks";
+import type * as ImportsClient from "@githost/repo/imports-client";
+import type * as Reads from "@githost/repo/reads";
 import {
   TEST_PRINCIPAL_KEYS,
   TEST_PRINCIPAL_PUBLIC_KEYS,
@@ -1260,6 +1264,12 @@ function grantOf(v: unknown): Agents.Grant | null {
   };
 }
 
+/** A body's `owner` as repo's create routes take it, `{id}`: its id, or 0 for anything else. */
+function ownerIdOf(owner: unknown): number {
+  const id = field(owner, "id");
+  return typeof id === "number" ? id : 0;
+}
+
 /** What a fake answers for a route it doesn't have. */
 const NOT_FOUND: Answer = { status: 404, body: { message: "Not Found" } };
 
@@ -1420,7 +1430,15 @@ function runningAnswer(s: Sent, job: number, rest: string): Answer | undefined {
     case "POST ":
       return { status: 200, body: { asked: s.method + " " + s.path } };
     case "POST /log":
-      return { status: 200, body: { id: job, log: "stored" } };
+      return {
+        status: 200,
+        body: {
+          ...checkRun("a".repeat(40), "test"),
+          checkId: job,
+          kind: "job",
+          log: "stored",
+        } satisfies Ci.CheckVal,
+      };
     case "POST /log/parts/0":
       return { status: 204, body: null };
     case "PUT /summary":
@@ -1523,7 +1541,7 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
         ],
         cursor: "older",
         tail: null,
-      },
+      } satisfies Reads.EventsAnswer,
     };
   }
   // A pull request's files and commits (POST /code/diff and /code/compare with `pull`): 31 files
@@ -1631,12 +1649,20 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
   if (s.method === "GET" && s.path.startsWith("/reads/search?"))
     return {
       status: 200,
-      body: { repos: [], cursor: null, total: { count: 0, capped: false } },
+      body: {
+        repos: [],
+        cursor: null,
+        total: { count: 0, capped: false },
+      } satisfies Reads.SearchAnswer,
     };
   if (s.method === "GET" && s.path.startsWith("/reads/reviews?"))
     return {
       status: 200,
-      body: { reviews: [], cursor: null, total: { count: 0, capped: false } },
+      body: {
+        reviews: [],
+        cursor: null,
+        total: { count: 0, capped: false },
+      } satisfies Reads.ReviewsAnswer,
     };
   if (s.method === "POST" && s.path === "/code/searchCommits")
     return {
@@ -1695,7 +1721,7 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
   // reads it.
   if (s.method === "POST" && s.path === "/reads/readable") {
     const ids = field(s.body, "ids");
-    const pin = {
+    const pin: Reads.ReadableAnswer["found"][number]["repo"] = {
       repoId: 501,
       name: "pin",
       ownerId: 1,
@@ -1722,7 +1748,7 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
           )
             ? [{ asked: "acceptance/pin", repo: pin }]
             : [],
-      },
+      } satisfies Reads.ReadableAnswer,
     };
   }
   // A running job's calls about itself, on its report claims: answered once they are that job's.
@@ -1770,7 +1796,13 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
     if (s.method === "POST" && /^\/imports\/[^/]+\/[^/]+$/.test(s.path))
       return {
         status: 201,
-        body: { id, size: 4, partSize: 64 << 20, parts: 1, direct: false },
+        body: {
+          id,
+          size: 4,
+          partSize: 64 << 20,
+          parts: 1,
+          direct: false,
+        } satisfies Awaited<ReturnType<typeof ImportsClient.start>>,
       };
     if (s.method === "GET" && s.path.endsWith("/parts/1"))
       return {
@@ -1781,7 +1813,12 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
         },
       };
     if (s.method === "PUT" && s.path.endsWith("/parts/1"))
-      return { status: 200, body: { partNumber: 1, etag: "e1" } };
+      return {
+        status: 200,
+        body: { partNumber: 1, etag: "e1" } satisfies Awaited<
+          ReturnType<typeof ImportsClient.putPart>
+        >,
+      };
     if (s.method === "POST" && s.path.endsWith("/complete"))
       return {
         status: 409,
@@ -1793,19 +1830,44 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
   if (s.path.startsWith("/export/")) {
     const exporting = await exportClaimsOr(s);
     if (isAnswer(exporting)) return exporting;
-    const id = "00000000-0000-4000-8000-000000000002";
-    if (s.method === "POST") return { status: 201, body: { id, format: 2 } };
+    // The pin's snapshot: one table, one pack, nothing removed.
+    const manifest: Awaited<ReturnType<typeof ExportClient.start>> = {
+      format: 2,
+      id: "00000000-0000-4000-8000-000000000002",
+      repo: {
+        id: 501,
+        full_name: "acceptance/pin",
+        visibility: "public",
+        default_branch: "main",
+      },
+      exported_at: "2026-12-15T00:00:00.000Z",
+      migrations: [],
+      tables: [{ name: "refs", columns: ["name"], rows: 1, ids: {} }],
+      packs: [{ key: "{key}/p.pack", r2: "r501/p.pack", bytes: 4, objects: 1 }],
+      prefixes: [],
+      not_exported: {},
+    };
+    if (s.method === "POST") return { status: 201, body: manifest };
     if (s.method === "DELETE") return { status: 200, body: {} };
     if (s.path.includes("/tables/"))
       return {
         status: 200,
-        body: { columns: ["name"], rows: [["main"]], next: null },
+        body: {
+          columns: ["name"],
+          rows: [["main"]],
+          next: null,
+        } satisfies Awaited<ReturnType<typeof ExportClient.page>>,
       };
     if (/\/objects(\?|$)/.test(s.path))
-      return { status: 200, body: { objects: [], cursor: null } };
+      return {
+        status: 200,
+        body: { objects: [], cursor: null } satisfies Awaited<
+          ReturnType<typeof ExportClient.objects>
+        >,
+      };
     if (/\/object(\?|$)/.test(s.path))
       return { status: 200, body: null, text: "PACK" };
-    return { status: 200, body: { id, format: 2 } };
+    return { status: 200, body: manifest };
   }
   // Restore, on S(api, export) on the caller's seal (or S(api, admin)): each answer as RepoService's.
   if (s.path.startsWith("/restore/")) {
@@ -1825,11 +1887,11 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       status: 202,
       body: {
         repoId: 501,
-        name: field(s.body, "name"),
-        owner: field(s.body, "owner"),
+        name: textOf(field(s.body, "name")),
+        owner: { id: ownerIdOf(field(s.body, "owner")) },
         parentId: 501,
         networkId: 501,
-      },
+      } satisfies Forks.Created,
     };
   }
   if (s.method !== "POST" || s.path !== "/repos")
@@ -1839,7 +1901,11 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
   if (!isAnswer(creating))
     return {
       status: 201,
-      body: { repoId: 501, name: field(s.body, "name"), owner: { id: 1 } },
+      body: {
+        repoId: 501,
+        name: textOf(field(s.body, "name")),
+        owner: { id: 1 },
+      } satisfies Repo.Created,
     };
   // The acceptance administrator's, or a site administrator's for a restore.
   const restoring = await claimsOr(s, "repo", EXPORT_ADMIN);
@@ -1857,7 +1923,11 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
     return { status: 409, body: { type: "restorable", message: "restore it" } };
   return {
     status: 201,
-    body: { repoId: NEW_REPO_ID, name, owner: field(s.body, "owner") },
+    body: {
+      repoId: NEW_REPO_ID,
+      name: textOf(name),
+      owner: { id: ownerIdOf(field(s.body, "owner")) },
+    } satisfies Repo.Created,
   };
 }
 
