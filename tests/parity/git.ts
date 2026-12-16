@@ -1506,7 +1506,7 @@ const FORKS: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/forks/routes.ts:310",
     check: 'CAS on the branch: "moved meanwhile" gets 409.',
-    system: "apps/repo/src/forks/forks-upstream.ts:339",
+    system: "apps/repo/src/forks/forks-upstream.ts:343",
     anchor: "if (RefsSql.select(sql, ref)?.oid !== ours)",
     status: "same",
     how: "[G-fork-26] The system also reserves storage (hold, :205-243), which main doesn't.",
