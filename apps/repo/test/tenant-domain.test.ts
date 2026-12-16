@@ -7781,7 +7781,7 @@ describe("the feed and reviews, as a reader sees them", () => {
       ).toBe(400);
   });
 
-  it("narrows by parent-issue: and by type: as the org names its types now", async () => {
+  it("narrows by parent-issue:, type:, and has:/no: parent-issue, type and sub-issues, as the org names its types now", async () => {
     const t = tenantName("org");
     // The org's types as it starts: Task 1, Bug 2, Feature 3.
     await deliver(t, orgStream, [
@@ -7797,6 +7797,13 @@ describe("the feed and reviews, as a reader sees them", () => {
     expect(await numbers("&parent=1")).toEqual([3, 2]);
     expect(await numbers("&type=bug")).toEqual([1]);
     expect(await numbers("&parent=1&type=Task")).toEqual([2]);
+    // has: and no: parent-issue, type and sub-issues.
+    expect(await numbers("&hasParent=true")).toEqual([3, 2]);
+    expect(await numbers("&hasParent=false")).toEqual([4, 1]);
+    expect(await numbers("&subIssues=true")).toEqual([1]);
+    expect(await numbers("&subIssues=false")).toEqual([4, 3, 2]);
+    expect(await numbers("&typed=true")).toEqual([2, 1]);
+    expect(await numbers("&typed=false")).toEqual([4, 3]);
     // A rename is the org's one row: search follows it.
     await ok(t, "PUT", "/issue-types/2", as("person"), {
       name: "Defect",
@@ -7804,6 +7811,9 @@ describe("the feed and reviews, as a reader sees them", () => {
     });
     expect(await numbers("&type=bug")).toEqual([]);
     expect(await numbers("&type=defect")).toEqual([1]);
+    // A type the org deletes is none.
+    await ok(t, "DELETE", "/issue-types/1", as("person"));
+    expect(await numbers("&typed=false")).toEqual([4, 3, 2]);
     expect(
       (await call(t, "GET", "/reviews?state=all&type=", as("person"))).status,
     ).toBe(400);

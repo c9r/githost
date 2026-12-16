@@ -148,7 +148,7 @@ const unused = jobs.filter((j) => !rows.some((r) => r.context === j));
                 <select id={`src-${r.context}`} name={`source:${r.context}`} class="rq-src" aria-describedby="rq-help">
                   {SOURCES.map((s) => <option value={s.key} selected={s.key === r.source}>{s.label}</option>)}
                 </select>
-                <Button size="sm" type="submit" name="action" value={`remove:${r.context}`} aria-label={`Stop requiring ${r.context}`}>Remove</Button>
+                <Button size="sm" type="submit" name="action" value={`remove:${r.context}`} ><span>Remove<span class="sr-only"> {r.context} from the required checks</span></span></Button>
               </li>
             ))}
           </ul>
