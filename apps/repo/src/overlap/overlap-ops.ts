@@ -111,6 +111,19 @@ function prOf(context: Context, ref: string): number | null {
   return open.at(-1) ?? null;
 }
 
+/** Whether `ref`, last pushed at `pushedAt`, is open work at `now` (Overlap.OPEN_MS). ≤ 1 indexed read. */
+function openWork(
+  context: Context,
+  ref: string,
+  pushedAt: number,
+  now: number,
+): boolean {
+  if (pushedAt >= now - Overlap.OPEN_MS) return true;
+  // A pull's own ref counts while its pull request is open (prOf names any refs/pull/<n>/head's).
+  const n = pullOfRef(ref);
+  return n !== undefined ? isOpen(context, n) : prOf(context, ref) !== null;
+}
+
 /** The base refs of `ref`'s open pull requests here. At most two indexed reads. */
 function basesOf(context: Context, ref: string): string[] {
   const n = pullOfRef(ref);
@@ -449,14 +462,13 @@ function announce(
 ): void {
   const { sql, entity } = context;
   const sameLine = lineOf(context, row.ref);
-  const others = [
-    ...new Set(
-      OverlapSql.selectOthersOn(sql, row.ref, paths, LOOKUP_ROWS).map(
-        (r) => r.ref,
-      ),
-    ),
-  ]
-    .filter((o) => !sameLine(o))
+  // Each other ref's last push (its rows share it: touchRef).
+  const pushed = new Map<string, number>();
+  for (const r of OverlapSql.selectOthersOn(sql, row.ref, paths, LOOKUP_ROWS))
+    pushed.set(r.ref, Math.max(pushed.get(r.ref) ?? 0, r.pushedAt));
+  const others = [...pushed]
+    .filter(([o, at]) => !sameLine(o) && openWork(context, o, at, now))
+    .map(([o]) => o)
     .slice(0, Overlap.NOTICE_REFS);
   if (others.length === 0) return;
   const box = ReplicationOps.inboxOutbox(context, entity, now);
@@ -627,9 +639,20 @@ async function measure(
     }
   return context.storage.transactionSync(() => {
     if (answer === "refused") OverlapSql.setPendingPush(sql, row.seq);
-    else if (answer !== null)
+    else if (answer !== null) {
+      // The paths this push changed are its pusher's work now, as a fast-forward's are (upsertPaths):
+      // a replace keeps a row's pusher, so without this a branch's first pusher (who set it up, say)
+      // would be told of every overlap on it for good. Rows ahead of this one have folded.
+      if (row.paths !== null)
+        OverlapSql.setPushers(
+          sql,
+          row.ref,
+          OverlapSql.strings(row.paths),
+          { agentId: row.actor, ownerId: row.actorOwner },
+          row.at,
+        );
       OverlapSql.setPendingReplace(sql, row.seq, answer.paths);
-    else if (OverlapSql.countPendingAttempt(sql, row.seq) >= MAX_ATTEMPTS)
+    } else if (OverlapSql.countPendingAttempt(sql, row.seq) >= MAX_ATTEMPTS)
       OverlapSql.setPendingPush(sql, row.seq);
     else {
       enqueue(context, "overlap/fold", now + ENGINE_RETRY_MS);
@@ -730,8 +753,8 @@ async function foldStep(
 /**
  * Pull request `number`'s paths as merge/compute measured them at `head` (merge base..head, ≤
  * REF_PATHS, sorted): they replace its own ref's rows, so the branch is measured against the base
- * its pull request states. Kept rows keep their pusher; new ones take the ref's last pusher, else
- * the pull's author. A truncated measure leaves the next push of `head` free to add. Only for an open pull request still at `head`. In the caller's transaction.
+ * its pull request states. Kept rows keep their pusher; new ones take the branch's last pusher (its
+ * log), else its rows', else the pull's author (a fork's head). A truncated measure leaves the next push of `head` free to add. Only for an open pull request still at `head`. In the caller's transaction.
  */
 function measured(
   access: Repo.ContextAccess,
@@ -752,10 +775,20 @@ function measured(
   )
     return;
   const ref = ownRefOf(context, row);
-  const like = OverlapSql.selectRefPusher(context.sql, ref) ?? {
-    agentId: issue.authorId,
-    ownerId: issue.authorOwnerId,
-    pushedAt: now,
+  // New rows are the branch's pusher's, as its log says: the pull request's author may be someone
+  // else (a lead opening it for its agent), who'd then hear of every overlap on work that isn't
+  // theirs. A fork's head has no pusher here, so its pull's author stands in.
+  const rows = OverlapSql.selectRefPusher(context.sql, ref);
+  const mover = Acts.actorOf(RefsSql.lastMover(context.sql, ref));
+  const like = {
+    agentId: mover?.accountId ?? rows?.agentId ?? issue.authorId,
+    ownerId:
+      mover !== null
+        ? mover.ownerId
+        : rows !== undefined
+          ? rows.ownerId
+          : issue.authorOwnerId,
+    pushedAt: rows?.pushedAt ?? now,
   };
   OverlapSql.replaceRef(
     context.sql,
@@ -847,6 +880,7 @@ function pushLines(
   context: Context,
   commands: readonly Refs.Command[],
   actor: Repo.Actor | null,
+  now: number,
 ): {
   readonly lines: string[];
   readonly link: { readonly text: string; readonly path: string } | null;
@@ -881,7 +915,12 @@ function pushLines(
       )
       .slice(0, PUSH_REFS);
     for (const { other, rows, at } of newestFirst) {
-      if (sameLine(other) || !live(context, other)) continue;
+      if (
+        sameLine(other) ||
+        !live(context, other) ||
+        !openWork(context, other, at, now)
+      )
+        continue;
       if (actor !== null && rows.every((r) => r.agentId === actor.accountId))
         continue;
       others.add(other);
@@ -1018,7 +1057,89 @@ function forPull(access: Repo.ContextAccess, number: number): Overlap.Groups {
   };
 }
 
+/** Other refs workOn examines at most: twice what a push hook is shown, for the ones left out. */
+const WORK_REFS = 2 * PUSH_REFS;
+
+/**
+ * The other active work changing any of `paths`, which a push to `ref` by `actor` changed (a `push`
+ * hook's `e.work`, pushhooks-events.ts): one group per other ref, newest push first, ≤ `refs` of
+ * them, each with the shared paths read. Left out, as pushLines leaves them out: refs that aren't
+ * live or open work at `now` (openWork: no push in OPEN_MS and no open pull request), refs whose rows on these paths are all `actor`'s own (land.ts lands from the lander's own
+ * branch, which overlaps the landing whole), and, for a push to anything but the default branch,
+ * its own line of work. A pull request into the default branch is exactly who should hear the
+ * default branch moved under it, so there it counts. `more`: there was work past what was read
+ * (more than LOOKUP_ROWS rows or LOOKUP_ROWS paths, or more than `refs` refs kept, or more than
+ * WORK_REFS refs to examine).
+ * Local SQL only: ≤ LOOKUP_ROWS rows, then a few indexed reads for each of ≤ WORK_REFS refs.
+ */
+function workOn(
+  context: Context,
+  ref: string,
+  paths: readonly string[],
+  actor: Repo.Actor | null,
+  refs: number,
+  now: number,
+): { readonly groups: Overlap.Group[]; readonly more: boolean } {
+  const { sql } = context;
+  const asked = [...new Set(paths)];
+  const rows = OverlapSql.selectOthersOn(
+    sql,
+    ref,
+    asked.slice(0, LOOKUP_ROWS),
+    LOOKUP_ROWS,
+  );
+  let more = asked.length > LOOKUP_ROWS || rows.length >= LOOKUP_ROWS;
+  const byOther = new Map<string, OverlapSql.PathRow[]>();
+  for (const r of rows) byOther.set(r.ref, [...(byOther.get(r.ref) ?? []), r]);
+  const sameLine =
+    ref === HEADS + context.entity.defaultBranch
+      ? (): boolean => false
+      : lineOf(context, ref);
+  const newestFirst = [...byOther]
+    .map(([other, mine]) => ({
+      other,
+      mine,
+      at: Math.max(...mine.map((r) => r.pushedAt)),
+    }))
+    .toSorted((a, b) =>
+      a.at !== b.at ? b.at - a.at : a.other < b.other ? -1 : 1,
+    );
+  // Refs past what's kept are examined only to tell whether one would have been kept, up to
+  // WORK_REFS in all; past that, there may be more.
+  if (newestFirst.length > WORK_REFS) more = true;
+  const groups: Overlap.Group[] = [];
+  for (const { other, mine, at } of newestFirst.slice(0, WORK_REFS)) {
+    if (
+      sameLine(other) ||
+      !live(context, other) ||
+      !openWork(context, other, at, now)
+    )
+      continue;
+    if (actor !== null && mine.every((r) => r.agentId === actor.accountId))
+      continue;
+    if (groups.length >= refs) {
+      more = true;
+      break;
+    }
+    // Whoever last pushed the ref, which may be past the rows read here.
+    const last = OverlapSql.selectRefPusher(sql, other);
+    const newest = mine.reduce((a, b) => (b.pushedAt > a.pushedAt ? b : a));
+    const pusher = last ?? newest;
+    groups.push({
+      ref: other,
+      branch: other.startsWith(HEADS) ? other.slice(HEADS.length) : null,
+      pull: prOf(context, other),
+      agentId: pusher.agentId,
+      ownerId: pusher.ownerId,
+      pushedAt: pusher.pushedAt,
+      paths: [...new Set(mine.map((r) => r.path))].toSorted(),
+    });
+  }
+  return { groups, more };
+}
+
 export {
+  workOn,
   pushLines,
   indexed,
   refMoved,

@@ -8,7 +8,7 @@
 // (tests/ui/capture.ts) with a caption band on top: the page, the githost commit, day or night, and
 // the width, so an image read on its own says what it is.
 // --docs (scripts/docs-shots.ts): the docs' illustrations. No caption band; each page read at the
-// seed's SEED_NOW (required) with the serve's port as githost.example (tests/ui/settle.ts), and its
+// moment the seed ended, with the serve's port as githost.example (tests/ui/settle.ts), and its
 // first screen fingerprinted into <out>/fingerprints.json, keyed "<id>.<theme>.<width>" (what was
 // hashed beside each PNG, as <id>.<theme>.<width>.fp.txt).
 // --readme: just the README's images (README_SHOTS, docs/screenshots/*.webp), with no caption band (they
@@ -16,10 +16,10 @@
 // else is shot.
 // --changelog: the changelog's pictures (CHANGELOG_SHOTS), light and dark at 2x, each cut to the box
 // around its elements, so it ends on their edges, into apps/web/public/changelog/ as WebP; their
-// sizes are printed for the entries' front matter. No caption band; times read at SEED_NOW.
+// sizes are printed for the entries' front matter. No caption band; times read at the seed's end.
 //
-// It serves githost (scripts/serve.ts on a free port), seeds it (scripts/seed-demo.ts),
-// signs the seeded human admin in through POST /api/session, and drives Chrome through
+// It serves the demo (scripts/demo-served.ts: the split system, seeded with scripts/seed-system.ts),
+// takes the session of the story's first administrator from the seed file, and drives Chrome through
 // playwright-core: the platform browser at $PROGRAM_BROWSER (CDP) when set, else the installed Google Chrome, or any Chromium with --executable.
 // With --base and --seed it uses a host that is already running and seeded.
 // --check does everything except shooting: it fetches every URL with the session cookie and
@@ -30,8 +30,7 @@
 // page load per page, the first rows of each cut out of screencast frames at 2x (--scales 1,2 for
 // 1x as well), light and dark, 1440 and 390. Alone, it shoots nothing else: for checking text on
 // its baseline, a mark beside a name, a row's rhythm, up close.
-import { execFileSync, spawn, spawnSync } from "node:child_process";
-import type { ChildProcessByStdio } from "node:child_process";
+import { type ChildProcess, execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -39,25 +38,17 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
-import { createServer } from "node:net";
-import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { createInterface } from "node:readline";
-import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import type { Browser, Page } from "playwright-core";
-import { seedCi } from "./seed-ci.ts";
-import { seedRunners } from "./seed-runners.ts";
+import { freePort, serveDemo, signIn } from "./demo-served.ts";
 import { findCommits, shots } from "./ui-pages.ts";
 import type { Seed, Shot } from "./ui-pages.ts";
-import type { Dispatch } from "./seed-ci.ts";
-import { startFakeRunner } from "../tests/api/fake-runner.ts";
-import type { FakeRunner } from "../tests/api/fake-runner.ts";
 import { env } from "./env.ts";
-import { oldGateway } from "./old-gateway.ts";
 
 // tests/ui/capture.ts is checked under tests/ui/tsconfig.json, with the DOM lib its page.evaluate
 // functions need and this program leaves out: a static import would pull it in here without that
@@ -146,9 +137,11 @@ declare const scrollTo: (x: number, y: number) => void;
 declare const requestAnimationFrame: (cb: () => void) => number;
 declare const getComputedStyle: (el: PageElement) => { position: string };
 
-/** The seed file demo seeding writes (scripts/seed-demo.ts); `commits` and `ci` are added here. */
+/** The seed file the demo writes (scripts/seed-system.ts); `commits` is added here. */
 interface DemoSeed extends Seed {
   token: string;
+  /** The human's web session. */
+  session: string;
 }
 // A focused text field's caret blinks, so a frame catches it on or off by chance (the sign-in pages
 // autofocus the name). tests/ui's normalize() hides it the same way.
@@ -179,20 +172,8 @@ const README = flag("--readme");
 const DOCS = flag("--docs");
 // --changelog: the changelog's pictures alone (CHANGELOG_SHOTS), written to apps/web/public/changelog/.
 const CHANGELOG = flag("--changelog");
-// The README's and the changelog's pictures read at one fixed now, so day and night say the same
-// times: SEED_NOW, or this minute when none is given. The seed tells its story back from it and the
-// pages are read at it.
-if ((README || CHANGELOG) && process.env.SEED_NOW === undefined)
-  process.env.SEED_NOW = new Date(
-    Math.floor(Date.now() / 60_000) * 60_000,
-  ).toISOString();
-const seedNow = process.env.SEED_NOW;
-if (DOCS && seedNow === undefined) {
-  console.error("--docs reads the pages at the seed's now: set SEED_NOW");
-  process.exit(2);
-}
-// --docs, --readme and --changelog read each page at SEED_NOW (tests/ui/settle.ts): its relative
-// times frozen there.
+// --docs, --readme and --changelog read every page at one moment, the seed's end (tests/ui/settle.ts),
+// so day and night say the same times.
 const docsPage =
   DOCS || README || CHANGELOG
     ? ((await import(settleModule)) as Settle)
@@ -297,21 +278,21 @@ const STATE_TARGETS = [
   {
     id: "underline-nav-current",
     title: "UnderlineNav, the current tab (the reference for selected)",
-    path: "/acceptance/atlas",
+    path: "/geo/atlas",
     frame: "nav.underline-nav",
     el: 'nav.underline-nav a[aria-current="page"]',
   },
   {
     id: "underline-nav-other",
     title: "UnderlineNav, another tab",
-    path: "/acceptance/atlas",
+    path: "/geo/atlas",
     frame: "nav.underline-nav",
     el: "nav.underline-nav a:not([aria-current])",
   },
   {
     id: "header-section-current",
     title: "Header section, current (Repositories)",
-    path: "/acceptance/atlas",
+    path: "/geo/atlas",
     frame: "nav.sections",
     el: 'nav.sections a[aria-current="page"]',
     ref: "underline-nav-current",
@@ -319,7 +300,7 @@ const STATE_TARGETS = [
   {
     id: "header-section-other",
     title: "Header section, another",
-    path: "/acceptance/atlas",
+    path: "/geo/atlas",
     frame: "nav.sections",
     el: "nav.sections a:not([aria-current])",
   },
@@ -335,7 +316,7 @@ const STATE_TARGETS = [
   {
     id: "bell",
     title: "Notifications bell, elsewhere",
-    path: "/acceptance/atlas",
+    path: "/geo/atlas",
     frame: ".icon-btn.notif",
     pad: 16,
     el: ".icon-btn.notif",
@@ -343,7 +324,7 @@ const STATE_TARGETS = [
   {
     id: "subnav-current",
     title: "SubNav, the current item",
-    path: "/acceptance/atlas/issues",
+    path: "/geo/atlas/issues",
     frame: "nav.subnav",
     el: 'nav.subnav a[aria-current="page"]',
     ref: "underline-nav-current",
@@ -351,7 +332,7 @@ const STATE_TARGETS = [
   {
     id: "subnav-other",
     title: "SubNav, another item",
-    path: "/acceptance/atlas/issues",
+    path: "/geo/atlas/issues",
     frame: "nav.subnav",
     el: "nav.subnav a:not([aria-current])",
   },
@@ -384,7 +365,7 @@ const STATE_TARGETS = [
     id: "drawer-current",
     title: "Header drawer at 390, the current section",
     width: 390,
-    path: "/acceptance/atlas",
+    path: "/geo/atlas",
     open: ".drawer-btn",
     frame: ".drawer .nav-list",
     el: '.drawer .nav-list a[aria-current="page"]',
@@ -401,7 +382,7 @@ const STATE_TARGETS = [
   {
     id: "button",
     title: "Secondary button (an issues filter menu toggle)",
-    path: "/acceptance/atlas/issues",
+    path: "/geo/atlas/issues",
     frame: ".menu > .menu-btn.btn:not(.btn-primary)",
     pad: 16,
     el: ".menu > .menu-btn.btn:not(.btn-primary)",
@@ -409,7 +390,7 @@ const STATE_TARGETS = [
   {
     id: "menu-item",
     title: "Menu item, in the open account menu",
-    path: "/acceptance/atlas",
+    path: "/geo/atlas",
     open: ".avatar-menu > .menu-btn",
     frame: ".avatar-menu .menu-panel",
     pad: 12,
@@ -418,7 +399,7 @@ const STATE_TARGETS = [
   {
     id: "table-row",
     title: "Table row (commits)",
-    path: "/acceptance/atlas/commits",
+    path: "/geo/atlas/commits",
     frame: "table.data tbody tr",
     pad: 4,
     el: "table.data tbody tr a[href*='/commit/']",
@@ -428,7 +409,7 @@ const STATE_TARGETS = [
     id: "table-row-1024",
     title: "Table row (commits) at 1024: the pusher column keeps its names",
     width: 1024,
-    path: "/acceptance/atlas/commits",
+    path: "/geo/atlas/commits",
     frame: "table.data tbody tr",
     pad: 4,
     el: "table.data tbody tr a[href*='/commit/']",
@@ -438,7 +419,7 @@ const STATE_TARGETS = [
     id: "table-row-390",
     title: "Table row (commits) at 390, as a card",
     width: 390,
-    path: "/acceptance/atlas/commits",
+    path: "/geo/atlas/commits",
     frame: "table.data tbody tr",
     pad: 4,
     el: "table.data tbody tr a[href*='/commit/']",
@@ -644,13 +625,11 @@ const out = resolve(
       sha.slice(0, 12) + (dirty ? "-dirty" : ""),
     ),
 );
-const TOKEN = env("ACCEPTANCE_TOKEN") ?? `shots-${process.pid}`;
 // "" (not given, or given empty): serve here, and seed.
 let BASE = opt("--base") ?? "";
 let seedFile = opt("--seed") ?? "";
-let server: ChildProcessByStdio<null, Readable, Readable> | undefined;
+let server: ChildProcess | undefined;
 let browser: Browser | undefined;
-let runner: FakeRunner<Dispatch> | undefined;
 // A blank page that draws caption bands (captionBand()), opened once by whichever worker asks first.
 let composer: Promise<Page> | undefined;
 // The seed's temp dir: its path is printed when made, and it is removed on every exit path
@@ -692,109 +671,34 @@ for (const [sig, code] of [
 const began = Date.now();
 const since = () => `${((Date.now() - began) / 1000).toFixed(0)} s`;
 try {
-  if (BASE === "") {
+  if (BASE === "" || seedFile === "") {
     const givenPort = env("PORT");
-    const port = givenPort !== undefined ? Number(givenPort) : await freePort();
-    BASE = `http://127.0.0.1:${port}`;
-    // CI's runner side is played by the seed (scripts/seed-ci.ts) through a stand-in runner.
-    runner = await startFakeRunner<Dispatch>();
-    server = spawn(process.execPath, oldGateway(), {
-      cwd: root,
-      env: {
-        ...process.env,
-        PORT: String(port),
-        ACCEPTANCE_TOKEN: TOKEN,
-        GITHOST_DEV_CLOCK: "1",
-        RUNNER_URL: runner.url,
-        INTERNAL_SECRET: runner.secret,
-      },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    server.stderr.pipe(process.stderr);
-    await new Promise<void>((ok, bad) => {
-      createInterface({ input: server!.stdout }).on(
-        "line",
-        (l) => l.includes("ready") && ok(),
-      );
-      server!.on("exit", (c) => bad(new Error(`serve exited (${c})`)));
-    });
-    // Just after "ready" the first requests can be canceled while the web worker connects: warm up first.
-    for (let i = 0; i < 30; i++) {
-      if (
-        await fetch(`${BASE}/signin`).then(
-          (r) => r.ok,
-          () => false,
-        )
-      )
-        break;
-      await new Promise((ok) => setTimeout(ok, 500));
-    }
-    await new Promise((ok) => setTimeout(ok, 2000));
-    console.error(`serving ${BASE} after ${since()}`);
-  }
-  if (seedFile === "") {
     work = mkdtempSync(join(tmpdir(), "githost-shots-"));
     console.error(`temp dir ${work}`);
-    // Not spawnSync: the stand-in runner answers from this process, and the host dispatches to it
-    // while the seed pushes. Blocked, it never answered, and the seed hung on a request queued
-    // behind the dispatch until the fetch's headers timeout.
-    const into = work;
-    const r = await new Promise<{
-      status: number | null;
-      stdout: string;
-      stderr: string;
-    }>((done) => {
-      const c = spawn(
-        process.execPath,
-        [join(root, "scripts/seed-demo.ts"), into],
-        { env: { ...process.env, BASE, ACCEPTANCE_TOKEN: TOKEN } },
-      );
-      let stdout = "";
-      let stderr = "";
-      c.stdout.on("data", (d: Buffer) => (stdout += d.toString()));
-      c.stderr.on("data", (d: Buffer) => (stderr += d.toString()));
-      c.on("close", (status) => done({ status, stdout, stderr }));
+    const demo = serveDemo({
+      root,
+      work,
+      port: givenPort !== undefined ? Number(givenPort) : await freePort(),
+      serving: (base) => console.error(`serving ${base} after ${since()}`),
     });
-    if (r.status !== 0)
-      throw new Error(
-        `seed failed:\n${r.stdout.split("\n").slice(-6).join("\n")}\n${r.stderr.replace(/^.*xcrun_db.*\n/gm, "")}`,
-      );
-    seedFile = join(work, "seed.json");
-    if (runner !== undefined) {
-      const demo = JSON.parse(readFileSync(seedFile, "utf8")) as DemoSeed;
-      demo.ci = await seedCi({
-        base: BASE,
-        admin: TOKEN,
-        human: { name: demo.human, token: demo.token },
-        runner,
-        holdClock: seedNow !== undefined,
-      });
-      demo.runners = await seedRunners({
-        base: BASE,
-        admin: TOKEN,
-        human: { name: demo.human, token: demo.token },
-        issue: Number(demo.issues?.diacritics ?? 1),
-        holdClock: seedNow !== undefined,
-      });
-      writeFileSync(seedFile, JSON.stringify(demo, null, 2));
-    }
+    server = demo.child;
+    BASE = demo.base;
+    seedFile = demo.seedFile;
+    await demo.seeded;
     console.error(`seeded after ${since()}`);
   }
+  /** The seed's end: its file is the last thing it writes. */
+  const readAt = statSync(seedFile).mtimeMs;
   const seed = JSON.parse(readFileSync(seedFile, "utf8")) as DemoSeed;
-  const session = await post("/api/session", {
-    name: seed.human,
-    token: seed.token,
-  });
-  const cookie = `githost_session=${session.session}`;
-  seed.commits = await findCommits(BASE, seed, cookie);
+  seed.commits = await findCommits(BASE, seed, seed.token);
   // --as name:token: the pages read as that principal (a new account with nothing, for the empty
   // states); the seed's ids still come from the seeded human.
   const as = opt("--as")?.split(":");
   const viewer =
     as === undefined
-      ? session
-      : await post("/api/session", { name: as[0], token: as[1] });
-  const viewerCookie = `githost_session=${viewer.session}`;
+      ? seed.session
+      : await signIn(BASE, as[0] ?? "", as.slice(1).join(":"));
+  const viewerCookie = `githost_session=${viewer}`;
   // --only narrows --readme and --changelog too: retake one page's pictures, keep the rest.
   const only = (s: Shot) => ONLY === undefined || ONLY.includes(s.id);
   const list = README
@@ -808,7 +712,8 @@ try {
       : (STATES_ONLY || ROWS_ONLY) && !SHOOT && ONLY === undefined
         ? []
         : shots(seed).filter((s) => ONLY === undefined || ONLY.includes(s.id));
-  if (list.some((s) => s.id.startsWith("search"))) await waitForIndex(cookie);
+  if (list.some((s) => s.id.startsWith("search")))
+    await waitForIndex(seed.token);
   let bad = 0;
   for (const s of list) {
     const res = await fetch(BASE + s.path, {
@@ -872,20 +777,8 @@ try {
       try {
         if (s.auth !== false)
           await ctx.addCookies([
-            { name: "githost_session", value: viewer.session, url: BASE },
+            { name: "githost_session", value: viewer, url: BASE },
           ]);
-        // Under SEED_NOW: the host's clock back to the seed's now before each page, so in the minutes a
-        // shoot takes nothing it records (or a run its watchdog stalls) is dated after SEED_NOW,
-        // which the pages, read at SEED_NOW, would show as in the future.
-        if (seedNow !== undefined)
-          await fetch(`${BASE}/api/dev/clock`, {
-            method: "PUT",
-            headers: {
-              authorization: `Bearer ${TOKEN}`,
-              "content-type": "application/json",
-            },
-            body: JSON.stringify({ at: seedNow }),
-          });
         const page = await ctx.newPage();
         const res = await page.goto(BASE + s.path, { waitUntil: "load" });
         await page.evaluate(() => document.fonts.ready);
@@ -935,12 +828,12 @@ try {
           content:
             "html { scrollbar-width: none; } html::-webkit-scrollbar { display: none; } * { caret-color: transparent !important; }",
         });
-        if (docsPage !== undefined && seedNow !== undefined) {
-          await docsPage.settle(page, Date.parse(seedNow));
-          // The seed's story ends at SEED_NOW: a moment after it is a seeding fault, not news.
+        if (docsPage !== undefined) {
+          await docsPage.settle(page, readAt);
+          // The story ends with the seed: a moment after it is a seeding fault, not news.
           for (const t of await docsPage.futureTimes(page))
             console.error(
-              `future time on ${s.id} ${theme} ${width}: ${t} (dated after SEED_NOW)`,
+              `future time on ${s.id} ${theme} ${width}: ${t} (dated after the seed's end)`,
             );
           if (DOCS) {
             const fp = await docsPage.fingerprint(page);
@@ -1051,9 +944,8 @@ try {
         `${taken} shots in ${out}, ${((Date.now() - started) / 1000).toFixed(0)} s${bad > 0 ? `, ${bad} failed` : ""}`,
       );
     }
-    if (ROWS_ONLY)
-      bad += await rowShots(out, session.session, sha, shots(seed));
-    if (STATES_ONLY) bad += await stateShots(out, session.session, sha);
+    if (ROWS_ONLY) bad += await rowShots(out, seed.session, sha, shots(seed));
+    if (STATES_ONLY) bad += await stateShots(out, seed.session, sha);
     process.exitCode = bad > 0 ? 1 : 0;
   }
 } finally {
@@ -1063,7 +955,6 @@ try {
     );
   await browser?.close();
   server?.kill("SIGTERM");
-  runner?.close();
   removeWork();
 }
 
@@ -1560,28 +1451,18 @@ function writeReadme(dir: string, list: Shot[], sha: string, dirty: boolean) {
   });
   writeFileSync(
     join(dir, "index.md"),
-    `# UI screenshots at githost ${sha.slice(0, 12)}${dirty ? " (with uncommitted apps/web changes)" : ""}\n\nTaken ${new Date().toISOString().slice(0, 16)}Z by \`scripts/ui-shots.ts\`: seeded with \`scripts/seed-demo.ts\`, signed in as the seeded human administrator, each page whole, ${views.map(({ t, w }) => `${t === "dark" ? "night" : "day"} at ${w}`).join(", ")}. Each image says in its caption band what it is.\n\n| Page | URL | Shots |\n|---|---|---|\n${rows.join("\n")}\n`,
+    `# UI screenshots at githost ${sha.slice(0, 12)}${dirty ? " (with uncommitted apps/web changes)" : ""}\n\nTaken ${new Date().toISOString().slice(0, 16)}Z by \`scripts/ui-shots.ts\`: seeded with \`scripts/seed-system.ts\`, signed in as the seeded human administrator, each page whole, ${views.map(({ t, w }) => `${t === "dark" ? "night" : "day"} at ${w}`).join(", ")}. Each image says in its caption band what it is.\n\n| Page | URL | Shots |\n|---|---|---|\n${rows.join("\n")}\n`,
   );
 }
 
-async function post(path: string, body: unknown): Promise<{ session: string }> {
-  const r = await fetch(BASE + path, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (!r.ok) throw new Error(`POST ${path} -> ${r.status} ${await r.text()}`);
-  return r.json() as Promise<{ session: string }>;
-}
-
 /** The search queue indexes atlas's main a little after the seed pushes; shoot search once it has. */
-async function waitForIndex(cookie: string) {
+async function waitForIndex(token: string) {
   const until = Date.now() + 90_000;
   let last = "";
   while (Date.now() < until) {
     const r = await fetch(
-      `${BASE}/api/v3/search/code?q=${encodeURIComponent("repo:atlas forward")}`,
-      { headers: { cookie, accept: "application/json" } },
+      `${BASE}/api/v3/search/code?q=${encodeURIComponent("repo:geo/atlas forward")}`,
+      { headers: { authorization: `Bearer ${token}` } },
     ).catch((e) => ({ ok: false as const, status: String(e) }));
     if (r.ok) {
       const b = (await r.json()) as {
@@ -1597,14 +1478,4 @@ async function waitForIndex(cookie: string) {
   console.error(
     `WARN search index not ready after 90 s (${last}); the search shots will show an empty index`,
   );
-}
-
-function freePort() {
-  return new Promise<number>((ok) => {
-    const s = createServer();
-    s.listen(0, "127.0.0.1", () => {
-      const { port } = s.address() as AddressInfo;
-      s.close(() => ok(port));
-    });
-  });
 }

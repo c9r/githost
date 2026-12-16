@@ -34,7 +34,10 @@ import * as RepoSql from "../repo/repo-sql.ts";
 import * as PacksSql from "./packs-sql.ts";
 import * as OrphansOps from "./orphans-ops.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
+import * as CoverOps from "./cover-ops.ts";
+import * as RemovalOps from "./removal-ops.ts";
 import * as SearchOps from "../search/search-ops.ts";
+import * as MirrorOps from "../mirror/mirror-ops.ts";
 import {
   MAX_STREAM_PACKS,
   REPACK_MAX_BYTES,
@@ -71,6 +74,23 @@ const mergeable = (
 ): PacksSql.Val[] => ownPacks(sql, packs).filter((p) => !p.hidden);
 
 /**
+ * The packs a rewrite under way depends on staying listed: its pick and every pack before it in
+ * `packs` (oldest first). None without one.
+ */
+function heldByRewrite(
+  sql: SqlStorage,
+  packs: readonly PacksSql.Val[],
+): Set<string> {
+  const collect = PacksSql.selectCollect(sql);
+  if (collect === undefined) return new Set();
+  const at = packs.findIndex((p) => p.key === collect.pick);
+  return new Set([
+    ...(collect.older ?? []),
+    ...packs.slice(0, at + 1).map((p) => p.key),
+  ]);
+}
+
+/**
  * After a pack is listed, in the same transaction: mark a repack due when one is, and enqueue
  * packs/repack only when the mark goes from unset to set.
  */
@@ -90,7 +110,7 @@ function noteInsert(sql: SqlStorage, now: number): void {
 /**
  * Mark a repack due when one is, and enqueue packs/repack only when the mark goes from unset to
  * set: after an insert, and after a reclaim or index job ends, since packs/repack clears the mark
- * and returns while such a job runs or a rewrite is under way.
+ * and returns while such a job runs.
  */
 function noteRepack(sql: SqlStorage, now: number): void {
   if (repackPlan(mergeable(sql), MAX_STREAM_PACKS, REPACK_MAX_BYTES) === null)
@@ -108,25 +128,29 @@ function noteRepack(sql: SqlStorage, now: number): void {
  * the next insert, or the end of the job that stopped it, free to set it again. A start that fails
  * ends its job and throws: the message's retry plans again.
  *
- * Not while a rewrite is under way (its collect record, kept from its first start until its swap or
- * its drop, across every start again): a merge of its pack, or of one older, makes what it stored
- * stale (staleOf), and a repository that repacks between its starts would never finish one. The
- * gateway's repack holds off for the same span (reclaim_job).
+ * Beside a rewrite under way (its collect record, kept from its first start until its swap or its
+ * drop, across every start again), its pick and the packs older than it stay out of the merge: a
+ * merge of any of them makes what it stored stale (staleOf), and a repository that merged them
+ * between its starts would never finish one. The newer packs merge as ever (heldByRewrite).
  */
 async function repack(context: Repo.Context): Promise<void> {
   const { sql } = context;
   const now = Date.now();
   const started = context.storage.transactionSync(() => {
     PacksSql.clearWork(sql, "repack");
-    if (
-      context.entity.state !== "live" ||
-      PacksSql.selectJobRunning(sql) ||
-      PacksSql.selectCollect(sql) !== undefined
-    )
+    if (context.entity.state !== "live" || PacksSql.selectJobRunning(sql))
       return undefined;
     const packs = PacksSql.select(sql);
     const own = mergeable(sql, packs);
-    const plan = repackPlan(own, MAX_STREAM_PACKS, REPACK_MAX_BYTES);
+    // Held packs count as frozen. Holding every repack for the rewrite instead let a busy
+    // repository's pushes pile up while a rewrite of a large pack kept missing its deadline, and
+    // every clone then went to the engine (githost/program, 2026-12-16: 61 packs).
+    const held = heldByRewrite(sql, own);
+    const plan = repackPlan(
+      own.map((p) => (held.has(p.key) ? { ...p, bytes: Infinity } : p)),
+      MAX_STREAM_PACKS,
+      REPACK_MAX_BYTES,
+    );
     if (plan === null) return undefined;
     const merge = plan.flatMap((i) => {
       const p = own[i];
@@ -181,6 +205,7 @@ async function repack(context: Repo.Context): Promise<void> {
       );
       ReclaimOps.afterJob(sql, Date.now());
       SearchOps.afterJob(sql, Date.now());
+      RemovalOps.afterJob(sql, Date.now());
     });
     throw error;
   }
@@ -198,7 +223,8 @@ function recordReport(
   const { sql } = context;
   return context.storage.transactionSync(() => {
     const job = PacksSql.selectJob(sql, jobId);
-    if (job === undefined) return undefined;
+    // A clone's cover runs beside the pack jobs, with a table of its own.
+    if (job === undefined) return CoverOps.recordReport(sql, jobId, report);
     if (job.kind !== report.kind)
       throw new HttpError({
         status: 422,
@@ -230,8 +256,11 @@ function swap(context: Repo.Context, message: SwapMessage): void {
     if (job.state === "running") {
       if (now >= job.deadline) {
         refuse(context, job.jobId, "no report by its deadline", now);
+        RemovalOps.swapped(context, job.jobId, now);
         ReclaimOps.afterJob(sql, now);
         SearchOps.afterJob(sql, now);
+        RemovalOps.afterJob(sql, now);
+        MirrorOps.afterJob(sql, now);
         if (job.kind !== "repack") noteRepack(sql, now);
       }
       return;
@@ -242,6 +271,7 @@ function swap(context: Repo.Context, message: SwapMessage): void {
       result = parseResult(JSON.parse(job.result ?? "null"));
     } catch (error) {
       refuse(context, job.jobId, "report: " + messageOf(error), now);
+      RemovalOps.swapped(context, job.jobId, now);
       return;
     }
     if (!result.ok) refuse(context, job.jobId, "engine: " + result.error, now);
@@ -259,6 +289,8 @@ function swap(context: Repo.Context, message: SwapMessage): void {
       PacksSql.endJob(sql, job.jobId, "swapped", null);
     else if (result.kind === "index")
       SearchOps.swapIndex(context, job, result.value, now);
+    else if (result.kind === "mirror")
+      MirrorOps.swapMirror(sql, job, result.value, now);
     else if (result.kind === "scan")
       ReclaimOps.swapScan(sql, context.entity.repoId, job, result.value, now);
     else if (result.kind === "rewrite") {
@@ -274,11 +306,13 @@ function swap(context: Repo.Context, message: SwapMessage): void {
         noteInsert(sql, now);
     } else swapRepack(context, job, result.value, now);
     // A reclaim step or an index build that found this job running goes now, and a repack that
-    // did (a repack's own swap marks the next, and its refusal waits for an insert). A removed
-    // job's tips that it didn't list wait again, RETRY_MS on: so after afterJob, which would ask
-    // for them at once, and a job that always fails doesn't start again and again.
+    // did (a repack's own swap marks the next, and its refusal waits for an insert). A removal's
+    // look leaves `looking` first, so another can be asked.
+    RemovalOps.swapped(context, job.jobId, now);
     ReclaimOps.afterJob(sql, now);
     SearchOps.afterJob(sql, now);
+    RemovalOps.afterJob(sql, now);
+    MirrorOps.afterJob(sql, now);
     if (job.kind !== "repack") noteRepack(sql, now);
   });
 }
@@ -367,6 +401,8 @@ function refuse(
   if (job.kind === "index") SearchOps.refused(context.sql, reason, now);
   else if (job.kind === "scan" || job.kind === "rewrite")
     ReclaimOps.refused(context.sql, now);
+  else if (job.kind === "mirror")
+    MirrorOps.refused(context.sql, job, reason, now);
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -389,6 +425,8 @@ function parseResult(v: unknown): JobResult {
   const value = v.value;
   if (!isRecord(value)) return bad("result.value must be an object");
   switch (v.kind) {
+    case "mirror":
+      return { ok: true, kind: "mirror", value: MirrorOps.resultOf(value) };
     case "repack":
     case "rewrite":
       if (
@@ -598,9 +636,21 @@ function parseResult(v: unknown): JobResult {
         },
       };
     }
+    case "cover":
+      if (
+        typeof value.key !== "string" ||
+        !count(value.objects) ||
+        !count(value.bytes)
+      )
+        return bad("a cover names its key, and counts its objects and bytes");
+      return {
+        ok: true,
+        kind: "cover",
+        value: { key: value.key, objects: value.objects, bytes: value.bytes },
+      };
     default:
       return bad(
-        "result.kind must be repack, scan, rewrite, index, check, reaches or removed",
+        "result.kind must be mirror, repack, scan, rewrite, index, check, reaches or cover",
       );
   }
 }

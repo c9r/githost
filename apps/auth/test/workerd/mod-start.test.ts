@@ -269,4 +269,120 @@ describe("a mod's start", () => {
     ]);
     expect(await jobs()).toEqual([]);
   });
+
+  describe("of an agent the event named", () => {
+    /** An agent of mona's, `chain` above it, made at its own object. */
+    async function agentOf(
+      id: number,
+      login: string,
+      chain: readonly number[],
+    ): Promise<void> {
+      const made = await env.AccountDomain.getByName(
+        Account.objectName({ accountId: id }),
+      ).fetch("https://auth/", {
+        method: "POST",
+        headers: {
+          Authorization:
+            "Bearer " + (await serviceSeal("auth", "create", { for: id })),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          accountId: id,
+          login,
+          type: "Bot",
+          name: login.split("/")[1],
+          ownerId: ACCOUNTS.person,
+          grant: null,
+          creatorId: chain[0],
+          chain,
+        }),
+      });
+      expect(made.status).toBe(201);
+    }
+    const picked = (
+      key: string,
+      picker: Inbound.ModStartPerson,
+    ): Inbound.ModStartMessage =>
+      message({
+        key,
+        picker,
+        cause: {
+          event: "pull_request.review_requested",
+          subject: { type: "pull_request", id: "3" },
+          by: { accountId: ACCOUNTS.person, login: "mona" },
+          brought: false,
+          fork: true,
+        },
+      });
+
+    it("starts it when a person chose it, saying who and that the pull request is a fork's", async () => {
+      await world();
+      await budget(false);
+      await ModStartQueue.modStartOne(
+        env,
+        picked("r977.5", { id: ACCOUNTS.person, kind: "user", login: "mona" }),
+      );
+      expect((await answers())[0]).toMatchObject({ why: null });
+      expect((await jobs())[0]).toMatchObject({
+        spec: {
+          message:
+            "register.ts's hook triage in mona/site started you, on pull_request.review_requested (a fork's pull request 3) by mona, and mona chose you there.\n\nLook at #7 and say what it needs.",
+        },
+      });
+      expect(await newest()).toMatchObject({
+        cause: { fork: true, picker: { accountId: ACCOUNTS.person } },
+      });
+    });
+
+    it("is refused when it picked itself, or an agent above or below it did", async () => {
+      await world();
+      await budget(false);
+      const ABOVE = 1_099_511_720_011;
+      const BELOW = 1_099_511_720_012;
+      await agentOf(ABOVE, "mona/lead", [ACCOUNTS.person]);
+      await agentOf(BELOW, "mona/child", [AGENT, ACCOUNTS.person]);
+      await inAccount(AGENT, (context) => {
+        context.sql.exec(
+          "UPDATE AgentTree SET chain = ? WHERE accountId = ?",
+          JSON.stringify([ABOVE, ACCOUNTS.person]),
+          AGENT,
+        );
+      });
+      await ModStartQueue.modStartOne(
+        env,
+        picked("r977.5", { id: AGENT, kind: "agent", login: "mona/scout" }),
+      );
+      await ModStartQueue.modStartOne(
+        env,
+        picked("r977.6", { id: ABOVE, kind: "agent", login: "mona/lead" }),
+      );
+      await ModStartQueue.modStartOne(
+        env,
+        picked("r977.7", { id: BELOW, kind: "agent", login: "mona/child" }),
+      );
+      const tail = ", and a mod doesn't start an agent its own chain picked";
+      expect(await answers()).toEqual([
+        {
+          key: "r977.5",
+          session: null,
+          why: "mona/scout was picked by itself" + tail,
+        },
+        {
+          key: "r977.6",
+          session: null,
+          why:
+            "mona/scout was picked by mona/lead, an agent in its own chain" +
+            tail,
+        },
+        {
+          key: "r977.7",
+          session: null,
+          why:
+            "mona/scout was picked by mona/child, an agent in its own chain" +
+            tail,
+        },
+      ]);
+      expect(await jobs()).toEqual([]);
+    });
+  });
 });

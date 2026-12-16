@@ -280,6 +280,31 @@ function listStatuses(
     .map(fromRow);
 }
 
+/**
+ * The statuses of `agentIds` (the caller bounds them) older than `before` by (at, seq), newest first:
+ * the timeline's (timeline-ops.ts). An agent's statuses are few, so its index range is read from the
+ * newest down.
+ */
+function listStatusesOf(
+  sql: SqlStorage,
+  agentIds: readonly number[],
+  before: readonly [number, number],
+  limit: number,
+): Status.Val[] {
+  return sql
+    .exec<StatusRow>(
+      "SELECT " +
+        COLUMNS +
+        " FROM status WHERE agent_id IN (SELECT value FROM json_each(?)) AND (at, seq) < (?, ?) " +
+        "ORDER BY at DESC, seq DESC LIMIT ?",
+      JSON.stringify(agentIds),
+      ...before,
+      limit,
+    )
+    .toArray()
+    .map(fromRow);
+}
+
 /** The newest status of each of `agentIds` that has one: one index seek each (the caller bounds them). */
 function selectLatest(
   sql: SqlStorage,
@@ -339,6 +364,7 @@ export {
   insertStatus as insert,
   answeredElsewhere,
   listStatuses as list,
+  listStatusesOf as listOf,
   markAnswered,
   removeStatus as remove,
   selectEarlier,

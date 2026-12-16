@@ -990,7 +990,7 @@ function requestReviewers(
               change.number,
               kind,
               id,
-              acting.actor.accountId,
+              acting.act,
               now,
             )
           : PullsSql.deleteReviewer(sql, change.number, kind, id);
@@ -1045,34 +1045,40 @@ function requestReviewers(
 }
 
 /**
- * A review decision changed hands (the decisions aspect, in its transaction): the request moves
- * from `from` to `to`, each kept in the timeline as the request's removal and its new request.
+ * A review decision changed hands (the decisions aspect, in its transaction), or a retired agent's
+ * request was handed back (agent-work's handBack, which names it as `handedFrom`): the request moves
+ * from `from` to `to`, each kept in the timeline as the request's removal and its new request. `to`
+ * null, or `acting` null (githost itself, for one who may not be asked here): it's only taken off
+ * (one can't be asked to review one's own pull request).
  */
 function swapReviewer(
   access: Repo.ContextAccess,
-  acting: Issues.Acting,
+  acting: Issues.Acting | null,
   number: number,
   from: Repo.AccountId,
-  to: Repo.AccountId,
+  to: Repo.AccountId | null,
   now: number,
+  handedFrom: Issues.HandedFrom | null = null,
 ): void {
   const { sql } = access.context;
+  const handed = handedFrom === null ? {} : { handedFrom };
   const before = PullsSql.selectReviewers(sql, number);
   const removed = PullsSql.deleteReviewer(sql, number, "account", from);
-  const added = PullsSql.insertReviewer(
-    sql,
-    number,
-    "account",
-    to,
-    acting.actor.accountId,
-    now,
-  );
+  const added =
+    to !== null &&
+    acting !== null &&
+    PullsSql.insertReviewer(sql, number, "account", to, acting.act, now);
   if (removed)
     happened(
       access,
       acting,
       number,
-      { event: "review_request_removed", reviewer: from, team: null },
+      {
+        event: "review_request_removed",
+        reviewer: from,
+        team: null,
+        ...handed,
+      },
       "pulls.review_request_removed",
       now,
     );
@@ -1081,7 +1087,7 @@ function swapReviewer(
       access,
       acting,
       number,
-      { event: "review_requested", reviewer: to, team: null },
+      { event: "review_requested", reviewer: to, team: null, ...handed },
       "pulls.review_requested",
       now,
     );
@@ -2590,23 +2596,9 @@ function restoreVersion(
         for (const t of before.teams)
           PullsSql.deleteReviewer(sql, id, "team", t);
         for (const a of want("accounts"))
-          PullsSql.insertReviewer(
-            sql,
-            id,
-            "account",
-            a,
-            acting.actor.accountId,
-            now,
-          );
+          PullsSql.insertReviewer(sql, id, "account", a, acting.act, now);
         for (const t of want("teams"))
-          PullsSql.insertReviewer(
-            sql,
-            id,
-            "team",
-            t,
-            acting.actor.accountId,
-            now,
-          );
+          PullsSql.insertReviewer(sql, id, "team", t, acting.act, now);
       } else if (part === "base")
         // Not a plain undo: approvals, auto-merge and the queue follow a base (editPull's callers).
         invalid("change the pull request's base instead of restoring it");
