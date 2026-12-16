@@ -220,7 +220,8 @@ export async function pullsEngine(t: Helpers, c: CollabRepo) {
         .find((e) => e.ref === "refs/heads/sugg");
       eq(
         [last?.agent, last?.old, last?.new],
-        [alice.name, pr.head.sha, sha],
+        // The ref log keeps the agent's bare name, without the owner prefix.
+        [alice.name.split("/").pop(), pr.head.sha, sha],
         "attributed CAS",
       );
       const got = await ok<Pull>("GET", api(`/pulls/${n}`), {
