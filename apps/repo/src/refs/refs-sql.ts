@@ -2,7 +2,6 @@
 // transactionSync that also lists the pack (or writes the merge), so a ref never names an object the
 // repository doesn't hold. All-or-nothing, as git's atomic push: one stale `old` refuses every
 // command, and nothing moves.
-import { pastCounting } from "@githost/lib/page-skip";
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -122,6 +121,16 @@ function selectRefs(sql: SqlStorage, q: Refs.ListQuery): Refs.Val[] {
       q.prefix + TOP,
       q.limit,
       q.skip ?? 0,
+    )
+    .toArray();
+}
+
+/** Which of `names` the repository has, by name: a seek each, however many refs there are. */
+function selectNamed(sql: SqlStorage, names: readonly string[]): Refs.Val[] {
+  return sql
+    .exec<RefRow>(
+      "SELECT name, oid, peeled FROM refs WHERE name IN (SELECT value FROM json_each(?)) ORDER BY name",
+      JSON.stringify(names),
     )
     .toArray();
 }
@@ -806,6 +815,7 @@ export {
   hasRefs,
   hasBranches,
   selectRefs as selectMany,
+  selectNamed,
   targetsWithPrefix,
   branchesAt,
   selectTips,

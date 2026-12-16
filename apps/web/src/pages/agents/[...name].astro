@@ -198,7 +198,7 @@ const everywhere = (a?.siteAdmin ?? person?.siteAdmin) === true;
 const repoTally: Tally | null = a !== null ? (a.repos !== null ? (a.repoCount.more ? atLeast(a.repoCount.n) : exactly(a.repoCount.n)) : null) : person !== null ? (person.first.next !== null ? atLeast(person.first.rows.length) : exactly(person.first.rows.length)) : null;
 const repoCount = repoTally === null ? null : `${repoTally.n}${repoTally.exact ? "" : "+"}`;
 // Only what the viewer reads is listed (a person's grants elsewhere: only to them, gap person-repos).
-const partial = a !== null ? a.repos === null : person?.first.partial === true;
+const partial = a === null && person?.first.partial === true;
 // The Repositories tab's page: an agent's, where its home lists them to the viewer, or a person's.
 const listed = a !== null ? a.repos : (person?.repos ?? null);
 const tabs = [
@@ -355,7 +355,10 @@ const who = short;
     <section aria-labelledby="repos-h" class="stack-sm">
       <h2 id="repos-h" class="sr-only">Repositories</h2>
       {everywhere && <Flash title="All repositories.">{name} is an administrator: they can read and change every repository. The ones listed are where they also hold a grant.</Flash>}
-      {listed === null ? null : listed.rows.length === 0 ? (
+      {listed === null ? a !== null && (
+        /* Its home doesn't list them to this viewer. The rule is said, not whether it holds back any. */
+        <Blankslate icon="repo" title="No repositories you can see">An agent's repositories are listed for the people it works for.</Blankslate>
+      ) : listed.rows.length === 0 ? (
         everywhere || listed.next !== null ? null : <Blankslate icon="repo" title="No repositories you can see">{who} has no access to a repository you can read.</Blankslate>
       ) : (
         <Box flush>

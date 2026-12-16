@@ -187,7 +187,7 @@ void describe("the message", () => {
       },
     });
     const m = d?.lines[0]?.message;
-    assert.ok(m);
+    assert.ok(m !== undefined);
     assert.equal(m.otherOwner, true);
     assert.equal(
       renderMessage(m).split("\n")[0],
