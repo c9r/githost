@@ -113,6 +113,20 @@ async function* follow(f: Follow): AsyncGenerator<Uint8Array, void> {
   let misses = 0;
   let events: Lines | "unknown" | "cut" = await opened(f, 0);
   let ahead: { n: number; got: Promise<R2ObjectBody | null> } | undefined;
+  let gets = 0;
+
+  /**
+   * Part n's GET, counted: past PARTS_MAX + PART_LOOKS, whatever the flight did, the follow ends
+   * (band 3) rather than make one more, so /git/fetch's stated subrequests hold even for a broken one.
+   */
+  const get = (n: number): Promise<R2ObjectBody | null> => {
+    if (gets >= PARTS_MAX + PART_LOOKS)
+      throw new FollowError(
+        `the pack's parts took more than ${String(PARTS_MAX + PART_LOOKS)} reads`,
+      );
+    gets++;
+    return f.bucket.get(key(n));
+  };
 
   /** One event: from the follow, opened again when it's cut, or from R2 once it's unknown. */
   const take = async (): Promise<Event> => {
@@ -147,7 +161,7 @@ async function* follow(f: Follow): AsyncGenerator<Uint8Array, void> {
    */
   const fromR2 = async (): Promise<Event> => {
     const n = stored + 1;
-    const got = await f.bucket.get(key(n));
+    const got = await get(n);
     if (got === null) {
       misses++;
       if (misses >= PART_LOOKS)
@@ -181,7 +195,7 @@ async function* follow(f: Follow): AsyncGenerator<Uint8Array, void> {
       ahead = undefined;
       return got;
     }
-    return f.bucket.get(key(n));
+    return get(n);
   };
 
   /** The next part's GET, started while this one relays, so a part costs no round trip. */
@@ -189,7 +203,7 @@ async function* follow(f: Follow): AsyncGenerator<Uint8Array, void> {
     const n = next + 1;
     if (ahead !== undefined || n > stored) return;
     if (end !== undefined && n >= end.parts) return;
-    const got = f.bucket.get(key(n));
+    const got = get(n);
     got.catch(() => undefined);
     ahead = { n, got };
   };
@@ -252,6 +266,14 @@ async function* follow(f: Follow): AsyncGenerator<Uint8Array, void> {
           const inline = apply(await take());
           if (inline !== undefined)
             throw new FollowError("an inline pack after its parts");
+          // A part after it is stored: this one isn't the last, so it's short, whatever comes.
+          if (stored > next) break;
+        }
+        if (end === undefined) {
+          await got.body.cancel().catch(() => undefined);
+          throw new FollowError(
+            `part ${String(next)} holds ${String(got.size)} bytes, not the ${String(planned)} it should`,
+          );
         }
         if (
           next !== end.parts - 1 ||
