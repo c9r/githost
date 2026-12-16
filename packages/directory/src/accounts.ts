@@ -31,8 +31,10 @@ export interface AccountDef {
 /** A capped claim found its creator at the cap (AccountDef.maxByCreator): nothing was written. */
 export class TooManyMade extends Error {
   override name = "TooManyMade";
-  constructor(readonly max: number) {
+  readonly max: number;
+  constructor(max: number) {
     super("already at " + String(max));
+    this.max = max;
   }
 }
 
