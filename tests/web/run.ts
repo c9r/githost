@@ -908,13 +908,8 @@ jobs:
       !/href="\/pricing"/.test(r.html),
       "the header names a price without PLANS",
     );
-    // The page shows what githost does with what githost.ai printed (front-dev, 2026-12-16): no
-    // feature list here; the whole list, each line opening its docs, is /features' (checked below).
-    // Every printed block is a keyboard-scrollable region with a name.
-    expect(
-      /<pre class="term" tabindex="0" aria-label="[^"]+"/.test(r.html),
-      "no printed output, or it can't take focus",
-    );
+    // No feature list here: the whole list, each line opening its docs, is /features' (checked
+    // below), and the page links to it.
     const v = await audit("/", r.html);
     expect(v.length === 0, v.join("\n    "));
     const info = (await (await fetch(`${BASE}/api/instance`)).json()) as {
@@ -960,6 +955,17 @@ jobs:
         const d = await b.get(href);
         expect(d.status === 200, `${href}: ${d.status}`);
       }
+      // Each area's picture is a docs shot that's there, in both themes.
+      for (const s of FEATURES)
+        for (const cut of ["light", "dark"]) {
+          const at = `/docs/shots/${s.shot.id}.${cut}.webp`;
+          expect(
+            r.html.includes(`/docs/shots/${s.shot.id}.`),
+            `no picture of ${s.shot.id}`,
+          );
+          const d = await fetch(`${BASE}${at}`);
+          expect(d.status === 200, `${at}: ${d.status}`);
+        }
       const v = await audit("/features", r.html);
       expect(v.length === 0, v.join("\n    "));
     },

@@ -11,6 +11,11 @@
  * hover and focus. "Soon" is a small outlined word in gray, held to the line's last word so it's
  * never on a line by itself; it has no color, since color on githost means state.
  *
+ * Under each claim, a picture of the real page it's about (lead asked for it: the page was all
+ * text). It's the docs' own shot of that page, taken from the seeded demo by `pnpm docs:shots`, so
+ * it follows the product as it changes, in the reader's theme. Clicking it opens it full size over
+ * the page; without scripts the link opens the image itself.
+ *
  * @example <FeatureList level={2} />
  */
 import { FEATURES, docsHref, pieces, type Feature } from "../lib/features";
@@ -39,6 +44,13 @@ function split(f: Feature): { head: string[]; tail: string[] } {
         <span class="fl-mark"><Icon name={s.icon} size={20} /></span>
         <H class="fl-h" id={`fl-${i}`}>{s.title}</H>
         <p class="fl-claim">{pieces(s.claim).map((p, j) => (j % 2 === 1 ? <code>{p}</code> : p))}</p>
+        <a class="fl-shot" href={`/docs/shots/${s.shot.id}.light.webp`} data-shot={s.shot.id} data-alt={s.shot.alt}>
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcset={`/docs/shots/${s.shot.id}.dark.webp`} />
+            <img src={`/docs/shots/${s.shot.id}.light.webp`} alt={s.shot.alt} width="1440" height="900" loading="lazy" decoding="async" />
+          </picture>
+          <span class="fl-zoom"><Icon name="search" size={14} /></span>
+        </a>
       </div>
       <ul class="fl-lines">
         {s.lines.map((f) => {
@@ -60,6 +72,43 @@ function split(f: Feature): { head: string[]; tail: string[] } {
     </section>
   ))}
 </div>
+<dialog class="fl-full" aria-label="Screenshot">
+  <div class="fl-bar">
+    <p class="fl-cap"></p>
+    <form method="dialog"><button class="fl-close" aria-label="Close"><Icon name="x" size={18} /></button></form>
+  </div>
+  {/* On a phone, full size is the page as a phone shows it: the shot's 390 cut. */}
+  <picture>
+    <source data-cut="dark.390" media="(max-width: 47.99rem) and (prefers-color-scheme: dark)" />
+    <source data-cut="light.390" media="(max-width: 47.99rem)" />
+    <source data-cut="dark" media="(prefers-color-scheme: dark)" />
+    <img alt="" />
+  </picture>
+</dialog>
+<script>
+  // A thumbnail opens full size over the page; Esc, the close button or a click outside closes it.
+  const full = document.querySelector<HTMLDialogElement>("dialog.fl-full");
+  if (full) {
+    const sources = [...full.querySelectorAll<HTMLSourceElement>("source")];
+    const img = full.querySelector("img");
+    const cap = full.querySelector(".fl-cap");
+    for (const a of document.querySelectorAll<HTMLAnchorElement>("a.fl-shot")) {
+      a.addEventListener("click", (e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !img) return;
+        e.preventDefault();
+        const id = a.dataset.shot ?? "";
+        for (const source of sources) source.srcset = `/docs/shots/${id}.${source.dataset.cut ?? "light"}.webp`;
+        img.src = `/docs/shots/${id}.light.webp`;
+        img.alt = a.dataset.alt ?? "";
+        if (cap) cap.textContent = a.dataset.alt ?? "";
+        full.showModal();
+      });
+    }
+    full.addEventListener("click", (e) => {
+      if (e.target === full) full.close();
+    });
+  }
+</script>
 <style>
   .fl-s {
     display: grid;
@@ -80,6 +129,77 @@ function split(f: Feature): { head: string[]; tail: string[] } {
   }
   .fl-claim { margin: 0.625rem 0 0; font-size: 1.0625rem; line-height: 1.55; color: var(--fg-default); text-wrap: pretty; }
   .fl-claim code { font-size: 0.9em; overflow-wrap: anywhere; }
+  .fl-shot {
+    position: relative;
+    display: block;
+    margin-top: 1.5rem;
+    border-radius: var(--radius-container);
+    overflow: hidden;
+    box-shadow: 0 0 0 1px var(--border-default), var(--shadow-card);
+    cursor: zoom-in;
+  }
+  .fl-shot img { display: block; width: 100%; height: auto; }
+  .fl-shot:hover { box-shadow: 0 0 0 1px var(--border-strong), var(--shadow-card); }
+  .fl-shot:focus-visible { outline: 2px solid var(--fg-accent); outline-offset: 3px; }
+  .fl-zoom {
+    position: absolute;
+    right: 0.5rem;
+    bottom: 0.5rem;
+    display: inline-flex;
+    padding: 0.375rem;
+    border-radius: var(--radius-full);
+    background: var(--bg-overlay);
+    box-shadow: var(--shadow-card);
+    color: var(--fg-default);
+    opacity: 0;
+    transition: opacity 0.15s ease;
+  }
+  .fl-shot:hover .fl-zoom, .fl-shot:focus-visible .fl-zoom { opacity: 1; }
+  @media (hover: none) { .fl-zoom { opacity: 1; } }
+  .fl-full {
+    width: min(96vw, 1440px);
+    max-height: 94vh;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-container);
+    background: var(--bg-canvas);
+    box-shadow: var(--shadow-overlay, var(--shadow-card));
+    overflow: auto;
+  }
+  .fl-full::backdrop { background: color-mix(in oklab, black 72%, transparent); }
+  .fl-full img { display: block; width: 100%; height: auto; }
+  @media (max-width: 47.99rem) { .fl-full { width: min(92vw, 390px); } }
+  /* What the picture shows, and Close, in a bar above it, so nothing sits on the page pictured. */
+  .fl-bar {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.5rem 0.5rem 0.5rem 1rem;
+    border-bottom: 1px solid var(--border-default);
+    background: var(--bg-overlay);
+  }
+  .fl-cap { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); text-wrap: pretty; }
+  .fl-bar form { display: contents; }
+  .fl-close {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--fg-default);
+    cursor: pointer;
+  }
+  .fl-close:hover { background: var(--bg-hover); }
+  .fl-close:focus-visible { outline: 2px solid var(--fg-accent); outline-offset: 2px; }
   .fl-lines { margin: 0; padding: 0; list-style: none; }
   .fl-lines li { border-bottom: 1px solid color-mix(in oklab, var(--border-default) 60%, transparent); text-wrap: pretty; }
   .fl-lines li:last-child { border-bottom: 0; }

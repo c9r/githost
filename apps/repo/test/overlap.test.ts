@@ -157,11 +157,13 @@ function seedMain(access: Repo.ContextAccess): void {
 }
 
 describe("overlap: the index", () => {
-  it("takes branches other than the default and the merge queue's, and pull heads; a delete forgets", async () => {
+  it("takes branches other than the default, the merge queue's and saved work (ended/), and pull heads; a delete forgets", async () => {
     await withCollab(async (access) => {
       seedMain(access);
       push(access, agent, "main", B, changed("x.ts"));
       push(access, agent, "gh-readonly-queue/main/pr-1", B, changed("x.ts"));
+      // A stopped agent's saved work is a copy, not work going on.
+      push(access, agent, "ended/a1/20261216T1200Z", B, changed("x.ts"));
       expect(queued(access).filter((m) => m.type === "overlap/fold")).toEqual(
         [],
       );
@@ -701,6 +703,30 @@ describe("overlap: review round 1", () => {
       expect(notices(access, AGENT).map((d) => d.subject.title)).toEqual([
         "shared.ts also changed on newer",
       ]);
+    });
+  });
+
+  it("never tells of saved work (ended/), even indexed before it was left out and pushed a moment ago", async () => {
+    const calls: EngineCall[] = [];
+    await withCollab(async (plain) => {
+      seedMain(plain);
+      const access = measuring(plain, ["shared.ts"], calls);
+      const saved = HEADS + "ended/a1/20261216T1200Z";
+      access.context.sql.exec(
+        "INSERT INTO refs (name, oid) VALUES (?, ?)",
+        saved,
+        B,
+      );
+      access.context.sql.exec(
+        "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES (?, 'shared.ts', ?, NULL, ?)",
+        saved,
+        AGENT,
+        T0,
+      );
+      push(access, agent2, "new", C, changed("shared.ts"));
+      await foldAll(access);
+      expect(notices(access, AGENT)).toEqual([]);
+      expect(notices(access, AGENT2)).toEqual([]);
     });
   });
 
