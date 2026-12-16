@@ -1,26 +1,24 @@
-// RepoService's artifact routes (backend-service): the runner's upload, under its dispatch's claims,
+// RepoService's artifact routes (backend-service): the upload, on the running job's claims,
 // and an artifact's ZIP, on the reader's. The bytes go between the caller and R2 (the packs bucket)
 // here, as one multipart upload per artifact, never through the Repo object, which holds the rows
 // and decides (ci-artifacts-ops.ts). Each request makes a fixed number of calls:
 //
-//   POST /ci/:repoId/dispatches/:id/jobs/:jobId/artifacts                       3: the Repo's reserve,
+//   POST /ci/:repoId/running/:jobId/artifacts                       3: the Repo's reserve,
 //        R2's createMultipartUpload, the Repo noting its id (R2's abort too, if that fails)
 //   PUT  …/artifacts/:artifactId/parts/:n   (x-githost-upload-id; ≤ ARTIFACT_PART)  2: the Repo's
 //        check of the upload, R2's uploadPart
 //   POST …/artifacts/:artifactId/complete {uploadId, parts}                         3: the Repo's check,
 //        R2's complete, the Repo's complete at the size R2 stored
 //   POST …/artifacts/:artifactId/abort {uploadId}                                   3: check, abort, failed
-//   GET  /ci/:repoId/dispatches/:id/runs/:runId/artifacts                         1: the Repo's list
-//   GET  /ci/:repoId/dispatches/:id/artifacts/:artifactId/zip                     2: as below, the
+//   GET  /ci/:repoId/running/:jobId/runs/:runId/artifacts                         1: the Repo's list
+//   GET  /ci/:repoId/running/:jobId/artifacts/:artifactId/zip                     2: as below, the
 //        runner's own run's only
 //   GET  /ci/:repoId/artifacts/:artifactId/zip                                      2: the Repo's plan,
 //        R2's get, streamed
 //   GET  /ci/:repoId/jobs/:jobId/summary                                            2: the Repo's plan,
 //        R2's get
-//   PUT  /ci/:repoId/dispatches/:id/jobs/:jobId/summary   (≤ MAX_SUMMARY)            2: the Repo's
+//   PUT  /ci/:repoId/running/:jobId/summary   (≤ MAX_SUMMARY)            2: the Repo's
 //        check and note, R2's put
-//
-// A job in a machine of its own calls the same under `/ci/:repoId/running/:jobId` (ci-path.ts).
 import type { R2UploadedPart } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
@@ -31,7 +29,7 @@ import {
   MAX_SUMMARY,
 } from "./ci-artifacts-ops.ts";
 import * as CiClient from "./ci-client.ts";
-import { runnerPath, type RunnerJob, type RunnerOf } from "./ci-path.ts";
+import { jobPath } from "./ci-path.ts";
 
 /** The most a complete or abort body or a start's JSON is: a full parts list fits. */
 const MAX_JSON = 1024 * 1024;
@@ -52,25 +50,34 @@ const json = (v: unknown, status = 200): Response =>
 
 /** Where an artifact request goes, parsed from its path below `/ci`. */
 type ArtifactAt =
-  | (RunnerJob & { readonly kind: "start"; readonly repoId: number })
-  | (RunnerJob & { readonly kind: "summary"; readonly repoId: number })
-  | (RunnerJob & {
+  | {
+      readonly kind: "start";
+      readonly repoId: number;
+      readonly jobId: number;
+    }
+  | {
+      readonly kind: "summary";
+      readonly repoId: number;
+      readonly jobId: number;
+    }
+  | {
       readonly kind: "part" | "complete" | "abort";
       readonly repoId: number;
+      readonly jobId: number;
       readonly artifactId: number;
       readonly part: number;
-    })
+    }
   | {
       readonly kind: "zip";
       readonly repoId: number;
       readonly artifactId: number;
-      /** The runner's download, on its own claims; null: a reader's. */
-      readonly of: RunnerOf | null;
+      /** The job whose own download it is, on its claims; null: a reader's. */
+      readonly jobId: number | null;
     }
   | {
       readonly kind: "runs";
       readonly repoId: number;
-      readonly of: RunnerOf;
+      readonly jobId: number;
       readonly runId: number;
     }
   | {
@@ -89,7 +96,7 @@ function artifactAt(path: string): ArtifactAt | undefined {
       kind: "zip",
       repoId: Number(zip[1]),
       artifactId: Number(zip[2]),
-      of: null,
+      jobId: null,
     };
   const read = new RegExp("^/" + ID + "/jobs/" + ID + "/summary$").exec(path);
   if (read !== null)
@@ -98,41 +105,18 @@ function artifactAt(path: string): ArtifactAt | undefined {
       repoId: Number(read[1]),
       jobId: Number(read[2]),
     };
-  // A run's, for download-artifact: a dispatch's runs, or the running job's own.
-  const run = new RegExp(
-    "^/" +
-      ID +
-      "/(?:running/" +
-      ID +
-      "|dispatches/([^/]+))/(?:runs/" +
-      ID +
-      "/artifacts|artifacts/" +
-      ID +
-      "/zip)$",
-  ).exec(path);
-  if (run !== null) {
-    const repoId = Number(run[1]);
-    let of: RunnerOf;
-    try {
-      of =
-        run[2] === undefined
-          ? { dispatchId: decodeURIComponent(run[3] ?? "") }
-          : { jobId: Number(run[2]) };
-    } catch {
-      return notFound();
-    }
-    return run[4] !== undefined
-      ? { kind: "runs", repoId, of, runId: Number(run[4]) }
-      : { kind: "zip", repoId, of, artifactId: Number(run[5]) };
-  }
-  const at = runnerPath(path);
+  const at = jobPath(path);
   if (at === undefined) return undefined;
-  const base = {
-    repoId: at.repoId,
-    dispatchId: at.dispatchId,
-    jobId: at.jobId,
-  };
+  const base = { repoId: at.repoId, jobId: at.jobId };
   if (at.rest === "/summary") return { kind: "summary", ...base };
+  // download-artifact's: what its run's jobs kept, and one of them.
+  const run = new RegExp(
+    "^/(?:runs/" + ID + "/artifacts|artifacts/" + ID + "/zip)$",
+  ).exec(at.rest);
+  if (run !== null)
+    return run[1] !== undefined
+      ? { kind: "runs", ...base, runId: Number(run[1]) }
+      : { kind: "zip", ...base, artifactId: Number(run[2]) };
   const m = new RegExp(
     "^/artifacts(?:/" + ID + "/(?:parts/(\\d{1,6})|(complete)|(abort)))?$",
   ).exec(at.rest);
@@ -143,7 +127,7 @@ function artifactAt(path: string): ArtifactAt | undefined {
   return { kind, ...base, artifactId: Number(m[1]), part: Number(m[2] ?? 0) };
 }
 
-/** The request's bearer token: the dispatch's claims or the reader's, which the Repo checks. */
+/** The request's bearer token: the running job's claims or the reader's, which the Repo checks. */
 function tokenOf(request: Request): string | undefined {
   return /^Bearer (\S+)$/i.exec(
     request.headers.get("authorization") ?? "",
@@ -235,7 +219,7 @@ async function routeArtifactsService(
 
   if (at.kind === "runs")
     return json(
-      await CiClient.runnerArtifacts(access, at.repoId, at.of, at.runId),
+      await CiClient.runnerArtifacts(access, at.repoId, at.jobId, at.runId),
     );
 
   if (at.kind === "read-summary") {
@@ -254,12 +238,12 @@ async function routeArtifactsService(
 
   if (at.kind === "zip") {
     const plan =
-      at.of === null
+      at.jobId === null
         ? await CiClient.artifactZip(access, at.repoId, at.artifactId)
         : await CiClient.runnerArtifactZip(
             access,
             at.repoId,
-            at.of,
+            at.jobId,
             at.artifactId,
           );
     const obj = await env.packs.get(plan.key);
@@ -308,13 +292,7 @@ async function routeArtifactsService(
     const body = new Uint8Array(await request.arrayBuffer());
     if (body.byteLength !== bytes)
       return invalid("the summary isn't its Content-Length");
-    const noted = await CiClient.summaryPut(
-      access,
-      at.repoId,
-      at.dispatchId,
-      at.jobId,
-      bytes,
-    );
+    const noted = await CiClient.summaryPut(access, at.repoId, at.jobId, bytes);
     await env.packs.put(noted.key, body, {
       httpMetadata: { contentType: "text/markdown; charset=utf-8" },
     });
@@ -323,25 +301,19 @@ async function routeArtifactsService(
 
   if (at.kind === "start") {
     const body = await smallJson(request);
-    const start = await CiClient.startArtifact(
-      access,
-      at.repoId,
-      at.dispatchId,
-      at.jobId,
-      {
-        name: String(Reflect.get(body, "name") ?? ""),
-        bytes: Number(Reflect.get(body, "size")),
-        digest:
-          typeof Reflect.get(body, "digest") === "string"
-            ? String(Reflect.get(body, "digest"))
-            : null,
-        retentionDays: ((): number | undefined => {
-          const d: unknown = Reflect.get(body, "retentionDays");
-          return typeof d === "number" ? d : undefined;
-        })(),
-        overwrite: Reflect.get(body, "overwrite") === true,
-      },
-    );
+    const start = await CiClient.startArtifact(access, at.repoId, at.jobId, {
+      name: String(Reflect.get(body, "name") ?? ""),
+      bytes: Number(Reflect.get(body, "size")),
+      digest:
+        typeof Reflect.get(body, "digest") === "string"
+          ? String(Reflect.get(body, "digest"))
+          : null,
+      retentionDays: ((): number | undefined => {
+        const d: unknown = Reflect.get(body, "retentionDays");
+        return typeof d === "number" ? d : undefined;
+      })(),
+      overwrite: Reflect.get(body, "overwrite") === true,
+    });
     const up = await env.packs.createMultipartUpload(start.key, {
       httpMetadata: { contentType: "application/zip" },
     });
@@ -349,7 +321,6 @@ async function routeArtifactsService(
       await CiClient.artifactUploadStarted(
         access,
         at.repoId,
-        at.dispatchId,
         at.jobId,
         start.artifactId,
         up.uploadId,
@@ -402,7 +373,6 @@ async function routeArtifactsService(
     const up = await CiClient.artifactUpload(
       access,
       at.repoId,
-      at.dispatchId,
       at.jobId,
       at.artifactId,
       uploadId,
@@ -422,7 +392,6 @@ async function routeArtifactsService(
   const up = await CiClient.artifactUpload(
     access,
     at.repoId,
-    at.dispatchId,
     at.jobId,
     at.artifactId,
     uploadId,
@@ -433,7 +402,6 @@ async function routeArtifactsService(
     await CiClient.abortArtifact(
       access,
       at.repoId,
-      at.dispatchId,
       at.jobId,
       at.artifactId,
       uploadId,
@@ -445,7 +413,6 @@ async function routeArtifactsService(
     await CiClient.completeArtifact(
       access,
       at.repoId,
-      at.dispatchId,
       at.jobId,
       at.artifactId,
       {

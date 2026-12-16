@@ -109,12 +109,6 @@ function accepted(a: Accepts, opened: OpenedClaims | undefined): boolean {
         opened.iss === "repo" &&
         opened.claims.kind === "job"
       );
-    case "dispatch":
-      return (
-        opened !== undefined &&
-        opened.iss === "repo" &&
-        opened.claims.kind === "dispatch"
-      );
     case "report":
       return (
         opened !== undefined &&
