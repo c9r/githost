@@ -53,6 +53,17 @@ const TENANT_ROUTES: readonly Route[] = [
     summary:
       "Delete (a step of Account's deletion saga): deleteAll, which also ends the alarm. Idempotent.",
   },
+  {
+    aspect: "tenant",
+    method: "GET",
+    path: "/version",
+    // Anyone the binding reaches: no seal to mint or open, and it tells only a commit prefix, which
+    // web's /healthz/version tells the world anyway.
+    accepts: [anonymous],
+    subrequests: 0,
+    summary:
+      "Which upload of the repo Worker this object runs: {tag, id} from its version metadata, null where there is none. Answered constructed or not, before anything is read; code older than this route answers 404, which the deploy reads as not yet.",
+  },
   // ingest
   {
     aspect: "ingest",
