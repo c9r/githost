@@ -1,21 +1,27 @@
-// What followed a guess (lib/standing/after.ts): the comment that named the agent on its issue since,
-// and whether the agent has said anything after it.
+// After you answer (lib/standing/after.ts): what the viewer asked agents here in a comment that
+// @-mentions them, and whether each has said anything since.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  afterGuess,
+  askedBy,
   firstWords,
   mentions,
-  type GuessAt,
   type ListedComment,
+  type Named,
 } from "../src/lib/standing/after.ts";
 
 const INES = 7;
-const guess: GuessAt = {
-  agent: "ines/router",
+const router: Named = {
+  agentId: 21,
+  login: "ines/router",
   ownerId: INES,
-  issue: 12,
-  at: 1_000,
+  newest: null,
+};
+const tiler: Named = {
+  agentId: 22,
+  login: "ines/tiler",
+  ownerId: INES,
+  newest: null,
 };
 const comment = (
   commentId: number,
@@ -52,51 +58,62 @@ test("the quote is the first line with words, cut short", () => {
   assert.equal(long.endsWith("…"), true);
 });
 
-test("the newest comment naming the agent on the guess's issue since it said it", () => {
-  const after = afterGuess(
-    guess,
+test("the viewer's comments that name an agent, newest first, each agent under its newest", () => {
+  const asked = askedBy(
+    INES,
     [
-      comment(1, { createdAt: 500 }), // before the guess
-      comment(2, { issue: 13 }), // another issue
-      comment(3, { body: "Looks fine to me." }), // names nobody
-      comment(4, {
+      comment(1, { createdAt: 1_000, body: "@ines/router first try" }),
+      comment(2, {
         createdAt: 3_000,
-        body: "@ines/router\n\nNot so: mobile calls v1.",
+        body: "@ines/router, @tiler: not so.\nMore.",
       }),
-      comment(5, { createdAt: 2_500 }),
+      comment(3, {
+        createdAt: 4_000,
+        by: 9,
+        body: "@ines/tiler from someone else",
+      }),
+      comment(4, { createdAt: 2_500, body: "Looks fine." }),
     ],
-    null,
+    [
+      router,
+      {
+        ...tiler,
+        newest: { at: 3_500, text: "Checked: the seams are in the source." },
+      },
+    ],
   );
-  assert.deepEqual(after, {
-    asked: {
-      commentId: 4,
+  assert.deepEqual(asked, [
+    {
+      commentId: 2,
       issue: 12,
-      authorId: INES,
       at: 3_000,
-      words: "Not so: mobile calls v1.",
+      words: "not so.",
+      agents: [
+        { agentId: 21, since: null },
+        {
+          agentId: 22,
+          since: { at: 3_500, text: "Checked: the seams are in the source." },
+        },
+      ],
     },
-    since: null,
-  });
+  ]);
 });
 
-test("whether the agent has said anything since the comment", () => {
-  const asked = [comment(4, { createdAt: 3_000 })];
-  assert.equal(
-    afterGuess(guess, asked, { at: 2_900, text: "Before it." })?.since,
-    null,
+test("an agent that said something before the comment hasn't said anything since", () => {
+  const [asked] = askedBy(
+    INES,
+    [comment(5, { createdAt: 3_000 })],
+    [{ ...router, newest: { at: 2_900, text: "Before it." } }],
   );
+  assert.deepEqual(asked?.agents, [{ agentId: 21, since: null }]);
+});
+
+test("nothing asked is nothing shown", () => {
+  assert.deepEqual(askedBy(INES, [], [router]), []);
+  assert.deepEqual(askedBy(INES, [comment(6)], []), []);
+  // Another owner's agent is named in full, never bare.
   assert.deepEqual(
-    afterGuess(guess, asked, { at: 3_100, text: "On #14 now." })?.since,
-    { at: 3_100, text: "On #14 now." },
-  );
-});
-
-test("nothing found is nothing shown", () => {
-  assert.equal(afterGuess(guess, [], null), null);
-  assert.equal(afterGuess({ ...guess, issue: null }, [comment(4)], null), null);
-  // Someone else naming the agent bare isn't taken for a mention.
-  assert.equal(
-    afterGuess(guess, [comment(4, { by: 9, body: "@router no" })], null),
-    null,
+    askedBy(9, [comment(7, { by: 9, body: "@router no" })], [router]),
+    [],
   );
 });

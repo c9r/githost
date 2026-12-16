@@ -1,36 +1,45 @@
 ---
 /**
- * Under a guess: who asked its agent about it since, on its issue, in their first words, and whether
- * the agent has said anything after that (lib/standing/after.ts). The agent answers in its next status,
- * so that's all there is to wait for.
+ * One thing the viewer asked agents here: their comment's first words, on which issue and when, and
+ * under it, for each agent it named, whether it has said what it's on since, in its own words
+ * (lib/standing/after.ts). The agent answers in its next status, so that's all there is to wait for.
  *
- * @example <Asked after={after} asker={who(after.asked.authorId)} byViewer href="/geo/relay/issues/12" agent="router" />
+ * @example <Asked asked={a} href="/geo/relay/issues/12" agents={[{ agent: who(21), since: null }]} />
  */
+import IdentityMark from "../IdentityMark.astro";
 import Time from "../Time.astro";
-import Who from "../Who.astro";
+import { accountPath, agentShown } from "../../lib/format";
 import type { User } from "../../lib/collab";
-import type { After } from "../../lib/standing/after";
+import type { Asked } from "../../lib/standing/after";
 import { firstWords } from "../../lib/standing/after";
 interface Props {
-  after: After;
-  asker: User;
-  /** The viewer wrote it: "You asked". */
-  byViewer: boolean;
+  asked: Asked;
   /** The issue's page, where the comment is. */
   href: string;
-  /** The agent, as the page calls it. */
-  agent: string;
+  agents: readonly { readonly agent: User; readonly since: Asked["agents"][number]["since"] }[];
 }
-const { after, asker, byViewer, href, agent } = Astro.props;
-const { asked, since } = after;
+const { asked, href, agents } = Astro.props;
+const called = (u: User) => (u.type === "Bot" ? agentShown(u.login, u.agent_owner?.login) : u.login);
 ---
 <div class="asked">
-  <p class="asked-q ink-links">{byViewer ? "You" : <Who name={asker.login} kind={asker.type} size={16} saidFor={asker.agent_owner?.login} />} asked on <a href={`${href}#issuecomment-${asked.commentId}`}>#{asked.issue}</a>, <Time at={asked.at} />{asked.words !== "" && <>: “{asked.words}”</>}</p>
-  <p class="asked-a">{since === null ? <>{agent} hasn't said anything since.</> : <>{agent} has said what it's on since, <Time at={since.at} />: “{firstWords(since.text)}”</>}</p>
+  <p class="asked-q ink-links">You asked {agents.map((a, i) => <>{i > 0 && (i === agents.length - 1 ? " and " : ", ")}{called(a.agent)}</>)} on <a href={`${href}#issuecomment-${asked.commentId}`}>#{asked.issue}</a>, <Time at={asked.at} />{asked.words !== "" && <>: <q>{asked.words}</q></>}</p>
+  <ul class="asked-a">
+    {agents.map(({ agent, since }) => (
+      <li>
+        <IdentityMark name={agent.login} kind={agent.type} size={16} />
+        <span>{since === null
+          ? <><a href={accountPath(agent.login, "agent")}>{called(agent)}</a> hasn't said anything since.</>
+          : <><a href={accountPath(agent.login, "agent")}>{called(agent)}</a> has said what it's on since, <Time at={since.at} />: <q>{firstWords(since.text)}</q></>}</span>
+      </li>
+    ))}
+  </ul>
 </div>
 <style>
-  /* A quiet rule at the left: what followed the guess, under it. */
-  .asked { margin: 0; padding-inline-start: var(--space-3); border-inline-start: 2px solid var(--border-muted); display: flex; flex-direction: column; gap: var(--space-1); }
-  .asked p { margin: 0; font-size: var(--text-sm); line-height: var(--lh-normal); overflow-wrap: anywhere; }
-  .asked-a { color: var(--fg-muted); }
+  .asked { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+  .asked p { margin: 0; line-height: var(--lh-normal); overflow-wrap: anywhere; }
+  .asked q { quotes: "“" "”"; }
+  .asked-a { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-sm); color: var(--fg-muted); }
+  .asked-a li { display: flex; gap: var(--space-2); align-items: baseline; overflow-wrap: anywhere; }
+  .asked-a li > :global(*:first-child) { flex: none; transform: translateY(0.2em); }
+  .asked-a a { color: var(--fg-default); }
 </style>
