@@ -1365,17 +1365,20 @@ function messageState(
   if (slot === undefined || slot.reason !== "message") return undefined;
   const sender = stored(slot.actor, actorOf);
   const above = ChainSql.select(context.sql);
+  const own = context.entity.accountId;
+  // A person's own agents ask for them: the person is in their chain.
+  const ownAgent = !isAgentId(own) && asker.chain.includes(own);
   const may =
     askerId === sender?.accountId ||
-    askerId === context.entity.accountId ||
+    askerId === own ||
+    ownAgent ||
     (sender?.above ?? []).includes(askerId) ||
     (above !== undefined &&
       (above.chain.includes(askerId) || above.owner === askerId));
   if (!may) return undefined;
   // When a person reads is theirs: anyone may message a person, and a read time told to anyone
   // would say when they're online (rev-authority). Told to them, and to their own agents.
-  const own = context.entity.accountId;
-  if (!isAgentId(own) && askerId !== own && !asker.chain.includes(own))
+  if (!isAgentId(own) && askerId !== own && !ownAgent)
     return { messageId, sentAt: slot.firstAt ?? slot.at };
   const thread = ThreadsSql.selectRead(context.sql, key);
   return {
