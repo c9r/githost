@@ -12,6 +12,7 @@ import { excessOf, excessOfToken, liesIn } from "@githost/lib/grant";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
+import { skipParam } from "@githost/lib/page-skip";
 import { reads } from "@githost/directory/d1";
 import { AGENT_IDS, accountByLogin } from "@githost/directory/read";
 import { putAgent, markAgent, takeIdBlock } from "@githost/directory/accounts";
@@ -505,7 +506,7 @@ async function writeGrant(
         type: "account/grant",
         accountId: entity.accountId,
         version: view.version,
-        grant: homeGrant(entity, view.grant),
+        grant: homeGrant(context, view.grant),
         stopped: StopOps.factOf(context),
       },
       now,
@@ -549,14 +550,20 @@ const NO_GRANT: Agents.Grant = {
  * The grant the agent's home is told: nothing while it's revoked or retired, so whatever the home
  * judges without a seal (canStill: an auto-merge's enabler, its merge queue) refuses it too, as main
  * turned a retired agent's auto-merges off. Its own grant is kept, and a restore tells it again.
+ * Retired with a session still stopping, it's told its own grant and that it's stopped (TreeOps.retire
+ * stops it): all that allows is saving its work to ended/, which its runner does last.
  */
 function homeGrant(
-  entity: Account.Val,
+  context: Account.Context,
   grant: Agents.Grant | null,
 ): Agents.Grant | null {
-  return entity.revokedAt !== null || entity.retiredAt !== null
-    ? NO_GRANT
-    : grant;
+  const { entity, sql } = context;
+  if (entity.revokedAt !== null) return NO_GRANT;
+  if (entity.retiredAt === null) return grant;
+  return StopOps.markOf(context) !== undefined &&
+    SessionSql.selectOpen(sql, entity.accountId) !== undefined
+    ? grant
+    : NO_GRANT;
 }
 
 /**
@@ -581,7 +588,7 @@ function bumpGrantVersion(context: Account.Context, now: number): boolean {
       type: "account/grant",
       accountId: entity.accountId,
       version: view.version,
-      grant: homeGrant(entity, view.grant),
+      grant: homeGrant(context, view.grant),
       stopped: StopOps.factOf(context),
     },
     now,
@@ -753,7 +760,9 @@ function parseAgentCreateBody(body: unknown, now: number): Agents.CreateBody {
   if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
   const { name, displayName, budget, grant } = body;
   if (typeof name !== "string" || !validAgentName(name))
-    throw invalid("name: letters, digits, '.', '_' and '-', at most 39");
+    throw invalid(
+      "name: letters, digits and single hyphens, at most 39, starting and ending with a letter or digit",
+    );
   if (
     displayName !== null &&
     (typeof displayName !== "string" || displayName.length > Account.MAX_NAME)
@@ -1116,6 +1125,44 @@ const isRefusal = (error: unknown): boolean =>
   error instanceof HttpError && error.status >= 400 && error.status < 500;
 
 /**
+ * Not an agent that has been given a saved key, nor one above an agent that has: 403 `agent-has-keys`.
+ * For a limited token replacing its tokens. Whoever holds the new one is that agent, and an agent can
+ * start those below it and tell them what to do with their keys, which the limited token itself can't.
+ * Every other way to an agent's token takes someone who can already do both. The agent's home says (1);
+ * when it can't, nothing is replaced.
+ */
+async function requireNoKeys(
+  access: Account.ContextAccess,
+  agent: Account.BotDef & Account.ValFields,
+): Promise<void> {
+  const { env } = access.context;
+  const keys = await TenantClient.agentKeys(
+    {
+      TenantDomain: env.TenantDomain,
+      token: await signService({
+        keys: env.SERVICE_KEYS,
+        purpose: "reach",
+        aud: ["repo"],
+        acting: { for: agent.accountId },
+        rid: access.rid,
+      }),
+    },
+    { tenantId: agent.ownerId },
+    agent.accountId,
+  );
+  if (keys.repoIds.length === 0 && !keys.below) return;
+  throw new HttpError({
+    status: 403,
+    type: "agent-has-keys",
+    message:
+      (keys.repoIds.length > 0
+        ? agent.login + " has been given a saved key"
+        : "An agent under " + agent.login + " has been given a saved key") +
+      ", so replacing its token takes an owner signed in to githost, not a limited token",
+  });
+}
+
+/**
  * POST /tokens/replace: one new full token, shown once, in place of every credential the agent signed
  * in with; its children, roles, grant and sessions stay. Its person owner or an owner of its
  * organization (its Tenant says, 1), on a full credential or the token that manages the
@@ -1150,12 +1197,13 @@ async function replaceTokens(
     if (within !== undefined) requireInReach(context, within);
   };
   check();
+  if (within !== undefined) await requireNoKeys(access, agent);
   const tokenId = tokenUsed(access);
   if (tokenId !== null)
     await recordTokenAgent(access, principal.id, tokenId, agent.accountId);
   const { created, bumped } = await CredentialOps.replaceTokens(
     context,
-    { madeBy: principal.id, expiresAt: CredentialOps.endGivenBy(access) },
+    CredentialOps.giverOf(access),
     now,
     check,
   );
@@ -1319,11 +1367,16 @@ async function makeOwned(
       reads: reads(context.env.directory),
       expected: DIRECTORY_MIGRATIONS.length,
     },
-    { id: held.accountId, ownerId: owner.accountId, name: body.name },
+    {
+      id: held.accountId,
+      ownerId: owner.accountId,
+      name: body.name,
+      makerId: creatorId,
+    },
   );
   // For its creator, who the token is recorded as made by (it ends if they leave its org).
   const token = firstToken
-    ? await CredentialClient.createToken(
+    ? await CredentialClient.issueToken(
         {
           AccountDomain: context.env.AccountDomain,
           token: await signService({
@@ -1337,6 +1390,7 @@ async function makeOwned(
         agentRef,
         {
           ...FIRST_TOKEN,
+          madeWith: CredentialOps.giverOf(access).madeWith,
           expires:
             lineage.tokenEnd === null
               ? { kind: "never" }
@@ -1375,7 +1429,9 @@ function parseRestoreBody(body: unknown): Agents.RebuildBody {
   if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
   const { name, displayName, creator, grant, token } = body;
   if (typeof name !== "string" || !validAgentName(name))
-    throw invalid("name: letters, digits, '.', '_' and '-', at most 39");
+    throw invalid(
+      "name: letters, digits and single hyphens, at most 39, starting and ending with a letter or digit",
+    );
   if (
     displayName !== null &&
     (typeof displayName !== "string" || displayName.length > Account.MAX_NAME)
@@ -1543,11 +1599,13 @@ async function listAgents(
   const limit = limitText === null ? DEFAULT_PAGE : Number(limitText);
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_PAGE)
     throw invalid("limit: 1 to " + MAX_PAGE);
+  const skip = skipParam({ searchParams: params });
   const rows = AgentsSql.pageOwned(
     context.sql,
     params.get("after"),
     limit,
     creatorId,
+    skip,
   );
   const page = rows.slice(0, limit);
   // An organization's whose chain starts from someone who left are stopped.
@@ -1672,7 +1730,12 @@ async function markListed(
       expected: DIRECTORY_MIGRATIONS.length,
     },
     agentId,
-    { revoked: mark.revoked, retired: mark.retired, at: mark.at },
+    {
+      revoked: mark.revoked,
+      retired: mark.retired,
+      makerId: mark.creatorId,
+      at: mark.at,
+    },
   );
   const applied = AgentsSql.markListed(context.sql, agentId, mark);
   if (applied === undefined) throw notFound();

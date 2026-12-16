@@ -32,8 +32,11 @@ export interface StartPlan<Egress> {
   /** Its image, instance and environment; `internet` is said above, not here. */
   options: () => Promise<ContainerStartupOptions>;
   idleMs: number;
-  /** Whether it answers yet (its /health); a throw counts as not yet. */
-  healthy: () => Promise<boolean>;
+  /**
+   * Whether it answers yet (its /health); a throw counts as not yet. Null for one that listens on no
+   * port: an agent's, which asks githost for its work, is ready when it asks.
+   */
+  healthy: (() => Promise<boolean>) | null;
   /** What it waits after each ask that wasn't answered: as many asks as waits. */
   waitsMs: readonly number[];
 }
@@ -114,9 +117,11 @@ export async function startContainer<Egress>(
     }
     await c.setInactivityTimeout(plan.idleMs);
   }
+  const { healthy } = plan;
+  if (healthy === null) return;
   for (const wait of plan.waitsMs) {
     try {
-      if (await plan.healthy()) return;
+      if (await healthy()) return;
     } catch {
       // not listening yet
     }

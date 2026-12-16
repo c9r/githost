@@ -107,7 +107,24 @@ const image = /\.(png|jpe?g|gif|webp|avif|svg|ico)$/i.test(path);
     </div></div>
   </div>
 </Layout>
+<script>
+  // #L10-L20 (or #L10C3-L20C5, as GitHub writes columns): mark the lines it names and go to the first.
+  // #L10 alone is a row's own id, which the browser goes to and :target marks without this.
+  const mark = (): void => {
+    for (const r of document.querySelectorAll("tr.line-named")) r.classList.remove("line-named");
+    const m = /^#L(\d+)(?:C\d+)?(?:-L?(\d+)(?:C\d+)?)?$/.exec(location.hash);
+    if (m === null) return;
+    const a = Number(m[1]);
+    const b = m[2] === undefined ? a : Number(m[2]);
+    const rows = [...document.querySelectorAll("table.code tr[id]")].slice(Math.min(a, b) - 1, Math.max(a, b));
+    for (const r of rows) r.classList.add("line-named");
+    rows[0]?.scrollIntoView({ block: "center" });
+  };
+  mark();
+  addEventListener("hashchange", mark);
+</script>
 <style>
+  table.code tr:target td, table.code tr:global(.line-named) td { background: var(--bg-attention-subtle); }
   /* An image file, at its size up to the column, on a quiet ground (transparency reads against it). */
   .image-view { display: grid; place-items: center; padding: var(--space-5) var(--sheet-inset); background: var(--bg-inset); }
   .image-view img { max-width: 100%; height: auto; }

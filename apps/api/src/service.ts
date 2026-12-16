@@ -41,6 +41,7 @@ import * as ReleasesOps from "./rest/releases-ops.ts";
 import * as InstanceOps from "./rest/instance-ops.ts";
 import * as PushHooksOps from "./rest/pushhooks-ops.ts";
 import * as UserInbox from "./rest/user-inbox-ops.ts";
+import * as DeletedRepos from "./rest/deleted-repos-ops.ts";
 import * as UserAgents from "./rest/user-agents-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
 import * as OrgPeopleOps from "./rest/org-people-ops.ts";
@@ -48,6 +49,7 @@ import * as OrgV3Ops from "./rest/org-v3-ops.ts";
 import * as RepoTeamGrantOps from "./rest/repo-team-grant-ops.ts";
 import * as CollaboratorOps from "./rest/collaborator-ops.ts";
 import * as ReposOps from "./rest/repos-ops.ts";
+import * as ClaudeKeyOps from "./rest/claude-key-ops.ts";
 import * as RunnersOps from "./rest/runners-ops.ts";
 import * as MessagesOps from "./rest/messages-ops.ts";
 import * as SessionsOps from "./rest/sessions-ops.ts";
@@ -67,6 +69,7 @@ import { postGraphql } from "./graphql/graphql-ops.ts";
 import type { Bindings, Env } from "./cloudflare.ts";
 import { Budget, budgeted } from "@githost/lib/subrequest-budget";
 import { apiMaxSubrequests } from "./routes.ts";
+import { planLimitResponse } from "./rest/rest-http.ts";
 
 /** An import's id (repo's imports.ts IMPORT_ID). */
 const IMPORT_ID =
@@ -421,6 +424,27 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return routing.request.method === "POST"
       ? await PrincipalsOps.postAgent(call, undefined)
       : await get(() => UserAgents.getAgents(call));
+  // Deleted repositories: listed by owner, restored or deleted for good by id.
+  if (s.length === 2 && a === "user" && b === "deleted-repos")
+    return await get(() => DeletedRepos.getUserDeletedRepos(call));
+  if (
+    s.length === 3 &&
+    a === "orgs" &&
+    b !== undefined &&
+    c === "deleted-repos"
+  )
+    return await get(() => DeletedRepos.getOrgDeletedRepos(call, b));
+  if (s.length === 2 && a === "deleted-repos" && b !== undefined)
+    return routing.request.method === "DELETE"
+      ? await DeletedRepos.deleteForGood(call, b)
+      : notAllowed();
+  if (
+    s.length === 3 &&
+    a === "deleted-repos" &&
+    b !== undefined &&
+    c === "restore"
+  )
+    return await post(() => DeletedRepos.postRestore(call, b));
   // One of the caller's own agents (rest/user-agents-ops.ts), by name or `owner%2Fname`.
   if (s.length === 3 && a === "user" && b === "agents" && c !== undefined)
     return routing.request.method === "DELETE"
@@ -484,6 +508,11 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     (s.length === 3 || s.length === 4)
   )
     return await RunnersOps.runnersRoute(call, { kind: "org", login: b }, s[3]);
+  // The Claude key its agents run on in githost's containers (claude-key-ops.ts).
+  if (a === "user" && b === "claude-key" && s.length === 2)
+    return await ClaudeKeyOps.claudeKeyRoute(call, { kind: "user" });
+  if (a === "orgs" && b !== undefined && c === "claude-key" && s.length === 3)
+    return await ClaudeKeyOps.claudeKeyRoute(call, { kind: "org", login: b });
   // An account's sessions (sessions-ops.ts), tokens (tokens-ops.ts) and retirement, an agent's
   // `owner/name` one segment (%2F) or two.
   const under = underUser(s);
@@ -1199,6 +1228,22 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     ) {
       if (routing.request.method !== "POST") return notAllowed();
       return await CiOps.postWorkflowDispatch(call, b, c, tail[2]);
+    }
+    if (
+      tail.length === 4 &&
+      tail[0] === "actions" &&
+      tail[1] === "workflows" &&
+      tail[2] !== undefined &&
+      (tail[3] === "enable" || tail[3] === "disable")
+    ) {
+      if (routing.request.method !== "PUT") return notAllowed();
+      return await CiOps.putWorkflowEnabled(
+        call,
+        b,
+        c,
+        tail[2],
+        tail[3] === "enable",
+      );
     }
     if (
       tail.length === 3 &&
@@ -1917,7 +1962,11 @@ async function routeRunner(routing: ApiRouting): Promise<Response> {
   const s = segmentsOf(routing.path);
   if (s === undefined) return notFound();
   const [ci, dispatches, id, jobs, jobId, log, parts, seq] = s;
-  // The engine's question about a saved key (key-ops.ts).
+  // The engine's questions about an agent's saved keys (key-ops.ts).
+  if (s.length === 1 && ci === "keys")
+    return routing.request.method === "GET"
+      ? await KeyOps.getKeys(routing)
+      : notAllowed();
   if (s.length === 2 && ci === "keys" && dispatches === "use")
     return routing.request.method === "POST"
       ? await KeyOps.postKeyUse(routing)
@@ -2236,7 +2285,13 @@ async function answerApiRequest(
       return settleRate(request, refusedResponse(error), after);
     if (!(error instanceof HttpError) || error.status === 500)
       console.error(error);
-    return settleRate(request, toHttpErrorResponse(error), after);
+    return settleRate(
+      request,
+      error instanceof HttpError && error.planLimit !== undefined
+        ? planLimitResponse(error, error.planLimit, url.origin)
+        : toHttpErrorResponse(error),
+      after,
+    );
   } finally {
     // An unread body holds resources whether the route answered or threw.
     if (!request.bodyUsed) await request.body?.pipeTo(new WritableStream());

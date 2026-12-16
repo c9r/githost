@@ -127,7 +127,10 @@ function optStrs(v: unknown, field: string): string[] | undefined {
  */
 function teamSlugs(b: Readonly<Record<string, unknown>>): readonly string[] {
   // Past MAX_MENTION_TEAMS the rest are left out, as main's readersOf did.
-  return (optStrs(b["teams"], "teams") ?? []).slice(0, MAX_MENTION_TEAMS);
+  return (optStrs(b["mentionedTeams"], "mentionedTeams") ?? []).slice(
+    0,
+    MAX_MENTION_TEAMS,
+  );
 }
 
 function oneOf<T extends string>(
@@ -270,6 +273,7 @@ function parseIssueOpen(body: unknown): {
 function parseIssuePatch(body: unknown): {
   readonly patch: Issues.Patch;
   readonly mentions: readonly Repo.AccountId[];
+  readonly teams: readonly string[];
 } {
   const b = record(body);
   const milestone = b["milestone"];
@@ -286,6 +290,7 @@ function parseIssuePatch(body: unknown): {
       milestone: milestone === null ? null : optId(milestone, "milestone"),
     },
     mentions: mentionIds(b["mentions"], "mentions") ?? [],
+    teams: teamSlugs(b),
   };
 }
 
@@ -293,6 +298,7 @@ function parseIssuePatch(body: unknown): {
 function parsePromotion(body: unknown): {
   readonly promotion: Issues.Promotion;
   readonly mentions: readonly Repo.AccountId[];
+  readonly teams: readonly string[];
 } {
   const b = record(body);
   return {
@@ -302,6 +308,7 @@ function parsePromotion(body: unknown): {
       body: optStr(b["body"], "body"),
     },
     mentions: mentionIds(b["mentions"], "mentions") ?? [],
+    teams: teamSlugs(b),
   };
 }
 
