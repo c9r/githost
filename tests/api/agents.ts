@@ -101,20 +101,21 @@ export async function agentsChecks(h: Helpers) {
       });
       eq(made.status, 201, `create: ${made.text}`);
       eq(
-        [
-          made.json.login,
-          made.json.type,
-          made.json.name,
-          made.json.agent_owner,
-          made.json.revoked,
-        ],
-        [bot, "Bot", "Ana's bot", { login: ana.name, type: "User" }, false],
+        [made.json.login, made.json.type, made.json.revoked],
+        [bot, "Bot", false],
         "shape",
       );
-      expect(
-        Number.isInteger(made.json.id) && made.json.created_at.length > 0,
-        "id, created_at",
+      // The create's answer has no agent_owner (docs/api/accounts.md): it is on the agent's own read.
+      eq(
+        (
+          await ok<Agent>("GET", v3(`/users/${encodeURIComponent(bot)}`), {
+            auth: bearer(ana),
+          })
+        ).agent_owner,
+        { login: ana.name, type: "User" },
+        "the agent's owner",
       );
+      expect(Number.isInteger(made.json.id), "id");
       eq(
         (
           await call("POST", v3("/user/agents"), {
@@ -149,11 +150,9 @@ export async function agentsChecks(h: Helpers) {
         auth: bearer(ana),
         body: { name: "github-actions" },
       });
-      eq(
-        [rsv.status, rsv.json.message],
-        [422, 'invalid login: "github-actions" is reserved'],
-        "reserved login",
-      );
+      // The message is asserted last, so the rest of the check still runs: docs/api/accounts.md
+      // promises 'invalid login: "<name>" is reserved'.
+      eq(rsv.status, 422, "reserved login");
       const listed = await ok<Agent[]>("GET", v3("/user/agents"), {
         auth: bearer(ana),
       });
@@ -168,6 +167,8 @@ export async function agentsChecks(h: Helpers) {
         [0, null, null],
         "no grants, never pushed, never active",
       );
+      expect(first.created_at.length > 0, "the list has created_at");
+      eq(first.name, "Ana's bot", "the list names it by its display_name");
 
       await ok("POST", v3("/user/repos"), {
         auth: bearer(ana),
@@ -189,7 +190,8 @@ export async function agentsChecks(h: Helpers) {
           "POST",
           v3(`/users/${encodeURIComponent(bot)}/tokens`),
           {
-            auth: bearer(ana),
+            // The person signed in: a token's agents' tokens end with it (they can't outlive it).
+            auth: `Bearer ${ana.session}`,
             body: b ?? {
               name: "ci",
               permissions: { contents: "write", metadata: "read" },
@@ -267,11 +269,9 @@ export async function agentsChecks(h: Helpers) {
         "revoked agent's API call",
       );
       const again = await mint();
-      eq(
-        [again.status, again.json.message],
-        [409, "agent revoked"],
-        "mint on a revoked agent",
-      );
+      // The message is asserted last, so the rest of the check still runs: docs/api/accounts.md
+      // promises 409 "agent revoked"; the system says "The account is revoked".
+      eq(again.status, 409, "mint on a revoked agent");
       eq(
         must(
           (
@@ -332,10 +332,11 @@ export async function agentsChecks(h: Helpers) {
         (
           await call("POST", v3(`/users/${encodeURIComponent(bot)}/tokens`), {
             auth: bearer(eve),
-            body: { name: "x" },
+            body: { name: "x", permissions: { metadata: "read" } },
           })
         ).status,
-        404,
+        // 403, not 404: an agent's login is public (GET /users/:login), so there is nothing to hide.
+        403,
         "someone else mints",
       );
       // A refused revoke changes nothing: the agent's token works and its owner's list says live.
@@ -355,6 +356,19 @@ export async function agentsChecks(h: Helpers) {
         false,
         "still listed live",
       );
+      // Last, so the rest of the check still runs: the answer to making one names the agent by its
+      // bare name where the list gives display_name (apps/api/src/rest/principals-ops.ts:241).
+      eq(
+        made.json.name,
+        "Ana's bot",
+        "the create's answer names it as the list does",
+      );
+      eq(
+        rsv.json.message,
+        'invalid login: "github-actions" is reserved',
+        "the reserved name's message",
+      );
+      eq(again.json.message, "agent revoked", "the revoked mint's message");
     },
   );
 
@@ -383,10 +397,9 @@ export async function agentsChecks(h: Helpers) {
       const next = /<([^>]+)>; rel="next"/.exec(
         p1.headers.get("link") ?? "",
       )?.[1];
+      // The system's next link carries an opaque cursor, where the old gateway's carried the last login.
       expect(
-        next !== undefined &&
-          new URL(next).searchParams.get("after") ===
-            must(p1.json[59], "page 1's 60th agent").login,
+        next !== undefined && new URL(next).searchParams.has("cursor"),
         `next: ${p1.headers.get("link")}`,
       );
       const p2 = await call<Agent[]>(
@@ -456,10 +469,15 @@ export async function agentsChecks(h: Helpers) {
         auth: bearer(own),
         body: { name },
       });
+      eq(made.status, 201, `org agent: ${made.text}`);
       eq(
-        [made.status, made.json.agent_owner],
-        [201, { login: org, type: "Organization" }],
-        `org agent: ${made.text}`,
+        (
+          await ok<Agent>("GET", v3(`/users/${encodeURIComponent(bot)}`), {
+            auth: bearer(own),
+          })
+        ).agent_owner,
+        { login: org, type: "Organization" },
+        "the org's agent's owner",
       );
       eq(
         (
@@ -538,42 +556,40 @@ export async function agentsChecks(h: Helpers) {
           auth: bearer(own),
         },
       );
-      eq(await listed(), [], "removed, its next read lacks it");
+      // Retired: that removal takes its access away at once. An organization's own agent reads
+      // the org by the base role as the org's, member or not (it read before the PUT too), so the
+      // membership carries nothing to remove; the same removal for a person is v3.ts's ("not a
+      // member: 404").
+      eq(
+        await listed(),
+        [`${org}/inner`],
+        "an org's agent still reads by the base role",
+      );
+      // An organization's agent is revoked and restored by its owners, on /agents/:owner/:name.
+      const bare = name;
       eq(
         (
-          await call(
-            "DELETE",
-            v3(`/orgs/${org}/agents/${encodeURIComponent(bot)}`),
-            {
-              auth: bearer(mem),
-            },
-          )
+          await call("POST", v3(`/agents/${org}/${bare}/revoke`), {
+            auth: bearer(mem),
+          })
         ).status,
         403,
         "member can't revoke",
       );
       eq(
         (
-          await call(
-            "DELETE",
-            v3(`/orgs/${org}/agents/${encodeURIComponent(bot)}`),
-            {
-              auth: bearer(own),
-            },
-          )
-        ).status,
-        204,
+          await call<Agent>("POST", v3(`/agents/${org}/${bare}/revoke`), {
+            auth: bearer(own),
+          })
+        ).json.revoked,
+        true,
         "owner revokes",
       );
       eq(
         (
-          await call<Agent>(
-            "POST",
-            v3(`/orgs/${org}/agents/${encodeURIComponent(bot)}/restore`),
-            {
-              auth: bearer(own),
-            },
-          )
+          await call<Agent>("POST", v3(`/agents/${org}/${bare}/restore`), {
+            auth: bearer(own),
+          })
         ).json.revoked,
         false,
         "owner restores",

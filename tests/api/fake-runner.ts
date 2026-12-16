@@ -105,3 +105,45 @@ export async function startFakeRunner<
   state.close = () => (server.closeAllConnections(), server.close());
   return state;
 }
+
+/** What a job carries that its reports need: where they go, and their only credential. */
+export interface Reporting {
+  readonly repoId: string | number;
+  readonly jobId: string | number;
+  readonly reportToken: string;
+}
+
+/**
+ * One of a job's calls home, as crates/runner makes it (gateway.rs): `${base}/api/runner/ci/jobs/
+ * <repoId>/<jobId><sub>` on its report claims. A JSON `body` is sent as JSON; a string or bytes, raw.
+ */
+export async function reportCall(
+  base: string,
+  job: Reporting,
+  method: string,
+  sub: string,
+  body?: unknown,
+  headers: Record<string, string> = {},
+): Promise<{ status: number; text: string; json: unknown }> {
+  const raw = typeof body === "string" || body instanceof Uint8Array;
+  const res = await fetch(
+    `${base}/api/runner/ci/jobs/${String(job.repoId)}/${String(job.jobId)}${sub}`,
+    {
+      method,
+      headers: {
+        authorization: `Bearer ${job.reportToken}`,
+        ...(body !== undefined && !raw
+          ? { "content-type": "application/json" }
+          : {}),
+        ...headers,
+      },
+      body: body === undefined ? null : raw ? body : JSON.stringify(body),
+    },
+  );
+  const text = await res.text();
+  let json: unknown = null;
+  try {
+    json = JSON.parse(text);
+  } catch {}
+  return { status: res.status, text, json };
+}

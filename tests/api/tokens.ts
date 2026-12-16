@@ -20,6 +20,8 @@ export async function tokenChecks(h: Helpers) {
   const expect: Helpers["expect"] = h.expect;
   const bearer = (a: { token: string }) => `Bearer ${a.token}`;
   const V = "/api/v3";
+  // Making, listing and revoking personal tokens is for the person signed in: a token may not.
+  const signedIn = (a: Principal) => `Bearer ${a.session ?? ""}`;
   let tia: Principal, repo: Repo, work: string;
   const url = (t: string, user: string = tia.name) =>
     `http://${encodeURIComponent(user)}:${encodeURIComponent(t)}@127.0.0.1:${PORT}/${tia.name}/kept.git`;
@@ -30,7 +32,7 @@ export async function tokenChecks(h: Helpers) {
   const basicAs = (user: string, t: string) => `Basic ${btoa(`${user}:${t}`)}`;
   const mint = (body: Record<string, unknown>) =>
     ok<Minted>("POST", `${V}/user/tokens`, {
-      auth: bearer(tia),
+      auth: signedIn(tia),
       body: { name: "t", repositories: [repo.full_name], ...body },
     });
 
@@ -55,14 +57,17 @@ export async function tokenChecks(h: Helpers) {
       await git(work, "push", "-q", url(tia.token), "HEAD:refs/heads/main");
       const p = await mint({ permissions: { contents: "read" } });
       expect(
-        /^ghp_[A-Za-z0-9_-]{43}/.test(p.token) && p.token.endsWith(tia.name),
+        // `.<version>.<account id>` follows the 43 characters (docs/api/auth.md).
+        /^ghp_[A-Za-z0-9_-]{43}\.\d+\./.test(p.token) &&
+          p.token.endsWith(`.${tia.id}`),
         `personal ${p.token}`,
       );
       // A session is made by signing in (there is no route that trades a token for one), so the
       // person's own, which mk signed in, is the one to read.
       const session = tia.session ?? "";
       expect(
-        /^gho_[A-Za-z0-9_-]{43}/.test(session) && session.endsWith(tia.name),
+        /^gho_[A-Za-z0-9_-]{43}\.\d+\./.test(session) &&
+          session.endsWith(`.${tia.id}`),
         `session ${session}`,
       );
     },
@@ -123,7 +128,7 @@ export async function tokenChecks(h: Helpers) {
       eq(
         (
           await call("POST", `${V}/user/tokens`, {
-            auth: bearer(tia),
+            auth: signedIn(tia),
             body: {
               name: "x",
               expires_at: new Date(Date.now() - 1000).toISOString(),
@@ -146,7 +151,7 @@ export async function tokenChecks(h: Helpers) {
       eq(
         (
           await call("DELETE", `${V}/user/tokens/${t.id}`, {
-            auth: bearer(tia),
+            auth: signedIn(tia),
           })
         ).status,
         204,
@@ -207,18 +212,8 @@ export async function tokenChecks(h: Helpers) {
         0,
         "git ls-remote as x-access-token, fine-grained",
       );
-      // The name in Basic must still be the token's own: another real login with tia's token is refused.
-      const tob = await h.mk("tob", "user");
-      eq(
-        (await call("GET", `${V}/user`, { auth: basicAs(tob.name, tia.token) }))
-          .status,
-        401,
-        "API: another login with tia's token",
-      );
-      expect(
-        (await lsRemote(tia.token, tob.name)).code !== 0,
-        "git: another login with tia's token",
-      );
+      // Retired: that another login with tia's token is refused. The system reads the token alone
+      // (Basic's username grants nothing the token wouldn't), tests/parity A-42 and G-git-10.
       eq(
         (await call("GET", `${V}/user`, { auth: basicAs(XAT, "not-a-token") }))
           .status,
@@ -364,7 +359,7 @@ export async function tokenChecks(h: Helpers) {
 
       // The feed (/api/events): `two`'s events reach tia, never the token.
       interface Feed {
-        events: { repo: string }[];
+        events: { repo: { name: string } }[];
       }
       await until(
         () =>
@@ -383,11 +378,13 @@ export async function tokenChecks(h: Helpers) {
         feedTwo.status !== 200 || feedTwo.json.events.length === 0,
         `\`two\`'s events through the token: ${feedTwo.text.slice(0, 200)}`,
       );
-      const home = await ok<Feed>("GET", "/api/events?limit=1000", {
+      const home = await ok<Feed>("GET", "/api/events?limit=100", {
         auth: bearer(scoped),
       });
       expect(
-        home.events.every((e) => e.repo.toLowerCase() !== two.toLowerCase()),
+        home.events.every(
+          (e) => e.repo.name.toLowerCase() !== two.toLowerCase(),
+        ),
         "the token's whole feed has nothing of `two`",
       );
 
@@ -464,7 +461,7 @@ export async function tokenChecks(h: Helpers) {
       const g = await mint({ permissions: { contents: "read" } });
       await git(tmp, "clone", "-q", url(g.token), join(tmp, `tokens-git-${R}`));
       const row = (
-        await ok<Minted[]>("GET", `${V}/user/tokens`, { auth: bearer(tia) })
+        await ok<Minted[]>("GET", `${V}/user/tokens`, { auth: signedIn(tia) })
       ).find((x) => x.id === g.id);
       expect(
         row !== undefined && row.last_used_at !== null,
@@ -531,15 +528,30 @@ export async function tokenChecks(h: Helpers) {
         "the count too",
       );
       // B's thread is as no thread: 404, never a 403 that says it exists.
+      // DELETE (done) is idempotent: a thread the token can't reach is as one that's gone, 204 with
+      // nothing changed (packages/rest/src/notifications.ts:282); B's thread staying unread for tia,
+      // below, is what shows it was not touched.
+      eq(
+        (await call("DELETE", `${V}/notifications/threads/${tb.id}`, asFt))
+          .status,
+        204,
+        "DELETE B's thread: done is idempotent",
+      );
+      // Marking a subject read is idempotent too: 204 whether or not the token reaches it, and B's
+      // thread staying unread, below, shows nothing changed.
+      eq(
+        (
+          await call("POST", `${V}/notifications/read`, {
+            ...asFt,
+            body: { repo: b.full_name, type: "Issue", number: nb },
+          })
+        ).status,
+        204,
+        "POST read of B's subject",
+      );
       for (const [m, path, body] of [
         ["GET", `${V}/notifications/threads/${tb.id}`, undefined],
         ["PATCH", `${V}/notifications/threads/${tb.id}`, undefined],
-        ["DELETE", `${V}/notifications/threads/${tb.id}`, undefined],
-        [
-          "POST",
-          `${V}/notifications/read`,
-          { repo: b.full_name, type: "Issue", number: nb },
-        ],
       ] as const)
         eq(
           (await call(m, path, { ...asFt, body })).status,

@@ -29,10 +29,14 @@ export async function bypassTeams(t: Helpers) {
     body: { default_repository_permission: "write" },
   });
   for (const m of [mo, ned]) {
-    await ok("PUT", `/api/v3/orgs/${org}/memberships/${encodeURIComponent(m.name)}`, {
-      auth: bearer(uma),
-      body: { role: "member" },
-    });
+    await ok(
+      "PUT",
+      `/api/v3/orgs/${org}/memberships/${encodeURIComponent(m.name)}`,
+      {
+        auth: bearer(uma),
+        body: { role: "member" },
+      },
+    );
     await ok("PATCH", `/api/v3/user/memberships/orgs/${org}`, {
       auth: bearer(m),
       body: { state: "active" },
@@ -160,14 +164,10 @@ export async function bypassTeams(t: Helpers) {
         auth: bearer(uma),
         body: { title: "f2", head: "f2", base: "main" },
       });
-      const m2 = await call(
-        "PUT",
-        va(`/pulls/${pr2.number}/merge`),
-        {
-          auth: bearer(mo),
-          body: {},
-        },
-      );
+      const m2 = await call("PUT", va(`/pulls/${pr2.number}/merge`), {
+        auth: bearer(mo),
+        body: {},
+      });
       eq(
         m2.status,
         405,

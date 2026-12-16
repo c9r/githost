@@ -1,10 +1,9 @@
-// Decisions asked of you across repositories (apps/gateway/src/repo/record-feed.ts,
-// api/user-decisions.ts; docs/api/record.md "Decisions asked of you"), end to end through real git
-// pushes on a real serve: asking a decision puts it in the Inbox of each login its `for:` names,
-// answering it (or dropping someone from `for:`) takes it out, a reader who loses access sees
-// nothing, and the list pages oldest asked first with a total. The route's subrequests are held by
-// tests/api/audit.ts; the feed's queue invocations here, from serve's audit log.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+// Decisions asked of you across repositories (docs/api/decisions.md, GET /api/user/decisions), end
+// to end through real git pushes on serve:system: asking a decision puts it in the Inbox of each
+// login its `for:` names, answering it (or dropping someone from `for:`) takes it out, a reader who
+// loses access sees nothing, and the list pages oldest asked first with a total. (The gateway's
+// bound on the notify queue's subrequests read its audit log; serve:system has none, so it's retired.)
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Helpers } from "./types.ts";
 
@@ -53,8 +52,12 @@ export async function run(t: Helpers) {
   const da = await mk("df-a");
   const db = await mk("df-b");
   const outsider = await mk("df-o");
-  await ok("POST", "/api/repos", {
-    body: { name: R, writers: [asker.name, da.name], readers: [db.name] },
+  // The repository's admin removes a reader's access later; the site administrator has no role here.
+  const keeper = await mk("df-keep");
+  await t.mkRepo(R, {
+    admins: [keeper.name],
+    writers: [asker.name, da.name],
+    readers: [db.name],
   });
   const work = join(tmp, "df");
   await git(tmp, "init", "-q", "-b", "main", work);
@@ -208,7 +211,8 @@ export async function run(t: Helpers) {
         (
           await call(
             "DELETE",
-            `/api/v3/repos/acceptance/${R}/collaborators/${db.name}`,
+            `/api/v3/repos/acceptance/${R}/collaborators/${encodeURIComponent(db.name)}`,
+            as(keeper),
           )
         ).status,
         204,
@@ -265,26 +269,6 @@ export async function run(t: Helpers) {
         401,
         "anonymous",
       );
-    },
-  );
-
-  await check(
-    "decisions feed: its deliveries stay within notify-deliver's bound (one Inbox call per message, ≤ 10)",
-    async () => {
-      const log = join(tmp, "serve.log");
-      if (!existsSync(log)) return; // a host this run didn't start: its log isn't here
-      let most = 0;
-      let seen = false;
-      for (const m of readFileSync(log, "utf8").matchAll(
-        /audit queue githost-notify-deliver(?:-\d+)?(?:-preview)? (\S+) (\d+)/g,
-      )) {
-        const [, kinds = "", n = "0"] = m;
-        if (!kinds.includes("githost.record_feed")) continue;
-        seen = true;
-        most = Math.max(most, Number(n));
-      }
-      expect(seen, "decision deliveries seen in the audit log");
-      expect(most <= 10, `notify-deliver: ${most} subrequests, ceiling 10`);
     },
   );
 }
