@@ -752,8 +752,8 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:231",
     check:
       "Streamed clone or fetch only with ≤8 packs, no duplicates, under 2^32 objects, and ≤4 MiB redundant.",
-    system: "apps/repo/src/packs/plan.ts:51",
-    anchor: "packs.length > MAX_STREAM_PACKS ||",
+    system: "apps/repo/src/packs/plan.ts:57",
+    anchor: "if (packs.length > MAX_STREAM_PACKS)",
     status: "same",
     how: "[G-git-63] ",
     owner: "plat-d1",
