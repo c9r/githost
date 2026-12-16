@@ -243,6 +243,10 @@ describe("record: keeping the index", () => {
       const armed = queued(access).filter((m) => m.type === "record/compute");
       // The issue, committed before the first pass runs.
       push(access, A, B, T0 + 100);
+      // The drain takes the message before its pass, so what's queued after is the next pass's.
+      access.context.sql.exec(
+        "DELETE FROM actor_queue WHERE type = 'record/compute'",
+      );
       await RecordOps.compute(access, T0 + 1_500);
       const rearmed = queued(access).filter(
         (m) => m.type === "record/compute",
@@ -274,7 +278,7 @@ describe("record: keeping the index", () => {
     ]);
     expect(calls[0]?.tips).toEqual([["refs/heads/main", A]]);
     expect(calls[0]?.issues).toEqual({});
-    expect(out.rearmed).toBeGreaterThan(1);
+    expect(out.rearmed).toBe(1);
     expect(calls[1]?.tips).toEqual([["refs/heads/main", B]]);
     expect(calls[1]?.issues).toEqual({ from: A, sig: SIG, sources: {} });
     expect(out.listed.items).toMatchObject([

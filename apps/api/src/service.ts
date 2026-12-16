@@ -58,6 +58,7 @@ import {
   settleRate,
 } from "./rest/rate-http.ts";
 import { answerStranger } from "./rest/strangers.ts";
+import * as KeyOps from "./runner/key-ops.ts";
 import * as RunnerOps from "./runner/runner-ops.ts";
 import { runnerProtocol } from "./runner/runner-protocol.ts";
 import { postGraphql } from "./graphql/graphql-ops.ts";
@@ -540,6 +541,14 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     s[3] === "agents"
   )
     return await get(() => TokensOps.getTokenAgents(call, c));
+  if (
+    s.length === 4 &&
+    a === "user" &&
+    b === "tokens" &&
+    c !== undefined &&
+    s[3] === "runners"
+  )
+    return await get(() => TokensOps.getTokenRunners(call, c));
   if (a === "user" && b === "tokens" && (s.length === 2 || s.length === 3))
     return await TokensOps.tokensRoute(call, { kind: "self" }, c);
   if (
@@ -1815,6 +1824,11 @@ async function routeRunner(routing: ApiRouting): Promise<Response> {
   const s = segmentsOf(routing.path);
   if (s === undefined) return notFound();
   const [ci, dispatches, id, jobs, jobId, log, parts, seq] = s;
+  // The engine's question about a saved key (key-ops.ts).
+  if (s.length === 2 && ci === "keys" && dispatches === "use")
+    return routing.request.method === "POST"
+      ? await KeyOps.postKeyUse(routing)
+      : notAllowed();
   // download-artifact's reads: …/dispatches/:id/runs/:runId/artifacts, …/dispatches/:id/artifacts/:id/zip.
   if (
     s.length === 6 &&

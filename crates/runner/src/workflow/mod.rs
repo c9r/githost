@@ -4,6 +4,7 @@
 
 pub mod action;
 pub mod expr;
+pub mod runs_on;
 pub mod filter;
 pub mod hashfiles;
 pub mod matrix;
@@ -780,7 +781,7 @@ impl P {
         }
         let reusable = j.unsupported.as_deref().is_some_and(|u| u.contains("reusable"));
         if !have_runs_on && !reusable {
-            self.err(k.line, format!("jobs.{id} needs runs-on (githost records it; any value works)"));
+            self.err(k.line, format!("jobs.{id} needs runs-on (ubuntu-latest, for githost's runner)"));
         }
         if j.steps.is_empty() && !reusable && self.errors.is_empty() {
             self.err(steps_line.unwrap_or(k.line), format!("jobs.{id} needs at least one step"));

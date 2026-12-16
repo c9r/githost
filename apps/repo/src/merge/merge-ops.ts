@@ -151,13 +151,16 @@ function requestCompute(
     );
 }
 
-/** A base branch moved: page its open pulls into merge/compute (merge/base), never all at once. */
+/**
+ * A base branch moved: page its open pulls into merge/compute (merge/base), never all at once. A walk
+ * that hasn't started covers this move too, so a busy branch has one waiting.
+ */
 function baseMoved(
   access: Repo.ContextAccess,
   baseRef: string,
   now: number,
 ): void {
-  QueueSql.enqueue(
+  QueueSql.ensure(
     access.context.sql,
     { type: "merge/base", baseRef, after: 0 },
     { priority: Queue.PRIORITY_BACKGROUND, scheduled: now },
@@ -187,7 +190,7 @@ function baseStep(
     }
     const last = numbers[BASE_PAGE - 1];
     if (numbers.length > BASE_PAGE && last !== undefined)
-      QueueSql.enqueue(
+      QueueSql.ensure(
         context.sql,
         { type: "merge/base", baseRef, after: last },
         { priority: Queue.PRIORITY_BACKGROUND },
