@@ -381,6 +381,7 @@ export {
   sessionHeard,
   putSessionListed,
   reportUsage,
+  claudeUsed,
   getUsageDays,
   getTranscript,
   checkTranscript,

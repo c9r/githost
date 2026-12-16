@@ -1387,6 +1387,30 @@ void describe("server rendering", () => {
     );
     // The job's stored log, step by step; a long one says where the page stops reading it.
     const job = await (await get("/acceptance/atlas/actions/jobs/22")).text();
+    // A writer re-runs one job of a finished run (and the jobs that need it), back on the run's page.
+    assert.match(job, /Re-run this job/);
+    const postJob = (jobId: number) =>
+      fetch(`${base}/acceptance/atlas/actions/jobs/${String(jobId)}`, {
+        method: "POST",
+        redirect: "manual",
+        headers: {
+          cookie: `githost_session=${SESSION}`,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: "action=rerun&run=11",
+      });
+    const again = await postJob(22);
+    assert.equal(again.status, 303);
+    assert.match(
+      again.headers.get("location") ?? "",
+      /^\/acceptance\/atlas\/actions\/runs\/11\?done=Re-running\+this\+job/,
+    );
+    // repo's refusal is the flash, on the job's own page.
+    assert.match(
+      (await postJob(24)).headers.get("location") ?? "",
+      /^\/acceptance\/atlas\/actions\/jobs\/24\?failed=the\+run\+is\+still\+going/,
+    );
     assert.match(job, /Run tests/);
     assert.match(job, /parse::quoted_newline \.\.\. FAILED/);
     assert.match(job, /Process completed with exit code 101/);

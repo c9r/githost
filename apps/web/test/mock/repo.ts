@@ -1984,6 +1984,16 @@ function ciAnswer(url: URL): Response | undefined {
     }
     return json({ type: "not-found", message: "no log yet" }, 404);
   }
+  // One job again: a job of a finished run re-runs (24 is a stand-in for one the Repo refuses).
+  const jobRerun = /^\/ci\/jobs\/(\d+)\/rerun$/.exec(p);
+  if (jobRerun !== null) {
+    const id = Number(jobRerun[1]);
+    if (![...ciJobs, ...ciLiveJobs].some((j) => j.checkId === id))
+      return json({ type: "not-found", message: "Not Found" }, 404);
+    return id === 24
+      ? json({ type: "conflict", message: "the run is still going" }, 409)
+      : json({ runId: 11, attempt: 2, dispatchId: "d4" }, 201);
+  }
   // Run control: 11 is finished (re-run, not cancel), 12 is queued (cancel, not re-run), 13 waits
   // for approval (approve; a re-run is refused).
   const control =

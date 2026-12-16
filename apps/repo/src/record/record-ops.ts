@@ -2461,6 +2461,8 @@ function board(
   writes: RecordBoard.Writes | null = null,
   /** Whether they may push a path on the default branch. */
   pushes: ((path: string) => boolean) | null = null,
+  /** One column's cards from an offset (an agent paging it), instead of every column's first page. */
+  page: RecordBoard.Page | null = null,
 ): Record_.Board {
   const { sql } = access.context;
   if (project !== "" && RecordSql.selectProject(sql, project) === undefined)
@@ -2478,6 +2480,7 @@ function board(
     view,
     writes,
     pushes,
+    page,
   );
   // Pending while the index is behind the default branch's tip too, not only while it rebuilds: a
   // page drawn straight after a commit (a card moved) shows what that commit wrote until the index

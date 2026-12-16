@@ -3980,13 +3980,14 @@ mod drop_merged_tests {
         let a = git(&["pack-objects", "-q", "objects/pack/pack"], &format!("{x}\n"));
         std::fs::remove_dir_all(dir.join(format!("objects/{}", &x[..2]))).unwrap();
         let pack = dir.join("objects/pack");
-        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
-        for e in ["idx", "pack"] {
-            std::fs::File::open(pack.join(format!("pack-{a}.{e}"))).unwrap().set_modified(long_ago).unwrap();
-        }
+        // gix opens indices largest first (load_index.rs), ties in directory order: so the other
+        // pack holds two objects, and its index is read first wherever this runs.
         let y = git(&["hash-object", "-w", "--stdin"], "another pack's object\n");
-        git(&["pack-objects", "-q", "objects/pack/pack"], &format!("{y}\n"));
-        std::fs::remove_dir_all(dir.join(format!("objects/{}", &y[..2]))).unwrap();
+        let z = git(&["hash-object", "-w", "--stdin"], "and one more, so its index is the larger\n");
+        git(&["pack-objects", "-q", "objects/pack/pack"], &format!("{y}\n{z}\n"));
+        for o in [&y, &z] {
+            std::fs::remove_dir_all(dir.join(format!("objects/{}", &o[..2]))).ok();
+        }
         let odb = gix::odb::at(dir.join("objects"), gix::hash::Kind::Sha1).unwrap();
         let mut buf = Vec::new();
         odb.find_blob(&gix::ObjectId::from_hex(y.as_bytes()).unwrap(), &mut buf).unwrap();
