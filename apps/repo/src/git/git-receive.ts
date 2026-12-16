@@ -76,6 +76,7 @@ import {
   GIT_PUSH,
   opened,
   type ReceiveCommit,
+  type ReceiveStage,
   type ReceiveStart,
   type ReceiveStarted,
   type RefReport,
@@ -357,8 +358,8 @@ async function openReceive(
   const key = `${prefix}/${String(now)}-${crypto.randomUUID()}.pack`;
   const windowMs = pushWindowMs(req.declared);
   const exp = now + windowMs;
-  // A staged push's pack goes to R2 before the engine sees it (push-via-r2.md): its upload is made
-  // here, and the receive owns it from the transaction that records both, so its expiry aborts it.
+  // An older RepoService's staged push (git.ts ReceiveStart.staged): its upload made here, as then,
+  // and owned by the receive from the transaction that records both.
   const upload =
     req.staged && !deletes
       ? await context.env.packs.createMultipartUpload(`packs/${key}`)
@@ -461,6 +462,38 @@ async function openReceive(
  * there, nothing applies. One more Tenant call, only then; its hold is released once the settle
  * charges the whole pack.
  */
+/**
+ * A push's pack outgrew what RepoService holds (push-via-r2.md): its upload, made now, and owned by
+ * the receive from the transaction that records it, so the receive's expiry aborts it. Asked only
+ * once RepoService has read past MAX_DIRECT, whatever git declared (at githost.ai's edge, a push
+ * comes with no length). 410 when the receive has ended, its upload aborted then. One R2 call.
+ */
+async function stageReceive(
+  access: Repo.ContextAccess,
+  req: ReceiveStage,
+): Promise<{ uploadId: string }> {
+  requireService(opened(access), GIT_PUSH);
+  const { context } = access;
+  const key = PacksSql.receiveKey(context.sql, req.id);
+  const ended = (): never => {
+    throw new HttpError({
+      status: 410,
+      type: "receive-ended",
+      message: "githost: this push's receive has ended; push again",
+    });
+  };
+  if (key === null) return ended();
+  const upload = await context.env.packs.createMultipartUpload(`packs/${key}`);
+  const kept = context.storage.transactionSync(() =>
+    PacksSql.setReceiveUpload(context.sql, req.id, upload.uploadId, Date.now()),
+  );
+  if (!kept) {
+    await upload.abort().catch(() => undefined);
+    return ended();
+  }
+  return { uploadId: upload.uploadId };
+}
+
 async function commitReceive(
   access: Repo.ContextAccess,
   req: ReceiveCommit,
@@ -1134,6 +1167,7 @@ export {
   refCheck,
   REVIEWS_NOT_YET,
   roleOnce,
+  stageReceive,
   startReceive,
   TOO_MANY_UPDATES,
   tookTooLong,

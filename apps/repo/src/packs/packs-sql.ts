@@ -508,6 +508,28 @@ function takeReceive(sql: SqlStorage, id: string): ReceiveVal | undefined {
 }
 
 /** What a live receive reserved before its size was known: null when sized otherwise or gone. */
+/**
+ * Record `uploadId` as receive `id`'s upload (push-via-r2.md), so its expiry aborts it: false when
+ * the receive is gone or past `now`, or already has one, and the caller aborts it instead.
+ */
+function setReceiveUpload(
+  sql: SqlStorage,
+  id: string,
+  uploadId: string,
+  now: number,
+): boolean {
+  return (
+    sql
+      .exec(
+        "UPDATE receives SET upload_id = ? WHERE id = ? AND upload_id IS NULL AND exp >= ? RETURNING id",
+        uploadId,
+        id,
+        now,
+      )
+      .toArray().length > 0
+  );
+}
+
 /** The pack key a receive was started with (its engine call's `key`); null once it's gone. */
 function receiveKey(sql: SqlStorage, id: string): string | null {
   const [row] = sql
@@ -1621,6 +1643,7 @@ export {
   selectGarbageOldest,
   deleteGarbage,
   isRecorded,
+  setReceiveUpload,
   selectCount,
   setCount,
   bumpCacheEpoch,
