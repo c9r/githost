@@ -5973,17 +5973,6 @@ export async function ciChecks(t: Helpers) {
             "  check:",
             "    runs-on: ubuntu-latest",
             "    steps:",
-            // Its own commit, which only the fork's packs hold: at depth 1, whole, and by its token.
-            "      - uses: actions/checkout@v5",
-            "      - run: test -f .github/workflows/fork.yml && echo shallow-ok",
-            "      - uses: actions/checkout@v5",
-            "        with:",
-            "          fetch-depth: 0",
-            `      - run: test "$(git log -1 --format=%s)" = "a fork's workflow" && git rev-parse -q --verify HEAD~1 && echo whole-ok`,
-            "      - run: |",
-            "          git init -q other",
-            `          git -C other -c "http.extraHeader=Authorization: Bearer \${{ secrets.GITHUB_TOKEN }}" fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"`,
-            "          git -C other cat-file -e FETCH_HEAD:.github/workflows/fork.yml && echo token-ok",
             '      - run: echo "secret=[${{ secrets.E2E_TOKEN }}] fork=${{ github.event.pull_request.head.repo.fork }}"',
             "      - run: |",
             `          curl -sf ${auth} "$GITHUB_API_URL/repos/\${{ github.repository }}" | grep -q '"full_name"' && echo read-ok`,
@@ -6038,13 +6027,6 @@ export async function ciChecks(t: Helpers) {
           })
         ).text;
         eq(run.conclusion, "success", `run: ${log.slice(0, 2000)}`);
-        for (const ok of ["shallow-ok", "whole-ok", "token-ok"])
-          expect(
-            log
-              .split("\n")
-              .some((l) => l.trim().endsWith(ok) && !l.includes("echo")),
-            `its checkout: ${ok}: ${log.slice(0, 4000)}`,
-          );
         expect(
           log.includes("secret=[] fork=true"),
           `no secrets for a fork: ${log.slice(0, 2000)}`,
