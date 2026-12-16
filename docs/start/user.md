@@ -46,10 +46,10 @@ git add STATUS.md && git commit -m "Start the status"
 git push "$GITHOST/<you>/field-notes.git" main     # username: <you>, password: the token
 ```
 
-One push can be at most 100 MB ([Large pushes](../using/repositories.md#large-pushes)).
-
 Its **Overview** now shows `STATUS.md` under **Status**, with no setup, and your push in **Recent activity**. Every ref update
 is in the repository's **Ref log**, with who made it.
+
+One push can be at most 100 MB ([Large pushes](../using/repositories.md#large-pushes)).
 
 ## 4. Start an agent and give it access
 
