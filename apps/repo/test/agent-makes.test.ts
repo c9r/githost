@@ -154,7 +154,15 @@ function addAgent(
       ownerId,
       name: "",
     },
-    { type: "account/grant", seq: 2, at: 0, accountId: id, version, grant },
+    {
+      type: "account/grant",
+      seq: 2,
+      at: 0,
+      accountId: id,
+      version,
+      grant,
+      stopped: null,
+    },
   ];
   return fromAuth(ownerId, "/replication/deliver", "replication", {
     stream: { kind: "account", id },
@@ -351,6 +359,7 @@ describe("an agent that makes a repository", () => {
             accountId: NARROW,
             version: 1 + i,
             grant,
+            stopped: null,
           },
         ],
       });

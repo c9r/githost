@@ -18,6 +18,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 mod actions;
+mod caches;
 mod docker;
 
 /// Runner-wide settings.
@@ -153,6 +154,8 @@ struct Runner<'a> {
     failed: bool,
     /// The job's services, and the container its steps run in (docker.rs).
     containers: docker::Containers,
+    /// What GitHub's cache library talks to, once an action has run (caches.rs).
+    caches: Option<caches::Caches>,
     /// Images Docker actions have pulled or built here.
     images: std::collections::HashSet<String>,
     /// The job's outputs, for its last report (reports_outputs).
@@ -272,6 +275,7 @@ pub fn run(env: &RunEnv, plan: &Plan, job_id: u64, needs: Value, cancel: Arc<Ato
         steps_ctx: Map::new(),
         failed: false,
         containers: docker::Containers::default(),
+        caches: None,
         images: std::collections::HashSet::new(),
         outputs: None,
         canceled_until: None,
@@ -734,6 +738,7 @@ impl Runner<'_> {
             }
         }
         self.kill_all();
+        self.caches = None;
         self.stop_containers();
         self.line(&format!("Job finished: {conclusion}"));
         let sink = GwSink { gw: self.env.gw.clone(), repo: self.env.repo.clone(), job_id: self.job_id };
@@ -820,6 +825,10 @@ impl Runner<'_> {
         if self.uid.is_some() {
             exec::act_as(None).ok();
         }
+        // A container of the job's own goes with everything in it, and until then costs money.
+        if self.owns_container() {
+            return;
+        }
         if std::fs::remove_dir_all(&self.root).is_err() {
             // Read-only files a job made: make them writable and try again.
             let _ = std::process::Command::new("chmod").args(["-R", "u+w"]).arg(&self.root).status();
@@ -832,6 +841,8 @@ impl Runner<'_> {
         let gs = |k: &str| expr::to_string(&g[k]);
         let files = self.root.join("files");
         let mut path = self.added_path.clone();
+        // Where `cargo install` and `pip install --user` put programs, as GitHub has it.
+        path.extend([".local/bin", ".cargo/bin"].map(|d| self.root.join("home").join(d).to_string_lossy().into_owned()));
         path.push(self.env.cfg.path.clone());
         let mut v: Vec<(String, String)> = vec![
             ("PATH".into(), path.join(":")),

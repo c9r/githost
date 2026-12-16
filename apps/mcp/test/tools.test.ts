@@ -433,6 +433,11 @@ function accountAnswer(s: Sent): Answer {
     return { status: 200, body: { sessions: [SCOUT_SESSION], next: null } };
   if (s.path === "/session" && s.method === "DELETE")
     return { status: 204, body: null };
+  if (s.path === "/stop" && s.method === "PUT")
+    return {
+      status: 200,
+      body: { stopped: { at: 1_700_000_000_000, by: "mona" }, session: null },
+    };
   if (s.path === "/retire" && s.method === "POST")
     return { status: 202, body: null };
   if (s.path === "/session" || s.path === "/session/goal")

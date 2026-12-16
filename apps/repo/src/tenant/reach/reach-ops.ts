@@ -211,7 +211,7 @@ function grantOf(context: Tenant.Context, accountId: number): GrantAnswer {
       "not-found",
       "No such agent here, or no grant for it yet",
     );
-  return { accountId, version: row.version, grant };
+  return { accountId, version: row.version, grant, stopped: row.stopped };
 }
 
 /** `POST /reach/members/which`: of ≤ MAX_WHICH ids, the members and the owners. 422 past it. */

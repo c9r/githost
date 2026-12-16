@@ -1724,10 +1724,10 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
     };
   if (s.method === "GET" && s.path.startsWith("/reach/teams/7/members"))
     return { status: 200, body: { accountIds: [101], next: null } };
-  if (s.method === "DELETE" && s.path === "/reach/teams/7")
-    return { status: 204, body: null };
   // A team's grant on the org's repository pin (501): B-13.
   if (s.method === "PUT" && s.path === "/reach/teams/7/grants/501")
+    return { status: 204, body: null };
+  if (s.method === "DELETE" && s.path === "/reach/teams/7")
     return { status: 204, body: null };
   if (s.method === "DELETE" && /^\/reach\/members\/\d+$/.test(s.path))
     return { status: 204, body: null };

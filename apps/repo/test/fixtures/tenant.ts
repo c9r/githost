@@ -657,8 +657,13 @@ const TENANT_FIXTURES = {
     },
     body: null,
     status: 200,
-    answer: { accountId: ACCOUNTS.agent, version: 3, grant: AGENT_GRANT },
-    match: ["accountId", "version", "grant"],
+    answer: {
+      accountId: ACCOUNTS.agent,
+      version: 3,
+      grant: AGENT_GRANT,
+      stopped: null,
+    },
+    match: ["accountId", "version", "grant", "stopped"],
   } satisfies Fixture<null, Reach.GrantAnswer>,
   accountAsksWhichAccountsAreThe: {
     name: "Account asks which accounts are the org's members",
