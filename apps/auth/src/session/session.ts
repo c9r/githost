@@ -134,6 +134,11 @@ interface SessionView {
   readonly unheardAt: number | null;
   /** Why its runner last refused to wake it, while it's asleep. */
   readonly wakeRefused: string | null;
+  /**
+   * Asleep on its owner's Claude limit until then (ms): nothing wakes it before, and githost wakes it
+   * then to carry on. Null otherwise.
+   */
+  readonly waitsUntil: number | null;
   readonly goalSetAt: number;
   readonly goalSetBy: number;
   readonly goalVersion: number;
@@ -352,8 +357,11 @@ type SessionWakeCheck =
     }
   | {
       readonly wake: false;
-      /** `running`: nothing takes its deliveries, so it's marked unheard; never woken twice. */
-      readonly why: "no-session" | "not-trusted" | "budget" | "running";
+      /**
+       * `running`: nothing takes its deliveries, so it's marked unheard; never woken twice.
+       * `waiting`: asleep on its owner's Claude limit, until githost wakes it when that resets.
+       */
+      readonly why: "no-session" | "not-trusted" | "budget" | "running" | "waiting";
     };
 
 /** POST /session/heard. */
@@ -535,6 +543,7 @@ type SessionRow = {
   readonly lastMoveSeq: number;
   readonly wakeRefused: string | null;
   readonly cause: string | null;
+  readonly waitsUntil: number | null;
   readonly gRole: string | null;
   readonly gProgram: string | null;
   readonly gCommit: string | null;
@@ -736,6 +745,7 @@ function fromSessionRow(row: SessionRow): SessionVal {
     endedWhy: row.endedWhy,
     unheardAt: row.unheardAt,
     wakeRefused: row.wakeRefused,
+    waitsUntil: row.waitsUntil,
     goalSetAt: row.goalSetAt,
     goalSetBy: row.goalSetBy,
     goalVersion: row.goalVersion,
@@ -783,6 +793,7 @@ function viewOfSession(session: SessionVal): SessionView {
     endedWhy: session.endedWhy,
     unheardAt: session.unheardAt,
     wakeRefused: session.wakeRefused,
+    waitsUntil: session.waitsUntil,
     goalSetAt: session.goalSetAt,
     goalSetBy: session.goalSetBy,
     goalVersion: session.goalVersion,

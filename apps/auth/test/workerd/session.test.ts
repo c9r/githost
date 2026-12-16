@@ -2357,6 +2357,67 @@ describe("a wake its runner refused", () => {
   });
 });
 
+describe("a session asleep on its owner's Claude limit", () => {
+  it("isn't woken before the limit resets, is woken by githost then, and its maker hears each wait", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    const until = Date.now() + 1_000;
+    await move(moveOf(id, 2, "asleep", { until }));
+    expect(await newest()).toMatchObject({
+      state: "asleep",
+      waitsUntil: until,
+      wakeRefused: null,
+    });
+    // Asleep as any other: its Inbox is told. But nothing it's sent wakes it before then.
+    const told = (await sentTo(env.InboxDomain, "i" + String(AGENT))).filter(
+      (s) => s.path === "/asleep",
+    );
+    expect(told).toHaveLength(1);
+    expect(await wakeCheck({})).toEqual({ wake: false, why: "waiting" });
+    const heard = async (): Promise<unknown[]> =>
+      (await sentTo(env.InboxDomain, "i" + String(ACCOUNTS.person))).filter(
+        (s) => JSON.stringify(s.body).includes("usage limit"),
+      );
+    const notices = await heard();
+    expect(notices).toMatchObject([{ path: "/deliver" }]);
+    expect(JSON.stringify(notices[0])).toMatch(
+      /"title":"mona\/scout is waiting on its owner's Claude usage limit until \d{4}-\d\d-\d\d \d\d:\d\d UTC, and carries on by itself then"/,
+    );
+    const before = (await jobs()).length;
+    await new Promise((resolve) => setTimeout(resolve, 1_100));
+    await runDurableObjectAlarm(stubOf("agent"));
+    expect((await jobs()).slice(before)).toMatchObject([
+      { spec: { kind: "wake", session: id, by: "mona/scout" } },
+    ]);
+    expect(await newest()).toMatchObject({
+      state: "asleep",
+      waitsUntil: null,
+      wokenBy: AGENT,
+    });
+    // The limit holds still: it sleeps on it again, and its maker hears the new time.
+    await move(moveOf(id, 3, "running"));
+    expect(await newest()).toMatchObject({ waitsUntil: null });
+    await move(moveOf(id, 4, "asleep", { until: Date.now() + 60_000 }));
+    expect(await heard()).toHaveLength(2);
+    // Said again while it waits (a report repeated), it's no new wait.
+    await move(moveOf(id, 5, "asleep", { until: Date.now() + 60_000 }));
+    expect(await heard()).toHaveLength(2);
+    // A time past, or a why, is no wait.
+    await move(moveOf(id, 6, "running"));
+    await move(moveOf(id, 7, "asleep", { until: Date.now() - 1 }));
+    expect(await newest()).toMatchObject({ waitsUntil: null });
+    await move(moveOf(id, 8, "running"));
+    await move(
+      moveOf(id, 9, "asleep", { why: "failed: x", until: Date.now() + 60_000 }),
+    );
+    expect(await newest()).toMatchObject({
+      waitsUntil: null,
+      wakeRefused: "failed: x",
+    });
+  });
+});
+
 describe("the wake check", () => {
   it("wakes an asleep session for its tree; asks once about anyone else; a teammate is trusted", async () => {
     await world();
