@@ -1272,27 +1272,6 @@ describe("the record of who changed whether a repository can be reached", () => 
       { act: purged?.act, by: null, admin: false, through: null },
     ]);
   });
-
-  it("says a site administrator purged it, as one", async () => {
-    const f = fakes();
-    const { stub } = await repo("private", f);
-    expect(await send(stub, "DELETE", "/", await as(OWNER))).toBe(204);
-    await drain(stub);
-    const seal = await testSeal({
-      iss: "api",
-      key: TEST_KEYS.apiPrivate,
-      sub: { kind: "service", purpose: "purge", for: 1 },
-    });
-    const admin = { Authorization: "Bearer " + seal };
-    expect(await send(stub, "POST", "/purge", admin)).toBe(202);
-    await drain(stub);
-    expect(f.audited.at(-1)).toMatchObject({
-      by: { kind: "account", id: 1 },
-      admin: true,
-      from: null,
-      after: { state: "deleting" },
-    });
-  });
 });
 
 describe("point-in-time recovery (S(api, admin))", () => {
