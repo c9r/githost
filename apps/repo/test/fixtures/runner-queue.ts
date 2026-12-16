@@ -217,6 +217,18 @@ const RUNNER_QUEUE_FIXTURES = {
     answer: { stop: [], unknown: ["s-x"] },
     match: ["stop", "unknown"],
   } satisfies Fixture<RunnerQueue.Report, RunnerQueue.ReportAnswer>,
+  theContainerEnded: {
+    name: "the engine says the container ended",
+    method: "POST",
+    route: "/ended",
+    path: "/ended",
+    object: queue,
+    caller: seal,
+    body: { cut: "its container stopped" },
+    status: 204,
+    answer: null,
+    match: [],
+  } satisfies Fixture<RunnerQueue.EndedBody, null>,
   theOwnerRevokesTheRunner: {
     name: "the owner revokes the runner",
     method: "POST",

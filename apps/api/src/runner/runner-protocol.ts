@@ -12,12 +12,14 @@
 //   PUT  /api/runner/sessions/:id/transcript?offset=N[&final=1]  (raw bytes, ≤ 4 MiB)
 //        → {bytes, final}; 409 {have} when offset isn't where it ends; 409 {final: true} once closed
 //   POST /api/runner/claude                  → may this container's agent call Claude, and with what key
+//   POST /api/runner/ended {cut?}            → {}: this container is gone
 //
 // A container githost runs an agent in has no credential. The engine Worker stands between it and here
 // (apps/engine/src/agent-egress.ts) and signs a claim for each call it passes on, naming the agent, with
 // the owner's id in OWNER_HEADER: auth's POST /runner/container at that owner turns it into the same
-// seal. The header grants nothing: another account has no container for that agent. `claude` is the
-// engine's alone, and its answer holds the key sealed to the engine.
+// seal. The header grants nothing: another account has no container for that agent. `claude` and
+// `ended` are the engine's alone: the one's answer holds the key sealed to the engine, and the other
+// starts the container again.
 //
 // Every request first turns the credential into the runner's seal at its owner's Account (auth's
 // POST /runner/verify, 1): the credential's tail names the owner, its hash a runner there not
@@ -29,7 +31,7 @@
 // which checks the session is on this runner.
 //
 // Subrequests, each bounded by construction: verify 1 (and the limiter 1 on a failure); view 1 + the
-// directory's names 1, and for a container its agent's Account 1; ack, state and report 1; token and transcript 1 + the agent's Account 1. A
+// directory's names 1, and for a container its agent's Account 1; ack, state, report and ended 1; token and transcript 1 + the agent's Account 1. A
 // take is 1, and when it finds nothing and the runner waits, the queue's channel 1 and at most
 // TAKE_RETRIES takes more, each after the channel says something is ready: 6 at most, however long
 // the wait.
@@ -301,8 +303,6 @@ function reportOf(b: Record<string, unknown>): RunnerQueue.Report {
       return { agent, bytes };
     }),
     disk_free: typeof diskFree === "number" ? diskFree : undefined,
-    // The engine's, of a container that ended (its container-life.ts).
-    cut: str(b["cut"], 500),
   };
 }
 
@@ -489,6 +489,17 @@ async function report(call: ProtocolCall, who: Verified): Promise<Response> {
   return answer({ stop: out.stop, unknown: out.unknown });
 }
 
+/** POST /api/runner/ended: the engine's word that a container is gone, on its claim and nothing else. */
+async function ended(call: ProtocolCall, who: Verified): Promise<Response> {
+  const b = await bodyOf(call.request);
+  await RunnerQueueClient.ended(
+    queueAccess(call, who),
+    { runnerId: who.runnerId },
+    { cut: str(b["cut"], 500) },
+  );
+  return answer({});
+}
+
 /** The agent whose session it is on this runner; 404 when it isn't one of this runner's. */
 async function agentOf(
   call: ProtocolCall,
@@ -600,7 +611,11 @@ async function dispatch(
   const m = call.request.method;
   if (parts.length === 1 && parts[0] === "claude" && m === "POST")
     return await claude(call);
+  const isEnded = parts.length === 1 && parts[0] === "ended" && m === "POST";
+  if (isEnded && containerOf(call, credentialOf(call)) === undefined)
+    throw refuse(404, "Not Found");
   const who = await verify(call);
+  if (isEnded) return await ended(call, who);
   const [p0, p1, p2] = parts;
   if (parts.length === 0) {
     if (m === "GET") return await view(call, who);

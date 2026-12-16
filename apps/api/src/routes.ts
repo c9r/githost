@@ -4323,9 +4323,9 @@ const RUNNER_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/runner",
     accepts: [raw],
-    subrequests: 3,
+    subrequests: 4,
     summary:
-      "The runner as githost has it: verify (1), its RunnerQueue's view (1), its owner's and agents' names from the directory (1).",
+      "The runner as githost has it: verify (1), its RunnerQueue's view (1), its owner's and agents' names from the directory (1), and for a container since when its agent shouldn't run, from the agent's Account (1).",
   },
   {
     aspect: "runner",
@@ -4371,6 +4371,15 @@ const RUNNER_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "The runner's reconcile, 413 past 200 sessions or 500 folders before any call: verify (1), the queue's report (1).",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/ended",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "An agent's container is gone, on the engine's claim alone (404 for a runner's credential): verify (1), the queue's ended (1).",
   },
   {
     aspect: "runner",

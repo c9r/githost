@@ -36,6 +36,11 @@ const IDLE_CHECKS = 5;
 const STOP_CHECKS = 10;
 /** The same for a revoked agent's, which has nothing to finish. */
 const REVOKED_STOP_CHECKS = 2;
+/**
+ * Refusals (401) in a row before the owner's account is taken as closed. One alone may be a deploy that
+ * changed githost's signing keys and isn't live everywhere yet.
+ */
+const REFUSED_CALLS = 3;
 /** How long a command still running has once the agent's budget is spent: most builds and deploys. */
 const SPENT_MS = 30 * 60_000;
 /** How long githostd has to finish with a stopped or retired agent: its last push, its save. */
@@ -61,6 +66,8 @@ interface LifeRecord {
   readonly idle: number;
   /** Checks since it was asked to stop; null when it hasn't been. */
   readonly stopping: number | null;
+  /** Times in a row githost refused this container's runner (401). */
+  readonly refused: number;
   /** How the last one failed; null when it exited as it should. */
   readonly failed: string | null;
 }
@@ -167,17 +174,32 @@ class ContainerLife {
         message: "githost didn't hear that the last container ended",
       };
     let spend: AgentGithost.Spend;
+    let view: LifeView | "refused";
     try {
-      spend = await AgentGithost.spendOf(ports.githost, of);
+      [spend, view] = await Promise.all([
+        AgentGithost.spendOf(ports.githost, of),
+        this.#view(of),
+      ]);
     } catch (error) {
-      console.error("container boot: may it spend", of.agentId, error);
+      console.error("container boot: may it run", of.agentId, error);
       return {
         kind: "retry",
-        message: "githost couldn't check this agent's Claude key",
+        message: "githost couldn't check this agent's Claude key and budget",
       };
     }
     // Nothing it does would work, so it isn't started, and the person is told why.
     if (!spend.may) return { kind: "refused", message: spend.message };
+    if (view === "refused")
+      return { kind: "retry", message: "githost refused its container" };
+    // Asked here, where every container starts, because a new one has SPENT_MS of its own: whatever
+    // asked for it, such as a job taken and never answered, would otherwise get past the budget. One
+    // that's stopping or retiring is started to keep its work, and has FINISH_MS.
+    if (
+      view.spentAt !== null &&
+      view.stoppedAt === null &&
+      view.retiredAt === null
+    )
+      return { kind: "refused", message: "its budget is spent" };
     const failed = before?.failed ?? null;
     const record = {
       of,
@@ -186,6 +208,7 @@ class ContainerLife {
       at: ports.now(),
       idle: 0,
       stopping: null,
+      refused: 0,
       failed,
     };
     // Written before the start: an object that dies between them finds it, and tells an end that
@@ -250,36 +273,39 @@ class ContainerLife {
     const ports = this.#ports;
     ports.forget();
     let heard = false;
+    let refused = 0;
     try {
       // Cut off, its session is woken to go on; not one whose agent shouldn't be running.
       const view =
         record.stopping === null ? await this.#view(record.of) : NO_WORK;
       const cut =
         record.stopping === null &&
+        view !== "refused" &&
         view.revokedAt === null &&
         view.retiredAt === null &&
         view.stoppedAt === null &&
         view.spentAt === null;
-      const response = await AgentGithost.callAs(
-        ports.githost,
-        record.of,
-        "POST",
-        "/api/runner/report",
-        {
-          sessions: [],
-          folders: [],
-          ...(cut ? { cut: how } : {}),
-        },
-      );
-      await response.body?.cancel();
-      // 401: the owner or the runner is gone, and there's nobody to tell.
-      heard = response.ok || response.status === 401;
+      const response =
+        view === "refused"
+          ? undefined
+          : await AgentGithost.callAs(
+              ports.githost,
+              record.of,
+              "POST",
+              "/api/runner/ended",
+              cut ? { cut: how } : {},
+            );
+      await response?.body?.cancel();
+      if (response === undefined || response.status === 401)
+        refused = (ports.read()?.refused ?? 0) + 1;
+      // Refused for good, there's nobody to tell.
+      heard = response?.ok === true || refused >= REFUSED_CALLS;
     } catch (error) {
       console.error("container end: telling githost", record.of.agentId, error);
     }
     const now = ports.read();
     if (now === undefined || now.start !== record.start) return heard;
-    if (heard) ports.write({ ...now, up: false });
+    ports.write({ ...now, up: !heard, refused });
     await ports.alarmAt(heard ? null : ports.now() + TELL_AGAIN_MS);
     return heard;
   }
@@ -298,13 +324,20 @@ class ContainerLife {
       await this.#tellEnd(record, STOPPED);
       return;
     }
-    const view = await this.#view(record.of).catch((error: unknown) => {
-      // Nothing is stopped on a guess.
+    const seen = await this.#view(record.of).catch((error: unknown) => {
       console.error("container check", record.of.agentId, error);
-      return { ...NO_WORK, busy: true };
+      return undefined;
     });
     const now = ports.read();
     if (now === undefined || now.start !== record.start || !now.up) return;
+    const refused = seen === "refused" ? now.refused + 1 : 0;
+    // Nothing is stopped on a guess: no answer, or a refusal that may pass, counts as work.
+    const view: LifeView =
+      refused >= REFUSED_CALLS
+        ? { ...NO_WORK, revokedAt: 0 }
+        : seen === undefined || seen === "refused"
+          ? { ...NO_WORK, busy: true }
+          : seen;
     const idle = view.busy ? 0 : now.idle + 1;
     const why =
       overdue(view, now.at, ports.now()) ??
@@ -316,7 +349,7 @@ class ContainerLife {
     // Once asked to stop it isn't asked again, nor let off: githostd is on its way out.
     const ask = now.stopping === null && why !== undefined;
     const stopping = ask ? 0 : now.stopping === null ? null : now.stopping + 1;
-    ports.write({ ...now, idle, stopping });
+    ports.write({ ...now, idle, stopping, refused });
     await ports.alarmAt(ports.now() + CHECK_MS);
     if (!running()) return;
     if (ask) {
@@ -336,11 +369,10 @@ class ContainerLife {
   }
 
   /**
-   * Whether the runner has a job open or a session up, and since when its agent shouldn't be running. A runner that's
-   * refused (401) has an owner whose account is closed, so its agent is cut off as a revoked one is.
-   * Throws when githost doesn't answer.
+   * Whether the runner has a job open or a session up, and since when its agent shouldn't be running. "refused" is a
+   * 401: the owner's account is closed, or looks it for a moment (REFUSED_CALLS). Throws when githost doesn't answer.
    */
-  async #view(of: AgentGithost.Of): Promise<LifeView> {
+  async #view(of: AgentGithost.Of): Promise<LifeView | "refused"> {
     const response = await AgentGithost.callAs(
       this.#ports.githost,
       of,
@@ -349,7 +381,7 @@ class ContainerLife {
     );
     if (response.status === 401) {
       await response.body?.cancel();
-      return { ...NO_WORK, revokedAt: 0 };
+      return "refused";
     }
     if (!response.ok) {
       await response.body?.cancel();
@@ -385,6 +417,7 @@ export {
   ContainerLife,
   IDLE_CHECKS,
   INACTIVE_MS,
+  REFUSED_CALLS,
   REVOKED_STOP_CHECKS,
   SPENT_MS,
   STOP_CHECKS,

@@ -1193,8 +1193,26 @@ describe("a container runner", () => {
   });
 
   const endReport = async (cut?: string): Promise<void> => {
-    await ok(CN, "POST", "/report", seal, { sessions: [], folders: [], cut });
+    await ok(CN, "POST", "/ended", seal, { cut });
   };
+
+  it("wakes nothing for a report that says it was cut off, which code in the container can send", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await answered();
+    const boots = f.boots.length;
+    await ok(CN, "POST", "/report", seal, {
+      sessions: [],
+      folders: [],
+      cut: "x",
+    });
+    await later(0);
+    expect(await takeAs()).toBeNull();
+    expect(f.boots.length).toBe(boots);
+    expect(await ok(CN, "GET", "/", seal)).toMatchObject({
+      sessions: [{ id: "c-1", state: "asleep" }],
+    });
+  });
 
   /** Its next job taken and answered ok; the job. */
   async function answered(): Promise<unknown> {

@@ -18,7 +18,10 @@ import * as AgentGithost from "./agent-githost.ts";
 import { GATEWAY_HOST } from "./agent-start.ts";
 import * as Door from "./door.ts";
 
-/** The runner protocol, without CI's part, and without `claude`, which is the engine's own question. */
+/**
+ * The runner protocol, without CI's part, and without what's the engine's own: `claude`, whose answer
+ * holds the key, and `ended`, which starts the container again.
+ */
 const RUNNER_CALLS: Door.Place["calls"] = [
   ["GET", /^\/api\/runner$/],
   ["POST", /^\/api\/runner\/jobs\/take$/],
