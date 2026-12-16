@@ -1108,9 +1108,16 @@ export async function run(t: Helpers): Promise<void> {
         await new Promise((r) => setTimeout(r, 250));
         listed = (await tool<Listed>(rd, "repos", {})).out.structuredContent;
       }
+      const restRepos: unknown = (
+        await call<{ full_name: string }[]>(
+          "GET",
+          "/api/v3/user/repos?per_page=100",
+          { auth: bearer(rd) },
+        )
+      ).json;
       expect(
         listed.repositories.some((x) => x.full_name === repo),
-        `full_name ${repo}: ${JSON.stringify(listed.repositories.map((x) => x.full_name))}; REST: ${JSON.stringify(((await call<{ full_name: string }[]>("GET", "/api/v3/user/repos?per_page=100", { auth: bearer(rd) })).json ?? []).map?.((x) => x.full_name))}`,
+        `full_name ${repo}: ${JSON.stringify(listed.repositories.map((x) => x.full_name))}; REST: ${JSON.stringify(Array.isArray(restRepos) ? (restRepos as { full_name: string }[]).map((x) => x.full_name) : restRepos)}`,
       );
       // A branch from main, made by its first commit; an edit based on what main has.
       const status = (
@@ -1601,7 +1608,7 @@ export async function run(t: Helpers): Promise<void> {
           await new Promise((r) => setTimeout(r, 200));
         }
         throw new Error(
-          `${what}: not after 150 s: ${JSON.stringify(await inbox())}; all: ${JSON.stringify(((await tool<{ threads: unknown[] }>(rd, "notifications", {})).out.structuredContent ?? {}).threads)?.slice(0, 600)}; watches: ${JSON.stringify((await tool(rd, "watches", {})).out.structuredContent)}`,
+          `${what}: not after 150 s: ${JSON.stringify(await inbox())}; all: ${String(JSON.stringify(((await tool<{ threads: unknown[] }>(rd, "notifications", {})).out.structuredContent as { threads?: unknown[] } | undefined)?.threads)).slice(0, 600)}; watches: ${JSON.stringify((await tool(rd, "watches", {})).out.structuredContent)}`,
         );
       };
       const one = await commit("one");
@@ -1831,7 +1838,7 @@ export async function run(t: Helpers): Promise<void> {
           { auth: bearer(rd) },
         )
       ).find((x) => x.number === n);
-      mcpWaits = viaMcp.structuredContent.waiting_on as typeof mcpWaits;
+      mcpWaits = viaMcp.structuredContent.waiting_on;
       eq(
         [
           { kind: mcpWaits.kind, logins: mcpWaits.logins ?? mcpWaits.who },
@@ -2068,6 +2075,11 @@ export async function run(t: Helpers): Promise<void> {
         title: "Add b",
       });
       const n2 = o2.structuredContent.number;
+      // The repository's admin allows auto-merge first: it is off by default.
+      await ok("PATCH", PR, {
+        auth: bearer(prAdmin),
+        body: { allow_auto_merge: true },
+      });
       const { out: am } = await tool<Pull>(w, "merge_pull_request", {
         repo: pr,
         number: n2,

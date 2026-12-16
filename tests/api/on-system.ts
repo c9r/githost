@@ -62,7 +62,12 @@ export function systemHelpers(o: {
         ...(body !== undefined ? { "content-type": "application/json" } : {}),
         ...headers,
       },
-      body: raw !== undefined ? raw : body !== undefined ? JSON.stringify(body) : null,
+      body:
+        raw !== undefined
+          ? raw
+          : body !== undefined
+            ? JSON.stringify(body)
+            : null,
     });
     const text = await res.text();
     let json: unknown = null;
@@ -104,7 +109,8 @@ export function systemHelpers(o: {
         },
         (err, stdout, stderr) =>
           resolve({
-            code: err !== null ? (typeof err.code === "number" ? err.code : 1) : 0,
+            code:
+              err !== null ? (typeof err.code === "number" ? err.code : 1) : 0,
             stdout,
             stderr,
           }),
@@ -115,7 +121,12 @@ export function systemHelpers(o: {
     if (r.code !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
     return r.stdout.trim();
   };
-  const until: Helpers["until"] = async (f, done, what = "index", ms = 15_000) => {
+  const until: Helpers["until"] = async (
+    f,
+    done,
+    what = "index",
+    ms = 15_000,
+  ) => {
     const t = Date.now();
     for (;;) {
       const v = await f();
@@ -132,9 +143,13 @@ export function systemHelpers(o: {
     let p: Principal;
     if (kind === "agent") {
       const a = await system.acceptanceAgent(login);
-      const me = await ok<{ id: number; type: "User" | "Bot" }>("GET", "/api/v3/user", {
-        auth: `Bearer ${a.token}`,
-      });
+      const me = await ok<{ id: number; type: "User" | "Bot" }>(
+        "GET",
+        "/api/v3/user",
+        {
+          auth: `Bearer ${a.token}`,
+        },
+      );
       p = {
         name: a.login,
         token: a.token,
@@ -146,9 +161,13 @@ export function systemHelpers(o: {
       };
     } else {
       const person = await system.person(login, { admin });
-      const me = await ok<{ id: number; type: "User" | "Bot" }>("GET", "/api/v3/user", {
-        auth: `Bearer ${person.token}`,
-      });
+      const me = await ok<{ id: number; type: "User" | "Bot" }>(
+        "GET",
+        "/api/v3/user",
+        {
+          auth: `Bearer ${person.token}`,
+        },
+      );
       p = {
         name: person.login,
         token: person.token,
@@ -174,23 +193,42 @@ export function systemHelpers(o: {
       [spec.readers ?? [], "read"],
     ];
     // Acceptance agents with a whole role go in the interface's lists; everyone else after.
-    const lists = { admins: [] as string[], writers: [] as string[], readers: [] as string[] };
-    const later: { name: string; role: string; refs?: readonly string[]; paths?: readonly string[] }[] = [];
+    const lists = {
+      admins: [] as string[],
+      writers: [] as string[],
+      readers: [] as string[],
+    };
+    const later: {
+      name: string;
+      role: string;
+      refs?: readonly string[];
+      paths?: readonly string[];
+    }[] = [];
     lists.admins.push(k.name.slice(ACCEPTANCE_AGENTS.length));
     for (const [grants, role] of roles)
       for (const g of grants) {
         const n = typeof g === "string" ? g : g.name;
-        const whole = typeof g === "string" || (g.refs === undefined && g.paths === undefined);
+        const whole =
+          typeof g === "string" ||
+          (g.refs === undefined && g.paths === undefined);
         if (whole && n.startsWith(ACCEPTANCE_AGENTS))
-          lists[role === "admin" ? "admins" : role === "write" ? "writers" : "readers"].push(
-            n.slice(ACCEPTANCE_AGENTS.length),
-          );
+          lists[
+            role === "admin"
+              ? "admins"
+              : role === "write"
+                ? "writers"
+                : "readers"
+          ].push(n.slice(ACCEPTANCE_AGENTS.length));
         else
           later.push({
             name: n,
             role,
-            ...(typeof g !== "string" && g.refs !== undefined ? { refs: g.refs } : {}),
-            ...(typeof g !== "string" && g.paths !== undefined ? { paths: g.paths } : {}),
+            ...(typeof g !== "string" && g.refs !== undefined
+              ? { refs: g.refs }
+              : {}),
+            ...(typeof g !== "string" && g.paths !== undefined
+              ? { paths: g.paths }
+              : {}),
           });
       }
     await ok("POST", "/acceptance/repos", { body: { name, ...lists } });
@@ -202,15 +240,21 @@ export function systemHelpers(o: {
         { body: { role: g.role, refs: g.refs, paths: g.paths } },
       );
     for (const branch of spec.protected ?? [])
-      await ok("PUT", `/api/v3/repos/${full}/branches/${encodeURIComponent(branch)}/protection`, {
-        auth: `Bearer ${k.token}`,
-        body: {
-          required_status_checks: null,
-          enforce_admins: true,
-          required_pull_request_reviews: { required_approving_review_count: 0 },
-          restrictions: null,
+      await ok(
+        "PUT",
+        `/api/v3/repos/${full}/branches/${encodeURIComponent(branch)}/protection`,
+        {
+          auth: `Bearer ${k.token}`,
+          body: {
+            required_status_checks: null,
+            enforce_admins: true,
+            required_pull_request_reviews: {
+              required_approving_review_count: 0,
+            },
+            restrictions: null,
+          },
         },
-      });
+      );
     return full;
   };
   return {

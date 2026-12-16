@@ -537,7 +537,7 @@ export async function protection(t: Helpers, c: CollabRepo) {
       );
       const m = await refusedMerge(api(`/pulls/${g2.number}`), walt);
       eq(
-        [m.status, m.merge_blockers?.length],
+        [m.status, m.merge_blockers.length],
         [405, 2],
         `merge refused ${m.text}`,
       );
@@ -608,7 +608,9 @@ export async function protection(t: Helpers, c: CollabRepo) {
               .map((x) => ({
                 name: x.context,
                 required: x.context === "gate/ci",
-                ...(x.target_url ? { url: x.target_url } : {}),
+                ...(typeof x.target_url === "string" && x.target_url !== ""
+                  ? { url: x.target_url }
+                  : {}),
               })),
           },
         };
@@ -756,7 +758,7 @@ export async function protection(t: Helpers, c: CollabRepo) {
       );
       const m = await refusedMerge(api(`/pulls/${g2.number}`), walt);
       eq(
-        [m.status, m.merge_blockers?.[0]?.rule],
+        [m.status, m.merge_blockers[0]?.rule],
         [405, "strict"],
         `merge behind ${m.text}`,
       );
@@ -910,7 +912,7 @@ export async function protection(t: Helpers, c: CollabRepo) {
       );
       const m = await refusedMerge(api(`/pulls/${pr.number}`), walt);
       eq(
-        [m.status, m.merge_blockers?.[0]?.reason],
+        [m.status, m.merge_blockers[0]?.reason],
         [405, "conversations unresolved"],
         `merge refused ${m.text}`,
       );

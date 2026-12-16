@@ -359,7 +359,7 @@ export async function run(t: Helpers): Promise<void> {
           "/api/v3/user/agents",
           {
             auth: bearer(ada),
-            body: { name: bare, ...(grant ? { grant } : {}) },
+            body: { name: bare, ...(grant !== undefined ? { grant } : {}) },
           },
         );
         return { name: made.login ?? `${ada.name}/${bare}`, token: made.token };

@@ -324,7 +324,7 @@ export async function run(t: Helpers) {
       await git(work, "push", "-q", remote(R, writer), "main");
       const p1 = await until(
         () => mcp<McpIssue>(reader, "issue", { number: cm, from: 0 }),
-        (x) => x.structured?.timeline.total === 52,
+        (x) => (x.structured as McpIssue | undefined)?.timeline.total === 52,
         "52 comments",
       );
       // A slice runs up to where the tail begins (the last 20): 52 comments, so 32 from 0.
