@@ -5030,6 +5030,44 @@ describe("the audit log, read (GET /audit)", () => {
     expect(roles.entries).toEqual([]);
   });
 
+  it("keeps an Account's own copies from auth, and refuses auth's for any other origin", async () => {
+    const fromAuth: Caller = {
+      kind: "service",
+      iss: "auth",
+      purpose: "audit",
+      for: "orgAgent",
+    };
+    const body = (origin: string) => ({
+      origin,
+      copies: [{ seq: 1, entry: made(903, 3_000), names: [] }],
+    });
+    expect(
+      (
+        await call(
+          t(),
+          "POST",
+          "/audit/copies",
+          fromAuth,
+          body("a" + String(A.orgAgent)),
+        )
+      ).status,
+    ).toBe(204);
+    for (const origin of ["a" + String(A.person), "r903"])
+      expect(
+        (await call(t(), "POST", "/audit/copies", fromAuth, body(origin)))
+          .status,
+      ).toBe(403);
+    const kept = (await ok(
+      t(),
+      "GET",
+      "/audit?why=repository-made",
+      as("person"),
+    )) as Audit.Page;
+    expect(kept.entries.map((e) => e.origin)).toEqual([
+      "a" + String(A.orgAgent),
+    ]);
+  });
+
   it("is for an owner and a site administrator only: a member 403, anyone outside 404, a service 401, a bad filter 400", async () => {
     await keepMade();
     expect(
