@@ -1246,6 +1246,9 @@ describe("reclaim", () => {
   });
 });
 
+      ok: true,
+    engine.down = true;
+      ok: true,
 // The gateway's cases (repack.test.ts): the pick is the same function.
 describe("reclaim's state (GET /packs/reclaim)", () => {
   it("answers an administrator, through api's reclaim-state seal alone, what reclaim does next and why", async () => {

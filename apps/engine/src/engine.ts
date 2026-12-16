@@ -1515,6 +1515,21 @@ export interface CheckResult {
 }
 /** What holds a commit (reaches.rs), or what the id is when it isn't a commit's. */
 export type ReachesResult = HoldsResult | NotCommitResult;
+
+/** A mirror's push (push.rs): each ref's outcome, and what it cost. */
+export interface MirrorResult {
+  refs: {
+    ref: string;
+    old: string;
+    new: string;
+    ok: boolean;
+    message: string;
+  }[];
+  unpack?: string;
+  upToDate?: boolean;
+  bytes: number;
+  ms: number;
+}
 /** The id asked about is a tag's, a tree's or a file's: nothing here says what holds it. */
 export interface NotCommitResult {
   commit: string;
