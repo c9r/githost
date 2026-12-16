@@ -126,7 +126,7 @@ const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_reques
       {ev === "convert_to_draft" && <>marked this as a draft</>}
       {ev === "added_to_merge_queue" && <>added this to the merge queue</>}
       {!listed && <>changed this ({ev.replaceAll("_", " ")})</>}
-      {put !== undefined && <>{ev === "auto_merge_disabled" ? "Auto-merge was turned off" : "Taken out of the merge queue"}: {put.by !== null && <>{put.by} stopped </>}<Who name={put.agent.login} kind={kindOf(put.agent)} size={16} saidFor={said(put.agent)} />, which had {ev === "auto_merge_disabled" ? "turned it on" : "added it"}{put.by === null && ", was revoked or retired"}</>}
+      {put !== undefined && <>{ev === "auto_merge_disabled" ? "Auto-merge was turned off" : "Taken out of the merge queue"}: {put.by !== null && <><strong>{put.by}</strong> stopped </>}<Who name={put.agent.login} kind={kindOf(put.agent)} size={16} saidFor={said(put.agent)} />, which had {ev === "auto_merge_disabled" ? "turned it on" : "added it"}{put.by === null && ", was revoked or retired"}</>}
       {ev === "auto_merge_disabled" && put === undefined && <>turned off auto-merge{from !== undefined && <> set by <Who name={from.login} kind={kindOf(from)} size={16} saidFor={said(from)} />, who was retired</>}</>}
       {from !== undefined && (ev === "assigned" || ev === "review_requested" ? <>, handed back from <Who name={from.login} kind={kindOf(from)} size={16} saidFor={said(from)} /></> : ev === "unassigned" || ev === "review_request_removed" ? <>, who was retired</> : "")}
       {ev === "auto_merge_refused" && <>'s auto-merge was refused by a push hook{e.reason && <span class="ev-why">{e.reason}</span>}</>}
