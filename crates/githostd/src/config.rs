@@ -162,6 +162,8 @@ impl Config {
             tick_secs: secs("GITHOSTD_TICK_SECS", 5)?,
             // A waiting container is paid for, and a wake takes seconds.
             idle_sleep_secs: secs("GITHOSTD_IDLE_SECS", 120)?,
+            // What's wrong (unsaved work, Claude not answering) is said in a report.
+            report_secs: secs("GITHOSTD_REPORT_SECS", 60)?,
             container: Some(Container {
                 gateway: need("GITHOST_GATEWAY")?.trim_end_matches('/').into(),
                 save_secs: secs("GITHOSTD_SAVE_SECS", 60)?,

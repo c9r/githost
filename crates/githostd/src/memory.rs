@@ -232,7 +232,22 @@ fn made_again(dir: &Path) -> bool {
         dir.file_name().is_some_and(|n| n == "node_modules")
             && dir.with_file_name("package.json").is_file()
     };
-    installed() || tagged()
+    (installed() || tagged()) && !committed(dir)
+}
+
+/// Whether the repository `dir` is in has files of it committed, as a JavaScript action has its
+/// node_modules: left out, git would show each as deleted after a wake.
+fn committed(dir: &Path) -> bool {
+    let (Some(parent), Some(name)) = (dir.parent(), dir.file_name()) else {
+        return false;
+    };
+    std::process::Command::new("git")
+        .arg("-C")
+        .arg(parent)
+        .args(["ls-files", "-z", "--"])
+        .arg(name)
+        .output()
+        .is_ok_and(|o| !o.stdout.is_empty())
 }
 
 /// The pack being filled.
@@ -705,6 +720,56 @@ mod tests {
         ] {
             assert!(back.join(p).is_file(), "{p}");
         }
+    }
+
+    #[test]
+    fn a_committed_node_modules_is_kept() {
+        let (root, store) = (dir("action"), Fake::default());
+        fs::create_dir_all(root.join("node_modules/a")).unwrap();
+        fs::write(root.join("package.json"), "{}").unwrap();
+        fs::write(root.join("node_modules/a/index.js"), "committed").unwrap();
+        for args in [&["init", "-q"][..], &["add", "-A"]] {
+            let ok = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&root)
+                .args(args)
+                .status();
+            assert!(ok.unwrap().success());
+        }
+        mem(&root, &store).save().unwrap();
+        let back = dir("action-back");
+        assert!(mem(&back, &store).restore().unwrap());
+        assert!(back.join("node_modules/a/index.js").is_file());
+    }
+
+    /// A memory saved by githostd on 2026-12-16, kept as it was stored. An agent's saved memory
+    /// outlives the githostd that wrote it, and one that can't be read is an agent that can't wake:
+    /// so when the format changes, this goes on passing, and the new format gets one of its own.
+    #[test]
+    fn a_memory_saved_in_the_first_format_comes_back() {
+        let store = Fake::default();
+        let kept = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/memory-v1");
+        for e in fs::read_dir(&kept).unwrap().flatten() {
+            let name = e.file_name().into_string().unwrap();
+            store
+                .objects
+                .lock()
+                .unwrap()
+                .insert(name, fs::read(e.path()).unwrap());
+        }
+        let back = dir("v1-back");
+        assert!(mem(&back, &store).restore().unwrap());
+        let read = |p: &str| fs::read_to_string(back.join(p)).unwrap();
+        assert_eq!(read("work/notes.txt"), "the blue door\n");
+        assert_eq!(read("work/empty"), "");
+        assert_eq!(read("link"), "the blue door\n");
+        assert_eq!(
+            fs::read_link(back.join("link")).unwrap(),
+            Path::new("work/notes.txt")
+        );
+        let run = fs::metadata(back.join("work/run.sh")).unwrap();
+        assert_eq!(run.permissions().mode() & 0o777, 0o755);
+        assert_eq!(run.mtime(), 1_797_000_000);
     }
 
     #[test]

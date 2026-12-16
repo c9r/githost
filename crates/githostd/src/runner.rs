@@ -19,6 +19,13 @@ use std::time::Duration;
 
 pub type Res<T> = Result<T, String>;
 
+/// Words given to Claude Code, and when.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Words {
+    pub at: i64,
+    pub text: String,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Session {
     /// githost's session id.
@@ -33,6 +40,10 @@ pub struct Session {
     /// wake tells it.
     #[serde(default)]
     pub cut: bool,
+    /// What it was launched with, until it answers: kept awake for it, and told again at its next
+    /// wake if it never did.
+    #[serde(default)]
+    pub unheard: Option<Words>,
     pub started: i64,
     /// When the runner last started or woke it, until the session's MCP asks for its token.
     #[serde(default)]
@@ -113,6 +124,17 @@ fn at_capacity(capacity: usize) -> String {
 
 /// The longest a repository's clone may take before the start fails.
 const CLONE_TIMEOUT: Duration = Duration::from_secs(900);
+
+/// How long a session may take to begin on what it was launched with before it's put to sleep.
+const BEGIN_SECS: i64 = 600;
+/// How long one launched with words may be listed with no process before it counts as gone: a busy
+/// machine took more than `LAUNCH_SECS`, and the words were lost with the container.
+const BEGIN_LISTED_SECS: i64 = 60;
+
+/// Tries in a row without an answer before a report says so: about half a minute of them.
+const UNANSWERED: usize = 6;
+
+const UNSAVED: &str = "saving the agent's memory failed";
 
 /// How long a container's last save is tried for. githost ends a container that won't go about this
 /// long after it has no work (apps/engine container-life.ts).
@@ -296,18 +318,78 @@ fn lay_down(s: &mut Session) {
     s.state = "asleep".into();
 }
 
+const CUT_OFF: &str = "The machine you were working on stopped";
+
 /// What a woken session is told when its last container ended under it, and how, when githost said.
 /// Resumed without a word, Claude Code waits: nothing tells it that its turn was cut off.
 fn cut_off(how: Option<&str>) -> String {
     format!(
-        "The machine you were working on stopped while this session was running{}. You're on a new \
+        "{CUT_OFF} while this session was running{}. You're on a new \
          one, in the same conversation. Your home folder is as it was last saved, which may be a \
          minute or so before the stop: your last changes may be missing, commands that were running \
-         are gone, and so is anything outside your home folder, packages you installed included. \
+         are gone, and so are packages you installed outside your home folder, node_modules, and \
+         build output such as target. \
          What you had already pushed or posted did happen. Check where things stand before you \
          repeat anything, then carry on. If you had finished, end your turn.",
         how.map(|h| format!(" ({h})")).unwrap_or_default()
     )
+}
+
+/// The end of a conversation file, its last record first.
+fn last_records(conversation: &Path) -> Vec<serde_json::Value> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut b = Vec::new();
+    let read = || -> std::io::Result<Vec<u8>> {
+        let mut f = std::fs::File::open(conversation)?;
+        let len = f.metadata()?.len();
+        f.seek(SeekFrom::Start(len.saturating_sub(256 << 10)))?;
+        f.read_to_end(&mut b)?;
+        Ok(b)
+    };
+    String::from_utf8_lossy(&read().unwrap_or_default())
+        .lines()
+        .rev()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect()
+}
+
+/// A record of something said, by either side, rather than one of Claude Code's own.
+fn is_said(v: &serde_json::Value) -> bool {
+    matches!(v["type"].as_str(), Some("assistant" | "user"))
+}
+
+/// What Claude Code said when the conversation's last turn ended in an error instead of an answer.
+/// Its process ends as after any turn, so without this the session looks asleep with its work done.
+fn failed_turn(conversation: &Path) -> Option<String> {
+    let last = last_records(conversation).into_iter().find(is_said)?;
+    if last["isApiErrorMessage"] != json!(true) {
+        return None;
+    }
+    let text = last["message"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or("an error");
+    Some(text.chars().take(200).collect())
+}
+
+/// Whether Claude has answered in the conversation since `at`, be it with an error.
+fn answered_since(conversation: &Path, at: i64) -> bool {
+    last_records(conversation)
+        .iter()
+        .find(|v| v["type"] == "assistant")
+        .and_then(|v| v["timestamp"].as_str())
+        // 2026-12-16T01:08:42.886Z, as `stamp` has it.
+        .map(|t| t[..t.len().min(19)].replace(['-', ':'], "") + "Z")
+        .is_some_and(|t| t >= stamp(at))
+}
+
+/// How many times Claude Code has asked Claude since anything was last said: more than a few, and
+/// its asks are failing (it logs each try, and why only once it gives up).
+fn unanswered(conversation: &Path) -> usize {
+    last_records(conversation)
+        .iter()
+        .take_while(|v| !is_said(v))
+        .filter(|v| v["type"] == "api-request")
+        .count()
 }
 
 /// How long after its launch a session may take to be listed as alive.
@@ -404,9 +486,12 @@ impl Runner {
             }
             // The next save takes everything this one didn't. The person sees it in the report.
             Err(e) => {
-                let w = format!("saving the agent's memory failed: {e}");
+                let w = format!("{UNSAVED}: {e}");
                 eprintln!("githostd: {w}");
-                self.warnings.lock().unwrap().push(w);
+                // Once a report, however many saves failed since the last one.
+                let mut warnings = self.warnings.lock().unwrap();
+                warnings.retain(|x| !x.starts_with(UNSAVED));
+                warnings.push(w);
                 false
             }
         }
@@ -428,7 +513,15 @@ impl Runner {
         if !self.untold.lock().unwrap().contains(session) || !self.save() {
             return;
         }
-        match self.api.state(session, "asleep", None) {
+        let why = self.session(session).and_then(|s| {
+            let failed = self.transcript_path(&s).and_then(|p| failed_turn(&p));
+            match (failed, self.unheard(&s)) {
+                (Some(e), _) => Some(format!("its last turn failed: {e}")),
+                (None, Some(_)) => Some("it never answered what it was last told".into()),
+                (None, None) => None,
+            }
+        });
+        match self.api.state(session, "asleep", why.as_deref()) {
             Ok(()) => {
                 self.untold.lock().unwrap().remove(session);
             }
@@ -686,6 +779,9 @@ impl Runner {
             settings["env"]["ANTHROPIC_BASE_URL"] = json!(format!("{}/claude", c.gateway));
             settings["env"]["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = json!("1");
             settings["env"]["DISABLE_AUTOUPDATER"] = json!("1");
+            // Claude Code's own ten tries last about three minutes, and then its turn ends where it
+            // was. An hour of them rides out githost, or Claude, being away.
+            settings["env"]["CLAUDE_CODE_MAX_RETRIES"] = json!("100");
         }
         let mcp = json!({
             "mcpServers": {
@@ -730,6 +826,28 @@ impl Runner {
             mcp,
             env: self.base_env(),
         })
+    }
+
+    /// What a session was launched with and hasn't answered, as its conversation has it.
+    fn unheard<'a>(&self, s: &'a Session) -> Option<&'a Words> {
+        s.unheard.as_ref().filter(|w| {
+            !self
+                .transcript_path(s)
+                .is_some_and(|p| answered_since(&p, w.at))
+        })
+    }
+
+    /// Note what a session is about to be launched with (`Session::unheard`).
+    fn telling(&self, session: &str, text: String) -> String {
+        self.with_state(|st| {
+            if let Some(x) = st.sessions.get_mut(session) {
+                x.unheard = (!text.is_empty()).then(|| Words {
+                    at: now(),
+                    text: text.clone(),
+                });
+            }
+        });
+        text
     }
 
     fn prompt(&self, job: &Job) -> String {
@@ -874,6 +992,7 @@ impl Runner {
             workdir: workdir.clone(),
             state: "running".into(),
             cut: false,
+            unheard: None,
             started: now(),
             launched_at: Some(now()),
             transcript_offset: 0,
@@ -894,7 +1013,7 @@ impl Runner {
         let r = (|| {
             self.token_for(&session)?;
             self.clone_repos(&s, &job.repos)?;
-            let l = self.launch(&s, self.prompt(job))?;
+            let l = self.launch(&s, self.telling(&session, self.prompt(job)))?;
             self.claude.start(&l)
         })();
         match r {
@@ -1019,6 +1138,7 @@ impl Runner {
             workdir: workdir.clone(),
             state: "running".into(),
             cut: false,
+            unheard: None,
             started: now(),
             launched_at: Some(now()),
             transcript_offset: 0,
@@ -1042,7 +1162,7 @@ impl Runner {
         let r = (|| {
             self.token_for(&session)?;
             self.clone_repos(&s, &job.repos)?;
-            let l = self.launch(&s, self.prompt(job))?;
+            let l = self.launch(&s, self.telling(&session, self.prompt(job)))?;
             self.claude.wake(&s.native, &l)
         })();
         match r {
@@ -1103,12 +1223,23 @@ impl Runner {
         self.at_capacity()?;
         self.check_disk()?;
         self.token_for(&session)?;
-        let told = if s.cut || job.cut.is_some() {
-            cut_off(job.cut.as_deref())
-        } else {
-            String::new()
-        };
-        let l = self.launch(&s, told)?;
+        let mut told = String::new();
+        if s.cut || job.cut.is_some() {
+            told = cut_off(job.cut.as_deref());
+        }
+        match self.unheard(&s).filter(|w| !w.text.starts_with(CUT_OFF)) {
+            Some(w) => {
+                self.telling(&session, w.text.clone());
+                told += &format!(
+                    "\n\nYou hadn't answered this yet, so here it is again:\n{}",
+                    w.text
+                );
+            }
+            None => {
+                self.telling(&session, told.clone());
+            }
+        }
+        let l = self.launch(&s, told.trim_start().to_string())?;
         let native = self.claude.wake(&s.native, &l)?;
         self.untold.lock().unwrap().remove(&session);
         self.with_state(|st| {
@@ -1307,11 +1438,24 @@ impl Runner {
                         || (!s.native.id.is_empty() && r.id.as_deref() == Some(&s.native.id))
                 });
                 let mut alive = row.map(|r| r.alive()).unwrap_or(false);
+                // Claude Code can show idle for a while before its first turn begins, longer on a
+                // busy machine. Stopped then, what it was told would be lost, its job answered ok.
+                let unheard = self.unheard(&s);
+                if s.unheard.is_some() && unheard.is_none() {
+                    self.with_state(|st| {
+                        if let Some(x) = st.sessions.get_mut(&s.session) {
+                            x.unheard = None;
+                        }
+                    });
+                }
+                let unheard_at = unheard.map(|w| w.at);
+                let beginning = unheard_at.is_some_and(|at| now() - at < BEGIN_SECS);
                 // Idle, as Row::may_sleep says. Claude Code would keep the finished process for an
                 // hour; stop it, keeping the conversation, and it's asleep.
                 if s.state == "running"
                     && alive
                     && self.cfg.idle_sleep_secs > 0
+                    && !beginning
                     && row
                         .map(|r| r.may_sleep(self.quiet_for(&s), self.cfg.idle_sleep_secs as i64))
                         .unwrap_or(false)
@@ -1326,7 +1470,8 @@ impl Runner {
                 }
                 // One launched since the list was made isn't in it, and a new one takes a moment to
                 // be: called asleep, its container would end under it.
-                let launching = s.launched_at.is_some_and(|at| at + LAUNCH_SECS > listed_at);
+                let launching = s.launched_at.is_some_and(|at| at + LAUNCH_SECS > listed_at)
+                    || unheard_at.is_some_and(|at| at + BEGIN_LISTED_SECS > listed_at);
                 if s.state == "running" && !alive && !launching {
                     let swept = sweep::sweep(&s.nonce, &s.workdir, &[], Duration::from_secs(5));
                     self.upload_transcript(&s, false);
@@ -1474,7 +1619,18 @@ impl Runner {
                 |(l, f)| json!({ "agent": l, "bytes": disk::size(&f.workdir), "ended": true }),
             ),
         );
-        let warnings: Vec<String> = std::mem::take(&mut *self.warnings.lock().unwrap());
+        let mut warnings: Vec<String> = std::mem::take(&mut *self.warnings.lock().unwrap());
+        for s in self.sessions().iter().filter(|s| s.state == "running") {
+            let tries = self.transcript_path(s).map_or(0, |p| unanswered(&p));
+            if tries >= UNANSWERED {
+                warnings.push(format!(
+                    "{} is waiting for Claude, which hasn't answered {tries} tries: it may be \
+                     unreachable, over its limit or refusing the key. Claude Code goes on trying \
+                     for about an hour.",
+                    s.agent.login
+                ));
+            }
+        }
         let body = json!({ "sessions": sessions, "folders": folders, "disk_free": disk::free(&self.root()), "capacity": self.cfg.capacity, "warnings": warnings });
         match self.api.report(&body) {
             Ok(a) => {
@@ -1711,6 +1867,7 @@ impl Runner {
                     "asleep".into()
                 },
                 cut: false,
+                unheard: None,
                 started: now(),
                 launched_at: None,
                 transcript_offset: 0,
@@ -1924,6 +2081,43 @@ mod tests {
         let (r, manifests) = with_storage_away("never-saved", usize::MAX);
         assert!(!r.save_last(Duration::from_millis(20), Duration::from_millis(1)));
         assert_eq!(*manifests.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn a_turn_that_failed_or_waits_is_told_from_one_that_answered() {
+        let p = std::env::temp_dir().join(format!("githostd-turn-{}.jsonl", std::process::id()));
+        let said = r#"{"type":"user","message":{"content":"go"}}"#;
+        // As Claude Code 2.1.348 writes it.
+        let failed = r#"{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"API Error: 400 away"}]},"isApiErrorMessage":true,"apiErrorStatus":400}"#;
+        let after = r#"{"type":"system","subtype":"turn_duration"}"#;
+        let answered =
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]}}"#;
+        std::fs::write(&p, [said, failed, after].join("\n")).unwrap();
+        assert_eq!(failed_turn(&p).as_deref(), Some("API Error: 400 away"));
+        // It went on afterwards.
+        std::fs::write(&p, [said, failed, said, answered, after].join("\n")).unwrap();
+        assert_eq!(failed_turn(&p), None);
+        assert_eq!(failed_turn(Path::new("/nowhere")), None);
+        // Answered before it was told, and after.
+        let at = |t: &str| format!(r#"{{"type":"assistant","timestamp":"{t}","message":{{}}}}"#);
+        std::fs::write(&p, at("2026-12-16T01:08:42.886Z")).unwrap();
+        let told = 1_797_383_322; // 01:08:42
+        assert!(answered_since(&p, told));
+        assert!(!answered_since(&p, told + 1));
+        // Asking, and asking again.
+        let ask = r#"{"type":"api-request","params":{}}"#;
+        std::fs::write(&p, [ask, answered, said, ask, after, ask, ask].join("\n")).unwrap();
+        assert_eq!(unanswered(&p), 3);
+        assert_eq!(unanswered(Path::new("/nowhere")), 0);
+    }
+
+    #[test]
+    fn saves_that_keep_failing_are_one_warning() {
+        let (r, _) = with_storage_away("warnings", usize::MAX);
+        for _ in 0..5 {
+            assert!(!r.save());
+        }
+        assert_eq!(r.warnings.lock().unwrap().len(), 1);
     }
 
     #[test]

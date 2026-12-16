@@ -27,7 +27,7 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 
 type State = {
   acks: Record<string, { ok: boolean; resumed?: boolean; error?: string; why?: string }>;
-  states: { session: string; state: string; saves: number }[];
+  states: { session: string; state: string; why?: string; saves: number }[];
   saves: number;
   disk: Record<string, number>;
   transcripts: Record<string, number>;
@@ -50,6 +50,8 @@ async function until(what: string, f: (s: State) => boolean, secs = 60): Promise
     await sleep(500);
   }
   console.error(docker(["logs", NAME], false));
+  // Its home, to look into: a container that has ended can't be asked.
+  if (process.env.KEEP !== undefined) docker(["cp", `${NAME}:/home/agent`, process.env.KEEP], false);
   console.error(
     docker(["exec", NAME, "sh", "-c", "claude agents --json --all; tail -n 12 ~/.claude/projects/*/*.jsonl | cut -c1-700"], false),
   );
@@ -81,6 +83,7 @@ async function ends(): Promise<string> {
     }
     await sleep(500);
   }
+  if (process.env.KEEP !== undefined) docker(["cp", `${NAME}:/home/agent`, process.env.KEEP], false);
   throw new Error(`the container never ended: ${docker(["logs", NAME])}`);
 }
 const said = (s: State, text: RegExp): boolean => s.answers.some((a) => text.test(a.text ?? ""));
@@ -113,12 +116,12 @@ try {
 
   // githost's storage goes away just as the session would fall asleep: it isn't asleep until it's
   // saved, because then its container, and its only copy, may go.
-  ask("/test/disk-away", { away: true });
+  ask("/test/away", { away: "/disk/" });
   docker(["exec", NAME, "sh", "-c", "echo last-words > ~/.githostd/agents/a1/last.txt"]);
   await sleep(30_000);
   assert.ok(!state().states.some((y) => y.state === "asleep"), "not asleep while it can't be saved");
   assert.equal(docker(["inspect", "-f", "{{.State.Running}}", NAME]), "true");
-  ask("/test/disk-away", { away: false });
+  ask("/test/away", { away: null });
   s = await until("asleep", (x) => x.states.some((y) => y.state === "asleep"));
   assert.ok((s.states.find((y) => y.state === "asleep")?.saves ?? 0) > 0);
   console.log(await ends());
@@ -214,6 +217,26 @@ try {
   assert.equal(docker(["exec", NAME, "cat", "/home/agent/.githostd/agents/a1/late.txt"]), "late");
   await until("told how", (x) => x.answers.some((a) => a.said.includes("(its container was stopped)")));
   step("stopped with five seconds' notice: what it had just written was saved");
+  await ends();
+
+  // Claude refuses for good, as it would a request it can't take: the turn ends halfway, and Claude
+  // Code then looks as it does after any turn.
+  job("j13", "stop", "s5");
+  boot();
+  await until("stopped for the last time", (x) => x.acks.j13?.ok === true);
+  await ends();
+  job("j14", "resume", "s6", { resumes: "s5", native_id: native, message: "RUN sleep 8 && echo unseen" });
+  const commands = state().answers.filter((a) => a.command !== undefined).length;
+  boot();
+  await until("its last command runs", (x) => x.answers.filter((a) => a.command !== undefined).length > commands);
+  ask("/test/away", { away: "/claude/", status: 400 });
+  s = await until("asleep, and why", (x) => x.states.some((y) => y.session === "s6" && y.state === "asleep"));
+  assert.match(
+    s.states.find((y) => y.session === "s6" && y.state === "asleep")?.why ?? "",
+    /^its last turn failed: API Error: 400/,
+  );
+  ask("/test/away", { away: null });
+  step("its turn failed for good: githost is told why it sleeps");
   await ends();
 
   s = state();
