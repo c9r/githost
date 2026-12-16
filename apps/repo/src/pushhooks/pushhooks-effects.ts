@@ -211,6 +211,7 @@ async function receiveEffects(
               accountId: writer.accountId,
               ownerId: writer.ownerId,
               grantVersion: writer.grantVersion,
+              chain: writer.chain,
             },
           },
           { priority: Queue.PRIORITY_BACKGROUND, scheduled: now },
@@ -346,7 +347,8 @@ async function receiveCommentFile(
       ActsSql.select(context.sql, m.landing),
       "contents:write",
       {},
-      [],
+      // An organization's agent holds a role only through its chain.
+      writer.chain ?? [],
       writer.grantVersion,
     );
     await RecordWrites.comment(

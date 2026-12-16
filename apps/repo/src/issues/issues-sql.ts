@@ -2370,6 +2370,7 @@ type ClosingRow = {
   readonly actorOwnerId: number | null;
   /** The act that moved the branch (acts). */
   readonly act: number;
+  /** JSON account ids: the mover's agent chain, [] for a person. */
   readonly old: string;
   readonly new: string;
   readonly started: number;
@@ -2394,6 +2395,7 @@ function putClosing(
   sql: SqlStorage,
   by: Repo.Actor | null,
   grantVersion: number | null,
+  chain: readonly Repo.AccountId[],
   old: string,
   next: string,
 ): { readonly id: number; readonly created: boolean } {
@@ -2402,15 +2404,6 @@ function putClosing(
       "SELECT id, act, started FROM issue_closing ORDER BY id DESC LIMIT 1",
     )
     .toArray()[0];
-  if (
-    newest !== undefined &&
-    newest.started === 0 &&
-    newest.actorId === (by?.accountId ?? null) &&
-    newest.grantVersion === grantVersion
-  ) {
-    sql.exec("UPDATE issue_closing SET new = ? WHERE id = ?", next, newest.id);
-    return { id: newest.id, created: false };
-  }
   const by = Acts.actorOf(act);
   const id = sql
     .exec<{ id: number }>(
