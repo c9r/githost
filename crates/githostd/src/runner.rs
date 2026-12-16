@@ -428,6 +428,24 @@ fn failed_turn(conversation: &Path) -> Option<String> {
     Some(text.chars().take(200).collect())
 }
 
+/// How githost's plugin answers in the model's place once the agent's budget is spent
+/// (plugins/githost/hooks/register.ts, SPENT): the turn ends with it.
+const BUDGET_SPENT: &str = "This agent's budget is spent";
+
+/// Whether the conversation's last turn ended because the agent's budget is spent. Nothing more goes
+/// to the model until it's raised, so the session is idle however Claude Code lists it.
+fn held_at_budget(conversation: &Path) -> bool {
+    last_records(conversation)
+        .into_iter()
+        .find(is_said)
+        .is_some_and(|v| {
+            v["type"] == "assistant"
+                && v["message"]["content"][0]["text"]
+                    .as_str()
+                    .is_some_and(|t| t.starts_with(BUDGET_SPENT))
+        })
+}
+
 /// Whether Claude has answered in the conversation since `at`, be it with an error.
 fn answered_since(conversation: &Path, at: i64) -> bool {
     last_records(conversation)
@@ -1757,7 +1775,16 @@ impl Runner {
                     && self.cfg.idle_sleep_secs > 0
                     && !beginning
                     && row
-                        .map(|r| r.may_sleep(self.quiet_for(&s), self.cfg.idle_sleep_secs as i64))
+                        .map(|r| {
+                            let quiet = self.quiet_for(&s);
+                            let after = self.cfg.idle_sleep_secs as i64;
+                            // Held at its budget: Claude Code can still list it as working, which
+                            // would keep it up (and its container's minutes going) WAITING_SECS.
+                            r.may_sleep(quiet, after)
+                                || (r.status.as_deref() != Some("busy")
+                                    && quiet >= after
+                                    && self.transcript_path(&s).is_some_and(|p| held_at_budget(&p)))
+                        })
                         .unwrap_or(false)
                 {
                     match self.claude.stop(&s.native, &env) {
@@ -2484,6 +2511,13 @@ mod tests {
         std::fs::write(&p, [said, failed, said, answered, after].join("\n")).unwrap();
         assert_eq!(failed_turn(&p), None);
         assert_eq!(failed_turn(Path::new("/nowhere")), None);
+        // Held at its budget: the plugin's answer in the model's place ends the turn.
+        let spent = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"This agent's budget is spent, or what's left wouldn't cover another step, so nothing more was sent to the model."}]}}"#;
+        std::fs::write(&p, [said, spent, after].join("\n")).unwrap();
+        assert!(held_at_budget(&p));
+        std::fs::write(&p, [said, spent, said, answered, after].join("\n")).unwrap();
+        assert!(!held_at_budget(&p));
+        assert!(!held_at_budget(Path::new("/nowhere")));
         // Answered before it was told, and after.
         let at = |t: &str| format!(r#"{{"type":"assistant","timestamp":"{t}","message":{{}}}}"#);
         std::fs::write(&p, at("2026-12-16T01:08:42.886Z")).unwrap();
