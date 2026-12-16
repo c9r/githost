@@ -344,6 +344,34 @@ export async function snapshot({
       }
       rci.workflows = await body(`${V}/actions/workflows`);
     }
+    // Saved keys, as upa's admin ada reads them: never a value or a box. Agents by count, since a
+    // view names them by id, which another instance doesn't share.
+    const keyNames = m.keys?.[key];
+    if (keyNames !== undefined) {
+      const keys: Rec = {};
+      r.keys = keys;
+      for (const name of keyNames) {
+        const k = (await body(
+          `/api/repos/${repo.full}/keys/${encodeURIComponent(name)}`,
+          principal("ada").token,
+        )) as {
+          name?: unknown;
+          about?: unknown;
+          where?: unknown;
+          users?: unknown[];
+          workflows?: unknown;
+          restored?: unknown;
+        };
+        keys[name] = {
+          name: k.name,
+          about: k.about,
+          where: k.where,
+          agents: Array.isArray(k.users) ? k.users.length : null,
+          workflows: k.workflows !== null && k.workflows !== undefined,
+          restored: k.restored,
+        };
+      }
+    }
     const hooks = m.hooks?.[key];
     if (hooks !== undefined) {
       r.hooks = await body(`${V}/hooks`);

@@ -20,9 +20,9 @@ use crate::{Built, Cfg, FetchSpec, ObjectId, View, filter, write_pack};
 
 /// The cost of a get: before its first byte, and per byte after.
 #[derive(Clone, Copy)]
-struct Net {
-    rtt: Duration,
-    mbps: Option<f64>,
+pub(crate) struct Net {
+    pub(crate) rtt: Duration,
+    pub(crate) mbps: Option<f64>,
 }
 
 impl Net {
@@ -33,7 +33,7 @@ impl Net {
 }
 
 /// A gateway serving the files in `dir` (key `a/b` as file `a_b`), each get on its own thread.
-fn gateway(dir: PathBuf, net: Net, gets: std::sync::Arc<std::sync::atomic::AtomicUsize>) -> String {
+pub(crate) fn gateway(dir: PathBuf, net: Net, gets: std::sync::Arc<std::sync::atomic::AtomicUsize>) -> String {
     let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
     let url = format!("http://{}", server.server_addr().to_ip().unwrap());
     std::thread::spawn(move || {
@@ -46,8 +46,16 @@ fn gateway(dir: PathBuf, net: Net, gets: std::sync::Arc<std::sync::atomic::Atomi
     url
 }
 
-fn serve(req: tiny_http::Request, dir: &Path, net: Net) {
+fn serve(mut req: tiny_http::Request, dir: &Path, net: Net) {
     let key = req.url().split_once("/internal/packs/").map(|(_, k)| k.replace('/', "_")).unwrap_or_default();
+    // A single put (an index stored, `ranged::store_index`): kept as the key's file.
+    if *req.method() == tiny_http::Method::Put {
+        let mut body = Vec::new();
+        req.as_reader().read_to_end(&mut body).ok();
+        std::fs::write(dir.join(&key), body).ok();
+        req.respond(tiny_http::Response::from_string("{}")).ok();
+        return;
+    }
     let Ok(mut f) = std::fs::File::open(dir.join(&key)) else {
         req.respond(tiny_http::Response::empty(404)).ok();
         return;

@@ -283,6 +283,11 @@ export interface UploadPackHead extends Granted {
   protocol: 0 | 2;
   /** The wants repo couldn't vouch for, checked before any is served (main.rs upload_pack). */
   readable?: Readable;
+  /**
+   * The objects the listed packs hold: a reader's admission weighs the build by it
+   * (engine-reader.ts). Absent, the build weighs its base alone.
+   */
+  objects?: number | undefined;
 }
 
 /**
@@ -1527,7 +1532,6 @@ export interface MirrorKey {
   hosts: string[];
 }
 
-  digest: string;
 /** A code search index segment in R2 (search.rs SegRef): `search/<repo>/<name>.seg`. */
 export interface SearchSegment {
   key: string;
@@ -1996,6 +2000,31 @@ export type EgressRoute =
 export interface DomainAccess {
   EngineDomain: DurableObjectNamespace;
 }
+/** The header that marks a reader's try with no second choice after it (RepoService's spill). */
+export const LAST_CHOICE = "x-githost-last-choice";
+/** The refusal's type when a reader has no room: RepoService tries its second choice on it. */
+export const READER_BUSY = "reader-busy";
+
+/** repo's access to the readers (engine-reader.ts), addressed by name (`reader-<i>`). */
+export interface ReaderAccess {
+  EngineReader: DurableObjectNamespace;
+}
+
+/**
+ * A reader, chosen by RepoService (repo's git/readers.ts): POST /upload-pack, as EngineDomain's.
+ * `lastChoice`: nothing comes after this try, so a full reader waits for room rather than refuse
+ * at once. A refusal for room is an HttpError 503 of type `reader-busy`.
+ */
+export interface EngineReaderClient {
+  uploadPack(
+    access: ReaderAccess,
+    reader: string,
+    head: UploadPackHead,
+    request: ReadableStream<Uint8Array> | Uint8Array,
+    lastChoice: boolean,
+  ): Promise<UploadPackResult & Forgotten>;
+}
+
 /** repo's access to EngineService. */
 export interface ServiceAccess {
   EngineService: Fetcher;
