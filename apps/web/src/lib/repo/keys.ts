@@ -4,7 +4,7 @@
 //
 // Bounds, in subrequests: keysList 4 (the keys, whether there are workflow secrets, the asks, the names);
 // keyPage 2 (the key, the names), and with the agents it can be given to 1 more (the Tenant's people);
-// saveKey, changeKey, removeKey and takeKey 1; giveKey 2 (the directory's agent, then Repo); keyUses 2
+// saveKey, changeKey, removeKey, takeKey, giveWorkflows and takeWorkflows 1; giveKey 2 (the directory's agent, then Repo); keyUses 2
 // (the record, then the agents' names); keyAsks 2 (the asks, then the agents' names); answerAsk and
 // declineAsk 1.
 import {
@@ -58,6 +58,8 @@ export interface KeyRow {
   readonly hosts: readonly string[];
   readonly users: readonly KeyUser[];
   readonly userCount: number;
+  /** Whether the repository's workflows may use it. */
+  readonly workflows: boolean;
   /** When anyone last sent a request with it; null: never. */
   readonly lastUsedAt: number | null;
 }
@@ -115,6 +117,7 @@ export async function keysList(s: Services, r: FoundRepo): Promise<KeyList> {
       hosts: k.where.hosts,
       users: k.users.map((u) => userOf(s, n, u)),
       userCount: k.userCount,
+      workflows: k.workflows !== null,
       lastUsedAt: k.lastUsedAt,
     })),
     workflowSecrets: secrets.totalCount > 0,
@@ -144,6 +147,16 @@ export interface KeyAct {
   readonly at: number;
 }
 
+/** The repository's workflows' use of a key: who gave it, until when, and when a job last used it. */
+export interface KeyWorkflows {
+  readonly from: string | undefined;
+  readonly fromViewer: boolean;
+  readonly givenAt: number;
+  /** The last moment they may; null: until it's taken away. */
+  readonly until: number | null;
+  readonly lastUsedAt: number | null;
+}
+
 export interface KeyPage {
   readonly number: number;
   /** What a change names, so one made from an older version isn't saved. */
@@ -154,6 +167,8 @@ export interface KeyPage {
   readonly saved: KeyAct;
   readonly changed: KeyAct;
   readonly users: readonly KeyUser[];
+  /** Given to the repository's workflows; null: no CI job may use it. */
+  readonly workflows: KeyWorkflows | null;
   /** When anyone last sent a request with it; null: never. */
   readonly lastUsedAt: number | null;
 }
@@ -181,6 +196,7 @@ export async function keyPage(
     k.savedBy,
     k.changedBy,
     ...k.users.flatMap(userIds),
+    ...(k.workflows === null ? [] : [k.workflows.givenBy]),
   ]);
   return {
     number: k.number,
@@ -191,6 +207,16 @@ export async function keyPage(
     saved: actOf(s, n, k.savedBy, k.savedAt),
     changed: actOf(s, n, k.changedBy, k.changedAt),
     users: k.users.map((u) => userOf(s, n, u)),
+    workflows:
+      k.workflows === null
+        ? null
+        : {
+            from: loginOf(n, k.workflows.givenBy),
+            fromViewer: k.workflows.givenBy === s.viewerId,
+            givenAt: k.workflows.givenAt,
+            until: k.workflows.until,
+            lastUsedAt: k.workflows.lastUsedAt,
+          },
     lastUsedAt: k.lastUsedAt,
   };
 }
@@ -201,6 +227,8 @@ export interface KeyUse {
   readonly by:
     | { readonly kind: "agent"; readonly login: string | undefined }
     | { readonly kind: "job"; readonly id: number };
+  /** A job's workflow run; null for an agent's use, or a run that's gone. */
+  readonly run: Keys.UsedRun | null;
   readonly hour: number;
   readonly host: string;
   /** The place's name for the call, or the method alone: never the path. */
@@ -238,6 +266,7 @@ export async function keyUses(
         u.by.kind === "agent"
           ? { kind: "agent", login: loginOf(n, u.by.id) }
           : { kind: "job", id: u.by.id },
+      run: u.run,
       hour: u.hour,
       host: u.host,
       call: u.call,
@@ -292,6 +321,29 @@ export const saveKey = (
   body: KeysClient.Save,
 ): Promise<Keys.View> =>
   onRepo(s, "repo save key", (a) => KeysClient.save(a, r.repoId, body));
+
+/** Let the repository's workflows use the key `name`, until a time or until it's taken away (1). */
+export const giveWorkflows = (
+  s: Services,
+  r: FoundRepo,
+  name: string,
+  until: number | null,
+): Promise<Keys.View> =>
+  onRepo(s, "repo give key to workflows", (a) =>
+    KeysClient.giveWorkflowsNamed(a, r.repoId, name, { until }),
+  );
+
+/** Take the workflows' use of the key `name` away; a running job's next use fails (1). */
+export const takeWorkflows = (
+  s: Services,
+  r: FoundRepo,
+  name: string,
+): Promise<void> =>
+  gone(
+    onRepo(s, "repo take key from workflows", (a) =>
+      KeysClient.takeWorkflowsNamed(a, r.repoId, name),
+    ),
+  );
 
 export const changeKey = (
   s: Services,

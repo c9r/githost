@@ -8,6 +8,7 @@ import KeyFields from "../../../../../components/keys/KeyFields.astro";
 import KeyPaste from "../../../../../components/keys/KeyPaste.astro";
 import KeysFrame from "../../../../../components/keys/KeysFrame.astro";
 import KeyWhy from "../../../../../components/keys/KeyWhy.astro";
+import { formText } from "../../../../../lib/form";
 import { viewerCan } from "../../../../../lib/can";
 import { repoParam, repoSettingsPath } from "../../../../../lib/format";
 import { EMPTY_KEY, PASTE_AGAIN, firstProblem, nameProblem, readKey, readTyped, readWhere, refusal, type KeyProblems } from "../../../../../lib/keys-form";
@@ -26,9 +27,12 @@ const here = `${list}/new`;
 let typed = EMPTY_KEY;
 let problems: KeyProblems = {};
 let taken: number | undefined;
+/** Given to the repository's workflows in the same write: never ticked for them (product-head). */
+let workflows = false;
 if (Astro.request.method === "POST" && !shut) {
   const form = await Astro.request.formData();
   typed = readTyped(form);
+  workflows = formText(form, "workflows") === "1";
   const key = readKey(form);
   const where = readWhere(typed);
   const badName = nameProblem(typed.name);
@@ -38,7 +42,7 @@ if (Astro.request.method === "POST" && !shut) {
   else if ("place" in where && badName === undefined) {
     let saved: number | undefined;
     try {
-      saved = (await saveKey(services, found, { name: typed.name, about: typed.about, value: key.key, where: where.place })).number;
+      saved = (await saveKey(services, found, { name: typed.name, about: typed.about, value: key.key, where: where.place, workflows })).number;
     } catch (e) {
       if (!(e instanceof HttpError) || (e.status >= 500 && e.type !== "unavailable")) throw e;
       problems = refusal(e, { repo, key: typed.name.toUpperCase() });
@@ -68,6 +72,11 @@ const focus = firstProblem(problems);
       </div>
       <KeyPaste label="The key" why={problems.key} focus={focus === "key"} hint="Once it’s saved, nobody can read it back here, you included." />
       <KeyFields typed={typed} problems={problems} focus={focus} />
+      <fieldset class="key-choice">
+        <legend>Who may use it?</legend>
+        <label class="key-opt"><input type="checkbox" name="workflows" value="1" checked={workflows} /><span><b>Workflows in this repository</b><span>Any workflow in {repo} can use it, on any branch pushed here, but not a fork’s pull request.</span></span></label>
+        <p class="hint">You let agents use it on the key’s page, once it’s saved.</p>
+      </fieldset>
       <KeyWhy id="key-form-why" why={problems.form} />
     </div>
     <div class="set-foot">
