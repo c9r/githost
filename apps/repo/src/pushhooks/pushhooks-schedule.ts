@@ -174,16 +174,24 @@ async function receiveSchedule(
       : [];
   });
   if (due.length === 0) return;
-  const landed = PushHooksSql.selectLanding(sql);
-  const landing = landed?.landing ?? null;
-  const by = landing?.by ?? null;
+  const act = ActsSql.select(sql, PushHooksSql.selectLandingAct(sql));
+  const landing = act.id;
+  const lander = act.accountId;
+  if (lander === null) {
+    // Nothing to wait for: no one it could act as.
+    const why =
+      "didn't run: githost has no record of who landed register.ts, as whom it acts; land it again";
+    record(
+      context,
+      due,
+      due.map((d) => nothing(d.hook, "skipped", why)),
+      { sender: "githost", landing, bundle },
+    );
+    return;
+  }
   let sender = "githost";
   let runs: CheckedReaction[];
   try {
-    if (by === null)
-      throw new Error(
-        "githost didn't record who landed register.ts: land it again",
-      );
     const payload = await withNames(context, (s) => {
       const owner = s.people(entity.ownerId);
       const landedBy = s.people(lander);
