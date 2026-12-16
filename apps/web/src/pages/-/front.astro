@@ -266,8 +266,9 @@ const START: Block = {
       <nav aria-label="Site">
         <ul>
           <li><a href="/docs">Docs</a></li>
-          {/* /pricing has the whole list on every instance; without plans it has no price to name. */}
-          <li><a href="/pricing">{priced ? "Pricing" : "What you get"}</a></li>
+          {/* The whole list is /features on every instance; /pricing is there only with a price to name. */}
+          <li><a href="/features">What you get</a></li>
+          {priced && <li><a href="/pricing">Pricing</a></li>}
           <li><Button class="front-signin" href="/signin">Sign in</Button></li>
         </ul>
       </nav>

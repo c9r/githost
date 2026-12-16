@@ -87,7 +87,7 @@ function giveUp(
 async function receiveAsk(context: Ctx.Context): Promise<void> {
   const { sql, storage } = context;
   const now = Date.now();
-  const { agentId, ownerId, runnerId, revokedAt, size } = context.entity;
+  const { agentId, ownerId, runnerId, revokedAt, size, image } = context.entity;
   const asked = storage.transactionSync((): BootSql.Row | undefined => {
     BootSql.clearAsk(sql);
     if (agentId === null || revokedAt !== null) return undefined;
@@ -119,6 +119,7 @@ async function receiveAsk(context: Ctx.Context): Promise<void> {
     ownerId,
     agentId,
     ...(size === null ? {} : { size }),
+    ...(image === null ? {} : { image }),
   });
   const after = Date.now();
   if (answer.kind === "refused") {

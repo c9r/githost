@@ -1,28 +1,27 @@
 ---
 /**
- * What you get (lib/features.ts), in one of two forms. `whole`, for /pricing: every section, its
- * name beside its lines, and each line a link to the docs page that shows how; on a phone the name
- * is above its lines. `front`, for the front page: every section with its two front lines, three
- * across on a desk. In both, each line opens its docs page: that's how a doubter checks a claim.
- * design-head's drawings: program repository, project/design, projects/design/features/.
+ * Everything githost does today (lib/features.ts), for /features: each area as a band, its mark,
+ * name and one sentence that makes a claim on the left, and its lines on the right, each opening the
+ * docs page that shows how. On a phone the name and claim sit above the lines.
  *
- * Lines aren't blue: 55 blue lines would be all anyone saw. A thin, faint underline says each opens,
- * on a phone too, where nothing hovers. "Soon" is a small outlined word in gray, held to the line's
- * last word so it's never on a line by itself; it has no color, since color on githost means state.
+ * Why it looks like this (design-head): the first version was small gray lines, every one
+ * underlined, under a left-aligned heading, and it read as a footer sitemap. The words are the thing
+ * here, so they're in ink at reading size. Every line is a link, so none is underlined: a small
+ * arrow after each says it opens, on a phone too, where nothing hovers, and the underline comes on
+ * hover and focus. "Soon" is a small outlined word in gray, held to the line's last word so it's
+ * never on a line by itself; it has no color, since color on githost means state.
  *
- * @example <FeatureList form="whole" level={2} />
- * @example <FeatureList form="front" level={3} />
+ * @example <FeatureList level={2} />
  */
 import { FEATURES, docsHref, pieces, type Feature } from "../lib/features";
+import Icon from "./Icon.astro";
 
 interface Props {
-  form: "whole" | "front";
-  /** The heading level of each section's name. */
+  /** The heading level of each area's name. */
   level: 2 | 3;
 }
-const { form, level } = Astro.props;
+const { level } = Astro.props;
 const H = level === 2 ? "h2" : "h3";
-const sections = FEATURES.map((s) => ({ ...s, lines: form === "front" ? s.lines.filter((l) => l.front) : s.lines }));
 
 /** The words before the last one, and the last one: "Soon" goes with the last, so it never wraps alone. */
 function split(f: Feature): { head: string[]; tail: string[] } {
@@ -33,10 +32,14 @@ function split(f: Feature): { head: string[]; tail: string[] } {
   return { head: [...parts.slice(0, last), (parts[last] ?? "").slice(0, at + 1)], tail: [(parts[last] ?? "").slice(at + 1)] };
 }
 ---
-<div class:list={["fl", `fl-${form}`]}>
-  {sections.map((s, i) => (
-    <section class="fl-s" aria-labelledby={`fl-${form}-${i}`}>
-      <H class="fl-h" id={`fl-${form}-${i}`}>{s.title}</H>
+<div class="fl">
+  {FEATURES.map((s, i) => (
+    <section class="fl-s" aria-labelledby={`fl-${i}`}>
+      <div class="fl-about">
+        <span class="fl-mark"><Icon name={s.icon} size={20} /></span>
+        <H class="fl-h" id={`fl-${i}`}>{s.title}</H>
+        <p class="fl-claim">{pieces(s.claim).map((p, j) => (j % 2 === 1 ? <code>{p}</code> : p))}</p>
+      </div>
       <ul class="fl-lines">
         {s.lines.map((f) => {
           const href = docsHref(f);
@@ -47,17 +50,47 @@ function split(f: Feature): { head: string[]; tail: string[] } {
               {f.soon && <span class="fl-end">{tail[0]}<span class="fl-soon">Soon</span></span>}
             </>
           );
-          return <li class:list={{ soon: f.soon }}>{href !== undefined ? <a href={href}>{words}</a> : <span>{words}</span>}</li>;
+          return (
+            <li class:list={{ soon: f.soon }}>
+              {href !== undefined ? <a href={href}><span>{words}</span><Icon name="arrow-right" size={14} class="fl-go" /></a> : <span><span>{words}</span></span>}
+            </li>
+          );
         })}
       </ul>
     </section>
   ))}
 </div>
 <style>
-  .fl-h { margin: 0; font-family: var(--font-display); font-weight: 600; text-wrap: balance; }
+  .fl-s {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    gap: var(--space-4) clamp(2rem, 5vw, 4.5rem);
+    padding: clamp(2rem, 3.5vw, 3rem) 0;
+    border-top: 1px solid var(--border-default);
+  }
+  .fl-mark { display: inline-flex; margin-bottom: 0.75rem; color: var(--fg-accent); }
+  .fl-h {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: clamp(1.375rem, 1.1rem + 0.8vw, 1.75rem);
+    font-weight: 600;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+  }
+  .fl-claim { margin: 0.625rem 0 0; font-size: 1.0625rem; line-height: 1.55; color: var(--fg-default); text-wrap: pretty; }
+  .fl-claim code { font-size: 0.9em; overflow-wrap: anywhere; }
   .fl-lines { margin: 0; padding: 0; list-style: none; }
-  .fl-lines li { break-inside: avoid; text-wrap: pretty; }
+  .fl-lines li { border-bottom: 1px solid color-mix(in oklab, var(--border-default) 60%, transparent); text-wrap: pretty; }
+  .fl-lines li:last-child { border-bottom: 0; }
+  .fl-lines li > :is(a, span) { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; padding: 0.625rem 0; font-size: 1.0625rem; line-height: 1.45; }
+  .fl-lines a { color: var(--fg-default); text-decoration: none; }
+  .fl-lines a:hover > span, .fl-lines a:focus-visible > span { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
+  .fl-lines a:focus-visible { outline: 2px solid var(--fg-accent); outline-offset: 2px; border-radius: var(--radius-control); }
+  .fl-go { flex: none; color: var(--fg-muted); transform: translateY(0.1em); }
+  .fl-lines a:hover .fl-go { color: var(--fg-default); }
   .fl-lines code { font-size: 0.9em; }
+  .fl-lines .soon > span { color: var(--fg-muted); }
   .fl-end { white-space: nowrap; }
   .fl-soon {
     display: inline-block;
@@ -68,40 +101,11 @@ function split(f: Feature): { head: string[]; tail: string[] } {
     font-size: var(--text-xs);
     line-height: 1.5;
     color: var(--fg-muted);
-    vertical-align: 0.1em;
+    vertical-align: baseline;
   }
-
-  /* The whole list: a section's name on the left and its lines in two columns on the right. */
-  .fl-whole .fl-s { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: var(--space-4) clamp(2rem, 5vw, 4rem); padding: clamp(1.75rem, 3vw, 2.5rem) 0; border-top: 1px solid var(--border-default); }
-  .fl-whole .fl-h { font-size: clamp(1.375rem, 1.1rem + 0.9vw, 1.75rem); line-height: 1.15; letter-spacing: -0.02em; }
-  .fl-whole .fl-lines { columns: 2; column-gap: clamp(1.5rem, 3vw, 2.5rem); }
-  .fl-whole .fl-lines li { padding: 0.3125rem 0; line-height: 1.45; }
-  .fl a {
-    color: inherit;
-    text-decoration: underline;
-    text-decoration-thickness: 1px;
-    text-decoration-color: color-mix(in oklab, currentColor 30%, transparent);
-    text-underline-offset: 0.25em;
-  }
-  .fl a:hover { text-decoration-color: currentColor; }
-  .fl-whole .fl-lines li { color: var(--fg-default); }
-  .fl-whole .soon > span { color: var(--fg-muted); }
   @media (max-width: 47.99rem) {
-    .fl-whole .fl-s { grid-template-columns: minmax(0, 1fr); }
-    .fl-whole .fl-lines { columns: 1; }
+    .fl-s { grid-template-columns: minmax(0, 1fr); }
     /* A line is a link: a finger's height each. */
-    .fl-whole .fl-lines li { padding: 0.5rem 0; }
-  }
-
-  /* The front page's: three across on a desk, two lines under each. */
-  .fl-front { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(2rem, 3vw, 2.5rem) clamp(2rem, 4vw, 3.5rem); }
-  .fl-front .fl-s { padding-top: 1.25rem; border-top: 1px solid var(--border-default); }
-  .fl-front .fl-h { font-size: 1.25rem; line-height: 1.2; letter-spacing: -0.015em; }
-  .fl-front .fl-lines { margin-top: 0.625rem; }
-  .fl-front .fl-lines li { padding: 0.25rem 0; line-height: 1.45; color: var(--fg-muted); }
-  @media (max-width: 63.99rem) { .fl-front { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  @media (max-width: 39.99rem) {
-    .fl-front { grid-template-columns: minmax(0, 1fr); }
-    .fl-front .fl-lines li { padding: 0.4375rem 0; }
+    .fl-lines li > :is(a, span) { padding: 0.75rem 0; }
   }
 </style>

@@ -41,8 +41,13 @@ import {
   type ReceiveStart,
   type ReceiveStarted,
   type Report,
+  type StreamLine,
 } from "./git.ts";
-import type { ReceiveAnswer, TipPaths } from "@githost/engine/contract";
+import type {
+  ConcatRequest,
+  ReceiveAnswer,
+  TipPaths,
+} from "@githost/engine/contract";
 import { CHANGED_MAX } from "../watches/watches.ts";
 import type * as Refs from "../refs/refs.ts";
 import { sessionError, validateSession } from "../provenance/session.ts";
@@ -52,6 +57,8 @@ import type * as PushHooks from "../pushhooks/pushhooks.ts";
 import * as PushHooksJudge from "../pushhooks/pushhooks-judge.ts";
 import { SKIP_OPTION } from "../pushhooks/pushhooks.ts";
 import { RECEIVE_HEADER } from "./git-receive.ts";
+import { answer } from "./git-answer.ts";
+import { Lines, LINES } from "./git-lines.ts";
 import {
   parseFetchHead,
   parseReceiveHead,
@@ -119,7 +126,11 @@ async function postRefs(routing: Routing<Env>): Promise<Response> {
 
 /**
  * `POST /git/fetch`: the repository's RepoDomain plans it and grants the engine; this carries it
- * out, the head lines then the pack, piped. A refusal is the answer's one line.
+ * out, the head lines then the pack, piped. A refusal is the answer's one line. RepoDomain answers
+ * in lines (git-lines.ts): a full clone waiting for its cover gets its negotiation at once, then
+ * progress, relayed as they come, then the plan that streams the cover. A pack from stored packs
+ * carries its length, which git counts what it relays against. Three calls however long the wait:
+ * the name's lookup, RepoDomain, and the engine's concat or upload-pack.
  */
 async function postFetch(
   routing: Routing<Env>,
@@ -138,19 +149,33 @@ async function postFetch(
       headers: {
         Authorization: request.headers.get("Authorization") ?? "",
         "Content-Type": "application/json",
+        Accept: LINES,
       },
       body: JSON.stringify(head),
     },
   );
   if (!planned.ok) throw await fromHttpErrorResponse(planned);
-  const plan = await planned.json<FetchPlan>();
-  if ("refused" in plan || "error" in plan) return answer([line(plan)]);
+  const lines =
+    planned.body !== null &&
+    planned.headers.get("Content-Type")?.startsWith(LINES) === true
+      ? new Lines(planned.body)
+      : null;
+  const first =
+    lines === null ? await planned.json<FetchPlan>() : await lines.next();
   const service = { EngineService: env.EngineService };
+  if (lines !== null && isWait(first))
+    return answer([
+      line({ stream: first.wait.stream }),
+      waited(lines, (c) => engine.service.concat(service, c)),
+    ]);
+  if (!isPlan(first)) throw new Error("repo's fetch answer has no plan");
+  const plan = first;
+  if ("refused" in plan || "error" in plan) return answer([line(plan)]);
   if ("stream" in plan) {
     const negotiated = line({ stream: plan.stream });
     if (plan.concat === null) return answer([negotiated]);
     const pack = await engine.service.concat(service, plan.concat);
-    return answer([negotiated, line({ pack: true }), pack]);
+    return answer([negotiated, packLine(plan.bytes), pack]);
   }
   // The keys the engine says it forgot stay on the forget list until a write's transaction drops
   // them (a fetch records nothing): the next grant names them again, which the engine takes as done.
@@ -175,6 +200,76 @@ async function postFetch(
     line({ pack: true }),
     built.pack,
   ]);
+}
+
+/** The line before a pack's bytes: with its length when repo gave it. */
+function packLine(bytes: number | undefined): Uint8Array {
+  return line(bytes === undefined ? { pack: true } : { pack: true, bytes });
+}
+
+/** RepoDomain's first line when a full clone waits for its cover: the negotiation, sent now. */
+type WaitLine = { wait: { stream: StreamLine["stream"] } };
+
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null;
+
+function isWait(v: unknown): v is WaitLine {
+  return isObject(v) && isObject(v.wait) && isObject(v.wait.stream);
+}
+
+/** A plan, by its one discriminating key: RepoDomain's own answer, checked no further. */
+function isPlan(v: unknown): v is FetchPlan {
+  return (
+    isObject(v) &&
+    ("refused" in v || "error" in v || "stream" in v || "engine" in v)
+  );
+}
+
+/**
+ * After a wait's negotiation: the progress lines as they come, then the cover's pack with its
+ * length, or the error. A plan after a wait always streams (never the engine's, never another
+ * negotiation); anything else is said as an error. A failure mid-pack aborts the answer, which git
+ * tells the client on band 3.
+ */
+function waited(
+  lines: Lines,
+  concat: (c: ConcatRequest) => Promise<ReadableStream<Uint8Array>>,
+): ReadableStream<Uint8Array> {
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  // Held until the pack is piped: a failure before then aborts through it (the writable itself
+  // can't be aborted while locked), so git's answer ends in an error, never stays open.
+  let writer: WritableStreamDefaultWriter<Uint8Array> | null =
+    writable.getWriter();
+  const relay = async (w: WritableStreamDefaultWriter<Uint8Array>) => {
+    for (;;) {
+      const next = await lines.next();
+      if (next === null)
+        throw new Error("repo's fetch answer ended while the clone waited");
+      if (isObject(next) && typeof next.progress === "string") {
+        await w.write(line({ progress: next.progress }));
+        continue;
+      }
+      if (isPlan(next) && "error" in next) {
+        await w.write(line({ error: next.error }));
+        await w.close();
+        return;
+      }
+      if (!isPlan(next) || !("stream" in next) || next.concat === null)
+        throw new Error("repo's fetch answer after the wait isn't a pack");
+      const pack = await concat(next.concat);
+      await w.write(packLine(next.bytes));
+      w.releaseLock();
+      writer = null;
+      // pipeTo aborts the writable itself when the pack fails.
+      await pack.pipeTo(writable);
+      return;
+    }
+  };
+  relay(writer).catch(async (error: unknown) => {
+    await lines.cancel(error).catch(() => undefined);
+    await writer?.abort(error).catch(() => undefined);
+  });
+  return readable;
 }
 
 /**
@@ -499,32 +594,6 @@ function line(l: FetchLine | ReceiveLine): Uint8Array {
 }
 
 /**
- * An NDJSON answer and the bytes after it, in order: each stream is piped natively. A stream that
- * fails mid-way fails the answer, which git sees end short (as the client does).
- */
-function answer(
-  parts: readonly (Uint8Array | ReadableStream<Uint8Array>)[],
-): Response {
-  const { readable, writable } = new IdentityTransformStream();
-  const piped = async (): Promise<void> => {
-    for (const part of parts) {
-      if (part instanceof Uint8Array) {
-        const writer = writable.getWriter();
-        await writer.write(part);
-        writer.releaseLock();
-      } else await part.pipeTo(writable, { preventClose: true });
-    }
-    await writable.close();
-  };
-  piped().catch(async (error: unknown) => {
-    await writable.abort(error).catch(() => undefined);
-  });
-  return new Response(readable, {
-    headers: { "Content-Type": "application/x-ndjson" },
-  });
-}
-
-/**
  * git's service claim, for a push or a fetch, checked before the name is looked up: anything else
  * is refused (an HttpError: only git calls these routes). True when it acts for no one.
  */
@@ -576,4 +645,12 @@ async function readJson(request: Request): Promise<unknown> {
   }
 }
 
-export { watched, STALLED, routeGitService, changedOf, judgePush, outcomeOf };
+export {
+  watched,
+  STALLED,
+  routeGitService,
+  changedOf,
+  judgePush,
+  outcomeOf,
+  waited,
+};

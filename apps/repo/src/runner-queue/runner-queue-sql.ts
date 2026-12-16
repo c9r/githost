@@ -4,6 +4,8 @@ import migration0001 from "../../migrations/runner-queue/runner/0001-runner.sql"
 import migration0002 from "../../migrations/runner-queue/runner/0002-agent.sql";
 import migration0003 from "../../migrations/runner-queue/runner/0003-budgets.sql";
 import migration0004 from "../../migrations/runner-queue/runner/0004-size.sql";
+import migration0005 from "../../migrations/runner-queue/runner/0005-image.sql";
+import type { AgentImage } from "@githost/lib/agent-image";
 import type { AgentSize } from "@githost/lib/agent-size";
 import type { Migration } from "@githost/lib/migrate";
 import type * as RunnerQueue from "./runner-queue.ts";
@@ -13,6 +15,7 @@ const runnerMigrations: readonly Migration[] = [
   { aspect: "runner-queue", version: 2, name: "agent", sql: migration0002 },
   { aspect: "runner-queue", version: 3, name: "budgets", sql: migration0003 },
   { aspect: "runner-queue", version: 4, name: "size", sql: migration0004 },
+  { aspect: "runner-queue", version: 5, name: "image", sql: migration0005 },
 ];
 
 type RunnerRow = {
@@ -29,12 +32,13 @@ type RunnerRow = {
   readonly diskFree: number | null;
   readonly budgets: number | null;
   readonly size: AgentSize | null;
+  readonly image: AgentImage | null;
 };
 
 const COLUMNS =
   "runner_id AS runnerId, owner_id AS ownerId, owner_type AS ownerType, name, kind, capacity, " +
   "agent_id AS agentId, " +
-  "created_at AS createdAt, revoked_at AS revokedAt, seen_at AS seenAt, disk_free AS diskFree, budgets, size";
+  "created_at AS createdAt, revoked_at AS revokedAt, seen_at AS seenAt, disk_free AS diskFree, budgets, size, image";
 
 const valOf = (row: RunnerRow | undefined): RunnerQueue.Val | undefined =>
   row === undefined
@@ -55,13 +59,14 @@ function insertRunner(
   def: RunnerQueue.Def & {
     readonly agentId?: number | undefined;
     readonly size?: AgentSize | undefined;
+    readonly image?: AgentImage | undefined;
   },
   now: number,
 ): RunnerQueue.Val | undefined {
   const rows = sql
     .exec<RunnerRow>(
-      "INSERT INTO runner (k, runner_id, owner_id, owner_type, name, kind, capacity, agent_id, size, created_at) " +
-        "VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (k) DO NOTHING RETURNING " +
+      "INSERT INTO runner (k, runner_id, owner_id, owner_type, name, kind, capacity, agent_id, size, image, created_at) " +
+        "VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (k) DO NOTHING RETURNING " +
         COLUMNS,
       def.runnerId,
       def.ownerId,
@@ -71,6 +76,7 @@ function insertRunner(
       def.capacity,
       def.agentId ?? null,
       def.size ?? null,
+      def.image ?? null,
       now,
     )
     .toArray();
@@ -110,6 +116,11 @@ function setSize(sql: SqlStorage, size: AgentSize): void {
   sql.exec("UPDATE runner SET size = ? WHERE k = 1", size);
 }
 
+/** A container's image from its next start on, as a start chose it. */
+function setImage(sql: SqlStorage, image: AgentImage): void {
+  sql.exec("UPDATE runner SET image = ? WHERE k = 1", image);
+}
+
 /** The runner reported in: when, its free disk, and whether it can keep a budget. */
 function seen(
   sql: SqlStorage,
@@ -137,4 +148,5 @@ export {
   selectRunner as select,
   setCapacity,
   setSize,
+  setImage,
 };

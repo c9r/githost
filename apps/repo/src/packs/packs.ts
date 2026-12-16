@@ -135,7 +135,11 @@ export type FetchLine =
   /** The engine's own protocol lines follow: `bytes` of them, then `{pack}` or the end. */
   | { engine: { bytes: number; sideband: 0 | 1 | 2 } }
   | { progress: string }
-  | { pack: true };
+  /**
+   * The pack follows. `bytes`, when repo knows it (a concat of stored packs), is its whole length:
+   * git counts what it relays, and a stream that ends short of it is cut short, never a clean end.
+   */
+  | { pack: true; bytes?: number | undefined };
 
 // --- RepoService POST /git/receive ---
 

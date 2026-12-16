@@ -7,6 +7,8 @@ import { dirtyInputs, root } from "./images.ts";
 export interface ImageBuild {
   /** Relative to the repository root, which is the build's context. */
   dockerfile: string;
+  /** The stage to build; absent, the last. */
+  target?: string | undefined;
   /** `<registry>/<account>/<repository>:<tag>`. */
   name: string;
   registry: string;
@@ -68,6 +70,7 @@ export function buildAndPush(b: ImageBuild): string | null {
     "--provenance=false",
     "-f",
     b.dockerfile,
+    ...(b.target === undefined ? [] : ["--target", b.target]),
     "-t",
     b.name,
     ".",

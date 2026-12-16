@@ -176,7 +176,7 @@ async function copyPages(
     ...queries.map((query) => ({ query, visible: false })),
   ];
   for (const { query, visible } of passes) {
-    let after: number | undefined = Number.MIN_SAFE_INTEGER;
+    let after: number | undefined = 0;
     while (after !== undefined) {
       after = PacksSql.copyRootsPage(sql, query, after, COPY_PAGE, visible);
       if (after !== undefined) await scheduler.wait(0);
@@ -446,6 +446,9 @@ async function reclaim(context: Repo.Context): Promise<void> {
   }
   // Before the copy: a running rewrite's swap reads the roots it was started with.
   if (PacksSql.selectJobRunning(sql)) return;
+  // Before the copy too: a pack listed after this may hold what the copy's roots miss, so a scan's
+  // set vouches only for packs up to here (selectReadable).
+  const seq = PacksSql.selectMaxSeq(sql);
   const copied =
     context.entity.state === "live" ? await copyRoots(context) : null;
   const asked = copied?.asked ?? null;
@@ -498,9 +501,29 @@ async function reclaim(context: Repo.Context): Promise<void> {
     // rest reach.
     const hidden = packs.filter((p) => p.hidden).map((p) => p.key);
     const split = { visible, hidden };
+    // A scan's reachable set (readable.rs), garbage unless its swap puts it in force.
+    const reach =
+      pick === undefined
+        ? {
+            key: `${storageKey(context.entity.repoId)}/${String(now)}-${crypto.randomUUID()}.reach`,
+            seq,
+          }
+        : null;
+    if (reach !== null)
+      PacksSql.insertGarbage(
+        sql,
+        reach.key,
+        "a scan's reachable set",
+        now + JOB_DEADLINE_MS,
+      );
     const job: Job =
       pick === undefined
-        ? { kind: "scan", rootsKey, ...split }
+        ? {
+            kind: "scan",
+            rootsKey,
+            ...split,
+            ...(reach === null ? {} : { reach: reach.key }),
+          }
         : {
             kind: "rewrite",
             pack: pick,
@@ -517,6 +540,7 @@ async function reclaim(context: Repo.Context): Promise<void> {
       outputKey: job.kind === "rewrite" ? job.key : null,
       startedAt: now,
       deadline: now + JOB_DEADLINE_MS,
+      reach,
     };
     PacksSql.insertJob(sql, def);
     // This scan answers what was asked before its roots were copied, and nothing asked since.
@@ -619,9 +643,31 @@ function swapScan(
   else if (clear && PacksSql.selectWork(sql, MARKED) !== undefined)
     PacksSql.setWorkCursor(sql, MARKED, MARKS_SCANNED);
   PacksSql.setScannedAt(sql, now);
+  adoptReach(sql, job, value.reach, now);
   if (askedOf(sql) === job.jobId) PacksSql.setWorkCursor(sql, ASKED, SCANNED);
   PacksSql.endJob(sql, job.jobId, "swapped", null);
   next(sql, repoId, now);
+}
+
+/**
+ * A scan's reachable set, in force from its swap: what a read by id is checked against from then
+ * on (selectReadable), the one it replaces garbage. Only one the job asked for, and never one older
+ * than the set in force. An engine from before it stores none, and the set in force stays.
+ */
+function adoptReach(
+  sql: SqlStorage,
+  job: PacksSql.JobVal,
+  reported: string | undefined,
+  now: number,
+): void {
+  const reach = job.reach;
+  if (reach === null || reach === undefined || reported !== reach.key) return;
+  const current = PacksSql.selectReach(sql);
+  if (current !== undefined && current.seq > reach.seq) return;
+  PacksSql.deleteGarbage(sql, [reach.key]);
+  if (current !== undefined && current.key !== reach.key)
+    PacksSql.insertGarbage(sql, current.key, "a reachable set replaced", now);
+  PacksSql.setReach(sql, reach, now);
 }
 
 /**

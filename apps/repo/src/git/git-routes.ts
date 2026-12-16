@@ -26,6 +26,7 @@ import { allows, subjectOf } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import * as CoverOps from "../packs/cover-ops.ts";
+import { LINES } from "./git-lines.ts";
 import {
   type FetchPlan,
   type FetchWait,
@@ -142,7 +143,6 @@ async function fetchPlan(
  * `{wait: {stream}}` at once, whose negotiation and packfile section git can send now; then a
  * `{progress}` line at once and every PROGRESS_MS after; then the plan, whose stream is the wait's, or `{error}`.
  */
-const LINES = "application/x-githost-lines";
 
 /** How often a waiting clone is told it still waits. */
 const PROGRESS_MS = 5_000;
