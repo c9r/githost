@@ -34,7 +34,14 @@ const LETS_GO: readonly string[] = [
 
 /** One of LETS_GO's holders, as the page names it. */
 type Holder =
-  | { readonly kind: "kept"; readonly seq: number; readonly ref: string; readonly oid: string }
+  | {
+      readonly kind: "kept";
+      readonly seq: number;
+      readonly ref: string;
+      readonly oid: string;
+      /** When the ref moved off it. */
+      readonly at: number;
+    }
   | { readonly kind: "pull"; readonly number: number; readonly oid: string }
   | { readonly kind: "made"; readonly object: string; readonly oid: string };
 
@@ -59,5 +66,24 @@ function named(sql: SqlStorage, oids: readonly string[]): Holder[] {
   ];
 }
 
+/**
+ * Which of the roots `oids` (a `reaches` answer's `holding`, at most 500) something in the way is
+ * at: a branch pushed since the look, a pull reopened. One scan of each of IN_THE_WAY's tables.
+ */
+function inTheWay(sql: SqlStorage, oids: readonly string[]): string[] {
+  if (oids.length === 0) return [];
+  const json = JSON.stringify(oids);
+  const found = new Set<string>();
+  for (const query of IN_THE_WAY)
+    for (const { oid } of sql
+      .exec<{ oid: string }>(
+        `SELECT DISTINCT oid FROM (${query}) WHERE oid IN (SELECT value FROM json_each(?))`,
+        json,
+      )
+      .toArray())
+      found.add(oid);
+  return oids.filter((oid) => found.has(oid));
+}
+
 export type { Holder };
-export { IN_THE_WAY, LETS_GO, named };
+export { IN_THE_WAY, LETS_GO, inTheWay, named };

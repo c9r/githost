@@ -7,8 +7,13 @@
 --   shown: something is in the way, or the look couldn't tell; nothing changed, and it ends here;
 --   counting: nothing is in the way, and what confirming lets go of is being counted;
 --   ready: counted, waiting for an administrator to confirm;
+--   confirmed: an administrator agreed to let go of everything that holds it but is in no one's
+--     way (`confirmed_by_*`), and rounds of a look at everything that stays let go of each holder
+--     named (`rounds`, `let_go`) until nothing does;
+--   stopped: a round found something in the way after all (a branch pushed since, a pull reopened);
+--   removing: released, waiting for reclaim to drop it;
 --   refused: not a commit stored here; failed: a step couldn't run.
--- (confirmed, stopped, removing and gone come with confirming.)
+-- (gone comes with the check at the end.)
 CREATE TABLE commit_removals (
   id INTEGER PRIMARY KEY,
   commit_oid TEXT,
@@ -32,6 +37,11 @@ CREATE TABLE commit_removals (
   job_id TEXT,
   look_job_id TEXT,
   count_job_id TEXT,
+  confirmed_by_id INTEGER,
+  confirmed_by_owner_id INTEGER,
+  confirmed_at INTEGER,
+  rounds INTEGER NOT NULL DEFAULT 0,
+  let_go INTEGER NOT NULL DEFAULT 0,
   error TEXT
 );
 -- At most one removal is under way at a time: its steps take the repository's one pack job.

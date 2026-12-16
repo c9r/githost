@@ -354,7 +354,7 @@ describe("removing a commit for good: the count", () => {
         count,
         // oid(5) held when counted and gone since: it names nothing.
         letsGo: [
-          { kind: "kept", seq: 1, ref: "refs/heads/old", oid: oid(2) },
+          { kind: "kept", seq: 1, ref: "refs/heads/old", oid: oid(2), at: 1 },
           { kind: "pull", number: 1, oid: oid(3) },
           { kind: "made", object: "commit", oid: oid(4) },
         ],
@@ -404,6 +404,185 @@ describe("removing a commit for good: the count", () => {
         error:
           "the commit was gone by the count: No commit with that id is stored in this repository",
       });
+    });
+  });
+});
+
+describe("removing a commit for good: confirming", () => {
+  const ADMIN2: Repo.Actor = { accountId: 12, ownerId: null };
+
+  /** A removal of `commit` taken to ready, with the count `holding`. → its id. */
+  async function ready(
+    repoId: number,
+    started: JobRequest[],
+    commit: string,
+    holding: string[],
+  ): Promise<number> {
+    const id = await ask(repoId, commit);
+    await look(repoId, id);
+    await answer(repoId, started.at(-1), {
+      ok: true,
+      kind: "reaches",
+      value: holds(commit, []),
+    });
+    await look(repoId, id);
+    await answer(repoId, started.at(-1), {
+      ok: true,
+      kind: "reaches",
+      value: holds(commit, holding),
+    });
+    return id;
+  }
+
+  it("lets go of what holds it, round by round, and then removes it with the kept tips", async () => {
+    const started: JobRequest[] = [];
+    await repository(9406, started);
+    await inRepo(9406, (c) => {
+      c.sql.exec(
+        "INSERT INTO made_objects (oid, kind, at, objects, bytes) VALUES (?, 'commit', 1, 1, 100)",
+        oid(4),
+      );
+      c.sql.exec(
+        "INSERT INTO review_comments (comment_id, number, author_id, author_relation, body, path, side, commit_oid, original_commit_oid, original_line, diff_hunk, created_at) VALUES (1, 1, 11, 'OWNER', 'look', 'a.txt', 'RIGHT', ?, ?, 1, '@@ -1 +1 @@\n+secret', 1)",
+        oid(3),
+        oid(3),
+      );
+      c.sql.exec(
+        "INSERT INTO pending_reviews (review_id, number, author_id, commit_oid, created_at, updated_at) VALUES (5, 1, 11, ?, 1, 1)",
+        oid(3),
+      );
+      c.sql.exec(
+        "INSERT INTO pending_comments (comment_id, review_id, body, path, line, side, commit_oid, diff_hunk, created_at, updated_at) VALUES (1, 5, 'hm', 'a.txt', 1, 'RIGHT', ?, '+secret', 1, 1)",
+        oid(3),
+      );
+      c.sql.exec(
+        "INSERT INTO pulls_versions (thing_id, version, prior, bytes, actor, reason, at, kept_until) VALUES ('pending/6', 1, ?, 40, 11, 'discard', 1, ?)",
+        JSON.stringify({ number: 1, comments: [{ diffHunk: "+secret" }] }),
+        Date.now() + 86_400_000,
+      );
+    });
+    const commit = oid(9);
+    const id = await ready(9406, started, commit, [oid(2), oid(3), oid(4)]);
+    await inRepo(9406, (c) => {
+      expect(() => RemovalOps.confirm(c, 999, ADMIN2, Date.now())).toThrow(
+        /No such removal/,
+      );
+      expect(RemovalOps.confirm(c, id, ADMIN2, Date.now())).toEqual({
+        id,
+        state: "confirmed",
+        commit,
+        confirmedBy: ADMIN2,
+        rounds: 0,
+        letGo: 0,
+      });
+      expect(unqueue(c), "the first round is sent").toBe(1);
+      expect(() => RemovalOps.confirm(c, id, ADMIN2, Date.now())).toThrow(
+        /confirmed, not ready/,
+      );
+    });
+
+    await look(9406, id);
+    const first = started.at(-1);
+    if (first?.job.kind !== "reaches") throw new Error("no round started");
+    expect(first.job.files).toBe(false);
+    // Everything that stays: the branch too, which the count left out.
+    expect(stored.get(first.job.rootsKey)).toEqual(
+      expect.arrayContaining([oid(1), oid(2), oid(3), oid(4)]),
+    );
+    expect(
+      await answer(9406, first, {
+        ok: true,
+        kind: "reaches",
+        value: holds(commit, [oid(2), oid(3), oid(4)]),
+      }),
+      "the next round is sent",
+    ).toBe(1);
+    await inRepo(9406, (c) => {
+      expect(RemovalOps.state(c.sql, id)).toMatchObject({
+        state: "confirmed",
+        rounds: 1,
+        letGo: 3,
+      });
+      const one = (q: string): unknown[] => c.sql.exec(q).toArray();
+      expect(one("SELECT seq FROM kept_tips")).toEqual([]);
+      expect(
+        PacksSql.isRoot(c.sql, ReclaimOps.ROOT_QUERIES, commit),
+        "the commit a root, held for the removal",
+      ).toBe(true);
+      expect(
+        one("SELECT ref, tips, account_id FROM kept_removals"),
+        "recorded as an administrator's removal of the tip",
+      ).toEqual([{ ref: "refs/heads/old", tips: 1, account_id: 12 }]);
+      expect(one("SELECT oid FROM made_objects")).toEqual([]);
+      expect(
+        one("SELECT let_go_at IS NOT NULL AS gone FROM pulls WHERE number = 1"),
+      ).toEqual([{ gone: 1 }]);
+      expect(one("SELECT diff_hunk FROM review_comments")).toEqual([
+        { diff_hunk: "" },
+      ]);
+      expect(one("SELECT diff_hunk FROM pending_comments")).toEqual([
+        { diff_hunk: "" },
+      ]);
+      expect(one("SELECT thing_id FROM pulls_versions")).toEqual([]);
+    });
+
+    await look(9406, id);
+    const second = started.at(-1);
+    if (second?.job.kind !== "reaches" || second === first)
+      throw new Error("no second round");
+    const roots = stored.get(second.job.rootsKey) ?? [];
+    expect(roots).toContain(oid(1));
+    for (const gone of [oid(2), oid(3), oid(4)])
+      expect(roots, "what was let go of is no root").not.toContain(gone);
+    await answer(9406, second, {
+      ok: true,
+      kind: "reaches",
+      value: holds(commit, []),
+    });
+    await inRepo(9406, (c) => {
+      expect(RemovalOps.state(c.sql, id)).toEqual({
+        id,
+        state: "removing",
+        commit,
+        letGo: 3,
+      });
+      expect(
+        PacksSql.isRoot(c.sql, ReclaimOps.ROOT_QUERIES, commit),
+        "no root any more",
+      ).toBe(false);
+    });
+  });
+
+  it("stops at what's in the way since the look, keeping what it let go of", async () => {
+    const started: JobRequest[] = [];
+    await repository(9407, started);
+    const commit = oid(9);
+    const id = await ready(9407, started, commit, [oid(2)]);
+    await inRepo(9407, (c) => {
+      RemovalOps.confirm(c, id, ADMIN2, Date.now());
+      unqueue(c);
+    });
+    await look(9407, id);
+    // The branch at oid(1) now reaches it: pushed since the look.
+    await answer(9407, started.at(-1), {
+      ok: true,
+      kind: "reaches",
+      value: holds(commit, [oid(2), oid(1)]),
+    });
+    await inRepo(9407, (c) => {
+      const now = RemovalOps.state(c.sql, id);
+      expect(now).toMatchObject({ state: "stopped", letGo: 0 });
+      if (now?.state !== "stopped") throw new Error("not stopped");
+      expect(now.reason).toContain(oid(1));
+      expect(now.reason).not.toContain(oid(2));
+      expect(
+        c.sql.exec("SELECT seq FROM kept_tips").toArray(),
+        "nothing is let go of in a round that stops",
+      ).toEqual([{ seq: 1 }]);
+      // Stopped is over: another can be asked.
+      expect(RemovalOps.ask(c, oid(8), ADMIN, Date.now()).state).toBe(
+        "looking",
+      );
     });
   });
 });

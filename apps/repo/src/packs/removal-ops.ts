@@ -8,10 +8,18 @@
 //    removal ends there, nothing changed; the administrator clears what's named and asks again.
 // 3. The count, once nothing is in the way: the roots a removal may let go of (holders.ts
 //    LETS_GO), without files. → ready, with what confirming lets go of, named by kind.
+// 4. confirm: an administrator agrees to the rule (let go of every kept tip, closed or merged pull
+//    and made object that holds it), not to a list. Then rounds, each a look at everything that
+//    stays (reclaim's STAYING_QUERIES): what a round names is let go of, unless it's in the way
+//    after all (a branch pushed since, a pull reopened), which stops the removal. The commit stays a
+//    root for reclaim meanwhile (PacksSql.REMOVAL_ROOTS). Once no round names anything, nothing but
+//    the removal holds it.
+//    counted. Then it's released: a root no more, and reclaim, asked for, drops it (removing).
+// 6. The check at the end, once that reclaim has settled: a `reaches` job with no roots. Reclaim rewrites any pack
 // Each start is 2 calls, as reclaim's and the check's. A pack job under way when one comes: its end
 // sends it again (afterJob).
 //
-// Nothing is let go yet: confirming, the rounds and the check at the end come next.
+// The check at the end (gone) comes next.
 import type { HoldsResult, Job } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
@@ -19,6 +27,10 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { grantFor, storageKey } from "../git/git-fetch.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as ObjectsSql from "../objects/objects-sql.ts";
+import * as PullsSql from "../pulls/pulls-sql.ts";
+import * as RefsSql from "../refs/refs-sql.ts";
+import * as StoredSql from "../stored/stored-sql.ts";
 import * as Holders from "./holders.ts";
 import { JOB_DEADLINE_MS, type SwapMessage } from "./jobs.ts";
 import * as JobsOps from "./jobs-ops.ts";
@@ -32,6 +44,12 @@ interface PacksRemovalMessage {
   readonly type: "packs/removal";
   readonly id: number;
 }
+
+/**
+ * The most rounds after confirming: each lets go of up to 500 holders (a `reaches` answer's named
+ * list), so more means something comes back as fast as it's let go of, and a person should look.
+ */
+const MAX_ROUNDS = 20;
 
 /** A commit's id as a removal takes it: 40 lowercase hex digits, as git names it. */
 const COMMIT = /^[0-9a-f]{40}$/;
@@ -67,6 +85,29 @@ type RemovalState =
       readonly look: HoldsResult;
       readonly count: HoldsResult;
       readonly letsGo: readonly Holders.Holder[];
+    }
+  /** Confirmed: rounds are letting go of what holds it. */
+  | {
+      readonly id: number;
+      readonly state: "confirmed";
+      readonly commit: string;
+      readonly confirmedBy: Repo.Actor | null;
+      readonly rounds: number;
+      readonly letGo: number;
+    }
+  /** A round found something in the way after all; what it let go of before stays let go. */
+  | {
+      readonly id: number;
+      readonly state: "stopped";
+      readonly commit: string;
+      readonly reason: string;
+      readonly letGo: number;
+    }
+  | {
+      readonly id: number;
+      readonly state: "removing";
+      readonly commit: string;
+      readonly letGo: number;
     };
 
 /**
@@ -123,11 +164,75 @@ function afterJob(sql: SqlStorage, now: number): void {
     send(sql, waiting.id, now);
 }
 
-/** What each step asks the engine about: its roots, and whether to look for copies of the files. */
-const STEPS = {
-  looking: { step: "look", queries: Holders.IN_THE_WAY, files: true },
-  counting: { step: "count", queries: Holders.LETS_GO, files: false },
-} as const;
+/**
+ * What each step asks the engine about: its roots, and whether to look for copies of the files.
+ * Read when a step starts, not at load: reclaim-ops imports this module, so its lists may not be
+ * there yet when this one loads, and copyRoots would take every root in their place.
+ */
+function stepOf(state: "looking" | "counting" | "confirmed"): {
+  readonly step: "look" | "count" | "round";
+  readonly queries: readonly string[];
+  readonly files: boolean;
+} {
+  switch (state) {
+    case "looking":
+      return { step: "look", queries: Holders.IN_THE_WAY, files: true };
+    case "counting":
+      return { step: "count", queries: Holders.LETS_GO, files: false };
+    case "confirmed":
+      return {
+        step: "round",
+        queries: ReclaimOps.STAYING_QUERIES,
+        files: false,
+      };
+  }
+}
+
+/**
+ * An administrator, `by`, confirms the ready removal `id`: rounds start letting go of what holds
+ * it. 404 for no such removal; 409 for one that isn't ready, while another is under way, or while
+ * the repository is being deleted. One transaction, no call.
+ */
+function confirm(
+  context: Repo.Context,
+  id: number,
+  by: Repo.Actor,
+  now: number,
+): RemovalState {
+  const { sql } = context;
+  return context.storage.transactionSync(() => {
+    const removal = PacksSql.selectRemoval(sql, id);
+    if (removal === undefined)
+      throw new HttpError({
+        status: 404,
+        type: "not-found",
+        message: "No such removal",
+      });
+    if (removal.state !== "ready")
+      throw new HttpError({
+        status: 409,
+        type: "conflict",
+        message: `This removal is ${removal.state}, not ready to confirm`,
+      });
+    if (context.entity.state !== "live")
+      throw new HttpError({
+        status: 409,
+        type: "conflict",
+        message: "The repository is being deleted",
+      });
+    if (PacksSql.selectRemovalUnderWay(sql) !== undefined)
+      throw new HttpError({
+        status: 409,
+        type: "conflict",
+        message: "Another removal is under way: try again once it has ended",
+      });
+    PacksSql.confirmRemoval(sql, id, by, now);
+    send(sql, id, now);
+    const confirmed = state(sql, id);
+    if (confirmed === undefined) throw new Error("removal gone");
+    return confirmed;
+  });
+}
 
 /**
  * packs/removal: the step the removal is at, recorded as the repository's pack job, its roots
@@ -143,7 +248,11 @@ async function look(
   const reserved = context.storage.transactionSync(() => {
     const removal = PacksSql.selectRemoval(sql, message.id);
     if (removal === undefined || removal.jobId !== null) return undefined;
-    if (removal.state !== "looking" && removal.state !== "counting")
+    if (
+      removal.state !== "looking" &&
+      removal.state !== "counting" &&
+      removal.state !== "confirmed"
+    )
       return undefined;
     if (removal.commit === null) return undefined;
     if (context.entity.state !== "live") {
@@ -165,7 +274,7 @@ async function look(
       startedAt: now,
       deadline: now + JOB_DEADLINE_MS,
     };
-    const step = STEPS[removal.state];
+    const step = stepOf(removal.state);
     PacksSql.insertJob(sql, def);
     PacksSql.setRemovalJob(sql, removal.id, step.step, def.jobId);
     QueueSql.enqueue<SwapMessage>(
@@ -333,6 +442,33 @@ function state(sql: SqlStorage, id: number): RemovalState | undefined {
         letsGo: Holders.named(sql, count.value.holding),
       };
     }
+    case "confirmed":
+      if (removal.commit === null) return failed("no commit");
+      return {
+        id,
+        state: "confirmed",
+        commit: removal.commit,
+        confirmedBy: removal.confirmedBy,
+        rounds: removal.rounds,
+        letGo: removal.letGo,
+      };
+    case "stopped":
+      if (removal.commit === null) return failed("no commit");
+      return {
+        id,
+        state: "stopped",
+        commit: removal.commit,
+        reason: removal.error ?? "stopped",
+        letGo: removal.letGo,
+      };
+    case "removing":
+      if (removal.commit === null) return failed("no commit");
+      return {
+        id,
+        state: "removing",
+        commit: removal.commit,
+        letGo: removal.letGo,
+      };
     default:
       return failed(`${removal.state}: not served yet`);
   }
@@ -349,16 +485,20 @@ function swapped(sql: SqlStorage, jobId: string, now: number): void {
   const answer = answerOf(sql, jobId);
   if (answer === undefined) return;
   if (!answer.ok) {
-    // A commit the look found stored that the count doesn't: gone meanwhile, by another way.
+    // A commit the look found stored that a later step doesn't: gone meanwhile, by another way.
     const refused = answer.state === "refused" && removal.state === "looking";
     PacksSql.setRemovalState(
       sql,
       removal.id,
       refused ? "refused" : "failed",
-      removal.state === "counting" && answer.state === "refused"
-        ? "the commit was gone by the count: " + answer.reason
+      removal.state !== "looking" && answer.state === "refused"
+        ? `the commit was gone by the ${removal.state === "counting" ? "count" : "round"}: ${answer.reason}`
         : answer.reason,
     );
+    return;
+  }
+  if (removal.state === "confirmed") {
+    round(sql, removal, answer.value, now);
     return;
   }
   if (removal.state === "looking") {
@@ -374,5 +514,95 @@ function swapped(sql: SqlStorage, jobId: string, now: number): void {
     PacksSql.setRemovalState(sql, removal.id, "ready", null);
 }
 
+/** How many oids a stop's reason names. */
+const NAMED_IN_REASON = 5;
+
+const someOf = (oids: readonly string[], total: number): string =>
+  oids.slice(0, NAMED_IN_REASON).join(", ") +
+  (total > NAMED_IN_REASON ? ` and ${String(total - NAMED_IN_REASON)} more` : "");
+
+/**
+ * A round's answer, at its swap: nothing holds the commit, so it's released (removing); or what holds it is let go of and another round sent; or it stops, naming
+ * what's in the way. In the swap's transaction, no call.
+ */
+function round(
+  sql: SqlStorage,
+  removal: PacksSql.Removal,
+  answer: HoldsResult,
+  now: number,
+): void {
+  const stop = (reason: string): void => {
+    PacksSql.setRemovalState(sql, removal.id, "stopped", reason);
+  };
+  if (removal.commit === null) return stop("no commit");
+  if (answer.broken_total > 0)
+    return stop(
+      `${String(answer.broken_total)} refs or pulls have history that isn't all stored, so whether they hold it can't be known: ${someOf(answer.broken, answer.broken_total)}`,
+    );
+  if (answer.holding_total === 0) {
+    PacksSql.setRemovalState(sql, removal.id, "removing", null);
+    return;
+  }
+  const blocking = Holders.inTheWay(sql, answer.holding);
+  if (blocking.length > 0)
+    return stop(
+      `In the way since the look, at ${someOf(blocking, blocking.length)}: a branch or tag pushed, a pull reopened, or a decision, draft release or merge queue entry. Clear it and ask again.`,
+    );
+  if (removal.rounds >= MAX_ROUNDS)
+    return stop(
+      `Still held after ${String(MAX_ROUNDS)} rounds, by ${String(answer.holding_total)} kept tips, pulls or made objects: something keeps coming back`,
+    );
+  const n = letGoOf(sql, removal.confirmedBy, Holders.named(sql, answer.holding), now);
+  PacksSql.addRemovalLetGo(sql, removal.id, n);
+  PacksSql.setRemovalState(sql, removal.id, "confirmed", null);
+  send(sql, removal.id, now);
+}
+
+/**
+ * Let go of each of `holders`, as confirmed by `by`: a kept tip is removed for good, as
+ * RefsOps.removeKept does and recorded the same way; a closed or merged pull keeps none of its
+ * commits and loses its diff's copies (PullsSql.letGo); a made object is forgotten. → how many were.
+ */
+function letGoOf(
+  sql: SqlStorage,
+  by: Repo.Actor | null,
+  holders: readonly Holders.Holder[],
+  now: number,
+): number {
+  let n = 0;
+  let freed = 0;
+  let kept = false;
+  for (const holder of holders)
+    switch (holder.kind) {
+      case "kept": {
+        if (!RefsSql.deleteKept(sql, holder.seq)) break;
+        RefsSql.insertKeptRemoval(sql, {
+          ref: holder.ref,
+          replacedAt: holder.at,
+          tips: 1,
+          by,
+          at: now,
+        });
+        kept = true;
+        n += 1;
+        break;
+      }
+      case "pull": {
+        const bytes = PullsSql.letGo(sql, holder.number, now);
+        if (bytes === null) break;
+        freed += bytes;
+        n += 1;
+        break;
+      }
+      case "made":
+        ObjectsSql.forget(sql, [holder.oid]);
+        n += 1;
+        break;
+    }
+  if (freed > 0) StoredSql.addStoredBytes(sql, -freed);
+    ReclaimOps.askReclaim(sql, now);
+  return n;
+}
+
 export type { PacksRemovalMessage as RemovalMessage, RemovalState };
-export { afterJob, ask, look, state, swapped };
+export { afterJob, ask, confirm, look, state, swapped };

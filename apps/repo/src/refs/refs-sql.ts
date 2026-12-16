@@ -766,10 +766,15 @@ function askExpireKept(
 function selectKeptAt(
   sql: SqlStorage,
   oids: string,
-): { readonly seq: number; readonly ref: string; readonly oid: string }[] {
+): {
+  readonly seq: number;
+  readonly ref: string;
+  readonly oid: string;
+  readonly at: number;
+}[] {
   return sql
-    .exec<{ seq: number; ref: string; oid: string }>(
-      "SELECT seq, ref, CASE WHEN oid IN (SELECT value FROM json_each(?1)) THEN oid ELSE peeled END AS oid FROM kept_tips WHERE oid IN (SELECT value FROM json_each(?1)) OR peeled IN (SELECT value FROM json_each(?1)) ORDER BY seq",
+    .exec<{ seq: number; ref: string; oid: string; at: number }>(
+      "SELECT seq, ref, at, CASE WHEN oid IN (SELECT value FROM json_each(?1)) THEN oid ELSE peeled END AS oid FROM kept_tips WHERE oid IN (SELECT value FROM json_each(?1)) OR peeled IN (SELECT value FROM json_each(?1)) ORDER BY seq",
       oids,
     )
     .toArray();

@@ -1148,6 +1148,12 @@ interface RemovalVal {
   /** The look's job and the count's, whose answers stay on their rows. */
   readonly lookJobId: string | null;
   readonly countJobId: string | null;
+  /** Who confirmed it and when; null until someone has. */
+  readonly confirmedBy: Repo.Actor | null;
+  readonly confirmedAt: number | null;
+  /** The rounds run since confirming, and how many holders they let go of. */
+  readonly rounds: number;
+  readonly letGo: number;
   readonly error: string | null;
 }
 
@@ -1161,11 +1167,16 @@ type RemovalRow = {
   readonly job_id: string | null;
   readonly look_job_id: string | null;
   readonly count_job_id: string | null;
+  readonly confirmed_by_id: number | null;
+  readonly confirmed_by_owner_id: number | null;
+  readonly confirmed_at: number | null;
+  readonly rounds: number;
+  readonly let_go: number;
   readonly error: string | null;
 };
 
 const REMOVAL_COLUMNS =
-  "id, commit_oid, state, asked_by_id, asked_by_owner_id, asked_at, job_id, look_job_id, count_job_id, error";
+  "id, commit_oid, state, asked_by_id, asked_by_owner_id, asked_at, job_id, look_job_id, count_job_id, confirmed_by_id, confirmed_by_owner_id, confirmed_at, rounds, let_go, error";
 
 const removalOf = (r: RemovalRow): RemovalVal => ({
   id: r.id,
@@ -1176,6 +1187,13 @@ const removalOf = (r: RemovalRow): RemovalVal => ({
   jobId: r.job_id,
   lookJobId: r.look_job_id,
   countJobId: r.count_job_id,
+  confirmedBy:
+    r.confirmed_by_id === null
+      ? null
+      : { accountId: r.confirmed_by_id, ownerId: r.confirmed_by_owner_id },
+  confirmedAt: r.confirmed_at,
+  rounds: r.rounds,
+  letGo: r.let_go,
   error: r.error,
 });
 
@@ -1219,17 +1237,52 @@ function selectRemovalUnderWay(sql: SqlStorage): RemovalVal | undefined {
   return row === undefined ? undefined : removalOf(row);
 }
 
-/** The step `step` of removal `id` runs as the job `jobId`, whose answer stays on its row. */
+/**
+ * The step `step` of removal `id` runs as the job `jobId`. The look's and the count's answers stay
+ * on their jobs' rows; a round's is read at its swap and counted.
+ */
 function setRemovalJob(
   sql: SqlStorage,
   id: number,
-  step: "look" | "count",
+  step: "look" | "count" | "round",
   jobId: string,
 ): void {
+  const also =
+    step === "look"
+      ? ", look_job_id = ?1"
+      : step === "count"
+        ? ", count_job_id = ?1"
+        : ", rounds = rounds + 1";
   sql.exec(
-    `UPDATE commit_removals SET job_id = ?, ${step === "look" ? "look_job_id" : "count_job_id"} = ? WHERE id = ?`,
+    `UPDATE commit_removals SET job_id = ?1${also} WHERE id = ?2`,
     jobId,
-    jobId,
+    id,
+  );
+}
+
+/** Removal `id`, ready, confirmed by `by` at `at`. False if it isn't ready. */
+function confirmRemoval(
+  sql: SqlStorage,
+  id: number,
+  by: Repo.Actor,
+  at: number,
+): boolean {
+  return (
+    sql.exec(
+      "UPDATE commit_removals SET state = 'confirmed', confirmed_by_id = ?, confirmed_by_owner_id = ?, confirmed_at = ? WHERE id = ? AND state = 'ready'",
+      by.accountId,
+      by.ownerId,
+      at,
+      id,
+    ).rowsWritten > 0
+  );
+}
+
+/** A round of removal `id` let go of `n` more holders. */
+function addRemovalLetGo(sql: SqlStorage, id: number, n: number): void {
+  sql.exec(
+    "UPDATE commit_removals SET let_go = let_go + ? WHERE id = ?",
+    n,
     id,
   );
 }
@@ -1300,6 +1353,8 @@ export {
   selectRemoval,
   selectRemovalUnderWay,
   setRemovalJob,
+  confirmRemoval,
+  addRemovalLetGo,
   setRemovalState,
   selectJob,
   selectJobRunning,

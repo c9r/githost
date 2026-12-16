@@ -22,6 +22,7 @@ import migration0009 from "../../migrations/pulls/0009-review-comments-review.sq
 import migration0010 from "../../migrations/pulls/0010-counts-unknown.sql";
 import migration0011 from "../../migrations/pulls/0011-code-oid.sql";
 import migration0012 from "../../migrations/pulls/0012-merged-into.sql";
+import migration0013 from "../../migrations/pulls/0013-let-go.sql";
 import * as IssuesReach from "../issues/issues-reach.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
@@ -48,6 +49,7 @@ const pullsMigrations: readonly Migration[] = [
   { aspect: "pulls", version: 10, name: "counts-unknown", sql: migration0010 },
   { aspect: "pulls", version: 11, name: "code-oid", sql: migration0011 },
   { aspect: "pulls", version: 12, name: "merged-into", sql: migration0012 },
+  { aspect: "pulls", version: 13, name: "let-go", sql: migration0013 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -2359,14 +2361,15 @@ function selectMergedBy(
 
 /**
  * What the pull requests keep reachable (reclaim's roots, packs/reclaim-ops.ts): each one's head
- * and base, and the commit a merge made. A head from a fork is the base's only copy once merged.
- * SELECTs of `oid` that reclaim runs inside its own SQL.
+ * and base, and the commit a merge made, until a removal lets go of them (let_go_at). A head from a
+ * fork is the base's only copy once merged. SELECTs of `oid` that reclaim runs inside its own SQL.
  */
-const ROOTS: readonly string[] = [
-  "SELECT rowid AS k, head_oid AS oid FROM pulls",
-  "SELECT rowid AS k, base_oid AS oid FROM pulls",
-  "SELECT rowid AS k, merged_oid AS oid FROM pulls WHERE merged_oid IS NOT NULL",
+const rootsWhere = (which: string): readonly string[] => [
+  `SELECT rowid AS k, head_oid AS oid FROM pulls WHERE let_go_at IS NULL AND ${which}`,
+  `SELECT rowid AS k, base_oid AS oid FROM pulls WHERE let_go_at IS NULL AND ${which}`,
+  `SELECT rowid AS k, merged_oid AS oid FROM pulls WHERE merged_oid IS NOT NULL AND let_go_at IS NULL AND ${which}`,
 ];
+const ROOTS: readonly string[] = rootsWhere("true");
 
 /**
  * ROOTS in two, for removing a commit for good (packs/holders.ts): what open pulls keep, which only
@@ -2375,11 +2378,6 @@ const ROOTS: readonly string[] = [
  */
 const OPEN =
   "merged_at IS NULL AND EXISTS (SELECT 1 FROM issues i WHERE i.number = pulls.number AND i.state = 'open')";
-const rootsWhere = (which: string): readonly string[] => [
-  `SELECT rowid AS k, head_oid AS oid FROM pulls WHERE ${which}`,
-  `SELECT rowid AS k, base_oid AS oid FROM pulls WHERE ${which}`,
-  `SELECT rowid AS k, merged_oid AS oid FROM pulls WHERE merged_oid IS NOT NULL AND ${which}`,
-];
 const OPEN_ROOTS: readonly string[] = rootsWhere(`(${OPEN})`);
 const DONE_ROOTS: readonly string[] = rootsWhere(`NOT (${OPEN})`);
 
@@ -2393,10 +2391,42 @@ function selectDoneAt(
 ): { readonly number: number; readonly oid: string }[] {
   return sql
     .exec<{ number: number; oid: string }>(
-      `SELECT number, CASE WHEN head_oid IN (SELECT value FROM json_each(?1)) THEN head_oid WHEN base_oid IN (SELECT value FROM json_each(?1)) THEN base_oid ELSE merged_oid END AS oid FROM pulls WHERE NOT (${OPEN}) AND (head_oid IN (SELECT value FROM json_each(?1)) OR base_oid IN (SELECT value FROM json_each(?1)) OR merged_oid IN (SELECT value FROM json_each(?1))) ORDER BY number`,
+      `SELECT number, CASE WHEN head_oid IN (SELECT value FROM json_each(?1)) THEN head_oid WHEN base_oid IN (SELECT value FROM json_each(?1)) THEN base_oid ELSE merged_oid END AS oid FROM pulls WHERE let_go_at IS NULL AND NOT (${OPEN}) AND (head_oid IN (SELECT value FROM json_each(?1)) OR base_oid IN (SELECT value FROM json_each(?1)) OR merged_oid IN (SELECT value FROM json_each(?1))) ORDER BY number`,
       oids,
     )
     .toArray();
+}
+
+/**
+ * A removal lets go of closed or merged pull `number`'s commits, at `at`: it keeps none reachable
+ * from now on, and the copies of its diff go, its review comments' and pending comments' hunks and
+ * the discarded pending reviews kept for restoring. → the kept versions' bytes it freed, which come
+ * off the repository's stored bytes; null if it isn't one (open, or let go already). In the
+ * caller's transaction.
+ */
+function letGo(sql: SqlStorage, number: number, at: number): number | null {
+  const done =
+    sql.exec(
+      `UPDATE pulls SET let_go_at = ? WHERE number = ? AND let_go_at IS NULL AND NOT (${OPEN})`,
+      at,
+      number,
+    ).rowsWritten > 0;
+  if (!done) return null;
+  sql.exec(
+    "UPDATE review_comments SET diff_hunk = '' WHERE number = ? AND diff_hunk != ''",
+    number,
+  );
+  sql.exec(
+    "UPDATE pending_comments SET diff_hunk = '' WHERE diff_hunk != '' AND review_id IN (SELECT review_id FROM pending_reviews WHERE number = ?)",
+    number,
+  );
+  return sql
+    .exec<{ bytes: number }>(
+      "DELETE FROM pulls_versions WHERE thing_id LIKE 'pending/%' AND json_extract(prior, '$.number') = ? RETURNING bytes",
+      number,
+    )
+    .toArray()
+    .reduce((n, r) => n + r.bytes, 0);
 }
 
 /** The newest pulls' heads, at most `limit`. */
@@ -2446,6 +2476,7 @@ export {
   ROOTS,
   OPEN_ROOTS,
   selectDoneAt,
+  letGo,
   DONE_ROOTS,
   selectHeads,
   selectDrafts,
