@@ -5,8 +5,8 @@
 //
 // Bounds, in subrequests, beside people-index.ts's: the newest words, the decisions asked and the
 // pull requests open (3), the people and the repositories those and the latest events name (2), and the
-// words of the newest answers (3, only when there are any), the titles of the issues named newest (3)
-// and the sentence just sent (1). At most 12, however many agents. The caller reads the events (1).
+// words of the newest answers (2, only when there are any; 1 beside the sentence just sent, 1) and the
+// titles of the issues named newest (3). At most 10, however many agents. The caller reads the events (1).
 import * as Tenant from "@githost/repo/tenant";
 import type { GitEvent, Principal } from "../api";
 import { eventIds, eventRows, type MergedEvent } from "../events/read";
@@ -36,8 +36,11 @@ import { INDEX_PAGE, type PeopleIndex } from "./people-index";
 
 /** The open pull requests read to find those ready for the viewer. */
 const PULLS_READ = 30;
-/** The repositories asked for an answer's words: those with the newest. Past them a row says who answered. */
-const ANSWERED_IN = 3;
+/**
+ * The repositories asked for answers' words: those with the newest. Past them a row says who answered.
+ * Two, so the page's most stays under web's BUDGET (lib/budget.ts) with room for a stale grant.
+ */
+const ANSWERED_IN = 2;
 /** The repositories asked for issues' titles: those named newest. Past them a row has a number or a file's name. */
 const TITLED_IN = 3;
 
@@ -245,7 +248,8 @@ export async function agentsAtWork(
         ),
       ),
       { repo: (id) => repos.get(id), who, viewerId: s.viewerId },
-      ANSWERED_IN,
+      // The sentence just sent takes one of them (underGuesses).
+      opts.told === null ? ANSWERED_IN : ANSWERED_IN - 1,
     ),
     readTitles(s, named, (id) => repos.has(id), TITLED_IN),
   ]);

@@ -92,7 +92,7 @@ export const CEILINGS: Record<string, number> = {
   "agents/[...name].astro": 8, // the agent, its activity, its account, its sessions (docs/api/runners.md), and the owner's runners (names), plus the shell's, and on the Sessions tab its budget ledger
   // A session: the agent's sessions, the transcript's first page, the agent's activity (its acts), its account, the owner's runners.
   "agents/[...name]/sessions/[id].astro": 7,
-  "agents/index.astro": 21, // at most, whatever the number of agents: your organizations (2), the owner's agents, who else is in their repositories and the names of other owners' agents there (3), the latest events (1), each agent's newest words, the decisions and pull requests waiting on you (3), who and which repositories they name (2), the words of the newest answers and the titles of the issues named (3 each, one for each of three repositories), a sentence just sent (1), plus the shell's fixed calls (lib/account/at-work.ts)
+  "agents/index.astro": 18, // at most, whatever the number of agents: your organizations (2), the owner's agents, who else is in their repositories and the names of other owners' agents there (3), the latest events (1), each agent's newest words, the decisions and pull requests waiting on you (3), who and which repositories they name (2), the titles of the issues named newest (3), the words of the newest answers (2, or 1 and the sentence just sent), plus the shell's 2 (lib/account/at-work.ts)
   "orgs/[org]/settings/runners/index.astro": 5, // the org, its runners, plus the shell's (registering adds one write)
   "orgs/[org]/settings/runners/[id].astro": 4, // the org, the runner, plus the shell's
   "settings/runners/index.astro": 4, // the runners, plus the shell's (registering adds one write)
