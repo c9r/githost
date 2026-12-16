@@ -2039,9 +2039,7 @@ function ciAnswer(url: URL): Response | undefined {
   }
   const run = /^\/ci\/runs\/(\d+)(\/jobs)?$/.exec(p);
   if (run !== null) {
-    const r = [...ciRuns, ...ciOldRuns].find(
-      (x) => x.runId === Number(run[1]),
-    );
+    const r = [...ciRuns, ...ciOldRuns].find((x) => x.runId === Number(run[1]));
     if (r === undefined)
       return json({ type: "not-found", message: "Not Found" }, 404);
     return run[2] === undefined
