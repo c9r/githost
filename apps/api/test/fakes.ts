@@ -846,6 +846,21 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
     };
   if (s.method === "PUT" && s.path === "/rate")
     return { status: 200, body: { caps: field(s.body, "caps"), state: {} } };
+  if (s.method === "GET" && s.path === "/caps")
+    return { status: 200, body: capsView({}) };
+  if (s.method === "PUT" && s.path === "/caps") {
+    const caps = field(s.body, "caps");
+    const set: Record<string, number | null> = {};
+    const given: [string, unknown][] =
+      typeof caps === "object" && caps !== null ? Object.entries(caps) : [];
+    for (const [k, v] of given)
+      if (typeof v === "number" || v === null) set[k] = v;
+    const reason = field(s.body, "reason");
+    return {
+      status: 200,
+      body: capsView(set, typeof reason === "string" ? reason : null),
+    };
+  }
   if (s.method === "GET" && s.path === "/tree")
     return {
       status: 200,
@@ -900,6 +915,41 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
   if (s.method === "PUT" && s.path === "/plan")
     return { status: 200, body: { plan: field(s.body, "plan") } };
   return undefined;
+}
+
+/** auth's GET /caps answer, the caps in `set` changed by the world's administrator. */
+function capsView(
+  set: Readonly<Record<string, number | null>>,
+  reason: string | null = null,
+) {
+  const defaults: Readonly<Record<string, number>> = {
+    organizations: 10,
+    agents: 500,
+    tokens: 500,
+    runners: 100,
+    repositories: 1_000,
+  };
+  const changes = Object.entries(set).map(([name, cap]) => ({
+    name,
+    cap,
+    byId: 103,
+    byLogin: "ada",
+    reason,
+    at: Date.UTC(2026, 11, 15),
+  }));
+  return {
+    caps: Object.fromEntries(
+      Object.entries(defaults).map(([name, d]) => [
+        name,
+        {
+          cap: set[name] ?? d,
+          default: d,
+          changed: changes.find((c) => c.name === name) ?? null,
+        },
+      ]),
+    ),
+    changes,
+  };
 }
 
 /**
@@ -2543,6 +2593,7 @@ function fakeCi(s: Sent): Answer | undefined {
           annotationsDropped: 0,
         },
         log: "none",
+        annotationsExpiredAt: null,
         logExpiresAt: null,
         logParts: 0,
         workflowName: null,
@@ -2669,6 +2720,7 @@ function fakeCi(s: Sent): Answer | undefined {
           annotationsDropped: 0,
         },
         log: "live",
+        annotationsExpiredAt: null,
         logExpiresAt: null,
         logParts: 3,
         workflowName: "CI",

@@ -588,6 +588,8 @@ export interface CodeRecordDoc {
 export interface CodeRecordProject {
   path: string;
   name: string;
+  /** Its status file's first line, when that's a level-one heading. */
+  heading: string | null;
   parent: string | null;
   status_path: string | null;
   status_line: string | null;

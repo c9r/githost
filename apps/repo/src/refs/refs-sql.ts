@@ -2,6 +2,7 @@
 // transactionSync that also lists the pack (or writes the merge), so a ref never names an object the
 // repository doesn't hold. All-or-nothing, as git's atomic push: one stale `old` refuses every
 // command, and nothing moves.
+import { pastCounting } from "@githost/lib/page-skip";
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -754,13 +755,12 @@ function askExpireKept(
     now,
     before,
   );
-  const tips = sql.exec(
-    "DELETE FROM kept_tips WHERE at <= ?",
-    before,
-  ).rowsWritten;
-  if (tips > 0)
-    insertKeptRemoval(sql, { ref: null, replacedAt: null, tips, by, at: now });
-  return tips;
+  QueueSql.ensure(
+    sql,
+    { type: "refs/expire-kept" },
+    { priority: Queue.PRIORITY_FOREGROUND, scheduled: now },
+  );
+  return sql.exec<{ n: number }>("SELECT count(*) AS n FROM kept_tips").one().n;
 }
 
 /** How many tips are kept. */

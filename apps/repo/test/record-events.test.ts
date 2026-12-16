@@ -21,6 +21,8 @@ import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import * as RecordEvents from "../src/record/record-events.ts";
 import * as RecordOps from "../src/record/record-ops.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
+import * as WebhooksBody from "../src/webhooks/webhooks-body.ts";
+import * as WebhooksOps from "../src/webhooks/webhooks-ops.ts";
 import type * as Refs from "../src/refs/refs.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
 import type * as Repo from "../src/repo/repo.ts";
@@ -99,6 +101,7 @@ function answer(
   at: string,
   files: CodeRecordFile[],
   history?: Diff["history"],
+  projects: readonly string[] = [""],
 ): CodeRecordAnswer {
   const base = { sig: "s", built_from: at, sources: {}, at: AT, files };
   return {
@@ -107,7 +110,7 @@ function answer(
       tree: null,
       parsed: { keys: { issues: "issues" }, warnings: [] },
     },
-    places: { from: at, sig: "p", projects: [""], truncated: false },
+    places: { from: at, sig: "p", projects: [...projects], truncated: false },
     built_from: at,
     ref: "refs/heads/main",
     status: null,
@@ -123,7 +126,7 @@ function answer(
       history === undefined
         ? { ...base, mode: "page", next: null, truncated: false }
         : { ...base, mode: "diff", history },
-  } as CodeRecordAnswer;
+  };
 }
 
 interface World {
@@ -159,6 +162,8 @@ async function raised(
   after: CodeRecordAnswer,
   prepare: (w: World) => void,
   mover = BEN,
+  /** Read in the world once the events are recorded. */
+  look?: (access: Repo.ContextAccess) => Promise<unknown>,
 ) {
   return withCollab(async (plain) => {
     const { context } = plain;
@@ -256,7 +261,9 @@ async function raised(
       )
       .toArray();
     const events = messages.flatMap((m) => m.events);
+    const looked = look === undefined ? undefined : await look(access);
     return {
+      looked,
       messages: messages.map((m) => m.events.length),
       told: told.filter((e) => e.type === "record.file_changed").length,
       queued,
@@ -273,15 +280,12 @@ async function raised(
         .exec<{ body: string }>("SELECT event AS body FROM replication_out")
         .toArray()
         .map((r) => r.body),
-      events: events.map(
-        ({ event, standing }) =>
-          (event satisfies Events.Def) && [
-            event.type,
-            event.actor?.accountId ?? null,
-            standing,
-            aboutOf(event),
-          ],
-      ),
+      events: events.map(({ event, by }) => [
+        event.type,
+        event.actor?.accountId ?? null,
+        EventsSql.standingOf(sql, by),
+        aboutOf(event),
+      ]),
       payloads: events.map(({ event }) => event.payload),
     };
   });
@@ -734,6 +738,110 @@ describe("issue files' events", () => {
     expect(got.events).toEqual([
       ["issues.comment_created", ANN, "writer", null],
     ]);
+  });
+
+  it("are issues.deleted for an issue file deleted, not moved, as whoever brought the push", async () => {
+    const got = await raised(
+      [issue()],
+      answer(B, [{ path: PATH, project: "", kind: "issue", deleted: true }], {
+        cut: [],
+        entries: [],
+      }),
+      (w) => {
+        w.pushed(ANN, [B]);
+      },
+      BEN,
+      // What a webhook and a hook are sent: the issue as it last stood, since its file is gone.
+      async (plain) => {
+        const access: Repo.ContextAccess = {
+          ...plain,
+          context: {
+            ...plain.context,
+            ports: {
+              ...plain.context.ports,
+              webhooks: {
+                ...plain.context.ports.webhooks,
+                names: (ids) =>
+                  Promise.resolve({
+                    people: new Map(
+                      ids.map((id) => [
+                        id,
+                        { id, login: "u" + String(id), type: "User" as const },
+                      ]),
+                    ),
+                    forks: new Map(),
+                  }),
+              },
+            },
+          },
+        };
+        const ev = EventsSql.selectAfter(access.context.sql, 0, 500).find(
+          (e) => e.type === "issues.deleted",
+        );
+        if (ev === undefined) return undefined;
+        return WebhooksBody.eventBody(access, ev, WebhooksOps.eventFacts(ev), {
+          event: "issues",
+          action: "deleted",
+        });
+      },
+    );
+    expect(got.events).toEqual([["issues.deleted", ANN, "writer", null]]);
+    expect(got.looked).toMatchObject({
+      action: "deleted",
+      issue: { number: 1, title: "Wrap the header", state: "open" },
+    });
+    expect(got.payloads[0]).toMatchObject({
+      title: "Wrap the header",
+      was: { number: 1, path: PATH, title: "Wrap the header" },
+      file: PATH,
+    });
+  });
+
+  it("judge a move between projects by each one's own closed state", async () => {
+    const web = "web/issues/wrap.md";
+    const schema: CodeRecordFile = {
+      path: "web/issues/schema.yaml",
+      project: "web",
+      kind: "issue_schema",
+      title: "",
+      front: {},
+      body: "type: object\nproperties:\n  state:\n    enum: [todo, done, shipped]\n",
+      body_truncated: false,
+    };
+    const moved = (front: Record<string, string>) =>
+      raised(
+        [issue({ front: { state: "done" } }), schema],
+        answer(
+          B,
+          [
+            { path: PATH, project: "", kind: "issue", deleted: true },
+            issue({ path: web, project: "web", front }),
+          ],
+          {
+            cut: [],
+            entries: [
+              step(C1, {
+                subject: web,
+                created: true,
+                body: true,
+                changed: {
+                  state: { old: null, new: front["state"] ?? null },
+                },
+              }),
+            ],
+          },
+          ["", "web"],
+        ),
+        (w) => {
+          w.pushed(ANN, [C1]);
+        },
+      );
+    // Closed at the root (done), and still done in web, where shipped is closed: open again.
+    expect((await moved({ state: "done" })).events).toEqual([
+      ["issues.reopened", ANN, "writer", null],
+    ]);
+    // Closed at the root, and closed in web: nothing happened to it.
+    expect((await moved({ state: "shipped" })).events).toEqual([]);
   });
 
   it("are an edit when only the title changed", async () => {

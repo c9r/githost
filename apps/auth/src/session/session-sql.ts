@@ -448,6 +448,23 @@ interface SessionPruned {
 }
 
 /**
+ * A start that never reached its runner goes as if it hadn't been made, its guide with it: whatever
+ * moved it meanwhile (a stop), no job of its was ever queued.
+ */
+function deleteUnstarted(sql: SqlStorage, ref: Session.Ref): void {
+  sql.exec(
+    "DELETE FROM Session WHERE accountId = ? AND id = ?",
+    ref.accountId,
+    ref.id,
+  );
+  sql.exec(
+    "DELETE FROM SessionGuide WHERE accountId = ? AND session = ?",
+    ref.accountId,
+    ref.id,
+  );
+}
+
+/**
  * Keep the newest KEEP_SESSIONS: up to PRUNE_SESSIONS ended ones past them go (with their guides),
  * and the state row says from when (prunedBefore). The caller lets their usage go too.
  */
@@ -733,6 +750,7 @@ export {
   moveSession as move,
   noteHeard,
   pruneSessions as prune,
+  deleteUnstarted,
   revertSession as revert,
   selectLastEnded,
   selectListed,

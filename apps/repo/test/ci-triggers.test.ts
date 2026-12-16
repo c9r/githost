@@ -1,6 +1,8 @@
 // The Repo's reading of a workflow's `on:`, for the runs it shows queued before a runner judges them.
 import { describe, expect, it } from "vitest";
-import { webhookEvents } from "@githost/github-shapes/webhooks";
+import { WEBHOOK_EVENTS, webhookEvents } from "@githost/github-shapes/webhooks";
+
+const pullActions: readonly string[] = WEBHOOK_EVENTS.pull_request;
 import * as CiAsks from "../src/ci/ci-asks.ts";
 import * as CiTriggers from "../src/ci/ci-triggers.ts";
 
@@ -9,11 +11,8 @@ const starts = (content: string, e: CiTriggers.TriggerEvent) =>
   CiTriggers.triggerOf(content, e).starts;
 
 /** What of a workflow's `on:` starts nothing, through what's stored of it. */
-const unstarted = (content: string, filed = false) =>
-  CiAsks.unstarted(
-    CiAsks.stored(CiTriggers.listeningOf(content)?.asks ?? []),
-    filed,
-  );
+const unstarted = (content: string) =>
+  CiAsks.unstarted(CiAsks.stored(CiTriggers.listeningOf(content)?.asks ?? []));
 
 describe("CiTriggers", () => {
   it("names the events and types that start nothing, and says when that's all there is", () => {
@@ -25,15 +24,12 @@ describe("CiTriggers", () => {
     expect(unstarted("on: [release, pushh]")).toEqual(
       never("release", "pushh"),
     );
-    expect(
-      unstarted("on: { pull_request: { types: [labeled, closed] } }"),
-    ).toEqual(never("pull_request: labeled", "pull_request: closed"));
+    expect(unstarted("on: { merge_group: { types: [destroyed] } }")).toEqual(
+      never("merge_group: destroyed"),
+    );
     expect(
       unstarted("on: { pull_request: { types: [opened, labeled] }, watch: }"),
-    ).toEqual({
-      canStart: true,
-      unsupportedEvents: ["pull_request: labeled", "watch"],
-    });
+    ).toEqual({ canStart: true, unsupportedEvents: ["watch"] });
     const fine = { canStart: true, unsupportedEvents: [] };
     for (const on of [
       "push",
@@ -76,15 +72,20 @@ describe("CiTriggers", () => {
     const comments = ["created", "edited", "deleted"];
     expect(types("issue_comment", "comment_", comments)).toEqual(comments);
     expect(never("issue_comment", comments)).toEqual([]);
-    // Where issues are files under `.githost/`, a push changes them, and that starts nothing yet.
-    expect(unstarted("on: [issues, issue_comment, push]", true)).toEqual({
-      canStart: true,
-      unsupportedEvents: ["issues", "issue_comment"],
-    });
-    expect(unstarted("on: { issues: { types: [opened] } }", true)).toEqual({
-      canStart: false,
-      unsupportedEvents: ["issues"],
-    });
+  });
+
+  it("starts a pull's every type GitHub has", () => {
+    // GitHub's, from its events page.
+    const all =
+      "assigned unassigned labeled unlabeled opened edited closed reopened synchronize converted_to_draft locked unlocked enqueued dequeued milestoned demilestoned ready_for_review review_requested review_request_removed auto_merge_enabled auto_merge_disabled".split(
+        " ",
+      );
+    // Each is one a pull's event is sent as (github-shapes), so one that happens starts its workflows.
+    expect(all.filter((t) => !pullActions.includes(t))).toEqual([]);
+    expect(
+      unstarted(`on: { pull_request: { types: [${all.join(", ")}] } }`)
+        .unsupportedEvents,
+    ).toEqual([]);
   });
 
   it("says what running a workflow by hand asks for, and that others can't be", () => {

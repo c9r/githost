@@ -15,6 +15,8 @@ import {
   type Principal,
 } from "@githost/lib/claims";
 import type * as Inbound from "@githost/lib/inbound";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
 import {
   env,
   runDurableObjectAlarm,
@@ -681,20 +683,22 @@ describe("starting", () => {
     expect(admin.body).toMatchObject({ startedBy: ACCOUNTS.admin });
   });
 
-  it("is undone when the runner refuses or its queue is down: it ends, and nothing stays live", async () => {
+  it("is undone when the runner refuses or its queue is down: no session is left, and the next start goes", async () => {
     await world();
     await nextEnqueue({ refuse: "busy" });
     const refused = await start();
     expect(refused.status).toBe(409);
     expect(field(refused.body, "type")).toBe("busy");
-    expect(await newest()).toMatchObject({ state: "ended" });
-    expect(text(await newest(), "endedWhy")).toContain("busy");
+    const none = async (): Promise<unknown> =>
+      field(
+        (await call(AGENT, await seal("person"), "GET", "/session/list", null))
+          .body,
+        "sessions",
+      );
+    expect(await none()).toEqual([]);
     await nextEnqueue("down");
     expect((await start()).status).toBe(503);
-    expect(await newest()).toMatchObject({
-      state: "ended",
-      endedWhy: "refused by the runner: unavailable",
-    });
+    expect(await none()).toEqual([]);
     await nextEnqueue({ refuse: "wrong-owner" });
     expect((await start()).status).toBe(422);
     // Nothing live: the next start goes.
@@ -959,6 +963,58 @@ describe("an agent revoked or retired while its session runs", () => {
     expect(await newest()).toMatchObject({ id, state: "ended" });
   });
 
+  it("revoked, is stopped on its runner in the same drain while a billing event is held on Stripe", async () => {
+    const { id } = await running();
+    const HOUR_MS = 3_600_000;
+    // A Stripe event whose receiver threw, held for six hours as at its later attempts.
+    await inAccount(AGENT, (c) => {
+      QueueSql.enqueue(
+        c.sql,
+        {
+          type: "billing/stripe",
+          event: {
+            id: "evt_held",
+            type: "customer.subscription.updated",
+            customer: "cus_held",
+            subscription: "sub_held",
+          },
+        },
+        { priority: Queue.PRIORITY_FOREGROUND },
+      );
+      const held = QueueSql.claim(c.sql, Date.now());
+      if (held?.type !== "billing/stripe") throw new Error("not claimed");
+      QueueSql.release(c.sql, held, {
+        heldUntil: Date.now() + 6 * HOUR_MS,
+        ran: true,
+      });
+    });
+    const answer = await call(
+      AGENT,
+      await seal("person"),
+      "POST",
+      "/revoke",
+      null,
+    );
+    expect(answer.status).toBe(200);
+    await runDurableObjectAlarm(stubOf("agent"));
+    expect((await jobs()).at(-1)).toEqual(stopJob(id, "mona"));
+    // Billing's lane waits out its hold; the stop's own follow-up, scheduled for later, isn't held.
+    const now = Date.now();
+    expect(
+      await inAccount(AGENT, (c) =>
+        c.sql
+          .exec<{ type: string; heldUntil: number | null; scheduled: number }>(
+            "SELECT type, heldUntil, scheduled FROM actor_queue ORDER BY messageId",
+          )
+          .toArray()
+          .map((r) => [r.type, r.heldUntil !== null, r.scheduled > now]),
+      ),
+    ).toEqual([
+      ["billing/stripe", true, false],
+      ["session/stop", false, true],
+    ]);
+  });
+
   it("retired, is stopped on its runner, and until then its token may only save its work", async () => {
     const { id, held } = await running();
     const own = await rawToken("agent", "personal", "agent");
@@ -1147,6 +1203,29 @@ describe("an agent revoked or retired while its session runs", () => {
       await SessionOps.tellStop(c, { session: id, attempt: 3 });
       expect(queued()).toEqual([]);
     });
+  });
+});
+
+describe("when an agent's run ends", () => {
+  it("says since when it's been revoked, stopped or spent, to its owner's runner only", async () => {
+    await world();
+    const ask = async (token: string) =>
+      await call(AGENT, token, "GET", "/session/ends", null);
+    const mine = await runnerSeal("r1", "person");
+    expect((await ask(mine)).body).toEqual({
+      revokedAt: null,
+      retiredAt: null,
+      stoppedAt: null,
+      spentAt: null,
+    });
+    await call(AGENT, await seal("person"), "PUT", "/stop", null);
+    expect((await ask(mine)).body).toMatchObject({ stoppedAt: anyNumber });
+    await inAccount(AGENT, (c) => {
+      c.sql.exec("UPDATE Account SET revokedAt = 7");
+    });
+    expect((await ask(mine)).body).toMatchObject({ revokedAt: 7 });
+    expect((await ask(await seal("person"))).status).toBe(403);
+    expect((await ask(await runnerSeal("r1", "org"))).status).toBe(404);
   });
 });
 
