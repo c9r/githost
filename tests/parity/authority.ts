@@ -8672,7 +8672,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:1908",
       check:
         "MCP `decide` (agent) and the connector's `decide` (tools.ts:3353) first read the decision and refuse unless its viewer.can_decide is true (the decision asks the caller and the caller can write), so the tool, the page and `decision` agree; only then is decided: committed against the blob read (409 on change).",
-      system: "apps/mcp/src/tools/decision-tools.ts:565",
+      system: "apps/mcp/src/tools/decision-tools.ts:573",
       anchor: "if (!viewer.can_decide) {",
       status: "same",
       how: "decide reads the decision first and refuses (403, with not_asked or no_write) unless viewer.can_decide, before anything is written; then it reads the file's text and blob (S(mcp, code)) and commits decided: through POST /commits against that blob as the caller, so a concurrent change is refused (409). The connector's decide is the same tool with two things more: it needs the oid the chat read (409, stale, when the file has changed since) and its refusals carry the decision's page. record_reported_decision skips the asked check, as main's did.",

@@ -164,7 +164,7 @@ function fakes(
         },
         markAnswered: async (homeId, statusId, from) => {
           calls.push(
-            `markAnswered ${String(homeId)}/${String(statusId)}.${String(from.n)} r${String(from.repoId)} ${from.answer === null ? "none" : String(from.answer.byId)}`,
+            `markAnswered ${String(homeId)}/${String(statusId)}.${String(from.n)} r${String(from.repoId)} ${from.answer === null ? "none" : `by ${String(from.answer.byId)}`}`,
           );
         },
         unlist: async (_t, repoId) => {
@@ -2069,10 +2069,6 @@ describe("what agents said, over HTTP", () => {
             path,
             "File " + path,
           );
-        // A project's issue is on its branch until the project merges.
-        sql.exec(
-          "UPDATE record_files SET branch = 'project/b' WHERE path = 'issues/b.md'",
-        );
         return IssuesSql.allocateNumber(sql, "file", "issues/b.md", 1);
       },
     );
