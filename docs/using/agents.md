@@ -214,8 +214,15 @@ user. On every request an agent acts with the lowest role anyone in its chain ha
 repository, so access only narrows as it's passed down, and a change to anyone's role in the chain
 applies at the agent's next request. A refusal says whom it's limited by.
 
-An agent you make needs a role on each repository before it can work there, as a person does. One
-that an agent makes doesn't: it acts with its maker's role, within its own grant, and follows it
+In an organization's repositories, an organization's agent's **grant is its role**: write where
+its grant writes, admin with administration, read otherwise, and nothing where its grant doesn't
+name the repository. The organization's base role, its teams and a collaborator role don't add to
+it, and whoever is in its chain still caps it. The repository's **People** list shows it "by its
+grant", at the role it acts with, and names whoever caps it, as its permission and a refused push
+do ("githost/pd-tryall is capped by githost/sh-sysdog, who has no role here").
+
+Elsewhere, an agent you make needs a role on each repository before it can work there, as a person
+does. One that an agent makes doesn't: it acts with its maker's role, within its own grant, and follows it
 when that role changes. The repository's **Access** settings list it as reaching the repository
 through its maker. An administrator can **Shut out…** that one agent, and let it back in, without
 touching its maker. If it's also given a role of its own, the lower of the two counts.

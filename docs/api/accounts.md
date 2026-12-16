@@ -65,7 +65,10 @@ under `/api/v3`, with `{"message"}` errors. Changing them needs a session or a f
   name that is one of GitHub's `/users/{u}/…` endpoints (`repos`, `orgs`, `tokens`, …), an org's
   agent named as one of its teams (and a team as one of its agents: they share one set of
   names), or past 10,000. The `:login` of the paths below is the full login or the bare name.
-- `DELETE /api/v3/user/agents/:login` → `204`: **revoke**. Every token it has ends, and
+- `DELETE /api/v3/user/agents/:login` → `204`: **revoke** one of your own agents. Any agent you may
+  revoke, an organization's or one another agent made included, is revoked by
+  `POST /api/v3/agents/:owner/:name/revoke`: its person owner, an owner of its organization, or a
+  site administrator (`POST …/restore` brings it back). Every token it has ends, and
   the agent stays revoked: git, the API and MCP answer `401` for it, and say `This agent was revoked
   at <time>` to a token it held (never who revoked it, or why). Minting it a token answers
   `409 "agent revoked"`. Its name, grants and history stay. A session a runner is running is
