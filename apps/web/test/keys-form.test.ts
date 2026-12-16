@@ -92,6 +92,10 @@ void test("what's wrong is said by field, every field at once", () => {
       ["requests"],
       requests,
     );
+  // Neither "only these" nor "any" chosen, as an ask that named no requests starts.
+  deepStrictEqual(problemsOf({ any: null, requests: "GET /v1/x" }), [
+    "requests",
+  ]);
   deepStrictEqual(
     problemsOf({ hosts: "", how: "header", any: false }).toSorted(),
     ["header", "hosts", "requests"],

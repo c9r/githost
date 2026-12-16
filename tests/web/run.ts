@@ -8796,8 +8796,9 @@ jobs:
       const withAsk = await get(list);
       expect(
         text(withAsk.html).includes("asks for CLOUDFLARE_API_TOKEN") &&
-          text(withAsk.html).includes("To purge the cache after a deploy."),
-        "the list doesn't show the ask",
+          text(withAsk.html).includes("To purge the cache after a deploy.") &&
+          text(withAsk.html).includes("Not Cloudflare’s address"),
+        "the list doesn't show the ask, or that its host isn't Cloudflare's",
       );
       const askPage = `${list}/asks/${String(asked.id)}`;
       const answering = await get(askPage);
@@ -8810,6 +8811,25 @@ jobs:
             answering.html,
           ),
         `the answer page doesn't fill in the service's host first: ${answering.status}`,
+      );
+      // It named no requests, so nothing is chosen for the person: neither "only these" nor "any".
+      expect(
+        !/name="use"[^>]*\bchecked\b/.test(answering.html),
+        "the answer page chose what the key may be used for",
+      );
+      const unchosen = await post(askPage, {
+        action: "answer",
+        key: "example-cloudflare-key-1",
+        hosts: "api.cloudflare.com",
+        how: "bearer",
+      });
+      expect(
+        unchosen.status === 422 &&
+          text(unchosen.html).includes(
+            "Choose what it may be used for there",
+          ) &&
+          !unchosen.html.includes("example-cloudflare-key-1"),
+        `answering without choosing: ${unchosen.status}`,
       );
       await audited(askPage, answering.html);
       const declined = await post(askPage, { action: "decline" });
