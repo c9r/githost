@@ -104,10 +104,28 @@ const KEYS_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/use",
     // The engine names the agent from how it started the container, never from what the container says.
-    accepts: [service(["engine"], "key")],
+    accepts: [service(["engine"], "key"), service(["engine"], "job-key")],
     subrequests: 1,
     summary:
-      "May each of these requests of an agent's (at most 32) carry its key now: Keys.UseBody to Keys.UseAnswer, in order. Asks the Tenant once (1).",
+      "May each of these requests of an agent's (at most 32) carry its key now: Keys.UseBody to Keys.UseAnswer, in order. Asks the Tenant once (1). On the engine's job-key claim, a CI job's: Keys.JobUseBody, judged by the job's row here, with no call.",
+  },
+  {
+    aspect: "keys",
+    method: "PUT",
+    path: "/jobs/:jobId(\\d+)",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary:
+      "As Repo's ci/pump starts a trusted plan's job: Keys.JobBody. Keys.JobAnswer: the saved keys its workflow names, less any a workflow secret of that name shadows (named in `shadowed`), at most 32. The job may use them until endsAt or DELETE. Repeating it is the same.",
+  },
+  {
+    aspect: "keys",
+    method: "DELETE",
+    path: "/jobs/:jobId(\\d+)",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary:
+      "The job is over or stopped: its next use fails. 204, also when there was no such job.",
   },
 ];
 

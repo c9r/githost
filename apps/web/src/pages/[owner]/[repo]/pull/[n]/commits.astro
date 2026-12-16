@@ -15,7 +15,7 @@ import Session from "../../../../../components/Session.astro";
 import PullHeader from "../../../../../components/collab/PullHeader.astro";
 import Layout from "../../../../../layouts/Layout.astro";
 import { kindOf, ms } from "../../../../../lib/collab";
-import { commitPath, commitsPath, subject, repoParam } from "../../../../../lib/format";
+import { commitPath, pullCommitPath, commitsPath, subject, repoParam } from "../../../../../lib/format";
 import { PULL_COMMITS_PAGE } from "../../../../../lib/code/reads";
 import { flash, load } from "../../../../../lib/page";
 import { repoPage } from "../../../../../lib/repo/page";
@@ -84,7 +84,7 @@ const rows: Row[] = [
           ) : (() => { const c = r.c; return (
             <li class="box-row" data-more-chunk={r.chunk ? "" : undefined} id={r.first ? "commits-chunk" : undefined} tabindex={r.first ? -1 : undefined}>
               <div class="box-row-main">
-                <p class="c-title"><a href={commitPath(name, c.sha)}>{subject(c.commit.message)}</a></p>
+                <p class="c-title"><a href={pullCommitPath(name, pull, c.sha)}>{subject(c.commit.message)}</a></p>
                 <p class="box-row-meta">
                   {c.author ? <Who name={c.author.login} kind={kindOf(c.author)} size={16} showKind forWhom={c.provenance?.pushed_by?.login === c.author.login ? c.provenance?.on_behalf_of?.login : undefined} /> : <span>{c.commit.author.name}</span>} committed <Time at={ms(c.commit.committer.date)} />
                   {/* Provenance: who githost saw push it, when that isn't the author it claims. */}
@@ -92,7 +92,7 @@ const rows: Row[] = [
                 </p>
                 {(c.provenance?.sessions.length ?? 0) > 0 && <p class="c-why">{c.provenance!.sessions.map((x) => <Session url={x.url} note={x.via === "push" ? "(push)" : x.via === "api" ? "(attached)" : x.via === "rebase" || x.via === "squash" ? `(${x.via})` : undefined} />)}</p>}
               </div>
-              <div class="box-row-side"><Oid oid={c.sha} href={commitPath(name, c.sha)} /></div>
+              <div class="box-row-side"><Oid oid={c.sha} href={pullCommitPath(name, pull, c.sha)} /></div>
             </li>
           ); })())}
         </ol>

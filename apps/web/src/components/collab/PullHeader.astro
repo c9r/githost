@@ -20,6 +20,7 @@ import UnderlineNav from "../UnderlineNav.astro";
 import Who from "../Who.astro";
 import IssueState from "./IssueState.astro";
 import NextBand from "./NextBand.astro";
+import TitleText from "../TitleText.astro";
 interface Props {
   repo: string;
   pull: Pull;
@@ -74,7 +75,7 @@ const queued = open ? (pull.merge_queue_entry ?? null) : null;
 ---
 <header class="pull-header stack">
   <div class="item-head-row">
-    <h1 class="item-head-title title-with-number">{pull.title} <span class="muted num">#{n}</span></h1>
+    <h1 class="item-head-title title-with-number"><TitleText text={pull.title} /> <span class="muted num">#{n}</span></h1>
     <p class="item-head-meta">
       <IssueState state={pull.state} pull={pull} />
       {pull.merged ? (

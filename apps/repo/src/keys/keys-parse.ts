@@ -164,10 +164,35 @@ function parseUse(body: Body): Keys.UseBody {
   return { uses: uses.map(useOf) };
 }
 
+/** POST /use from a job's container: the job's id beside the uses. */
+function parseJobUse(body: Body): Keys.JobUseBody {
+  const { job } = body;
+  if (!isInt(job) || job < 1) return contract("job must be a job's id");
+  return { job, ...parseUse(body) };
+}
+
+const namesOf = (v: unknown, field: string): readonly string[] =>
+  Array.isArray(v) && v.length <= 1000 && v.every(isStr)
+    ? v
+    : contract(field + " must be a list of names");
+
+/** PUT /jobs/:jobId, from Repo. */
+function parseJob(body: Body): Keys.JobBody {
+  const { names, secrets, endsAt } = body;
+  if (!isInt(endsAt) || endsAt < 0) return contract("endsAt must be a time");
+  return {
+    names: names === null ? null : namesOf(names, "names"),
+    secrets: namesOf(secrets, "secrets"),
+    endsAt,
+  };
+}
+
 export type { Changed, Given, Saved };
 export {
   parseChange,
   parseGive,
+  parseJob,
+  parseJobUse,
   parseOwner,
   parseSave,
   parseUse,

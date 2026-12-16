@@ -60,8 +60,8 @@ interface TriggerMessage {
   readonly type: "ci/trigger";
   /** The event, in the repository's log. */
   readonly seq: number;
-  /** Whose act it was (events/record.ts); absent: a stranger's. Its runs carry it. */
-  readonly standing?: Events.Standing | undefined;
+  /** Whose act it was (events/record.ts): its runs'. */
+  readonly act: Acts.Id;
   readonly tried?: Tried | undefined;
 }
 
@@ -154,7 +154,15 @@ function recorded(
     CiDefaultSql.unread(sql, refOf(repo)) !== undefined ||
     CiDefaultSql.listening(sql, on.event, on.action).length > 0
   )
-    enqueue(sql, { type: "ci/trigger", seq: event.seq, standing }, now);
+    enqueue(
+      sql,
+      {
+        type: "ci/trigger",
+        seq: event.seq,
+        act: by.act,
+      },
+      now,
+    );
 }
 
 /** A fork, inside its construction: its parent's schedules are read, and left disabled. */
@@ -287,6 +295,7 @@ async function learn(
       CiDefaultSql.schedules(sql).map((s) => [s.path + "\n" + keyOf(s), s]),
     );
     CiDefaultSql.clearListeners(sql);
+    CiRunsSql.clearAsks(sql);
     for (const { path, content } of files) {
       const on = listeningOf(content);
       // A file that doesn't parse listens for nothing: its push's run says what's wrong with it.
@@ -298,6 +307,7 @@ async function learn(
         { path, name },
         now,
       );
+      CiRunsSql.setAsks(sql, path, on.asks);
       for (const e of on.events)
         CiDefaultSql.insertListener(sql, e.event, path, e.types);
       const wanted = new Map(on.schedules.map((s) => [keyOf(s), s]));
@@ -315,6 +325,7 @@ async function learn(
           ...s,
           path,
           actor: by,
+          act: next.act,
           nextAt: null,
         });
       if (was === "active") start(sql, path, now);
@@ -477,7 +488,7 @@ function dispatch(
         body,
         actorId: by.accountId,
         actorOwnerId: by.ownerId,
-        standing,
+        act,
       },
       now,
       now,

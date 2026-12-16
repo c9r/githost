@@ -1,6 +1,6 @@
 // The Tenant Domain's actor queue: every aspect's messages, dispatched by type (backend-actor):
-// reach's members' logins, retention's scheduled prune, usage's notices to auth, and views'
-// deliveries to homes.
+// reach's members' logins, retention's scheduled prune, stops' visits, usage's notices
+// to auth, and views' deliveries to homes.
 import type * as Queue from "@githost/lib/queue";
 import * as FactsActor from "./facts/facts-actor.ts";
 import * as ReachActor from "./reach/reach-actor.ts";

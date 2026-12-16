@@ -189,6 +189,18 @@ async function issueAt(
   return issue ?? gone("issue");
 }
 
+/** Issue file `number` (≤ 2); undefined when no file holds it, or its file is gone. */
+async function issueNumbered(
+  context: Repo.Context,
+  number: number,
+): Promise<Issues.Val | undefined> {
+  const f = fileAt(context.sql, number);
+  return f === undefined ||
+    RecordSql.selectFileRow(context.sql, "record_files", f.path) === undefined
+    ? undefined
+    : issueAt(context, f.path);
+}
+
 /** A comment file as a comment on issue `number`. */
 function commentOf(
   repoId: number,
@@ -735,6 +747,17 @@ function commentAt(context: Repo.Context, path: string): Issues.CommentVal {
     : commentOf(context.entity.repoId, number, row);
 }
 
+/** The comment file of id `id`; undefined when none has it, or it's gone. */
+function commentNumbered(
+  context: Repo.Context,
+  id: number,
+): Issues.CommentVal | undefined {
+  const row = RecordSql.selectCommentById(context.sql, id);
+  return row === undefined || row.issue === null
+    ? undefined
+    : commentAt(context, row.path);
+}
+
 /** What an edit by number may set: a list of names given whole, or added to or taken from. */
 interface Change {
   readonly state?: Issues.State | undefined;
@@ -1086,6 +1109,8 @@ export {
   editorOf,
   speakerOf,
   open,
+  issueNumbered,
+  commentNumbered,
   fileAt,
   notOfAFile,
   isFileComment,
