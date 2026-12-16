@@ -2464,7 +2464,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/ci/store.ts:1231",
     check: "Fork runs get no secrets.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:94",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:100",
     anchor: "const fork = row.headRepoId !== repoId;",
     status: "different",
     how: "[G-ci-37] As strong as main: no run gets secrets, a fork's or not. The system keeps no CI secrets (G-211), and a dispatch's wire (ci-dispatch.ts DispatchWire) has no field that could carry one. A fork pull's dispatch is still marked `fork` here, the mark main's runner reads to withhold secrets and give the jobs read-only tokens, so the rule holds the day secrets come (their owner adds them to the wire only where `fork` is absent).",
@@ -2475,7 +2475,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/ci/trigger.ts:111",
     check: "Runs from a job's GITHUB_TOKEN start no workflows.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:213",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:219",
     anchor:
       "if (event.actor === null || event.actor.accountId === JOB_ID) return;",
     status: "same",
@@ -2640,7 +2640,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/internal.ts:224",
     check:
       "Run registration: jobs 1..256, each {key,name,needs[]}, unique keys, permissions keys ⊂ JOB_PERMISSIONS with read/write, sha 40-hex, title cut 256.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:856",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:878",
     anchor: "const MAX_JOBS = 256;",
     status: "same",
     how: "[G-ci-52] Stricter; unknown permission keys silently dropped instead of 400.",
@@ -2677,7 +2677,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/internal.ts:169",
     check:
       "Runner's git door read-only: upload-pack only, repo in scope; workflows read at a 40-hex commit in scope (188-199)",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:827",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:849",
     anchor: "async function dispatchWorkflows(",
     status: "same",
     how: "[G-ci-55] Checkout path is the engine's grants (not this aspect).",
@@ -3027,7 +3027,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:1282",
+    system: "apps/auth/src/session/session-ops.ts:1412",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
