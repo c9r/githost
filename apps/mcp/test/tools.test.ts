@@ -144,6 +144,7 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     transcript: { agent: "scout" },
     budget: { agent: "scout" },
     fund: { agent: "scout", amount_usd: 2 },
+    set_budget: { agent: "scout", budget_usd: 3, was_usd: 5 },
     read_file: { repo: "mona/kiosk", path: "README.md" },
     list_tree: { repo: "mona/kiosk", path: "src", limit: 10 },
     log: { repo: "mona/kiosk", path: "src", limit: 5 },
@@ -591,6 +592,19 @@ function accountAnswer(s: Sent): Answer {
         next: null,
       },
     };
+  if (s.path === "/budget" && s.method === "PUT")
+    return at(s.body, "was") === 5_000_000
+      ? {
+          status: 200,
+          body: {
+            set: true,
+            state: { ...FIVE_DOLLARS, budget: Number(at(s.body, "budget")) },
+            floor: false,
+            back: 1_000_000,
+            resumed: false,
+          },
+        }
+      : { status: 200, body: { set: false, state: FIVE_DOLLARS } };
   if (s.path === "/budget/fund")
     return {
       status: 200,
@@ -3553,6 +3567,35 @@ describe("the supervisor tools", () => {
       amount_usd: 0,
     });
     expect(at(zero.body, "result", "isError")).toBe(true);
+  });
+
+  it("set_budget sets it from the number its setter saw, and says so when that changed", async () => {
+    const w = fakeWorld({ account: accountAnswer });
+    const token = w.accounts.person.token;
+    const s = await callTool(w, token, "set_budget", {
+      agent: "scout",
+      budget_usd: 3,
+      was_usd: 5,
+    });
+    expect(at(s.body, "result", "structuredContent")).toMatchObject({
+      set: true,
+      budget_usd: 3,
+      back_usd: 1,
+    });
+    expect(
+      w.repoCalls().find((c) => c.path === "/budget" && c.method === "PUT")
+        ?.body,
+    ).toEqual({ budget: 3_000_000, was: 5_000_000 });
+    const stale = await callTool(w, token, "set_budget", {
+      agent: "scout",
+      budget_usd: 3,
+      was_usd: 4,
+    });
+    expect(at(stale.body, "result", "isError")).toBe(true);
+    expect(at(stale.body, "result", "structuredContent")).toMatchObject({
+      set: false,
+      budget_usd: 5,
+    });
   });
 });
 

@@ -257,10 +257,7 @@ interface TreeChildBody {
   readonly childId: number;
   /** The creator's personal token that made it, recorded with it; null: none did (or it moved). */
   readonly tokenId: string | null;
-  /** One moving up from the agent that made it, which retired: that agent, and what it allotted it. */
-  readonly moved?:
-    | { readonly from: number; readonly allotted: number }
-    | undefined;
+        readonly from: number;
   /** The creator's grant version the child's grant was checked against (TreeMaking); absent: none was. */
   readonly grantVersion?: number | undefined;
   /** It moved here and now answers to this account, which tells it its grant; nothing else is recorded. */
