@@ -406,7 +406,7 @@ its author. Anyone who can write may then merge it, its author too.
 
 A merge past its base's rule (an admin where the rule doesn't hold admins, or someone on its
 bypass list) says so: `message` reads "Pull Request successfully merged, bypassing the rule on
-`main` (checks failing): failing check `test`", and the answer's `bypass` (ours; `null` when
+`main`: failing check `test`, merge queue required", and the answer's `bypass` (ours; `null` when
 nothing was skipped) is `{"pattern", "skipped": [{"rule", "reason"}], "checks": [{"context",
 "state"}]}`: each part of the rule skipped by GitHub's name, and the required checks that hadn't
 passed at the head. The same `bypass` is on the pull request's `merged` event (issue events and
