@@ -225,17 +225,53 @@ void describe("mcp on serve:system", () => {
     strictEqual(closed.map((i) => field(i, "number")).join(), String(number));
   });
 
+  void it("open_issue writes a file where issues are files, and what's said on it is read back by its number", async () => {
+    const repo = "acceptance/r1";
+    // An issue file of its own doesn't make a repository one that keeps issues as files: `.githost/` does.
+    await tool("commit_files", {
+      repo,
+      message: "Keep issues as files",
+      edits: [
+        { path: ".githost/config", base: null, content: "issues: issues/\n" },
+      ],
+    });
+    // The record reads the push a moment after it: until then an issue is a numbered one.
+    let opened: unknown;
+    for (let i = 0; i < 60 && field(opened, "file") === undefined; i++) {
+      await new Promise((r) => setTimeout(r, 500));
+      opened = await tool("open_issue", {
+        repo,
+        title: "Choose the header's width",
+        markdown: "Narrow or wide?",
+      });
+    }
+    strictEqual(field(opened, "file"), "issues/choose-the-header-s-width.md");
+    const number = field(opened, "number");
+    await tool("comment", { repo, number, markdown: "Narrow. Go ahead." });
+    const read = await tool("issue", { repo, number });
+    strictEqual(field(read, "issue", "title"), "Choose the header's width");
+    const items = field(read, "timeline", "items");
+    ok(Array.isArray(items));
+    strictEqual(field(items[0], "body"), "Narrow. Go ahead.");
+    // Both are files in the repository: whoever clones it, or reads its tree, finds them.
+    const tree = JSON.stringify(
+      await tool("list_tree", {
+        repo,
+        path: "issues/choose-the-header-s-width",
+      }),
+    );
+    match(tree, /\.md/);
+  });
+
   void it("promote makes a checklist item an issue of its own, by the issue's number: an issue's and a file's", async () => {
     const repo = "acceptance/r1";
-    const parent = field(
-      await tool("open_issue", {
-        repo,
-        title: "Launch",
-        markdown: "- [x] Plan\n- [ ] Write the notes\n",
-      }),
-      "number",
-    );
-    ok(typeof parent === "number");
+    // The issue opened before this repository had an issue file: a numbered one, and still that.
+    const parent = 1;
+    await tool("update_issue", {
+      repo,
+      number: parent,
+      markdown: "- [x] Plan\n- [ ] Write the notes\n",
+    });
     const made = await tool("promote", {
       repo,
       subject: `issue:${String(parent)}`,

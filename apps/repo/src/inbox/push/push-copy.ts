@@ -59,6 +59,8 @@ function whyOf(s: Settled): string {
       return "Your goal";
     case "message":
       return "Message";
+    case "watch_done":
+      return "You asked to be told";
     case "subscribed":
     case "manual":
       return "Subscribed";
@@ -125,6 +127,8 @@ function phraseOf(c: Inbox.Change, reason: string): string | undefined {
       return undefined;
     case "said":
       return reason === "hook" ? undefined : c.text;
+    case "done":
+      return c.what;
     case "event":
       return c.reason.replace(/_/g, " ");
   }

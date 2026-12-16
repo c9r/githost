@@ -3,7 +3,12 @@
 // (repo's `schema` null).
 
 import type * as Record_ from "@githost/repo/record";
-import { COLUMN_COLORS, type Board, type Card, type ColumnColor } from "../record";
+import {
+  COLUMN_COLORS,
+  type Board,
+  type Card,
+  type ColumnColor,
+} from "../record";
 
 const iso = (ms: number): string => new Date(ms).toISOString();
 
@@ -29,6 +34,7 @@ function cardOf(c: Record_.Card): Card {
     past_due: c.pastDue,
     start: c.start,
     movable: c.movable,
+    held: c.held,
     schema:
       c.schema === null ? null : { ...c.schema, states: [...c.schema.states] },
   };
