@@ -151,13 +151,20 @@ function pushWindowMs(declared: number | null): number {
 }
 const HEADS = "refs/heads/";
 
-/** The Tenant's role, asked once per request however many refs can() checks. */
+/**
+ * The Tenant's role, and for a job the grant of the agent that set its run going, each asked once per
+ * request however many refs can() checks.
+ */
 function roleOnce(access: Repo.ContextAccess): Repo.ContextAccess {
   const ports = access.context.ports;
   let asked: ReturnType<typeof ports.tenant.role> | undefined;
+  // One caller's, so always the same agent's.
+  let granted: ReturnType<typeof ports.tenant.grant> | undefined;
   const tenant: typeof ports.tenant = {
     ...ports.tenant,
     role: (tenantId, q) => (asked ??= ports.tenant.role(tenantId, q)),
+    grant: (homeId, accountId) =>
+      (granted ??= ports.tenant.grant(homeId, accountId)),
   };
   return {
     ...access,
@@ -825,6 +832,14 @@ function applyReceive(
     }
     // Other work on the paths this push changed, for the pusher now (local SQL, ≤ 5 lines).
     const told = OverlapOps.pushLines(context, applied, actor);
+    const ignored =
+      o.sessionsIgnored === 0
+        ? []
+        : [
+            "provenance: sessions_ignored=" +
+              String(o.sessionsIgnored) +
+              " (Agent-Session trailers that aren't valid session URLs)",
+          ];
     const links = [...keptLinks(applied, now), ...proposed.links];
     return {
       unpack: "ok",
@@ -840,6 +855,7 @@ function applyReceive(
       ...(hookLines.length +
         told.lines.length +
         fanout.lines.length +
+        ignored.length +
         gone.length ===
       0
         ? {}
@@ -848,6 +864,7 @@ function applyReceive(
               ...gone.map(() => "warning: deleting a non-existent ref"),
               ...hookLines,
               ...fanout.lines,
+              ...ignored,
               ...told.lines,
             ],
           }),

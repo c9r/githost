@@ -140,6 +140,7 @@ const job = (
   },
   log: "stored",
   logParts: 3,
+  annotationsExpiredAt: null,
   workflowName: "CI",
   runEvent: "pull_request",
   summaryBytes: null,
@@ -152,6 +153,8 @@ const workflow: WorkflowFacts = {
   path: ".githost/workflows/ci.yml",
   name: "CI",
   state: "active",
+  canStart: true,
+  unsupportedEvents: [],
   createdAt: T0,
   updatedAt: T0,
 };

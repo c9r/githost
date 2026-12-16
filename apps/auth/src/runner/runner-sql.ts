@@ -208,6 +208,23 @@ function placeSession(
     .one();
 }
 
+/** The runner where the agent's live session runs, if it has one. */
+function selectPlacement(
+  sql: SqlStorage,
+  accountId: number,
+  agentId: number,
+): Runner.Placement | undefined {
+  return sql
+    .exec<Runner.Placement>(
+      "SELECT " +
+        PLACEMENT_COLUMNS +
+        " FROM RunnerPlacement WHERE accountId = ? AND agentId = ?",
+      accountId,
+      agentId,
+    )
+    .toArray()[0];
+}
+
 /** The agent's session ended: it runs nowhere. */
 function unplaceSession(
   sql: SqlStorage,
@@ -340,5 +357,6 @@ export {
   touchRunner as touch,
   selectRunnerLoads as selectLoads,
   placeSession as place,
+  selectPlacement,
   unplaceSession as unplace,
 };

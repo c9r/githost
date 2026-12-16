@@ -351,13 +351,18 @@ function heldGrant(context: Tenant.Context, accountId: number): HomeGrant {
  * `GET /reach/grants/:accountId` (one Tenant → Tenant call, repo's own seal). An agent whose home
  * holds no grant row (or one that doesn't parse) is refused, 403 `no-grant`: auth delivers every
  * agent's grant at its construction, so a missing row is never read as unrestricted.
+ * `writes`: the repository it's asked for a write in, or null.
  */
 async function homeGrant(
   context: Tenant.Context,
   accountId: number,
   homeId: number,
+  writes: number | null,
 ): Promise<HomeGrant> {
-  if (homeId === context.entity.tenantId) return heldGrant(context, accountId);
+  if (homeId === context.entity.tenantId) {
+    const held = heldGrant(context, accountId);
+    return held;
+  }
   const home: Tenant.Ref = { tenantId: homeId };
   const token = await mintRepoSeal(context.env.SERVICE_KEYS, {
     sub: { kind: "service", purpose: "authorize", for: accountId },
@@ -368,6 +373,7 @@ async function homeGrant(
       { TenantDomain: context.env.TenantDomain, token },
       home,
       accountId,
+      writes,
     );
     return {
       version: answer.version,

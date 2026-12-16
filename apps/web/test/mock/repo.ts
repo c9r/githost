@@ -1733,6 +1733,8 @@ const ciWorkflow = {
   state: "active",
   createdAt: now - 72 * H,
   updatedAt: now - 72 * H,
+  canStart: true,
+  unsupportedEvents: [],
 };
 const ciRun = (runId: number, over: Record<string, unknown>) => ({
   repoId: 7,
@@ -1820,6 +1822,7 @@ const ciCheck = (
     annotationsDropped: 0,
   },
   log: "stored",
+  annotationsExpiredAt: null,
   logExpiresAt: null,
   workflowName: "CI",
   runEvent: "push",

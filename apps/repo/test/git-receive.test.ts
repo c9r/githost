@@ -51,7 +51,7 @@ import { frame } from "../src/packs/packs-client.ts";
 import type { ReceiveHead } from "../src/packs/packs.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import * as Protection from "../src/protection/protection.ts";
-import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as Rules from "./fixtures/rules.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
 import type * as Repo from "../src/repo/repo.ts";
@@ -203,6 +203,7 @@ async function repository(
           acked: b.events.at(-1)?.seq ?? 0,
           refused: [],
         }),
+        audit: () => Promise.resolve(),
         unlist: async () => {},
         usage: () =>
           Promise.resolve({
@@ -251,6 +252,7 @@ async function repository(
         release: async () => {},
         move: async () => "moved" as const,
         ended: async () => new Set<number>(),
+        siteAdmins: () => Promise.resolve({ owner: null, ids: [] }),
         takenNames: async () => new Set<string>(),
         ids: async () => new Map<string, number>(),
         rename: () => Promise.resolve("renamed" as const),
@@ -1580,7 +1582,7 @@ describe("RepoService POST /git/receive", () => {
     expect(
       await after(OWNER, [WORK], (r) =>
         sql(r.repoId, (s) => {
-          ProtectionSql.put(
+          Rules.put(
             s,
             "main",
             { ...Protection.MIGRATED, reviews: null },
@@ -1618,6 +1620,30 @@ describe("RepoService POST /git/receive", () => {
         ],
       },
     });
+  });
+
+  it("tells the pusher how many Agent-Session trailers linked nothing, and says nothing when all did", async () => {
+    const r = await repository("private");
+    const said = async (
+      ignored: number | undefined,
+      old: string,
+      oid: string,
+    ) => {
+      const { engine } = fakeEngine((h) =>
+        stored(h, { commits: [oid], sessions_ignored: ignored }),
+      );
+      const got = await push(
+        await pushClaim(OWNER),
+        r.name,
+        [{ ref: "refs/heads/topic", old, new: oid }],
+        engine,
+      );
+      return JSON.stringify(got);
+    };
+    expect(await said(2, ZERO_OID, A)).toContain(
+      "provenance: sessions_ignored=2 (Agent-Session trailers that aren't valid session URLs)",
+    );
+    expect(await said(undefined, A, B)).not.toContain("sessions_ignored");
   });
 
   it("marks a pack that holds a refused ref's commits, so no fetch streams it, until a ref reaches them", async () => {
@@ -3737,13 +3763,7 @@ describe("RepoService /imports", () => {
   it("asks the engine for a push's checks and holds a protected branch's rules", async () => {
     const r = await repository("private", [["refs/heads/main", A]]);
     await sql(r.repoId, (s) =>
-      ProtectionSql.put(
-        s,
-        "main",
-        { ...Protection.MIGRATED, reviews: null },
-        null,
-        1,
-      ),
+      Rules.put(s, "main", { ...Protection.MIGRATED, reviews: null }, null, 1),
     );
     const claim = await importClaim(OWNER);
     const { engine, calls } = importEngine((req) =>
