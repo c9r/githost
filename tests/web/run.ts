@@ -8054,6 +8054,28 @@ try {
       );
       await audited(page, one.html);
 
+      // Someone who can open the repository (it's public by now) but not manage it: told so, and
+      // shown nothing of its keys. A stranger signs in first, as for any of its settings.
+      const out = browser();
+      await out.post("/signin", {
+        name: AGENT_LOGIN("builder"),
+        token: builder.token,
+      });
+      for (const r of [
+        await out.get(list),
+        await out.get(page),
+        await out.get(`${list}/new`),
+        await out.post(page, { action: "remove" }),
+      ])
+        expect(
+          r.status === 403 && !/TIDEWATER|tidewater/.test(r.html),
+          `an outsider at the keys: ${r.status}`,
+        );
+      expect(
+        (await browser().get(page)).location?.startsWith("/signin") === true,
+        "a stranger isn't asked to sign in",
+      );
+
       const version = (html: string) =>
         /name="version" value="(\d+)"/.exec(html)?.[1] ?? "";
       const changing = await get(`${page}?edit=where`);
@@ -8102,15 +8124,6 @@ try {
       expect(
         (await get(page)).status === 303,
         "a removed key's page doesn't go back to the list",
-      );
-      const out = browser();
-      await out.post("/signin", {
-        name: AGENT_LOGIN("builder"),
-        token: builder.token,
-      });
-      expect(
-        (await out.get(list)).status === 404,
-        "an outsider opens a private repository's keys",
       );
       await api(
         "DELETE",

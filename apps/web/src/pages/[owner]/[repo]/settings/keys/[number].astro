@@ -234,7 +234,7 @@ const now = Date.now();
                   <select id="key-agent" name="agent" required aria-describedby={problems.agent === undefined ? "key-agent-hint" : "key-agent-why key-agent-hint"} aria-invalid={problems.agent === undefined ? undefined : "true"} data-focus-on-load>{choices.map((l) => <option value={l} selected={l === agent}>{l}</option>)}</select>
                 )}
                 <KeyWhy id="key-agent-why" why={problems.agent} link={noAccess ? { href: `${repoSettingsPath(repo, "access")}?add=1#grant`, text: "Give it access" } : undefined} />
-                <span class="hint" id="key-agent-hint">It hears the name to use the key by, and never gets the key. Keys only work for agents while they run on githost.</span>
+                <span class="hint" id="key-agent-hint">It hears the name to use the key by, and never gets the key.</span>
               </div>
               <div class="field">
                 <label for="key-until">Until</label>
@@ -248,6 +248,7 @@ const now = Date.now();
           </form>
         )) : signedIn && <div class="set-foot key-foot"><Button href={`${here}?give=1#give`}>Let an agent use it</Button></div>}
       </div>
+      <p class="key-meta">Agents can use keys only while they run on githost.</p>
     </section>
 
     <section class="set-sec" aria-labelledby="key-h" id="key">
