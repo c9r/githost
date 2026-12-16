@@ -67,6 +67,9 @@ pub struct Job {
     /// For `wake`: the session's container ended while it was running, and how, in words.
     #[serde(default)]
     pub cut: Option<String>,
+    /// What its role's program gives its agents (kit.rs): with a start, a renew or a resume.
+    #[serde(default)]
+    pub kit: Option<crate::kit::Kit>,
 }
 
 #[derive(Deserialize)]

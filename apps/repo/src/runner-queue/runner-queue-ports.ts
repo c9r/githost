@@ -133,6 +133,23 @@ function portsFromEnv(env: Env): Ctx.Ports {
         return null;
       }
     },
+    async askPlace(tenantId, holder, ask) {
+      try {
+        return await TenantClient.askPlaces(
+          await tenantAccess(env, tenantId, "places", null),
+          { tenantId },
+          {
+            kind: "session",
+            holder,
+            holds: ask.holds ? [holder] : [],
+            wants: ask.wants ? [holder] : [],
+          },
+        );
+      } catch (error) {
+        console.error("runner-queue place", tenantId, holder, error);
+        return undefined;
+      }
+    },
     async chargeMinutes(tenantId, body) {
       await TenantClient.chargeCi(
         await tenantAccess(env, tenantId, "usage", null),

@@ -91,6 +91,8 @@ class Session {
   /** When set, the engine refuses the next submission with this reason. */
   refuse: string | undefined;
   submitted = 0;
+  /** githost's server connected, before what the session reads: one entry per connect. */
+  readonly connects: string[] = [];
 }
 
 /** Claude Code's `$`, reduced to what the plugin calls, its MCP calls going to the stub over HTTP. */
@@ -117,6 +119,10 @@ function host(stub: Stub, session: Session, logs: string[] = []): Host {
           };
         };
         return body.result;
+      },
+      async connect(server) {
+        session.connects.push(server);
+        return { isConnected: true };
       },
     },
     prompt: {
@@ -1595,6 +1601,8 @@ void describe("in Claude Code", () => {
       await hooks.get("session.start")?.hook(h, {}, next);
       await hooks.get("session.start")?.hook(h, {}, next); // a second start keeps one loop
       assert.ok(ticker !== undefined);
+      // githost's server is connected at the start, before the session is read for the prompt.
+      assert.deepEqual(session.connects, ["githost"]);
       await ticker();
       assert.equal(session.submitted, 0);
       // A subagent's turn ending isn't the session's.
@@ -1765,6 +1773,7 @@ void describe("in Claude Code", () => {
                   isError: false,
                   structuredContent: answers[tool],
                 }),
+          connect: () => Promise.resolve({ isConnected: true }),
         },
         prompt: {
           submit: async ({ text }) => {
