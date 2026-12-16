@@ -1567,6 +1567,69 @@ describe("pulls: what a closed, merged or draft pull keeps", () => {
     });
   });
 
+  it("takes a new base only where the pull could have been opened, and the one it has as no change", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const pull = open(access);
+      const n = pull.number;
+      for (const [name, oid] of [
+        ["main", A],
+        ["dev", C],
+        [pull.head.ref, pull.head.oid],
+        ["same", pull.head.oid],
+      ] as const)
+        sql.exec(
+          "INSERT OR REPLACE INTO refs (name, oid) VALUES (?, ?)",
+          "refs/heads/" + name,
+          oid,
+        );
+      const rebase = (number: number, ref: string, title?: string) =>
+        PullsOps.editPull(
+          access,
+          owner,
+          {
+            number,
+            patch: { title, base: { ref, repoId: 1001 } },
+            mentions: [],
+          },
+          T0 + 1,
+        );
+      const refused = (number: number, ref: string) => {
+        const e = thrown(() => rebase(number, ref, "Not kept"));
+        return [e.status, e.message];
+      };
+      const own = refused(n, pull.head.ref);
+      const none = refused(n, "same");
+      const onDev = rebase(n, "dev").base;
+      // A second pull from the same head, into main, can't move onto the first's base.
+      const second = open(access).number;
+      const taken = refused(second, "dev");
+      PullsOps.editPull(
+        access,
+        owner,
+        { number: n, patch: { state: "closed" }, mentions: [] },
+        T0 + 2,
+      );
+      const closed = rebase(n, "dev", "Renamed");
+      return {
+        own,
+        none,
+        onDev,
+        taken,
+        closed: [closed.issue.title, closed.issue.state, closed.base.ref],
+        kept: IssuesSql.selectRow(sql, second)?.title !== "Not kept",
+      };
+    });
+    expect(out).toEqual({
+      own: [422, "head and base are the same branch"],
+      none: [422, "no commits between same and the pull request's head"],
+      onDev: { ref: "dev", oid: C, repoId: 1001 },
+      taken: [422, expect.stringContaining("a pull request already exists")],
+      closed: ["Renamed", "closed", "dev"],
+      kept: true,
+    });
+  });
+
   it("reopens through the issue route only under MAX_TRACKING open pulls on its head branch", async () => {
     const out = await withCollab((access) => {
       const n = open(access).number;

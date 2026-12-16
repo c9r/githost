@@ -508,8 +508,8 @@ export async function getPull(
 }
 
 /**
- * `PATCH /repos/:owner/:repo/pulls/:number {title?, body?, state?, maintainer_can_modify?}`.
- * A new base needs its tip read, which this doesn't do yet: refused, not guessed. 4 calls.
+ * `PATCH /repos/:owner/:repo/pulls/:number {title?, body?, state?, base?, maintainer_can_modify?}`.
+ * `base` is a branch of this repository; the Repo reads its tip as it writes. 4 calls.
  */
 export async function editPull(
   deps: Deps,
@@ -518,8 +518,7 @@ export async function editPull(
   number: number,
   b: Body,
 ) {
-  if (b["base"] !== undefined)
-    throw invalid("changing a pull request's base isn't supported yet");
+  const base = text(b, "base");
   const patch: Pulls.Patch = {
     title: text(b, "title"),
     body: text(b, "body"),
@@ -531,6 +530,7 @@ export async function editPull(
   ]);
   const p = await editStored(deps.collab, d.id, number, {
     ...patch,
+    ...(base === undefined ? {} : { base: { ref: base, repoId: d.id } }),
     ...mentionsIn(patch.body),
   });
   const seen = await seenOf(deps, d, [p]);

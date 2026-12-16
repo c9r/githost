@@ -564,6 +564,28 @@ function dismissApprovals(
   decide(access, row.number);
 }
 
+/** 422 for a new base the pull couldn't have been opened into (openPull's rules). */
+function mayMoveTo(
+  sql: SqlStorage,
+  here: number,
+  row: PullsSql.PullRow,
+  base: Pulls.Branch,
+): void {
+  if (row.topic === null && row.headRepoId === here && row.headRef === base.ref)
+    invalid("head and base are the same branch");
+  if (row.headOid === base.oid)
+    invalid("no commits between " + base.ref + " and the pull request's head");
+  if (row.topic !== null) return;
+  for (const n of PullsSql.selectOpenPullsWithHead(
+    sql,
+    row.headRepoId,
+    row.headRef,
+    Pulls.MAX_TRACKING + 1,
+  ))
+    if (n !== row.number && PullsSql.selectRow(sql, n)?.baseRef === base.ref)
+      invalid("a pull request already exists for " + row.headRef);
+}
+
 /**
  * PATCH /pulls/:n. Title, body and state through the issue part's rules (the author or triage);
  * base, draft and maintainer edits: the author or write. Prior values are kept as versions.
@@ -580,8 +602,14 @@ function editPull(
     const row = mustPullRow(access, edit.number);
     const issue = mustIssueRow(access, edit.number);
     const own = acting.actor.accountId === issue.authorId;
+    const here = context.entity.repoId;
+    // gh sends the base with every edit: the one the pull has already asks for nothing.
+    const asked =
+      patch.base?.repoId === here && patch.base.ref === row.baseRef
+        ? undefined
+        : patch.base;
     if (
-      (patch.base !== undefined ||
+      (asked !== undefined ||
         patch.draft !== undefined ||
         patch.maintainerCanModify !== undefined) &&
       !own &&
@@ -590,27 +618,23 @@ function editPull(
       forbidden("only the author or someone with write access can change this");
     if (
       row.mergedAt !== null &&
-      (patch.base !== undefined || patch.state !== undefined)
+      (asked !== undefined || patch.state !== undefined)
     )
       invalid("this pull request is merged");
     // A closed pull keeps its base and its draft state until it's reopened, as main kept them.
     if (
       issue.state !== "open" &&
-      (patch.base !== undefined || patch.draft !== undefined)
+      (asked !== undefined || patch.draft !== undefined)
     )
       invalid("this pull request is closed: reopen it first");
     // A new base is a branch of this repository, at its tip now (main read it from the refs).
     const base =
-      patch.base === undefined
+      asked === undefined
         ? undefined
-        : patch.base.repoId !== context.entity.repoId
+        : asked.repoId !== here
           ? invalid("base must be a branch of this repository")
-          : tipOf(
-              context.sql,
-              context.entity.repoId,
-              { ref: patch.base.ref, repoId: patch.base.repoId },
-              "base",
-            );
+          : tipOf(context.sql, here, { ref: asked.ref, repoId: here }, "base");
+    if (base !== undefined) mayMoveTo(context.sql, here, row, base);
     // Reopening's merged and MAX_TRACKING checks are applyIssueEdit's, for every route.
     IssuesOps.applyIssueEdit(
       access,
@@ -622,7 +646,7 @@ function editPull(
       },
       now,
     );
-    if (base !== undefined && base.ref !== row.baseRef) {
+    if (base !== undefined) {
       keep(
         access,
         acting,
