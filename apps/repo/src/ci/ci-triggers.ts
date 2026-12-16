@@ -193,10 +193,12 @@ function dispatchInputsOf(content: string): readonly DispatchInput[] | null {
   }
   if (top === null) return null;
   const on = "on" in top ? top["on"] : top["true"];
-  const list = strings(on);
-  if (list !== null) return list.includes("workflow_dispatch") ? [] : null;
   const map = record(on);
-  if (map === null || !("workflow_dispatch" in map)) return null;
+  if (map === null) {
+    const names: readonly unknown[] = Array.isArray(on) ? on : [on];
+    return names.includes("workflow_dispatch") ? [] : null;
+  }
+  if (!("workflow_dispatch" in map)) return null;
   const inputs = record(record(map["workflow_dispatch"])?.["inputs"]);
   return Object.entries(inputs ?? {}).map(([name, v]): DispatchInput => {
     const i = record(v) ?? {};

@@ -115,6 +115,7 @@ function actingWithJob(
     pushes: answer.pushes,
     // A job approves nothing, so it gives no verdict.
     refs: null,
+    countsAs: null,
   };
 }
 

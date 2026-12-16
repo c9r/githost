@@ -2199,6 +2199,7 @@ describe("RepoService POST /git/receive", () => {
             reason: "push",
             session: null,
             chain: [],
+            countsAs: null,
             login: "octo",
             accepted,
           },
