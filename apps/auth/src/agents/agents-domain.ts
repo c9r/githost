@@ -90,9 +90,15 @@ async function getAgents(
   );
 }
 
-/** GET /agents/:name: the live agent with that name. */
-function getAgent(access: Account.ContextAccess, name: string): Response {
-  return AccountOps.json(AgentsOps.resolveAgent(access, name));
+/** GET /agents/:name: the live agent with that name; `?retired=1`, a retired one too. */
+function getAgent(
+  access: Account.ContextAccess,
+  name: string,
+  url: URL,
+): Response {
+  return AccountOps.json(
+    AgentsOps.resolveAgent(access, name, url.searchParams.has("retired")),
+  );
 }
 
 /** PUT /agents/listed, at the owner: an agent's row in the owner's list. */

@@ -529,6 +529,35 @@ describe("a token of an agent that ended", () => {
       /^This agent was retired at [\dT:-]+Z$/,
     );
   });
+
+  it("keeps a retired agent's name: found when asked for retired ones, and retired again the same", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    const one = await makeAgent("one");
+    const retire = () =>
+      call(agentStub(one.id), "person", "POST", "/retire", { reason: null });
+    expect((await retire()).status).toBe(202);
+    for (let i = 0; i < 3; i++) {
+      await runDurableObjectAlarm(agentStub(one.id));
+      await runDurableObjectAlarm(stubOf("person"));
+    }
+    expect(
+      (await call(stubOf("person"), "person", "GET", "/agents/one")).status,
+    ).toBe(404);
+    const found = await call(
+      stubOf("person"),
+      "person",
+      "GET",
+      "/agents/ONE?retired=1",
+    );
+    expect(found.status).toBe(200);
+    expect(field(found.body, "accountId")).toBe(one.id);
+    expect((await retire()).status).toBe(202);
+    const tree = await call(agentStub(one.id), "person", "GET", "/tree");
+    expect(tree.status).toBe(200);
+    expect(field(tree.body, "retired")).toEqual(
+      expect.objectContaining({ at: expect.any(Number) }),
+    );
+  });
 });
 
 describe("revoking a person", () => {

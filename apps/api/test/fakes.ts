@@ -1134,7 +1134,7 @@ function fakeAccount(s: Sent): Answer {
         total: 1,
       } satisfies Agents.Page,
     };
-  const m = /^\/agents\/([^/]+)$/.exec(s.path);
+  const m = /^\/agents\/([^/?]+)(?:\?retired=true)?$/.exec(s.path);
   if (s.method === "GET" && m?.[1] !== undefined)
     return { status: 200, body: agentKey("acceptance", 1, m[1]) };
   // The account itself, changed: a profile, and a site administrator's flag.
