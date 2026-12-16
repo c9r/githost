@@ -91,13 +91,22 @@ const TENANT_ROUTES: readonly Route[] = [
     summary: "Search the Tenant's repositories (?q=&cursor=&limit=), ranked.",
   },
   {
+    aspect: "audit",
+    method: "POST",
+    path: "/audit/copies",
+    accepts: [service(["repo"], "audit")],
+    subrequests: 0,
+    summary:
+      "Keep copies of an object's audit entries, as they were written (at most 100): {origin, copies: [{seq, entry, names}]}. One that's here already changes nothing.",
+  },
+  {
     aspect: "directory",
     method: "DELETE",
     path: "/directory/repos/:repoId",
     accepts: [service(["repo"], "unlist")],
     subrequests: 0,
     summary:
-      "Unlist (Repo's delete saga). 204 also when already gone; a newer repoId under the same name is untouched.",
+      "Unlist (Repo's delete saga), with the act that purged it ({cause}). 204 also when already gone; a newer repoId under the same name is untouched.",
   },
   {
     aspect: "directory",
@@ -678,6 +687,15 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 3,
     summary:
       "At the principal's home: the invitations it has received from other Tenants, unexpired, oldest first, ≤100 a page with `cursor`. Each names its tenantId, where it's accepted or declined. With ?accountId=, an agent's homed here, for whoever answers for it (its person, or an owner of its org: the agent's owner from the directory, 1; the org's Tenant asked, 1); anyone else 404.",
+  },
+  {
+    aspect: "stops",
+    method: "GET",
+    path: "/stops/:accountId",
+    accepts: [principal],
+    subrequests: 20,
+    summary:
+      "What an agent had going, at its home, while it's stopped, revoked or retired: {done, merging, pulls, running, runs}: how many pull requests it had set to merge by themselves, none of which will, and how many CI runs it had started haven't ended yet (at most 20 of each named), from the 20 repositories it last worked in, each asked (GET /agent-work/:agentId). `done` is false when it worked in more, or one didn't answer. For the agent, anyone in the chain the home keeps, or the Tenant's owners; the reader re-checks that it reads the repositories named. 404 for an agent that isn't stopped.",
   },
   {
     aspect: "views",

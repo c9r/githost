@@ -422,7 +422,8 @@ auto-merge on a pull request that could merge now ("clean status"); here the req
 and the pull request merges at once through the same path, so an agent can always say "merge
 this when it may" without first checking whether it already may. DELETE (the enabler, the pull
 request's author, or whoever may merge) → 204. Auto-merge also turns off when the pull request
-is closed, when the enabler loses the right to merge, and when someone without write access
+is closed, when the enabler loses the right to merge, when the enabler is an agent that's
+[stopped](../using/agents.md#revoke-restore-retire), revoked or retired, and when someone without write access
 pushes a new head, as on GitHub; here also when whoever pushed is held to branches that leave the
 base out, or proposed changes outside the paths they're held to. A push from a fork by anyone but
 the enabler turns it off. Each change is a `pull_request` event (`auto_merge_enabled`,
@@ -507,7 +508,9 @@ anyone who may merge can do this.
   - **The branch moving outside the queue** (a bypass push) rebuilds every group.
 - **Events.** Each entry and removal is a `pull_request` event (`enqueued`, and `dequeued` with
   GitHub's `reason`). The timeline gets `added_to_merge_queue` and
-  `removed_from_merge_queue` (`reason`, GitHub's, and `detail`).
+  `removed_from_merge_queue` (`reason`, GitHub's, and `detail`). A pull request an agent entered leaves
+  once the agent is stopped, as `MANUAL` with no actor: when its group is next built or lands, or when the
+  pull request or the queue is next read.
 
 **Who owns the temporary refs.** They are the queue's alone: pushes to them are refused
 wherever the branch has a queue. Elsewhere such a name is an ordinary branch. Their creation,

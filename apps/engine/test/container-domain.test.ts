@@ -34,12 +34,14 @@ async function seal(
 async function boot(
   body: unknown,
   bearer: string,
+  path = "boot",
+  runnerId = "runner-a",
 ): Promise<{ status: number; text: string }> {
   const ns = await mf.getDurableObjectNamespace(
     "ContainerDomain",
     "githost-engine",
   );
-  const res = await ns.getByName("runner-a").fetch("https://container/boot", {
+  const res = await ns.getByName(runnerId).fetch("https://container/" + path, {
     method: "POST",
     headers: { authorization: "Bearer " + bearer },
     body: JSON.stringify(body),
@@ -91,6 +93,41 @@ void describe("ContainerDomain", () => {
     const r = await boot(BODY, await seal("repo", "container.boot", 7));
     assert.equal(r.status, 501);
     assert.match(r.text, /runs no containers/);
+  });
+
+  void it("deletes a retired agent's folder and no other's, and never boots it again", async () => {
+    const folders = await mf.getR2Bucket("folders", "githost-engine");
+    const of = { ...BODY, runnerId: "runner-r" };
+    await Promise.all([
+      ...Array.from({ length: 1_005 }, (_, i) =>
+        folders.put(`runner-r/pack-${String(i)}`, "x"),
+      ),
+      folders.put("runner-r2/manifest", "x"),
+      folders.put("runner-a/manifest", "x"),
+    ]);
+    const forget = await seal("repo", "container.forget", 7);
+    const wrong = await boot(
+      of,
+      await seal("repo", "container.boot", 7),
+      "forget",
+      "runner-r",
+    );
+    assert.equal(wrong.status, 403);
+    for (let i = 0; i < 2; i++)
+      assert.equal((await boot(of, forget, "forget", "runner-r")).status, 202);
+    const left = async (): Promise<string[]> =>
+      (await folders.list()).objects.map((o) => o.key).sort();
+    for (let i = 0; i < 100 && (await left()).length > 2; i++)
+      await new Promise((ok) => setTimeout(ok, 100));
+    assert.deepEqual(await left(), ["runner-a/manifest", "runner-r2/manifest"]);
+    const again = await boot(
+      of,
+      await seal("repo", "container.boot", 7),
+      "boot",
+      "runner-r",
+    );
+    assert.equal(again.status, 422);
+    assert.match(again.text, /retired/);
   });
 
   void it("starts a container with no secret in its environment", () => {

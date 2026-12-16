@@ -12,6 +12,7 @@ import * as AdminAccounts from "./admin/admin-accounts.ts";
 import * as LegacyAccounts from "./rest/legacy-accounts-ops.ts";
 import * as AdminGrants from "./admin/admin-grants.ts";
 import * as AdminPitr from "./admin/admin-pitr.ts";
+import * as AdminCaps from "./admin/admin-caps.ts";
 import * as AdminAccountBackup from "./admin/admin-account-backup.ts";
 import * as AdminLists from "./admin/admin-lists.ts";
 import * as AdminSignIn from "./admin/admin-signin.ts";
@@ -31,6 +32,7 @@ import * as GitObjectsOps from "./rest/git-objects-ops.ts";
 import * as ContentsOps from "./rest/contents-ops.ts";
 import * as ProvenanceOps from "./rest/provenance-ops.ts";
 import * as RecordOps from "./rest/record-ops.ts";
+import * as RepoKeysOps from "./rest/repo-keys-ops.ts";
 import { exportRoute, restoreRoute } from "./rest/export-ops.ts";
 import { importsRoute } from "./rest/imports-ops.ts";
 import * as WebhooksOps from "./rest/webhooks-ops.ts";
@@ -71,6 +73,7 @@ import type { Bindings, Env } from "./cloudflare.ts";
 import { Budget, budgeted } from "@githost/lib/subrequest-budget";
 import { apiMaxSubrequests } from "./routes.ts";
 import { planLimitResponse } from "./rest/rest-http.ts";
+import { stampCredential } from "./rest/credential-http.ts";
 import { asRead, conventional, withoutBody } from "./rest/conventions.ts";
 
 /** An import's id (repo's imports.ts IMPORT_ID). */
@@ -385,6 +388,21 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return await post(() => PrincipalsOps.postImpersonationToken(call, c));
   if (s.length === 2 && a === "admin" && b === "organizations")
     return await post(() => PrincipalsOps.postAdminOrganization(call));
+  // An administrator's caps on what one account makes (admin/admin-caps.ts).
+  if (
+    s.length === 4 &&
+    a === "admin" &&
+    b === "accounts" &&
+    c !== undefined &&
+    s[3] === "caps"
+  ) {
+    const m = routing.request.method;
+    return m === "GET"
+      ? await AdminCaps.getAdminCaps(adminCall(routing), c)
+      : m === "PUT"
+        ? await AdminCaps.putAdminCaps(adminCall(routing), c)
+        : notAllowed();
+  }
   // An administrator's plan and rate caps for one account (admin/admin-account-backup.ts).
   if (
     s.length === 4 &&
@@ -1897,6 +1915,15 @@ async function routeRepos(routing: ApiRouting): Promise<Response> {
     );
   if (owner !== undefined && name !== undefined && area === "imports")
     return await importsRoute(call, owner, name, s.slice(3));
+  // A repository's keys, by name: /api/repos/:owner/:repo/keys/:name, and /agents/:login below it.
+  if (owner !== undefined && name !== undefined && area === "keys")
+    return await RepoKeysOps.routeRepoKeys(
+      call,
+      routing.request.method,
+      owner,
+      name,
+      s.slice(3),
+    );
   // Export and restore: /api/repos/:owner%2Fname/export/…, as backup.ts names a repository, or the
   // owner form.
   const full = owner?.split("/") ?? [];
@@ -2325,6 +2352,7 @@ async function handleApiRequest(
   // A copy: a response passed on from another Worker has headers that can't be set.
   const out = new Response(answer.body, answer);
   out.headers.set("X-Content-Type-Options", "nosniff");
+  stampCredential(read, out.headers);
   return out;
 }
 

@@ -13,6 +13,7 @@ import {
   type DomainResponse,
 } from "@githost/lib/domain-fetch";
 import { fromHttpErrorResponse } from "@githost/lib/http-error";
+import type * as Audit from "@githost/lib/audit";
 import type * as Directory from "./directory/directory.ts";
 import type * as Feed from "./feed/feed.ts";
 import type * as Ingest from "./ingest/ingest.ts";
@@ -24,6 +25,7 @@ import type * as Status from "./status/status.ts";
 import type * as Tenant from "./tenant.ts";
 import { objectName } from "./tenant.ts";
 import type * as Usage from "./usage/usage.ts";
+import type * as Stops from "./stops/stops.ts";
 import type * as Views from "./views/views.ts";
 
 type Method = "GET" | "POST" | "PUT" | "DELETE";
@@ -161,8 +163,20 @@ async function unlistTenantRepo(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
   repoId: number,
+  cause: Audit.Cause | null,
 ): Promise<void> {
-  await callTenant(access, ref, "DELETE", "/directory/repos/" + seg(repoId));
+  await callTenant(access, ref, "DELETE", "/directory/repos/" + seg(repoId), {
+    cause,
+  });
+}
+
+/** `POST /audit/copies` (repo `audit`): 204, the copies already here included. */
+async function keepTenantAudit(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Audit.CopiesBody,
+): Promise<void> {
+  await callTenant(access, ref, "POST", "/audit/copies", body);
 }
 
 /** `POST /directory/accounts/which` (repo `accounts` only: it answers who's held here). */
@@ -673,6 +687,21 @@ async function tenantAgentRepos(
         }),
     )
   ).json<Views.AgentReposAnswer>();
+}
+
+/**
+ * `GET /stops/:accountId`, at the home (the agent, its chain, the Tenant's owners): what an agent
+ * has going, in the repositories it last worked in (a call each, ≤ 20). 404 when it isn't stopped,
+ * revoked or retired.
+ */
+async function tenantStopLeft(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  accountId: number,
+): Promise<Stops.Left> {
+  return (
+    await callTenant(access, ref, "GET", "/stops/" + seg(accountId))
+  ).json<Stops.Left>();
 }
 
 /**
@@ -1353,6 +1382,7 @@ export {
   tenantPeople as people,
   tenantUsers as users,
   tenantAgentRepos as agentRepos,
+  tenantStopLeft as stopLeft,
   tenantAgentActivity as agentActivity,
   sayTenantStatus as sayStatus,
   getTenantStatus as status,
@@ -1372,4 +1402,5 @@ export {
   tenantReceivedInvitations as receivedInvitations,
   tenantViewSources as viewSources,
   unlistTenantRepo as unlist,
+  keepTenantAudit as audit,
 };

@@ -747,6 +747,10 @@ function changeFor(
             belief: false,
           }
         : answerChange("answered", to, choiceIn(from));
+    case "merge_off:auto_merge":
+      return { kind: "merge_off", what: "auto_merge", by: to };
+    case "merge_off:queue":
+      return { kind: "merge_off", what: "queue", by: to };
     case "answered":
       // Taken back, or answered again on the page: the reopening says so.
       return to === "" ? undefined : { kind: "recorded", to };
@@ -834,6 +838,10 @@ function say(c: Inbox.Change): string {
       return c.on ? "decision asked of you" : "no longer asked of you";
     case "feedback":
       return "feedback";
+    case "merge_off":
+      return c.what === "auto_merge"
+        ? "auto-merge turned off when " + c.by + " stopped you"
+        : "taken out of the merge queue when " + c.by + " stopped you";
     case "answered":
       return c.choice === null
         ? "the answer was taken back"

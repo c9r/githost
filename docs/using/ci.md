@@ -136,17 +136,17 @@ named **Invalid workflow file**, failed, whose log lists every error as
 
 ### Top level
 
-| Key | Supported | Notes |
-|---|---|---|
-| `name` | yes | Defaults to the file's path. |
-| `on` | push, pull_request, merge_group, workflow_dispatch, schedule, issues, issue_comment | See [Triggers](#triggers). |
-| `env` | yes | Strings, numbers and booleans (become strings). May use `${{ }}`. |
-| `defaults.run` | `shell`, `working-directory` | |
-| `jobs` | yes | |
-| `concurrency` | yes | See [Concurrency](#concurrency). `group` may use `github`, `inputs`. |
-| `permissions` | yes | The jobs' `GITHUB_TOKEN`; see [GITHUB_TOKEN](#github_token). |
-| `run-name` | accepted, ignored | |
-| anything else | error | |
+| Key            | Supported                                                                           | Notes                                                                |
+| -------------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `name`         | yes                                                                                 | Defaults to the file's path.                                         |
+| `on`           | push, pull_request, merge_group, workflow_dispatch, schedule, issues, issue_comment | See [Triggers](#triggers).                                           |
+| `env`          | yes                                                                                 | Strings, numbers and booleans (become strings). May use `${{ }}`.    |
+| `defaults.run` | `shell`, `working-directory`                                                        |                                                                      |
+| `jobs`         | yes                                                                                 |                                                                      |
+| `concurrency`  | yes                                                                                 | See [Concurrency](#concurrency). `group` may use `github`, `inputs`. |
+| `permissions`  | yes                                                                                 | The jobs' `GITHUB_TOKEN`; see [GITHUB_TOKEN](#github_token).         |
+| `run-name`     | accepted, ignored                                                                   |                                                                      |
+| anything else  | error                                                                               |                                                                      |
 
 ### Triggers
 
@@ -160,8 +160,11 @@ even by YAML 1.1 tools that make it `true`.
     compared with the commit's first parent; a root commit counts every file as changed.
     Path filters aren't evaluated for tag pushes (as on GitHub).
   - Branch deletions don't run workflows.
-- **pull_request**: `types` (default `opened`, `synchronize`, `reopened`), `branches`,
-  `branches-ignore` (matched against the **base** branch), `paths`, `paths-ignore`.
+- **pull_request**: `types` (default `opened`, `synchronize`, `reopened`; any of GitHub's, such as
+  `labeled`, `closed` or `ready_for_review`), `branches`, `branches-ignore` (matched against the
+  **base** branch), `paths`, `paths-ignore`. `github.event` is the body GitHub's webhook has, so
+  `github.event.pull_request.merged` and `github.event.label.name` read as they do there. The run is
+  at the pull's head, whatever the type.
 - **merge_group**: `types` (only `checks_requested`, the default), `branches`,
   `branches-ignore` (matched against the branch the group merges into). No `paths` filters, as
   on GitHub.
@@ -175,8 +178,8 @@ even by YAML 1.1 tools that make it `true`.
 - **issues** and **issue_comment**: `types` (every one by default). `issue_comment` covers pull
   requests' conversations too, as on GitHub. `github.event` is the body GitHub's webhook has.
 - **Other GitHub events** (`release`, `workflow_run`, `pull_request_target`, `workflow_call`, ...)
-  are accepted so existing files parse, and don't start anything yet. An unknown event name is an
-  error.
+  are accepted so existing files parse, and don't start anything yet. The workflow's page under **Actions** names the ones its file asks
+  for, and says when they're all it asks for, so nothing starts it. An unknown event name is an error.
 
 #### Schedules and issues
 
@@ -199,9 +202,12 @@ listening once it's on the default branch.
 - **In a public repository nobody has touched for 60 days,** scheduled workflows are turned off.
   Changing the `cron`, or turning the workflow on, starts them again. CI's own runs don't count as
   activity. A new fork's scheduled workflows start turned off too.
-- **Issues kept as files don't start `issues` or `issue_comment` workflows yet.** In a repository with a
-  `.githost/` directory that's every issue, however it's opened. A change to one that's pushed with git
-  runs `on: push` workflows as any push does; one made on the page or through the API starts nothing.
+- **Issues kept as files start them too.** In a repository with a `.githost/` directory that's every
+  issue, however it's opened. Each commit that changes an issue's or a comment's file is GitHub's
+  action on it: `opened`, `edited` (its title or text), `closed`, `reopened`, `labeled`, `unlabeled`,
+  `assigned`, `unassigned`; the issue's file deleted, `deleted`, as whoever brought the push that deleted
+  it; a comment file added, `issue_comment` `created`. The actor is whoever pushed that commit, never the
+  author it names. A comment's file edited or deleted sends nothing yet.
 
 To turn a workflow off or on: `PUT …/actions/workflows/<file>/disable` and `/enable`. While it's
 off nothing starts it, pushes included.
@@ -256,11 +262,10 @@ GitHub's rules, so agents that push fast don't pile up superseded runs:
 - A group is held by at most **one running and one pending** run or job. Groups are per
   repository and case-insensitive; runs and jobs share them.
 - A newcomer to a held group waits (the run shows `queued`). A **newer pending one replaces an
-  older pending one**, which ends `cancelled`: "Canceling since a higher priority waiting request
-  for '<group>' exists".
+  older pending one**, which ends `cancelled`.
 - With `cancel-in-progress: true` (the newcomer's), the running one is **cancelled** as by the
   cancel API, and the newcomer runs once it has stopped.
-- A job whose group its own run holds would wait forever: it is cancelled at once ("deadlock").
+- A job whose group its own run holds would wait forever: it is cancelled at once.
 - A group that evaluates empty means no group. An expression that fails fails the run (or the
   job) with the error. Groups are at most 400 characters.
 - When the run's group is evaluated, `github.run_id` and `github.run_number` aren't known yet
@@ -468,6 +473,10 @@ unless the step sets it itself or points `GH_HOST` elsewhere. A token given insi
   GitHub, nor `.githost/register.ts`, the hooks that judge pushes: not with a push, a commit through the API, or a merge. Merging a branch whose workflow
   changes are already on the default branch is fine, and so is a new tag or branch at any commit
   that was already a branch's tip here.
+- **When an agent's push, merge or other act started the run**, it changes nothing once that agent is stopped
+  or revoked: `403` `agent-stopped`, while the run goes on and still reads. Starting the agent again
+  doesn't give it back; someone who may write here re-runs the run. A retired agent's finished work goes
+  on: what it started before it was retired keeps its token's access, unless it's revoked after.
 - A pull request from a fork gets it **read-only**, whatever `permissions:` asks (see [Secrets](#secrets)).
 - Within those permissions it opens, edits and labels issues and pull requests, comments, requests reviews,
   makes releases and their assets, commits files, reports checks and statuses, and re-runs or
@@ -482,6 +491,10 @@ unless the step sets it itself or points `GH_HOST` elsewhere. A token given insi
   `pull-requests: write` to workflows that people or agents without that trust can run or edit.
 - It works only while the job runs: refused once the job completes, is cancelled, or a newer
   attempt starts, and after 24 hours in any case. It is masked in every log byte.
+- **In a run an agent started, it stops writing when the agent is stopped**, revoked or retired: the
+  job goes on and can still read, and a write is refused with `agent-stopped`. Starting the agent
+  again doesn't bring it back for that run. Re-run it, and the new attempt writes for whoever
+  re-ran it. GitHub has nothing like this.
 - Use it as `Authorization: Bearer <token>`, or with git over HTTP as Basic with any user name
   (`x-access-token`).
 - Its `/api/v3` and `/api/graphql` calls from workflow steps are rate limited **per job, 1,000 an
@@ -638,7 +651,7 @@ runner's fallback: it needs the runner to start as root, and refuses jobs otherw
 - Expressions see every context everywhere.
 - A waiting `concurrency:` run shows `queued`, not `pending`.
 - Runs from forks: approval is required whenever the author can't write (GitHub's
-  "first-time contributors" default is narrower), and org or team writers wait too.
+  "first-time contributors" default is narrower).
 
 <!-- The section below is the gateway's (apps/gateway/src/ci/). -->
 
@@ -653,14 +666,14 @@ API reference: [Actions API](../api/ci.md); for agents: [Quickstart for agents](
 Pushes, pull requests and merge groups reach CI as the repository's events, through platform's router and
 the `ci` queue; `workflow_dispatch` comes through the API.
 
-| Event | When | `sha` / `ref` the run sees |
-|---|---|---|
-| `push` | a branch or tag is created or moved (not deleted; not `refs/reviews/*`, `refs/for/*`) | the new tip / that ref |
-| `pull_request` | the PR is `opened`, `synchronize`d (new head) or `reopened` | the PR's **head commit** / `refs/pull/<n>/head` |
-| `merge_group` | the merge queue asks for checks (`checks_requested`) on a group it formed | the group's merge commit / `refs/heads/gh-readonly-queue/<base>/...` |
-| `workflow_dispatch` | `POST …/actions/workflows/<file>/dispatches` | the tip of the `ref` asked for |
-| `schedule` | a `cron` line of a workflow on the default branch comes due | the default branch's tip / that branch |
-| `issues`, `issue_comment` | an issue or a conversation's comment changes, for the `types` a workflow on the default branch names | the default branch's tip / that branch |
+| Event                     | When                                                                                                 | `sha` / `ref` the run sees                                           |
+| ------------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `push`                    | a branch or tag is created or moved (not deleted; not `refs/reviews/*`, `refs/for/*`)                | the new tip / that ref                                               |
+| `pull_request`            | the PR is `opened`, `synchronize`d (new head) or `reopened`                                          | the PR's **head commit** / `refs/pull/<n>/head`                      |
+| `merge_group`             | the merge queue asks for checks (`checks_requested`) on a group it formed                            | the group's merge commit / `refs/heads/gh-readonly-queue/<base>/...` |
+| `workflow_dispatch`       | `POST …/actions/workflows/<file>/dispatches`                                                         | the tip of the `ref` asked for                                       |
+| `schedule`                | a `cron` line of a workflow on the default branch comes due                                          | the default branch's tip / that branch                               |
+| `issues`, `issue_comment` | an issue or a conversation's comment changes, for the `types` a workflow on the default branch names | the default branch's tip / that branch                               |
 
 The runner reads every workflow file at that commit and runs the ones whose `on:` filters
 match (branches, tags, paths, PR `types`).
@@ -711,8 +724,8 @@ and the run shows it is waiting for a runner; past that the run fails saying no 
   a group and asks for a place when it registers a run (or before it starts a job), then asks
   again every 2 s while it waits. Nothing fans out when a holder finishes; the waiting runner's
   next ask takes the place.
-- A run whose runner stops reporting for 10 minutes is ended: its unfinished jobs fail with
-  "Runner stopped reporting", or end `cancelled` if a cancel was pending.
+- A run whose runner says nothing for 15 minutes is ended: its unfinished jobs fail with
+  "The runner stopped answering".
 - **A failed run notifies** (reason `ci_activity`, in `GET /api/v3/notifications`) whoever
   triggered it, even though they are the actor, and for a pull request also its author. The
   thread's subject is the run's check suite: "<workflow> #<n> failed on <branch>" (or `#<PR>`;
@@ -782,11 +795,10 @@ required" (`action_required`), so the pull request shows it and required checks 
 starts and no secrets or token go out.
 
 - **Who waits** is decided live, each time a run registers (every push to the pull request), from
-  the author's access to this repository as the repository itself knows it: its owner and its direct
-  grants of write, maintain or admin. A writer who loses write waits from their next push on. The
-  pull request's `author_association` (as of its opening) doesn't decide. A writer only through an
-  organization or a team waits too, since the repository doesn't see memberships. That's safe; it asks
-  more often than needed.
+  the author's access to this repository, however they have it: as its owner, by a direct grant, or
+  through an organization or a team. An agent counts as a writer only if everyone in its chain is one
+  too. A writer who loses write waits from their next push on. The pull request's
+  `author_association` (as of its opening) doesn't decide.
 - **Approving** takes write access (`actions:write`) that isn't limited to some paths: **Approve and run** on the run's page or next
   to the check on the pull request, or `POST /repos/{owner}/{repo}/actions/runs/{run_id}/approve`. The
   run then goes to the runner and runs as its next attempt, with no secrets and a read-only
@@ -817,7 +829,5 @@ tags, it starts none for tags, as GitHub does. Every ref still updates.
 
 At most 20 dispatches of one repository are in flight at once: the runner took them, and either
 one of their runs hasn't completed yet or they were taken in the last 10 minutes with no run yet.
-Further runs wait as `queued`, and the run shows `waiting: this repository already has 20
-dispatches in progress`. They start as earlier ones finish. They still fail if they wait 6 hours,
-like a run no runner takes. The operator sets the number with `CI_MAX_INFLIGHT_DISPATCHES`
-([Deploying](../selfhost/deploy.md)); `0` means no limit.
+Further runs wait as `queued`. They start as earlier ones finish. They still fail if they wait 6 hours,
+like a run no runner takes.

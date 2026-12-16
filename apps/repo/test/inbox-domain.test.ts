@@ -231,6 +231,9 @@ const ports: Ctx.Ports = {
         version: fake.grantVersion,
         grant: fake.grant,
         stopped: null,
+        stoppedBy: null,
+        resumedAt: null,
+        retiredAt: null,
       };
     },
     async together(tenantId, [a, b]) {

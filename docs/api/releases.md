@@ -29,14 +29,20 @@ never commit metadata (`author.type` is `Bot` for agents, `User` for users; `aut
 ours: `agent`, `user` or `admin`).
 
 - `GET …/releases` → newest first. Drafts appear only to writers.
-- `POST …/releases` `{tag_name, target_commitish?, name?, body?, draft?, prerelease?}` → 201, `Location`.
+- `POST …/releases` `{tag_name, target_commitish?, name?, body?, draft?, prerelease?, make_latest?}` → 201, `Location`.
   If the tag doesn't exist and the release isn't a draft, the tag is created at `target_commitish`
   (a branch, tag or commit id; default: the default branch), in the same transaction as the
   release: compare-and-swap, logged in the ref log and `/acceptance/repos/<r>/log`, attributed to
   the caller, subject to the caller's ref scope and protected patterns (403 otherwise; a scoped
-  agent can still release a tag that exists). Errors: 422 `already_exists` (tag has a release),
+  agent can still release a tag that exists). A caller limited to some paths, a job's token
+  included, can target only a commit that is or was a branch's or a tag's here
+  (403 otherwise). Errors: 422 `already_exists` (tag has a release),
   422 `invalid` (bad tag name or target), 409 (the tag appeared concurrently; retry).
-- `GET …/releases/{id}`, `GET …/releases/latest` (newest non-draft, non-prerelease),
+  `make_latest`, as on GitHub: `"true"` makes it the latest release until a later one is
+  published, `"false"` keeps it from being the latest, and `"legacy"` goes by publication date, as
+  a release without it does. A prerelease can't be the latest (422).
+- `GET …/releases/{id}`, `GET …/releases/latest` (the newest published that isn't a prerelease,
+  unless `make_latest` says otherwise),
   `GET …/releases/tags/{tag}` (published only, as on GitHub; ours: writers also find a draft by
   its tag, so its `html_url` opens for them).
 - `PATCH …/releases/{id}` any of the create fields. `draft: false` publishes (sets `published_at`,
@@ -90,12 +96,13 @@ at `/<owner>/<name>.git`.
   to the engine or R2.
 - `GET /api/v3/repos/{owner}/{repo}/forks` → the forks made from this repository that you can see, newest first.
 - `POST /api/v3/repos/{owner}/{fork}/merge-upstream` `{branch}` (write access to the branch) →
-  `{message, merge_type: "fast-forward" | "merge" | "none", base_branch}`: fast-forwards the fork's
-  branch (or creates it) to the parent's, or makes a merge commit of the two when the branch has
-  diverged. The objects come through the engine, never the client.
-  409 if the two conflict, 422 if the repository isn't a fork or the parent lacks the branch,
-  404 if the parent is gone (a repository created later under its name is not the parent).
-  11 subrequests: authorize() on the fork and on the parent, both states, one engine call.
+  `{message, merge_type: "fast-forward" | "merge" | "none", base_branch}`: brings the fork's branch
+  up to the parent's, creating it if the fork doesn't have it. A branch that has diverged gets a
+  merge commit, unless it requires linear history. It's held to what a push of the result would be:
+  path grants, protection and push hooks. The objects come through the engine, never the client.
+  409 if the two conflict (nothing changes), 422 if the repository isn't a fork or the parent lacks
+  the branch, 403 if you can't read the parent, 404 if the parent is gone (a repository created
+  later under its name is not the parent).
 
 **Consistency.** Cross-repository views (`/api/events`, activity,
 `/api/v3/user/repos`) read one Tenant (the org's or user's index), which Cloudflare

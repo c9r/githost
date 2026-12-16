@@ -89,6 +89,11 @@ function checksOf(b: Body): Protection.RequiredChecks | null {
   };
 }
 
+/** Whether a restriction's lists (users, teams, apps) name anyone. */
+const namesAny = (lists: Body | undefined): boolean =>
+  lists !== undefined &&
+  Object.values(lists).some((x) => Array.isArray(x) && x.length > 0);
+
 /** `required_pull_request_reviews`, and the logins and team slugs that may bypass it. */
 function reviewsOf(b: Body): {
   readonly reviews: Protection.Reviews | null;
@@ -99,11 +104,7 @@ function reviewsOf(b: Body): {
   if (r === undefined) return { reviews: null, users: [], teams: [] };
   // Who may dismiss reviews isn't kept (every writer may), so naming anyone is refused rather
   // than answered 200 with the restriction gone, as main refused it.
-  const dismissal = record(r, "dismissal_restrictions");
-  if (
-    dismissal !== undefined &&
-    Object.values(dismissal).some((x) => Array.isArray(x) && x.length > 0)
-  )
+  if (namesAny(record(r, "dismissal_restrictions")))
     throw invalid("dismissal_restrictions aren't supported");
   const allow = record(r, "bypass_pull_request_allowances");
   const apps = allow === undefined ? undefined : texts(allow, "apps");
@@ -187,7 +188,8 @@ export async function putProtection(
   branch: string,
   b: Body,
 ) {
-  if (b["restrictions"] !== undefined && b["restrictions"] !== null)
+  // Empty lists, as GitHub's clients and Terraform send for none, restrict nobody here.
+  if (namesAny(record(b, "restrictions")))
     throw invalid(
       "restrictions aren't supported: who may push is the repository's roles",
     );

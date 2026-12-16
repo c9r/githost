@@ -19,6 +19,8 @@ import * as PlanClient from "../../src/plan/plan-client.ts";
 import type { PitrTarget } from "@githost/lib/pitr";
 import type * as Rate from "@githost/lib/ratelimit";
 import * as RateClient from "../../src/ratelimit/ratelimit-client.ts";
+import * as CapsClient from "../../src/caps/caps-client.ts";
+import type * as Caps from "../../src/caps/caps.ts";
 import type * as Runner from "../../src/runner/runner.ts";
 import type * as Claude from "../../src/claude/claude.ts";
 import * as ClaudeClient from "../../src/claude/claude-client.ts";
@@ -300,6 +302,16 @@ const CALLS = {
     const ref = refOf(f);
     return RateClient.setRateCaps(access, ref, f.body);
   },
+  "GET /caps": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CapsClient.getCaps(access, ref);
+  },
+  "PUT /caps": (f: Fixture<Caps.Set, unknown>, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CapsClient.setCaps(access, ref, f.body);
+  },
   "GET /agents/:name": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
@@ -575,6 +587,8 @@ const CALLS = {
       session: str1(params, "session"),
     });
   },
+  "GET /session/ends": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.getEnds(account(f, sent), refOf(f)),
   "POST /session/moved": (
     f: Fixture<Session.MovedBody, unknown>,
     sent: Sent[],
@@ -590,6 +604,14 @@ const CALLS = {
     const access = account(f, sent);
     const ref = refOf(f);
     return SessionClient.wakeCheck(access, ref, f.body);
+  },
+  "POST /session/mod": (
+    f: Fixture<Inbound.ModStartMessage, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return SessionClient.startByMod(access, ref, f.body);
   },
   "POST /session/heard": (
     f: Fixture<Session.HeardBody, unknown>,
@@ -677,6 +699,7 @@ const CALLS = {
   "POST /budget/ask": (f: AnyFixture, sent: Sent[]) =>
     BudgetClient.ask(account(f, sent), refOf(f)),
   "POST /budget/below/ask": (
+    f: Fixture<Budget.BelowBody, Budget.BelowAnswer>,
     sent: Sent[],
   ) => BudgetClient.askBelow(account(f, sent), refOf(f), f.body),
   "POST /budget/below/spend": (

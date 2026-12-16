@@ -9,7 +9,8 @@ import * as AccountClient from "@githost/auth/account-client";
 import type * as Account from "@githost/auth/account";
 import type * as Budget from "@githost/auth/budget";
 import type * as Session from "@githost/auth/session";
-import { namedByIds, type Named } from "@githost/directory/read";
+import { namedByIds, reposByIds, type Named } from "@githost/directory/read";
+import { permissionsOfToken, type Principal } from "@githost/lib/claims";
 import * as IssuesClient from "@githost/repo/issues-client";
 import { HttpError } from "@githost/lib/http-error";
 import {
@@ -117,18 +118,47 @@ async function goalIssue(
   }
 }
 
+/**
+ * What the credential this call came on may do: `full` for a session or a full-access token, which
+ * reach what the account does (an agent's within its grant, which whoami doesn't read); a
+ * fine-grained token's permissions (metadata read always), repositories by name ("all", or those it
+ * names that still exist), refs and paths (null: any), and when it ends. Over REST the same
+ * permissions come back on every answer, as `X-Githost-Token-Permissions` (docs/api/auth.md).
+ */
+async function credentialView(
+  ctx: ToolContext,
+  principal: Principal,
+): Promise<Record<string, unknown>> {
+  const token = principal.token;
+  if (token === null) return { kind: "full" };
+  const permissions = Object.fromEntries(permissionsOfToken(token));
+  const repos =
+    token.repos === "all" ? null : await reposByIds(ctx.directory, token.repos);
+  return {
+    kind: "fine-grained",
+    permissions,
+    repositories:
+      repos === null
+        ? "all"
+        : [...repos.values()].map((r) => r.owner + "/" + r.name),
+    refs: token.refs,
+    paths: token.paths,
+    expires_at: token.expiresAt === null ? null : iso(token.expiresAt),
+  };
+}
+
 const whoami: Tool = {
   name: "whoami",
   title: "Who you are",
   description:
-    "Who you are and what you're for: your login, git identity, owner, and chain (who made you, and who made them); and, in a session a runner started, who started it, their first words to you (your brief), your goal with its title and state, and your budget. An agent also gets what it last said it was on (`status`) and the agents around it, each with what it last said: who it answers to, those beside it (made by the same account), and those it made. `send` reaches any of them. Read from the record each time, so it's current after a goal changes or a compaction.",
+    "Who you are and what you're for: your login, git identity, owner, and chain (who made you, and who made them); what the credential you're using may do (full, or a fine-grained token's permissions, repositories, refs, paths and end); and, in a session a runner started, who started it, their first words to you (your brief), your goal with its title and state, and your budget. An agent also gets what it last said it was on (`status`) and the agents around it, each with what it last said: who it answers to, those beside it (made by the same account), and those it made. `send` reaches any of them. Read from the record each time, so it's current after a goal changes or a compaction.",
   inputSchema: object({}, []),
   annotations: { title: "Who you are", ...READ },
   purpose: "profile",
   otherPurposes: [COLLAB_PURPOSE, ...AROUND_PURPOSES],
-  // The Account's whoami, what those around it said and which of it the agent reads, the names, and
-  // a goal issue's repository and issue.
-  bound: 6,
+  // The Account's whoami, what those around it said and which of it the agent reads, the names, a
+  // fine-grained token's repositories, and a goal issue's repository and issue.
+  bound: 7,
   write: false,
   async handler(_a, ctx) {
     const [me, near] = await Promise.all([
@@ -157,6 +187,7 @@ const whoami: Tool = {
             chain: chain.map((id) => loginOf(named, id)),
           }
         : {}),
+      credential: await credentialView(ctx, ctx.principal),
       ...(budget === null ? {} : { budget: budgetView(budget) }),
       ...(account.type === "Bot" ? aroundView(near, named) : {}),
     };
@@ -294,7 +325,6 @@ function modelOf(v: unknown): Session.TurnTokens | string {
   const cacheCreation = count(v, "cache_creation_input_tokens");
   const cacheRead = count(v, "cache_read_input_tokens");
   const cacheCreation1h = count(v, "ephemeral_1h_input_tokens");
-  if (typeof requests === "string") return requests;
   if (typeof input === "string") return input;
   if (typeof output === "string") return output;
   if (typeof cacheCreation === "string") return cacheCreation;
@@ -302,13 +332,11 @@ function modelOf(v: unknown): Session.TurnTokens | string {
   if (typeof cacheCreation1h === "string") return cacheCreation1h;
   return {
     model,
-    requests,
     input,
     output,
     cacheCreation,
     cacheRead,
     cacheCreation1h,
-    ...(v.helper === true ? { helper: true } : {}),
   };
 }
 
@@ -324,7 +352,7 @@ function turnOf(v: unknown): Session.Turn | string {
   const at = typeof v.at === "string" ? Date.parse(v.at) : Number.NaN;
   if (Number.isNaN(at)) return "at is when the turn ended, ISO 8601";
   const raw = v.usage ?? [];
-  // Each model once for the main conversation and once for its helpers.
+  // A model may come twice: for the main conversation and for its helpers.
   if (!Array.isArray(raw) || raw.length > MAX_MODELS * 2)
     return "usage is a list of at most " + String(MAX_MODELS) + " models";
   const usage: Session.TurnTokens[] = [];
@@ -333,10 +361,7 @@ function turnOf(v: unknown): Session.Turn | string {
     if (typeof m === "string") return m;
     usage.push(m);
   }
-  const cost = v.cost_usd;
-  if (cost === undefined || cost === null) return { turn, state, at, usage };
-  if (typeof cost !== "number" || !Number.isFinite(cost) || cost < 0)
-    return "cost_usd is US dollars, 0 or more";
+  return { turn, state, at, usage };
 }
 
 const reportUsage: Tool = {
@@ -363,12 +388,6 @@ const reportUsage: Tool = {
               type: "array",
               maxItems: MAX_MODELS * 2,
               items: { type: "object" },
-            },
-            cost_usd: {
-              type: "number",
-              minimum: 0,
-              description:
-                "What your tool says the session's cost grew by since your last turn.",
             },
           },
           required: ["turn", "state", "at"],

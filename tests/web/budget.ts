@@ -116,7 +116,7 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/similar.ts": 5, // the shell's 2, the repository (2), the similar issues
   "[owner]/[repo]/settings/actions.astro": 7, // the branches page's calls, plus the secrets' names and a page of variables, and the variable being changed or a write
   "[owner]/[repo]/settings/branches/index.astro": 4,
-  "[owner]/[repo]/settings/branches/[...pattern].astro": 7, // the branches page's calls, plus the rule (GET …/protection) and the default branch's latest check runs (job names): two fixed calls (collab-lead's design)
+  "[owner]/[repo]/settings/branches/[...pattern].astro": 8, // the branches page's calls, plus the rule (GET …/protection) and the default branch's latest check runs (job names): two fixed calls (collab-lead's design); a save, its one PUT of the rule
   "[owner]/[repo]/settings/index.astro": 6,
   "[owner]/[repo]/settings/keys/index.astro": 7, // the keys, whether workflows have secrets and the names, plus the shell's and page's fixed calls
   "[owner]/[repo]/settings/keys/new.astro": 6, // a save, and the list once more when its name is taken
@@ -130,9 +130,9 @@ export const CEILINGS: Record<string, number> = {
   "agents/[...name]/sessions/[id].astro": 9,
   "agents/assumption.astro": 7, // the agent's owner, the status at its home, the agent's name, the repositories it's in, which of them the viewer writes to, plus the shell's 2
   "agents/index.astro": 19, // at most, whatever the number of agents: your organizations (2), the owner's agents, who else is in their repositories and the names of other owners' agents there (3), the latest events (1), each agent's newest words, the decisions and pull requests waiting on you (3), in an organization your own agents' words (1), who and which repositories they name (2), the titles of the issues named newest (3), the words of the newest answers (2, or 1 and the sentence just sent), plus the shell's 2 (lib/account/at-work.ts)
-  "orgs/[org]/settings/runners/index.astro": 8, // the org, its runners, plus the shell's (registering adds one write)
+  "orgs/[org]/settings/runners/index.astro": 10, // the org, its runners, its Claude key and who gave it, plus the shell's (registering adds one write)
   "orgs/[org]/settings/runners/[id].astro": 8, // the org, the runner, plus the shell's
-  "settings/runners/index.astro": 6, // the runners, plus the shell's (registering adds one write)
+  "settings/runners/index.astro": 8, // the runners, the Claude key and who gave it, plus the shell's (registering adds one write)
   "settings/runners/[id].astro": 6, // the runner, plus the shell's (a write redirects before it)
   "index.astro": 20, // web's whole budget, by design (lib/budget.ts BUDGET): the shell's calls, the review index, the feed and its marker, the decisions asked of you, the people and repositories named (lib/home/read.ts), 1 when decisions are asked (which of their repositories you still read), up to CONFLICTS_LISTED merge boxes, and the first run's two when nothing waits on you; then the feed's older pages back toward your marker, at most 4 and only what the budget leaves (lib/home/feed.ts). So it grows with how much you haven't seen, and stops at 20
   "new.astro": 6,

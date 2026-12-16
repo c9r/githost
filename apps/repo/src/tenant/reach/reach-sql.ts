@@ -24,6 +24,7 @@ import migration0013 from "../../../migrations/reach/0013-agents-made.sql";
 import migration0014 from "../../../migrations/reach/0014-agent-stops.sql";
 import migration0015 from "../../../migrations/reach/0015-agent-keys.sql";
 import migration0016 from "../../../migrations/reach/0016-audit.sql";
+import migration0017 from "../../../migrations/reach/0017-agent-resumed.sql";
 import { isAgentId } from "@githost/directory/read";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Reach from "./reach.ts";
@@ -56,6 +57,7 @@ const reachMigrations: readonly Migration[] = [
   { aspect: "reach", version: 15, name: "agent-keys", sql: migration0015 },
   // After the audit log's own (tenant-domain.ts MIGRATIONS): its triggers write there.
   { aspect: "reach", version: 16, name: "audit", sql: migration0016 },
+  { aspect: "reach", version: 17, name: "agent-resumed", sql: migration0017 },
 ];
 
 const RANKED: readonly Reach.Role[] = [
@@ -1777,6 +1779,12 @@ interface GrantRow {
   readonly version: number;
   readonly limits: string | null;
   readonly stopped: Reach.AgentStop | null;
+  /** Who stopped it last, kept once it begins again; null when it was revoked or retired. */
+  readonly stoppedBy: string | null;
+  /** When it last began again after being cut off, as heard here; null if it never was. */
+  readonly resumedAt: number | null;
+  /** When it was retired, as heard here, if it might act until then; null otherwise. */
+  readonly retiredAt: number | null;
   /** When it last had no grant at all; null: never. */
   readonly endedAt: number | null;
 }
@@ -1786,14 +1794,25 @@ type StoredGrantRow = {
   limits: string | null;
   stoppedAt: number | null;
   stoppedBy: string | null;
+  resumedAt: number | null;
+  retiredAt: number | null;
   endedAt: number | null;
 };
 
 const GRANT_COLUMNS =
-  "version, limits, stopped_at AS stoppedAt, stopped_by AS stoppedBy, ended_at AS endedAt";
+  "version, limits, stopped_at AS stoppedAt, stopped_by AS stoppedBy, resumed_at AS resumedAt, " +
+  "retired_at AS retiredAt, ended_at AS endedAt";
 
 function grantRowOf(row: StoredGrantRow): GrantRow {
-  const { version, limits, stoppedAt, stoppedBy, endedAt } = row;
+  const {
+    version,
+    limits,
+    stoppedAt,
+    stoppedBy,
+    resumedAt,
+    retiredAt,
+    endedAt,
+  } = row;
   return {
     version,
     limits,
@@ -1802,6 +1821,9 @@ function grantRowOf(row: StoredGrantRow): GrantRow {
       stoppedAt === null || stoppedBy === null
         ? null
         : { at: stoppedAt, by: stoppedBy },
+    stoppedBy,
+    resumedAt,
+    retiredAt,
   };
 }
 
@@ -1812,16 +1834,14 @@ function grantRowOf(row: StoredGrantRow): GrantRow {
 function putGrant(
   sql: SqlStorage,
   accountId: number,
-  version: number,
-  limits: string | null,
-  stopped: Reach.AgentStop | null,
-  endedAt: number | null,
+  grant: Omit<GrantRow, "retiredAt">,
 ): GrantRow {
+  const { version, limits, stopped, resumedAt, endedAt } = grant;
   sql
     .exec(
-      "INSERT INTO agent_grants (account_id, version, limits, stopped_at, stopped_by, ended_at) VALUES (?, ?, ?, ?, ?, ?) " +
+      "INSERT INTO agent_grants (account_id, version, limits, stopped_at, stopped_by, resumed_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT (account_id) DO UPDATE SET version = excluded.version, limits = excluded.limits, " +
-        "stopped_at = excluded.stopped_at, stopped_by = excluded.stopped_by, " +
+        "stopped_at = excluded.stopped_at, stopped_by = excluded.stopped_by, resumed_at = excluded.resumed_at, " +
         "ended_at = COALESCE(excluded.ended_at, agent_grants.ended_at) " +
         "WHERE excluded.version >= agent_grants.version RETURNING account_id",
       accountId,
@@ -1829,6 +1849,7 @@ function putGrant(
       limits,
       stopped?.at ?? null,
       stoppedBy,
+      resumedAt,
       endedAt,
     )
     .toArray();
@@ -1840,6 +1861,27 @@ function putGrant(
       )
       .one(),
   );
+}
+
+/** The agent was retired at `at` while it might still act. The first time heard stands. */
+function setRetired(sql: SqlStorage, accountId: number, at: number): void {
+  sql
+    .exec(
+      "UPDATE agent_grants SET retired_at = ? WHERE account_id = ? AND retired_at IS NULL RETURNING account_id",
+      at,
+      accountId,
+    )
+    .toArray();
+}
+
+/** The agent was revoked: what it set going before it was retired is cut off too. */
+function clearRetired(sql: SqlStorage, accountId: number): void {
+  sql
+    .exec(
+      "UPDATE agent_grants SET retired_at = NULL WHERE account_id = ? AND retired_at IS NOT NULL RETURNING account_id",
+      accountId,
+    )
+    .toArray();
 }
 
 /** A repository where the agent was given a key. Again, it changes nothing. */
@@ -2015,4 +2057,6 @@ export {
   insertAgentKeys,
   selectAgentKeys,
   selectGrant,
+  clearRetired,
+  setRetired,
 };

@@ -308,6 +308,7 @@ const PARTS = [
   "hooks",
   "settle",
   "fetch",
+  "own-hosts",
 ];
 const NEEDS: Record<string, string[]> = {
   v3: ["core"], // its repository events check lists R's events, which core's review flow makes
@@ -3024,6 +3025,56 @@ async function main() {
         );
       },
     );
+
+  // ---- part "own-hosts": the batteries that serve a host of their own, each run whole, in turn:
+  // REST's conventions, page numbers, pull reviews, names claimed at once, the limits on what one
+  // account makes, and a deleted repository's restore and purge by its organization's owners. ----
+  if (part("own-hosts") && server !== null)
+    for (const [file, does] of [
+      [
+        "conventions.ts",
+        "ETags, HEAD, Allow and errors as GitHub answers them",
+      ],
+      ["page-numbers.ts", "page numbers and Link headers on every list"],
+      ["pull-reviews.ts", "pull request reviews end to end"],
+      ["name-races.ts", "names claimed at once go to one"],
+      [
+        "caps.ts",
+        "the limits on what one account makes, and an administrator's raise",
+      ],
+      [
+        "org-restore.ts",
+        "a deleted repository restored and purged by its organization's owners",
+      ],
+    ] as const)
+      await check(`own-hosts: ${file} (own host): ${does}`, async () => {
+        const r = await new Promise<{ code: number | null; out: string }>(
+          (resolve) => {
+            const c = spawn(
+              process.execPath,
+              [join(root, "tests/api", file), "--serve"],
+              {
+                cwd: root,
+                env: { ...process.env, PORT: "", ACCEPTANCE_TOKEN: TOKEN },
+                stdio: ["ignore", "pipe", "pipe"],
+              },
+            );
+            let out = "";
+            c.stdout.on("data", (d: Buffer) => (out += d));
+            c.stderr.on("data", (d: Buffer) => (out += d));
+            c.on("exit", (code) => resolve({ code, out }));
+          },
+        );
+        for (const l of r.out.split("\n"))
+          if (/^(PASS|FAIL) /.test(l)) console.log(`  ${file}: ${l}`);
+        expect(
+          r.code === 0,
+          `${file} exited ${String(r.code)}:\n${r.out
+            .split("\n")
+            .filter((l) => /FAIL|Error/.test(l))
+            .join("\n")}`,
+        );
+      });
 
   // ---- part "search" ----
   if (part("search")) {

@@ -368,7 +368,9 @@ async function homeGrant(
   accountId: number,
   homeId: number,
 ): Promise<HomeGrant> {
-  if (homeId === context.entity.tenantId) return heldGrant(context, accountId);
+  if (homeId === context.entity.tenantId) {
+    return heldGrant(context, accountId);
+  }
   const home: Tenant.Ref = { tenantId: homeId };
   const token = await mintRepoSeal(context.env.SERVICE_KEYS, {
     sub: { kind: "service", purpose: "authorize", for: accountId },

@@ -233,6 +233,35 @@ CI job's token. The caller's own lists (`/user/repos`, its feed) still hold only
 it's granted; a page a visitor can open (an owner's repositories) shows it what the visitor sees,
 and what it's granted.
 
+### What a token may do
+
+Every `/api/v3` answer to an account's credential says what that credential may do, on success and
+refusal alike, so a program finds out from any call rather than by being refused:
+
+- **`X-OAuth-Scopes`**, GitHub's header for a classic token: a person's session or full-access token
+  reaches what the person does, so it names every classic scope githost has an equivalent of:
+  `admin:org, admin:repo_hook, delete_repo, notifications, repo, user, workflow`. `gh auth status`
+  reads it. A fine-grained token has none, as on GitHub, and neither does an agent's own token,
+  which its grant bounds instead ([Accounts](accounts.md)).
+- **`X-Githost-Token-Permissions`**, ours: a fine-grained token's permissions, written as GitHub
+  writes `X-Accepted-GitHub-Permissions`: `contents=write,issues=read,metadata=read`. `metadata=read`
+  is always there (any token sees a repository it reaches), and `agents=write` when the token
+  manages an organization's agents. GitHub tells a fine-grained token nothing about itself.
+- **`GitHub-Authentication-Token-Expiration`**, GitHub's: when the token ends, as
+  `2026-12-31 23:59:59 UTC`. It's left out for a credential that never ends.
+- **`X-Accepted-GitHub-Permissions`**, GitHub's, on a `403` refused by a token's, a CI job's or an
+  agent's grant's permissions (`code` `token_limit` or `agent_grant`): what the request would have
+  taken, such as `contents=write`. Alternatives are separated by `; `, as on GitHub. Compare it with
+  `X-Githost-Token-Permissions` to see what's missing, and make a token that has it.
+
+MCP's `whoami` says the same in its `credential`: `{"kind": "full"}`, or for a fine-grained token
+its `permissions`, `repositories` (`"all"`, or the names of those that still exist), `refs`, `paths`
+and `expires_at`.
+
+Not there yet: `X-Accepted-OAuth-Scopes` (GitHub's per-route list of classic scopes) isn't sent,
+since a full credential is never refused for want of one. An agent's grant isn't in these headers or
+in `whoami`; `GET /api/v3/agents/:owner/:name/grant` reads it.
+
 ### Managing an organization's agents
 
 A person's fine-grained token with `organization` (**Agents: write**) may call these for that

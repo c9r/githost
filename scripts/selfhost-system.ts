@@ -7,6 +7,7 @@
 //
 //   node scripts/selfhost-system.ts --host githost.ai --prefix gh [--env prod] [--plan]
 //          [--config githost.config.jsonc] [--secrets-dir DIR] [--acceptance] [--namespace 3001]
+//          [--rotate-key RING]...
 //
 // In order:
 //   1. the account: the one holding the host's zone, through cf's `githost` profile
@@ -22,9 +23,14 @@
 //   5. build the wasm and every Worker, then deploy them, leaves first by the production bindings
 //      (config/workers.ts), each with its secrets
 //
+// --rotate-key RING takes the next step of a signing key's rotation (scripts/selfhost/rotate-key.ts:
+// publish, switch, retire; RING `principal` for auth's seals, or an issuer's name for its service
+// claims), one step per run, refusing a step whose wait isn't over. The key set keeps where it stands.
+//
 // --plan does every read and builds every Worker for the instance (`cf build --mode production`),
 // with placeholder ids for what doesn't exist yet, and creates, writes and uploads nothing.
 // Secret values are never printed. Node built-ins and the repository's own modules only.
+import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
   chmodSync,
@@ -39,6 +45,13 @@ import { join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { RESOURCES } from "../config/all-resources.ts";
 import { keyFor, makeKeys, type KeySet } from "../config/keys.ts";
+import { ISSUER_NAMES } from "../packages/lib/src/claims.ts";
+import {
+  confirmRotations,
+  isRotatingRing,
+  rotateKey,
+  type RotatingKeySet,
+} from "./selfhost/rotate-key.ts";
 import {
   secretProblems,
   type WorkerInstance,
@@ -59,6 +72,7 @@ import {
 import { loadConfig, validHost } from "./selfhost/config.ts";
 import { takenHosts, type DnsRecord } from "./selfhost/dns.ts";
 import { deployInOrder } from "./selfhost/deploy-in-order.ts";
+import { readServing, servingProblems } from "./selfhost/serving.ts";
 import { imageTag, registry, root } from "./selfhost/images.ts";
 import { INSTANCE_ENV, type Instance } from "./selfhost/instance.ts";
 import { takeCheckout } from "./selfhost/one-at-a-time.ts";
@@ -84,6 +98,7 @@ const { values: flags } = parseArgs({
     "secrets-dir": { type: "string" },
     acceptance: { type: "boolean", default: false },
     namespace: { type: "string", default: "3001" },
+    "rotate-key": { type: "string", multiple: true, default: [] },
   },
 });
 
@@ -502,10 +517,28 @@ if (kept.HOST !== undefined && kept.HOST !== host)
 const fresh = makeKeys();
 const keptKeys =
   kept.KEYSET !== undefined ? (JSON.parse(kept.KEYSET) as KeySet) : undefined;
-const keys: KeySet =
+let keys: RotatingKeySet =
   keptKeys === undefined
     ? fresh
     : { ...keptKeys, shared: { ...fresh.shared, ...keptKeys.shared } };
+for (const ring of flags["rotate-key"]) {
+  if (!isRotatingRing(ring))
+    fail(
+      `--rotate-key ${ring}: principal, or an issuer (${ISSUER_NAMES.join(", ")})`,
+    );
+  if (keptKeys === undefined)
+    fail(
+      `--rotate-key ${ring}: this instance has no kept keys yet; deploy it first`,
+    );
+  try {
+    const step = rotateKey(keys, ring, Date.now());
+    keys = step.keys;
+    say(`  ${step.did}`);
+    say(`  next: ${step.next}`);
+  } catch (e) {
+    fail(`--rotate-key ${ring}: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
 const added =
   keptKeys === undefined
     ? []
@@ -590,7 +623,8 @@ if (packsBucket !== undefined) {
   }
 }
 
-if (!plan) {
+/** Keep the key set and the instance's own values in the secrets folder. */
+const keepAll = (): void => {
   const keepValues: Record<string, string> = {
     HOST: host,
     PREFIX: prefix,
@@ -605,6 +639,9 @@ if (!plan) {
     if (own[k] !== undefined) keepValues[k] = own[k];
   writeEnvFile(keptFile, keepValues);
   refreshReadme(secretsDir);
+};
+if (!plan) {
+  keepAll();
   say(`  kept in ${keptFile}`);
 }
 
@@ -803,6 +840,13 @@ for (const d of d1s) {
 }
 
 step("Deploy");
+// Each version carries the commit it's from, so what serves afterwards can be checked against it.
+const commit = ((): string => {
+  const at = (args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  return `${at(["rev-parse", "--short=12", "HEAD"])}${at(["status", "--porcelain"]) !== "" ? "-dirty" : ""}`;
+})();
+const deployStart = new Date().toISOString();
 const uploadDir = mkdtempSync(join(tmpdir(), "githost-selfhost-system-"));
 process.on("exit", () => rmSync(uploadDir, { recursive: true, force: true }));
 const logs = join(root, ".cloudflare/logs");
@@ -819,6 +863,7 @@ const deployed = await deployInOrder(
       instance: instanceFile,
       prebuilt: true,
       secretsFile,
+      tag: commit,
     };
   }),
   {
@@ -834,6 +879,36 @@ const deployed = await deployInOrder(
 );
 if (deployed !== null) fail(deployed);
 rmSync(uploadDir, { recursive: true, force: true });
+
+step("Every Worker on this version");
+const serving = await Promise.all(
+  order.map((role) => readServing(run, workerName(role))),
+);
+const notServing = servingProblems(serving, commit, deployStart);
+if (notServing.length > 0)
+  fail(
+    [
+      `the deploy finished, but not every Worker serves ${commit}:`,
+      ...notServing.map((p) => `  ${p}`),
+      "Its Workers read each other's seals, and on two versions they may not. Run the same command again.",
+    ].join("\n"),
+  );
+say(`  ${order.length} Workers, each wholly on ${commit}`);
+// A rotation's step counts from here, when every Worker carries it, not from when it was kept.
+const confirmedNow = confirmRotations(keys, Date.now());
+if (confirmedNow.confirmed.length > 0) {
+  keys = confirmedNow.keys;
+  keepAll();
+  say(
+    `  key rotation confirmed for ${confirmedNow.confirmed.join(", ")}: its next step counts from now`,
+  );
+}
+// That's what Cloudflare reports, not what every request meets: for some minutes yet, isolates and
+// Durable Objects still on the earlier code answer beside the new. Only versions that read each
+// other's seals and wire keep that window from failing requests.
+say(
+  "  (for some minutes, the earlier code may still answer some requests beside it)",
+);
 
 step("Done");
 say(`  created: ${created.length > 0 ? created.join(", ") : "nothing new"}`);

@@ -96,6 +96,17 @@ export const resources: ResourcesOf = (mode) => ({
         DEAD,
         perMessage("githost-member-left"),
       ),
+      // A mod's start: retried as the others are, since its answer is kept by key; a lost one is a
+      // hook run that never hears, and dead-lettered past the limit.
+      consumer(
+        mode,
+        "githost-mod-start",
+        batch("githost-mod-start"),
+        batch("githost-mod-start"),
+        10,
+        DEAD,
+        perMessage("githost-mod-start"),
+      ),
       // A payer's plan limit crossed: retried as the others are; a lost one is a warning never given.
       consumer(
         mode,

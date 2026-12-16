@@ -29,6 +29,12 @@ export type ChangeFacts =
     }
   | { readonly kind: "asked"; readonly on: boolean }
   | { readonly kind: "feedback" }
+  /** A merge the agent had arranged here was put down when `by` stopped it. */
+  | {
+      readonly kind: "merge_off";
+      readonly what: "auto_merge" | "queue";
+      readonly by: string;
+    }
   /** A connected app recorded this answer as you. */
   | { readonly kind: "recorded"; readonly to: string }
   /** The app it was done through. */
@@ -820,6 +826,10 @@ function changeOf(c: ChangeFacts, reason: string): string | undefined {
       return c.on ? "decision asked of you" : "no longer asked of you";
     case "feedback":
       return "new feedback";
+    case "merge_off":
+      return c.what === "auto_merge"
+        ? "auto-merge turned off when " + c.by + " stopped you"
+        : "out of the merge queue when " + c.by + " stopped you";
     case "answered":
       return c.choice === null
         ? "the answer was taken back"

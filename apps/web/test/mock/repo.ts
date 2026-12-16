@@ -1747,6 +1747,8 @@ const ciWorkflow = {
   state: "active",
   createdAt: now - 72 * H,
   updatedAt: now - 72 * H,
+  canStart: true,
+  unsupportedEvents: [],
 };
 const ciRun = (runId: number, over: Record<string, unknown>) => ({
   repoId: 7,
@@ -1834,6 +1836,7 @@ const ciCheck = (
     annotationsDropped: 0,
   },
   log: "stored",
+  annotationsExpiredAt: null,
   logExpiresAt: null,
   workflowName: "CI",
   runEvent: "push",
@@ -2565,7 +2568,15 @@ export class RepoDomain {
       );
     }
     if (request.method === "POST" && url.pathname === "/record/projects")
-      return json({ path: "parsers/status.md", commit: oid(0xe2) }, 201);
+      return json(
+        {
+          path: "parsers/status.md",
+          commit: oid(0xe2),
+          branch: null,
+          pull: null,
+        },
+        201,
+      );
     // A project's saved views: atlas has no views.yaml, so the page draws its built-in view.
     if (request.method === "GET" && url.pathname === "/record/views")
       return json({
@@ -3788,7 +3799,12 @@ export class RepoDomain {
     }
     // Its releases: v0.1 published by ada with notes and one asset, and a draft v0.2 (ada may write).
     if (request.method === "GET" && url.pathname === "/releases")
-      return json({ items: [atlasRelease02, atlasRelease01], next: null });
+      // The latest is repo's to say (make_latest): v0.1, the newest published one.
+      return json({
+        items: [atlasRelease02, atlasRelease01],
+        next: null,
+        latest: atlasRelease01.releaseId,
+      });
     // A tags page's releases (releases-client releasesOfTags): published only.
     if (request.method === "GET" && url.pathname === "/releases/tags") {
       const asked = url.searchParams.getAll("tag");

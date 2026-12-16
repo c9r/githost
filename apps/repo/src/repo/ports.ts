@@ -172,12 +172,21 @@ function tenantPort(env: Env): Tenant.Port {
         if (!(error instanceof HttpError && error.status === 404)) throw error;
       }
     },
-    async unlist(tenantId, repoId) {
+    async unlist(tenantId, repoId, cause) {
       const ref = { tenantId };
       await TenantClient.unlist(
         await tenantAccess(env, ref, "unlist"),
         ref,
         repoId,
+        cause,
+      );
+    },
+    async audit(tenantId, body) {
+      const ref = { tenantId };
+      await TenantClient.audit(
+        await tenantAccess(env, ref, "audit"),
+        ref,
+        body,
       );
     },
     async teamIds(orgId, slugs) {
@@ -283,6 +292,20 @@ function directoryPort(env: Env): Directory.Port {
               },
         ids,
       };
+    },
+    async siteAdmins(ownerId) {
+      const [owners, admins] = await DirectoryRead.batch(
+        DirectoryRead.reads(env.directory),
+        [
+          DirectoryRead.accountsByIdsQuery([ownerId]),
+          DirectoryRead.siteAdminsBetweenQuery(
+            "",
+            null,
+            DirectoryRead.MAX_LOOKUP,
+          ),
+        ],
+      );
+      return { owner: owners[0]?.login ?? null, ids: admins.map((a) => a.id) };
     },
     async takenNames(ownerIds, names) {
       if (ownerIds.length === 0 || names.length === 0) return new Set();

@@ -183,6 +183,12 @@ type Change =
       readonly text: string | null;
       readonly question: string | null;
     }
+  /** A merge the agent had arranged here was put down when `by` stopped it. */
+  | {
+      readonly kind: "merge_off";
+      readonly what: "auto_merge" | "queue";
+      readonly by: string;
+    }
   /** A connected app recorded this answer as you. */
   | { readonly kind: "recorded"; readonly to: string }
   /** The app it was done through. */

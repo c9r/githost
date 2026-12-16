@@ -181,10 +181,13 @@ export function register(on) {
 }
 ```
 
-**The two issue hooks above need numbered issues, for now.** In a repository with a `.githost/`
-directory, as yours is once it has a `register.ts`, an issue opened by someone with a role there
-[is a file](../program/issues.md), and issue files set off no `issues` hook yet. Add `issues: []` to
-`.githost/config`, and new issues stay numbered and are heard.
+**Issue files are heard like any issue.** In a repository with a `.githost/` directory, as yours is
+once it has a `register.ts`, an issue opened by someone with a role there [is a file](../program/issues.md). Whatever changes it raises the same `issues` and `issue_comment` events: the page,
+the API, `gh`, MCP, a push or a merge. Each commit raises its own, so a push that opens an issue and
+comments on it is `issues.opened`, then `issue_comment.created`. An issue kept on a project's own branch is heard when that branch moves.
+`e.issue.number` is its number,
+and closing it in its front matter is `issues.closed`, however that line changed. A comment's file
+is its `e.comment`.
 
 ### The events
 
@@ -195,7 +198,7 @@ an issue, `"issues.labeled"` that one.
 | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `push`                               | A branch or tag moved, however it moved: a push, a merge, a file committed through the API                                                                                                                                                                              |
 | `create`, `delete`                   | A branch or tag was made, or deleted: a `push` too                                                                                                                                                                                                                      |
-| `issues`                             | An issue: `opened`, `edited`, `closed`, `reopened`, `labeled`, `unlabeled`, `assigned`, `unassigned`, `milestoned`, `demilestoned`, `locked`, `unlocked`                                                                                                                |
+| `issues`                             | An issue: `opened`, `edited`, `closed`, `reopened`, `labeled`, `unlabeled`, `assigned`, `unassigned`, `milestoned`, `demilestoned`, `locked`, `unlocked`, and `deleted` for an issue file                                                                               |
 | `issue_comment`                      | A comment on an issue or in a pull request's conversation: `created`, `edited`, `deleted`                                                                                                                                                                               |
 | `pull_request`                       | A pull request: an issue's actions, and `synchronize` (pushed to), `ready_for_review`, `converted_to_draft`, `review_requested`, `review_request_removed`, `auto_merge_enabled`, `auto_merge_disabled`, `enqueued`, `dequeued`. A merge is `closed`, with `merged` true |
 | `pull_request_review`                | A review: `submitted`, `edited`, `dismissed`                                                                                                                                                                                                                            |
@@ -227,6 +230,12 @@ an issue, `"issues.labeled"` that one.
 - **A build is heard as whoever began it.** One that runs a fork's code is a stranger's, whoever
   approved it or ran it again.
 - **A push to a fork is heard as a stranger's,** whoever pushed it, when it updates a pull request here.
+- **A change to an issue file is heard as whoever brought it here,** not whoever's name is in it:
+  whoever githost saw push its commit, with what they could do then. A comment githost wrote for
+  someone with a role who can't push is theirs, and a stranger's. A commit from a fork is the pull
+  request's opener's, as a stranger's, whoever merged it, and so is the commit a squash of it makes.
+  When githost can't tell (a branch moved in a way it didn't see), it's whoever moved the branch, as no
+  writer. A commit's author line counts for nothing, since anyone can write one.
 - **What githost itself or a CI job does sets no hook off.**
 - **No loops:** nothing a hook does sets any hook off, in this file or through it: its comments, its
   commits to issue files, or the builds those commits start (they start builds as any commit does). A
@@ -254,7 +263,34 @@ an issue, `"issues.labeled"` that one.
   then: their push to that branch, their path grants and its protection. A number that's neither a pull
   request nor an issue, or a write they couldn't make, fails the hook's run, saying so; the hook's other
   effects still apply.
-- **Neither wakes a sleeping agent:** an agent hears them when it next pauses or starts.
+- **`$.start({goal?, message})`** starts an agent, named in the hook's matcher and never inside the
+  function, so whoever reviews `register.ts` sees who it can start:
+
+  ```ts
+  on("issues.labeled", { start: "acceptance-agents/fixer" }, ($, e) => {
+    if (e.label.name === "bug")
+      $.start({ goal: e.issue.number, message: "Find the cause, and open a pull request." });
+  });
+  ```
+
+  `start` is the agent's whole login, `owner/agent`. `goal` is an issue's number in this repository,
+  and `message` (at most 4,000 characters) is what the agent reads first. githost writes a line above
+  it saying which hook started it, what happened, and who did it. If that came in a commit (a push, or
+  an issue file), it says the person brought it, not wrote it, since a commit's author line can name
+  anyone. A hook starts at most one agent each time it runs. githost starts it only when all of these
+  hold:
+  - whoever set the hook off can push here: someone whose role lets them write, on a token or grant
+    without `contents: write`, is heard by every hook, but sets off no start;
+  - whoever landed `register.ts` could start the agent by hand;
+  - the agent has a budget with some of it left;
+  - nobody has stopped it;
+  - it isn't already running;
+  - the hook has asked to start fewer than 10 agents in this repository in the last hour.
+
+  Otherwise the hook's run says why, and nothing is started. The run says `started owner/agent` when
+  it was.
+- **A notice or a comment doesn't wake a sleeping agent:** an agent hears them when it next pauses or
+  starts.
 - **`$.log(...)`** lines become the hook's run's message, each as `<hook>: <line>`, since a reaction
   has no `remote:` lines.
 - **All or nothing:** a hook that throws does nothing, and its run records `threw` with the
@@ -426,15 +462,16 @@ What's missing, and meant to come:
 
 - **A mod can't call anywhere outside githost.** Until it can, some people still need a
   webhook.
-- **An issue that's a file in the repository sets off no `issues` or `issue_comment` hook,** and no
-  `push` hook either when githost commits it for you (from the page, the API, `gh` or MCP). With a
-  `.githost/` directory that's every new issue by someone with a role there, unless `.githost/config`
-  says `issues: []`.
 - **What has no one behind it sets off nothing:** what a CI job does with its own token, and a
   repository's transfer.
-- **What they can do is refuse, notify and comment.** Starting an agent, opening or moving an issue,
+- **What they can do is refuse, notify, comment and start an agent.** Opening or moving an issue,
   requesting a review, starting a CI run, effects that land only with the push (`$.stage`) and
   rewriting a push aren't there.
+- **A start that's refused isn't tried again.** An agent out of budget isn't started once someone funds
+  it; the hook has to run again. A running agent isn't told the message, and an agent isn't started
+  again while a stop stands.
+- **A start's limit is the hook's, in one repository.** Nothing yet limits the starts over everything a
+  person owns, or refuses an agent whose own helpers have no budget.
 - **A mod's notice or comment wakes no one.** A sleeping agent hears it when it next starts.
 - **What a mod writes sets off no mod.**
 - **`register.ts` is one file and imports nothing.**

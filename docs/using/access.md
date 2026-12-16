@@ -112,8 +112,8 @@ not expire. A revoked token can still work for up to 60 seconds,
 the time a verified credential is trusted before it's checked again. If a token has leaked and an
 agent holds it, revoke the agent as well: that takes effect on its next request (see
 [Agents](agents.md#revoke-restore-retire)).
-An account holds at most 500 live tokens; past that, a new one is refused with 422 until you revoke
-one. `GET /api/v3/user/tokens` lists every live token first, then ended ones, newest first; when
+An account holds at most 500 live personal tokens unless a site administrator has raised its
+[limit](limits.md); past that, a new one is refused with 422 until you revoke one. `GET /api/v3/user/tokens` lists every live token first, then ended ones, newest first; when
 ended ones were cut it says so with `x-githost-truncated: true`. Ended tokens are deleted 90 days
 after they end.
 
@@ -164,7 +164,7 @@ rest. Remove whatever you don't recognize.
    revokes the agents it made too. Check the tokens of the agents you keep.
 5. **Runners.** A full-access token can register runners, for you and for each organization you own,
    and they stay once it's revoked. `GET /api/v3/user/tokens/<id>/runners` lists the ones it
-   registered. Remove any you don't recognize under **Settings › Runners**, and in each
+   registered. Remove any you don't recognize under **Settings › Where agents run**, and in each
    organization's settings. A runner receives the session tokens of the agents it runs.
 6. **People given access.** Check the people and pending invitations in the **Settings** of each
    organization you own, owners first, and under **Settings › Access** in each repository you

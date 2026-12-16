@@ -6,6 +6,8 @@ import migration0001 from "../../migrations/keys/0001-initial.sql";
 import { UNKNOWN_SHAPE, type Shape } from "@githost/lib/known-keys";
 import migration0002 from "../../migrations/keys/0002-shape.sql";
 import migration0003 from "../../migrations/keys/0003-audit.sql";
+import migration0004 from "../../migrations/keys/0004-jobs.sql";
+import migration0005 from "../../migrations/keys/0005-audit-send.sql";
 import type * as Keys from "./keys.ts";
 
 /** Append only. */
@@ -13,6 +15,8 @@ const migrations: readonly Migration[] = [
   { aspect: "keys", version: 1, name: "initial", sql: migration0001 },
   { aspect: "keys", version: 2, name: "shape", sql: migration0002 },
   { aspect: "keys", version: 3, name: "audit", sql: migration0003 },
+  { aspect: "keys", version: 4, name: "jobs", sql: migration0004 },
+  { aspect: "keys", version: 5, name: "audit-send", sql: migration0005 },
 ];
 
 type KeyRow = {
@@ -302,8 +306,128 @@ function deleteUsers(sql: SqlStorage): void {
   sql.exec("DELETE FROM keys_users RETURNING number").toArray();
 }
 
+/** Jobs past their end that one write clears, at most. */
+const PRUNE_JOBS = 20;
+
+/** Job `jobId` may use exactly `numbers` until `endsAt`; what it had before is replaced. */
+function putJob(
+  sql: SqlStorage,
+  jobId: number,
+  endsAt: number,
+  numbers: readonly number[],
+  now: number,
+): void {
+  const ended = sql
+    .exec<{ job_id: number }>(
+      "DELETE FROM keys_jobs WHERE job_id IN (SELECT job_id FROM keys_jobs WHERE ends_at <= ? LIMIT ?) RETURNING job_id",
+      now,
+      PRUNE_JOBS,
+    )
+    .toArray()
+    .map((r) => r.job_id);
+  for (const id of [...ended, jobId])
+    sql
+      .exec("DELETE FROM keys_job_keys WHERE job_id = ? RETURNING number", id)
+      .toArray();
+  sql
+    .exec(
+      "INSERT INTO keys_jobs (job_id, ends_at) VALUES (?, ?) " +
+        "ON CONFLICT (job_id) DO UPDATE SET ends_at = excluded.ends_at RETURNING job_id",
+      jobId,
+      endsAt,
+    )
+    .toArray();
+  for (const number of numbers)
+    sql
+      .exec(
+        "INSERT INTO keys_job_keys (job_id, number) VALUES (?, ?) RETURNING number",
+        jobId,
+        number,
+      )
+      .toArray();
+}
+
+/** The keys job `jobId` may use now; none once it has ended or been removed. */
+function selectJobKeys(
+  sql: SqlStorage,
+  jobId: number,
+  now: number,
+): ReadonlySet<number> {
+  return new Set(
+    sql
+      .exec<{ number: number }>(
+        "SELECT k.number FROM keys_jobs j JOIN keys_job_keys k ON k.job_id = j.job_id " +
+          "WHERE j.job_id = ? AND j.ends_at > ?",
+        jobId,
+        now,
+      )
+      .toArray()
+      .map((r) => r.number),
+  );
+}
+
+/** Job `jobId` uses nothing more. */
+function deleteJob(sql: SqlStorage, jobId: number): void {
+  sql
+    .exec("DELETE FROM keys_job_keys WHERE job_id = ? RETURNING number", jobId)
+    .toArray();
+  sql
+    .exec("DELETE FROM keys_jobs WHERE job_id = ? RETURNING job_id", jobId)
+    .toArray();
+}
+
+/** No job uses anything: the repository changed hands. */
+function deleteJobs(sql: SqlStorage): void {
+  sql.exec("DELETE FROM keys_job_keys RETURNING number").toArray();
+  sql.exec("DELETE FROM keys_jobs RETURNING job_id").toArray();
+}
+
+/** Every key and every use of one, each with its entry: the repository is purged. */
+function deleteKeys(sql: SqlStorage): void {
+  deleteUsers(sql);
+  sql.exec("DELETE FROM keys_saved RETURNING number").toArray();
+}
+
+/** This object's name (`r7`), which its keys' ids start with; undefined before the first key. */
+function selectScope(sql: SqlStorage): string | undefined {
+  return sql
+    .exec<{ readonly scope: string }>(
+      "SELECT scope FROM keys_home WHERE one = 1",
+    )
+    .toArray()[0]?.scope;
+}
+
+/** The tries at sending audit copies that have failed in a row. */
+function selectSendFailed(sql: SqlStorage): number {
+  return (
+    sql
+      .exec<{ readonly failed: number }>(
+        "SELECT failed FROM keys_audit_send WHERE one = 1",
+      )
+      .toArray()[0]?.failed ?? 0
+  );
+}
+
+function putSendFailed(sql: SqlStorage, failed: number): void {
+  sql
+    .exec(
+      "INSERT INTO keys_audit_send (one, failed) VALUES (1, ?) " +
+        "ON CONFLICT (one) DO UPDATE SET failed = excluded.failed RETURNING one",
+      failed,
+    )
+    .toArray();
+}
+
 export {
   countKeys,
+  deleteKeys,
+  putSendFailed,
+  selectScope,
+  selectSendFailed,
+  deleteJob,
+  deleteJobs,
+  putJob,
+  selectJobKeys,
   deleteKey,
   deleteUser,
   deleteUsers,

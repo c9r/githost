@@ -21,6 +21,7 @@ import { addAccount, applyDirectory } from "./directory.ts";
 import { POSTED_SQL } from "../src/events/excerpt.ts";
 import * as DirectoryCursor from "../src/tenant/directory/directory-cursor.ts";
 import * as StatusSql from "../src/tenant/status/status-sql.ts";
+import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as DirectorySql from "../src/tenant/directory/directory-sql.ts";
 import { ZERO_OID } from "../src/refs/refs.ts";
 import * as Feed from "../src/tenant/feed/feed.ts";
@@ -1486,6 +1487,58 @@ describe("usage notices", () => {
   });
 });
 
+describe("the instance's repository cap", () => {
+  beforeEach(buildWorld);
+
+  it("refuses a repository past it whatever the plan, none here, and lets one through once it's raised", async () => {
+    const t = tenantName("org");
+    const caps = (seq: number, repositories: number): Ingest.StreamEvent => ({
+      type: "account/caps",
+      seq,
+      at: 0,
+      accountId: A.org,
+      repositories,
+    });
+    await deliver(t, { kind: "account", id: A.org }, [caps(2, 2)]);
+    for (const id of ["make:1", "make:2"])
+      await ok(t, "POST", "/usage/settle", repoSvc("usage"), {
+        repoId: REPOS.orgRepo,
+        id,
+        bytes: 0,
+        repos: 1,
+      });
+    const reserve = (): Promise<Response> =>
+      call(t, "POST", "/usage/reserve", repoSvc("admit"), {
+        repoId: REPOS.orgRepo,
+        bytes: 0,
+        use: "push",
+        repo: true,
+      });
+    const refused = await reserve();
+    expect(refused.status).toBe(422);
+    const body: unknown = await refused.json();
+    expect(body).toMatchObject({
+      type: "too_many_repositories",
+      code: "instance_limit",
+    });
+    expect(JSON.stringify(body)).toContain(
+      "ask a site administrator to raise the limit",
+    );
+    // A push to a repository it has takes no slot, so the cap doesn't refuse it.
+    const push = await call(t, "POST", "/usage/reserve", repoSvc("admit"), {
+      repoId: REPOS.orgRepo,
+      bytes: 10,
+      use: "push",
+    });
+    expect(push.status).toBe(200);
+    await push.text();
+    await deliver(t, { kind: "account", id: A.org }, [caps(3, 3)]);
+    const raised = await reserve();
+    expect(raised.status).toBe(200);
+    await raised.text();
+  });
+});
+
 describe("agents' grants", () => {
   beforeEach(buildWorld);
 
@@ -1507,8 +1560,13 @@ describe("agents' grants", () => {
       version: 7,
       grant: narrower,
       stopped: null,
+      stoppedBy: null,
+      resumedAt: null,
+      retiredAt: null,
     });
   });
+
+  const ANY_NUMBER: unknown = expect.any(Number);
 
   it("keeps an agent's stop with its grant until it's started again; one it can't read refuses the agent", async () => {
     const t = tenantName("person");
@@ -1516,13 +1574,32 @@ describe("agents' grants", () => {
     const stream = { kind: "account" as const, id: A.agent };
     await deliver(t, stream, [grantEvent(3, A.agent, 7, null, stopped)]);
     const held = { accountId: A.agent, grant: null };
-    expect(await grants(t, A.agent)).toEqual({ ...held, version: 7, stopped });
-    await deliver(t, stream, [grantEvent(4, A.agent, 8, null)]);
     expect(await grants(t, A.agent)).toEqual({
+      ...held,
+      version: 7,
+      stopped,
+      stoppedBy: "mona",
+      resumedAt: null,
+      retiredAt: null,
+    });
+    const before = Date.now();
+    await deliver(t, stream, [grantEvent(4, A.agent, 8, null)]);
+    const again: unknown = await grants(t, A.agent);
+    expect(again).toEqual({
       ...held,
       version: 8,
       stopped: null,
+      // Whose stop it was is kept: what it had arranged before then ended with it.
+      stoppedBy: "mona",
+      resumedAt: ANY_NUMBER,
+      retiredAt: null,
     });
+    // When it began again, which stays as it is while the grant changes otherwise.
+    const resumedAt: unknown =
+      typeof again === "object" && again !== null
+        ? Reflect.get(again, "resumedAt")
+        : undefined;
+    expect(resumedAt).toBeGreaterThanOrEqual(before);
     const raw = (event: object): Promise<unknown> =>
       ok(t, "POST", "/replication/deliver", auth("replication"), {
         stream,
@@ -1536,6 +1613,9 @@ describe("agents' grants", () => {
       ...held,
       version: 9,
       stopped: null,
+      stoppedBy: "mona",
+      resumedAt,
+      retiredAt: null,
     });
     expect(
       await raw({
@@ -1553,6 +1633,55 @@ describe("agents' grants", () => {
         )
       ).status,
     ).toBe(404);
+  });
+
+  it("keeps when an agent was retired, unless it was cut off already", async () => {
+    const t = tenantName("person");
+    const stream = { kind: "account" as const, id: A.agent };
+    const retired = (seq: number) => ({
+      type: "account/retired" as const,
+      seq,
+      at: 0,
+      accountId: A.agent,
+    });
+    const none = { ...AGENT_GRANT, repos: [] };
+    const before = Date.now();
+    // Its session runs on to save its work: stopped, then with a grant that allows nothing.
+    await deliver(t, stream, [
+      grantEvent(3, A.agent, 7, null),
+      retired(4),
+      grantEvent(5, A.agent, 8, null, { at: 5, by: "mona" }),
+      grantEvent(6, A.agent, 9, none),
+    ]);
+    const held: unknown = await grants(t, A.agent);
+    expect(held).toMatchObject({ version: 9, retiredAt: ANY_NUMBER });
+    expect(
+      typeof held === "object" && held !== null
+        ? Reflect.get(held, "retiredAt")
+        : undefined,
+    ).toBeGreaterThanOrEqual(before);
+    // Revoked after: what it was left to finish is cut off.
+    await deliver(t, stream, [
+      { type: "account/revoked", seq: 7, at: 0, accountId: A.agent },
+      grantEvent(8, A.agent, 10, none),
+    ]);
+    expect(await grants(t, A.agent)).toMatchObject({
+      version: 10,
+      retiredAt: null,
+    });
+  });
+
+  it("keeps a stopped agent's runs cut off when it's retired", async () => {
+    const t = tenantName("person");
+    await deliver(t, { kind: "account", id: A.agent }, [
+      grantEvent(3, A.agent, 7, null, { at: 5, by: "mona" }),
+      { type: "account/retired", seq: 4, at: 0, accountId: A.agent },
+      grantEvent(5, A.agent, 8, { ...AGENT_GRANT, repos: [] }),
+    ]);
+    expect(await grants(t, A.agent)).toMatchObject({
+      version: 8,
+      retiredAt: null,
+    });
   });
 
   it("holds an agent to its own grant on a repository it administers", async () => {
@@ -1676,6 +1805,10 @@ describe("agents' grants", () => {
       version: seq + 10,
       grant: AGENT_GRANT,
       stopped: null,
+      stoppedBy: null,
+      // It could do nothing until this one arrived.
+      resumedAt: ANY_NUMBER,
+      retiredAt: null,
     });
   });
 
@@ -3606,7 +3739,14 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
     });
     // The repository is purged: its grant goes with it, and with that the stranger's only standing.
     await deliver(org(), { kind: "repo", id: REPOS.orgRepo }, [
-      { type: "repo/removed", seq: 2, at: 0, repoId: REPOS.orgRepo },
+      {
+        type: "repo/removed",
+        seq: 2,
+        at: 0,
+        repoId: REPOS.orgRepo,
+        why: "repository-purged",
+        cause: null,
+      },
     ]);
     await drainOrg();
     expect(await sources()).toEqual({ sources: [], total: 0 });
@@ -8527,7 +8667,14 @@ describe("search facts", () => {
     expect(await sums()).toEqual({ docs: 0, names: 0, descriptions: 0 });
     // Removed from this Tenant: its row goes.
     await deliver(t(), stream, [
-      { type: "repo/removed", seq: 5, at: 0, repoId: REPOS.personRepo },
+      {
+        type: "repo/removed",
+        seq: 5,
+        at: 0,
+        repoId: REPOS.personRepo,
+        why: "repository-purged",
+        cause: null,
+      },
     ]);
     await settle();
     expect(await row()).toBeNull();
@@ -9468,6 +9615,144 @@ describe("a role change holds on the next read of every repository that held the
     expect(seen).toMatchObject({ permission: "read", inside: false });
   });
 
+  it("an agent stopped at its home, in another owner's repository it worked in", async () => {
+    const home = tenantName("person");
+    await deliver(home, { kind: "account", id: A.agent }, [
+      grantEvent(3, A.agent, 3, null),
+    ]);
+    for (const id of [706, 707, 708]) {
+      await repository(id);
+      await runInDurableObject(
+        env.TenantDomain.getByName(t()),
+        (_: TenantDomain, state: DurableObjectState) => {
+          seeded(state, () => {
+            ReachSql.putAccess(state.storage.sql, id, A.agent, {
+              role: "write",
+              refs: null,
+              paths: null,
+            });
+          });
+        },
+      );
+    }
+    const repo = (id: number): ReturnType<typeof env.RepoDomain.getByName> =>
+      env.RepoDomain.getByName("r" + String(id));
+    const opens = async (id: number): Promise<number> => {
+      const res = await repo(id).fetch("https://repo/issues", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + String(await sealFor(as("agent"))),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ title: "A thing", body: "" }),
+      });
+      expect(res.status, await res.text()).toBe(201);
+      return res.status;
+    };
+    // It worked in two, one since deleted, and only read the third.
+    expect([await opens(706), await opens(707)]).toEqual([201, 201]);
+    expect(await reads(708, "agent")).toBe(200);
+    // What it did reaches its home's record of it: from the repository, through the owner's Tenant.
+    const worked = (): Promise<unknown> =>
+      runInDurableObject(
+        env.TenantDomain.getByName(home),
+        (_: TenantDomain, state: DurableObjectState) =>
+          ViewsSql.selectWorkedIn(state.storage.sql, A.agent, 10).toSorted(
+            (x, y) => x - y,
+          ),
+      );
+    await expect
+      .poll(
+        async () => {
+          for (const object of [
+            repo(706),
+            repo(707),
+            env.TenantDomain.getByName(t()),
+          ])
+            await runDurableObjectAlarm(object);
+          return await worked();
+        },
+        { timeout: 5000 },
+      )
+      .toEqual([706, 707]);
+    const deleted = await repo(707).fetch("https://repo/", {
+      method: "DELETE",
+      headers: {
+        authorization: "Bearer " + String(await sealFor(as("person"))),
+      },
+    });
+    expect(deleted.status, await deleted.text()).toBe(204);
+    await runInDurableObject(repo(706), (_, state: DurableObjectState) => {
+      const { sql } = state.storage;
+      const actor = { accountId: A.agent, ownerId: A.person };
+      const { workflowId } = CiRunsSql.registerWorkflow(
+        sql,
+        706,
+        { path: ".githost/workflows/ci.yml", name: "CI" },
+        1,
+      );
+      for (const status of ["in_progress", "completed"] as const)
+        CiRunsSql.insertRun(
+          sql,
+          706,
+          {
+            workflowId,
+            title: null,
+            event: "push",
+            headOid: "a".repeat(40),
+            headBranch: "main",
+            actor,
+            triggeringActor: actor,
+            status,
+            pulls: [],
+            act: Acts.NOBODY,
+            noSecrets: null,
+          },
+          1,
+        );
+    });
+    const left = async (who: Account): Promise<unknown> => {
+      const res = await env.TenantDomain.getByName(home).fetch(
+        "https://tenant.local/stops/" + String(A.agent),
+        {
+          headers: {
+            authorization: "Bearer " + String(await sealFor(as(who))),
+          },
+        },
+      );
+      return [res.status, await res.json()];
+    };
+    const missing = [404, expect.objectContaining({ type: "not-found" })];
+    expect(await left("person")).toEqual(missing);
+    await deliver(home, { kind: "account", id: A.agent }, [
+      grantEvent(4, A.agent, 9, null, { at: 5, by: "mona" }),
+    ]);
+    // Each is asked as the page is opened, with nothing told of the stop; the deleted one holds nothing.
+    expect(await left("person")).toEqual([
+      200,
+      {
+        done: true,
+        merging: 0,
+        pulls: [],
+        running: 1,
+        runs: [{ repoId: 706, runId: 1, name: "CI" }],
+      },
+    ]);
+    expect(await left("stranger")).toEqual(missing);
+    // Started again, there's nothing to say; stopped again, what it has going now.
+    await deliver(home, { kind: "account", id: A.agent }, [
+      grantEvent(5, A.agent, 10, null),
+    ]);
+    expect(await left("person")).toEqual(missing);
+    await deliver(home, { kind: "account", id: A.agent }, [
+      grantEvent(6, A.agent, 11, null, { at: 6, by: "mona" }),
+    ]);
+    expect(await left("person")).toMatchObject([
+      200,
+      { done: true, running: 1 },
+    ]);
+  });
+
   it("an agent's grant replaced at this Tenant, for a seal that still names the old one", async () => {
     await repository(705);
     await ok(
@@ -9728,6 +10013,7 @@ describe("the record of who was given access", () => {
           at: 0,
           repoId,
           makers: [A.orgAgent, ...above],
+          cause: null,
         },
       ]),
     );
@@ -9804,6 +10090,7 @@ describe("the record of who was given access", () => {
         "DELETE",
         "/directory/repos/" + String(REPOS.orgRepo),
         repoSvc("unlist"),
+        { cause: null },
       ),
     );
     expect(gone.length).toBeGreaterThan(0);
@@ -9890,6 +10177,35 @@ describe("the record of who was given access", () => {
     );
   });
 
+  it("keeps what a repository sends it, once, with the names it came with, and only from Repo", async () => {
+    const entry = JSON.stringify({ v: 1, what: "visibility" });
+    const body = {
+      origin: "r" + String(REPOS.orgRepo),
+      copies: [{ seq: 4, entry, names: [{ id: 990, name: "gone-soon" }] }],
+    };
+    const send = (caller: Caller, sent: unknown): Promise<Response> =>
+      call(t(), "POST", "/audit/copies", caller, sent);
+    const kept = await added(async () => {
+      expect((await send(repoSvc("audit"), body)).status).toBe(204);
+      expect((await send(repoSvc("audit"), body)).status).toBe(204);
+    });
+    expect(kept).toEqual([JSON.parse(entry)]);
+    expect(
+      await runInDurableObject(
+        env.TenantDomain.getByName(t()),
+        (_: TenantDomain, state: DurableObjectState) =>
+          AuditSql.nameAt(state.storage.sql, "account", 990, Date.now()),
+      ),
+    ).toBe("gone-soon");
+    expect((await send(as("person"), body)).status).toBeGreaterThanOrEqual(401);
+    for (const wrong of [
+      { ...body, origin: "the repository" },
+      { ...body, copies: [{ seq: 4, entry }] },
+      { ...body, copies: Array.from({ length: 101 }, () => body.copies[0]) },
+    ])
+      expect((await send(repoSvc("audit"), wrong)).status).toBe(400);
+  });
+
   it("sends copies to the Tenant each was written for, once, and waits for them", async () => {
     await runInDurableObject(
       env.TenantDomain.getByName(t()),
@@ -9924,8 +10240,8 @@ describe("the record of who was given access", () => {
           act: "a1",
           on: { kind: "key", id: "r7/k1" },
         });
-        AuditSql.insertCopy(sql, "k7", copy);
-        AuditSql.insertCopy(sql, "k7", copy);
+        AuditSql.insertCopy(sql, "k7", copy, 1);
+        AuditSql.insertCopy(sql, "k7", copy, 1);
         expect(
           sql.exec("SELECT 1 FROM audit_log WHERE origin = 'k7'").toArray(),
         ).toHaveLength(1);

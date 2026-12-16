@@ -362,6 +362,12 @@ fn failed_run(sh: &Arc<Shared>, d: &Dispatch, path: &str, name: &str, job_name: 
 }
 
 /// `github.event` for an event githost judged: its payload, over what every event has.
+/// The `github.event` githost gave: an event it judged (`payload`), or a pull's GitHub body
+/// (`pullPayload`, whose workflows are judged here all the same). None: the runner makes its own.
+fn given_event(d: &Dispatch) -> Option<&Map<String, Value>> {
+    d.payload.as_ref().or_else(|| d.pull_payload.as_ref().filter(|_| d.event == "pull_request"))
+}
+
 fn judged_event(payload: &Map<String, Value>, wf: &Workflow, repository: Value, sender: Value) -> Value {
     let mut event = Map::from_iter([("workflow".into(), json!(wf.path)), ("repository".into(), repository), ("sender".into(), sender)]);
     event.extend(payload.clone());
@@ -375,7 +381,7 @@ fn github_context(d: &Dispatch, wf: &Workflow, store: &Store, sha: ObjectId, inp
     let repository = json!({"full_name": d.repo, "name": name, "owner": {"login": owner}});
     let sender = json!({"login": d.actor});
     let head_commit = store.commit_info(&sha).unwrap_or(Value::Null);
-    let event = match (d.event.as_str(), &d.payload) {
+    let event = match (d.event.as_str(), given_event(d)) {
         (_, Some(payload)) => judged_event(payload, wf, repository, sender),
         ("push", _) => json!({
             "ref": d.git_ref,
@@ -888,6 +894,28 @@ mod tests {
     }
 
     /// An event githost judged, as it sends one: its payload is `github.event`, over what every event has.
+    #[test]
+    fn a_pull_body_is_given_and_still_judged() {
+        let pull = json!({
+            "dispatchId": "d", "repo": "acme/app", "event": "pull_request", "actor": "ann", "sha": "a",
+            "ref": "refs/pull/1/head", "pr": {"number": 1, "baseRef": "main", "baseSha": "b", "headRef": "x", "action": "labeled"},
+        });
+        // As an older githost sends it: no body given, so the runner makes its own, and judges.
+        let old: Dispatch = serde_json::from_value(pull.clone()).unwrap();
+        assert!(given_event(&old).is_none() && old.payload.is_none());
+        assert_eq!(old.pr.as_ref().and_then(|p| p.action.as_deref()), Some("labeled"));
+        // With GitHub's body: given, and still not taken as judged (that's `payload` alone).
+        let mut with = pull.clone();
+        with["pullPayload"] = json!({"action": "labeled", "label": {"name": "ready"}});
+        let new: Dispatch = serde_json::from_value(with).unwrap();
+        assert!(new.payload.is_none());
+        assert_eq!(given_event(&new).and_then(|p| p.get("label")), Some(&json!({"name": "ready"})));
+        // Only a pull's: on any other event it's no body.
+        let mut push = new.clone();
+        push.event = "push".into();
+        assert!(given_event(&push).is_none());
+    }
+
     #[test]
     fn judged_events() {
         let wf = workflow::parse("w.yml", "on: {schedule: [{cron: '0 0 * * *'}], issues: }\njobs: {j: {runs-on: x, steps: [{run: x}]}}\n").unwrap();

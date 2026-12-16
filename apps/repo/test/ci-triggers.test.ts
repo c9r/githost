@@ -1,12 +1,93 @@
 // The Repo's reading of a workflow's `on:`, for the runs it shows queued before a runner judges them.
 import { describe, expect, it } from "vitest";
+import { WEBHOOK_EVENTS, webhookEvents } from "@githost/github-shapes/webhooks";
+
+const pullActions: readonly string[] = WEBHOOK_EVENTS.pull_request;
+import * as CiAsks from "../src/ci/ci-asks.ts";
 import * as CiTriggers from "../src/ci/ci-triggers.ts";
 
 const push = (ref: string): CiTriggers.TriggerEvent => ({ name: "push", ref });
 const starts = (content: string, e: CiTriggers.TriggerEvent) =>
   CiTriggers.triggerOf(content, e).starts;
 
+/** What of a workflow's `on:` starts nothing, through what's stored of it. */
+const unstarted = (content: string) =>
+  CiAsks.unstarted(CiAsks.stored(CiTriggers.listeningOf(content)?.asks ?? []));
+
 describe("CiTriggers", () => {
+  it("names the events and types that start nothing, and says when that's all there is", () => {
+    const never = (...unsupportedEvents: string[]) => ({
+      canStart: false,
+      unsupportedEvents,
+    });
+    expect(unstarted("on: release")).toEqual(never("release"));
+    expect(unstarted("on: [release, pushh]")).toEqual(
+      never("release", "pushh"),
+    );
+    expect(unstarted("on: { merge_group: { types: [destroyed] } }")).toEqual(
+      never("merge_group: destroyed"),
+    );
+    expect(
+      unstarted("on: { pull_request: { types: [opened, labeled] }, watch: }"),
+    ).toEqual({ canStart: true, unsupportedEvents: ["watch"] });
+    const fine = { canStart: true, unsupportedEvents: [] };
+    for (const on of [
+      "push",
+      "[push, pull_request, merge_group, workflow_dispatch]",
+      "{ push: { branches: [main] }, issues: , issue_comment: { types: [created] } }",
+      "{ schedule: [{ cron: '0 4 * * *' }] }",
+    ])
+      expect(unstarted("on: " + on), on).toEqual(fine);
+    // What can't be read isn't judged here: its run says what's wrong.
+    expect(unstarted("on: [")).toEqual(fine);
+    expect(unstarted("on: { issues: { types: [1] } }")).toEqual(fine);
+  });
+
+  it("starts an issue's and a comment's every type that has an event here", () => {
+    const types = (event: string, prefix: string, all: readonly string[]) =>
+      all.filter((t) =>
+        webhookEvents({
+          type: "issues." + prefix + t,
+          subject: {
+            kind: event === "issues" ? "issue" : "issue-comment",
+            id: "1",
+          },
+          payload: {},
+        }).some((w) => w.event === event && w.action === t),
+      );
+    const never = (event: string, all: readonly string[]) =>
+      unstarted(
+        `on: { ${event}: { types: [${all.join(", ")}] } }`,
+      ).unsupportedEvents.map((e) => e.slice(event.length + 2));
+    // GitHub's, from its events page.
+    const issues =
+      "opened edited deleted transferred pinned unpinned closed reopened assigned unassigned labeled unlabeled locked unlocked milestoned demilestoned typed untyped".split(
+        " ",
+      );
+    const fired = types("issues", "", issues);
+    expect(fired.length).toBeGreaterThan(0);
+    expect(never("issues", issues)).toEqual(
+      issues.filter((t) => !fired.includes(t)),
+    );
+    const comments = ["created", "edited", "deleted"];
+    expect(types("issue_comment", "comment_", comments)).toEqual(comments);
+    expect(never("issue_comment", comments)).toEqual([]);
+  });
+
+  it("starts a pull's every type GitHub has", () => {
+    // GitHub's, from its events page.
+    const all =
+      "assigned unassigned labeled unlabeled opened edited closed reopened synchronize converted_to_draft locked unlocked enqueued dequeued milestoned demilestoned ready_for_review review_requested review_request_removed auto_merge_enabled auto_merge_disabled".split(
+        " ",
+      );
+    // Each is one a pull's event is sent as (github-shapes), so one that happens starts its workflows.
+    expect(all.filter((t) => !pullActions.includes(t))).toEqual([]);
+    expect(
+      unstarted(`on: { pull_request: { types: [${all.join(", ")}] } }`)
+        .unsupportedEvents,
+    ).toEqual([]);
+  });
+
   it("says what running a workflow by hand asks for, and that others can't be", () => {
     const of = CiTriggers.dispatchInputsOf;
     expect(of("on: workflow_dispatch")).toEqual([]);

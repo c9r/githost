@@ -172,6 +172,7 @@ function full(
       {
         path: "",
         name: "",
+        heading: null,
         parent: null,
         status_path: "STATUS.md",
         status_line: "Going well.",
@@ -3355,6 +3356,7 @@ describe("record: the summary a page reads", () => {
     return {
       path,
       name: path.split("/").at(-1) ?? "",
+      heading: null,
       parent,
       status_path: path === "" ? "STATUS.md" : path + "/STATUS.md",
       status_line: null,

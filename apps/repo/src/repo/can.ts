@@ -18,7 +18,11 @@ import {
   type Token as ClaimsToken,
 } from "@githost/lib/claims";
 import { isAgentId, JOB_ID, JOB_LOGIN } from "@githost/directory/read";
-import { HttpError, type RefusalCode } from "@githost/lib/http-error";
+import {
+  HttpError,
+  acceptedPermissions,
+  type RefusalCode,
+} from "@githost/lib/http-error";
 import { ENDED, isEnded } from "../refs/refs.ts";
 import * as CiDispatchSql from "../ci/ci-dispatch-sql.ts";
 import * as CiRunsSql from "../ci/ci-runs-sql.ts";
@@ -30,7 +34,7 @@ import {
   type Summary as ProtectionSummary,
 } from "../protection/protection.ts";
 import { ROLE_HELD_MS } from "../tenant/reach/reach-askers.ts";
-import { noGrant } from "../tenant/reach/reach-grant.ts";
+import { isCutOff, noGrant } from "../tenant/reach/reach-grant.ts";
 import type * as Reach from "../tenant/reach/reach.ts";
 import {
   ACTIONS,
@@ -155,11 +159,13 @@ function refuse(
   message: string,
   hint?: string,
   code?: RefusalCode,
+  accepted?: string,
 ): never {
   throw new HttpError({
     status,
     type,
     code,
+    accepted,
     message: hint === undefined ? message : `${message} (${hint})`,
   });
 }
@@ -244,19 +250,22 @@ async function factsOf(
     stopped: principal?.stopped ?? null,
   };
   // A job's token holds write here while its job runs (its run's current attempt, not completed),
-  // and nothing once it ends or a re-run replaces it (mint.ts promises this check).
-  if (c?.kind === "job")
+  // and nothing once it ends or a re-run replaces it (mint.ts promises this check). One an agent set
+  // going writes only while the agent may (requireSetGoing, 1).
+  if (c?.kind === "job") {
+    const live =
+      c.repoId === repo.repoId
+        ? CiRunsSql.jobLive(access.context.sql, c.run, c.job, c.attempt)
+        : undefined;
+    if (live !== undefined && !read) await requireSetGoing(access, live);
     return {
       ...base,
-      role:
-        c.repoId === repo.repoId &&
-        CiRunsSql.jobLive(access.context.sql, c.run, c.job, c.attempt)
-          ? "write"
-          : null,
+      role: live === undefined ? null : "write",
       reach: null,
       grant: null,
       latest: null,
     };
+  }
   // A CI dispatch's claims read their own repository while the dispatch is in flight (sent, and
   // its runs not long finished: CiDispatchSql.isLive, as its runner routes hold it): the runner's
   // checkout of its commit, as main's /internal/ci/git door allowed. Never more.
@@ -289,6 +298,26 @@ async function factsOf(
     return noGrant();
   if (subject.kind === "user" && subject.accountId === repo.ownerId)
     return { ...base, role: "admin", reach: null, grant: null, latest: null };
+  // A deleted repository is unlisted at its Tenant, its grants waiting there for a restore, so the
+  // Tenant has no role to answer for it: its owner's people reach it, as admin, to restore it or
+  // delete it for good. That's the account that pays for it (a person whose agent owns it), or an
+  // owner of the organization that does (one call). Nobody else.
+  if (repo.state === "deleted") {
+    const owner =
+      subject.kind === "user" &&
+      (subject.accountId === repo.tenantId ||
+        (await access.context.ports.tenant.owns(
+          repo.tenantId,
+          subject.accountId,
+        )));
+    return {
+      ...base,
+      role: owner ? "admin" : null,
+      reach: null,
+      grant: null,
+      latest: null,
+    };
+  }
   // Only allowed, not the role (allows()): the floor already gives what the action needs, and the
   // action checks no ref, so the owner's Tenant can't change the yes (a role here is the higher of
   // its answer and the floor, and its refs, paths and teams only narrow ref writes): it isn't
@@ -330,6 +359,41 @@ async function factsOf(
     grant: reach.grant,
     latest: reach.grantVersion,
   };
+}
+
+/**
+ * A job writes for whoever set its run going. An agent's does only while the agent itself may act:
+ * 403 `agent-stopped` once it's stopped or revoked, and still when it has begun again since it set
+ * the run going, because starting an agent again doesn't bring back what it had going. The run goes
+ * on and reads as before. Retiring an agent says its work is finished, so what it set going before
+ * then finishes too, such as the release its last merge started; nothing it does while it saves its
+ * work sets going a run that writes. A person's run isn't asked about; an agent's home is (1).
+ */
+async function requireSetGoing(
+  access: Repo.ContextAccess,
+  live: CiRunsSql.LiveJob,
+): Promise<void> {
+  const { accountId, ownerId } = live.triggeringActor;
+  if (!isAgentId(accountId)) return;
+  if (ownerId === null) return noGrant();
+  const held = await readHomeGrant(access, ownerId, accountId);
+  const { resumedAt, retiredAt, stopped } = held;
+  const now =
+    retiredAt === null ? isCutOff(held) : live.setGoingAt >= retiredAt;
+  if (!now && (resumedAt === null || live.setGoingAt > resumedAt)) return;
+  throw new HttpError({
+    status: 403,
+    type: "agent-stopped",
+    message:
+      (stopped === null
+        ? now
+          ? "The agent that started this run was revoked or retired"
+          : "The agent that started this run was stopped after it began"
+        : stopped.by +
+          " stopped the agent that started this run at " +
+          new Date(stopped.at).toISOString()) +
+      ". The run can read, and change nothing on githost: to let it write, someone who may write here re-runs it",
+  });
 }
 
 /**
@@ -425,12 +489,21 @@ async function homeGrantOf(
   homeId: Repo.AccountId,
   accountId: Repo.AccountId,
 ): Promise<{ grant: Reach.RoleGrant | null; latest: number }> {
+  const a = await readHomeGrant(access, homeId, accountId);
+  return {
+    grant: a.grant === null ? null : { ...a.grant, version: a.version },
+    latest: a.version,
+  };
+}
+
+/** What an agent's home holds for it (1); none there is 403 `no-grant` (closed). */
+async function readHomeGrant(
+  access: Repo.ContextAccess,
+  homeId: Repo.AccountId,
+  accountId: Repo.AccountId,
+): Promise<Reach.GrantAnswer> {
   try {
-    const a = await access.context.ports.tenant.grant(homeId, accountId);
-    return {
-      grant: a.grant === null ? null : { ...a.grant, version: a.version },
-      latest: a.version,
-    };
+    return await access.context.ports.tenant.grant(homeId, accountId);
   } catch (error) {
     if (error instanceof HttpError && error.status === 404) return noGrant();
     throw error;
@@ -1117,8 +1190,16 @@ async function canAs(
   // Anonymous callers (public repositories) only read.
   if (subject.kind === "anonymous" && !action.endsWith(":read"))
     refuse(401, "unauthenticated", "authentication required");
+  // What the action takes, in GitHub's header, so the holder learns what to ask for.
   if (lacks !== null)
-    refuse(403, "forbidden", lacks.message, lacks.hint, lacks.code);
+    refuse(
+      403,
+      "forbidden",
+      lacks.message,
+      lacks.hint,
+      lacks.code,
+      acceptedPermissions([rule.token]),
+    );
   if (f.stopped !== null) checkStopped(f, f.stopped, action, params);
   if (rank(role) < rank(rule.min)) {
     const readOnly =

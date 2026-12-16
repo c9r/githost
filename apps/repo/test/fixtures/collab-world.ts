@@ -17,6 +17,7 @@ import type {
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import { applyAspectMigrations } from "@githost/lib/migrate";
+import * as AuditSql from "@githost/lib/audit-sql";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as WebhooksSql from "../../src/webhooks/webhooks-sql.ts";
 import * as EventsSql from "../../src/events/events-sql.ts";
@@ -26,6 +27,7 @@ import type * as Issues from "../../src/issues/issues.ts";
 import * as SaidSql from "../../src/said/said-sql.ts";
 import * as IssuesSql from "../../src/issues/issues-sql.ts";
 import { HttpError } from "@githost/lib/http-error";
+import * as RetentionSql from "../../src/retention/retention-sql.ts";
 import * as StoredSql from "../../src/stored/stored-sql.ts";
 import * as PullsSql from "../../src/pulls/pulls-sql.ts";
 import * as CiSql from "../../src/ci/ci-sql.ts";
@@ -117,6 +119,7 @@ const ports: Repo.Ports = {
     deliver: () => Promise.reject(new Error("collab ops never deliver")),
     removeStatus: () => Promise.resolve(),
     markAnswered: () => Promise.resolve(),
+    audit: () => Promise.resolve(),
     unlist: () => Promise.reject(new Error("collab ops never unlist")),
   },
   engine: noEngine,
@@ -131,6 +134,7 @@ const ports: Repo.Ports = {
     logins: async () => new Map(),
     move: () => Promise.reject(new Error("unused")),
     ended: () => Promise.resolve(new Set()),
+    siteAdmins: () => Promise.resolve({ owner: null, ids: [] }),
     takenNames: () => Promise.reject(new Error("unused")),
     ids: () => Promise.reject(new Error("unused")),
     rename: () => Promise.resolve("renamed" as const),
@@ -152,6 +156,7 @@ async function withCollab<T>(
     (_instance: RepoDomain, state: DurableObjectState) => {
       applyAspectMigrations(state.storage, [
         ...QueueSql.migrations,
+        ...AuditSql.migrations,
         ...EventsSql.migrations,
         ...WebhooksSql.migrations,
         ...IssuesSql.migrations,
@@ -175,6 +180,7 @@ async function withCollab<T>(
         ...ActsSql.migrations,
         ...PushHooksSql.migrations,
         ...ObjectsSql.migrations,
+        ...RetentionSql.migrations,
       ]);
       // The repository's row, as construction leaves it: replication reads it when collab records.
       RepoSql.insert(state.storage.sql, repo, repo.createdAt);

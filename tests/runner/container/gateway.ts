@@ -3,6 +3,8 @@
 // agent's and keeps everything in memory, so it outlives the agent's containers as githost does.
 //
 //   POST /test/job {…}     queue a job
+//   POST /test/away {away, status?}   what starts with this path answers 503, or `status`; null, and
+//                          nothing does
 //   GET  /test/state       what it has been told and holds
 import { createServer, type IncomingMessage } from "node:http";
 import { startStub } from "../../../plugins/githost/test/stub.ts";
@@ -20,9 +22,17 @@ type Job = { id: string; kind: string; session: string } & Record<
 
 const jobs: Job[] = [];
 const acks: Record<string, unknown> = {};
-const states: { session: string; state: string; saves: number }[] = [];
+const states: {
+  session: string;
+  state: string;
+  why?: string;
+  saves: number;
+}[] = [];
 const reports: unknown[] = [];
 const disk = new Map<string, Buffer>();
+/** Paths that answer 503, as while githost is away: "/disk/", "/" for all of it. */
+let away: string | null = null;
+let awayStatus = 503;
 const transcripts = new Map<string, Buffer>();
 /** Every credential the container sent, by where it sent it. */
 const sent = {
@@ -33,6 +43,8 @@ const sent = {
 /** When each session started. */
 const started = new Map<string, string>();
 let saves = 0;
+/** What was asked while away, and when. */
+const refused: string[] = [];
 
 async function body(req: IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = [];
@@ -56,11 +68,15 @@ createServer((req, res) => {
         saves,
         waiting: jobs.length,
         reports: reports.at(-1) ?? null,
+        warnings: reports.flatMap(
+          (r) => (r as { warnings?: string[] }).warnings ?? [],
+        ),
         disk: Object.fromEntries([...disk].map(([k, v]) => [k, v.length])),
         transcripts: Object.fromEntries(
           [...transcripts].map(([k, v]) => [k, v.length]),
         ),
         answers: standIn.answers,
+        refused,
         usage: mcp.usage.length,
         sent: {
           runner: [...sent.runner],
@@ -68,6 +84,22 @@ createServer((req, res) => {
           disk: [...sent.disk],
         },
       });
+    if (path === "/test/away") {
+      const asked = JSON.parse((await body(req)).toString()) as {
+        away: string | null;
+        status?: number;
+      };
+      away = asked.away;
+      awayStatus = asked.status ?? 503;
+      return json({});
+    }
+    if (away !== null && !path.startsWith("/test/") && path.startsWith(away)) {
+      refused.push(`${new Date().toISOString().slice(11, 19)} ${path}`);
+      return json(
+        { type: "error", error: { type: "api_error", message: "away" } },
+        awayStatus,
+      );
+    }
     if (path === "/test/job") {
       jobs.push(JSON.parse((await body(req)).toString()) as Job);
       return json({});
@@ -159,10 +191,16 @@ createServer((req, res) => {
         expires_at: Math.floor(Date.now() / 1000) + 3600,
       });
     if (what === "state") {
-      const { state } = JSON.parse((await body(req)).toString()) as {
+      const { state, why } = JSON.parse((await body(req)).toString()) as {
         state: string;
+        why?: string;
       };
-      states.push({ session, state, saves });
+      states.push({
+        session,
+        state,
+        ...(why === undefined ? {} : { why }),
+        saves,
+      });
       return json({});
     }
     if (what === "transcript") {
