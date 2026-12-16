@@ -143,6 +143,9 @@ export async function submitReview(
   const { mentionsIn } = await repoAndMentions(deps, owner, name, said);
   const told = said.map((t) => mentionsIn(t, reach));
   const mentions = [...new Set(told.flatMap((m) => m.mentions ?? []))];
+  const mentionedTeams = [
+    ...new Set(told.flatMap((m) => m.mentionedTeams ?? [])),
+  ];
   const asked = Object.fromEntries(
     told.flatMap((m) => Object.entries(m.reach ?? {})),
   );
@@ -150,6 +153,7 @@ export async function submitReview(
     event,
     ...(body === undefined ? {} : { body }),
     ...(mentions.length === 0 ? {} : { mentions }),
+    ...(mentionedTeams.length === 0 ? {} : { mentionedTeams }),
     ...(Object.keys(asked).length === 0 ? {} : { reach: asked }),
   });
   return await reviewOf(deps, d, v);
