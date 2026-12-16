@@ -8,6 +8,7 @@ import { actOf } from "./fixtures/acts.ts";
 import { describe, expect, it } from "vitest";
 import * as AgentWorkOps from "../src/agent-work/agent-work-ops.ts";
 import * as CiOps from "../src/ci/ci-ops.ts";
+import type * as Events from "../src/events/events.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as MergeActor from "../src/merge/merge-actor.ts";
@@ -670,6 +671,12 @@ describe("a retired agent's work handed back (POST /hand-back)", () => {
     });
   });
 
+  /** Asked or assigned by OTHER, who can write. */
+  const WRITER: {
+    readonly accountId: number;
+    readonly standing: Events.Standing;
+  } = { accountId: OTHER, standing: "writer" };
+
   it("retired (POST /hand-back), hands its creator its assignments, review requests and pull requests, each naming it, once", async () => {
     await withCollab((access) => {
       world(access);
@@ -680,8 +687,8 @@ describe("a retired agent's work handed back (POST /hand-back)", () => {
         { create: { title: "Add a results page" }, mentions: [] },
         T0,
       ).number;
-      IssuesSql.insertAssignee(sql, issue, AGENT);
-      IssuesSql.insertAssignee(sql, issue, OTHER);
+      IssuesSql.insertAssignee(sql, issue, AGENT, WRITER);
+      IssuesSql.insertAssignee(sql, issue, OTHER, WRITER);
       const mine = open(access, "a", "1".repeat(40));
       const theirs = PullsOps.openPull(
         access,
@@ -696,7 +703,7 @@ describe("a retired agent's work handed back (POST /hand-back)", () => {
         },
         T0,
       ).number;
-      PullsSql.insertReviewer(sql, theirs, "account", AGENT, OTHER, T0);
+      PullsSql.insertReviewer(sql, theirs, "account", AGENT, WRITER, T0);
       const handedFrom = { accountId: AGENT, ownerId: OWNER };
       const body = {
         agentId: AGENT,
@@ -746,7 +753,14 @@ describe("a retired agent's work handed back (POST /hand-back)", () => {
         },
         T0,
       ).number;
-      PullsSql.insertReviewer(sql, n, "account", AGENT, PERSON, T0);
+      PullsSql.insertReviewer(
+        sql,
+        n,
+        "account",
+        AGENT,
+        { accountId: PERSON, standing: "writer" },
+        T0,
+      );
       const body = {
         agentId: AGENT,
         ownerId: OWNER,
