@@ -86,7 +86,8 @@ const noAgents = work.ready.length === 0 && work.rest.length === 0;
 // What each may touch, said once above the lists when every row's is the same ("Each administers
 // every repository"), rather than on 60 rows alike; a list where any differs shows each.
 const reaches = [...work.ready, ...work.rest].map((r) => (r.agent.revoked === true ? "revoked" : reachWords(r.agent)));
-const sameReach = reaches.length > 1 && reaches[0] !== null && reaches[0] !== "revoked" && reaches.every((x) => x === reaches[0]) ? reaches[0] : null;
+const firstReach = reaches[0] ?? null;
+const sameReach = reaches.length > 1 && firstReach !== null && firstReach !== "revoked" && reaches.every((x) => x === firstReach) ? firstReach : null;
 // Everyone there is has something open for the viewer: nothing follows them.
 const onlyReady = work.ready.length > 0 && work.rest.length === 0 && work.next === null && agentsAt.after === null;
 ---
