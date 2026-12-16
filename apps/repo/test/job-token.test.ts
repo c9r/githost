@@ -286,19 +286,19 @@ describe("what a job's token writes", () => {
           registration: {
             tree: "d".repeat(40),
             bundle: "e".repeat(40),
-            hooks: ["issues", "issue_comment", "check_run", "status"].map(
-              (event) => ({
-                module: "register.ts",
-                name: "hear_" + event,
-                event,
-                ref: null,
-                paths: null,
-                content: false,
-                partial: false,
-                catches: false,
-                from: "anyone" as const,
-              }),
-            ),
+            hooks: (
+              ["issues", "issue_comment", "check_run", "status"] as const
+            ).map((event) => ({
+              module: "register.ts",
+              name: "hear_" + event,
+              event,
+              ref: null,
+              paths: null,
+              content: false,
+              partial: false,
+              catches: false,
+              from: "anyone" as const,
+            })),
             builtins: { "keep-comments": null },
           },
           code: "export default 1;",
