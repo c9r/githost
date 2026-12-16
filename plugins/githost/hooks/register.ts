@@ -925,10 +925,12 @@ export class Meter {
 
   /**
    * Report what the turn has used so far, without waiting for its end, and hear the budget as it
-   * stands. While an earlier report is still unsent, the sums stay here: nothing used is dropped.
+   * stands: an earlier report still unsent first, then this one's sums with it. While githost
+   * still hasn't taken the earlier one, the sums stay here: nothing used is dropped.
    */
   async flush(): Promise<void> {
-    if (this.pending.some(used)) return await this.send();
+    if (this.pending.some(used)) await this.send();
+    if (this.pending.some(used)) return;
     const usage = [...this.sums.values()];
     this.sums = new Map();
     await this.close("working", usage);
