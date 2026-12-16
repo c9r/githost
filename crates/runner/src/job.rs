@@ -72,6 +72,7 @@ pub struct Plan {
 
 /// The job's reports, one at a time. While the runner is busy with work of its own (a large checkout, a
 /// cache to unpack) and sends none, the last is sent again: githost stops a job it doesn't hear from.
+/// Not past the job's own time, so that work which never ends doesn't keep its container.
 struct Reports {
     gw: Arc<Gateway>,
     cancel: Arc<AtomicBool>,
@@ -82,12 +83,15 @@ struct Last {
     at: Instant,
     /// What to say again; none before the first report, or once there's nothing more to say.
     status: Option<JobStatus>,
+    /// How long the job may take, and once it's canceled, what's left of it.
+    until: Instant,
+    canceled: bool,
     over: bool,
 }
 
 impl Reports {
     fn start(gw: Arc<Gateway>, every: Duration, cancel: Arc<AtomicBool>) -> Reports {
-        let r = Reports { gw, cancel, last: Arc::new(std::sync::Mutex::new(Last { at: Instant::now(), status: None, over: false })) };
+        let r = Reports { gw, cancel, last: Arc::new(std::sync::Mutex::new(Last { at: Instant::now(), status: None, until: Instant::now() + Duration::from_secs_f64(MAX_TIMEOUT_MINUTES * 60.0), canceled: false, over: false })) };
         let (gw, cancel, last) = (r.gw.clone(), r.cancel.clone(), r.last.clone());
         std::thread::spawn(move || {
             loop {
@@ -97,7 +101,11 @@ impl Reports {
                     return;
                 }
                 // A step that's running reports for itself, with what it has to say.
-                if l.at.elapsed() < every * 2 {
+                if !l.canceled && cancel.load(Ordering::Relaxed) {
+                    l.canceled = true;
+                    l.until = l.until.min(Instant::now() + CANCEL_GRACE);
+                }
+                if l.at.elapsed() < every * 2 || Instant::now() > l.until {
                     continue;
                 }
                 if let Some(s) = &l.status {
@@ -109,6 +117,11 @@ impl Reports {
             }
         });
         r
+    }
+
+    fn until(&self, deadline: Instant) {
+        let mut l = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        l.until = l.until.min(deadline);
     }
 
     /// Since the last report.
@@ -603,6 +616,7 @@ impl Runner<'_> {
             None => Duration::from_secs(MAX_TIMEOUT_MINUTES as u64 * 60),
         };
         let deadline = Instant::now() + timeout;
+        self.reports.until(deadline);
         let mut timed_out = false;
         if let Err(e) = self.start_containers(&needs, deadline) {
             return fail(self, &e);
