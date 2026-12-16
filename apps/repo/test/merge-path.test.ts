@@ -14,6 +14,7 @@ import type {
   HookChanges,
 } from "@githost/engine/contract";
 import { describe, expect, it } from "vitest";
+import type * as Inbox from "../src/inbox/inbox.ts";
 import * as MergeActor from "../src/merge/merge-actor.ts";
 import * as EventsSql from "../src/events/events-sql.ts";
 import * as MergeQueueSql from "../src/merge-queue/merge-queue-sql.ts";
@@ -120,7 +121,9 @@ function purposeOf(g: Granted): unknown {
  */
 function world(
   base: Repo.ContextAccess,
-  merge: (params: Record<string, unknown>) => Engine.Answer<EngineMerge>,
+  merge: (
+    params: Record<string, unknown>,
+  ) => Engine.Answer<EngineMerge> | Promise<Engine.Answer<EngineMerge>>,
   dry: Mergeability | Engine.Answer<Mergeability> = CLEAN,
   /** What the default branch's `.githost/` would be, as push-hooks answers it. */
   githost?: HookChanges["githost"],
@@ -129,7 +132,7 @@ function world(
   const tenant: string[] = [];
   const engine: Engine.Port = {
     ...noEngine,
-    code<T>(granted: Granted, action: CodeAction, params: Engine.Params) {
+    async code<T>(granted: Granted, action: CodeAction, params: Engine.Params) {
       const p = { ...params };
       calls.push({
         action,
@@ -139,7 +142,7 @@ function world(
       });
       const answer =
         action === "merge"
-          ? withHooks(merge(p), p)
+          ? withHooks(await merge(p), p)
           : action === "mergeability"
             ? "ok" in dry
               ? dry
@@ -148,9 +151,9 @@ function world(
               ? { ok: true as const, value: { refs: [], githost } }
               : undefined;
       if (answer === undefined)
-        return Promise.reject(new Error("unexpected engine call: " + action));
+        throw new Error("unexpected engine call: " + action);
       // The fake's answers are the engine's JSON for each action, which the caller types.
-      return Promise.resolve(answer as Engine.Answer<T>);
+      return answer as Engine.Answer<T>;
     },
   };
   const { context } = base;
@@ -260,6 +263,7 @@ const settles = (access: Repo.ContextAccess): unknown[] =>
     .map((m) => m.bytes);
 
 describe("MergePath", () => {
+
   it("lands an auto-merge only while the merge decision behind it holds, checked as the base moves (A-492)", async () => {
     const out = await withCollab(async (base) => {
       let n = 0;

@@ -793,7 +793,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
    * prefix; the engine checks both again (code.rs), from the `write` this passes and no other code
    * call carries.
    */
-  private writing(
+  private async writing(
     v: Verified,
     action: "merge" | "make",
     own: Record<string, unknown>,
