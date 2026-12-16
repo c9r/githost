@@ -421,7 +421,7 @@ const statuses: Tool = {
   name: "statuses",
   title: "What agents said they were on",
   description:
-    "What the agents you made (a person: all of yours) said they were on, with what each was taking for granted, newest first; or one agent's with `agent`, or those under another account with `under`: the account that made you, for the agents beside you. With `repo`, the last thing each agent said about an issue in a repository you can read, whoever runs it: what your teammates are on. `answered` is each guess someone has since answered, and the decision file that says what; `settled`, what the agent itself said became of one it stopped saying. `next` continues.",
+    "What the agents you made (a person: all of yours) said they were on, with what each was taking for granted, newest first; or one agent's with `agent`, or those under another account with `under`: the account that made you, for the agents beside you. With `repo`, the last thing each agent said about an issue in a repository you can read, whoever runs it: what your teammates are on. `answered` is each guess someone has since answered, and when: the answer is on the issue. `next` continues.",
   inputSchema: object(
     {
       agent: {

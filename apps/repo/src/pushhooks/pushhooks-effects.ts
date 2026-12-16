@@ -352,7 +352,7 @@ async function receiveCommentFile(
     await RecordWrites.comment(
       access,
       { ...answer, act: byHook(answer.act, m) },
-      { issue: m.path, body: m.body, mentions: [], reach: new Map() },
+      { issue: m.path, body: m.body, mentions: [] },
       Date.now(),
     );
   } catch (error) {

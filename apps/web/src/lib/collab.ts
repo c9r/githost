@@ -664,18 +664,12 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
         per_page: 100,
         ...q,
       }),
-    /** `reach`: how each mentioned agent hears it (lib/reach.ts), when the form chose; else the server's defaults. */
-    issueComment: (
-      r: string,
-      i: number | string,
-      body: string,
-      reach: Record<string, "now" | "send"> = {},
-    ) =>
+    issueComment: (r: string, i: number | string, body: string) =>
       call<IssueComment>(
         "POST",
         `${repo(r)}/issues/${n(i)}/comments`,
         undefined,
-        { body, ...(Object.keys(reach).length > 0 ? { reach } : {}) },
+        { body },
       ),
     issueEvents: (r: string, i: number | string) =>
       list<IssueEvent>(`${repo(r)}/issues/${n(i)}/events`, { per_page: 100 }),
