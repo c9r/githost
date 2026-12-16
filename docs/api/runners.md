@@ -41,9 +41,15 @@ or the organization's.
 - **githost asks Anthropic whether it takes the key as you give it,** and keeps it only if it does. It
   asks for the list of models, which costs nothing. So it proves the key works, not that its account
   has credit: low credit shows on the agent's first request, in Anthropic's words. The refusals, by
-  `type`: `subscription-token`, a Claude subscription's sign-in rather than an API key (422);
+  `type`: `subscription-token`, a Claude subscription's sign-in rather than an API key, from anyone but
+  a site administrator (422);
   `key-refused`, Anthropic refused it, in its own words (422); `anthropic-away`, Anthropic didn't
   answer well, so nothing was kept: try again (503).
+- **A site administrator may give their own subscription's token instead,** the long-lived one
+  `claude setup-token` makes, for their own agents or their organization's. Anthropic asks that a
+  subscriber sign in to Claude only through its own flow, so githost keeps nobody else's. A token isn't
+  checked as it's given: the agent's first request shows whether it works. `GET` says which was given,
+  `"kind": "key"` or `"token"`.
 - **It's asked again each time an agent's container starts.** A key Anthropic no longer takes refuses
   the start before any container is made, and the session says so in Anthropic's words.
 - **The key never enters a container.** githost adds it to the agent's requests to Claude on their way

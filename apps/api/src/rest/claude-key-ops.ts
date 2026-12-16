@@ -25,6 +25,7 @@ async function keyOut(
   const named = await namedByIds(reads(call.env.directory), [key.addedBy]);
   return json({
     key: {
+      kind: key.kind,
       added_by: named.accounts.get(key.addedBy)?.login ?? null,
       added_at: iso(key.addedAt),
     },

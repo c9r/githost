@@ -12,7 +12,10 @@ const give = {
   caller: { kind: "seal", as: "person", token: "session" },
   body: { key: "sk-ant-stand-in-a" },
   status: 200,
-  answer: { key: { addedBy: ACCOUNTS.person, addedAt: 0 }, containers: true },
+  answer: {
+    key: { kind: "key", addedBy: ACCOUNTS.person, addedAt: 0 },
+    containers: true,
+  },
   match: [],
 } satisfies Fixture<Claude.KeyBody, Claude.KeyAnswer>;
 
