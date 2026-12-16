@@ -27,6 +27,7 @@ import {
 import * as PacksSql from "../packs/packs-sql.ts";
 import * as OrphansOps from "../packs/orphans-ops.ts";
 import * as ReclaimOps from "../packs/reclaim-ops.ts";
+import * as RemovalOps from "../packs/removal-ops.ts";
 import { objectsOf } from "../packs/plan.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -183,6 +184,7 @@ async function index(context: Repo.Context): Promise<void> {
       refused(sql, reason, t);
       // A reclaim step or a removal's look that found this job running goes now.
       ReclaimOps.afterJob(sql, t);
+      RemovalOps.afterJob(sql, t);
     });
   }
 }
