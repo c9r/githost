@@ -2476,7 +2476,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/trigger.ts:111",
     check: "Runs from a job's GITHUB_TOKEN start no workflows.",
     system: "apps/repo/src/ci/ci-dispatch-ops.ts:235",
-    anchor: "if (event.actor === null) return;",
+    anchor: "if (event.actor === null || event.actor.accountId === JOB_ID) return;",
     status: "same",
     how: "[G-ci-38] A job's git push carries no actor, and its API writes carry JOB_ID: neither starts a run.",
     owner: "plat-md",
