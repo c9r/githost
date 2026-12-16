@@ -20,6 +20,7 @@ import migration0009 from "../../migrations/packs/0009-commit-removals.sql";
 import migration0010 from "../../migrations/packs/0010-covers.sql";
 import migration0011 from "../../migrations/packs/0011-reach.sql";
 import migration0012 from "../../migrations/packs/0012-receive-upload.sql";
+import migration0013 from "../../migrations/packs/0013-cover-base.sql";
 import type { ReclaimPack } from "./packs.ts";
 import type { PackLive } from "./plan.ts";
 
@@ -46,6 +47,7 @@ const packsMigrations: readonly Migration[] = [
     name: "receive-upload",
     sql: migration0012,
   },
+  { aspect: "packs", version: 13, name: "cover-base", sql: migration0013 },
 ];
 
 /** A pack's cut: the commits it starts from and the tips it reaches (the stream plan's). */

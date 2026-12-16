@@ -3053,6 +3053,21 @@ fn tree_additions(db: &impl gix::objs::Find, old: Option<ObjectId>, new: ObjectI
 /// Write a pack with everything reachable from the wants that the client lacks, cut at the
 /// shallow boundary and thinned by the filter.
 fn write_pack(db: &gix::odb::Handle, spec: &FetchSpec, shallow: Option<&Shallow>, out: &mut dyn Write, built: &mut Built) -> Res<()> {
+    write_pack_with(db, spec, shallow, None, None, out, built).map(|_| ())
+}
+
+/// write_pack, leaving out what `skip` says the reader already holds in a pack it streams beside
+/// this one (a clone's base cover: cover.rs), and listing each entry into `index` for a pack index.
+/// → the pack's checksum.
+pub(crate) fn write_pack_with(
+    db: &gix::odb::Handle,
+    spec: &FetchSpec,
+    shallow: Option<&Shallow>,
+    skip: Option<&dyn Fn(&ObjectId) -> bool>,
+    index: Option<&mut Vec<Indexed>>,
+    out: &mut dyn Write,
+    built: &mut Built,
+) -> Res<ObjectId> {
     use gix_pack::data::output::count::objects::ObjectExpansion::*;
     let walking = std::time::Instant::now();
     let mut buf = Vec::new();
@@ -3205,13 +3220,15 @@ fn write_pack(db: &gix::odb::Handle, spec: &FetchSpec, shallow: Option<&Shallow>
         let mut seen = HashSet::new();
         counts.retain(|c| seen.insert(c.id));
     }
+    if let Some(skip) = skip {
+        counts.retain(|c| !skip(&c.id));
+    }
     built.count = counting.elapsed();
     built.objects = counts.len();
     let writing = std::time::Instant::now();
-    let done = write_counts(db, counts, out, &mut built.written, None);
+    let done = write_counts(db, counts, out, &mut built.written, index);
     built.write = writing.elapsed();
-    done?;
-    Ok(())
+    done
 }
 
 /// Where one pack build's time went: the commits to send (`walk`), the trees and blobs they bring
