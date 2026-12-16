@@ -8021,7 +8021,8 @@ jobs:
 
       const plans = `/api/v3/repos/${org}/plans`;
       const seat = `${plans}/collaborators/${org}%2Fworker`;
-      is("before a role", await as(first, "GET", plans), 404);
+      // An org's agent holds its grant as its role in the org's repositories: it reads plans at once.
+      is("by its grant", await as(first, "GET", plans), 200);
       is("admin", await as(enroll, "PUT", seat, { permission: "admin" }), 403);
       is(
         "a role for a person",
