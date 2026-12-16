@@ -211,6 +211,10 @@ function changeOf(v: unknown): Inbox.Change | undefined {
       return { kind: "mentioned" };
     case "feedback":
       return { kind: "feedback" };
+    case "answered":
+      return isStr(v.to) ? { kind: "answered", to: v.to } : undefined;
+    case "through":
+      return isStr(v.app) ? { kind: "through", app: v.app } : undefined;
     case "goal":
       return isStr(v.to) ? { kind: "goal", to: v.to } : undefined;
     case "message":
@@ -258,7 +262,12 @@ function changeOf(v: unknown): Inbox.Change | undefined {
     }
     case "said":
       return isStr(v.hook) && isStr(v.text)
-        ? { kind: "said", hook: v.hook, text: v.text }
+        ? {
+            kind: "said",
+            hook: v.hook,
+            on: typeof v.on === "string" ? v.on : null,
+            text: v.text,
+          }
         : undefined;
     case "done": {
       const done = doneOf(v);

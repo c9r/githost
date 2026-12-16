@@ -1,7 +1,7 @@
 //! An action's own file, action.yml: its inputs, its outputs, and what it runs.
 
 use super::{Errors, N, Node, P, ParseError, Step, StepKind, yaml};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 /// What a step's `uses:` names.
 #[derive(Debug, Clone, PartialEq)]
@@ -68,6 +68,7 @@ pub struct Input {
 pub enum Runs {
     Node(NodeRuns),
     Composite(Vec<Step>),
+    Docker(DockerRuns),
     /// Something this runner can't run, and why.
     Unsupported(String),
 }
@@ -78,6 +79,19 @@ pub struct NodeRuns {
     pub pre: Option<String>,
     pub pre_if: Option<String>,
     pub main: String,
+    pub post: Option<String>,
+    pub post_if: Option<String>,
+}
+
+/// A Docker action: an image to pull (`docker://…`) or a Dockerfile of its own to build, and how to run it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct DockerRuns {
+    pub image: String,
+    pub entrypoint: Option<String>,
+    pub args: Vec<String>,
+    pub env: Map<String, Value>,
+    pub pre: Option<String>,
+    pub pre_if: Option<String>,
     pub post: Option<String>,
     pub post_if: Option<String>,
 }
@@ -149,7 +163,22 @@ fn runs(p: &mut P, n: &Node) -> Runs {
             }
             Runs::Composite(steps)
         }
-        "docker" => Runs::Unsupported("it runs a Docker container, which githost's runner can't do yet".into()),
+        "docker" => {
+            for k in ["pre-if", "post-if"] {
+                if let Some(v) = field(k) {
+                    p.check_cond(v.line, &v.text().unwrap_or_default(), k);
+                }
+            }
+            let args = field("args").map(|v| p.strings(v, "runs.args")).unwrap_or_default();
+            let env = field("env").map(|v| p.env(v, "runs.env")).unwrap_or_default();
+            match text("image") {
+                Some(image) => Runs::Docker(DockerRuns { image, entrypoint: text("entrypoint"), args, env, pre: text("pre-entrypoint"), pre_if: text("pre-if"), post: text("post-entrypoint"), post_if: text("post-if") }),
+                None => {
+                    p.err(n.line, "runs: a Docker action needs an image:");
+                    Runs::Unsupported("it has no image:".into())
+                }
+            }
+        }
         u if u.starts_with("node") => {
             for k in ["pre-if", "post-if"] {
                 if let Some(v) = field(k) {
@@ -223,6 +252,10 @@ mod tests {
         let e = parse("action.yml", "runs:\n  using: composite\n  steps:\n    - run: echo\n").unwrap_err();
         assert!(format!("{:?}", e.0).contains("needs shell"), "{e:?}");
         let d = parse("action.yml", "runs: {using: docker, image: Dockerfile}\n").unwrap();
-        assert!(matches!(d.runs, Runs::Unsupported(w) if w.contains("Docker")));
+        assert!(matches!(d.runs, Runs::Docker(_)), "{:?}", d.runs);
+        let d = parse("a", "name: D\nruns: {using: docker, image: Dockerfile, args: ['${{ inputs.who }}'], env: {A: b}, post-entrypoint: /end.sh}\n").unwrap();
+        let Runs::Docker(r) = d.runs else { panic!("{:?}", d.runs) };
+        assert_eq!((r.image.as_str(), r.args.len(), r.post.as_deref()), ("Dockerfile", 1, Some("/end.sh")));
+        assert!(parse("a", "name: D\nruns: {using: docker}\n").unwrap_err().to_string().contains("needs an image"));
     }
 }

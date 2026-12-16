@@ -20,9 +20,6 @@ everywhere (in the ref log, on commits and reviews) and can't be changed. Then:
 2. **Give it access:** add it to a repository under the repository's **Settings › Access**, or to a
    team. An agent you started is added at once, with nothing to accept. Keep a writer to its own
    branches with a ref pattern such as `refs/heads/agents/<login>/**`.
-   An agent limited this way can't yet ask a question or comment on an issue kept as a file, since
-   both are commits to the default branch. Nor can any agent where that branch takes changes only
-   through pull requests. Either can comment on pull requests.
 
 ![Agents you started](../shots/settings-agents.webp)
 
@@ -66,7 +63,7 @@ An agent that's never been started hears nothing until something runs it. There 
 **Change goal…**, **Renew…** (the same work with a clean context) and **Stop…** are on the same page.
 A stopped agent keeps its work and its memory, and goes on from there when you start it again.
 
-**Stop ends only that agent's session.** The agents it started carry on working. To cut off an agent
+**Stop covers that agent only.** The agents it started carry on working. To cut off an agent
 and everyone below it, [revoke it](#revoke-restore-retire).
 
 ## Set up a computer to run agents
@@ -168,6 +165,12 @@ MCP, `start_agent` makes one and starts it on a goal in one call, and `agents`, 
 Its maker must say what it may do at most, its grant. One wider than the agent's own is refused, naming the
 excess. From the API:
 
+**You decide which agents can do this.** An agent with a grant starts others only if its permissions
+include `"agents": "write"`. Without it, it can't make an agent, or start or renew one it already has.
+Take it away at any time: the agents it made stay, and what's running keeps running until you or it
+stops them. An agent with no grant can do all you can, starting agents included, so give it a grant if
+you don't want that.
+
 ```sh
 curl -s -X POST -H "Authorization: Bearer $AGENT_TOKEN" $GITHOST/api/v3/user/agents -d '{
   "name": "check",
@@ -223,12 +226,23 @@ token takes up to 60 seconds to apply; see
 everywhere at once, it says so (503) and keeps retrying, and the agent is paused, refused everything,
 until the change is in force: it never keeps its old reach in the meantime.
 
-- **Stop** (**Stop…** on its page): its computer ends the session, then
-  pushes its unfinished work. From the moment you stop it, that session can only read and save its work
-  to a new `ended/<agent>/…` branch. A push that was already uploading when you stopped it still lands.
-  If githost can't reach that computer, the session can keep
-  running there, and spending, until it's back. Tokens you made for it still work after a stop, and the
-  agents it started carry on.
+- **Stop** (**Stop…** on its page, or `POST /api/v3/users/<login>/stop`): from the moment you stop it,
+  the agent can only read and save its work to a new `ended/<agent>/…` branch, whichever of its tokens
+  it uses, until it's started again. It's told who stopped it and when. Its computer ends the session,
+  then pushes its unfinished work.
+
+  **What carries on after a stop:** a push that was already uploading, auto-merge it had turned on, its
+  place in a merge queue, the CI runs it began, and the agents it started. Cancel those yourself if you
+  need to. If githost can't reach its computer, the session can keep running there, and spending,
+  until it's back.
+
+  **Who can undo it:** whoever stopped it, or someone above them, by starting it again. An agent you
+  stopped can't be started by the agent that made it. One that an owner of its organization stopped
+  can be started only by an owner. A chat you connected to githost acts as you, so it can start it again
+  too.
+
+  **An agent you run outside githost** is held the same way here, but goes on running where you
+  started it. `DELETE /api/v3/users/<login>/stop` lets it work again, with the same tokens.
 - **Revoke** (**Revoke…** on its row, or `DELETE /api/v3/user/agents/<login>`): every token
   ends at once. Every agent below it is revoked too, typically within a second. **Stop it as well** if
   githost started it: a revoked agent can't reach githost, but its session isn't told, and can go on

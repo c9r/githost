@@ -48,11 +48,12 @@ import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import { recordedSession } from "../provenance/session.ts";
 import { can, decidingClaims, subjectOf } from "../repo/can.ts";
 import { mintPacksGrant, REQUEST_GRANT_MS } from "../repo/mint.ts";
-import type { PathGate } from "../repo/path-gate.ts";
+import { engineScopes, type PathGate } from "../repo/path-gate.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "../refs/refs.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as PushHooksJudge from "../pushhooks/pushhooks-judge.ts";
+import * as PushHooksLanding from "../pushhooks/pushhooks-landing.ts";
 import * as PushHooksOps from "../pushhooks/pushhooks-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as Pulls from "../pulls/pulls.ts";
@@ -206,14 +207,14 @@ async function startReceive(
   const once = roleOnce(access);
   let paths;
   let admin;
-  let countsAs;
+  let act;
   let choosesDefault;
   try {
     requireService(opened(access), GIT_PUSH);
     const answer = await can(once, "contents:write");
     paths = answer.paths;
     admin = answer.role === "admin";
-    countsAs = answer.countsAs;
+    act = answer.act;
     choosesDefault = RefsOps.mayChoose(answer);
   } catch (error) {
     const refusal = refusalOf(error, anonymous(access));
@@ -354,16 +355,14 @@ async function startReceive(
         bytes: packs.reduce((n, p) => n + p.bytes, 0),
         head: headOid === undefined ? null : { ref: headRef, oid: headOid },
         hooks: PushHooksJudge.specOf(hooks.registration),
-        pathGrant: paths.limited
-          ? { s: paths.scopes.map((s) => [...s.paths]) }
-          : null,
+        pathGrant: engineScopes(paths.scopes),
       },
       refused,
       bypass,
       scopes: paths.scopes,
       hooksRule: hooksRuled(paths, allowed),
       admin,
-      countsAs,
+      act,
       choosesDefault,
       hooks,
     },
@@ -519,7 +518,7 @@ function applyReceive(
           "githost: the repository's push hooks changed during this push; push again",
         ],
       );
-    const hookLines = PushHooksOps.messagesOf(hooked);
+    const hookLines = [...PushHooksOps.messagesOf(hooked)];
     const hookRefused = new Map(hooked?.refused ?? []);
     // Every run the leaf made is recorded, and a new register.ts counted, whatever then applies.
     if (hooked !== null)
@@ -544,7 +543,7 @@ function applyReceive(
     const going: Refs.Command[] = [];
     const bypass = new Set(req.bypass);
     // refs/for refs become pull requests, never refs: protection and path grants are a branch's. What
-    // one changes outside its pusher's paths only makes its runs a fork's (proposeAll).
+    // one changes outside its pusher's paths only keeps secrets from its runs (ci-dispatch-ops.ts).
     const proposing: Command[] = [];
     // Deletions of refs already gone: nothing moves, so nothing is judged or logged. Stock
     // receive-pack reports them ok with a warning (receive-pack.c update()), and mirror tools
@@ -618,6 +617,7 @@ function applyReceive(
       session,
       chain: subject.chain,
       countsAs: req.countsAs,
+      refs: req.refs,
       // Not when a ref was refused: it may be the one that would have been chosen, and the engine
       // looked for the hooks there.
       choosesDefault:
@@ -632,14 +632,30 @@ function applyReceive(
         : RefsOps.apply(access, going, write, now, req.atomic);
     const applied = going.filter((_, i) => results[i]?.ok === true);
     // The registration this push makes, only with its default branch's update (main's applied(ref)).
-    if (hooked !== null)
-      PushHooksOps.registerIfApplied(
-        sql,
-        hooked,
-        (ref) => applied.some((u) => u.name === ref),
-        subject.login ?? "anonymous",
-        now,
+    if (hooked !== null) {
+      const registered = applied.find(
+        (u) => u.name === hooked.registration?.ref,
       );
+      if (registered !== undefined) {
+        const note = PushHooksLanding.landingNote(
+          hooked.registration?.registration ?? null,
+          write.act,
+        );
+        if (note !== null) hookLines.push(note);
+        PushHooksOps.registerIfApplied(
+          sql,
+          hooked,
+          {
+            act: write.act,
+            ref: registered.name,
+            old: registered.old,
+            new: registered.new,
+            pull: null,
+          },
+          now,
+        );
+      }
+    }
     // An atomic push whose update failed applies nothing, its proposals included (main's).
     const proposed = proposeAll(
       access,
@@ -726,6 +742,19 @@ function applyReceive(
             now,
           );
     if ((applied.length > 0 || proposed.opened > 0) && o.stored) {
+      // One pack for every ref of the push, so it holds the refused ones' commits too.
+      const opened = new Set(
+        proposed.refs.flatMap((r) => ("ok" in r ? [r.ref] : [])),
+      );
+      const reached = new Set([
+        ...applied.map((u) => u.new),
+        ...proposing.filter((c) => opened.has(c.ref)).map((c) => c.new),
+      ]);
+      const stray = req.commands
+        .map((c) => c.new)
+        .filter((oid) => oid !== ZERO_OID && !reached.has(oid));
+      // Refused before the engine had the push: which commits came for them, nobody recorded.
+      if (req.refused.length > 0) stray.push(PacksSql.UNKNOWN_TIP);
       PacksSql.insert(
         sql,
         {
@@ -735,6 +764,7 @@ function applyReceive(
           agent: subject.login ?? "anonymous",
           cut: o.cut,
           merged: null,
+          stray,
         },
         // The packs listed when the receive opened (main's state.packs): a pack listed since may
         // share objects with this one. Not `used`, the few the check relied on, which counted
@@ -858,8 +888,8 @@ function proposeAll(
     const base = target.base;
     try {
       const { sql } = access.context;
-      const done = access.context.storage.transactionSync(() => {
-        return GitPropose.propose(
+      const done = access.context.storage.transactionSync(() =>
+        GitPropose.propose(
           access,
           acting,
           {
@@ -877,8 +907,8 @@ function proposeAll(
               ) !== null,
           },
           now,
-        );
-      });
+        ),
+      );
       refs.push({ ref: c.ref, ok: true });
       links.push({
         text:

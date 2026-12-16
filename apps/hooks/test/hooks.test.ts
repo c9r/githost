@@ -1,5 +1,5 @@
 // The hooks Worker, built as it deploys (`cf build`) and run in Miniflare with a real Worker
-// Loader: its three routes load register.ts beside the runtime and answer what it said; a call
+// Loader: its four routes load register.ts beside the runtime and answer what it said; a call
 // that can't run says why.
 import { execFileSync } from "node:child_process";
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
@@ -101,6 +101,37 @@ void describe("with hooks on", () => {
     strictEqual(main.verdict?.refuse, "not today");
   });
 
+  void it("reacts to an issue: what the hook asks for comes back, and nothing of the others'", async () => {
+    const { status, answer } = await post(mf, "/event", {
+      key: "r4",
+      bundle: "b4",
+      code: `export function register(on) {
+        on("issues.labeled", function triage($, e) {
+          $.comment({ issue: e.issue.number }, e.event + " " + e.label.name);
+        });
+        on("issues", function unasked() { throw new Error("not matched"); });
+      }`,
+      input: {
+        event: "issues.labeled",
+        number: 7,
+        payload: {
+          action: "labeled",
+          issue: { number: 7 },
+          label: { name: "bug" },
+        },
+        hooks: [0],
+      },
+    });
+    strictEqual(status, 200);
+    ok(answer.ran, JSON.stringify(answer));
+    const { runs } = answer.result as { runs: { hook: string }[] };
+    deepStrictEqual(
+      runs.map((r) => r.hook),
+      ["triage"],
+    );
+    ok(JSON.stringify(runs).includes("issues.labeled bug"));
+  });
+
   void it("a register.ts that throws is the runtime's answer, not a failed call", async () => {
     const { answer } = await post(mf, "/register", {
       key: "r3",
@@ -111,7 +142,7 @@ void describe("with hooks on", () => {
     ok("error" in (answer.result as object));
   });
 
-  void it("refuses a request that isn't a bundle, and answers only its three routes", async () => {
+  void it("refuses a request that isn't a bundle, and answers only its own routes", async () => {
     strictEqual((await post(mf, "/push", { key: "" })).status, 400);
     strictEqual((await post(mf, "/elsewhere", {})).status, 404);
     const get = await mf.dispatchFetch("http://hooks.local/push");

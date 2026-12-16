@@ -12,6 +12,7 @@
 // directory batch), an agent's chain from its Account (1, for an agent only), the Tenant's roles (1).
 // The teams: the repository (1), then the Tenant's page (1), or for a repository no org owns, Repo's
 // GET / to say whether the caller reads it (1). A team's grant: the repository (1), the Tenant (1).
+import { signInRefusal } from "@githost/rest/names";
 import { getReach as accountReach } from "@githost/auth/session-client";
 import { isAgentId, repoAndLogins, repoByName } from "@githost/directory/read";
 import { teamShape } from "@githost/github-shapes/orgs";
@@ -95,11 +96,7 @@ async function roleOfLogin(
   const deps = await depsOf(call);
   const seal = deps.auth.token;
   if (deps.viewer === undefined || seal === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
+    throw signInRefusal(deps);
   const viewer = deps.viewer.accountId;
   const rid = request.headers.get("cf-ray") ?? crypto.randomUUID();
   const now = Date.now();
@@ -263,11 +260,7 @@ async function getRepoTeams(
   const deps = await depsOf(call);
   const seal = deps.auth.token;
   if (deps.viewer === undefined || seal === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
+    throw signInRefusal(deps);
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined || isAgentId(repo.ownerId)) throw notFound();
   if (repo.ownerType !== "Organization") {
@@ -358,11 +351,7 @@ async function teamRepo(
   const deps = await depsOf(call, method === "GET" ? READ_METER : WRITE_METER);
   const seal = deps.auth.token;
   if (deps.viewer === undefined || seal === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
+    throw signInRefusal(deps);
   const repo = await repoByName(deps.directory, owner, name);
   const orgs =
     repo !== undefined &&

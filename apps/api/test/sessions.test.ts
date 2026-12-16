@@ -2,6 +2,7 @@
 // the agent's Account on the caller's seal, main's shapes back, people by login; a route naming a
 // session acts only when it is the live one.
 import { describe, expect, it } from "vitest";
+import { agentAccount } from "./agent-fakes.ts";
 import { fakeWorld } from "./fakes.ts";
 import { call } from "./http.ts";
 import { SESSION, sessionAccount } from "./session-fakes.ts";
@@ -190,6 +191,35 @@ describe("REST v3 agent sessions", () => {
         },
       ],
     });
+  });
+
+  it("gives the agent's use by day and model, its tokens by what they cost", async () => {
+    const w = fakeWorld({ account: agentAccount });
+    const r = await call(w, "GET", "/api/v3/users/mona/scout/usage?days=7", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(w.sent.some((s) => s.path === "/usage/days?days=7")).toBe(true);
+    expect(r.body).toEqual({
+      days: [
+        {
+          day: "2026-12-14",
+          spent_usd: 1.5,
+          models: [
+            {
+              model: "claude-opus-5-5",
+              uncached_input_tokens: 40,
+              cached_input_tokens: 40,
+              output_tokens: 20,
+            },
+          ],
+        },
+      ],
+    });
+    const bad = await call(w, "GET", "/api/v3/users/mona/scout/usage?days=0", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(bad.status).toBe(422);
   });
 
   it("refuses a stranger and an unknown agent", async () => {

@@ -685,6 +685,11 @@ function changeFor(
       return { kind: "asked", on: to === "1" };
     case "feedback":
       return { kind: "feedback" };
+    case "answered":
+      // Taken back, or answered again on the page: the reopening says so.
+      return to === "" ? undefined : { kind: "answered", to };
+    case "through":
+      return to === "" ? undefined : { kind: "through", app: to };
     case "head":
       return { kind: "head", from, to };
     case "range":
@@ -708,13 +713,25 @@ function changeFor(
         : { kind: "done", ...done };
     }
     default:
-      if (k.startsWith("said:"))
-        return { kind: "said", hook: k.slice("said:".length), text: to };
+      if (k.startsWith("said:")) return saidOf(k.slice("said:".length), to);
       // A mention with no state of its own (its event is its facet) says what a mention facet does.
       if (reason === "mention" || reason === "team_mention")
         return { kind: "mentioned" };
       return { kind: "event", reason };
   }
+}
+
+/** A `said:<hook>` facet's value: what set the hook off, a line, then its words. */
+function saidOf(hook: string, value: string): Inbox.Change {
+  const i = value.indexOf("\n");
+  return i < 0
+    ? { kind: "said", hook, on: null, text: value }
+    : {
+        kind: "said",
+        hook,
+        on: i === 0 ? null : value.slice(0, i),
+        text: value.slice(i + 1),
+      };
 }
 
 const short = (oid: string): string => oid.slice(0, 7);
@@ -750,6 +767,10 @@ function say(c: Inbox.Change): string {
       return c.on ? "decision asked of you" : "no longer asked of you";
     case "feedback":
       return "feedback";
+    case "answered":
+      return "recorded as your answer: " + c.to;
+    case "through":
+      return "through " + c.app;
     case "head":
       return "new commits " + short(c.from) + ".." + short(c.to);
     case "range":
@@ -767,7 +788,13 @@ function say(c: Inbox.Change): string {
     case "message":
       return "message";
     case "said":
-      return "register.ts's hook " + c.hook + ": " + c.text;
+      return (
+        "register.ts's hook " +
+        c.hook +
+        (c.on === null ? "" : ", " + c.on) +
+        ": " +
+        c.text
+      );
     case "done":
       return doneWords(c, []);
     case "event":

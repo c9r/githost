@@ -89,11 +89,13 @@ session is woken to it, and a running one hears it within seconds. The new goal 
 with the setter's message quoted, and a restarted plugin doesn't say it again. The plugin finds
 the session as the agent's newest live one.
 
-## A session started in a role
+## A session started in a role has its guide
 
-**Not working yet.** githost records the role a session is started with, but doesn't read the role's
-file, so the plugin has no guide to give the agent ([Roles](../api/runners.md#roles)). Until it does, name
-the file to read in your first words to it.
+A session started with a `role` ([Roles](../api/runners.md#roles)) has a guide: the role's file,
+githost's own section, and the program's `CLAUDE.md`, read at a commit. The plugin keeps the
+guide in the session's system prompt, beside the goal, from the first request and through every
+compaction, which is when an agent most needs it. When someone gives the session a new role, the
+plugin says so once, before anything waiting, and the new guide takes the old one's place.
 
 ## Messages
 

@@ -541,9 +541,10 @@ const changed = (s: Session): boolean =>
 
 // ---- metering: what the session's model requests used, reported once a turn ----
 
-/** One model's sums over a turn. */
+/** One model's sums over a turn: the main conversation's, or its helpers'. */
 export interface Usage {
   model: string;
+  helper?: true;
   requests: number;
   input_tokens: number;
   output_tokens: number;
@@ -615,15 +616,21 @@ export const unitsOf = (usage: readonly Usage[]): number =>
     0,
   );
 
-/** Adds one model's sums to a turn's; past MAX_MODELS, a new model's go under the last. */
+/**
+ * Adds one model's sums to a turn's, helpers' apart from the main conversation's; past MAX_MODELS, a
+ * new model's go under the last.
+ */
 function addTo(sums: Map<string, Usage>, u: Usage): void {
-  const key =
-    sums.has(u.model) || sums.size < MAX_MODELS
+  const models = [...new Set([...sums.values()].map((s) => s.model))];
+  const model =
+    models.includes(u.model) || models.length < MAX_MODELS
       ? u.model
-      : ([...sums.keys()][MAX_MODELS - 1] ?? u.model);
+      : (models[MAX_MODELS - 1] ?? u.model);
+  const key = (u.helper === true ? "helper " : "main ") + model;
   const was = sums.get(key);
   sums.set(key, {
-    model: key,
+    model,
+    ...(u.helper === true ? { helper: true } : {}),
     requests: (was?.requests ?? 0) + u.requests,
     input_tokens: (was?.input_tokens ?? 0) + u.input_tokens,
     output_tokens: (was?.output_tokens ?? 0) + u.output_tokens,
@@ -697,12 +704,13 @@ export class Meter {
   }
 
   /** One model request's usage, as a turn step's result carries it. */
-  add(usage: unknown, model: unknown): void {
+  add(usage: unknown, model: unknown, helper = false): void {
     if (!isObj(usage)) return;
     const name =
       str(usage, "model") ?? (typeof model === "string" ? model : "unknown");
     addTo(this.sums, {
       model: name,
+      ...(helper ? { helper: true } : {}),
       requests: 1,
       input_tokens: count(usage, "input_tokens"),
       output_tokens: count(usage, "output_tokens"),
@@ -1012,7 +1020,7 @@ export class Purse {
     this.out[helper ? "helper" : "main"]--;
     if (isObj(usage)) this.ended();
     const before = this.meter.unreported;
-    this.meter.add(usage, model);
+    this.meter.add(usage, model, helper);
     const units = this.meter.unreported - before;
     const kind = helper ? "helper" : "main";
     this.dearest[kind] = Math.max(this.dearest[kind], units);

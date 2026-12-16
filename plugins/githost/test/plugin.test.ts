@@ -1167,6 +1167,25 @@ void describe("metering", () => {
     assert.equal(sent.length, 0);
   });
 
+  void test("helpers' tokens are reported apart from the main conversation's", async () => {
+    const sent: Turn[] = [];
+    const m = new Meter(
+      async (_session, turns) => void sent.push(...turns),
+      () => "s1",
+    );
+    m.add(used("claude-opus-5-5", 3), undefined);
+    m.add(used("claude-opus-5-5", 4), undefined, true);
+    m.add(used("claude-opus-5-5", 5), undefined, true);
+    await m.completed();
+    assert.deepEqual(
+      sent[0]?.usage.map((u) => [u.helper, u.requests, u.input_tokens]),
+      [
+        [undefined, 1, 3],
+        [true, 2, 9],
+      ],
+    );
+  });
+
   void test("without a total from Claude Code, a turn says no cost", async () => {
     const sent: Turn[] = [];
     const m = new Meter(
@@ -1530,6 +1549,7 @@ void describe("in Claude Code", () => {
         },
         {
           model: "claude-haiku-5-5",
+          helper: true,
           requests: 1,
           input_tokens: 10,
           output_tokens: 2,
