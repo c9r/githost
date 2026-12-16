@@ -16,8 +16,8 @@ import type {
   CodeGitTree,
   CodeTagObject,
   CodeProvenance,
+  CodeGranted,
   CodeRequest,
-  Granted,
   SearchCodeResult,
 } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
@@ -25,7 +25,7 @@ import { grantFor } from "../git/git-fetch.ts";
 import { cachedRead } from "./code-cache.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
-import { readableFor } from "../packs/readable-ops.ts";
+import { lazyFor, readableFor } from "../packs/readable-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type { CodeFailed, RepoName } from "../packs/packs.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
@@ -84,7 +84,7 @@ async function codeGrant(
   forId: number | null,
   purpose: "code" | "push" = "code",
   pull: number | null = null,
-): Promise<Granted> {
+): Promise<CodeGranted> {
   // A read of a pull whose head is a fork's borrows the head's packs for this one grant (1 call).
   return grantWith(
     context,
@@ -94,20 +94,21 @@ async function codeGrant(
   );
 }
 
-/** codeGrant with a fork head's keys already lent: a merge asks the head once for all its calls. */
+/**
+ * codeGrant with a fork head's keys already lent: a merge asks the head once for all its calls.
+ * Every live pack is granted; the hidden ones are `lazy` (readable-ops lazyFor). A borrowed key is
+ * never lazy: a fork's hidden packs are its own repository's to judge, and the flag doesn't travel
+ * with a loan.
+ */
 async function grantWith(
   context: Repo.Context,
   forId: number | null,
   purpose: "code" | "push",
   borrowed: readonly string[],
-): Promise<Granted> {
-  return grantFor(
-    context,
-    purpose,
-    forId,
-    PacksSql.select(context.sql),
-    borrowed,
-  );
+): Promise<CodeGranted> {
+  const packs = PacksSql.select(context.sql);
+  const granted = await grantFor(context, purpose, forId, packs, borrowed);
+  return { ...granted, lazy: lazyFor(context, packs) };
 }
 
 /** HEAD's branch (RefsSql.selectHead). Undefined when there are no branches. */
