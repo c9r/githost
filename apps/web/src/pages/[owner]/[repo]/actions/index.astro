@@ -33,6 +33,8 @@ import { manualInputs, runWorkflow, runsPage, type RunsAsk } from "../../../../l
 import { repoPage } from "../../../../lib/repo/page";
 
 const PER_PAGE = 25;
+/** How many of a workflow's unsupported events its page names. */
+const NAMED = 6;
 const name = repoParam(Astro.params);
 const q = Astro.url.searchParams;
 const filter = {
@@ -112,7 +114,7 @@ const counted = data.total === null ? "Runs" : `${data.total.toLocaleString("en-
       <ul class="nav-list">
         <li><a href={at({ workflow: "" })} aria-current={!filter.workflow ? "page" : undefined}><Icon name="play" />All workflows</a></li>
         {workflows.map((w) => (
-          <li><a href={at({ workflow: String(w.id) })} aria-current={wf?.id === w.id ? "page" : undefined} title={w.path}><span class="wf-name">{w.name}</span><span class="wf-file mono">{w.path.split("/").pop()}</span></a></li>
+          <li><a href={at({ workflow: String(w.id) })} aria-current={wf?.id === w.id ? "page" : undefined} title={w.path}><span class="wf-name">{w.name}</span>{!w.can_start && <span class="wf-idle" title="Nothing starts it"><Icon name="alert" /><span class="sr-only"> (nothing starts it) </span></span>}<span class="wf-file mono">{w.path.split("/").pop()}</span></a></li>
         ))}
       </ul>
       {(wfCursor !== undefined || data.wfNext !== null) && <Pagination label="Workflow pages" newest={wfCursor !== undefined ? withParam(Astro.url, "wf_cursor", null, "wf-h") : undefined} older={data.wfNext !== null ? withParam(Astro.url, "wf_cursor", data.wfNext, "wf-h") : undefined} />}
@@ -124,6 +126,12 @@ const counted = data.total === null ? "Runs" : `${data.total.toLocaleString("en-
         {wf && inputs !== null && defaultBranch !== null && <RunWorkflow slot="actions" action={at({ workflow: String(wf.id) })} branch={defaultBranch} inputs={inputs} refused={refused} />}
         {wf && <Fragment slot="description"><span class="mono">{wf.path}</span></Fragment>}
       </PageHeader>
+      {wf && wf.unsupported_events.length > 0 && (
+        <Flash variant={wf.can_start ? "default" : "attention"} title={wf.can_start ? "Some of its events start nothing." : "Nothing starts this workflow."}>
+          {wf.can_start ? "It runs on the others in its file, but githost doesn't start workflows for " : "Its file asks only for events githost doesn't start workflows for: "}
+          {wf.unsupported_events.slice(0, NAMED).map((e, i) => <>{i > 0 && ", "}<code>{e}</code></>)}{wf.unsupported_events.length > NAMED && ` and ${wf.unsupported_events.length - NAMED} more`}.
+        </Flash>
+      )}
       <ListSheet caption={`${counted}${wf ? ` of ${wf.name}` : ""}, newest first`} empty={runs.length === 0}>
         <ListState slot="tabs" label="Filter runs by status" items={statuses.map((s) => ({ label: s.label, href: at({ status: s.v }), current: filter.status === s.v }))} />
         <form slot="filters" method="get" action={actionsPath(name)} class="run-search" role="search" aria-label="Filter runs by branch and actor">
@@ -134,7 +142,7 @@ const counted = data.total === null ? "Runs" : `${data.total.toLocaleString("en-
           <Button type="submit" size="sm" icon="filter">Filter</Button>{narrowed && <Button size="sm" variant="invisible" href={at({ branch: "", actor: "" })}>Clear</Button>}
         </form>
         <Blankslate slot="empty" level={2} icon="play" title={filter.status || narrowed ? "No runs match" : "No workflow runs yet"}>
-          {filter.status || narrowed ? "Try another filter, or clear them." : wf ? (inputs !== null ? "Run it with the button above, or wait for the events in its file." : "It runs on the events in its file.") : <>Add a workflow under <code>.github/workflows/</code> and push: it runs on the push, and its jobs report here and as check runs on the commit.</>}
+          {filter.status || narrowed ? "Try another filter, or clear them." : wf ? (!wf.can_start ? "It can't run until its file asks for an event githost starts workflows for." : inputs !== null ? "Run it with the button above, or wait for the events in its file." : "It runs on the events in its file.") : <>Add a workflow under <code>.github/workflows/</code> and push: it runs on the push, and its jobs report here and as check runs on the commit.</>}
         </Blankslate>
         {runs.map((r) => {
           const st = ciState(r.status, r.conclusion);
@@ -183,6 +191,7 @@ const counted = data.total === null ? "Runs" : `${data.total.toLocaleString("en-
   /* A workflow's name and its file (mono, smaller) on one baseline, the line centered in the row by
      padding: centered boxes of two fonts met only by chance, 0.67px apart in Safari. */
   .wf-nav .nav-list a:has(.wf-file) { align-items: baseline; padding-block: calc((2.25rem - 1lh) / 2); }
+  .wf-idle { align-self: center; display: inline-flex; color: var(--fg-attention); }
   .wf-file { margin-left: auto; font-size: var(--text-xs); color: var(--fg-muted); }
   .run-search { display: flex; flex-wrap: wrap; min-width: 0; align-items: center; gap: var(--space-2); }
   /* The fields as tall as the Filter button beside them (a small button: 28px). */

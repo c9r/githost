@@ -175,8 +175,9 @@ even by YAML 1.1 tools that make it `true`.
 - **issues** and **issue_comment**: `types` (every one by default). `issue_comment` covers pull
   requests' conversations too, as on GitHub. `github.event` is the body GitHub's webhook has.
 - **Other GitHub events** (`release`, `workflow_run`, `pull_request_target`, `workflow_call`, ...)
-  are accepted so existing files parse, and don't start anything yet. An unknown event name is an
-  error.
+  are accepted so existing files parse, and don't start anything yet. Nor do `pull_request`'s other
+  types (`labeled`, `closed`, ...). The workflow's page under **Actions** names the ones its file asks
+  for, and says when they're all it asks for, so nothing starts it. An unknown event name is an error.
 
 #### Schedules and issues
 

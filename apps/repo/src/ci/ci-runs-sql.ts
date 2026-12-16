@@ -8,6 +8,7 @@ import { capPerms, type JobPerms } from "@githost/lib/claims";
 import { pastCounting } from "@githost/lib/page-skip";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
+import * as CiAsks from "./ci-asks.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
 import * as CiPlaceholderSql from "./ci-placeholder-sql.ts";
 import * as CiSql from "./ci-sql.ts";
@@ -34,15 +35,16 @@ type WorkflowRow = {
   readonly state: Ci.WorkflowState;
   readonly createdAt: number;
   readonly updatedAt: number;
+  readonly asks: string;
 };
 
 const WORKFLOW_COLUMNS =
-  "workflow_id AS workflowId, path, name, state, created_at AS createdAt, updated_at AS updatedAt";
+  "workflow_id AS workflowId, path, name, state, created_at AS createdAt, updated_at AS updatedAt, asks";
 
-const fromWorkflowRow = (repoId: number, r: WorkflowRow): Ci.WorkflowVal => ({
-  repoId,
-  ...r,
-});
+const fromWorkflowRow = (
+  repoId: number,
+  { asks, ...r }: WorkflowRow,
+): Ci.WorkflowVal => ({ repoId, ...r, ...CiAsks.unstarted(asks) });
 
 /** What a workflow is when a run first comes from it: its file and its `name:`. */
 interface WorkflowInsert {
@@ -110,6 +112,23 @@ function disabledPaths(sql: SqlStorage): ReadonlySet<string> {
       )
       .toArray()
       .map((r) => r.path),
+  );
+}
+
+/** Forget what every workflow asks for: the default branch's are about to be read again. */
+function clearAsks(sql: SqlStorage): void {
+  sql.exec("UPDATE ci_workflows SET asks = '[]' WHERE asks != '[]'");
+}
+
+function setAsks(
+  sql: SqlStorage,
+  path: string,
+  asks: readonly CiAsks.Ask[],
+): void {
+  sql.exec(
+    "UPDATE ci_workflows SET asks = ? WHERE path = ?",
+    CiAsks.stored(asks),
+    path,
   );
 }
 
@@ -782,6 +801,8 @@ function setApproved(
 }
 
 export {
+  clearAsks,
+  setAsks,
   setApproved,
   RUN_WINDOW,
   setJobLog,

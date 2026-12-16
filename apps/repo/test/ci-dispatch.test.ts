@@ -5037,6 +5037,32 @@ describe("the default branch's events", () => {
     expect(await made(w)).toHaveLength(1);
   });
 
+  it("says which workflows nothing starts, as the default branch's files stand", async () => {
+    const release = ".github/workflows/release.yml";
+    const w = await withFiles([{ path: release, content: "on: release" }]);
+    const of = () =>
+      withAccess(w, (a) =>
+        CiRunsSql.workflowAt(a.context.sql, a.context.entity.repoId, release),
+      );
+    await drain(w, Date.now());
+    expect(await of()).toMatchObject({
+      canStart: false,
+      unsupportedEvents: ["release"],
+    });
+    w.files = [{ path: release, content: "on: [push, release]" }];
+    await moveMain(w, B);
+    await drain(w, Date.now());
+    expect(await of()).toMatchObject({
+      canStart: true,
+      unsupportedEvents: ["release"],
+    });
+    // Gone from the branch, there's nothing to say of it.
+    w.files = [];
+    await moveMain(w, A);
+    await drain(w, Date.now());
+    expect(await of()).toMatchObject({ canStart: true, unsupportedEvents: [] });
+  });
+
   it("hides a workflow disabled after its runner started from that runner", async () => {
     const ci = ".github/workflows/ci.yml";
     const w = await withFiles([{ path: ci, content: "on: push" }]);

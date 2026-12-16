@@ -284,6 +284,7 @@ async function learn(
       CiDefaultSql.schedules(sql).map((s) => [s.path + "\n" + keyOf(s), s]),
     );
     CiDefaultSql.clearListeners(sql);
+    CiRunsSql.clearAsks(sql);
     for (const { path, content } of files) {
       const on = listeningOf(content);
       // A file that doesn't parse listens for nothing: its push's run says what's wrong with it.
@@ -295,6 +296,7 @@ async function learn(
         { path, name },
         now,
       );
+      CiRunsSql.setAsks(sql, path, on.asks);
       for (const e of on.events)
         CiDefaultSql.insertListener(sql, e.event, path, e.types);
       const wanted = new Map(on.schedules.map((s) => [keyOf(s), s]));
