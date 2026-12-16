@@ -5651,9 +5651,9 @@ const REST: readonly Row[] = [
     check:
       "GET /repos/:o/:r/branches/*rest/protection requires settings:write (maintain, or token administration:write)",
     system: "apps/repo/src/protection/protection-http.ts:185",
-    anchor: 'await can(access, "settings:write");',
-    status: "same",
-    how: "[G-rest-197] Decided in the Repo object, not at the front; outcome equal.",
+    anchor: 'await can(access, "rules:admin");',
+    status: "different",
+    how: "[G-rest-197] Decided in the Repo object, not at the front. Stricter than main, as GitHub is: branch protection and rulesets are an admin's (rules:admin: admin, or a token with administration:write); maintain, which main let through, gets 403 (apps/repo/test/can.test.ts, branch rules are an admin's).",
     owner: "plat-actors",
   },
   {
@@ -5673,9 +5673,9 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/pulls/protection.ts:940",
     check: "DELETE .../branches/*rest/protection requires settings:write.",
     system: "apps/repo/src/protection/protection-http.ts:205",
-    anchor: 'const acting = await writer(access, "settings:write");',
-    status: "same",
-    how: "[G-rest-199] rest checks only that the repo exists (packages/rest/src/protection.ts:206) then Repo decides.",
+    anchor: 'const acting = await writer(access, "rules:admin");',
+    status: "different",
+    how: "[G-rest-199] rest checks only that the repo exists, then Repo decides. Stricter than main, as GitHub is: branch protection and rulesets are an admin's (rules:admin: admin, or a token with administration:write); maintain, which main let through, gets 403 (apps/repo/test/can.test.ts, branch rules are an admin's).",
     owner: "plat-actors",
   },
   {
