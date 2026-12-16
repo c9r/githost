@@ -293,3 +293,18 @@ pub fn wake(git_dir: &Path, env: &[(String, String)]) -> Res<()> {
     }
     fs::rename(&staged, &objects).map_err(|e| at(&objects, e))
 }
+
+/// For the agent: a clone still waiting for its objects after a wake tried, why, and where what
+/// origin lacked is kept.
+pub fn still_waiting(git_dir: &Path, why: &str) -> String {
+    let repo = git_dir.parent().unwrap_or(git_dir).display().to_string();
+    let pack = git_dir.join(UNPUSHED).display().to_string();
+    format!(
+        "\n\nYour clone {repo} came back from your saved folder without its history, and git can't \
+         read it yet: {why}. Its files, branches and index are as you left them, and what its origin \
+         lacked (your unpushed commits, stash and staged files) is kept in {pack}. githost tries \
+         again each time you start. To work with it now, clone the repository afresh beside it and run \
+         `git index-pack --stdin < {pack}` in the new clone to bring those objects into it. Leave \
+         {repo} as it is: it's what's saved."
+    )
+}
