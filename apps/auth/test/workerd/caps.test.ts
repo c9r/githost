@@ -3,7 +3,6 @@
 // past its creator's cap is refused in words that say an administrator can raise it.
 import { SELF, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import type * as Caps from "../../src/caps/caps.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
 import { CAPS_FIXTURES } from "../fixtures/caps.ts";
 import { SERVICE_FIXTURES } from "../fixtures/service.ts";
@@ -29,14 +28,6 @@ async function putCaps(
   return { status: response.status, body: await response.json() };
 }
 
-function viewOf(body: unknown): Caps.View {
-  if (typeof body !== "object" || body === null || !("caps" in body))
-    throw new Error("not a caps view: " + JSON.stringify(body));
-  // The route answered 200 with its view; the test reads it as the type the client does.
-  const view: Caps.View = JSON.parse(JSON.stringify(body));
-  return view;
-}
-
 describe("a site administrator's raise", () => {
   it("sets one account's cap, kept with who raised it and why, and sets it back", async () => {
     await makeWorld(CAPS_FIXTURES.anAdministratorReadsAPersonSCaps);
@@ -45,25 +36,31 @@ describe("a site administrator's raise", () => {
       reason: "runs a program of agents",
     });
     expect(raised.status).toBe(200);
-    const view = viewOf(raised.body);
-    expect(view.caps.agents.cap).toBe(2_000);
-    expect(view.caps.agents.default).toBe(500);
-    expect(view.caps.agents.changed).toMatchObject({
-      name: "agents",
-      cap: 2_000,
-      byId: ACCOUNTS.admin,
-      byLogin: "ada",
-      reason: "runs a program of agents",
+    expect(raised.body).toMatchObject({
+      caps: {
+        agents: {
+          cap: 2_000,
+          default: 500,
+          changed: {
+            name: "agents",
+            cap: 2_000,
+            byId: ACCOUNTS.admin,
+            byLogin: "ada",
+            reason: "runs a program of agents",
+          },
+        },
+        tokens: { cap: 900 },
+        runners: { changed: null },
+      },
     });
-    expect(view.caps.tokens.cap).toBe(900);
-    expect(view.caps.runners.changed).toBeNull();
-    expect(view.changes).toHaveLength(2);
+    expect(Reflect.get(Object(raised.body), "changes")).toHaveLength(2);
 
-    const back = viewOf((await putCaps({ caps: { agents: null } })).body);
-    expect(back.caps.agents.cap).toBe(500);
-    expect(back.caps.agents.changed).toMatchObject({ cap: null, reason: null });
+    const back = (await putCaps({ caps: { agents: null } })).body;
+    expect(back).toMatchObject({
+      caps: { agents: { cap: 500, changed: { cap: null, reason: null } } },
+    });
     // Every change is kept.
-    expect(back.changes).toHaveLength(3);
+    expect(Reflect.get(Object(back), "changes")).toHaveLength(3);
   });
 
   it("refuses a cap it doesn't know, or past its ceiling, naming it", async () => {
@@ -88,7 +85,8 @@ describe("a site administrator's raise", () => {
           typeof s.body === "object" && s.body !== null
             ? Reflect.get(s.body, "events")
             : undefined;
-        return Array.isArray(list) ? list : [];
+        const events: unknown[] = Array.isArray(list) ? list : [];
+        return events;
       })
       .filter(
         (e: unknown) =>

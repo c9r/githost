@@ -851,9 +851,10 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
   if (s.method === "PUT" && s.path === "/caps") {
     const caps = field(s.body, "caps");
     const set: Record<string, number | null> = {};
-    if (typeof caps === "object" && caps !== null)
-      for (const [k, v] of Object.entries(caps))
-        if (typeof v === "number" || v === null) set[k] = v;
+    const given: [string, unknown][] =
+      typeof caps === "object" && caps !== null ? Object.entries(caps) : [];
+    for (const [k, v] of given)
+      if (typeof v === "number" || v === null) set[k] = v;
     const reason = field(s.body, "reason");
     return {
       status: 200,

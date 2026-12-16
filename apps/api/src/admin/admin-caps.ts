@@ -78,7 +78,8 @@ async function setOf(request: Request): Promise<Caps.Set> {
     return invalid("body must be a JSON object");
   const caps: Partial<Record<Caps.Name, number | null>> = {};
   let reason: string | null = null;
-  for (const [key, value] of Object.entries(v)) {
+  const entries: [string, unknown][] = Object.entries(v);
+  for (const [key, value] of entries) {
     if (key === "reason") {
       if (value !== null && typeof value !== "string")
         invalid("reason must be a string");
