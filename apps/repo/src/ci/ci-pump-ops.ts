@@ -25,6 +25,7 @@ import { mintJobClaims } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as KeysClient from "../keys/keys-client.ts";
 import * as KeysTold from "../keys/keys-told.ts";
+import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as CiJobsOps from "./ci-jobs-ops.ts";
 import type * as Plans from "./ci-plans.ts";
 import * as CiPlansSql from "./ci-plans-sql.ts";
@@ -32,6 +33,7 @@ import { messageOf, retryDelay } from "./ci-retry.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
 import * as CiSecretsOps from "./ci-secrets-ops.ts";
 import * as CiStopOps from "./ci-stop-ops.ts";
+import * as CiSql from "./ci-sql.ts";
 
 /**
  * Most starts a pump makes, and most stops and cancels together: as many as keep PUMP_COST within the
@@ -234,6 +236,12 @@ async function askForPlaces(
     storage.transactionSync(() => {
       for (const name of granted) CiPlansSql.setPlaced(sql, Number(name), now);
       CiPlansSql.setTold(sql, any);
+      // A merge group's check timeout begins when its jobs get their places (checksDue).
+      MergeQueueOps.jobsPlaced(
+        { context, claims: undefined, iss: undefined },
+        CiSql.headsOf(sql, granted.map(Number)),
+        now,
+      );
     });
     return true;
   } catch (error) {

@@ -1131,6 +1131,50 @@ function failingLink(
   return row?.url ?? null;
 }
 
+/** Whether githost's runner has started `head`'s jobs for some contexts yet (jobsStarted). */
+interface JobsStarted {
+  /** One of them still waits for one of the payer's places, or for its concurrency group. */
+  readonly waiting: boolean;
+  /** When the last of them got its place; null when none has. */
+  readonly placedAt: number | null;
+}
+
+/**
+ * Whether githost's runner has started the jobs that report `contexts` at `head`: a merge queue's
+ * check timeout runs from when a job gets its place, not while it waits for one (the payer's places
+ * full) or for its concurrency group. One walk of the head's checks (ci_checks_head), each joined
+ * to its plan by key: bounded by the jobs at one commit.
+ */
+function jobsStarted(
+  sql: SqlStorage,
+  head: Repo.Oid,
+  contexts: readonly string[],
+): JobsStarted {
+  if (contexts.length === 0) return { waiting: false, placedAt: null };
+  const row = sql
+    .exec<{ waiting: number | null; placedAt: number | null }>(
+      "SELECT MAX(p.phase IN ('place', 'group')) AS waiting, MAX(p.placed_at) AS placedAt " +
+        "FROM ci_checks c JOIN ci_job_plans p ON p.job_id = c.check_id " +
+        "WHERE c.head_oid = ?1 AND c.kind = 'job' AND c.name IN (SELECT value FROM json_each(?2))",
+      ProvenanceSql.codeOf(sql, head),
+      JSON.stringify(contexts),
+    )
+    .one();
+  return { waiting: row.waiting === 1, placedAt: row.placedAt };
+}
+
+/** The commits checks `ids` were filed at, each once: one probe by key per check. */
+function headsOf(sql: SqlStorage, ids: readonly number[]): Repo.Oid[] {
+  if (ids.length === 0) return [];
+  return sql
+    .exec<{ head: string }>(
+      "SELECT DISTINCT head_oid AS head FROM ci_checks WHERE check_id IN (SELECT value FROM json_each(?))",
+      JSON.stringify(ids),
+    )
+    .toArray()
+    .map((r) => r.head);
+}
+
 /**
  * The states the merge gate reads at `head`: each of `required` (as main's gate read it: passing
  * when its check run or its status passes, else pending while either runs or neither reported,
@@ -1384,6 +1428,7 @@ export type {
   StatusInsert,
   CheckRow,
   JobPlace,
+  JobsStarted,
   RollupCursor,
 };
 /**
@@ -1631,6 +1676,8 @@ export {
   selectStatusesAt,
   combinedStatus,
   checkStates,
+  jobsStarted,
+  headsOf,
   parseRollupCursor,
   selectRollup,
   MAX_PER_CHECK,
