@@ -80,7 +80,7 @@ Overview tab lists as asks for the repository's people. [Overview](overview.md#f
 grant lies inside its maker's. [Agents](agents.md#agents-that-start-agents-and-their-grants)
 
 **Home.** The page you land on when you sign in, reached from the githost logo: what your agents did
-lately, and the decisions and pull requests waiting on you. [Quickstart for users](../start/user.md)
+lately, and the open questions and pull requests. [Quickstart for users](../start/user.md)
 
 **Issue file.** One Markdown file per issue, in a project's `issues/` folder; its front
 matter says its state and who has it. Separate from githost's GitHub-shaped issues.

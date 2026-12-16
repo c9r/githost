@@ -1,5 +1,5 @@
-// The views' tools (the gateway's show_for_you, show_project and view_mark_seen): show_for_you and
-// show_project draw what needs a person and where a project stands, and view_mark_seen is the
+// The views' tools (the gateway's show_for_you, now show_open; show_project and view_mark_seen):
+// show_open and show_project draw what's open that names a person and where a project stands, and view_mark_seen is the
 // project view's button. Listed only to a person's connection whose client draws views (tools.ts
 // toolsFor).
 //
@@ -14,7 +14,7 @@ import { reviews as readReviews } from "@githost/repo/reads";
 import * as RecordClient from "@githost/repo/record-client";
 import * as SessionClient from "../session/session-client.ts";
 import type * as Session from "../session/session.ts";
-import { FOR_YOU_VIEW, PROJECT_VIEW } from "../ui/ui.ts";
+import { OPEN_VIEW, PROJECT_VIEW } from "../ui/ui.ts";
 import { CODE_PURPOSE, readText } from "./code-tools.ts";
 import {
   COLLAB_PURPOSE,
@@ -344,12 +344,15 @@ const viewMarkSeen: Tool = {
   },
 };
 
-/** For you's rows a page, as main's; and how far into each source it reads. */
-const FOR_YOU_PAGE = 3;
-const FOR_YOU_READ = 30;
+/** Rows a page of what's open; and how far into each source it reads. */
+const OPEN_PAGE = 3;
+const OPEN_READ = 30;
 
-interface ForYouItem {
-  readonly kind: "review" | "goal_done";
+/** What's open that names you, by the GitHub mechanism that names you. */
+type OpenKind = "review" | "assigned" | "mention" | "goal_done";
+
+interface OpenItem {
+  readonly kind: OpenKind;
   readonly title: string;
   readonly repo: string;
   readonly page: string;
@@ -358,12 +361,28 @@ interface ForYouItem {
   readonly author?: string;
 }
 
-const showForYou: Tool = {
-  name: "show_for_you",
-  title: "Show what needs you",
+/** A notification's reason, as the kind of row it is; undefined for those the view leaves out. */
+const KIND_OF: Readonly<Record<string, OpenKind>> = {
+  assign: "assigned",
+  mention: "mention",
+  team_mention: "mention",
+  goal_closed: "goal_done",
+};
+
+/** Each kind's words in the text answer, as the view says them. */
+const SAID: Readonly<Record<OpenKind, string>> = {
+  review: "Review requested",
+  assigned: "Assigned",
+  mention: "Mentioned",
+  goal_done: "Goal closed",
+};
+
+const showOpen: Tool = {
+  name: "show_open",
+  title: "Show what's open",
   description:
-    "Shows what needs you across your programs as a view: review requests waiting on you, and goals you set that are claimed done, newest first, " +
-    String(FOR_YOU_PAGE) +
+    "Shows what's open that names you across your programs as a view, through GitHub's own mechanisms: open pull requests whose review is requested of you, and your unread notifications for an assignment, a mention (an open question is an issue, often labeled `question`, that mentions you) or a goal you set that was closed. Newest first, " +
+    String(OPEN_PAGE) +
     " at a time (`page` for more). Every row links to its page. Showing it marks nothing as seen.",
   inputSchema: object(
     {
@@ -376,14 +395,14 @@ const showForYou: Tool = {
     },
     [],
   ),
-  annotations: { title: "Show what needs you", ...READ },
+  annotations: { title: "Show what's open", ...READ },
   purpose: INBOX_PURPOSE,
   otherPurposes: ["reads"],
   // The review requests, the notifications, and the repositories' and the authors' names.
   bound: 4,
   write: false,
   view: "show",
-  resource: FOR_YOU_VIEW,
+  resource: OPEN_VIEW,
   async handler(a, ctx) {
     const page = int(a, "page", 1, 10);
     if (typeof page === "string") return badArguments(page);
@@ -404,7 +423,7 @@ const showForYou: Tool = {
             kind: "pull",
             repoId: null,
             cursor: null,
-            limit: FOR_YOU_READ,
+            limit: OPEN_READ,
           },
         ),
       "reads",
@@ -420,28 +439,40 @@ const showForYou: Tool = {
         limit: 50,
       }),
     );
-    const waiting = reviews.reviews.filter(
+    const requested = reviews.reviews.filter(
       (r) =>
         r.pull !== null &&
         r.pull.waitingOn.kind === "reviewers" &&
         r.pull.waitingOn.accounts.includes(ctx.principal.id),
     );
-    const goals = threads.threads.filter(
-      (t) => t.reason === "goal_closed" && t.repo !== null,
+    const reviewing = new Set(
+      requested.map((r) => String(r.repoId) + "#" + String(r.number)),
+    );
+    // A pull request whose review is requested is listed once, as a review.
+    const named = threads.threads.filter(
+      (t) =>
+        t.repo !== null &&
+        KIND_OF[t.reason] !== undefined &&
+        !(
+          t.subject.type === "PullRequest" &&
+          reviewing.has(
+            String(t.repo.repoId) + "#" + String(t.subject.number ?? ""),
+          )
+        ),
     );
     const repos = await reposByIds(ctx.directory, [
-      ...waiting.map((r) => r.repoId),
-      ...goals.flatMap((t) => (t.repo === null ? [] : [t.repo.repoId])),
+      ...requested.map((r) => r.repoId),
+      ...named.flatMap((t) => (t.repo === null ? [] : [t.repo.repoId])),
     ]);
-    const named = await namedByIds(ctx.directory, [
-      ...new Set(waiting.map((r) => r.authorId)),
+    const authors = await namedByIds(ctx.directory, [
+      ...new Set(requested.map((r) => r.authorId)),
     ]);
     const full = (id: number): string | undefined => {
       const r = repos.get(id);
       return r === undefined ? undefined : r.owner + "/" + r.name;
     };
-    const items: ForYouItem[] = [];
-    for (const r of waiting) {
+    const items: OpenItem[] = [];
+    for (const r of requested) {
       const repo = full(r.repoId);
       if (repo === undefined) continue;
       items.push({
@@ -449,16 +480,17 @@ const showForYou: Tool = {
         title: r.title,
         repo,
         number: r.number,
-        author: loginOf(named, r.authorId) ?? "",
+        author: loginOf(authors, r.authorId) ?? "",
         page: ctx.links + "/" + repo + "/pull/" + String(r.number),
         at: iso(r.updatedAt) ?? "",
       });
     }
-    for (const t of goals) {
+    for (const t of named) {
+      const kind = KIND_OF[t.reason];
       const repo = t.repo === null ? undefined : full(t.repo.repoId);
-      if (repo === undefined) continue;
+      if (kind === undefined || repo === undefined) continue;
       items.push({
-        kind: "goal_done",
+        kind,
         title: t.subject.title,
         repo,
         page: t.subject.url !== "" ? t.subject.url : ctx.links + "/" + repo,
@@ -466,17 +498,10 @@ const showForYou: Tool = {
       });
     }
     items.sort((x, y) => (x.at < y.at ? 1 : x.at > y.at ? -1 : 0));
-    const shown = items.slice((p - 1) * FOR_YOU_PAGE, p * FOR_YOU_PAGE);
-    const more = items.length > p * FOR_YOU_PAGE;
+    const shown = items.slice((p - 1) * OPEN_PAGE, p * OPEN_PAGE);
+    const more = items.length > p * OPEN_PAGE;
     const lines = shown.map(
-      (i) =>
-        (i.kind === "review" ? "Review" : "Confirm done") +
-        ": " +
-        i.title +
-        " (" +
-        i.repo +
-        ") " +
-        i.page,
+      (i) => SAID[i.kind] + ": " + i.title + " (" + i.repo + ") " + i.page,
     );
     return toolResult(
       false,
@@ -491,14 +516,14 @@ const showForYou: Tool = {
       },
       shown.length === 0
         ? threads.withheld === undefined
-          ? "Nothing needs you right now."
-          : "Nothing you may see here needs you. Your token or grant leaves out: " +
+          ? "Nothing open names you."
+          : "Nothing open that you may see here names you. Your token or grant leaves out: " +
             threads.withheld.join(", ") +
             "."
         : lines.join("\n") +
             (more
               ? "\n" +
-                String(items.length - p * FOR_YOU_PAGE) +
+                String(items.length - p * OPEN_PAGE) +
                 " more: page " +
                 String(p + 1)
               : ""),
@@ -506,4 +531,4 @@ const showForYou: Tool = {
   },
 };
 
-export { showForYou, showProject, viewMarkSeen };
+export { showOpen, showProject, viewMarkSeen };
