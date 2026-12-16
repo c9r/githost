@@ -248,6 +248,9 @@ function engineMax(band: 0 | 1 | 2): number {
   return band === 2 ? 65515 : band === 1 ? 995 : 0;
 }
 
+/** repo's answer broke its own format: a bug to surface, never a cut to retry. */
+export class MalformedAnswer extends Error {}
+
 /**
  * /git/fetch's answer (NDJSON head lines, then bytes) as the client reads it. A refusal can only be
  * the first line, and index.ts reads that one before choosing a status, so here it's an error.
@@ -264,6 +267,8 @@ export function renderFetch(
   let relayed = 0;
   // Whether the packfile section has begun: what follows the negotiation is sideband, not pkt-lines.
   let sectioned = false;
+  // Whether the engine's own framed bytes have gone to git: past them, only its framing can say anything.
+  let engined = false;
   /** The pack broke after it started: said on band 3, git prints why and stops. */
   const cutShort = (
     c: { enqueue(chunk: Uint8Array): void; close(): void },
@@ -318,8 +323,29 @@ export function renderFetch(
             }
             return c.enqueue(sideband(chunk, max));
           }
-          const line = await answer.line(isFetchLine);
-          if (line === null) return c.close();
+          let line: FetchLine | null;
+          try {
+            line = await answer.line(isFetchLine);
+          } catch (error) {
+            // The answer broke before its pack began (a deploy resetting the object that relays it, a
+            // dropped connection). Unsaid, git reads the bare end as "bad pack header" or "early EOF".
+            const why = error instanceof Error ? error.message : String(error);
+            if (sectioned && max > 0) return cutShort(c, why);
+            if (sectioned || engined || error instanceof MalformedAnswer)
+              throw error;
+            c.enqueue(
+              pkt(
+                `ERR githost: the answer was cut short (${oneLine(why)}); fetch again\n`,
+              ),
+            );
+            return c.close();
+          }
+          if (line === null) {
+            // Inside the packfile section with no pack yet: the answer ended early, which no error said.
+            if (sectioned && max > 0)
+              return cutShort(c, "it ended before the pack");
+            return c.close();
+          }
           if ("refused" in line || "error" in line) {
             const text = "refused" in line ? line.message : line.error;
             // Inside the packfile section (a clone that waited for its pack), git reads sideband
@@ -350,6 +376,7 @@ export function renderFetch(
           }
           if ("engine" in line) {
             max = engineMax(line.engine.sideband);
+            engined = true;
             return c.enqueue(await answer.bytes(line.engine.bytes));
           }
           pack = true;
@@ -640,13 +667,15 @@ export class Framed {
         if (text === "") continue;
         const v: unknown = JSON.parse(text);
         if (!is(v))
-          throw new Error(
+          throw new MalformedAnswer(
             `repo answered an unexpected line: ${text.slice(0, 200)}`,
           );
         return v;
       }
       if (this.buf.length > MAX_LINE)
-        throw new Error(`repo answered a line over ${MAX_LINE} bytes`);
+        throw new MalformedAnswer(
+          `repo answered a line over ${MAX_LINE} bytes`,
+        );
       if (!(await this.more())) {
         if (this.buf.length === 0) return null;
         throw new Error("repo's answer ended inside a line");
@@ -666,13 +695,15 @@ export class Framed {
         }
         const v: unknown = JSON.parse(text);
         if (!is(v))
-          throw new Error(
+          throw new MalformedAnswer(
             `repo answered an unexpected line: ${text.slice(0, 200)}`,
           );
         return v;
       }
       if (this.buf.length > MAX_LINE)
-        throw new Error(`repo answered a line over ${MAX_LINE} bytes`);
+        throw new MalformedAnswer(
+          `repo answered a line over ${MAX_LINE} bytes`,
+        );
       if (!(await this.more())) {
         if (this.buf.length === 0) return null;
         throw new Error("repo's answer ended inside a line");
