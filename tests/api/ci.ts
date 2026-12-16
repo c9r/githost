@@ -849,7 +849,7 @@ export async function ciChecks(t: Helpers) {
       await api("DELETE", "/actions/variables/OS", alice, undefined, 404);
       await api("DELETE", "/actions/variables/GREETING", alice, undefined, 204);
       eq(
-        Object.keys((await pushed("vars-2")).vars ?? {}),
+        Object.keys((await pushed("vars-2")).vars),
         [],
         "none left: none sent",
       );
@@ -3885,7 +3885,7 @@ export async function ciChecks(t: Helpers) {
           await call<Runs>("GET", `${VC}/actions/workflows/${file}/runs`, {
             auth: bearer(rita),
           })
-        ).json.workflow_runs ?? [];
+        ).json.workflow_runs;
       /** Dispatch `file` with `inputs`: its run, once listed. */
       const dispatch = async (
         file: string,
@@ -4140,7 +4140,7 @@ export async function ciChecks(t: Helpers) {
           await call<Runs>("GET", `${VT}/actions/workflows/${file}/runs`, {
             auth: bearer(rita),
           })
-        ).json.workflow_runs ?? [];
+        ).json.workflow_runs;
       for (const file of ["bad1.yml", "bad2.yml"]) {
         eq(
           (
@@ -4206,7 +4206,9 @@ export async function ciChecks(t: Helpers) {
           c.job,
           c.attempt,
           // Sorted: eq compares JSON, and a set of permissions has no order.
-          Object.fromEntries(Object.entries(c.perms).sort()),
+          Object.fromEntries(
+            Object.entries(c.perms).sort(([a], [b]) => a.localeCompare(b)),
+          ),
         ],
         [
           "job",

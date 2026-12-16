@@ -590,7 +590,7 @@ async function main() {
         `expected refusal, got ${r.code} ${r.stderr}`,
       );
     });
-    if (server !== null && process.env.GITHOST_DEV_CLOCK !== "1")
+    if (process.env.GITHOST_DEV_CLOCK !== "1")
       await check(
         "the dev hooks (demo clock, R2 listing) are off unless serve was asked for them",
         async () => {
@@ -2623,7 +2623,7 @@ async function main() {
   if (part("oauth")) await (await import("./oauth.ts")).run(helpers);
   // Notifications settle, through real pushes: it serves its own host with the waits a tenth of
   // production's, since this host fires everything at once (tests/api/settle.ts).
-  if (part("settle") && server !== null)
+  if (part("settle"))
     await check(
       'settle: a card dragged to the top and back tells no one; left there, "you\'re next" once (own host, NOTIFY_SETTLE=0.1)',
       async () => {
@@ -2782,7 +2782,7 @@ async function main() {
           }
       },
     );
-  if (partName === "limits" && server !== null)
+  if (partName === "limits")
     await check(
       "limits: rate limits end to end (own host, tiny limits): headers, 403/429, reset, free 304s, caps, admin, anonymous, git charged, Octokit throttling",
       async () => {
@@ -2817,7 +2817,7 @@ async function main() {
 
   // ---- part "plans": plans on a host of its own with tiny plans (tests/api/plans.ts).
   // That they're off without PLANS is part "accounts"' check, on this host. ----
-  if (part("plans") && server !== null)
+  if (part("plans"))
     await check(
       "plans: end to end (own host, tiny plans): each limit at its boundary, git's and GitHub's refusals, months, plan changes, exact counters under concurrent pushes",
       async () => {
@@ -2852,7 +2852,7 @@ async function main() {
 
   // ---- part "engine-size": the engine sized by object count, on a host of its own with tiny
   // classes (tests/api/engine-size.ts). ----
-  if (part("engine-size") && server !== null)
+  if (part("engine-size"))
     await check(
       "engine-size: end to end (own host, tiny classes): an empty repository's first push fits; past its class a push is refused with push again, and the same push again lands",
       async () => {
@@ -2888,7 +2888,7 @@ async function main() {
   // ---- part "own-hosts": the batteries that serve a host of their own, each run whole, in turn:
   // REST's conventions, page numbers, pull reviews, names claimed at once, the limits on what one
   // account makes, and a deleted repository's restore and purge by its organization's owners. ----
-  if (part("own-hosts") && server !== null)
+  if (part("own-hosts"))
     for (const [file, does] of [
       [
         "conventions.ts",
@@ -4059,24 +4059,23 @@ async function main() {
   } // part "search"
   part(null);
 
-  if (server !== null)
-    await check(
-      "serve:system: stopping it leaves no state directory behind (nothing writes there after it's removed)",
-      async () => {
-        const state = /state in (\S+?)\)/.exec(
-          readFileSync(join(tmp, "serve.log"), "utf8"),
-        )?.[1];
-        expect(state !== undefined, "serve didn't say where its state is");
-        // serve's group (serve and what it started) is gone once stop() returns.
-        await server.stop();
-        expect(!existsSync(state), `left ${state} behind`);
-        await new Promise((r) => setTimeout(r, 1000));
-        expect(
-          !existsSync(state),
-          `${state} came back after serve stopped (a child still writing)`,
-        );
-      },
-    );
+  await check(
+    "serve:system: stopping it leaves no state directory behind (nothing writes there after it's removed)",
+    async () => {
+      const state = /state in (\S+?)\)/.exec(
+        readFileSync(join(tmp, "serve.log"), "utf8"),
+      )?.[1];
+      expect(state !== undefined, "serve didn't say where its state is");
+      // serve's group (serve and what it started) is gone once stop() returns.
+      await server.stop();
+      expect(!existsSync(state), `left ${state} behind`);
+      await new Promise((r) => setTimeout(r, 1000));
+      expect(
+        !existsSync(state),
+        `${state} came back after serve stopped (a child still writing)`,
+      );
+    },
+  );
   // Retired: the three audits that ran here (the Durable Object audit from GITHOST_AUDIT's lines in
   // serve's log, collab's per-route audit, and budget's every-route audit) read the old gateway's
   // instrumentation, which serve:system doesn't have by design (api-suites.md, "Moving tests/api
