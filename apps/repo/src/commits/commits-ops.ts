@@ -25,7 +25,8 @@
 // Subrequests, a fixed bound: can() 1, the Tenant's reserve 1, the directory's login 1 when the seal
 // has none, and the tries' ≤ TRY_CALLS (10): each the engine's dirs 1, putPack 1, and the hooks' ≤ 3
 // (judgeWrite: the engine's push-hooks 1, the leaf's /register 1 and /push 1), none when nothing could
-// match. So commitFiles makes ≤ 12 (COMMIT_CALLS), and with can() a route ≤ 13.
+// match. So commitFiles makes ≤ 12 (COMMIT_CALLS), and with can() a route ≤ 13; a commit id in `from` is
+// looked for first, the engine's reach 1.
 //
 // Not here yet, plainly: a tree mirror (each try reads its directories from the engine).
 import * as ActsSql from "../acts/acts-sql.ts";
@@ -42,6 +43,7 @@ import { storageKey } from "../git/git-fetch.ts";
 import * as JobsOps from "../packs/jobs-ops.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
+import { reachOf } from "../objects/objects-own.ts";
 import * as PushHooksWrite from "../pushhooks/pushhooks-write.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Refs from "../refs/refs.ts";
@@ -63,7 +65,10 @@ const TRY_JUDGED = 5;
  * it: three tries, or two once push hooks judge them.
  */
 const TRY_CALLS = 2 * TRY_JUDGED;
-/** commitFiles' most subrequests: the Tenant's reserve, the caller's login, and its tries. */
+/**
+ * commitFiles' most subrequests: the Tenant's reserve, the caller's login, and its tries. One more
+ * for a commit id in `from`.
+ */
 const COMMIT_CALLS = 2 + TRY_CALLS;
 /** A `few` request's tries: two, or one once push hooks judge it. */
 const FEW_TRY_CALLS = TRY_JUDGED + TRY_PLAIN;
@@ -282,6 +287,14 @@ async function commitFiles(
         (await context.ports.directory.logins([id])).get(id) ??
         fail(403, "forbidden", "a commit needs an account with a login"));
 
+  // A commit id in `from` must be this repository's own, as a ref written over the API's must.
+  if (
+    req.from !== undefined &&
+    OID.test(req.from) &&
+    (await reachOf(context, id, req.from))?.kind !== "commit"
+  )
+    fail(422, "validation", "from: no commit " + req.from + " here");
+
   const repo = context.entity;
   const bytes = req.edits.reduce((n, e) => n + (e.content?.length ?? 0), 0);
   const held = await context.ports.tenant.reserve(repo.tenantId, {
@@ -447,21 +460,19 @@ async function commitFiles(
           };
         }
         const write: Refs.Write = {
-          by: actor,
-          kind: id !== null && actor.ownerId === null ? "user" : "agent",
+          // githost commits an issue's file for someone who can't push here, as what they are here.
+          act: {
+            ...answer.act,
+            login,
+            ...(req.role === undefined ? {} : { role: req.role }),
+          },
           reason: "push",
           session: null,
           chain: answer.subject.chain,
           countsAs: answer.countsAs,
           refs: answer.refs,
           choosesDefault: RefsOps.mayChoose(answer),
-          login,
-          // Its edits are inside the caller's paths, and its parent is or was a tip.
-          accepted: true,
-          app: answer.subject.app,
-          ...(req.hook === undefined ? {} : { hook: req.hook }),
           ...(req.as === undefined ? {} : { as: req.as }),
-          ...(req.role === undefined ? {} : { role: req.role }),
         };
         const [result] = RefsOps.apply(
           access,
@@ -522,7 +533,13 @@ async function commitFiles(
           PushHooksWrite.commitWrite(
             access,
             judged.verdict,
-            { write, ref, old: tip ?? ZERO_OID, new: out.commit },
+            {
+              act: write.act,
+              ref,
+              old: tip ?? ZERO_OID,
+              new: out.commit,
+              pull: null,
+            },
             at,
           );
         // As a push records it (git-receive): the one recorder, which feeds the payer's Tenant (the
@@ -635,4 +652,12 @@ function release(
 }
 
 export type { Onto };
-export { COMMIT_CALLS, FEW_CALLS, MAX_DIR_ROWS, commitFiles, dirsOn };
+export {
+  COMMIT_CALLS,
+  FEW_CALLS,
+  MAX_DIR_ROWS,
+  commitFiles,
+  dirsOn,
+  hold,
+  release,
+};

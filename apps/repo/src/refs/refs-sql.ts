@@ -2,6 +2,7 @@
 // transactionSync that also lists the pack (or writes the merge), so a ref never names an object the
 // repository doesn't hold. All-or-nothing, as git's atomic push: one stale `old` refuses every
 // command, and nothing moves.
+import { pastCounting } from "@githost/lib/page-skip";
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -14,7 +15,6 @@ import migration0006 from "../../migrations/refs/0006-pull-session-counts.sql";
 import migration0007 from "../../migrations/refs/0007-ref-facts.sql";
 import migration0008 from "../../migrations/refs/0008-commit-push-ref.sql";
 import migration0009 from "../../migrations/refs/0009-kept-expiry-asked.sql";
-import { pastCounting } from "@githost/lib/page-skip";
 import migration0010 from "../../migrations/refs/0010-kept-removals.sql";
 import migration0011 from "../../migrations/refs/0011-ref-log-replaced.sql";
 import migration0012 from "../../migrations/refs/0012-commit-written-as.sql";
@@ -170,6 +170,30 @@ function branchesAt(sql: SqlStorage, oid: string, limit: number): string[] {
     )
     .toArray()
     .map((r) => r.name);
+}
+
+/** What up to `limit` refs point at (tags peeled), each once: `first`'s, then by name. */
+function selectTips(sql: SqlStorage, first: string, limit: number): Repo.Oid[] {
+  const oids = sql
+    .exec<{ oid: string }>(
+      "SELECT COALESCE(peeled, oid) AS oid FROM refs ORDER BY name <> ?, name LIMIT ?",
+      first,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.oid);
+  return [...new Set(oids)];
+}
+
+/** The newest kept tips' commits (tags peeled), at most `limit`. */
+function selectKeptOids(sql: SqlStorage, limit: number): Repo.Oid[] {
+  return sql
+    .exec<{ oid: string }>(
+      "SELECT COALESCE(peeled, oid) AS oid FROM kept_tips ORDER BY seq DESC LIMIT ?",
+      limit,
+    )
+    .toArray()
+    .map((r) => r.oid);
 }
 
 type RefCountsRow = { readonly branches: number; readonly tags: number };
@@ -577,7 +601,7 @@ function selectKeptDeleted(
     if (r.new === ZERO_OID && r.live === 0 && !seen.has(r.ref)) {
       seen.add(r.ref);
       if (passed++ < skip) continue;
-      items.push(fromKeptRow(r));
+      items.push(fromKeptRow(sql, r));
     }
     next = rows.length === DELETED_SCAN ? r.seq : null;
   }
@@ -784,6 +808,8 @@ export {
   selectRefs as selectMany,
   targetsWithPrefix,
   branchesAt,
+  selectTips,
+  selectKeptOids,
   countRefs as count,
   selectFacts,
   applyRefCommands as apply,
