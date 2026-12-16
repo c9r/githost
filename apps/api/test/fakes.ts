@@ -3134,6 +3134,8 @@ function fakePulls(s: Sent): Answer | undefined {
   };
   if (s.method === "PUT" && /^\/pulls\/\d+\/queue$/.test(path))
     return { status: 201, body: entry };
+  if (s.method === "DELETE" && /^\/pulls\/\d+\/queue$/.test(path))
+    return { status: 204, body: null };
   if (s.method === "GET" && path === "/merge-queue")
     return {
       status: 200,

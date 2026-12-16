@@ -85,8 +85,9 @@ async function remove(
   access: KeysAccess,
   home: Keys.Home,
   ref: Keys.Ref,
+  body: Keys.Write,
 ): Promise<void> {
-  await call(access, home, "DELETE", keyPath(ref));
+  await call(access, home, "DELETE", keyPath(ref), body);
 }
 
 const give = async (
@@ -111,14 +112,32 @@ async function takeAway(
   home: Keys.Home,
   ref: Keys.Ref,
   agentId: number,
+  body: Keys.Write,
 ): Promise<void> {
   await call(
     access,
     home,
     "DELETE",
     keyPath(ref) + "/users/" + String(agentId),
+    body,
   );
 }
+
+/** Every key `agentId` was given here: for its home, which says who may read it. */
+const givenTo = async (
+  access: KeysAccess,
+  home: Keys.Home,
+  agentId: number,
+): Promise<readonly Keys.Given[]> =>
+  (await call(access, home, "GET", "/agents/" + String(agentId))).json<
+    readonly Keys.Given[]
+  >();
+
+const held = async (
+  access: KeysAccess,
+  home: Keys.Home,
+): Promise<Keys.HeldAnswer> =>
+  (await call(access, home, "GET", "/held")).json<Keys.HeldAnswer>();
 
 const use = async (
   access: KeysAccess,
@@ -128,4 +147,17 @@ const use = async (
   (await call(access, home, "POST", "/use", body)).json<Keys.UseAnswer>();
 
 export type { KeysAccess as Access };
-export { change, forget, give, list, moved, remove, save, takeAway, use, view };
+export {
+  change,
+  forget,
+  give,
+  givenTo,
+  held,
+  list,
+  moved,
+  remove,
+  save,
+  takeAway,
+  use,
+  view,
+};

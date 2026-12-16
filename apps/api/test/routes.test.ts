@@ -1038,6 +1038,7 @@ const PULL_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     { body: "b" },
   ],
   ["PUT", R_ + "/pulls/:number/queue", PIN_ + "/pulls/5/queue", {}],
+  ["DELETE", R_ + "/pulls/:number/queue", PIN_ + "/pulls/5/queue", undefined],
   ["GET", R_ + "/pulls/comments", PIN_ + "/pulls/comments", undefined],
   [
     "GET",
@@ -2728,17 +2729,36 @@ const CASES: readonly Case[] = [
     },
   })),
   {
+    method: "GET",
+    route: "/api/runner/keys",
+    name: "the keys an agent may use, for its container",
+    exact: true,
+    async run() {
+      const w = fakeWorld({
+        keys: () => ({ status: 200, body: { keys: [], more: false } }),
+      });
+      const r = await call(w, "GET", "/api/runner/keys?repo=501", {
+        auth: "Bearer " + (await keyUseSeal(2 ** 40 + 5)),
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return w;
+    },
+  },
+  {
     method: "POST",
     route: "/api/runner/keys/use",
     name: "the engine's question about a saved key",
     exact: true,
     async run() {
       const w = fakeWorld({
-        keys: () => ({ status: 200, body: { may: false, message: "no" } }),
+        keys: () => ({
+          status: 200,
+          body: { answers: [{ may: false, message: "no" }] },
+        }),
       });
       const r = await call(w, "POST", "/api/runner/keys/use", {
         auth: "Bearer " + (await keyUseSeal(2 ** 40 + 5)),
-        body: { key: "r501.1" },
+        body: { uses: [{ key: "r501.1" }] },
       });
       expect(r.status, JSON.stringify(r.body)).toBe(200);
       return w;
@@ -3476,6 +3496,7 @@ describe("each route's subrequest bound", () => {
       "POST /pulls/:number/comments/:comment_id/replies":
         3 + Pulls.BOUNDS.createReply,
       "PUT /pulls/:number/queue": 3 + Pulls.BOUNDS.enqueuePull,
+      "DELETE /pulls/:number/queue": 3 + Pulls.BOUNDS.dequeuePull,
       "GET /pulls/comments": 3 + Pulls.BOUNDS.listRepoReviewComments,
       "GET /pulls/comments/:comment_id": 3 + Pulls.BOUNDS.getReviewComment,
       "GET /pulls/:number/merge": 3 + Pulls.BOUNDS.isMerged,
@@ -3910,6 +3931,7 @@ describe("each route's subrequest bound", () => {
       "POST /api/runner/jobs/:id/ack": 2,
       "POST /api/runner/sessions/:id/state": 2,
       "POST /api/runner/report": 2,
+      "GET /api/runner/keys": 1,
       "POST /api/runner/keys/use": 1,
       "POST /api/runner/sessions/:id/token": 3,
       "PUT /api/runner/sessions/:id/transcript": 3,
