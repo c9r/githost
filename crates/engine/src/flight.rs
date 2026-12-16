@@ -9,7 +9,9 @@
 //! estimated to hold, before its work begins. The gate admits in arrival order: the first waiter
 //! goes once its weight fits in the budget beside what is held, or at once when nothing is held
 //! (so one task larger than the budget still runs, alone). Strict order means a large build is
-//! never passed over for ever by small ones. A second check backs the estimates: while the
+//! never passed over for ever by small ones. A job (a cover, a repack), with no client waiting on
+//! it, never holds up a request: a request passes a queued job, and a job goes only when no request
+//! waits ([`Gate::admit_job`]). A second check backs the estimates: while the
 //! container's anonymous memory (cgroup `memory.stat` anon; the page cache, mapped packs among it,
 //! is reclaimable and doesn't count) is past [`PRESSURE`] of its limit, nothing more is admitted
 //! unless nothing is held. A permit is never taken while another is held, so the queue can't
@@ -193,8 +195,8 @@ pub(crate) struct Gate {
 struct GateState {
     held: u64,
     holders: usize,
-    /// Waiters in arrival order: their tickets.
-    queue: VecDeque<u64>,
+    /// Waiters in arrival order: their tickets, and whether each is a job's.
+    queue: VecDeque<(u64, bool)>,
     next: u64,
     admitted: u64,
     busy: u64,
@@ -256,16 +258,35 @@ impl Gate {
         Gate { name, budget, limit, state: Mutex::default(), turn: Condvar::new() }
     }
 
-    /// Wait for `weight` to be admitted, at most `cap`.
+    /// Wait for a request's `weight` to be admitted, at most `cap`.
     pub(crate) fn admit(&'static self, weight: u64, cap: Duration) -> Result<Permit, Busy> {
+        self.enter(weight, cap, false)
+    }
+
+    /// Wait for a job's `weight` (a cover, a repack: no client waiting on it) to be admitted, at
+    /// most [`JOB_WAIT_CAP`]. A job never holds up a request: a request passes any job queued ahead
+    /// of it, and a job goes only when no request is waiting. A job's wait is long so that it can
+    /// wait for a quiet moment; in the one line, a job at the front waiting for room for a whole
+    /// history would turn every clone behind it into "busy" at [`WAIT_CAP`].
+    pub(crate) fn admit_job(&'static self, weight: u64) -> Result<Permit, Busy> {
+        self.enter(weight, JOB_WAIT_CAP, true)
+    }
+
+    fn enter(&'static self, weight: u64, cap: Duration, job: bool) -> Result<Permit, Busy> {
         let started = Instant::now();
         let mut s = lock(&self.state);
         let ticket = s.next;
         s.next += 1;
-        s.queue.push_back(ticket);
+        s.queue.push_back((ticket, job));
         loop {
-            if s.queue.front() == Some(&ticket) && (s.holders == 0 || (self.fits(&s, weight) && !self.pressed())) {
-                s.queue.pop_front();
+            // A request's turn: no request ahead of it. A job's: nobody ahead, and no request behind.
+            let turn = if job {
+                s.queue.front() == Some(&(ticket, true)) && s.queue.iter().all(|&(_, j)| j)
+            } else {
+                s.queue.iter().find(|&&(_, j)| !j) == Some(&(ticket, false))
+            };
+            if turn && (s.holders == 0 || (self.fits(&s, weight) && !self.pressed())) {
+                s.queue.retain(|&(t, _)| t != ticket);
                 s.held += weight;
                 s.holders += 1;
                 s.admitted += 1;
@@ -276,7 +297,7 @@ impl Gate {
             }
             let waited = started.elapsed();
             if waited >= cap {
-                s.queue.retain(|&t| t != ticket);
+                s.queue.retain(|&(t, _)| t != ticket);
                 s.busy += 1;
                 drop(s);
                 self.turn.notify_all();
@@ -287,12 +308,13 @@ impl Gate {
         }
     }
 
-    /// Whether the least a request weighs ([`FETCH_WEIGHT`]) would wait now: someone is already
-    /// waiting, or it wouldn't fit beside what's held. A reader's pre-check, before a request is
+    /// Whether the least a request weighs ([`FETCH_WEIGHT`]) would wait now: a request is already
+    /// waiting (a queued job doesn't count: a request passes it), or it wouldn't fit beside what's
+    /// held. A reader's pre-check, before a request is
     /// read and its weight known (main.rs): a try that would wait goes to another reader instead.
     pub(crate) fn full(&self) -> bool {
         let s = lock(&self.state);
-        !s.queue.is_empty() || (s.holders > 0 && (!self.fits(&s, FETCH_WEIGHT) || self.pressed()))
+        s.queue.iter().any(|&(_, job)| !job) || (s.holders > 0 && (!self.fits(&s, FETCH_WEIGHT) || self.pressed()))
     }
 
     fn fits(&self, s: &GateState, weight: u64) -> bool {
@@ -1241,6 +1263,43 @@ mod tests {
         assert_eq!((g.status().queued, g.status().busy), (0, 1));
         drop(held);
         g.admit(1, Duration::from_millis(50)).expect("the line moves on");
+    }
+
+    /// A queued job never holds up a request (rev-eng, platform-lead): a request that fits passes a
+    /// job waiting for room for a whole history, and the job goes only once no request waits.
+    #[test]
+    fn a_request_that_fits_passes_a_queued_job() {
+        let g = leak(Gate::new("t", 300 * MIB, 0));
+        let a = g.admit(150 * MIB, Duration::from_secs(1)).unwrap();
+        let order = Arc::new(Mutex::new(Vec::new()));
+        std::thread::scope(|s| {
+            let o = order.clone();
+            s.spawn(move || {
+                let _p = g.admit_job(290 * MIB).expect("the job, in the end");
+                o.lock().unwrap().push("job");
+            });
+            while g.status().queued < 1 {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(!g.full(), "a queued job alone doesn't make the gate full");
+            // A request that fits is admitted at once, past the job.
+            let r = g.admit(100 * MIB, Duration::from_millis(100)).expect("the request passes the queued job");
+            // A request that doesn't fit waits; while it does, the job doesn't go, even with room.
+            let o = order.clone();
+            s.spawn(move || {
+                let _p = g.admit(100 * MIB, Duration::from_secs(5)).expect("the waiting request");
+                o.lock().unwrap().push("request");
+                std::thread::sleep(Duration::from_millis(50));
+            });
+            while g.status().queued < 2 {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(g.full(), "a waiting request makes the gate full");
+            drop(a);
+            drop(r);
+        });
+        assert_eq!(*order.lock().unwrap(), ["request", "job"]);
+        assert_eq!(g.status().held, 0);
     }
 
     #[test]

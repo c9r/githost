@@ -3760,7 +3760,7 @@ fn repack(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
     for k in &r.merge {
         merging += u64::from(idx(k)?.num_objects());
     }
-    let permit = flight::builds().admit(flight::build_weight(merging), flight::JOB_WAIT_CAP)?;
+    let permit = flight::builds().admit_job(flight::build_weight(merging))?;
     let mut ids = HashSet::new();
     for k in &r.merge {
         for e in idx(k)?.iter() {
