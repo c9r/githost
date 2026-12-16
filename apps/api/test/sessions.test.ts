@@ -77,7 +77,24 @@ describe("REST v3 agent sessions", () => {
       body: { goal: { repo: "nope" } },
     });
     expect(bad.status).toBe(422);
+    const badSize = await call(w, "POST", AGENT, {
+      auth: "Bearer " + w.accounts.person.token,
+      body: { size: "huge" },
+    });
+    expect(badSize.status).toBe(422);
     expect(toAccount(w)).toEqual([["POST", "/session"]]);
+  });
+
+  it("passes a size on to the start", async () => {
+    const w = world();
+    const r = await call(w, "POST", AGENT, {
+      auth: "Bearer " + w.accounts.person.token,
+      body: { size: "standard-4" },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    expect(w.sent.find((s) => s.path === "/session")?.body).toMatchObject({
+      size: "standard-4",
+    });
   });
 
   it("acts on a named session only when it is the live one", async () => {
