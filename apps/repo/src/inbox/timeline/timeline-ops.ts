@@ -64,18 +64,20 @@ interface Kept {
 
 /**
  * The copies of one message, for each end that's an agent, and the send armed. Call inside the
- * message's transaction. A connector's message isn't any agent's word, and isn't kept.
+ * message's transaction. A message a person sent through their connector is that person's word
+ * (the connector's id is theirs), kept as theirs: it belongs in the agent's stream like any other.
  */
 function keep(context: Ctx.Context, k: Kept): void {
-  if (k.from.kind === "connector") return;
   const sql = context.sql;
   const toAgent = isAgentId(k.to.id);
   const toKind: Timeline.AccountKind = toAgent ? "agent" : "user";
+  const fromKind: Timeline.AccountKind =
+    k.from.kind === "agent" ? "agent" : "user";
   const base = {
     id: k.id,
     at: k.at,
     fromId: k.from.id,
-    fromKind: k.from.kind,
+    fromKind,
     toId: k.to.id,
     toKind,
     text: k.text,

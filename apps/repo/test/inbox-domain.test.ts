@@ -957,6 +957,59 @@ describe("the Inbox's edge", () => {
     fake.recordFails = null;
   });
 
+  it("keeps a message a person sent through their connector as theirs, and takes it from an organization's owner", async () => {
+    await addAccount(env.directory, { id: A.person, login: LOGINS.person });
+    await env.directory
+      .prepare(
+        "INSERT OR REPLACE INTO accounts (id, login, login_lc, type, created_at) VALUES (?, ?, ?, 'Organization', 1)",
+      )
+      .bind(A.org, LOGINS.org, LOGINS.org)
+      .run();
+    await env.directory
+      .prepare(
+        "INSERT OR REPLACE INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, 'octo-bot', 'octo-bot')",
+      )
+      .bind(A.orgAgent, A.org)
+      .run();
+    const bot = await fresh("orgAgent");
+    fake.standing.set(String(A.org) + ":" + String(A.person), "owner");
+    fake.recorded = [];
+    fake.recordFails = null;
+    // The person's own id, through their Claude connector.
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: {
+        ...principal("person"),
+        kind: "connector",
+        credential: { kind: "connector", app: "Claude (claude.ai)" },
+      },
+    });
+    const res = await stubOf(bot).fetch("https://inbox.local/messages", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + seal,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ text: "Pick up #379.", repoId: null }),
+    });
+    expect(res.status, await res.text()).toBe(201);
+    await settle(bot, 2 * 60_000);
+    // Kept at the agent's home, from the person: in its stream like a note sent by hand.
+    expect(
+      fake.recorded.find((r) => r.homeId === A.org)?.body.messages,
+    ).toMatchObject([
+      {
+        fromId: A.person,
+        fromKind: "user",
+        toId: A.orgAgent,
+        accountId: A.orgAgent,
+        direction: "received",
+        text: "Pick up #379.",
+      },
+    ]);
+  });
+
   it("takes a message between an organization's agent and its owners, or whoever made it while they're a member", async () => {
     await addAccount(env.directory, { id: A.person, login: LOGINS.person });
     await addAccount(env.directory, { id: A.member, login: LOGINS.member });

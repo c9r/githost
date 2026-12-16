@@ -1489,10 +1489,12 @@ describe("the tool table", () => {
         account: accountAnswer,
       });
       const { connector, person, agent } = w.accounts;
-      // Some tools call elsewhere for an agent than for a person.
-      for (const { token } of CONNECTOR_TOOLS.includes(t)
-        ? [connector]
-        : [person, agent])
+      // Some tools call elsewhere for an agent than for a person, or for a person's connection.
+      const ofAgents = AGENT_TOOLS.includes(t) || SUPERVISOR_TOOLS.includes(t);
+      for (const { token } of [
+        ...(CONNECTOR_TOOLS.includes(t) ? [connector] : []),
+        ...(ofAgents ? [person, agent] : []),
+      ])
         await callTool(w, token, t.name, argsFor(t));
       const r = await refusedOf(t.name, w.repoCalls());
       // Each call's rate charge at the caller's Account, too.
@@ -1529,6 +1531,15 @@ describe("the tool table", () => {
       "project",
       "board",
       "search",
+      "issue",
+      "comment",
+      "agents",
+      "agent",
+      "statuses",
+      "timeline",
+      "send",
+      "receipts",
+      "start_agent",
     ]);
     // The connector's tool set has no Inbox tools: calling one is an unknown tool.
     const r = await callTool(
@@ -3684,6 +3695,54 @@ describe("the supervisor tools", () => {
     repositories: ["mona/kiosk"],
     budget_usd: 4,
   };
+
+  it("a person's connection restarts an agent that exists, and never makes one", async () => {
+    const w = fakeWorld({ account: accountAnswer });
+    const token = w.accounts.connector.token;
+    // A grant isn't an argument it takes: refused before any call.
+    const made = await callTool(w, token, "start_agent", {
+      agent: "scout",
+      grant: GRANT,
+    });
+    expect(at(made.body, "result", "isError")).toBe(true);
+    expect(w.repoCalls()).toEqual([]);
+    await callTool(w, token, "start_agent", {
+      agent: "scout",
+      message: "go on",
+      fresh: true,
+    });
+    const calls = w.repoCalls();
+    expect(calls.filter((c) => c.path === "/agents")).toEqual([]);
+    expect(
+      calls
+        .filter((c) => c.path === "/session" && c.method === "POST")
+        .map((c) => c.body),
+    ).toEqual([
+      {
+        runner: null,
+        goal: null,
+        message: "go on",
+        role: null,
+        fresh: false,
+        resume: false,
+      },
+    ]);
+  });
+
+  it("a person's connection says, before they send, who else reads what they send an agent", async () => {
+    const w = fakeWorld();
+    const r = await rpc(w, {
+      token: w.accounts.connector.token,
+      method: "tools/list",
+    });
+    const tools = at(r.body, "result", "tools");
+    const send = Array.isArray(tools)
+      ? tools.find((t) => at(t, "name") === "send")
+      : undefined;
+    const said = String(at(send, "description"));
+    expect(said).toContain("It isn't private");
+    expect(said).not.toContain("Private to you");
+  });
 
   it("start_agent with a grant makes the agent at its maker's owner, then starts it, in its bound", async () => {
     const w = making();

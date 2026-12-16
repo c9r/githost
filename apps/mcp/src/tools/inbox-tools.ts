@@ -504,6 +504,7 @@ const receipts: Tool = {
 };
 
 export {
+  MAX_TO,
   ackDelivery,
   notifications,
   readNotification,
