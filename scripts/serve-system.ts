@@ -261,16 +261,7 @@ for (const name of [
   const v = env(`GITHOST_${name}`);
   if (v !== undefined) billing[name] = v;
 }
-// Agents in githost's containers (docs/api/runners.md), off unless set: GITHOST_AGENT_CONTAINERS=on,
-// and GITHOST_CLAUDE_API at a stand-in for Claude, which is sent only made-up keys (sk-ant-stand-in-…).
-const containers: Record<string, string> = {};
-for (const name of ["AGENT_CONTAINERS", "CLAUDE_API"]) {
-  const v = env(`GITHOST_${name}`);
-  if (v !== undefined) containers[name] = v;
-}
-vars.auth = { ...vars.auth, ...signIn, ...billing, ...containers };
-if (containers.CLAUDE_API !== undefined)
-  vars.engine = { ...vars.engine, CLAUDE_API: containers.CLAUDE_API };
+vars.auth = { ...vars.auth, ...signIn, ...billing };
 // Web Push's VAPID pair (docs/selfhost/push.md): GITHOST_VAPID_KEYS if given, else one kept in the
 // state directory, so a device subscribed before a restart stays subscribed. repo signs with the
 // pair; api and web hand browsers its public half, so push reads as on.
