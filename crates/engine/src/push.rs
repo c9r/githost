@@ -171,10 +171,10 @@ fn parse_advertisement(body: &[u8]) -> Res<Advertised> {
     Ok(Advertised { refs, caps })
 }
 
-/// A ref refused here: (ref, old, new, why).
+/// A ref refused here, not a fast-forward: (ref, old, new, why).
 type Refused = (String, ObjectId, ObjectId, String);
 
-/// The commands to send, and those refused here (not a fast-forward).
+/// The commands to send, and those refused here.
 fn commands(db: &gix::odb::Handle, remote: &HashMap<String, ObjectId>, ours: &[(String, ObjectId)]) -> Res<(Vec<Command>, Vec<Refused>)> {
     let zero = ObjectId::from_hex(ZERO_ID.as_bytes())?;
     let mut send = Vec::new();

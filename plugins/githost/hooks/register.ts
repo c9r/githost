@@ -1168,7 +1168,10 @@ export class Purse {
     const unreported = this.meter.unreported;
     if (unreported > 0 && this.rate === undefined) return true;
     const left = this.left(b);
-    if (left <= this.kept(b)) return unreported > 0 || left <= 0;
+    // About to refuse for want of a step (ask: SPENT): hear githost first, as a raise may have come
+    // since. Stopped just under the number, githost hasn't counted it spent, and only this hears it.
+    if (left <= 0 || left < micros(this.guess("main"))) return true;
+    if (left <= this.kept(b)) return unreported > 0;
     return this.unreported() >= left * REPORT_SHARE;
   }
 
