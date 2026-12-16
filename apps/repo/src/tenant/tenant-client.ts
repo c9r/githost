@@ -829,6 +829,16 @@ async function statusesAroundAgent(
   ).json<Status.Around>();
 }
 
+/** `GET /statuses/since` (mcp, for the agent acting), at its home: its last status and what it did since. */
+async function statusSinceOfAgent(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<Status.Since> {
+  return (
+    await callTenant(access, ref, "GET", "/statuses/since")
+  ).json<Status.Since>();
+}
+
 /** `GET /statuses/beside` (as `GET /statuses/around`): what its maker's agents said, newest first. */
 async function statusesBesideAgent(
   access: Tenant.DomainAccess,
@@ -1436,6 +1446,7 @@ export {
   removeTenantStatusFrom as removeStatusFrom,
   markTenantStatusAnswered as markStatusAnswered,
   latestTenantStatuses as latestStatuses,
+  statusSinceOfAgent as statusSince,
   statusesAroundAgent as statusesAround,
   statusesBesideAgent as statusesBeside,
   tenantReposByName as reposByName,

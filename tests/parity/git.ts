@@ -2696,7 +2696,7 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/ci/store.ts:104",
     check: "Dispatch not taken for 6 h fails.",
-    system: "apps/repo/src/ci/ci-pump-ops.ts:43",
+    system: "apps/repo/src/ci/ci-pump-ops.ts:47",
     anchor: "const NEVER_MS = 6 * 3600_000;",
     status: "same",
     how: "[G-ci-57] A job no machine took in 6 hours fails, saying so; a dispatch that can't be planned in 6 hours fails too (DISPATCH_HORIZON_MS).",
@@ -2976,7 +2976,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:84",
     check:
       "a job result's strings are capped (native_id 200, workdir 1000, error 2000, why 500, kept repo/ref 300, sha 64, notes 3×300, swept command 500); kept and swept are cut to 50.",
-    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:281",
+    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:296",
     anchor: 'error: cutStr(body, "error", MAX_ERROR),',
     status: "same",
     how: "[G-ci-81] main's per-field numbers: native_id 200, workdir 1000, repo/ref 300, sha 64, reclaimed path 1000, kept/swept 50; error 2000, why 500, notes 3×300 and command 500 are cut as main kept them. Ours refuses an identifier past its cap (400) where main dropped it: stricter, never storing more.",
@@ -2988,7 +2988,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:158",
     check:
       "report: ≤200 sessions and ≤500 folders (413); session id ≤64, agent ≤100; a folder's bytes ≥ 0.",
-    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:334",
+    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:349",
     anchor: "!upTo(MAX_SESSION)(s.session) ||",
     status: "same",
     how: "[G-ci-82] ≤200 sessions and ≤500 folders (413); session id ≤64 and agent ≤100, and a folder's bytes ≥ 0, else refused, as main; a session's why is cut to 500.",
@@ -3011,7 +3011,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runner-api.ts:264",
     check: "state is running or asleep, for a session on this runner.",
-    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:303",
+    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:318",
     anchor: "function parseState(body: Json): StateBody {",
     status: "same",
     how: "[G-ci-84] ",
@@ -3023,7 +3023,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:1908",
+    system: "apps/auth/src/session/session-ops.ts:1923",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -3237,7 +3237,7 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/ci/store.ts:104",
     check: "a dispatch no runner took within 6 h fails.",
-    system: "apps/repo/src/ci/ci-pump-ops.ts:43",
+    system: "apps/repo/src/ci/ci-pump-ops.ts:47",
     anchor: "const NEVER_MS = 6 * 3600_000;",
     status: "same",
     how: "[G-ci-103] As G-227.",

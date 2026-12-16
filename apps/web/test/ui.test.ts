@@ -4046,6 +4046,18 @@ void describe("server rendering", () => {
       ended,
       /Renewed as<\/dt><dd[^>]*><a href="\/agents\/ada\/builder-1\/sessions\/s2"/,
     );
+    // Where its work went: the ended branch and its commit, linked; and why another wasn't kept.
+    assert.match(ended, /Its work<\/dt>/);
+    assert.match(
+      ended,
+      /href="\/acceptance\/atlas\/tree\?ref=ended%2Fada%2Fbuilder-1%2F20261209T090000Z"/,
+    );
+    assert.match(
+      ended,
+      /href="\/acceptance\/atlas\/commit\/0123456789abcdef0123456789abcdef01234567"[^>]*>0123456</,
+    );
+    assert.match(ended, /couldn(&#39;|')t be kept/);
+    assert.match(ended, /githost refused the push/);
     assert.equal((await get("/agents/ada/builder-1/sessions/s9")).status, 404);
     // Waiting on someone reads as attention, never danger: asleep, unreachable, out of budget.
     for (const [path, word] of [

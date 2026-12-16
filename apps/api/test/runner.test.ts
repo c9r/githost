@@ -170,6 +170,54 @@ describe("the runner protocol's calls", () => {
     expect(kept).not.toContainEqual(expect.objectContaining({ repo: "o/r50" }));
   });
 
+  it("names the repository a kept branch went to, from the URL its runner pushed to", async () => {
+    const w = fakeWorld({
+      account: account(),
+      runnerQueue: (s) =>
+        s.path === `/jobs/${JOB}/ack`
+          ? {
+              status: 200,
+              body: { job: { id: JOB, kind: "stop", state: "done" } },
+            }
+          : undefined,
+    });
+    const r = await call(w, "POST", `/api/runner/jobs/${JOB}/ack`, {
+      auth: AUTH,
+      body: {
+        ok: true,
+        kept: [
+          {
+            repo: ".",
+            url: "https://githost.example/ann/site.git",
+            result: "kept",
+            ref: "ended/ann/20261216T052041Z",
+            sha: "a".repeat(40),
+          },
+          {
+            repo: "tools",
+            url: "https://githost.example/githost/ann/tools.git",
+            result: "nothing",
+          },
+          { repo: "plain", url: "not a url", result: "failed" },
+          { repo: "bare", url: "https://githost.example/", result: "failed" },
+        ],
+      },
+    });
+    expect(r.status).toBe(200);
+    const body = w.sent.find((s) => s.path === `/jobs/${JOB}/ack`)?.body;
+    expect(Reflect.get(Object(body), "kept")).toEqual([
+      {
+        repo: ".",
+        repository: "ann/site",
+        ref: "ended/ann/20261216T052041Z",
+        sha: "a".repeat(40),
+      },
+      { repo: "tools", repository: "githost/ann/tools", result: "nothing" },
+      { repo: "plain", result: "failed" },
+      { repo: "bare", result: "failed" },
+    ]);
+  });
+
   it("refuses a report past its caps before the queue, and a session's state but running or asleep", async () => {
     const w = fakeWorld({
       account: account(),
