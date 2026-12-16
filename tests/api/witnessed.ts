@@ -388,25 +388,52 @@ export async function witnessedChecks(t: Helpers) {
         "enqueued",
       );
       const g = await groupOf(p.number);
-      await report(g.head_sha);
-      const held = await wait(
-        queue,
-        (x) =>
-          x.entries.find((y) => y.pull_number === p.number)?.checks
-            ?.contexts?.[0]?.state === "reported",
-        "group check reported",
+      // githost's own gate job for the group (gate.yml runs on merge_group) is made and sent first,
+      // so what the context shows below is decided by it, not by when it's made.
+      await wait(
+        () =>
+          (runner.dispatches as Job[]).some(
+            (x) =>
+              x.repo === `acceptance/${R}` &&
+              x.sha === g.head_sha &&
+              x.job === "gate",
+          ),
+        (x) => x,
+        "the group's gate job is sent",
       );
+      await report(g.head_sha);
+      // The report is on the group's head, as the spoof's own check run...
+      await wait(
+        async () =>
+          (
+            await ok<{ check_runs: CheckRun[] }>(
+              "GET",
+              v3(`/commits/${g.head_sha}/check-runs`),
+              { auth: bearer(alice) },
+            )
+          ).check_runs.filter(
+            (c) => c.name === "gate" && c.app?.slug !== "github-actions",
+          ).length,
+        (n) => n >= 1,
+        "the spoof's gate check run on the group's head",
+      );
+      // ...and the group's context stays pending: gate.yml runs on merge_group, so githost's own
+      // gate job for the group is queued, and under 15368 the job's state is the context's whatever
+      // was posted under its name (apps/repo/src/ci/ci-sql.ts runnerState). A context is "reported"
+      // only when a report is all there is (the old gateway showed "reported" here; the pull
+      // request's check above covers that case, with its required_check_source blocker).
+      const held = await queue();
       const he = must(
         held.entries.find((y) => y.pull_number === p.number),
         `#${p.number}'s entry`,
       );
-      const gc = he.checks!.contexts![0]!;
+      const gc = must(he.checks?.contexts?.[0], "the group's check");
       // A context is {name, state} (docs/api/pulls.md, the merge queue): which source the rule wants and
       // who reported are the gate's blockers' to say, not the queue's.
       eq(
         [gc.name, gc.state],
-        ["gate", "reported"],
-        "the group's check: reported, wanted from the runner",
+        ["gate", "pending"],
+        "the group's check: the runner's job, not the report",
       );
       // The queue settles a group in the transaction that records its check (queueChecksChanged),
       // so the read that shows the report also shows the queue's answer to it: still awaiting.

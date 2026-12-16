@@ -10,10 +10,6 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Helpers } from "./types.ts";
 
-interface User {
-  name: string;
-  token: string;
-}
 interface Login {
   login: string;
 }
@@ -24,6 +20,7 @@ interface Agent {
   retired_at: string;
   revoked: boolean;
   cascade: { kind: string } | null;
+  token: string;
   creator?: Login;
   chain?: Login[];
 }
@@ -43,7 +40,8 @@ type Actor = { name: string; token: string };
 
 export async function run(t: Helpers) {
   const expect: Helpers["expect"] = t.expect;
-  const { check, eq, ok, call, git, sh, tmp, bearer, remote, R } = t;
+  const { check, eq, ok, call, git, sh, tmp, mk, mkRepo, bearer, remote, R } =
+    t;
   const poll = async <T>(
     f: () => Promise<T>,
     okf: (v: T) => boolean,
@@ -61,16 +59,6 @@ export async function run(t: Helpers) {
     }
   };
   const as = (a: { token: string }) => ({ auth: bearer(a) });
-  /** A full-access token for an agent (the administrator's rotation, as an operator hands one over). */
-  const agentOf = async (login: string): Promise<Actor> => ({
-    name: login,
-    token: (
-      await ok<{ token: string }>(
-        "POST",
-        `/api/principals/${encodeURIComponent(login)}/token`,
-      )
-    ).token,
-  });
   const ALL = {
     permissions: {
       contents: "write",
@@ -81,60 +69,60 @@ export async function run(t: Helpers) {
     repositories: "all",
   };
 
-  // The tree: a person, their lead, the lead's project lead, and its worker.
-  const person = await ok<User>("POST", "/api/users", {
-    body: { login: `rt-person-${R}` },
+  // The tree: a person, their lead, the lead's project lead, and its worker. An agent's first
+  // token comes with its creation, as a full-access one.
+  const person = await mk("rt-person", "user");
+  const asAgent = (a: { login: string; token: string }): Actor => ({
+    name: a.login,
+    token: a.token,
   });
-  const leadLogin = (
+  const lead = asAgent(
     await ok<Agent>("POST", "/api/v3/user/agents", {
       ...as(person),
-      body: { login: `rt-lead-${R}` },
-    })
-  ).login;
-  const lead = await agentOf(leadLogin);
-  const pleadLogin = (
+      body: { name: `rt-lead-${R}` },
+    }),
+  );
+  const leadLogin = lead.name;
+  const plead = asAgent(
     await ok<Agent>("POST", "/api/v3/user/agents", {
       ...as(lead),
-      body: { login: `rt-plead-${R}`, grant: ALL },
-    })
-  ).login;
-  const plead = await agentOf(pleadLogin);
-  const made = await ok<Agent>("POST", "/api/v3/user/agents", {
+      body: { name: `rt-plead-${R}`, grant: ALL },
+    }),
+  );
+  const pleadLogin = plead.name;
+  const madeWorker = await ok<Agent>("POST", "/api/v3/user/agents", {
     ...as(plead),
-    body: { login: `rt-worker-${R}`, grant: ALL },
+    body: { name: `rt-worker-${R}`, grant: ALL },
   });
-  const workerLogin = made.login;
-  const worker = await agentOf(workerLogin);
-  const stranger = await ok<User>("POST", "/api/users", {
-    body: { login: `rt-stranger-${R}` },
-  });
+  const worker = asAgent(madeWorker);
+  const workerLogin = worker.name;
+  const stranger = await mk("rt-stranger", "user");
   // The worker made agents too: a sub-agent, and that one's own.
   const NARROW = {
     permissions: { contents: "read", metadata: "read" },
     repositories: "all",
   };
-  const subLogin = (
+  const sub = asAgent(
     await ok<Agent>("POST", "/api/v3/user/agents", {
       ...as(worker),
-      body: { login: `rt-sub-${R}`, grant: NARROW },
-    })
-  ).login;
-  const sub = await agentOf(subLogin);
-  const subsubLogin = (
+      body: { name: `rt-sub-${R}`, grant: NARROW },
+    }),
+  );
+  const subLogin = sub.name;
+  const subsub = asAgent(
     await ok<Agent>("POST", "/api/v3/user/agents", {
       ...as(sub),
-      body: { login: `rt-subsub-${R}`, grant: NARROW },
-    })
-  ).login;
+      body: { name: `rt-subsub-${R}`, grant: NARROW },
+    }),
+  );
+  const subsubLogin = subsub.name;
 
-  const repo = `rt-${R}`;
-  await ok("POST", "/api/repos", {
-    body: {
-      name: repo,
-      writers: [person.name, leadLogin, pleadLogin, workerLogin],
-    },
+  const adm = await mk("rt-adm"); // the repository's admin: protection is its to set
+  const repo = await mkRepo(`rt-${R}`, {
+    admins: [adm.name],
+    writers: [person.name, leadLogin, pleadLogin, workerLogin],
   });
-  const V = `/api/v3/repos/acceptance/${repo}`;
+  const V = `/api/v3/repos/${repo}`;
   // main needs a check before anything merges, so the worker's auto-merge waits.
   const work = join(tmp, "rt");
   await git(tmp, "init", "-q", "-b", "main", work);
@@ -155,6 +143,7 @@ export async function run(t: Helpers) {
   await commit("README");
   await push(person, "HEAD:refs/heads/main");
   await ok("PUT", `${V}/branches/main/protection`, {
+    ...as(adm),
     body: {
       required_pull_request_reviews: null,
       required_status_checks: { strict: false, contexts: ["gate/rt"] },
@@ -210,25 +199,20 @@ export async function run(t: Helpers) {
   // Another person's repository, where the whole chain was given a role and the worker an issue;
   // then the project lead loses its role there: that issue can't be handed to it.
   const sideName = `side-${R}`;
-  await ok("POST", "/api/repos", {
+  await ok("POST", "/api/v3/user/repos", {
     ...as(stranger),
-    body: { owner: stranger.name, name: sideName, visibility: "private" },
+    body: { name: sideName, private: true },
   });
   const S = `/api/v3/repos/${stranger.name}/${sideName}`;
-  for (const login of [person.name, leadLogin, pleadLogin, workerLogin]) {
-    // 201 with the invitation to accept, or 204 (no body: null) when added at once.
-    const inv = await ok<{ id: number } | null>(
+  const sideFull = `${stranger.name}/${sideName}`;
+  for (const login of [person.name, leadLogin, pleadLogin, workerLogin])
+    // An invitation never reaches a person's or an owner's inbox on the system (a known gap), so the
+    // administrator's grant route stands in for the invitation's accept.
+    await ok(
       "PUT",
-      `${S}/collaborators/${encodeURIComponent(login)}`,
-      { ...as(stranger), body: { permission: "push" } },
+      `/api/admin/repos/${encodeURIComponent(sideFull)}/grants/${encodeURIComponent(login)}`,
+      { body: { role: "write" } },
     );
-    if (inv !== null)
-      await ok(
-        "PATCH",
-        `/api/v3/users/${encodeURIComponent(login)}/repository_invitations/${inv.id}`,
-        as(person),
-      );
-  }
   const far = await ok<Item>("POST", `${S}/issues`, {
     ...as(stranger),
     body: { title: "Over there", assignees: [workerLogin] },
@@ -458,8 +442,7 @@ export async function run(t: Helpers) {
         "the sub-agent still works",
       );
       eq(
-        (await call("GET", "/api/v3/user", as(await agentOf(subsubLogin))))
-          .status,
+        (await call("GET", "/api/v3/user", as(subsub))).status,
         200,
         "and its own",
       );
@@ -555,7 +538,7 @@ export async function run(t: Helpers) {
       );
       const again = await call("POST", "/api/v3/user/agents", {
         ...as(person),
-        body: { login: workerLogin },
+        body: { name: `rt-worker-${R}` },
       });
       eq(again.status, 422, `the login: ${again.text}`);
       eq(
@@ -566,7 +549,7 @@ export async function run(t: Helpers) {
             as(person),
           )
         ).id,
-        made.id,
+        madeWorker.id,
         "the account stays, under its name",
       );
     },

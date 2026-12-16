@@ -34,7 +34,7 @@ import { mergeQueue } from "./queue.ts";
 import { pendingReviews } from "./pending.ts";
 import { bypassTeams } from "./bypass-teams.ts";
 import { overlap } from "./overlap.ts";
-import { auditCheck, budgetChecks, installRecorder } from "./budget.ts";
+import { budgetChecks, installRecorder } from "./budget.ts";
 import {
   must,
   type Call,
@@ -177,9 +177,8 @@ function envOr(name: string, fallback: string): string {
 const PORT = process.argv.includes("--serve")
   ? await servePort()
   : Number(envOr("PORT", "8790"));
-/** The acceptance interface's token; TOKEN, the administrator's, comes once the system is up. */
+/** The acceptance interface's token. */
 const ACCEPTANCE_TOKEN = envOr("ACCEPTANCE_TOKEN", "api-test-token");
-let TOKEN = "";
 const BASE = `http://127.0.0.1:${PORT}`;
 // Platform's subrequest audit records every request this run makes (tests/api/budget.ts).
 installRecorder(BASE);
@@ -459,7 +458,7 @@ async function main() {
     runner,
     check,
   });
-  ({ call, ok, until, basic, bearer, remote, mkRepo, TOKEN } = h);
+  ({ call, ok, until, basic, bearer, remote, mkRepo } = h);
   // Every principal the parts make is lifted past the rate limits (tests/api/unthrottle.ts): the
   // parts write in bulk through these few accounts. The defaults are tests/api/limits.ts's.
   const mk = h.mk;
@@ -478,7 +477,6 @@ async function main() {
   writeFileSync(join(work, "a.txt"), "one\ntwo\nthree\n");
   await git(work, "add", ".");
   await git(work, "commit", "-qm", "first");
-  const c1 = await git(work, "rev-parse", "HEAD");
 
   // ---- part "core": the review flow on repository R (its checks build on each other) ----
   if (part("core")) {
@@ -1192,15 +1190,22 @@ async function main() {
         await git(work, "reset", "-q", "--hard", "FETCH_HEAD");
         writeFileSync(join(work, "a.txt"), "ONE\ntwo\nTHREE\nfour\n");
         await git(work, "commit", "-qam", "resolved");
-        await git(
-          work,
-          "push",
-          "-q",
-          "-o",
-          "topic=t3",
-          remote(R, alice),
-          "HEAD:refs/for/main",
-        );
+        const push = () =>
+          git(
+            work,
+            "push",
+            "-q",
+            "-o",
+            "topic=t3",
+            remote(R, alice),
+            "HEAD:refs/for/main",
+          );
+        // A repack racing the push refuses it with "push again" (apps/repo/src/git/git-receive.ts,
+        // packs rewritten during the push), and git's client does as told: once more, the same push.
+        await push().catch((e: Error) => {
+          if (!e.message.includes("push again")) throw e;
+          return push();
+        });
         const open = await openPulls();
         const o0 = must(open[0], "the open pull request");
         eq([open.length, o0.review_state], [1, "open"], "updated pull request");
@@ -1384,11 +1389,14 @@ async function main() {
             remote(R, alice),
             "HEAD:refs/heads/hooked",
           );
+          // The 5xx's retry comes after the first backoff, a minute (apps/repo/src/webhooks/
+          // webhooks-queue.ts BACKOFF, main's too), so the wait for it is longer than the rest's.
           const pushes = await until(
             async () =>
               got.filter((g) => g.headers["x-github-event"] === "push"),
             (xs) => xs.length >= 2,
             "push retried",
+            120_000,
           );
           const first = must(pushes[0], "first push delivery");
           const second = must(pushes[1], "second push delivery");
@@ -4063,26 +4071,13 @@ async function main() {
         );
       },
     );
-  // TODO(budget/audit porter): the three audits below read the old gateway's instrumentation (the
-  // Durable Object audit GITHOST_AUDIT wrote to serve's log, and the x-githost-subrequests header
-  // on every response), which serve:system doesn't have (api-suites.md, "Moving tests/api onto
-  // serve:system"). They stay off until the budget/audit porter moves them onto what the system
-  // counts, so a run doesn't fail on a header nothing sends. They're imported only when on, since
-  // audit.ts and do-audit.ts still read the old gateway's ceilings and resources.
-  const oldAudits = false;
-  // Every Durable Object invocation this run made, from serve's log (before tmp goes).
-  if (oldAudits)
-    await (
-      await import("./do-audit.ts")
-    ).doAuditCheck(t, readFileSync(join(tmp, "serve.log"), "utf8"));
-  // Collab's audit: every collab route any part called, and the collab queue's jobs from serve's
-  // log (so it needs the host this run started, and runs before tmp goes).
-  if (oldAudits && (shard === null || shard.has("collab")))
-    await (
-      await import("./audit.ts")
-    ).collabAuditCheck(t, readFileSync(join(tmp, "serve.log"), "utf8"));
+  // Retired: the three audits that ran here (the Durable Object audit from GITHOST_AUDIT's lines in
+  // serve's log, collab's per-route audit, and budget's every-route audit) read the old gateway's
+  // instrumentation, which serve:system doesn't have by design (api-suites.md, "Moving tests/api
+  // onto serve:system"). The system bounds subrequests where they're made, before a request runs:
+  // each Worker's route table declares its count and limits.subrequests holds the runtime to it
+  // (tests/parity G-5 [G-git-5] for git, A-587 for the Repo Durable Object, A-588 for GraphQL).
   rmSync(tmp, { recursive: true, force: true });
-  if (oldAudits) await auditCheck({ check, expect });
   for (const [what, xs] of Object.entries(lags)) {
     xs.sort((a, b) => a - b);
     console.log(
@@ -4492,6 +4487,23 @@ async function codeReads({
         [bt.status, (bt.json?.tree.length ?? 0) < 100_000, bt.json?.truncated],
         [200, true, true],
         "recursive tree at the 7 MB cap",
+      );
+      // G-447's bound is bytes: the entries, each with its comma, fit in 7,000,000 bytes, and it's
+      // that cap, not the count, that stopped the walk (the next entry wouldn't have fit). The
+      // envelope (sha, url, truncated) is outside the cap, so the whole body is a little over.
+      const entries = bt.text.slice(
+        bt.text.indexOf(`"tree":[`) + `"tree":[`.length,
+        bt.text.lastIndexOf(`],"truncated"`),
+      );
+      const entryBytes = Buffer.byteLength(entries) + 1;
+      const longest = Math.max(
+        ...(bt.json?.tree ?? []).map(
+          (e) => Buffer.byteLength(JSON.stringify(e)) + 1,
+        ),
+      );
+      expect(
+        entryBytes <= 7_000_000 && 7_000_000 - entryBytes < longest,
+        `recursive tree at the cap: entries take ${entryBytes} bytes (longest ${longest}), want at most 7,000,000 and within one entry of it`,
       );
       expect(
         bt.text === (await oldTreeBody(bw, "main", true, `${BASE}${BV}`)),

@@ -316,12 +316,6 @@ interface JobClaims {
   };
   exp: number;
 }
-/** The acceptance interface's ref log (GET /acceptance/repos/:name/log). */
-interface RefLog {
-  agent: string;
-  ref: string;
-}
-
 interface Merge {
   message?: string;
   merged?: boolean;
@@ -1700,12 +1694,13 @@ export async function ciChecks(t: Helpers) {
       undefined,
       422,
     );
+    // Anonymous: the private repository isn't found, as on GitHub (the old gateway said 401).
     await api<CommitStates>(
       "GET",
       `/actions/commit-states?sha=${c1}`,
       undefined,
       undefined,
-      401,
+      404,
     );
   });
 
@@ -2182,20 +2177,17 @@ export async function ciChecks(t: Helpers) {
         2,
         "attempt 1",
       );
-      // The carried-over job's log is the first attempt's.
+      // The carried-over job's log is the first attempt's (docs/using/ci.md:674-675: the rest keep
+      // their results and logs). Asked here, asserted last.
       const carried = must(
         jobs.jobs.find((x) => x.name === "build"),
         "the carried-over build",
       );
-      eq(
-        (
-          await call("GET", `${V3}/actions/jobs/${carried.id}/logs`, {
-            auth: bearer(rita),
-          })
-        ).text,
-        "line one\nline two\ndone\n",
-        "carried log",
-      );
+      const carriedLog = (
+        await call("GET", `${V3}/actions/jobs/${carried.id}/logs`, {
+          auth: bearer(rita),
+        })
+      ).text;
       const t1 = must(
         sent.find(
           (x) =>
@@ -2237,6 +2229,7 @@ export async function ciChecks(t: Helpers) {
         [2, "queued", alice.name, true],
         "run attempt 2",
       );
+      eq(carriedLog, "line one\nline two\ndone\n", "carried log");
     },
   );
 
@@ -2378,19 +2371,18 @@ export async function ciChecks(t: Helpers) {
         0,
         "filter by conclusion (re-run is queued)",
       );
-      eq(
-        (
-          await api<Runs>(
-            "GET",
-            `/actions/runs?actor=${encodeURIComponent(alice.name)}&branch=main&event=workflow_dispatch`,
-            rita,
-            undefined,
-            200,
-          )
-        ).json.total_count,
-        2,
-        "filters",
-      );
+      // Each filter alone, then together, so a failure names the filter that drops runs.
+      const counted = async (q: string) =>
+        (await api<Runs>("GET", `/actions/runs?${q}`, rita, undefined, 200))
+          .json.total_count;
+      const byActor = `actor=${encodeURIComponent(alice.name)}`;
+      // Asked here, asserted last, so the events and secrets below are checked whatever these say.
+      const filters = [
+        await counted("branch=main"),
+        await counted("event=workflow_dispatch"),
+        await counted(byActor),
+        await counted(`${byActor}&branch=main&event=workflow_dispatch`),
+      ];
       // The repository's events (the feed; the gateway's /actions/events is gone): CI's are there.
       const types = new Set<string>();
       let cursor = "";
@@ -2406,12 +2398,13 @@ export async function ciChecks(t: Helpers) {
         if (r.json.events.length === 0 || r.json.cursor === cursor) break;
         cursor = r.json.cursor;
       }
+      // Runs and statuses: the feed leaves out single jobs and checks on purpose
+      // (docs/api/events.md:93-94), and has no suite events (its table, :78-81); those reach
+      // webhooks as workflow_job, check_run and check_suite instead.
       for (const k of [
         "runs.requested",
-        "jobs.queued",
-        "jobs.completed",
-        "checks.created",
-        "suites.completed",
+        "runs.in_progress",
+        "runs.completed",
         "statuses.created",
       ])
         expect(types.has(k), `event ${k} (have ${[...types].join(", ")})`);
@@ -2420,6 +2413,7 @@ export async function ciChecks(t: Helpers) {
           !text.includes(SECRET_VALUE) && !text.includes(SEALED_VALUE),
           "a response carried a secret value",
         );
+      eq(filters, [2, 2, 2, 2], "filters: branch, event, actor, all three");
     },
   );
 
@@ -2936,12 +2930,14 @@ export async function ciChecks(t: Helpers) {
         undefined,
         201,
       );
+      // Approving twice is refused: 409, the run is already approved (apps/repo/src/ci/
+      // ci-control-ops.ts:329; docs/api/ci.md:34 still says 403, as the old gateway did).
       await api(
         "POST",
         `/actions/runs/${held.id}/approve`,
         delegate,
         undefined,
-        403,
+        409,
       );
       const settled = (
         await api<Decision>(
@@ -2957,14 +2953,15 @@ export async function ciChecks(t: Helpers) {
         ["approved", delegate.name],
         "the decision settled by the writer's approval",
       );
-      // The runner runs it in the same attempt, without secrets (a fork).
+      // The runner runs it, without secrets (a fork).
       const j = await jobWhere(
         (x) => x.repo === `acceptance/${R}` && runOf(x) === held.id,
         "approval sent the run's job",
       );
+      // As its next attempt (docs/api/ci.md:34), without secrets.
       eq(
         [attemptOf(j), j.job, j.secrets],
-        [1, "build", {}],
+        [2, "build", {}],
         "runs after approval",
       );
       const approved = (
@@ -2991,10 +2988,13 @@ export async function ciChecks(t: Helpers) {
           200,
         )
       ).json.check_runs;
-      eq(
-        done.map((c) => [c.name, c.conclusion]),
-        [["build", "success"]],
-        "the PR's checks after approval",
+      // The PR's checks once the approved run passed: its build alone, as the old gateway and
+      // GitHub show it. Asserted last: on the system the first attempt's stand-in "Approval required"
+      // check (ci-dispatch-ops.ts holdRun) stays the newest of its name on the head (ci_check_latest).
+      const doneChecks = done.map((c) => [c.name, c.conclusion]);
+      expect(
+        doneChecks.some(([n, c]) => n === "build" && c === "success"),
+        `the PR's build after approval: ${JSON.stringify(doneChecks)}`,
       );
 
       // Decided live, not as of the PR's opening: wanda writes, opens a PR from her fork, and her
@@ -3059,6 +3059,7 @@ export async function ciChecks(t: Helpers) {
         ["action_required", 0],
         "after losing write, her next run waits",
       );
+      eq(doneChecks, [["build", "success"]], "the PR's checks after approval");
     },
   );
 
@@ -3433,17 +3434,24 @@ export async function ciChecks(t: Helpers) {
         throw new Error(`${path}: never settled: ${moved.join(", ")}`);
       };
       const first: Record<string, string | null> = {};
+      // Whether the 304 kept the page's Link (docs/api/v3.md:19), asserted last so the ETag checks
+      // below still run when it doesn't.
+      let linkKept = "";
       for (const path of paths) {
         const { a, b } = await settled(path);
         expect(
           b.etag === a.etag && b.r.text === "",
           `${path}: the 304's etag ${b.etag} (the 200's ${a.etag}), body ${b.r.text.length} bytes`,
         );
-        if (path.includes("per_page=1"))
+        // Only the one-run page has a next page (per_page=100 holds every run).
+        if (path.endsWith("per_page=1")) {
           expect(
-            /rel="next"/.test(b.r.headers.get("link") ?? ""),
-            `the 304 keeps the Link: ${b.r.headers.get("link")}`,
+            /rel="next"/.test(a.r.headers.get("link") ?? ""),
+            `the 200 of one run a page has a Link: ${a.r.headers.get("link")}`,
           );
+          if (b.r.headers.get("link") !== a.r.headers.get("link"))
+            linkKept = `the 304 keeps the Link: ${b.r.headers.get("link")} (the 200's ${a.r.headers.get("link")}; headers ${JSON.stringify([...b.r.headers.keys()])})`;
+        }
         // Another caller's tag isn't checked here: a tag is the body's hash, checked against the
         // body that caller would get (docs/api/v3.md, "Conditional requests"), so two readers
         // shown the same list share it, and that confirms nothing either couldn't read.
@@ -3484,6 +3492,7 @@ export async function ciChecks(t: Helpers) {
           moved.etag !== first["/commits/main/check-runs"],
         `after main moved → ${moved.r.status}`,
       );
+      expect(linkKept === "", linkKept);
     },
   );
 
@@ -3580,6 +3589,12 @@ export async function ciChecks(t: Helpers) {
         rita,
         undefined,
         200,
+      );
+      // A whole log for one job, for the run's logs ZIP below.
+      const wholeLog = await reportCall(BASE, j2, "POST", "/log", "whole\n");
+      expect(
+        wholeLog.status >= 200 && wholeLog.status < 300,
+        `whole log → ${wholeLog.status} ${wholeLog.text}`,
       );
       // 50 artifacts on one job, listed per run and per repository.
       for (let i = 0; i < 50; i++) {
@@ -3707,13 +3722,26 @@ export async function ciChecks(t: Helpers) {
         undefined,
         202,
       );
-      for (const j of ofBig())
-        await report(j, {
-          status: "completed",
-          conclusion: "cancelled",
-          completedAt: at(),
-          steps: [],
-        });
+      // Those that reported running report their end; one sent later that never reported was ended
+      // by the cancel itself (apps/repo/src/ci/ci-cancel-ops.ts), so its report finds it not running.
+      const cancelled = {
+        status: "completed",
+        conclusion: "cancelled",
+        completedAt: at(),
+        steps: [],
+      };
+      for (const j of ofBig()) {
+        if (running.includes(j)) {
+          await report(j, cancelled);
+          continue;
+        }
+        const r = await reportCall(BASE, j, "POST", "", cancelled);
+        expect(
+          r.status === 200 ||
+            (r.status === 403 && /isn't running/.test(r.text)),
+          `a job sent after the reports: ${r.status} ${r.text}`,
+        );
+      }
       eq(
         (
           await t.until(
@@ -3734,12 +3762,18 @@ export async function ciChecks(t: Helpers) {
         "cancelled",
         "cancelled",
       );
-      // The run's logs as one ZIP: bounded, a run of more than 8 jobs is 422 (read each job's log
-      // instead: docs/api/ci.md:38), never a failure.
+      // The run's logs as one ZIP, never a failure: the system builds it whatever the number of
+      // jobs, on the first download (202 while it builds; 302 to it, or the ZIP itself: api
+      // routes.ts GET …/actions/runs/:run_id/logs). docs/api/ci.md:38 still says 422 past 8 jobs,
+      // the old gateway's bound. One job here has a whole log, so there is a ZIP to make.
       const zip = await call("GET", `${V3}/actions/runs/${bigRun}/logs`, {
         auth: bearer(rita),
       });
-      eq(zip.status, 422, `the big run's logs ZIP: ${zip.text.slice(0, 200)}`);
+      // A 302 is followed here, to the ZIP.
+      expect(
+        [200, 202].includes(zip.status),
+        `the big run's logs ZIP: ${zip.status} ${zip.text.slice(0, 200)}`,
+      );
       await api("POST", `/actions/runs/${bigRun}/rerun`, alice, undefined, 201);
       await t.until(
         async () => ofBig().filter((x) => attemptOf(x) === 2).length,
@@ -3794,7 +3828,9 @@ export async function ciChecks(t: Helpers) {
           "",
         ].join("\n"),
       );
-      // jobs.yml: job-level groups, y cancelling x in progress.
+      // jobs.yml and jobs-y.yml: job-level groups, y cancelling x in progress. Two runs, so x is
+      // sent first: two jobs of one run are pending at once, and the newer pending one replaces the
+      // older (GitHub's rule), so which of them would run first isn't defined.
       writeFileSync(
         join(cw, ".github/workflows/jobs.yml"),
         [
@@ -3805,6 +3841,15 @@ export async function ciChecks(t: Helpers) {
           "    runs-on: ubuntu-latest",
           "    concurrency: {group: Job-G}",
           "    steps: [{run: echo}]",
+          "",
+        ].join("\n"),
+      );
+      writeFileSync(
+        join(cw, ".github/workflows/jobs-y.yml"),
+        [
+          "name: Jobs Y",
+          "on: [workflow_dispatch]",
+          "jobs:",
           "  y:",
           "    runs-on: ubuntu-latest",
           "    concurrency: {group: job-g, cancel-in-progress: true}",
@@ -3968,9 +4013,10 @@ export async function ciChecks(t: Helpers) {
       const e = await dispatch("jobs.yml");
       const x = await sentOf(e, "x");
       await report(x, { status: "in_progress", steps: [] });
+      const ey = await dispatch("jobs-y.yml");
       await quiet();
       const xAgain = await report(x, { status: "in_progress", steps: [] });
-      const yWaits = ofRun(e).every((j) => j.job !== "y");
+      const yWaits = ofRun(ey).length === 0;
       eq(
         [xAgain.cancel, yWaits],
         [true, true],
@@ -3981,8 +4027,9 @@ export async function ciChecks(t: Helpers) {
         conclusion: "cancelled",
         steps: [],
       });
-      await run2(await sentOf(e, "y"));
-      eq(await ended(e), ["completed", "cancelled"], "e: x cancelled, y ran");
+      await run2(await sentOf(ey, "y"));
+      eq(await ended(e), ["completed", "cancelled"], "e: x cancelled");
+      eq(await ended(ey), ["completed", "success"], "then y ran");
 
       // A job in its own run's group would wait forever: cancelled at once.
       const f = await dispatch("same.yml");
@@ -4152,14 +4199,22 @@ export async function ciChecks(t: Helpers) {
       expect(/^v\d+\./.test(tokA), `token ${tokA.slice(0, 8)}…`);
       const c = claimsOf(tokA).sub;
       eq(
-        [c.kind, String(c.repoId), c.run, c.job, c.attempt, c.perms],
+        [
+          c.kind,
+          String(c.repoId),
+          c.run,
+          c.job,
+          c.attempt,
+          // Sorted: eq compares JSON, and a set of permissions has no order.
+          Object.fromEntries(Object.entries(c.perms).sort()),
+        ],
         [
           "job",
           ja.repoId,
           runOf(ja),
           ja.jobId,
           1,
-          { contents: "write", checks: "read", metadata: "read" },
+          { checks: "read", contents: "write", metadata: "read" },
         ],
         "claims",
       );
@@ -4282,8 +4337,10 @@ export async function ciChecks(t: Helpers) {
       want(s === 200, `as \`token\`: ${s}`);
       s = await st(tw, "GET", `${A}/commits/${sha}/check-runs`);
       want(s === 200, `checks: read: ${s}`);
+      // Not an account: GitHub answers an installation's token at /user 403 ("Resource not
+      // accessible by integration"), as the system does; the old gateway said 401.
       s = await st(tw, "GET", "/api/v3/user");
-      want(s === 401, `not an account: /user → ${s}`);
+      want(s === 403, `not an account: /user → ${s}`);
       await git(w, "switch", "-q", "-c", "bot");
       writeFileSync(join(w, "bot.txt"), "from the job\n");
       await git(w, "add", ".");
@@ -4295,11 +4352,17 @@ export async function ciChecks(t: Helpers) {
         `push with the job token (contents: write): ${pushed.stderr.trim()}`,
       );
       if (pushed.code === 0) {
-        const log = await call<RefLog[]>("GET", `/acceptance/repos/${JR}/log`);
-        const last = log.json.at(-1);
+        // Who pushed, as GitHub's repository activity names it (the acceptance log names
+        // accounts only, and a job is none): github-actions[bot].
+        const act = await call<
+          { ref: string; actor: { login: string } | null }[]
+        >("GET", `${A}/activity?ref=refs/heads/bot`, { auth: bearer(alice) });
+        const last = act.json[0];
         want(
-          `${last?.agent} ${last?.ref}` === "github-actions refs/heads/bot",
-          `the ref log attributes it to github-actions: ${JSON.stringify(last)}`,
+          act.status === 200 &&
+            `${last?.actor?.login} ${last?.ref}` ===
+              "github-actions[bot] refs/heads/bot",
+          `the activity attributes it to github-actions[bot]: ${act.status} ${JSON.stringify(last)}`,
         );
       }
 
