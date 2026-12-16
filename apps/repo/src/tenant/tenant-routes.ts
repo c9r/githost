@@ -221,6 +221,15 @@ const TENANT_ROUTES: readonly Route[] = [
   {
     aspect: "reach",
     method: "POST",
+    path: "/reach/together",
+    accepts: [service(["repo"], "authorize")],
+    subrequests: 0,
+    summary:
+      "{accounts: [a, b]} to whether one repository here gave each a role (its owner's, an organization's owner's, a team's or a direct grant; never public or base read), and the other Tenants each stands in when homed here (≤200): an Inbox's check of who may message whom across owners.",
+  },
+  {
+    aspect: "reach",
+    method: "POST",
     path: "/reach/roles",
     whileStopped: true,
     accepts: [
@@ -256,7 +265,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [service(["repo"], "teams")],
     subrequests: 0,
     summary:
-      "{slugs ≤10, actorId} to {teams: [{slug, teamId, members ≤50, truncated}]}, read live (notify's team mentions, one call per event); none unless actorId is the org's member. 422 too-many-slugs.",
+      "{slugs ≤10, actorId, after?} to {members ≤100, next}: whom the teams hold between them, read live, a page at a time (notify's team mentions, one call a page); none unless actorId is the org's member. 422 too-many-slugs.",
   },
   {
     aspect: "reach",

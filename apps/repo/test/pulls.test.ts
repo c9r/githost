@@ -1007,6 +1007,27 @@ describe("pulls: threads and merging", () => {
     expect(out.resolved).toBe(T0 + 5);
   });
 
+  it("takes no line comment on a locked pull from someone who can't write here", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      IssuesOps.lockIssue(
+        access,
+        owner,
+        n,
+        { locked: true, reason: "too heated" },
+        T0 + 1,
+      );
+      const line = { path: "a.ts", line: 1, body: "And another thing" };
+      return {
+        reader: thrown(() =>
+          PullsOps.commentOnLine(access, reader, n, line, T0 + 2),
+        ).status,
+        writer: PullsOps.commentOnLine(access, agent, n, line, T0 + 3).body,
+      };
+    });
+    expect(out).toEqual({ reader: 403, writer: "And another thing" });
+  });
+
   it("resolves a thread, outdates its line on a push, and closes the issue part on merge", async () => {
     const out = await withCollab((access) => {
       const { sql } = access.context;
@@ -1664,6 +1685,112 @@ describe("pulls: what a closed, merged or draft pull keeps", () => {
     });
   });
 
+  it("takes a new base only where the pull could have been opened, and the one it has as no change", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const pull = open(access);
+      const n = pull.number;
+      for (const [name, oid] of [
+        ["main", A],
+        ["dev", C],
+        [pull.head.ref, pull.head.oid],
+        ["same", pull.head.oid],
+      ] as const)
+        sql.exec(
+          "INSERT OR REPLACE INTO refs (name, oid) VALUES (?, ?)",
+          "refs/heads/" + name,
+          oid,
+        );
+      const rebase = (number: number, ref: string, title?: string) =>
+        PullsOps.editPull(
+          access,
+          owner,
+          {
+            number,
+            patch: { title, base: { ref, repoId: 1001 } },
+            mentions: [],
+          },
+          T0 + 1,
+        );
+      const refused = (number: number, ref: string) => {
+        const e = thrown(() => rebase(number, ref, "Not kept"));
+        return [e.status, e.message];
+      };
+      const own = refused(n, pull.head.ref);
+      const none = refused(n, "same");
+      const onDev = rebase(n, "dev").base;
+      // A second pull from the same head, into main, can't move onto the first's base.
+      const second = open(access).number;
+      const taken = refused(second, "dev");
+      PullsOps.editPull(
+        access,
+        owner,
+        { number: n, patch: { state: "closed" }, mentions: [] },
+        T0 + 2,
+      );
+      const closed = rebase(n, "dev", "Renamed");
+      return {
+        own,
+        none,
+        onDev,
+        taken,
+        closed: [closed.issue.title, closed.issue.state, closed.base.ref],
+        kept: IssuesSql.selectRow(sql, second)?.title !== "Not kept",
+      };
+    });
+    expect(out).toEqual({
+      own: [422, "head and base are the same branch"],
+      none: [422, "no commits between same and the pull request's head"],
+      onDev: { ref: "dev", oid: C, repoId: 1001 },
+      taken: [422, expect.stringContaining("a pull request already exists")],
+      closed: ["Renamed", "closed", "dev"],
+      kept: true,
+    });
+  });
+
+  it("keeps an author's open proposals into one base apart by topic, and leaves a pull no edit changed untouched", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      sql.exec("INSERT INTO refs (name, oid) VALUES ('refs/heads/main', ?)", A);
+      sql.exec("INSERT INTO refs (name, oid) VALUES ('refs/heads/dev', ?)", C);
+      const propose = (base: string, topic: string) =>
+        PullsOps.openProposal(
+          access,
+          agent,
+          { base, topic, head: B, title: "Proposed", body: "" },
+          T0,
+        );
+      const rebase = (number: number, ref: string, at: number) =>
+        PullsOps.editPull(
+          access,
+          owner,
+          { number, patch: { base: { ref, repoId: 1001 } }, mentions: [] },
+          at,
+        );
+      const first = propose("main", "");
+      const second = propose("dev", "");
+      const other = propose("dev", "other");
+      const refused = thrown(() => rebase(second, "main", T0 + 1));
+      const same = rebase(second, "dev", T0 + 2);
+      const moved = rebase(other, "main", T0 + 3);
+      return {
+        refused: [refused.status, refused.message],
+        first,
+        same: [same.base.ref, same.issue.updatedAt],
+        moved: [moved.base.ref, moved.issue.updatedAt],
+      };
+    });
+    expect(out).toEqual({
+      refused: [
+        422,
+        `#${String(out.first)} is already its author's open proposal into main`,
+      ],
+      first: out.first,
+      same: ["dev", T0],
+      moved: ["main", T0 + 3],
+    });
+  });
+
   it("reopens through the issue route only under MAX_TRACKING open pulls on its head branch", async () => {
     const out = await withCollab((access) => {
       const n = open(access).number;
@@ -1709,22 +1836,11 @@ describe("pulls: what a closed, merged or draft pull keeps", () => {
     };
     const acts = await withCollab((access) => {
       const byAgent = PullsOps.openPull(
-        {
-          ...access,
-          iss: "auth",
-          claims: {
-            kind: "agent",
-            id: AGENT,
-            login: "octo/helper",
-            owner: OWNER,
-            chain: [OWNER],
-            token: null,
-            credential: { kind: "token", id: "t-agent", expiresAt: null },
-            grantVersion: 7,
-            session: null,
-          },
-        },
-        acting(AGENT, "write", OWNER),
+        access,
+        withAct(acting(AGENT, "write", OWNER), {
+          login: "octo/helper",
+          credential,
+        }),
         {
           create: {
             title: "Wrap the header",

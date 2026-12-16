@@ -260,6 +260,7 @@ export type {
   XrefSendMessage as SendMessage,
 };
 export {
+  prose,
   MAX_CROSS_REFS,
   MAX_OWN_REFS,
   crossRefsOf,

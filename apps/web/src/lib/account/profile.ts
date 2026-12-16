@@ -264,6 +264,22 @@ const liveTokens = (
     .map((t) => ({ id: t.tokenId, name: t.name, expiresAt: t.expiresAt }));
 
 /**
+ * When an agent's last token ended, when that leaves it paused: its tokens that weren't revoked have
+ * all ended, and no session on githost is open for it. Null otherwise.
+ */
+export const pausedSince = (
+  tokens: readonly Pick<Credential.View, "expiresAt" | "revokedAt">[],
+  inSession: boolean,
+  now: number,
+): number | null => {
+  const kept = tokens.filter((t) => t.revokedAt === null);
+  const ends = kept.flatMap((t) => (t.expiresAt === null ? [] : [t.expiresAt]));
+  if (inSession || ends.length === 0 || ends.length < kept.length) return null;
+  const last = Math.max(...ends);
+  return last <= now ? last : null;
+};
+
+/**
  * An account's live tokens, for its profile's Credentials card, where auth lists them to the
  * viewer (the account itself, an administrator); null otherwise. One call.
  */
@@ -348,6 +364,8 @@ export interface AgentProfile {
   readonly runners: readonly Runner[];
   /** Its live tokens, where the viewer may manage them; null otherwise. */
   readonly tokens: readonly ShownCredential[] | null;
+  /** When its last token ended, if it's paused for that (on the overview, to who sees its tokens). */
+  readonly pausedSince: number | null;
   /**
    * The agents it made, for its Revoke confirm (asked for with `revoking`): the first few names and
    * how many; null where its owner doesn't list them to the viewer, or nobody asked.
@@ -687,6 +705,10 @@ export async function agentProfile(
           },
     runners,
     tokens: tokens === null ? null : liveTokens(tokens, Date.now()),
+    pausedSince:
+      tokens === null || account.revokedAt !== null
+        ? null
+        : pausedSince(tokens.tokens, current !== undefined, Date.now()),
     made:
       made === null
         ? null
@@ -751,6 +773,8 @@ export type AgentAct =
       readonly message: string | null;
     }
   | { readonly kind: "stop" }
+  /** Its tokens that ended, or end last, go on until then: its owner, signed in. */
+  | { readonly kind: "carry"; readonly until: number }
   | { readonly kind: "wake" }
   | { readonly kind: "revoke" };
 
@@ -799,6 +823,11 @@ export async function agentAct(
       );
       return { resumed: false, session: started.id };
     }
+    case "carry":
+      await onAccount(s, "auth carry on", (a) =>
+        CredentialClient.carryOn(a, ref, { expiresAt: act.until }),
+      );
+      return none;
     case "goal":
       await onAccount(s, "auth session goal", (a) =>
         SessionClient.setSessionGoal(a, ref, {
