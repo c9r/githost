@@ -360,11 +360,11 @@ describe("POST /repos", () => {
       before: null,
       after: { state: "live", visibility: "public", ownerId: PERSON },
     });
-    expect(told).toContainEqual(
-      expect.objectContaining({
-        type: "repo/made",
-        cause: expect.objectContaining({ act: first?.entry.act }),
-      }),
+    const made = told.find(
+      (e) => Reflect.get(Object(e), "type") === "repo/made",
+    );
+    expect(Reflect.get(Object(Reflect.get(Object(made), "cause")), "act")).toBe(
+      first?.entry.act,
     );
     const theirs = await create(
       claim,
