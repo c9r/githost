@@ -121,9 +121,9 @@ view says why:
 - **"the decision changed since it was shown: show it again"**: someone (or your own earlier tap)
   changed the decision file after the view drew it. Ask the app to show the decision again, and
   decide from what it says now.
-- **"that view was drawn for another connection: show the decision again"**: the view came from
-  a different connection than the one asking now, for example after you connected the app again.
-  Ask it to show the decision again.
+- **"that view wasn't drawn for this connection in the last 15 minutes: show the decision again"**:
+  the view is too old, or came from a different connection than the one asking now, for example after
+  you connected the app again. Ask it to show the decision again.
 
 A decision that doesn't ask you shows its options as a list, with "This one isn't for you to
 decide." If it asks you but you can only read the repository, it says so: ask an admin for write
