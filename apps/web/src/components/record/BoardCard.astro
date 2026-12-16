@@ -24,6 +24,7 @@ import { markOf, rankNumber, titleOf } from "../../lib/board-order";
 import { blobPath } from "../../lib/format";
 import { issueFilePath, shortRef, type Card } from "../../lib/record";
 import type { CardField, NowFirst } from "../../lib/board-page";
+import TitleText from "../TitleText.astro";
 
 interface Props {
   repo: string;
@@ -84,7 +85,7 @@ const facts = due !== null || progress !== null || labels.length > 0 || people.l
       {parent !== null && <span class="board-parent muted">Part of {parent.title ?? <><code>{parent.path}</code> (not found)</>}</span>}
     </p>
   )}
-  <a class="board-card-t" href={issueFilePath(repo, card.path)} aria-describedby={steer !== undefined ? "board-drag-hint" : undefined}>{card.title}</a>
+  <a class="board-card-t" href={issueFilePath(repo, card.path)} aria-describedby={steer !== undefined ? "board-drag-hint" : undefined}><TitleText text={card.title} /></a>
   {mine && <span class="sr-only">(assigned to you)</span>}
   {from !== "" && <p class="board-card-m small muted"><span>{from.split("/").at(-1)}</span></p>}
   {card.diverged && (

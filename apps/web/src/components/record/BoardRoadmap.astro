@@ -20,6 +20,7 @@ import { closedOf, inOrder, markOf, titleOf } from "../../lib/board-order";
 import { issueFilePath, type Board, type Card } from "../../lib/record";
 import type { Group, RoadmapOrder } from "../../lib/board-page";
 import { dayLabel, dayOf, firstOf, isDate, isoOf, lengthLabel, monthKey, monthLines, monthSpan, rangeLabel, rulerOf, spanOf, stepped, windowOf, yearOf, type Span, type Zoom } from "../../lib/roadmap";
+import TitleText from "../TitleText.astro";
 
 interface Props {
   repo: string;
@@ -269,7 +270,7 @@ const unscheduled = allItems.filter((x) => x.span === null);
                     <li class="rm-row" data-path={k.path}>
                       <span class="rm-t">
                         <span class:list={["rm-dot", { "rm-dot-done": !it.open }]} aria-hidden="true">{!it.open && <Icon name="check" />}</span>
-                        <a href={issueFilePath(repo, k.path)} class="rm-title" title={k.title}>{k.title}</a>
+                        <a href={issueFilePath(repo, k.path)} class="rm-title" title={k.title}><TitleText text={k.title} /></a>
                       </span>
                       <span class="rm-track">
                         {c.off !== null ? (
@@ -280,7 +281,7 @@ const unscheduled = allItems.filter((x) => x.span === null);
                           <button type="button" popovertarget={pop(it)} style={`--s:${c.s};--n:${c.n};anchor-name:--rmb-${it.i}`}
                             class:list={["rm-bar", `rm-${sp.kind}`, { "rm-done": !it.open, "rm-late": it.late !== null || k.past_due, "rm-fade-in": sp.fadeIn && !c.cutStart, "rm-fade-out": sp.fadeOut && !c.cutEnd, "rm-cut-s": c.cutStart, "rm-cut-e": c.cutEnd, "rm-outside": !inside, "rm-landed": steer?.focus === k.path }]}
                             aria-label={words(it)} data-bar data-path={k.path} data-start={k.start ?? ""} data-due={k.due ?? ""} data-s={sp.s - w.start} data-e={sp.e - w.start} data-title={k.title} data-edit={steer !== undefined && k.movable ? "" : undefined}>
-                            {inside && <span class="rm-bar-t">{k.title}{lay.wordsIn && lateWord(it) !== null && <span class="rm-late-w"> · {lateWord(it)}</span>}</span>}
+                            {inside && <span class="rm-bar-t"><TitleText text={k.title} />{lay.wordsIn && lateWord(it) !== null && <span class="rm-late-w"> · {lateWord(it)}</span>}</span>}
                             {lay.whoIn && c.off === null && who(k).length > 0 && <span class="rm-who">{who(k).slice(0, 2).map((a) => <IdentityMark {...markOf(a, k.assignee_accounts?.[a])} size={16} />)}</span>}
                             {(it.late !== null || k.past_due) && <span class="rm-cap" aria-hidden="true"></span>}
                             <span class="rm-handle rm-handle-s" aria-hidden="true"></span><span class="rm-handle rm-handle-e" aria-hidden="true"></span>
@@ -293,7 +294,7 @@ const unscheduled = allItems.filter((x) => x.span === null);
                         )}
                         {c.off === null && !inside && (
                           <span class:list={["rm-outlabel", { "rm-outlabel-before": !after }]} style={after ? `--s:${c.s + c.n}` : `--e:${c.s}`} aria-hidden="true">
-                            <span>{k.title}{lateWord(it) !== null && <span class="rm-late-w"> · {lateWord(it)}</span>}</span>{who(k).length > 0 && <span class="rm-who">{who(k).slice(0, 2).map((a) => <IdentityMark {...markOf(a, k.assignee_accounts?.[a])} size={16} />)}</span>}
+                            <span><TitleText text={k.title} />{lateWord(it) !== null && <span class="rm-late-w"> · {lateWord(it)}</span>}</span>{who(k).length > 0 && <span class="rm-who">{who(k).slice(0, 2).map((a) => <IdentityMark {...markOf(a, k.assignee_accounts?.[a])} size={16} />)}</span>}
                           </span>
                         )}
                       </span>
@@ -346,7 +347,7 @@ const unscheduled = allItems.filter((x) => x.span === null);
             const a = Math.max(sp.s, m.first), b = Math.min(sp.e, m.last), len = m.last - m.first + 1;
             return (
               <li class:list={["rm-a-item", { "rm-done": !it.open }]}>
-                <a href={issueFilePath(repo, k.path)} class="rm-title">{k.title}</a>
+                <a href={issueFilePath(repo, k.path)} class="rm-title"><TitleText text={k.title} /></a>
                 <span class="rm-a-d small muted">
                   {sp.kind === "both" ? rangeLabel(sp.s, sp.e, thisYear) : sp.kind === "due" ? `Due ${dayLabel(sp.e, thisYear)}` : `Since ${dayLabel(sp.s, thisYear)}`}
                   {(it.late !== null || k.past_due) && <span class="rm-a-late"> · {lateWord(it)}</span>}{!it.open && " · done"}
@@ -378,7 +379,7 @@ const unscheduled = allItems.filter((x) => x.span === null);
         <form method="post" action={steer?.action} class="rm-pop-in" data-dates={k.path}>
           <input type="hidden" name="op" value="dates" />
           <input type="hidden" name="path" value={k.path} />
-          <p class="rm-pop-h"><a href={issueFilePath(repo, k.path)}>{k.title}</a></p>
+          <p class="rm-pop-h"><a href={issueFilePath(repo, k.path)}><TitleText text={k.title} /></a></p>
           <div class="rm-pop-f">
             <label>Start<input type="date" name="start" value={fill.start} disabled={!can} /></label>
             <label>Due<input type="date" name="due" value={fill.due} disabled={!can} /></label>

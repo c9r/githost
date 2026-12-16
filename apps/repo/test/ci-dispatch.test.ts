@@ -666,6 +666,34 @@ describe("ci/dispatch", () => {
     expect(w.sent).toHaveLength(1);
   });
 
+  it("counts a job's run as set going when it was pushed, however long it waited", async () => {
+    const w = await world();
+    await pushed(w, "refs/heads/main", ZERO, A);
+    const after = Date.now();
+    await step(w);
+    const dispatchId = w.sent[0]?.dispatchId;
+    if (dispatchId === undefined) throw new Error("nothing sent");
+    const live = await withAccess(w, (access) => {
+      const { registered } = CiDispatchOps.registerRun(
+        access,
+        { dispatchId },
+        {
+          workflowPath: ".github/workflows/ci.yml",
+          workflowName: "CI",
+          jobs: [{ key: "build", name: "build", needs: [], perms: null }],
+        },
+        false,
+        after + 60 * 60_000,
+      );
+      const job = registered.jobs[0]?.jobId;
+      if (job === undefined) throw new Error("no job");
+      const { sql } = access.context;
+      return CiRunsSql.jobLive(sql, registered.runId, job, 1);
+    });
+    expect(live).toBeDefined();
+    expect(live?.setGoingAt).toBeLessThanOrEqual(after);
+  });
+
   it("sends at most a batch a step, and arms the next step at once for the rest", async () => {
     const w = await world();
     for (let i = 0; i < CiDispatchOps.DISPATCH_BATCH + 2; i++)
