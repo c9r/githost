@@ -5,7 +5,7 @@ import type { ReadableStream as CfReadableStream } from "@cloudflare/workers-typ
 import { describe, expect, it, onTestFinished } from "vitest";
 import type { FlightPlan } from "@githost/engine/contract";
 import { FOLLOW_OPENS, PART_LOOKS, PARTS_MAX } from "@githost/engine/flights";
-import { followPack } from "../src/git/follow.ts";
+import { followAnswer, followPack } from "../src/git/follow.ts";
 
 const encoder = new TextEncoder();
 
@@ -310,5 +310,73 @@ describe("followPack", () => {
       );
     expect(await follow(trailer)).toEqual(pack);
     await expect(follow("1".repeat(40))).rejects.toThrow(/trailer/);
+  });
+});
+
+describe("followAnswer", () => {
+  const framing = {
+    progress: (text: string) => encoder.encode(`P:${text}`),
+    pack: encoder.encode("PACK:"),
+  };
+
+  it("says the engine's count while it writes nothing, closes it, then the pack line and the pack", async () => {
+    const f = await stored(34);
+    const out = await read(
+      followAnswer(
+        {
+          bucket: env.packs,
+          repo: f.repo,
+          plan: f.plan,
+          sleep: soon,
+          open: async () =>
+            events([
+              { progress: { counted: 120, written: 0 } },
+              { progress: { counted: 120, written: 0 } },
+              { progress: { written: 0 } },
+              { progress: { counted: 4000, written: 0 } },
+              { stored: 0 },
+              // Past the first byte, a count is the pack's business no more.
+              { progress: { counted: 5000, written: 30 } },
+              { stored: 1 },
+              { stored: 2 },
+              { done: true, total: 34, trailer: f.trailer, parts: f.parts },
+            ]),
+        },
+        framing,
+      ),
+    );
+    const text = new TextDecoder("latin1").decode(out);
+    const head = text.slice(0, text.indexOf("PACK:") + "PACK:".length);
+    expect(head).toBe(
+      "P:Counting objects: 120\r" +
+        "P:Counting objects: 4000\r" +
+        "P:Counting objects: 4000, done.\n" +
+        "PACK:",
+    );
+    expect(out.slice(head.length)).toEqual(f.pack);
+  });
+
+  it("gives the pack line alone when the engine counted nothing it said", async () => {
+    const f = await stored(34);
+    const out = await read(
+      followAnswer(
+        {
+          bucket: env.packs,
+          repo: f.repo,
+          plan: f.plan,
+          sleep: soon,
+          open: async () =>
+            events([
+              { stored: 0 },
+              { stored: 1 },
+              { stored: 2 },
+              { done: true, total: 34, trailer: f.trailer, parts: f.parts },
+            ]),
+        },
+        framing,
+      ),
+    );
+    expect(new TextDecoder("latin1").decode(out.slice(0, 5))).toBe("PACK:");
+    expect(out.slice(5)).toEqual(f.pack);
   });
 });
