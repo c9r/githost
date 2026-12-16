@@ -671,7 +671,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "{role: member|admin} (owners): the membership, `pending` while it's an invitation to accept, `active` for a role changed: org-v3 putMembership (≤2: the org and the user or agent in one directory batch, the Tenant's PUT /reach/members/:id).",
+      "{role: member|admin} (owners): the membership, `pending` while it's an invitation to accept, `active` for a role changed or an agent of the org's or the caller's, which joins at once as a member: org-v3 putMembership (≤2: the org and the user or agent in one directory batch, the Tenant's PUT /reach/members/:id).",
   },
   {
     aspect: "rest",
@@ -3393,7 +3393,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "Save a key, or change the one of that name: {value, or encrypted_value and key_id sealed to actions/secrets/public-key as gh seals one; where: {hosts, headers, calls?} (a new key's, or another); about?}. Secrets:write, from a person signed in or on a token they made signed in, never an agent's. 201 Keys.View when new, else 200; 422 for a value that doesn't open, and a new host or header takes the value again: directory repoByName (1), the Repo (1).",
+      "Save a key, or change the one of that name: {value, or encrypted_value and key_id sealed to actions/secrets/public-key as gh seals one; where: {hosts, headers, calls (null for any)} (a new key's, or another); about?}. Secrets:write, from a person signed in or on a token they made signed in, never an agent's. 201 Keys.View when new, else 200; 422 for a value that doesn't open, and a new host or header takes the value again: directory repoByName (1), the Repo (1).",
   },
   {
     aspect: "rest",
@@ -3403,6 +3403,42 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "Remove a key, and every agent's use of it (secrets:write). 204: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:owner/:repo/keys/asks",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "An agent with a role in the repository asks for a key it lacks: {name, where: {hosts, headers, calls?}, why}. 201 Keys.Ask; asked again, it replaces its last for that name. 409 has-it, 422 asks-full (20 waiting): directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:owner/:repo/keys/asks",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "What agents have asked for (secrets:write): {asks: [{id, agentId, ownerId, name, place, why, askedAt}]}: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/repos/:owner/:repo/keys/asks/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Give an agent the key it asked for (secrets:write, a person who chose to): {value (or encrypted_value and key_id), where, until?} saves it at the where you send (never the ask's alone) and gives it in one write; with none, the key of that name saved already is given. Keys.View: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/repos/:owner/:repo/keys/asks/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Decline an ask (secrets:write). 204: directory repoByName (1), the Repo (1).",
   },
   {
     aspect: "rest",
@@ -3886,6 +3922,69 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 3,
     summary:
       "Remove: auth revokes the credential (1), an org's id from the directory (1), then the RunnerQueue is revoked (1), so it takes nothing more. 204.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/user/statuses",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{text, issue?, assuming?}: an agent says what it's on. The issue's repository as the agent reads it (1, only with an issue), its home Tenant's POST /statuses (1), then the repository's copy (1, only with an issue). 201, with `readers` saying who can read it. 403 for a person, 422 for a repository it can't read.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:agent/statuses",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "What an agent said it was on, newest first, Link-paged by `before`: the login (1), its home Tenant's GET /statuses (1), the names (1). The Tenant decides who reads: the agent, its chain, its owner or its organization's owners; others 404.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:login/statuses/agents",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "What the agents under an account said, newest first, Link-paged by `before`: an agent's, those it made; a person's or an organization's, every agent it owns. The login (1), the home Tenant's GET /statuses (1), the names (1).",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:login/statuses/latest",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "The same agents, whoever spoke last first, each with the newest thing it said or null, Link-paged by `after`: the login (1), the home Tenant's GET /statuses/latest (1), the names (1).",
+  },
+  {
+    aspect: "principals",
+    method: "DELETE",
+    path: "/api/v3/users/:agent/statuses/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Remove what an agent said: its words go, at its home and in the repository it named, and who removed it and when stay. The login (1), the home Tenant's DELETE /statuses/:id (1). The agent itself, its owner or its organization's owners. 204.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/agent-statuses",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "What agents said about issues here, newest first, Link-paged by `before`: ?issue= (a number, or an issue file's path), ?newest=true (each agent's newest), or all. The repository (1), its GET /statuses (issues:read) (1), the names (1).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/agent-statuses/:agent/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Remove one as someone who may delete comments here (triage), or as the agent: the repository (1), the agent (1), the repository's DELETE /statuses/:homeId/:statusId (1). 204.",
   },
   {
     aspect: "principals",

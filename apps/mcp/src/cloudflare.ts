@@ -69,6 +69,7 @@ interface McpBindings {
   readonly AuthService: DomainStreamStub;
   readonly AccountDomain: { getByName(name: string): DomainStub };
   readonly RepoDomain: { getByName(name: string): DomainStub };
+  readonly TenantDomain: { getByName(name: string): DomainStub };
   readonly InboxDomain: InboxAccess["InboxDomain"];
   /** repo's service: the merged reads and the code surface (whose answers stream). */
   readonly RepoService: DomainStreamStub;

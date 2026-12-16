@@ -70,6 +70,24 @@ function boundOf(method: string, path: string): number {
   return route.subrequests;
 }
 
+/** A status as REST answers it (fakes.ts's Tenant keeps it). */
+const SAID = {
+  id: 4,
+  at: "2026-12-03T00:00:00.000Z",
+  agent: "mona/scout",
+  session: null,
+  text: "Moving the carriers",
+  issue: { repository_id: 501, repo: "acceptance/pin", number: 7 },
+  assuming: ["One server runs it; I haven't checked."],
+  answered: [
+    {
+      n: 1,
+      at: "2026-12-03T00:00:00.000Z",
+      decision: "decisions/one-server.md",
+    },
+  ],
+};
+
 /** A runner's credential, which runnerWorld's Account verifies as runner rn-1 of account 9. */
 const RUNNER_CREDENTIAL = Credential.mint("n", 9);
 
@@ -199,7 +217,7 @@ const pullsRoute = (path: string): boolean =>
 
 /** A write of the accounts and repositories area: its key is `METHOD path`. */
 const accountRoute = (key: string): boolean =>
-  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|(PATCH|DELETE) \/api\/v3\/repos\/:owner\/:repo|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/(activity|events)|\w+ \/api\/v3\/repos\/:owner\/:repo\/(forks|merge-upstream)|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/(restore|removed))?|DELETE \/api\/v3\/repos\/:owner\/:repo\/git\/refs\/\*ref|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/push-hooks|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/files|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|compare\/\*basehead|blame\/\*path|tarball\/\*ref|zipball\/\*ref|contents\/\*path|readme|readme\/\*dir|git\/trees\/:sha|git\/blobs\/:sha|tags|git\/refs|git\/(refs|matching-refs|ref)\/\*ref|git\/(tags|commits)\/:sha)|POST \/api\/v3\/repos\/:owner\/:repo\/git\/\w+|PATCH \/api\/v3\/repos\/:owner\/:repo\/git\/refs\/\*ref|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/contents\/\*path|POST \/api\/repos\/:owner\/:repo\/(projects|conversations))$/.test(
+  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|(PATCH|DELETE) \/api\/v3\/repos\/:owner\/:repo|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/(activity|events)|\w+ \/api\/v3\/repos\/:owner\/:repo\/(forks|merge-upstream)|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/(restore|removed|removals|removals\/:id|removals\/:id\/confirm))?|DELETE \/api\/v3\/repos\/:owner\/:repo\/git\/refs\/\*ref|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/push-hooks|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/files|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|compare\/\*basehead|blame\/\*path|tarball\/\*ref|zipball\/\*ref|contents\/\*path|readme|readme\/\*dir|git\/trees\/:sha|git\/blobs\/:sha|tags|git\/refs|git\/(refs|matching-refs|ref)\/\*ref|git\/(tags|commits)\/:sha)|POST \/api\/v3\/repos\/:owner\/:repo\/git\/\w+|PATCH \/api\/v3\/repos\/:owner\/:repo\/git\/refs\/\*ref|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/contents\/\*path|POST \/api\/repos\/:owner\/:repo\/(projects|conversations))$/.test(
     key,
   );
 
@@ -1573,6 +1591,13 @@ const ORG_V3: readonly (readonly [string, string, string, unknown, number])[] =
       OrgV3.BOUNDS.postTeam,
     ],
     [
+      "DELETE",
+      "/api/v3/orgs/:org/teams/:team_slug",
+      "/api/v3/orgs/acceptance/teams/core",
+      undefined,
+      OrgV3.BOUNDS.deleteTeam,
+    ],
+    [
       "PUT",
       "/api/v3/orgs/:org/teams/:team_slug/memberships/:username",
       "/api/v3/orgs/acceptance/teams/core/memberships/mona",
@@ -1901,6 +1926,31 @@ const CASES: readonly Case[] = [
           ...(body === undefined ? {} : { body }),
         },
       );
+      return w;
+    },
+  })),
+  ...(
+    [
+      [
+        "POST",
+        "",
+        { name: "SITE_TOKEN", where: { hosts: ["api.example.com"] }, why: "" },
+      ],
+      ["GET", "", undefined],
+      ["PUT", "/1", { value: "made-up" }],
+      ["DELETE", "/1", undefined],
+    ] as const
+  ).map(([method, below, body]): Case => ({
+    method,
+    route: "/api/repos/:owner/:repo/keys/asks" + (below === "" ? "" : "/:id"),
+    name: "an ask for a key: " + method + below,
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, method, "/api/repos/acceptance/pin/keys/asks" + below, {
+        auth: "Bearer " + w.accounts.person.token,
+        ...(body === undefined ? {} : { body }),
+      });
       return w;
     },
   })),
@@ -3246,6 +3296,130 @@ const CASES: readonly Case[] = [
       return w;
     },
   })),
+  // What agents say they're on (statuses-ops.ts).
+  {
+    method: "POST",
+    route: "/api/v3/user/statuses",
+    name: "an agent says what it's on",
+    // One under: the caller's worst (a cached seal that no longer opens) isn't this cold one.
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(w, "POST", "/api/v3/user/statuses", {
+        auth: "Bearer " + w.accounts.agent.token,
+        body: {
+          text: "Moving the carriers",
+          issue: "acceptance/pin#7",
+          assuming: ["One server runs it; I haven't checked."],
+        },
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      expect(r.body).toEqual({
+        ...SAID,
+        readers: "Anyone can read it, because acceptance/pin is public.",
+      });
+      expect(
+        w.sent.find((s) => s.to === "tenant" && s.path === "/statuses")?.body,
+      ).toEqual({
+        text: "Moving the carriers",
+        issue: { repoId: 501, repo: "acceptance/pin", number: 7 },
+        assuming: ["One server runs it; I haven't checked."],
+      });
+      return w;
+    },
+  },
+  ...(
+    [
+      ["/api/v3/users/:agent/statuses", "/api/v3/users/mona/scout/statuses"],
+      [
+        "/api/v3/users/:login/statuses/agents",
+        "/api/v3/users/mona/statuses/agents",
+      ],
+      [
+        "/api/v3/users/:login/statuses/latest",
+        "/api/v3/users/mona/statuses/latest",
+      ],
+    ] as const
+  ).map(([route, path]): Case => ({
+    method: "GET",
+    route,
+    name: "what agents said they were on",
+    // One under, as above.
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(w, "GET", path, {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body).toEqual(
+        path.endsWith("latest")
+          ? [{ agent: "mona/scout", status: SAID, earlier: null }]
+          : [SAID],
+      );
+      return w;
+    },
+  })),
+  {
+    method: "GET",
+    route: "/api/v3/repos/:owner/:repo/agent-statuses",
+    name: "what agents said about an issue, one of them removed",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(w, "GET", PIN_ + "/agent-statuses?issue=7", {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body).toEqual([
+        {
+          id: 4,
+          at: "2026-12-03T00:00:00.000Z",
+          agent: "mona/scout",
+          text: "",
+          issue: { number: 7 },
+          assuming: [],
+          answered: [],
+          removed: { by: "mona", at: "2026-12-04T00:00:00.000Z" },
+        },
+      ]);
+      expect(r.headers.get("link")).toContain("before=4");
+      expect(w.sent.some((s) => s.path === "/statuses?number=7&limit=30")).toBe(
+        true,
+      );
+      return w;
+    },
+  },
+  ...(
+    [
+      [
+        "/api/v3/users/:agent/statuses/:id",
+        "/api/v3/users/mona/scout/statuses/4",
+        "/statuses/4",
+      ],
+      [
+        "/api/v3/repos/:owner/:repo/agent-statuses/:agent/:id",
+        PIN_ + "/agent-statuses/mona%2Fscout/4",
+        "/statuses/101/4",
+      ],
+    ] as const
+  ).map(([route, path, sent]): Case => ({
+    method: "DELETE",
+    route,
+    name: "a status removed",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(w, "DELETE", path, {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(204);
+      expect(
+        w.sent.filter((s) => s.method === "DELETE").map((s) => s.path),
+      ).toEqual([sent]);
+      return w;
+    },
+  })),
   {
     method: "POST",
     route: "/api/v3/user/sessions/:session_id/usage",
@@ -3559,6 +3733,8 @@ describe("each route's subrequest bound", () => {
         3 + RecordRest.BOUNDS.changeColumns,
       "/api/repos/:owner/:repo/keys/:name": 3 + 2,
       "/api/repos/:owner/:repo/keys/:name/uses": 3 + 2,
+      "/api/repos/:owner/:repo/keys/asks": 3 + 2,
+      "/api/repos/:owner/:repo/keys/asks/:id": 3 + 2,
       "/api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
     });
     const P = "/api/v3/repos/:owner/:repo";
@@ -4000,6 +4176,10 @@ describe("each route's subrequest bound", () => {
       "PUT /api/repos/:owner/:repo/keys/:name": 3 + 2,
       "DELETE /api/repos/:owner/:repo/keys/:name": 3 + 2,
       "GET /api/repos/:owner/:repo/keys/:name/uses": 3 + 2,
+      "POST /api/repos/:owner/:repo/keys/asks": 3 + 2,
+      "GET /api/repos/:owner/:repo/keys/asks": 3 + 2,
+      "PUT /api/repos/:owner/:repo/keys/asks/:id": 3 + 2,
+      "DELETE /api/repos/:owner/:repo/keys/asks/:id": 3 + 2,
       "PUT /api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
       "DELETE /api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
       "POST /api/repos/:owner/:repo/conversations":

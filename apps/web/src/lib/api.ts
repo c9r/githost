@@ -642,6 +642,8 @@ export interface ReviewPage {
   cursor: string | null;
 }
 export interface Principal {
+  /** An agent's account, where its row came with it. */
+  accountId?: number;
   name: string;
   kind: Kind;
   /** When it joined; null when that isn't known (another owner's agent): the row leaves it out. */
@@ -794,6 +796,8 @@ export interface CiRun {
   run_started_at: string;
   check_suite_id: number;
   cancel_requested: boolean;
+  /** Ours: why nobody can re-run it, its workflow off or the run past 30 days; null when it can be. */
+  rerun_closed: string | null;
   /** Ours: who approved this run from a fork (it waited: conclusion action_required), and when. */
   approved_by?: { login: string } | null;
   approved_at?: string | null;

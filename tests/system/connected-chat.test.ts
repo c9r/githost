@@ -365,7 +365,7 @@ void describe("a connected chat on serve:system", () => {
     // Astro marks the tag for the page's own styles.
     const through = /through <strong[^>]*>([^<]*)<\/strong>/.exec(page);
     strictEqual(through?.[1], label, "the page");
-    // Ines is told of her own answer, since an app gave it; the agent who asked, as ever.
+    // Ines is told of her own answer, since an app gave it; the agent who asked hears the answer.
     const hers = await until(
       "ines's notice",
       () => told(person.token),
@@ -377,7 +377,7 @@ void describe("a connected chat on serve:system", () => {
       () => told(agent),
       (s) => s.includes("through " + label),
     );
-    match(askers, /You asked · decided/);
+    match(askers, /An answer for you · answered: hold, through /);
   });
 
   void it("is taken back on the page: the question is open, the file keeps what happened, and the asker is told", async () => {
@@ -401,7 +401,8 @@ void describe("a connected chat on serve:system", () => {
     await until(
       "the asker's second notice",
       () => told(agent),
-      (s) => s.includes("You asked · new feedback"),
+      // Unread, the answer and its taking back cancel out, so what's new is the line in Feedback.
+      (s) => s.includes("An answer for you · new feedback"),
     );
   });
 });

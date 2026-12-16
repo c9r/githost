@@ -82,8 +82,14 @@ export function limitsPhrase(p: Plan): string {
     : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)!}`;
 }
 
+/** Whether a plan's price says it costs nothing: auth's "Free", or an operator's own zero ("$0",
+ *  "€0.00", "0"). githost.ai's says "$0". */
+export const costsNothing = (price: string | null): boolean =>
+  price !== null &&
+  /^(free|\D{0,3}\s?0+([.,]0+)?(\s?\D{0,3})?)$/i.test(price.trim());
+
 /** The one plan, when an instance has exactly one and it costs nothing. */
 export const onlyFree = (plans: readonly Plan[] | null): Plan | undefined =>
-  plans !== null && plans.length === 1 && plans[0]!.price === "Free"
+  plans !== null && plans.length === 1 && costsNothing(plans[0]!.price)
     ? plans[0]
     : undefined;

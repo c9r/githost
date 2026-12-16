@@ -1772,6 +1772,237 @@ describe("what's refused", () => {
   });
 });
 
+describe("an agent asks for a key it lacks", () => {
+  const asAgentOf = (agent: Agent): Principal => ({
+    ...person(agent.id),
+    kind: "agent",
+    owner: agent.ownerId,
+    chain: agent.chain,
+    grantVersion: versions.get(agent.id) ?? 0,
+  });
+  const ASK = {
+    name: "MAPS_TOKEN",
+    where: WHERE,
+    why: "To put the maps site live",
+  };
+  const asksOf = async (repoId: number, who = person(OWNER)) =>
+    (
+      await ok(
+        asPerson<Keys.AsksAnswer>(repoId, "GET", "/keys/asks", undefined, who),
+      )
+    ).asks;
+
+  it("a person answers with the key: saved, and the agent given it, in one write; the ask goes", async () => {
+    const repoId = await makeRepo();
+    const agent = await makeAgent(repoId);
+    const asked = await asPerson<Keys.Ask>(
+      repoId,
+      "POST",
+      "/keys/asks",
+      ASK,
+      asAgentOf(agent),
+    );
+    expect(asked.status).toBe(201);
+    expect(asked.body).toMatchObject({
+      agentId: agent.id,
+      ownerId: agent.ownerId,
+      name: "MAPS_TOKEN",
+      why: ASK.why,
+    });
+    // Asked again, the last is replaced.
+    await ok(
+      asPerson(
+        repoId,
+        "POST",
+        "/keys/asks",
+        { ...ASK, why: "Again" },
+        asAgentOf(agent),
+      ),
+    );
+    expect((await asksOf(repoId)).map((a) => a.why)).toEqual(["Again"]);
+    // A person saves one; nobody outside reads them.
+    expect(
+      (await asPerson<{ type: string }>(repoId, "POST", "/keys/asks", ASK))
+        .status,
+    ).toBe(403);
+    expect(
+      (await asPerson(repoId, "GET", "/keys/asks", undefined, person(WRITER)))
+        .status,
+    ).toBe(404);
+    const path = "/keys/asks/" + String(asked.body.id);
+    // A token its person didn't make signed in can't answer: answering gives a key.
+    expect(
+      (
+        await asPerson<{ type: string }>(
+          repoId,
+          "PUT",
+          path,
+          { value: VALUE },
+          person(OWNER, { kind: "token", id: "t1", expiresAt: null }),
+        )
+      ).body.type,
+    ).toBe("sign-in-needed");
+    // Where it goes is the person's to say: the ask's place is only the agent's suggestion.
+    expect(
+      (
+        await asPerson<{ message: string }>(repoId, "PUT", path, {
+          value: VALUE,
+        })
+      ).status,
+    ).toBe(422);
+    const key = await ok(
+      asPerson<Keys.View>(repoId, "PUT", path, { value: VALUE, where: WHERE }),
+    );
+    expect(key).toMatchObject({
+      name: "MAPS_TOKEN",
+      about: "Again",
+      where: WHERE,
+      users: [{ agentId: agent.id, givenBy: OWNER }],
+    });
+    expect(await asksOf(repoId)).toEqual([]);
+    expect(await use(key, agent)).toMatchObject({ may: true });
+    // Answered already: gone.
+    expect(
+      (await asPerson(repoId, "PUT", path, { value: VALUE, where: WHERE }))
+        .status,
+    ).toBe(404);
+    // It has it now.
+    expect(
+      (
+        await asPerson<{ type: string }>(
+          repoId,
+          "POST",
+          "/keys/asks",
+          ASK,
+          asAgentOf(agent),
+        )
+      ).body.type,
+    ).toBe("has-it");
+  });
+
+  it("says what githost knows of the name, comparing whole hosts; and one agent can't crowd out the rest", async () => {
+    const repoId = await makeRepo();
+    const agent = await makeAgent(repoId);
+    const other = await makeAgent(repoId);
+    const cf = (hosts: string[]) => ({
+      name: "CLOUDFLARE_API_TOKEN",
+      where: { ...WHERE, hosts },
+      why: "To deploy",
+    });
+    await ok(
+      asPerson(
+        repoId,
+        "POST",
+        "/keys/asks",
+        cf(["api.cloudflare.com.example.net"]),
+        asAgentOf(agent),
+      ),
+    );
+    await ok(
+      asPerson(
+        repoId,
+        "POST",
+        "/keys/asks",
+        cf(["api.cloudflare.com"]),
+        asAgentOf(other),
+      ),
+    );
+    await ok(asPerson(repoId, "POST", "/keys/asks", ASK, asAgentOf(other)));
+    const [lured, plain, unknown] = await asksOf(repoId);
+    expect(lured).toMatchObject({
+      usual: { service: "Cloudflare", hosts: ["api.cloudflare.com"] },
+      usualHosts: false,
+    });
+    expect(plain).toMatchObject({ usualHosts: true });
+    expect(unknown).toMatchObject({ usual: null, usualHosts: false });
+    // Three open asks an agent; asking again for one of them still replaces it.
+    for (const name of ["ONE_TOKEN", "TWO_TOKEN"])
+      await ok(
+        asPerson(
+          repoId,
+          "POST",
+          "/keys/asks",
+          { ...ASK, name },
+          asAgentOf(agent),
+        ),
+      );
+    expect(
+      (
+        await asPerson<{ type: string }>(
+          repoId,
+          "POST",
+          "/keys/asks",
+          { ...ASK, name: "FOUR_TOKEN" },
+          asAgentOf(agent),
+        )
+      ).body.type,
+    ).toBe("asks-full");
+    expect(
+      (
+        await asPerson(
+          repoId,
+          "POST",
+          "/keys/asks",
+          { ...ASK, name: "ONE_TOKEN" },
+          asAgentOf(agent),
+        )
+      ).status,
+    ).toBe(201);
+    expect(
+      (
+        await asPerson(
+          repoId,
+          "POST",
+          "/keys/asks",
+          { ...ASK, name: "FOUR_TOKEN" },
+          asAgentOf(other),
+        )
+      ).status,
+    ).toBe(201);
+  });
+
+  it("for a key saved already, the answer gives it as it is; or a person declines; a transfer ends them", async () => {
+    const repoId = await makeRepo();
+    const agent = await makeAgent(repoId);
+    const key = await save(repoId);
+    const ask = { ...ASK, name: key.name };
+    const one = await ok(
+      asPerson<Keys.Ask>(repoId, "POST", "/keys/asks", ask, asAgentOf(agent)),
+    );
+    const path = "/keys/asks/" + String(one.id);
+    // Its value isn't changed from here.
+    expect(
+      (await asPerson<{ type: string }>(repoId, "PUT", path, { value: VALUE }))
+        .body.type,
+    ).toBe("name-taken");
+    // A key it doesn't have isn't given without one.
+    const other = await ok(
+      asPerson<Keys.Ask>(repoId, "POST", "/keys/asks", ASK, asAgentOf(agent)),
+    );
+    expect(
+      (
+        await asPerson<{ type: string }>(
+          repoId,
+          "PUT",
+          "/keys/asks/" + String(other.id),
+          {},
+        )
+      ).body.type,
+    ).toBe("key-needed");
+    const given = await ok(asPerson<Keys.View>(repoId, "PUT", path, {}));
+    expect(given.users.map((u) => u.agentId)).toEqual([agent.id]);
+    expect(await use(key, agent)).toMatchObject({ may: true });
+    expect(
+      (await asPerson(repoId, "DELETE", "/keys/asks/" + String(other.id)))
+        .status,
+    ).toBe(204);
+    expect(await asksOf(repoId)).toEqual([]);
+    await ok(asPerson(repoId, "POST", "/keys/asks", ASK, asAgentOf(agent)));
+    await transfer(repoId, OWNER, WRITER, 1);
+    expect(await asksOf(repoId, person(WRITER))).toEqual([]);
+  });
+});
+
 describe("who used it and when", () => {
   const usesOf = async (repoId: number, key: Keys.View, after?: string) =>
     ok(

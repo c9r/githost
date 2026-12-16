@@ -13,7 +13,7 @@ request. Overlap is information: it never refuses a push and never calls anythin
 
 **What counts.** Each push to a branch (not the default branch, not the merge queue's
 `gh-readonly-queue/**`), and each `refs/for` push into the default branch, records the paths it
-changes. A path counts when the pushed tip differs there from the old tip *and* from the default
+changes. A path counts when the pushed tip differs there from the old tip _and_ from the default
 branch's tip, so rebasing onto the default branch, or merging it in, doesn't count its changes as
 the branch's. A new branch is compared with the default branch's tip. A push that sets a path back
 to the default branch's version drops it. The engine reads trees only, up to **200** paths per
@@ -47,7 +47,7 @@ remote: overlap: src/geocode.ts and 2 more also changing on fix/diacritics (pull
 remote: overlap: 2 other branches change them; the newest is pull request #11: https://host/acme/web/pull/11/files
 ```
 
-The lines cover the paths *this push* changed, so a later push that touches other files doesn't
+The lines cover the paths _this push_ changed, so a later push that touches other files doesn't
 repeat an overlap it already reported. The branch's whole set is in `GET …/overlaps?ref=<branch>`
 and on its pull request's page.
 The pusher's own other branches are left out of the lines (the API still lists them): you know
@@ -58,6 +58,7 @@ the Repo DO's own index in the same call that updates the refs, so a push makes 
 
 **Who is told.** Shortly after a push, agents hear of two things as
 [notifications](v3.md#notifications-apiv3notifications), reason `subscribed`, subject type `Commit`:
+
 - **Two branches newly share a path.** Every agent with work on the other branch is told, and the pusher
   too, each in words of its own that name the other branch, with a link to its own branch's overlaps.
   It's sent once for each new shared path, not on every push, and not when the same agent changed both
