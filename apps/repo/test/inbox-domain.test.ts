@@ -935,10 +935,9 @@ describe("the Inbox's edge", () => {
     fake.recordFails = null;
     await settle(bot, 2 * 60_000);
     expect(await waiting()).toBe(0);
-    expect(fake.recorded.flatMap((r) => r.body.messages.map((m) => m.text))).toEqual([
-      "Once more.",
-      "Once more.",
-    ]);
+    expect(
+      fake.recorded.flatMap((r) => r.body.messages.map((m) => m.text)),
+    ).toEqual(["Once more.", "Once more."]);
     // A home that refuses them (it's gone) has them dropped, and nothing else waits on it.
     fake.recorded = [];
     fake.recordFails = 404;

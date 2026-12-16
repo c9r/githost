@@ -760,10 +760,7 @@ async function tenantAgentTimeline(
           accountId: q.accountId ?? null,
           creatorId: q.creatorId ?? null,
           all: q.all === true ? 1 : null,
-          agentIds:
-            "agentIds" in q && q.agentIds !== undefined
-              ? q.agentIds.join(",")
-              : null,
+          agentIds: "agentIds" in q ? q.agentIds.join(",") : null,
           with: q.with,
           kinds: q.kinds.length === 0 ? null : q.kinds.join(","),
           before: q.before,
