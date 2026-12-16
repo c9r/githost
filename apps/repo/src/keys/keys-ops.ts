@@ -12,7 +12,11 @@ import type * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
 import { HttpError } from "@githost/lib/http-error";
 import * as KeyPlace from "@githost/lib/key-place";
-import { KNOWN_KEYS, keyShapeOf } from "@githost/lib/known-keys";
+import {
+  KNOWN_KEYS,
+  keyShapeOf,
+  knownKeyByValue,
+} from "@githost/lib/known-keys";
 import { canSeal, sealBox } from "@githost/lib/sealed-box";
 import { mintRepoSeal } from "../repo/mint.ts";
 import type * as Reach from "../tenant/reach/reach.ts";
@@ -339,6 +343,28 @@ async function save(
     });
     return viewOf(context, key, []);
   });
+}
+
+/**
+ * An answer's value that looks like a known service's key, going where that service isn't: an agent's ask can
+ * name one service and be answered with another's key, so the person sees it before the key leaves. Hosts are
+ * compared whole. `sure` is their saying they mean it.
+ */
+function requireLooksAt(value: string, where: KeyPlace.Place): void {
+  const known = knownKeyByValue(value);
+  if (known === undefined) return;
+  if (where.hosts.some((host) => known.where.hosts.includes(host))) return;
+  throw refusal(
+    422,
+    "looks-elsewhere",
+    "This looks like a key for " +
+      known.service +
+      "; it would go to " +
+      where.hosts.join(", ") +
+      ", not " +
+      known.where.hosts.join(", ") +
+      ". Send it again with sure: true if that's what you mean",
+  );
 }
 
 const changedMeanwhile = (): HttpError =>
@@ -1054,6 +1080,7 @@ async function answer(
       "where: where this key may go, said by you; the ask's is only the agent's suggestion",
     );
   requireElsewhere(context, where);
+  if (!body.sure) requireLooksAt(value, where);
   requireRoomFor(sql, asked.name);
   await admit(context, body.tenantId, user);
   const number = storage.transactionSync(() => {
