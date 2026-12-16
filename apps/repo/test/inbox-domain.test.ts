@@ -788,9 +788,10 @@ describe("the Inbox's edge", () => {
     }
   });
 
-  it("lets whoever answered for an agent when it sent a message ask whether it was read", async () => {
+  it("lets who answered for an agent that sent a message ask, and keeps when a person read it to their own", async () => {
     await addAccount(env.directory, { id: A.person, login: LOGINS.person });
     const inbox = await fresh("person");
+    // An agent of person's that member answers for: [A.member, A.person] above it, as its seal says.
     const seal = await testSeal({
       iss: "auth",
       key: TEST_KEYS.authPrivate,
@@ -806,15 +807,40 @@ describe("the Inbox's edge", () => {
     });
     expect(res.status).toBe(201);
     const { messageId } = (await res.json()) as Inbox.MessageAnswer;
+    const path = "/messages/" + messageId;
+    const ask = async (token: string): Promise<Inbox.MessageState> => {
+      const r = await stubOf(inbox).fetch("https://inbox.local" + path, {
+        headers: { Authorization: "Bearer " + token },
+      });
+      expect(r.status).toBe(200);
+      return (await r.json()) as Inbox.MessageState;
+    };
+    await settle(inbox);
+    const threadId = (await threadsOf(inbox, "person")).threads.find(
+      (t) => t.subject.type === "Message",
+    )?.threadId;
+    await ok(
+      inbox,
+      "POST",
+      "/threads/" + String(threadId) + "/read",
+      as("person"),
+    );
+    // The person's own agent hears when they read it; so do they.
+    expect((await ask(seal)).readAt).toEqual(expect.any(Number));
     expect(
-      await ok(inbox, "GET", "/messages/" + messageId, as("member")),
-    ).toMatchObject({ messageId, readAt: null });
-    const stranger = await call(
+      ((await ok(inbox, "GET", path, as("person"))) as Inbox.MessageState)
+        .readAt,
+    ).toEqual(expect.any(Number));
+    // member answers for the sender, so it may ask; it isn't the person's, so it's told when it was
+    // sent and nothing of when they read it.
+    const above = (await ok(
       inbox,
       "GET",
-      "/messages/" + messageId,
-      as("stranger"),
-    );
+      path,
+      as("member"),
+    )) as Inbox.MessageState;
+    expect(above).toEqual({ messageId, sentAt: expect.any(Number) });
+    const stranger = await call(inbox, "GET", path, as("stranger"));
     expect(stranger.status).toBe(404);
     await stranger.text();
   });

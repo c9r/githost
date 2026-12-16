@@ -680,13 +680,15 @@ interface MessageAnswer {
 }
 
 /**
- * `GET /messages/:messageId`, asked by its sender (or this Inbox's owner): when it was sent, and when
- * it was read, which for an agent is when its session took it in (ack_delivery). Null until then.
+ * `GET /messages/:messageId`, asked by its sender, this Inbox's owner, or whoever answers for either:
+ * when it was sent, and when it was read, which for an agent is when its session took it in
+ * (ack_delivery). Null until then. Absent where a person read it and the message isn't from one of
+ * their own agents: when a person reads is theirs.
  */
 interface MessageState {
   readonly messageId: string;
   readonly sentAt: number;
-  readonly readAt: number | null;
+  readonly readAt?: number | null;
 }
 
 /** Who sends a message, as their credential says. */
