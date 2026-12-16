@@ -1029,20 +1029,14 @@ fn index_in(pack_dir: &Path, reader: &mut dyn std::io::BufRead) -> Res<gix_pack:
 /// arrives: the indexer's file is the only copy (a failed download leaves none).
 ///
 /// Indexing holds memory by the pack's objects, so it waits for the builds' gate (flight.rs) with
-/// their count, read from the pack's header first (one ranged get of 12 bytes): forty fills at once
-/// were part of what OOM-killed the container (program #372). Where the header can't be read by
-/// range, the gate is taken with the stream's own header, the stream open while it waits.
-fn fetch_and_index(cfg: &Cfg, repo: &str, key: &str) -> Res<gix_pack::bundle::write::Outcome> {
-    use ranged::Ranges;
-    let objects = |h: &[u8]| h.get(8..12).and_then(|n| n.try_into().ok()).map(|n| u64::from(u32::from_be_bytes(n)));
-    let ahead = ranged::Gateway(cfg).read(key, 0, 12).ok().and_then(|(h, _)| objects(&h));
-    let permit = ahead.map(|n| flight::builds().admit(flight::index_weight(n), flight::WAIT_CAP)).transpose()?;
+/// their count, read from the pack's header as the stream begins: forty fills at once were part of
+/// what OOM-killed the container (program #372). The stream stays open while it waits, at most
+/// `until`. (A ranged get of the header first cost a round trip a fill: 100 ms each in the tests.)
+fn fetch_and_index(cfg: &Cfg, repo: &str, key: &str, until: std::time::Instant) -> Res<gix_pack::bundle::write::Outcome> {
     let resp = internal_get(cfg, &format!("{}/internal/packs/{}", cfg.gateway, key), key).call()?;
     let mut body = BufReader::with_capacity(1 << 20, resp.into_body().into_reader());
-    let permit = match permit {
-        Some(p) => p,
-        None => flight::builds().admit(flight::index_weight(objects(body.fill_buf()?).unwrap_or(0)), flight::WAIT_CAP)?,
-    };
+    let objects = body.fill_buf()?.get(8..12).and_then(|n| n.try_into().ok()).map_or(0, |n| u64::from(u32::from_be_bytes(n)));
+    let permit = flight::builds().admit(flight::index_weight(objects), until.saturating_duration_since(std::time::Instant::now()))?;
     let o = index_into(cfg, repo, &mut body);
     eprintln!("fill {repo} {key}: indexed ({permit:?}); {}", flight::line());
     o
@@ -1774,7 +1768,11 @@ pub(crate) fn ensure_packs_counted(cfg: &Cfg, repo: &str, keys: &[String], fille
     if !missing.is_empty() {
         evict::make_room(cfg, repo);
     }
-    for one in ranged::each(&missing, FILLS, |k| fill_one(cfg, repo, k)) {
+    // One deadline for the whole fill, the gate's cap (flight.rs): waiting on another request's
+    // fill of a key counts against it as much as waiting for the gate, so a third request on one
+    // cold key is answered busy in time, not after two others' caps.
+    let until = std::time::Instant::now() + flight::WAIT_CAP;
+    for one in ranged::each(&missing, FILLS, |k| fill_one(cfg, repo, k, until)) {
         let one = one?;
         filled.waited += one.waited;
         filled.fetched += one.fetched;
@@ -1787,13 +1785,29 @@ pub(crate) fn ensure_packs_counted(cfg: &Cfg, repo: &str, keys: &[String], fille
 /// Packs filled at once (`ensure_packs_counted`); each in FILL_PARTS ranges at once (`fetch_stored`).
 const FILLS: usize = 4;
 
-/// Fill key `k` into the cache, under its fill lock → what it cost, as a `Filled` of its own.
-fn fill_one(cfg: &Cfg, repo: &str, k: &str) -> Res<Filled> {
+/// Fill key `k` into the cache, under its fill lock, by `until` (else busy) → what it cost, as a
+/// `Filled` of its own.
+fn fill_one(cfg: &Cfg, repo: &str, k: &str, until: std::time::Instant) -> Res<Filled> {
     let mut filled = Filled::default();
     {
         let lock = fill_lock(cfg, repo, k);
         let wait = std::time::Instant::now();
-        let _g = lock.lock().unwrap_or_else(|e| e.into_inner());
+        // std's Mutex has no timed lock: tried again after a pause that grows from 1 ms to 50 ms, so
+        // a short fill is waited on about as closely as a blocking lock would.
+        let mut pause = std::time::Duration::from_millis(1);
+        let _g = loop {
+            match lock.try_lock() {
+                Ok(g) => break g,
+                Err(std::sync::TryLockError::Poisoned(e)) => break e.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) if std::time::Instant::now() >= until => {
+                    return Err(Box::new(flight::Busy("fills", wait.elapsed())));
+                }
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    thread::sleep(pause);
+                    pause = (pause * 2).min(std::time::Duration::from_millis(50));
+                }
+            }
+        };
         filled.waited += wait.elapsed();
         if cached(cfg, repo, k) || reclaim::tombstone(cfg, repo, k).exists() {
             return Ok(filled);
@@ -1820,7 +1834,7 @@ fn fill_one(cfg: &Cfg, repo: &str, k: &str) -> Res<Filled> {
                         // Logged: which repositories still need their indexes backfilled.
                         eprintln!("fill {repo}: {k} has no stored index: indexed as it arrives");
                         filled.indexed += 1;
-                        let o = fetch_and_index(cfg, repo, k)?;
+                        let o = fetch_and_index(cfg, repo, k, until)?;
                         // Healed as it's filled: the index just made is stored beside the pack, so the
                         // next cold fill reads it. Only the repository's own packs: a fork's base's
                         // aren't this engine's to write. Best effort, as store_index is.
@@ -4402,6 +4416,23 @@ mod drop_merged_tests {
         drop(held);
         assert_eq!(forget()["forgotten"], 1, "with no fill running, the forget retires it");
         assert!(!marker(&cfg, r, &k("old")).exists() && marker(&cfg, r, &k("kept")).exists());
+        std::fs::remove_dir_all(data).ok();
+    }
+
+    /// Waiting on another request's fill of a key counts against the request's cap (flight.rs
+    /// WAIT_CAP, 5 s in tests): past it the request is busy, never left waiting on a fill that may
+    /// itself wait a cap for the gate.
+    #[test]
+    fn a_wait_on_another_fill_is_busy_past_the_cap() {
+        let data = std::env::temp_dir().join(format!("fill-cap-{}", unique_id()));
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let key = "r/cold.pack".to_owned();
+        let filling = fill_lock(&cfg, "r", &key);
+        let _held = filling.lock().unwrap();
+        let t = std::time::Instant::now();
+        let e = std::thread::scope(|s| s.spawn(|| ensure_packs(&cfg, "r", std::slice::from_ref(&key)).err()).join().unwrap()).expect("busy");
+        assert!(e.downcast_ref::<flight::Busy>().is_some(), "{e}");
+        assert!(t.elapsed() >= flight::WAIT_CAP && t.elapsed() < flight::WAIT_CAP * 2, "{:?}", t.elapsed());
         std::fs::remove_dir_all(data).ok();
     }
 
