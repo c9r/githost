@@ -71,7 +71,20 @@ export function reachWords(p: Principal): string | null {
       `${verb} ${count(n, i + (every === undefined ? 0 : 1))}${every === undefined ? "" : " more"}`,
   );
   if (every !== undefined) parts.unshift(`${every} every repository`);
-  if (parts.length === 0) return "No repository you can see";
-  const all = parts.join(", ") + (p.reposMore === true ? ", and more" : "");
+  // Counted but not named here: another owner's repositories, or ones this reader can't see.
+  const beyond = (p.reposCount ?? 0) - p.repos.length;
+  if (parts.length === 0)
+    return beyond > 0
+      ? `In ${count(beyond, 0)}`
+      : p.reposCount === 0
+        ? "In no repositories"
+        : "No repository you can see";
+  const more =
+    beyond > 0
+      ? `, and is in ${count(beyond, 1)} more`
+      : p.reposMore === true
+        ? ", and more"
+        : "";
+  const all = parts.join(", ") + more;
   return all.charAt(0).toUpperCase() + all.slice(1);
 }

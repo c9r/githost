@@ -13,11 +13,11 @@ import Time from "../../components/Time.astro";
 import Layout from "../../layouts/Layout.astro";
 import type { GitEvent, Principal } from "../../lib/api";
 import Pagination from "../../components/Pagination.astro";
-import { myOrgs, readOrg } from "../../lib/account/orgs";
+import { myOrgs } from "../../lib/account/orgs";
 import type { AgentsOwner } from "../../lib/account/agents";
 import { viewerOwner } from "../../lib/account/people-index";
 import { peopleIndex } from "../../lib/account/people-index";
-import { eventsPage, type EventsPage } from "../../lib/events/read";
+import { eventsPage, readEvents, shownEvents } from "../../lib/events/read";
 import { keyAt, keyLinks, nameKey } from "../../lib/paging";
 import { agentKey, userKey } from "../../lib/account/people-index";
 import { agentsAtWork, wordKey, type AtWork, type WorkRow } from "../../lib/account/at-work";
@@ -27,11 +27,11 @@ import { accountPath, describeUpdate, repoPath } from "../../lib/format";
 
 const { services } = Astro.locals;
 // The switcher: "Yours", then one item per org the viewer belongs to (none: no switcher).
-const orgs = (await myOrgs(services)).map((o) => o.org);
+const orgs = await myOrgs(services);
 const asked = Astro.url.searchParams.get("org");
-const org = asked !== null ? (orgs.find((o) => o.toLowerCase() === asked.toLowerCase()) ?? null) : null;
+const org = asked !== null ? (orgs.find((o) => o.org.toLowerCase() === asked.toLowerCase()) ?? null) : null;
 // Whose: the org asked for, else the viewer's own; an agent's are its person's, as main showed it.
-const owner: AgentsOwner | null = org !== null ? await readOrg(services, org) : await viewerOwner(services);
+const owner: AgentsOwner | null = org !== null ? { id: org.id, login: org.org } : await viewerOwner(services, Astro.locals.me?.name);
 if (owner === null) return Astro.rewrite("/404");
 const admin = Astro.locals.me?.admin === true;
 // Every agent on the instance pages by owner/name; an owner's by who spoke last, or by name where
@@ -41,15 +41,14 @@ const agentsAt = keyAt(Astro.url, everyone ? agentKey : (k) => wordKey(k) || nam
 const byName = agentsAt.after !== null && !wordKey(agentsAt.after) ? agentsAt.after : null;
 const usersAt = keyAt(Astro.url, userKey, "u");
 // The latest events say what each one did last, for whoever acted lately (an older row has none).
-const none: EventsPage = { events: [], older: null, tail: null, omitted: 0 };
+const ACTS = { cursor: null, after: null, wait: 0, limit: 100 } as const;
 const reading = peopleIndex(services, owner, everyone ? agentsAt.after : byName, usersAt.after, { everyone });
 const plain = (agent: Principal): WorkRow => ({ agent, said: null, open: [] });
-const [index, recent, work] = await Promise.all([
+const [index, work] = await Promise.all([
   reading,
-  eventsPage(services, { cursor: null, after: null, wait: 0, limit: 100 }).catch((): EventsPage => none),
   everyone
-    ? reading.then((x): AtWork => ({ ready: [], rest: (x.agents?.rows ?? []).map(plain), byWord: false, next: x.agents?.next ?? null, moreReady: false }))
-    : agentsAtWork(services, owner, agentsAt.after, reading, { ofOwnerOnly: org !== null }),
+    ? Promise.all([reading, eventsPage(services, ACTS).then((p) => p.events, () => [])]).then(([x, events]): AtWork => ({ events, ready: [], rest: (x.agents?.rows ?? []).map(plain), byWord: false, next: x.agents?.next ?? null, moreReady: false }))
+    : agentsAtWork(services, owner, agentsAt.after, reading, readEvents(services, ACTS).then((a) => shownEvents(a, ACTS), () => []), { ofOwnerOnly: org !== null }),
 ]);
 const agentLinks = keyLinks(Astro.url, agentsAt, work.next, "a");
 const usersLinks = keyLinks(Astro.url, usersAt, index.users?.next ?? null, "u");
@@ -58,7 +57,7 @@ const usersLinks = keyLinks(Astro.url, usersAt, index.users?.next ?? null, "u");
 const sessionOfAgent = !work.byWord || index.agents?.next === null ? index.sessions : new Map<string, never>();
 const lastBy = new Map<string, GitEvent>();
 // shown() leaves out the merge queue's working refs (gh-readonly-queue/*): its act before them shows.
-for (const e of recent.events.filter(shown)) { const was = lastBy.get(e.agent); if (!was || e.at > was.at) lastBy.set(e.agent, e); }
+for (const e of work.events.filter(shown)) { const was = lastBy.get(e.agent); if (!was || e.at > was.at) lastBy.set(e.agent, e); }
 /** What an identity did last, in a few words ("pushed to main", "opened #15"), and where. */
 function lastAct(e: GitEvent): string {
   switch (e.type) {
@@ -94,7 +93,7 @@ const everyVerb = (p: Principal): string | null => VERB.find(([role]) => role ==
     {(orgs.length > 0 || admin) && (
       <ListState label="Whose agents" items={[
         { label: "Yours", href: "/agents", current: org === null && !everyone },
-        ...orgs.map((o) => ({ label: o, href: `/agents?org=${encodeURIComponent(o)}`, current: org === o })),
+        ...orgs.map((o) => ({ label: o.org, href: `/agents?org=${encodeURIComponent(o.org)}`, current: org?.id === o.id })),
         ...(admin ? [{ label: "Everyone here", href: "/agents?all=1", current: everyone }] : []),
       ]} />
     )}
