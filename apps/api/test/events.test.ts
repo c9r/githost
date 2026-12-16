@@ -132,6 +132,12 @@ describe("GET /api/events", () => {
         event(3, "releases.created", { releaseId: 1, tag: "v9-secret" }),
         event(4, "webhooks.created", { url: "https://hooks.example" }),
         event(5, "protection.created", { pattern: "main" }),
+        event(
+          6,
+          "provenance.session_attached",
+          { session: "https://claude.ai/code/s-1", commits: ["b".repeat(40)] },
+          { kind: "commit", id: "b".repeat(40) },
+        ),
       ]),
     );
     const r = await call(w, "GET", "/api/events?after=c1.here", { auth });
@@ -150,6 +156,13 @@ describe("GET /api/events", () => {
             kind: "question",
             subject: { kind: "issue", id: "3" },
             outcome: "approved",
+          },
+        },
+        {
+          type: "provenance.session_attached",
+          payload: {
+            session: "https://claude.ai/code/s-1",
+            commits: ["b".repeat(40)],
           },
         },
       ],

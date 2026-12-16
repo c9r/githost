@@ -85,6 +85,7 @@ Where GitHub has an event, `type` and `payload` are GitHub's, the same as in
 | `merge.auto_merge_enabled`, `.auto_merge_disabled`, `.auto_merge_refused`, `merge_queue.added`, `.removed` | `number`, `pull_request`, `reason` when there is one |
 | `overlap.found` | `ref`, `other_ref`, `paths`, `paths_total`, `pull`, `other_pull` |
 | `record.file_changed` | `path`, `number`, `title`: an issue file changed |
+| `provenance.session_attached` | `session`, `commits` (≤ 100): a session attached to commits by API ([Provenance](provenance.md)) |
 
 A comment's or a review's text is its first 280 characters, ending `…` when there is more.
 It follows the text: after an edit, the event that posted it has the new words, and after a delete,

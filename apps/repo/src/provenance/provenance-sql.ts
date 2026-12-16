@@ -92,6 +92,11 @@ const codeOf = (sql: SqlStorage, oid: string): string =>
 const sameCode = (sql: SqlStorage, a: string, b: string): boolean =>
   a === b || codeOf(sql, a) === codeOf(sql, b);
 
+/** A commit this write just recorded is a squash of a pull request's commits (via "squash"). */
+function markSquashed(sql: SqlStorage, oid: string): void {
+  sql.exec("UPDATE commit_pushes SET squashed = 1 WHERE oid = ?", oid);
+}
+
 /**
  * A server rewrite (a rebase merge): each new commit is the merger's, carries its original's stored
  * session (via "rebase") and names the original as `origin`. First record kept, as a push's. Bounded
@@ -144,12 +149,8 @@ interface CommitPush {
   readonly ref: string | null;
   /** An issue or a comment githost wrote (Refs.Write.as); null for a push. */
   readonly as: "issue" | null;
-  /** The `pushed` hook that made it, by name. */
-  readonly hook: string | null;
-  /** The writer's role, only where githost committed for someone who can't push: null is a pusher's. */
-  readonly role: Role | null;
-  /** Whose act it was then (refs migration 0013); null for a rewrite, or from before it was kept. */
-  readonly standing: Events.Standing | null;
+  /** A squash githost made of a pull request (refs migration 0014): its trailers came `via: "squash"`. */
+  readonly squashed: boolean;
   readonly at: number;
   readonly seq: number;
 }
@@ -164,19 +165,19 @@ type CommitPushRow = {
   readonly origin: string | null;
   readonly ref: string | null;
   readonly as: "issue" | null;
+  readonly squashed: number;
   readonly at: number;
   readonly seq: number;
 };
 
-function fromRow(r: CommitPushRow): CommitPush {
-  const chain: unknown = r.chain === null ? [] : JSON.parse(r.chain);
-  return {
-    ...r,
-    chain: Array.isArray(chain)
-      ? chain.filter((x): x is number => typeof x === "number")
-      : [],
-  };
-}
+const fromRow = (
+  r: CommitPushRow,
+  acts: ReadonlyMap<Acts.Id, Acts.Val>,
+): CommitPush => ({
+  ...r,
+  act: acts.get(r.act) ?? { ...Acts.nobody, id: Acts.NOBODY },
+  squashed: r.squashed === 1,
+});
 
 /** The rows of `oids` that have one (at most MAX_JOIN asked at once), by oid. */
 function selectCommitPushes(
@@ -184,16 +185,17 @@ function selectCommitPushes(
   oids: readonly string[],
 ): Map<string, CommitPush> {
   if (oids.length === 0) return new Map();
-  return new Map(
-    sql
-      .exec<CommitPushRow>(
-        "SELECT oid, agent_id AS agentId, login, kind, owner_id AS ownerId, chain, session, " +
-          'session_via AS sessionVia, origin, ref, written_as AS "as", hook, role, app, standing, at, seq FROM commit_pushes ' +
-          "WHERE oid IN (SELECT value FROM json_each(?))",
-        JSON.stringify([...new Set(oids)]),
-      )
-      .toArray()
-      .map((r) => [r.oid, fromRow(r)]),
+  const rows = sql
+    .exec<CommitPushRow>(
+      "SELECT oid, agent_id AS agentId, owner_id AS ownerId, act, session, session_via AS sessionVia, " +
+        'origin, ref, written_as AS "as", squashed, at, seq FROM commit_pushes ' +
+        "WHERE oid IN (SELECT value FROM json_each(?))",
+      JSON.stringify([...new Set(oids)]),
+    )
+    .toArray();
+  const acts = ActsSql.selectMany(
+    sql,
+    rows.map((r) => r.act),
   );
   return new Map(rows.map((r) => [r.oid, fromRow(r, acts)]));
 }
@@ -340,6 +342,7 @@ function selectOpenPullsAt(
 }
 
 export {
+  markSquashed,
   codeSql,
   codeOf,
   sameCode,

@@ -269,7 +269,11 @@ function provenanceOf(
   const seen = new Set(stored.map((s) => s.url));
   const trailers = (sessions ?? [])
     .filter((url) => !seen.has(url))
-    .map((url) => ({ url, via: "trailer" as const }));
+    // A squash's trailers are what it carried from the pull: its commits' and its stored sessions.
+    .map((url) => ({
+      url,
+      via: row?.squashed === true ? ("squash" as const) : ("trailer" as const),
+    }));
   const login = row?.act.login ?? null;
   const kind = row === undefined ? null : Acts.kindOf(row.act);
   const owner =
