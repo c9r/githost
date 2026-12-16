@@ -48,6 +48,7 @@ export default defineConfig({
           },
           InboxDomain: { className: "InboxDomain", useSQLite: true },
           NetworkDomain: { className: "NetworkDomain", useSQLite: true },
+          KeysDomain: { className: "KeysDomain", useSQLite: true },
         },
         // The directory, which RepoService resolves names in (test/directory.ts applies its schema).
         // and the fact store the Tenant writes search facts to (test/facts-setup.ts applies its schema).
@@ -76,6 +77,7 @@ export default defineConfig({
           ]),
           PRINCIPAL_PUBLIC_KEYS: TEST_KEYS.principalPublic,
           SERVICE_PUBLIC_KEYS: TEST_KEYS.servicePublic,
+          KEYS_PUBLIC_KEYS: TEST_KEYS.boxPublic,
           PUBLIC_ORIGIN: "http://127.0.0.1:8787",
           // The fixtures' push service (test/fixtures/inbox.ts); the Inbox's push port is a fake.
           PUSH_ORIGINS: "https://push.example.test",

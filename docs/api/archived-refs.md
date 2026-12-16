@@ -90,7 +90,8 @@ a new branch instead. A `ref` that already exists, other than the tip's own, is 
 A restore is a ref update like a push:
 
 - **Who may.** Anyone who may push that ref now: write access, a token whose permissions and refs
-  include it, and the branch's protection rule. A reader gets 403.
+  include it, and the branch's protection rule. A reader gets 403. A writer limited to some paths may
+  restore only to a new ref.
 - **What it replaces is kept too.** If the branch has moved on since, its current tip becomes a
   kept tip in turn. A restore can always be undone the same way.
 - **Protected branches.** Restoring over the tip of a branch whose rule refuses force pushes is a
@@ -103,9 +104,14 @@ A name that isn't a kept tip, or has expired, is 404.
 
 ## Removing one for good
 
-If the old commits hold something that must not be there, such as a password, don't wait 90 days:
-new clones contain them until then.
-An administrator of the repository can remove a kept tip now:
+**If they hold a secret, change it first, where it was issued.** Anyone may have fetched it already, and
+nothing here reaches their copy. Then take it out of the repository, without waiting 90 days: new clones
+contain the old commits until then.
+
+**Next, force the secret off every branch and tag that has it.** Each one keeps its own commits, and its
+own kept tip.
+
+Then an administrator of the repository can remove the kept tips:
 
 ```sh
 curl -X DELETE -H "Authorization: Bearer $TOKEN" \
@@ -117,9 +123,6 @@ curl -X DELETE -H "Authorization: Bearer $TOKEN" \
 
 On the web, it's **Remove…** beside the tip in the repository's ref log. A forced push or a deletion
 prints that page's address, and until when the old commits are kept.
-
-**First force the secret off every branch and tag that has it.** Each one keeps its own commits, and its
-own kept tip.
 
 - **The tip leaves the list at once,** and nobody can restore it. With `?all=1` they all go a
   moment later.
@@ -136,8 +139,7 @@ own kept tip.
 - **Some pages still show the old SHA:** a pull request's earlier revisions, and the CI runs of the
   commit. It opens nothing once the commit is gone. The ref log and Activity leave it out for anyone
   who can't write.
-- **A secret that was public is known.** Change it as well. Removing the commits doesn't reach
-  anyone's clone or fork.
+- **Clones and forks keep their copies.** Removing the commits doesn't reach them.
 
 ### Who removed what
 

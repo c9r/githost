@@ -57,6 +57,27 @@ function tokenAccount(s: Sent): Answer | undefined {
         next: 2 ** 40 + 999_999,
       },
     };
+  if (s.path.split("?")[0] === "/tokens/" + TOKEN_ID + "/runners")
+    return {
+      status: 200,
+      body: {
+        runners: [
+          {
+            ownerId: 101,
+            runnerId: "0a",
+            name: "laptop",
+            at: 1_700_000_000_000,
+          },
+          {
+            ownerId: 999_999,
+            runnerId: "0b",
+            name: "ci",
+            at: 1_700_000_000_001,
+          },
+        ],
+        next: "0b",
+      },
+    };
   if (s.path === "/tokens/" + TOKEN_ID && s.method === "DELETE")
     return { status: 204, body: null };
   return undefined;

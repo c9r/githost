@@ -263,14 +263,12 @@ function deleteSecret(context: Repo.Context, rawName: string): void {
 }
 
 /**
- * The secrets a run gets, opened: every one but those that don't open here (logged, left out). For
- * a fork's pull, none: its code is the fork's, and only the base's own runs see the base's secrets.
+ * The secrets a run gets, opened: every one but those that don't open here (logged, left out). Only
+ * for a run of the repository's own code (ci-dispatch-ops.ts), which the caller asked.
  */
 async function secretsForRun(
   context: Repo.Context,
-  fork: boolean,
 ): Promise<Readonly<Record<string, string>>> {
-  if (fork) return {};
   const out: Record<string, string> = {};
   for (const { name, value } of CiSecretsSql.selectSealed(
     context.sql,

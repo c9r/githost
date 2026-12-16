@@ -232,6 +232,18 @@ class AccountDomain extends DurableObject<Env> {
           params["tokenId"] ?? "",
           request,
         );
+      case "GET /tokens/:tokenId/runners":
+        return CredentialDomain.getTokenRunners(
+          access,
+          params["tokenId"] ?? "",
+          url.searchParams,
+        );
+      case "POST /tokens/:tokenId/runners":
+        return await CredentialDomain.postTokenRunner(
+          access,
+          params["tokenId"] ?? "",
+          request,
+        );
       case "POST /tokens/replace":
         return await AgentsDomain.postTokensReplace(access);
       case "POST /tokens/made-by":
@@ -494,7 +506,15 @@ class AccountDomain extends DurableObject<Env> {
         creatorId: body.creatorId,
         chain: body.chain,
       });
-      if (body.budget !== undefined && body.budget !== null)
+      BudgetMoneyOps.construct(
+        context,
+        {
+          amount: body.budget ?? null,
+          by: body.creatorId,
+          budgetId: body.budgetId ?? null,
+        },
+        now,
+      );
       // Its home keeps its chain: who may read its pages there is auth's tree, not a caller's word.
       StreamOps.record(
         context,
