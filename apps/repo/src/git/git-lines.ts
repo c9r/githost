@@ -12,11 +12,12 @@ const LINES = "application/x-githost-lines";
 const decoder = new TextDecoder();
 
 class Lines {
-  private readonly reader: ReadableStreamDefaultReader<Uint8Array>;
+  private readonly reader: ReadableStreamDefaultReader<unknown>;
   private buffered = "";
   private ended = false;
 
-  constructor(body: ReadableStream<Uint8Array>) {
+  /** A stub's body is untyped: each chunk is checked to be bytes as it's read. */
+  constructor(body: ReadableStream<unknown>) {
     this.reader = body.getReader();
   }
 
@@ -36,12 +37,17 @@ class Lines {
           throw new Error("repo's fetch answer ended inside a line");
         return null;
       }
-      const { done, value } = await this.reader.read();
-      if (done) {
+      const read: { done: boolean; value?: unknown } = await this.reader.read();
+      if (read.done) {
         this.ended = true;
         this.buffered += decoder.decode();
-      } else this.buffered += decoder.decode(value, { stream: true });
-      if (this.buffered.length > MAX_LINE_BYTES && !this.buffered.includes("\n"))
+      } else if (read.value instanceof Uint8Array)
+        this.buffered += decoder.decode(read.value, { stream: true });
+      else throw new Error("repo's fetch answer has a chunk that isn't bytes");
+      if (
+        this.buffered.length > MAX_LINE_BYTES &&
+        !this.buffered.includes("\n")
+      )
         throw new Error("repo's fetch answer has a line too long");
     }
   }

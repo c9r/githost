@@ -486,6 +486,12 @@ function concatOnly(concats: ConcatRequest[]): EnginePort {
   };
 }
 
+function bytesOf(chunk: unknown): Uint8Array {
+  if (!(chunk instanceof Uint8Array))
+    throw new Error("a chunk that isn't bytes");
+  return chunk;
+}
+
 /** RepoService's answer to git, read as it comes: its lines, then the pack's bytes as text. */
 function answerReader(res: Response): {
   line: () => Promise<unknown>;
@@ -505,16 +511,16 @@ function answerReader(res: Response): {
           const parsed: unknown = JSON.parse(line);
           return parsed;
         }
-        const { done, value } = await reader.read();
-        if (done) throw new Error("the answer ended: " + buffered);
-        buffered += decoder.decode(value, { stream: true });
+        const read: { done: boolean; value?: unknown } = await reader.read();
+        if (read.done) throw new Error("the answer ended: " + buffered);
+        buffered += decoder.decode(bytesOf(read.value), { stream: true });
       }
     },
     async rest() {
       for (;;) {
-        const { done, value } = await reader.read();
-        if (done) return buffered + decoder.decode();
-        buffered += decoder.decode(value, { stream: true });
+        const read: { done: boolean; value?: unknown } = await reader.read();
+        if (read.done) return buffered + decoder.decode();
+        buffered += decoder.decode(bytesOf(read.value), { stream: true });
       }
     },
   };
@@ -537,20 +543,22 @@ async function relayed(repoId: number, engine: EnginePort): Promise<Response> {
 async function building(
   repoId: number,
 ): Promise<{ jobId: string; key: string }> {
-  const cover = await inRepo(repoId, (c) => CoverSql.selectCoverBuilding(c.sql));
+  const cover = await inRepo(repoId, (c) =>
+    CoverSql.selectCoverBuilding(c.sql),
+  );
   if (cover === undefined) throw new Error("no cover asked for");
   return cover;
 }
 
 describe("RepoService, relaying a clone that waits for its cover", () => {
   it("sends the negotiation at once, then the cover's pack with its length", async () => {
-    await messy(955, []);
+    await messy(971, []);
     const concats: ConcatRequest[] = [];
-    const read = answerReader(await relayed(955, concatOnly(concats)));
+    const read = answerReader(await relayed(971, concatOnly(concats)));
     expect(await read.line()).toEqual({ stream: NEGOTIATED });
-    const cover = await building(955);
+    const cover = await building(971);
     expect(concats).toEqual([]);
-    await finish(955, cover.jobId, {
+    await finish(971, cover.jobId, {
       ok: true,
       kind: "cover",
       value: { key: cover.key, objects: 25, bytes: 2500 },
@@ -564,12 +572,12 @@ describe("RepoService, relaying a clone that waits for its cover", () => {
   });
 
   it("relays the error when the cover couldn't be built, and asks no engine for a pack", async () => {
-    await messy(956, []);
+    await messy(972, []);
     const concats: ConcatRequest[] = [];
-    const read = answerReader(await relayed(956, concatOnly(concats)));
+    const read = answerReader(await relayed(972, concatOnly(concats)));
     expect(await read.line()).toEqual({ stream: NEGOTIATED });
-    const cover = await building(956);
-    await finish(956, cover.jobId, { ok: false, error: "out of disk" });
+    const cover = await building(972);
+    await finish(972, cover.jobId, { ok: false, error: "out of disk" });
     let line = await read.line();
     while (typeof line === "object" && line !== null && "progress" in line)
       line = await read.line();

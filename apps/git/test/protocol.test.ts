@@ -308,6 +308,39 @@ describe("fetch", () => {
     expect(pkts(out, true).at(-1)).toBe("0000");
   });
 
+  it("says an error after a clone's wait on band 3, inside the packfile section, never as ERR", async () => {
+    const stream = fetchStream.response.find(
+      (l) => typeof l !== "string" && "stream" in l,
+    );
+    const lines = [
+      stream,
+      { progress: "githost: building one pack for this repository's clones" },
+      {
+        error:
+          "githost: the pack for this clone couldn't be built (out of disk); try again",
+      },
+    ];
+    const out = pkts(
+      await all(
+        renderFetch(
+          new Framed(
+            new Response(lines.map((l) => JSON.stringify(l) + "\n").join(""))
+              .body ?? new ReadableStream(),
+          ),
+          v2Call,
+        ),
+      ),
+      true,
+    );
+    expect(out).toContain(
+      "2|githost: building one pack for this repository's clones",
+    );
+    expect(out.at(-1)).toBe(
+      "3|githost: the pack for this clone couldn't be built (out of disk); try again\n",
+    );
+    expect(out.some((p) => p.startsWith("ERR "))).toBe(false);
+  });
+
   it("takes a pack line with or without its length, and nothing else in it", () => {
     expect(isFetchLine({ pack: true })).toBe(true);
     expect(isFetchLine({ pack: true, bytes: 1234 })).toBe(true);
