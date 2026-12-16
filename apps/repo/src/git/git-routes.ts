@@ -4,8 +4,9 @@
 // - `POST /git/refs` (RefsRequest → RefsResult | Refused): S(git, fetch) for upload-pack, S(git,
 //   push) for receive-pack, whose advertisement needs write. ≤ 1 subrequest (can()'s reach).
 // - `POST /git/fetch` (FetchHead → FetchPlan): S(git, fetch) and read; the plan and its pack grant
-//   (git-fetch.ts). ≤ 1 subrequest (can()'s reach, or for a fork pull's own run, which needs none,
-//   the head's loan of its packs: ci-checkout.ts).
+//   (git-fetch.ts). ≤ 1 subrequest (can()'s reach), or for a fork pull's own run, which needs none,
+//   ≤ 3 (ci-checkout.ts): whether this repository holds the wants no ref is at, the head's loan of
+//   its packs, and when that's refused, whether this repository holds the run's commit.
 // - `POST /git/receive/start` (ReceiveStart → ReceiveStarted) and `POST /git/receive/commit`
 //   (ReceiveCommit → {report}): S(git, push), a push's two halves (git-receive.ts). Start ≤ 2 (the
 //   reach, the reservation); commit 0 (its settle goes by queue).
