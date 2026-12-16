@@ -9,6 +9,7 @@
 // those beside it such a status is left out the same way. Whoever made an agent sees all it says.
 import { failureOf } from "../failure.ts";
 import type { Named } from "@githost/directory/read";
+import { sinceLastRelease } from "@githost/lib/since-last-release";
 import { readable } from "@githost/repo/reads";
 import * as TenantClient from "@githost/repo/tenant";
 import { answeredOf, iso, loginOf } from "./collab-kit.ts";
@@ -211,8 +212,9 @@ const issueOf = (s: Val): string | null =>
  * with a fixed word for why. Null when its session is unknown.
  */
 function sessionNowView(
-  now: Val["sessionNow"],
+  sent: Val["sessionNow"] | undefined,
 ): Record<string, unknown> | null {
+  const now = sinceLastRelease(sent, null);
   return now === null
     ? null
     : {
@@ -231,7 +233,7 @@ function sessionNowView(
 function agentNowView(
   s: Pick<Val, "session" | "agentNow">,
 ): Record<string, unknown> {
-  const now = s.agentNow;
+  const now = sinceLastRelease<Val["agentNow"]>(s.agentNow, null);
   return now === null || now.session === s.session
     ? {}
     : { agent_now: { session: now.session, ...sessionNowView(now) } };

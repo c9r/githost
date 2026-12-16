@@ -34,9 +34,9 @@ const GIT_SERVICE_ROUTES: readonly Route[] = [
     path: "/git/receive",
     whileStopped: true,
     accepts: [service(["git"], "push")],
-    subrequests: 6,
+    subrequests: 31,
     summary:
-      "A push (framed ReceiveHead, then the pack → one ReceiveLine): the directory D1, RepoDomain /git/receive/start, EngineDomain receive-pack with the pack piped, RepoDomain /git/receive/commit. Push hooks add up to two: the leaf's /register for a push that changes the hooks, and its /push when the repository has some.",
+      "A push (framed ReceiveHead, then the pack → one ReceiveLine): the directory D1 (1), RepoDomain /git/receive/start (1); a pack of at most 256 KiB is held, a larger one staged: RepoDomain /git/receive/stage (1), its 5 MiB parts to R2 (at most 20 under git's 100 MB body cap, MAX_PUSH_BODY) and the complete, or the abort (1); EngineDomain receive-pack, up to 3 times after a cut (3); push hooks, the leaf's /register and /push (≤ 2); RepoDomain /git/receive/commit (1). 31 at most, whatever the repository.",
   },
 ];
 
@@ -71,6 +71,16 @@ const GIT_OBJECT_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "A push's start (ReceiveStart → ReceiveStarted): write and each ref authorized (the Tenant's role once), the bytes reserved, the receive opened with its expiry, and the push granted.",
+  },
+  {
+    aspect: "git",
+    method: "POST",
+    path: "/git/receive/stage",
+    whileStopped: true,
+    accepts: [service(["git"], "push")],
+    subrequests: 1,
+    summary:
+      "A push's pack outgrew what RepoService holds (ReceiveStage → {uploadId}): its R2 multipart upload made, and recorded on the receive, which owns it until the commit (its expiry aborts it). 410 once the receive has ended.",
   },
   {
     aspect: "git",
