@@ -3,12 +3,17 @@
 // drafts and every write, contents:write); rest resolves the names and shapes Repo's values as
 // GitHub's. An asset's bytes go through the repo Worker's RepoService, never through rest: api
 // passes the stream to the upload function it's given (repo's service client), as RepoCreate is.
+// An asset can go in parts, each its own request: begun and completed at the Repo, which keeps the
+// R2 multipart upload's id, and each part streamed through RepoService the same way.
 
 import { repoByName, type DirectoryRepo } from "@githost/directory/read";
 import type { Shaping } from "@githost/github-shapes/people";
 import { assetShape, releaseShape } from "@githost/github-shapes/releases";
 import type { Account } from "@githost/github-shapes/users";
+import { HttpError } from "@githost/lib/http-error";
 import {
+  beginAsset as beginAssetAt,
+  completeAssetParts as completeAssetPartsAt,
   createRelease as createReleaseAt,
   deleteAsset as deleteAssetAt,
   deleteRelease as deleteReleaseAt,
@@ -23,7 +28,7 @@ import { codeClient } from "@githost/repo/code-client";
 import { linkFacts } from "@githost/repo/issues-client";
 import type * as Releases from "@githost/repo/releases";
 import { BOUNDS as BODIES, bodiesHtml } from "./bodies.ts";
-import { flag, invalid, oneOf, text, type Body } from "./body.ts";
+import { count, flag, invalid, oneOf, text, type Body } from "./body.ts";
 import { answered } from "./code.ts";
 import type { Deps } from "./deps.ts";
 import { namesOf, notFound, credentialed, type Names } from "./names.ts";
@@ -47,6 +52,9 @@ export const BOUNDS = {
   updateAsset: 4,
   deleteAsset: 2,
   uploadAsset: 4,
+  beginAssetUpload: 4,
+  uploadAssetPart: 2,
+  completeAssetUpload: 4,
 } as const;
 
 export type { Body } from "./body.ts";
@@ -66,6 +74,19 @@ export type AssetUpload = (
   },
   body: ReadableStream<Uint8Array>,
 ) => Promise<Releases.AssetVal>;
+
+/**
+ * Upload a part of an asset uploaded in parts: repo's RepoService
+ * `PUT /repos/:repoId/releases/assets/:assetId/parts/:n`, one subrequest, which checks it at the
+ * Repo and streams it to R2. api passes its service client.
+ */
+export type AssetPartUpload = (
+  repoId: number,
+  assetId: number,
+  partNumber: number,
+  bytes: number,
+  body: ReadableStream<Uint8Array>,
+) => Promise<{ readonly partNumber: number; readonly etag: string }>;
 
 /** GitHub's make_latest. */
 const MAKE_LATEST = ["true", "false", "legacy"] as const;
@@ -393,4 +414,113 @@ export async function uploadAsset(
     body,
   );
   return await shapeAsset(deps, d, made);
+}
+
+/** An upload in parts: each part at most this (64 MiB), every one but the last the same size. */
+export const MAX_PART_BYTES = 64 * 1024 ** 2;
+/** Part numbers run from 1 to this. */
+export const MAX_PARTS = 10_000;
+
+/**
+ * `POST /repos/:owner/:repo/releases/:id/assets/uploads?name=&label= {size, content_type?}`: an
+ * asset uploaded in parts begun, reserved as an upload in one request is (the same 422s). 201 with
+ * the asset, `starter` (GitHub's word for one uploading), and `asset_id` and `part_size`, as main
+ * answered its start. Calls: the repository (1), the Repo's
+ * begin (1), the release's tag (1), the uploader's name (1).
+ */
+export async function beginAssetUpload(
+  deps: Deps,
+  owner: string,
+  name: string,
+  releaseId: number,
+  q: { readonly name: string | undefined; readonly label: string | undefined },
+  b: Body,
+) {
+  credentialed(deps);
+  if (q.name === undefined || q.name === "") throw invalid("name is required");
+  const bytes = count(b, "size");
+  if (bytes === undefined || bytes > MAX_ASSET_BYTES)
+    throw invalid("size is required: an asset is 1 byte to 2 GiB");
+  const d = await repoNamed(deps, owner, name);
+  const begun = await beginAssetAt(deps.collab, d.id, releaseId, {
+    name: q.name,
+    label: q.label,
+    contentType: text(b, "content_type") ?? "application/octet-stream",
+    bytes,
+  });
+  return {
+    ...(await shapeAsset(deps, d, begun.asset)),
+    asset_id: begun.asset.assetId,
+    part_size: begun.partSize,
+  };
+}
+
+/**
+ * `PUT /repos/:owner/:repo/releases/assets/:id/parts/:n`, the body the part's bytes: `{part_number,
+ * etag}`. A part is 1 to 10000 (422), 1 byte to 64 MiB (413). Calls: the repository (1),
+ * RepoService's part (1).
+ */
+export async function uploadAssetPart(
+  deps: Deps,
+  upload: AssetPartUpload,
+  owner: string,
+  name: string,
+  assetId: number,
+  partNumber: number,
+  bytes: number,
+  body: ReadableStream<Uint8Array>,
+) {
+  credentialed(deps);
+  if (
+    !Number.isSafeInteger(partNumber) ||
+    partNumber < 1 ||
+    partNumber > MAX_PARTS
+  )
+    throw invalid("part numbers run from 1 to " + String(MAX_PARTS));
+  if (!Number.isSafeInteger(bytes) || bytes < 1 || bytes > MAX_PART_BYTES)
+    throw new HttpError({
+      status: 413,
+      type: "too-large",
+      message: "a part is 1 byte to 64 MiB",
+    });
+  const d = await repoNamed(deps, owner, name);
+  const part = await upload(d.id, assetId, partNumber, bytes, body);
+  return { part_number: part.partNumber, etag: part.etag };
+}
+
+/** One of a complete's `parts`: `{part_number, etag}`. */
+function partOf(v: unknown): { partNumber: number; etag: string } {
+  if (typeof v !== "object" || v === null || Array.isArray(v))
+    throw invalid("a part is {part_number, etag}");
+  const p: Body = { ...v };
+  const n = count(p, "part_number");
+  const etag = text(p, "etag");
+  if (n === undefined || n > MAX_PARTS || etag === undefined || etag === "")
+    throw invalid("a part is {part_number, etag}");
+  return { partNumber: n, etag };
+}
+
+/**
+ * `POST /repos/:owner/:repo/releases/assets/:id/complete {parts: [{part_number, etag}]}`: the
+ * upload in parts completed, 201 with the asset `uploaded`. 422 when what R2 holds isn't the size
+ * begun (the asset removed). Calls: the repository (1), the Repo's complete (1), the release's tag
+ * (1), the uploader's name (1).
+ */
+export async function completeAssetUpload(
+  deps: Deps,
+  owner: string,
+  name: string,
+  assetId: number,
+  b: Body,
+) {
+  credentialed(deps);
+  const raw = b["parts"];
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_PARTS)
+    throw invalid("parts lists 1 to " + String(MAX_PARTS) + " parts");
+  const parts = raw.map(partOf);
+  const d = await repoNamed(deps, owner, name);
+  const done = await completeAssetPartsAt(deps.collab, d.id, assetId, {
+    parts,
+  });
+  return await shapeAsset(deps, d, done);
 }

@@ -3,10 +3,14 @@ import { describe, it } from "node:test";
 import { HttpError } from "@githost/lib/http-error";
 import {
   BOUNDS,
+  beginAssetUpload,
+  completeAssetUpload,
   createRelease,
   getRelease,
   listReleases,
   uploadAsset,
+  uploadAssetPart,
+  type AssetPartUpload,
   type AssetUpload,
 } from "../src/releases.ts";
 import { KIOSK, MONA, ORIGIN, mona, stranger, within, world } from "./fakes.ts";
@@ -158,5 +162,108 @@ void describe("releases", () => {
         status(422),
       );
     assert.equal(asked.length, 1);
+  });
+  void it("uploads in parts: begun and completed at the Repo, each part through the stream it's given", async () => {
+    const { deps, counts, collabCalls } = world(mona);
+    const begun = await beginAssetUpload(
+      deps,
+      "mona",
+      "kiosk",
+      1,
+      { name: "big.bin", label: undefined },
+      { size: 9 },
+    );
+    assert.deepEqual(
+      [collabCalls.at(0)?.path, collabCalls.at(0)?.body],
+      [
+        "/releases/1/assets/uploads",
+        {
+          name: "big.bin",
+          contentType: "application/octet-stream",
+          bytes: 9,
+        },
+      ],
+    );
+    assert.equal(begun.asset_id, 7);
+    assert.equal(begun.part_size, 64 * 1024 ** 2);
+    assert.equal(begun.id, 7);
+    assert.equal(begun.state, "starter");
+    assert.equal(
+      begun.browser_download_url,
+      ORIGIN + "/mona/kiosk/releases/download/v1.0.0/big.bin",
+    );
+    within(counts, BOUNDS.beginAssetUpload, 4);
+
+    const asked: unknown[] = [];
+    const upload: AssetPartUpload = (repoId, assetId, n, bytes) => {
+      asked.push([repoId, assetId, n, bytes]);
+      return Promise.resolve({ partNumber: n, etag: "e" + String(n) });
+    };
+    const body = new Blob(["hello"]).stream();
+    assert.deepEqual(
+      await uploadAssetPart(deps, upload, "mona", "kiosk", 7, 1, 5, body),
+      { part_number: 1, etag: "e1" },
+    );
+    assert.deepEqual(asked, [[KIOSK, 7, 1, 5]]);
+    await assert.rejects(
+      uploadAssetPart(deps, upload, "mona", "kiosk", 7, 10_001, 5, body),
+      status(422),
+    );
+    await assert.rejects(
+      uploadAssetPart(
+        deps,
+        upload,
+        "mona",
+        "kiosk",
+        7,
+        2,
+        64 * 1024 ** 2 + 1,
+        body,
+      ),
+      status(413),
+    );
+    assert.equal(asked.length, 1);
+
+    const before = collabCalls.length;
+    const done = await completeAssetUpload(deps, "mona", "kiosk", 7, {
+      parts: [{ part_number: 1, etag: "e1" }],
+    });
+    assert.deepEqual(collabCalls.at(before)?.body, {
+      parts: [{ partNumber: 1, etag: "e1" }],
+    });
+    assert.equal(done.state, "uploaded");
+    for (const parts of [
+      undefined,
+      [],
+      [{ part_number: 0, etag: "e" }],
+      [{ part_number: 1 }],
+    ])
+      await assert.rejects(
+        completeAssetUpload(deps, "mona", "kiosk", 7, { parts }),
+        status(422),
+      );
+    for (const b of [{}, { size: 0 }, { size: 2 * 1024 ** 3 + 1 }])
+      await assert.rejects(
+        beginAssetUpload(
+          deps,
+          "mona",
+          "kiosk",
+          1,
+          { name: "b", label: undefined },
+          b,
+        ),
+        status(422),
+      );
+    await assert.rejects(
+      beginAssetUpload(
+        world().deps,
+        "mona",
+        "kiosk",
+        1,
+        { name: "b", label: undefined },
+        { size: 1 },
+      ),
+      status(401),
+    );
   });
 });
