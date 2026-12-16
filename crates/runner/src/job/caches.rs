@@ -4,7 +4,8 @@
 //! kept here: it streams through, a part at a time.
 //!
 //! This is the first version of that service's protocol, which the library speaks to any host that
-//! isn't GitHub's own. The address holds a secret, as does the token the library wants beside it.
+//! isn't GitHub's own. The address holds a secret, which keeps out what isn't part of the job. It
+//! doesn't keep the job's own steps apart: any of them could find it.
 
 use crate::gateway::{Gateway, UploadedPart};
 use serde::Deserialize;
