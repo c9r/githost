@@ -1,7 +1,7 @@
 // The pages of the web UI that scripts/ui-shots.ts shoots and tests/ui/run.ts checks, from the
-// seed's ids (scripts/seed-demo.ts, seed-ci.ts). One list, so a page added here is shot for
+// seed's ids (scripts/seed-system.ts, seed-ci.ts). One list, so a page added here is shot for
 // review and checked by the UI gate (it loads and fits its width).
-/** The ids a seed leaves for the shot list (scripts/seed-demo.ts, seed-ci.ts, findCommits below). */
+/** The ids a seed leaves for the shot list (scripts/seed-system.ts, seed-ci.ts, findCommits below). */
 export interface Seed {
   human: string;
   reviews: Record<string, string | number>;
@@ -32,6 +32,8 @@ export interface Shot {
   title: string;
   path: string;
   auth?: boolean;
+  /** Signed out with a new person's sign-in waiting for a username (auth's join cookie). */
+  joining?: boolean;
   status?: number;
   focus?: string;
   hide?: string[];
@@ -43,9 +45,9 @@ export const banner = (s: Seed) =>
 
 /** Every page and state. `path` may use the seed's values via functions; `auth: false` shoots signed out. */
 export function shots(s: Seed): Shot[] {
-  const R = (topic: string) => `/acceptance/atlas/pull/${s.reviews[topic]}`;
-  const I = (k: string) => `/acceptance/atlas/issues/${s.issues?.[k]}`;
-  const PR = (k: string) => `/acceptance/atlas/pull/${s.pulls?.[k]}`;
+  const R = (topic: string) => `/geo/atlas/pull/${s.reviews[topic]}`;
+  const I = (k: string) => `/geo/atlas/issues/${s.issues?.[k]}`;
+  const PR = (k: string) => `/geo/atlas/pull/${s.pulls?.[k]}`;
   return [
     {
       id: "front",
@@ -57,7 +59,7 @@ export function shots(s: Seed): Shot[] {
     {
       id: "signin-next",
       title: "Sign in, redirected from a deep link",
-      path: "/signin?next=%2Facceptance%2Fatlas",
+      path: "/signin?next=%2Fgeo%2Fatlas",
       auth: false,
     },
     {
@@ -69,7 +71,7 @@ export function shots(s: Seed): Shot[] {
     {
       id: "private-repo-out",
       title: "A private repository, signed out (not found)",
-      path: "/acceptance/atlas",
+      path: "/geo/atlas",
       auth: false,
       status: 404,
     },
@@ -88,7 +90,7 @@ export function shots(s: Seed): Shot[] {
     {
       id: "doc-outline",
       title: "A Markdown document with its outline (orbit, a plan)",
-      path: "/acceptance/orbit/blob?ref=main&path=projects%2Fgeocoding%2FPLAN.md",
+      path: "/geo/orbit/blob?ref=main&path=projects%2Fgeocoding%2FPLAN.md",
     },
     {
       id: "changelog",
@@ -112,81 +114,81 @@ export function shots(s: Seed): Shot[] {
     {
       id: "repo",
       title: "Repository front page: files and README (atlas)",
-      path: "/acceptance/atlas",
+      path: "/geo/atlas",
     },
     {
       id: "record",
       title: "Record home: a record repository (orbit, .githost/config)",
-      path: "/acceptance/orbit",
+      path: "/geo/orbit",
     },
     {
       id: "standing",
       title: "Where the work stands, for someone who comes back (orbit)",
-      path: "/acceptance/orbit/standing",
+      path: "/geo/orbit/standing",
     },
     {
       id: "decision",
       title: "A decision asking the viewer: the options as buttons (orbit)",
-      path: "/acceptance/orbit/decisions/projects/geocoding/decisions/reverse-radius.md",
+      path: "/geo/orbit/decisions/projects/geocoding/decisions/reverse-radius.md",
     },
     {
       id: "project",
       title:
         "A project's overview: geocoding in orbit (status, plan, what's being worked)",
-      path: "/acceptance/orbit/projects/projects/geocoding/overview",
+      path: "/geo/orbit/projects/projects/geocoding/overview",
     },
     {
       id: "board",
       title:
         "Projects: every project's board in orbit, the picker and Board | List above it",
-      path: "/acceptance/orbit/projects",
+      path: "/geo/orbit/projects",
     },
     {
       id: "board-project",
       title:
         "One project's board: geocoding in orbit, its status line under the picker",
-      path: "/acceptance/orbit/projects/projects/geocoding",
+      path: "/geo/orbit/projects/projects/geocoding",
     },
     {
       id: "board-list",
       title: "The list: orbit's issues grouped by state, in priority order",
-      path: "/acceptance/orbit/projects?view=list",
+      path: "/geo/orbit/projects?view=list",
     },
     {
       id: "board-lanes",
       title:
         "The board in swimlanes by assignee: each person's open cards in orbit, as their queue",
-      path: "/acceptance/orbit/projects?lanes=assignee",
+      path: "/geo/orbit/projects?lanes=assignee",
     },
     {
       id: "board-due",
       title:
         "The board due by a date: only cards with one on or before it, and the way back to every issue",
-      path: "/acceptance/orbit/projects?due=2099-12-31",
+      path: "/geo/orbit/projects?due=2099-12-31",
     },
     {
       id: "issue-file",
       title:
         "An issue file's page: orbit's reverse geocoding GA, its children by state, its text and who it's for",
-      path: "/acceptance/orbit/issues/issues/reverse-ga.md",
+      path: "/geo/orbit/issues/issues/reverse-ga.md",
     },
-    { id: "branches", title: "Branches", path: "/acceptance/atlas/branches" },
-    { id: "tags", title: "Tags", path: "/acceptance/atlas/tags" },
-    { id: "releases", title: "Releases", path: "/acceptance/atlas/releases" },
+    { id: "branches", title: "Branches", path: "/geo/atlas/branches" },
+    { id: "tags", title: "Tags", path: "/geo/atlas/tags" },
+    { id: "releases", title: "Releases", path: "/geo/atlas/releases" },
     {
       id: "release",
       title: "A release: notes, assets, the tag's commit",
-      path: "/acceptance/atlas/releases/tag/v1.0.0",
+      path: "/geo/atlas/releases/tag/v1.0.0",
     },
     {
       id: "repo-scoped",
       title: "Repository overview, an agent's own notes (scout-notes)",
-      path: "/acceptance/scout-notes",
+      path: "/geo/scout-notes",
     },
     {
       id: "repo-empty",
       title: "Repository overview, empty, long name",
-      path: "/acceptance/quarterly-close-reconciliation-and-audit-trail",
+      path: "/geo/quarterly-close-reconciliation-and-audit-trail",
     },
     { id: "ui", title: "Component library (/-/ui)", path: "/-/ui" },
     {
@@ -264,7 +266,7 @@ export function shots(s: Seed): Shot[] {
     {
       id: "settings-agents-revoke",
       title: "Your settings: revoking an agent (Confirm)",
-      path: "/settings/agents?confirm=revoke&login=scout",
+      path: "/settings/agents?confirm=revoke&login=ines%2Fscout",
     },
     {
       id: "org-settings",
@@ -284,113 +286,113 @@ export function shots(s: Seed): Shot[] {
     {
       id: "repo-settings",
       title: "Repository settings: General",
-      path: "/acceptance/atlas/settings",
+      path: "/geo/atlas/settings",
     },
     {
       id: "repo-settings-access",
       title: "Repository settings: Access",
-      path: "/acceptance/atlas/settings/access",
+      path: "/geo/atlas/settings/access",
     },
     {
       id: "people",
       title: "A repository's Members: everyone with a role, from every source",
-      path: "/acceptance/atlas/people",
+      path: "/geo/atlas/people",
     },
     {
       id: "repo-settings-delete",
       title: "Repository settings: delete (Confirm)",
-      path: "/acceptance/scout-notes/settings?confirm=delete",
+      path: "/geo/scout-notes/settings?confirm=delete",
     },
     {
       id: "repo-settings-access-add",
       title: "Repository settings: add people or agents",
-      path: "/acceptance/atlas/settings/access?add=1",
+      path: "/geo/atlas/settings/access?add=1",
     },
     {
       id: "repo-settings-keys",
       title: "Repository settings: Keys, with none saved",
-      path: "/acceptance/atlas/settings/keys",
+      path: "/geo/atlas/settings/keys",
     },
     {
       id: "repo-settings-keys-new",
       title: "Repository settings: saving a key",
-      path: "/acceptance/atlas/settings/keys/new",
+      path: "/geo/atlas/settings/keys/new",
     },
     {
       id: "repo-settings-branches",
       title: "Repository settings: Branches",
-      path: "/acceptance/atlas/settings/branches",
+      path: "/geo/atlas/settings/branches",
     },
     {
       id: "repo-settings-rule",
       title:
         "Repository settings: a branch rule's required checks and their sources",
-      path: "/acceptance/atlas/settings/branches/stable",
+      path: "/geo/atlas/settings/branches/stable",
     },
-    { id: "log", title: "Ref log", path: "/acceptance/atlas/log" },
+    { id: "log", title: "Ref log", path: "/geo/atlas/log" },
     {
       id: "log-branch",
       title: "Ref log of one branch, a force-pushed tip kept to restore",
-      path: "/acceptance/atlas/log?ref=refs%2Fheads%2Fspike%2Ftile-shapes",
+      path: "/geo/atlas/log?ref=refs%2Fheads%2Fspike%2Ftile-shapes",
     },
     ...(s.kept !== undefined
       ? [
           {
             id: "log-restore",
             title: "Restoring a kept tip: the confirmation",
-            path: `/acceptance/atlas/log?ref=refs%2Fheads%2Fspike%2Ftile-shapes&confirm=restore&archive=${encodeURIComponent(s.kept.tip)}#restore`,
+            path: `/geo/atlas/log?ref=refs%2Fheads%2Fspike%2Ftile-shapes&confirm=restore&archive=${encodeURIComponent(s.kept.tip)}#restore`,
           },
           {
             id: "branches-restore",
             title: "Branches: restoring a deleted branch",
-            path: `/acceptance/atlas/branches?confirm=restore&archive=${encodeURIComponent(s.kept.deleted)}#restore`,
+            path: `/geo/atlas/branches?confirm=restore&archive=${encodeURIComponent(s.kept.deleted)}#restore`,
           },
         ]
       : []),
     {
       id: "log-many",
       title: "Ref log, many updates (orbit's week)",
-      path: "/acceptance/orbit/log",
+      path: "/geo/orbit/log",
     },
     {
       id: "commits",
       title: "Commits on main",
-      path: "/acceptance/atlas/commits",
+      path: "/geo/atlas/commits",
     },
     {
       id: "commits-many",
       title: "Commits, 60+ on an agent branch",
-      path: `/acceptance/atlas/commits?ref=${encodeURIComponent("refs/heads/agents/builder-7/currency")}`,
+      path: `/geo/atlas/commits?ref=${encodeURIComponent("refs/heads/agents/builder-7/currency")}`,
     },
     {
       id: "commit",
       title: "A commit with a body, a binary file and a long path",
-      path: `/acceptance/atlas/commit/${s.commits.migration}`,
+      path: `/geo/atlas/commit/${s.commits.migration}`,
     },
     {
       id: "commit-merge",
       title: "The commit a merged pull request landed",
-      path: `/acceptance/atlas/commit/${s.commits.merged}`,
+      path: `/geo/atlas/commit/${s.commits.merged}`,
     },
     {
       id: "tree",
       title: "Files at the root",
-      path: "/acceptance/atlas/tree?ref=main",
+      path: "/geo/atlas/tree?ref=main",
     },
     {
       id: "tree-deep",
       title: "Files, deep directory",
-      path: `/acceptance/atlas/tree?ref=${encodeURIComponent("agents/migration/billing-regions")}&path=src%2Fintegrations%2Flegacy-billing%2Fregion-lookup`,
+      path: `/geo/atlas/tree?ref=${encodeURIComponent("agents/migration/billing-regions")}&path=src%2Fintegrations%2Flegacy-billing%2Fregion-lookup`,
     },
     {
       id: "blob",
       title: "A file",
-      path: "/acceptance/atlas/blob?ref=main&path=src%2Findex.ts",
+      path: "/geo/atlas/blob?ref=main&path=src%2Findex.ts",
     },
     {
       id: "blob-binary",
       title: "A binary file",
-      path: `/acceptance/atlas/blob?ref=${encodeURIComponent("agents/migration/billing-regions")}&path=assets%2Fmarker.png`,
+      path: `/geo/atlas/blob?ref=${encodeURIComponent("agents/migration/billing-regions")}&path=assets%2Fmarker.png`,
     },
     {
       id: "search-repos",
@@ -400,17 +402,17 @@ export function shots(s: Seed): Shot[] {
     {
       id: "search-commits",
       title: "Repository search: commits",
-      path: "/acceptance/atlas/search?q=README&type=commits",
+      path: "/geo/atlas/search?q=README&type=commits",
     },
     {
       id: "search-issues",
       title: "Repository search: issues",
-      path: "/acceptance/atlas/search?q=is%3Aopen&type=issues",
+      path: "/geo/atlas/search?q=is%3Aopen&type=issues",
     },
     {
       id: "search-pulls",
       title: "Repository search: pull requests",
-      path: "/acceptance/atlas/search?q=is%3Aopen&type=pulls",
+      path: "/geo/atlas/search?q=is%3Aopen&type=pulls",
     },
     {
       id: "search-involving",
@@ -420,7 +422,7 @@ export function shots(s: Seed): Shot[] {
     {
       id: "search-code",
       title: "Repository search: code",
-      path: "/acceptance/atlas/search?q=export&type=code",
+      path: "/geo/atlas/search?q=export&type=code",
     },
     {
       id: "search-unscoped",
@@ -431,32 +433,32 @@ export function shots(s: Seed): Shot[] {
     {
       id: "blame",
       title: "Blame of a file",
-      path: "/acceptance/atlas/blame?ref=main&path=src%2Findex.ts",
+      path: "/geo/atlas/blame?ref=main&path=src%2Findex.ts",
     },
     {
       id: "history-path",
       title: "History of one file",
-      path: "/acceptance/atlas/commits?ref=main&path=src%2Findex.ts",
+      path: "/geo/atlas/commits?ref=main&path=src%2Findex.ts",
     },
     {
       id: "compare",
       title: "Compare a branch with main, and Open a pull request",
-      path: `/acceptance/atlas/compare?base=main&head=${encodeURIComponent("agents/migration/billing-regions")}`,
+      path: `/geo/atlas/compare?base=main&head=${encodeURIComponent("agents/migration/billing-regions")}`,
     },
     {
       id: "compare-empty",
       title: "Compare, nothing chosen yet",
-      path: "/acceptance/atlas/compare",
+      path: "/geo/atlas/compare",
     },
     {
       id: "compare-open",
       title: "Compare a branch that already has an open pull request",
-      path: `/acceptance/atlas/compare?base=main&head=${encodeURIComponent("fix/diacritics")}`,
+      path: `/geo/atlas/compare?base=main&head=${encodeURIComponent("fix/diacritics")}`,
     },
     {
       id: "compare-identical",
       title: "Compare a branch with itself: nothing to propose",
-      path: "/acceptance/atlas/compare?base=main&head=main",
+      path: "/geo/atlas/compare?base=main&head=main",
     },
     {
       id: "reviews",
@@ -471,22 +473,22 @@ export function shots(s: Seed): Shot[] {
     {
       id: "reviews-empty",
       title: "Pull requests, empty filter",
-      path: "/acceptance/scout-notes/pulls?state=closed",
+      path: "/geo/scout-notes/pulls?state=closed",
     },
     {
       id: "repo-reviews",
       title: "A repository's pull requests (all states)",
-      path: "/acceptance/atlas/pulls?state=all",
+      path: "/geo/atlas/pulls?state=all",
     },
     {
       id: "pulls",
       title: "Pull requests, open",
-      path: "/acceptance/atlas/pulls",
+      path: "/geo/atlas/pulls",
     },
     {
       id: "queue-empty",
       title: "A branch with no merge queue (not found)",
-      path: "/acceptance/atlas/queue/main",
+      path: "/geo/atlas/queue/main",
       status: 404,
     },
     {
@@ -510,7 +512,7 @@ export function shots(s: Seed): Shot[] {
       id: "queue",
       title:
         "A branch's merge queue: three pull requests in line, merge groups built",
-      path: "/acceptance/atlas/queue/next",
+      path: "/geo/atlas/queue/next",
     },
     {
       id: "pull-queued",
@@ -518,26 +520,26 @@ export function shots(s: Seed): Shot[] {
         "A queued pull request: its place in line and its merge group's checks",
       path: PR("queued"),
     },
-    { id: "issues", title: "Issues, open", path: "/acceptance/atlas/issues" },
+    { id: "issues", title: "Issues, open", path: "/geo/atlas/issues" },
     {
       id: "issues-closed",
       title: "Issues, closed (completed and not planned)",
-      path: "/acceptance/atlas/issues?state=closed",
+      path: "/geo/atlas/issues?state=closed",
     },
     {
       id: "issues-filtered",
       title: "Issues filtered by label and milestone, menus",
-      path: "/acceptance/atlas/issues?label=geocoding&milestone=1",
+      path: "/geo/atlas/issues?label=geocoding&milestone=1",
     },
     {
       id: "issues-empty",
       title: "Issues, no match",
-      path: "/acceptance/atlas/issues?label=docs&assignee=none&state=closed",
+      path: "/geo/atlas/issues?label=docs&assignee=none&state=closed",
     },
     {
       id: "issue-new",
       title: "New issue (triage fields)",
-      path: "/acceptance/atlas/issues/new",
+      path: "/geo/atlas/issues/new",
     },
     {
       id: "issue",
@@ -656,90 +658,90 @@ export function shots(s: Seed): Shot[] {
     {
       id: "search-repo",
       title: "Repository search, no query yet",
-      path: "/acceptance/atlas/search",
+      path: "/geo/atlas/search",
     },
     {
       id: "search-results",
       title: "Repository code search with a query",
-      path: "/acceptance/atlas/search?q=forward&type=code",
+      path: "/geo/atlas/search?q=forward&type=code",
     },
     {
       id: "search-scoped",
       title: "Repository code search, qualified (path)",
-      path: `/acceptance/atlas/search?q=${encodeURIComponent("path:src/ geocode")}&type=code`,
+      path: `/geo/atlas/search?q=${encodeURIComponent("path:src/ geocode")}&type=code`,
     },
     {
       id: "search-bad",
       title: "Repository code search, a query it can't run",
-      path: `/acceptance/atlas/search?q=${encodeURIComponent("/[unclosed/")}&type=code`,
+      path: `/geo/atlas/search?q=${encodeURIComponent("/[unclosed/")}&type=code`,
     },
     { id: "agents", title: "Users and agents", path: "/agents" },
     {
       id: "agent-busy",
       title: "An agent with a lot of activity",
-      path: "/agents/builder-7",
+      path: "/agents/ines/builder-7",
     },
     {
       id: "agent-repos",
       title: "An agent's repositories tab",
-      path: "/agents/builder-7?tab=repositories",
+      path: "/agents/ines/builder-7?tab=repositories",
     },
     {
       id: "agent-activity",
       title: "An agent's activity tab",
-      path: "/agents/builder-7?tab=activity",
+      path: "/agents/ines/builder-7?tab=activity",
     },
     {
       id: "agent-long",
       title: "An agent with a long name",
-      path: "/agents/migration-planner-for-legacy-billing-v2",
+      path: "/agents/ines/migration-planner-for-legacy-billing-v2",
     },
     {
       id: "agent-revoked",
       title: "A revoked agent",
-      path: "/agents/old-indexer",
+      path: "/agents/ines/old-indexer",
     },
     {
       id: "agent-quiet",
       title: "An agent with no activity",
-      path: "/agents/auditor",
+      path: "/agents/ines/auditor",
     },
     {
       id: "agent-confirm-revoke",
       title: "Revoke confirmation",
-      path: "/agents/docs-writer?confirm=revoke#credentials",
+      path: "/agents/rhea/docs-writer?confirm=revoke#credentials",
     },
     {
       id: "agent-sessions",
       title: "An agent's sessions tab: one running, one renewed, one stopped",
-      path: "/agents/builder-7?tab=sessions",
+      path: "/agents/ines/builder-7?tab=sessions",
     },
     {
       id: "agent-sessions-asleep",
       title: "An asleep agent's sessions, one that failed to start",
-      path: "/agents/scout?tab=sessions",
+      path: "/agents/ines/scout?tab=sessions",
     },
     {
       id: "agent-session-start",
       title: "Start a session (the form)",
-      path: "/agents/old-indexer?tab=sessions&start=1",
+      path: "/agents/ines/old-indexer?tab=sessions&start=1",
     },
     {
       id: "agent-session-stop",
       title: "Stop a session (the confirmation)",
-      path: "/agents/builder-7?tab=sessions&confirm=stop",
+      path: "/agents/ines/builder-7?tab=sessions&confirm=stop",
     },
     {
       id: "agent-session-renew",
       title: "Renew an agent (the confirmation, with its goal)",
-      path: "/agents/builder-7?tab=sessions&confirm=renew",
+      path: "/agents/ines/builder-7?tab=sessions&confirm=renew",
     },
     ...(s.runners?.sessions.live !== undefined
       ? [
           {
             id: "session-live",
             title: "A running session: its transcript, tailed, with its acts",
-            path: `/agents/builder-7/sessions/${s.runners.sessions.live}`,
+            path: `/agents/ines/builder-7/sessions/${s.runners.sessions.live}`,
           },
         ]
       : []),
@@ -748,7 +750,7 @@ export function shots(s: Seed): Shot[] {
           {
             id: "session-ended",
             title: "A stopped session",
-            path: `/agents/builder-7/sessions/${s.runners.sessions.ended}`,
+            path: `/agents/ines/builder-7/sessions/${s.runners.sessions.ended}`,
           },
         ]
       : []),
@@ -757,14 +759,14 @@ export function shots(s: Seed): Shot[] {
           {
             id: "session-out-of-budget",
             title: "A session whose agent is out of budget",
-            path: `/agents/scout/sessions/${s.runners.sessions.asleep}`,
+            path: `/agents/ines/scout/sessions/${s.runners.sessions.asleep}`,
           },
         ]
       : []),
     {
       id: "agent-fund",
       title: "Funding an agent that's out of budget",
-      path: "/agents/scout?tab=sessions&fund=1",
+      path: "/agents/ines/scout?tab=sessions&fund=1",
     },
     {
       id: "settings-runners",
@@ -816,25 +818,25 @@ export function shots(s: Seed): Shot[] {
     {
       id: "focus-search",
       title: "Focus ring: header search",
-      path: "/acceptance/atlas",
+      path: "/geo/atlas",
       focus: "#global-search",
     },
     {
       id: "focus-bell",
       title: "Focus ring: notifications bell",
-      path: "/acceptance/atlas",
+      path: "/geo/atlas",
       focus: ".icon-btn.notif",
     },
     {
       id: "focus-tab",
       title: "Focus ring: a repository tab",
-      path: "/acceptance/atlas",
+      path: "/geo/atlas",
       focus: 'nav[aria-label="Repository"] a[href$="/issues"]',
     },
     {
       id: "focus-table",
       title: "Focus ring: a link in a table",
-      path: "/acceptance/atlas/commits",
+      path: "/geo/atlas/commits",
       focus: "table a[href*='/commit/']",
     },
     {
@@ -861,101 +863,101 @@ export function shots(s: Seed): Shot[] {
     {
       id: "notifications-empty",
       title: "Notifications: inbox zero in one repository",
-      path: "/notifications?view=participating&repo=acceptance%2Fscout-notes",
+      path: "/notifications?view=participating&repo=geo%2Fscout-notes",
     },
     ...(s.ci !== undefined
       ? [
           {
             id: "actions",
             title: "Actions: workflow runs in every state",
-            path: "/acceptance/atlas/actions",
+            path: "/geo/atlas/actions",
           },
           {
             id: "actions-filtered",
             title: "Actions: failed runs of CI on one branch",
-            path: `/acceptance/atlas/actions?workflow=ci.yml&status=failure&branch=${encodeURIComponent("agents/builder-7/reverse")}`,
+            path: `/geo/atlas/actions?workflow=ci.yml&status=failure&branch=${encodeURIComponent("agents/builder-7/reverse")}`,
           },
           {
             id: "actions-empty",
             title: "Actions: no runs match",
-            path: "/acceptance/atlas/actions?actor=nobody",
+            path: "/geo/atlas/actions?actor=nobody",
           },
           {
             id: "run-ok",
             title: "Workflow run, success, jobs in stages",
-            path: `/acceptance/atlas/actions/runs/${s.ci.runs.ok}`,
+            path: `/geo/atlas/actions/runs/${s.ci.runs.ok}`,
           },
           {
             id: "commit-checks",
             title:
               "A commit's checks: jobs run by githost beside an agent's report and two statuses",
-            path: `/acceptance/atlas/commit/${s.ci.main}`,
+            path: `/geo/atlas/commit/${s.ci.main}`,
           },
           {
             id: "run-failed",
             title: "Workflow run, failed, second attempt (re-run failed jobs)",
-            path: `/acceptance/atlas/actions/runs/${s.ci.runs.failed}`,
+            path: `/geo/atlas/actions/runs/${s.ci.runs.failed}`,
           },
           {
             id: "run-attempt",
             title: "Workflow run, its first attempt",
-            path: `/acceptance/atlas/actions/runs/${s.ci.runs.failed}?attempt=1`,
+            path: `/geo/atlas/actions/runs/${s.ci.runs.failed}?attempt=1`,
           },
           {
             id: "run-live",
             title: "Workflow run in progress (cancel)",
-            path: `/acceptance/atlas/actions/runs/${s.ci.runs.live}`,
+            path: `/geo/atlas/actions/runs/${s.ci.runs.live}`,
           },
           {
             id: "run-done",
             title: "Workflow run, after a re-run was asked for",
-            path: `/acceptance/atlas/actions/runs/${s.ci.runs.failed}?done=${encodeURIComponent("Re-running the failed jobs and the jobs that need them.")}`,
+            path: `/geo/atlas/actions/runs/${s.ci.runs.failed}?done=${encodeURIComponent("Re-running the failed jobs and the jobs that need them.")}`,
           },
           {
             id: "job-failed",
             title: "Job log, a failed step open",
-            path: `/acceptance/atlas/actions/jobs/${s.ci.jobs.failed}`,
+            path: `/geo/atlas/actions/jobs/${s.ci.jobs.failed}`,
           },
           {
             id: "job-ok",
             title: "Job log, success",
-            path: `/acceptance/atlas/actions/jobs/${s.ci.jobs.ok}`,
+            path: `/geo/atlas/actions/jobs/${s.ci.jobs.ok}`,
           },
           // "Jump to latest" shows while the page is scrolled up from the tail, so a strip shot adds and
           // removes it as it scrolls: the page's height would depend on timing.
           {
             id: "job-live",
             title: "Job log, live (tailing)",
-            path: `/acceptance/atlas/actions/jobs/${s.ci.jobs.live}`,
+            path: `/geo/atlas/actions/jobs/${s.ci.jobs.live}`,
             hide: [".jump-latest"],
           },
           {
             id: "job-cancelled",
             title: "Job log, cancelled, with a warning",
-            path: `/acceptance/atlas/actions/jobs/${s.ci.jobs.cancelled}`,
+            path: `/geo/atlas/actions/jobs/${s.ci.jobs.cancelled}`,
           },
           {
             id: "run-links",
             title:
               "orbit's Links check failing on project/geocoding (a broken link in a note)",
-            path: `/acceptance/orbit/actions/runs/${s.ci.links?.failed}`,
+            path: `/geo/orbit/actions/runs/${s.ci.links?.failed}`,
           },
           {
             id: "job-links",
             title: "orbit's Links job log, the broken link named",
-            path: `/acceptance/orbit/actions/jobs/${s.ci.links?.job}`,
+            path: `/geo/orbit/actions/jobs/${s.ci.links?.job}`,
           },
           {
             id: "commit-links",
             title:
               "The broken note's commit: githost's links failing, builder-7's own links shown, not counted",
-            path: `/acceptance/orbit/commit/${s.ci.links?.sha}`,
+            path: `/geo/orbit/commit/${s.ci.links?.sha}`,
           },
           {
             id: "commit-checks",
             title:
               "A commit with checks (jobs, an agent's check run, a status)",
-            path: `/acceptance/atlas/commit/${s.ci.main}`,
+            path: `/geo/atlas/commit/${s.ci.main}`,
           },
         ]
       : []),
@@ -983,27 +985,28 @@ export function shots(s: Seed): Shot[] {
     {
       id: "signin-username",
       title: "Sign in, a new person chooses a username",
-      path: "/signin/username?login=sam-ortiz&provider=github&as=sam%40example.com",
+      path: "/join?login=sam-ortiz&provider=github&as=sam%40example.com",
       auth: false,
+      joining: true,
     },
     {
       id: "signin-refused",
       title: "Sign in, refused (invite only)",
-      path: "/signin/refused?reason=invite&as=sam%40example.com",
+      path: "/join/refused?reason=invite&as=sam%40example.com",
       auth: false,
       status: 403,
     },
     {
       id: "signin-claim",
       title: "Claim this instance, already claimed",
-      path: "/signin/claim",
+      path: "/join/claim",
       auth: false,
       status: 410,
     },
     {
       id: "consent-none",
       title: "Connect an app, with no request",
-      path: "/oauth/consent",
+      path: "/connect",
       status: 400,
     },
     {
@@ -1035,7 +1038,7 @@ export function shots(s: Seed): Shot[] {
     {
       id: "not-found",
       title: "Not found",
-      path: "/acceptance/no-such-repo",
+      path: "/geo/no-such-repo",
       status: 404,
     },
   ].filter((x) => {
@@ -1049,21 +1052,23 @@ export function shots(s: Seed): Shot[] {
 }
 
 /** Commits the shot list needs, found through the API: the migration commit and the merge of the merged review. */
-export async function findCommits(BASE: string, seed: Seed, cookie: string) {
+export async function findCommits(BASE: string, seed: Seed, token: string) {
   const get = async <T>(p: string): Promise<T> => {
-    const r = await fetch(BASE + p, { headers: { cookie } });
+    const r = await fetch(BASE + p, {
+      headers: { authorization: `Bearer ${token}` },
+    });
     if (!r.ok) throw new Error(`GET ${p} -> ${r.status}`);
     return r.json() as Promise<T>;
   };
-  const [migration] = await get<{ oid: string }[]>(
-    `/api/repos/atlas/commits?ref=${encodeURIComponent("agents/migration/billing-regions")}&limit=1`,
+  const [migration] = await get<{ sha: string }[]>(
+    `/api/v3/repos/geo/atlas/commits?sha=${encodeURIComponent("agents/migration/billing-regions")}&per_page=1`,
   );
   if (migration === undefined)
     throw new Error("no commit on agents/migration/billing-regions");
   const merged = (
     await get<{ merge_commit_sha: string }>(
-      `/api/repos/atlas/pulls/${seed.reviews.readme}`,
+      `/api/v3/repos/geo/atlas/pulls/${seed.reviews.readme}`,
     )
   ).merge_commit_sha;
-  return { migration: migration.oid, merged };
+  return { migration: migration.sha, merged };
 }

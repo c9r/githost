@@ -1692,6 +1692,57 @@ describe("pulls: what a closed, merged or draft pull keeps", () => {
     });
   });
 
+  it("never reopens a pull whose commits a removal let go of, and keeps none of them as roots", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      sql.exec("INSERT INTO refs (name, oid) VALUES ('refs/heads/main', ?)", A);
+      const n = open(access).number;
+      const roots = (): string[] =>
+        PullsSql.ROOTS.flatMap((q) =>
+          sql
+            .exec<{ oid: string }>(`SELECT oid FROM (${q})`)
+            .toArray()
+            .map((r) => r.oid),
+        );
+      const open1 = PullsSql.letGo(sql, n, T0 + 1);
+      PullsOps.editPull(
+        access,
+        owner,
+        { number: n, patch: { state: "closed" }, mentions: [] },
+        T0 + 2,
+      );
+      const before = roots().length;
+      const letGo = PullsSql.letGo(sql, n, T0 + 3);
+      const reopened = thrown(() =>
+        IssuesOps.editIssue(
+          access,
+          owner,
+          { number: n, patch: { state: "open" }, mentions: [] },
+          T0 + 4,
+        ),
+      );
+      return {
+        open1,
+        before,
+        letGo,
+        after: roots(),
+        reopened: [reopened.status, reopened.message],
+        state: IssuesSql.selectRow(sql, n)?.state,
+      };
+    });
+    expect(out).toEqual({
+      open1: null,
+      before: 2,
+      letGo: 0,
+      after: [],
+      reopened: [
+        422,
+        "this pull request's commits were removed for good: it cannot be reopened",
+      ],
+      state: "closed",
+    });
+  });
+
   it("takes a new base only where the pull could have been opened, and the one it has as no change", async () => {
     const out = await withCollab((access) => {
       const { sql } = access.context;
