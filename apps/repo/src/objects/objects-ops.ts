@@ -322,6 +322,7 @@ async function push(
       admin: s.admin,
       choosesDefault: s.choosesDefault,
       countsAs: s.countsAs,
+      refs: s.refs,
       outcome: outcomeOf(answer),
       hooks,
       session: null,

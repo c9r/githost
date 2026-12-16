@@ -124,6 +124,7 @@ function owner(scopes: PathScope[] = []): CanAnswer {
       login: "octo",
       kind: "user",
       chain: [],
+      app: null,
     },
     pushes: true,
     withheld: [],
