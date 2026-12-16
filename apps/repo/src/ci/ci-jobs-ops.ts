@@ -321,7 +321,7 @@ function writeJob(
   if (completed) CiPlansSql.setOver(sql, jobId, now);
   // The job is its check run: its annotations are the check's, kept as far as a check keeps them.
   if (report.annotations !== undefined)
-    CiSql.appendAnnotations(sql, jobId, report.annotations);
+    CiSql.appendAnnotations(sql, jobId, report.annotations, now);
   // Who asked for this attempt: the re-runner on a re-run, as GitHub's sender.
   const actor = run.triggeringActor;
   const by = CiRunsSql.selectBy(sql, context.entity.repoId, runId);

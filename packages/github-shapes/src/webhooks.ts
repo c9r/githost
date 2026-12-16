@@ -212,7 +212,7 @@ export const WEBHOOK_EVENTS = {
   delete: [],
   fork: [],
   status: [],
-  issues: CONVERSATION,
+  issues: [...CONVERSATION, "deleted"],
   issue_comment: COMMENT_ACTIONS,
   pull_request: [
     ...CONVERSATION,

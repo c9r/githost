@@ -865,6 +865,12 @@ async function routeCi(
       const id = Parse.numberParam(params, "id");
       const check =
         CiSql.selectCheck(sql, repoId, id) ?? notFoundAs("check run", id);
+      if (check.annotationsExpiredAt !== null)
+        throw new HttpError({
+          status: 410,
+          type: "expired",
+          message: "check run " + String(id) + "'s annotations have expired",
+        });
       const limit = Parse.queryLimit(url, MAX_PAGE);
       const items = CiSql.selectAnnotations(
         sql,

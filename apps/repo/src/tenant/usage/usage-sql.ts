@@ -4,13 +4,37 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/usage/0001-usage.sql";
 import migration0002 from "../../../migrations/usage/0002-limits-words.sql";
+import migration0003 from "../../../migrations/usage/0003-instance-caps.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Usage from "./usage.ts";
 
 const migrations: readonly Migration[] = [
   { aspect: "usage", version: 1, name: "usage", sql: migration0001 },
   { aspect: "usage", version: 2, name: "limits-words", sql: migration0002 },
+  { aspect: "usage", version: 3, name: "instance-caps", sql: migration0003 },
 ];
+
+// ---- the instance's caps ----
+
+/** The repository cap a site administrator set; undefined for the default. */
+function selectRepositoryCap(sql: SqlStorage): number | undefined {
+  return sql
+    .exec<{ repositories: number }>(
+      "SELECT repositories FROM usage_caps WHERE id = 1",
+    )
+    .toArray()[0]?.repositories;
+}
+
+function upsertRepositoryCap(sql: SqlStorage, repositories: number): number {
+  return sql
+    .exec<{ repositories: number }>(
+      "INSERT INTO usage_caps (id, repositories) VALUES (1, ?) " +
+        "ON CONFLICT (id) DO UPDATE SET repositories = excluded.repositories " +
+        "RETURNING repositories",
+      repositories,
+    )
+    .one().repositories;
+}
 
 // ---- limits ----
 
@@ -404,6 +428,8 @@ export {
   migrations,
   selectLimits,
   upsertLimits,
+  selectRepositoryCap,
+  upsertRepositoryCap,
   selectTotals,
   addTotals,
   selectPeriod,

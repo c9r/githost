@@ -16,6 +16,7 @@ import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as CiSecretsOps from "../src/ci/ci-secrets-ops.ts";
 import * as RecordEvent from "../src/events/record.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
+import * as IssuesSql from "../src/issues/issues-sql.ts";
 import type * as Issues from "../src/issues/issues.ts";
 import * as RecordSql from "../src/record/record-sql.ts";
 import type { Answer as CanAnswer } from "../src/repo/can.ts";
@@ -259,6 +260,81 @@ const open = (w: World, title: string, by = 77) =>
   );
 
 describe("the default branch's events", () => {
+  it("starts them for an issue kept as a file, with the file as GitHub's issue", async () => {
+    const w = await withFiles([
+      {
+        path: TRIAGE,
+        content: "name: Triage\non:\n  issues:\n    types: [closed]",
+      },
+    ]);
+    await drain(w, Date.now());
+    const path = "issues/wrap.md";
+    const number = await withAccess(w, (a) => {
+      const { sql } = a.context;
+      RecordSql.putFile(sql, "record_files", {
+        path,
+        project: "",
+        kind: "issue",
+        issue: null,
+        title: "Wrap the header",
+        front: JSON.stringify({ state: "done" }),
+        state: "done",
+        body: "# Wrap the header\n\nIt overflows.",
+        body_truncated: 0,
+        branch: null,
+        diverged: 0,
+        oid: null,
+        added_sha: null,
+        added_at: null,
+        added_by: null,
+        changed_sha: null,
+        changed_at: null,
+        changed_by: null,
+        decided_sha: null,
+        decided_at: null,
+        decided_by: null,
+        known: 1,
+        feedback_sha: null,
+        feedback_at: null,
+        feedback_by: null,
+        built_from: A,
+        parent: null,
+        parent_written: null,
+        parent_rel: null,
+        parent_top: null,
+        changed_keys: null,
+      });
+      const n = IssuesSql.allocateNumber(sql, "file", path, Date.now());
+      // As the record pass raises a push's close of it (record-events.ts), as its pusher's.
+      RecordEvent.event(
+        a.context,
+        {
+          type: "issues.closed",
+          actor: { accountId: 77, ownerId: null },
+          subject: { kind: "issue", id: String(n) },
+          payload: {},
+        },
+        Date.now(),
+        byOf(a.context.sql),
+      );
+      return n;
+    });
+    await drain(w, Date.now());
+    expect(await made(w)).toMatchObject([
+      {
+        event: "issues",
+        actor: 77,
+        workflows: [TRIAGE],
+        title: "Wrap the header",
+        payload: {
+          action: "closed",
+          issue: { number, title: "Wrap the header", state: "closed" },
+          sender: { login: "u77" },
+        },
+      },
+    ]);
+  });
+
   it("says which workflows nothing starts, as the default branch's files stand", async () => {
     const release = ".github/workflows/release.yml";
     const w = await withFiles([{ path: release, content: "on: release" }]);
@@ -283,7 +359,7 @@ describe("the default branch's events", () => {
     await moveMain(w, A);
     await drain(w, Date.now());
     expect(await of()).toMatchObject({ canStart: true, unsupportedEvents: [] });
-    // Where issues are kept as files, an issue's change starts nothing yet, and it says so.
+    // Where issues are kept as files, a change to one's file starts them too (record-events.ts).
     w.files = [{ path: release, content: "on: [issues, push]" }];
     await moveMain(w, B);
     await drain(w, Date.now());
@@ -291,10 +367,7 @@ describe("the default branch's events", () => {
     await withAccess(w, (a) =>
       RecordSql.putSummary(a.context.sql, true, null, 1, Date.now()),
     );
-    expect(await of()).toMatchObject({
-      canStart: true,
-      unsupportedEvents: ["issues"],
-    });
+    expect(await of()).toMatchObject({ canStart: true, unsupportedEvents: [] });
   });
 
   it("runs a schedule at the default branch's last commit, as who last changed it, with one call a push and none to fire", async () => {

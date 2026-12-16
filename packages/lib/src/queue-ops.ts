@@ -46,7 +46,7 @@ interface QueueDrainParams<C extends Queue.Context, M extends Queue.Message> {
 }
 
 /**
- * How a drain ended. A head held by its backoff, or work scheduled later, is neither: the alarm says
+ * How a drain ended. A lane held by its backoff, or work scheduled later, is neither: the alarm says
  * when the drain next has something to do (scheduleNextAlarm).
  */
 interface QueueDrained {
@@ -93,8 +93,8 @@ interface QueueHold {
 }
 
 /**
- * A message that has failed: dropped and logged loudly at its type's last attempt, else held at the
- * head with backoff. Whether it was dropped.
+ * A message that has failed: dropped and logged loudly at its type's last attempt, else held, with its
+ * lane, with backoff. Whether it was dropped.
  */
 function failQueueMessage(
   sql: SqlStorage,
@@ -119,11 +119,11 @@ function failQueueMessage(
 /**
  * Run the queue's messages in order, one at a time, while the invocation's subrequest budget covers
  * the next one's declared cost (githost's departure from the skill's unbounded loop: the charter fixes
- * each invocation's subrequests). A receiver that throws stops the drain: its message holds the head
- * with backoff until its type's last attempt, when it's dropped and logged loudly, and the drain goes
- * on. A claim left by an invocation that died counts as an attempt the same way. A subrequest budget
- * overrun is a design error, not the message's failure: its attempt is taken back and the overrun
- * propagates.
+ * each invocation's subrequests). A receiver that throws holds its message's lane, its aspect, with
+ * backoff until its type's last attempt, when it's dropped and logged loudly; the drain goes on with
+ * the other lanes. A claim left by an invocation that died counts as an attempt the same way. A
+ * subrequest budget overrun is a design error, not the message's failure: its attempt is taken back
+ * and the overrun propagates.
  */
 async function drainQueue<C extends Queue.Context, M extends Queue.Message>(
   context: C,
@@ -191,27 +191,26 @@ async function drainQueue<C extends Queue.Context, M extends Queue.Message>(
         error,
       };
       if (
-        !failQueueMessage(context.sql, message, failure, {
+        failQueueMessage(context.sql, message, failure, {
           retry: policy?.retry ?? RETRY,
           retryAfter: params.retryAfter,
           now: now(),
         })
       )
-        return { done, dropped, more: false };
-      dropped++;
+        dropped++;
     } finally {
       context.activeStream = undefined;
     }
   }
-  // The cap: more only if the next message is due now (not held, not scheduled later).
+  // The cap: more only if a message is due now in a free lane.
   const next = QueueSql.nextDue(context.sql, now());
   return { done, dropped, more: next !== null && next <= now() };
 }
 
 /**
  * The tail of every fetch and alarm, in a `finally`: set the alarm from the queue. Due work fires it
- * now, a held head at its hold's end, scheduled work at its time, and an empty queue deletes it so
- * the object can hibernate. `also` is another time the object needs its alarm for (today's
+ * now, work in a held lane at its hold's end, scheduled work at its time, and an empty queue deletes
+ * it so the object can hibernate. `also` is another time the object needs its alarm for (today's
  * `_retention` passes, while a class moves onto the queue; undefined when it has none). Called only
  * on a constructed Domain: the skill's fetch tail runs it only when the context exists.
  *

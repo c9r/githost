@@ -312,6 +312,7 @@ const job = (
     annotationsDropped: 0,
   },
   log: "stored",
+  annotationsExpiredAt: null,
   logExpiresAt: T0 + 90 * 86_400_000,
   logParts: 0,
   workflowName: "CI",

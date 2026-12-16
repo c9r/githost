@@ -35,6 +35,7 @@ import * as ReplicationSql from "../src/replication/replication-sql.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import * as RepoSql from "../src/repo/repo-sql.ts";
 import type * as Repo from "../src/repo/repo.ts";
+import * as RetentionSql from "../src/retention/retention-sql.ts";
 import * as StoredSql from "../src/stored/stored-sql.ts";
 import type * as Stream from "../src/inbox/stream/stream.ts";
 import { parseEvent } from "../src/tenant/ingest/ingest-ops.ts";
@@ -85,6 +86,7 @@ async function withRepo<T>(
         ...QueueSql.migrations,
         ...AuditSql.migrations,
         ...EventsSql.migrations,
+        ...RetentionSql.migrations,
         ...WebhooksSql.migrations,
         ...IssuesSql.migrations,
         ...PullsSql.migrations,
@@ -159,6 +161,7 @@ async function withRepo<T>(
             release: () => Promise.reject(new Error("unused")),
             move: () => Promise.reject(new Error("unused")),
             ended: () => Promise.reject(new Error("unused")),
+            siteAdmins: () => Promise.resolve({ owner: null, ids: [] }),
             takenNames: () => Promise.reject(new Error("unused")),
             ids: () => Promise.reject(new Error("unused")),
             rename: () => Promise.resolve("renamed" as const),
@@ -534,7 +537,7 @@ describe("replication: recording", () => {
         .toArray()
         .map((r) => r.type);
     });
-    expect(types).toEqual(["replication/deliver"]);
+    expect(types).toEqual(["replication/deliver", "retention/step"]);
   });
 });
 

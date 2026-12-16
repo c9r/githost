@@ -297,6 +297,7 @@ async function patchRateLimit(
 }
 
 export {
+  accountAccess,
   bodyOf,
   getAdminAccount,
   getAdminPlan,

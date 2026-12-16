@@ -22,25 +22,34 @@ import * as ClaudeSql from "./claude-sql.ts";
 const invalid = (message: string): HttpError =>
   new HttpError({ status: 422, type: "invalid", message });
 
-/** PUT /claude-key's body: an Anthropic API key, trimmed. A refusal never repeats what was sent. */
-function parseKeyBody(body: unknown): Claude.KeyBody {
+/**
+ * PUT /claude-key's body: an Anthropic API key, or a subscription's token (whose giver putKey
+ * checks), trimmed. A refusal never repeats what was sent.
+ */
+function parseKeyBody(body: unknown): Claude.KeyGiven {
   const key =
     AccountOps.isRecord(body) && typeof body.key === "string"
       ? body.key.trim()
       : "";
-  if (Claude.CLAUDE_OAUTH.test(key))
-    throw new HttpError({
-      status: 422,
-      type: "subscription-token",
-      message:
-        "key: that's a Claude subscription's sign-in, not an API key. Give an API key, from console.anthropic.com",
-    });
   if (key.length > Claude.MAX_CLAUDE_KEY || !Claude.CLAUDE_KEY.test(key))
     throw invalid(
       "key: an Anthropic API key, which starts sk-ant-, from console.anthropic.com",
     );
-  return { key };
+  return { key, kind: Claude.CLAUDE_OAUTH.test(key) ? "token" : "key" };
 }
+
+/**
+ * A subscription's token, from anyone but a site administrator: Anthropic asks that a subscriber sign
+ * in only through its own flow, so githost keeps no one's but its own administrators'.
+ */
+const subscriptionToken = (): HttpError =>
+  new HttpError({
+    status: 422,
+    type: "subscription-token",
+    message:
+      "key: that's a Claude subscription's sign-in, not an API key. githost can't keep a subscription's sign-in: " +
+      "Anthropic asks that you sign in to Claude only through its own flow. Give an API key, from console.anthropic.com",
+  });
 
 /** What Anthropic said of a key, in its own words, at most this long and never the key. */
 const MAX_SAID = 300;
@@ -99,6 +108,7 @@ async function checkKey(api: string, key: string): Promise<void> {
 }
 
 const viewOf = (row: Claude.KeyRow): Claude.KeyView => ({
+  kind: row.kind,
   addedBy: row.addedBy,
   addedAt: row.addedAt,
 });
@@ -110,7 +120,7 @@ const keepsKeys = (env: Account.Context["env"]): boolean =>
 /** PUT /claude-key: keep a key, in place of the one before it. The next call to Claude uses it. */
 async function putKey(
   access: Account.ContextAccess,
-  body: Claude.KeyBody,
+  body: Claude.KeyGiven,
   now: number,
 ): Promise<Claude.KeyAnswer> {
   const { context } = access;
@@ -123,7 +133,18 @@ async function putKey(
       message:
         "This githost doesn't run agents in its own containers, so it takes no Claude key",
     });
-  await checkKey(context.env.CLAUDE_API, body.key);
+  // A token isn't checked with Anthropic: what its API takes a token for isn't what a key's check
+  // asks, so an agent's first call says whether it works. A test instance still takes only made-up ones.
+  if (body.kind === "token") {
+    if (!(await AccountOps.isSiteAdmin(access))) throw subscriptionToken();
+    if (
+      context.env.CLAUDE_API.trim().replace(/\/+$/, "") !== Claude.ANTHROPIC &&
+      !Claude.MADE_UP.test(body.key)
+    )
+      throw invalid(
+        "key: this githost calls a stand-in for Claude, so it takes only a made-up token, starting sk-ant-oat01-stand-in-",
+      );
+  } else await checkKey(context.env.CLAUDE_API, body.key);
   const accountId = context.entity.accountId;
   const box = await sealBox(publicKeys, Claude.boxContext(accountId), body.key);
   RunnerOps.requireLiveOwner(context);
@@ -133,6 +154,7 @@ async function putKey(
       ClaudeSql.upsertKey(context.sql, {
         accountId,
         box,
+        kind: body.kind,
         addedBy: by,
         addedAt: now,
       }),

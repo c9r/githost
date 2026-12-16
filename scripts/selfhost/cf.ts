@@ -47,6 +47,8 @@ export interface Deploy {
   secretsFile?: string | undefined;
   /** The custom domain it answers on (the gateway's). */
   domain?: string | undefined;
+  /** The commit it's uploaded from, kept on the version as its tag (scripts/selfhost/serving.ts). */
+  tag?: string | undefined;
 }
 
 /** What `pnpm selfhost` needs of `cf`: the operator's account, or the dry run's pretend one. */
@@ -67,6 +69,7 @@ export function deployArgs(d: Deploy): { args: string[]; opts: RunOptions } {
       "production",
       ...(d.prebuilt === true ? ["--prebuilt"] : []),
       ...(d.secretsFile !== undefined ? ["--secrets-file", d.secretsFile] : []),
+      ...(d.tag !== undefined ? ["--tag", d.tag] : []),
     ],
     opts: { cwd: d.dir, env: { [INSTANCE_ENV]: d.instance } },
   };

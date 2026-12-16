@@ -62,6 +62,10 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     f: F.theRunnerReconciles,
     call: (a) => RunnerQueueClient.report(a, rn1, F.theRunnerReconciles.body),
   },
+  theContainerEnded: {
+    f: F.theContainerEnded,
+    call: (a) => RunnerQueueClient.ended(a, rn1, F.theContainerEnded.body),
+  },
   theOwnerRevokesTheRunner: {
     f: F.theOwnerRevokesTheRunner,
     call: (a) => RunnerQueueClient.revoke(a, rn1),

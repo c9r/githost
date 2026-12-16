@@ -94,6 +94,7 @@ const CHECK: Ci.CheckVal = {
     annotationsDropped: 0,
   },
   log: "none",
+  annotationsExpiredAt: null,
   logExpiresAt: null,
   logParts: 0,
   workflowName: "CI",

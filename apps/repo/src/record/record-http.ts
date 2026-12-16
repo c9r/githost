@@ -2,7 +2,14 @@
 import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
-import { json, openedOf, readBody } from "../issues/issues-http.ts";
+import {
+  json,
+  openedOf,
+  readBody,
+  writerOrJob,
+} from "../issues/issues-http.ts";
+import * as MergeOps from "../merge/merge-ops.ts";
+import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as IssuesReach from "../issues/issues-reach.ts";
 import * as Parse from "../issues/issues-parse.ts";
 import { rank } from "../repo/actions.ts";
@@ -379,6 +386,51 @@ function parseNewProject(body: unknown): Record_.NewProject {
   return { name: name.trim(), parent };
 }
 
+/**
+ * A project where `base` takes only pull requests: its status file on a branch of its own, and the
+ * pull request proposing it, opened as the caller. That branch's push rules hold as any push's.
+ */
+async function proposeProject(
+  access: Repo.ContextAccess,
+  base: string,
+  req: Record_.NewProject,
+): Promise<Record_.ProjectMade> {
+  const branch = RecordProjects.proposalBranch(access, req.name);
+  const answer = await can(access, "contents:write", {
+    ref: "refs/heads/" + branch,
+  });
+  const acting = await writerOrJob(access, "pulls:write");
+  const made = await RecordProjects.createProject(access, answer, req, branch);
+  const here = access.context.entity.repoId;
+  const now = Date.now();
+  const pull = access.context.storage.transactionSync(() => {
+    const p = PullsOps.openPull(
+      access,
+      acting,
+      {
+        create: {
+          title: "Project: " + req.name,
+          body:
+            "Starts " +
+            req.name +
+            ": `" +
+            made.path +
+            "`, which says it's just started. " +
+            base +
+            " takes changes by pull request, so it's proposed here; merging it starts the project.",
+          head: { ref: branch, repoId: here },
+          base: { ref: base, repoId: here },
+        },
+        mentions: [],
+      },
+      now,
+    );
+    MergeOps.opened(access, p.number, p.base.ref, now);
+    return p;
+  });
+  return { ...made, pull: pull.number };
+}
+
 async function routeRecord(
   access: Repo.ContextAccess,
   routing: Routing<Env>,
@@ -388,11 +440,18 @@ async function routeRecord(
   requireAccepted(route, openedOf(access));
   if (route.method === "POST" && route.path === "/record/projects") {
     // Making a project is a push: can()'s contents:write on the default branch, before the body.
+    const base = access.context.entity.defaultBranch;
     const answer = await can(access, "contents:write", {
-      ref: "refs/heads/" + access.context.entity.defaultBranch,
+      ref: "refs/heads/" + base,
+    }).catch((e: unknown) => {
+      // A branch that takes only pull requests: the project is proposed on one instead.
+      if (e instanceof HttpError && e.code === "branch_protected") return null;
+      throw e;
     });
     const req = parseNewProject(await readBody(request));
-    return json(await RecordProjects.createProject(access, answer, req), 201);
+    if (answer !== null)
+      return json(await RecordProjects.createProject(access, answer, req), 201);
+    return json(await proposeProject(access, base, req), 201);
   }
   if (route.method !== "GET")
     return routeWrite(access, routing, route.method + " " + route.path);
