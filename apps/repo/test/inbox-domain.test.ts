@@ -806,14 +806,14 @@ describe("the Inbox's edge", () => {
       body: JSON.stringify({ text: "The parser landed.", repoId: null }),
     });
     expect(res.status).toBe(201);
-    const { messageId } = (await res.json()) as Inbox.MessageAnswer;
+    const { messageId } = await res.json<Inbox.MessageAnswer>();
     const path = "/messages/" + messageId;
     const ask = async (token: string): Promise<Inbox.MessageState> => {
       const r = await stubOf(inbox).fetch("https://inbox.local" + path, {
         headers: { Authorization: "Bearer " + token },
       });
       expect(r.status).toBe(200);
-      return (await r.json()) as Inbox.MessageState;
+      return await r.json<Inbox.MessageState>();
     };
     await settle(inbox);
     const threadId = (await threadsOf(inbox, "person")).threads.find(
@@ -839,7 +839,9 @@ describe("the Inbox's edge", () => {
       path,
       as("member"),
     )) as Inbox.MessageState;
-    expect(above).toEqual({ messageId, sentAt: expect.any(Number) });
+    expect(Object.keys(above).toSorted()).toEqual(["messageId", "sentAt"]);
+    expect(above.messageId).toBe(messageId);
+    expect(typeof above.sentAt).toBe("number");
     const stranger = await call(inbox, "GET", path, as("stranger"));
     expect(stranger.status).toBe(404);
     await stranger.text();
