@@ -5991,15 +5991,15 @@ try {
       expect(pv.length === 0, pv.join("\n    "));
       // She answers from the Agents page, and is back at her own words there; then at both others.
       const knows = "The harbor sent the summer one on Friday.";
-      const sent = await b.post(box?.action ?? "", {
+      const sent = await b.post(box.action, {
         said: knows,
-        back: box?.back ?? "",
+        back: box.back,
       });
       expect(
-        sent.status === 303 && sent.location === box?.back,
+        sent.status === 303 && sent.location === box.back,
         `answered: ${sent.status} ${String(sent.location)}`,
       );
-      const back = await b.get(box?.back ?? "");
+      const back = await b.get(box.back);
       const told = back.html.slice(back.html.indexOf('id="told"'));
       expect(
         back.html.includes('id="told"') &&
@@ -6083,11 +6083,11 @@ try {
         `the box under guide's second guess: ${JSON.stringify(second)}`,
       );
       const sundays = "Sundays start an hour later.";
-      await b.post(second?.action ?? "", {
+      await b.post(second.action, {
         said: sundays,
-        back: second?.back ?? "",
+        back: second.back,
       });
-      const most = await b.get(second?.back ?? "");
+      const most = await b.get(second.back);
       expect(
         most.status === 200 && most.html.includes('id="told"'),
         `the fullest page: ${most.status}`,
