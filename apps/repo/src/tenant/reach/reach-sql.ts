@@ -370,6 +370,18 @@ function removeMember(
     .toArray()[0];
 }
 
+/** A person's own agents that are members here: they leave when the person does. */
+function memberAgentsOf(sql: SqlStorage, ownerId: number): number[] {
+  return sql
+    .exec<{ readonly accountId: number }>(
+      "SELECT m.account_id AS accountId FROM members m " +
+        "JOIN agent_homes h ON h.account_id = m.account_id WHERE h.home_id = ?",
+      ownerId,
+    )
+    .toArray()
+    .map((r) => r.accountId);
+}
+
 function selectMember(
   sql: SqlStorage,
   accountId: number,
@@ -1975,6 +1987,7 @@ export {
   putMember,
   removeMember,
   selectMember,
+  memberAgentsOf,
   countOwners,
   listMembers,
   listMembersByLogin,

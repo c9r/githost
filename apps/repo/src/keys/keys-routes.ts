@@ -7,6 +7,49 @@ const MANAGE = service(["repo"], "keys");
 const KEYS_ROUTES: readonly Route[] = [
   {
     aspect: "keys",
+    method: "POST",
+    path: "/asks",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary:
+      "The agent the claim is for asks for a key: Keys.AskBody and whose the repository is. 201 Keys.Ask; asked again, it replaces the last. 409 has-it, 422 asks-full.",
+  },
+  {
+    aspect: "keys",
+    method: "GET",
+    path: "/asks",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary: "What agents have asked for, oldest first: Keys.AsksAnswer.",
+  },
+  {
+    aspect: "keys",
+    method: "PUT",
+    path: "/asks/:id(\\d+)",
+    accepts: [MANAGE],
+    subrequests: 2,
+    summary:
+      "Answer an ask (Keys.AnswerBody): the key saved, with value, and the agent given it in one write, or the one saved already given. The payer's Tenant (1) and the agent's home (1). Keys.View.",
+  },
+  {
+    aspect: "keys",
+    method: "DELETE",
+    path: "/asks/:id(\\d+)",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary: "Decline an ask. 204.",
+  },
+  {
+    aspect: "keys",
+    method: "GET",
+    path: "/keys/:number(\\d+)/uses",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary:
+      "The record of use, latest first, a page of Keys.USED_PAGE (?after= from the last page): Keys.UsedAnswer.",
+  },
+  {
+    aspect: "keys",
     method: "PUT",
     path: "/owner",
     accepts: [MANAGE],
@@ -133,6 +176,40 @@ const KEYS_ROUTES: readonly Route[] = [
 const REPO_KEYS_ROUTES: readonly Route[] = [
   {
     aspect: "keys",
+    method: "POST",
+    path: "/keys/asks",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "An agent with a role here asks for a key it lacks: {name, where, why}. 201 Keys.Ask. People see it on the keys page.",
+  },
+  {
+    aspect: "keys",
+    method: "GET",
+    path: "/keys/asks",
+    accepts: [principal],
+    subrequests: 2,
+    summary: "What agents have asked for (secrets:write): Keys.AsksAnswer.",
+  },
+  {
+    aspect: "keys",
+    method: "PUT",
+    path: "/keys/asks/:id(\\d+)",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "Answer an ask (secrets:write, a person who chose to): {value?, where?, until?}. Keys.View.",
+  },
+  {
+    aspect: "keys",
+    method: "DELETE",
+    path: "/keys/asks/:id(\\d+)",
+    accepts: [principal],
+    subrequests: 2,
+    summary: "Decline an ask (secrets:write). 204.",
+  },
+  {
+    aspect: "keys",
     method: "GET",
     path: "/keys",
     accepts: [principal],
@@ -189,6 +266,24 @@ const REPO_KEYS_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 2,
     summary: "Take an agent's use of a key away (secrets:write). 204.",
+  },
+  {
+    aspect: "keys",
+    method: "GET",
+    path: "/keys/:number(\\d+)/uses",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "Who used a key and when (secrets:write): Keys.UsedAnswer, latest first; ?after= for the next page.",
+  },
+  {
+    aspect: "keys",
+    method: "GET",
+    path: "/keys/named/:name/uses",
+    accepts: [principal],
+    subrequests: 3,
+    summary:
+      "Who used a key and when, by its name (secrets:write): Keys.UsedAnswer.",
   },
   {
     aspect: "keys",

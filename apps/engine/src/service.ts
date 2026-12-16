@@ -193,7 +193,12 @@ async function deleteKeys(
   for (const k of keys)
     if (
       !segment(k) &&
-      (prefixOf(k) !== prefix || !(k.endsWith(".pack") || validRootsKey(k)))
+      (prefixOf(k) !== prefix ||
+        !(
+          k.endsWith(".pack") ||
+          validRootsKey(k) ||
+          validReachKey(k)
+        ))
     )
       throw outside(`${k} isn't one of this repository's packs or segments`);
   // A segment's R2 key is its own (egress.ts); a pack's sits under packs/ (packKey).

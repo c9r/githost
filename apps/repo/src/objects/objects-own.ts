@@ -19,11 +19,13 @@ import * as ObjectsSql from "./objects-sql.ts";
  */
 const MAX_TIPS = 10_000;
 
-/** Whether a ref, a kept tip, a pull request or a made object is at `oid` itself. */
 function isOwn(context: Repo.Context, oid: Repo.Oid): boolean {
   return (
     ObjectsSql.isMade(context.sql, oid) ||
-    PacksSql.isRoot(context.sql, [...RefsSql.ROOTS, ...PullsSql.ROOTS], oid)
+    PacksSql.isRoot(
+      context.sql,
+      oid,
+    )
   );
 }
 

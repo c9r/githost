@@ -11,11 +11,13 @@
 // answer whose container it is (the props, set by ContainerDomain at the start), never what a call
 // says, and do only what this one agent may. Whatever credential a call carries is dropped.
 //
-// Subrequests: the runner protocol 1, the disk 1 (R2), Claude 2 (may it, and the call).
+// Subrequests: the runner protocol 1, the disk 1 (R2), Claude 3 (may it, the call, and what it used,
+// told after the answer ends).
 import type { R2Bucket } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import * as AgentGithost from "./agent-githost.ts";
 import { GATEWAY_HOST } from "./agent-start.ts";
+import * as ClaudeUsage from "./claude-usage.ts";
 import * as Door from "./door.ts";
 
 /**
@@ -62,6 +64,8 @@ interface AgentEgress {
   readonly githost: AgentGithost.Githost;
   /** Agents' saved folders. */
   readonly folders: R2Bucket;
+  /** Work that goes on after the answer: what a call to Claude used, told to githost. */
+  readonly afterwards: (work: Promise<unknown>) => void;
 }
 
 /** Where the saved folder of the agent whose container is `runnerId` is kept. */
@@ -166,9 +170,53 @@ async function claude(
   );
   // Anthropic refused the key itself, which stays refused until someone gives another: its own words,
   // as a 400 (claudeError).
-  return answer.status === 401 || answer.status === 403
-    ? new Response(answer.body, { status: 400, headers: answer.headers })
+  if (answer.status === 401 || answer.status === 403)
+    return new Response(answer.body, { status: 400, headers: answer.headers });
+  return path === "/v1/messages" && answer.ok
+    ? counted(answer, egress)
     : answer;
+}
+
+/**
+ * A message's answer passed on as it comes, and what Claude says it used told to githost once it
+ * ends: the agent's spend. A failed tell is logged, and the call isn't counted.
+ */
+function counted(answer: Response, egress: AgentEgress): Response {
+  if (answer.body === null) return answer;
+  const call = crypto.randomUUID();
+  const { body, used } = ClaudeUsage.reading(
+    answer.body,
+    answer.headers.get("content-type") ?? "",
+  );
+  egress.afterwards(
+    used.then(async (usage) => {
+      if (usage === undefined) return;
+      try {
+        await AgentGithost.used(
+          egress.githost,
+          egress.of,
+          call,
+          Date.now(),
+          usage,
+        );
+      } catch (error) {
+        console.error(
+          JSON.stringify({
+            event: "claude-used",
+            agent: egress.of.agentId,
+            call,
+            usage,
+            error: String(error),
+          }),
+        );
+      }
+    }),
+  );
+  return new Response(body, {
+    status: answer.status,
+    statusText: answer.statusText,
+    headers: answer.headers,
+  });
 }
 
 /** One object of the agent's saved folder: read, written whole, or deleted. One R2 call. */

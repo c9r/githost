@@ -30,7 +30,7 @@ import { fileURLToPath } from "node:url";
 import { startFakeRunner } from "../api/fake-runner.ts";
 import { UNTHROTTLED } from "../api/unthrottle.ts";
 import { servePort } from "../port.ts";
-import { budgetRecorder } from "./budget.ts";
+import { budgetRecorder, HEADER } from "./budget.ts";
 import { listenPushService } from "../push/service.ts";
 import {
   claimFirstAdminSession,
@@ -216,6 +216,8 @@ interface Page {
   status: number;
   location: string | null;
   setCookie: string | null;
+  /** How many calls the page made (tests/web/budget.ts). */
+  calls: number;
   html: string;
 }
 
@@ -263,6 +265,7 @@ function browser(session = "", also = "") {
         status: res.status,
         location: res.headers.get("location"),
         setCookie: res.headers.get("set-cookie"),
+        calls: Number(res.headers.get(HEADER)),
         html: await res.text(),
       };
     },
@@ -283,6 +286,7 @@ function browser(session = "", also = "") {
         status: res.status,
         location: res.headers.get("location"),
         setCookie: res.headers.get("set-cookie"),
+        calls: Number(res.headers.get(HEADER)),
         html: await res.text(),
       };
     },
@@ -597,6 +601,13 @@ try {
   await api(
     "PATCH",
     `/api/v3/admin/users/${encodeURIComponent(AGENT_LOGIN("keeper"))}/rate_limit`,
+    { auth: `Bearer ${ada.token}`, body: { rate_limit: UNTHROTTLED } },
+  );
+  // builder says what it's on in the statuses checks and then comments 60 times in the subrequest
+  // audit: together, past the secondary limit's 80 writes a minute on a quiet machine. Lifted too.
+  await api(
+    "PATCH",
+    `/api/v3/admin/users/${encodeURIComponent(AGENT_LOGIN("builder"))}/rate_limit`,
     { auth: `Bearer ${ada.token}`, body: { rate_limit: UNTHROTTLED } },
   );
   const { url } = await api<{ url: string }>("POST", "/acceptance/repos", {
@@ -1056,12 +1067,9 @@ try {
     ["/repos", ["atlas", "builder"]],
     ["/pulls", ["Describe the parser", "Pull requests"]],
     ["/pulls?state=closed", ["Pull requests"]],
-    // A site administrator's /agents is their own; everyone's is a tab away (plat-git, bfc1199f1).
-    ["/agents", ["Who works in your repositories", "Everyone here"]],
-    [
-      "/agents?everyone=1",
-      ["builder", "critic", "Everyone with an account here"],
-    ],
+    ["/agents", [">Agents</h1>", "Everyone here"]],
+    // Every agent on the instance, for its administrator.
+    ["/agents?everyone=1", ["builder", "critic"]],
     ["/agents/acceptance-agents/builder", ['opened <a class="fe-title"']],
     ["/activity", ["builder"]],
     [
@@ -2881,11 +2889,11 @@ try {
       // /agents' org switcher (step 4b): none for a viewer in no organization.
       const ag = await wb.get("/agents");
       expect(
-        ag.status === 200 && ag.html.includes("Who works in your repositories"),
+        ag.status === 200 && ag.html.includes(">Agents</h1>"),
         `/agents as builder: ${ag.status}`,
       );
       expect(
-        !ag.html.includes('aria-label="Whose repositories"'),
+        !ag.html.includes('aria-label="Whose agents"'),
         "an org switcher for a viewer in no organization",
       );
     },
@@ -5654,7 +5662,8 @@ try {
             r.html,
           ) &&
           r.html.includes("The tiles are warm.") &&
-          r.html.indexOf("The tiles are warm.") < r.html.indexOf("Options") &&
+          r.html.indexOf("The tiles are warm.") <
+            r.html.indexOf(">Your answer</h2>") &&
           />For </.test(r.html),
         "the question, its context under the title, the recommendation, a button per option saying what it means",
       );
@@ -5719,7 +5728,8 @@ try {
       });
       expect(
         tap.status === 303 &&
-          (tap.location ?? "").startsWith(`${page}?decided=friday`),
+          (tap.location ?? "").startsWith(`${page}?decided=1&`) &&
+          !(tap.location ?? "").includes("friday"),
         `decide: ${tap.status} ${tap.location ?? /Not decided[\s\S]{0,300}/.exec(tap.html)?.[0]}`,
       );
       const after = await b.get(tap.location ?? page);
@@ -5736,7 +5746,7 @@ try {
       );
       const undo = await b.post(page, {
         action: "undo",
-        answer: "",
+        before: /name="before" value="([0-9a-f]+)"/.exec(after.html)?.[1] ?? "",
         base: baseOf(after.html),
       });
       expect(
@@ -5821,6 +5831,287 @@ try {
       expect(
         refused.status === 200 && refused.html.includes("Not decided."),
         `a tap from someone not asked is refused: ${refused.status}`,
+      );
+    },
+  );
+
+  await check(
+    "where the work stands: what's first, what the agents say and are assuming, and what's ready for her; its pull request says it above the merge, then that it was; nobody signed out reads a word of it",
+    async () => {
+      const { url: surl } = await api<{ url: string }>(
+        "POST",
+        "/acceptance/repos",
+        { body: { name: "stand", writers: ["builder"], readers: [] } },
+      );
+      // ada's own agent. builder is a teammate's: she hears it here because it names an issue here.
+      const guide = await principal(ada.token, {
+        kind: "agent",
+        name: "guide",
+        ownerToken: ada.token,
+      });
+      await grant("stand", guide, "push", ada);
+      const as = (who: Principal) => ({ auth: `Bearer ${who.token}` });
+      const sremote = surl.replace(
+        "://",
+        `://guide:${encodeURIComponent(guide.token)}@`,
+      );
+      const sw = join(tmp, "stand");
+      await git(tmp, "init", "-q", "-b", "main", sw);
+      for (const d of [".githost", "issues"])
+        mkdirSync(join(sw, d), { recursive: true });
+      writeFileSync(
+        join(sw, ".githost", "config"),
+        "issues: issues/\nboard:\n  column: state\n  order: rank\n  columns: [todo, doing, done]\n",
+      );
+      writeFileSync(
+        join(sw, "issues", "ferry.md"),
+        "---\nstate: doing\nrank: 1\nassignees: [builder]\n---\n# Ferry times\n",
+      );
+      writeFileSync(
+        join(sw, "issues", "signs.md"),
+        "---\nstate: todo\nrank: 2\n---\n# Harbor signs\n",
+      );
+      await git(sw, "add", ".");
+      await git(sw, "commit", "-qm", "File two issues");
+      await git(sw, "push", "-q", sremote, "main");
+      const standing = "/acceptance/stand/standing";
+      const quiet = await until(
+        () => b.get(standing),
+        (r) => r.html.includes("Harbor signs"),
+        "the board read from the push",
+      );
+      expect(
+        quiet.status === 200 && !quiet.html.includes("are assuming</h2>"),
+        `before anyone says a word: ${quiet.status}`,
+      );
+
+      const says = (who: Principal, text: string, assuming: string[]) =>
+        api("POST", "/api/v3/user/statuses", {
+          ...as(who),
+          body: {
+            text,
+            issue: "acceptance/stand:issues/ferry.md",
+            assuming,
+          },
+        });
+      await says(guide, "Reading the ferry's timetable.", [
+        "The winter timetable is the one in force. I haven't asked the harbor.",
+      ]);
+      await says(builder, "Drawing the ferry's route.", [
+        "The route hasn't moved.",
+      ]);
+      await git(sw, "switch", "-q", "-c", "times");
+      writeFileSync(join(sw, "TIMES.md"), "# Times\n\n07:10\n");
+      await git(sw, "add", ".");
+      await git(sw, "commit", "-qm", "Add the times");
+      await git(sw, "push", "-q", sremote, "times");
+      const pr = await api<Pull>(
+        "POST",
+        "/api/v3/repos/acceptance/stand/pulls",
+        {
+          ...as(guide),
+          body: { title: "Add the ferry times", head: "times", base: "main" },
+        },
+      );
+      const r = await until(
+        () => b.get(standing),
+        (x) => x.html.includes("Add the ferry times"),
+        "the pull request ready for ada",
+      );
+      const at = (t: string) => r.html.indexOf(t);
+      const order = [
+        ">What comes first<",
+        "Reading the ferry",
+        ">What the agents are assuming<",
+        "I haven't asked the harbor.",
+        ">Ready for you<",
+        "Add the ferry times",
+      ].map((t) => Math.max(at(t), at(t.replaceAll("'", "&#39;"))));
+      expect(
+        order.every((n, i) => n > 0 && n > (order[i - 1] ?? 0)),
+        `the sections in their order, each with its own: ${order.join(" ")}`,
+      );
+      expect(
+        r.html.includes("The route has") && r.html.includes("Drawing the"),
+        "a teammate's agent is heard where it named an issue",
+      );
+      const v = await audit(standing, r.html);
+      expect(v.length === 0, v.join("\n    "));
+
+      // Agents: guide is ready for her with its words; builder, an agent of someone else's with
+      // nothing open for her, isn't in that group.
+      const agents = await b.get("/agents");
+      const readyAt = agents.html.indexOf(">Ready for you<");
+      const readyGroup = agents.html.slice(
+        readyAt,
+        agents.html.indexOf(">Everyone else<"),
+      );
+      expect(
+        readyAt >= 0 &&
+          readyGroup.includes("Reading the ferry") &&
+          readyGroup.includes("asked the harbor.") &&
+          readyGroup.includes("Ready for your review") &&
+          readyGroup.includes(`href="/acceptance/stand/pull/${pr.number}"`) &&
+          readyGroup.includes(">Ferry times</a>") &&
+          !readyGroup.includes("Drawing the"),
+        `guide, ready for her: ${readyGroup.slice(0, 600)}`,
+      );
+      const agv = await audit("/agents", agents.html);
+      expect(agv.length === 0, agv.join("\n    "));
+      /** Where the box under guide's guess posts to, and the page it comes back to. */
+      const boxOf = (html: string) => {
+        const m =
+          /<form method="post" action="([^"]*\/decisions\/assumption\?agent=ada(?:%2F|\/)guide[^"]*)"[^>]*>\s*<input type="hidden" name="back" value="([^"]*)"/.exec(
+            html,
+          );
+        return m?.[1] === undefined || m[2] === undefined
+          ? null
+          : {
+              action: m[1].replaceAll("&amp;", "&").replaceAll("&#38;", "&"),
+              back: m[2].replaceAll("&amp;", "&").replaceAll("&#38;", "&"),
+            };
+      };
+      const box = boxOf(readyGroup);
+      expect(
+        box !== null && box.back.startsWith("/agents?told="),
+        `the box under guide's guess: ${JSON.stringify(box)}`,
+      );
+
+      const pull = `/acceptance/stand/pull/${pr.number}`;
+      const open = await b.get(pull);
+      const block =
+        /<div class="assumed[^]*?<\/div>/.exec(open.html)?.[0] ?? "";
+      expect(
+        /\bis\s+assuming/.test(block) &&
+          block.includes("asked the harbor.") &&
+          boxOf(block) !== null,
+        `what guide is assuming, whole, with the box to answer it in: ${block.slice(0, 400)}`,
+      );
+      const pv = await audit(pull, open.html);
+      expect(pv.length === 0, pv.join("\n    "));
+      // She answers from the Agents page, and is back at her own words there; then at both others.
+      const knows = "The harbor sent the summer one on Friday.";
+      const sent = await b.post(box?.action ?? "", {
+        said: knows,
+        back: box?.back ?? "",
+      });
+      expect(
+        sent.status === 303 && sent.location === box?.back,
+        `answered: ${sent.status} ${String(sent.location)}`,
+      );
+      const back = await b.get(box?.back ?? "");
+      const told = back.html.slice(back.html.indexOf('id="told"'));
+      expect(
+        back.html.includes('id="told"') &&
+          told.slice(0, 600).includes(knows) &&
+          told.slice(0, 900).includes("Sent to guide."),
+        `back where she wrote it: ${told.slice(0, 600)}`,
+      );
+      for (const p of ["/agents", standing, pull])
+        await until(
+          () => b.get(p),
+          (x) => x.html.includes(knows) && !x.html.includes('id="told"'),
+          `${p} shows what she said under the guess`,
+        );
+      for (const p of [standing, pull]) {
+        const out = await browser().get(p);
+        expect(
+          !out.html.includes("asked the harbor") && !out.html.includes(knows),
+          `${p}, signed out, shows what an agent is assuming`,
+        );
+      }
+      // A status that names no issue: she picks where her answer is kept, seeing who reads it there.
+      const loose = await api<{ id: number }>("POST", "/api/v3/user/statuses", {
+        ...as(guide),
+        body: {
+          text: "Planning the spring.",
+          assuming: ["Nobody sails before April."],
+        },
+      });
+      const choose = `/agents/assumption?agent=ada%2Fguide&status=${loose.id}&belief=1`;
+      const places = await b.get(choose);
+      expect(
+        places.status === 200 &&
+          places.html.includes("Nobody sails before April.") &&
+          places.html.includes('href="/acceptance/stand/decisions/assumption?'),
+        `where an answer can be kept: ${places.status} ${/<article[^]*?<\/article>/.exec(places.html)?.[0].slice(0, 600)}`,
+      );
+      const cv = await audit(choose, places.html);
+      expect(cv.length === 0, cv.join("\n    "));
+      const unseen = await browser().get(choose);
+      expect(
+        unseen.status === 404,
+        `signed out, there's no such page: ${unseen.status}`,
+      );
+      // The most a pull request's page ever asks for, all at once: more checks than a page holds, a body
+      // that mentions someone, an issue here and another repository, and a sentence just sent from it.
+      // Production stops a page at 20 calls (lib/budget.ts), so one more here is a broken page there.
+      const heavy = await api<{ head: { sha: string } }>(
+        "PATCH",
+        `/api/v3/repos/acceptance/stand/pulls/${pr.number}`,
+        {
+          ...as(guide),
+          body: {
+            body: `Closes issues/ferry.md. @ada asked in #${pr.number}; see /acceptance/atlas/issues/999999.`,
+          },
+        },
+      );
+      // Two accounts take turns: 101 writes from one would pass its secondary limit, 80 a minute.
+      for (let i = 0; i < 101; i++)
+        await api("POST", "/api/v3/repos/acceptance/stand/check-runs", {
+          ...as(i % 2 === 0 ? builder : guide),
+          body: {
+            name: `pier ${i}`,
+            head_sha: heavy.head.sha,
+            status: "completed",
+            conclusion: "success",
+          },
+        });
+      await says(guide, "Adding Sunday's ferries.", [
+        "Sundays keep the weekday times.",
+      ]);
+      const full = await until(
+        () => b.get(pull),
+        (x) => x.html.includes("Sundays keep the weekday times."),
+        "guide's second guess above the merge",
+      );
+      const second = boxOf(
+        full.html.slice(full.html.indexOf("Sundays keep the weekday times.")),
+      );
+      expect(
+        second !== null && second.back.startsWith(`${pull}?told=`),
+        `the box under guide's second guess: ${JSON.stringify(second)}`,
+      );
+      const sundays = "Sundays start an hour later.";
+      await b.post(second?.action ?? "", {
+        said: sundays,
+        back: second?.back ?? "",
+      });
+      const most = await b.get(second?.back ?? "");
+      expect(
+        most.status === 200 && most.html.includes('id="told"'),
+        `the fullest page: ${most.status}`,
+      );
+      // 19 when the answer's mark got there first: then it's shown without a read of its own.
+      expect(
+        most.calls === 20 || most.calls === 19,
+        `the fullest page makes 20 calls, or 19 once the answer is marked: ${most.calls}`,
+      );
+      expect(
+        most.calls === 19 || most.html.includes(sundays),
+        "her words, just sent, on the fullest page",
+      );
+      await api(
+        "PUT",
+        `/api/v3/repos/acceptance/stand/pulls/${pr.number}/merge`,
+        { ...as(ada), body: {} },
+      );
+      const merged = await b.get(pull);
+      expect(
+        /class="assumed merged[^]*?\bwas\s+assuming[^]*?asked the harbor\./.test(
+          merged.html,
+        ),
+        "once merged, it says what guide was assuming",
       );
     },
   );
@@ -7091,10 +7382,18 @@ try {
         (await lsRemote(keys.token)).code !== 0,
         "revoked token still works for git",
       );
+      // A revoked agent isn't at work, so the Agents page leaves it out once its home has heard (until
+      // then, it's marked); its own page says so at once.
       const list = await b.get("/agents");
       expect(
-        /ada-keys[\s\S]{0,400}>Revoked</.test(list.html),
-        "agents page doesn't show revoked",
+        !list.html.includes("ada-keys") ||
+          /ada-keys[\s\S]{0,400}>Revoked</.test(list.html),
+        "a revoked agent is listed as at work",
+      );
+      const own = await b.get(at);
+      expect(
+        own.html.includes(">Revoked<"),
+        "its page doesn't say it's revoked",
       );
       const res = await fetch(BASE + "/settings/agents", {
         method: "POST",
@@ -8232,12 +8531,26 @@ try {
       );
       const v = await audit(page, none.html);
       expect(v.length === 0, v.join("\n    "));
-      const sub = await give("sk-ant-oat01-" + randomBytes(8).toString("hex"));
+      // ada is this githost's administrator: she's told she may paste a subscription's token, and one
+      // is kept as hers (anyone else's is refused, in auth's own tests and claude-key.test.ts).
       expect(
-        sub.status === 422 &&
-          text(sub.html).includes("sign-in for a Claude subscription"),
-        `a subscription's sign-in: ${sub.status}`,
+        none.html.includes("claude setup-token"),
+        "an administrator isn't told a setup-token works",
       );
+      const token = "sk-ant-oat01-stand-in-" + randomBytes(8).toString("hex");
+      const sub = await give(token);
+      expect(
+        !JSON.stringify(sub).includes(token),
+        "the token came back in an answer",
+      );
+      const subShown = await me.get(page);
+      expect(
+        sub.status === 303 &&
+          subShown.html.includes("Claude subscription token") &&
+          !subShown.html.includes(token),
+        `an administrator's setup-token: ${sub.status}`,
+      );
+      await me.post(page, { action: "claude-remove" });
       const refused = await give(made + "-refused");
       expect(
         refused.status === 422 &&
@@ -8280,7 +8593,7 @@ try {
   );
 
   await check(
-    "keys: save one, let an agent use it, change where it goes, take it away and remove it; each refusal beside its field, a stale change saves nothing, a token's session can't give, and no page ever has a key; axe-clean",
+    "keys: save one, let an agent use it, change where it goes, take it away and remove it; each refusal beside its field, a stale change saves nothing, a session on its person's own token gives, and no page ever has a key; axe-clean",
     async () => {
       const list = "/ada/e2e-new/settings/keys";
       const secret = "made-up-" + randomBytes(12).toString("hex");
@@ -8364,19 +8677,19 @@ try {
         "the form doesn't offer ada-bot",
       );
       await audited(`${page}?give=1`, giving.html);
-      // A session a token opened is told once, and offered none of it; Repo holds it to that.
+      // A session opened with a token its person made signed in may give, as she may herself
+      // (keys-store/12's rule); a token made by an agent or from another token may not, which
+      // Repo's own tests pin.
       const token = browser();
       await token.post("/signin", { name: "ada", token: adaClaimed.token });
       const tokens = clean("a token's page", await token.get(page));
       expect(
-        text(tokens.html).includes("signed in with a token") &&
-          !tokens.html.includes("give=1"),
+        !text(tokens.html).includes("signed in with a token") &&
+          tokens.html.includes("give=1"),
         `with a token: ${tokens.status}`,
       );
       const give = { action: "give", agent: "ada/ada-bot", until: "" };
-      const refused = await token.post(page, give);
-      expect(refused.status === 422, `a token gives: ${refused.status}`);
-      const gave = await post(page, give);
+      const gave = clean("a token's give", await token.post(page, give));
       expect(
         gave.status === 303 && gave.location!.includes("did=gave"),
         `give: ${gave.status} ${text(gave.html).slice(0, 300)}`,
@@ -8386,6 +8699,23 @@ try {
         text(one.html).includes("From you") &&
           one.html.includes(">ada/ada-bot<"),
         "the key's page doesn't say who may use it",
+      );
+      // Nothing has used it: said on its page, beside the agent, and in the list; asking for the
+      // record loads nothing.
+      expect(
+        text(one.html).includes("Nothing has used it yet") &&
+          text(one.html).includes("Not used yet"),
+        "the key's page doesn't say nothing has used it",
+      );
+      const record = await get(`${page}?uses=1`);
+      expect(
+        record.status === 200 &&
+          text(record.html).includes("Nothing has used it yet"),
+        `the record of a key nothing used: ${record.status}`,
+      );
+      expect(
+        text((await get(list)).html).includes("Never used"),
+        "the list doesn't say the key was never used",
       );
       await audited(page, one.html);
 
@@ -8754,7 +9084,7 @@ try {
         revoked.includes(">Revoked<") &&
           revoked.includes("until it's restored") &&
           revoked.includes("confirm=restore"),
-        "not shown as revoked, with why and Restore",
+        `not shown as revoked, with why and Restore: ${revoked.slice(0, 1500)}`,
       );
       const mint = await b.post("/settings/tokens?for=ada%2Fada-helper", {
         action: "create",
@@ -9347,21 +9677,39 @@ try {
         (await b.get(`${tab}&start=1`)).html.includes("web box"),
         "the Start form doesn't offer the runner",
       );
+      // A refusal is said beside its field, with what was written kept.
       const bad = await b.post(tab, {
         action: "start",
-        runner: id,
+        where: id,
         goal: "not a goal",
-        message: "",
+        message: "Read the index first.",
+        amount: "20",
       });
       expect(
-        bad.status === 303 && (bad.location ?? "").includes("failed="),
+        bad.status === 422 &&
+          bad.html.includes("An issue is owner/repo#12") &&
+          bad.html.includes("Read the index first.") &&
+          bad.html.includes('value="not a goal"'),
         `a bad goal: ${bad.status} ${bad.location}`,
+      );
+      const noAmount = await b.post(tab, {
+        action: "start",
+        where: id,
+        goal: "",
+        message: "Read the index first.",
+        amount: "lots",
+      });
+      expect(
+        noAmount.status === 422 &&
+          noAmount.html.includes("a number of dollars above zero"),
+        `no amount: ${noAmount.status}`,
       );
       const started = await b.post(tab, {
         action: "start",
-        runner: id,
+        where: id,
         goal: "",
         message: "Read the index first.",
+        amount: "20",
       });
       const page = started.location?.split("?")[0] ?? "";
       expect(
@@ -9472,8 +9820,8 @@ try {
           agents.html.includes("ada/ada-runs?tab=sessions"),
         "the Agents list doesn't show ada-runs running",
       );
-      // Fund it: an agent with no budget gets one, its headroom the amount; the card and the
-      // Sessions tab say so, and the fund form is axe-clean.
+      // Fund it: the start gave it a budget of $20 (the form's spend), and funding adds to it; the
+      // card and the Sessions tab say so, and the fund form is axe-clean.
       const funded = await b.post(tab, { action: "fund", amount: "5" });
       expect(
         funded.status === 303 && (funded.location ?? "").includes("done="),
@@ -9481,8 +9829,8 @@ try {
       );
       r = await b.get(tab);
       expect(
-        r.html.includes("$0.00 spent of $5.00") &&
-          r.html.includes("$5.00 left") &&
+        r.html.includes("$0.00 spent of $25.00") &&
+          r.html.includes("$25.00 left") &&
           r.html.includes('id="ledger-h"'),
         "the funded budget doesn't show",
       );

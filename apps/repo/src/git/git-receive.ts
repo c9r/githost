@@ -66,6 +66,7 @@ import * as ObjectsSql from "../objects/objects-sql.ts";
 import { readPrefixes, storageKey } from "./git-fetch.ts";
 import {
   pathRefusal,
+  skippedRules,
   updateRefusal,
   type PushFacts,
 } from "./git-push-checks.ts";
@@ -345,27 +346,40 @@ async function openReceive(
   const key = `${prefix}/${String(now)}-${crypto.randomUUID()}.pack`;
   const windowMs = pushWindowMs(req.declared);
   const exp = now + windowMs;
-  const packs = context.storage.transactionSync(() => {
     // Not the hidden packs (clone-carries.md, step 2): what a push builds on is then always in a
     // pack a clone is given, so no push makes a ref reach into a hidden one.
     const listed = PacksSql.select(context.sql).filter((p) => !p.hidden);
-    PacksSql.insertReceive(context.sql, {
-      id,
-      packKey: key,
-      reservation: held.reservationId,
-      exp,
-      sealHash: access.sealHash ?? null,
-      startedAt: now,
-      reserved,
-      listed: listed.map((p) => p.key),
+  const recorded = (): PacksSql.Val[] =>
+    context.storage.transactionSync(() => {
+      // Not the hidden packs (clone-carries.md, step 2): what a push builds on is then always in a
+      // pack a clone is given, so no push makes a ref reach into a hidden one.
+      const listed = PacksSql.select(context.sql).filter((p) => !p.hidden);
+      PacksSql.insertReceive(context.sql, {
+        id,
+        packKey: key,
+        reservation: held.reservationId,
+        exp,
+        sealHash: access.sealHash ?? null,
+        startedAt: now,
+        reserved,
+        listed: listed.map((p) => p.key),
+        uploadId: upload?.uploadId ?? null,
+      });
+      QueueSql.enqueue<PacksActor.ReceiveExpireMessage>(
+        context.sql,
+        { type: "packs/receive-expire", id },
+        { priority: Queue.PRIORITY_BACKGROUND, scheduled: exp },
+      );
+      return listed;
     });
-    QueueSql.enqueue<PacksActor.ReceiveExpireMessage>(
-      context.sql,
-      { type: "packs/receive-expire", id },
-      { priority: Queue.PRIORITY_BACKGROUND, scheduled: exp },
-    );
-    return listed;
-  });
+  let packs: PacksSql.Val[];
+  try {
+    packs = recorded();
+  } catch (error) {
+    // Never owned: ended here.
+    await upload?.abort().catch(() => undefined);
+    throw error;
+  }
   const keys = packs.map((p) => p.key);
   const live = new Set(keys);
   const scope: GrantScope = {
@@ -414,6 +428,7 @@ async function openReceive(
         head: headOid === undefined ? null : { ref: headRef, oid: headOid },
         hooks: PushHooksJudge.specOf(hooks.registration),
         pathGrant: engineScopes(paths.scopes),
+        removed,
       },
       refused,
       bypass,
@@ -628,6 +643,7 @@ function applyReceive(
           peeled: facts.tips.get(c.new)?.peeled ?? null,
           forced: facts.protect.get(c.ref)?.forced,
           ...(bypass.has(c.ref) ? { reason: "bypass" as const } : {}),
+          skipped: skippedRules(c, facts, rules, bypass.has(c.ref), req.admin),
           changed: changed.get(c.ref) ?? null,
         });
     }

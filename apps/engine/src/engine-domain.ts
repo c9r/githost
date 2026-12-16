@@ -29,7 +29,10 @@ import {
   mintEgress,
   mintKeyGrants,
 } from "./egress-auth.ts";
-import { JOB_DEADLINE_MS, SEARCH_MAX_SEGMENTS } from "./engine.ts";
+import {
+  JOB_DEADLINE_MS,
+  SEARCH_MAX_SEGMENTS,
+} from "./engine.ts";
 import type {
   CheckResult,
   ReachesResult,
@@ -174,6 +177,26 @@ const JOB_ID = /^[A-Za-z0-9-]{1,64}$/;
 const strings = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every((s) => typeof s === "string");
 const OID = /^[0-9a-f]{40}$/;
+/**
+ * A code call's `lazy` (CodeRequest): granted packs the Container fills only if the read names an
+ * object the others lack (code.rs view_for). It narrows what a cold engine fills, never what the
+ * grant reaches, so it rides beside the signed scope; a key the grant doesn't list is the caller's
+ * bug, refused.
+ */
+function lazyOf(body: unknown, keys: readonly string[]): readonly string[] {
+  const lazy: unknown =
+    typeof body === "object" && body !== null
+      ? Reflect.get(body, "lazy")
+      : undefined;
+  if (!strings(lazy) || !lazy.every((k) => keys.includes(k)))
+    throw new HttpError({
+      status: 400,
+      type: "lazy",
+      message: "A code call's lazy packs are some of its grant's keys",
+    });
+  return lazy;
+}
+
 /** A code search segment's R2 key (search.rs key_name), and an index build's prefix for its new one. */
 const SEGMENT_KEY = /^search\/[^/]+\/[A-Za-z0-9-]+\.seg$/;
 const SEGMENT_PREFIX = /^search\/[^/]+\/[A-Za-z0-9-]+$/;
@@ -229,10 +252,15 @@ function jobOf(raw: unknown, v: Verified): Job {
     const hidden = get("hidden");
     if (
       visible !== undefined &&
-      (typeof visible !== "number" || !Number.isSafeInteger(visible) || visible < 0)
+      (typeof visible !== "number" ||
+        !Number.isSafeInteger(visible) ||
+        visible < 0)
     )
       return bad("A job's visible roots are a count");
-    if (hidden !== undefined && (!strings(hidden) || !hidden.every((k) => live.has(k))))
+    if (
+      hidden !== undefined &&
+      (!strings(hidden) || !hidden.every((k) => live.has(k)))
+    )
       return bad("A job's hidden packs are live packs");
     return {
       ...(visible === undefined ? {} : { visible }),

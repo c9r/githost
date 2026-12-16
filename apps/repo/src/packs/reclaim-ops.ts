@@ -77,7 +77,7 @@ const ROOTS_PAGE = 4_096;
  * made through the API that no ref has reached yet. Run inside packs' SQL
  * (PacksSql.copyRootsPage, selectRootMoved), so no list of them is held, however many.
  */
-const ROOT_QUERIES: readonly string[] = [
+const STAYING_QUERIES: readonly string[] = [
   ...RefsSql.ROOTS,
   ...PullsSql.ROOTS,
   ...MergeQueueSql.ROOTS,
@@ -92,11 +92,16 @@ const ROOT_QUERIES: readonly string[] = [
  * whose head is here. Every other root only keeps what it reaches: kept tips, review refs, other
  * pulls' heads, bases and merge commits, the queue, open decisions, drafts, objects made through
  * the API. Copied first, so a root that's both is visible.
- */
 const visibleQueries = (repoId: number): readonly string[] => [
   "SELECT rowid AS k, oid FROM refs WHERE name NOT LIKE 'refs/reviews/%'",
   "SELECT rowid AS k, peeled AS oid FROM refs WHERE peeled IS NOT NULL AND name NOT LIKE 'refs/reviews/%'",
   `SELECT rowid AS k, head_oid AS oid FROM pulls WHERE head_repo_id = ${String(Math.trunc(repoId))}`,
+ * Every root: those that stay, and a commit being removed for good while the removal's rounds let go of
+ * what holds it (PacksSql.REMOVAL_ROOTS; removal-ops.ts). The rounds' jobs take STAYING_QUERIES.
+ */
+const ROOT_QUERIES: readonly string[] = [
+  ...STAYING_QUERIES,
+  ...PacksSql.REMOVAL_ROOTS,
 ];
 
 /** Rows a page of the copy into pack_job_roots reads: what a request may wait behind. */
@@ -107,10 +112,11 @@ const COPY_PAGE = 4_096;
  * requests that arrived meanwhile run between pages: copied in one statement, 200,000 roots held
  * the object for 0.4 s. Called only while no rewrite runs, whose swap reads the table.
  *
- * One copy at a time for an object: a caller that finds one under way joins it. Two at once would
- * clear and fill the one table under each other, and a job started from part of the roots would
- * drop what the rest reach. Of the callers that joined, one starts its job (each start's
- * transaction looks for a running one).
+ * One copy at a time for an object: a caller that finds one of the same `queries` under way joins
+ * it, and one of others waits for it to end and then copies its own. Two at once would clear and
+ * fill the one table under each other, and a job started from part of the roots would drop what
+ * the rest reach. Of the callers that joined, one starts its job (each start's transaction looks
+ * removal's look, holders.ts).
  *
  * → what ASKED's cursor was as the copy began (askedOf), for its joiners too: a removal asked for
  * since may be missing from the copy, so a scan from it doesn't answer that one.
@@ -120,18 +126,29 @@ const COPY_PAGE = 4_096;
  * A root that a page missed is still a root at the rewrite's swap, which finds it (selectRootMoved)
  * and collects again; one that has since gone only keeps its objects for longer.
  */
-function copyRoots(context: Repo.Context): Promise<Copied> {
+function copyRoots(
+  context: Repo.Context,
+  queries: readonly string[] = ROOT_QUERIES,
+): Promise<Copied> {
   const under = copies.get(context);
-  if (under !== undefined) return under;
-  const copy = copyPages(context.sql, context.entity.repoId).finally(() =>
-    copies.delete(context),
+  if (under !== undefined)
+    return under.queries === queries
+      ? under.copy
+      : under.copy.then(() => copyRoots(context, queries));
+  const copy = copyPages(context.sql, context.entity.repoId, queries).finally(
+    () => {
+      if (copies.get(context)?.copy === copy) copies.delete(context);
+    },
   );
-  copies.set(context, copy);
+  copies.set(context, { queries, copy });
   return copy;
 }
 
-/** The copy under way for each object, if one is. */
-const copies = new WeakMap<Repo.Context, Promise<Copied>>();
+/** The copy under way for each object, if one is, and of which roots. */
+const copies = new WeakMap<
+  Repo.Context,
+  { readonly queries: readonly string[]; readonly copy: Promise<Copied> }
+>();
 
 /** The cursors a copy began at: ASKED's and MARKED's. */
 type Copied = { readonly asked: string | null; readonly marked: string | null };
@@ -139,14 +156,16 @@ type Copied = { readonly asked: string | null; readonly marked: string | null };
 async function copyPages(
   sql: SqlStorage,
   repoId: number,
+  queries: readonly string[],
 ): Promise<Copied> {
   const asked = askedOf(sql);
   // Before the first root: a deletion or a move during the copy marks packs this scan can't vouch for.
   const marked = PacksSql.selectWorkCursor(sql, MARKED);
   PacksSql.clearJobRoots(sql);
+  // The roots a clone may reach first, so the roots object lists them first (rootsBody).
   const passes = [
     ...visibleQueries(repoId).map((query) => ({ query, visible: true })),
-    ...ROOT_QUERIES.map((query) => ({ query, visible: false })),
+    ...queries.map((query) => ({ query, visible: false })),
   ];
   for (const { query, visible } of passes) {
     let after: number | undefined = 0;
@@ -545,7 +564,7 @@ async function reclaim(context: Repo.Context): Promise<void> {
       );
       PacksSql.endJob(sql, def.jobId, "refused", "not started: " + message);
       markReclaim(sql, at + RECLAIM_RETRY_MS);
-      // A build that found this job running goes now.
+      // A build or a removal's look that found this job running goes now.
       SearchOps.afterJob(sql, at);
     });
   }
@@ -776,6 +795,7 @@ export {
   reclaim,
   ROOT_LINE,
   ROOT_QUERIES,
+  STAYING_QUERIES,
   refused,
   rootsBody,
   swapRewrite,

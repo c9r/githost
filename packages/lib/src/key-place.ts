@@ -302,7 +302,11 @@ function readCalls(value: unknown): readonly KeyCall[] | null | string {
     value.length === 0 ||
     value.length > MAX_KEY_CALLS
   )
-    return "calls: null, or 1 to " + String(MAX_KEY_CALLS);
+    return (
+      "calls: the calls it may go with, 1 to " +
+      String(MAX_KEY_CALLS) +
+      ", or null for any: say which, since any is the widest"
+    );
   const out: KeyCall[] = [];
   for (const v of value) {
     if (!isRecord(v)) return "calls: each a name, a method and a path";

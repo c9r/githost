@@ -35,6 +35,11 @@ interface RefCommand {
   /** This update's reason when it isn't the write's (a push's bypass of a pull request requirement). */
   readonly reason?: Repo.RefReason | undefined;
   /**
+   * The parts of the branch's rule this update was let past, by GitHub's rule names (`pull_request`,
+   * `non_fast_forward`): written to the audit log with it. Absent or empty: none.
+   */
+  readonly skipped?: readonly string[] | undefined;
+  /**
    * The paths this update changes, as its writer knew them (a push's engine paths, a server-side
    * commit's edits); null or absent: unknown, which readers (watches, overlap) treat as wide, or
    * ask the engine for. Only branch updates carry it.
