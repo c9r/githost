@@ -991,6 +991,31 @@ describe("starting", () => {
     ]);
   });
 
+  it("resumes the last conversation past starts since that never ran", async () => {
+    await world();
+    const first = await started({ runner: "r1" });
+    await move(moveOf(first, 1, "running"));
+    expect(
+      (await call(AGENT, await seal("person"), "DELETE", "/session", null))
+        .status,
+    ).toBe(204);
+    await move(moveOf(first, 2, "ended", { why: "stopped" }));
+    // A start given up before its container came: ended, with no conversation of its own.
+    const refused = await started({ resume: true });
+    await move(
+      moveOf(refused, 1, "ended", {
+        why: "githost couldn't run it",
+        nativeId: null,
+      }),
+    );
+    const resumed = await start({ resume: true });
+    expect(resumed.status).toBe(201);
+    expect(resumed.body).toMatchObject({ resumes: first, runner: "r1" });
+    expect((await jobs()).at(-1)).toMatchObject({
+      spec: { kind: "resume", resumes: first, native_id: "n-" + first },
+    });
+  });
+
   it("an undo of a renew's start puts the renewed session back, asleep; twice changes nothing", async () => {
     await world();
     const first = await started();
