@@ -5030,7 +5030,7 @@ describe("the audit log, read (GET /audit)", () => {
     expect(roles.entries).toEqual([]);
   });
 
-  it("keeps an Account's own copies from auth, and refuses auth's for any other origin", async () => {
+  it("keeps an Account's own copies from auth at its home, and refuses any other origin, another home, and an account origin from repo", async () => {
     const fromAuth: Caller = {
       kind: "service",
       iss: "auth",
@@ -5057,6 +5057,53 @@ describe("the audit log, read (GET /audit)", () => {
         (await call(t(), "POST", "/audit/copies", fromAuth, body(origin)))
           .status,
       ).toBe(403);
+    // An account homed elsewhere (person's agent is person's), even sending as itself: 403.
+    expect(
+      (
+        await call(
+          t(),
+          "POST",
+          "/audit/copies",
+          { ...fromAuth, for: "agent" },
+          body("a" + String(A.agent)),
+        )
+      ).status,
+    ).toBe(403);
+    // Its own home takes it, and the person's own Tenant takes the person's.
+    expect(
+      (
+        await call(
+          tenantName("person"),
+          "POST",
+          "/audit/copies",
+          { ...fromAuth, for: "agent" },
+          body("a" + String(A.agent)),
+        )
+      ).status,
+    ).toBe(204);
+    expect(
+      (
+        await call(
+          tenantName("person"),
+          "POST",
+          "/audit/copies",
+          { ...fromAuth, for: "person" },
+          body("a" + String(A.person)),
+        )
+      ).status,
+    ).toBe(204);
+    // An Account's origin is auth's alone: repo's claim may not write one.
+    expect(
+      (
+        await call(
+          t(),
+          "POST",
+          "/audit/copies",
+          repoSvc("audit"),
+          body("a" + String(A.orgAgent)),
+        )
+      ).status,
+    ).toBe(403);
     const kept = (await ok(
       t(),
       "GET",
