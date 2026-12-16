@@ -328,6 +328,8 @@ export interface ReceiveCall {
   quiet: boolean;
   /** Pushed from a shallow clone. */
   shallow: boolean;
+  /** The client asked for report-status, so a refusal can be answered in it. */
+  reports: boolean;
   /** The pack, or null when every command is a deletion. */
   pack: ReadableStream<Uint8Array> | null;
 }
@@ -373,6 +375,7 @@ export async function readReceive(
     max: sidebandMax(false, caps),
     quiet: caps.includes("quiet"),
     shallow: parsed.shallow.length > 0,
+    reports: caps.includes("report-status"),
     pack: deletesOnly ? (await body.cancel("no pack"), null) : body.rest(),
   };
 }

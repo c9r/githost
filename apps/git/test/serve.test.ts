@@ -25,6 +25,7 @@ import {
   MAX_PUSH_BODY,
   MAX_REPLAY,
   PUSH_TOO_LARGE,
+  PUSH_TOO_LARGE_REF,
   serveGit,
   type Verified,
 } from "../src/serve.ts";
@@ -831,8 +832,33 @@ describe("a push over the request cap", () => {
     expect(await res.text()).toContain(words);
   });
 
-  it("declaring its length: 413 at once, nothing sent to repo", async () => {
+  /** `body`, saying once it has all been read. */
+  function watched(body: ReadableStream<Uint8Array>): {
+    body: ReadableStream<Uint8Array>;
+    read: () => boolean;
+  } {
+    let read = false;
+    return {
+      body: body.pipeThrough(
+        new TransformStream<Uint8Array, Uint8Array>({
+          flush() {
+            read = true;
+          },
+        }),
+      ),
+      read: () => read,
+    };
+  }
+
+  /** git's report for a push refused for its size: the reason, and each ref rejected. */
+  function expectRefusedForSize(text: string): void {
+    expect(text).toContain(`unpack ${PUSH_TOO_LARGE}\n`);
+    expect(text).toContain(`ng refs/heads/main ${PUSH_TOO_LARGE_REF}\n`);
+  }
+
+  it("declaring its length: refused in report-status once the rest is read, nothing sent to repo", async () => {
     const { deps, asked } = world({ receive: readsAll });
+    const sent = watched(chunkedPush(1 << 20));
     const res = await serveGit(
       streamed("https://githost.ai/acme/widgets.git/git-receive-pack", {
         method: "POST",
@@ -840,29 +866,58 @@ describe("a push over the request cap", () => {
           authorization: basic("u", "gha_agent"),
           "content-length": String(MAX_PUSH_BODY + 1),
         },
-        body: chunkedPush(1),
+        body: sent.body,
       }),
       deps,
       "r",
     );
-    expect(res.status).toBe(413);
-    expect(await res.text()).toBe(PUSH_TOO_LARGE);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe(
+      "application/x-git-receive-pack-result",
+    );
+    expectRefusedForSize(await res.text());
+    expect(sent.read()).toBe(true);
     expect(asked.receive).toEqual([]);
   });
 
-  it("chunked: 413 with the reason once the count passes the cap", async () => {
+  it("chunked: refused in report-status once the count passes the cap and the rest is read", async () => {
     const { deps } = world({ receive: readsAll });
+    const sent = watched(chunkedPush(MAX_PUSH_BODY + (1 << 20)));
     const res = await serveGit(
       streamed("https://githost.ai/acme/widgets.git/git-receive-pack", {
         method: "POST",
         headers: { authorization: basic("u", "gha_agent") },
-        body: chunkedPush(MAX_PUSH_BODY + (1 << 20)),
+        body: sent.body,
+      }),
+      deps,
+      "r",
+    );
+    expect(res.status).toBe(200);
+    expectRefusedForSize(await res.text());
+    expect(sent.read()).toBe(true);
+  });
+
+  it("without report-status to say it in: a plain 413 with the reason", async () => {
+    const { deps, asked } = world({ receive: readsAll });
+    const plain = new Uint8Array([
+      ...pkt(`${old} ${neu} refs/heads/main\0side-band-64k\n`),
+      ...enc.encode("0000"),
+    ]);
+    const res = await serveGit(
+      streamed("https://githost.ai/acme/widgets.git/git-receive-pack", {
+        method: "POST",
+        headers: {
+          authorization: basic("u", "gha_agent"),
+          "content-length": String(MAX_PUSH_BODY + 1),
+        },
+        body: new Blob([plain]).stream(),
       }),
       deps,
       "r",
     );
     expect(res.status).toBe(413);
-    expect(await res.text()).toBe(PUSH_TOO_LARGE);
+    expect(await res.text()).toBe(`push refused: ${PUSH_TOO_LARGE}.\n`);
+    expect(asked.receive).toEqual([]);
   });
 
   it("chunked, at the cap: not refused for its size", async () => {

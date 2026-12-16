@@ -18,6 +18,7 @@ import {
   lsRefsBody,
   readReceive,
   readUpload,
+  type ReceiveCall,
   refsForInfo,
   refsForLsRefs,
   renderFetch,
@@ -455,13 +456,10 @@ export async function serveGit(
     }
   }
 
-  // receive-pack. A push over the request cap is refused as soon as it's known to be: at once
-  // when it declares its length, else when the count passes the cap, whatever hop reads it then.
+  // receive-pack. A push over the request cap is refused as soon as it's known to be: once its
+  // command list is read when it declares its length, else when the count passes the cap, whatever
+  // hop reads it then. Nothing past the command list goes on to repo.
   const length = Number(req.headers.get("content-length") ?? 0);
-  if (length > MAX_PUSH_BODY) {
-    await req.body?.cancel();
-    return pushTooLarge();
-  }
   const counted = countedBody(req, deps.slices);
   let push;
   try {
@@ -471,7 +469,7 @@ export async function serveGit(
       Number.isSafeInteger(length) && length > 0 ? length : null,
     );
   } catch (e) {
-    if (counted.over()) return pushTooLarge();
+    if (counted.over()) return await pushTooLarge(counted, null);
     if (e instanceof ListTooLong && e.capabilities.includes("report-status"))
       return result(
         "receive-pack",
@@ -484,6 +482,7 @@ export async function serveGit(
     if (e instanceof WireError) return text(400, `bad request: ${e.message}`);
     throw e;
   }
+  if (length > MAX_PUSH_BODY) return await pushTooLarge(counted, push);
   const replay = new Replay(push.pack, MAX_REPLAY);
   let answer;
   try {
@@ -502,7 +501,7 @@ export async function serveGit(
       () => replay.replayable(),
     );
   } catch (e) {
-    if (counted.over()) return pushTooLarge();
+    if (counted.over()) return await pushTooLarge(counted, push);
     throw e;
   }
   // An answer that came before the pack was read (over the plan's storage, a refused session) waits
@@ -514,7 +513,7 @@ export async function serveGit(
     (answer.line !== null && "report" in answer.line)
   )
     await replay.drain();
-  if (counted.over()) return pushTooLarge();
+  if (counted.over()) return await pushTooLarge(counted, push);
   if (isRefusedLine(answer)) return refusedResponse(answer, caller);
   return result(
     service,
@@ -740,45 +739,94 @@ function isRefusedLine(v: Refused | { rest: Framed }): v is Refused {
  */
 export const MAX_PUSH_BODY = 100_000_000;
 
-/** What git shows for a push refused for its size. */
-export const PUSH_TOO_LARGE = `push refused: this host doesn't accept a push request over ${String(MAX_PUSH_BODY / 1e6)} MB.\n`;
+/** Why a push was refused for its size, as git prints it ("remote unpack failed: …"). */
+export const PUSH_TOO_LARGE = `this host takes at most ${String(MAX_PUSH_BODY / 1e6)} MB in one push, and nothing was stored. Bring a history this large as an import`;
 
-function pushTooLarge(): Response {
-  return new Response(PUSH_TOO_LARGE, {
-    status: 413,
-    headers: { "content-type": "text/plain", ...NO_CACHE },
-  });
+/** What git prints beside each ref of a push refused for its size. */
+export const PUSH_TOO_LARGE_REF = `push over ${String(MAX_PUSH_BODY / 1e6)} MB`;
+
+/**
+ * A push refused for its size, answered in report-status so git prints why: each ref rejected with
+ * the cap, after the rest of the body is read, since git reads nothing until it has sent it all and
+ * prints only "the remote end hung up" if it's cut off. The edge's own cap bounds that read on a
+ * deployed host. Without a command list to name (or report-status to say it in), a plain 413.
+ */
+async function pushTooLarge(
+  counted: Counted,
+  push: ReceiveCall | null,
+): Promise<Response> {
+  await counted.drain();
+  if (push === null || !push.reports)
+    return new Response(`push refused: ${PUSH_TOO_LARGE}.\n`, {
+      status: 413,
+      headers: { "content-type": "text/plain", ...NO_CACHE },
+    });
+  return result(
+    "receive-pack",
+    reportStatus({
+      unpack_error: PUSH_TOO_LARGE,
+      results: push.head.commands.map((c) => ({
+        ref: c.ref,
+        error: PUSH_TOO_LARGE_REF,
+      })),
+      sideband: push.max,
+    }),
+  );
+}
+
+/** A request's body, counted as it's read. */
+interface Counted {
+  body: ReadableStream<Uint8Array>;
+  /** The count passed MAX_PUSH_BODY. */
+  over: () => boolean;
+  /** Read whatever's left of the request and drop it. */
+  drain: () => Promise<void>;
 }
 
 /**
  * The request's body as sent (before any gunzip), counted: past MAX_PUSH_BODY it errors, and
- * `over()` says so. It passes each slice on as it fills: nothing more is held.
+ * `over()` says so. It passes each slice on as it fills: nothing more is held. An error doesn't
+ * cancel the request, so `drain` can still read the rest of it.
  */
-function countedBody(
-  req: Request,
-  slices: Slicer,
-): {
-  body: ReadableStream<Uint8Array>;
-  over: () => boolean;
-} {
+function countedBody(req: Request, slices: Slicer): Counted {
   let n = 0;
   let over = false;
   const raw =
     req.body ?? new ReadableStream<Uint8Array>({ start: (c) => c.close() });
-  const body = slices(raw).pipeThrough(
-    new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, c) {
-        n += chunk.byteLength;
+  const reader = slices(raw).getReader();
+  const body = new ReadableStream<Uint8Array>(
+    {
+      async pull(c) {
+        const r = await reader.read();
+        if (r.done) return c.close();
+        n += r.value.byteLength;
         if (n > MAX_PUSH_BODY) {
           over = true;
           c.error(new Error(`push body over ${String(MAX_PUSH_BODY)} bytes`));
           return;
         }
-        c.enqueue(chunk);
+        c.enqueue(r.value);
       },
-    }),
+      cancel: (reason) => reader.cancel(reason),
+    },
+    { highWaterMark: 0 },
   );
-  return { body: decoded(req, body), over: () => over };
+  return {
+    body: decoded(req, body),
+    over: () => over,
+    // A client that goes away mid-body has nothing left to hear.
+    drain: () => drainReader(reader),
+  };
+}
+
+async function drainReader(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+): Promise<void> {
+  try {
+    for (;;) if ((await reader.read()).done) return;
+  } catch {
+    return;
+  }
 }
 
 /** `body`, gunzipped when git compressed it. */

@@ -39,8 +39,8 @@ const GIT: readonly Row[] = [
     check: "Declared Content-Length over 100 MB gets 413.",
     system: "apps/git/src/serve.ts:411",
     anchor: "refsForInfo(route.repo, service, v2),",
-    status: "same",
-    how: "[G-git-2] Same 100 MB cap and the same text.",
+    status: "different",
+    how: '[G-git-2] Same 100 MB cap. Main answered a 413 whose text git never shows (it prints "RPC failed; HTTP 413"); the system reads the command list and the rest of the body, then refuses in report-status, so git prints the cap and each ref rejected, and a client without report-status still gets the 413. On githost.ai the edge\'s own 413 comes first (notebooks/push-limits.md).',
     owner: "plat-d1",
   },
   {
@@ -51,7 +51,7 @@ const GIT: readonly Row[] = [
     system: "apps/git/src/serve.ts:416",
     anchor: "if (isRefusedResult(r)) return refusedResponse(r, caller);",
     status: "same",
-    how: "[G-git-3] Both count the raw (pre-gunzip) bytes.",
+    how: "[G-git-3] Both count the raw (pre-gunzip) bytes; the refusal is G-2's.",
     owner: "plat-d1",
   },
   {
