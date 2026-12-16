@@ -1461,6 +1461,12 @@ export type Job =
    */
   | { kind: "reaches"; rootsKey: string; commit: string; files: boolean }
   /**
+   * A clone's cover (cover.rs; program design/clone-cover.md): one pack of everything the roots at
+   * `rootsKey` reach (the advertised refs), stored at `key` (`<repo>/cover-<name>.pack`) for full
+   * clones to stream when the live packs can't be. No index is stored.
+   */
+  | { kind: "cover"; rootsKey: string; key: string }
+  /**
    * Build the code search index of `target` (search.rs index): from `base` and its `segments`
    * when given, adding what changed since, else whole. New segments go to R2 under `prefix`
    * (`search/<repo>/<id>`), at most SEARCH_MAX_SEGMENTS in all, merged geometrically, so a query
@@ -1551,19 +1557,11 @@ export interface CheckResult {
 /** What holds a commit (reaches.rs), or what the id is when it isn't a commit's. */
 export type ReachesResult = HoldsResult | NotCommitResult;
 
+/** A cover job's answer (cover.rs): the pack stored at `key`, its header's count and its length. */
+export interface CoverResult {
+  objects: number;
 /** A mirror's push (push.rs): each ref's outcome, and what it cost. */
-export interface MirrorResult {
-  refs: {
-    ref: string;
-    old: string;
-    new: string;
-    ok: boolean;
-    message: string;
-  }[];
-  unpack?: string;
-  upToDate?: boolean;
   bytes: number;
-  ms: number;
 }
 /** The id asked about is a tag's, a tree's or a file's: nothing here says what holds it. */
 export interface NotCommitResult {
@@ -1893,6 +1891,7 @@ export interface PackJobReport {
     | { ok: true; kind: "index"; value: IndexResult }
     | { ok: true; kind: "check"; value: CheckResult }
     | { ok: true; kind: "reaches"; value: ReachesResult }
+    | { ok: true; kind: "cover"; value: CoverResult }
     | { ok: false; error: string };
 }
 

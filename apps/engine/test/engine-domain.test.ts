@@ -673,6 +673,60 @@ void describe("engine clients", () => {
     assert.deepEqual(holds.holding, [tip2], JSON.stringify(holds));
     assert.equal((await reaches("reaches-2", "main")).status, 400);
 
+    // A clone's cover (cover.rs): one stored pack of what the roots reach, which concat streams and
+    // git takes whole.
+    const cover = `${REPO}/cover-1700000000004-a.pack`;
+    const covered = await client("startJob", {
+      grant: job,
+      scope,
+      objects: 0,
+      bytes: 0,
+      job_id: "cover-1",
+      job: { kind: "cover", rootsKey, key: cover },
+    });
+    assert.equal(covered.status, 200, await covered.clone().text());
+    const cr = record((await report("cover-1")).result);
+    assert.equal(cr.ok, true, JSON.stringify(cr));
+    assert.equal(cr.kind, "cover");
+    const cv = record(cr.value);
+    assert.equal(cv.key, cover);
+    const stored = await bucket.head(`packs/${cover}`);
+    assert.ok(stored !== null);
+    assert.equal(cv.bytes, stored.size);
+    assert.equal(typeof cv.objects, "number");
+    const coverScope: GrantScope = {
+      read: [REPO],
+      keys: [packKey, second, cover],
+      forget: [],
+    };
+    const streamed = await client("concat", {
+      grant: await grant("fetch", coverScope),
+      scope: coverScope,
+      packs: [cover],
+      objects: cv.objects,
+    });
+    assert.equal(streamed.status, 200, await streamed.clone().text());
+    assert.match(
+      indexPack(new Uint8Array(await streamed.arrayBuffer())),
+      /^[0-9a-f]{40}$/,
+    );
+    // Only a key named cover-, new, under the repository's prefix.
+    for (const key of [`${REPO}/other-1.pack`, packKey])
+      assert.equal(
+        (
+          await client("startJob", {
+            grant: job,
+            scope,
+            objects: 0,
+            bytes: 0,
+            job_id: `cover-bad-${key.length}`,
+            job: { kind: "cover", rootsKey, key },
+          })
+        ).status,
+        400,
+      );
+    await bucket.delete(`packs/${cover}`);
+
     const merged = `${REPO}/1700000000002-merged.pack`;
     const repack = await client("startJob", {
       grant: job,

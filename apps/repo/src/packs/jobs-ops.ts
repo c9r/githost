@@ -598,9 +598,21 @@ function parseResult(v: unknown): JobResult {
         },
       };
     }
+    case "cover":
+      if (
+        typeof value.key !== "string" ||
+        !count(value.objects) ||
+        !count(value.bytes)
+      )
+        return bad("a cover names its key, and counts its objects and bytes");
+      return {
+        ok: true,
+        kind: "cover",
+        value: { key: value.key, objects: value.objects, bytes: value.bytes },
+      };
     default:
       return bad(
-        "result.kind must be repack, scan, rewrite, index, check, reaches or removed",
+        "result.kind must be repack, scan, rewrite, index, check, reaches, removed or cover",
       );
   }
 }
