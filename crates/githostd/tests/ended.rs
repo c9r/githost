@@ -426,6 +426,8 @@ fn linked_worktrees_are_found_and_keep_their_own_work() {
     git(&beside, &["add", "fix.txt"]);
     git(&beside, &["commit", "-qm", "fix"]);
     let fix_tip = git(&beside, &["rev-parse", "HEAD"]);
+    // Uncommitted work: a change to a committed file, and an untracked one.
+    std::fs::write(beside.join("fix.txt"), "fixed, then changed\n").unwrap();
     std::fs::write(beside.join("wip.txt"), "not committed\n").unwrap();
     let inside = repo.join(".wt/words");
     git(
@@ -460,6 +462,11 @@ fn linked_worktrees_are_found_and_keep_their_own_work() {
         git(&bare, &["show", &format!("{sha}:wip.txt")]),
         "not committed"
     );
+    assert_eq!(
+        git(&bare, &["show", &format!("{sha}:fix.txt")]),
+        "fixed, then changed"
+    );
+    assert_eq!(git(&bare, &["log", "-1", "--format=%P", &sha]), fix_tip);
     assert_eq!(
         git(&bare, &["show", &format!("{fix_tip}:fix.txt")]),
         "fixed"
