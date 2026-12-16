@@ -2,7 +2,6 @@
 // register and no server or secret (docs/using/mods.md). Only main's copy counts, and anyone who may
 // push to main may change it. The program's workflows that belong to the record are in
 // githost/program's .githost/register.ts; this file keeps to what happens to githost's code.
-// (.githost/config says `issues: []`: having this folder doesn't turn githost's issues into files.)
 
 /** People told by name, each with their own branches and paths; everyone past them shares one notice. */
 const NAMED = 4;
