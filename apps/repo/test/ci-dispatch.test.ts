@@ -109,6 +109,7 @@ const unusedDirectory: Repo.Ports["directory"] = {
   codeOwners: unused,
   logins: unused,
   ended: unused,
+  siteAdmins: unused,
   takenNames: unused,
   ids: unused,
 };
@@ -5355,6 +5356,80 @@ describe("the default branch's events", () => {
     expect(await made(w)).toHaveLength(2);
   });
 
+  it("starts them for an issue kept as a file, with the file as GitHub's issue", async () => {
+    const w = await withFiles([
+      {
+        path: TRIAGE,
+        content: "name: Triage\non:\n  issues:\n    types: [closed]",
+      },
+    ]);
+    await drain(w, Date.now());
+    const path = "issues/wrap.md";
+    const number = await withAccess(w, (a) => {
+      const { sql } = a.context;
+      RecordSql.putFile(sql, "record_files", {
+        path,
+        project: "",
+        kind: "issue",
+        issue: null,
+        title: "Wrap the header",
+        front: JSON.stringify({ state: "done" }),
+        state: "done",
+        body: "# Wrap the header\n\nIt overflows.",
+        body_truncated: 0,
+        branch: null,
+        diverged: 0,
+        oid: null,
+        added_sha: null,
+        added_at: null,
+        added_by: null,
+        changed_sha: null,
+        changed_at: null,
+        changed_by: null,
+        decided_sha: null,
+        decided_at: null,
+        decided_by: null,
+        known: 1,
+        feedback_sha: null,
+        feedback_at: null,
+        feedback_by: null,
+        built_from: A,
+        parent: null,
+        parent_written: null,
+        parent_rel: null,
+        parent_top: null,
+        changed_keys: null,
+      });
+      const n = IssuesSql.allocateNumber(sql, "file", path, Date.now());
+      // As the record pass raises a push's close of it (record-events.ts), as its pusher's.
+      RecordEvent.event(
+        a.context,
+        {
+          type: "issues.closed",
+          actor: { accountId: 77, ownerId: null },
+          subject: { kind: "issue", id: String(n) },
+          payload: {},
+        },
+        Date.now(),
+      );
+      return n;
+    });
+    await drain(w, Date.now());
+    expect(await made(w)).toMatchObject([
+      {
+        event: "issues",
+        actor: 77,
+        workflows: [TRIAGE],
+        title: "Wrap the header",
+        payload: {
+          action: "closed",
+          issue: { number, title: "Wrap the header", state: "closed" },
+          sender: { login: "u77" },
+        },
+      },
+    ]);
+  });
+
   it("gives the runner only the workflows judged here, and shows them queued by name", async () => {
     const w = await withFiles([
       { path: TRIAGE, content: "name: Triage\non: issues" },
@@ -5472,7 +5547,7 @@ describe("the default branch's events", () => {
     await moveMain(w, A);
     await drain(w, Date.now());
     expect(await of()).toMatchObject({ canStart: true, unsupportedEvents: [] });
-    // Where issues are kept as files, an issue's change starts nothing yet, and it says so.
+    // Where issues are kept as files, a change to one's file starts them too (record-events.ts).
     w.files = [{ path: release, content: "on: [issues, push]" }];
     await moveMain(w, B);
     await drain(w, Date.now());
@@ -5480,10 +5555,7 @@ describe("the default branch's events", () => {
     await withAccess(w, (a) =>
       RecordSql.putSummary(a.context.sql, true, null, 1, Date.now()),
     );
-    expect(await of()).toMatchObject({
-      canStart: true,
-      unsupportedEvents: ["issues"],
-    });
+    expect(await of()).toMatchObject({ canStart: true, unsupportedEvents: [] });
   });
 
   it("hides a workflow disabled after its runner started from that runner", async () => {

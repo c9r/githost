@@ -33,6 +33,8 @@ type RefusalCode =
   // Ask for money.
   | "budget_spent"
   | "budget_limit"
+  // Ask the instance's operator: one of its fixed caps, the same on every plan.
+  | "instance_limit"
   // Change the request.
   | "branch_protected"
   | "ref_reserved"
@@ -55,6 +57,7 @@ const REFUSAL_CODES: Readonly<Record<RefusalCode, true>> = {
   agent_stopped: true,
   budget_spent: true,
   budget_limit: true,
+  instance_limit: true,
   branch_protected: true,
   ref_reserved: true,
   grant_pending: true,
@@ -73,6 +76,11 @@ const CODE_OF_TYPE: ReadonlyMap<string, RefusalCode> = new Map([
   ["budget", "budget_spent"],
   ["paths", "path_limit"],
   ["agent-out-of-reach", "token_limit"],
+  ["too_many_tokens", "instance_limit"],
+  ["too_many_runners", "instance_limit"],
+  ["too_many_agents", "instance_limit"],
+  ["too_many_organizations", "instance_limit"],
+  ["too_many_repositories", "instance_limit"],
 ]);
 
 /**

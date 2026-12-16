@@ -255,10 +255,16 @@ interface NewProject {
   readonly parent: string;
 }
 
-/** A project made: its status file's path and the commit that added it. */
+/**
+ * A project made: its status file's path and the commit that added it. Where the default branch
+ * takes only pull requests, the commit is on a branch of its own (`project/<slug>`) and `pull` is
+ * the pull request that proposes it; otherwise both are null.
+ */
 interface ProjectMade {
   readonly path: string;
   readonly commit: string;
+  readonly branch: string | null;
+  readonly pull: number | null;
 }
 
 /**
