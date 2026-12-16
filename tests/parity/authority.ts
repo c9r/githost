@@ -3409,7 +3409,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:1532",
       check:
         "receive(): a view item from another tenant computed before a removal's hide (within HIDE_MS) is not applied, so a late item cannot restore access the removal took.",
-      system: "apps/repo/src/tenant/views/views-ops.ts:539",
+      system: "apps/repo/src/tenant/views/views-ops.ts:578",
       anchor:
         "if (body.first > applied + 1) return { resendFrom: applied + 1 };",
       status: "different",
@@ -3482,7 +3482,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:195",
       check:
         "A delivery to another tenant's home carries at most DELIVER_ITEMS 300 items / DELIVER_BYTES 200 KiB, DELIVER_HOMES 8 homes per round.",
-      system: "apps/repo/src/tenant/views/views.ts:76",
+      system: "apps/repo/src/tenant/views/views.ts:84",
       anchor: "const MAX_RECEIVE_ITEMS = 100;",
       status: "different",
       how: "POST /views/receive refuses more than MAX_RECEIVE_ITEMS 100 items (views-ops.ts:497); deliver sends at most that many per call.",
@@ -3843,7 +3843,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1028",
       check:
         "An invitee (and an invited agent's owner) holds at most MAX_HELD_INVITATIONS (100) pending invitations, repository (account.ts:1028) and org (account.ts:1255); a new one past it is withdrawn with 422.",
-      system: "apps/repo/src/tenant/views/views-sql.ts:268",
+      system: "apps/repo/src/tenant/views/views-sql.ts:279",
       anchor: "if (held >= MAX_HELD_INVITATIONS) return;",
       status: "different",
       how: "The invitee's home keeps at most 100 waiting invitations for one account. Past that, a new one isn't kept (the invitee sees it once some are answered or lapse) rather than being withdrawn with a 422 to the inviter, because the home learns of an invitation from the inviting Tenant's outbox after the invitation is made. With the 50-a-day limit per repository and org, no number of senders can pile invitations onto one person.",
@@ -8752,7 +8752,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:2138",
       check:
         "An agent's page lists, to someone other than the agent, its chain and its home's owners, the repositories it shares with them in their own home (Tenant.principals, `only`): their repositories the agent holds a role on, with the role.",
-      system: "apps/repo/src/tenant/views/views-ops.ts:684",
+      system: "apps/repo/src/tenant/views/views-ops.ts:726",
       anchor: "function requireAgentReader(",
       status: "different",
       how: "Stronger: an agent's home lists its repositories only to the agent, its chain and the home's owners; anyone else is answered as if there were no such agent (404), and its page shows them its activity, not its repositories. Main showed a stranger the agent's role on the stranger's own repositories, which the stranger's grants page already shows them. /agents keeps main's naming for the owner's agents (the Tenant's /feed/agents, those the viewer sees). platform-lead's call, 2026-12-15.",
