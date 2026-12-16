@@ -21,16 +21,27 @@ async function postSession(
 
 /** DELETE /session: stop the agent, by its session. */
 async function deleteSession(access: Account.ContextAccess): Promise<Response> {
-  await SessionOps.stopAgent(access, { now: Date.now(), sessionOnly: true });
+  await SessionOps.stopAgent(access, {
+    now: Date.now(),
+    sessionOnly: true,
+    why: "",
+  });
   return new Response(null, { status: 204 });
 }
 
-/** PUT /stop: stop the agent, with a session or without one. */
-async function putStop(access: Account.ContextAccess): Promise<Response> {
+/** PUT /stop: stop the agent, with a session or without one, saying why or not. */
+async function putStop(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const { why } = SessionOps.parseStopBody(
+    request.body === null ? null : await AccountOps.readJson(request),
+  );
   return AccountOps.json(
     await SessionOps.stopAgent(access, {
       now: Date.now(),
       sessionOnly: false,
+      why,
     }),
   );
 }
@@ -61,7 +72,7 @@ async function putRole(
 
 /** POST /session/wake. */
 async function postWake(access: Account.ContextAccess): Promise<Response> {
-  await SessionOps.wakeSession(access);
+  await SessionOps.wakeSession(access, Date.now());
   return new Response(null, { status: 204 });
 }
 

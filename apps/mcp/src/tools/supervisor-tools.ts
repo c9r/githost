@@ -613,8 +613,19 @@ const stopAgent: Tool = {
   name: "stop_agent",
   title: "Stop an agent",
   description:
-    "Stop a report: from its next request it can only read, and save its work to an ended branch, until `start_agent` starts it again. Its runner pushes what's unpushed and ends its session (`agent` then says where it kept it). One working outside githost can change nothing here either, but goes on running where it was started. A report a person stopped, only a person can start again.",
-  inputSchema: object({ agent: AGENT }, ["agent"]),
+    "Stop an agent, saying why: from its next request it can only read, and save its work to an ended branch, until `start_agent` starts it again. Its runner pushes what's unpushed and ends its session (`agent` then says where it kept it). One working outside githost can change nothing here either, but goes on running where it was started. A report a person stopped, only a person can start again. With `agents: write` on an organization you may stop any of its agents not above you; one outside your tree, whoever is above it may start again.",
+  inputSchema: object(
+    {
+      agent: AGENT,
+      why: {
+        type: "string",
+        maxLength: 500,
+        description:
+          "Why, in a sentence: kept with the stop, for whoever finds it stopped.",
+      },
+    },
+    ["agent"],
+  ),
   annotations: { title: "Stop an agent", ...DESTRUCTIVE },
   purpose: "session",
   // The directory read, the stop.
@@ -624,13 +635,21 @@ const stopAgent: Tool = {
     const report = await reportOf(ctx, a);
     if (!isReport(report)) return report;
     const { stopped, session } = await ctx.call("auth", (token) =>
-      SessionClient.stopAgent(at(ctx, token), { accountId: report.id }),
+      SessionClient.stopAgent(
+        at(ctx, token),
+        { accountId: report.id },
+        { why: str(a, "why") ?? null },
+      ),
     );
     return toolResult(
       false,
       {
         agent: report.login,
-        stopped: { by: stopped.by, at: new Date(stopped.at).toISOString() },
+        stopped: {
+          by: stopped.by,
+          at: new Date(stopped.at).toISOString(),
+          why: stopped.why,
+        },
         session: session?.id ?? null,
         state: session?.state ?? null,
       },

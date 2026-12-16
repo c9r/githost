@@ -62,11 +62,14 @@ const stop = {
   path: "/stop",
   account: "agent",
   caller: { kind: "seal", as: "person", token: "session" },
-  body: null,
+  body: { why: "It's pushing to the wrong branch" },
   status: 200,
-  answer: { stopped: { at: 0, by: "mona" }, session: null },
+  answer: {
+    stopped: { at: 0, by: "mona", why: "It's pushing to the wrong branch" },
+    session: null,
+  },
   match: ["session"],
-} satisfies Fixture<null, Session.Stopped>;
+} satisfies Fixture<{ readonly why: string | null }, Session.Stopped>;
 
 const stopStranger = {
   name: "someone with nothing to do with an agent can't stop it, or learn it's there",

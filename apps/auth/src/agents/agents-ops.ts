@@ -686,7 +686,7 @@ async function stoppedOf(
   ownerId: number,
   chain: readonly number[],
 ): Promise<Agents.Stopped | null> {
-  const mark = StopOps.factOf(access.context);
+  const mark = StopOps.saidOf(access.context);
   if (mark !== null) return { reason: "stopped", ...mark };
   const head = chain.at(-1);
   // A person's agent is headed by its owner; an organization's, by the person who made the first.
@@ -1753,6 +1753,7 @@ export {
   recordTokenAgent,
   replaceTokens,
   requireAgentsWrite,
+  grantAt,
   requireInReach,
   requireStartsAgents,
   selfKey,
