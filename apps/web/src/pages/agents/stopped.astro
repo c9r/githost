@@ -19,10 +19,9 @@ import { myOrgs } from "../../lib/account/orgs";
 import { viewerOwner } from "../../lib/account/people-index";
 import { agentAct } from "../../lib/account/profile";
 import { stoppedPage, whyWords } from "../../lib/account/stopped";
-import { accountPath, agentShown, issuePath, sessionsPath } from "../../lib/format";
+import { accountPath, agentShown, sessionsPath } from "../../lib/format";
 import { flash } from "../../lib/page";
-import { issueFilePath } from "../../lib/record";
-import { goalWords } from "../../lib/sessions";
+import { goalHref, goalWords } from "../../lib/sessions";
 import { keyAt, keyLinks } from "../../lib/paging";
 
 const { services } = Astro.locals;
@@ -110,7 +109,7 @@ const firstLine = (t: string) => { const i = t.indexOf("\n"); return i < 0 ? { l
                     </details>
                   ) : <p class="st-words"><span class="st-line">{words.line}</span></p>
                 )}
-                {r.on !== null && <p class="st-on">Its goal: <a href={"number" in r.on ? issuePath(r.on.repo, r.on.number) : issueFilePath(r.on.repo, r.on.path)}>{goalWords(r.on)}</a></p>}
+                {r.on !== null && <p class="st-on">Its goal: {goalHref(r.on) !== null ? <a href={goalHref(r.on)!}>{goalWords(r.on)}</a> : <q>{goalWords(r.on)}</q>}</p>}
               </div>
               <div class="st-act">
                 {r.session.state === "exhausted" ? (
