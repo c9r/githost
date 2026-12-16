@@ -251,6 +251,17 @@ function accountsOf(json: string): number[] {
     : [];
 }
 
+/**
+ * A view's written query (view-query), whom `@me` is (the viewer's login), and the accounts of the
+ * names its `assignee:` terms say, by id: a numbered issue's assignees are accounts, matched by the
+ * names the query wrote for them (an id the query doesn't name is `#<id>`, so `has:assignee` holds).
+ */
+interface View {
+  readonly q: string;
+  readonly me: string | undefined;
+  readonly accounts?: ReadonlyMap<number, string>;
+}
+
 /** Why the viewer can't move the card at a path on a branch (null: the default one), as a sentence; null when they may. */
 type Writes = (path: string, branch: string | null) => string | null;
 
@@ -273,8 +284,7 @@ function readBoard(
   due: string | null,
   issuesFolder: string | null,
   now: number,
-  /** A view's written query (view-query), and whom `@me` is: the viewer's login. */
-  view: { readonly q: string; readonly me: string | undefined } | null = null,
+  view: View | null = null,
   /** Null when the viewer moves no card here. */
   writes: Writes | null = null,
   /** Whether the viewer may push a path on the default branch, where a board's columns are written. */
@@ -345,6 +355,7 @@ function readBoard(
           due,
           q: view.q,
           me: view.me,
+          accounts: view.accounts ?? new Map(),
           today: today(now),
           page,
         });
@@ -882,6 +893,7 @@ function gatherQueried(
     readonly due: string | null;
     readonly q: string;
     readonly me: string | undefined;
+    readonly accounts: ReadonlyMap<number, string>;
     readonly today: string;
     readonly page: Page | null;
   },
@@ -909,10 +921,17 @@ function gatherQueried(
   const keys = new Set<string>();
   const kept = all.flatMap((r) => {
     // A numbered issue's place is kept on it, not in front matter: read by the schema's keys here.
-    const front = {
+    const front: Record<string, unknown> = {
       ...frontJson(r.front),
       ...(r.state0 === null ? {} : { [o.column]: r.state0 }),
       ...(r.rank0 === null ? {} : { [o.order]: r.rank0 }),
+      ...(r.who0 === null
+        ? {}
+        : {
+            assignees: accountsOf(r.who0).map(
+              (id) => o.accounts.get(id) ?? "#" + String(id),
+            ),
+          }),
     };
     for (const k of Object.keys(front)) keys.add(k);
     const item = itemOf(r, front, o);
@@ -1187,7 +1206,7 @@ function columnTops(
   return out;
 }
 
-export type { Page, ItemKeys, NamedParent, Writes };
+export type { Page, ItemKeys, NamedParent, View, Writes };
 export {
   moves,
   columnTops,

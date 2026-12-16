@@ -1,5 +1,6 @@
 // The record aspect's HTTP surface: can() once at the edge, then RecordOps' reads.
 import { HttpError } from "@githost/lib/http-error";
+import * as ViewQuery from "@githost/lib/view-query";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
 import {
@@ -364,6 +365,37 @@ function numberedOf(path: string): number | null {
  * IssuesOps.placeOnBoard. Dates are an issue file's front matter: a numbered issue has none.
  */
 /**
+ * The accounts a view's `assignee:` terms name, by id, for the board's numbered issues, whose
+ * assignees are accounts: the viewer's own for `@me`, and the rest as an issue file's names read
+ * (RecordPeople, ≤ 2, none when the query names nobody). A name that's no account matches no
+ * numbered issue.
+ */
+async function queryAccounts(
+  access: Repo.ContextAccess,
+  q: string,
+  me: {
+    readonly id: Repo.AccountId | null;
+    readonly login: string | undefined;
+  },
+): Promise<ReadonlyMap<number, string>> {
+  const said = ViewQuery.tokenize(q)
+    .filter((t) => t.key === "assignee")
+    .flatMap((t) => ViewQuery.splitValues(t.value))
+    .map((n) => n.replace(/^@(?!me$)/i, "").toLowerCase());
+  const ids = new Map<number, string>();
+  if (me.id !== null && me.login !== undefined && said.includes("@me"))
+    ids.set(me.id, me.login);
+  const names = [...new Set(said.filter((n) => n !== "@me" && n !== ""))];
+  if (names.length === 0) return ids;
+  const people = await RecordPeople.people(access.context, [], names);
+  for (const n of names) {
+    const id = people.account(n);
+    if (id !== null && !ids.has(id)) ids.set(id, n);
+  }
+  return ids;
+}
+
+/**
  * The accounts a move's numbered cards are put in the lanes of: their names (a lane's, as an issue
  * file writes them) as RecordPeople reads them (≤ 2), then main's check of whom an assignee may be
  * (one Tenant read), as the issue's own assignees are. None read when no card changes lanes.
@@ -646,7 +678,16 @@ async function routeRecord(
             projectParam(url),
             due === null || due === "" ? null : due,
             Date.now(),
-            q.trim() === "" ? null : { q, me: me ?? undefined },
+            q.trim() === ""
+              ? null
+              : {
+                  q,
+                  me: me ?? undefined,
+                  accounts: await queryAccounts(access, q, {
+                    id,
+                    login: me ?? undefined,
+                  }),
+                },
             writes,
             answer === null ? null : pushesTo(access.context, answer),
             columnPage(url),

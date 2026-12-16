@@ -2612,7 +2612,7 @@ function board(
   due: string | null,
   now: number,
   /** A view's query, and the viewer's login for `@me`. */
-  view: { readonly q: string; readonly me: string | undefined } | null = null,
+  view: RecordBoard.View | null = null,
   /** Why the viewer can't move a card; null when they move none. */
   writes: RecordBoard.Writes | null = null,
   /** Whether they may push a path on the default branch. */

@@ -1415,6 +1415,21 @@ describe("record: the board, similar issues, and decision files", () => {
         q: "is:open",
         me: undefined,
       });
+      // A view's assignee: sees a numbered issue's assignees by the names the query wrote for them.
+      sql.exec(
+        "INSERT INTO issue_assignees (number, account_id, act) VALUES (?, 7, 0), (?, 8, 0)",
+        later,
+        doing,
+      );
+      const whose = (q: string, accounts: ReadonlyMap<number, string>) =>
+        lay(RecordOps.board(access, "", null, T0, { q, me: "ines", accounts }));
+      const assigned = {
+        mona: whose("assignee:mona", new Map([[7, "mona"]])),
+        mine: whose("assignee:@me", new Map([[8, "ines"]])),
+        notMona: whose("is:open -assignee:mona", new Map([[7, "mona"]])),
+        anyone: whose("has:assignee", new Map()),
+        nobody: whose("no:assignee", new Map()),
+      };
       // A reopen takes it out of the column it was moved to, as a close does: where its state puts it.
       IssuesSql.update(sql, {
         number: doing,
@@ -1432,6 +1447,7 @@ describe("record: the board, similar issues, and decision files", () => {
         editable: board.columnsEditable,
         board: lay(board),
         viewed: lay(viewed),
+        assigned,
         reopened: lay(RecordOps.board(access, "", null, T0)),
       };
     });
@@ -1451,6 +1467,33 @@ describe("record: the board, similar issues, and decision files", () => {
       ["doing", [card(doing)]],
       ["done", []],
     ]);
+    expect(out.assigned).toEqual({
+      mona: [
+        ["todo", [card(later)]],
+        ["doing", []],
+        ["done", []],
+      ],
+      mine: [
+        ["todo", []],
+        ["doing", [card(doing)]],
+        ["done", []],
+      ],
+      notMona: [
+        ["todo", [card(first)]],
+        ["doing", [card(doing)]],
+        ["done", []],
+      ],
+      anyone: [
+        ["todo", [card(later)]],
+        ["doing", [card(doing)]],
+        ["done", []],
+      ],
+      nobody: [
+        ["todo", [card(first)]],
+        ["doing", []],
+        ["done", [card(shut)]],
+      ],
+    });
     expect(out.reopened).toEqual([
       ["todo", [card(doing), card(later), card(first)]],
       ["doing", []],
