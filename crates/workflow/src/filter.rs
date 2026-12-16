@@ -89,10 +89,10 @@ impl Glob {
 pub fn matches_any(patterns: &[String], s: &str) -> bool {
     let mut hit = false;
     for p in patterns {
-        if let Ok(g) = Glob::new(p) {
-            if g.is_match(s) {
-                hit = !g.negated;
-            }
+        if let Ok(g) = Glob::new(p)
+            && g.is_match(s)
+        {
+            hit = !g.negated;
         }
     }
     hit

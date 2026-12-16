@@ -429,14 +429,14 @@ impl P {
     }
 
     fn env(&mut self, n: &Node, what: &str) -> Map<String, Value> {
-        if let N::Str(s) = &n.v {
-            if expr::has_template(s) {
-                self.check_template(n.line, s, what);
-                // `env: ${{ fromJSON(...) }}`: evaluated at run time.
-                let mut m = Map::new();
-                m.insert(String::new(), Value::String(s.clone()));
-                return m;
-            }
+        if let N::Str(s) = &n.v
+            && expr::has_template(s)
+        {
+            self.check_template(n.line, s, what);
+            // `env: ${{ fromJSON(...) }}`: evaluated at run time.
+            let mut m = Map::new();
+            m.insert(String::new(), Value::String(s.clone()));
+            return m;
         }
         let mut out = Map::new();
         for (k, v) in self.map(n, what) {
@@ -856,10 +856,10 @@ impl P {
         }
         let mut seen = BTreeSet::new();
         for s in &j.steps {
-            if let Some(sid) = &s.id {
-                if !seen.insert(sid.clone()) {
-                    self.err(s.line, format!("step id {sid:?} is used twice in jobs.{id}"));
-                }
+            if let Some(sid) = &s.id
+                && !seen.insert(sid.clone())
+            {
+                self.err(s.line, format!("step id {sid:?} is used twice in jobs.{id}"));
             }
         }
         Some(j)

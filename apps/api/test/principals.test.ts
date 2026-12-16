@@ -165,6 +165,7 @@ describe("agents", () => {
           refs: ["main"],
           paths: null,
           expiresAt: Date.parse("2030-01-01T00:00:00Z"),
+          makesRepos: false,
         },
       });
     }
@@ -267,6 +268,7 @@ describe("managing an organization's agents", () => {
         refs: ["main"],
         paths: null,
         expiresAt: null,
+        makesRepos: false,
       },
     });
     // Every repository is said, never left out; one the caller can't read isn't there.
@@ -354,6 +356,7 @@ describe("managing an organization's agents", () => {
           refs: null,
           paths: null,
           expiresAt: null,
+          makesRepos: false,
         },
       },
       { version: 4, grant: null },
