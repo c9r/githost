@@ -22,6 +22,7 @@ import {
   refsForInfo,
   refsForLsRefs,
   renderFetch,
+  type Quiet,
   renderReceive,
 } from "../src/protocol.ts";
 import type { RefsResult } from "@githost/repo/packs";
@@ -313,6 +314,93 @@ describe("fetch", () => {
     expect(pkts(out).at(-1)).toBe(
       "ERR githost: the answer was cut short (Network connection lost.); fetch again\n",
     );
+  });
+
+  it("sends git a keepalive for each quiet spell between a pack's parts, and loses no byte", async () => {
+    // The engine's bytes, the pack line and the pack's first half; then repo goes quiet until let go.
+    const half = PACK.length >> 1;
+    let letGo = (): void => undefined;
+    const gate = new Promise<void>((r) => {
+      letGo = r;
+    });
+    const sent: (Uint8Array | Promise<void>)[] = [
+      enc.encode(`${JSON.stringify({ engine: { bytes: 53, sideband: 2 } })}\n`),
+      raw("53 bytes"),
+      enc.encode(`${JSON.stringify({ pack: true, bytes: PACK.length })}\n`),
+      PACK.subarray(0, half),
+      gate,
+      PACK.subarray(half),
+    ];
+    const body = new ReadableStream<Uint8Array>({
+      async pull(c) {
+        const next = sent.shift();
+        if (next === undefined) return c.close();
+        if (next instanceof Promise) {
+          await next;
+          const after = sent.shift();
+          if (after !== undefined && !(after instanceof Promise))
+            c.enqueue(after);
+          return;
+        }
+        c.enqueue(next);
+      },
+    });
+    // Quiet spells that end when the test says: each one a keepalive, if the read is still waiting.
+    const spells: (() => void)[] = [];
+    const quiet: Quiet = () => {
+      let end = (): void => undefined;
+      const done = new Promise<void>((r) => {
+        end = r;
+      });
+      spells.push(end);
+      return { done, cancel: () => undefined };
+    };
+    const reader = renderFetch(
+      new Framed(body),
+      {
+        v2: false,
+        caps: [...fetchEngine.request.head.caps, "no-progress"],
+        done: true,
+        max: 65515,
+      },
+      quiet,
+    ).getReader();
+    const chunks: Uint8Array[] = [];
+    const take = async (): Promise<void> => {
+      const r = await reader.read();
+      if (!r.done) chunks.push(r.value);
+    };
+    await take(); // the engine's own bytes
+    await take(); // the first half, on band 1
+    const next = take();
+    await new Promise((r) => setTimeout(r, 0));
+    spells.at(-1)?.();
+    await next;
+    const again = take();
+    await new Promise((r) => setTimeout(r, 0));
+    spells.at(-1)?.();
+    await again;
+    letGo();
+    for (;;) {
+      const r = await reader.read();
+      if (r.done) break;
+      chunks.push(r.value);
+    }
+    const out = new Uint8Array(chunks.reduce((n, b) => n + b.length, 0));
+    let at = 0;
+    for (const b of chunks) {
+      out.set(b, at);
+      at += b.length;
+    }
+    const engine = raw("53 bytes");
+    expect(out.subarray(0, engine.length)).toEqual(engine);
+    expect(pkts(out.subarray(engine.length), true)).toEqual([
+      `1|${dec.decode(PACK.subarray(0, half))}`,
+      "1|",
+      "1|",
+      `1|${dec.decode(PACK.subarray(half))}`,
+      "0000",
+    ]);
   });
 
   it("keeps a quiet client's answer alive inside the pack section, and never before it", async () => {

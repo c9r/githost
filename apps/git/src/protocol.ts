@@ -254,6 +254,66 @@ export class MalformedAnswer extends Error {}
 /** An empty band-1 packet: zero pack bytes, which git's demuxer takes as a keepalive. */
 const KEEPALIVE = new Uint8Array([0x30, 0x30, 0x30, 0x35, 0x01]);
 
+/** How long git may hear nothing inside the packfile section before it's sent a keepalive. */
+export const KEEPALIVE_MS = 5_000;
+
+/** A wait that can be called off: KEEPALIVE_MS of quiet, or a test's own. */
+export type Quiet = () => { done: Promise<void>; cancel(): void };
+
+const quietFor =
+  (ms: number): Quiet =>
+  () => {
+    let id: ReturnType<typeof setTimeout> | undefined;
+    const done = new Promise<void>((r) => {
+      id = setTimeout(r, ms);
+    });
+    return {
+      done,
+      cancel: () => {
+        if (id !== undefined) clearTimeout(id);
+      },
+    };
+  };
+
+const QUIET: unique symbol = Symbol("quiet");
+
+/**
+ * One read at a time, raced against a quiet spell when `keep` says git is listening for keepalives:
+ * the quiet wins, and the read stays pending, taken up by the next call, so nothing read is lost.
+ */
+function patient<T>(
+  quiet: Quiet,
+): (start: () => Promise<T>, keep: boolean) => Promise<T | typeof QUIET> {
+  let pending: Promise<T> | undefined;
+  return async (start, keep) => {
+    if (pending === undefined) {
+      pending = start();
+      // Awaited by a later call: a rejection meanwhile isn't an unhandled one.
+      pending.catch(() => undefined);
+    }
+    const read = pending;
+    if (!keep) {
+      pending = undefined;
+      return await read;
+    }
+    const wait = quiet();
+    try {
+      const won = await Promise.race([
+        read.then((value) => ({ value })),
+        wait.done.then((): typeof QUIET => QUIET),
+      ]);
+      if (won === QUIET) return QUIET;
+      pending = undefined;
+      return won.value;
+    } catch (error) {
+      pending = undefined;
+      throw error;
+    } finally {
+      wait.cancel();
+    }
+  };
+}
+
 /**
  * /git/fetch's answer (NDJSON head lines, then bytes) as the client reads it. A refusal can only be
  * the first line, and index.ts reads that one before choosing a status, so here it's an error.
@@ -261,7 +321,13 @@ const KEEPALIVE = new Uint8Array([0x30, 0x30, 0x30, 0x35, 0x01]);
 export function renderFetch(
   answer: Framed,
   call: { v2: boolean; caps: readonly string[]; done: boolean; max: number },
+  quiet: Quiet = quietFor(KEEPALIVE_MS),
 ): ReadableStream<Uint8Array> {
+  // Inside the packfile section with a sideband, KEEPALIVE_MS of nothing from repo is git's keepalive
+  // (upload-pack's uploadpack.keepAlive): through a long count with progress off, and between a big
+  // pack's parts, which the engine stores one at a time, 30 s and more apart on a delta-heavy stretch.
+  const reads = patient<Uint8Array | null>(quiet);
+  const lines = patient<FetchLine | null>(quiet);
   const progress = !call.caps.includes("no-progress");
   let max = call.max;
   let pack = false;
@@ -297,7 +363,9 @@ export function renderFetch(
           if (pack) {
             let chunk: Uint8Array | null;
             try {
-              chunk = await answer.read();
+              const got = await reads(() => answer.read(), max > 0);
+              if (got === QUIET) return c.enqueue(KEEPALIVE);
+              chunk = got;
             } catch (error) {
               // The pack broke after it started (the engine stopped, its connection dropped). Said on
               // band 3, git prints why and stops, where a bare end is "early EOF" or "bad pack header".
@@ -328,7 +396,12 @@ export function renderFetch(
           }
           let line: FetchLine | null;
           try {
-            line = await answer.line(isFetchLine);
+            const got = await lines(
+              () => answer.line(isFetchLine),
+              (sectioned || engined) && max > 0,
+            );
+            if (got === QUIET) return c.enqueue(KEEPALIVE);
+            line = got;
           } catch (error) {
             // The answer broke before its pack began (a deploy resetting the object that relays it, a
             // dropped connection). Unsaid, git reads the bare end as "bad pack header" or "early EOF".
