@@ -37,7 +37,10 @@ async function freshTypes(
  * Before the issue page, whose picker lists them: the held types read again when they're stale,
  * whether or not an issue carries one. At most 1 subrequest, once a minute.
  */
-async function pickerTypes(access: Repo.ContextAccess, now: number): Promise<void> {
+async function pickerTypes(
+  access: Repo.ContextAccess,
+  now: number,
+): Promise<void> {
   const at = IssuesSql.selectTypesReadAt(access.context.sql);
   if (at !== undefined && now - at < Issues.TYPES_HELD_MS) return;
   await readTypes(access, now);
