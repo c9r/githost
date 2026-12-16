@@ -65,6 +65,17 @@ function actAudited<T>(
   });
 }
 
+/** The act in force, to go with the work it causes elsewhere; null outside one. */
+function currentCause(sql: SqlStorage): Audit.Cause | null {
+  const row = sql
+    .exec<{ readonly head: string }>("SELECT head FROM audit_act")
+    .toArray()[0];
+  if (row === undefined) return null;
+  // Written by actAudited.
+  const { act, by, admin, through } = JSON.parse(row.head) as Audit.Act;
+  return { act, by, admin, through };
+}
+
 /** Write an entry under the act in force; throws when there is none. */
 function insertAuditEntry(sql: SqlStorage, def: Audit.Def): void {
   sql.exec(
@@ -141,15 +152,27 @@ function selectAuditAfter(
     }));
 }
 
-/** A copy on its way to a Tenant: the entry's text as it was written, and its seq here. */
-interface AuditCopy {
-  readonly seq: number;
-  readonly home: number;
-  readonly entry: string;
+/** Copies one call carries, at most. */
+const MAX_COPIES = 100;
+
+/** The accounts `entry` names, with what each was called then. */
+function accountsNamed(
+  sql: SqlStorage,
+  entry: Audit.Entry,
+): Audit.NamedAccount[] {
+  const ids = [
+    entry.by?.id,
+    entry.who?.kind === "account" ? Number(entry.who.id) : undefined,
+  ];
+  return ids.flatMap((id) => {
+    const name =
+      id === undefined ? null : selectAuditName(sql, "account", id, entry.at);
+    return id === undefined || name === null ? [] : [{ id, name }];
+  });
 }
 
 /** The oldest copies still to send, at most `limit`, all for one Tenant. */
-function selectAuditOut(sql: SqlStorage, limit: number): AuditCopy[] {
+function selectAuditOut(sql: SqlStorage, limit: number): Audit.Copy[] {
   return sql
     .exec<{
       readonly seq: number;
@@ -160,7 +183,11 @@ function selectAuditOut(sql: SqlStorage, limit: number): AuditCopy[] {
         "WHERE o.home = (SELECT home FROM audit_out ORDER BY seq, home LIMIT 1) ORDER BY o.seq LIMIT ?",
       limit,
     )
-    .toArray();
+    .toArray()
+    .map((r) => ({
+      ...r,
+      names: accountsNamed(sql, JSON.parse(r.entry) as Audit.Entry),
+    }));
 }
 
 /** `home` has its copies up to `seq`. */
@@ -173,12 +200,29 @@ function auditDrained(sql: SqlStorage): boolean {
   return sql.exec("SELECT 1 FROM audit_out LIMIT 1").toArray().length === 0;
 }
 
+/** Whether this object has, or had and removed, a name for account `id`. */
+function selectAuditNamed(sql: SqlStorage, id: number): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM audit_names WHERE kind = 'account' AND id = ? LIMIT 1",
+        String(id),
+      )
+      .toArray().length > 0
+  );
+}
+
 /** Keep a copy from the object `origin`. One that's here already changes nothing. */
 function insertAuditCopy(
   sql: SqlStorage,
   origin: string,
-  copy: Pick<AuditCopy, "seq" | "entry">,
+  copy: Omit<Audit.Copy, "home">,
+  now: number,
 ): void {
+  // Only for an account this object has no name for: what it heard itself is dated better.
+  for (const { id, name } of copy.names)
+    if (!selectAuditNamed(sql, id))
+      noteAuditName(sql, "account", id, name, now);
   sql.exec(
     "INSERT INTO audit_log (origin, origin_seq, entry) VALUES (?, ?, ?) ON CONFLICT (origin, origin_seq) DO NOTHING",
     origin,
@@ -208,10 +252,12 @@ function selectAuditName(
   );
 }
 
-export type { AuditActParams as ActParams, AuditCopy as Copy, AuditRow as Row };
+export type { AuditActParams as ActParams, AuditRow as Row };
 export {
+  MAX_COPIES,
   auditMigrations as migrations,
   actAudited as act,
+  currentCause,
   insertAuditEntry as entry,
   noteAuditName as noteName,
   removeAuditNames as removeNames,

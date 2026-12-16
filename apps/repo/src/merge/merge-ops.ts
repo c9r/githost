@@ -97,6 +97,7 @@ function gate(
   const protection = ruleFor(sql, pull.baseRef);
   const tip = RefsSql.select(sql, fullRef(pull.baseRef))?.oid ?? null;
   const check = MergeSql.selectCheck(sql, number);
+  const opened = ActsSql.select(sql, pull.act);
   return evaluate({
     number,
     protection,
@@ -386,8 +387,9 @@ function emitFor(
       payload,
     },
     now,
-    // Whoever it acts for queued or armed a merge, which takes writing here.
-    by === null ? "stranger" : "writer",
+    {
+      act: by === null ? Acts.NOBODY : ActsSql.put(access.context.sql, by.act),
+    },
   );
 }
 
@@ -577,6 +579,47 @@ function disableAutoMerge(
   });
 }
 
+/**
+ * Pull `number`'s auto-merge goes off because the agent that turned it on was stopped, and the agent
+ * is told: it hears when it starts again, and it isn't turned back on then. A no-op when it's off.
+ */
+function standDownAutoMerge(
+  access: Repo.ContextAccess,
+  number: number,
+  stopped: Issues.StoppedAgent,
+  now: number,
+): void {
+  const { context } = access;
+  context.storage.transactionSync(() => {
+    const prior = MergeSql.selectAutoMerge(context.sql, number);
+    if (prior === null) return;
+    keep(access, null, number, prior, "stopped", now);
+    MergeSql.deleteAutoMerge(context.sql, number);
+    const data: Issues.EventData = {
+      event: "auto_merge_disabled",
+      reason: "the agent that turned it on was stopped",
+      stopped,
+    };
+    IssuesSql.insertEvent(context.sql, number, null, data, now);
+    emitFor(
+      access,
+      null,
+      "merge.auto_merge_disabled",
+      number,
+      { ...data, tell: tellStopped(stopped) },
+      now,
+    );
+    IssuesSql.update(context.sql, { number, updatedAt: now });
+  });
+}
+
+/** Whom an event a stop made tells (notify): the agent, unless it's revoked or retired for good. */
+function tellStopped(stopped: Issues.StoppedAgent): Events.Json {
+  return stopped.by === null
+    ? []
+    : [{ accountId: stopped.accountId, reason: "state_change" }];
+}
+
 /** MergePath refused auto-merge (a push hook, or the enabler's path grants): it's turned off, with why. */
 function autoMergeRefused(
   access: Repo.ContextAccess,
@@ -726,6 +769,8 @@ export {
   checksChanged,
   enableAutoMerge,
   disableAutoMerge,
+  standDownAutoMerge,
+  tellStopped,
   autoMergeIsTheirs,
   autoMergeRefused,
   attemptDue,

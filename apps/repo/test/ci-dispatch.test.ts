@@ -1,8 +1,7 @@
 // CI dispatch: a recorded push becomes one pending dispatch, and ci/dispatch admits it at the payer's
 // Tenant and hands it to the Runner, a few a step, backing off while no runner takes it.
-import type * as Repo from "../src/repo/repo.ts";
-import * as ActsSql from "../src/acts/acts-sql.ts";
-import { actBy, actOf, byOf } from "./fixtures/acts.ts";
+import type { CodeAction, Granted } from "@githost/engine/contract";
+import type { Answer as EngineAnswer } from "../src/repo/engine-port.ts";
 import { runInDurableObject } from "cloudflare:test";
 import { unusedForks } from "./fixtures/forks-port.ts";
 import { env } from "cloudflare:workers";
@@ -35,6 +34,7 @@ import * as ForksSql from "../src/forks/forks-sql.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
+import * as RecordSql from "../src/record/record-sql.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import { allows, type Answer as CanAnswer } from "../src/repo/can.ts";
 import { pathGate } from "../src/repo/path-gate.ts";
@@ -210,6 +210,7 @@ async function world(): Promise<World> {
         settle: () => Promise.resolve(),
         deliver: (_t, b) =>
           Promise.resolve({ acked: b.events.at(-1)?.seq ?? 0, refused: [] }),
+        audit: () => Promise.resolve(),
         unlist: () => Promise.resolve(),
         usage: () =>
           Promise.resolve({
@@ -664,6 +665,34 @@ describe("ci/dispatch", () => {
     expect(w.sent).toHaveLength(1);
   });
 
+  it("counts a job's run as set going when it was pushed, however long it waited", async () => {
+    const w = await world();
+    await pushed(w, "refs/heads/main", ZERO, A);
+    const after = Date.now();
+    await step(w);
+    const dispatchId = w.sent[0]?.dispatchId;
+    if (dispatchId === undefined) throw new Error("nothing sent");
+    const live = await withAccess(w, (access) => {
+      const { registered } = CiDispatchOps.registerRun(
+        access,
+        { dispatchId },
+        {
+          workflowPath: ".github/workflows/ci.yml",
+          workflowName: "CI",
+          jobs: [{ key: "build", name: "build", needs: [], perms: null }],
+        },
+        false,
+        after + 60 * 60_000,
+      );
+      const job = registered.jobs[0]?.jobId;
+      if (job === undefined) throw new Error("no job");
+      const { sql } = access.context;
+      return CiRunsSql.jobLive(sql, registered.runId, job, 1);
+    });
+    expect(live).toBeDefined();
+    expect(live?.setGoingAt).toBeLessThanOrEqual(after);
+  });
+
   it("sends at most a batch a step, and arms the next step at once for the rest", async () => {
     const w = await world();
     for (let i = 0; i < CiDispatchOps.DISPATCH_BATCH + 2; i++)
@@ -919,6 +948,8 @@ describe("ci/dispatch", () => {
     const loans: unknown[] = [];
     const read: { action: string; keys: readonly string[] }[] = [];
     let lent = true;
+    /** Commits this repository's own packs hold, as the engine's `commits` answers over them. */
+    const held = new Set([A]);
     const number = await runInDurableObject(
       w.stub,
       (instance: RepoDomain, state: DurableObjectState) => {
@@ -955,8 +986,34 @@ describe("ci/dispatch", () => {
           },
           engine: {
             ...real.engine,
-            code: (granted, action, params) => {
+            code<T>(
+              granted: Granted,
+              action: CodeAction,
+              params: Readonly<Record<string, unknown>>,
+            ): Promise<EngineAnswer<T>> {
               read.push({ action, keys: granted.scope.keys });
+              const own =
+                granted.scope.keys.length === 1 &&
+                granted.scope.keys[0] === OWN_PACK;
+              const oids = params.oids;
+              const answer =
+                action === "commits" && own && Array.isArray(oids)
+                  ? {
+                      ok: true,
+                      value: oids.map((o: unknown) =>
+                        typeof o === "string" && held.has(o)
+                          ? { oid: o }
+                          : null,
+                      ),
+                    }
+                  : action === "workflows" && own && !held.has(B)
+                    ? { ok: false, status: 404, message: "no such commit" }
+                    : undefined;
+              // As the real port reads it: the engine's JSON, as the caller's T.
+              if (answer !== undefined)
+                return new Response(JSON.stringify(answer)).json<
+                  EngineAnswer<T>
+                >();
               return real.engine.code(granted, action, params);
             },
           },
@@ -1082,6 +1139,11 @@ describe("ci/dispatch", () => {
     const other = "e".repeat(40);
     expect(await fetched(dispatch, [B, other])).toMatchObject(own);
     expect(await fetched(dispatch, [other])).toMatchObject(own);
+    // A branch's tip that moved since the run listed the refs: this repository still holds it.
+    const moved = "d".repeat(40);
+    held.add(moved);
+    expect(await fetched(dispatch, [B, A, moved])).toMatchObject(borrowed);
+    expect(await fetched(dispatch, [B, moved, other])).toMatchObject(own);
 
     // Its job's token too (the real actions/checkout), while the job runs.
     const run = await registerAs(w, id, JOBS);
@@ -1117,11 +1179,23 @@ describe("ci/dispatch", () => {
     });
     expect(await fetched(owner, [B])).toMatchObject(own);
 
-    // Once its author can't read the fork, git says so.
+    // Once its author can't read the fork, git says so, and the runner's read does.
     lent = false;
-    expect(await fetched(dispatch, [B])).toEqual({
-      error: "head: the pull's author can't read the head repository",
-    });
+    const reason = "head: the pull's author can't read the head repository";
+    expect(await fetched(dispatch, [B])).toEqual({ error: reason });
+    const workflows = () =>
+      w.stub.fetch("https://repo/ci/dispatches/" + id + "/workflows", {
+        headers: { authorization: "Bearer " + dispatch },
+      });
+    const refused = await workflows();
+    expect(refused.status).toBe(422);
+    expect(await refused.text()).toContain(reason);
+
+    // Merged, this repository holds the commit itself, and a re-run reads it here.
+    held.add(B);
+    expect(await fetched(dispatch, [B])).toMatchObject(own);
+    expect((await workflows()).status).toBe(200);
+    expect(read.at(-1)).toEqual({ action: "workflows", keys: [OWN_PACK] });
   });
 
   it("serves a sent dispatch's workflow files at its own commit, to that dispatch's claims only", async () => {
@@ -5276,6 +5350,44 @@ describe("the default branch's events", () => {
     expect((await nextRuns(w))[0]?.next).toBe("2031-03-06T04:00:00.000Z");
     await drain(w, at("2031-03-06T04:00:00Z"));
     expect(await made(w)).toHaveLength(1);
+  });
+
+  it("says which workflows nothing starts, as the default branch's files stand", async () => {
+    const release = ".github/workflows/release.yml";
+    const w = await withFiles([{ path: release, content: "on: release" }]);
+    const of = () =>
+      withAccess(w, (a) =>
+        CiRunsSql.workflowAt(a.context.sql, a.context.entity.repoId, release),
+      );
+    await drain(w, Date.now());
+    expect(await of()).toMatchObject({
+      canStart: false,
+      unsupportedEvents: ["release"],
+    });
+    w.files = [{ path: release, content: "on: [push, release]" }];
+    await moveMain(w, B);
+    await drain(w, Date.now());
+    expect(await of()).toMatchObject({
+      canStart: true,
+      unsupportedEvents: ["release"],
+    });
+    // Gone from the branch, there's nothing to say of it.
+    w.files = [];
+    await moveMain(w, A);
+    await drain(w, Date.now());
+    expect(await of()).toMatchObject({ canStart: true, unsupportedEvents: [] });
+    // Where issues are kept as files, an issue's change starts nothing yet, and it says so.
+    w.files = [{ path: release, content: "on: [issues, push]" }];
+    await moveMain(w, B);
+    await drain(w, Date.now());
+    expect(await of()).toMatchObject({ canStart: true, unsupportedEvents: [] });
+    await withAccess(w, (a) =>
+      RecordSql.putSummary(a.context.sql, true, null, 1, Date.now()),
+    );
+    expect(await of()).toMatchObject({
+      canStart: true,
+      unsupportedEvents: ["issues"],
+    });
   });
 
   it("hides a workflow disabled after its runner started from that runner", async () => {
