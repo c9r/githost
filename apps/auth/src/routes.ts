@@ -329,7 +329,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     ],
     subrequests: 3,
     summary:
-      "Revoke this account and the agents it made: an agent's person owner, an owner of its organization (its Tenant says so, 1) or a site administrator (whose own Account says so, 1), or auth's cascade for the agent's creator. An owner of its organization may use a token with agents: write for it when the agent's grant fits inside the token. Its credentials end at once; an agent's grant version reaches its home Tenant (1) before this answers. The `tree/step` saga tells the listing (the owner's, or the directory's for a person) and revokes the children, 8 a run.",
+      "Revoke this account and the agents it made: an agent's person owner, an owner of its organization (its Tenant says so, 1) or a site administrator (whose own Account says so, 1), or auth's cascade for the agent's creator. An owner of its organization may use a token with agents: write for it when the agent's grant fits inside the token. Its credentials end at once, and its session is stopped on its runner from the agent's queue (session/stop); an agent's grant version reaches its home Tenant (1) before this answers. The `tree/step` saga tells the listing (the owner's, or the directory's for a person) and revokes the children, 8 a run.",
   },
   {
     aspect: "tree",
@@ -347,7 +347,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "agents")],
     subrequests: 4,
     summary:
-      "Retire an agent (202): its person owner, its chain (its creator first), an owner of its organization (1) or an administrator (1). Its credentials end and its grant version reaches its home Tenant (1) first; the `tree/step` saga frees its name, moves its children up to its creator and hands its repositories to its owner.",
+      "Retire an agent (202): its person owner, its chain (its creator first), an owner of its organization (1) or an administrator (1). Its credentials end and its grant version reaches its home Tenant (1) first; its session is stopped on its runner from the agent's queue (session/stop), and may only save its work until then; the `tree/step` saga frees its name, moves its children up to its creator and hands its repositories to its owner.",
   },
   {
     aspect: "tree",
@@ -537,6 +537,51 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "A runner credential (the bearer) to runner claims for its RunnerQueue.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/runner/container",
+    accepts: [service(["engine"], "container")],
+    subrequests: 0,
+    summary:
+      "The engine's claim for one agent's container, signed for this call, to runner claims for its RunnerQueue.",
+  },
+  {
+    aspect: "claude",
+    method: "PUT",
+    path: "/claude-key",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "{key}: the Claude API key the account's agents run on in githost's containers, kept sealed to the engine and answered to nobody: the person itself, or an org owner (whichMembers).",
+  },
+  {
+    aspect: "claude",
+    method: "GET",
+    path: "/claude-key",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Whether there is a key, who gave it and when: the person itself, or an org member (whichMembers).",
+  },
+  {
+    aspect: "claude",
+    method: "DELETE",
+    path: "/claude-key",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Forget the key; its agents' next call to Claude is refused: the person itself, or an org owner (whichMembers).",
+  },
+  {
+    aspect: "claude",
+    method: "POST",
+    path: "/claude/spend",
+    accepts: [service(["engine"], "container")],
+    subrequests: 0,
+    summary:
+      "May the agent the engine's claim names call Claude now, and with what key (sealed to the engine).",
   },
   {
     aspect: "runner",
@@ -761,6 +806,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "The budget, its spend and its allotments, with a page of its ledger: the agent itself, its person owner or an account in its chain.",
+  },
+  {
+    aspect: "budget",
+    method: "GET",
+    path: "/budget/spare",
+    accepts: [service(["auth"], "budget")],
+    subrequests: 6,
+    summary:
+      "For an agent below whose money is running low (its queue's budget/low): this agent's login, whether it can act on it now (not revoked, retired, stopped or out of money itself), and what it could hand on from the budget it spends from (1, and 1 for each it's passed on to).",
   },
   {
     aspect: "budget",

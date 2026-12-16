@@ -3,6 +3,7 @@
 import type * as Queue from "@githost/lib/queue";
 import * as AgentsActor from "../agents/agents-actor.ts";
 import * as BillingActor from "../billing/billing-actor.ts";
+import * as BudgetActor from "../budget/budget-actor.ts";
 import * as NoticeActor from "../notice/notice-actor.ts";
 import * as CredentialActor from "../credential/credential-actor.ts";
 import * as SessionActor from "../session/session-actor.ts";
@@ -14,6 +15,7 @@ import type * as Account from "./account.ts";
 type AccountMessage =
   | AgentsActor.Message
   | BillingActor.Message
+  | BudgetActor.Message
   | NoticeActor.Message
   | CredentialActor.Message
   | SessionActor.Message
@@ -24,6 +26,7 @@ type AccountMessage =
 const accountPolicies: Queue.Policies<AccountMessage> = {
   ...AgentsActor.policies,
   ...BillingActor.policies,
+  ...BudgetActor.policies,
   ...NoticeActor.policies,
   ...CredentialActor.policies,
   ...SessionActor.policies,
@@ -41,6 +44,10 @@ async function receiveAccountMessage(
       return await AgentsActor.receive(access, message);
     case "billing/stripe":
       return await BillingActor.receive(access, message);
+    case "budget/close":
+    case "budget/land":
+    case "budget/low":
+      return await BudgetActor.receive(access, message);
     case "notice/page":
       return await NoticeActor.receive(access, message);
     case "credential/retention":
@@ -50,6 +57,7 @@ async function receiveAccountMessage(
       return await CredentialActor.receive(access, message);
     case "session/listed":
     case "session/line":
+    case "session/stop":
       return await SessionActor.receive(access, message);
     case "stream/deliver":
       return await StreamActor.receive(access, message);

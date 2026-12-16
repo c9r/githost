@@ -1,0 +1,146 @@
+// The claude aspect's ops (program projects/runner/notebooks/hosted.md, "The Claude key"), at a
+// person's or an organization's object: giving, replacing and removing the key its agents run on in
+// githost's containers, and answering a container's "may I call Claude, and with what key?".
+//
+// Who may: as runners (RunnerOps.requireRole). A person's key is theirs; an organization's is its
+// owners' to change, and any member may see that there is one. Nobody reads it back: it's sealed to
+// the engine as it arrives, and auth holds nothing that opens it.
+//
+// Interleaving: the awaits are the Tenant's answer and the seal. The account is read afresh after
+// them, and the write follows in the same synchronous stretch.
+import { HttpError } from "@githost/lib/http-error";
+import { canSeal, sealBox } from "@githost/lib/sealed-box";
+import type * as Account from "../account/account.ts";
+import * as AccountOps from "../account/account-ops.ts";
+import * as AccountSql from "../account/account-sql.ts";
+import * as AgentsSql from "../agents/agents-sql.ts";
+import * as RunnerOps from "../runner/runner-ops.ts";
+import * as RunnerSql from "../runner/runner-sql.ts";
+import * as Claude from "./claude.ts";
+import * as ClaudeSql from "./claude-sql.ts";
+
+const invalid = (message: string): HttpError =>
+  new HttpError({ status: 422, type: "invalid", message });
+
+/** PUT /claude-key's body: an Anthropic API key, trimmed. A refusal never repeats what was sent. */
+function parseKeyBody(body: unknown): Claude.KeyBody {
+  const key =
+    AccountOps.isRecord(body) && typeof body.key === "string"
+      ? body.key.trim()
+      : "";
+  if (Claude.CLAUDE_OAUTH.test(key))
+    throw invalid(
+      "key: that's a Claude subscription's token. Give an API key, from console.anthropic.com",
+    );
+  if (key.length > Claude.MAX_CLAUDE_KEY || !Claude.CLAUDE_KEY.test(key))
+    throw invalid(
+      "key: an Anthropic API key, which starts sk-ant-, from console.anthropic.com",
+    );
+  return { key };
+}
+
+const viewOf = (row: Claude.KeyRow): Claude.KeyView => ({
+  addedBy: row.addedBy,
+  addedAt: row.addedAt,
+});
+
+/** PUT /claude-key: keep a key, in place of the one before it. The next call to Claude uses it. */
+async function putKey(
+  access: Account.ContextAccess,
+  body: Claude.KeyBody,
+  now: number,
+): Promise<Claude.KeyAnswer> {
+  const { context } = access;
+  const by = await RunnerOps.requireRole(access, "owner");
+  const publicKeys = context.env.CLAUDE_PUBLIC_KEYS;
+  if (!canSeal(publicKeys))
+    throw new HttpError({
+      status: 501,
+      type: "no-containers",
+      message:
+        "This githost has no key to seal a Claude key with, so it can't keep one",
+    });
+  const accountId = context.entity.accountId;
+  const box = await sealBox(publicKeys, Claude.boxContext(accountId), body.key);
+  RunnerOps.requireLiveOwner(context);
+  return {
+    key: viewOf(
+      ClaudeSql.upsertKey(context.sql, {
+        accountId,
+        box,
+        addedBy: by,
+        addedAt: now,
+      }),
+    ),
+  };
+}
+
+/** GET /claude-key: whether there is one, who gave it and when. */
+async function getKey(
+  access: Account.ContextAccess,
+): Promise<Claude.KeyAnswer> {
+  await RunnerOps.requireRole(access, "member");
+  const { context } = access;
+  const row = ClaudeSql.selectKey(context.sql, context.entity.accountId);
+  return { key: row === undefined ? null : viewOf(row) };
+}
+
+/**
+ * DELETE /claude-key: forget the key. Its agents' next call to Claude is refused. There being none
+ * already is the same end, so it's no error.
+ */
+async function removeKey(access: Account.ContextAccess): Promise<void> {
+  await RunnerOps.requireRole(access, "owner");
+  const { context } = access;
+  ClaudeSql.deleteKey(context.sql, context.entity.accountId);
+}
+
+const refused = (why: string, message: string): Claude.Spend => ({
+  may: false,
+  why,
+  message,
+});
+
+/**
+ * POST /claude/spend: may the agent the engine's claim names call Claude, and with what key. The
+ * engine asks before every call (and before it starts the agent's container), so nothing here is
+ * remembered by anyone.
+ */
+function spend(access: Account.ContextAccess): Claude.Spend {
+  const { context } = access;
+  const agentId = RunnerOps.containerAgentOf(access);
+  const owner = AccountSql.select(context.sql);
+  if (
+    owner === undefined ||
+    owner.revokedAt !== null ||
+    owner.retiredAt !== null
+  )
+    return refused("owner", "The account this agent belongs to is closed");
+  const agent = AgentsSql.selectOwned(context.sql, agentId);
+  const runner = RunnerSql.selectByAgent(context.sql, owner.accountId, agentId);
+  if (
+    agent === undefined ||
+    !agent.made ||
+    agent.revokedAt !== null ||
+    runner === undefined ||
+    runner.revokedAt !== null
+  )
+    return refused("agent", "This agent is revoked, or has no container here");
+  const key = ClaudeSql.selectKey(context.sql, owner.accountId);
+  if (
+    key === undefined &&
+    Claude.runsOnToken(context.env.CLAUDE_TOKEN_ACCOUNT, owner.accountId)
+  )
+    return { may: true, ownerId: owner.accountId, box: null };
+  if (key === undefined)
+    return refused(
+      "no-key",
+      "There's no Claude API key for this agent to run on: " +
+        (owner.type === "Organization"
+          ? "an owner of " + owner.login + " can add one in its settings"
+          : owner.login + " can add one in their settings"),
+    );
+  return { may: true, ownerId: owner.accountId, box: key.box };
+}
+
+export { getKey, parseKeyBody, putKey, removeKey, spend };

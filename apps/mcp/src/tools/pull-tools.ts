@@ -18,6 +18,7 @@ import * as InboxClient from "@githost/repo/inbox";
 import type * as Pulls from "@githost/repo/pulls";
 import * as PullsClient from "@githost/repo/pulls-client";
 import * as RefsClient from "@githost/repo/refs-client";
+import { loginsIn } from "@githost/rest/bodies";
 import { mentionsAmong, reachAsked } from "@githost/rest/names";
 import {
   COLLAB_PURPOSE,
@@ -28,7 +29,6 @@ import {
   isResult,
   iso,
   loginOf,
-  mentionIds,
   mentionLogins,
   pageOf,
   positive,
@@ -401,6 +401,7 @@ const openPullRequest: Tool = {
   // The directory batch, the write; a fork's head adds its directory read and its tip.
   bound: 4,
   write: true,
+  tells: true,
   async handler(a, ctx) {
     const r = repoName(a);
     if (typeof r === "string") return badArguments(r);
@@ -431,7 +432,7 @@ const openPullRequest: Tool = {
         head,
         base: { ref: base, repoId },
         draft: a.draft === true ? true : undefined,
-        mentions: mentionIds(names, body, full),
+        ...mentionsAmong(names, body, full),
       }),
     );
     return toolResult(
@@ -479,6 +480,7 @@ const updatePullRequest: Tool = {
   // The directory batch, the write; a new base adds its tip.
   bound: 3,
   write: true,
+  tells: true,
   async handler(a, ctx) {
     const r = repoName(a);
     if (typeof r === "string") return badArguments(r);
@@ -525,7 +527,7 @@ const updatePullRequest: Tool = {
         state,
         base,
         draft,
-        mentions: mentionIds(names, body, full),
+        ...mentionsAmong(names, body, full),
       }),
     );
     return toolResult(
@@ -601,6 +603,7 @@ const reviewPullRequest: Tool = {
   // The directory batch, the review.
   bound: 2,
   write: true,
+  tells: true,
   async handler(a, ctx) {
     const r = repoName(a);
     if (typeof r === "string") return badArguments(r);
@@ -623,10 +626,7 @@ const reviewPullRequest: Tool = {
       ctx,
       r.owner,
       r.name,
-      mentionLogins(
-        [body ?? "", ...lines.map((c) => c.body)].join("\n\n"),
-        full,
-      ),
+      loginsIn([body, ...lines.map((c) => c.body)], full),
     );
     if (isResult(names)) return names;
     const repoId = names.repo.id;

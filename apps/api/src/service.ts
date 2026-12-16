@@ -48,6 +48,7 @@ import * as OrgV3Ops from "./rest/org-v3-ops.ts";
 import * as RepoTeamGrantOps from "./rest/repo-team-grant-ops.ts";
 import * as CollaboratorOps from "./rest/collaborator-ops.ts";
 import * as ReposOps from "./rest/repos-ops.ts";
+import * as ClaudeKeyOps from "./rest/claude-key-ops.ts";
 import * as RunnersOps from "./rest/runners-ops.ts";
 import * as MessagesOps from "./rest/messages-ops.ts";
 import * as SessionsOps from "./rest/sessions-ops.ts";
@@ -484,6 +485,11 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     (s.length === 3 || s.length === 4)
   )
     return await RunnersOps.runnersRoute(call, { kind: "org", login: b }, s[3]);
+  // The Claude key its agents run on in githost's containers (claude-key-ops.ts).
+  if (a === "user" && b === "claude-key" && s.length === 2)
+    return await ClaudeKeyOps.claudeKeyRoute(call, { kind: "user" });
+  if (a === "orgs" && b !== undefined && c === "claude-key" && s.length === 3)
+    return await ClaudeKeyOps.claudeKeyRoute(call, { kind: "org", login: b });
   // An account's sessions (sessions-ops.ts), tokens (tokens-ops.ts) and retirement, an agent's
   // `owner/name` one segment (%2F) or two.
   const under = underUser(s);
@@ -1199,6 +1205,22 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     ) {
       if (routing.request.method !== "POST") return notAllowed();
       return await CiOps.postWorkflowDispatch(call, b, c, tail[2]);
+    }
+    if (
+      tail.length === 4 &&
+      tail[0] === "actions" &&
+      tail[1] === "workflows" &&
+      tail[2] !== undefined &&
+      (tail[3] === "enable" || tail[3] === "disable")
+    ) {
+      if (routing.request.method !== "PUT") return notAllowed();
+      return await CiOps.putWorkflowEnabled(
+        call,
+        b,
+        c,
+        tail[2],
+        tail[3] === "enable",
+      );
     }
     if (
       tail.length === 3 &&

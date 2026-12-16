@@ -669,6 +669,17 @@ async function usage(
 
 // ---- the budget ----
 
+const DAY_MS = 86_400_000;
+
+/** When what it has left is gone at the last day's pace; null: no budget, no pace, or over a year off. */
+function runsOutAt(view: Budget.View, now: number): number | null {
+  const { budget, spent, allotted } = view.state;
+  const { lastDay } = view.pace;
+  if (budget === null || lastDay === 0) return null;
+  const days = Math.max(0, budget - spent - allotted) / lastDay;
+  return days > 365 ? null : Math.round(now + days * DAY_MS);
+}
+
 /** Ledger rows a page shows: main's default and most. */
 const LEDGER_PAGE = 30;
 const MAX_LEDGER_PAGE = 100;
@@ -733,6 +744,12 @@ async function getBudget(call: RestCall, login: string): Promise<Response> {
       : (named.agents.get(id)?.login ?? named.accounts.get(id)?.login ?? null);
   const response = json({
     ...budgetOut(view.state),
+    pace: {
+      usd_per_hour: usd(view.pace.perHour),
+      usd_last_day: usd(view.pace.lastDay),
+    },
+    runs_out_at: iso(runsOutAt(view, Date.now())),
+    low_since: iso(view.lowAt),
     ledger: view.ledger.map((e) => entryOut(e, nameOf)),
   });
   if (view.next !== null) {
