@@ -709,6 +709,8 @@ function accountAnswer(s: Sent): Answer {
           },
         ],
         next: null,
+        funded: [{ by: 101, part: 5_000_000 }],
+        spendsFrom: 101,
       } satisfies Budget.View,
     };
   if (s.path === "/budget" && s.method === "PUT")
@@ -1253,6 +1255,7 @@ function repoAnswer(s: Sent): Answer {
             oid: MERGED,
             method: "merge",
             merged: true,
+            bypass: null,
           } satisfies Merge.Done,
         };
   if (s.path === "/pulls/7/merge")
