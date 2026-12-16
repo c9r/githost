@@ -1609,6 +1609,7 @@ void describe("caps", () => {
         kind: "token",
         id: wide.repeat(MAX_CLAIMS_NAME),
         expiresAt: null,
+        madeSignedIn: true,
       },
       session: wide.repeat(MAX_CLAIMS_NAME),
       grantVersion: Number.MAX_SAFE_INTEGER,
