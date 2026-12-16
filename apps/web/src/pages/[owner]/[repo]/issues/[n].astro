@@ -31,7 +31,7 @@ import { bodies, issueIds, issueOf, labelOf, milestoneOf, onRepo, people as name
 import { repoIssueWrites } from "../../../../lib/repo/collab-writes";
 import { repoPage } from "../../../../lib/repo/page";
 import * as IssuesClient from "@githost/repo/issues-client";
-import { issuePath, newIssuePath, plural, pullPath, repoParam } from "../../../../lib/format";
+import { issuePath, newIssuePath, plural, pullPath, repoParam, repoPath } from "../../../../lib/format";
 import { flash, load } from "../../../../lib/page";
 import { issueFilePath } from "../../../../lib/record";
 import { linkedPulls } from "../../../../lib/linked";
@@ -43,7 +43,10 @@ const s = Astro.locals.services;
 const { me } = Astro.locals;
 const here = issuePath(name, n);
 const num = /^\d{1,9}$/.test(n) ? Number(n) : 0;
-if (num === 0) return Astro.rewrite("/404");
+// A root issue file's address is one segment too (/issues/quoting.md, @githost/lib/record-page): the
+// file page takes it, by the address that names its folder, a post's body and all.
+if (num === 0)
+  return n.endsWith(".md") ? Astro.rewrite(`${repoPath(name)}/issues/issues/${encodeURIComponent(n)}`) : Astro.rewrite("/404");
 const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
 const repo = found.detail;
