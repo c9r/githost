@@ -19,3 +19,41 @@ export function restartAt(
   const at = oldest + JOB_DEADLINE_MS;
   return at > now ? at : undefined;
 }
+
+/**
+ * What a stop waits after each ask of the engine's `/busy` while it still serves a request: as many
+ * asks as waits, about a minute in all (engine-domain.ts STOP_WAIT_MS), so a stop costs a fixed
+ * number of subrequests however long the streams it waits for run.
+ */
+export const BUSY_WAITS_MS: readonly number[] = [
+  250, 500, 1_000, 2_000, 4_000, 8_000, 16_000, 28_250,
+];
+
+/**
+ * Wait until the engine process serves no request, by its own count (`busy`: the number, or
+ * undefined where it can't say, as an engine from before `/busy`), asking at most once a wait.
+ * Why the process's count and not the object's: a deploy resets the Engine DO while the old instance
+ * still streams pushes and clones through the same Container, and the new one starts with no calls
+ * of its own, so it would take the Container for idle and destroy it under them. → whether it was
+ * idle when asked (false: it couldn't say, or still served after the last wait).
+ */
+export async function drained(
+  busy: () => Promise<number | undefined>,
+  waitsMs: readonly number[],
+  sleep: (ms: number) => Promise<void> = (ms) =>
+    new Promise((r) => setTimeout(r, ms)),
+): Promise<boolean> {
+  for (const wait of waitsMs) {
+    let n: number | undefined;
+    try {
+      n = await busy();
+    } catch {
+      // Not answering: nothing there to wait for.
+      return false;
+    }
+    if (n === undefined) return false;
+    if (n === 0) return true;
+    await sleep(wait);
+  }
+  return false;
+}

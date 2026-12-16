@@ -51,6 +51,7 @@ import { accountsByLoginsQuery, primary, reads } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as TenantClient from "@githost/repo/tenant";
 import { adminAccess, siteAdmin } from "../admin/admin-ops.ts";
+import { ownSeal } from "../admin/instance-export.ts";
 import { serviceClaim } from "../claims/service-claims.ts";
 import { json } from "./rest-http.ts";
 import { WRITE_METER, callerOf, type RestCall } from "./rest-ops.ts";
@@ -319,7 +320,7 @@ async function postPrincipal(call: RestCall): Promise<Response> {
     optText(v["fullName"] ?? v["display_name"], "fullName", MAX_FULL_NAME) ??
     "";
   const bio = optText(v["bio"], "bio", MAX_BIO);
-  const seal = caller.seal;
+  const seal = ownSeal(caller);
 
   if (kind === "user") {
     if (!validLogin(name)) return fail(400, invalidLogin("invalid name", name));
