@@ -4,6 +4,7 @@
 // body this deploy can't read is a 400 contract error, never a guess.
 import { HttpError } from "@githost/lib/http-error";
 import type * as Queue from "@githost/lib/queue";
+import * as AuditActor from "../audit/audit-actor.ts";
 import * as CiActor from "../ci/ci-actor.ts";
 import * as DecisionsActor from "../decisions/decisions-actor.ts";
 import * as RecordActor from "../record/record-actor.ts";
@@ -35,6 +36,7 @@ import type * as RepoSql from "./repo-sql.ts";
 /** Every aspect's messages. Aspects add theirs to the union and to `receive` and `policies`. */
 type RepoDomainMessage =
   | RepoActor.Message
+  | AuditActor.Message
   | StoredActor.Message
   | RefsActor.Message
   | IssuesActor.Message
@@ -68,6 +70,8 @@ async function receiveRepoDomainMessage(
   switch (aspect) {
     case "repo":
       return RepoActor.receive(access, message as RepoActor.Message);
+    case "audit":
+      return AuditActor.receive(access, message as AuditActor.Message);
     case "stored":
       return StoredActor.receive(access, message as StoredActor.Message);
     case "refs":
@@ -127,6 +131,7 @@ async function receiveRepoDomainMessage(
 
 const repoDomainPolicies: Queue.Policies<RepoDomainMessage> = {
   ...RepoActor.policies,
+  ...AuditActor.policies,
   ...StoredActor.policies,
   ...RefsActor.policies,
   ...IssuesActor.policies,

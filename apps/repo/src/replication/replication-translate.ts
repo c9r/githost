@@ -1,6 +1,7 @@
 // What a Repo event means to the payer's Tenant (program event-path.md, piece A): Repo's own event,
 // translated in the transaction that records it, into the Tenant's shapes (tenant/ingest/ingest.ts).
 // It reads only this repository's rows (the repository, an issue or pull request), never a call.
+import * as AuditSql from "@githost/lib/audit-sql";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as MergeQueueSql from "../merge-queue/merge-queue-sql.ts";
 import * as PullsChecks from "../pulls/pulls-checks.ts";
@@ -280,7 +281,14 @@ function translate(
     case "repo.restored":
       return [created(repo), facts(sql, repo)];
     case "repo.purged":
-      return [{ type: "repo/removed", repoId }];
+      return [
+        {
+          type: "repo/removed",
+          repoId,
+          why: "repository-purged",
+          cause: AuditSql.currentCause(sql),
+        },
+      ];
     case "repo.transferred":
       return [];
     default:

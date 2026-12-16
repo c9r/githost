@@ -79,7 +79,10 @@ function parseCause(v: unknown): AuditCause | null {
   // Written by githost's own Workers from an Act, under a service claim.
   return {
     act: v["act"],
-    by: isRecord(by) && typeof by["id"] === "number" ? (by as object as AuditBy) : null,
+    by:
+      isRecord(by) && typeof by["id"] === "number"
+        ? (by as object as AuditBy)
+        : null,
     admin: v["admin"] === true,
     through: isRecord(through) ? (through as object as AuditThrough) : null,
   };
@@ -138,6 +141,26 @@ type AuditEntry = AuditAct & AuditDef;
 /** What a name in audit_names names. */
 type AuditNamed = "account" | "repository" | "team" | "token" | "key";
 
+/** A copy on its way to a Tenant: the entry's text as it was written, and its seq here. */
+interface AuditCopy {
+  readonly seq: number;
+  readonly home: number;
+  readonly entry: string;
+  /** What the accounts in it were called then, as far as this object knows. */
+  readonly names: readonly AuditNamedAccount[];
+}
+
+/** What an object sends a Tenant (`POST /audit/copies`): `origin`, its own name, as `r7`. */
+interface AuditCopiesBody {
+  readonly origin: string;
+  readonly copies: readonly Omit<AuditCopy, "home">[];
+}
+
+interface AuditNamedAccount {
+  readonly id: number;
+  readonly name: string;
+}
+
 /** What the claims say about who acts, and their login now (for audit_names). */
 interface AuditActor {
   readonly by: AuditBy | null;
@@ -189,5 +212,8 @@ export type {
   AuditEntry as Entry,
   AuditNamed as Named,
   AuditActor as Actor,
+  AuditCopy as Copy,
+  AuditCopiesBody as CopiesBody,
+  AuditNamedAccount as NamedAccount,
 };
 export { NOBODY, actorOf, parseCause };

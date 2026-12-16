@@ -9,6 +9,7 @@ import {
   type DomainResponse,
 } from "@githost/lib/domain-fetch";
 import { fromHttpErrorResponse } from "@githost/lib/http-error";
+import type * as Audit from "@githost/lib/audit";
 import type * as Directory from "./directory/directory.ts";
 import type * as Feed from "./feed/feed.ts";
 import type * as Ingest from "./ingest/ingest.ts";
@@ -155,8 +156,20 @@ async function unlistTenantRepo(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
   repoId: number,
+  cause: Audit.Cause | null,
 ): Promise<void> {
-  await callTenant(access, ref, "DELETE", "/directory/repos/" + seg(repoId));
+  await callTenant(access, ref, "DELETE", "/directory/repos/" + seg(repoId), {
+    cause,
+  });
+}
+
+/** `POST /audit/copies` (repo `audit`): 204, the copies already here included. */
+async function keepTenantAudit(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Audit.CopiesBody,
+): Promise<void> {
+  await callTenant(access, ref, "POST", "/audit/copies", body);
 }
 
 /** `POST /directory/accounts/which` (repo `accounts` only: it answers who's held here). */
@@ -1170,4 +1183,5 @@ export {
   tenantReceivedInvitations as receivedInvitations,
   tenantViewSources as viewSources,
   unlistTenantRepo as unlist,
+  keepTenantAudit as audit,
 };

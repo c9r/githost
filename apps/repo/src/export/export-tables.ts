@@ -208,6 +208,13 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   stored:
     "stored-bytes accounting with the payer: the restore reserves and counts its own",
 
+  // The audit log: who could reach the source, and who changed it. It stays with the source and its
+  // owner's Tenant, where nobody can alter it; a file somebody holds isn't a record of that.
+  audit_log: "the audit log of the source's access: kept there",
+  audit_names: "what the accounts in the source's audit log were called",
+  audit_act: "the audit log's act in force: empty between changes",
+  audit_out: "audit entries in flight to the source's Tenant",
+
   // Refs: derived and in flight.
   ref_facts:
     "derived: kept by triggers on refs and ref_log as the rows are restored",

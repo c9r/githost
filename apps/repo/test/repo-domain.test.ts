@@ -9,6 +9,7 @@ import type {
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
+import type * as Audit from "@githost/lib/audit";
 import type { Principal } from "@githost/lib/claims";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
@@ -35,9 +36,15 @@ interface Fakes {
   readonly tenant: {
     up: boolean;
     full: boolean;
+    /** Whether it takes the audit log's copies. */
+    audits: boolean;
     /** The role anyone gets from the repository being public, which puts no one inside. */
     floor: Reach.RoleAnswer["role"];
   };
+  /** Every audit entry a Tenant was sent, with which Tenant and whose log, in order. */
+  readonly audited: (Audit.Entry & { home: number; origin: string })[];
+  /** With what an unlist said purged it. */
+  readonly causes: (Audit.Cause | null)[];
   /** Every event the Tenant took, in order. */
   readonly sent: { readonly type: string; readonly createdAt?: number }[];
   /** The engine's R2 (enginePacks): the keys stored, and its list and delete calls. */
@@ -53,7 +60,14 @@ function fakes(
 ): Fakes {
   const calls: string[] = [];
   const renamedRepos = new Set<number>();
-  const tenant: Fakes["tenant"] = { up: true, full: false, floor: null };
+  const tenant: Fakes["tenant"] = {
+    up: true,
+    full: false,
+    audits: true,
+    floor: null,
+  };
+  const audited: Fakes["audited"] = [];
+  const causes: Fakes["causes"] = [];
   const sent: { readonly type: string; readonly createdAt?: number }[] = [];
   const stored = new Set<string>();
   const packCalls: string[] = [];
@@ -61,6 +75,8 @@ function fakes(
   return {
     calls,
     tenant,
+    audited,
+    causes,
     stored,
     packCalls,
     sent,
@@ -142,7 +158,17 @@ function fakes(
             );
           return { acked: b.events.at(-1)?.seq ?? 0, refused: [] };
         },
-        unlist: async (_t, repoId) => {
+        audit: async (home, { origin, copies }) => {
+          if (!tenant.audits) throw new Error("tenant unreachable");
+          for (const { entry } of copies)
+            audited.push({
+              ...(JSON.parse(entry) as Audit.Entry),
+              home,
+              origin,
+            });
+        },
+        unlist: async (_t, repoId, cause) => {
+          causes.push(cause);
           calls.push(`unlist ${String(repoId)}`);
         },
       },
@@ -1036,6 +1062,158 @@ describe("Repo shell", () => {
       `rename ${id} web-scout-2`,
       `move ${id} ${String(TAKEN_OWNER)} ${String(OWNER)}`,
     ]);
+  });
+});
+
+describe("the record of who changed whether a repository can be reached", () => {
+  const send = async (
+    stub: DurableObjectStub<RepoDomain>,
+    method: string,
+    path: string,
+    headers: Record<string, string>,
+    body?: unknown,
+  ): Promise<number> => {
+    const res = await stub.fetch("https://repo" + path, {
+      method,
+      headers: { ...headers, "Content-Type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    await res.text();
+    return res.status;
+  };
+  const short = (f: Fakes): unknown[] =>
+    f.audited.map((e) => [e.home, e.what, e.by?.id ?? null, e.before, e.after]);
+
+  it("says who made it public, and nothing for an edit that leaves that alone", async () => {
+    const f = fakes();
+    const { stub, name, repoId } = await repo("private", f);
+    const patch = async (body: unknown): Promise<number> =>
+      send(stub, "PATCH", "/", await as(OWNER), body);
+    expect(await patch({ description: "a site" })).toBe(200);
+    expect(await patch({ visibility: "public" })).toBe(200);
+    expect(await patch({ visibility: "public" })).toBe(200);
+    await drain(stub);
+    expect(f.audited).toEqual([
+      {
+        v: 1,
+        act: expect.any(String) as string,
+        at: expect.any(Number) as number,
+        by: { kind: "user", id: OWNER, owner: null, chain: [] },
+        admin: false,
+        through: { kind: "signed-in", id: null, session: null },
+        from: null,
+        what: "visibility",
+        who: null,
+        on: { kind: "repository", id: repoId },
+        before: { visibility: "private" },
+        after: { visibility: "public" },
+        home: OWNER,
+        origin: name,
+      },
+    ]);
+  });
+
+  it("tells both owners of a transfer", async () => {
+    const f = fakes();
+    const { stub } = await repo("private", f);
+    const front = await testSeal({
+      iss: "api",
+      key: TEST_KEYS.apiPrivate,
+      sub: { kind: "service", purpose: "transfer", for: OWNER },
+    });
+    expect(
+      await send(
+        stub,
+        "POST",
+        "/transfer",
+        { Authorization: "Bearer " + front },
+        { from: OWNER, to: 88, toTenant: 88, generation: 5, reason: "user" },
+      ),
+    ).toBe(200);
+    await drain(stub);
+    const moved = ["owner", OWNER, { ownerId: OWNER }, { ownerId: 88 }];
+    expect(short(f)).toEqual([
+      [OWNER, ...moved],
+      [88, ...moved],
+    ]);
+    const removed = f.sent.find((e) => e.type === "repo/removed");
+    expect(removed).toMatchObject({
+      why: "repository-transferred",
+      cause: { act: f.audited[0]?.act, by: { id: OWNER } },
+    });
+  });
+
+  it("has the delete, the restore and the purge, and the purge waits until its owner has them", async () => {
+    const f = fakes();
+    const { stub, repoId } = await repo("private", f);
+    const remove = async (): Promise<number> =>
+      send(stub, "DELETE", "/", await as(OWNER));
+    expect(await remove()).toBe(204);
+    await drain(stub);
+    expect(await send(stub, "POST", "/restore", await as(OWNER))).toBe(200);
+    await drain(stub);
+    expect(await remove()).toBe(204);
+    await drain(stub);
+    const [live, deleted, deleting] = ["live", "deleted", "deleting"].map(
+      (state) => ({ state }),
+    );
+    const before = [
+      [OWNER, "repository", OWNER, live, deleted],
+      [OWNER, "repository", OWNER, deleted, live],
+      [OWNER, "repository", OWNER, live, deleted],
+    ];
+    expect(short(f)).toEqual(before);
+    // The window ends while the owner's Tenant can't take the log's copies.
+    f.tenant.audits = false;
+    await runInDurableObject(
+      stub,
+      (_instance: RepoDomain, state: DurableObjectState) => {
+        const { sql } = state.storage;
+        sql.exec("UPDATE repo_deletion SET restorable_until = 0");
+        sql.exec(
+          "UPDATE actor_queue SET scheduled = 0 WHERE type = 'repo/purge'",
+        );
+      },
+    );
+    await drain(stub);
+    expect(f.calls).not.toContain(`unlist ${String(repoId)}`);
+    f.tenant.audits = true;
+    await drain(stub);
+    expect(f.calls).toContain(`unlist ${String(repoId)}`);
+    expect(short(f)).toEqual([
+      ...before,
+      [OWNER, "repository", null, deleted, deleting],
+    ]);
+    // Nobody did it: it followed from the delete.
+    const purged = f.audited.at(-1);
+    expect(purged?.from).toEqual({
+      act: f.audited.at(-2)?.act,
+      why: "window-ended",
+    });
+    expect(f.causes).toEqual([
+      { act: purged?.act, by: null, admin: false, through: null },
+    ]);
+  });
+
+  it("says a site administrator purged it, as one", async () => {
+    const f = fakes();
+    const { stub } = await repo("private", f);
+    expect(await send(stub, "DELETE", "/", await as(OWNER))).toBe(204);
+    await drain(stub);
+    const seal = await testSeal({
+      iss: "api",
+      key: TEST_KEYS.apiPrivate,
+      sub: { kind: "service", purpose: "purge", for: 1 },
+    });
+    const admin = { Authorization: "Bearer " + seal };
+    expect(await send(stub, "POST", "/purge", admin)).toBe(202);
+    await drain(stub);
+    expect(f.audited.at(-1)).toMatchObject({
+      by: { kind: "account", id: 1 },
+      admin: true,
+      from: null,
+      after: { state: "deleting" },
+    });
   });
 });
 

@@ -113,6 +113,7 @@ async function withRepo<T>(
             chargeCi: () => Promise.resolve(),
             admitCi: () => Promise.resolve({ ok: true as const }),
             settle: () => Promise.reject(new Error("unused")),
+            audit: () => Promise.resolve(),
             unlist: () => Promise.reject(new Error("unused")),
             usage: () =>
               Promise.resolve({

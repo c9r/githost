@@ -1249,7 +1249,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/routes.ts:115",
     check:
       "You can fork into your own account or an org you own; a site admin can fork anywhere.",
-    system: "apps/repo/src/tenant/tenant-domain.ts:1434",
+    system: "apps/repo/src/tenant/tenant-domain.ts:1443",
     anchor: 'case "GET /feed/agents":',
     status: "different",
     how: "[G-fork-5] Stricter: the Tenant's mayCreate has no site-administrator path, so a site admin can't fork into someone else's namespace (403) where main allowed it. No one gains access.",
@@ -4005,7 +4005,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/accounts/names.ts:108",
     check:
       "Create: repository name `^[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$` and not ending `.git`.",
-    system: "apps/repo/src/repo/repo-ops.ts:66",
+    system: "apps/repo/src/repo/repo-ops.ts:70",
     anchor: 'NAME.test(name) && !name.toLowerCase().endsWith(".git");',
     status: "different",
     how: '[G-rest-56] Since rest-parity-2 (77dc78c99): the Repo\'s NAME is main\'s pattern (no leading dot) and every create, fork and rename runs it (repo-service.ts createRepo, forks-service.ts, editRepo). Stricter: a `.git` suffix is refused in any case, so {"name":"x.GIT"}, which main created, gets 422; a client relying on that breaks.',
@@ -4050,7 +4050,7 @@ const REST: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/api/v3-repos.ts:165",
     check: "Create: description string <= 350 chars.",
-    system: "apps/repo/src/repo/repo-messages.ts:201",
+    system: "apps/repo/src/repo/repo-messages.ts:206",
     anchor: "characters(d, MAX_DESCRIPTION + 1) > MAX_DESCRIPTION",
     status: "same",
     how: "[G-rest-60] SYSTEM counts code points, MAIN UTF-16 units; immaterial.",
@@ -4641,7 +4641,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1978",
     check:
       "Legacy POST /api/repos (H6): initial grants may name only agents the creator or owner owns (422 otherwise)",
-    system: "apps/repo/src/repo/repo-messages.ts:352",
+    system: "apps/repo/src/repo/repo-messages.ts:357",
     anchor: 'description: description(body["description"]) ?? null,',
     status: "different",
     how: "[G-rest-110] Creation takes no initial grants (parseCreate reads owner, name, visibility and description only, as A-288 found), so there's nothing to name an agent in; every grant goes through PUT …/collaborators/:username, where H6 holds for everyone. The legacy route itself is 404.",

@@ -15,8 +15,6 @@ interface AuditDeliverMessage {
 
 type AuditMessage = AuditDeliverMessage;
 
-/** Copies one call carries, at most. */
-const PAGE = 100;
 const RETRY_BASE_MS = 2_000;
 const RETRY_CAP_MS = 3_600_000;
 /** A Tenant still 404 after this many retries (about a day) is taken as gone, as replication takes it. */
@@ -38,7 +36,7 @@ async function receiveAuditMessage(
 ): Promise<void> {
   const { context } = access;
   const { sql } = context;
-  const copies = AuditSql.selectOut(sql, PAGE);
+  const copies = AuditSql.selectOut(sql, AuditSql.MAX_COPIES);
   const last = copies.at(-1);
   if (last === undefined) return;
   const { home } = last;

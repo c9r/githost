@@ -500,19 +500,25 @@ function unlist(
   repoId: number,
   cause: Audit.Cause | null,
 ): void {
-  AuditActs.following(context, Date.now(), "repository-purged", () => {
-    const removed = ViewsOps.repoGone(
-      context,
-      repoId,
-      Date.now(),
-      () => DirectorySql.removeRepo(context.sql, repoId) !== undefined,
-    );
-    if (removed)
-      context.entity = {
-        ...context.entity,
-        epoch: TenantSql.bumpEpoch(context.sql),
-      };
-  }, cause);
+  AuditActs.following(
+    context,
+    Date.now(),
+    "repository-purged",
+    () => {
+      const removed = ViewsOps.repoGone(
+        context,
+        repoId,
+        Date.now(),
+        () => DirectorySql.removeRepo(context.sql, repoId) !== undefined,
+      );
+      if (removed)
+        context.entity = {
+          ...context.entity,
+          epoch: TenantSql.bumpEpoch(context.sql),
+        };
+    },
+    cause,
+  );
 }
 
 /** `POST /directory/accounts/which`: ≤ 100 ids to the accounts held here. */

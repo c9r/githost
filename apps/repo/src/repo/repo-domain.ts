@@ -74,6 +74,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
+import * as AuditSql from "@githost/lib/audit-sql";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import { portsFromEnv } from "./ports.ts";
@@ -96,6 +97,8 @@ import { RECEIVE_HEADER } from "../git/git-receive.ts";
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
   ...QueueSql.migrations,
+  // Before every aspect whose triggers write to it.
+  ...AuditSql.migrations,
   ...RepoSql.migrations,
   ...ActsSql.migrations,
   ...EventsSql.migrations,

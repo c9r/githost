@@ -78,6 +78,7 @@ async function repo(failures = 0): Promise<{
         acked: b.events.at(-1)?.seq ?? 0,
         refused: [],
       }),
+      audit: () => Promise.resolve(),
       unlist: async () => {},
     },
     engine: noEngine,

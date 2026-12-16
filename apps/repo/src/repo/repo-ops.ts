@@ -7,6 +7,7 @@
 // - await can() (view, edit, remove, transfer): one Tenant call; requests and the alarm may run
 //   meanwhile. After: the transaction re-reads the row and refuses a deleting repository.
 // - await tenant.reserve (transfer): the same; the transaction re-checks owner and generation.
+import * as AuditActs from "../audit/audit-acts.ts";
 import type * as Forks from "../forks/forks.ts";
 import * as ForksOps from "../forks/forks-ops.ts";
 import * as RecordEvent from "../events/record.ts";
@@ -230,7 +231,7 @@ async function editRepo(
         "the owner already has a repository named " + edit.name,
       );
   }
-  return context.storage.transactionSync(() => {
+  return AuditActs.byCaller(access, { now }, () => {
     const current = liveRow(context);
     if (hooks !== null) PushHooksWrite.commitSwitch(access, hooks, now);
     const after = RepoSql.update(context.sql, current, edit, now);
@@ -278,7 +279,7 @@ async function removeRepo(
   // The acceptance battery's repositories stay, as on main: the battery writes there.
   if (context.entity.ownerId === ACCEPTANCE_ORG_ID)
     return invalid("repository", "acceptance repositories can't be deleted");
-  context.storage.transactionSync(() => {
+  AuditActs.byCaller(access, { now }, () => {
     const current = liveRow(context);
     const lastSeq = RecordEvent.event(
       context,
@@ -379,7 +380,7 @@ async function restoreRepo(
       type: "over-limit",
       message: held.message,
     });
-  return context.storage.transactionSync(() => {
+  return AuditActs.byCaller(access, { now }, () => {
     // Re-read after the await: a purge or another restore may have run. An unused reservation
     // lapses at the Tenant.
     const current = RepoSql.select(context.sql);
@@ -416,7 +417,7 @@ const notFoundRow = (): never => {
 };
 
 /**
- * Begin the purge, in the caller's transaction: the deletion's job row marked, `deleting`, the
+ * Begin the purge, in the caller's act (audit/audit-acts.ts): the deletion's job row marked, `deleting`, the
  * `purged` event (the last the stream sends), and `repo/delete` for the purge's parts. Whether it
  * began (false: already purging, or nothing deleted).
  */
@@ -478,9 +479,9 @@ async function purgeRepo(
   }
   if (context.entity.state === "live")
     conflict("the repository isn't deleted: delete it first");
-  context.storage.transactionSync(() => {
-    beginPurge(context, by, now);
-  });
+  AuditActs.byCaller(access, { now, admin: siteAdmin }, () =>
+    beginPurge(context, by, now),
+  );
 }
 
 /**
@@ -555,7 +556,7 @@ async function transferRepo(
           ? "the new owner already has a repository named " + before.name
           : "the new owner isn't a live account",
     });
-  return context.storage.transactionSync(() => {
+  return AuditActs.byCaller(access, { now, toTenant: t.toTenant }, () => {
     const current = liveRow(context);
     if (current.ownerId !== t.from || t.generation <= current.generation) {
       // Another transfer won while the directory moved: list the row at the owner that holds.
@@ -669,7 +670,7 @@ function enqueueTransfer(context: Repo.Context, j: TransferJob): void {
   const settles = j.reservationId === null ? 1 : 0;
   context.sql.exec(
     "INSERT INTO repo_transfer (generation, from_id, from_tenant, to_id, to_tenant, reservation_id, bytes, " +
-      "uncounted, settled, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (generation) DO NOTHING",
+      "uncounted, settled, started_at, cause) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (generation) DO NOTHING",
     j.generation,
     j.fromId,
     j.fromTenant,
@@ -680,6 +681,7 @@ function enqueueTransfer(context: Repo.Context, j: TransferJob): void {
     settles,
     settles,
     j.now,
+    RepoSql.causeNow(context.sql),
   );
   QueueSql.enqueue(
     context.sql,

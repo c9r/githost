@@ -152,22 +152,14 @@ function selectAuditAfter(
     }));
 }
 
-/** A copy on its way to a Tenant: the entry's text as it was written, and its seq here. */
-interface AuditCopy {
-  readonly seq: number;
-  readonly home: number;
-  readonly entry: string;
-  /** What the accounts in it were called then, as far as this object knows. */
-  readonly names: readonly AuditNamedAccount[];
-}
-
-interface AuditNamedAccount {
-  readonly id: number;
-  readonly name: string;
-}
+/** Copies one call carries, at most. */
+const MAX_COPIES = 100;
 
 /** The accounts `entry` names, with what each was called then. */
-function accountsNamed(sql: SqlStorage, entry: Audit.Entry): AuditNamedAccount[] {
+function accountsNamed(
+  sql: SqlStorage,
+  entry: Audit.Entry,
+): Audit.NamedAccount[] {
   const ids = [
     entry.by?.id,
     entry.who?.kind === "account" ? Number(entry.who.id) : undefined,
@@ -180,7 +172,7 @@ function accountsNamed(sql: SqlStorage, entry: Audit.Entry): AuditNamedAccount[]
 }
 
 /** The oldest copies still to send, at most `limit`, all for one Tenant. */
-function selectAuditOut(sql: SqlStorage, limit: number): AuditCopy[] {
+function selectAuditOut(sql: SqlStorage, limit: number): Audit.Copy[] {
   return sql
     .exec<{
       readonly seq: number;
@@ -224,7 +216,7 @@ function selectAuditNamed(sql: SqlStorage, id: number): boolean {
 function insertAuditCopy(
   sql: SqlStorage,
   origin: string,
-  copy: Omit<AuditCopy, "home">,
+  copy: Omit<Audit.Copy, "home">,
   now: number,
 ): void {
   // Only for an account this object has no name for: what it heard itself is dated better.
@@ -260,8 +252,9 @@ function selectAuditName(
   );
 }
 
-export type { AuditActParams as ActParams, AuditCopy as Copy, AuditRow as Row };
+export type { AuditActParams as ActParams, AuditRow as Row };
 export {
+  MAX_COPIES,
   auditMigrations as migrations,
   actAudited as act,
   currentCause,
