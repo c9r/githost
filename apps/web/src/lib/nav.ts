@@ -474,9 +474,11 @@ export function userSettingsNav(
   ];
   return all.filter((l) => l.enabled);
 }
-export type RepoSettingsKey = "general" | "access" | "branches";
+export type RepoSettingsKey = "general" | "access" | "branches" | "keys";
+/** `settings`: the viewer may change settings; whoever manages only its keys sees Keys alone. `keys`: the Keys pages are open here (lib/repo/keys.ts). */
 export function repoSettingsNav(
   repo: string,
+  may: { readonly settings: boolean; readonly keys: boolean },
 ): (SettingsLink & { key: RepoSettingsKey })[] {
   const all: (SettingsLink & { key: RepoSettingsKey })[] = [
     {
@@ -484,21 +486,28 @@ export function repoSettingsNav(
       label: "General",
       icon: "gear",
       href: repoSettingsPath(repo),
-      enabled: true,
+      enabled: may.settings,
     },
     {
       key: "access",
       label: "Access",
       icon: "people",
       href: repoSettingsPath(repo, "access"),
-      enabled: true,
+      enabled: may.settings,
     },
     {
       key: "branches",
       label: "Branches",
       icon: "git-branch",
       href: repoSettingsPath(repo, "branches"),
-      enabled: true,
+      enabled: may.settings,
+    },
+    {
+      key: "keys",
+      label: "Keys",
+      icon: "key",
+      href: repoSettingsPath(repo, "keys"),
+      enabled: may.keys,
     },
   ];
   return all.filter((l) => l.enabled);

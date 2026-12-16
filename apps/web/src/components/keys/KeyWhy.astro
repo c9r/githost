@@ -1,0 +1,6 @@
+---
+/** Why a field wasn't saved, beside it: in words, and the way to put it right when there's one. */
+interface Props { id: string; why: string | undefined; link?: { href: string; text: string } | undefined }
+const { id, why, link } = Astro.props;
+---
+{why !== undefined && <p class="key-why" id={id}>{why}{link && <> <a href={link.href}>{link.text}</a></>}</p>}
