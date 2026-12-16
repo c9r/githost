@@ -3380,6 +3380,22 @@ describe("retention", () => {
     expect(await counted()).toBe(200);
     // A later session's own token reports it late too.
     expect(await fromSession("later", "old")).toBe(200);
+    // Its last word was "working", but it has ended: it isn't working (sh-sysdog's break-it run).
+    await inAccount(AGENT, (c) => {
+      c.sql.exec(
+        "UPDATE Session SET activity = 'working', activitySince = 0 WHERE accountId = ? AND id = ?",
+        AGENT,
+        "old",
+      );
+    });
+    const ended = await call(
+      AGENT,
+      await seal("person"),
+      "GET",
+      "/session/old",
+      null,
+    );
+    expect(field(ended.body, "usage")).toMatchObject({ activity: "idle" });
     await inAccount(AGENT, (c) => {
       for (let i = 0; i < Session.KEEP_SESSIONS; i++)
         endedSession(c, "kept-" + String(i), 10 + i);
