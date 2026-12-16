@@ -20,6 +20,7 @@
 // `goal`), so a running agent hears it in its channel and an asleep one may be woken by it. It's
 // queued in the change's transaction (session/line) and sent from the agent's queue after the
 // request, so the request's calls stay as its row says.
+import { agentSizesSaid, isAgentSize } from "@githost/lib/agent-size";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { reads } from "@githost/directory/d1";
 import { isAgentId, repoByName } from "@githost/directory/read";
@@ -128,7 +129,7 @@ function parseRole(value: unknown): SessionRoleAsk | null {
 /** POST /session's body. */
 function parseStartBody(body: unknown): Session.StartBody {
   if (!Session.isRecord(body)) throw invalid("Expected an object");
-  const { runner, goal, message, role, fresh, resume } = body;
+  const { runner, goal, message, role, fresh, resume, size } = body;
   const repos = Session.parseRepos(body.repos);
   if (typeof repos === "string") throw invalid(repos);
   if (
@@ -140,6 +141,8 @@ function parseStartBody(body: unknown): Session.StartBody {
     );
   if (typeof fresh !== "boolean") throw invalid("fresh: true or false");
   if (typeof resume !== "boolean") throw invalid("resume: true or false");
+  if (size !== undefined && size !== null && !isAgentSize(size))
+    throw invalid("size: one of " + agentSizesSaid() + ", or left out");
   return {
     runner,
     goal: parseGoal(goal),
@@ -148,6 +151,7 @@ function parseStartBody(body: unknown): Session.StartBody {
     repos,
     fresh,
     resume,
+    ...(size === undefined || size === null ? {} : { size }),
   };
 }
 
@@ -231,6 +235,9 @@ function parseHeardBody(body: unknown): Session.HeardBody {
 }
 
 /** PUT /session/listed's body. */
+/** The longest goal a list keeps: a repository's full name and an issue file's path. */
+const MAX_GOAL_KEY = 1024;
+
 function parseListedBody(body: unknown): Session.ListedBody {
   if (!Session.isRecord(body)) throw invalid("Expected an object");
   const { agentId, generation, compact, runner } = body;
@@ -256,6 +263,10 @@ function parseListedBody(body: unknown): Session.ListedBody {
   const budget = body.budget === null ? null : Budget.readState(body.budget);
   if (budget === undefined)
     throw invalid("budget: {budget, spent, allotted, unpriced, exhaustedAt}");
+  // Absent from an agent that told its list before goals were listed: none.
+  const goal = body.goal ?? null;
+  if (goal !== null && (typeof goal !== "string" || goal.length > MAX_GOAL_KEY))
+    throw invalid("goal: what it's on, or null");
   return {
     agentId,
     generation,
@@ -267,6 +278,7 @@ function parseListedBody(body: unknown): Session.ListedBody {
     runner,
     usage: parseListedUsage(body.usage),
     budget,
+    goal,
   };
 }
 
@@ -906,6 +918,13 @@ async function startAs(
     by,
     renewed?.runner ?? resumes?.runner ?? body.runner,
   );
+  if (body.size !== undefined && container === null)
+    throw new HttpError({
+      status: 422,
+      type: "no-size",
+      message:
+        "A size is for an agent in githost's own container; this one runs on a computer, which has the size it has",
+    });
   // After the await: what the record holds now decides. A revoke or retire meanwhile refuses,
   // and nothing has been recorded yet, so nothing is left live.
   agent = requireRunnable(context, was.budget);
@@ -1009,7 +1028,14 @@ async function startAs(
         spec,
         agentId: accountId,
         ownerId: agent.ownerId,
-        ...(container === null ? {} : { container }),
+        ...(container === null
+          ? {}
+          : {
+              container:
+                body.size === undefined
+                  ? container
+                  : { ...container, size: body.size },
+            }),
       },
     );
   } catch (error) {
@@ -1586,6 +1612,8 @@ async function setGoal(
       by: by.id,
       now,
     });
+    // Its owner's list shows what it's on.
+    if (set !== undefined) relist(context);
     if (set !== undefined && by.id !== agent.accountId)
       enqueueLine(context, {
         kind: "goal",
@@ -2305,6 +2333,10 @@ async function tellListed(
     compact: Session.compactOfRow(row),
     runner: live?.runner ?? null,
     ...use,
+    goal:
+      live === undefined || live.goal === null
+        ? null
+        : Session.goalKey(live.goal),
   };
   let told: boolean;
   try {

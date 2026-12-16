@@ -14,10 +14,10 @@ import KeyPaste from "../../../../../components/keys/KeyPaste.astro";
 import KeysFrame from "../../../../../components/keys/KeysFrame.astro";
 import KeyWhy from "../../../../../components/keys/KeyWhy.astro";
 import { viewerCan } from "../../../../../lib/can";
-import { accountPath, iso, longDate, repoParam, repoSettingsPath } from "../../../../../lib/format";
+import { accountPath, iso, longDate, repoParam, repoSettingsPath, runPath } from "../../../../../lib/format";
 import { formText } from "../../../../../lib/form";
 import { PASTE_AGAIN, callText, firstProblem, headerText, readKey, readTyped, readUntil, readWhere, refusal, samePlace, typedOf, type KeyProblems } from "../../../../../lib/keys-form";
-import { changeKey, giveKey, keyAgents, keyPage, keyUses, removeKey, takeKey, type KeyAct, type KeyUse, type KeyUser } from "../../../../../lib/repo/keys";
+import { changeKey, giveKey, giveWorkflows, keyAgents, keyPage, keyUses, removeKey, takeKey, takeWorkflows, type KeyAct, type KeyUse, type KeyUser } from "../../../../../lib/repo/keys";
 import Icon from "../../../../../components/Icon.astro";
 import Time from "../../../../../components/Time.astro";
 import { repoPage } from "../../../../../lib/repo/page";
@@ -52,6 +52,8 @@ let until = "";
 let problems: KeyProblems = {};
 let stale = false;
 let noAccess = false;
+/** Why the workflows weren't given it: Repo's refusal, beside their row. */
+let wfRefused: string | undefined;
 
 if (posted !== undefined) {
   const action = formText(posted, "action");
@@ -65,6 +67,21 @@ if (posted !== undefined) {
     const id = Number(formText(posted, "agent"));
     if (Number.isSafeInteger(id) && id > 0) await takeKey(services, found, number, id);
     return done("took");
+  }
+  if (action === "take-workflows") {
+    await takeWorkflows(services, found, held.name);
+    return done("took-workflows", {}, "#who");
+  }
+  if (action === "workflows") {
+    try {
+      await giveWorkflows(services, found, held.name, null);
+      return done("gave-workflows", {}, "#who");
+    } catch (e) {
+      if (!(e instanceof HttpError) || (e.status >= 500 && e.type !== "unavailable")) throw e;
+      const why = refusal(e, { repo, key: held.name });
+      wfRefused = why.form ?? Object.values(why).find((x) => x !== undefined) ?? e.message;
+      Astro.response.status = 422;
+    }
   }
   if (action === "where" || action === "key" || action === "about" || action === "give") {
     open = action;
@@ -125,15 +142,20 @@ const gaveTo = users.find((u) => String(u.agentId) === q.get("agent"));
 const shown = (u: KeyUser) => u.login ?? "an agent that’s gone";
 const did: { title: string; text: string } | undefined =
   posted !== undefined ? undefined
-  : didOf === "saved" ? { title: "Saved.", text: "No agent may use it until you let one." }
+  : didOf === "saved" ? { title: "Saved.", text: key.workflows === null ? "Nothing may use it until you let it." : `Workflows in ${repo} may use it. No agent may until you let one.` }
   : didOf === "gave" && gaveTo !== undefined ? { title: "Done.", text: `${shown(gaveTo)} may use it, by the name ${key.name}.${where.calls === null ? "" : " It never gets the key."}` }
   : didOf === "took" ? { title: "Taken away.", text: "The next use of it there fails." }
+  : didOf === "gave-workflows" && key.workflows !== null ? { title: "Done.", text: `Workflows in ${repo} may use it, by the name ${key.name}, from their next job.` }
+  : didOf === "took-workflows" ? { title: "Taken away.", text: "A workflow’s next use of it fails, in a job that’s running too." }
   : didOf === "moved" ? { title: "Saved.", text: "This is where it may go now." }
   : didOf === "replaced" ? { title: "Replaced.", text: "The new key is used from now on. Everyone who could use it still can." }
   : didOf === "about" ? { title: "Saved.", text: "Its description is changed." }
   : undefined;
 const taking = q.get("confirm") === "take" ? users.find((u) => String(u.agentId) === q.get("agent")) : undefined;
 const removing = q.get("confirm") === "remove";
+const wfConfirm = q.get("confirm") === "workflows" && key.workflows === null && posted === undefined ? "give" : q.get("confirm") === "take-workflows" && key.workflows !== null ? "take" : undefined;
+/** Exactly as broad as Repo's rule (keys-store): runs it trusts with secrets, any branch, not a fork's pull request. */
+const wfReach = `Any workflow in ${repo} can use it, on any branch pushed here, but not a fork’s pull request.`;
 const may = open === "give" ? await keyAgents(services, found) : { logins: [], more: false };
 const has = new Set(users.map((u) => u.login));
 const choices = may.logins.filter((l) => !has.has(l));
@@ -150,7 +172,7 @@ const refusedRows = uses === null ? [] : uses.uses.filter((u) => u.lastAt > now 
 const refusedToday = refusedRows.reduce((n, u) => n + u.refused, 0);
 // The summary gives the rows' own reason when they share one (keys-door: a take-away isn't "something the key isn't for").
 const refusedWhy = new Set(refusedRows.map((u) => u.why)).size === 1 ? (refusedRows[0]?.why ?? null) : null;
-const usedBy = (u: KeyUse) => (u.by.kind === "job" ? `CI job ${String(u.by.id)}` : (u.by.login ?? "an agent that’s gone"));
+const usedBy = (u: KeyUse) => (u.by.kind === "job" ? `a workflow job (${String(u.by.id)}) whose run is gone` : (u.by.login ?? "an agent that’s gone"));
 const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${String(n)} times`);
 ---
 <KeysFrame title={key.name} found={found}>
@@ -210,8 +232,36 @@ const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${String(n
       <h2 id="who-h">Who may use it</h2>
       <p class="set-sub">They can do anything with it that’s allowed above.</p>
       <div class="set-sheet">
-        {users.length === 0 ? <p class="set-empty">{key.lastUsedAt === null ? "No agent may use it yet." : "No agent may use it now."}</p> : (
-          <ul class="set-rows" aria-labelledby="who-h">
+        <ul class="set-rows" aria-labelledby="who-h">
+          <li>
+            <div class="set-row">
+              <div class="set-who">
+                <span class="key-wf-mark" aria-hidden="true"><Icon name="play" /></span>
+                <div class="set-row-main">
+                  <p class="set-row-h">Workflows in this repository</p>
+                  <p class="set-row-d">{wfReach}</p>
+                  {key.workflows !== null && <p class="set-row-d">From {key.workflows.fromViewer ? "you" : (key.workflows.from ?? "someone who’s gone")}{key.workflows.until !== null && <>, {key.workflows.until <= now ? "ended" : "until"} <time datetime={iso(key.workflows.until)}>{longDate(key.workflows.until)}</time></>}. {key.workflows.lastUsedAt === null ? "Not used yet" : <>Used <Time at={key.workflows.lastUsedAt} /></>}</p>}
+                  <KeyWhy id="key-wf-why" why={wfRefused} />
+                </div>
+              </div>
+              {wfConfirm === undefined && (key.workflows === null
+                ? <div class="set-row-side"><Button size="sm" href={`${here}?confirm=workflows#wf`} aria-label="Let workflows in this repository use it">Let them use it…</Button></div>
+                : <div class="set-row-side"><Button size="sm" href={`${here}?confirm=take-workflows#wf`} aria-label="Take away from workflows in this repository">Take away…</Button></div>)}
+            </div>
+            {wfConfirm === "give" && (
+              <Confirm id="wf" title={`Let workflows in ${repo} use ${key.name}?`} action={here} value="workflows" confirm="Let them use it" cancel={`${here}#who`} neutral>
+                {wfReach} {where.calls === null ? "Any request is allowed, so a workflow may be able to get the key itself." : "Its jobs never get the key."}
+                <Fragment slot="fields"><input type="hidden" name="was" value={key.name} /></Fragment>
+              </Confirm>
+            )}
+            {wfConfirm === "take" && (
+              <Confirm id="wf" title={`Take it away from workflows in ${repo}?`} action={here} value="take-workflows" confirm="Take it away" cancel={`${here}#who`}>
+                A workflow’s next use of {key.name} fails, in a job that’s running too. You can let them use it again later.
+                <Fragment slot="fields"><input type="hidden" name="was" value={key.name} /></Fragment>
+              </Confirm>
+            )}
+          </li>
+          {users.length === 0 && <li><p class="set-empty">{key.lastUsedAt === null ? "No agent may use it yet." : "No agent may use it now."}</p></li>}
             {users.map((u) => (
               <li>
                 <div class="set-row">
@@ -232,8 +282,7 @@ const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${String(n
                 )}
               </li>
             ))}
-          </ul>
-        )}
+        </ul>
         {open === "give" ? (choices.length === 0 && !may.more ? (
           <div class="set-add"><p class="key-plain">{may.logins.length === 0 ? `No agent has access to ${repo} yet.` : `Every agent with access to ${repo} may use it already.`} <a href={`${repoSettingsPath(repo, "access")}?add=1#grant`}>Give one access</a> first.</p></div>
         ) : (
@@ -282,7 +331,7 @@ const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${String(n
               <ul class="set-rows key-uses" aria-labelledby="uses-h">
                 {uses.uses.map((u) => (
                   <li class="key-use">
-                    <p class="key-use-h"><Time at={u.lastAt} /> · {u.by.kind === "agent" && u.by.login !== undefined ? <a href={accountPath(u.by.login, "Bot")}>{u.by.login}</a> : usedBy(u)}</p>
+                    <p class="key-use-h"><Time at={u.lastAt} /> · {u.by.kind === "agent" && u.by.login !== undefined ? <a href={accountPath(u.by.login, "Bot")}>{u.by.login}</a> : u.run !== null ? <a href={runPath(repo, u.run.id)}>Workflow run #{u.run.number}</a> : usedBy(u)}</p>
                     <p class="key-use-d"><span class="mono">{u.host}</span> · {u.call}{u.sent > 0 && <> · sent {times(u.sent)}</>}</p>
                     {u.refused > 0 && <p class="key-use-no"><Icon name="shield-lock" /> Refused {times(u.refused)}{u.why !== null && <>: {u.why}</>}</p>}
                   </li>
@@ -325,6 +374,8 @@ const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${String(n
   </div>
 </KeysFrame>
 <style>
+  /* The workflows' row: the Actions mark in a tile the size of an agent's, so it doesn't read as one. */
+  .key-wf-mark { display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: var(--radius-sm); background: var(--bg-subtle); color: var(--fg-muted); }
   .key-uses > .key-use { display: grid; gap: var(--space-1); padding: var(--space-3) var(--space-4); }
   .key-use p { margin: 0; }
   .key-use-h { font-weight: 600; }
