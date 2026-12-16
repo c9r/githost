@@ -132,6 +132,16 @@ function selectRefs(sql: SqlStorage, q: Refs.ListQuery): Refs.Val[] {
     .toArray();
 }
 
+/** Which of `names` the repository has, by name: a seek each, however many refs there are. */
+function selectNamed(sql: SqlStorage, names: readonly string[]): Refs.Val[] {
+  return sql
+    .exec<RefRow>(
+      "SELECT name, oid, peeled FROM refs WHERE name IN (SELECT value FROM json_each(?)) ORDER BY name",
+      JSON.stringify(names),
+    )
+    .toArray();
+}
+
 /** Every branch's full name and tip, by name: one range of the primary key, read as it's iterated. */
 function iterateBranches(
   sql: SqlStorage,
@@ -812,6 +822,7 @@ export {
   hasRefs,
   hasBranches,
   selectRefs as selectMany,
+  selectNamed,
   targetsWithPrefix,
   branchesAt,
   selectTips,

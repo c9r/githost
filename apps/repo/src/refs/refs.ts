@@ -138,12 +138,15 @@ interface RefWrite {
   readonly hook?: string | undefined;
   /**
    * What githost wrote, where it isn't a push: an issue or a comment. `push` hooks judge it as any
+   * commit; nothing that reacts to a push does (push workflows, `pushed` hooks).
+   */
   readonly as?: "issue" | undefined;
+  /**
    * The commit this one stands for, where an issue route made it and checked that every path it writes
    * is an issue's or a question's Markdown: it changes no code, so checks and approvals there hold
    * here, and the pulls it heads move quietly. Never set for a pushed commit, whatever it changes.
-  readonly standsFor?: StandsFor | undefined;
    */
+  readonly standsFor?: StandsFor | undefined;
 }
 
 /**
@@ -297,6 +300,25 @@ function isRefName(name: string): boolean {
     .every((c) => c !== "" && !c.startsWith(".") && !c.endsWith(".lock"));
 }
 
+/**
+ * Every branch and tag `path` could start with, whole segments only, as full names: for
+ * `a/b/c`, `a`, `a/b` and `a/b/c` under refs/heads/ and refs/tags/. A path that already says
+ * refs/heads/ or refs/tags/ names that kind alone. No name is longer than a ref's may be.
+ */
+function leadingNames(path: string): string[] {
+  const kind = ["refs/heads/", "refs/tags/"].find((k) => path.startsWith(k));
+  const kinds = kind === undefined ? ["refs/heads/", "refs/tags/"] : [kind];
+  const rest = kind === undefined ? path : path.slice(kind.length);
+  const out: string[] = [];
+  let name = "";
+  for (const segment of rest.split("/")) {
+    name += (name === "" ? "" : "/") + segment;
+    if (name.length >= MAX_REF_BYTES) break;
+    for (const k of kinds) out.push(k + name);
+  }
+  return out;
+}
+
 export type {
   AcceptanceLogEntry,
   RefVal as Val,
@@ -323,6 +345,7 @@ export type {
   RefDeleted as Deleted,
 };
 export {
+  leadingNames,
   ENDED,
   isEnded,
   isRefName,

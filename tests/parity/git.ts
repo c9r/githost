@@ -583,7 +583,7 @@ const GIT: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/repo.ts:5247",
     check: 'Compare-and-swap on each ref\'s old value: "stale info".',
-    system: "apps/repo/src/refs/refs-sql.ts:299",
+    system: "apps/repo/src/refs/refs-sql.ts:309",
     anchor: "write: Refs.Write,",
     status: "same",
     how: "[G-git-49] ",
@@ -2907,7 +2907,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-queue-sql.ts:389",
     check:
       "session id must be new; one live session per agent; MAX_LIVE_SESSIONS (200)",
-    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:64",
+    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:70",
     anchor: "if (SessionsSql.selectSession(sql, spec.session) !== undefined)",
     status: "same",
     how: "[G-ci-75] ",
@@ -2919,7 +2919,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-queue-sql.ts:456",
     check:
       "take: a revoked runner gets nothing; start/wake wait for room under capacity.",
-    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:163",
+    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:171",
     anchor: "const room = context.entity.capacity - JobsSql.busy(sql);",
     status: "same",
     how: "[G-ci-76] Same: take gives a revoked runner nothing, and starts and wakes wait for room under the capacity. Both are current now that the settings pages write them to the queue (the G-240 and G-241 rows).",
@@ -2930,7 +2930,7 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/runners/runner-queue-sql.ts:491",
     check: "a job whose lease lapsed MAX_TRIES (10) times fails.",
-    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:152",
+    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:160",
     anchor: "for (const dead of JobsSql.selectDead(sql, now))",
     status: "same",
     how: "[G-ci-77] ",
@@ -2978,7 +2978,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:84",
     check:
       "a job result's strings are capped (native_id 200, workdir 1000, error 2000, why 500, kept repo/ref 300, sha 64, notes 3×300, swept command 500); kept and swept are cut to 50.",
-    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:248",
+    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:259",
     anchor: 'error: cutStr(body, "error", MAX_ERROR),',
     status: "same",
     how: "[G-ci-81] main's per-field numbers: native_id 200, workdir 1000, repo/ref 300, sha 64, reclaimed path 1000, kept/swept 50; error 2000, why 500, notes 3×300 and command 500 are cut as main kept them. Ours refuses an identifier past its cap (400) where main dropped it: stricter, never storing more.",
@@ -2990,7 +2990,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:158",
     check:
       "report: ≤200 sessions and ≤500 folders (413); session id ≤64, agent ≤100; a folder's bytes ≥ 0.",
-    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:301",
+    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:312",
     anchor: "!upTo(MAX_SESSION)(s.session) ||",
     status: "same",
     how: "[G-ci-82] ≤200 sessions and ≤500 folders (413); session id ≤64 and agent ≤100, and a folder's bytes ≥ 0, else refused, as main; a session's why is cut to 500.",
@@ -3002,7 +3002,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:254",
     check:
       "ack: a job id is 16 hex characters, and only this queue's jobs; else 404.",
-    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:284",
+    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:292",
     anchor: "const j = JobsSql.selectJob(context.sql, id);",
     status: "same",
     how: "[G-ci-83] ",
@@ -3013,7 +3013,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runner-api.ts:264",
     check: "state is running or asleep, for a session on this runner.",
-    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:270",
+    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:281",
     anchor: 'function parseState(body: Json): "running" | "asleep" {',
     status: "same",
     how: "[G-ci-84] ",
@@ -3025,7 +3025,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:1501",
+    system: "apps/auth/src/session/session-ops.ts:1643",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -3461,8 +3461,7 @@ const REST: readonly Row[] = [
     check:
       'Expired/revoked PAT refused, and a fine-grained token\'s expiry rechecked in can() -> 401 "token expired".',
     system: "apps/auth/src/credential/credential-ops.ts:1245",
-    anchor:
-      "token.accountId === entity.accountId && Credential.isLive(token, now)",
+    anchor: "Credential.isLive(token, now)",
     status: "same",
     how: "[G-rest-10] Same since api-parity-1 (6b6718728): each api request on a cached seal asks auth whether the token is still live (revoked, expired), so it is refused 401 on its next request.",
     owner: "plat-retire",
@@ -4578,7 +4577,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:694",
     check:
       "Legacy GET /api/repos/:name/refs: contents:read; at most REF_LIST=100 branches and 100 tags; viewerCanPush per ref via can(contents:write, ref)",
-    system: "apps/repo/src/refs/refs-domain.ts:417",
+    system: "apps/repo/src/refs/refs-domain.ts:422",
     anchor: 'await allows(access, "contents:read");',
     status: "different",
     how: "[G-rest-105] Repo's GET /refs (web's ref picker) asks contents:read and pages at most 100 refs at a time (400 past it) rather than cutting at 100 branches and 100 tags. viewerCanPush isn't answered: it isn't GitHub's, and every push is judged by can(contents:write, ref) when made. GitHub's GET /branches and /tags are their own rows. The legacy route itself is 404.",
@@ -4590,7 +4589,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:719",
     check:
       "Legacy GET /api/repos/:name/log: contents:read; `ref` must be a full `refs/` name (422); limit <= 1000; integer params 400.",
-    system: "apps/repo/src/refs/refs-domain.ts:163",
+    system: "apps/repo/src/refs/refs-domain.ts:168",
     anchor: 'else await allows(access, "contents:read");',
     status: "different",
     how: "[G-rest-106] Main's legacy log is the ref log; its REST form is GET /repos/:owner/:repo/activity on Repo's GET /log: contents:read, limit 1 to 1000 with 400 for a non-integer, per_page at most 100 (422). A short `ref` is qualified to refs/heads/<name> as GitHub does rather than refused 422; it stays within the repository. The legacy route itself is 404.",
@@ -4924,7 +4923,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:312",
     check:
       "GET /repos/:o/:r/branches needs contents:read; per_page 1..100, clamped.",
-    system: "apps/repo/src/refs/refs-domain.ts:416",
+    system: "apps/repo/src/refs/refs-domain.ts:421",
     anchor: 'if (segment === "branches" && isPathEnd(rest)) {',
     status: "same",
     how: "[G-rest-134] api's GET branches (rest listBranchesOf) reaches the Repo's GET /refs/branches, which checks contents:read before it reads a branch; per_page above 100 is clamped to 100 by api (apps/api/src/rest/ci-ops.ts branchPageOf), page numbers kept as main's, with a Link next.",
@@ -4993,7 +4992,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/code/branches.ts:300",
     check: "GET archived-refs needs contents:read.",
-    system: "apps/repo/src/refs/refs-domain.ts:294",
+    system: "apps/repo/src/refs/refs-domain.ts:299",
     anchor: 'await can(access, "contents:write");',
     status: "different",
     how: "[G-rest-140] Stronger: contents:write, so a public repository's readers can't list what was force-pushed away. Checked at the Repo, not the router. refs.test.ts, tests/system/kept-removed.test.ts",
