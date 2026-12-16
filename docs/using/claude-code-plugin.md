@@ -36,7 +36,9 @@ or the [MCP server](../api/mcp.md), and opening it marks it read.
 
 What reaches an agent by default is what's addressed to it: mentions, assignments and review
 requests, comments on its own issues and pull requests, decisions that ask it, and its own
-[watches](notifications.md). It hears more by adding a watch.
+[watches](notifications.md). It hears more by adding a watch, and it can ask to be told once when
+one thing is done, such as its commit's builds
+([Wait for one thing](../api/overlaps.md#wait-for-one-thing-ours)).
 
 ## Install it
 
