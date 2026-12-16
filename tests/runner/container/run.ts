@@ -31,7 +31,7 @@ type State = {
   saves: number;
   disk: Record<string, number>;
   transcripts: Record<string, number>;
-  answers: { text?: string; command?: string; messages: number }[];
+  answers: { text?: string; command?: string; model: string; tools: string[]; messages: number }[];
   sent: { runner: string[]; claude: string[]; disk: string[] };
 };
 
@@ -179,6 +179,12 @@ try {
   await ends();
 
   s = state();
+  // What it was started on, through every wake and resume, whatever pays for it.
+  assert.deepEqual(
+    [...new Set(s.answers.filter((a) => a.tools.length > 0).map((a) => a.model))],
+    ["claude-opus-5-5 medium"],
+  );
+  step("the same model and effort throughout");
   console.log(JSON.stringify({ saves: s.saves, disk: s.disk, transcripts: s.transcripts, sent: s.sent }, null, 1));
 } finally {
   docker(["rm", "-f", NAME, GATEWAY], false);

@@ -23,6 +23,10 @@ pub struct Config {
     pub plugin_dir: Option<PathBuf>,
     /// `--permission-mode` for sessions, if any.
     pub permission_mode: Option<String>,
+    /// The model a session starts on and how hard it thinks, in the harness's own words. Unset, the
+    /// harness's default, which for Claude Code depends on how it's signed in.
+    pub model: Option<String>,
+    pub effort: Option<String>,
     /// Repeat the launch flags on `claude --resume <id> --bg`. Claude Code's docs (2026-12) say
     /// a resume by full ID after a stop carries them and not to repeat them; the first real run
     /// checks it (the wake check reports when they didn't come back).
@@ -86,6 +90,8 @@ impl Default for Config {
             claude: "claude".into(),
             plugin_dir: None,
             permission_mode: None,
+            model: None,
+            effort: None,
             resume_repeats_flags: false,
             setting_sources: Some("project,local".into()),
             strict_mcp: true,
@@ -147,6 +153,10 @@ impl Config {
             // Nobody is there to ask. What the agent may use is listed in its settings (runner.rs
             // `files`); anything else is refused, not asked for.
             permission_mode: Some("dontAsk".into()),
+            // Named, so that what pays for Claude never decides what runs: Claude Code 2.1.348 starts
+            // on Opus with a key and on Sonnet with a sign-in token.
+            model: Some("claude-opus-5-5".into()),
+            effort: Some("medium".into()),
             // The disk is the container's own, small, and gone when it sleeps.
             min_free_bytes: 256 << 20,
             tick_secs: secs("GITHOSTD_TICK_SECS", 5)?,

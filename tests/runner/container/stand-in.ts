@@ -13,6 +13,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 type Block = { type: string; text?: string; content?: unknown };
 type Message = { role: string; content: string | Block[] };
 type Body = {
+  output_config?: { effort?: string };
   system?: unknown;
   model: string;
   stream?: boolean;
@@ -49,7 +50,7 @@ function answer(body: Body): Answer {
   return { text: /^REMEMBER /m.test(said) ? "Noted." : "ok" };
 }
 
-const answers: (Answer & { messages: number; tools: string[]; said: string })[] = [];
+const answers: (Answer & { model: string; messages: number; tools: string[]; said: string })[] = [];
 let n = 0;
 
 async function handle(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
@@ -69,6 +70,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, path: string): 
   const a = answer(body);
   answers.push({
     ...a,
+    model: `${body.model} ${body.output_config?.effort ?? "none"}`,
     messages: body.messages.length,
     tools: (body.tools ?? []).map((t) => t.name),
     said: textOf(body.messages.filter((m) => m.role === "user").at(-1) ?? { role: "user", content: "" }).slice(0, 300),

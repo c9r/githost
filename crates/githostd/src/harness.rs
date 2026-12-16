@@ -87,32 +87,12 @@ impl Row {
 /// How long a session that isn't in a turn, but is read as still waiting on something, is left up.
 const WAITING_SECS: i64 = 30 * 60;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn row(status: Option<&str>, state: Option<&str>) -> Row {
-        serde_json::from_value(serde_json::json!({ "status": status, "state": state })).unwrap()
-    }
-
-    #[test]
-    fn sleeps_when_quiet_and_never_in_a_turn() {
-        assert!(row(Some("idle"), Some("done")).may_sleep(120, 120));
-        assert!(!row(Some("idle"), Some("done")).may_sleep(119, 120));
-        assert!(row(None, Some("done")).may_sleep(120, 120));
-        assert!(!row(Some("busy"), Some("working")).may_sleep(100_000, 120));
-        assert!(!row(Some("busy"), Some("done")).may_sleep(100_000, 120));
-        assert!(!row(None, Some("working")).may_sleep(100_000, 120));
-        // Out of a turn, but read as still working: left for a while, not for good.
-        assert!(!row(Some("idle"), Some("working")).may_sleep(WAITING_SECS - 1, 120));
-        assert!(row(Some("idle"), Some("working")).may_sleep(WAITING_SECS, 120));
-    }
-}
-
 pub struct Claude {
     pub program: String,
     pub plugin_dir: Option<PathBuf>,
     pub permission_mode: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
     pub resume_repeats_flags: bool,
     pub setting_sources: Option<String>,
     pub strict_mcp: bool,
@@ -206,6 +186,13 @@ impl Claude {
         ];
         if let Some(m) = &self.permission_mode {
             args.extend(["--permission-mode".into(), m.clone()]);
+        }
+        // Like the rest, kept by Claude Code and used again at each resume.
+        if let Some(m) = &self.model {
+            args.extend(["--model".into(), m.clone()]);
+        }
+        if let Some(e) = &self.effort {
+            args.extend(["--effort".into(), e.clone()]);
         }
         args.extend(self.config_flags(l));
         let (code, out, err) = run(
@@ -344,4 +331,26 @@ fn last_lines(a: &str, b: &str) -> String {
     let s = if a.trim().is_empty() { b } else { a };
     let lines: Vec<&str> = s.trim().lines().collect();
     lines[lines.len().saturating_sub(3)..].join(" / ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(status: Option<&str>, state: Option<&str>) -> Row {
+        serde_json::from_value(serde_json::json!({ "status": status, "state": state })).unwrap()
+    }
+
+    #[test]
+    fn sleeps_when_quiet_and_never_in_a_turn() {
+        assert!(row(Some("idle"), Some("done")).may_sleep(120, 120));
+        assert!(!row(Some("idle"), Some("done")).may_sleep(119, 120));
+        assert!(row(None, Some("done")).may_sleep(120, 120));
+        assert!(!row(Some("busy"), Some("working")).may_sleep(100_000, 120));
+        assert!(!row(Some("busy"), Some("done")).may_sleep(100_000, 120));
+        assert!(!row(None, Some("working")).may_sleep(100_000, 120));
+        // Out of a turn, but read as still working: left for a while, not for good.
+        assert!(!row(Some("idle"), Some("working")).may_sleep(WAITING_SECS - 1, 120));
+        assert!(row(Some("idle"), Some("working")).may_sleep(WAITING_SECS, 120));
+    }
 }
