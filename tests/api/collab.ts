@@ -834,7 +834,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         () =>
           ok<{ reason: string; subject: { title: string } }[]>(
             "GET",
-            "/api/v3/notifications?all=true",
+            "/api/v3/notifications?all=true&per_page=100",
             { auth: bearer(alice) },
           ),
         (l) =>
@@ -3401,10 +3401,21 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
       const x3 = await commit("three\n");
       await synced(x3, "walt's pull request has V's third push");
       eq(await headNow(), x2, "after, V's pushes don't");
-      const commits = await ok<{ sha: string }[]>("GET", `${P}/${n}/commits`, {
-        auth: bearer(olga),
-      });
-      expect(!commits.some((c) => c.sha === x3), "nor its commits");
+      // The list is either without x3 or refused outright, because the pull's author can no longer
+      // read its head (the system's choice); what it must never do is serve x3.
+      const commits = await call<{ sha: string }[]>(
+        "GET",
+        `${P}/${n}/commits`,
+        { auth: bearer(olga) },
+      );
+      expect(
+        commits.status === 422
+          ? commits.text.includes(
+              "the pull's author can't read the head repository",
+            )
+          : commits.status === 200 && !commits.json.some((c) => c.sha === x3),
+        `nor its commits: ${commits.status} ${commits.text.slice(0, 300)}`,
+      );
     },
   );
 

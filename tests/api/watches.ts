@@ -113,13 +113,17 @@ export async function run(t: Helpers) {
       eq(r.json.paths, ["AGENTS.md"], "paths");
       eq(r.json.ref, null, "ref: the default branch");
       // The repository's reads leave out last_rang_at; the inbox's list has it (docs/api/overlaps.md).
-      eq(
-        (await ok<WatchOut[]>("GET", "/api/v3/user/watches", as(wa))).find(
-          (w) => w.id === "rules",
-        )?.last_rang_at,
-        null,
-        "never rang",
+      // The Inbox's copy follows the write, so the list may not have it yet.
+      const listed = await poll(
+        async () =>
+          (await ok<WatchOut[]>("GET", "/api/v3/user/watches", as(wa))).find(
+            (w) => w.id === "rules",
+          ),
+        (w) => w !== undefined,
+        "the watch in /user/watches",
+        20_000,
       );
+      eq(listed?.last_rang_at, null, "never rang");
       const again = await call<WatchOut>("PUT", `${V}/watches/rules`, {
         ...as(wa),
         body: { paths: ["AGENTS.md"] },

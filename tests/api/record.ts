@@ -1393,17 +1393,17 @@ export async function run(t: Helpers) {
           [201, "issues/schema.yaml", ["todo", "doing", "review", "done"], 0],
           `added before the closed one, in a schema file written out: ${added.text}`,
         );
-        const again = await call("POST", columns, {
-          auth: bearer(sync),
-          body: { value: "review" },
-        });
-        eq(again.status, 422, `a column that's there: ${again.text}`);
         // Read-your-writes: the next board has it.
         eq(
           (await board()).json.states,
           ["todo", "doing", "review", "done"],
           "the board's states at once",
         );
+        const again = await call("POST", columns, {
+          auth: bearer(sync),
+          body: { value: "review" },
+        });
+        eq(again.status, 422, `a column that's there: ${again.text}`);
         const renamed = await call<Changed>(
           "PATCH",
           `${columns}/${encodeURIComponent("doing")}`,
@@ -1662,19 +1662,32 @@ export async function run(t: Helpers) {
           "52 comments",
         )
       ).json;
+      // `from` pages the timeline (a slice of at most 50 items, up to the last 20, which come with
+      // the issue); walking `next` reads every comment once, in order.
+      const seen: string[] = [];
+      let pages = 0;
+      for (let from: number | null = 0; from !== null && pages < 10; pages++) {
+        const pg = (await conv("issues/root-2.md", from)).json;
+        expect(pg.comments.length <= 50, `a page of ${pg.comments.length}`);
+        seen.push(...pg.comments.map((c) => c.file ?? ""));
+        from = pg.next;
+      }
       eq(
-        [p1.comments.length, p1.comments.at(-1)?.file, p1.next],
-        [50, "issues/root-2/2026-12-03-47.md", 50],
-        "a page of 50, and where the next starts",
-      );
-      const p2 = (await conv("issues/root-2.md", p1.next ?? 0)).json;
-      eq(
-        [p2.comments.map((c) => c.file), p2.next],
         [
-          ["issues/root-2/2026-12-03-48.md", "issues/root-2/2026-12-03-49.md"],
-          null,
+          seen.length,
+          seen[0],
+          seen.at(-1),
+          [...seen].sort().join() === seen.join(),
+          pages > 1,
         ],
-        "and the rest",
+        [
+          52,
+          "issues/root-2/2026-12-01-pat.md",
+          "issues/root-2/2026-12-03-49.md",
+          true,
+          true,
+        ],
+        "every comment once, in order, over more than one page",
       );
       // Two comments of one date come in the order they were added, not by name; an undated name
       // sits where its commit's time puts it.
@@ -2222,7 +2235,10 @@ export async function run(t: Helpers) {
       await git(plain, "push", "-q", remote(P, sync), "main");
       // The record reads a repository's first push before it has an issue folder to write to.
       await poll(
-        () => ok<Record_>("GET", `/api/repos/acceptance/${P}/record`),
+        () =>
+          ok<Record_>("GET", `/api/repos/acceptance/${P}/record`, {
+            auth: bearer(sync),
+          }),
         (v) => !v.pending && v.built_from !== null,
         "the plain repository's record",
       );
@@ -2280,7 +2296,9 @@ export async function run(t: Helpers) {
         () =>
           ok<{
             projects: { path: string; status_line: string | null }[];
-          }>("GET", `/api/repos/acceptance/${P}/projects?path=`),
+          }>("GET", `/api/repos/acceptance/${P}/projects?path=`, {
+            auth: bearer(sync),
+          }),
         (v) => v.projects.length === 1,
         "the new project on the root's page",
       );
@@ -2290,7 +2308,7 @@ export async function run(t: Helpers) {
         "the project, after the pass",
       );
       const board = await poll(
-        () => readBoard(`acceptance/${P}`),
+        () => readBoard(`acceptance/${P}`, undefined, bearer(sync)),
         (b) => b.json?.columns.some((c) => c.cards.length > 0) === true,
         "the issue on the board",
       );

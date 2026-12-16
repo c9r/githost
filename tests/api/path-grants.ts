@@ -251,7 +251,7 @@ export async function run(t: Helpers): Promise<void> {
       const wide = await call("POST", "/api/v3/user/agents", {
         auth: bearer(lw),
         body: {
-          login: `pgx-${t.R}`,
+          name: `pgx-${t.R}`,
           grant: {
             permissions: { contents: "write", metadata: "read" },
             repositories: [`acceptance/${R}`],
@@ -271,7 +271,7 @@ export async function run(t: Helpers): Promise<void> {
         {
           auth: bearer(lw),
           body: {
-            login: workerName,
+            name: workerName,
             grant: {
               permissions: { contents: "write", metadata: "read" },
               repositories: [`acceptance/${R}`],
@@ -293,7 +293,7 @@ export async function run(t: Helpers): Promise<void> {
           ),
         ),
         body: {
-          login: `pgsub-${t.R}`,
+          name: `pgsub-${t.R}`,
           grant: {
             permissions: { contents: "write", metadata: "read" },
             repositories: [`acceptance/${R}`],

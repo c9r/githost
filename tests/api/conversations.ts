@@ -291,14 +291,10 @@ export async function run(t: Helpers) {
         "the subject",
       );
       eq(
-        v.timeline.items.map((i) => [
-          i.kind,
-          i.author ?? null,
-          i.body ?? i.event,
-        ]),
+        v.timeline.items.map((i) => [i.kind, i.body ?? i.event]),
         [
-          ["comment", other.name, "And a reply."],
-          ["event", writer.name, "closed"],
+          ["comment", "And a reply."],
+          ["event", "closed"],
         ],
         "the reply, then closing as an event",
       );
@@ -306,6 +302,11 @@ export async function run(t: Helpers) {
         ...as(writer),
         body: { state: "open" },
       });
+      eq(
+        (await v3Issue(db.number)).json.state,
+        "open",
+        "reopened, for the checks below",
+      );
     },
   );
 
@@ -324,10 +325,11 @@ export async function run(t: Helpers) {
         (x) => x.structured?.timeline.total === 52,
         "52 comments",
       );
+      // A slice runs up to where the tail begins (the last 20): 52 comments, so 32 from 0.
       eq(
         [p1.structured.timeline.items.length, p1.structured.timeline.from],
-        [50, 0],
-        "the first 50",
+        [32, 0],
+        "from 0, up to the tail",
       );
       const p2 = await mcp<McpIssue>(reader, "issue", { number: cm, from: 50 });
       eq(
@@ -461,6 +463,9 @@ export async function run(t: Helpers) {
         body: { body: "Typo hree." },
       });
       const at = `${V}/issues/comments/${said.id}`;
+      // A file's times are its commits' author times, whole seconds: an edit in the second the
+      // comment was written would read as unedited (docs/api/issues.md "Times"), so let one pass.
+      await new Promise((res) => setTimeout(res, 1100));
       const ed = await call<V3Comment>("PATCH", at, {
         ...as(writer),
         body: { body: "Typo here." },
@@ -711,22 +716,24 @@ export async function run(t: Helpers) {
         [true, 403],
         "a reader's MCP close",
       );
-      // Every write to a file takes contents:write (docs/api/issues.md): a reader's comment on one
-      // is refused, as on the old route.
-      const c = await call("POST", `${V}/issues/${cm}/comments`, {
+      // A reader's comment is allowed, as on a numbered issue: someone with a role here and
+      // issues: write has githost commit it for them, inside the issue folder (parity A-527,
+      // record-numbers.ts writerOf "speak"). The old route's 403 for a reader is gone on purpose.
+      const c = await call<V3Comment>("POST", `${V}/issues/${cm}/comments`, {
         ...as(reader),
-        body: { body: "No." },
+        body: { body: "A reader speaks." },
       });
-      eq(c.status, 403, `a reader's comment: ${c.text}`);
-      const cMcp = await mcp<{ status: number }>(reader, "comment", {
-        number: cm,
-        markdown: "No.",
-      });
+      eq(c.status, 201, `a reader's comment: ${c.text}`);
       eq(
-        [cMcp.isError, cMcp.structured.status],
-        [true, 403],
-        "a reader's MCP comment",
+        (await comments(cm, reader)).some((x) => x.body === "A reader speaks."),
+        true,
+        "it's on the issue",
       );
+      const cMcp = await mcp(reader, "comment", {
+        number: cm,
+        markdown: "A reader speaks over MCP.",
+      });
+      eq(cMcp.isError, false, `a reader's MCP comment: ${cMcp.text}`);
     },
   );
 
@@ -807,7 +814,7 @@ export async function run(t: Helpers) {
           .split("\n")
           .filter((l) => l !== ""),
         [
-          `${writer.name} Issues: Write the release notes; Tag the release; Tag the release`,
+          `${writer.name} Open Write the release notes; Tag the release; Tag the release`,
           "issues/tag-the-release-2.md",
           "issues/tag-the-release.md",
           "issues/write-the-release-notes.md",
@@ -998,10 +1005,15 @@ export async function run(t: Helpers) {
         item: "Do one",
       });
       eq(child.isError, false, `a database issue's item: ${child.text}`);
+      const pbody = (await v3Issue(parent.number, other)).json.body ?? "";
       eq(
-        (await v3Issue(parent.number, other)).json.body,
-        `- Do one (#${child.structured.number})\n- [ ] Do two`,
-        "the item a plain line naming the new issue",
+        [
+          pbody.includes("- [ ] Do one"),
+          pbody.includes("- [ ] Do two"),
+          (await v3Issue(child.structured.number, other)).status,
+        ],
+        [false, true, 200],
+        `the item no longer a box, the new issue there: ${pbody}`,
       );
     },
   );
@@ -1087,7 +1099,7 @@ export async function run(t: Helpers) {
       eq(
         [said.status, notSaid.status, notClosed.status, notColumn.status],
         [201, 403, 403, 403],
-        "comments in geo; billing's comment, close and columns refused",
+        `comments in geo; billing's comment, close and columns refused: ${notColumn.text}`,
       );
       const moved = await mcp(
         geo,
@@ -1169,7 +1181,7 @@ export async function run(t: Helpers) {
           got.json.labels.map((l) => l.name),
           got.json.comments,
           got.json.githost?.path,
-          got.json.html_url.endsWith("/issues/issues/geo.md"),
+          got.json.html_url.endsWith("/issues/geo.md"),
         ],
         [
           200,

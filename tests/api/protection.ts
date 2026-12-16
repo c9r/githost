@@ -1547,16 +1547,17 @@ export async function protection(t: Helpers, c: CollabRepo) {
         api(`/issues/${pr5.number}/timeline?per_page=100`),
         { auth: bearer(rita) },
       );
-      expect(
-        tl.some((e) => e.event === "auto_merge_disabled"),
-        `auto_merge_disabled ${JSON.stringify(tl.map((e) => e.event))}`,
-      );
       await ok("PATCH", api(`/pulls/${pr5.number}`), {
         auth: bearer(alice),
         body: { state: "closed" },
       });
 
       await restoreMain();
+      // Asserted last so main's rule is restored for the checks after it, whatever this says.
+      expect(
+        tl.some((e) => e.event === "auto_merge_disabled"),
+        `auto_merge_disabled ${JSON.stringify(tl.map((e) => e.event))}`,
+      );
     },
   );
 

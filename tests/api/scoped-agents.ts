@@ -1,6 +1,6 @@
 // Scoped agents (program project/platform issues/scoped-agents.md; ARCHITECTURE.md "Agents"): an
 // agent a user or organization owns is `owner/name`. What its owner and the agent rely on:
-// - POST /user/agents {login: "rev"} makes `owner/rev`, a Bot with agent_owner; a name that is one
+// - POST /user/agents {name: "rev"} makes `owner/rev`, a Bot with agent_owner; a name that is one
 //   of GitHub's /users/{u}/… endpoints is refused;
 // - /users/owner%2Frev and /users/owner/rev both resolve, with gh, Octokit and plain HTTP, while
 //   /users/owner/repos is still the owner's repositories;
@@ -42,7 +42,7 @@ export async function run(t: Helpers): Promise<void> {
   const make = (login: string) =>
     call<Agent>("POST", "/api/v3/user/agents", {
       auth: bearer(owner),
-      body: { login },
+      body: { name: login },
     });
   const tokenOf = (login: string) =>
     ok<{ token: string }>(
@@ -228,12 +228,12 @@ export async function run(t: Helpers): Promise<void> {
       eq(team.status, 201, `team: ${team.text}`);
       const agent = await call<Agent>("POST", `/api/v3/orgs/${org}/agents`, {
         auth: bearer(owner),
-        body: { login: "devs" },
+        body: { name: "devs" },
       });
       eq(agent.status, 422, `an agent named as a team: ${agent.text}`);
       const ok2 = await call<Agent>("POST", `/api/v3/orgs/${org}/agents`, {
         auth: bearer(owner),
-        body: { login: "ops" },
+        body: { name: "ops" },
       });
       eq([ok2.status, ok2.json.login], [201, `${org}/ops`], ok2.text);
       const team2 = await call("POST", `/api/v3/orgs/${org}/teams`, {

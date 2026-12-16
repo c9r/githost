@@ -2520,8 +2520,6 @@ async function main() {
     // chained ones); a scratch aid for iterating, unset in a real run.
     const only = (process.env["COLLAB_ONLY"] ?? "").split(",").filter(Boolean);
     const on = (k: string) => only.length === 0 || only.includes(k);
-    if (process.env["COLLAB_PROBE"])
-      await (await import(process.env["COLLAB_PROBE"])).run(t);
     const collabRepo = !on("collab")
       ? undefined
       : await collab(t).catch((e) => {

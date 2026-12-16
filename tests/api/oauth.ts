@@ -833,7 +833,6 @@ export async function run(t: Helpers): Promise<void> {
       expect(live !== undefined, "a live pair");
       const as = `Bearer ${live.access_token}`;
       const repo = `acceptance/surface-${owner.name}`;
-      const R = `/api/repos/${repo}`;
       const rpc = (
         method: string,
         params: Record<string, unknown>,
@@ -1202,8 +1201,7 @@ export async function run(t: Helpers): Promise<void> {
       });
       expect(asked.result?.isError !== true, "ask decisions/for-you.md");
       await until(
-        () =>
-          decisionAt(repo, "decisions/for-you.md"),
+        () => decisionAt(repo, "decisions/for-you.md"),
         (r) => r.status === 200,
         "the record holds decisions/for-you.md",
       );
@@ -1292,8 +1290,7 @@ export async function run(t: Helpers): Promise<void> {
       );
       // Its record page has the new file: the For you row reads that, whether or not the feed has.
       await until(
-        () =>
-          decisionAt(repo, opts),
+        () => decisionAt(repo, opts),
         (r) => JSON.stringify(r.json.options) === '["x","y"]',
         `the record has ${opts}'s new options`,
       );
@@ -1358,8 +1355,7 @@ export async function run(t: Helpers): Promise<void> {
         `seed the project: ${seeded.result?.content[0]?.text}`,
       );
       await until(
-        () =>
-          boardAt(repo, "projects/alpha"),
+        () => boardAt(repo, "projects/alpha"),
         (r) => r.status === 200 && r.json.columns !== undefined,
         "the project's board",
       );
@@ -1800,8 +1796,7 @@ export async function run(t: Helpers): Promise<void> {
           });
           expect(asked.result?.isError !== true, `ask ${item}`);
           await until(
-            () =>
-              decisionAt(repo, item),
+            () => decisionAt(repo, item),
             (r) => r.status === 200,
             `the record holds ${item}`,
           );
@@ -1840,8 +1835,7 @@ export async function run(t: Helpers): Promise<void> {
                 ).slice(0, 400),
               });
             const decided = await until(
-              () =>
-                decisionAt(repo, item),
+              () => decisionAt(repo, item),
               (r) => r.json.decided === "hold",
               `${name}: the tap decided ${item}`,
             ).catch(async (e: unknown) => {
@@ -1949,8 +1943,7 @@ export async function run(t: Helpers): Promise<void> {
             });
             expect(fyAsked.result?.isError !== true, `ask ${fyItem}`);
             await until(
-              () =>
-                decisionAt(repo, fyItem),
+              () => decisionAt(repo, fyItem),
               (r) => r.status === 200,
               `the record holds ${fyItem}`,
             );
@@ -1960,8 +1953,7 @@ export async function run(t: Helpers): Promise<void> {
             await frame(name, page, context, "for-you");
             await press(name, page, row.getByRole("button", { name: "later" }));
             await until(
-              () =>
-                decisionAt(repo, fyItem),
+              () => decisionAt(repo, fyItem),
               (r) => r.json.decided === "later",
               `${name}: the For you row decided ${fyItem}`,
             );

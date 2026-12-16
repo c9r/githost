@@ -672,7 +672,11 @@ export async function run(t: Helpers) {
       Date.now() - t0 < 10_000;
       await new Promise((r) => setTimeout(r, 200))
     ) {
-      log = await ok<HookDelivery[]>("GET", `${V}/hooks/${hk.id}/deliveries`, as(adm));
+      log = await ok<HookDelivery[]>(
+        "GET",
+        `${V}/hooks/${hk.id}/deliveries`,
+        as(adm),
+      );
       if (log.some((x) => x.event === "release" && x.action === "deleted"))
         break;
     }

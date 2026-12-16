@@ -846,8 +846,7 @@ export async function run(t: Helpers): Promise<void> {
       const done = must(
         (
           await poll(
-            () =>
-              decisionOf(rd, "decisions/ship.md"),
+            () => decisionOf(rd, "decisions/ship.md"),
             (r) => r.json?.decided === "monday: after review",
             "decided",
           )
@@ -930,8 +929,7 @@ export async function run(t: Helpers): Promise<void> {
       });
       expect(pick.isError !== true, `ask pick: ${pick.content[0]?.text}`);
       await poll(
-        () =>
-          decisionOf(w, "decisions/pick.md"),
+        () => decisionOf(w, "decisions/pick.md"),
         (r) => r.status === 200,
         "the record holds pick",
       );
@@ -942,8 +940,7 @@ export async function run(t: Helpers): Promise<void> {
       });
       expect(told.isError !== true, `reported pick: ${told.content[0]?.text}`);
       await poll(
-        () =>
-          decisionOf(w, "decisions/pick.md"),
+        () => decisionOf(w, "decisions/pick.md"),
         (r) => r.json?.decided === "b",
         "pick reported",
       );
@@ -967,8 +964,7 @@ export async function run(t: Helpers): Promise<void> {
       const mine = must(
         (
           await poll(
-            () =>
-              decisionOf(w, "decisions/pick.md"),
+            () => decisionOf(w, "decisions/pick.md"),
             (r) => r.json?.decided === "a",
             "decided by the caller",
           )
