@@ -348,6 +348,7 @@ function recordDispatch(
   context: Pick<Repo.Context, "sql">,
   repoId: number,
   event: Events.Def & { readonly seq: number },
+  standing: Events.Standing,
   now: number,
 ): void {
   // What a job's own token does starts no run, as on GitHub: a workflow can't set itself off.
@@ -363,6 +364,7 @@ function recordDispatch(
       body,
       actorId: event.actor.accountId,
       actorOwnerId: event.actor.ownerId,
+      standing: body.pr?.fork === true ? "stranger" : standing,
     },
     now,
     now,
@@ -410,6 +412,7 @@ function groupBuilt(
         body,
         actorId: by.accountId,
         actorOwnerId: by.ownerId,
+        standing: "writer",
       },
       now,
       now,
@@ -862,7 +865,7 @@ async function placehold(
 /** A queued run, no jobs yet, of the dispatch's workflow: undefined for one made for no one. */
 function insertQueued(
   context: Repo.Context,
-  d: Pick<Dispatch.Def, "body" | "actorId" | "actorOwnerId">,
+  d: Pick<Dispatch.Def, "body" | "actorId" | "actorOwnerId" | "standing">,
   workflow: { readonly path: string; readonly name: string | null },
   now: number,
 ): Ci.RunVal | undefined {
@@ -889,6 +892,7 @@ function insertQueued(
       triggeringActor: actor,
       status: "queued",
       pulls: d.body.pr === undefined ? [] : [d.body.pr.number],
+      standing: d.standing,
     },
     now,
   );
@@ -1267,6 +1271,7 @@ function registerInTransaction(
         triggeringActor: actor,
         status: "queued",
         pulls: d.body.pr === undefined ? [] : [d.body.pr.number],
+        standing: d.standing,
       },
       now,
     );
