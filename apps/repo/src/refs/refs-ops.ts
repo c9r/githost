@@ -417,6 +417,16 @@ async function restoreKept(
         ? null
         : { accountId: subject.accountId, ownerId: subject.ownerId };
     const reason = answer.bypass !== null ? "bypass" : "restore";
+    const write: Refs.Write = {
+      by,
+      kind: subject.kind === "agent" ? "agent" : "user",
+      reason,
+      session,
+      chain: subject.chain,
+      countsAs: answer.countsAs,
+      login: subject.login,
+      accepted: true,
+    };
     const [result] = applyRefs(
       access,
       [
@@ -428,16 +438,7 @@ async function restoreKept(
           forced: true,
         },
       ],
-      {
-        by,
-        kind: subject.kind === "agent" ? "agent" : "user",
-        reason,
-        session,
-        chain: subject.chain,
-        countsAs: answer.countsAs,
-        login: subject.login,
-        accepted: true,
-      },
+      write,
       now,
       true,
     );
@@ -447,7 +448,18 @@ async function restoreKept(
         type: "conflict",
         message: `${target} moved while restoring`,
       });
-    PushHooksWrite.commitWrite(access, hooks, true, now);
+    PushHooksWrite.commitWrite(
+      access,
+      hooks,
+      {
+        act: write.act,
+        ref: target,
+        old: now2,
+        new: kept.oid,
+        pull: null,
+      },
+      now,
+    );
     RecordEvent.event(
       context,
       {
@@ -610,18 +622,19 @@ async function deleteRef(
         ? null
         : { accountId: subject.accountId, ownerId: subject.ownerId };
     const reason = answer.bypass !== null ? "bypass" : "push";
+    const write: Refs.Write = {
+      by,
+      kind: subject.kind === "agent" ? "agent" : "user",
+      reason,
+      session,
+      chain: subject.chain,
+      countsAs: answer.countsAs,
+      login: subject.login,
+    };
     const [result] = applyRefs(
       access,
       [{ name: ref, old: current.oid, new: ZERO_OID, forced: false }],
-      {
-        by,
-        kind: subject.kind === "agent" ? "agent" : "user",
-        reason,
-        session,
-        chain: subject.chain,
-        countsAs: answer.countsAs,
-        login: subject.login,
-      },
+      write,
       now,
       true,
     );
@@ -631,7 +644,18 @@ async function deleteRef(
         type: "conflict",
         message: `${ref} moved while deleting`,
       });
-    PushHooksWrite.commitWrite(access, hooks, true, now);
+    PushHooksWrite.commitWrite(
+      access,
+      hooks,
+      {
+        act: write.act,
+        ref,
+        old: current.oid,
+        new: ZERO_OID,
+        pull: null,
+      },
+      now,
+    );
     RecordEvent.event(
       context,
       {

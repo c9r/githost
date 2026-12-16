@@ -38,7 +38,7 @@ import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import * as Protection from "../protection/protection.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
-import type { PathScope } from "../repo/path-gate.ts";
+import { engineScopes, type PathScope } from "../repo/path-gate.ts";
 import { mostSpecific, normalizePattern } from "../repo/patterns.ts";
 import { can, subjectOf } from "../repo/can.ts";
 import { mintPacksGrant } from "../repo/mint.ts";
@@ -335,9 +335,7 @@ function importChecks(
             )
             .map((r): [string, string] => [r.name, r.oid]),
     head: headOid === undefined ? null : { ref: headRef, oid: headOid },
-    pathGrant: paths.limited
-      ? { s: paths.scopes.map((s) => [...s.paths]) }
-      : null,
+    pathGrant: engineScopes(paths.scopes),
   };
 }
 

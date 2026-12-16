@@ -5,6 +5,8 @@
 //   PATCH /api/v3/users/:agent/sessions/:id             {goal, message?} or {role, program?}
 //   POST  /api/v3/users/:agent/sessions/:id/renew       a fresh session in its place {goal?, message?, role?, program?}
 //   POST  /api/v3/users/:agent/sessions/:id/stop        202, stopping
+//   POST  /api/v3/users/:agent/stop                     202, the agent stopped, session or not
+//   DELETE /api/v3/users/:agent/stop                    204, its stop lifted
 //   POST  /api/v3/users/:agent/sessions/:id/wake        202
 //   GET   /api/v3/users/:agent/sessions/:id/transcript  ?offset=N[&limit=B]: a page of its transcript
 //   POST  /api/v3/users/:agent/sessions/:id/usage       {turns}: the agent's own report
@@ -135,10 +137,11 @@ async function namesOf(
       : (named.agents.get(id)?.login ?? named.accounts.get(id)?.login ?? null);
 }
 
+/** Tokens by what they cost: read and written to the cache at input's price and up, read from it, and written out. */
 const tokensOut = (t: Session.ModelTokens) => ({
   model: t.model,
-  requests: t.requests,
-  input_tokens: t.input,
+  uncached_input_tokens: t.uncached,
+  cached_input_tokens: t.cached,
   output_tokens: t.output,
 });
 
@@ -486,6 +489,33 @@ async function stop(
   return json({ id, state: "stopping" }, 202);
 }
 
+/**
+ * Stop the agent, with a session or without one, or lift its stop. auth decides who may.
+ *
+ * @route POST /api/v3/users/:agent/stop
+ * @route DELETE /api/v3/users/:agent/stop
+ */
+async function stopRoute(call: RestCall, login: string): Promise<Response> {
+  const m = call.request.method;
+  if (m !== "POST" && m !== "DELETE") throw notAllowed();
+  const r = await resolve(call, login, true);
+  if (m === "DELETE") {
+    await SessionClient.liftStop(access(call, r), ref(r));
+    return new Response(null, { status: 204 });
+  }
+  const { stopped, session } = await SessionClient.stopAgent(
+    access(call, r),
+    ref(r),
+  );
+  return json(
+    {
+      stopped: { reason: "stopped", by: stopped.by, at: iso(stopped.at) },
+      session,
+    },
+    202,
+  );
+}
+
 async function wake(
   call: RestCall,
   login: string,
@@ -567,7 +597,7 @@ function turnOf(v: unknown): Session.Turn {
     turn,
     state,
     at: when,
-    usage: usage.map((u: unknown): Session.ModelTokens => {
+    usage: usage.map((u: unknown): Session.TurnTokens => {
       if (typeof u !== "object" || u === null || Array.isArray(u))
         throw fail(422, "each usage is an object");
       const model: unknown = Reflect.get(u, "model");
@@ -736,6 +766,31 @@ async function budgetRoute(call: RestCall, agent: string): Promise<Response> {
   throw notAllowed();
 }
 
+/**
+ * What the agent used and spent by day, newest first: auth's GET /usage/days (1), which decides who
+ * may read.
+ *
+ * @route GET /api/v3/users/:agent/usage
+ */
+async function usageRoute(call: RestCall, agent: string): Promise<Response> {
+  if (call.request.method !== "GET") throw notAllowed();
+  const text = call.url.searchParams.get("days");
+  const days = text === null ? null : Number(text);
+  if (days !== null && (!Number.isSafeInteger(days) || days < 1))
+    throw fail(422, "days is how many days back to read, 1 to 92");
+  const r = await resolve(call, agent, false);
+  const use = await SessionClient.getUsageDays(access(call, r), ref(r), {
+    days,
+  });
+  return json({
+    days: use.days.map((d) => ({
+      day: d.day,
+      spent_usd: usd(d.microUsd),
+      models: d.models.map(tokensOut),
+    })),
+  });
+}
+
 const notAllowed = (): HttpError =>
   new HttpError({ status: 405, type: "method", message: "Method Not Allowed" });
 
@@ -787,4 +842,11 @@ async function ownUsage(call: RestCall, id: string): Promise<Response> {
   return await usage(call, undefined, sessionIdOf(id));
 }
 
-export { budgetOut, budgetRoute, ownUsage, sessionsRoute };
+export {
+  budgetOut,
+  budgetRoute,
+  ownUsage,
+  sessionsRoute,
+  stopRoute,
+  usageRoute,
+};

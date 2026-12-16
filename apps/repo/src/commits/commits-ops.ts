@@ -509,7 +509,12 @@ async function commitFiles(
         JobsOps.noteInsert(sql, at);
         PacksActor.enqueueSettle(context, taken, out.pack_bytes);
         if (judged !== null)
-          PushHooksWrite.commitWrite(access, judged.verdict, true, at);
+          PushHooksWrite.commitWrite(
+            access,
+            judged.verdict,
+            { write, ref, old: tip ?? ZERO_OID, new: out.commit },
+            at,
+          );
         // As a push records it (git-receive): the one recorder, which feeds the payer's Tenant (the
         // push feed) and notify, not only the repository's own log. RefsOps.apply set pushed_at.
         RecordEvent.event(
