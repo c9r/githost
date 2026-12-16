@@ -1,10 +1,10 @@
-// A clone's covers (migrations/packs/0010 and 0012; packs/cover-ops.ts): their rows and heads. The packs
+// A clone's covers (migrations/packs/0010 and 0013; packs/cover-ops.ts): their rows and heads. The packs
 // aspect's own tables; cover-ops is their only writer.
 import type { SqlStorage } from "@cloudflare/workers-types";
 
 type CoverState = "running" | "reported" | "ready" | "failed" | "dropped";
 
-/** A base, what one ref reached, or a rest beyond a base (or of everything, with none): 0012. */
+/** A base, what one ref reached, or a rest beyond a base (or of everything, with none): 0013. */
 type CoverKind = "base" | "rest";
 
 /** A cover, as its row has it. */
