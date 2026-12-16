@@ -16,6 +16,7 @@
 
 use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io::{Read, Write};
@@ -36,6 +37,43 @@ pub trait Store: Send + Sync {
     fn get(&self, name: &str) -> Res<Option<Vec<u8>>>;
     fn put(&self, name: &str, bytes: &[u8]) -> Res<()>;
     fn delete(&self, name: &str) -> Res<()>;
+    /// `get`, with the version the store holds it at, where it says.
+    fn get_tagged(&self, name: &str) -> Res<Option<(Vec<u8>, Option<String>)>> {
+        Ok(self.get(name)?.map(|b| (b, None)))
+    }
+    /// `put`, only while the object is still as `expect` says: what a manifest is written with.
+    fn put_if(&self, name: &str, bytes: &[u8], _expect: &Expect) -> Res<Put> {
+        self.put(name, bytes).map(|()| Put::Stored(None))
+    }
+}
+
+/// What a conditional write expects to find.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Expect {
+    /// Nothing known: write whatever is there.
+    Any,
+    /// Nothing there yet.
+    Absent,
+    /// The version last read or written here.
+    At(String),
+}
+
+/// How a conditional write went.
+#[derive(Debug, PartialEq)]
+pub enum Put {
+    /// Written, at this version where the store says.
+    Stored(Option<String>),
+    /// Someone else wrote it since: not written.
+    Lost,
+}
+
+/// The header an object's SHA-256 travels in, hex: with a write, which R2 refuses if the bytes it gets
+/// aren't these, and with a read of an object written so, which is checked here. Bytes damaged on
+/// the way in or out are never kept, nor put back.
+const SHA256: &str = "x-githost-sha256";
+
+fn sha256(b: &[u8]) -> String {
+    crate::util::hex(&Sha256::digest(b))
 }
 
 /// `<url>/<name>` over HTTP: what githost serves a container at gateway.internal/disk.
@@ -74,6 +112,10 @@ impl Http {
 
 impl Store for Http {
     fn get(&self, name: &str) -> Res<Option<Vec<u8>>> {
+        Ok(self.get_tagged(name)?.map(|(b, _)| b))
+    }
+
+    fn get_tagged(&self, name: &str) -> Res<Option<(Vec<u8>, Option<String>)>> {
         self.tries(&format!("reading {name}"), || {
             let mut r = self
                 .http
@@ -84,11 +126,15 @@ impl Store for Http {
             match r.status().as_u16() {
                 404 => Ok(None),
                 200 => {
-                    let said = r
-                        .headers()
-                        .get("content-length")
-                        .and_then(|v| v.to_str().ok())
-                        .and_then(|v| v.parse::<usize>().ok());
+                    let header = |k: &str| {
+                        r.headers()
+                            .get(k)
+                            .and_then(|v| v.to_str().ok())
+                            .map(str::to_string)
+                    };
+                    let said = header("content-length").and_then(|v| v.parse::<usize>().ok());
+                    let hashed = header(SHA256);
+                    let tag = header("etag");
                     let mut b = Vec::new();
                     r.body_mut()
                         .as_reader()
@@ -96,9 +142,10 @@ impl Store for Http {
                         .map_err(|e| e.to_string())?;
                     // A body cut short can end without an error: read it again rather than
                     // hand on part of a pack.
-                    match said {
-                        Some(n) if n != b.len() => Err(format!("{} of {n} bytes", b.len())),
-                        _ => Ok(Some(b)),
+                    match (said, hashed) {
+                        (Some(n), _) if n != b.len() => Err(format!("{} of {n} bytes", b.len())),
+                        (_, Some(h)) if h != sha256(&b) => Err("damaged on the way".into()),
+                        _ => Ok(Some((b, tag))),
                     }
                 }
                 s => Err(format!("answered {s}")),
@@ -107,15 +154,31 @@ impl Store for Http {
     }
 
     fn put(&self, name: &str, bytes: &[u8]) -> Res<()> {
+        self.put_if(name, bytes, &Expect::Any).map(|_| ())
+    }
+
+    fn put_if(&self, name: &str, bytes: &[u8], expect: &Expect) -> Res<Put> {
+        let hash = sha256(bytes);
         self.tries(&format!("writing {name}"), || {
-            let r = self
+            let mut q = self
                 .http
                 .put(format!("{}/{name}", self.url))
                 .header("Authorization", format!("Bearer {}", self.token))
-                .send(bytes)
-                .map_err(|e| e.to_string())?;
+                .header(SHA256, &hash);
+            match expect {
+                Expect::Any => {}
+                Expect::Absent => q = q.header("If-None-Match", "*"),
+                Expect::At(tag) => q = q.header("If-Match", tag),
+            }
+            let r = q.send(bytes).map_err(|e| e.to_string())?;
             match r.status().as_u16() {
-                200..=299 => Ok(()),
+                200..=299 => Ok(Put::Stored(
+                    r.headers()
+                        .get("etag")
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_string),
+                )),
+                412 => Ok(Put::Lost),
                 s => Err(format!("answered {s}")),
             }
         })
@@ -187,6 +250,10 @@ pub struct Memory {
     skip: Vec<PathBuf>,
     store: Box<dyn Store>,
     last: Manifest,
+    /// The saved manifest's version as this githostd last read or wrote it. Its next manifest is
+    /// written only over that one, so two githostds saving one agent (an old container still
+    /// draining as a new one wakes) can't both win, and the one that loses deletes nothing.
+    tag: Expect,
 }
 
 fn ctime(m: &fs::Metadata) -> i64 {
@@ -217,14 +284,14 @@ const READS: usize = 3;
 
 /// `name` from the store, decompressed; read again while what comes back doesn't decompress. None:
 /// there's no such object.
-fn read_unpacked(store: &dyn Store, name: &str) -> Res<Option<Vec<u8>>> {
+fn read_unpacked(store: &dyn Store, name: &str) -> Res<Option<(Vec<u8>, Option<String>)>> {
     let mut last = String::new();
     for _ in 0..READS {
-        let Some(raw) = store.get(name)? else {
+        let Some((raw, tag)) = store.get_tagged(name)? else {
             return Ok(None);
         };
         match decompress(&raw) {
-            Ok(b) => return Ok(Some(b)),
+            Ok(b) => return Ok(Some((b, tag))),
             Err(e) => last = e,
         }
     }
@@ -337,14 +404,17 @@ impl Memory {
             skip,
             store,
             last: Manifest::default(),
+            tag: Expect::Any,
         }
     }
 
     /// Put the saved memory back. False: there is none, so the agent is new here.
     pub fn restore(&mut self) -> Res<bool> {
-        let Some(raw) = read_unpacked(self.store.as_ref(), MANIFEST)? else {
+        let Some((raw, tag)) = read_unpacked(self.store.as_ref(), MANIFEST)? else {
+            self.tag = Expect::Absent;
             return Ok(false);
         };
+        self.tag = tag.map_or(Expect::Any, Expect::At);
         let mut m: Manifest = serde_json::from_slice(&raw)
             .map_err(|e| format!("the saved memory's manifest: {e}"))?;
         if m.version != VERSION {
@@ -389,7 +459,7 @@ impl Memory {
             }
         }
         for (pack, files) in wants {
-            let bytes = read_unpacked(self.store.as_ref(), pack)?
+            let (bytes, _) = read_unpacked(self.store.as_ref(), pack)?
                 .ok_or_else(|| format!("the saved memory's {pack} is missing"))?;
             for (p, off, part) in files {
                 let b = bytes
@@ -576,7 +646,21 @@ impl Memory {
             }
         }
         let z = compress(&serde_json::to_vec(&next).map_err(|e| e.to_string())?)?;
-        self.store.put(MANIFEST, &z)?;
+        self.tag = match self.store.put_if(MANIFEST, &z, &self.tag)? {
+            Put::Stored(tag) => tag.map_or(Expect::Any, Expect::At),
+            // A write that landed but whose answer was lost looks the same on its retry: it's ours
+            // when what's there is what we wrote.
+            Put::Lost => match self.store.get_tagged(MANIFEST)? {
+                Some((there, tag)) if there == z => tag.map_or(Expect::Any, Expect::At),
+                _ => {
+                    return Err(
+                        "another githostd saved this agent's memory since this one read it: \
+                         not saved, and nothing deleted"
+                            .into(),
+                    );
+                }
+            },
+        };
         saved.sent += z.len();
         // The new manifest stands: what only the old one used can go. One left behind is only
         // storage.
@@ -602,6 +686,10 @@ mod tests {
         dies: Arc<Mutex<bool>>,
         /// Reads still to come back cut short: a body that ends early without an error.
         short: Arc<Mutex<usize>>,
+        /// Each object's version, as R2's etag: bumped at each write.
+        versions: Arc<Mutex<BTreeMap<String, u64>>>,
+        /// The next conditional write lands, but its answer is lost: its retry is refused.
+        answer_lost: Arc<Mutex<bool>>,
     }
 
     impl Store for Fake {
@@ -628,7 +716,31 @@ mod tests {
         }
         fn delete(&self, name: &str) -> Res<()> {
             self.objects.lock().unwrap().remove(name);
+            self.versions.lock().unwrap().remove(name);
             Ok(())
+        }
+        fn get_tagged(&self, name: &str) -> Res<Option<(Vec<u8>, Option<String>)>> {
+            let tag = self.versions.lock().unwrap().get(name).map(u64::to_string);
+            Ok(self.get(name)?.map(|b| (b, tag)))
+        }
+        fn put_if(&self, name: &str, bytes: &[u8], expect: &Expect) -> Res<Put> {
+            let now = self.versions.lock().unwrap().get(name).copied();
+            let holds = match expect {
+                Expect::Any => true,
+                Expect::Absent => now.is_none(),
+                Expect::At(t) => now.map(|v| v.to_string()).as_ref() == Some(t),
+            };
+            if !holds {
+                return Ok(Put::Lost);
+            }
+            self.put(name, bytes)?;
+            let mut versions = self.versions.lock().unwrap();
+            let v = versions.entry(name.into()).or_insert(0);
+            *v += 1;
+            if std::mem::take(&mut *self.answer_lost.lock().unwrap()) {
+                return Ok(Put::Lost);
+            }
+            Ok(Put::Stored(Some(v.to_string())))
         }
     }
 
@@ -643,6 +755,50 @@ mod tests {
 
     fn mem(root: &Path, store: &Fake) -> Memory {
         Memory::new(root, vec![root.join("cache")], Box::new(store.clone()))
+    }
+
+    #[test]
+    fn of_two_githostds_saving_one_agent_the_later_loses_and_deletes_nothing() {
+        let (a, b, c, store) = (dir("a"), dir("b"), dir("c"), Fake::default());
+        fs::write(a.join("notes"), b"one").unwrap();
+        let mut old = mem(&a, &store);
+        assert!(!old.restore().unwrap());
+        old.save().unwrap();
+        // A new container wakes from that save while the old one still drains.
+        let mut new = mem(&b, &store);
+        assert!(new.restore().unwrap());
+        fs::write(b.join("notes"), b"two, from the new container").unwrap();
+        new.save().unwrap();
+        fs::write(a.join("notes"), b"three, from the old one").unwrap();
+        let e = old.save().unwrap_err();
+        assert!(e.contains("another githostd"), "{e}");
+        // The new container's save stands, whole: the old one deleted none of its packs.
+        assert!(mem(&c, &store).restore().unwrap());
+        assert_eq!(
+            fs::read(c.join("notes")).unwrap(),
+            b"two, from the new container"
+        );
+        // And the new one goes on saving over its own.
+        fs::write(b.join("notes"), b"four").unwrap();
+        new.save().unwrap();
+    }
+
+    #[test]
+    fn a_save_whose_answer_was_lost_finds_its_own_manifest_and_goes_on() {
+        let (a, b, store) = (dir("a"), dir("b"), Fake::default());
+        fs::write(a.join("notes"), b"one").unwrap();
+        let mut m = mem(&a, &store);
+        assert!(!m.restore().unwrap());
+        m.save().unwrap();
+        // The write lands, and the answer to it is lost: its retry is refused as someone else's.
+        *store.answer_lost.lock().unwrap() = true;
+        fs::write(a.join("notes"), b"two").unwrap();
+        m.save().unwrap();
+        // It knew the manifest for its own, so the next save writes over it.
+        fs::write(a.join("notes"), b"three").unwrap();
+        m.save().unwrap();
+        assert!(mem(&b, &store).restore().unwrap());
+        assert_eq!(fs::read(b.join("notes")).unwrap(), b"three");
     }
 
     #[test]
