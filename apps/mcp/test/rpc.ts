@@ -19,6 +19,8 @@ interface RpcOptions {
   readonly sessionId?: string | undefined;
   readonly httpMethod?: string | undefined;
   readonly ip?: string | undefined;
+  /** Where it's sent: ORIGIN unless given (mcp.<host>, say). */
+  readonly origin?: string | undefined;
 }
 
 interface RpcAnswer {
@@ -71,7 +73,7 @@ async function rpc(world: FakeWorld, o: RpcOptions): Promise<RpcAnswer> {
   };
   const httpMethod = o.httpMethod ?? "POST";
   const response = await handleMcpRequest(
-    new Request(ORIGIN + "/mcp", {
+    new Request((o.origin ?? ORIGIN) + "/mcp", {
       method: httpMethod,
       headers,
       ...(httpMethod === "POST"

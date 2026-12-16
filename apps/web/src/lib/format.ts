@@ -195,7 +195,7 @@ export const loginParam = (s: string | undefined): string => {
  * [...name].astro). A user's login here answers 301 to profilePath.
  */
 export const agentPath = (login: string) => `/agents/${repoSeg(login)}`;
-/** An agent's Sessions tab, with an optional form or confirmation (`start`, `goal`, `confirm=stop`). Target: `/agents/<name>?tab=sessions…`. */
+/** An agent's Sessions tab, with an optional form or confirmation (`start`, `goal`, `confirm=renew`). Target: `/agents/<name>?tab=sessions…`. */
 export const sessionsPath = (login: string, q: Record<string, string> = {}) =>
   `${agentPath(login)}?${new URLSearchParams({ tab: "sessions", ...q })}`;
 /** One session's page: its facts and its transcript. Target: `/agents/<name>/sessions/<id>`. */
@@ -273,6 +273,9 @@ export const reposPath = () => "/repos";
 /** Pull requests across the repositories you can read. */
 export const pullsPath = (state?: string) =>
   `/pulls${state !== undefined && state !== "" ? `?state=${seg(state)}` : ""}`;
+/** A decision's option as its file names it ("2-km"), as a sentence says it: "2 km". Words are left alone. */
+export const optionShown = (o: string): string =>
+  /\s/.test(o) ? o : o.replace(/-/g, " ");
 /** Agents and people who share a repository with you. */
 export const agentsPath = () => "/agents";
 /** The live activity feed. */

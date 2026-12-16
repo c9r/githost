@@ -68,13 +68,27 @@ interface AccountPlanEvent extends StreamEventBase {
   readonly limits: Usage.Limits;
 }
 
-/** An agent's credentials revoked. Applied as a no-op for now, never refused. */
+/**
+ * The most repositories the account may own on this instance, whatever its plan
+ * (docs/using/limits.md): the default, or what a site administrator raised it to. Account sends it
+ * when a raise changes it; a Tenant that never had one holds UsageOps.MAX_REPOSITORIES.
+ */
+interface AccountCapsEvent extends StreamEventBase {
+  readonly type: "account/caps";
+  readonly accountId: number;
+  readonly repositories: number;
+}
+
+/** An agent's credentials revoked. Applied as a no-op (a restore gives back what it held), never refused. */
 interface AccountRevokedEvent extends StreamEventBase {
   readonly type: "account/revoked";
   readonly accountId: number;
 }
 
-/** An agent retired (retire's hand-back follows): no list names it as its maker's. Never refused. */
+/**
+ * An agent retired (retire's hand-back follows). Its home's members, teams and lists of agents at work
+ * lose it, and no list names it as its maker's; never refused.
+ */
 interface AccountRetiredEvent extends StreamEventBase {
   readonly type: "account/retired";
   readonly accountId: number;
@@ -122,6 +136,7 @@ type AccountEvent =
   | AccountProfileEvent
   | AccountDeletedEvent
   | AccountPlanEvent
+  | AccountCapsEvent
   | AccountRevokedEvent
   | AccountRetiredEvent
   | AccountGrantEvent;

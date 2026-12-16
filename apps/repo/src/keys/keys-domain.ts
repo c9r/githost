@@ -147,6 +147,14 @@ class KeysDomain extends DurableObject<Env> {
       }
       case "GET /keys/:number(\\d+)":
         return json(KeysOps.view(access, ref));
+      case "GET /keys/:number(\\d+)/uses":
+        return json(
+          KeysOps.used(
+            access,
+            ref,
+            new URL(request.url).searchParams.get("after"),
+          ),
+        );
       case "PUT /keys/:number(\\d+)": {
         const body = KeysParse.parseChange(await readObject(request));
         return json(await KeysOps.change(access, ref, body, Date.now()));
@@ -174,6 +182,29 @@ class KeysDomain extends DurableObject<Env> {
         return noContent();
       case "GET /agents/:agentId(\\d+)":
         return json(KeysOps.givenTo(access, agentId, Date.now()));
+      case "POST /asks":
+        return json(
+          KeysOps.ask(
+            access,
+            KeysParse.parseAsk(await readObject(request)),
+            Date.now(),
+          ),
+          201,
+        );
+      case "GET /asks":
+        return json(KeysOps.asks(access));
+      case "PUT /asks/:id(\\d+)":
+        return json(
+          await KeysOps.answer(
+            access,
+            Number(params["id"]),
+            KeysParse.parseAnswer(await readObject(request)),
+            Date.now(),
+          ),
+        );
+      case "DELETE /asks/:id(\\d+)":
+        KeysOps.decline(access, Number(params["id"]));
+        return noContent();
       case "GET /held":
         return json(await KeysOps.held(access));
       case "POST /use": {

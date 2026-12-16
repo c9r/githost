@@ -40,6 +40,8 @@ type AuditWhy =
   | "key-deleted"
   /** An agent whose maker was shut out, and is gone. */
   | "maker-shut-out"
+  /** A retired agent, leaving an organization's members. */
+  | "agent-retired"
   | "revoked-above";
 
 /**
@@ -136,6 +138,8 @@ type AuditWhat =
   | "key-use"
   | "computer-use"
   | "rule"
+  /** A rule skipped: a push or merge the branch's rule would refuse, let through because whoever made it may bypass the rule. */
+  | "bypass"
   | "webhook"
   | "visibility"
   | "owner";

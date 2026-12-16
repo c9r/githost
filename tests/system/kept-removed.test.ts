@@ -62,6 +62,8 @@ void describe("a kept tip removed for good", () => {
   let secret = "";
   let later = "";
   let clean = "";
+  /** The clone the commits were made in, which still has the removed ones. */
+  let old = "";
   let ready = 0;
   /** A visitor's address, a new one each request: strangers are limited by address. */
   let address = 0;
@@ -224,6 +226,7 @@ void describe("a kept tip removed for good", () => {
 
     // main holds a secret for two commits, then is rewritten without it.
     const work = mkdtempSync(join(tmp, "work-"));
+    old = work;
     await git(work, "init", "-q", "-b", "main");
     await git(work, "remote", "add", "origin", gitUrl(ada));
     const commit = async (file: string, text: string): Promise<string> => {

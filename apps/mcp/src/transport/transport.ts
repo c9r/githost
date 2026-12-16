@@ -173,7 +173,8 @@ function originOf(configured: string): URL | undefined {
 
 /**
  * Who may call: a request from a browser page must come from githost's own origin (the apex) or
- * mcp's (the spec's Origin rule), and the Host must be mcp's (a DNS-rebinding page on a local
+ * mcp's (the spec's Origin rule), and the Host must be mcp's, or mcp.<its host>, its first address
+ * (a DNS-rebinding page on a local
  * instance can't borrow it). Servers and CLIs send no Origin. Without MCP_ORIGIN, as the gateway
  * had it: a loopback host, or the public origin's.
  */
@@ -193,7 +194,7 @@ function refusedOrigin(
     return "this origin may not call githost's MCP server";
   if (
     own !== undefined
-      ? url.host !== own.host
+      ? url.host !== own.host && url.host !== "mcp." + own.host
       : !LOOPBACK.test(url.hostname) &&
         site !== undefined &&
         url.hostname !== site.hostname

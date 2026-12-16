@@ -430,6 +430,8 @@ async function answerOf(
   p: Params,
 ): Promise<CodeActions[ReadAction]["answer"]> {
   switch (action) {
+    case "blobs":
+      return blobs(call, p);
     case "contents":
       return contents(call, p);
     case "gitTree":
@@ -940,6 +942,31 @@ async function highlight(call: CodeCall, p: Params): Answer<"highlight"> {
 const CONTENTS_DIR_MAX = 1000;
 
 /** What `path` holds at `ref`: a directory's first CONTENTS_DIR_MAX entries, a file, a submodule. */
+/** The most paths one `blobs` read asks for: the engine's MAX_BLOBS (code.rs). */
+const MAX_BLOB_PATHS = 100;
+
+/**
+ * Several files' text at a ref (`commit`), in one engine call (code.rs blobs): each path's blob id (null: no
+ * file there) and its text (null past the engine's per-file or total cap). For a write that rewrites
+ * files against what it read (mcp's commit_files `replace`).
+ */
+async function blobs(call: CodeCall, p: Params): Answer<"blobs"> {
+  // `commit` as a surface names it: a branch, a tag, HEAD or an oid.
+  const { oid } = resolve(call.context, optString(p, "commit"));
+  const v = p.paths;
+  if (
+    !Array.isArray(v) ||
+    v.length === 0 ||
+    v.length > MAX_BLOB_PATHS ||
+    !v.every((x): x is string => typeof x === "string" && x !== "")
+  )
+    return fail(400, `paths must be 1 to ${String(MAX_BLOB_PATHS)} file paths`);
+  return engine<CodeActions["blobs"]["answer"]>(call, "blobs", {
+    commit: oid,
+    paths: [...new Set(v)],
+  });
+}
+
 async function contents(call: CodeCall, p: Params): Answer<"contents"> {
   const { ref, oid } = resolve(call.context, optString(p, "ref"));
   const out = await engine<CodeContents>(call, "contents", {

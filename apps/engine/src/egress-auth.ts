@@ -84,6 +84,61 @@ async function hmac(
 const inbound = new Map<string, Promise<string>>();
 const egressKeys = new Map<string, Promise<CryptoKey>>();
 
+/**
+ * `secrets` with the entry of `kid` first, as a Container started on that key derived its own from
+ * it; the ring as it is when `kid` is undefined or no longer in it.
+ */
+export function secretsFrom(
+  secrets: EngineSecrets,
+  kid: string | undefined,
+): EngineSecrets {
+  if (kid === undefined) return secrets;
+  const at = secrets.findIndex((s) => s.startsWith(kid + ":"));
+  if (at <= 0) return secrets;
+  const first = secrets[at];
+  return first === undefined
+    ? secrets
+    : [first, ...secrets.filter((_, i) => i !== at)];
+}
+
+/** The kid a secret of EngineSecrets names (`kid:d`). */
+export function kidOf(secret: string | undefined): string | undefined {
+  if (secret === undefined) return undefined;
+  const colon = secret.indexOf(":");
+  return colon > 0 ? secret.slice(0, colon) : undefined;
+}
+
+/** Which key a running Container's secrets came from, read against the engine's ring now. */
+export interface ContainerKey {
+  /** The kid it started on: the one kept, else the ring's first. */
+  readonly kid: string | undefined;
+  /** Nothing was kept (a Container started before EngineDomain kept it): keep `kid`. */
+  readonly keep: boolean;
+  /** A rotation's switch has moved past it: restart it at its first idle moment. */
+  readonly old: boolean;
+  /** A retire has removed it: nothing can call the Container. */
+  readonly retired: boolean;
+}
+
+/**
+ * A running Container's key, from the kid kept for it (`kept`, anything else read as none). With
+ * none kept, the Container started before EngineDomain kept one, on the ring's first: no rotation
+ * switches before the release that keeps it is deployed.
+ */
+export function containerKey(
+  kept: unknown,
+  secrets: EngineSecrets,
+): ContainerKey {
+  const first = kidOf(secrets[0]);
+  const kid = typeof kept === "string" ? kept : first;
+  return {
+    kid,
+    keep: typeof kept !== "string" && kid !== undefined,
+    old: kid !== undefined && kid !== first,
+    retired: kid !== undefined && !secrets.some((s) => kidOf(s) === kid),
+  };
+}
+
 /** The Container's GITHOST_ENGINE_SECRET: what EngineDomain's calls to it carry. */
 export function engineInbound(secrets: EngineSecrets): Promise<string> {
   const secret = secrets[0];

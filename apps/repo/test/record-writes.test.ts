@@ -245,6 +245,7 @@ function owner(): CanAnswer {
     pushes: true,
     withheld: [],
     bypass: null,
+    skipped: [],
     act: actOf(OWNER, null, { login: "octo", role: "admin" }),
     on: () => null,
     refs: [],
@@ -270,6 +271,7 @@ function first(
   const project = (path: string) => ({
     path,
     name: path,
+    heading: null,
     parent: path === "" ? null : "",
     status_path: path === "" ? "STATUS.md" : path + "/STATUS.md",
     status_line: "Going well.",

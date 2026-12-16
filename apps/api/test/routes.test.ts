@@ -54,7 +54,7 @@ import {
 } from "../src/routes.ts";
 import {
   SCOUT_ID,
-  dispatchSeal,
+  reportSeal,
   fakeWorld,
   keyUseSeal,
   update,
@@ -70,6 +70,24 @@ function boundOf(method: string, path: string): number {
   return route.subrequests;
 }
 
+/** A status as REST answers it (fakes.ts's Tenant keeps it). */
+const SAID = {
+  id: 4,
+  at: "2026-12-03T00:00:00.000Z",
+  agent: "mona/scout",
+  session: null,
+  text: "Moving the carriers",
+  issue: { repository_id: 501, repo: "acceptance/pin", number: 7 },
+  assuming: ["One server runs it; I haven't checked."],
+  answered: [
+    {
+      n: 1,
+      at: "2026-12-03T00:00:00.000Z",
+      decision: "decisions/one-server.md",
+    },
+  ],
+};
+
 /** A runner's credential, which runnerWorld's Account verifies as runner rn-1 of account 9. */
 const RUNNER_CREDENTIAL = Credential.mint("n", 9);
 
@@ -83,7 +101,9 @@ function runnerWorld(): FakeWorld {
           ? { status: 200, body: { token: "t", expiresAt: 1000 } }
           : s.path.startsWith("/transcripts/")
             ? { status: 200, body: { bytes: 1, final: false } }
-            : undefined,
+            : s.path === "/session/ends"
+              ? { status: 200, body: {} }
+              : undefined,
     runnerQueue: (s) =>
       s.path === "/"
         ? {
@@ -94,8 +114,9 @@ function runnerWorld(): FakeWorld {
                 ownerId: 9,
                 ownerType: "User",
                 name: "box",
-                kind: "local",
-                capacity: 4,
+                kind: "container",
+                agentId: 7,
+                capacity: 1,
               },
               sessions: [],
               folders: [],
@@ -131,7 +152,7 @@ const RUNNER_CALLS: readonly (readonly [
   unknown,
   boolean,
 ])[] = [
-  ["GET", "/api/runner", "/api/runner", undefined, false],
+  ["GET", "/api/runner", "/api/runner", undefined, true],
   // Its worst waits on a channel the fakes don't answer: the bound counts its retries.
   [
     "POST",
@@ -196,7 +217,7 @@ const pullsRoute = (path: string): boolean =>
 
 /** A write of the accounts and repositories area: its key is `METHOD path`. */
 const accountRoute = (key: string): boolean =>
-  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|(PATCH|DELETE) \/api\/v3\/repos\/:owner\/:repo|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/(activity|events)|\w+ \/api\/v3\/repos\/:owner\/:repo\/(forks|merge-upstream)|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/(restore|removed))?|DELETE \/api\/v3\/repos\/:owner\/:repo\/git\/refs\/\*ref|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/push-hooks|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/files|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|compare\/\*basehead|blame\/\*path|tarball\/\*ref|zipball\/\*ref|contents\/\*path|readme|readme\/\*dir|git\/trees\/:sha|git\/blobs\/:sha|tags|git\/refs|git\/(refs|matching-refs|ref)\/\*ref|git\/(tags|commits)\/:sha)|POST \/api\/v3\/repos\/:owner\/:repo\/git\/\w+|PATCH \/api\/v3\/repos\/:owner\/:repo\/git\/refs\/\*ref|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/contents\/\*path|POST \/api\/repos\/:owner\/:repo\/(projects|conversations))$/.test(
+  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|(PATCH|DELETE) \/api\/v3\/repos\/:owner\/:repo|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/(activity|events)|\w+ \/api\/v3\/repos\/:owner\/:repo\/(forks|merge-upstream)|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/(restore|removed|removals|removals\/:id|removals\/:id\/confirm))?|DELETE \/api\/v3\/repos\/:owner\/:repo\/git\/refs\/\*ref|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/push-hooks|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/files|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|compare\/\*basehead|blame\/\*path|tarball\/\*ref|zipball\/\*ref|contents\/\*path|readme|readme\/\*dir|git\/trees\/:sha|git\/blobs\/:sha|tags|git\/refs|git\/(refs|matching-refs|ref)\/\*ref|git\/(tags|commits)\/:sha)|POST \/api\/v3\/repos\/:owner\/:repo\/git\/\w+|PATCH \/api\/v3\/repos\/:owner\/:repo\/git\/refs\/\*ref|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/contents\/\*path|POST \/api\/repos\/:owner\/:repo\/(projects|conversations))$/.test(
     key,
   );
 
@@ -726,6 +747,12 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     R_ + "/actions/jobs/:job_id/logs",
     PIN_ + "/actions/jobs/7/logs",
     undefined,
+  ],
+  [
+    "POST",
+    R_ + "/actions/jobs/:job_id/rerun",
+    PIN_ + "/actions/jobs/7/rerun",
+    {},
   ],
   [
     "GET",
@@ -1564,6 +1591,13 @@ const ORG_V3: readonly (readonly [string, string, string, unknown, number])[] =
       OrgV3.BOUNDS.postTeam,
     ],
     [
+      "DELETE",
+      "/api/v3/orgs/:org/teams/:team_slug",
+      "/api/v3/orgs/acceptance/teams/core",
+      undefined,
+      OrgV3.BOUNDS.deleteTeam,
+    ],
+    [
       "PUT",
       "/api/v3/orgs/:org/teams/:team_slug/memberships/:username",
       "/api/v3/orgs/acceptance/teams/core/memberships/mona",
@@ -1859,6 +1893,61 @@ const CASES: readonly Case[] = [
     async run() {
       const w = fakeWorld();
       await call(w, method, "/api/repos/acceptance/pin" + path + value, {
+        auth: "Bearer " + w.accounts.person.token,
+        ...(body === undefined ? {} : { body }),
+      });
+      return w;
+    },
+  })),
+  ...(
+    [
+      ["GET", "", undefined],
+      ["PUT", "", { value: "made-up", where: { hosts: ["api.example.com"] } }],
+      ["DELETE", "", undefined],
+      ["PUT", "/agents/deployer", { until: null }],
+      ["DELETE", "/agents/deployer", undefined],
+      ["GET", "/uses", undefined],
+    ] as const
+  ).map(([method, below, body]): Case => ({
+    method,
+    route:
+      "/api/repos/:owner/:repo/keys/:name" +
+      (below === "" ? "" : below === "/uses" ? "/uses" : "/agents/:login"),
+    name: "a signed-in caller's key, by name: " + method + below,
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(
+        w,
+        method,
+        "/api/repos/acceptance/pin/keys/SITE_TOKEN" + below,
+        {
+          auth: "Bearer " + w.accounts.person.token,
+          ...(body === undefined ? {} : { body }),
+        },
+      );
+      return w;
+    },
+  })),
+  ...(
+    [
+      [
+        "POST",
+        "",
+        { name: "SITE_TOKEN", where: { hosts: ["api.example.com"] }, why: "" },
+      ],
+      ["GET", "", undefined],
+      ["PUT", "/1", { value: "made-up" }],
+      ["DELETE", "/1", undefined],
+    ] as const
+  ).map(([method, below, body]): Case => ({
+    method,
+    route: "/api/repos/:owner/:repo/keys/asks" + (below === "" ? "" : "/:id"),
+    name: "an ask for a key: " + method + below,
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, method, "/api/repos/acceptance/pin/keys/asks" + below, {
         auth: "Bearer " + w.accounts.person.token,
         ...(body === undefined ? {} : { body }),
       });
@@ -2355,6 +2444,33 @@ const CASES: readonly Case[] = [
   },
   {
     method: "GET",
+    route: "/api/v3/admin/accounts/:login/caps",
+    name: "a site administrator",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "GET", "/api/v3/admin/accounts/mona/caps", {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
+    method: "PUT",
+    route: "/api/v3/admin/accounts/:login/caps",
+    name: "a site administrator",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "PUT", "/api/v3/admin/accounts/mona/caps", {
+        auth: "Bearer " + w.accounts.admin.token,
+        body: { agents: 2_000, reason: "runs a program" },
+      });
+      return w;
+    },
+  },
+  {
+    method: "GET",
     route: "/api/v3/admin/accounts/:login/plan",
     name: "a site administrator",
     exact: false,
@@ -2362,6 +2478,33 @@ const CASES: readonly Case[] = [
       const w = fakeWorld();
       await call(w, "GET", "/api/v3/admin/accounts/mona/plan", {
         auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
+    method: "GET",
+    route: "/api/v3/admin/accounts/:login/places",
+    name: "a site administrator",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "GET", "/api/v3/admin/accounts/mona/places", {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
+    method: "PUT",
+    route: "/api/v3/admin/accounts/:login/places",
+    name: "a site administrator",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "PUT", "/api/v3/admin/accounts/mona/places", {
+        auth: "Bearer " + w.accounts.admin.token,
+        body: { jobs: 100, sessions: 100 },
       });
       return w;
     },
@@ -2637,38 +2780,42 @@ const CASES: readonly Case[] = [
   })),
   ...(
     [
-      ["POST", "/jobs/:jobId/artifacts", "/jobs/7/artifacts", "{}"],
+      ["POST", "", "", '{"status":"in_progress"}'],
+      ["POST", "/log", "/log", "log\n"],
+      ["POST", "/log/parts/:seq", "/log/parts/0", "log\n"],
+      ["PUT", "/summary", "/summary", "# done\n"],
+      ["POST", "/artifacts", "/artifacts", "{}"],
       [
         "PUT",
-        "/jobs/:jobId/artifacts/:artifactId/parts/:n",
-        "/jobs/7/artifacts/12/parts/1",
+        "/artifacts/:artifactId/parts/:n",
+        "/artifacts/12/parts/1",
         "PK\u0003\u0004",
       ],
       [
         "POST",
-        "/jobs/:jobId/artifacts/:artifactId/complete",
-        "/jobs/7/artifacts/12/complete",
+        "/artifacts/:artifactId/complete",
+        "/artifacts/12/complete",
         "{}",
       ],
-      [
-        "POST",
-        "/jobs/:jobId/artifacts/:artifactId/abort",
-        "/jobs/7/artifacts/12/abort",
-        "{}",
-      ],
+      ["POST", "/artifacts/:artifactId/abort", "/artifacts/12/abort", "{}"],
       ["GET", "/runs/:runId/artifacts", "/runs/8/artifacts", ""],
       ["GET", "/artifacts/:artifactId/zip", "/artifacts/12/zip", ""],
-      ["PUT", "/jobs/:jobId/summary", "/jobs/7/summary", "# done\n"],
+      ["POST", "/caches/lookup", "/caches/lookup", '{"key":"k"}'],
+      ["POST", "/caches", "/caches", '{"key":"k"}'],
+      ["GET", "/caches/:cacheId", "/caches/3", ""],
+      ["PUT", "/caches/:cacheId/parts/:n", "/caches/3/parts/1", "data"],
+      ["POST", "/caches/:cacheId/complete", "/caches/3/complete", "{}"],
+      ["POST", "/caches/:cacheId/abort", "/caches/3/abort", "{}"],
     ] as const
   ).map(([method, route, path, raw]): Case => ({
     method,
-    route: "/api/runner/ci/dispatches/:id" + route,
-    name: "a runner's artifact or summary call, on its dispatch's claims",
+    route: "/api/runner/ci/jobs/:repoId/:jobId" + route,
+    name: "a running job's own call, on its report claims",
     exact: true,
     async run() {
       const w = fakeWorld();
-      const r = await call(w, method, "/api/runner/ci/dispatches/d-1" + path, {
-        auth: "Bearer " + (await dispatchSeal(501, "d-1")),
+      const r = await call(w, method, "/api/runner/ci/jobs/501/7" + path, {
+        auth: "Bearer " + (await reportSeal(501, 7)),
         headers:
           method === "GET"
             ? {}
@@ -2679,52 +2826,6 @@ const CASES: readonly Case[] = [
         ...(method === "GET" ? {} : { raw }),
       });
       expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
-      return w;
-    },
-  })),
-  {
-    method: "POST",
-    route: "/api/runner/ci/dispatches/:id/jobs/:jobId/log/parts/:seq",
-    name: "a runner's live log part, on its dispatch's claims",
-    exact: true,
-    async run() {
-      const w = fakeWorld();
-      const r = await call(
-        w,
-        "POST",
-        "/api/runner/ci/dispatches/d-1/jobs/7/log/parts/0",
-        {
-          auth: "Bearer " + (await dispatchSeal(501, "d-1")),
-          headers: { "content-length": "4" },
-          raw: "log\n",
-        },
-      );
-      expect(r.status, JSON.stringify(r.body)).toBe(204);
-      return w;
-    },
-  },
-  ...(
-    [
-      ["GET", "/workflows", "/workflows", undefined],
-      ["POST", "/runs", "/runs", { workflowPath: ".github/workflows/ci.yml" }],
-      ["POST", "/settled", "/settled", { workflows: [] }],
-      ["POST", "/failed", "/failed", { reason: "why" }],
-      ["POST", "/jobs/:jobId", "/jobs/7", { status: "in_progress" }],
-      ["POST", "/runs/:n/concurrency", "/runs/3/concurrency", {}],
-      ["POST", "/jobs/:n/concurrency", "/jobs/7/concurrency", { group: "g" }],
-    ] as const
-  ).map(([method, route, path, body]) => ({
-    method,
-    route: "/api/runner/ci/dispatches/:id" + route,
-    name: "a runner's ask of its dispatch, " + route,
-    exact: true,
-    async run() {
-      const w = fakeWorld();
-      const r = await call(w, method, "/api/runner/ci/dispatches/d-1" + path, {
-        auth: "Bearer " + (await dispatchSeal(501, "d-1")),
-        ...(body === undefined ? {} : { body }),
-      });
-      expect(r.status, JSON.stringify(r.body)).toBe(200);
       return w;
     },
   })),
@@ -2772,151 +2873,6 @@ const CASES: readonly Case[] = [
         auth: "Bearer " + (await keyUseSeal(2 ** 40 + 5)),
         body: { uses: [{ key: "r501.1" }] },
       });
-      expect(r.status, JSON.stringify(r.body)).toBe(200);
-      return w;
-    },
-  },
-  {
-    method: "POST",
-    route: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/lookup",
-    name: "a runner's cache call, POST /lookup, on its dispatch's claims",
-    exact: true,
-    async run() {
-      const w = fakeWorld();
-      const r = await call(
-        w,
-        "POST",
-        "/api/runner/ci/dispatches/d-1/jobs/7/caches/lookup",
-        {
-          auth: "Bearer " + (await dispatchSeal(501, "d-1")),
-          headers: { "content-length": "25" },
-          raw: '{"key":"k","version":"v"}',
-        },
-      );
-      expect(r.status, JSON.stringify(r.body)).toBe(200);
-      return w;
-    },
-  },
-  {
-    method: "POST",
-    route: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches",
-    name: "a runner's cache call, POST /, on its dispatch's claims",
-    exact: true,
-    async run() {
-      const w = fakeWorld();
-      const r = await call(
-        w,
-        "POST",
-        "/api/runner/ci/dispatches/d-1/jobs/7/caches",
-        {
-          auth: "Bearer " + (await dispatchSeal(501, "d-1")),
-          headers: { "content-length": "34" },
-          raw: '{"key":"k","version":"v","size":4}',
-        },
-      );
-      expect(r.status, JSON.stringify(r.body)).toBe(201);
-      return w;
-    },
-  },
-  {
-    method: "GET",
-    route: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId",
-    name: "a runner's cache call, GET /:cacheId, on its dispatch's claims",
-    exact: true,
-    async run() {
-      const w = fakeWorld();
-      const r = await call(
-        w,
-        "GET",
-        "/api/runner/ci/dispatches/d-1/jobs/7/caches/3",
-        {
-          auth: "Bearer " + (await dispatchSeal(501, "d-1")),
-        },
-      );
-      expect(r.status, JSON.stringify(r.body)).toBe(200);
-      return w;
-    },
-  },
-  {
-    method: "PUT",
-    route: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/parts/:n",
-    name: "a runner's cache call, PUT /:cacheId/parts/:n, on its dispatch's claims",
-    exact: true,
-    async run() {
-      const w = fakeWorld();
-      const r = await call(
-        w,
-        "PUT",
-        "/api/runner/ci/dispatches/d-1/jobs/7/caches/3/parts/1",
-        {
-          auth: "Bearer " + (await dispatchSeal(501, "d-1")),
-          headers: { "content-length": "4" },
-          raw: "data",
-        },
-      );
-      expect(r.status, JSON.stringify(r.body)).toBe(200);
-      return w;
-    },
-  },
-  {
-    method: "POST",
-    route: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/complete",
-    name: "a runner's cache call, POST /:cacheId/complete, on its dispatch's claims",
-    exact: true,
-    async run() {
-      const w = fakeWorld();
-      const r = await call(
-        w,
-        "POST",
-        "/api/runner/ci/dispatches/d-1/jobs/7/caches/3/complete",
-        {
-          auth: "Bearer " + (await dispatchSeal(501, "d-1")),
-          headers: { "content-length": "54" },
-          raw: '{"uploadId":"u","parts":[{"partNumber":1,"etag":"e"}]}',
-        },
-      );
-      expect(r.status, JSON.stringify(r.body)).toBe(200);
-      return w;
-    },
-  },
-  {
-    method: "POST",
-    route: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/abort",
-    name: "a runner's cache call, POST /:cacheId/abort, on its dispatch's claims",
-    exact: true,
-    async run() {
-      const w = fakeWorld();
-      const r = await call(
-        w,
-        "POST",
-        "/api/runner/ci/dispatches/d-1/jobs/7/caches/3/abort",
-        {
-          auth: "Bearer " + (await dispatchSeal(501, "d-1")),
-          headers: { "content-length": "16" },
-          raw: '{"uploadId":"u"}',
-        },
-      );
-      expect(r.status, JSON.stringify(r.body)).toBe(204);
-      return w;
-    },
-  },
-  {
-    method: "POST",
-    route: "/api/runner/ci/dispatches/:id/jobs/:jobId/log",
-    name: "a runner's job log, on its dispatch's claims",
-    exact: true,
-    async run() {
-      const w = fakeWorld();
-      const r = await call(
-        w,
-        "POST",
-        "/api/runner/ci/dispatches/d-1/jobs/7/log",
-        {
-          auth: "Bearer " + (await dispatchSeal(501, "d-1")),
-          headers: { "content-length": "4" },
-          raw: "log\n",
-        },
-      );
       expect(r.status, JSON.stringify(r.body)).toBe(200);
       return w;
     },
@@ -2983,7 +2939,10 @@ const CASES: readonly Case[] = [
               ? undefined
               : method === "DELETE"
                 ? { status: 204, body: null }
-                : { status: 200, body: { key: { addedBy: 101, addedAt: 0 } } },
+                : {
+                    status: 200,
+                    body: { key: { kind: "key", addedBy: 101, addedAt: 0 } },
+                  },
         });
         await call(w, method, path, {
           auth: "Bearer " + w.accounts.person.token,
@@ -2993,22 +2952,25 @@ const CASES: readonly Case[] = [
       },
     })),
   ),
-  {
-    method: "POST",
-    route: "/api/runner/claude",
-    name: "a container's claim that doesn't verify",
-    exact: true,
-    async run() {
-      const w = fakeWorld({
-        account: () => ({ status: 401, body: { message: "no" } }),
-      });
-      await call(w, "POST", "/api/runner/claude", {
-        auth: "Bearer v2.forged.signature",
-        headers: { "x-githost-owner": "9" },
-      });
-      return w;
-    },
-  },
+  ...["/api/runner/claude", "/api/runner/claude/used", "/api/runner/ended"].map(
+    (path): Case => ({
+      method: "POST",
+      route: path,
+      name: "a container's claim that doesn't verify",
+      exact: true,
+      async run() {
+        const w = fakeWorld({
+          account: () => ({ status: 401, body: { message: "no" } }),
+        });
+        await call(w, "POST", path, {
+          auth: "Bearer v2.forged.signature",
+          headers: { "x-githost-owner": "9" },
+          body: { agent: 9 },
+        });
+        return w;
+      },
+    }),
+  ),
   ...RUNNER_CALLS.map(([method, route, path, body, exact]): Case => ({
     method,
     route,
@@ -3171,6 +3133,130 @@ const CASES: readonly Case[] = [
         },
       );
       expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
+      return w;
+    },
+  })),
+  // What agents say they're on (statuses-ops.ts).
+  {
+    method: "POST",
+    route: "/api/v3/user/statuses",
+    name: "an agent says what it's on",
+    // One under: the caller's worst (a cached seal that no longer opens) isn't this cold one.
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(w, "POST", "/api/v3/user/statuses", {
+        auth: "Bearer " + w.accounts.agent.token,
+        body: {
+          text: "Moving the carriers",
+          issue: "acceptance/pin#7",
+          assuming: ["One server runs it; I haven't checked."],
+        },
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      expect(r.body).toEqual({
+        ...SAID,
+        readers: "Anyone can read it, because acceptance/pin is public.",
+      });
+      expect(
+        w.sent.find((s) => s.to === "tenant" && s.path === "/statuses")?.body,
+      ).toEqual({
+        text: "Moving the carriers",
+        issue: { repoId: 501, repo: "acceptance/pin", number: 7 },
+        assuming: ["One server runs it; I haven't checked."],
+      });
+      return w;
+    },
+  },
+  ...(
+    [
+      ["/api/v3/users/:agent/statuses", "/api/v3/users/mona/scout/statuses"],
+      [
+        "/api/v3/users/:login/statuses/agents",
+        "/api/v3/users/mona/statuses/agents",
+      ],
+      [
+        "/api/v3/users/:login/statuses/latest",
+        "/api/v3/users/mona/statuses/latest",
+      ],
+    ] as const
+  ).map(([route, path]): Case => ({
+    method: "GET",
+    route,
+    name: "what agents said they were on",
+    // One under, as above.
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(w, "GET", path, {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body).toEqual(
+        path.endsWith("latest")
+          ? [{ agent: "mona/scout", status: SAID, earlier: null }]
+          : [SAID],
+      );
+      return w;
+    },
+  })),
+  {
+    method: "GET",
+    route: "/api/v3/repos/:owner/:repo/agent-statuses",
+    name: "what agents said about an issue, one of them removed",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(w, "GET", PIN_ + "/agent-statuses?issue=7", {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body).toEqual([
+        {
+          id: 4,
+          at: "2026-12-03T00:00:00.000Z",
+          agent: "mona/scout",
+          text: "",
+          issue: { number: 7 },
+          assuming: [],
+          answered: [],
+          removed: { by: "mona", at: "2026-12-04T00:00:00.000Z" },
+        },
+      ]);
+      expect(r.headers.get("link")).toContain("before=4");
+      expect(w.sent.some((s) => s.path === "/statuses?number=7&limit=30")).toBe(
+        true,
+      );
+      return w;
+    },
+  },
+  ...(
+    [
+      [
+        "/api/v3/users/:agent/statuses/:id",
+        "/api/v3/users/mona/scout/statuses/4",
+        "/statuses/4",
+      ],
+      [
+        "/api/v3/repos/:owner/:repo/agent-statuses/:agent/:id",
+        PIN_ + "/agent-statuses/mona%2Fscout/4",
+        "/statuses/101/4",
+      ],
+    ] as const
+  ).map(([route, path, sent]): Case => ({
+    method: "DELETE",
+    route,
+    name: "a status removed",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(w, "DELETE", path, {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(204);
+      expect(
+        w.sent.filter((s) => s.method === "DELETE").map((s) => s.path),
+      ).toEqual([sent]);
       return w;
     },
   })),
@@ -3485,6 +3571,11 @@ describe("each route's subrequest bound", () => {
         3 + RecordRest.BOUNDS.changeColumns,
       "/api/repos/:owner/:repo/board/columns/:value":
         3 + RecordRest.BOUNDS.changeColumns,
+      "/api/repos/:owner/:repo/keys/:name": 3 + 2,
+      "/api/repos/:owner/:repo/keys/:name/uses": 3 + 2,
+      "/api/repos/:owner/:repo/keys/asks": 3 + 2,
+      "/api/repos/:owner/:repo/keys/asks/:id": 3 + 2,
+      "/api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
     });
     const P = "/api/v3/repos/:owner/:repo";
     expect(
@@ -3575,6 +3666,7 @@ describe("each route's subrequest bound", () => {
         3 + Actions.BOUNDS.rerunRun,
       "POST /actions/runs/:run_id/cancel": 3 + Actions.BOUNDS.cancelRun,
       "POST /actions/runs/:run_id/approve": 3 + Actions.BOUNDS.approveRun,
+      "POST /actions/jobs/:job_id/rerun": 3 + Actions.BOUNDS.rerunJob,
       "GET /check-suites/:check_suite_id": 3 + Ci.BOUNDS.getCheckSuite,
       "GET /check-runs/:check_run_id": 3 + Ci.BOUNDS.getCheckRun,
       "PATCH /check-runs/:check_run_id": 3 + Ci.BOUNDS.updateCheckRun,
@@ -3920,40 +4012,53 @@ describe("each route's subrequest bound", () => {
         3 + RecordRest.BOUNDS.changeColumns,
       "DELETE /api/repos/:owner/:repo/board/columns/:value":
         3 + RecordRest.BOUNDS.changeColumns,
+      "GET /api/repos/:owner/:repo/keys/:name": 3 + 2,
+      "PUT /api/repos/:owner/:repo/keys/:name": 3 + 2,
+      "DELETE /api/repos/:owner/:repo/keys/:name": 3 + 2,
+      "GET /api/repos/:owner/:repo/keys/:name/uses": 3 + 2,
+      "POST /api/repos/:owner/:repo/keys/asks": 3 + 2,
+      "GET /api/repos/:owner/:repo/keys/asks": 3 + 2,
+      "PUT /api/repos/:owner/:repo/keys/asks/:id": 3 + 2,
+      "DELETE /api/repos/:owner/:repo/keys/asks/:id": 3 + 2,
+      "PUT /api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
+      "DELETE /api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
       "POST /api/repos/:owner/:repo/conversations":
         3 + RecordRest.BOUNDS.openConversations,
-      "POST /api/runner/ci/dispatches/:id/jobs/:jobId/caches/lookup": 1,
-      "POST /api/runner/ci/dispatches/:id/jobs/:jobId/caches": 1,
-      "GET /api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId": 1,
-      "PUT /api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/parts/:n": 1,
-      "POST /api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/complete": 1,
-      "POST /api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/abort": 1,
-      "GET /api/runner/ci/dispatches/:id/workflows": 1,
-      "POST /api/runner/ci/dispatches/:id/runs": 1,
-      "POST /api/runner/ci/dispatches/:id/settled": 1,
-      "POST /api/runner/ci/dispatches/:id/failed": 1,
-      "POST /api/runner/ci/dispatches/:id/jobs/:jobId": 1,
-      "POST /api/runner/ci/dispatches/:id/runs/:n/concurrency": 1,
-      "POST /api/runner/ci/dispatches/:id/jobs/:n/concurrency": 1,
-      "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log": 1,
-      "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log/parts/:seq": 1,
-      "GET /api/runner": 3,
+      "GET /api/runner": 4,
       "POST /api/runner/claude": 2,
+      "POST /api/runner/claude/used": 2,
       "POST /api/runner/jobs/take": 7,
       "POST /api/runner/jobs/:id/ack": 2,
       "POST /api/runner/sessions/:id/state": 2,
       "POST /api/runner/report": 2,
+      "POST /api/runner/ended": 2,
       "GET /api/runner/keys": 10,
       "POST /api/runner/keys/use": 1,
       "POST /api/runner/sessions/:id/token": 3,
       "PUT /api/runner/sessions/:id/transcript": 3,
-      "POST /api/runner/ci/dispatches/:id/jobs/:jobId/artifacts": 1,
-      "PUT /api/runner/ci/dispatches/:id/jobs/:jobId/summary": 1,
-      "GET /api/runner/ci/dispatches/:id/runs/:runId/artifacts": 1,
-      "GET /api/runner/ci/dispatches/:id/artifacts/:artifactId/zip": 1,
-      "PUT /api/runner/ci/dispatches/:id/jobs/:jobId/artifacts/:artifactId/parts/:n": 1,
-      "POST /api/runner/ci/dispatches/:id/jobs/:jobId/artifacts/:artifactId/complete": 1,
-      "POST /api/runner/ci/dispatches/:id/jobs/:jobId/artifacts/:artifactId/abort": 1,
+      ...Object.fromEntries(
+        [
+          "POST ",
+          "POST /log",
+          "POST /log/parts/:seq",
+          "PUT /summary",
+          "POST /artifacts",
+          "PUT /artifacts/:artifactId/parts/:n",
+          "POST /artifacts/:artifactId/complete",
+          "POST /artifacts/:artifactId/abort",
+          "GET /runs/:runId/artifacts",
+          "GET /artifacts/:artifactId/zip",
+          "POST /caches/lookup",
+          "POST /caches",
+          "GET /caches/:cacheId",
+          "PUT /caches/:cacheId/parts/:n",
+          "POST /caches/:cacheId/complete",
+          "POST /caches/:cacheId/abort",
+        ].map((r) => {
+          const [m = "", suffix = ""] = r.split(" ");
+          return [m + " /api/runner/ci/jobs/:repoId/:jobId" + suffix, 1];
+        }),
+      ),
       "POST /api/graphql": 10,
       ...Object.fromEntries(
         ["/api/repos/:owner/:repo/imports", "/api/repos/:repo/imports"].flatMap(

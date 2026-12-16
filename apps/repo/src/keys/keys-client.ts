@@ -92,6 +92,56 @@ const view = async (
 ): Promise<Keys.View> =>
   (await call(access, home, "GET", keyPath(ref))).json<Keys.View>();
 
+/** POST /asks, for the agent the claim is for. */
+const ask = async (
+  access: KeysAccess,
+  home: Keys.Home,
+  body: Keys.AskBody & Keys.Owner,
+): Promise<Keys.Ask> =>
+  (await call(access, home, "POST", "/asks", body)).json<Keys.Ask>();
+
+const asks = async (
+  access: KeysAccess,
+  home: Keys.Home,
+): Promise<Keys.AsksAnswer> =>
+  (await call(access, home, "GET", "/asks")).json<Keys.AsksAnswer>();
+
+const answer = async (
+  access: KeysAccess,
+  home: Keys.Home,
+  id: number,
+  body: Keys.AnswerBody,
+): Promise<Keys.View> =>
+  (
+    await call(access, home, "PUT", "/asks/" + String(id), body)
+  ).json<Keys.View>();
+
+async function decline(
+  access: KeysAccess,
+  home: Keys.Home,
+  id: number,
+): Promise<void> {
+  await call(access, home, "DELETE", "/asks/" + String(id));
+}
+
+/** GET /keys/:number/uses?after=: the record of use, a page. */
+const used = async (
+  access: KeysAccess,
+  home: Keys.Home,
+  ref: Keys.Ref,
+  after: string | null,
+): Promise<Keys.UsedAnswer> =>
+  (
+    await call(
+      access,
+      home,
+      "GET",
+      keyPath(ref) +
+        "/uses" +
+        (after === null ? "" : "?after=" + encodeURIComponent(after)),
+    )
+  ).json<Keys.UsedAnswer>();
+
 const save = async (
   access: KeysAccess,
   home: Keys.Home,
@@ -174,6 +224,10 @@ const use = async (
 
 export type { KeysAccess as Access };
 export {
+  answer,
+  ask,
+  asks,
+  decline,
   change,
   endJob,
   forget,
@@ -187,5 +241,6 @@ export {
   startJob,
   takeAway,
   use,
+  used,
   view,
 };

@@ -84,6 +84,8 @@ interface UserView {
   readonly givenAt: number;
   readonly until: number | null;
   readonly mayPassOn: boolean;
+  /** When it last sent a request with the key; null: never, or not in the record any more. */
+  readonly lastUsedAt: number | null;
 }
 
 /** A key one agent was given, for a list of all it has: where it goes, and who gave it when. */
@@ -113,6 +115,8 @@ interface KeyView {
   /** Who last changed where it may go, or the key itself, and when. */
   readonly changedBy: number;
   readonly changedAt: number;
+  /** When anyone last sent a request with it; null: never, or not in the record any more. */
+  readonly lastUsedAt: number | null;
   readonly users: readonly UserView[];
 }
 
@@ -123,6 +127,9 @@ interface KeyRow {
   readonly name: string;
   readonly about: string;
   readonly where: KeyPlace.Place;
+  /** As a key's view has it: a change by name names it. */
+  readonly version: number;
+  readonly lastUsedAt: number | null;
   /** The first LISTED_USERS it was given to, and how many there are in all. */
   readonly users: readonly UserView[];
   readonly userCount: number;
@@ -194,6 +201,102 @@ interface Use extends KeyPlace.Request {
   /** The key's id. */
   readonly key: string;
 }
+
+/** An agent's ask for a key it lacks: the name, where it would go, and why, in its words. */
+interface Ask {
+  readonly id: number;
+  readonly agentId: number;
+  readonly ownerId: number;
+  readonly name: string;
+  readonly place: KeyPlace.Place;
+  readonly why: string;
+  readonly askedAt: number;
+}
+
+/** POST /asks, from Repo for the agent its claim is for. */
+interface AskBody {
+  readonly ownerId: number;
+  readonly name: string;
+  readonly where: KeyPlace.Place;
+  readonly why: string;
+}
+
+/**
+ * PUT /asks/:id, from Repo for a person: give the agent the key it asked for. With `value`, a key of that name
+ * is saved first at `where`, required, in the same write; without, the one saved already is given.
+ */
+interface AnswerBody extends KeysWrite {
+  readonly value: string | null;
+  readonly where: KeyPlace.Place | null;
+  readonly until: number | null;
+}
+
+/**
+ * An ask as a person reads it. `usual`: the service githost knows by the asked name, and the hosts its keys go
+ * to; null for a name it doesn't know. `usualHosts`: every asked host is one of those, compared whole (never a
+ * prefix or suffix, so api.stripe.com.example.net isn't Stripe's). Where it's false, an answer should start
+ * from the usual hosts and say the agent asked for others; where there's no `usual`, show each asked host plainly.
+ */
+interface AskView extends Ask {
+  readonly usual: {
+    readonly service: string;
+    readonly hosts: readonly string[];
+  } | null;
+  readonly usualHosts: boolean;
+}
+
+/** GET /asks. */
+interface AsksAnswer {
+  readonly asks: readonly AskView[];
+}
+
+/** Most open asks a repository keeps: one more is refused until one is answered or declined. */
+const MAX_ASKS = 20;
+/** Most one agent may have open in a repository, so one can't crowd out the rest. */
+const MAX_AGENT_ASKS = 3;
+
+/** Who asked to use a key: an agent, or a CI job by its id. */
+interface UsedBy {
+  readonly kind: "agent" | "job";
+  readonly id: number;
+}
+
+/** One use to write in the record: `why` null for one sent, else what the refusal said. */
+interface UseRecord {
+  readonly number: number;
+  readonly by: UsedBy;
+  readonly host: string;
+  readonly call: string;
+  readonly why: string | null;
+}
+
+/**
+ * The record of use, a row an hour for each who, host and call: how many were sent and refused, and when
+ * the last was. `call`: the place's name for it, or the method alone; never the path, which can carry a
+ * credential of its own.
+ */
+interface Used {
+  readonly by: UsedBy;
+  readonly hour: number;
+  readonly host: string;
+  readonly call: string;
+  readonly sent: number;
+  readonly refused: number;
+  readonly lastAt: number;
+  readonly lastSentAt: number | null;
+  readonly why: string | null;
+}
+
+/** GET /keys/:number/uses: latest first. `after`: ask again with ?after= for the next page; null at the end. */
+interface UsedAnswer {
+  readonly uses: readonly Used[];
+  readonly after: string | null;
+}
+
+/** Rows in one page of the record. */
+const USED_PAGE = 100;
+/** How long the record keeps a row: 90 days. */
+const KEEP_USED_MS = 90 * 24 * 3_600_000;
 
 /** Most uses one question asks about: the requests of a container's that wait on it together. */
 const MAX_USES = 32;
@@ -282,6 +385,11 @@ interface KeysContextAccess {
 }
 
 export type {
+  AnswerBody,
+  Ask,
+  AskBody,
+  AsksAnswer,
+  AskView,
   ChangeBody,
   GiveBody,
   KeyDef as Def,
@@ -308,12 +416,20 @@ export type {
   JobBody,
   JobUseBody,
   UseVerdict,
+  Used,
+  UsedAnswer,
+  UsedBy,
+  UseRecord,
   UserRef,
   UserVal,
   UserView,
 };
 export {
   CLAUDE_HOST,
+  MAX_AGENT_ASKS,
+  MAX_ASKS,
+  KEEP_USED_MS,
+  USED_PAGE,
   LISTED_USERS,
   MAX_ABOUT,
   MAX_HELD,

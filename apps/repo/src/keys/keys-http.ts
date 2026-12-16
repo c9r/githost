@@ -1,40 +1,67 @@
 // Repo's `/keys`: who may manage this repository's keys, then the call passed on to its keys object. Like
 // a secret's, every route takes secrets:write. Three things more:
 //
-// - Giving an agent a key, and changing a key or where it may go, take a person in a session they signed
-//   in to. A token may be in a script's hands or an agent's, and either act lets someone act outside
-//   githost, where nothing here can undo it.
+// - Giving an agent a key, and changing a key or where it may go, take a person who chose to: signed in to
+//   githost, or on a token they made while signed in (the claim's `madeSignedIn`), whether it names
+//   secrets:write or is full. A person chose to make a token that may set secrets, and answers for where
+//   they put it. A token an agent made, one made with another token, a connector's or an agent's own is
+//   delegated authority, and nobody delegating work to an agent chose to let it hand their keys on, or
+//   send them somewhere else.
 // - Saving a new key and removing one take whatever may manage secrets: neither gives a key to anyone.
 // - Taking a use away does too, since it only makes things safer.
+//
+// The routes by name (`/keys/named/:name`, api's `/api/repos/:owner/:repo/keys/:name`) are the same calls
+// for programs: the name is found in the list, then the number's route is taken. A value may come sealed
+// to the repository's public key, as `gh secret set` seals one; it's opened here, as a workflow secret
+// is, and only the plain value goes on to the keys object, in the call that keeps it.
 import * as Audit from "@githost/lib/audit";
 import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
+import * as CiSecretsOps from "../ci/ci-secrets-ops.ts";
 import { json, openedOf } from "../issues/issues-http.ts";
 import { can } from "../repo/can.ts";
 import { mintRepoSeal } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
-import { readObject } from "../tenant/tenant-parse.ts";
+import { readObject, type Json } from "../tenant/tenant-parse.ts";
 import type * as Keys from "./keys.ts";
 import * as KeysClient from "./keys-client.ts";
 import * as KeysParse from "./keys-parse.ts";
 import { REPO_KEYS_ROUTES } from "./keys-routes.ts";
 
-/** 403 unless the caller is a person in a web session they signed in to themselves. */
-function requireSignedIn(access: Repo.ContextAccess): void {
+/** 403 unless the caller is a person who chose to: signed in, or on a token they made signed in. */
+function requireChosen(access: Repo.ContextAccess): void {
   const { claims } = access;
   const who =
     claims?.kind === "service" && claims.acting.kind === "on"
       ? claims.acting.claims
       : claims;
-  if (who?.kind === "user" && who.credential.kind === "signed-in") return;
+  if (
+    who?.kind === "user" &&
+    (who.credential.kind === "signed-in" ||
+      (who.credential.kind === "token" && who.credential.madeSignedIn === true))
+  )
+    return;
   throw new HttpError({
     status: 403,
     type: "sign-in-needed",
     message:
-      "This takes a person signed in to githost, not a token or an agent",
+      "This takes a person signed in to githost, or a token they made while signed in: not an agent's, nor one made with another token",
   });
+}
+
+/** A body's value, opened here when it came sealed to the repository's public key; never repeated in an error. */
+async function plainValue(
+  context: Repo.Context,
+  body: Json,
+): Promise<string | undefined> {
+  if (body["encrypted_value"] === undefined && body["value"] === undefined)
+    return undefined;
+  return await CiSecretsOps.openSecretPut(
+    context,
+    CiSecretsOps.parseSecretPut(body),
+  );
 }
 
 async function routeKeys(
@@ -48,6 +75,8 @@ async function routeKeys(
     url.pathname,
   );
   requireAccepted(route, openedOf(access));
+  if (route.method === "POST" && route.path === "/keys/asks")
+    return await askFor(access, request);
   const { subject } = await can(access, "secrets:write");
   if (subject.accountId === null)
     throw new HttpError({
@@ -69,8 +98,11 @@ async function routeKeys(
     generation: entity.generation,
     actor: Audit.actorOf(openedOf(access)),
   };
-  const ref = { number: Number(params["number"]) };
   const agentId = Number(params["agentId"]);
+  const name = params["name"];
+  if (name !== undefined)
+    return await byName(access, keys, home, by, name, agentId, route, request);
+  const ref = { number: Number(params["number"]) };
   switch (route.method + " " + route.path) {
     case "GET /keys":
       return json(await KeysClient.list(keys, home));
@@ -80,8 +112,31 @@ async function routeKeys(
     }
     case "GET /keys/:number(\\d+)":
       return json(await KeysClient.view(keys, home, ref));
+    case "GET /keys/asks":
+      return json(await KeysClient.asks(keys, home));
+    case "PUT /keys/asks/:id(\\d+)": {
+      requireChosen(access);
+      const body = await readObject(request);
+      const answered = KeysParse.readAnswer({
+        ...body,
+        value: (await plainValue(access.context, body)) ?? null,
+      });
+      return json(
+        await KeysClient.answer(keys, home, Number(params["id"]), {
+          ...answered,
+          ...by,
+        }),
+      );
+    }
+    case "DELETE /keys/asks/:id(\\d+)":
+      await KeysClient.decline(keys, home, Number(params["id"]));
+      return new Response(null, { status: 204 });
+    case "GET /keys/:number(\\d+)/uses":
+      return json(
+        await KeysClient.used(keys, home, ref, url.searchParams.get("after")),
+      );
     case "PUT /keys/:number(\\d+)": {
-      requireSignedIn(access);
+      requireChosen(access);
       const body = KeysParse.readChange(await readObject(request));
       return json(
         await KeysClient.change(keys, home, ref, {
@@ -94,7 +149,7 @@ async function routeKeys(
       await KeysClient.remove(keys, home, ref, by);
       return new Response(null, { status: 204 });
     case "PUT /keys/:number(\\d+)/users/:agentId(\\d+)": {
-      requireSignedIn(access);
+      requireChosen(access);
       const body = KeysParse.readGive(await readObject(request));
       return json(
         await KeysClient.give(keys, home, ref, agentId, {
@@ -113,6 +168,125 @@ async function routeKeys(
         type: "not-found",
         message: "Not Found",
       });
+  }
+}
+
+/**
+ * POST /keys/asks: an agent with a role here asks for a key it lacks. Only an agent: a person saves one. It needs
+ * no secrets:write, since asking gives it nothing; a person's answer does.
+ */
+async function askFor(
+  access: Repo.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const { subject, inside } = await can(access, "contents:read");
+  if (
+    !inside ||
+    subject.kind !== "agent" ||
+    subject.accountId === null ||
+    subject.ownerId === null
+  )
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message:
+        "An agent with a role in this repository asks for a key; a person saves one",
+    });
+  const { env, entity } = access.context;
+  const body = KeysParse.readAsk(await readObject(request));
+  const keys: KeysClient.Access = {
+    KeysDomain: env.KeysDomain,
+    token: await mintRepoSeal(env.SERVICE_KEYS, {
+      sub: { kind: "service", purpose: "keys", for: subject.accountId },
+      rid: crypto.randomUUID(),
+    }),
+  };
+  return json(
+    await KeysClient.ask(
+      keys,
+      { repoId: entity.repoId },
+      {
+        ...body,
+        ownerId: subject.ownerId,
+        tenantId: entity.tenantId,
+        generation: entity.generation,
+      },
+    ),
+    201,
+  );
+}
+
+const notFound = (): HttpError =>
+  new HttpError({ status: 404, type: "not-found", message: "Not Found" });
+
+/** The routes by name: the key found in the list (1), then its number's call (1). */
+async function byName(
+  access: Repo.ContextAccess,
+  keys: KeysClient.Access,
+  home: Keys.Home,
+  by: Keys.Write,
+  name: string,
+  agentId: number,
+  route: { readonly method: string; readonly path: string },
+  request: Request,
+): Promise<Response> {
+  const { context } = access;
+  const listed = (await KeysClient.list(keys, home)).keys.find(
+    (key) => key.name === name,
+  );
+  const ref = listed === undefined ? undefined : { number: listed.number };
+  const users = route.path.endsWith("/users/:agentId(\\d+)");
+  switch (route.method) {
+    case "GET":
+      if (ref === undefined) throw notFound();
+      if (route.path.endsWith("/uses"))
+        return json(
+          await KeysClient.used(
+            keys,
+            home,
+            ref,
+            new URL(request.url).searchParams.get("after"),
+          ),
+        );
+      return json(await KeysClient.view(keys, home, ref));
+    case "PUT": {
+      requireChosen(access);
+      const body = await readObject(request);
+      if (users) {
+        if (ref === undefined) throw notFound();
+        const given = KeysParse.readGive(body);
+        return json(
+          await KeysClient.give(keys, home, ref, agentId, {
+            ...given,
+            ...by,
+            admin,
+          }),
+        );
+      }
+      const value = await plainValue(context, body);
+      if (listed === undefined || ref === undefined) {
+        const saved = KeysParse.readSave({ ...body, name, value });
+        return json(
+          await KeysClient.save(keys, home, { ...saved, ...by }),
+          201,
+        );
+      }
+      const changed = KeysParse.readChange({
+        ...body,
+        version: listed.version,
+        value: value ?? null,
+      });
+      return json(
+        await KeysClient.change(keys, home, ref, { ...changed, ...by }),
+      );
+    }
+    case "DELETE":
+      if (ref === undefined) throw notFound();
+      if (users) await KeysClient.takeAway(keys, home, ref, agentId, by);
+      else await KeysClient.remove(keys, home, ref, by);
+      return new Response(null, { status: 204 });
+    default:
+      throw notFound();
   }
 }
 

@@ -43,6 +43,7 @@ import {
   stopAgent,
   transcript,
 } from "./supervisor-tools.ts";
+import { removeStatus, status, statuses } from "./status-tools.ts";
 import type { Tool } from "./tool.ts";
 import {
   compare,
@@ -61,6 +62,8 @@ import {
   decide,
   decision,
   recordReportedDecision,
+  tellAboutDecision,
+  replyToDecision,
 } from "./decision-tools.ts";
 import {
   showDecision,
@@ -73,6 +76,8 @@ import { unwatch, watch } from "./watch-tools.ts";
 
 /** The agents' tools that are ported, in the gateway's AGENT_TOOLS order. */
 const AGENT_TOOLS: readonly Tool[] = [
+  status,
+  removeStatus,
   issues,
   issue,
   openIssue,
@@ -97,6 +102,8 @@ const AGENT_TOOLS: readonly Tool[] = [
   askDecision,
   decide,
   recordReportedDecision,
+  tellAboutDecision,
+  replyToDecision,
   pullRequest,
   pullFiles,
   openPullRequest,
@@ -122,6 +129,7 @@ const SUPERVISOR_TOOLS: readonly Tool[] = [
   startAgent,
   agents,
   agent,
+  statuses,
   setGoal,
   stopAgent,
   renewAgent,

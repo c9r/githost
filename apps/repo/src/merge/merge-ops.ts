@@ -486,7 +486,9 @@ function enableAutoMerge(
 ): Pulls.AutoMerge {
   const { context } = access;
   if (!context.entity.settings.allowAutoMerge)
-    invalid("auto-merge is turned off for this repository");
+    invalid(
+      "auto-merge is turned off for this repository: an admin of it can turn it on, with allow_auto_merge set to true (PATCH /api/v3/repos/{owner}/{repo})",
+    );
   if (!IssuesOps.atLeast(acting, "write"))
     forbidden("auto-merge needs write access");
   const auto: Pulls.AutoMerge = {

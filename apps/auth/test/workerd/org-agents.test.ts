@@ -1051,6 +1051,30 @@ describe("replacing an agent's token", () => {
     ]);
   });
 
+  it("says in a token's claim when its own person made it signed in, and never otherwise", async () => {
+    // The seal's payload: v2.<base64url JSON>.<signature>.
+    const credentialIn = (seal: string): unknown => {
+      const payload = seal.split(".")[1] ?? "";
+      const json = atob(payload.replace(/-/g, "+").replace(/_/g, "/"));
+      return (JSON.parse(json) as { sub: { credential: unknown } }).sub
+        .credential;
+    };
+    const { seal } = await makeToken("person");
+    expect(credentialIn(seal)).toMatchObject({ madeSignedIn: true });
+    const full = await sealFor(ACCOUNTS.person, (await fullToken()).token);
+    expect(credentialIn(full)).toMatchObject({ madeSignedIn: true });
+    // A person's own token is only ever made signed in (postTokens, rotate); one made with a token is
+    // refused, so none exists without the mark.
+    expect(
+      (await call(ACCOUNTS.person, full, "POST", "/tokens", FINE)).status,
+    ).toBe(403);
+    // An agent's, made by its person signed in: not its own person's.
+    const agent = await makeAgent(await signedIn("person"), "keyless");
+    expect(
+      credentialIn(await sealFor(agent.id, agent.token)),
+    ).not.toHaveProperty("madeSignedIn");
+  });
+
   it("never restores: a revoked or a retired agent is 409", async () => {
     const { seal } = await makeToken("person");
     const { id } = await makeAgent(seal, "deployer");

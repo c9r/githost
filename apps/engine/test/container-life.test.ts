@@ -35,10 +35,15 @@ class World {
   refusal: string | null = null;
   /** githost's calls, in order. */
   calls: string[] = [];
+  /** The end reports' bodies. */
+  reports: unknown[] = [];
   work = { open_jobs: 0, sessions: [] as { state: string }[] };
+  ends: Record<string, number> = {};
   spend: unknown = { may: true, ownerId: OF.ownerId, box };
   /** Paths githost doesn't answer. */
   away = new Set<string>();
+  /** The owner's account is closed: every call is refused. */
+  closed = false;
   /** Anthropic refuses the key. */
   keyRefused = false;
   #exit: PromiseWithResolvers<void> = Promise.withResolvers<void>();
@@ -92,6 +97,10 @@ class World {
         send: (request) => {
           const { pathname } = new URL(request.url);
           this.calls.push(`${request.method} ${pathname}`);
+          if (pathname === "/api/runner/ended")
+            void request.json().then((body) => this.reports.push(body));
+          if (this.closed)
+            return Promise.resolve(new Response("no", { status: 401 }));
           if (pathname === "/v1/models")
             return Promise.resolve(
               this.keyRefused
@@ -108,7 +117,7 @@ class World {
               pathname === "/api/runner/claude"
                 ? this.spend
                 : pathname === "/api/runner"
-                  ? this.work
+                  ? { ...this.work, ends: this.ends }
                   : {},
             ),
           );
@@ -134,7 +143,7 @@ class World {
   }
 }
 
-const REPORT = "POST /api/runner/report";
+const ENDED = "POST /api/runner/ended";
 
 void describe("an agent's container", () => {
   void it("starts once for many asks, and not again while it runs", async () => {
@@ -146,7 +155,12 @@ void describe("an agent's container", () => {
     ]);
     await w.life.boot(OF);
     assert.equal(w.starts, 1);
-    assert.deepEqual(w.calls, ["POST /api/runner/claude", "GET /v1/models"]);
+    // May it spend, and the runner as githost has it, are asked together: either may answer first.
+    assert.deepEqual(w.calls.slice(0, 2).toSorted(), [
+      "GET /api/runner",
+      "POST /api/runner/claude",
+    ]);
+    assert.deepEqual(w.calls.slice(2), ["GET /v1/models"]);
   });
 
   void it("isn't started when the agent may not call Claude, and says why", async () => {
@@ -159,6 +173,40 @@ void describe("an agent's container", () => {
     w.away.add("/api/runner/claude");
     assert.equal((await w.life.boot(OF)).kind, "retry");
     assert.equal(w.starts, 0);
+  });
+
+  void it("isn't started once the agent's budget is spent, but to stop or retire it", async () => {
+    const w = new World();
+    w.ends = { spent_at: 1 };
+    assert.deepEqual(await w.life.boot(OF), {
+      kind: "refused",
+      message: "its budget is spent",
+    });
+    assert.equal(w.starts, 0);
+    for (const name of ["stopped_at", "retired_at"]) {
+      const finishing = new World();
+      finishing.ends = { spent_at: 1, [name]: 2 };
+      assert.equal((await finishing.life.boot(OF)).kind, "up", name);
+    }
+    // No answer is no reason to say it's spent.
+    w.away.add("/api/runner");
+    assert.equal((await w.life.boot(OF)).kind, "retry");
+  });
+
+  void it("gives up starting for an account githost refuses three times in a row, and not for one", async () => {
+    const w = new World();
+    w.closed = true;
+    for (let i = 1; i < Life.REFUSED_CALLS; i++)
+      assert.equal((await w.life.boot(OF)).kind, "retry");
+    w.closed = false;
+    assert.equal((await w.life.boot(OF)).kind, "up");
+    w.exit();
+    await settle();
+    w.closed = true;
+    for (let i = 1; i < Life.REFUSED_CALLS; i++)
+      assert.equal((await w.life.boot(OF)).kind, "retry");
+    assert.match(JSON.stringify(await w.life.boot(OF)), /"refused".*closed/);
+    assert.equal(w.starts, 1);
   });
 
   void it("isn't started on a key Anthropic refuses, saying so in its words", async () => {
@@ -188,7 +236,7 @@ void describe("an agent's container", () => {
     await w.life.boot(OF);
     w.exit();
     await settle();
-    assert.equal(w.calls.at(-1), REPORT);
+    assert.equal(w.calls.at(-1), ENDED);
     assert.equal(w.record?.up, false);
     assert.equal(w.alarm, null);
     assert.deepEqual(await w.life.boot(OF), { kind: "up", failed: null });
@@ -202,12 +250,17 @@ void describe("an agent's container", () => {
     await settle();
     const next = await w.life.boot(OF);
     assert.match(String(next.kind === "up" && next.failed), /137/);
+    // And to githost at once, which wakes what it cut off.
+    assert.match(
+      JSON.stringify(w.reports),
+      /"cut":"its container stopped \(.*137/,
+    );
   });
 
   void it("tells the end again until githost hears, and before another starts", async () => {
     const w = new World();
     await w.life.boot(OF);
-    w.away.add("/api/runner/report");
+    w.away.add("/api/runner/ended");
     w.exit();
     await settle();
     assert.equal(w.alarm, w.now + Life.TELL_AGAIN_MS);
@@ -226,7 +279,7 @@ void describe("an agent's container", () => {
     w.running = false;
     await w.restart().resume();
     await w.tick();
-    assert.equal(w.calls.at(-1), REPORT);
+    assert.equal(w.calls.at(-1), ENDED);
     assert.equal(w.record?.up, false);
   });
 
@@ -236,7 +289,7 @@ void describe("an agent's container", () => {
     await w.restart().resume();
     w.exit();
     await settle();
-    assert.equal(w.calls.at(-1), REPORT);
+    assert.equal(w.calls.at(-1), ENDED);
   });
 
   void it("keeps one with work, and one githost can't answer for", async () => {
@@ -263,7 +316,9 @@ void describe("an agent's container", () => {
     assert.deepEqual([w.signals, w.destroyed], [[15], 0]);
     for (let i = 0; i < Life.STOP_CHECKS; i++) await w.tick();
     assert.deepEqual([w.signals, w.destroyed], [[15], 1]);
-    assert.equal(w.calls.at(-1), REPORT);
+    assert.equal(w.calls.at(-1), ENDED);
+    // githost asked for it, so nothing is woken.
+    assert.deepEqual(w.reports.at(-1), {});
     // A message wakes it, with its time to itself again.
     assert.equal((await w.life.boot(OF)).kind, "up");
     await w.tick();
@@ -278,7 +333,105 @@ void describe("an agent's container", () => {
     assert.deepEqual([w.signals, w.destroyed], [[15], 0]);
     for (let i = 0; i < Life.STOP_CHECKS; i++) await w.tick();
     assert.deepEqual([w.signals, w.destroyed], [[15], 1]);
-    assert.equal(w.calls.at(-1), REPORT);
+    assert.equal(w.calls.at(-1), ENDED);
     assert.equal(w.alarm, null);
+  });
+
+  const checks = (ms: number): number => ms / Life.CHECK_MS;
+  const working = async (w: World): Promise<void> => {
+    w.work = { open_jobs: 0, sessions: [{ state: "running" }] };
+    await w.life.boot(OF);
+  };
+
+  void it("ends one 30 minutes after its agent's budget is spent, though it's working", async () => {
+    const w = new World();
+    await working(w);
+    await w.tick();
+    w.ends = { spent_at: w.now };
+    for (let i = 1; i < checks(Life.SPENT_MS); i++) await w.tick();
+    assert.deepEqual(w.signals, []);
+    await w.tick();
+    assert.deepEqual([w.signals, w.destroyed], [[15], 0]);
+    for (let i = 0; i < Life.STOP_CHECKS; i++) await w.tick();
+    assert.equal(w.destroyed, 1);
+    assert.deepEqual(w.reports.at(-1), {});
+  });
+
+  void it("lets one go on whose agent's budget was added to in time", async () => {
+    const w = new World();
+    await working(w);
+    w.ends = { spent_at: w.now };
+    for (let i = 1; i < checks(Life.SPENT_MS); i++) await w.tick();
+    w.ends = {};
+    for (let i = 0; i < 5; i++) await w.tick();
+    assert.deepEqual(w.signals, []);
+  });
+
+  void it("ends a revoked agent's at the next check, whether or not it answers", async () => {
+    const w = new World();
+    await working(w);
+    w.ends = { revoked_at: w.now };
+    await w.tick();
+    assert.deepEqual([w.signals, w.destroyed], [[15], 0]);
+    for (let i = 0; i < Life.REVOKED_STOP_CHECKS; i++) await w.tick();
+    assert.equal(w.destroyed, 1);
+  });
+
+  void it("ends one whose owner's account is closed, once githost has refused it three times in a row", async () => {
+    const w = new World();
+    await working(w);
+    // A deploy's moment of refusals stops nothing, however often it comes.
+    for (let n = 0; n < 3; n++) {
+      w.closed = true;
+      for (let i = 1; i < Life.REFUSED_CALLS; i++) await w.tick();
+      w.closed = false;
+      await w.tick();
+    }
+    assert.deepEqual(w.signals, []);
+    w.closed = true;
+    for (let i = 0; i < Life.REFUSED_CALLS; i++) await w.tick();
+    assert.deepEqual(w.signals, [15]);
+    for (let i = 0; i < Life.REVOKED_STOP_CHECKS; i++) await w.tick();
+    assert.equal(w.destroyed, 1);
+    for (let i = 0; i < Life.REFUSED_CALLS; i++) await w.tick();
+    assert.equal(w.record?.up, false);
+    assert.equal(w.alarm, null);
+  });
+
+  void it("tells an end again that a deploy's moment of refusals hid, so its session is woken", async () => {
+    const w = new World();
+    await working(w);
+    w.closed = true;
+    w.exit(new Error("exited with code 137"));
+    await settle();
+    assert.equal(w.record?.up, true);
+    w.closed = false;
+    await w.tick();
+    assert.match(JSON.stringify(w.reports.at(-1)), /"cut":/);
+    assert.equal(w.record.up, false);
+  });
+
+  void it("gives a retired or stopped agent's time to finish, counted from its start if that's later", async () => {
+    for (const name of ["retired_at", "stopped_at"]) {
+      const w = new World();
+      w.ends = { [name]: 1, spent_at: 1 };
+      await working(w);
+      for (let i = 1; i < checks(Life.FINISH_MS); i++) await w.tick();
+      assert.deepEqual(w.signals, [], name);
+      await w.tick();
+      assert.deepEqual(w.signals, [15], name);
+    }
+  });
+
+  void it("doesn't have one woken that ended when its agent shouldn't be running", async () => {
+    for (const name of ["spent_at", "revoked_at", "retired_at", "stopped_at"]) {
+      const w = new World();
+      await working(w);
+      w.ends = { [name]: w.now };
+      w.exit(new Error("exited with code 137"));
+      await settle();
+      assert.deepEqual(w.reports, [{}], name);
+      assert.equal(w.record?.up, false);
+    }
   });
 });

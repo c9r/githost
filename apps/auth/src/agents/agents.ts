@@ -15,9 +15,6 @@ import type * as Budget from "../budget/budget.ts";
 import type * as Credential from "../credential/credential.ts";
 import type * as Session from "../session/session.ts";
 
-/** Most agents one owner may have: a guard against a runaway, kept as a count, never counted. */
-const MAX_AGENTS = 10_000;
-
 /** GET /agents/:name's answer: the live agent `owner/name` names. */
 interface AgentsKey {
   readonly accountId: number;
@@ -524,7 +521,6 @@ export type {
 };
 export {
   EMPTY_GRANT,
-  MAX_AGENTS,
   isEmptyGrant,
   MAX_NARROWED_SHOWN,
   decodeGrant,
