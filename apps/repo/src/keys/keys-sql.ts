@@ -10,6 +10,7 @@ import migration0004 from "../../migrations/keys/0004-jobs.sql";
 import migration0005 from "../../migrations/keys/0005-audit-send.sql";
 import migration0006 from "../../migrations/keys/0006-used.sql";
 import migration0007 from "../../migrations/keys/0007-asks.sql";
+import migration0008 from "../../migrations/keys/0008-sent-despite.sql";
 import type * as Keys from "./keys.ts";
 
 /** Append only. */
@@ -21,6 +22,12 @@ const migrations: readonly Migration[] = [
   { aspect: "keys", version: 5, name: "audit-send", sql: migration0005 },
   { aspect: "keys", version: 6, name: "used", sql: migration0006 },
   { aspect: "keys", version: 7, name: "asks", sql: migration0007 },
+  {
+    aspect: "keys",
+    version: 8,
+    name: "sent-despite",
+    sql: migration0008,
+  },
 ];
 
 type KeyRow = {
@@ -135,12 +142,17 @@ function selectKeys(sql: SqlStorage): readonly Keys.Val[] {
     .map(fromKeyRow);
 }
 
-function insertKey(sql: SqlStorage, key: Keys.Def): Keys.Val {
+/** `sentDespite`: the service the value looked like the key of, when the person sent it elsewhere anyway. */
+function insertKey(
+  sql: SqlStorage,
+  key: Keys.Def,
+  sentDespite: string | null = null,
+): Keys.Val {
   return fromKeyRow(
     sql
       .exec<KeyRow>(
         "INSERT INTO keys_saved (number, name, about, box, place, shape, version, saved_by, saved_at, " +
-          "changed_by, changed_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?) RETURNING " +
+          "changed_by, changed_at, sent_despite) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?) RETURNING " +
           KEY_COLUMNS,
         key.number,
         key.name,
@@ -152,6 +164,7 @@ function insertKey(sql: SqlStorage, key: Keys.Def): Keys.Val {
         key.savedAt,
         key.savedBy,
         key.savedAt,
+        sentDespite,
       )
       .one(),
   );

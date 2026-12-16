@@ -117,6 +117,13 @@ function portsFromEnv(env: Env): Ctx.Ports {
         )
       ).owners;
     },
+    async chargeMinutes(tenantId, body) {
+      await TenantClient.chargeCi(
+        await tenantAccess(env, tenantId, "usage", null),
+        { tenantId },
+        body,
+      );
+    },
   };
 }
 

@@ -338,8 +338,20 @@ function parseReport(body: Json): Report {
 }
 
 /** `POST /ended`. */
+/** The longest a container runs between its start and its end, with time to spare: a day and an hour. */
+const MAX_RUN_MS = 25 * 60 * 60 * 1000;
+
 function parseEnded(body: Json): EndedBody {
-  return { cut: cutStr(body, "cut", MAX_WHY) };
+  const cut = cutStr(body, "cut", MAX_WHY);
+  const { ran } = body;
+  if (ran === undefined) return { cut };
+  const from: unknown = Reflect.get(Object(ran), "from");
+  const to: unknown = Reflect.get(Object(ran), "to");
+  if (!isCount(from) || !isCount(to) || to < from || to - from > MAX_RUN_MS)
+    return contract(
+      "ran must be {from, to}, times in ms at most a day and an hour apart",
+    );
+  return { cut, ran: { from, to } };
 }
 
 export {

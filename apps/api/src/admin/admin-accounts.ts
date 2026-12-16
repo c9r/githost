@@ -180,6 +180,7 @@ const GRANT_FIELDS = [
   "paths",
   "expires_at",
   "expiresAt",
+  "make_repositories",
 ] as const;
 const REQUIRED = "grant: required (an agent's grant can't be removed)";
 
@@ -194,6 +195,8 @@ interface GrantInput {
   readonly refs: readonly string[] | null;
   readonly paths: readonly string[] | null;
   readonly expiresAt: number | null;
+  /** githost's own: it may make repositories, and reaches those it makes. */
+  readonly makesRepos: boolean;
 }
 
 /** main's parseGrant: 422 with its words for anything else. */
@@ -263,7 +266,13 @@ function grantInputOf(v: unknown, now: number): GrantInput {
         "grant.expires_at must be an ISO 8601 time in the future",
       );
   }
-  return { scopes, repositories, refs, paths, expiresAt };
+  const makes = v["make_repositories"] ?? null;
+  if (makes !== null && typeof makes !== "boolean")
+    return unprocessable("grant.make_repositories must be true or false");
+  // Left out: what such a grant always could do, with every repository and administration: write.
+  const makesRepos =
+    makes ?? (repositories === "all" && scopes["administration"] === "write");
+  return { scopes, repositories, refs, paths, expiresAt, makesRepos };
 }
 
 /**
@@ -317,6 +326,7 @@ async function putAccountGrant(
     refs: input.refs,
     paths: input.paths,
     expiresAt: input.expiresAt,
+    makesRepos: input.makesRepos,
   };
   const view = await setGrant(
     {
@@ -339,6 +349,7 @@ async function putAccountGrant(
       paths: set.paths,
       expires_at:
         set.expiresAt === null ? null : new Date(set.expiresAt).toISOString(),
+      make_repositories: set.makesRepos,
     },
   });
 }
