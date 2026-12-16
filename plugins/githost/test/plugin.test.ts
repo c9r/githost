@@ -1325,7 +1325,7 @@ void describe("metering", () => {
       undefined,
       undefined,
       undefined,
-      (session, turns) => {
+      async (session, turns) => {
         notes.push({ session, turns });
       },
     );
@@ -1353,6 +1353,43 @@ void describe("metering", () => {
       .flatMap((t) => t.usage)
       .reduce((sum, u) => sum + u.input_tokens, 0);
     assert.equal(requests, 4);
+  });
+
+  void test("a turn is in the note under the id it's sent with before it's sent, merged ones too", async () => {
+    let noted: readonly Turn[] = [];
+    let down = true;
+    let sends = 0;
+    const m = new Meter(
+      async (_session, turns) => {
+        if (down) throw new Error("githost is away");
+        sends++;
+        // Whatever goes out is on disk under the same id with the same use, so the runner's copy
+        // of it counts once.
+        for (const t of turns)
+          assert.deepEqual(
+            noted.find((n) => n.turn === t.turn),
+            t,
+          );
+        return undefined;
+      },
+      () => "s1",
+      undefined,
+      undefined,
+      undefined,
+      async (_session, turns) => {
+        noted = turns;
+      },
+    );
+    // Past a report's worth waiting, later turns merge into the one past it.
+    for (let i = 0; i < MAX_TURNS + 5; i++) {
+      m.add(used("claude-opus-5-5"), undefined);
+      await m.completed();
+    }
+    down = false;
+    m.add(used("claude-opus-5-5"), undefined);
+    await m.completed();
+    assert.ok(sends > 0);
+    assert.deepEqual(noted, []);
   });
 
   void test("the journal is written whole, beside the file and moved in, the newest note winning", async () => {
@@ -1385,10 +1422,10 @@ void describe("metering", () => {
       at: at.toISOString(),
       usage: [used("claude-opus-5-5")],
     });
-    journal("s1", [turn("a")]);
+    void journal("s1", [turn("a")]);
     // While the first is being written, two more: only the newest is written after it.
-    journal("s1", [turn("a"), turn("b")]);
-    journal(
+    void journal("s1", [turn("a"), turn("b")]);
+    void journal(
       "s1",
       Array.from({ length: MAX_TURNS + 3 }, (_, i) => turn(`t${i}`)),
     );

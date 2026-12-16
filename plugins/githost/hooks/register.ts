@@ -738,9 +738,13 @@ export type Keep = (session: string, turns: readonly Turn[]) => Promise<void>;
  * Notes, after every model request and every report, everything githost hasn't counted yet:
  * the turns waiting, and the one still open under the id it will be sent with. The runner reads
  * it once the session is gone and reports it, so a session stopped from outside, before its
- * plugin could report, loses nothing. Never waited on: the newest note wins.
+ * plugin could report, loses nothing. The newest note wins; resolves once it, or a newer one, is
+ * on disk.
  */
-export type Journal = (session: string, turns: readonly Turn[]) => void;
+export type Journal = (
+  session: string,
+  turns: readonly Turn[],
+) => Promise<void>;
 
 /** The budget in report_usage's answer. */
 export function parseBudget(x: unknown): Budget | null | undefined {
@@ -857,7 +861,7 @@ export class Meter {
     heard: (budget: Budget | null | undefined, units: number) => void = () =>
       undefined,
     keep: Keep = async () => undefined,
-    journal: Journal = () => undefined,
+    journal: Journal = async () => undefined,
   ) {
     this.keep = keep;
     this.journal = journal;
@@ -881,11 +885,11 @@ export class Meter {
       // Not said is taken as five minutes, the cheaper of the two.
       ephemeral_1h_input_tokens: count(usage, "ephemeral_1h_input_tokens"),
     });
-    this.note();
+    void this.note();
   }
 
   /** What githost hasn't counted, to the journal: the turns waiting, and the open one by its id. */
-  private note(): void {
+  private async note(): Promise<void> {
     const session = this.sessionId();
     if (session === null || session === undefined) return;
     const open: Turn[] =
@@ -899,7 +903,7 @@ export class Meter {
               usage: [...this.sums.values()],
             },
           ];
-    this.journal(session, [...this.pending.filter(used), ...open]);
+    await this.journal(session, [...this.pending.filter(used), ...open]);
   }
 
   /** The main conversation's turn starts: the session is working. */
@@ -962,7 +966,10 @@ export class Meter {
       last === undefined
         ? [...kept, turn]
         : [...kept.slice(0, MAX_TURNS), merged(last, turn)];
-    this.note();
+    // On disk before it can be sent: a turn merged into one the note named under another id would
+    // otherwise be in a report githost counted and in the note under its old id, and the runner
+    // would send it again.
+    await this.note().catch(() => undefined);
     await this.send();
   }
 
@@ -983,7 +990,7 @@ export class Meter {
     try {
       const budget = await this.report(session, turns);
       this.pending = this.pending.filter((t) => !turns.includes(t));
-      this.note();
+      void this.note();
       this.heard(budget, unitsOf(turns.flatMap((t) => t.usage)));
     } catch {
       // Kept for the next report, and on disk for the next session; githost counts each turn once.
@@ -1093,7 +1100,7 @@ export class Purse {
     say: (text: string) => void,
     now: () => number = () => Date.now(),
     keep: Keep = async () => undefined,
-    journal: Journal = () => undefined,
+    journal: Journal = async () => undefined,
   ) {
     this.meter = new Meter(
       report,
@@ -1857,6 +1864,7 @@ export const journaler = (
     journal: (session, turns) => {
       newest = { session, at: now().toISOString(), reports: reportsOf(turns) };
       writing ??= drain();
+      return writing;
     },
     settled: async () => {
       while (writing !== undefined) await writing;
