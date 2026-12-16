@@ -9,9 +9,13 @@
  *   <Button slot="actions" href="…">Newest</Button>
  * </PageHeader>
  */
+import TitleText from "./TitleText.astro";
+
 interface Props {
   title: string;
   description?: string;
+  /** An issue's or a pull request's title: its `inline code` reads as code (TitleText). */
+  code?: boolean;
   /** Monospace title (a file name, a path). */
   mono?: boolean;
   /**
@@ -22,11 +26,11 @@ interface Props {
   /** The h1's id, for a landmark that names itself by it (aria-labelledby). */
   id?: string;
 }
-const { title, description, mono = false, named = false, id } = Astro.props;
+const { title, description, mono = false, named = false, id, code = false } = Astro.props;
 ---
 <div class="page-header">
   <div class="page-header-title">
-    <h1 id={id} class:list={{ mono, "sr-only": named }}>{title}</h1>
+    <h1 id={id} class:list={{ mono, "sr-only": named }}>{code ? <TitleText text={title} /> : title}</h1>
     <slot name="status" />
   </div>
   {Astro.slots.has("actions") && <div class="page-header-actions"><slot name="actions" /></div>}

@@ -1,8 +1,7 @@
 // CI dispatch: a recorded push becomes one pending dispatch, and ci/dispatch admits it at the payer's
 // Tenant and hands it to the Runner, a few a step, backing off while no runner takes it.
-import type * as Repo from "../src/repo/repo.ts";
-import * as ActsSql from "../src/acts/acts-sql.ts";
-import { actBy, actOf, byOf } from "./fixtures/acts.ts";
+import type { CodeAction, Granted } from "@githost/engine/contract";
+import type { Answer as EngineAnswer } from "../src/repo/engine-port.ts";
 import { runInDurableObject } from "cloudflare:test";
 import { unusedForks } from "./fixtures/forks-port.ts";
 import { env } from "cloudflare:workers";
@@ -538,6 +537,66 @@ describe("ci/dispatch", () => {
     expect(await rows(w)).toMatchObject([{ eventId: "e41", state: "pending" }]);
   });
 
+  it("keeps whom its actor counts as, from the push to the dispatch, the run and a re-run", async () => {
+    const w = await world();
+    // The pusher, an agent nobody gave a role here, counts as its lead; Q runs it again, as itself.
+    const agent = person.accountId;
+    const lead = { accountId: 2 ** 40 + 77, login: "acme/lead" };
+    const Q = { accountId: 31, ownerId: null };
+    const people = await runInDurableObject(
+      w.stub,
+      (instance: RepoDomain, state: DurableObjectState) => {
+        const context = instance.context;
+        if (context === undefined) throw new Error("not constructed");
+        const { sql } = context;
+        return state.storage.transactionSync(() => {
+          CiDispatchOps.record(
+            context,
+            context.entity.repoId,
+            {
+              type: "refs.pushed",
+              actor: person,
+              countsAs: lead,
+              subject: { kind: "ref", id: "refs/heads/main" },
+              payload: { ref: "refs/heads/main", old: ZERO, new: A },
+              seq: 51,
+            },
+            "writer",
+            1,
+          );
+          const [d] = sql
+            .exec<{ id: string }>(
+              "SELECT dispatch_id AS id FROM ci_dispatches WHERE event_id = 'e51'",
+            )
+            .toArray();
+          const made =
+            d === undefined
+              ? undefined
+              : CiDispatchSql.select(sql, { dispatchId: d.id });
+          if (made === undefined) throw new Error("no dispatch");
+          const run = CiDispatchOps.insertQueued(
+            context,
+            made,
+            { path: ".github/workflows/ci.yml", name: "CI" },
+            2,
+          );
+          if (run === undefined) throw new Error("no run");
+          const first = CiRunsSql.selectPeople(sql, run.runId);
+          CiRunsSql.startAttempt(sql, run.runId, 2, Q, 3, null);
+          return {
+            first,
+            rerun: CiRunsSql.selectPeople(sql, run.runId),
+          };
+        });
+      },
+    );
+    expect(people).toEqual({
+      countsAs: lead,
+      first: [agent, lead.accountId],
+      rerun: [agent, lead.accountId, Q.accountId],
+    });
+  });
+
   it("refuses a dispatch when the payer is over its CI minutes, sending nothing", async () => {
     const w = await world();
     w.admit = {
@@ -664,6 +723,34 @@ describe("ci/dispatch", () => {
     // Never sent again.
     await step(w, t0 + 60 * 60_000);
     expect(w.sent).toHaveLength(1);
+  });
+
+  it("counts a job's run as set going when it was pushed, however long it waited", async () => {
+    const w = await world();
+    await pushed(w, "refs/heads/main", ZERO, A);
+    const after = Date.now();
+    await step(w);
+    const dispatchId = w.sent[0]?.dispatchId;
+    if (dispatchId === undefined) throw new Error("nothing sent");
+    const live = await withAccess(w, (access) => {
+      const { registered } = CiDispatchOps.registerRun(
+        access,
+        { dispatchId },
+        {
+          workflowPath: ".github/workflows/ci.yml",
+          workflowName: "CI",
+          jobs: [{ key: "build", name: "build", needs: [], perms: null }],
+        },
+        false,
+        after + 60 * 60_000,
+      );
+      const job = registered.jobs[0]?.jobId;
+      if (job === undefined) throw new Error("no job");
+      const { sql } = access.context;
+      return CiRunsSql.jobLive(sql, registered.runId, job, 1);
+    });
+    expect(live).toBeDefined();
+    expect(live?.setGoingAt).toBeLessThanOrEqual(after);
   });
 
   it("sends at most a batch a step, and arms the next step at once for the rest", async () => {
@@ -921,6 +1008,8 @@ describe("ci/dispatch", () => {
     const loans: unknown[] = [];
     const read: { action: string; keys: readonly string[] }[] = [];
     let lent = true;
+    /** Commits this repository's own packs hold, as the engine's `commits` answers over them. */
+    const held = new Set([A]);
     const number = await runInDurableObject(
       w.stub,
       (instance: RepoDomain, state: DurableObjectState) => {
@@ -957,8 +1046,34 @@ describe("ci/dispatch", () => {
           },
           engine: {
             ...real.engine,
-            code: (granted, action, params) => {
+            code<T>(
+              granted: Granted,
+              action: CodeAction,
+              params: Readonly<Record<string, unknown>>,
+            ): Promise<EngineAnswer<T>> {
               read.push({ action, keys: granted.scope.keys });
+              const own =
+                granted.scope.keys.length === 1 &&
+                granted.scope.keys[0] === OWN_PACK;
+              const oids = params.oids;
+              const answer =
+                action === "commits" && own && Array.isArray(oids)
+                  ? {
+                      ok: true,
+                      value: oids.map((o: unknown) =>
+                        typeof o === "string" && held.has(o)
+                          ? { oid: o }
+                          : null,
+                      ),
+                    }
+                  : action === "workflows" && own && !held.has(B)
+                    ? { ok: false, status: 404, message: "no such commit" }
+                    : undefined;
+              // As the real port reads it: the engine's JSON, as the caller's T.
+              if (answer !== undefined)
+                return new Response(JSON.stringify(answer)).json<
+                  EngineAnswer<T>
+                >();
               return real.engine.code(granted, action, params);
             },
           },
@@ -1084,6 +1199,11 @@ describe("ci/dispatch", () => {
     const other = "e".repeat(40);
     expect(await fetched(dispatch, [B, other])).toMatchObject(own);
     expect(await fetched(dispatch, [other])).toMatchObject(own);
+    // A branch's tip that moved since the run listed the refs: this repository still holds it.
+    const moved = "d".repeat(40);
+    held.add(moved);
+    expect(await fetched(dispatch, [B, A, moved])).toMatchObject(borrowed);
+    expect(await fetched(dispatch, [B, moved, other])).toMatchObject(own);
 
     // Its job's token too (the real actions/checkout), while the job runs.
     const run = await registerAs(w, id, JOBS);
@@ -1119,11 +1239,23 @@ describe("ci/dispatch", () => {
     });
     expect(await fetched(owner, [B])).toMatchObject(own);
 
-    // Once its author can't read the fork, git says so.
+    // Once its author can't read the fork, git says so, and the runner's read does.
     lent = false;
-    expect(await fetched(dispatch, [B])).toEqual({
-      error: "head: the pull's author can't read the head repository",
-    });
+    const reason = "head: the pull's author can't read the head repository";
+    expect(await fetched(dispatch, [B])).toEqual({ error: reason });
+    const workflows = () =>
+      w.stub.fetch("https://repo/ci/dispatches/" + id + "/workflows", {
+        headers: { authorization: "Bearer " + dispatch },
+      });
+    const refused = await workflows();
+    expect(refused.status).toBe(422);
+    expect(await refused.text()).toContain(reason);
+
+    // Merged, this repository holds the commit itself, and a re-run reads it here.
+    held.add(B);
+    expect(await fetched(dispatch, [B])).toMatchObject(own);
+    expect((await workflows()).status).toBe(200);
+    expect(read.at(-1)).toEqual({ action: "workflows", keys: [OWN_PACK] });
   });
 
   it("serves a sent dispatch's workflow files at its own commit, to that dispatch's claims only", async () => {
@@ -4732,9 +4864,15 @@ describe("the default branch's events", () => {
   }
 
   /** `ref` at `oid` by `by`, and its line in the log, with no event. */
-  const setRef = (w: World, ref: string, oid: string, by: Repo.Actor | null) =>
+  const setRef = (
+    w: World,
+    ref: string,
+    oid: string,
+    by: Repo.Actor | null,
+    countsAs: object | null = null,
+  ) =>
     withAccess(w, (a) => {
-      writeRef(a.context, ref, oid, by);
+      writeRef(a.context, ref, oid, by, countsAs);
     });
 
   function writeRef(
@@ -4742,6 +4880,7 @@ describe("the default branch's events", () => {
     ref: string,
     oid: string,
     by: Repo.Actor | null,
+    countsAs: object | null = null,
   ): void {
     sql.exec(
       "INSERT INTO refs (name, oid, peeled) VALUES (?, ?, NULL) ON CONFLICT (name) DO UPDATE SET oid = excluded.oid",
@@ -4749,12 +4888,12 @@ describe("the default branch's events", () => {
       oid,
     );
     sql.exec(
-      "INSERT INTO ref_log (ref, old, new, agent_id, agent_owner_id, at) VALUES (?, ?, ?, ?, ?, 1)",
       ref,
       A,
       oid,
       by?.accountId ?? null,
       by?.ownerId ?? null,
+      countsAs === null ? null : JSON.stringify(countsAs),
     );
   }
 
@@ -4930,6 +5069,35 @@ describe("the default branch's events", () => {
     await drain(w, at("2031-03-10T12:00:00Z"));
     expect(await nextRuns(w)).toEqual([]);
     expect(await made(w)).toHaveLength(2);
+  });
+
+  it("keeps whom a schedule's pusher counts as, and each of its runs does", async () => {
+    const t0 = at("2031-03-01T00:00:00Z");
+    const w = await withFiles([]);
+    await drain(w, t0);
+    // An agent nobody gave a role here, which counts as its lead, sets the schedule.
+    const agent = { accountId: 2 ** 40 + 78, ownerId: OWNER };
+    const lead = { accountId: 2 ** 40 + 77, login: "acme/lead" };
+    w.files = [{ path: NIGHTLY, content: nightly("0 4 * * *") }];
+    await setRef(w, "refs/heads/main", B, agent, lead);
+    await pushed(w, "refs/heads/main", A, B, agent);
+    await drain(w, t0);
+    await drain(w, at("2031-03-01T04:00:10Z"));
+    const kept = await withAccess(w, (a) => ({
+      schedule: a.context.sql
+        .exec<{ countsAs: string | null }>(
+        )
+        .toArray(),
+      dispatches: a.context.sql
+        .exec<{ countsAs: string | null }>(
+        )
+        .toArray(),
+    }));
+    const text = JSON.stringify(lead);
+    expect(kept).toEqual({
+      schedule: [{ countsAs: text }],
+      dispatches: [{ countsAs: text }],
+    });
   });
 
   it("gives each schedule to whoever pushed it, however many pushes wait to be read", async () => {
