@@ -965,11 +965,7 @@ class InboxDomain extends DurableObject<Env> {
       }
       case "GET /open-work": {
         const after = offsetCursor(url);
-        const page = InvolvedSql.openWork(
-          sql,
-          after,
-          limit,
-        );
+        const page = InvolvedSql.openWork(sql, after, limit);
         const answer: Inbox.InvolvedAnswer = {
           items: page.items,
           next:
