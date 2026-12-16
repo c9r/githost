@@ -89,7 +89,7 @@ const step = (t: string): void => console.log(`ok  ${t}`);
 try {
   docker(["network", "create", NAME]);
   docker([
-    ...["run", "-d", "--name", GATEWAY, "--network", NAME, "--network-alias", "gateway.internal"],
+    ...["run", "-d", "--name", GATEWAY, "--network", NAME, "--network-alias", "gateway.internal", "--network-alias", "mcp.githost.internal"],
     ...["-v", `${HERE}:/repo/tests/runner/container:ro`],
     ...["-v", `${join(HERE, "../../../plugins/githost/test")}:/repo/plugins/githost/test:ro`],
     ...["node:24-trixie-slim", "node", "/repo/tests/runner/container/gateway.ts"],

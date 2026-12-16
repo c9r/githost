@@ -59,6 +59,12 @@ createServer((req, res) => {
       jobs.push(JSON.parse((await body(req)).toString()) as Job);
       return json({});
     }
+    if (path === "/mcp" && req.headers.host !== "mcp.githost.internal") {
+      // A deployed githost sends this to its sign-in page: MCP has a host of its own.
+      res.writeHead(303, { location: "/signin" });
+      res.end();
+      return;
+    }
     if (path === "/mcp") {
       const answer = await fetch(mcp.url, {
         method: req.method ?? "POST",
@@ -93,7 +99,11 @@ createServer((req, res) => {
     }
     if (!path.startsWith("/api/runner")) return json({ error: "stand-in" }, 404);
     sent.runner.add(cred);
-    if (path === "/api/runner") return json({ id: "r1", name: "a1", capacity: 1, sessions: [] });
+    if (path === "/api/runner")
+      return json({
+        ...{ id: "r1", name: "a1", capacity: 1, sessions: [] },
+        mcp_url: "http://mcp.githost.internal/mcp",
+      });
     if (path === "/api/runner/jobs/take") {
       const { wait } = JSON.parse((await body(req)).toString()) as { wait: number };
       for (let i = 0; i < Math.min(wait, 5) * 10 && jobs.length === 0 && !res.destroyed; i++)
