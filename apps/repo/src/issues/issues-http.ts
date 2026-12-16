@@ -403,7 +403,12 @@ async function routeIssues(
       );
       return json(
         {
-          ...IssuesOps.openIssue(access, acting, { ...open, teamMentions }, now),
+          ...IssuesOps.openIssue(
+            access,
+            acting,
+            { ...open, teamMentions },
+            now,
+          ),
           kept: filed.kept,
           refused: filed.refused,
         } satisfies Issues.Opened,

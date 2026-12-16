@@ -659,7 +659,8 @@ async function open(
   create: Issues.Create,
   now: number,
 ): Promise<
-  Issues.Val | { readonly kept: "no-files" | "refused"; readonly refused: string | null }
+  | Issues.Val
+  | { readonly kept: "no-files" | "refused"; readonly refused: string | null }
 > {
   const { context } = access;
   if (!RecordOps.keepsIssueFiles(context.sql))
