@@ -229,6 +229,7 @@ function grantOf(
     grant,
     stopped: row.stopped,
     resumedAt: row.resumedAt,
+    retiredAt: row.retiredAt,
   };
 }
 
@@ -268,6 +269,25 @@ function putGrant(
     stopped,
     resumedAt: began ? now : (old?.resumedAt ?? null),
   });
+}
+
+/**
+ * An agent homed here was retired, as its Account's stream says before the grant that closes it. One
+ * that might act until now leaves the runs it set going to finish (GrantAnswer.retiredAt); one
+ * stopped or revoked already had them cut off.
+ */
+function retired(
+  context: Tenant.Context,
+  accountId: number,
+  now: number,
+): void {
+  const { sql } = context;
+  const held = ReachSql.selectGrant(sql, accountId);
+  if (
+    held !== undefined &&
+    !isCutOff({ grant: storedGrant(held.limits), stopped: held.stopped })
+  )
+    ReachSql.setRetired(sql, accountId, now);
 }
 
 /** `POST /reach/members/which`: of ≤ MAX_WHICH ids, the members and the owners. 422 past it. */
@@ -2089,6 +2109,7 @@ async function accept(
 
 export {
   putGrant,
+  retired,
   answersFor,
   restoreMember,
   assignable,

@@ -38,11 +38,13 @@ interface TenantPort {
   ): Promise<Reach.RolesAnswer>;
   /**
    * `GET /reach/grants/:accountId` at the agent's home: its grant and version. Rejects with 404
-   * `not-found` when the home holds none (the caller refuses the agent: closed).
+   * `not-found` when the home holds none (the caller refuses the agent: closed). `writes`: the
+   * repository it's asked for a write in; null for a read.
    */
   grant(
     homeId: Repo.AccountId,
     accountId: Repo.AccountId,
+    writes: number | null,
   ): Promise<Reach.GrantAnswer>;
   reserve(
     tenantId: Repo.AccountId,

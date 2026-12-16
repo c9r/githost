@@ -433,6 +433,10 @@ unless the step sets it itself or points `GH_HOST` elsewhere. A token given insi
   GitHub, nor `.githost/register.ts`, the hooks that judge pushes: not with a push, a commit through the API, or a merge. Merging a branch whose workflow
   changes are already on the default branch is fine, and so is a new tag or branch at any commit
   that was already a branch's tip here.
+- **When an agent's push, merge or other act started the run**, it changes nothing once that agent is stopped
+  or revoked: `403` `agent-stopped`, while the run goes on and still reads. Starting the agent again
+  doesn't give it back; someone who may write here re-runs the run. A retired agent's finished work goes
+  on: what it started before it was retired keeps its token's access.
 - A pull request from a fork gets it **read-only**, whatever `permissions:` asks (see [Secrets](#secrets)).
 - Within those permissions it opens, edits and labels issues and pull requests, comments, requests reviews,
   makes releases and their assets, commits files, reports checks and statuses, and re-runs or

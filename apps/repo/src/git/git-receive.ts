@@ -148,15 +148,22 @@ function pushWindowMs(declared: number | null): number {
 }
 const HEADS = "refs/heads/";
 
-/** The Tenant's role, asked once per request however many refs can() checks. */
+/**
+ * The Tenant's role, and for a job the grant of the agent that set its run going, each asked once per
+ * request however many refs can() checks.
+ */
 function roleOnce(access: Repo.ContextAccess): Repo.ContextAccess {
   const ports = access.context.ports;
   let asked: ReturnType<typeof ports.tenant.role> | undefined;
+  // One caller's, so always the same agent's.
+  let granted: ReturnType<typeof ports.tenant.grant> | undefined;
   const tenant: typeof ports.tenant = {
     ...ports.tenant,
     // A push writes, whatever can() is asked first.
     role: (tenantId, q) =>
       (asked ??= ports.tenant.role(tenantId, { ...q, writes: true })),
+    grant: (homeId, accountId, writes) =>
+      (granted ??= ports.tenant.grant(homeId, accountId, writes)),
   };
   return {
     ...access,

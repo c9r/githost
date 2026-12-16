@@ -22,6 +22,7 @@ import { AGENT_IDS } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as CiSql from "../src/ci/ci-sql.ts";
+import { roleOnce } from "../src/git/git-receive.ts";
 import * as ProtectionSql from "../src/protection/protection-sql.ts";
 import { MIGRATED } from "../src/protection/protection.ts";
 import type * as Protection from "../src/protection/protection.ts";
@@ -213,6 +214,7 @@ async function decideCounted(
               stopped: null,
               stoppedBy: null,
               resumedAt: null,
+              retiredAt: null,
               ...c.home,
             };
           },
@@ -296,6 +298,14 @@ async function decideCounted(
           if (by === "allows") {
             await allows(ctx, c.action, c.params);
             return { ok: true, role: "allowed", bypass: null };
+          }
+          if (by === "push") {
+            // A push asks about each of its refs.
+            const once = roleOnce(ctx);
+            for (const ref of ["refs/tags/a", "refs/tags/b"])
+              await can(once, c.action, push(ref));
+            const a = await can(once, c.action, push("refs/tags/c"));
+            return { ok: true, role: a.role, bypass: a.bypass };
           }
           const a = await can(ctx, c.action, c.params);
           c.tell?.(a);
@@ -503,6 +513,7 @@ describe("can: a job an agent's run started", () => {
     by: Repo.Actor,
     action: Action,
     home: Partial<Reach.GrantAnswer> | undefined,
+    how: "can" | "push" = "can",
   ): Promise<Counted> => {
     return await decideCounted(
       {
@@ -570,7 +581,7 @@ describe("can: a job an agent's run started", () => {
           };
         },
       },
-      "can",
+      how,
     );
   };
   const agentsRun = (
@@ -586,7 +597,13 @@ describe("can: a job an agent's run started", () => {
     expect(r).toEqual({ outcome: allowed, role: 0, grants: [AGENT_OWNER] });
   });
 
-  it("writes nothing once the agent is stopped, revoked or retired, and still reads", async () => {
+  it("asks its home once for a push of many refs", async () => {
+    const by = { accountId: AGENT_ID, ownerId: AGENT_OWNER };
+    const r = await decideJob(by, "contents:write", {}, "push");
+    expect(r).toEqual({ outcome: allowed, role: 0, grants: [AGENT_OWNER] });
+  });
+
+  it("writes nothing once the agent is stopped or revoked, and still reads", async () => {
     const no = refused(403, "agent-stopped");
     expect((await agentsRun({ stopped })).outcome).toEqual(no);
     const none = grant({ repos: [] });
@@ -600,6 +617,19 @@ describe("can: a job an agent's run started", () => {
     expect(before.outcome).toEqual(refused(403, "agent-stopped"));
     const since = await agentsRun({ resumedAt: STARTED - 1 });
     expect(since.outcome).toEqual(allowed);
+  });
+
+  it("finishes once the agent is retired, unless it was set going after, or cut off before", async () => {
+    const none = grant({ repos: [] });
+    const no = refused(403, "agent-stopped");
+    const cut = { grant: none, stopped };
+    const free = await agentsRun({ ...cut, retiredAt: STARTED + 1 });
+    expect(free.outcome).toEqual(allowed);
+    // What it saves while its session stops starts runs too.
+    const after = await agentsRun({ ...cut, retiredAt: STARTED - 1 });
+    expect(after.outcome).toEqual(no);
+    const again = { resumedAt: STARTED + 1, retiredAt: STARTED + 2 };
+    expect((await agentsRun({ ...cut, ...again })).outcome).toEqual(no);
   });
 
   it("is left alone when a person started it, and refused when the agent's home isn't known", async () => {

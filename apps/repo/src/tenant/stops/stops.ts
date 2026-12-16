@@ -19,7 +19,10 @@ interface StopLeft {
   readonly done: boolean;
   /** Pull requests it had set to merge by themselves, by auto-merge or a merge queue: none will. */
   readonly pulls: number;
-  /** CI runs it had started that were still running then. They go on, and can't write to githost. */
+  /**
+   * CI runs it had started that haven't finished. Each ends at its next report, within a minute; a
+   * retired agent's go on, unless it was stopped or revoked first.
+   */
   readonly running: number;
   /** The first MAX_NAMED of those. */
   readonly runs: readonly StopRun[];

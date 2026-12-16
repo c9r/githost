@@ -260,7 +260,9 @@ until the change is in force: it never keeps its old reach in the meantime.
 - **Retire** (`POST /api/v3/users/<login>/retire`) ends an agent for good and hands what it held to
   whoever started it. If githost started it, its session is stopped first: it has up to an hour to save
   its work to a new `ended/<agent>/…` branch, and can do nothing else. What's handed on: the agents it
-  made, its assignments and review requests, and its open pull requests (as assignee). Later mentions of it reach its nearest active ancestor. Its login is never
+  made, its assignments and review requests, and its open pull requests (as assignee). CI runs it had
+  started finish, with the access they had, such as the release its last merge began. Later mentions of
+  it reach its nearest active ancestor. Its login is never
   reused, so its history keeps its name.
 - **Adopt** (`POST /api/v3/users/<login>/adopt`): when the user who started an organization's
   agent leaves the organization, the agent stops, and an owner of the organization can adopt it.

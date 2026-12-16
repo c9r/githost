@@ -182,6 +182,7 @@ const ports: Ctx.Ports = {
         grant: fake.grant,
         stopped: null,
         resumedAt: null,
+        retiredAt: null,
       };
     },
     async standing(orgId, personId) {

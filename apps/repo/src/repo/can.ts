@@ -309,6 +309,7 @@ async function factsOf(
         access,
         subject.ownerId,
         subject.accountId,
+        read ? null : repo.repoId,
       );
       return { ...base, role: floor, reach: null, ...home };
     }
@@ -334,9 +335,11 @@ async function factsOf(
 
 /**
  * A job writes for whoever set its run going. An agent's does only while the agent itself may act:
- * 403 `agent-stopped` once it's stopped, revoked or retired, and still when it has begun again since
- * the run did, because starting an agent again doesn't bring back what it had going. The run goes on
- * and reads as before. A person's run isn't asked about; an agent's home is (1).
+ * 403 `agent-stopped` once it's stopped or revoked, and still when it has begun again since it set
+ * the run going, because starting an agent again doesn't bring back what it had going. The run goes
+ * on and reads as before. Retiring an agent says its work is finished, so what it set going before
+ * then finishes too, such as the release its last merge started; nothing it does while it saves its
+ * work sets going a run that writes. A person's run isn't asked about; an agent's home is (1).
  */
 async function requireSetGoing(
   access: Repo.ContextAccess,
@@ -345,11 +348,11 @@ async function requireSetGoing(
   const { accountId, ownerId } = live.triggeringActor;
   if (!isAgentId(accountId)) return;
   if (ownerId === null) return noGrant();
-  const held = await readHomeGrant(access, ownerId, accountId);
-  const now = isCutOff(held);
-  if (!now && (held.resumedAt === null || live.startedAt > held.resumedAt))
-    return;
-  const { stopped } = held;
+  const held = await readHomeGrant(access, ownerId, accountId, null);
+  const { resumedAt, retiredAt, stopped } = held;
+  const now =
+    retiredAt === null ? isCutOff(held) : live.setGoingAt >= retiredAt;
+  if (!now && (resumedAt === null || live.setGoingAt > resumedAt)) return;
   throw new HttpError({
     status: 403,
     type: "agent-stopped",
@@ -458,8 +461,9 @@ async function homeGrantOf(
   access: Repo.ContextAccess,
   homeId: Repo.AccountId,
   accountId: Repo.AccountId,
+  writes: number | null,
 ): Promise<{ grant: Reach.RoleGrant | null; latest: number }> {
-  const a = await readHomeGrant(access, homeId, accountId);
+  const a = await readHomeGrant(access, homeId, accountId, writes);
   return {
     grant: a.grant === null ? null : { ...a.grant, version: a.version },
     latest: a.version,
@@ -471,9 +475,10 @@ async function readHomeGrant(
   access: Repo.ContextAccess,
   homeId: Repo.AccountId,
   accountId: Repo.AccountId,
+  writes: number | null,
 ): Promise<Reach.GrantAnswer> {
   try {
-    return await access.context.ports.tenant.grant(homeId, accountId);
+    return await access.context.ports.tenant.grant(homeId, accountId, writes);
   } catch (error) {
     if (error instanceof HttpError && error.status === 404) return noGrant();
     throw error;

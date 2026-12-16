@@ -1737,6 +1737,8 @@ interface GrantRow {
   readonly stopped: Reach.AgentStop | null;
   /** When it last began again after being cut off, as heard here; null if it never was. */
   readonly resumedAt: number | null;
+  /** When it was retired, as heard here, if it might act until then; null otherwise. */
+  readonly retiredAt: number | null;
 }
 
 type StoredGrantRow = {
@@ -1745,13 +1747,14 @@ type StoredGrantRow = {
   stoppedAt: number | null;
   stoppedBy: string | null;
   resumedAt: number | null;
+  retiredAt: number | null;
 };
 
 const GRANT_COLUMNS =
-  "version, limits, stopped_at AS stoppedAt, stopped_by AS stoppedBy, resumed_at AS resumedAt";
+  "version, limits, stopped_at AS stoppedAt, stopped_by AS stoppedBy, resumed_at AS resumedAt, retired_at AS retiredAt";
 
 function grantRowOf(row: StoredGrantRow): GrantRow {
-  const { version, limits, stoppedAt, stoppedBy, resumedAt } = row;
+  const { version, limits, stoppedAt, stoppedBy, resumedAt, retiredAt } = row;
   return {
     version,
     limits,
@@ -1760,6 +1763,7 @@ function grantRowOf(row: StoredGrantRow): GrantRow {
         ? null
         : { at: stoppedAt, by: stoppedBy },
     resumedAt,
+    retiredAt,
   };
 }
 
@@ -1770,7 +1774,7 @@ function grantRowOf(row: StoredGrantRow): GrantRow {
 function putGrant(
   sql: SqlStorage,
   accountId: number,
-  grant: GrantRow,
+  grant: Omit<GrantRow, "retiredAt">,
 ): GrantRow {
   const { version, limits, stopped, resumedAt } = grant;
   sql
@@ -1795,6 +1799,17 @@ function putGrant(
       )
       .one(),
   );
+}
+
+/** The agent was retired at `at` while it might still act. The first time heard stands. */
+function setRetired(sql: SqlStorage, accountId: number, at: number): void {
+  sql
+    .exec(
+      "UPDATE agent_grants SET retired_at = ? WHERE account_id = ? AND retired_at IS NULL RETURNING account_id",
+      at,
+      accountId,
+    )
+    .toArray();
 }
 
 /** An agent's grant row here; undefined when none was delivered. */
@@ -1905,4 +1920,5 @@ export {
   listInvitations,
   putGrant,
   selectGrant,
+  setRetired,
 };

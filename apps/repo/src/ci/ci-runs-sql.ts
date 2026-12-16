@@ -504,16 +504,20 @@ function selectJob(
   return found?.kind === "job" ? found : undefined;
 }
 
-/** Whose a running job's attempt is, and since when: who it acts for (can()). */
+/**
+ * Whose a running job's attempt is, and when they set it going: who it acts for (can()). That's when
+ * the dispatch was made, which may have waited long before its run was.
+ */
 interface LiveJob {
   readonly triggeringActor: Repo.Actor;
-  readonly startedAt: number;
+  readonly setGoingAt: number;
 }
 
 /**
  * Job `job` of run `run`, attempt `attempt` while it's still running, for its GITHUB_TOKEN (can()):
  * its run's current attempt, and neither it nor the run completed, since a token dies with its job,
- * as GitHub's does (main's jobLive). Who set the attempt going, and when. One indexed read.
+ * as GitHub's does (main's jobLive). Who set the attempt going, and when. One indexed
+ * read.
  */
 function jobLive(
   sql: SqlStorage,
@@ -522,9 +526,11 @@ function jobLive(
   attempt: number,
 ): LiveJob | undefined {
   const row = sql
-    .exec<{ id: number; ownerId: number | null; startedAt: number }>(
+    .exec<{ id: number; ownerId: number | null; setGoingAt: number }>(
       "SELECT r.triggering_actor_id AS id, r.triggering_actor_owner_id AS ownerId, " +
-        "r.started_at AS startedAt FROM ci_checks c JOIN ci_runs r ON r.run_id = c.run_id " +
+        "COALESCE((SELECT d.created_at FROM ci_registrations g JOIN ci_dispatches d " +
+        "ON d.dispatch_id = g.dispatch_id WHERE g.run_id = r.run_id AND g.attempt = r.attempt), " +
+        "r.started_at) AS setGoingAt FROM ci_checks c JOIN ci_runs r ON r.run_id = c.run_id " +
         "WHERE c.check_id = ? AND c.kind = 'job' AND c.run_id = ? AND c.attempt = ? " +
         "AND r.attempt = ? AND c.status != 'completed' AND r.status != 'completed'",
       job,
@@ -537,7 +543,7 @@ function jobLive(
     ? undefined
     : {
         triggeringActor: { accountId: row.id, ownerId: row.ownerId },
-        startedAt: row.startedAt,
+        setGoingAt: row.setGoingAt,
       };
 }
 

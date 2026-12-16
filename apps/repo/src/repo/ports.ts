@@ -64,13 +64,13 @@ function tenantPort(env: Env): Tenant.Port {
         body,
       );
     },
-    async grant(homeId, accountId) {
+    async grant(homeId, accountId, writes) {
       const ref = { tenantId: homeId };
       return TenantClient.grant(
         await tenantAccess(env, ref, "authorize"),
         ref,
         accountId,
-        null,
+        writes,
       );
     },
     async reserve(tenantId, r) {

@@ -130,6 +130,12 @@ interface GrantAnswer {
    * it set going before then stays off.
    */
   readonly resumedAt: number | null;
+  /**
+   * When it was retired, as its home heard it, if it might still act until then; null otherwise.
+   * Retiring says its work is finished, so a run it set going before then goes on writing; a stop or
+   * a revocation cuts those off, and retiring the agent after doesn't change that.
+   */
+  readonly retiredAt: number | null;
 }
 
 /** `GET /reach/key-standing`: may an agent use a repository's keys now (reach-keys-ops.ts). */
