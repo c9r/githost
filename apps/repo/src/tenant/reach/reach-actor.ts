@@ -1,11 +1,13 @@
 // The reach aspect's queued work: filling and refreshing members' logins (reach-logins-ops.ts),
 // one bounded step at a time behind member_logins_state's mark; and telling auth a member left, so
-// the credentials they made for the organization's agents end (rev-authority A2b).
+// the credentials they made for the organization's agents end (rev-authority A2b); and an invitation's
+// notice to the Inbox of whoever answers it (reach-invited-ops.ts).
 import type { MemberLeftMessage } from "@githost/lib/inbound";
 import type * as Queue from "@githost/lib/queue";
 import type * as Tenant from "../tenant.ts";
 import { TOLD_AT_ONCE } from "./reach-askers.ts";
 import * as ReachAskersOps from "./reach-askers-ops.ts";
+import * as ReachInvitedOps from "./reach-invited-ops.ts";
 import * as ReachLoginsOps from "./reach-logins-ops.ts";
 
 interface ReachLoginsMessage {
@@ -27,7 +29,8 @@ interface ReachForgetMessage {
 type ReachMessage =
   | ReachLoginsMessage
   | ReachMemberLeftMessage
-  | ReachForgetMessage;
+  | ReachForgetMessage
+  | ReachInvitedOps.InvitedMessage;
 
 const reachPolicies: Queue.Policies<ReachMessage> = {
   "reach/logins": {
@@ -45,6 +48,11 @@ const reachPolicies: Queue.Policies<ReachMessage> = {
     why: "Queued in the change's transaction, one page of repositories a message: until a repository is told, a removed member's reads of it go on for up to a minute. A failed call throws, and the drain tries it again.",
     cost: TOLD_AT_ONCE,
   },
+  "reach/invited": {
+    kind: "must-not-be-lost",
+    why: "Queued in the invitation's transaction: the only way the invitee, or an invited agent's person, hears of it in their Inbox (it still lists, unannounced, if lost). A failed call throws, and the drain tries it again; the Inbox keeps one per event.",
+    cost: 1,
+  },
 };
 
 async function receiveReachMessage(
@@ -57,6 +65,9 @@ async function receiveReachMessage(
       return;
     case "reach/forget":
       await ReachAskersOps.tellQueued(access.context);
+      return;
+    case "reach/invited":
+      await ReachInvitedOps.tell(access.context, message);
       return;
     case "reach/member-left": {
       const { context } = access;

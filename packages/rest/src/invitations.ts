@@ -68,8 +68,8 @@ export async function listReceivedInvitations(
   const viewer = signedIn(deps);
   // The home Tenant cuts the pages, so there's no counting to one by its number: refused.
   limitOf(q);
-  // An agent's are at its home, its owner's Tenant, which shows them to whoever answers for it.
-  const inviteeId = agent?.accountId ?? viewer.accountId;
+  // An agent's are at its home, its owner's Tenant, which shows them to whoever answers for it; a
+  // person's own list holds their agents' too, each with its invitee.
   const page = await receivedInvitations(
     deps.tenant,
     { tenantId: agent?.ownerId ?? viewer.accountId },
@@ -83,7 +83,7 @@ export async function listReceivedInvitations(
   const names = await namesOf(
     deps,
     repoInvitations.map((i) => i.repoId),
-    [inviteeId, ...repoInvitations.map((i) => i.invitedBy)],
+    repoInvitations.flatMap((i) => [i.inviteeId, i.invitedBy]),
   );
   const person = (id: number): Account =>
     names.accounts.get(id) ?? { id, login: "ghost", type: "User" };
@@ -100,7 +100,7 @@ export async function listReceivedInvitations(
             repo: { repoId: d.id, name: d.name },
             owner: { id: d.ownerId, login: d.owner, type: d.ownerType },
             cloneUrl: cloneUrl(deps.origin, d.owner, d.name),
-            invitee: person(inviteeId),
+            invitee: person(i.inviteeId),
             inviter: person(i.invitedBy),
             now,
           },

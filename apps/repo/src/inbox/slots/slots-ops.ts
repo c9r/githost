@@ -1006,9 +1006,15 @@ async function settle(
   const self = context.entity.accountId;
   const chain = ChainSql.select(sql);
   const maker = ChainSql.makerOf(chain);
+  // Whether the account must read the repository for the line to reach it. An invitation is to a
+  // repository they don't read yet, and only the inviting Tenant sends one (/deliver is repo's and
+  // auth's): it's what lets them in, so it never waits for access.
   const checked = (r: SlotsSql.DueRow): Inbox.RepoRef | undefined => {
     const repo = stored(r.repo, repoRefOf);
-    return repo !== undefined && repo.visibility !== "public" && r.admin === 0
+    return repo !== undefined &&
+      repo.visibility !== "public" &&
+      r.admin === 0 &&
+      r.reason !== "invitation"
       ? repo
       : undefined;
   };
