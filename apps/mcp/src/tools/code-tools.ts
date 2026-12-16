@@ -383,16 +383,26 @@ const readFile: Tool = {
     const winEnd =
       endLine === undefined ? whole.length : lineStart(whole, endLine + 1);
     const from = Math.max(offset ?? winStart, winStart);
-    // A part whose JSON (escaping counted) fits the result, from `offset`; numbers take room too.
+    // A part whose JSON (escaping counted) fits the result, from `offset`. Numbers take room too, up
+    // to eight characters a line, so a numbered part shrinks until its numbered form fits: cut by the
+    // result, the cursor would skip lines the reader never saw.
     const room = MAX_TEXT - 2000;
-    const raw = fitPart(
-      whole.slice(0, winEnd),
-      from,
-      withNumbers ? room / 2 : room,
-    );
+    const first = newlines(whole, 0, from) + 1;
+    let raw = fitPart(whole.slice(0, winEnd), from, room);
+    while (withNumbers && raw !== "") {
+      const over = JSON.stringify(numbered(raw, first)).length;
+      if (over <= room) break;
+      raw = fitPart(
+        whole.slice(0, winEnd),
+        from,
+        Math.min(
+          JSON.stringify(raw).length - 1,
+          Math.floor((JSON.stringify(raw).length * room * 0.95) / over),
+        ),
+      );
+    }
     const end = from + raw.length;
     const truncated = end < winEnd;
-    const first = newlines(whole, 0, from) + 1;
     const last =
       raw === ""
         ? first

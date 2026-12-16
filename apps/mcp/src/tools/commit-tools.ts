@@ -278,7 +278,9 @@ async function resolvedEdits(
       return badArguments(
         here + ": " + e.path + " changed since you read it: read it again",
       );
-    if (typeof f.text !== "string")
+    // The engine reads text lossily; a file that isn't all UTF-8 comes back with U+FFFD in place of
+    // what it couldn't read, and written back, would lose those bytes. A real U+FFFD is refused too.
+    if (typeof f.text !== "string" || f.text.includes("\uFFFD"))
       return badArguments(
         here +
           ": " +

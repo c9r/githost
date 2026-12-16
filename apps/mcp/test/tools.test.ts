@@ -3049,6 +3049,31 @@ describe("the code tools", () => {
     );
   });
 
+  it("read_file's numbered part fits the result whole, and its cursor starts at the first line it left out", async () => {
+    const text = "\n".repeat(60_000);
+    const w = fakeWorld({
+      reads: () => ({
+        status: 200,
+        body: new TextEncoder().encode(text),
+        headers: { "x-githost-oid": "c".repeat(40) },
+      }),
+    });
+    const r = await callTool(w, w.accounts.person.token, "read_file", {
+      repo: "mona/kiosk",
+      path: "blank.txt",
+      numbered: true,
+    });
+    const out = at(r.body, "result", "structuredContent");
+    const content = String(at(out, "content"));
+    const last = Number(at(out, "end_line"));
+    expect(at(out, "truncated")).toBe(true);
+    // Every line it claims is in the content, numbered, and the next part starts after the last.
+    expect(content.endsWith(String(last) + "\t\n")).toBe(true);
+    expect(at(out, "next_offset")).toBe(last);
+    expect(JSON.stringify(content).length).toBeLessThanOrEqual(88_000);
+    expect(JSON.stringify(at(r.body, "result", "content"))).not.toMatch(/cut/);
+  });
+
   it("list_tree and log send main's limits; log with a path reads its history and gives its cursor", async () => {
     const w = fakeWorld({ reads: answerFor });
     await callTool(w, w.accounts.person.token, "list_tree", {
@@ -3289,6 +3314,16 @@ describe("commit_files' replace", () => {
       expect(JSON.stringify(at(r.body, "result", "content"))).toMatch(said);
       expect(w.repoCalls().filter((s) => s.to === "repo")).toEqual([]);
     }
+    // A file the engine couldn't read as UTF-8 comes with U+FFFD for its bytes: written back, they'd
+    // be lost, so it takes its content instead.
+    const lossy = world({ "latin.txt": "caf\uFFFD x" });
+    const said = await commit(lossy, [
+      { path: "latin.txt", replace: [{ old: "x", new: "y" }] },
+    ]);
+    expect(JSON.stringify(at(said.body, "result", "content"))).toMatch(
+      /send its content/,
+    );
+    expect(lossy.repoCalls().filter((s) => s.to === "repo")).toEqual([]);
     // A replace with content too, or none at all, is refused before any read.
     const w = world({});
     for (const edit of [
