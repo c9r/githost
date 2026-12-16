@@ -65,10 +65,19 @@ const JOB_KINDS = [
 ] as const;
 type JobKind = (typeof JOB_KINDS)[number];
 
-/** A goal: an issue (a number in a repository) or an issue file (a path in one). */
+/** A goal: an issue (a number in a repository), an issue file (a path in one), or words alone; either of the first two may carry words too. */
 type Goal =
-  | { readonly repo: string; readonly number: number }
-  | { readonly repo: string; readonly path: string };
+  | {
+      readonly repo: string;
+      readonly number: number;
+      readonly text?: string | undefined;
+    }
+  | {
+      readonly repo: string;
+      readonly path: string;
+      readonly text?: string | undefined;
+    }
+  | { readonly text: string };
 
 /** The agent a job is for, as the runner needs it: its login names its folder, and name and email are its git identity. With a budget, it runs only where githost's plugin can keep it. */
 interface JobAgent {
