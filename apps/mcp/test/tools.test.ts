@@ -89,6 +89,7 @@ async function refusedOf(
 const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
   {
     repos: { limit: 30 },
+    create_repository: { name: "atlas", owner: "hubot" },
     status: {
       text: "Moving the carriers",
       issue: "mona/kiosk#7",
@@ -1268,6 +1269,15 @@ function tenantAnswer(s: Sent): Answer {
 }
 
 function answerFor(s: Sent): Answer {
+  if (s.method === "POST" && s.path === "/repos")
+    return {
+      status: 201,
+      body: {
+        repoId: 503,
+        name: String(at(s.body, "name")),
+        owner: { id: Number(at(s.body, "owner", "id")) },
+      },
+    };
   if (s.path === "/reads/readable")
     return {
       status: 200,
@@ -4638,6 +4648,67 @@ describe("commit_files' replace", () => {
         true,
       );
     expect(w.repoCalls()).toEqual([]);
+  });
+});
+
+describe("create_repository", () => {
+  it("makes it under the caller's home, an agent's owner's, or a named account, and answers how to start", async () => {
+    const w = fakeWorld({ reads: answerFor });
+    const made = (token: string, args: Record<string, unknown>) =>
+      callTool(w, token, "create_repository", args);
+    const sentRepos = () =>
+      w.sent
+        .filter((c) => c.to === "reads" && c.path === "/repos")
+        .map((c) => c.body);
+    // A person's own, private unless asked: no directory read.
+    const mine = await made(w.accounts.person.token, { name: "atlas" });
+    const out = at(mine.body, "result", "structuredContent");
+    expect([at(out, "full_name"), at(out, "visibility")]).toEqual([
+      "mona/atlas",
+      "private",
+    ]);
+    expect(at(out, "clone_url")).toMatch(/\/mona\/atlas\.git$/);
+    expect(JSON.stringify(at(out, "first_steps"))).toContain("commit_files");
+    // An agent's goes to its owner, with the purpose REST's create carries.
+    await made(w.accounts.agent.token, {
+      name: "notes",
+      visibility: "public",
+      description: "Notes",
+    });
+    // A named account: found in the directory; who may make it there is the service's to judge.
+    const theirs = await made(w.accounts.person.token, {
+      name: "atlas",
+      owner: "hubot",
+    });
+    expect(at(theirs.body, "result", "structuredContent", "full_name")).toBe(
+      "hubot/atlas",
+    );
+    expect(sentRepos()).toEqual([
+      { owner: { id: 101 }, name: "atlas", visibility: "private" },
+      {
+        owner: { id: 101 },
+        name: "notes",
+        visibility: "public",
+        description: "Notes",
+      },
+      { owner: { id: 102 }, name: "atlas", visibility: "private" },
+    ]);
+    // Refused before any call: a bad name, a bad visibility, an owner nobody has.
+    for (const args of [
+      { name: "a b" },
+      { name: ".." },
+      { name: "x", visibility: "internal" },
+      { name: "x", owner: "nobody-here" },
+    ])
+      expect(
+        at(
+          (await made(w.accounts.person.token, args)).body,
+          "result",
+          "isError",
+        ),
+        JSON.stringify(args),
+      ).toBe(true);
+    expect(sentRepos()).toHaveLength(3);
   });
 });
 
