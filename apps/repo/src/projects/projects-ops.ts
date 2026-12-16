@@ -13,6 +13,21 @@ interface ProjectPorts {
   readonly standing: (ownerId: number) => Promise<Projects.ProjectStanding>;
   /** An issue or pull request, as the caller may read it (its Repo's GET /issues/:n). */
   readonly issue: (repoId: number, number: number) => Promise<Issues.Val>;
+  /**
+   * The same read, recording in its Repo that it's item `itemId` here, in the same call (POST
+   * /project-items/:n): from then on its Repo tells this Project when it changes (PUT /items/facts).
+   */
+  readonly join: (
+    repoId: number,
+    number: number,
+    m: { readonly projectId: number; readonly itemId: number },
+  ) => Promise<Issues.Val>;
+  /** Its Repo forgets that it's an item here (DELETE /project-items/:n/:projectId). */
+  readonly leave: (
+    repoId: number,
+    number: number,
+    projectId: number,
+  ) => Promise<void>;
   /** Accounts by id, as the directory names them; one not there is left out. */
   readonly people: (
     ids: readonly number[],
@@ -575,27 +590,35 @@ function roomForItem(sql: SqlStorage): void {
 }
 
 /**
- * addProjectV2ItemById: an issue or pull request the caller reads, its facts read once from its Repo.
- * Already an item here, it's that item, as GitHub answers.
+ * addProjectV2ItemById: an issue or pull request the caller reads, its facts read once from its Repo,
+ * which records the membership in the same call. Already an item here, it's that item, as GitHub
+ * answers. Its Repo refuses an issue file (422) until the cutover.
  */
 async function addItem(
   ctx: ProjectContext,
   add: Projects.ItemAdd,
 ): Promise<WithItem> {
-  await allowed(ctx, "write");
+  const { project } = await allowed(ctx, "write");
   const creator = callerOf(ctx);
-  const issue = await ctx.ports.issue(add.repoId, add.number);
-  // Until the cutover turns issue files into issues, a file is no item (product-head's wording).
-  if (issue.file !== undefined)
-    invalid(
-      "issue files can't be Project items; it becomes an issue at the cutover",
-    );
-  const had = ProjectsSql.itemOfContent(ctx.sql, add.repoId, issue.number);
-  if (had !== undefined) return withItem(ctx, had);
+  const had = ProjectsSql.itemOfContent(ctx.sql, add.repoId, add.number);
+  if (had !== undefined) {
+    await ctx.ports.issue(add.repoId, add.number);
+    return withItem(ctx, had);
+  }
   roomForItem(ctx.sql);
+  // Its id first, so its Repo records which item it is.
+  const itemId = ProjectsSql.takeItemId(ctx.sql);
+  const issue = await ctx.ports.join(add.repoId, add.number, {
+    projectId: project.id,
+    itemId,
+  });
   const facts = await factsOf(ctx, add, issue);
-  const itemId = ProjectsSql.insertItem(
+  // Added by another call meanwhile: that one's the item (its Repo learns its id at the next facts).
+  const raced = ProjectsSql.itemOfContent(ctx.sql, add.repoId, add.number);
+  if (raced !== undefined) return withItem(ctx, raced);
+  ProjectsSql.insertItem(
     ctx.sql,
+    itemId,
     { type: issue.isPull ? "PullRequest" : "Issue", facts },
     creator,
     ctx.now,
@@ -603,6 +626,65 @@ async function addItem(
   ProjectsSql.touchProject(ctx.sql, ctx.now);
   await recount(ctx);
   return withItem(ctx, itemId);
+}
+
+/**
+ * The item's issue or pull request changed (its Repo's project-items/facts, PUT /items/facts): its
+ * copy is told again, and GitHub's two default workflows run on it ("When your project initializes,
+ * two workflows are enabled by default"): closed, or a pull request merged, sets Status to Done, when
+ * the Status field has a Done option. Only on the change from open, so a Status someone set on a
+ * closed item stays. 404 when the Project, or its item for the issue, is gone: its Repo forgets it.
+ * Answers the item's id, which its Repo keeps. The directory's logins: 1 subrequest.
+ */
+async function contentChanged(
+  ctx: ProjectContext,
+  told: Projects.FactsTold,
+): Promise<{ readonly itemId: number }> {
+  projectOf(ctx);
+  const find = (): Projects.ItemVal | undefined => {
+    const id = ProjectsSql.itemOfContent(
+      ctx.sql,
+      told.repoId,
+      told.issue.number,
+    );
+    return id === undefined ? undefined : ProjectsSql.selectItem(ctx.sql, id);
+  };
+  const before = find() ?? notFound();
+  if (before.content.type === "DraftIssue") return notFound();
+  const facts = await factsOf(
+    ctx,
+    {
+      repoId: told.repoId,
+      owner: before.content.facts.owner,
+      repo: told.repo,
+      number: told.issue.number,
+    },
+    told.issue,
+  );
+  // As it is after the read: deleted meanwhile, it's gone.
+  const now = find() ?? notFound();
+  if (now.content.type === "DraftIssue") return notFound();
+  ProjectsSql.setFacts(ctx.sql, now.itemId, facts, ctx.now);
+  if (now.content.facts.state === "open" && facts.state === "closed")
+    toStatus(ctx, now.itemId, "Done");
+  return { itemId: now.itemId };
+}
+
+/** A workflow's Status: the option named `name`, when the Project's Status field has one. */
+function toStatus(ctx: ProjectContext, itemId: number, name: string): void {
+  const statusId = ProjectsSql.fieldNamed(ctx.sql, "Status");
+  if (statusId === undefined) return;
+  const option = ProjectsSql.selectField(ctx.sql, statusId)?.options.find(
+    (o) => o.name === name,
+  );
+  if (option === undefined) return;
+  ProjectsSql.setValue(
+    ctx.sql,
+    itemId,
+    statusId,
+    { kind: "option", text: option.id },
+    ctx.now,
+  );
 }
 
 function checkBody(body: string): string {
@@ -620,6 +702,7 @@ async function addDraft(
   roomForItem(ctx.sql);
   const itemId = ProjectsSql.insertItem(
     ctx.sql,
+    ProjectsSql.takeItemId(ctx.sql),
     {
       type: "DraftIssue",
       draft: {
@@ -862,11 +945,26 @@ async function moveItem(
   return { ...withItem(ctx, itemId), before };
 }
 
+/**
+ * deleteProjectV2Item. An issue's or pull request's Repo forgets the membership too; if that call
+ * fails, the item is gone all the same, and the Repo forgets it at the issue's next change, when
+ * this Project answers 404 (contentChanged).
+ */
 async function deleteItem(ctx: ProjectContext, itemId: number): Promise<void> {
-  await allowed(ctx, "write");
+  const { project } = await allowed(ctx, "write");
+  const content = ProjectsSql.selectItem(ctx.sql, itemId)?.content;
   if (!ProjectsSql.deleteItem(ctx.sql, itemId)) notFound();
   ProjectsSql.touchProject(ctx.sql, ctx.now);
   await recount(ctx);
+  if (content !== undefined && content.type !== "DraftIssue")
+    await ctx.ports
+      .leave(content.facts.repoId, content.facts.number, project.id)
+      .catch((error: unknown) => {
+        console.error(
+          "project-items leave failed; the Repo forgets it at its next change:",
+          error instanceof Error ? error.message : String(error),
+        );
+      });
 }
 
 export type {
@@ -881,6 +979,7 @@ export {
   STATUS_OPTIONS,
   addDraft,
   addItem,
+  contentChanged,
   create,
   createField,
   deleteField,

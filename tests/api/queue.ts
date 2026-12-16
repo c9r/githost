@@ -435,18 +435,22 @@ export async function mergeQueue(t: Helpers) {
       );
       // Credit: bob is an agent, so who he acted for goes with every act the queue made for him,
       // in REST, in the timeline, in GraphQL and in the group commit's provenance.
+      // An agent's owner is the account its login is under (acceptance-agents, here).
+      const bobOwner = bob.name.split("/")[0];
       const by = (await pull(p2.number)).merged_by;
       eq(
         [by?.type, by?.agent_owner?.login],
-        ["Bot", "acceptance"],
+        ["Bot", bobOwner],
         "merged_by is bob, for his owner",
       );
       const merged = (
-        await ok<TimelineEvent[]>("GET", v3(`/issues/${p2.number}/timeline`))
+        await ok<TimelineEvent[]>("GET", v3(`/issues/${p2.number}/timeline`), {
+          auth: bearer(bob),
+        })
       ).find((e) => e.event === "merged");
       eq(
         [merged?.actor?.login, merged?.actor?.agent_owner?.login],
-        [bob.name, "acceptance"],
+        [bob.name, bobOwner],
         "the timeline's merged event, for his owner",
       );
       const gm = await gql<{
@@ -465,16 +469,16 @@ export async function mergeQueue(t: Helpers) {
           gm.repository.pullRequest.mergedBy.login,
           gm.repository.pullRequest.mergedBy.agentOwner?.login,
         ],
-        [bob.name, "acceptance"],
+        [bob.name, bobOwner],
         "GraphQL mergedBy, for his owner",
       );
       const pv = await ok<{
         pushed_by: { login: string } | null;
         on_behalf_of: { login: string } | null;
-      }>("GET", v3(`/provenance/${g2.head_sha}`));
+      }>("GET", v3(`/provenance/${g2.head_sha}`), { auth: bearer(bob) });
       eq(
         [pv.pushed_by?.login, pv.on_behalf_of?.login],
-        [bob.name, "acceptance"],
+        [bob.name, bobOwner],
         "the group commit's provenance",
       );
       eq((await queue()).entries, [], "queue empty");

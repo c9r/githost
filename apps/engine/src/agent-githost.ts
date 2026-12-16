@@ -43,8 +43,20 @@ type AgentSpend =
       readonly may: true;
       readonly kind: "key" | "token";
       readonly key: string;
+      /** The agent whose budget let the call go, and takes what it used; undefined: githost said none. */
+      readonly budgetId?: number | undefined;
     }
   | { readonly may: false; readonly message: string };
+
+/** What a call to Claude used, as its answer said. */
+interface AgentUsed {
+  /** The engine's id for it: a retry counts once. */
+  readonly call: string;
+  /** The budget that let it go; undefined: githost works it out. */
+  readonly budgetId: number | undefined;
+  readonly at: number;
+  readonly usage: ClaudeUsage.Used;
+}
 
 /** The headers a call for this agent's container carries: the claim, and the account to ask. */
 async function claimOf(
@@ -100,21 +112,14 @@ async function callAs(
 async function used(
   githost: AgentGithost,
   of: AgentOf,
-  call: string,
-  at: number,
-  usage: ClaudeUsage.Used,
+  what: AgentUsed,
 ): Promise<void> {
   const response = await callAs(
     githost,
     of,
     "POST",
     "/api/runner/claude/used",
-    {
-      agent: of.agentId,
-      call,
-      at,
-      usage,
-    },
+    { agent: of.agentId, ...what },
   );
   await response.body?.cancel();
   if (!response.ok)
@@ -167,8 +172,15 @@ function onlyToAnthropic(githost: AgentGithost, spend: AgentSpend): AgentSpend {
 async function spendOf(
   githost: AgentGithost,
   of: AgentOf,
+  call?: string,
 ): Promise<AgentSpend> {
-  const response = await callAs(githost, of, "POST", "/api/runner/claude");
+  const response = await callAs(
+    githost,
+    of,
+    "POST",
+    "/api/runner/claude",
+    call === undefined ? undefined : { call },
+  );
   if (!response.ok) {
     await response.body?.cancel();
     throw new Error("githost answered " + String(response.status));
@@ -185,6 +197,9 @@ async function spendOf(
           : "This agent may not call Claude",
     };
   }
+  const budgetId = part("budgetId");
+  const from = (spend: AgentSpend): AgentSpend =>
+    spend.may && typeof budgetId === "number" ? { ...spend, budgetId } : spend;
   const box = part("box");
   if (box === null) {
     // auth said whose agent it is, from its own record. Checked against this Worker's setting too, so
@@ -194,7 +209,7 @@ async function spendOf(
       token !== "" &&
       account === String(of.ownerId) &&
       part("ownerId") === of.ownerId
-      ? onlyToAnthropic(githost, { may: true, kind: "token", key: token })
+      ? from(onlyToAnthropic(githost, { may: true, kind: "token", key: token }))
       : {
           may: false,
           message: "This githost has no Claude token for this account's agents",
@@ -210,11 +225,13 @@ async function spendOf(
         message:
           "githost can't open the Claude key it was given: give it again",
       }
-    : onlyToAnthropic(githost, {
-        may: true,
-        kind: SUBSCRIPTION_TOKEN.test(key) ? "token" : "key",
-        key,
-      });
+    : from(
+        onlyToAnthropic(githost, {
+          may: true,
+          kind: SUBSCRIPTION_TOKEN.test(key) ? "token" : "key",
+          key,
+        }),
+      );
 }
 
 /**
@@ -256,5 +273,10 @@ async function keyRefused(
   );
 }
 
-export type { AgentGithost as Githost, AgentOf as Of, AgentSpend as Spend };
+export type {
+  AgentGithost as Githost,
+  AgentOf as Of,
+  AgentSpend as Spend,
+  AgentUsed as Used,
+};
 export { boxContext, callAs, claimOf, keyRefused, spendOf, used };

@@ -25,8 +25,16 @@ async function deleteKey(access: Account.ContextAccess): Promise<Response> {
 }
 
 /** POST /claude/spend: may this agent call Claude, and with what key. */
-async function postSpend(access: Account.ContextAccess): Promise<Response> {
-  return AccountOps.json(await ClaudeOps.spend(access));
+async function postSpend(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  // No body: a container's start or a token count, with nothing to hold.
+  const text = await request.text();
+  const call = ClaudeOps.parseCall(
+    text === "" ? null : await AccountOps.readJson(new Response(text)),
+  );
+  return AccountOps.json(await ClaudeOps.spend(access, call));
 }
 
 export { deleteKey, getKey, postSpend, putKey };

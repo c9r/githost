@@ -43,13 +43,14 @@ async function removeKey(
 async function spend(
   access: Client.AccountAccess,
   ref: Account.Ref,
+  call: Claude.Call | null = null,
 ): Promise<Claude.Spend> {
   const response = await Client.callAccount(
     access,
     ref,
     "POST",
     "/claude/spend",
-    null,
+    call === null ? null : { json: call },
   );
   return response.json<Claude.Spend>();
 }
