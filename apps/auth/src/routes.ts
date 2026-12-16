@@ -541,6 +541,51 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "runner",
     method: "POST",
+    path: "/runner/container",
+    accepts: [service(["engine"], "container")],
+    subrequests: 0,
+    summary:
+      "The engine's claim for one agent's container, signed for this call, to runner claims for its RunnerQueue.",
+  },
+  {
+    aspect: "claude",
+    method: "PUT",
+    path: "/claude-key",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "{key}: the Claude API key the account's agents run on in githost's containers, kept sealed to the engine and answered to nobody: the person itself, or an org owner (whichMembers).",
+  },
+  {
+    aspect: "claude",
+    method: "GET",
+    path: "/claude-key",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Whether there is a key, who gave it and when: the person itself, or an org member (whichMembers).",
+  },
+  {
+    aspect: "claude",
+    method: "DELETE",
+    path: "/claude-key",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Forget the key; its agents' next call to Claude is refused: the person itself, or an org owner (whichMembers).",
+  },
+  {
+    aspect: "claude",
+    method: "POST",
+    path: "/claude/spend",
+    accepts: [service(["engine"], "container")],
+    subrequests: 0,
+    summary:
+      "May the agent the engine's claim names call Claude now, and with what key (sealed to the engine).",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
     path: "/runners/pick",
     accepts: [service(["auth"], "session")],
     subrequests: 0,
@@ -764,10 +809,28 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "budget",
-    method: "PUT",
-    path: "/budget/children/:id",
-    accepts: [principal, service(FRONTS, "budget")],
-    subrequests: 1,
+    method: "GET",
+    path: "/budget/spare",
+    accepts: [service(["auth"], "budget")],
+    subrequests: 6,
+    summary:
+      "For an agent below whose money is running low (its queue's budget/low): this agent's login, whether it can act on it now (not revoked, retired, stopped or out of money itself), and what it could hand on from the budget it spends from (1, and 1 for each it's passed on to).",
+  },
+  {
+    aspect: "budget",
+    method: "GET",
+    path: "/budget/used",
+    accepts: [service(["auth"], "budget")],
+    subrequests: 0,
+    summary:
+      "What an agent used from this budget, for that agent's own pages (auth `budget`, for that agent): summed by `by` (total, session, goal or day) and model, of `sessions` and since the day `since`, when they're given.",
+  },
+  {
+    aspect: "budget",
+    method: "POST",
+    path: "/budget/ask",
+    accepts: [service(["auth"], "budget")],
+    subrequests: 6,
     summary:
       "May a call to Claude go (auth's own for the agent's owner, POST /claude/spend)? `ended` once it was stopped or retired, `spent` when nothing is left of the budget it spends from, its own or one above it (POST /budget/below/ask there, 1, and 1 for each it's passed on to), else `go` and which budget that is. Nothing is held for the call: what it costs is written when it's known.",
   },
@@ -882,6 +945,51 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "At an organization: a member left (the githost-member-left consumer). The tokens they made for its agents end on its queue, a page of agents a step (agents/member-left, 1 each), and the first step tells its owners which agents stopped (1, the directory's name for who left).",
+  },
+  {
+    aspect: "credential",
+    method: "PUT",
+    path: "/tokens/end",
+    accepts: [principal, service(["auth"], "carry")],
+    subrequests: 1,
+    summary:
+      "At an agent: the tokens it has that end last, run out or not, go on until {expiresAt}, within a year. Its person owner or an owner of its organization (its Tenant says, 1), in a session they signed in to, or auth for one who pressed for it at their own Account (PUT /tokens/ending): 403 for any token, and for a session a token opened. 409 when none can: revoked, replaced, or lasting longer already.",
+  },
+  {
+    aspect: "credential",
+    method: "GET",
+    path: "/tokens/ending",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "The agents that answer to this person whose last token ends within a week or ended in the last 90 days, soonest first, then those made with a token since revoked or gone, then the never used (at most 200, and whether there are more): the account itself, on a full credential.",
+  },
+  {
+    aspect: "credential",
+    method: "DELETE",
+    path: "/tokens/ending/:id",
+    accepts: [service(["auth"], "tree")],
+    subrequests: 0,
+    summary:
+      "auth, for this account: the tokens of an agent in its list end at another time now, or never. 204, known or not.",
+  },
+  {
+    aspect: "credential",
+    method: "PUT",
+    path: "/tokens/ending",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "{agents, expiresAt}: this person carries on agents of that list (at most 200) until then, in a session they signed in to: 403 for any token, and for a session a token opened. 202: the queue asks each agent's Account (credential/carry, 8 a step), and one that refuses stays in the list with why; one that doesn't answer is asked again after the rest.",
+  },
+  {
+    aspect: "credential",
+    method: "POST",
+    path: "/tokens/ending",
+    accepts: [service(["auth"], "tree")],
+    subrequests: 0,
+    summary:
+      "At the person an agent answers to: the last of its tokens ends at `endsAt`. They hear a week before and the day before, once for all the agents whose tokens end together (credential/ending-notice on its queue). A repeat changes nothing. 204.",
   },
   {
     aspect: "credential",

@@ -682,6 +682,7 @@ export {
   isOrgOwner,
   orgStandingOf,
   isPersonOwner,
+  isId,
   isRecord,
   isSelf,
   isSiteAdmin,

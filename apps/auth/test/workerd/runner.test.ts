@@ -354,6 +354,7 @@ describe("an account's runners", () => {
           kind: "local",
           capacity: 1,
           hash: "h" + String(i),
+          agentId: null,
           createdBy: ACCOUNTS.person,
         });
     });
@@ -430,7 +431,7 @@ describe("pick", () => {
       await serviceSeal("auth", "session", { for: forId }),
       "POST",
       "/runners/pick",
-      { agentId: ACCOUNTS.agent, runner },
+      { agentId: ACCOUNTS.agent, by: ACCOUNTS.person, runner },
     );
   }
 
@@ -671,7 +672,7 @@ describe("each route's calls, within its row", () => {
       (a) =>
         RunnerOps.pickRunner(
           a,
-          { agentId: ACCOUNTS.agent, runner: null },
+          { agentId: ACCOUNTS.agent, by: ACCOUNTS.person, runner: null },
           Date.now(),
         ),
     );

@@ -69,6 +69,7 @@ interface RefListQuery {
   /** The last name of the previous page, or "". */
   readonly after: string;
   readonly limit: number;
+  readonly skip?: number | undefined;
 }
 
 /** `GET /refs/branches`: a branch, and whether a protection rule covers it. */
@@ -150,10 +151,15 @@ interface RefWrite {
  * newest first, before `before` (the API's and web's history).
  */
 type RefLogQuery =
-  | { readonly after: number; readonly limit: number }
+  | {
+      readonly after: number;
+      readonly limit: number;
+      readonly skip?: number | undefined;
+    }
   | {
       readonly before: number | null;
       readonly limit: number;
+      readonly skip?: number | undefined;
       /** One ref's history only (ref_log_ref), else every ref's. */
       readonly ref?: string | undefined;
     };
@@ -191,6 +197,7 @@ interface KeptQuery {
   readonly ref: string | null;
   readonly before: number | null;
   readonly limit: number;
+  readonly skip?: number | undefined;
 }
 
 /** A page of deleted refs: `next` is where the following page starts (a seq), null when done. */

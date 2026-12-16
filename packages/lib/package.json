@@ -5,11 +5,13 @@
   "type": "module",
   "exports": {
     "./bytes": "./src/bytes.ts",
+    "./sealed-box": "./src/sealed-box.ts",
     "./subrequest-budget": "./src/subrequest-budget.ts",
     "./front-matter": "./src/front-matter.ts",
     "./git-identity": "./src/git-identity.ts",
     "./client-ip": "./src/client-ip.ts",
     "./http-error": "./src/http-error.ts",
+    "./page-skip": "./src/page-skip.ts",
     "./sliced": "./src/sliced.ts",
     "./http-error-response": "./src/http-error-response.ts",
     "./routing": "./src/routing.ts",

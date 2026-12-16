@@ -26,6 +26,7 @@ import migration0019 from "../../migrations/ci/0019-dispatch-watch.sql";
 import migration0020 from "../../migrations/ci/0020-group-dispatches.sql";
 import migration0021 from "../../migrations/ci/0021-dispatch-commit.sql";
 import migration0022 from "../../migrations/ci/0022-job-rates.sql";
+import migration0023 from "../../migrations/ci/0023-default-events.sql";
 import type * as Merge from "../merge/merge.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -59,6 +60,7 @@ const ciMigrations: readonly Migration[] = [
   { aspect: "ci", version: 20, name: "group-dispatches", sql: migration0020 },
   { aspect: "ci", version: 21, name: "dispatch-commit", sql: migration0021 },
   { aspect: "ci", version: 22, name: "job-rates", sql: migration0022 },
+  { aspect: "ci", version: 23, name: "default-events", sql: migration0023 },
 ];
 
 /** The most failing contexts besides the required ones that one read reports (GitHub's checks box). */
@@ -291,7 +293,26 @@ function suiteFor(
     .one().suiteId;
 }
 
-/** Keep `(head, name)`'s newest check run and its rank. */
+/** Keep `(oid, context)`'s newest status and its rank. */
+function keepStatusLatest(
+  sql: SqlStorage,
+  oid: string,
+  context: string,
+  statusId: number,
+  rank: Rank,
+): void {
+  sql.exec(
+    "INSERT INTO ci_status_latest (oid, context, status_id, rank) VALUES (?, ?, ?, ?) " +
+      "ON CONFLICT (oid, context) DO UPDATE SET status_id = excluded.status_id, rank = excluded.rank " +
+      "WHERE excluded.status_id >= ci_status_latest.status_id",
+    ProvenanceSql.codeOf(sql, oid),
+    context,
+    statusId,
+    rank,
+  );
+}
+
+/** Keep `(head, name)`'s newest check run and its rank, filed at the code commit `head` stands for. */
 function keepCheckLatest(
   sql: SqlStorage,
   head: string,
@@ -472,6 +493,7 @@ function selectChecksAt(
   head: Repo.Oid,
   after: string,
   limit: number,
+  skip = 0,
 ): Ci.CheckVal[] {
   const retention = retentionMs(sql);
   return sql
@@ -480,10 +502,11 @@ function selectChecksAt(
         CHECK_COLUMNS +
         " FROM ci_check_latest l JOIN ci_checks c ON c.check_id = l.check_id" +
         CHECK_RUN_JOIN +
-        " WHERE l.head_oid = ? AND l.name > ? ORDER BY l.name LIMIT ?",
+        " WHERE l.head_oid = ? AND l.name > ? ORDER BY l.name LIMIT ? OFFSET ?",
       ProvenanceSql.codeOf(sql, head),
       after,
       limit,
+      skip,
     )
     .toArray()
     .map((r) => fromCheckRow(repoId, r, retention));
@@ -640,14 +663,7 @@ function insertStatus(
       now,
     )
     .one();
-  sql.exec(
-    "INSERT INTO ci_status_latest (oid, context, status_id, rank) VALUES (?, ?, ?, ?) " +
-      "ON CONFLICT (oid, context) DO UPDATE SET status_id = excluded.status_id, rank = excluded.rank",
-    ProvenanceSql.codeOf(sql, s.oid),
-    s.context,
-    row.statusId,
-    statusRank(s.state),
-  );
+  keepStatusLatest(sql, s.oid, s.context, row.statusId, statusRank(s.state));
   return fromStatusRow(repoId, row);
 }
 
@@ -698,16 +714,18 @@ function selectStatusHistory(
   oid: Repo.Oid,
   before: number,
   limit: number,
+  skip = 0,
 ): Ci.StatusVal[] {
   return sql
     .exec<StatusRow>(
       "SELECT " +
         STATUS_COLUMNS +
-        " FROM ci_statuses s WHERE s.oid IN (?1, ?4) AND (?2 = 0 OR s.status_id < ?2)" +
-        " ORDER BY s.status_id DESC LIMIT ?3",
+        " FROM ci_statuses s WHERE s.oid IN (?1, ?5) AND (?2 = 0 OR s.status_id < ?2)" +
+        " ORDER BY s.status_id DESC LIMIT ?3 OFFSET ?4",
       oid,
       before,
       limit,
+      skip,
       ProvenanceSql.codeOf(sql, oid),
     )
     .toArray()
@@ -1066,15 +1084,17 @@ function selectAnnotations(
   checkId: number,
   after: number,
   limit: number,
+  skip = 0,
 ): Ci.AnnotationVal[] {
   return sql
     .exec<AnnotationRow>(
       "SELECT " +
         ANNOTATION_COLUMNS +
-        " FROM ci_annotations a WHERE a.check_id = ? AND a.annotation_id > ? ORDER BY a.annotation_id LIMIT ?",
+        " FROM ci_annotations a WHERE a.check_id = ? AND a.annotation_id > ? ORDER BY a.annotation_id LIMIT ? OFFSET ?",
       checkId,
       after,
       limit,
+      skip,
     )
     .toArray()
     .map((r) => fromAnnotationRow(repoId, r));
@@ -1279,6 +1299,7 @@ function selectSuiteChecks(
   latest: boolean,
   after: number,
   limit: number,
+  skip = 0,
 ): Ci.CheckVal[] {
   const retention = retentionMs(sql);
   return sql
@@ -1293,10 +1314,11 @@ function selectSuiteChecks(
             ProvenanceSql.codeSql("c.head_oid") +
             " AND l.name = c.name AND l.check_id = c.check_id)"
           : "") +
-        " ORDER BY c.check_id LIMIT ?",
+        " ORDER BY c.check_id LIMIT ? OFFSET ?",
       suiteId,
       after,
       limit,
+      skip,
     )
     .toArray()
     .map((r) => fromCheckRow(repoId, r, retention));
@@ -1313,7 +1335,46 @@ function countSuiteChecks(sql: SqlStorage, suiteId: number): number {
     .one().n;
 }
 
+/**
+ * What counts at each commit, built again from the check runs and statuses a restore brought: an
+ * export leaves ci_check_latest and ci_status_latest out as derived. Into empty tables.
+ */
+function rebuildLatest(sql: SqlStorage): void {
+  // MAX's row gives the other columns, which SQLite promises for a lone MAX.
+  for (const c of sql
+    .exec<{
+      head: string;
+      name: string;
+      checkId: number;
+      status: Ci.Status;
+      conclusion: Ci.Conclusion | null;
+    }>(
+      "SELECT head_oid AS head, name, MAX(check_id) AS checkId, status, conclusion FROM ci_checks GROUP BY head_oid, name",
+    )
+    // Read whole first: a cursor isn't written under.
+    .toArray())
+    keepCheckLatest(
+      sql,
+      c.head,
+      c.name,
+      c.checkId,
+      checkRank(c.status, c.conclusion),
+    );
+  for (const s of sql
+    .exec<{
+      oid: string;
+      context: string;
+      statusId: number;
+      state: Ci.StatusState;
+    }>(
+      "SELECT oid, context, MAX(status_id) AS statusId, state FROM ci_statuses GROUP BY oid, context",
+    )
+    .toArray())
+    keepStatusLatest(sql, s.oid, s.context, s.statusId, statusRank(s.state));
+}
+
 export {
+  rebuildLatest,
   countSuiteChecks,
   failingLink,
   failingReports,
