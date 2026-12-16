@@ -99,8 +99,9 @@ const hostOf = (u: string) => {
                     <span class="set-icon" aria-hidden="true"><Icon name="link" /></span>
                     <div class="set-row-main">
                       <p class="set-row-h">{c.clientName}</p>
-                      <p class="set-row-d">From {hostOf(c.clientId)}, returning to {hostOf(c.redirectUri)}</p>
                       <dl class="set-facts">
+                        <div><dt>From</dt><dd>{hostOf(c.clientId)}</dd></div>
+                        <div><dt>Returns to</dt><dd>{hostOf(c.redirectUri)}</dd></div>
                         <div><dt>Ends</dt><dd><Time at={c.endsAt} format="long" />, unless it's used before then</dd></div>
                         <div><dt>Last used</dt><dd>{c.lastUsedAt !== null ? <Time at={c.lastUsedAt} format="words" /> : "Never"}</dd></div>
                         <div><dt>Connected</dt><dd><Time at={c.createdAt} format="words" /></dd></div>
