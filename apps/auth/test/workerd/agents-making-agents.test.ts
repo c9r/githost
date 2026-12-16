@@ -23,6 +23,7 @@ import {
   makeWorld,
   principalSeal,
   runnerSeal,
+  sentTo,
   serviceSeal,
   stubOf,
 } from "./replay.ts";
@@ -773,6 +774,19 @@ describe("the budget an agent is made with", () => {
         if (!(await runDurableObjectAlarm(stub(agent.id)))) break;
     };
     await retires(worker);
+    // The directory says who made it and that it's gone, and its Inbox passes on what it's sent.
+    const row = await env.directory
+      .prepare(
+        "SELECT maker_id, retired_at IS NOT NULL AS gone FROM agents WHERE id = ?",
+      )
+      .bind(worker.id)
+      .first<{ maker_id: number; gone: number }>();
+    expect(row).toEqual({ maker_id: maker.id, gone: 1 });
+    expect(
+      (await sentTo(env.InboxDomain, "i" + String(worker.id)))
+        .map((s) => s.method + " " + s.path)
+        .filter((s) => s === "PUT /retired"),
+    ).toEqual(["PUT /retired"]);
     // $1.50 came back, and the helper, the lead's now, has its dollar.
     expect(await stateOf(maker.id)).toMatchObject({
       budget: 5_000_000,

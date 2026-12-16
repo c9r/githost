@@ -34,6 +34,7 @@ import {
   port,
   register,
   render,
+  renderMessage,
 } from "../hooks/register.ts";
 import { startStub, type Stub, type StubLine } from "./stub.ts";
 
@@ -147,6 +148,7 @@ void describe("the message", () => {
     },
     message: undefined,
     reach: undefined,
+    meantFor: undefined,
   };
 
   /** githost's line for a message (notify-core's Inbox): the sender, the text whole. */
@@ -155,6 +157,7 @@ void describe("the message", () => {
     kind: string,
     text: string,
     yours = kind === "user",
+    other = false,
   ) => ({
     thread: `m-${from}`,
     reason: "message",
@@ -165,8 +168,31 @@ void describe("the message", () => {
       url: `https://git.example.com/agents/${from}`,
     },
     change: "message",
-    from: { login: from, kind, your_person: yours },
+    from: {
+      login: from,
+      kind,
+      your_person: yours,
+      ...(other ? { other_owner: true } : {}),
+    },
     text,
+  });
+
+  void test("a message from an agent of another owner says so", () => {
+    const d = parseDelivery({
+      delivery: {
+        id: "m9",
+        lease_s: 120,
+        more: 0,
+        lines: [said("ana/scout", "agent", "Is the kiosk yours?", false, true)],
+      },
+    });
+    const m = d?.lines[0]?.message;
+    assert.ok(m);
+    assert.equal(m.otherOwner, true);
+    assert.equal(
+      renderMessage(m).split("\n")[0],
+      "- Message from ana/scout (an agent of another owner):",
+    );
   });
 
   void test("a message: its sender labeled, every line of its text quoted, spacing kept", () => {
@@ -229,6 +255,31 @@ void describe("the message", () => {
     );
     assert.equal(from, "- Message from maya (your person):");
     assert.equal(text, "  > Look at #4.");
+  });
+
+  void test("what was meant for a retired agent says whose it was", () => {
+    const meant = { retired_mention: { login: "acme/wren" } };
+    const d = parseDelivery({
+      delivery: {
+        id: "m3",
+        lease_s: 120,
+        more: 0,
+        lines: [
+          { ...said("maya", "user", "Is it in?"), ...meant },
+          { ...line, message: undefined, ...meant },
+        ],
+      },
+    });
+    assert.ok(d !== null && d !== undefined);
+    const [, from, , subject] = render(d).split("\n");
+    assert.equal(
+      from,
+      "- Message from maya (your person) (meant for acme/wren, now retired, so it comes to you):",
+    );
+    assert.match(
+      subject ?? "",
+      /\(meant for acme\/wren, now retired, so it comes to you\)\. Read: /,
+    );
   });
 
   void test("a message line without its sender or text is counted, not guessed at", () => {
@@ -1116,6 +1167,39 @@ void describe("metering", () => {
     assert.equal(sent.length, 0);
   });
 
+  void test("helpers' tokens are reported apart from the main conversation's", async () => {
+    const sent: Turn[] = [];
+    const m = new Meter(
+      async (_session, turns) => void sent.push(...turns),
+      () => "s1",
+    );
+    m.add(used("claude-opus-5-5", 3), undefined);
+    m.add(used("claude-opus-5-5", 4), undefined, true);
+    m.add(used("claude-opus-5-5", 5), undefined, true);
+    await m.completed();
+    assert.deepEqual(
+      sent[0]?.usage.map((u) => [u.helper, u.requests, u.input_tokens]),
+      [
+        [undefined, 1, 3],
+        [true, 2, 9],
+      ],
+    );
+  });
+
+  void test("without a total from Claude Code, a turn says no cost", async () => {
+    const sent: Turn[] = [];
+    const m = new Meter(
+      async (_session, turns) => void sent.push(...turns),
+      () => "s1",
+    );
+    await m.follow();
+    m.add(used("claude-opus-5-5"), undefined);
+    await m.measure();
+    await m.completed();
+    assert.equal(sent.length, 1);
+    assert.ok(!("cost_usd" in (sent[0] ?? {})));
+  });
+
   void test("a session no runner started reports nothing, and keeps nothing", async () => {
     let calls = 0;
     const m = new Meter(
@@ -1465,6 +1549,8 @@ void describe("in Claude Code", () => {
         },
         {
           model: "claude-haiku-5-5",
+          helper: true,
+          requests: 1,
           input_tokens: 10,
           output_tokens: 2,
           cache_read_input_tokens: 100,

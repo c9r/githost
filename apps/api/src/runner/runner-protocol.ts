@@ -11,6 +11,13 @@
 //   POST /api/runner/sessions/:id/token      → {token, expires_at (unix s)}; 409 once it has ended
 //   PUT  /api/runner/sessions/:id/transcript?offset=N[&final=1]  (raw bytes, ≤ 4 MiB)
 //        → {bytes, final}; 409 {have} when offset isn't where it ends; 409 {final: true} once closed
+//   POST /api/runner/claude                  → may this container's agent call Claude, and with what key
+//
+// A container githost runs an agent in has no credential. The engine Worker stands between it and here
+// (apps/engine/src/agent-egress.ts) and signs a claim for each call it passes on, naming the agent, with
+// the owner's id in OWNER_HEADER: auth's POST /runner/container at that owner turns it into the same
+// seal. The header grants nothing: another account has no container for that agent. `claude` is the
+// engine's alone, and its answer holds the key sealed to the engine.
 //
 // Every request first turns the credential into the runner's seal at its owner's Account (auth's
 // POST /runner/verify, 1): the credential's tail names the owner, its hash a runner there not
@@ -26,6 +33,7 @@
 // take is 1, and when it finds nothing and the runner waits, the queue's channel 1 and at most
 // TAKE_RETRIES takes more, each after the channel says something is ready: 6 at most, however long
 // the wait.
+import * as ClaudeClient from "@githost/auth/claude-client";
 import * as RunnerClient from "@githost/auth/runner-client";
 import * as SessionClient from "@githost/auth/session-client";
 import * as Credential from "@githost/auth/credential";
@@ -43,6 +51,11 @@ const WAIT_MAX_S = 50;
 const TAKE_RETRIES = 4;
 /** An append's most bytes (auth's Transcript.MAX_PIECE, which checks it again). */
 const MAX_PIECE = 4 * 1024 * 1024;
+
+/** Whose container an engine's claim is for: the account's id. */
+const OWNER_HEADER = "x-githost-owner";
+/** A claim, where a runner's credential would be (lib's claims.ts). */
+const CLAIM = /^v\d+\./;
 
 /** A runner call: the request and api's bindings. */
 interface ProtocolCall {
@@ -70,13 +83,76 @@ function answer(body: unknown, status = 200): Response {
   });
 }
 
-/** The credential to the runner's seal; 401 for none or a bad one, 429 when its address is over. */
-async function verify(call: ProtocolCall): Promise<Verified> {
+function credentialOf(call: ProtocolCall): string {
   const credential = /^(?:Bearer|token) (.+)$/i
     .exec(call.request.headers.get("authorization") ?? "")?.[1]
     ?.trim();
   if (credential === undefined || credential === "")
     throw refuse(401, "a runner credential is required");
+  return credential;
+}
+
+/** The engine's claim for a container, and the account whose it is; undefined for anything else. */
+function containerOf(
+  call: ProtocolCall,
+  credential: string,
+):
+  | {
+      readonly access: {
+        readonly AccountDomain: Bindings["AccountDomain"];
+        readonly token: string;
+      };
+      readonly ref: { readonly accountId: number };
+    }
+  | undefined {
+  const owner = call.request.headers.get(OWNER_HEADER) ?? "";
+  return CLAIM.test(credential) && /^[1-9]\d{0,14}$/.test(owner)
+    ? {
+        access: { AccountDomain: call.env.AccountDomain, token: credential },
+        ref: { accountId: Number(owner) },
+      }
+    : undefined;
+}
+
+/** A credential that doesn't verify charges its address, as everywhere: past the limit, 429. */
+async function badCredential(call: ProtocolCall): Promise<HttpError> {
+  const ip = call.request.headers.get("cf-connecting-ip");
+  return (await chargeVerify(call.env.AnonLimiter, ip))
+    ? refuse(401, "bad runner credential")
+    : refuse(429, "too many bad runner credentials from this address");
+}
+
+const isRefusedCredential = (error: unknown): boolean =>
+  error instanceof HttpError && (error.status === 401 || error.status === 403);
+
+/** POST /api/runner/claude: the engine's ask for a container's agent, on its claim and nothing else. */
+async function claude(call: ProtocolCall): Promise<Response> {
+  const container = containerOf(call, credentialOf(call));
+  if (container === undefined) throw refuse(404, "Not Found");
+  try {
+    return answer(await ClaudeClient.spend(container.access, container.ref));
+  } catch (error) {
+    if (isRefusedCredential(error)) throw await badCredential(call);
+    throw error;
+  }
+}
+
+/** The credential to the runner's seal; 401 for none or a bad one, 429 when its address is over. */
+async function verify(call: ProtocolCall): Promise<Verified> {
+  const credential = credentialOf(call);
+  const container = containerOf(call, credential);
+  if (container !== undefined) {
+    try {
+      const v = await RunnerClient.verifyContainer(
+        container.access,
+        container.ref,
+      );
+      return { seal: v.seal, runnerId: v.runner, ownerId: v.ownerId };
+    } catch (error) {
+      if (isRefusedCredential(error)) throw await badCredential(call);
+      throw error;
+    }
+  }
   const parsed = Credential.parse(credential);
   if (parsed !== undefined && parsed.kind === "n") {
     try {
@@ -89,11 +165,7 @@ async function verify(call: ProtocolCall): Promise<Verified> {
       if (!(error instanceof HttpError) || error.status !== 401) throw error;
     }
   }
-  // A credential that doesn't verify charges its address, as everywhere: past the limit, 429.
-  const ip = call.request.headers.get("cf-connecting-ip");
-  if (!(await chargeVerify(call.env.AnonLimiter, ip)))
-    throw refuse(429, "too many bad runner credentials from this address");
-  throw refuse(401, "bad runner credential");
+  throw await badCredential(call);
 }
 
 async function bodyOf(request: Request): Promise<Record<string, unknown>> {
@@ -256,12 +328,14 @@ async function view(call: ProtocolCall, who: Verified): Promise<Response> {
     kind: v.runner.kind,
     capacity: v.runner.capacity,
     owner: { login: owner?.login ?? "", type: v.runner.ownerType },
+    mcp_url: `${call.env.MCP_ORIGIN.trim().replace(/\/+$/, "")}/mcp`,
     sessions: v.sessions.map((s) => ({
       session: s.id,
       agent: named.agents.get(s.agentId)?.login ?? "",
       state: s.state,
       native_id: s.nativeId,
     })),
+    open_jobs: v.openJobs,
   });
 }
 
@@ -503,6 +577,8 @@ async function dispatch(
   parts: readonly string[],
 ): Promise<Response> {
   const m = call.request.method;
+  if (parts.length === 1 && parts[0] === "claude" && m === "POST")
+    return await claude(call);
   const who = await verify(call);
   const [p0, p1, p2] = parts;
   if (parts.length === 0) {
