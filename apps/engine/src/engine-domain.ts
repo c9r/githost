@@ -1436,6 +1436,8 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         "x-githost-paths",
         encodeURIComponent(JSON.stringify(h.pathGrant)),
       );
+    if (Reflect.get(Object(head), "stored") === true)
+      headers.set("x-githost-stored", "1");
     const body = joined(
       [nativeHead(v.scope.keys, egress.grants), commandList(h.commands)],
       rest,

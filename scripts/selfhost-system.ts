@@ -6,7 +6,7 @@
 //
 //   node scripts/selfhost-system.ts --host githost.ai --prefix gh [--env prod] [--plan]
 //          [--config githost.config.jsonc] [--secrets-dir DIR] [--acceptance] [--namespace 3001]
-//          [--rotate-key RING]... [--keep-live [--keep-images] [--account ID --zone-id ID]]
+//          [--rotate-key RING]... [--keep-live [--keep-images [--new-images KEY,…]] [--account ID --zone-id ID]]
 //   node scripts/selfhost-system.ts --remove --host githost.ai --prefix gh [--confirm gh]
 //
 // In order:
@@ -36,7 +36,8 @@
 // if this machine couldn't build it (no Docker, no buildx, uncommitted inputs).
 // --keep-live deploys over a live instance without the secrets folder (scripts/selfhost/keep-live.ts):
 // each Worker's vars from its live version, its secrets declared and kept where they are, nothing that
-// needs a secret made. --keep-images keeps the live Container images, so only Workers change. --account
+// needs a secret made. --keep-images keeps the live Container images, so only Workers change, except
+// those --new-images names, which take this commit's from the registry. --account
 // and --zone-id name the account and zone, for a token that can't look them up (a container's deploy
 // token); the zone's settings are then left unchecked, and what else the token can't read is answered
 // from what's live (scripts/selfhost/api-gaps.ts).
@@ -153,6 +154,7 @@ const { values: flags } = parseArgs({
     backup: { type: "string" },
     "keep-live": { type: "boolean", default: false },
     "keep-images": { type: "boolean", default: false },
+    "new-images": { type: "string" },
     account: { type: "string" },
     "zone-id": { type: "string" },
   },
@@ -707,6 +709,12 @@ const planStops: string[] = [];
 // --keep-images: each image a Worker runs live stays as it is, so only Workers change; an image no
 // Worker runs yet (a Container this commit adds) comes from the registry as built by CI, never here.
 const keepImages = flags["keep-images"];
+/** --new-images a,b: with --keep-images, these keys take this commit's image from the registry. */
+const newImages = new Set(
+  (flags["new-images"] ?? "").split(",").filter((k) => k !== ""),
+);
+if (newImages.size > 0 && !keepImages)
+  fail("--new-images names the images --keep-images doesn't keep.");
 {
   const regCreds = await mustJson<{ username?: string; password: string }>([
     "containers",
@@ -726,7 +734,7 @@ const keepImages = flags["keep-images"];
   for (const w of WORKERS)
     for (const c of prod[w.role].containers) {
       const live = liveNow.get(w.role)?.images[c.key];
-      if (keepImages && live !== undefined) {
+      if (keepImages && live !== undefined && !newImages.has(c.key)) {
         images[c.key] = live;
         say(`  ${c.key}: kept, @${live.split("@")[1]?.slice(0, 19) ?? live}…`);
         continue;
@@ -977,7 +985,8 @@ for (const w of WORKERS) {
   declaredByRole.set(w.role, declared);
   const vars: Record<string, string> = {};
   for (const name of Object.keys(r.vars)) {
-    if (name === "MCP_ORIGIN") continue; // the config derives it from the instance's host
+    // The config derives these from the instance's hosts (config/worker-config.ts).
+    if (name === "MCP_ORIGIN" || name === "OWN_HOSTS") continue;
     const k = keys !== undefined ? keyFor(keys, w.role, name) : undefined;
     const kept = live?.vars[name];
     if (kept !== undefined) vars[name] = kept;
@@ -1002,7 +1011,7 @@ for (const w of WORKERS) {
       `${workerName(w.role)}: ${p}${live !== undefined ? " (not live, so --keep-live can't keep it: deploy from the secrets folder)" : ""}`,
     );
   for (const [name, declared] of Object.entries(r.vars)) {
-    if (name === "MCP_ORIGIN") continue;
+    if (name === "MCP_ORIGIN" || name === "OWN_HOSTS") continue;
     const value = vars[name] ?? declared;
     if (/\/\/(localhost|127\.|\[::1\])/.test(value))
       problems.push(`${workerName(w.role)}: ${name} is ${value}`);
