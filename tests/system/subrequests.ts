@@ -62,7 +62,18 @@ const TABLES: Readonly<Record<Role, Table>> = {
   },
   git: { routes: [Git.ROUTES] },
   repo: {
-    routes: [...Object.values(Repo.OBJECT_ROUTES), Repo.SERVICE_ROUTES],
+    routes: [
+      ...Object.values(Repo.OBJECT_ROUTES),
+      // The beacon's own invocation has its route's path too, and the trace doesn't name the
+      // entrypoint: both are held to the larger bound, the entrypoint's on a miss.
+      Repo.SERVICE_ROUTES.map((r) => ({
+        method: r.method,
+        path: r.path,
+        subrequests: r.path.startsWith("/-/vis/")
+          ? Repo.BEACON_SUBREQUESTS
+          : r.subrequests,
+      })),
+    ],
     alarm: Math.max(...Object.values(Repo.ALARM_BUDGETS)),
   },
   engine: { routes: [Engine.ENGINE_ROUTES] },
@@ -102,6 +113,11 @@ const WAIVERS: Readonly<Record<string, { cause: string; owner: string }>> = {
     cause:
       "the Repo's alarm sending the next CI dispatch (sendDue: admitCi at the Tenant, the placeholder, RunnerDomain) while the first one's runner reads its workflows; the read itself makes 1 call",
     owner: "sys-battery",
+  },
+  "repo POST /pulls/:number(\\d+)/reviews": {
+    cause:
+      "the Repo's alarm delivering what opening the pull request recorded, while the review waits for its line comments' hunks; the review itself makes at most 3 calls, one after another (can(), a fork head's loan, the engine)",
+    owner: "plat-record",
   },
 };
 

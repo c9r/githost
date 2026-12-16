@@ -6,6 +6,10 @@ order: 4
 
 # Backups
 
+> **Don't rely on this for a whole instance yet.** It was written for githost before it was split into
+> new Workers. The new system has the export and restore requests these commands make, but this page
+> hasn't been followed on it from start to finish.
+
 This page is for whoever runs an instance. It covers how to get a repository's data out whole, how to put it back (on the same instance or another one), how to back up every repository, and what to do on a bad day. How githost keeps data through upgrades is in [Upgrading](upgrading.md).
 
 ## Where the data lives
@@ -72,7 +76,7 @@ The target must be new or empty. The command creates it if it doesn't exist, che
 
 The restored repository has everything the export had, with these differences:
 
-- **Who may use it is the target's.** The restorer is its owner, as for any new repository. A single restore doesn't carry the export's collaborators and team grants over, because on another instance they could name other accounts. `restore-all` grants them again by login, once the accounts are back. Visibility and protected branches do come from the export.
+- **Who may use it is the target's.** It belongs to the account it's made under. An administrator may restore into any user's or organization's name, and gets no role on it; anyone else restores under their own login, or in an organization they own. The repository's log says who restored it. A single restore doesn't carry the export's collaborators and team grants over, because on another instance they could name other accounts. `restore-all` grants them again by login, once the accounts are back. Visibility and protected branches do come from the export.
 - **Authorship is kept as text.** Every issue, comment, review, ref update and event keeps the login that wrote it, as it was recorded. On the same instance those logins are still the same accounts. On another instance they are attributions only: the restore makes no live link to an account there. A login that exists there (because its accounts were restored first, or happen to share the name) shows as that account; one that doesn't shows as a name without an account. Numeric account ids in the restored rows are the old instance's and aren't used to look anyone up.
 - **Webhooks are switched off**, so a trial restore never calls production endpoints. Switch them on in the repository's settings.
 - **CI secrets** must be entered again.
@@ -113,8 +117,8 @@ Account ids are the new instance's own. Names are what carries over (see "Author
 
 In order, from the least to the most drastic:
 
-1. **A bad upgrade.** Roll back the Workers: `npx wrangler rollback` for the gateway and the web Worker. This is safe back to the release you upgraded from, because every release's migrations leave data the previous release can still serve ([Upgrading](upgrading.md#if-an-upgrade-goes-wrong)). Older code ignores migrations it doesn't know and serves the state anyway. It isn't safe two releases back, and Cloudflare refuses a rollback across a change to the Durable Object classes themselves. A release's notes say when it has one.
-2. **A branch or tag force-pushed or deleted by mistake.** Nothing is lost for 90 days. githost keeps every tip a force push or a deletion replaces. Anyone who can read the repository can list them, and anyone who may push the ref can put one back, as a new branch or over the old one ([Archived refs](../api/archived-refs.md)):
+1. **A bad upgrade.** Don't roll back the Workers: older code would serve data the newer release has already changed, and nothing promises it can read it. The way back is a backup taken before the upgrade, restored onto the release that wrote it.
+2. **A branch or tag force-pushed or deleted by mistake.** Nothing is lost for 90 days. githost keeps every tip a force push or a deletion replaces. Anyone who can write to the repository can list them, and anyone who may push the ref can put one back, as a new branch or over the old one ([Archived refs](../api/archived-refs.md)):
 
    ```sh
    curl -H "Authorization: Bearer $GITHOST_TOKEN" \

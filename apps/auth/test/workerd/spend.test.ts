@@ -450,9 +450,23 @@ describe("budget", () => {
     expect(told).toHaveLength(1);
     expect(told[0]).toMatchObject({
       subject: { type: "Session" },
-      state: { now: { budget: "funded" }, was: { budget: "exhausted" } },
       actor: { accountId: ACCOUNTS.person, kind: "User" },
     });
+
+    // Spent and funded again: the agent last saw "funded", and its Inbox drops what's as it saw it.
+    await report([turn("t2", 1, 100)]);
+    await call(ACCOUNTS.agent, await seal("person"), "POST", "/budget/fund", {
+      amount: 5000,
+    });
+    const said = (await deliveries(ACCOUNTS.agent)).map((d) =>
+      ["state", "now", "budget"].reduce<unknown>(
+        (v, key) => Reflect.get(Object(v), key),
+        d,
+      ),
+    );
+    expect(said).toHaveLength(2);
+    expect(said[0]).toMatch(/^funded@/);
+    expect(said[1]).not.toBe(said[0]);
   });
 
   it("is funded from above it: never by itself or a stranger; by an administrator", async () => {
@@ -604,6 +618,30 @@ describe("budget", () => {
       allotted: 0,
       exhaustedAt: anyNumber,
     });
+  });
+
+  it("hands on at most what's left, all of it, and says how much that is", async () => {
+    await world();
+    await funded(1_000_000);
+    await spendMicros(ACCOUNTS.agent, 100_000);
+    const childId = ACCOUNTS.agent + 102;
+    await child(childId, ACCOUNTS.agent);
+    const give = async (amount: number) =>
+      (
+        await call(
+          ACCOUNTS.agent,
+          await seal("agent"),
+          "PUT",
+          "/budget/children/" + String(childId),
+          { amount },
+        )
+      ).body;
+    expect(await give(1_000_000)).toEqual({ allotted: false, short: 900_000 });
+    expect(await give(900_000)).toMatchObject({
+      allotted: true,
+      state: { budget: 1_000_000, allotted: 900_000, exhaustedAt: anyNumber },
+    });
+    expect(await give(1)).toEqual({ allotted: false, short: 0 });
   });
 
   it("with no budget of its own, hands on from the one it spends from", async () => {

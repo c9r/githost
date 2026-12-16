@@ -320,8 +320,8 @@ const orgMembers: readonly Reach.Member[] = [
   { accountId: INVITEE, role: "member", state: "pending" },
 ];
 const orgTeams: readonly Reach.Team[] = [
-  { teamId: 1, slug: "core", name: "Core", members: 2 },
-  { teamId: 2, slug: "docs", name: "Docs", members: 0 },
+  { teamId: ORG * 1_000_000 + 1, slug: "core", name: "Core", members: 2 },
+  { teamId: ORG * 1_000_000 + 2, slug: "docs", name: "Docs", members: 0 },
 ];
 const sources = new Map<number, Views.SourcesAnswer>([
   [
@@ -1238,6 +1238,8 @@ function collabHandler(calls: CollabCall[]): Handler {
         ],
         next: url.searchParams.get("limit") === "1" ? 41 : null,
       };
+    if (method === "DELETE" && /^\/refs\/kept(\/\d+)?$/.test(url.pathname))
+      return { removed: url.pathname === "/refs/kept" ? 3 : 1 };
     if (method === "POST" && /^\/refs\/kept\/\d+\/restore$/.test(url.pathname))
       return { ref: asked["ref"], oid: "c".repeat(40) };
     const ciAnswer = ci(method, url.pathname, {
