@@ -131,6 +131,8 @@ prints that page's address, and until when the old commits are kept.
 - **A commit stays if something else still reaches it:** another branch or tag, another kept tip
   (each force push keeps its own), or a pull request. The name of each kept tip is in the list
   above, so check it for others.
+- **A commit made through the API on top of it** keeps it too, for up to 7 days, when no branch was
+  ever moved there.
 - **A pull request keeps its commits for good:** its head, its base and its merge, closed and merged
   ones too. Forcing an open one's branch moves its head. There's no way yet to make a closed or merged
   one let go, so a secret in its history stays fetchable by SHA and can be in new clones.
