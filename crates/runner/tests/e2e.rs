@@ -739,7 +739,7 @@ fn push_end_to_end() {
     assert_eq!(fake.conclusion("after"), "skipped");
     let u = fake.log("unsupported");
     assert_eq!(fake.conclusion("unsupported"), "failure");
-    assert!(u.contains("uses: docker://alpine:3 runs a Docker container, which githost's runner can't do yet"), "{u}");
+    assert!(u.contains("uses: docker://alpine:3 needs Docker, which a job can't have while it shares its machine"), "{u}");
     // A job for macOS fails before its first step, rather than running on Linux.
     let m = fake.log("mac (macos-latest)");
     assert_eq!(fake.conclusion("mac (macos-latest)"), "failure", "{m}");
@@ -1944,23 +1944,76 @@ jobs:
       - run: which node
 "###;
     let sha = commit(&repos, "acme/own", &[(".github/workflows/w.yml", wf)]);
-    fake.state.lock().unwrap().job_ids.insert(1, "own".into());
     let sh = image_runner(&fake, &root.join("data"), Some(Sandbox::own(true)));
-    let token = format!("{SECRET} acme/own x");
-    let job = serde_json::from_value(json!({
-        "repoId": "r", "jobId": 1, "repo": "acme/own", "sha": sha, "branch": "main", "reportToken": token, "githubToken": token,
-        "workflow": {"path": ".github/workflows/w.yml", "source": wf}, "job": "own", "key": "own", "name": "own",
-        "github": {"run_id": "1", "actor": "nora", "repository": "acme/own", "event": {}, "server_url": fake.url},
-    }))
-    .unwrap();
-    let flag = githost_runner::one::take(&sh, &job);
-    githost_runner::one::run(&sh, &Http::new(&fake.url, ""), job, flag);
-    let l = fake.log("own");
-    println!("===== own: {}\n{l}", fake.conclusion("own"));
-    assert_eq!(fake.conclusion("own"), "success");
+    let l = run_own(&fake, &sh, &sha, wf, 1, "own");
     let work = root.join("data/work/acme_own/workspace");
     for want in ["me=runner 1001 user=runner root=0", "home=same", "installed", "PONG", "Z root-made", "/opt/hostedtoolcache/node/22", &*work.to_string_lossy()] {
         assert!(l.contains(want), "no {want:?}");
+    }
+}
+
+/// Run one job of `wf` (in acme/own) as a container of its own would: its log, once it has passed.
+fn run_own(fake: &Fake, sh: &Arc<Shared>, sha: &str, wf: &str, id: u64, job: &str) -> String {
+    {
+        let mut s = fake.state.lock().unwrap();
+        s.job_ids.insert(id, job.into());
+        s.job_run.insert(id, 1);
+    }
+    let token = format!("{SECRET} acme/own x");
+    let j = serde_json::from_value(json!({
+        "repoId": "r", "jobId": id, "repo": "acme/own", "sha": sha, "branch": "main", "reportToken": token, "githubToken": token,
+        "workflow": {"path": ".github/workflows/w.yml", "source": wf}, "job": job, "key": job, "name": job,
+        "github": {"run_id": "1", "actor": "nora", "repository": "acme/own", "event": {}, "server_url": fake.url},
+    }))
+    .unwrap();
+    let flag = githost_runner::one::take(sh, &j);
+    githost_runner::one::run(sh, &Http::new(&fake.url, ""), j, flag);
+    let l = fake.log(job);
+    println!("===== {job}: {}\n{l}", fake.conclusion(job));
+    assert_eq!(fake.conclusion(job), "success", "{job}");
+    l
+}
+
+/// Docker in a job's own container: services, a container for its steps, and actions that are images.
+#[test]
+#[ignore = "needs the runner's image and the internet: crates/runner/tests/image.sh"]
+fn image_runs_docker() {
+    let root = tmp("docker");
+    let repos = root.join("repos");
+    let fake = Fake::start(&repos);
+    let wf = include_str!("image/docker.yml");
+    let sha = commit(
+        &repos,
+        "acme/own",
+        &[
+            (".github/workflows/w.yml", wf),
+            ("hello.txt", "from-the-workspace\n"),
+            ("image/action.yml", "name: I\ninputs: {who: {default: nobody}}\nruns: {using: docker, image: Dockerfile, args: ['${{ inputs.who }}'], env: {EXTRA: set}, post-entrypoint: /end.sh}\n"),
+            ("image/Dockerfile", "FROM alpine:3.22\nCOPY *.sh /\nRUN chmod +x /*.sh\nENTRYPOINT [\"/main.sh\"]\n"),
+            ("image/main.sh", "#!/bin/sh\necho \"args=$* input=$INPUT_WHO extra=$EXTRA in=$(pwd) home=$HOME\"\ncat /github/workspace/hello.txt\necho \"said=hi-$1\" >> \"$GITHUB_OUTPUT\"\necho \"kept=yes\" >> \"$GITHUB_STATE\"\n"),
+            ("image/end.sh", "#!/bin/sh\necho \"post kept=$STATE_kept\"\n"),
+            ("js/action.yml", "name: J\nruns: {using: node24, main: main.js}\n"),
+            ("js/main.js", "const fs = require('fs');\nconsole.log('js on', fs.existsSync('/etc/alpine-release') ? 'alpine' : 'debian', process.version.split('.')[0]);\nfs.appendFileSync(process.env.GITHUB_OUTPUT, 'v=from-js\\n');\n"),
+        ],
+    );
+    let sh = image_runner(&fake, &root.join("data"), Some(Sandbox::own(true)));
+    githost_runner::dockerd::on_demand().unwrap();
+    // The mirror has Hub's images, for anyone who asks: else every pull would quietly be Hub's.
+    let mirror = githost_runner::dockerd::mirror(githost_runner::dockerd::MIRROR).unwrap();
+    assert_eq!(ureq::get(format!("{mirror}/v2/library/alpine/manifests/3.22")).header("accept", "application/vnd.oci.image.index.v1+json").call().unwrap().status(), 200);
+    for (i, (job, want)) in [
+        ("plain", &["no-docker-yet", "pull-run-ok"][..]),
+        ("services", &["redis=+PONG", "pg=open", "args=Nora input=Nora extra=set in=/github/workspace home=/github/home", "from-the-workspace", "said=hi-Nora", "post kept=yes", "image-step from-the-workspace", "built-ok", "Log of the service redis"][..]),
+        ("alpine", &["alpine as root, own node v24", "redis=+PONG", "js on alpine v24", "js=from-js", "branch=main", "kept-by-root"][..]),
+        ("debian", &["debian without node", "js on debian v24"][..]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let l = run_own(&fake, &sh, &sha, wf, i as u64 + 1, job);
+        for w in want {
+            assert!(l.lines().any(|l| l.contains(w) && !l.contains("echo")), "{job}: no {w:?}");
+        }
     }
 }
 

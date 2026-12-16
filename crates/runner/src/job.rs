@@ -18,6 +18,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 mod actions;
+mod docker;
 
 /// Runner-wide settings.
 pub struct Config {
@@ -150,6 +151,10 @@ struct Runner<'a> {
     summary: String,
     steps_ctx: Map<String, Value>,
     failed: bool,
+    /// The job's services, and the container its steps run in (docker.rs).
+    containers: docker::Containers,
+    /// Images Docker actions have pulled or built here.
+    images: std::collections::HashSet<String>,
     /// The job's outputs, for its last report (reports_outputs).
     outputs: Option<Map<String, Value>>,
     /// When what's left of a canceled job must be done: set as the cancel is first seen, which stops
@@ -266,6 +271,8 @@ pub fn run(env: &RunEnv, plan: &Plan, job_id: u64, needs: Value, cancel: Arc<Ato
         summary: String::new(),
         steps_ctx: Map::new(),
         failed: false,
+        containers: docker::Containers::default(),
+        images: std::collections::HashSet::new(),
         outputs: None,
         canceled_until: None,
         posts: Vec::new(),
@@ -429,7 +436,12 @@ impl Runner<'_> {
         s.set("needs", needs.clone());
         s.set("steps", Value::Object(self.steps_ctx.clone()));
         let job_status = if status.cancelled { "cancelled" } else if status.failed { "failure" } else { "success" };
-        s.set("job", json!({"status": job_status, "container": {}, "services": {}}));
+        let mut job = self.containers.context.clone();
+        for k in ["container", "services"] {
+            job.entry(k).or_insert_with(|| json!({}));
+        }
+        job.insert("status".into(), json!(job_status));
+        s.set("job", Value::Object(job));
         s.set("runner", self.runner_ctx());
         let mut secrets: Map<String, Value> = self.env.secrets.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
         if let Some(t) = &self.token {
@@ -579,6 +591,9 @@ impl Runner<'_> {
         };
         let deadline = Instant::now() + timeout;
         let mut timed_out = false;
+        if let Err(e) = self.start_containers(&needs, deadline) {
+            return fail(self, &e);
+        }
 
         for i in 0..job.steps.len() {
             let step = &job.steps[i];
@@ -719,6 +734,7 @@ impl Runner<'_> {
             }
         }
         self.kill_all();
+        self.stop_containers();
         self.line(&format!("Job finished: {conclusion}"));
         let sink = GwSink { gw: self.env.gw.clone(), repo: self.env.repo.clone(), job_id: self.job_id };
         let log = std::mem::replace(&mut self.log, JobLog::new(sink, Masker::new()));
@@ -760,6 +776,7 @@ impl Runner<'_> {
             let mode = if self.owns_container() { 0o755 } else { 0o700 };
             std::fs::set_permissions(&self.root, std::fs::Permissions::from_mode(mode))?;
             if self.owns_container() {
+                std::fs::remove_file(exec::RUNNER_HOME).ok();
                 std::os::unix::fs::symlink(self.root.join("home"), exec::RUNNER_HOME)?;
             }
             exec::give(&self.root, uid, uid)?;
@@ -920,7 +937,9 @@ impl Runner<'_> {
                 };
                 let file = self.root.join("tmp").join(format!("step-{number}.sh"));
                 std::fs::write(&file, &script).map_err(|e| e.to_string())?;
-                let find = |n: &str| self.find(n);
+                // In the job's container, programs are the container's to find.
+                let inside = self.containers.own.is_some();
+                let find = |n: &str| if inside { Some(n.to_string()) } else { self.find(n) };
                 let f = file.to_string_lossy().to_string();
                 let (argv, shown): (Vec<String>, String) = match shell.as_deref() {
                     Some("bash") => {
@@ -941,13 +960,13 @@ impl Runner<'_> {
                         };
                         let mut argv: Vec<String> = line.split_whitespace().map(|w| w.replace("{0}", &f)).collect();
                         // From the job's PATH, so that what a setup action installed is the one used.
-                        let own = self.added_path.iter().map(|d| Path::new(d).join(&argv[0])).find(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned());
+                        let own = self.added_path.iter().map(|d| Path::new(d).join(&argv[0])).find(|p| !inside && p.is_file()).map(|p| p.to_string_lossy().into_owned());
                         argv[0] = own.or_else(|| find(&argv[0])).ok_or_else(|| format!("shell: {other}: {} isn't installed on this runner", argv[0]))?;
                         (argv, line.to_string())
                     }
-                    None => match find("bash") {
+                    None => match find("bash").filter(|_| !inside) {
                         Some(b) => (vec![b.clone(), "-e".into(), f], format!("{b} -e {{0}}")),
-                        None => (vec!["/bin/sh".into(), "-e".into(), f], "/bin/sh -e {0}".into()),
+                        None => (vec!["sh".into(), "-e".into(), f], "sh -e {0}".into()),
                     },
                 };
                 let first = script.lines().find(|l| !l.trim().is_empty()).unwrap_or("").to_string();
@@ -965,7 +984,7 @@ impl Runner<'_> {
                 self.line("##[endgroup]");
                 self.reset_files()?;
                 let penv = self.process_env(number, step.id.as_deref(), env_ctx, step_env);
-                let argv = self.env.cfg.sandbox.wrap(argv, &self.root);
+                let argv = self.enter(argv, &wd, &penv);
                 let res = self.process(&argv, &wd, &penv, deadline);
                 self.read_files();
                 res

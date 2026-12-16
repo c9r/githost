@@ -11,6 +11,12 @@ RUN cargo build --release --locked -p githost-runner
 
 FROM node:24-bookworm-slim AS node
 
+# Node for a job's container that is Alpine, with the libraries Alpine doesn't come with.
+FROM node:24-alpine AS node-musl
+RUN apk add --no-cache patchelf && mkdir /node \
+ && cp /usr/local/bin/node /usr/lib/libstdc++.so.6 /usr/lib/libgcc_s.so.1 /node/ \
+ && patchelf --set-rpath '$ORIGIN' /node/node
+
 # The Ubuntu that GitHub's ubuntu-latest is: setup actions pick what they download by the system's
 # name and version, so an image of another system runs fewer of them.
 FROM ubuntu:24.04
@@ -25,11 +31,15 @@ RUN apt-get update \
       bash git git-lfs openssh-client ca-certificates curl wget gnupg jq \
       build-essential pkg-config libssl-dev python3 python3-dev python3-pip python3-venv \
       zip unzip xz-utils zstd bzip2 file rsync procps lsb-release tzdata bubblewrap sudo \
+      docker.io docker-buildx docker-compose-v2 \
  && mkdir -p /data && chmod 0711 /data
 # Node runs JavaScript actions, and is the job's own until a setup action installs another. 24 is
 # what GitHub's runners run them with.
 COPY --from=node /usr/local/bin/ /usr/local/bin/
 COPY --from=node /usr/local/lib/node_modules/ /usr/local/lib/node_modules/
+# Docker, above, is for a job whose container is its own: services, container: and Docker actions
+# (dockerd.rs starts it when it's first used).
+COPY --from=node-musl /node/ /opt/githost/node-musl/
 # Who a job is in a container of its own (GITHOST_RUNNER_ISOLATION=job): GitHub's `runner`, with its id,
 # who may sudo without a password, and where setup actions put tools. The package lists stay, because
 # workflows install packages without updating them first. /home/runner is the runner's to make
