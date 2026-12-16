@@ -102,7 +102,9 @@ function step(i: Plan.Step): Plan.Stepped {
     cancel: [] as string[],
   };
   const result = (j: Plan.JobNow) =>
-    j.conclusion === "failure" && j.continues ? "success" : j.conclusion;
+    j.conclusion === "failure" && j.continues === true
+      ? "success"
+      : j.conclusion;
   const sibling = (j: Plan.JobNow) =>
     j.strategy["fail-fast"] === true &&
     jobs.some(

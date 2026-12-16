@@ -211,7 +211,10 @@ describe("what a job is handed", () => {
     ];
     await pushed(w, "refs/heads/main", ZERO, A);
     await drive(w);
-    const [names, none, every] = w.started;
+    // Each opens its secrets first, so they start in any order.
+    const [names, none, every] = ["names", "none", "every"].map((key) =>
+      w.started.find((j) => j.job === key),
+    );
     expect(names).toMatchObject({
       repoId: String(w.repoId),
       sha: A,

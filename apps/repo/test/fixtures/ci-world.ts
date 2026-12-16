@@ -483,21 +483,93 @@ const drive = (w: World, from = Date.now()) =>
     }
   });
 
+/** The claims the engine mints for job `jobId`'s own calls, of this repository or another. */
+const reportSeal = (
+  w: World,
+  jobId: number,
+  repoId = w.repoId,
+): Promise<string> =>
+  testSeal({
+    iss: "engine",
+    key: TEST_KEYS.enginePrivate,
+    sub: { kind: "report", repoId, job: jobId },
+  });
+
+/** A person's own claims, signed in: the owner's unless it's someone else's. */
+const personSeal = (id = OWNER): Promise<string> =>
+  testSeal({
+    iss: "auth",
+    key: TEST_KEYS.authPrivate,
+    sub: {
+      kind: "user",
+      id,
+      login: id === OWNER ? "acme" : "u" + String(id),
+      owner: null,
+      chain: [],
+      token: null,
+      grantVersion: null,
+      credential: { kind: "signed-in" },
+      session: null,
+    },
+  });
+
 /** Job `jobId`'s report of itself, on the claims its container's calls carry. */
 const says = async (w: World, jobId: number, body: unknown, path = "") =>
   w.stub.fetch("https://repo/ci/running/" + String(jobId) + path, {
     method: "POST",
-    headers: {
-      authorization:
-        "Bearer " +
-        (await testSeal({
-          iss: "engine",
-          key: TEST_KEYS.enginePrivate,
-          sub: { kind: "report", repoId: w.repoId, job: jobId },
-        })),
-    },
+    headers: { authorization: "Bearer " + (await reportSeal(w, jobId)) },
     body: JSON.stringify(body),
   });
+
+interface Started {
+  readonly runId: number;
+  readonly build: number;
+  readonly test: number;
+  /** The build's own report claims, and where its calls go. */
+  readonly seal: string;
+  readonly path: string;
+}
+
+/** A push's run, its two jobs each sent to a container: `build`, and `test` beside it. */
+async function registered(w: World): Promise<Started> {
+  w.files = [
+    workflow({
+      jobs: {
+        build: {
+          permissions: {
+            contents: "write",
+            packages: "write",
+            issues: "maybe",
+          },
+        },
+        test: {},
+      },
+    }),
+  ];
+  await pushed(w, "refs/heads/main", ZERO, A);
+  await drive(w);
+  const jobs = await jobsNow(w);
+  const [build, test] = [jobs["build"]?.id, jobs["test"]?.id];
+  if (build === undefined || test === undefined) throw new Error("two jobs");
+  return {
+    runId: (await runNow(w)).runId,
+    build,
+    test,
+    seal: await reportSeal(w, build),
+    path: "/running/" + String(build),
+  };
+}
+
+/** Every event CI recorded, in order. */
+const eventTypes = (w: World) =>
+  runInDurableObject(w.stub, (_i: RepoDomain, state: DurableObjectState) =>
+    state.storage.sql
+      .exec<{ type: string }>(
+        "SELECT type FROM repo_events WHERE type LIKE 'runs.%' OR type LIKE 'jobs.%' OR type LIKE 'suites.%' OR type LIKE 'checks.%' ORDER BY seq",
+      )
+      .toArray()
+      .map((r) => r.type),
+  );
 
 /** It ends, with `conclusion`, having said it runs. */
 async function ends(
@@ -567,7 +639,7 @@ const withAccess = <T>(w: World, fn: (access: Repo.ContextAccess) => T) =>
     return fn({ context, claims: undefined, iss: undefined });
   });
 
-export type { World };
+export type { Started, World };
 export {
   A,
   B,
@@ -576,10 +648,14 @@ export {
   contextOf,
   drive,
   ends,
+  eventTypes,
   jobsNow,
   person,
+  personSeal,
   pushed,
   queued,
+  registered,
+  reportSeal,
   rows,
   runDue,
   runNow,
