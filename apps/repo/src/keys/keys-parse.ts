@@ -3,6 +3,7 @@
 import type * as Audit from "@githost/lib/audit";
 import { HttpError } from "@githost/lib/http-error";
 import * as KeyPlace from "@githost/lib/key-place";
+import { refusedName } from "@githost/lib/key-names";
 import { contract, isInt, isObject, isStr } from "../tenant/tenant-parse.ts";
 import * as Keys from "./keys.ts";
 
@@ -12,14 +13,18 @@ const invalid = (message: string): never => {
   throw new HttpError({ status: 422, type: "validation", message });
 };
 
-/** A key's name is a program's variable for it, with a secret's rules. */
+/**
+ * A key's name is a program's variable for it, with a secret's rules, and none a program reads for
+ * something else (key-names.ts): it becomes a variable in the agent's container.
+ */
 function nameOf(value: unknown): string {
   const name = isStr(value) ? value.trim().toUpperCase() : "";
-  return /^[A-Z_][A-Z0-9_]{0,254}$/.test(name) && !name.startsWith("GITHUB_")
-    ? name
-    : invalid(
-        "name: letters, digits and underscores, starting with no digit and not with GITHUB_",
-      );
+  if (!/^[A-Z_][A-Z0-9_]{0,254}$/.test(name) || name.startsWith("GITHUB_"))
+    return invalid(
+      "name: letters, digits and underscores, starting with no digit and not with GITHUB_",
+    );
+  const refused = refusedName(name);
+  return refused === null ? name : invalid("name: " + refused);
 }
 
 /** The key itself: what a header can carry, without the space a paste brings along. */
