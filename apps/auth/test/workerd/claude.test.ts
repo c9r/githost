@@ -7,6 +7,7 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, inject, it } from "vitest";
 import * as AccountSql from "../../src/account/account-sql.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
+import * as Money from "./money.ts";
 import * as Claude from "../../src/claude/claude.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
 import { ACCOUNTS, type Account as Named } from "../fixtures/fixture.ts";
@@ -504,6 +505,75 @@ describe("the engine's claim for a container", () => {
       (await call("person", await container(), "POST", "/runner/container"))
         .status,
     ).toBe(200);
+  });
+
+  it("stops when the agent's budget is spent, its own or the one above it spends from", async () => {
+    await world();
+    await give("person", "person");
+    await pick();
+    await Money.inAccount(ACCOUNTS.agent, (context) => {
+      Money.given(context, 1_000_000);
+      Money.spent(context, 500_000);
+    });
+    expect((await spend(await container())).body).toMatchObject({ may: true });
+    await Money.inAccount(ACCOUNTS.agent, (context) => {
+      Money.spent(context, 500_000);
+    });
+    const own = await spend(await container());
+    expect(own.body).toMatchObject({ may: false, why: "budget" });
+    expect(String(field(own.body, "message"))).toMatch(/budget is spent/);
+    // None of its own, and the one above it that it spends from is spent.
+    const HOLDER = 1_099_511_730_001;
+    await Money.holder(HOLDER, 5_000_000);
+    await Money.inAccount(HOLDER, (context) => {
+      Money.spent(context, 5_000_000);
+    });
+    await Money.inAccount(ACCOUNTS.agent, (context) => {
+      Money.spendsFrom(context, HOLDER);
+    });
+    const above = await spend(await container());
+    expect(above.body).toMatchObject({ may: false, why: "budget" });
+    expect(String(field(above.body, "message"))).toMatch(/budget is spent/);
+    // Stopped, it's being let finish and keep its work, as the engine starts its container for that.
+    const stop = await call("agent", await seal("person"), "PUT", "/stop");
+    expect(stop.status).toBe(200);
+    expect((await spend(await container())).body).toMatchObject({ may: true });
+  });
+
+  it("stops with the agent's own stop, at its next call, though its container may start to save its work", async () => {
+    await world();
+    await give("person", "person");
+    await pick();
+    const ask = { call: "c1", model: "claude-opus-5-5", maxTokens: 1000 };
+    const calls = async (): Promise<unknown> =>
+      (await call("person", await container(), "POST", "/claude/spend", ask))
+        .body;
+    const starts = async (): Promise<unknown> =>
+      (await spend(await container())).body;
+    const stop = async (method: "PUT" | "DELETE"): Promise<void> => {
+      const done = await call("agent", await seal("person"), method, "/stop");
+      expect(done.status, done.text).toBeLessThan(300);
+    };
+    expect(await calls()).toMatchObject({ may: true });
+    await stop("PUT");
+    expect(await calls()).toMatchObject({
+      may: false,
+      why: "ended",
+      message: expect.stringMatching(/^This agent was stopped/) as string,
+    });
+    expect(await starts()).toMatchObject({ may: true });
+    await stop("DELETE");
+    expect(await calls()).toMatchObject({ may: true });
+    // A retired agent's session is being closed, its work saved by githostd: nothing more is asked.
+    await runInDurableObject(stubOf("agent"), (_i, state) => {
+      state.storage.sql.exec("UPDATE Account SET retiredAt = 1");
+    });
+    expect(await calls()).toMatchObject({
+      may: false,
+      why: "ended",
+      message: expect.stringMatching(/^This agent has retired/) as string,
+    });
+    expect(await starts()).toMatchObject({ may: true });
   });
 
   it("stops with a retired owner", async () => {
