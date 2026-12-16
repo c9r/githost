@@ -10023,6 +10023,7 @@ jobs:
       await asked("/orgs/guild/teams", 200);
       await asked("/settings/repositories", 200);
       await asked("/orgs/guild/settings/repositories", 200);
+      await asked("/orgs/guild/settings/audit-log?why=repository-made", 200);
       await asked("/join", 303);
       // Their tails aren't ones these reads gave: refused, which costs the most.
       await asked("/-/read/events?after=none&wait=0", 410);
