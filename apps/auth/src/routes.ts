@@ -638,9 +638,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/claude/spend",
     accepts: [service(["engine"], "container")],
-    subrequests: 0,
+    subrequests: 1,
     summary:
-      "May the agent the engine's claim names call Claude now, and with what key (sealed to the engine).",
+      "May the agent the engine's claim names call Claude now, and with what key (sealed to the engine). Its budget is read at the agent (GET /session/ends, 1): a spent one, its own or the one above it spends from, refuses with `budget`, unless it's stopping or retiring to keep its work.",
   },
   {
     aspect: "runner",
@@ -728,7 +728,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 1,
     summary:
-      "The agent's current session: the agent itself, its person owner or its chain (an administrator would cost a call, and reads make none).",
+      "The agent's current session: the agent itself, its person owner, its chain or an owner of its organization (the organization's Tenant says, 1; an administrator would cost another).",
   },
   {
     aspect: "session",
@@ -769,10 +769,10 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "session",
     method: "GET",
     path: "/session/ends",
-    accepts: [runner],
+    accepts: [runner, service(["auth"], "budget")],
     subrequests: 6,
     summary:
-      "Since when the agent has been revoked, retired, stopped or out of budget, for its owner's runner.",
+      "Since when the agent has been revoked, retired, stopped or out of budget (its own, or the one above it spends from: POST /budget/below/ask there, 1, and 1 for each it's passed on to), for its owner's runner, or auth's own for its owner (POST /claude/spend).",
   },
   {
     aspect: "session",

@@ -7,6 +7,15 @@ const MANAGE = service(["repo"], "keys");
 const KEYS_ROUTES: readonly Route[] = [
   {
     aspect: "keys",
+    method: "GET",
+    path: "/keys/:number(\\d+)/uses",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary:
+      "The record of use, latest first, a page of Keys.USED_PAGE (?after= from the last page): Keys.UsedAnswer.",
+  },
+  {
+    aspect: "keys",
     method: "PUT",
     path: "/owner",
     accepts: [MANAGE],
@@ -189,6 +198,24 @@ const REPO_KEYS_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 2,
     summary: "Take an agent's use of a key away (secrets:write). 204.",
+  },
+  {
+    aspect: "keys",
+    method: "GET",
+    path: "/keys/:number(\\d+)/uses",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "Who used a key and when (secrets:write): Keys.UsedAnswer, latest first; ?after= for the next page.",
+  },
+  {
+    aspect: "keys",
+    method: "GET",
+    path: "/keys/named/:name/uses",
+    accepts: [principal],
+    subrequests: 3,
+    summary:
+      "Who used a key and when, by its name (secrets:write): Keys.UsedAnswer.",
   },
   {
     aspect: "keys",

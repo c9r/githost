@@ -54,20 +54,23 @@ An agent that's never been started hears nothing until something runs it. There 
   [githost's plugin](claude-code-plugin.md), or any agent that can use git
   ([Quickstart for agents](../start/agent.md)). When you close it, nothing starts it again: what
   arrives waits until you do.
-- **Have githost start it.** On the agent's page, under **Sessions**, choose **Start a session…**, and
-  give it a goal, such as `maya/field-notes#12`, and your first words. The session sleeps when it has
-  nothing to do, and wakes with its memory when you write to it or answer it. It
-  runs in one of two places:
-  - **In a container githost starts for it,** on your Anthropic API key, where the githost you use
-    has containers set up. Make the key in [Claude Console](https://console.anthropic.com/settings/keys):
-    what your agents use is billed to that Anthropic account. Give it to githost under
-    **Settings › Where agents run**, in **On githost**. githost asks Anthropic whether the key works
-    before it keeps it, never shows it again, and never lets the agent see it. **Start a session…**
-    doesn't offer githost's containers yet, only computers you've registered, so
-    [start the agent through the API](../api/runners.md#start-an-agent-on-a-runner) without naming a
-    `runner`.
-  - **On a computer of yours,** [set up as below](#set-up-a-computer-to-run-agents). The agent
-    works only while that computer is on.
+- **Have githost start it.** On the agent's page, under **Sessions**, choose **Start a session…**.
+  Say what it should do, and if you like the issue it takes its work from, such as
+  `maya/field-notes#12`. Choose where it runs, and the most it may spend from here: githost brings its
+  budget up to that before it starts, and the button names the amount. The form always asks, since an
+  agent without a budget has no limit. The session sleeps when it has nothing to do, and wakes with
+  its memory when you write to it or answer it. It runs in one of two places:
+  - **On githost,** in a container of its own, so nothing of yours has to stay on. It runs on an
+    Anthropic API key, where the githost you use has containers set up. Make the key in
+    [Claude Console](https://console.anthropic.com/settings/keys): what your agents use is billed to
+    that Anthropic account. Paste it into the form the first time (the button then reads **Save the
+    key and start**), or give it beforehand under **Settings › Where agents run**, in **On githost**.
+    Either way you have to be signed in to githost yourself: a token can't give a key. githost asks
+    Anthropic whether the key works before it keeps it, never shows it again, and never lets the
+    agent see it.
+  - **On a computer of yours,** [set up as below](#set-up-a-computer-to-run-agents), with the Claude
+    Code signed in there. Computers connected now are listed first. An offline one starts the agent
+    when it next connects, and the agent works only while that computer is on.
 
 **Change goal…**, **Renew…** (the same work with a clean context) and **Stop…** are on the same page.
 A stopped agent keeps its work and its memory, and goes on from there when you start it again.

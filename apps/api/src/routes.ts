@@ -3406,6 +3406,15 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:owner/:repo/keys/:name/uses",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Who used a key and when (secrets:write): {uses: [{by: {kind: agent|job, id}, hour, host, call, sent, refused, lastAt, lastSentAt, why}], after}, an hour a row (call: the place's name, or the method; never the path), latest first, 100 a page (?after= from the last); kept 90 days: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
     method: "PUT",
     path: "/api/repos/:owner/:repo/keys/:name/agents/:login",
     accepts: [raw],
@@ -4517,6 +4526,15 @@ const RUNNER_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "The engine asking whether a container's agent may call Claude now, on its claim for that container alone: auth's POST /claude/spend at the owner (1), which answers the owner's key sealed to the engine, or why not.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/claude/used",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "The engine's count of what one call of a container's agent to Claude used, read from Claude's answer, on its claim for that container alone: auth's POST /usage/claude at the agent (1), its spend (or the limiter, 1, for a claim that doesn't verify).",
   },
   {
     aspect: "runner",

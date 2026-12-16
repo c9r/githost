@@ -92,6 +92,24 @@ const view = async (
 ): Promise<Keys.View> =>
   (await call(access, home, "GET", keyPath(ref))).json<Keys.View>();
 
+/** GET /keys/:number/uses?after=: the record of use, a page. */
+const used = async (
+  access: KeysAccess,
+  home: Keys.Home,
+  ref: Keys.Ref,
+  after: string | null,
+): Promise<Keys.UsedAnswer> =>
+  (
+    await call(
+      access,
+      home,
+      "GET",
+      keyPath(ref) +
+        "/uses" +
+        (after === null ? "" : "?after=" + encodeURIComponent(after)),
+    )
+  ).json<Keys.UsedAnswer>();
+
 const save = async (
   access: KeysAccess,
   home: Keys.Home,
@@ -187,5 +205,6 @@ export {
   startJob,
   takeAway,
   use,
+  used,
   view,
 };
