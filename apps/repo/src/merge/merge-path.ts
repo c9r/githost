@@ -888,6 +888,8 @@ const landing = new Map<
     readonly acting: Issues.Acting;
     /** What landing it registers, on the default branch. */
     readonly hooks: PushHooksWrite.Switch | null;
+    /** The enqueuer's login, for the ref log (an ordinary merge names its merger the same way). */
+    readonly login: string | null;
   }
 >();
 const landingKey = (ask: QueuePath.LandAsk): string =>
@@ -895,8 +897,9 @@ const landingKey = (ask: QueuePath.LandAsk): string =>
 
 /**
  * A landing's prepare: the enqueuer may still merge into the base (can() pulls:merge, 1) and their
- * path grants cover the pull's changes (forks/lend and the dry run, ≤2, only when path-limited), and
- * what its .githost/ registers on the default branch (the engine 1, the hooks leaf ≤ 1).
+ * path grants cover the pull's changes (forks/lend and the dry run, ≤2, only when path-limited),
+ * what its .githost/ registers on the default branch (the engine 1, the hooks leaf ≤ 1), and the
+ * enqueuer's login for the ref log (the directory, 1).
  */
 async function queuePrepareLand(
   access: Repo.ContextAccess,
@@ -933,7 +936,12 @@ async function queuePrepareLand(
       : null;
   if (hooks !== null && "refused" in hooks)
     return { ok: false, refused: "hooks", reason: hooks.refused };
-  landing.set(landingKey(ask), { acting, hooks });
+  // By name in the ref log, as engineMerge names an ordinary merger (one directory read).
+  const login =
+    (await access.context.ports.directory.logins([ask.enqueuer.accountId])).get(
+      ask.enqueuer.accountId,
+    ) ?? null;
+  landing.set(landingKey(ask), { acting, hooks, login });
   return { ok: true, acting, bypass: answer.bypass !== null };
 }
 
@@ -951,7 +959,7 @@ function queueApplyLand(
   const kept = landing.get(landingKey(ask));
   landing.delete(landingKey(ask));
   if (kept === undefined) return "moved";
-  const { acting, hooks } = kept;
+  const { acting, hooks, login } = kept;
   const write: Refs.Write = {
     // Their act as queuePrepareLand judged it, named as they are now.
     act: { ...acting.act, login: login ?? acting.act.login },
