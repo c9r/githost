@@ -143,6 +143,10 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     agent: { agent: "mona/scout" },
     set_goal: { agent: "scout", goal: null },
     stop_agent: { agent: "scout" },
+    set_grant: {
+      agent: "scout",
+      grant: { permissions: { issues: "write" }, repositories: "all" },
+    },
     renew_agent: { agent: "scout" },
     retire_agent: { agent: "scout" },
     transcript: { agent: "scout" },
@@ -519,6 +523,14 @@ function accountAnswer(s: Sent): Answer {
     };
   if (s.path === "/retire" && s.method === "POST")
     return { status: 202, body: null };
+  if (s.path === "/grant")
+    return {
+      status: 200,
+      body:
+        s.method === "PUT"
+          ? { grant: at(s.body, "grant"), version: 3 }
+          : { grant: null, version: 2, covers: null },
+    };
   if (s.path === "/session" || s.path === "/session/goal")
     return {
       status: s.method === "POST" ? 201 : 200,
@@ -569,6 +581,7 @@ function accountAnswer(s: Sent): Answer {
             budget: 5_000_000,
             spent: 1_000_000,
             allotted: 0,
+            before: null,
           },
         ],
         next: null,
