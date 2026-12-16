@@ -1,6 +1,7 @@
 // web's route table (lib's route-table.ts; program system-design.md, "Depth and subrequests, by
 // construction"): what one invocation of the web Worker makes at most. The entry (src/entry/) hands
-// git's smart HTTP paths to the git Worker in one call and answers www and /healthz with none.
+// git's smart HTTP paths to the git Worker in one call, answers www and /healthz with none, and
+// /healthz/version with a call to each object it names (two at most).
 // Everything else is a page, an island's read or the image proxy, and every one of them runs under
 // the middleware's Budget (src/lib/budget.ts): each call through a binding spends one, and the page
 // fails past BUDGET, in every mode. config's `limits.subrequests` for web is the most of these
@@ -49,6 +50,15 @@ const ENTRY_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "ok, with no call. www.<host> is answered the same way: a 301, no call.",
+  },
+  {
+    aspect: "entry",
+    method: "GET",
+    path: "/healthz/version",
+    accepts: [anonymous],
+    subrequests: 2,
+    summary:
+      "Which upload answers (?tenant=&repo=, at most one id each): {web, tenant, repo}, each a commit tag or null. A Tenant's and a Repo's GET /version, unsigned (1 each); one whose code predates that route answers null. The deploy's last check polls it (scripts/selfhost/serving.ts).",
   },
 ];
 
