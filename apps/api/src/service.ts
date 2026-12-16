@@ -27,6 +27,7 @@ import * as IssuesOps from "./rest/issues-ops.ts";
 import * as PullsOps from "./rest/pulls-ops.ts";
 import * as ReviewsOps from "./rest/reviews-ops.ts";
 import * as CodeOps from "./rest/code-ops.ts";
+import * as GitObjectsOps from "./rest/git-objects-ops.ts";
 import * as ContentsOps from "./rest/contents-ops.ts";
 import * as ProvenanceOps from "./rest/provenance-ops.ts";
 import * as RecordOps from "./rest/record-ops.ts";
@@ -920,41 +921,42 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
           : CodeOps.getProvenance(call, b, c, ref),
       );
     }
-    // Tags: the list, the git refs under refs/tags/ three ways, and a tag object (tags.ts).
     if (tail.length === 1 && tail[0] === "tags")
       return await get(() => CodeOps.listTags(call, b, c));
-    if (
-      tail.length >= 3 &&
-      tail[0] === "git" &&
-      (tail[1] === "refs" ||
-        tail[1] === "matching-refs" ||
-        (tail[1] === "ref" && tail.length >= 4)) &&
-      tail[2] === "tags" &&
-      routing.request.method === "GET"
-    ) {
-      const mode =
-        tail[1] === "refs" ? "refs" : tail[1] === "ref" ? "ref" : "matching";
-      return await CodeOps.getGitTagRefs(
-        call,
-        b,
-        c,
-        mode,
-        tail.slice(3).join("/"),
-      );
-    }
-    if (
-      tail.length === 3 &&
-      tail[0] === "git" &&
-      tail[1] === "tags" &&
-      tail[2] !== undefined
-    ) {
-      const sha = tail[2];
-      return await get(() => CodeOps.getGitTag(call, b, c, sha));
-    }
-    // GitHub's git refs: a delete (gh pr merge --delete-branch); the ref is the rest of the path.
-    if (tail.length >= 3 && tail[0] === "git" && tail[1] === "refs") {
-      if (routing.request.method !== "DELETE") return notAllowed();
-      return await ReposOps.deleteGitRef(call, b, c, tail.slice(2).join("/"));
+    // GitHub's git database: refs read three ways, created, moved and deleted, and objects made from
+    // their parts. A ref is the rest of the path.
+    if (tail.length >= 2 && tail[0] === "git") {
+      const m = routing.request.method;
+      const what = tail[1];
+      const rest = tail.slice(2).join("/");
+      if (tail.length === 2 && m === "POST" && GitObjectsOps.isWhat(what))
+        return await GitObjectsOps.postGit(call, b, c, what);
+      if (
+        (what === "refs" && m === "GET") ||
+        ((what === "ref" || what === "matching-refs") && tail.length >= 3)
+      )
+        return await get(() =>
+          CodeOps.getGitRefs(
+            call,
+            b,
+            c,
+            what === "matching-refs" ? "matching" : what,
+            rest,
+          ),
+        );
+      if (what === "refs" && tail.length >= 3) {
+        if (m === "PATCH")
+          return await GitObjectsOps.patchRef(call, b, c, rest);
+        if (m === "DELETE")
+          return await ReposOps.deleteGitRef(call, b, c, rest);
+        return notAllowed();
+      }
+      if (tail.length === 3 && what === "tags")
+        return await get(() => CodeOps.getGitTag(call, b, c, rest));
+      if (tail.length === 3 && what === "commits")
+        return await get(() => GitObjectsOps.getGitCommit(call, b, c, rest));
+      if (tail.length === 2 && (what === "refs" || GitObjectsOps.isWhat(what)))
+        return notAllowed();
     }
     if (tail.length === 1 && tail[0] === "archived-refs") {
       if (routing.request.method === "DELETE")
