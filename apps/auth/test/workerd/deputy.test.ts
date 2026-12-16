@@ -211,11 +211,12 @@ describe("an organization's agent with agents: write", () => {
       why,
     ]);
     expect(field(stop.body, "stopped", "by")).toBe("octo-org/a");
-    expect(await markAt(b.id)).toEqual({
-      at: expect.any(Number),
-      by: { id: a.id, login: "octo-org/a", rank: "agent" },
+    const mark = await markAt(b.id);
+    expect(typeof mark?.at).toBe("number");
+    expect([mark?.by, mark?.why]).toEqual([
+      { id: a.id, login: "octo-org/a", rank: "agent" },
       why,
-    });
+    ]);
     const page = await send(
       b.id,
       await principalSeal("person", "session"),

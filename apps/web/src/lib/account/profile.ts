@@ -988,7 +988,7 @@ export async function agentAct(
       return none;
     case "stop": {
       const r = await onAccount(s, "auth stop agent", (a) =>
-        SessionClient.stopAgent(a, ref),
+        SessionClient.stopAgent(a, ref, { why: null }),
       );
       return { resumed: false, session: r.session?.id ?? null };
     }
