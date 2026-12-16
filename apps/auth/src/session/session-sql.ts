@@ -11,6 +11,7 @@ import migration0002 from "../../migrations/session/0002-renewed-by.sql";
 import migration0003 from "../../migrations/session/0003-wake-refused.sql";
 import migration0004 from "../../migrations/session/0004-mod-start.sql";
 import migration0005 from "../../migrations/session/0005-listed-goal.sql";
+import migration0006 from "../../migrations/session/0006-waits-until.sql";
 import type * as Budget from "../budget/budget.ts";
 import * as Session from "./session.ts";
 
@@ -21,12 +22,13 @@ const sessionMigrations: readonly Migration[] = [
   { aspect: "session", version: 3, name: "wake-refused", sql: migration0003 },
   { aspect: "session", version: 4, name: "mod-start", sql: migration0004 },
   { aspect: "session", version: 5, name: "listed-goal", sql: migration0005 },
+  { aspect: "session", version: 6, name: "waits-until", sql: migration0006 },
 ];
 
 const COLUMNS =
   "accountId, id, runner, runnerOwnerId, harness, state, since, startedAt, startedBy, goal, " +
   "message, renews, resumes, resumed, freshWhy, nativeId, workdir, endedAt, endedWhy, unheardAt, " +
-  "goalSetAt, goalSetBy, goalVersion, endedBy, wokenBy, wokenAt, kept, lastMoveSeq, wakeRefused, cause";
+  "goalSetAt, goalSetBy, goalVersion, endedBy, wokenBy, wokenAt, kept, lastMoveSeq, wakeRefused, cause, waitsUntil";
 
 /** A session row with its guide's columns: the one SELECT every read shares. */
 const SELECT =
@@ -143,7 +145,7 @@ function insertSession(
       "INSERT INTO Session (" +
         COLUMNS +
         ") VALUES (?, ?, ?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, " +
-        "NULL, NULL, ?, ?, 0, NULL, NULL, NULL, NULL, 0, NULL, ?) RETURNING id",
+        "NULL, NULL, ?, ?, 0, NULL, NULL, NULL, NULL, 0, NULL, ?, NULL) RETURNING id",
       def.accountId,
       def.id,
       def.runner,
@@ -416,6 +418,22 @@ function setWakeRefused(
     .exec(
       "UPDATE Session SET wakeRefused = ? WHERE accountId = ? AND id = ? RETURNING id",
       why,
+      ref.accountId,
+      ref.id,
+    )
+    .toArray();
+}
+
+/** Asleep until `until` on its owner's Claude limit; null once that's over, or it ran. */
+function setWaitsUntil(
+  sql: SqlStorage,
+  ref: Session.Ref,
+  until: number | null,
+): void {
+  sql
+    .exec(
+      "UPDATE Session SET waitsUntil = ? WHERE accountId = ? AND id = ? RETURNING id",
+      until,
       ref.accountId,
       ref.id,
     )
@@ -819,6 +837,7 @@ export {
   setGoal,
   setResumed,
   setWakeRefused,
+  setWaitsUntil,
   upsertGuide,
   upsertListed,
   writeCompact,

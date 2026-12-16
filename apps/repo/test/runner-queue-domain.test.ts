@@ -1539,6 +1539,37 @@ describe("a container runner", () => {
     expect(await takeAs()).toMatchObject({ kind: "stop", session: "c-1" });
   });
 
+  it("tells auth when a session asleep on its owner's Claude limit may wake, and only with no why", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await later(0);
+    const job = await takeAs();
+    await ok(CN, "POST", "/jobs/" + idOf(job) + "/ack", seal, { ok: true });
+    const until = Date.now() + 3_600_000;
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "asleep", until });
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "running" });
+    // A why is a failure for good, whatever else is said; an until that isn't a time is none.
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, {
+      state: "asleep",
+      why: "API Error: 400",
+      until,
+    });
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "running" });
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, {
+      state: "asleep",
+      until: "soon",
+    });
+    await later(0);
+    expect(f.sent.map((m) => [m.state, m.why, m.until])).toEqual([
+      ["running", null, null],
+      ["asleep", null, until],
+      ["running", null, null],
+      ["asleep", "failed: API Error: 400", null],
+      ["running", null, null],
+      ["asleep", null, null],
+    ]);
+  });
+
   it("takes a stop as done when the engine won't run a container for it", async () => {
     const f = await fresh(CN);
     await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));

@@ -156,6 +156,18 @@ const tokensOut = (t: Session.ModelTokens) => ({
 });
 
 /** A session in main's shape (sessions-routes.ts sessionOut), its people by login. */
+/** A session's failure as it's answered; absent from an auth older than it, as none. */
+function failedOut(
+  f:
+    | { readonly why: string; readonly detail: string | null; readonly at: number }
+    | null
+    | undefined,
+): { why: string; detail: string | null; at: string } | null {
+  return f === null || f === undefined
+    ? null
+    : { why: f.why, detail: f.detail, at: new Date(f.at).toISOString() };
+}
+
 function sessionOut(
   agent: string,
   s: Session.View | Session.Detail,
@@ -210,6 +222,9 @@ function sessionOut(
     ended_at: iso(s.endedAt),
     ended_why: s.endedWhy,
     unheard_since: iso(s.unheardAt),
+    // Absent from an auth older than them: none.
+    waiting_until: iso(s.waitsUntil ?? null),
+    failed: failedOut(s.failed),
     role: s.guide?.role ?? null,
     guide:
       s.guide === null

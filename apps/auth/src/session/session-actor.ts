@@ -34,10 +34,18 @@ interface SessionStopMessage {
   readonly attempt?: number | undefined;
 }
 
+/** Wake a session that slept on its owner's Claude limit, now that it's reset; `attempt`: failures before it. */
+interface SessionWaitedMessage {
+  readonly type: "session/waited";
+  readonly session: string;
+  readonly attempt?: number | undefined;
+}
+
 type SessionMessage =
   | SessionListedMessage
   | SessionLineMessage
-  | SessionStopMessage;
+  | SessionStopMessage
+  | SessionWaitedMessage;
 
 const sessionPolicies: Queue.Policies<SessionMessage> = {
   "session/listed": {
@@ -53,6 +61,11 @@ const sessionPolicies: Queue.Policies<SessionMessage> = {
   "session/stop": {
     kind: "must-not-be-lost",
     why: "Queued with the revoke or retire: nothing else tells the runner, so if this is lost the session goes on working and spending on its computer, cut off from githost. The receiver never throws: a failed send queues its own successor with backoff until the session has ended.",
+    cost: 1,
+  },
+  "session/waited": {
+    kind: "must-not-be-lost",
+    why: "Scheduled for when its owner's Claude limit resets: an agent asleep on it is woken only by this, since its Inbox's wakes are held until then. The receiver never throws: a wake that may pass later queues its own successor with backoff; one refused for good ends the wait.",
     cost: 1,
   },
 };
@@ -72,6 +85,8 @@ async function receiveSessionMessage(
       );
     case "session/stop":
       return await SessionOps.tellStop(access.context, message);
+    case "session/waited":
+      return await SessionOps.tellWaited(access.context, message);
   }
 }
 
@@ -80,5 +95,6 @@ export type {
   SessionListedMessage as ListedMessage,
   SessionLineMessage as LineMessage,
   SessionStopMessage as StopMessage,
+  SessionWaitedMessage as WaitedMessage,
 };
 export { sessionPolicies as policies, receiveSessionMessage as receive };

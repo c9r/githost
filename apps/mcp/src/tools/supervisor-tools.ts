@@ -187,6 +187,18 @@ interface Report {
 }
 
 /** The owner whose agents the caller names by bare name: its own, or an agent's person owner. */
+/** A session's failure as it's answered; absent from an auth older than it, as none. */
+function failedOut(
+  f:
+    | { readonly why: string; readonly detail: string | null; readonly at: number }
+    | null
+    | undefined,
+): { why: string; detail: string | null; at: string } | null {
+  return f === null || f === undefined
+    ? null
+    : { why: f.why, detail: f.detail, at: new Date(f.at).toISOString() };
+}
+
 function ownerLogin(ctx: ToolContext): string {
   const login = ctx.principal.login;
   const slash = login.indexOf("/");
@@ -331,6 +343,13 @@ function sessionView(s: Session.View, named: Named): Record<string, unknown> {
     goal_set_by: loginOf(named, s.goalSetBy),
     message: s.message,
     ...(s.unheardAt !== null ? { unheard_since: iso(s.unheardAt) } : {}),
+    // Asleep on its owner's Claude limit: githost wakes it then.
+    // Absent from an auth older than them, as null.
+    ...((s.waitsUntil ?? null) !== null
+      ? { waiting_until: iso(s.waitsUntil) }
+      : {}),
+    // What it can't get past by itself, while that lasts, in the runner's own words.
+    ...(failedOut(s.failed) !== null ? { failed: failedOut(s.failed) } : {}),
     ...(s.state === "ended"
       ? {
           ended_at: iso(s.endedAt),
