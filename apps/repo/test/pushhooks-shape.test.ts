@@ -12,11 +12,12 @@ import { parseVerdict } from "../src/pushhooks/pushhooks-messages.ts";
 const EVERY: Required<RegisteredHook> = {
   module: "register.ts",
   name: "fix",
-  event: "issues.labeled",
+  event: "push",
   ref: ["refs/heads/main"],
   paths: ["src/**"],
   content: true,
   partial: true,
+  work: true,
   catches: true,
   from: "anyone",
   start: "octo/fixer",

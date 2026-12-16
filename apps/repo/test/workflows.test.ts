@@ -24,6 +24,7 @@ import { WEBHOOK_EVENTS } from "@githost/github-shapes/webhooks";
 import type * as Events from "../src/events/events.ts";
 import * as RecordEvent from "../src/events/record.ts";
 import type { Sub } from "@githost/lib/claims";
+import * as OverlapSql from "../src/overlap/overlap-sql.ts";
 import type * as Inbox from "../src/inbox/inbox.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import type * as Issues from "../src/issues/issues.ts";
@@ -1212,6 +1213,7 @@ describe("a file registered before `push` was the webhook's", () => {
                   paths: null,
                   content: false,
                   partial: false,
+                  work: false,
                   catches: false,
                   from: null,
                 },
@@ -1224,6 +1226,7 @@ describe("a file registered before `push` was the webhook's", () => {
                   paths: null,
                   content: false,
                   partial: false,
+                  work: false,
                   catches: false,
                   from: null,
                 },
@@ -2129,5 +2132,207 @@ describe("a hook that starts the agent the event names", () => {
       const got = await listed(event, start);
       expect("error" in got ? got.error : got).toContain(said);
     }
+  });
+});
+
+describe("a push hook that hears the other work on its paths (program #360)", () => {
+  interface Work {
+    readonly ref: string;
+    readonly branch: string | null;
+    readonly pull: number | null;
+    readonly by: string | null;
+    readonly paths: readonly string[];
+    readonly more: number;
+    readonly pushed_at: string;
+  }
+  interface Pushed {
+    readonly work?: readonly Work[];
+    readonly work_truncated?: boolean;
+  }
+  const line = (x: Work): string =>
+    [
+      x.branch ?? x.ref,
+      String(x.pull),
+      String(x.by),
+      x.paths.join(","),
+      String(x.more),
+    ].join(" ");
+  const onMain: Register = (on) => {
+    on(
+      "push",
+      { ref: "refs/heads/main", work: true },
+      function all($: Dollar, e: Pushed) {
+        $.log(String(e.work_truncated), ...(e.work ?? []).map(line));
+      },
+    );
+    on(
+      "push",
+      { ref: "refs/heads/main", paths: ["src/old.ts", "src/b.ts"], work: true },
+      function renamed($: Dollar, e: Pushed) {
+        $.log(...(e.work ?? []).map(line));
+      },
+    );
+    on("push", { ref: "refs/heads/main" }, function deaf($: Dollar, e: Pushed) {
+      $.log(String("work" in e));
+    });
+  };
+
+  /** Branches that exist here, each at `oid`. */
+  const branches = (w: World, names: readonly string[]): void => {
+    for (const name of names)
+      RefsSql.apply(
+        w.access.context.sql,
+        [{ name, old: ZERO_OID, new: C1 }],
+        {
+          act: Acts.nobody,
+          reason: "push",
+          session: null,
+        },
+        1,
+        false,
+      );
+  };
+  const rows = (
+    w: World,
+    ref: string,
+    paths: readonly string[],
+    by: number,
+    at: number,
+  ): void =>
+    OverlapSql.upsertPaths(
+      w.access.context.sql,
+      ref,
+      paths,
+      { agentId: by, ownerId: null },
+      at,
+    );
+
+  /** An open pull request from `flow` into main. */
+  const pull = (w: World): number => {
+    const { entity, sql } = w.access.context;
+    const number = IssuesSql.allocateNumber(sql, "pull", null, 1);
+    IssuesSql.insert(sql, {
+      repoId: entity.repoId,
+      number,
+      title: "Flow",
+      body: "",
+      author: { accountId: WRITER, ownerId: null },
+      isPull: true,
+      authorRelation: "none",
+      milestone: null,
+      createdAt: 1,
+    });
+    PullsSql.insert(sql, {
+      number,
+      head: { ref: "flow", oid: C1, repoId: entity.repoId },
+      base: { ref: "main", oid: OLD, repoId: entity.repoId },
+      draft: false,
+      maintainerCanModify: false,
+      waitingOn: { kind: "reviewers", accounts: [] },
+      act: Acts.nobody,
+      topic: null,
+    });
+    return number;
+  };
+
+  it("lists each other live branch and pull request on the paths it covers, newest first, never the pusher's own", async () => {
+    const got = await inWorld(onMain, async (w) => {
+      await land(w, onMain);
+      branches(w, [
+        "refs/heads/feat",
+        "refs/heads/ren",
+        "refs/heads/mine",
+        "refs/heads/flow",
+      ]);
+      const n = pull(w);
+      rows(w, "refs/heads/feat", ["src/a.ts", "src/c.ts"], FIXER, 100);
+      rows(w, "refs/heads/ren", ["src/old.ts"], WRITER, 200);
+      rows(w, "refs/heads/flow", ["src/a.ts"], WRITER, 300);
+      // ada's own branch, which a landing from it overlaps whole, and a branch since deleted.
+      rows(w, "refs/heads/mine", ["src/a.ts"], ADMIN, 400);
+      rows(w, "refs/heads/gone", ["src/a.ts"], WRITER, 500);
+      w.changed.refs = [
+        {
+          ref: "refs/heads/main",
+          changes: [
+            { path: "src/a.ts", status: "M", m: [0] },
+            { path: "src/b.ts", from: "src/old.ts", status: "R", m: [0, 1] },
+          ],
+          cut: [],
+        },
+      ];
+      push(w, ADMIN);
+      w.log.splice(0);
+      await react(w);
+      return { n, runs: runs(w), calls: w.log };
+    });
+    const said = new Map(got.runs.map((r) => [r.hook, r.message]));
+    // A pull request into main is exactly who should hear main moved: one line of work or not.
+    expect(said.get("all")).toBe(
+      [
+        "all: false",
+        `flow ${String(got.n)} wren src/a.ts 0`,
+        "ren null wren src/old.ts 0",
+        "feat null octo/fixer src/a.ts 0",
+      ].join(" "),
+    );
+    expect(said.get("renamed")).toBe("renamed: ren null wren src/old.ts 0");
+    expect(said.get("deaf")).toBe("deaf: false");
+    // One engine read for the paths, and one call for the logins of all the work.
+    expect(got.calls.filter((c) => c === "logins")).toEqual(["logins"]);
+    expect(got.calls.filter((c) => c === "engine push-hooks")).toEqual([
+      "engine push-hooks",
+    ]);
+  });
+
+  it("caps the paths it names, says how many more, and asks no one's login when there's no work", async () => {
+    const one: Register = (on) => {
+      on("push", { work: true }, function all($: Dollar, e: Pushed) {
+        $.log(String(e.work_truncated), ...(e.work ?? []).map(line));
+      });
+    };
+    const got = await inWorld(one, async (w) => {
+      await land(w, one);
+      const paths = Array.from(
+        { length: 25 },
+        (_, i) => `p/${String(i).padStart(2, "0")}`,
+      );
+      w.changed.refs = [
+        {
+          ref: "refs/heads/main",
+          changes: paths.map((path) => ({
+            path,
+            status: "M" as const,
+            m: [0],
+          })),
+          cut: [],
+        },
+      ];
+      push(w, ADMIN);
+      w.log.splice(0);
+      await react(w);
+      const before = { runs: runs(w), calls: w.log.splice(0) };
+      branches(w, ["refs/heads/wide"]);
+      rows(w, "refs/heads/wide", paths, WRITER, 100);
+      push(w, ADMIN);
+      await react(w);
+      return { before, after: runs(w)[0]?.message };
+    });
+    expect(got.before.runs[0]?.message).toBe("all: false");
+    expect(got.before.calls).not.toContain("logins");
+    expect(got.after).toBe(
+      `all: false wide null wren ${Array.from({ length: 20 }, (_, i) => `p/${String(i).padStart(2, "0")}`).join(",")} 5`,
+    );
+  });
+
+  it("is a push hook's alone", async () => {
+    const wrong: Register = (on) => {
+      on("issues", { work: true }, function x() {});
+    };
+    expect(
+      await sandboxRuntime(EVENTS).register({ register: wrong }),
+    ).toMatchObject({
+      error: expect.stringContaining("work") as unknown,
+    });
   });
 });

@@ -284,6 +284,50 @@ describe("overlap: notices", () => {
   });
 });
 
+describe("overlap: the work on a push's paths (a push hook's e.work, program #360)", () => {
+  it("a push to main hears the pull requests into it; another branch, not its own line of work; never the pusher's own", async () => {
+    await withCollab(async (access) => {
+      seedMain(access);
+      push(access, agent2, "base-work", B, changed("lib.ts", "b.ts"));
+      push(access, agent, "on-top", C, changed("lib.ts"));
+      const n = openPull(access, "on-top", C, "base-work", B);
+      push(access, person, "into-main", D, changed("lib.ts", "x.ts"));
+      const m = openPull(access, "into-main", D);
+      await foldAll(access);
+      const seen = (ref: string, by: By | null) =>
+        OverlapOps.workOn(access.context, ref, ["lib.ts", "b.ts"], by, 20)
+          .groups.map(
+            (g) => `${String(g.branch)} ${String(g.pull)} ${g.paths.join(",")}`,
+          )
+          .toSorted((a, b) => a.localeCompare(b));
+      // main: every piece of work on its paths, the pull requests into it included.
+      expect(seen(HEADS + "main", null)).toEqual([
+        "base-work null b.ts,lib.ts",
+        `into-main ${String(m)} lib.ts`,
+        `on-top ${String(n)} lib.ts`,
+      ]);
+      // base-work: on-top builds on it, so it's one line of work, not other work.
+      expect(seen(HEADS + "base-work", agent2)).toEqual([
+        `into-main ${String(m)} lib.ts`,
+      ]);
+      // AGENT pushing main: its own branch is left out.
+      expect(seen(HEADS + "main", agent)).toEqual([
+        "base-work null b.ts,lib.ts",
+        `into-main ${String(m)} lib.ts`,
+      ]);
+      // At most `refs`, and `more` says there was more.
+      const one = OverlapOps.workOn(
+        access.context,
+        HEADS + "main",
+        ["lib.ts"],
+        null,
+        1,
+      );
+      expect([one.groups.length, one.more]).toEqual([1, true]);
+    });
+  });
+});
+
 describe("overlap: pull requests", () => {
   it("merge/compute's measured paths replace the head's rows (+0 calls); a push of that commit adds nothing else", async () => {
     const calls: EngineCall[] = [];

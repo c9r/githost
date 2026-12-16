@@ -1018,7 +1018,77 @@ function forPull(access: Repo.ContextAccess, number: number): Overlap.Groups {
   };
 }
 
+/**
+ * The other active work changing any of `paths`, which a push to `ref` by `actor` changed (a `push`
+ * hook's `e.work`, pushhooks-events.ts): one group per other ref, newest push first, ≤ `refs` of
+ * them, each with the shared paths read. Left out, as pushLines leaves them out: refs that aren't
+ * live, refs whose rows on these paths are all `actor`'s own (land.ts lands from the lander's own
+ * branch, which overlaps the landing whole), and, for a push to anything but the default branch,
+ * its own line of work. A pull request into the default branch is exactly who should hear the
+ * default branch moved under it, so there it counts. `more`: there was work past what was read
+ * (more than LOOKUP_ROWS rows or LOOKUP_ROWS paths, or more than `refs` refs).
+ * Local SQL only: ≤ LOOKUP_ROWS rows, then a few indexed reads for each of ≤ PUSH_REFS refs.
+ */
+function workOn(
+  context: Context,
+  ref: string,
+  paths: readonly string[],
+  actor: Repo.Actor | null,
+  refs: number,
+): { readonly groups: Overlap.Group[]; readonly more: boolean } {
+  const { sql } = context;
+  const asked = [...new Set(paths)];
+  const rows = OverlapSql.selectOthersOn(
+    sql,
+    ref,
+    asked.slice(0, LOOKUP_ROWS),
+    LOOKUP_ROWS,
+  );
+  let more = asked.length > LOOKUP_ROWS || rows.length >= LOOKUP_ROWS;
+  const byOther = new Map<string, OverlapSql.PathRow[]>();
+  for (const r of rows) byOther.set(r.ref, [...(byOther.get(r.ref) ?? []), r]);
+  const sameLine =
+    ref === HEADS + context.entity.defaultBranch
+      ? (): boolean => false
+      : lineOf(context, ref);
+  const newestFirst = [...byOther]
+    .map(([other, mine]) => ({
+      other,
+      mine,
+      at: Math.max(...mine.map((r) => r.pushedAt)),
+    }))
+    .toSorted((a, b) =>
+      a.at !== b.at ? b.at - a.at : a.other < b.other ? -1 : 1,
+    );
+  if (newestFirst.length > PUSH_REFS) more = true;
+  const groups: Overlap.Group[] = [];
+  for (const { other, mine } of newestFirst.slice(0, PUSH_REFS)) {
+    if (sameLine(other) || !live(context, other)) continue;
+    if (actor !== null && mine.every((r) => r.agentId === actor.accountId))
+      continue;
+    if (groups.length >= refs) {
+      more = true;
+      break;
+    }
+    // Whoever last pushed the ref, which may be past the rows read here.
+    const last = OverlapSql.selectRefPusher(sql, other);
+    const newest = mine.reduce((a, b) => (b.pushedAt > a.pushedAt ? b : a));
+    const pusher = last ?? newest;
+    groups.push({
+      ref: other,
+      branch: other.startsWith(HEADS) ? other.slice(HEADS.length) : null,
+      pull: prOf(context, other),
+      agentId: pusher.agentId,
+      ownerId: pusher.ownerId,
+      pushedAt: pusher.pushedAt,
+      paths: [...new Set(mine.map((r) => r.path))].toSorted(),
+    });
+  }
+  return { groups, more };
+}
+
 export {
+  workOn,
   pushLines,
   indexed,
   refMoved,
