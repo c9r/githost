@@ -25,7 +25,7 @@ function nounsHandedOn(source: string): string[] {
     .split("\n")
     .forEach((line, i) => {
       for (const m of line.matchAll(/\$\.(\w+)/g)) {
-        const rest = line.slice((m.index ?? 0) + m[0].length);
+        const rest = line.slice(m.index + m[0].length);
         if (!/^\??\.\w+\s*\(/.test(rest))
           bad.push(String(i + 1) + ": " + line.trim());
       }
@@ -33,7 +33,7 @@ function nounsHandedOn(source: string): string[] {
   return bad;
 }
 
-test("the hooks module spells $ only as $.noun.event(...) at a call site", () => {
+void test("the hooks module spells $ only as $.noun.event(...) at a call site", () => {
   const source = readFileSync(
     new URL("../hooks/register.ts", import.meta.url),
     "utf8",
@@ -41,7 +41,7 @@ test("the hooks module spells $ only as $.noun.event(...) at a call site", () =>
   assert.deepEqual(nounsHandedOn(source), []);
 });
 
-test("the check finds a noun handed on, read or bound, and lets a call through", () => {
+void test("the check finds a noun handed on, read or bound, and lets a call through", () => {
   assert.deepEqual(nounsHandedOn("void resend($.store, x);"), [
     "1: void resend($.store, x);",
   ]);
