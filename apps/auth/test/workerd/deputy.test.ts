@@ -1,0 +1,288 @@
+// An organization's agent with agents: write administering the organization's other agents
+// (DeputyOps): it stops any not above it, saying why, and starts, wakes, steers and retires one only
+// while that one's grant lies within its own. rev-authority's case: A (agents: write, repository 501)
+// and B (repositories 501 and 502, from a person) outside each other's chains. A can't widen B,
+// start or steer B, or retire it; B, without agents: write, does nothing to A; A stops B, recorded
+// with who and why.
+import { env, runInDurableObject } from "cloudflare:test";
+import { beforeEach, describe, expect, it } from "vitest";
+import * as Account from "../../src/account/account.ts";
+import { AccountDomain } from "../../src/account/account-domain.ts";
+import type * as Agents from "../../src/agents/agents.ts";
+import * as StopOps from "../../src/stop/stop-ops.ts";
+import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
+import { ACCOUNTS } from "../fixtures/fixture.ts";
+import { construct, makeWorld, principalSeal, setMembers } from "./replay.ts";
+
+const A_GRANT: Agents.Grant = {
+  scopes: { contents: "write", agents: "write" },
+  repos: [501],
+  refs: null,
+  paths: null,
+  expiresAt: null,
+  makesRepos: false,
+};
+const B_GRANT: Agents.Grant = {
+  ...A_GRANT,
+  scopes: { contents: "write" },
+  repos: [501, 502],
+};
+/** Within A's: contents read in repository 501. */
+const C_GRANT: Agents.Grant = {
+  ...A_GRANT,
+  scopes: { contents: "read" },
+};
+
+interface Answer {
+  readonly status: number;
+  readonly body: unknown;
+}
+
+interface Agent {
+  readonly id: number;
+  readonly token: string;
+}
+
+const stub = (id: number) =>
+  env.AccountDomain.getByName(Account.objectName({ accountId: id }));
+
+function field(value: unknown, ...path: string[]): unknown {
+  let at: unknown = value;
+  for (const key of path) at = Reflect.get(Object(at), key);
+  return at;
+}
+
+async function send(
+  id: number,
+  bearer: string,
+  method: string,
+  path: string,
+  body: unknown = null,
+): Promise<Answer> {
+  const response = await stub(id).fetch("https://auth" + path, {
+    method,
+    headers: {
+      Authorization: "Bearer " + bearer,
+      ...(body === null ? {} : { "Content-Type": "application/json" }),
+    },
+    ...(body === null ? {} : { body: JSON.stringify(body) }),
+  });
+  const text = await response.text();
+  return {
+    status: response.status,
+    body: text === "" ? null : JSON.parse(text),
+  };
+}
+
+/** The seal auth gives for `agent`'s token at its own Account. */
+async function sealOf(agent: Agent): Promise<string> {
+  const answer = await send(agent.id, agent.token, "POST", "/verify", {
+    aud: ["auth"],
+    rid: "t",
+    meter: null,
+  });
+  const seal = field(answer.body, "seal");
+  if (typeof seal !== "string")
+    throw new Error("not verified: " + JSON.stringify(answer));
+  return seal;
+}
+
+function madeOf(answer: Answer): Agent {
+  expect([answer.status, field(answer.body, "message")]).toEqual([
+    201,
+    undefined,
+  ]);
+  const id = field(answer.body, "agent", "accountId");
+  const token = field(answer.body, "token", "token");
+  if (typeof id !== "number" || typeof token !== "string")
+    throw new Error("no agent");
+  return { id, token };
+}
+
+/** `seal` makes an agent of `owner`. */
+async function make(
+  owner: number,
+  seal: string,
+  name: string,
+  grant: Agents.Grant,
+): Promise<Agent> {
+  return madeOf(
+    await send(owner, seal, "POST", "/agents", {
+      name,
+      displayName: null,
+      budget: null,
+      grant,
+    }),
+  );
+}
+
+/** The organization's person makes an agent of it. */
+const ofOrg = async (name: string, grant: Agents.Grant): Promise<Agent> =>
+  await make(
+    ACCOUNTS.org,
+    await principalSeal("person", "session"),
+    name,
+    grant,
+  );
+
+function markAt(id: number) {
+  return runInDurableObject(stub(id), (instance) => {
+    if (!(instance instanceof AccountDomain)) throw new Error("not an Account");
+    const context = instance.initContext();
+    if (context === undefined) throw new Error("not constructed");
+    return StopOps.markOf(context);
+  });
+}
+
+const START = {
+  runner: "r-none",
+  goal: null,
+  message: null,
+  role: null,
+  fresh: true,
+  resume: false,
+};
+
+/** What a deputy may do to an agent only while that one's grant lies within its own. */
+const STARTS: readonly (readonly [string, string, unknown])[] = [
+  ["POST", "/session", START],
+  ["PUT", "/session/goal", { goal: null, message: "add repository 502 to A" }],
+  ["PUT", "/session/role", { role: null }],
+  ["POST", "/session/wake", null],
+  ["POST", "/retire", { reason: null }],
+];
+
+beforeEach(async () => {
+  await makeWorld(AGENTS_FIXTURES.create);
+  expect((await construct("org")).status).toBe(201);
+  await setMembers("org", ["person"], ["person"]);
+});
+
+describe("an organization's agent with agents: write", () => {
+  it("can't widen, start, steer, wake or retire a sibling with more than it has", async () => {
+    const a = await ofOrg("a", A_GRANT);
+    const b = await ofOrg("b", B_GRANT);
+    const seal = await sealOf(a);
+    // (1) A widens B: a grant is set by the agent's owner alone.
+    const widen = await send(b.id, seal, "PUT", "/grant", {
+      version: 0,
+      grant: { ...B_GRANT, scopes: { contents: "write", agents: "write" } },
+    });
+    expect(widen.status).toBe(403);
+    // (2) A starts or steers B, to have it add repository 502 to A.
+    for (const [method, path, body] of STARTS) {
+      const refused = await send(b.id, seal, method, path, body);
+      expect([refused.status, field(refused.body, "type")], path).toEqual([
+        403,
+        "forbidden",
+      ]);
+      expect(String(field(refused.body, "message")), path).toContain(
+        "(repos: 502)",
+      );
+    }
+    // (3) B widens A, or acts on it at all: B has no agents: write.
+    const bSeal = await sealOf(b);
+    expect(
+      (
+        await send(a.id, bSeal, "PUT", "/grant", {
+          version: 0,
+          grant: { ...A_GRANT, repos: [501, 502] },
+        })
+      ).status,
+    ).toBe(403);
+    for (const [method, path, body] of [
+      ...STARTS,
+      ["PUT", "/stop", null] as const,
+    ])
+      // A retire is refused in words (403), as for anyone outside its chain; the rest as if there were no such agent.
+      expect((await send(a.id, bSeal, method, path, body)).status, path).toBe(
+        path === "/retire" ? 403 : 404,
+      );
+  });
+
+  it("stops a wider sibling, recorded with who and why, and can't lift it; the person can", async () => {
+    const a = await ofOrg("a", A_GRANT);
+    const b = await ofOrg("b", B_GRANT);
+    const seal = await sealOf(a);
+    const why = "It's pushing to the wrong branch";
+    const stop = await send(b.id, seal, "PUT", "/stop", { why });
+    expect([stop.status, field(stop.body, "stopped", "why")]).toEqual([
+      200,
+      why,
+    ]);
+    expect(field(stop.body, "stopped", "by")).toBe("octo-org/a");
+    expect(await markAt(b.id)).toEqual({
+      at: expect.any(Number),
+      by: { id: a.id, login: "octo-org/a", rank: "agent" },
+      why,
+    });
+    const page = await send(
+      b.id,
+      await principalSeal("person", "session"),
+      "GET",
+      "/tree",
+    );
+    expect(field(page.body, "stopped")).toMatchObject({
+      reason: "stopped",
+      by: "octo-org/a",
+      why,
+    });
+    expect((await send(b.id, seal, "DELETE", "/stop")).status).toBe(403);
+    expect(
+      (
+        await send(
+          b.id,
+          await principalSeal("person", "session"),
+          "DELETE",
+          "/stop",
+        )
+      ).status,
+    ).toBe(204);
+  });
+
+  it("starts, steers and lifts the stop of one within its grant", async () => {
+    const a = await ofOrg("a", A_GRANT);
+    const c = await ofOrg("c", C_GRANT);
+    const seal = await sealOf(a);
+    expect((await send(c.id, seal, "PUT", "/stop", null)).status).toBe(200);
+    expect((await send(c.id, seal, "DELETE", "/stop")).status).toBe(204);
+    // Past who may: nothing here to renew, wake or steer.
+    for (const [method, path, body] of STARTS.filter(
+      ([, p]) => p !== "/retire",
+    ))
+      expect(
+        field((await send(c.id, seal, method, path, body)).body, "type"),
+        path,
+      ).toBe("no-session");
+    expect(
+      (await send(c.id, seal, "POST", "/retire", { reason: null })).status,
+    ).toBe(202);
+  });
+
+  it("does nothing to an agent above it, nor once its person no longer owns the organization", async () => {
+    const a = await ofOrg("a", A_GRANT);
+    const d = await make(ACCOUNTS.org, await sealOf(a), "d", A_GRANT);
+    const below = await sealOf(d);
+    for (const [method, path, body] of [
+      ...STARTS,
+      ["PUT", "/stop", null] as const,
+    ])
+      expect((await send(a.id, below, method, path, body)).status, path).toBe(
+        path === "/retire" ? 403 : 404,
+      );
+    const c = await ofOrg("c", C_GRANT);
+    await setMembers("org", ["stranger"], ["person"]);
+    expect((await send(c.id, await sealOf(a), "PUT", "/stop")).status).toBe(
+      404,
+    );
+  });
+
+  it("isn't one among a person's own agents, whose person owns them all", async () => {
+    const seal = await principalSeal("person", "session");
+    const a = await make(ACCOUNTS.person, seal, "a", A_GRANT);
+    const c = await make(ACCOUNTS.person, seal, "c", C_GRANT);
+    expect((await send(c.id, await sealOf(a), "PUT", "/stop")).status).toBe(
+      404,
+    );
+  });
+});

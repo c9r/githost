@@ -496,12 +496,12 @@ const CALLS = {
     return SessionClient.startSession(access, ref, f.body);
   },
   "PUT /stop": (
-    f: Fixture<{ readonly why: string | null } | null, unknown>,
+    f: Fixture<{ readonly why: string | null }, unknown>,
     sent: Sent[],
   ) => {
     const access = account(f, sent);
     const ref = refOf(f);
-    return SessionClient.stopAgent(access, ref, f.body ?? { why: null });
+    return SessionClient.stopAgent(access, ref, f.body);
   },
   "DELETE /stop": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);

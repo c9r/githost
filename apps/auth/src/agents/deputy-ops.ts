@@ -30,7 +30,7 @@ interface Deputy {
  * The caller as a deputy of this agent's organization, or undefined when it isn't one: an agent of
  * the same organization, outside this agent's chain, never this agent nor one it's under, whose own
  * grant has agents: write (or no grant) and hasn't ended, and whose person is an owner of the
- * organization now (its Tenant, 1). Its grant is read at its Account (1). Two calls at most, and
+ * organization now (its Tenant, 1). A person's agents have none: their person owns them all. Its grant is read at its Account (1). Two calls at most, and
  * none for any other caller.
  */
 async function deputyOf(
@@ -52,13 +52,13 @@ async function deputyOf(
   const chain =
     AgentsSql.selectTree(access.context.sql, entity.accountId)?.chain ?? [];
   if (chain.includes(principal.id)) return undefined;
-  // The person who handed it agents: write must still own the organization; one rooted at the
-  // organization itself has no person to ask.
+  // An organization's agents only: a person's are headed by the person, who is its owner. And the
+  // person it's rooted in, who handed it agents: write, must own the organization still.
   const person = principal.chain.find(
     (id) => !isAgentId(id) && id !== entity.ownerId,
   );
   if (
-    person !== undefined &&
+    person === undefined ||
     !(await AccountOps.orgStandingOf(access, entity.ownerId, person)).owner
   )
     return undefined;

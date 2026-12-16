@@ -78,11 +78,11 @@ const stopStranger = {
   path: "/stop",
   account: "agent",
   caller: { kind: "seal", as: "stranger", token: "session" },
-  body: null,
+  body: { why: null },
   status: 404,
   answer: { message: "Not Found" },
   match: ["message"],
-} satisfies Fixture<null, Session.Stopped>;
+} satisfies Fixture<{ readonly why: string | null }, Session.Stopped>;
 
 const liftStop = {
   name: "an agent's person owner lifts its stop without starting a session",

@@ -1293,12 +1293,12 @@ describe("a stopped agent", () => {
     expect(stop.status).toBe(200);
     const by = { by: "mona", at: anyNumber };
     expect(stop.body).toEqual({
-      stopped: by,
+      stopped: { ...by, why: "" },
       session: { id, state: "stopping" },
     });
     expect(await sealedStop(own)).toEqual(by);
     expect(await toldHome()).toEqual(by);
-    expect(await stoppedIn()).toEqual({ reason: "stopped", ...by });
+    expect(await stoppedIn()).toEqual({ reason: "stopped", ...by, why: "" });
     const held = text(
       (
         await call(
