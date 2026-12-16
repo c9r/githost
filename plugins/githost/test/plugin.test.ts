@@ -45,6 +45,7 @@ import {
   STRETCH_MS,
   ASK_EVERY_MS,
   asks,
+  parseSince,
   renderAsk,
 } from "../hooks/register.ts";
 import { startStub, type Stub, type StubLine } from "./stub.ts";
@@ -2146,11 +2147,54 @@ void describe("asking again about the status", () => {
     assert.match(quiet.said[0] ?? "", /haven't said what you're on/);
   });
 
+  void test("a review and a comment name the pull request they're on, never their own ids", () => {
+    const since = parseSince({
+      agent: true,
+      status: SAID,
+      since: [
+        {
+          at: new Date(T0 + 180_000).toISOString(),
+          repo: "mona/kiosk",
+          kind: "pulls.review_submitted",
+          number: 3,
+        },
+        {
+          at: new Date(T0 + 120_000).toISOString(),
+          repo: "mona/kiosk",
+          kind: "issues.comment_created",
+          number: 3,
+          pull: true,
+        },
+        {
+          at: new Date(T0 + 60_000).toISOString(),
+          repo: "mona/kiosk",
+          kind: "issues.comment_created",
+          number: 9,
+        },
+      ],
+      more: false,
+    });
+    assert.notEqual(since, undefined);
+    const lines = renderAsk(since ?? { status: null, since: [], more: false })
+      .split("\n")
+      .filter((l) => l.startsWith("- "));
+    assert.deepEqual(lines, [
+      "- reviewed pull request mona/kiosk#3",
+      "- commented on pull request mona/kiosk#3",
+      "- commented on issue mona/kiosk#9",
+    ]);
+  });
+
   void test("says how many more there were", () => {
     const many = Array.from({ length: 12 }, () => OPENED);
     const text = renderAsk({
       status: null,
-      since: many.map((d) => ({ ...d, ref: undefined, head: undefined })),
+      since: many.map((d) => ({
+        ...d,
+        ref: undefined,
+        head: undefined,
+        pull: false,
+      })),
       more: true,
     });
     assert.match(text, /- and more$/m);
