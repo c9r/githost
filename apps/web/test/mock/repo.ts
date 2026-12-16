@@ -4428,6 +4428,18 @@ const TENANTS: Record<
       });
       return json({
         events: [
+          {
+            id: "se2",
+            at: at + 50 * 60_000,
+            agentId: BUILDER,
+            kind: "session",
+            session: "s2",
+            moment: "ended",
+            why: "stopped",
+            until: null,
+            detail: null,
+            by: 101,
+          },
           message(
             "m3",
             40,
@@ -4466,6 +4478,7 @@ const TENANTS: Record<
             why: null,
             until: null,
             detail: null,
+            by: null,
           },
         ],
         next: null,
