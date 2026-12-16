@@ -54,11 +54,51 @@ const CLAIM = envOr("ADMIN_CLAIM", randomBytes(32).toString("base64url"));
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const tmp = mkdtempSync(join(tmpdir(), "githost-web-"));
 // Removed on every exit path (success, failure, SIGINT, SIGTERM, SIGHUP); the path is printed so
-// cleanup goes by recorded path, never by glob.
+// cleanup goes by recorded path, never by glob. A failed run keeps its serve log first.
 console.log(`INFO temp dir ${tmp}`);
-process.on("exit", () =>
-  rmSync(tmp, { recursive: true, force: true, maxRetries: 3 }),
-);
+process.on("exit", (code) => {
+  if (code !== 0) keepServeLog();
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+});
+
+/**
+ * A failed run's serve log, kept where the temp dir's removal can't take it (WEB_SERVE_LOG, or
+ * .web-logs/ in the checkout), and the lines that explain a refused push printed here, so a CI log
+ * that can't be opened afterwards still says them. An intermittent failure is caught only by the
+ * run it happens in: the engine's `receive <repo>: missing object <id>: not among the pack's N
+ * objects, nor in M of K listed packs` decides whether the pack or its indexing lost the object.
+ */
+function keepServeLog(): void {
+  let text: string;
+  try {
+    text = readFileSync(join(tmp, "serve.log"), "utf8");
+  } catch {
+    return;
+  }
+  const kept = envOr(
+    "WEB_SERVE_LOG",
+    join(
+      root,
+      ".web-logs",
+      `serve-${new Date().toISOString().replace(/[:.]/g, "-")}.log`,
+    ),
+  );
+  try {
+    mkdirSync(dirname(kept), { recursive: true });
+    writeFileSync(kept, text);
+    console.log(`INFO serve log kept at ${kept}`);
+  } catch (e) {
+    console.log(
+      `INFO serve log not kept: ${e instanceof Error ? e.message : String(e)}`,
+    );
+  }
+  const telling = text
+    .split("\n")
+    .filter((l) => /missing object|panicked|Uncaught/.test(l))
+    .slice(-40);
+  if (telling.length > 0)
+    console.log(`INFO from the serve log:\n${telling.join("\n")}`);
+}
 const exits: [NodeJS.Signals, number][] = [
   ["SIGINT", 130],
   ["SIGTERM", 143],
@@ -104,6 +144,10 @@ async function check(name: string, fn: () => void | Promise<void>) {
     failures++;
     console.log(`FAIL ${name}: ${(e as Error).message}`);
   }
+}
+/** Whether a page shows `text`, in its markup or as read: a name set as code inside a sentence still reads as the sentence. */
+function shows(html: string, text: string): boolean {
+  return html.includes(text) || html.replace(/<[^>]+>/g, "").includes(text);
 }
 function expect(c: boolean, msg: string): asserts c {
   if (!c) throw new Error(msg);
@@ -1230,14 +1274,15 @@ jobs:
         "This pull request",
         "In the merge queue",
         "Remove from queue",
-        "View the main queue",
+        "View main's queue",
       ],
     ],
     [
       `/acceptance/mq/pull/${mqPulls[1]?.number ?? 0}`,
-      ["Ready for the merge queue", "Merge when ready"],
+      // Ready, so it joins the queue now: no auto-merge to wait on.
+      ["Ready for the merge queue", "Add to merge queue"],
     ],
-    ["/acceptance/mq/pulls", ["View the main queue"]],
+    ["/acceptance/mq/pulls", ["View main's queue"]],
     [
       "/acceptance/atlas/tags",
       [
@@ -1357,11 +1402,11 @@ jobs:
       const r = await until(
         () => b.get(path),
         // Only missing text can be the index catching up; any other status fails at once.
-        (x) => x.status !== 200 || texts.every((t) => x.html.includes(t)),
+        (x) => x.status !== 200 || texts.every((t) => shows(x.html, t)),
         path,
       ).catch(() => b.get(path));
       expect(r.status === 200, `status ${r.status} ${r.location ?? ""}`);
-      for (const t of texts) expect(r.html.includes(t), `missing "${t}"`);
+      for (const t of texts) expect(shows(r.html, t), `missing "${t}"`);
       expect(
         !new RegExp(`${String.fromCharCode(27)}|\\[1;31m`).test(r.html),
         "a terminal escape reached the page",
@@ -3579,7 +3624,7 @@ jobs:
   );
 
   await check(
-    "merge queue: Merge when ready and Remove from queue through the PR page's forms; a reader is told why; the queue page empties as it lands; axe-clean",
+    "merge queue: Add to merge queue and Remove from queue through the PR page's forms; a reader is told why; the queue page empties as it lands; axe-clean",
     async () => {
       const [q1, q2] = mqPulls.map((p) => `/acceptance/mq/pull/${p.number}`);
       if (q1 === undefined || q2 === undefined)
@@ -3592,7 +3637,7 @@ jobs:
       );
       let page = await b.get(r.location!);
       expect(
-        page.html.includes("in line for main") &&
+        shows(page.html, "in line for main") &&
           page.html.includes("Remove from queue"),
         "queued state not shown",
       );
@@ -3637,8 +3682,8 @@ jobs:
       page = await b.get(q2);
       expect(
         page.html.includes("removed this from the merge queue") &&
-          page.html.includes("Merge when ready"),
-        "the removal isn't in the timeline, or Merge when ready isn't offered again",
+          page.html.includes("Add to merge queue"),
+        "the removal isn't in the timeline, or Add to merge queue isn't offered again",
       );
       const v2 = await audit(q2, page.html);
       expect(v2.length === 0, v2.join("\n    "));
@@ -7687,6 +7732,63 @@ jobs:
       );
       const w = await audit("/connect?req=forged", forged.html);
       expect(w.length === 0, `/connect: ${w.join("\n    ")}`);
+    },
+  );
+
+  // gh's device flow (apps/auth's /login/device/code; tests/gh-device drives gh itself): the page a
+  // person approves on, each way it answers, audited, and at its worst case for the subrequest audit:
+  // an approve refused for a repository the viewer can't read, which reads it and shows the request again.
+  await check(
+    "login/device: a code shows who asks; a wrong code is said so; a refused approve shows the request again; axe-clean",
+    async () => {
+      const empty = await b.get("/login/device");
+      expect(empty.status === 200, `/login/device: ${empty.status}`);
+      const v = await audit("/login/device", empty.html);
+      expect(v.length === 0, `/login/device: ${v.join("\n    ")}`);
+      const wrong = await b.post("/login/device", {
+        action: "look",
+        code: "BCDF-GHJK",
+      });
+      expect(
+        wrong.status === 404 && wrong.html.includes("No such code"),
+        `/login/device, a wrong code: ${wrong.status}`,
+      );
+      const made = await fetch(BASE + "/login/device/code", {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          accept: "application/json",
+        },
+        body: new URLSearchParams({ client_id: "web-suite", scope: "repo" }),
+      });
+      const grant: unknown = await made.json();
+      const code =
+        typeof grant === "object" &&
+        grant !== null &&
+        "user_code" in grant &&
+        typeof grant.user_code === "string"
+          ? grant.user_code
+          : "";
+      expect(code !== "", `/login/device/code: ${made.status}`);
+      const look = await b.post("/login/device", { action: "look", code });
+      expect(
+        look.status === 200 && look.html.includes("web-suite"),
+        `/login/device, a code: ${look.status}`,
+      );
+      const w = await audit("/login/device", look.html);
+      expect(w.length === 0, `/login/device with a code: ${w.join("\n    ")}`);
+      const refused = await b.post("/login/device", {
+        action: "approve",
+        code,
+        repositories: "selected",
+        repos: "nobody/nothing",
+      });
+      expect(
+        refused.html.includes("nobody/nothing") &&
+          refused.html.includes("web-suite"),
+        `/login/device, an approve for a repository not read: ${refused.status}`,
+      );
+      await b.post("/login/device", { action: "deny", code });
     },
   );
 

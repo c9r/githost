@@ -58,6 +58,7 @@ import * as RunnersOps from "./rest/runners-ops.ts";
 import * as MessagesOps from "./rest/messages-ops.ts";
 import * as SessionsOps from "./rest/sessions-ops.ts";
 import * as StatusesOps from "./rest/statuses-ops.ts";
+import * as TimelineOps from "./rest/timeline-ops.ts";
 import * as TokensOps from "./rest/tokens-ops.ts";
 import * as RestOps from "./rest/rest-ops.ts";
 import {
@@ -333,6 +334,7 @@ function segmentsOf(path: string): string[] | undefined {
 const UNDER_USER = new Set([
   "sessions",
   "statuses",
+  "timeline",
   "tokens",
   "retire",
   "repository_invitations",
@@ -590,6 +592,10 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await SessionsOps.sessionsRoute(call, login, rest);
     if (what === "statuses" && rest.length === 0)
       return await get(() => StatusesOps.getStatuses(call, login));
+    if (what === "timeline" && rest.length === 0)
+      return await get(() => TimelineOps.getTimeline(call, login));
+    if (what === "timeline" && rest.length === 1 && rest[0] === "agents")
+      return await get(() => TimelineOps.getAgentsTimeline(call, login));
     if (what === "statuses" && rest.length === 1 && rest[0] === "agents")
       return await get(() => StatusesOps.getAgentsStatuses(call, login));
     if (what === "statuses" && rest.length === 1 && rest[0] === "latest")
@@ -1080,6 +1086,17 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       tail[1] === "removed"
     )
       return await get(() => ReposOps.getArchivedRemovals(call, b, c));
+    if (tail[0] === "archived-refs" && tail[1] === "removals") {
+      const id = tail[2];
+      if (tail.length === 2) {
+        if (routing.request.method !== "POST") return notAllowed();
+        return await ReposOps.postRemoval(call, b, c);
+      }
+      if (tail.length === 3 && id !== undefined)
+        return await get(() => ReposOps.getRemoval(call, b, c, id));
+      if (tail.length === 4 && id !== undefined && tail[3] === "confirm")
+        return await post(() => ReposOps.postRemovalConfirm(call, b, c, id));
+    }
     if (
       tail.length === 2 &&
       tail[0] === "archived-refs" &&
