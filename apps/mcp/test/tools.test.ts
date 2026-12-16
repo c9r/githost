@@ -300,6 +300,8 @@ const ISSUE: Issues.Val = {
   closedAt: null,
   closedBy: null,
   mergedAt: null,
+  parent: null,
+  subIssues: { total: 0, completed: 0 },
 };
 
 const COMMENT: Issues.CommentVal = {

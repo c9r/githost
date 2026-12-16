@@ -1176,7 +1176,7 @@ class IssueNode extends Conversation {
     scope: GraphqlRepo,
     number: number,
     loaded: Named<Issues.Val> | undefined,
-    head?: Issues.Head | undefined,
+    head?: Issues.Head,
   ) {
     super(ctx, scope, number);
     this.loaded = loaded;
