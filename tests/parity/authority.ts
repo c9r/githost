@@ -55,7 +55,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4136",
       check:
         "Agent tokens a member opened for an org's agents end when the member is removed.",
-      system: "apps/auth/src/credential/credential-ops.ts:1324",
+      system: "apps/auth/src/credential/credential-ops.ts:1340",
       anchor: "function revokeMadeBy(",
       status: "same",
       how: "",
@@ -186,7 +186,7 @@ export const area: Area = {
       main: "apps/gateway/src/ci/store.ts:3461",
       check:
         "A job's GITHUB_TOKEN writes only while its job is its run's current attempt and neither job nor run has completed.",
-      system: "apps/repo/src/ci/ci-runs-sql.ts:637",
+      system: "apps/repo/src/ci/ci-runs-sql.ts:633",
       anchor: "function jobLive(",
       status: "same",
       how: "",
@@ -488,7 +488,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1094",
       check:
         "POST /api/session (sign in with a token) accepts only a personal token (kind p) whose embedded login matches the given name, and Account.signIn (account.ts:1693) refuses anything but a full-access token.",
-      system: "apps/auth/src/credential/credential-ops.ts:1273",
+      system: "apps/auth/src/credential/credential-ops.ts:1289",
       anchor: 'if (token.kind !== "p" || !token.full) throw badCredentials();',
       status: "same",
       how: "",
@@ -561,7 +561,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/authorize.ts:177",
       check:
         "A connector (ghu_) access token verifies only as a Bearer inside /mcp's scope, for exactly /mcp's resource (account.ts:1518); everywhere else it verifies as nothing.",
-      system: "apps/auth/src/credential/credential-ops.ts:499",
+      system: "apps/auth/src/credential/credential-ops.ts:514",
       anchor: "const parsed = Credential.verifiable(params.credential);",
       status: "same",
       how: "",
@@ -948,7 +948,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/tokens.ts:155",
       check:
         "An organization holds no tokens; a revoked account gets no new token (tokens.ts:192, account.ts:1638).",
-      system: "apps/auth/src/credential/credential-ops.ts:878",
+      system: "apps/auth/src/credential/credential-ops.ts:893",
       anchor: 'if (entity.type === "Organization")',
       status: "same",
       how: "",
@@ -960,7 +960,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/tokens.ts:205",
       check:
         "A token's expires_at must be in the future and at most a year (366 days) away.",
-      system: "apps/auth/src/credential/credential-ops.ts:672",
+      system: "apps/auth/src/credential/credential-ops.ts:687",
       anchor:
         "function parseExpiry(value: unknown, now: number): Credential.Expiry {",
       status: "same",
@@ -986,7 +986,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/tokens.ts:102",
       check:
         'A token\'s repositories list is "all" or at most MAX_GRANT_REPOS (100) entries.',
-      system: "apps/auth/src/credential/credential-ops.ts:660",
+      system: "apps/auth/src/credential/credential-ops.ts:675",
       anchor:
         'function isRepositories(value: unknown): value is "all" | number[] {',
       status: "same",
@@ -1023,7 +1023,7 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/api/tokens.ts:211",
       check: "A token's name is at most 200 characters.",
-      system: "apps/auth/src/credential/credential-ops.ts:645",
+      system: "apps/auth/src/credential/credential-ops.ts:660",
       anchor: "const MAX_TOKEN_NAME = 200;",
       status: "same",
       how: "",
@@ -1035,7 +1035,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1753",
       check:
         "An account holds at most MAX_LIVE_TOKENS (500) live personal tokens; minting past it is refused.",
-      system: "apps/auth/src/credential/credential-ops.ts:890",
+      system: "apps/auth/src/credential/credential-ops.ts:905",
       anchor: "CredentialSql.countLive(sql, entity.accountId, now) >=",
       status: "same",
       how: "",
@@ -1047,7 +1047,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1782",
       check:
         "Only a live personal token (kind p, not revoked) is revoked by id.",
-      system: "apps/auth/src/credential/credential-ops.ts:1304",
+      system: "apps/auth/src/credential/credential-ops.ts:1320",
       anchor: "const token = CredentialSql.select(context.sql, ref);",
       status: "same",
       how: "",
@@ -1250,7 +1250,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/auth/can.ts:666",
       check: "Writes to refs/archive/* (kept tips) are refused.",
-      system: "apps/repo/src/refs/refs-sql.ts:666",
+      system: "apps/repo/src/refs/refs-sql.ts:572",
       anchor: "r.agentId === null",
       status: "different",
       how: "Kept tips are rows in the Repo's SQL table, not refs, so no push to refs/archive/* can overwrite or forge one.",
@@ -1848,7 +1848,7 @@ export const area: Area = {
       main: "apps/gateway/src/plans/plans-ops.ts:301",
       check:
         "A push is refused once the owner's storage is past the plan's refusal point, and its pack may add only the bytes left.",
-      system: "apps/repo/src/git/git-receive.ts:381",
+      system: "apps/repo/src/git/git-receive.ts:405",
       anchor:
         'report: refusedAll(req.commands, refused, "atomic push failed"),',
       status: "same",
@@ -1861,7 +1861,7 @@ export const area: Area = {
       main: "apps/gateway/src/plans/plans-ops.ts:355",
       check:
         "Uploads (release assets) are refused when they'd take storage past the plan's refusal point.",
-      system: "apps/repo/src/releases/releases-ops.ts:724",
+      system: "apps/repo/src/releases/releases-ops.ts:769",
       anchor:
         "const held = await context.ports.tenant.reserve(repo.tenantId, {",
       status: "same",
@@ -2504,7 +2504,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4232",
       check:
         "A session start/renew is refused (422) for a revoked or retired agent.",
-      system: "apps/auth/src/session/session-ops.ts:1377",
+      system: "apps/auth/src/session/session-ops.ts:1381",
       anchor: "function requireRunnable(",
       status: "same",
       how: "",
@@ -2527,7 +2527,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4259",
       check:
         "Start refuses an agent that already has a live session (409 busy); renew needs its live, non-starting session and stays on its runner (account.ts:4261-4267).",
-      system: "apps/auth/src/session/session-ops.ts:928",
+      system: "apps/auth/src/session/session-ops.ts:933",
       anchor: "if (body.fresh) {",
       status: "same",
       how: "",
@@ -2660,7 +2660,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1375",
       check:
         "A session token (gha_) verifies only until it expires and while its session isn't ended; a revoked agent's token verifies only for a retired agent's stopping session in its last hour (account.ts:1316-1323).",
-      system: "apps/auth/src/credential/credential-ops.ts:386",
+      system: "apps/auth/src/credential/credential-ops.ts:401",
       anchor: "async function verifySessionToken(",
       status: "different",
       how: "verifySessionToken + Session.mayHoldToken (apps/auth/src/session/session.ts:695): same rules, and stricter: a stopping session's token ends an hour after it began stopping.",
@@ -2672,7 +2672,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:5081",
       check:
         "Funding (POST /users/:agent/budget): its creator, someone in its chain (org membership checked), its owner, an owner of the owning org, or a site admin; an agent funds only agents it made, out of its own headroom; never the agent itself (budget-routes.ts:64).",
-      system: "apps/auth/src/budget/budget-ops.ts:563",
+      system: "apps/auth/src/budget/budget-ops.ts:626",
       anchor: "async function requireFunder(",
       status: "same",
       how: "POST /users/:agent/budget reaches it through apps/api (rest/sessions-ops.ts fundBudget), as web and MCP do. Its creator by auth's own allotment; an agent only through its allotment (PUT /budget/children/:id), its maker's or, with agents: write on its organization, a deputy's outside its chain (DeputyOps.deputyOf), each funder's part kept apart.",
@@ -2707,7 +2707,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/accounts/account.ts:5098",
       check: "A retired agent can't be funded (422).",
-      system: "apps/auth/src/budget/budget-ops.ts:629",
+      system: "apps/auth/src/budget/budget-ops.ts:692",
       anchor:
         'if (context.entity.retiredAt !== null) throw invalid("This agent is retired");',
       status: "same",
@@ -2719,7 +2719,7 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/runners/budget-routes.ts:36",
       check: "Budget ledger page is at most MAX_PAGE (100) rows.",
-      system: "apps/auth/src/budget/budget-ops.ts:143",
+      system: "apps/auth/src/budget/budget-ops.ts:166",
       anchor: "if (limit > Budget.MAX_LEDGER_PAGE)",
       status: "different",
       how: "Over 100 is refused 422 instead of clamped; same bound.",
@@ -2731,7 +2731,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/reach-routes.ts:86",
       check:
         "GET /users/:agent/reach: anonymous 401; the viewer must be able to contents:read ?repo (authorize + can, honoring token/grant narrowing), else 404.",
-      system: "apps/api/src/rest/reach-ops.ts:187",
+      system: "apps/api/src/rest/reach-ops.ts:181",
       anchor: "if (viewerRank < 0) throw notFound();",
       status: "different",
       how: "401 without a viewer (reach-ops.ts:118); the viewer's role comes from the Tenant's rolesSeen (apps/repo/src/tenant/reach/reach-ops.ts:227), which uses rankWithin over the viewer's token or grant, and no role is 404. As strong.",
@@ -2743,7 +2743,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/reach-routes.ts:97",
       check:
         "may_now for a non-tree viewer requires the viewer and the agent (authorizeAs: the agent with its chain) both to write in ?repo.",
-      system: "apps/api/src/rest/reach-ops.ts:190",
+      system: "apps/api/src/rest/reach-ops.ts:184",
       anchor:
         "const agentWrites = [agent.id, ...chain].every((id) => roleOf(id) >= write);",
       status: "same",
@@ -2755,7 +2755,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/accounts/account.ts:4580",
       check: "Reach answers 404 for a revoked or retired agent or a non-agent.",
-      system: "apps/auth/src/session/session-ops.ts:2164",
+      system: "apps/auth/src/session/session-ops.ts:2168",
       anchor: "const viewer = AccountOps.principalOf(access);",
       status: "same",
       how: "",
@@ -2767,7 +2767,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/reach-routes.ts:114",
       check:
         "Reach names the goal (and reads its title) only when the goal is in ?repo, which the viewer can read; a goal elsewhere isn't named.",
-      system: "apps/api/src/rest/reach-ops.ts:202",
+      system: "apps/api/src/rest/reach-ops.ts:196",
       anchor: "if (g !== null && lc(g.repo) === lc(full)) {",
       status: "same",
       how: "",
@@ -5743,7 +5743,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/merge.ts:309",
       check:
         "An engine conflict refuses the merge 405 with conflicts; an engine that made a merge commit for a squash/rebase request is refused 422.",
-      system: "apps/repo/src/merge/merge-path.ts:494",
+      system: "apps/repo/src/merge/merge-path.ts:529",
       anchor: "if (out.conflicts.length > 0 && out.pack === undefined)",
       status: "same",
       how: "",
@@ -5755,7 +5755,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/merge.ts:322",
       check:
         "A merge (PUT /merge and auto-merge) is judged by the repository's push hooks as a push of the merged tip by the merger (judgeWrite); a refusal 422s and deletes the pack.",
-      system: "apps/repo/src/merge/merge-path.ts:388",
+      system: "apps/repo/src/merge/merge-path.ts:395",
       anchor: "PushHooksWrite.judgeWrite(access, {",
       status: "same",
       how: "Judged by the merger from the change lists the engine's merge answered with (one call), before the transaction; a refusal is 422 `hooks` and the receive ends, its pack garbage. merge/auto turns auto-merge off with the hook's lines.",
@@ -5984,7 +5984,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1840",
       check:
         "An auto-merge turned on by a merge decision merges only while that decision holds for this head, checked inside the transaction that moves the base.",
-      system: "apps/repo/src/merge/merge-path.ts:563",
+      system: "apps/repo/src/merge/merge-path.ts:599",
       anchor:
         "if (as.auto === true && !DecisionsOps.autoMergeHolds(access, number))",
       status: "same",
@@ -6009,7 +6009,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1148",
       check:
         "Converting a pull to a draft turns its auto-merge off, so it needs re-enabling after it is ready again.",
-      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:1261",
+      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:1265",
       anchor: '"the pull request was converted to a draft",',
       status: "same",
       how: "",
@@ -6139,7 +6139,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/consumer.ts:495",
       check:
         "Landing a queue entry re-authorizes the enqueuer now (can(pulls:merge) on the base, fresh teams) and re-checks their path grants over the change; a refusal removes the entry (BRANCH_PROTECTIONS).",
-      system: "apps/repo/src/merge/merge-path.ts:950",
+      system: "apps/repo/src/merge/merge-path.ts:1006",
       anchor: "async function queuePrepareLand(",
       status: "same",
       how: "queuePrepareLand re-asks can(pulls:merge) on the base as the enqueuer now (canStill, fresh teams) and their path grants over the change (queuePathsRefusal); a refusal is the verdict that removes the entry with BRANCH_PROTECTIONS (merge-queue-ops.ts land). The queue's path is wired (domainPath).",
@@ -6151,7 +6151,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/queue.ts:1150",
       check:
         "At landing, the gate for the enqueuer (minus merge_queue, strict, required checks, check source, conflict) must pass, else the entry is removed.",
-      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:999",
+      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:1005",
       anchor: ").blockers.filter((b) => !LANDING_SKIPS.has(b.rule));",
       status: "same",
       how: "",
@@ -6163,7 +6163,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/consumer.ts:592",
       check:
         "A queue group's build is judged by push hooks as the enqueuer, never as admin, and a .githost/ change through the queue is refused (adminOnly).",
-      system: "apps/repo/src/merge/merge-path.ts:743",
+      system: "apps/repo/src/merge/merge-path.ts:780",
       anchor: "async function queueGroup(",
       status: "different",
       how: "queueGroup judges the base moving to the group with the push hooks (PushHooksWrite.judgeWrite) as the enqueuer, never as admin; a refusal removes the entry (BRANCH_PROTECTIONS). A .githost/ change goes through the queue and is registered as it lands: By the owner's decision (2026-12-15) a register.ts is code in the repository, anyone's to change who may push to the branch: branch protection, path limits and the hooks already registered are what hold it.",
@@ -6622,7 +6622,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:5458",
       check:
         "Conversation, column and project commits are judged by the repository's push hooks (writeJudged/judgeWrite) as a push of that commit would be, and refused when a hook refuses.",
-      system: "apps/repo/src/commits/commits-ops.ts:418",
+      system: "apps/repo/src/commits/commits-ops.ts:425",
       anchor: ": await PushHooksWrite.judgeWrite(access, {",
       status: "same",
       how: "Same since rev-git's hooks-wire: record, schema, column and project commits all go through CommitsOps.commitFiles, which judges each as a push of it by the caller (PushHooksWrite.judgeWrite, main's judgeWrite), refusing with a 422 and the hooks' lines when a hook refuses; the runs and any registration land in the ref's transaction (commitWrite). Merges are judged in merge-path.ts (A-473).",
@@ -7033,7 +7033,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/authorize.ts:178",
       check:
         "A connector (OAuth ghu_) access token verifies as nothing outside /mcp, so it cannot call REST collab routes.",
-      system: "apps/auth/src/credential/credential-ops.ts:504",
+      system: "apps/auth/src/credential/credential-ops.ts:519",
       anchor: 'params.via !== "mcp" ||',
       status: "same",
       how: "",
@@ -7263,7 +7263,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:612",
       check:
         "A fine-grained token past its expiresAt is refused 401 'token expired' on every collab action, at the request.",
-      system: "apps/auth/src/credential/credential-ops.ts:370",
+      system: "apps/auth/src/credential/credential-ops.ts:385",
       anchor: "exp: Math.min(",
       status: "same",
       how: "",
@@ -7830,7 +7830,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/budget-routes.ts:119",
       check:
         "POST /api/v3/users/:agent/budget (fund) refuses a fine-grained token.",
-      system: "apps/auth/src/budget/budget-ops.ts:603",
+      system: "apps/auth/src/budget/budget-ops.ts:666",
       anchor: "AccountOps.requireFullCredential(access);",
       status: "same",
       how: "",
@@ -7939,7 +7939,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/index.ts:88",
       check:
         "POST /api/graphql is metered on the graphql bucket at the plan's cost in points (GitHub's way), mutations counted as writes toward the secondary limit (index.ts:188-189), refusing 403/429 with X-RateLimit-* headers.",
-      system: "apps/api/src/graphql/graphql-ops.ts:206",
+      system: "apps/api/src/graphql/graphql-ops.ts:210",
       anchor: "const meter: Meter = {",
       status: "same",
       how: "",
@@ -7951,7 +7951,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/index.ts:122",
       check:
         "A GraphQL body over 64 KiB is refused 413 before parsing, and the parser stops at 20,000 tokens (index.ts:164).",
-      system: "apps/api/src/graphql/graphql-ops.ts:143",
+      system: "apps/api/src/graphql/graphql-ops.ts:147",
       anchor: '"Query is too large"',
       status: "same",
       how: "",
@@ -7963,7 +7963,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/index.ts:168",
       check:
         "A query is validated against the static schema (graphql-js rules less OverlappingFieldsCanBeMerged) and refused before any Durable Object call.",
-      system: "apps/api/src/graphql/graphql-ops.ts:180",
+      system: "apps/api/src/graphql/graphql-ops.ts:184",
       anchor: "const invalid = validate(schema, doc, RULES);",
       status: "same",
       how: "",
@@ -7975,7 +7975,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/index.ts:210",
       check:
         "GraphQL refuses an anonymous caller 401 and a credential that doesn't verify 401 (index.ts:205).",
-      system: "apps/api/src/graphql/graphql-ops.ts:195",
+      system: "apps/api/src/graphql/graphql-ops.ts:199",
       anchor:
         'if (bearerOf(request.headers.get("authorization")) === undefined)',
       status: "same",
@@ -7988,7 +7988,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/index.ts:208",
       check:
         "A GraphQL mutation on a session cookie is refused 403 unless JSON and same-origin (crossSite).",
-      system: "apps/api/src/graphql/graphql-ops.ts:195",
+      system: "apps/api/src/graphql/graphql-ops.ts:199",
       anchor:
         'if (bearerOf(request.headers.get("authorization")) === undefined)',
       status: "different",
@@ -8001,7 +8001,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/plan.ts:426",
       check:
         "GraphQL query depth is at most MAX_DEPTH 12 (MAX_DEPTH_EXCEEDED).",
-      system: "apps/api/src/graphql/graphql-plan.ts:507",
+      system: "apps/api/src/graphql/graphql-plan.ts:537",
       anchor: '"MAX_DEPTH_EXCEEDED"',
       status: "same",
       how: "",
@@ -8013,7 +8013,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/plan.ts:433",
       check:
         "GraphQL queries are refused past MAX_NODES 100,000 possible nodes (MAX_NODE_LIMIT_EXCEEDED).",
-      system: "apps/api/src/graphql/graphql-plan.ts:518",
+      system: "apps/api/src/graphql/graphql-plan.ts:548",
       anchor: '"MAX_NODE_LIMIT_EXCEEDED"',
       status: "same",
       how: "",
@@ -8025,7 +8025,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/plan.ts:356",
       check:
         "Every GraphQL connection needs first or last (MISSING_PAGINATION_BOUNDARIES), each 0..100 (EXCESSIVE_PAGINATION, plan.ts:368).",
-      system: "apps/api/src/graphql/graphql-plan.ts:406",
+      system: "apps/api/src/graphql/graphql-plan.ts:432",
       anchor: '"MISSING_PAGINATION_BOUNDARIES",',
       status: "same",
       how: "",
@@ -8037,7 +8037,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/plan.ts:440",
       check:
         "A GraphQL request may touch at most MAX_REPOS 3 repositories, counting every repository named anywhere in arguments, node ids included (scanIds, plan.ts:161-168).",
-      system: "apps/api/src/graphql/graphql-plan.ts:521",
+      system: "apps/api/src/graphql/graphql-plan.ts:551",
       anchor: "if (repos.length > MAX_REPOS)",
       status: "same",
       how: "",
@@ -8049,7 +8049,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/plan.ts:449",
       check:
         "A GraphQL plan whose worst-case subrequests exceed MAX_PLAN 10 is refused; an unbatched source under a list is refused (plan.ts:254), and every `contexts` must share one cursor (plan.ts:300).",
-      system: "apps/api/src/graphql/graphql-plan.ts:533",
+      system: "apps/api/src/graphql/graphql-plan.ts:563",
       anchor: "if (subrequests > MAX_PLAN)",
       status: "same",
       how: "",
@@ -8086,7 +8086,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/resolvers.ts:149",
       check:
         "A GraphQL node id resolves only if its embedded repository id equals the authorized repository's current id (a reused name is another repository: NOT_FOUND).",
-      system: "apps/api/src/graphql/graphql-resolvers.ts:414",
+      system: "apps/api/src/graphql/graphql-resolvers.ts:429",
       anchor: "const scope = ctx.scopes.byId.get(n.repoId);",
       status: "different",
       how: "Stronger: a node id resolves by the repository id it carries, opened through the directory by id, and the name in it is ignored, so a reused name never reaches another repository and a renamed repository's ids still resolve.",
@@ -8110,7 +8110,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:302",
       check:
         "/mcp takes credentials only in Authorization (no session cookie reaches a tool); none is 401 with the RFC 9728 resource_metadata challenge.",
-      system: "apps/mcp/src/transport/transport-ops.ts:521",
+      system: "apps/mcp/src/transport/transport-ops.ts:549",
       anchor:
         'const credential = bearerOf(request.headers.get("authorization"));',
       status: "same",
@@ -8148,7 +8148,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:252",
       check:
         "A connector token (ghu_) is a credential only inside /mcp's connector scope for exactly /mcp's canonical resource (oauth/scope.ts; auth/authorize.ts:173-189): everywhere else (API, git) it verifies as nothing.",
-      system: "apps/auth/src/credential/credential-ops.ts:504",
+      system: "apps/auth/src/credential/credential-ops.ts:519",
       anchor: 'params.via !== "mcp" ||',
       status: "different",
       how: "auth verifies a ghu_ token only when the verifying front is mcp (via = the service claim's issuer, credential-service.ts:29) and the seal's aud includes mcp (credential-ops.ts:403-404), and only for the grant's mcp resource (:415-420); api asks with via api, so it's 401 there. As strong.",
@@ -8160,7 +8160,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:463",
       check:
         "tools/list answers only after the bearer verifies (401 otherwise); initialize/server/discover/ping need only an Authorization header.",
-      system: "apps/mcp/src/transport/transport-ops.ts:546",
+      system: "apps/mcp/src/transport/transport-ops.ts:574",
       anchor: "const who = await authenticate(env, credential, req);",
       status: "different",
       how: "Every method, initialize and ping included, is answered only after the credential verifies (401 'bad credentials', :501-502). Stronger.",
@@ -8185,7 +8185,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:553",
       check:
         "resources/list and resources/read (the views' pages) answer only a connector; others get method not found.",
-      system: "apps/mcp/src/transport/transport-ops.ts:437",
+      system: "apps/mcp/src/transport/transport-ops.ts:465",
       anchor: "if (!isConnector(call.caller.principal) || !drawsViews(call))",
       status: "different",
       how: "Only a connector whose client draws views (stricter).",
@@ -8197,7 +8197,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:218",
       check:
         "A 2025 client's view capability is remembered in Mcp-Session-Id sealed with AUTH_SECRET (purpose 'githost mcp-session v1', 30 days); a missing or bad id means no views, and an agent's token never gets one (mcp.ts:432).",
-      system: "apps/mcp/src/transport/transport-ops.ts:484",
+      system: "apps/mcp/src/transport/transport-ops.ts:512",
       anchor: "async function sessionOf(",
       status: "different",
       how: "A random 32-byte id in SessionDomain, read on the caller's seal; an id opened by another principal answers 404 (apps/mcp/src/session/session-domain.ts:302-303); agents get none (transport-ops.ts:198). As strong (bound to its principal, not just sealed).",
@@ -8318,7 +8318,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/mcp/supervise.ts:522",
       check: "fund: amount_usd must be a number before the route is called.",
-      system: "apps/mcp/src/tools/supervisor-tools.ts:1264",
+      system: "apps/mcp/src/tools/supervisor-tools.ts:1271",
       anchor: "const usd = a.amount_usd;",
       status: "different",
       how: "Stricter: a positive number, and at least one micro-dollar (supervisor-tools.ts:719-723).",
@@ -8756,7 +8756,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/tokens.ts:187",
       check:
         "A token minted without expires_at (or with null) never expires when it is an agent's, and takes the 90-day default when it is a person's; a person's token always ends.",
-      system: "apps/auth/src/credential/credential-ops.ts:1206",
+      system: "apps/auth/src/credential/credential-ops.ts:1221",
       anchor: "function expiryAt(",
       status: "same",
       how: "REST (apps/api/src/rest/tokens-ops.ts) asks for never on an agent's token without expires_at and for the default on a person's; auth refuses never for anyone but an agent (422). An agent's first and restored tokens never expire too (agents-ops.ts FIRST_TOKEN, tree-ops.ts RESTORED_TOKEN), as on main.",

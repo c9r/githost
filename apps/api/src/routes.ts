@@ -207,7 +207,7 @@ const ADMIN_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{before?} (ISO 8601, at most now): the repository's kept tips kept by then expire now, and reclaim's scan is due, after the caller and auth's site-admin (1): the directory's repository (1), repo's POST /refs/kept/expire with S(api, kept-expire) for the caller (1). 202 {before, kept}; 404 for no such repository.",
+      "{before?} (ISO 8601, at most now): the repository's kept tips kept by then expire now, and reclaim's scan is due. Not a removal of commits: what the last scan found reachable through them may still be fetched by SHA until the next scan (removing a commit at once is POST /repos/:o/:r/archived-refs/removals). After the caller and auth's site-admin (1): the directory's repository (1), repo's POST /refs/kept/expire with S(api, kept-expire) for the caller (1). 202 {before, kept}; 404 for no such repository.",
   },
   {
     aspect: "admin",
@@ -3878,6 +3878,24 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "PUT",
+    path: "/api/repos/:owner/:repo/keys/:name/mirror",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Let the repository's mirror push with a key: {} (until it's taken away). Its pushes to GitHub go through the key door with it, only while it's given. Secrets:write, from a person as for a save. Keys.View: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/repos/:owner/:repo/keys/:name/mirror",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Take a key away from the repository's mirror (secrets:write): its next request with it is refused, and no push starts. 204; 404 when it wasn't given: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
     path: "/api/repos/:owner/:repo/keys/:name/agents/:login",
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
@@ -4915,10 +4933,14 @@ const RUNNER_ROUTES: readonly Route[] = [
     aspect: "runner",
     method: "POST",
     path: "/api/runner/keys/use",
-    accepts: [service(["engine"], "key"), service(["engine"], "job-key")],
+    accepts: [
+      service(["engine"], "key"),
+      service(["engine"], "job-key"),
+      service(["engine"], "mirror-key"),
+    ],
     subrequests: 1,
     summary:
-      "May each of the requests an agent's container is about to make carry its saved key now: {uses: [{key, host, method, path, headers}]}, at most 32 and all of one repository's keys, to its keys object (1; its own 1). {answers: [{may: true, box, where} or {may: false, message}]}, in order. A CI job's container asks on the engine's job-key claim, with {job, uses}.",
+      "May each of the requests an agent's container is about to make carry its saved key now: {uses: [{key, host, method, path, headers}]}, at most 32 and all of one repository's keys, to its keys object (1; its own 1). {answers: [{may: true, box, where} or {may: false, message}]}, in order. A CI job's container asks on the engine's job-key claim, with {job, uses}; a repository's mirror on its mirror-key claim, with {mirror: repoId, uses}.",
   },
   // A running job's, for that job alone on its report claims: api opens them itself, at no call, and
   // goes to repo. No caller step: the claims are the engine's, not a credential. What decides which

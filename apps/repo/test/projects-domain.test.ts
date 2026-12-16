@@ -499,6 +499,10 @@ describe("its fields and items", () => {
       ).item;
     const a = await draft("A");
     const b = await draft("B");
+    // The directory counts them, for a list that doesn't open each Project.
+    expect(
+      await projectByNumber(reads(env.directory), "p4801", p.number),
+    ).toMatchObject({ items: 2, fields: 11 });
     const done = status?.options.find((o) => o.name === "Done");
     const dropped = await ok(
       call<Projects.ChangedItem>(

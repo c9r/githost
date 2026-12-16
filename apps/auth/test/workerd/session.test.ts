@@ -44,6 +44,7 @@ import * as SessionQueue from "../../src/session/session-queue.ts";
 import * as SessionSql from "../../src/session/session-sql.ts";
 import type * as Stop from "../../src/stop/stop.ts";
 import * as StopOps from "../../src/stop/stop-ops.ts";
+import * as StopSql from "../../src/stop/stop-sql.ts";
 import * as TranscriptOps from "../../src/transcript/transcript-ops.ts";
 import * as TranscriptSql from "../../src/transcript/transcript-sql.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
@@ -989,6 +990,31 @@ describe("starting", () => {
       { id: second, state: "ended" },
       { id: first, state: "starting" },
     ]);
+  });
+
+  it("resumes the last conversation past starts since that never ran", async () => {
+    await world();
+    const first = await started({ runner: "r1" });
+    await move(moveOf(first, 1, "running"));
+    expect(
+      (await call(AGENT, await seal("person"), "DELETE", "/session", null))
+        .status,
+    ).toBe(204);
+    await move(moveOf(first, 2, "ended", { why: "stopped" }));
+    // A start given up before its container came: ended, with no conversation of its own.
+    const refused = await started({ resume: true });
+    await move(
+      moveOf(refused, 1, "ended", {
+        why: "githost couldn't run it",
+        nativeId: null,
+      }),
+    );
+    const resumed = await start({ resume: true });
+    expect(resumed.status).toBe(201);
+    expect(resumed.body).toMatchObject({ resumes: first, runner: "r1" });
+    expect((await jobs()).at(-1)).toMatchObject({
+      spec: { kind: "resume", resumes: first, native_id: "n-" + first },
+    });
   });
 
   it("an undo of a renew's start puts the renewed session back, asleep; twice changes nothing", async () => {
@@ -2633,6 +2659,35 @@ describe("a session's moments, for its supervisors", () => {
       "mona/scout is back at work",
       "mona/scout couldn't be woken: its last turn failed: API Error: 400 away",
       "mona/scout is back at work",
+    ]);
+  });
+
+  it("say who stopped it, at the end the stop asked for, and nobody at any other", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    await inAccount(AGENT, (c) =>
+      StopSql.putMark(c.sql, AGENT, {
+        at: Date.now(),
+        by: { id: ACCOUNTS.person, login: "mona", rank: "person" },
+        why: "",
+      }),
+    );
+    await move(moveOf(id, 2, "ended", { why: "stopped" }));
+    const by = await inAccount(AGENT, (context) =>
+      context.sql
+        .exec<{ event: string }>("SELECT event FROM StreamEvent ORDER BY seq")
+        .toArray()
+        .map((r): unknown => JSON.parse(r.event))
+        .filter((e) => Reflect.get(Object(e), "type") === "account/session")
+        .map((e): unknown[] => [
+          Reflect.get(Object(e), "moment"),
+          Reflect.get(Object(e), "by"),
+        ]),
+    );
+    expect(by).toEqual([
+      ["started", null],
+      ["ended", ACCOUNTS.person],
     ]);
   });
 

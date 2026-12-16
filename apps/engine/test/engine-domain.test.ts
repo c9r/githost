@@ -143,10 +143,11 @@ async function client(
   call: string,
   head: unknown,
   body: Uint8Array | null = null,
+  more: Record<string, string> = {},
 ): Promise<Response> {
   const res = await mf.dispatchFetch("http://client/", {
     method: "POST",
-    headers: { "x-call": call, "x-head": JSON.stringify(head) },
+    headers: { ...more, "x-call": call, "x-head": JSON.stringify(head) },
     body,
   });
   return new Response(await res.arrayBuffer(), {
@@ -200,6 +201,11 @@ before(async () => {
               type: "durable-object",
               worker: built.config.name,
               exportName: "EngineDomain",
+            },
+            EngineReader: {
+              type: "durable-object",
+              worker: built.config.name,
+              exportName: "EngineReader",
             },
             EngineService: { type: "worker", worker: built.config.name },
           },
@@ -586,6 +592,84 @@ void describe("engine clients", () => {
       [],
       "no fetch pack in R2",
     );
+  });
+
+  void it("has a reader build a fetch for the grant's repository, any reader, and nothing stored", async () => {
+    const scope: GrantScope = {
+      read: [REPO],
+      keys: [packKey, second],
+      forget: [],
+    };
+    const g = await grant("fetch", scope);
+    const request = new TextEncoder().encode(
+      pktLine(`want ${tip2} ofs-delta\n`) + "0000" + pktLine("done\n"),
+    );
+    for (const reader of ["reader-0", "reader-3"]) {
+      const res = await client(
+        "readerUploadPack",
+        {
+          grant: g,
+          scope,
+          tags: [],
+          deepenNot: [],
+          protocol: 0,
+          objects: first + objects2,
+        },
+        request,
+        { "x-reader": reader, "x-last": "1" },
+      );
+      assert.equal(res.status, 200, await res.clone().text());
+      assert.equal(res.headers.get("x-kind"), "stream");
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      assert.match(indexPack(bytes), /^[0-9a-f]{40}$/);
+    }
+  });
+
+  void it("has a reader refuse a grant that writes, one for another purpose, and every route but upload-pack", async () => {
+    const scope: GrantScope = {
+      read: [REPO],
+      keys: [packKey, second],
+      forget: [],
+    };
+    const request = new TextEncoder().encode(
+      pktLine(`want ${tip2} ofs-delta\n`) + "0000" + pktLine("done\n"),
+    );
+    const head = (g: string) => ({
+      grant: g,
+      scope,
+      tags: [],
+      deepenNot: [],
+      protocol: 0,
+    });
+    const writes = await client(
+      "readerUploadPack",
+      head(await grant("fetch", scope, REPO)),
+      request,
+    );
+    assert.equal(writes.status, 403);
+    assert.equal(
+      ((await writes.json()) as { type?: string }).type,
+      "grant-write",
+    );
+    const push = await client(
+      "readerUploadPack",
+      head(await grant("push", scope, REPO)),
+      request,
+    );
+    assert.equal(push.status, 403);
+    const ns = await mf.getDurableObjectNamespace(
+      "EngineReader",
+      "githost-engine",
+    );
+    const stub = ns.get(ns.idFromName("reader-0"));
+    for (const path of ["/receive-pack", "/code/tree", "/jobs", "/import"]) {
+      const res = await stub.fetch(`http://engine${path}`, {
+        method: "POST",
+        body: "{}",
+      });
+      assert.equal(res.status, 404, path);
+      await res.arrayBuffer();
+    }
   });
 
   void it("streams the stored packs as one through concat, which git accepts", async () => {

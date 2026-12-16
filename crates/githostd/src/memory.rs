@@ -1506,6 +1506,15 @@ mod tests {
         let mine = git(&base.join("home/work"), &["rev-parse", "HEAD"]);
         git(&work, &["cat-file", "-e", mine.trim()]);
         assert!(g.join(crate::clones::AGAIN).is_file());
+        // Its remote-tracking refs at history it doesn't have are taken off and said, so the
+        // agent's own `git fetch` works (a kept one failed every fetch with `bad object`).
+        assert!(e.contains("refs/remotes/origin/main"), "{e}");
+        assert!(
+            fs::read_to_string(g.join(crate::clones::DROPPED))
+                .unwrap()
+                .starts_with("refs/remotes/origin/main ")
+        );
+        assert_eq!(git(&work, &["for-each-ref", "refs/remotes/"]), "");
         // Saved whole while it's so (what the agent commits there is in its objects), and woken
         // again from that save once origin answers.
         back.save().unwrap();
@@ -1534,6 +1543,12 @@ mod tests {
         assert!(again.waiting_clones().is_empty() && !g.join(crate::clones::AGAIN).exists());
         let work = home.join("work");
         assert_eq!(git(&work, &["log", "--format=%s"]), "mine\ntwo\none\n");
+        // And put back where origin's branch is, once the wake finishes.
+        assert!(!g.join(crate::clones::DROPPED).exists());
+        assert_eq!(
+            git(&work, &["rev-parse", "origin/main"]),
+            git(&base.join("origin.git"), &["rev-parse", "main"])
+        );
         assert_eq!(
             git(&work, &["status", "--porcelain"]),
             "A  staged\n?? loose\n"

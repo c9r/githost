@@ -150,6 +150,8 @@ interface TimelineSession extends TimelineBase {
   readonly until: number | null;
   /** The runner's own words, as it said them. */
   readonly detail: string | null;
+  /** Who stopped or retired it, by account id: an ended moment's, when someone did. */
+  readonly by: number | null;
 }
 
 type TimelineEvent =

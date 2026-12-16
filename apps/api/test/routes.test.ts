@@ -2107,12 +2107,17 @@ const CASES: readonly Case[] = [
       ["GET", "/uses", undefined],
       ["PUT", "/workflows", { until: null }],
       ["DELETE", "/workflows", undefined],
+      ["PUT", "/mirror", {}],
+      ["DELETE", "/mirror", undefined],
     ] as const
   ).map(([method, below, body]): Case => ({
     method,
     route:
       "/api/repos/:owner/:repo/keys/:name" +
-      (below === "" || below === "/uses" || below === "/workflows"
+      (below === "" ||
+      below === "/uses" ||
+      below === "/workflows" ||
+      below === "/mirror"
         ? below
         : "/agents/:login"),
     name: "a signed-in caller's key, by name: " + method + below,
@@ -3515,6 +3520,18 @@ const CASES: readonly Case[] = [
             before: null,
             after: { at: Date.UTC(2026, 11, 3) - 1, by: 1, rank: 0 },
           },
+          {
+            id: "n4",
+            at: "2026-12-02T23:59:59.998Z",
+            agent: "mona/scout",
+            kind: "session",
+            session: "s-1",
+            moment: "ended",
+            why: "stopped",
+            until: null,
+            detail: null,
+            by: { login: "acceptance", type: "User" },
+          },
         ],
         next: null,
         // One agent's whole read: its unheard notes, and whether the caller may send it one.
@@ -3949,6 +3966,7 @@ describe("each route's subrequest bound", () => {
       "/api/repos/:owner/:repo/keys/asks/:id": 3 + 2,
       "/api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
       "/api/repos/:owner/:repo/keys/:name/workflows": 3 + 2,
+      "/api/repos/:owner/:repo/keys/:name/mirror": 3 + 2,
       "/api/repos/:owner/:repo/mirror": 3 + 2,
       "/api/repos/:owner/:repo/mirror/push": 3 + 2,
     });
@@ -4420,6 +4438,8 @@ describe("each route's subrequest bound", () => {
       "DELETE /api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
       "PUT /api/repos/:owner/:repo/keys/:name/workflows": 3 + 2,
       "DELETE /api/repos/:owner/:repo/keys/:name/workflows": 3 + 2,
+      "PUT /api/repos/:owner/:repo/keys/:name/mirror": 3 + 2,
+      "DELETE /api/repos/:owner/:repo/keys/:name/mirror": 3 + 2,
       "GET /api/repos/:owner/:repo/mirror": 3 + 2,
       "PUT /api/repos/:owner/:repo/mirror": 3 + 2,
       "DELETE /api/repos/:owner/:repo/mirror": 3 + 2,

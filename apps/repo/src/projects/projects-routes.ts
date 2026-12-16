@@ -21,9 +21,9 @@ const PROJECTS_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/",
     accepts: [CONSTRUCT],
-    subrequests: 0,
+    subrequests: 1,
     summary:
-      "Projects.ProjectCreate: the Project its owner's Tenant numbered, with GitHub's built-in fields. 201 Projects.ProjectVal; 409 once made.",
+      "Projects.ProjectCreate: the Project its owner's Tenant numbered, with GitHub's built-in fields. 201 Projects.ProjectVal; 409 once made. The directory's counts (1).",
   },
   {
     aspect: "projects",
@@ -41,7 +41,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     accepts: WRITE,
     subrequests: 2,
     summary:
-      "Projects.ProjectPatch (updateProjectV2; an admin's, closing a writer's too) → the Project. The Tenant (1), the directory's row (1).",
+      "Projects.ProjectPatch (updateProjectV2; an admin's, closing a writer's too) → the Project. The Tenant (1), the directory's row: title, visibility, state, description and readme (1).",
   },
   {
     aspect: "projects",
@@ -50,7 +50,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     accepts: WRITE,
     subrequests: 2,
     summary:
-      "deleteProjectV2 (an admin's) → the Project as it was; the object is emptied. The Tenant (1), the directory (1).",
+      "deleteProjectV2 (an admin's) → Projects.ProjectView as it was; the object is emptied. The Tenant (1), the directory (1).",
   },
   {
     aspect: "projects",
@@ -84,9 +84,9 @@ const PROJECTS_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/fields",
     accepts: WRITE,
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Projects.FieldCreate (a writer's) → 201 the field. 422 for a name taken, past 50 fields, or a single select without options. The Tenant (1).",
+      "Projects.FieldCreate (a writer's) → 201 the field. 422 for a name taken, past 50 fields, or a single select without options. The Tenant (1), the directory's counts (1).",
   },
   {
     aspect: "projects",
@@ -110,9 +110,9 @@ const PROJECTS_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/fields/:fieldId(\\d+)",
     accepts: WRITE,
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "A custom field and its values go (a writer's) → the field as it was. The Tenant (1).",
+      "A custom field and its values go (a writer's) → the field as it was. The Tenant (1), the directory's counts (1).",
   },
   {
     aspect: "projects",
@@ -128,18 +128,18 @@ const PROJECTS_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/items",
     accepts: WRITE,
-    subrequests: 3,
+    subrequests: 4,
     summary:
-      "Projects.ItemAdd (a writer's, for an issue or pull request the caller reads) → 201 the item, or the one it already is. The Tenant (1), the Repo's GET /issues/:n (1), the directory's logins (1).",
+      "Projects.ItemAdd (a writer's, for an issue or pull request the caller reads) → 201 the item, or the one it already is. 422 for an issue file. The Tenant (1), the Repo's GET /issues/:n (1), the directory's logins (1), its counts (1).",
   },
   {
     aspect: "projects",
     method: "POST",
     path: "/drafts",
     accepts: WRITE,
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Projects.DraftAdd (a writer's) → 201 the draft's item. The Tenant (1).",
+      "Projects.DraftAdd (a writer's) → 201 the draft's item. The Tenant (1), the directory's counts (1).",
   },
   {
     aspect: "projects",
@@ -154,9 +154,9 @@ const PROJECTS_ROUTES: readonly Route[] = [
     method: "PATCH",
     path: "/items/:itemId(\\d+)",
     accepts: WRITE,
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Projects.ItemPatch (a writer's): values set or cleared, archived or not, a draft's title and body → the item. The Tenant (1).",
+      "Projects.ItemPatch (a writer's): values set or cleared, archived or not, a draft's title and body; for githost's web a move in the same write and `expect` → Projects.ChangedItem (the item, and what it changed as it was), or 409 conflict with the item now. The Tenant (1), the directory's counts when archiving (1).",
   },
   {
     aspect: "projects",
@@ -165,16 +165,16 @@ const PROJECTS_ROUTES: readonly Route[] = [
     accepts: WRITE,
     subrequests: 1,
     summary:
-      "{after: item id | null} (updateProjectV2ItemPosition; a writer's) → the item. The Tenant (1).",
+      "Projects.ItemMove {after: item id | null, expect} (updateProjectV2ItemPosition; a writer's) → Projects.ChangedItem, or 409 conflict. The Tenant (1).",
   },
   {
     aspect: "projects",
     method: "DELETE",
     path: "/items/:itemId(\\d+)",
     accepts: WRITE,
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "The item goes, with its values (a writer's). 204. The Tenant (1).",
+      "The item goes, with its values (a writer's). 204. The Tenant (1), the directory's counts (1).",
   },
 ];
 

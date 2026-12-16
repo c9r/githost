@@ -471,7 +471,7 @@ async function routeIssues(
         access,
         issueAction("issues:read", "pulls:read"),
       );
-      await IssuesTypes.freshTypes(access, now);
+      await IssuesTypes.pickerTypes(access, now);
       return json(
         IssuesOps.withholdPage(
           access,

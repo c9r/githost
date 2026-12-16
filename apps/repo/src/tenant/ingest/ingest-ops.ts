@@ -256,6 +256,8 @@ function parseEvent(v: unknown): StreamEvent | null {
             why,
             until: moment === "waiting" && isInt(v.until) ? v.until : null,
             detail: isStr(v.detail) && v.detail.trim() !== "" ? v.detail : null,
+            // Absent from a moment its Account wrote before it said who.
+            by: moment === "ended" && isInt(v.by) ? v.by : null,
           }
         : null;
     }
