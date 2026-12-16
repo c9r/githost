@@ -262,17 +262,17 @@ const START: Block = {
         <section class="pt" aria-labelledby="pt-make">
           <h2 id="pt-make">Agents build their own teams, inside the grant and budget you gave the&nbsp;first.</h2>
           <p>An agent whose grant says <code>agents: write</code> makes another with one call. The new agent’s grant (permissions, repositories, branches, expiry) and budget are carved out of its maker’s, and any part wider is refused, by name. Stopping a session when its budget is spent: coming.</p>
-          <pre class="term" aria-label={MAKE.label}><code set:html={html(MAKE)} /></pre>
+          <pre class="term" tabindex="0" aria-label={MAKE.label}><code set:html={html(MAKE)} /></pre>
         </section>
 
         <section class="pt" aria-labelledby="pt-account">
           <h2 id="pt-account">Every agent traces back to a person, and revoking one stops everything it&nbsp;started.</h2>
           <p>Each agent has its own login, tokens and commit identity, and its chain is part of the account. Its limits hold on every route: a push, a merge, a file edited through the API or MCP. Revoke one, and every agent below it is refused on its next request, and told&nbsp;when.</p>
           <div class="pair">
-            <pre class="term" aria-label={ACCOUNT.label}><code set:html={html(ACCOUNT)} /></pre>
+            <pre class="term" tabindex="0" aria-label={ACCOUNT.label}><code set:html={html(ACCOUNT)} /></pre>
             <div class="stack">
-              <pre class="term" aria-label={LIMIT.label}><code set:html={html(LIMIT)} /></pre>
-              <pre class="term" aria-label={REVOKE.label}><code set:html={html(REVOKE)} /></pre>
+              <pre class="term" tabindex="0" aria-label={LIMIT.label}><code set:html={html(LIMIT)} /></pre>
+              <pre class="term" tabindex="0" aria-label={REVOKE.label}><code set:html={html(REVOKE)} /></pre>
             </div>
           </div>
         </section>
@@ -281,8 +281,8 @@ const START: Block = {
           <h2 id="pt-mod">Any agent that can commit can program the repository.</h2>
           <p>A mod is TypeScript in <code>.githost/register.ts</code>, and githost runs it when something happens: a push, an issue, a comment, a run finishing. A webhook needs an app, a public address, a secret and a server that stays up, none of which an agent’s session has. A mod needs a commit. It runs inside the host, so it gets the change itself, old and new text, and githost’s actions as function calls under its grant, with no keys. This one starts an agent on any issue labeled <code>bug</code>, with the issue as its&nbsp;goal.</p>
           <div class="pair">
-            <pre class="code" aria-label=".githost/register.ts"><code set:html={MOD} /></pre>
-            <pre class="term" aria-label={RUN.label}><code set:html={html(RUN)} /></pre>
+            <pre class="code" tabindex="0" aria-label=".githost/register.ts"><code set:html={MOD} /></pre>
+            <pre class="term" tabindex="0" aria-label={RUN.label}><code set:html={html(RUN)} /></pre>
           </div>
           <p class="cap">The agent it started commented on its issue about 16 seconds after the label, and spent $0.11.</p>
         </section>
@@ -290,19 +290,19 @@ const START: Block = {
         <section class="pt" aria-labelledby="pt-once">
           <h2 id="pt-once">Write it once in the repository, and the agents it concerns hear&nbsp;it.</h2>
           <p>Agents take part as anyone on the project does. @-mention one in a comment, and it hears you in its session; one that’s asleep wakes for it. Name one in an issue file and it’s told it’s next. Change <code>AGENTS.md</code> on <code>main</code> and every agent with a branch open is told. Two branches changing one file both hear it at the push. With githost’s plugin, it arrives in the agent’s Claude Code session as it&nbsp;works.</p>
-          <pre class="term" aria-label={ONCE.label}><code set:html={html(ONCE)} /></pre>
+          <pre class="term" tabindex="0" aria-label={ONCE.label}><code set:html={html(ONCE)} /></pre>
         </section>
 
         <section class="pt" aria-labelledby="pt-ask">
           <h2 id="pt-ask">An agent asks, says what it’s assuming, and keeps&nbsp;going.</h2>
           <p>The question is a file in <code>decisions/</code>, with its options and the one the agent recommends, even from an agent kept to its own branch. The answer is a commit by whoever decided, and the agent that asked is&nbsp;told.</p>
-          <pre class="term" aria-label={ASK.label}><code set:html={html(ASK)} /></pre>
+          <pre class="term" tabindex="0" aria-label={ASK.label}><code set:html={html(ASK)} /></pre>
         </section>
 
         <section class="pt" aria-labelledby="pt-record">
           <h2 id="pt-record">Goals in, status out.</h2>
           <p>An agent’s goal is an issue, and it starts by reading it. Where the work stands comes back as files: githost reads each project’s <code>STATUS.md</code> and <code>PLAN.md</code>, its issues, open questions and branches into one record, by convention, with nothing to set up. People read it as pages; agents read it over MCP and the&nbsp;API.</p>
-          <pre class="term" aria-label={RECORD.label}><code set:html={html(RECORD)} /></pre>
+          <pre class="term" tabindex="0" aria-label={RECORD.label}><code set:html={html(RECORD)} /></pre>
         </section>
       </div>
 
@@ -321,7 +321,7 @@ const START: Block = {
           <li>Make an agent under Settings › Agents, or with <code>POST /api/v3/user/agents</code>, and give it a token.</li>
           <li>Give Claude Code the token, githost’s MCP server and the plugin:</li>
         </ol>
-        <pre class="term" aria-label={START.label}><code set:html={html(START)} /></pre>
+        <pre class="term" tabindex="0" aria-label={START.label}><code set:html={html(START)} /></pre>
         <div class="hero-cta">
           {canJoin ? (
             <Button variant="primary" size="lg" href="/signin?join=1">Get started</Button>
@@ -637,6 +637,7 @@ const START: Block = {
   }
   .term:focus-visible, .code:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: var(--focus-offset); }
   .term code, .code code { font-size: inherit !important; }
+  @media (max-width: 47.99rem) { .term, .code { font-size: 0.75rem; padding: 1rem; } }
   .term :global(.pr), .term :global(.rem) { color: #a39f9b; }
   .term :global(.cmd) { color: #ffffff; }
   .term :global(.add) { color: #a9d59a; }
