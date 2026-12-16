@@ -13,6 +13,7 @@ import {
   ISSUER_NAMES,
   MAX_GRANT_REPOS,
   MAX_SEAL_AUD,
+  TOKEN_SCOPES,
   type Credential as ClaimsCredential,
   type IssuerName,
   type Principal,
@@ -665,6 +666,9 @@ function parseExpiry(value: unknown, now: number): Credential.Expiry {
   );
 }
 
+/** What a personal token's `permissions` may name: a repository's, and the instance's (lib's TOKEN_SCOPES). */
+const PERSONAL_TOKEN_NAMES: ReadonlySet<string> = new Set(TOKEN_SCOPES);
+
 /** POST /tokens' body: 422 on a bad field. */
 function parseTokenBody(
   body: unknown,
@@ -676,7 +680,11 @@ function parseTokenBody(
   if (typeof name !== "string" || name.length > MAX_TOKEN_NAME)
     throw invalid("name: at most " + MAX_TOKEN_NAME + " characters");
   if (typeof full !== "boolean") throw invalid("full");
-  const scopes = Agents.readScopes(permissions, "permissions");
+  const scopes = Agents.readScopes(
+    permissions,
+    "permissions",
+    PERSONAL_TOKEN_NAMES,
+  );
   if (typeof scopes === "string") throw invalid(scopes);
   if (!isRepositories(repositories))
     throw invalid(
@@ -898,8 +906,69 @@ function store(
 }
 
 /**
+ * Whether a token's permissions name `instance_export` (program#375): a backup job's, which reads the
+ * instance's whole export through api's exportReader and nothing else.
+ */
+const isInstanceExport = (
+  permissions: Credential.Val["permissions"],
+): boolean => permissions["instance_export"] !== undefined;
+
+/**
+ * An `instance_export` token is a site administrator's own, made by them signed in (not with another
+ * token, nor by an agent or for them by anyone), and it reads, holds nothing else and ends: 403 for
+ * who may not, 422 for a shape that isn't it. api's exportReader asks auth again at every use whether
+ * its person is still an administrator, and takes it only with `madeSignedIn`, so this is the
+ * maker's check, not the only one.
+ */
+function requireInstanceExportMaker(
+  context: Account.Context,
+  token: Pick<
+    Credential.TokenCreateBody,
+    "full" | "permissions" | "repositories" | "refs" | "paths" | "agentsOrg"
+  >,
+  by: Pick<CredentialGiver, "madeBy" | "madeWith">,
+  expiresAt: number | null,
+): void {
+  const entity = refreshEntity(context);
+  if (
+    entity.type !== "User" ||
+    !entity.siteAdmin ||
+    by.madeBy !== entity.accountId ||
+    by.madeWith !== "signed-in"
+  )
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message:
+        "instance_export: only a site administrator makes one, for themselves, signed in on Settings › Tokens",
+    });
+  const names = Object.keys(token.permissions);
+  if (
+    token.full ||
+    names.length !== 1 ||
+    token.permissions["instance_export"] !== "read"
+  )
+    throw invalid(
+      'instance_export: {"instance_export": "read"} alone, on a fine-grained token',
+    );
+  if (
+    token.repositories === "all" ||
+    token.repositories.length !== 0 ||
+    token.refs !== null ||
+    token.paths !== null ||
+    token.agentsOrg !== null
+  )
+    throw invalid(
+      "instance_export: repositories [], refs and paths null, agentsOrg null: it reads the export only",
+    );
+  if (expiresAt === null)
+    throw invalid("instance_export: a backup's token always expires");
+}
+
+/**
  * A personal token, its expiry resolved, no later than `by.end`. Only a person's manages an
- * organization's agents: an agent's is refused (422).
+ * organization's agents: an agent's is refused (422). One naming `instance_export` is held to
+ * requireInstanceExportMaker.
  */
 async function createToken(
   context: Account.Context,
@@ -910,6 +979,16 @@ async function createToken(
 ): Promise<Credential.TokenCreated> {
   if (body.agentsOrg !== null && context.entity.type !== "User")
     throw invalid("agentsOrg: only a person's token manages agents");
+  if (isInstanceExport(body.permissions)) {
+    if (body.expires.kind === "never")
+      throw invalid("instance_export: a backup's token always expires");
+    requireInstanceExportMaker(
+      context,
+      body,
+      by,
+      expiryAt(context, body, now, by.end),
+    );
+  }
   const minted = await mint(
     context,
     {
@@ -1216,6 +1295,9 @@ async function rotateToken(
     throw noSuchToken();
   if (old.full && (context.entity.type !== "Bot" || !mayFull))
     throw fullIsMadeInASession();
+  // Its next is made as the first was: by its administrator, signed in.
+  if (isInstanceExport(old.permissions))
+    requireInstanceExportMaker(context, old, by, old.expiresAt);
   // One act: the new token made and the old one ended.
   const act = crypto.randomUUID();
   const minted = await mint(
