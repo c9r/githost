@@ -1135,7 +1135,10 @@ function repoAnswer(s: Sent): Answer {
       : { status: 200, body: COMMENT };
   if (s.path === "/issues/7/comments") return { status: 201, body: COMMENT };
   if (s.path === "/issues")
-    return { status: 201, body: { ...ISSUE, number: 8 } };
+    return {
+      status: 201,
+      body: { ...ISSUE, number: 8, kept: "no-files", refused: null },
+    };
   if (s.path === "/issues/7") return { status: 200, body: ISSUE };
   if (s.path === "/watches/fix/once")
     return at(s.body, "thing") === "issue/7"
@@ -2381,6 +2384,13 @@ describe("the issue tools", () => {
     expect(at(sent[0]?.body, "assignees")).toEqual([102, SCOUT]);
     expect(at(sent[0]?.body, "mentions")).toEqual([102, SCOUT]);
     expect(at(r.body, "result", "structuredContent", "number")).toBe(8);
+    // Which kind it made and why, so an agent expecting a file isn't surprised by a number.
+    expect(at(r.body, "result", "structuredContent", "kept")).toMatch(
+      /keeps no issue files \(no \.githost\/ folder\), so it's a numbered issue/,
+    );
+    expect(JSON.stringify(at(r.body, "result", "content"))).toContain(
+      "opened #8: this repository keeps no issue files",
+    );
   });
 
   it("a write naming more people than one text tells says who wasn't told", async () => {

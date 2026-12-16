@@ -540,11 +540,18 @@ function forbidden(message: string): never {
 }
 
 /** What can() answers, or null when it refuses; anything else it throws is a failure. */
-async function ifAllowed<T>(asked: Promise<T>): Promise<T | null> {
+async function ifAllowed<T>(
+  asked: Promise<T>,
+  /** Given the refusal's words, when it's refused. */
+  why: (message: string) => void = () => {},
+): Promise<T | null> {
   try {
     return await asked;
   } catch (error) {
-    if (error instanceof HttpError && error.status < 500) return null;
+    if (error instanceof HttpError && error.status < 500) {
+      why(error.message);
+      return null;
+    }
     throw error;
   }
 }
@@ -642,20 +649,25 @@ async function viewerOf(
 /**
  * `POST /issues` in a repository that keeps its issues as files: a file, whichever way it's opened,
  * so whoever works here next finds it, and what's said on it, where they look. One who can't commit
- * to the default branch has githost commit it (writerOf). Undefined where the repository keeps none,
- * or the caller has no role here: a stranger's issue is a numbered one, as it always was.
+ * to the default branch has githost commit it (writerOf). Where it isn't a file, why: the repository
+ * keeps none, or it couldn't be committed for the caller (no role here, a branch that takes nothing),
+ * with the refusal's words: a stranger's issue is a numbered one, as it always was.
  */
 async function open(
   access: Repo.ContextAccess,
   asked: CanAnswer,
   create: Issues.Create,
   now: number,
-): Promise<Issues.Val | undefined> {
+): Promise<
+  Issues.Val | { readonly kept: "no-files" | "refused"; readonly refused: string | null }
+> {
   const { context } = access;
-  if (!RecordOps.keepsIssueFiles(context.sql)) return undefined;
+  if (!RecordOps.keepsIssueFiles(context.sql))
+    return { kept: "no-files", refused: null };
   const { title, body } = IssuesOps.checkOpen(context, create);
   const project = create.project ?? "";
   const folder = RecordOps.issuesFolderOf(context.sql) ?? "";
+  let refused = "";
   const answer = await ifAllowed(
     writerOf(
       access,
@@ -664,8 +676,9 @@ async function open(
       { project },
       asked,
     ),
+    (message) => (refused = message),
   );
-  if (answer === null) return undefined;
+  if (answer === null) return { kept: "refused", refused };
   if (create.milestone !== undefined && create.milestone !== null)
     throw new HttpError({
       status: 422,

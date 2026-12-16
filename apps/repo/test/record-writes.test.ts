@@ -3070,6 +3070,8 @@ describe("record: issue files by number", () => {
       const plainly = await open({ title: "First" });
       expect(plainly.status).toBe(201);
       expect(at(plainly.json, "file")).toBeUndefined();
+      // It says which kind it made and why.
+      expect(at(plainly.json, "kept")).toBe("no-files");
       const filed = await RecordWrites.openIssue(
         access,
         owner(),
@@ -3125,6 +3127,7 @@ describe("record: issue files by number", () => {
             path: "issues/wrap-the-header.md",
             assignees: ["octo/helper"],
           },
+          kept: "file",
         },
       });
       expect(
@@ -3392,6 +3395,9 @@ describe("record: issue files by number", () => {
           who,
         );
         expect(opened.status).toBe(201);
+        // Not a file, and it says why: the branch takes nothing.
+        expect(at(opened.json, "kept")).toBe("refused");
+        expect(String(at(opened.json, "refused"))).toMatch(/lock/i);
         expect(at(opened.json, "file")).toBeUndefined();
       }
       expect(
