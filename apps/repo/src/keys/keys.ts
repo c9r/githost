@@ -120,18 +120,21 @@ interface KeyView {
   readonly users: readonly UserView[];
   /** Given to the repository's workflows; null: no CI job may use it. */
   readonly workflows: WorkflowsView | null;
+  /** Given to the repository's mirror; null: the mirror may not push with it. */
+  readonly mirror: MirrorView | null;
   /** The last use of it that ended, whoever has it now; null: none has. */
   readonly taken: TakenView | null;
 }
 
 /**
- * A use that ended: an agent's or the workflows', `by` whom (null: nobody, as when the repository changed hands,
+ * A use that ended: an agent's, the workflows' or the mirror's, `by` whom (null: nobody, as when the repository changed hands,
  * `why`) and `at` when. From the audit log, which keeps it.
  */
 interface TakenView {
   readonly who:
     | { readonly kind: "agent"; readonly id: number }
-    | { readonly kind: "workflows" };
+    | { readonly kind: "workflows" }
+    | { readonly kind: "mirror" };
   readonly by: number | null;
   readonly at: number;
   readonly why: "repository-transferred" | null;
@@ -149,6 +152,17 @@ interface WorkflowsView {
   readonly lastUsedAt: number | null;
 }
 
+/**
+ * A key given to the repository's mirror: githost's own push of it to GitHub (mirror/) may use it, through the
+ * engine's key door. A person gives it on purpose, as they give an agent its use; until it's taken away.
+ */
+interface MirrorView {
+  readonly givenBy: number;
+  readonly givenAt: number;
+  /** When the mirror last sent a request with it; null: never, or not in the record any more. */
+  readonly lastUsedAt: number | null;
+}
+
 /** A key in the list. */
 interface KeyRow {
   readonly id: string;
@@ -163,6 +177,7 @@ interface KeyRow {
   readonly users: readonly UserView[];
   readonly userCount: number;
   readonly workflows: WorkflowsView | null;
+  readonly mirror: MirrorView | null;
 }
 
 /** GET /keys: every key here, by name. */
@@ -224,6 +239,9 @@ interface ChangeBody extends KeysWrite {
 interface WorkflowsBody extends KeysWrite {
   readonly until: number | null;
 }
+
+/** PUT /keys/:number/mirror, from Repo: who gives it is the write's actor, and when is now. */
+type MirrorBody = KeysWrite;
 
 /** PUT /keys/:number/users/:agentId, from Repo. */
 interface GiveBody extends KeysWrite {
@@ -296,9 +314,9 @@ const MAX_ASKS = 20;
 /** Most one agent may have open in a repository, so one can't crowd out the rest. */
 const MAX_AGENT_ASKS = 3;
 
-/** Who asked to use a key: an agent, or a CI job by its id. */
+/** Who asked to use a key: an agent, a CI job by its id, or the repository's mirror by the repository's. */
 interface UsedBy {
-  readonly kind: "agent" | "job";
+  readonly kind: "agent" | "job" | "mirror";
   readonly id: number;
 }
 
@@ -363,6 +381,23 @@ interface UseBody {
 /** POST /use for a CI job, on the engine's `job-key` claim: whose uses these are, by the job's id. */
 interface JobUseBody extends UseBody {
   readonly job: number;
+}
+
+/**
+ * POST /use for the repository's mirror, on the engine's `mirror-key` claim (anonymous): `mirror: true` says
+ * whose uses these are. Only this object's own keys given to the mirror are answered.
+ */
+interface MirrorUseBody extends UseBody {
+  readonly mirror: true;
+}
+
+/**
+ * GET /mirror/:name, from Repo's mirror: the key `name` as a stand-in takes it, and who gave it to the mirror;
+ * both null unless a key of that name is here and given to the mirror now.
+ */
+interface MirrorKeyAnswer {
+  readonly key: KeyHeld | null;
+  readonly givenBy: number | null;
 }
 
 /**
@@ -443,6 +478,10 @@ export type {
   UsedRun,
   WorkflowsBody,
   WorkflowsView,
+  MirrorBody,
+  MirrorKeyAnswer,
+  MirrorUseBody,
+  MirrorView,
   AnswerBody,
   Ask,
   AskBody,

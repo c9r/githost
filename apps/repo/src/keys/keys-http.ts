@@ -192,6 +192,12 @@ async function routeKeys(
     case "DELETE /keys/:number(\\d+)/workflows":
       await KeysClient.takeWorkflows(keys, home, ref, by);
       return new Response(null, { status: 204 });
+    case "PUT /keys/:number(\\d+)/mirror":
+      requireChosen(access);
+      return json(await KeysClient.giveMirror(keys, home, ref, by));
+    case "DELETE /keys/:number(\\d+)/mirror":
+      await KeysClient.takeMirror(keys, home, ref, by);
+      return new Response(null, { status: 204 });
     case "PUT /keys/:number(\\d+)/users/:agentId(\\d+)": {
       requireChosen(access);
       const body = KeysParse.readGive(await readObject(request));
@@ -281,6 +287,7 @@ async function byName(
   const ref = listed === undefined ? undefined : { number: listed.number };
   const users = route.path.endsWith("/users/:agentId(\\d+)");
   const workflows = route.path.endsWith("/workflows");
+  const mirror = route.path.endsWith("/mirror");
   switch (route.method) {
     case "GET":
       if (ref === undefined) throw notFound();
@@ -306,6 +313,10 @@ async function byName(
         return json(
           await KeysClient.giveWorkflows(keys, home, ref, { ...given, ...by }),
         );
+      }
+      if (mirror) {
+        if (ref === undefined) throw notFound();
+        return json(await KeysClient.giveMirror(keys, home, ref, by));
       }
       if (users) {
         if (ref === undefined) throw notFound();
@@ -338,6 +349,7 @@ async function byName(
     case "DELETE":
       if (ref === undefined) throw notFound();
       if (workflows) await KeysClient.takeWorkflows(keys, home, ref, by);
+      else if (mirror) await KeysClient.takeMirror(keys, home, ref, by);
       else if (users) await KeysClient.takeAway(keys, home, ref, agentId, by);
       else await KeysClient.remove(keys, home, ref, by);
       return new Response(null, { status: 204 });
