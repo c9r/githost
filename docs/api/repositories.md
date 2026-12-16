@@ -41,7 +41,7 @@ storage [counts](billing.md#plan-and-usage-plans-a-githost-extension). Then it's
 | `POST /api/v3/deleted-repos/:id/restore` | Its owner, or an owner of its organization (for an agent's repository, the agent's owner). A collaborator, even an administrator, can't, as on GitHub. `{id, name, full_name}`. 409 for the few seconds a delete takes to settle, 403 with `plan_limit` when the plan has no room for another repository |
 | `DELETE /api/v3/deleted-repos/:id` | Its owner, or an owner of its organization (for an agent's repository, the agent's owner), **signed in**: 403 for an agent and for any token. 202, and nothing brings it back |
 
-Settings › Repositories restores them. No page deletes one for good yet.
+Settings › Repositories, yours or an organization's, restores them and deletes them for good: Delete for good… asks for the name typed, and only its owner, or an owner of its organization, signed in, may.
 
 They go by `id`, from the list, because a deleted repository answers to no name. After it's deleted for
 good, its storage stops counting and its name is free within moments.
@@ -121,6 +121,12 @@ address. These routes do by name what the repository's Keys page does, so a prog
 - `PUT …/keys/:name/agents/:login`, `{until?}`: lets an agent use the key, until a time (in ms) or until
   you take it away.
 - `DELETE …/keys/:name/agents/:login`: takes that use away. The agent's next request with the key fails.
+- `GET …/keys/:name/uses?after=`: who used the key and when, latest first, 100 rows a page. Each row covers
+  one hour for one agent or CI job (`by`), one host and one call: the place's name for the call, or only the
+  method. The path is never kept, since a path can carry a credential of its own. It counts what was `sent`
+  and what was `refused`, with the last refusal's reason. Refused tries are in it too, including those by an
+  agent nobody gave the key to. Rows are kept 90 days, and they go when the
+  key is removed. The key itself, and each agent on it, also say when they were last used (`lastUsedAt`).
 
 Every route needs `secrets: write` on the repository. Saving, changing and giving a key also need a person
 who chose to do it: signed in to githost, or using a token they made while signed in, whether that token

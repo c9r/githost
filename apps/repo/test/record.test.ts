@@ -473,6 +473,76 @@ describe("record: keeping the index", () => {
     expect(out.between).toBe(0);
     expect(out.after).toEqual(["issues/a.md", "issues/b.md"]);
   });
+
+  it("keeps what githost wrote during a rebuild across its swap, where it's newer than what the rebuild read", async () => {
+    const all = (access: Repo.ContextAccess) =>
+      RecordOps.files(access, {
+        kind: "issue",
+        project: "",
+        state: null,
+        is: null,
+        label: null,
+        assignee: null,
+        author: null,
+        after: "",
+        limit: 30,
+      }).items.map((f) => f.path);
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [issue("issues/a.md")], { next: "issues/a.md" })),
+            {
+              githost: true,
+              places: {
+                from: A,
+                sig: "places",
+                projects: [""],
+                truncated: false,
+              },
+              built_from: A,
+              issues: index(A, [issue("issues/b.md")], { next: null }),
+            },
+          ],
+          [],
+        ),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      // Between the pages, githost commits a new issue and one the rebuild read (record-writes note).
+      const { sql } = access.context;
+      const who = (): Record_.Who => ({ accountId: null, name: "ines" });
+      for (const [path, oid] of [
+        ["issues/new.md", "e".repeat(40)],
+        ["issues/b.md", "f".repeat(40)],
+      ] as const) {
+        RecordSql.noteWas(sql, path);
+        RecordOps.put(
+          sql,
+          "record_files",
+          // A file present at the commit, as record-writes notes one.
+          issue(path, { oid }) as Parameters<typeof RecordOps.put>[2],
+          "noted",
+          who,
+          T0,
+        );
+      }
+      const during = all(access);
+      await RecordOps.compute(access, T0 + 1);
+      return {
+        during,
+        after: all(access),
+        // b.md as written is the blob the rebuild read: settled. new.md waits for the next pass.
+        noted: ["issues/new.md", "issues/b.md"].map(
+          (p) => RecordSql.selectNotedWas(sql, p) !== undefined,
+        ),
+      };
+    });
+    expect(out.during).toEqual(["issues/b.md", "issues/new.md"]);
+    expect(out.after).toEqual(["issues/a.md", "issues/b.md", "issues/new.md"]);
+    expect(out.noted).toEqual([true, false]);
+  });
 });
 
 describe("record: reading it", () => {
@@ -1223,6 +1293,79 @@ describe("record: the board, similar issues, and decision files", () => {
     title: string,
     front: Record<string, string | string[]>,
   ) => issue(path, { title, front });
+
+  it("lists a column's unranked cards newest first after its ranked ones, so a card just made is on the first page", async () => {
+    const at = (path: string, minutes: number | null, rank?: string) =>
+      issue(path, {
+        front: { state: "todo", ...(rank === undefined ? {} : { rank }) },
+        ...(minutes === null
+          ? {}
+          : { added_by: commit(A, SECOND + minutes * 60_000) }),
+      });
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(
+              A,
+              index(A, [
+                schemaFile,
+                at("issues/a-old.md", 1),
+                at("issues/b-ranked.md", 0, "1"),
+                at("issues/c-unknown.md", null),
+                at("issues/z-new.md", 9),
+                at("issues/m-mid.md", 5),
+              ]),
+            ),
+          ],
+          [],
+        ),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      const paths = (b: Record_.Board) =>
+        b.columns.find((c) => c.value === "todo")?.cards.map((k) => k.path);
+      const page = { column: "todo", offset: 2 };
+      return {
+        plain: paths(RecordOps.board(access, "", null, T0)),
+        // A view's query reads the board another way (BOARD_ALL, sorted here): the same order.
+        viewed: paths(
+          RecordOps.board(access, "", null, T0, {
+            q: "is:open",
+            me: undefined,
+          }),
+        ),
+        // One column from an offset (an agent paging it), both ways, with its whole count.
+        paged: RecordOps.board(access, "", null, T0, null, null, null, page)
+          .columns.filter((c) => c.cards.length > 0)
+          .map((c) => [c.value, c.count, c.cards.map((k) => k.path)]),
+        pagedViewed: paths(
+          RecordOps.board(
+            access,
+            "",
+            null,
+            T0,
+            { q: "is:open", me: undefined },
+            null,
+            null,
+            page,
+          ),
+        ),
+      };
+    });
+    const order = [
+      "issues/b-ranked.md",
+      "issues/z-new.md",
+      "issues/m-mid.md",
+      "issues/a-old.md",
+      "issues/c-unknown.md",
+    ];
+    expect(out.plain).toEqual(order);
+    expect(out.viewed).toEqual(order);
+    expect(out.paged).toEqual([["todo", 5, order.slice(2)]]);
+    expect(out.pagedViewed).toEqual(order.slice(2));
+  });
 
   it("columns by the schema's states (none first, unlisted before the closed one), cards by rank as a number, and a due filter", async () => {
     const out = await withCollab(async (plain) => {

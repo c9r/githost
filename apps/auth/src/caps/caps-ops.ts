@@ -40,6 +40,7 @@ function view(context: Account.Context): Caps.View {
       tokens: entry("tokens"),
       runners: entry("runners"),
       repositories: entry("repositories"),
+      requests: entry("requests"),
     },
     changes,
   };

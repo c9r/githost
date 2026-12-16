@@ -36,6 +36,8 @@ interface Seen {
 interface Answering {
   status: number;
   body: string;
+  /** Its content-type; text/plain when unsaid. */
+  type?: string;
 }
 const asked: Seen[] = [];
 const claude: Seen[] = [];
@@ -60,8 +62,8 @@ async function standIn(
         headers: req.headers,
         body: Buffer.concat(parts).toString("utf8"),
       });
-      const { status, body } = answer(path);
-      res.writeHead(status, { "content-type": "text/plain" }).end(body);
+      const { status, body, type } = answer(path);
+      res.writeHead(status, { "content-type": type ?? "text/plain" }).end(body);
     });
   });
   servers = [...servers, server];
@@ -235,6 +237,7 @@ void describe("ContainerEgress", () => {
   void it("answers nothing else: CI's calls, the key's own question, the API, git", async () => {
     for (const [method, path] of [
       ["POST", "/api/runner/claude"],
+      ["POST", "/api/runner/claude/used"],
       ["POST", "/api/runner/ended"],
       ["POST", "/api/runner/report/../ended"],
       ["POST", "/api/runner/%65nded"],
@@ -291,6 +294,72 @@ void describe("ContainerEgress", () => {
     assert.ok(sent !== undefined);
     assert.equal(sent.headers.authorization, "Bearer " + token);
     assert.equal(sent.headers["x-api-key"], undefined);
+  });
+
+  void it("counts what a call used from Claude's own answer, streamed, and tells githost once it ends", async () => {
+    const event = (data: unknown): string =>
+      "data: " + JSON.stringify(data) + "\n\n";
+    const stream =
+      event({
+        type: "message_start",
+        message: {
+          model: "claude-opus-5-5",
+          usage: {
+            input_tokens: 9,
+            cache_read_input_tokens: 70,
+            output_tokens: 1,
+          },
+        },
+      }) +
+      event({ type: "message_delta", usage: { output_tokens: 33 } }) +
+      event({ type: "message_stop" });
+    says = { status: 200, body: stream, type: "text/event-stream" };
+    const r = await call("POST", "/claude/v1/messages", SENT);
+    assert.deepEqual(r, { status: 200, body: stream });
+    for (let i = 0; i < 100 && asked.length < 2; i++)
+      await new Promise((ok) => setTimeout(ok, 20));
+    assert.equal(asked.length, 2);
+    const told = asked[1];
+    assert.ok(told !== undefined);
+    assert.deepEqual(
+      [told.method, told.path],
+      ["POST", "/api/runner/claude/used"],
+    );
+    assert.deepEqual(await claimOn(told), CLAIM);
+    const body: unknown = JSON.parse(told.body);
+    assert.equal(Reflect.get(Object(body), "agent"), MINE.agentId);
+    assert.equal(typeof Reflect.get(Object(body), "call"), "string");
+    assert.deepEqual(Reflect.get(Object(body), "usage"), {
+      model: "claude-opus-5-5",
+      input: 9,
+      output: 33,
+      cacheCreation: 0,
+      cacheRead: 70,
+      cacheCreation1h: 0,
+    });
+  });
+
+  void it("tells githost nothing of a call that used nothing: counting tokens, or a refusal", async () => {
+    says = {
+      status: 200,
+      body: JSON.stringify({ input_tokens: 40 }),
+      type: "application/json",
+    };
+    await call("POST", "/claude/v1/messages/count_tokens", SENT);
+    says = {
+      status: 429,
+      body: JSON.stringify({
+        type: "error",
+        error: { type: "rate_limit_error" },
+      }),
+      type: "application/json",
+    };
+    await call("POST", "/claude/v1/messages", SENT);
+    await new Promise((ok) => setTimeout(ok, 200));
+    assert.deepEqual(
+      asked.map((a) => a.path),
+      ["/api/runner/claude", "/api/runner/claude"],
+    );
   });
 
   void it("keeps the key from every other Claude route", async () => {

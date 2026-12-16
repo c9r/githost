@@ -8232,12 +8232,26 @@ try {
       );
       const v = await audit(page, none.html);
       expect(v.length === 0, v.join("\n    "));
-      const sub = await give("sk-ant-oat01-" + randomBytes(8).toString("hex"));
+      // ada is this githost's administrator: she's told she may paste a subscription's token, and one
+      // is kept as hers (anyone else's is refused, in auth's own tests and claude-key.test.ts).
       expect(
-        sub.status === 422 &&
-          text(sub.html).includes("sign-in for a Claude subscription"),
-        `a subscription's sign-in: ${sub.status}`,
+        none.html.includes("claude setup-token"),
+        "an administrator isn't told a setup-token works",
       );
+      const token = "sk-ant-oat01-stand-in-" + randomBytes(8).toString("hex");
+      const sub = await give(token);
+      expect(
+        !JSON.stringify(sub).includes(token),
+        "the token came back in an answer",
+      );
+      const subShown = await me.get(page);
+      expect(
+        sub.status === 303 &&
+          subShown.html.includes("Claude subscription token") &&
+          !subShown.html.includes(token),
+        `an administrator's setup-token: ${sub.status}`,
+      );
+      await me.post(page, { action: "claude-remove" });
       const refused = await give(made + "-refused");
       expect(
         refused.status === 422 &&
@@ -9347,21 +9361,39 @@ try {
         (await b.get(`${tab}&start=1`)).html.includes("web box"),
         "the Start form doesn't offer the runner",
       );
+      // A refusal is said beside its field, with what was written kept.
       const bad = await b.post(tab, {
         action: "start",
-        runner: id,
+        where: id,
         goal: "not a goal",
-        message: "",
+        message: "Read the index first.",
+        amount: "20",
       });
       expect(
-        bad.status === 303 && (bad.location ?? "").includes("failed="),
+        bad.status === 422 &&
+          bad.html.includes("An issue is owner/repo#12") &&
+          bad.html.includes("Read the index first.") &&
+          bad.html.includes('value="not a goal"'),
         `a bad goal: ${bad.status} ${bad.location}`,
+      );
+      const noAmount = await b.post(tab, {
+        action: "start",
+        where: id,
+        goal: "",
+        message: "Read the index first.",
+        amount: "lots",
+      });
+      expect(
+        noAmount.status === 422 &&
+          noAmount.html.includes("a number of dollars above zero"),
+        `no amount: ${noAmount.status}`,
       );
       const started = await b.post(tab, {
         action: "start",
-        runner: id,
+        where: id,
         goal: "",
         message: "Read the index first.",
+        amount: "20",
       });
       const page = started.location?.split("?")[0] ?? "";
       expect(
@@ -9472,8 +9504,8 @@ try {
           agents.html.includes("ada/ada-runs?tab=sessions"),
         "the Agents list doesn't show ada-runs running",
       );
-      // Fund it: an agent with no budget gets one, its headroom the amount; the card and the
-      // Sessions tab say so, and the fund form is axe-clean.
+      // Fund it: the start gave it a budget of $20 (the form's spend), and funding adds to it; the
+      // card and the Sessions tab say so, and the fund form is axe-clean.
       const funded = await b.post(tab, { action: "fund", amount: "5" });
       expect(
         funded.status === 303 && (funded.location ?? "").includes("done="),
@@ -9481,8 +9513,8 @@ try {
       );
       r = await b.get(tab);
       expect(
-        r.html.includes("$0.00 spent of $5.00") &&
-          r.html.includes("$5.00 left") &&
+        r.html.includes("$0.00 spent of $25.00") &&
+          r.html.includes("$25.00 left") &&
           r.html.includes('id="ledger-h"'),
         "the funded budget doesn't show",
       );

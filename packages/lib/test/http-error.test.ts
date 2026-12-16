@@ -3,6 +3,7 @@
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  acceptedPermissions,
   fromHttpErrorResponse,
   HttpError,
   type PlanLimit,
@@ -89,5 +90,57 @@ void describe("HttpError across a Domain's edge", () => {
       ),
     );
     strictEqual(got.planLimit, undefined);
+  });
+
+  void it("carries what a refused route takes as GitHub's X-Accepted-GitHub-Permissions, at every hop", async () => {
+    const sent = toHttpErrorResponse(
+      new HttpError({
+        status: 403,
+        type: "forbidden",
+        message: "token lacks contents:write",
+        code: "token_limit",
+        accepted: "contents=write",
+      }),
+    );
+    strictEqual(
+      sent.headers.get("X-Accepted-GitHub-Permissions"),
+      "contents=write",
+    );
+    strictEqual((await fromHttpErrorResponse(sent)).accepted, "contents=write");
+    const forged = await fromHttpErrorResponse(
+      new Response(JSON.stringify({ message: "no" }), {
+        status: 403,
+        headers: { "X-Accepted-GitHub-Permissions": "contents=admin" },
+      }),
+    );
+    strictEqual(forged.accepted, undefined);
+  });
+
+  void it("writes the header as GitHub does: name=level by commas, alternatives by semicolons", () => {
+    deepStrictEqual(
+      [
+        acceptedPermissions([
+          [
+            ["pull_requests", "read"],
+            ["contents", "read"],
+          ],
+          [
+            ["issues", "read"],
+            ["contents", "read"],
+          ],
+        ]),
+        acceptedPermissions([[["administration", "write"]]]),
+        acceptedPermissions([]),
+        acceptedPermissions([[]]),
+        acceptedPermissions([[["Contents", "read"]]]),
+      ],
+      [
+        "pull_requests=read,contents=read; issues=read,contents=read",
+        "administration=write",
+        undefined,
+        undefined,
+        undefined,
+      ],
+    );
   });
 });

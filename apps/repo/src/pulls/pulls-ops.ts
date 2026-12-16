@@ -1475,7 +1475,7 @@ function submitReview(
       return pendingVal(access, acting, number, reviewId);
     }
     const state = stateOfVerdict(create.event);
-    if (state !== "COMMENTED" && isAuthor(acting, authorOf(issue, row)))
+    if (state !== "COMMENTED" && isAuthor(acting, authorOf(sql, issue, row)))
       invalid(OWN_VERDICT);
     // The gate weighs at most MAX_VERDICTS reviewers: a new one past them comments instead, as
     // main refused it, rather than leave the pull blocked (merge-gate's verdictsCut).
@@ -1599,11 +1599,28 @@ function addPendingComment(
   comment: Pulls.ReviewCommentCreate,
   now: number,
 ): void {
-  if ((comment.mentions ?? []).length > 0 || (comment.reach?.size ?? 0) > 0)
-    invalid(
-      "a pending review's mentions and reach are given when it's submitted",
-    );
-  IssuesOps.checkBody(comment.body);
+  addPendingComments(access, acting, number, [comment], undefined, now);
+}
+
+/**
+ * Draft comments added to the caller's pending review together: all of them, or none. With
+ * `reviewId`, only to that review: one submitted since, and another begun, is a 404.
+ */
+function addPendingComments(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting,
+  number: number,
+  comments: readonly Pulls.ReviewCommentCreate[],
+  reviewId: number | undefined,
+  now: number,
+): void {
+  for (const comment of comments) {
+    if ((comment.mentions ?? []).length > 0 || (comment.reach?.size ?? 0) > 0)
+      invalid(
+        "a pending review's mentions and reach are given when it's submitted",
+      );
+    IssuesOps.checkBody(comment.body);
+  }
   const { context } = access;
   context.storage.transactionSync(() => {
     const p =
@@ -1612,16 +1629,24 @@ function addPendingComment(
         number,
         acting.actor.accountId,
       ) ?? notFound("you have no pending review on this pull request");
-    if (
-      comment.inReplyTo === undefined &&
-      comment.commitOid !== undefined &&
-      comment.commitOid !== p.commitOid
-    )
-      invalid(
-        "a review's comments are on its own commit: leave commitOid out, or give the review's",
+    if (reviewId !== undefined && p.reviewId !== reviewId)
+      notFound(
+        "review " +
+          String(reviewId) +
+          " isn't your pending review on this pull request",
       );
+    for (const comment of comments)
+      if (
+        comment.inReplyTo === undefined &&
+        comment.commitOid !== undefined &&
+        comment.commitOid !== p.commitOid
+      )
+        invalid(
+          "a review's comments are on its own commit: leave commitOid out, or give the review's",
+        );
     if (
-      PullsSql.selectPendingCommentIds(context.sql, p.reviewId).length >=
+      PullsSql.selectPendingCommentIds(context.sql, p.reviewId).length +
+        comments.length >
       Pulls.MAX_REVIEW_COMMENTS
     )
       invalid(
@@ -1629,13 +1654,14 @@ function addPendingComment(
           String(Pulls.MAX_REVIEW_COMMENTS) +
           " comments",
       );
-    PullsSql.insertPendingComment(
-      context.sql,
-      p.reviewId,
-      comment,
-      p.commitOid,
-      now,
-    );
+    for (const comment of comments)
+      PullsSql.insertPendingComment(
+        context.sql,
+        p.reviewId,
+        comment,
+        p.commitOid,
+        now,
+      );
     PullsSql.updatePendingBody(context.sql, p.reviewId, p.body, now);
   });
 }
@@ -1715,7 +1741,7 @@ function submitPending(
     const comments = PullsSql.selectPendingComments(sql, p.reviewId);
     if (state !== "COMMENTED" && !mayJudge(acting, row.baseRef))
       forbidden(OUTSIDE_VERDICT);
-    if (state !== "COMMENTED" && isAuthor(acting, authorOf(issue, row)))
+    if (state !== "COMMENTED" && isAuthor(acting, authorOf(sql, issue, row)))
       invalid(OWN_VERDICT);
     // The gate weighs at most MAX_VERDICTS reviewers: a new one past them comments instead, as
     // main refused it, rather than leave the pull blocked (merge-gate's verdictsCut).
@@ -2681,7 +2707,7 @@ function pullAllowances(
     issue.state !== "open"
       ? refused("This pull request is closed.", null)
       : base.can.comment;
-  const author = authorOf(issue, row);
+  const author = authorOf(sql, issue, row);
   const own = authorish(acting, author);
   const write = IssuesOps.atLeast(acting, "write");
   return {
@@ -2866,6 +2892,7 @@ export {
   submitReview,
   pendingReview,
   addPendingComment,
+  addPendingComments,
   changePendingComment,
   submitPending,
   discardPending,

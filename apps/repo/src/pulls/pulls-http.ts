@@ -484,18 +484,25 @@ async function routePulls(
       );
     }
     case "POST /pulls/:number(\\d+)/reviews/pending/comments": {
-      const asked = PullsParse.parseLineComment(await readBody(request));
+      const asked = PullsParse.parsePendingComments(await readBody(request));
       const acting = await writer(access, "pulls:review");
       const review = PullsSql.selectPendingReview(
         sql,
         number(),
         acting.actor.accountId,
       );
-      const [comment = asked] =
+      const comments =
         review === undefined
-          ? []
-          : await withHunks(access, number(), [asked], review.commitOid);
-      PullsOps.addPendingComment(access, acting, number(), comment, now);
+          ? asked.comments
+          : await withHunks(access, number(), asked.comments, review.commitOid);
+      PullsOps.addPendingComments(
+        access,
+        acting,
+        number(),
+        comments,
+        asked.reviewId,
+        now,
+      );
       return json(
         PullsOps.pendingReview(access, acting, number()) ??
           notFound("no pending review"),

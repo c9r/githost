@@ -779,10 +779,18 @@ describe("the next use is refused once", () => {
 
   it("the repository is deleted; purged, its keys are gone", async () => {
     const { repoId, agent, key } = await ready();
+    const { name } = (
+      await ok(asPerson<{ repo: { name: string } }>(repoId, "GET", "/"))
+    ).repo;
     await ok(asPerson(repoId, "DELETE", "/"));
     await settleRepo(repoId);
     expect(await use(key, agent)).toMatchObject({ may: false });
-    await ok(asPerson(repoId, "POST", "/purge", {}));
+    // A purge naming another repository (a stale form) is refused, and purges nothing.
+    expect(
+      (await asPerson(repoId, "POST", "/purge", { name: `${name}-other` }))
+        .status,
+    ).toBe(409);
+    await ok(asPerson(repoId, "POST", "/purge", { name: name.toUpperCase() }));
     await settleRepo(repoId);
     await sendKeys(repoId);
     await settleRepo(repoId);
@@ -1764,6 +1772,160 @@ describe("what's refused", () => {
   });
 });
 
+describe("who used it and when", () => {
+  const usesOf = async (repoId: number, key: Keys.View, after?: string) =>
+    ok(
+      asPerson<Keys.UsedAnswer>(
+        repoId,
+        "GET",
+        "/keys/" +
+          String(key.number) +
+          "/uses" +
+          (after === undefined ? "" : "?after=" + after),
+      ),
+    );
+
+  it("each request asked, sent or refused, by who, where and which call, an hour a row; and when each agent last sent one", async () => {
+    const { repoId, agent, key } = await ready();
+    expect(await use(key, agent)).toMatchObject({ may: true });
+    // Somewhere it may not go: refused, and written down.
+    expect(await use(key, agent, { host: "evil.example.com" })).toMatchObject({
+      may: false,
+    });
+    // A call it isn't for, whose path carries another service's made-up token: the record keeps no path.
+    const ANOTHER = "made-up-bot-token-AAH9";
+    expect(
+      await use(key, agent, {
+        method: "POST",
+        path: "/bot123:" + ANOTHER + "/sendMessage",
+      }),
+    ).toMatchObject({ may: false });
+    // An agent nobody gave it to: its try is written down too.
+    const stranger = await makeAgent(repoId);
+    expect(await use(key, stranger)).toMatchObject({ may: false });
+    const { uses: all, after } = await usesOf(repoId, key);
+    expect(after).toBeNull();
+    expect(JSON.stringify(all)).not.toContain(ANOTHER);
+    const posted = all.find((u) => u.call === "POST");
+    expect(posted).toMatchObject({
+      refused: 1,
+      why: "SITE_TOKEN isn't for this call",
+    });
+    const uses = all.filter((u) => u !== posted);
+    const hour = uses[0]?.hour ?? 0;
+    expect(hour % 3_600_000).toBe(0);
+    expect(
+      uses.map(({ by, host, call, sent, refused }) => ({
+        by,
+        host,
+        call,
+        sent,
+        refused,
+      })),
+    ).toEqual([
+      {
+        by: { kind: "agent", id: stranger.id },
+        host: HOST,
+        call: "PUT",
+        sent: 0,
+        refused: 1,
+      },
+      {
+        by: { kind: "agent", id: agent.id },
+        host: "evil.example.com",
+        call: "PUT",
+        sent: 0,
+        refused: 1,
+      },
+      // ready()'s use and this one, under the place's name for the call.
+      {
+        by: { kind: "agent", id: agent.id },
+        host: HOST,
+        call: "deploy",
+        sent: 2,
+        refused: 0,
+      },
+    ]);
+    expect(uses[1]?.why).toBe("SITE_TOKEN goes only to " + HOST);
+    expect(uses[2]?.why).toBeNull();
+    const sentAt = uses[2]?.lastSentAt;
+    expect(sentAt).toEqual(uses[2]?.lastAt);
+    // The key's page and the list say when it was last sent with, and by each agent.
+    const view = await ok(
+      asPerson<Keys.View>(repoId, "GET", "/keys/" + String(key.number)),
+    );
+    expect(view.lastUsedAt).toBe(sentAt);
+    expect(view.users.find((u) => u.agentId === agent.id)?.lastUsedAt).toBe(
+      sentAt,
+    );
+    const listed = await ok(asPerson<Keys.Answer>(repoId, "GET", "/keys"));
+    expect(listed.keys[0]?.lastUsedAt).toBe(sentAt);
+    // Never the key, nor its box.
+    expect(JSON.stringify(uses)).not.toContain(VALUE);
+  });
+
+  it("reads a page at a time, latest first, none twice; by name too; and goes with the key", async () => {
+    const { repoId, agent, key } = await ready();
+    // 128 hosts of their own, 32 to a question, each a row.
+    for (let q = 0; q < 4; q++)
+      await ok(
+        ask(
+          repoId,
+          agent,
+          Array.from({ length: 32 }, (_, i) =>
+            useOf(key, { host: "h" + String(q * 32 + i) + ".example.com" }),
+          ),
+        ),
+      );
+    const first = await usesOf(repoId, key);
+    expect(first.uses).toHaveLength(100);
+    if (first.after === null) throw new Error("no next page");
+    const second = await usesOf(repoId, key, first.after);
+    expect(second.after).toBeNull();
+    const calls = [...first.uses, ...second.uses].map((u) => u.host);
+    // ready()'s, and the 128.
+    expect(new Set(calls).size).toBe(129);
+    expect(calls).toHaveLength(129);
+    expect(
+      (
+        await asPerson(
+          repoId,
+          "GET",
+          "/keys/" + String(key.number) + "/uses?after=nonsense",
+        )
+      ).status,
+    ).toBe(422);
+    const byName = await ok(
+      asPerson<Keys.UsedAnswer>(repoId, "GET", "/keys/named/SITE_TOKEN/uses"),
+    );
+    expect(byName.uses).toEqual(first.uses);
+    // Nobody without secrets:write reads it.
+    expect(
+      (
+        await asPerson(
+          repoId,
+          "GET",
+          "/keys/" + String(key.number) + "/uses",
+          undefined,
+          person(WRITER),
+        )
+      ).status,
+    ).toBe(404);
+    await ok(asPerson(repoId, "DELETE", "/keys/" + String(key.number)));
+    expect(
+      (await asPerson(repoId, "GET", "/keys/" + String(key.number) + "/uses"))
+        .status,
+    ).toBe(404);
+    expect(
+      await runInDurableObject(
+        keysOf(repoId) as DurableObjectStub<KeysDomain>,
+        (_: KeysDomain, state: DurableObjectState) =>
+          state.storage.sql.exec("SELECT 1 FROM keys_used").toArray().length,
+      ),
+    ).toBe(0);
+  });
+});
+
 describe("a CI job", () => {
   /** Repo's ci/pump, as it starts or ends a job. */
   const pump = async (
@@ -1801,6 +1963,31 @@ describe("a CI job", () => {
       )
     ).answers.map((a) => a.may);
   const HOUR = 3_600_000;
+
+  it("is in the record of use by its job's id", async () => {
+    const repoId = await makeRepo();
+    const key = await save(repoId);
+    await ok(
+      pump(repoId, "PUT", 41, {
+        names: ["SITE_TOKEN"],
+        secrets: [],
+        endsAt: Date.now() + HOUR,
+      }),
+    );
+    expect(await jobAsks(repoId, 41, [useOf(key)])).toEqual([true]);
+    expect(await jobAsks(repoId, 42, [useOf(key)])).toEqual([false]);
+    const { uses } = await ok(
+      asPerson<Keys.UsedAnswer>(
+        repoId,
+        "GET",
+        "/keys/" + String(key.number) + "/uses",
+      ),
+    );
+    expect(uses.map((u) => [u.by, u.sent, u.refused])).toEqual([
+      [{ kind: "job", id: 42 }, 0, 1],
+      [{ kind: "job", id: 41 }, 1, 0],
+    ]);
+  });
 
   it("uses only what its workflow names, a workflow secret winning, until it ends", async () => {
     const repoId = await makeRepo();
