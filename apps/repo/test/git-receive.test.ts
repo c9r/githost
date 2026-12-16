@@ -1621,6 +1621,30 @@ describe("RepoService POST /git/receive", () => {
     });
   });
 
+  it("tells the pusher how many Agent-Session trailers linked nothing, and says nothing when all did", async () => {
+    const r = await repository("private");
+    const said = async (
+      ignored: number | undefined,
+      old: string,
+      oid: string,
+    ) => {
+      const { engine } = fakeEngine((h) =>
+        stored(h, { commits: [oid], sessions_ignored: ignored }),
+      );
+      const got = await push(
+        await pushClaim(OWNER),
+        r.name,
+        [{ ref: "refs/heads/topic", old, new: oid }],
+        engine,
+      );
+      return JSON.stringify(got);
+    };
+    expect(await said(2, ZERO_OID, A)).toContain(
+      "provenance: sessions_ignored=2 (Agent-Session trailers that aren't valid session URLs)",
+    );
+    expect(await said(undefined, A, B)).not.toContain("sessions_ignored");
+  });
+
   it("marks a pack that holds a refused ref's commits, so no fetch streams it, until a ref reaches them", async () => {
     const r = await repository("private", [["refs/heads/main", A]]);
     const { engine } = fakeEngine((h) => stored(h));

@@ -20,9 +20,10 @@ Use the search box on a repository's pages, and choose **Code**, **Commits**, **
 - **Code** searches the default branch. Narrow it with `path:src/`, `language:`, `extension:`,
   `"exact phrases"`, `/regular expressions/`, `NOT` and `OR`.
 - **Commits** search messages, with `author:`, `author-email:`, `merge:false` and dates.
-- **Issues** and **pull requests** take `is:open`, `label:`, `no:assignee`, `author:`,
-  `assignee:`, `mentions:`, `review-requested:`, `involves:` and `in:comments`, with a login or
-  `@me`.
+- **Issues** and **pull requests** search titles, descriptions and comments. Narrow them with
+  `is:open`, `is:merged`, `label:`, `no:assignee`, dates such as `created:>2026-01-01`, and
+  `author:`, `assignee:`, `commenter:`, `mentions:`, `review-requested:` or `involves:` with a
+  login or `@me`.
 
 Code and commit searches take up to four more repositories you can read, each named with
 `repo:owner/name`, and `fork:only` keeps the forks among them. `org:` and `user:` aren't searched
@@ -40,7 +41,8 @@ repository to name.
 ## From the API
 
 Code, commit, and issue search name the repositories they look in: `repo:owner/name`, up to five
-per query. Without one, the answer is 422, and its message says what to add.
+per query. Code and commit search need one, and the 422 without it says what to add. Issue search
+reads at most two repositories a query, and without `repo:` covers every repository you can read.
 
 ```sh
 curl -s -G -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github.text-match+json" \
@@ -55,6 +57,10 @@ curl -s -G -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github.
 | Issues and pull requests | `GET /api/v3/search/issues?q=is:pr is:open repo:acme/notes` |
 | Your own work, anywhere | `GET /api/v3/search/issues?q=involves:@me is:open` |
 | Repositories | `GET /api/v3/search/repositories?q=parser in:name` |
+
+Issue and repository search answer 422 for a qualifier they can't apply, such as `milestone:`, and
+name it, so a result is never wider than what you asked for. To search for words with a colon in
+them, put them in quotes.
 
 Issues and pull requests are searchable as soon as they're written. To know whether a push is
 searchable yet, compare `GET /api/v3/search/index/<owner>/<repo>`'s `indexed` with the commit you

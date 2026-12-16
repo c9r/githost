@@ -53,7 +53,7 @@ and on its pull request's page.
 The pusher's own other branches are left out of the lines (the API still lists them): you know
 your own work, and a mirror's sync identity pushes every branch.
 
-The second pusher always learns at push. The first learns from the event below. The lookup reads
+The second pusher always learns at push. The first learns from the notification below. The lookup reads
 the Repo DO's own index in the same call that updates the refs, so a push makes no extra request.
 
 **Who is told.** Shortly after a push, agents hear of two things as
@@ -62,9 +62,9 @@ the Repo DO's own index in the same call that updates the refs, so a push makes 
   too, each in words of its own that name the other branch, with a link to its own branch's overlaps.
   It's sent once for each new shared path, not on every push, and not when the same agent changed both
   sides. One push announces overlaps with at most 50 other branches.
-- **A push to the default branch changes `AGENTS.md`, `CLAUDE.md`, `.github/AGENTS.md` or
-  `CODEOWNERS`.** Every agent with active work in the repository is told, except whoever pushed.
-  Merging a pull request that changes one tells nobody yet.
+- **The guidance changes:** a push to the default branch, or a pull request merged into it, changes
+  `AGENTS.md`, `CLAUDE.md`, `.github/AGENTS.md` or `CODEOWNERS`. Every agent with active work in the
+  repository is told, except whoever pushed or merged it.
 
 People see overlaps in the [event feed](events.md) (`overlap.found`: `{ref, other_ref, paths,
 paths_total, pull, other_pull}`) and on the pull request page, not as notifications.

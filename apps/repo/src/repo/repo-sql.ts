@@ -100,6 +100,7 @@ function repoExists(sql: SqlStorage): boolean {
 type RepoInsert = Repo.Def & {
   readonly defaultBranch?: string | undefined;
   readonly description?: string | null | undefined;
+  readonly homepage?: string | null | undefined;
   readonly parentId?: number | null | undefined;
   readonly settings?: Partial<Repo.Settings> | undefined;
 };
@@ -108,12 +109,13 @@ function insertRepo(sql: SqlStorage, r: RepoInsert, now: number): Repo.Val {
   sql.exec(
     "INSERT INTO repo (repo_id, owner_id, tenant_id, name, description, homepage, visibility, " +
       "default_branch, state, generation, parent_id, settings, version, created_at, updated_at) " +
-      "VALUES (?, ?, ?, ?, ?, NULL, ?, ?, 'live', 0, ?, ?, 1, ?, ?)",
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'live', 0, ?, ?, 1, ?, ?)",
     r.repoId,
     r.ownerId,
     r.tenantId,
     r.name,
     r.description ?? null,
+    r.homepage ?? null,
     r.visibility,
     r.defaultBranch ?? "main",
     r.parentId ?? null,
