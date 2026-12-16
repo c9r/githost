@@ -4,7 +4,7 @@ date: "2026-12-13"
 order: 1
 docs:
   label: "Hooks"
-  href: "/docs/using/hooks"
+  href: "/docs/using/mods"
 ---
 
 A repository's `.githost/register.ts` registers TypeScript hooks that run on githost's servers

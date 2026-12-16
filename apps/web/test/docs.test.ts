@@ -330,9 +330,10 @@ void test("every /api route the docs name is one api serves", () => {
 
 // A page's file name goes to the page: the footer names it, and people coming from GitHub write it.
 void test("a docs page's file name goes to its page", () => {
-  assert.equal(movedTo("/docs/using/hooks.md"), "/docs/using/hooks");
+  assert.equal(movedTo("/docs/using/mods.md"), "/docs/using/mods");
+  assert.equal(movedTo("/docs/using/hooks.md"), "/docs/using/mods");
   assert.equal(movedTo("/docs/index.md"), "/docs");
   assert.equal(movedTo("/docs/selfhost/index.md"), "/docs/selfhost");
   assert.equal(movedTo("/docs/using/mcp.md"), "/docs/api/mcp");
-  assert.equal(movedTo("/docs/using/hooks"), undefined);
+  assert.equal(movedTo("/docs/using/agents"), undefined);
 });
