@@ -83,7 +83,7 @@ The restored repository has everything the export had, with these differences:
 - **Webhooks don't come back**, so a trial restore never calls production endpoints. Add them again in the repository's settings, with their secrets.
 - **CI secrets** must be entered again.
 - **Fork links aren't kept.** A restored fork is a repository of its own, with all its git data.
-- **CI runs that were in flight end cancelled.** A restore never starts a CI run: a run can deploy or publish, and a backup restored days later, or beside the original, mustn't do that on its own. So any run or job that was queued or in progress at the export comes back completed, with conclusion `cancelled` and a note saying a restore cancelled it, and any concurrency group it held is free again. Re-run it to run it again. A required check it was running shows as cancelled until then.
+- **CI runs that were in flight end cancelled.** A restore never starts a CI run: a run can deploy or publish, and a backup restored days later, or beside the original, mustn't do that on its own. So any run or job that was queued or in progress at the export comes back completed, with conclusion `cancelled`, and any concurrency group it held is free again. Re-run it to run it again. A required check it was running shows as cancelled until then.
 - **Merge queues don't come back.** Their pull requests stay open and are out of the queue: add them again.
 - **Automatic merges don't come back.** A pull request that was set to merge when ready waits for someone to ask again.
 - **Release assets that were still uploading** at the export don't come back. Upload them again.
@@ -107,7 +107,7 @@ GITHOST_URL=https://new.example.com GITHOST_TOKEN=<admin token> pnpm backup rest
 
 This puts a whole backup onto an instance, usually a new one. First the accounts: users, then organizations, then agents (whose owners must exist by then), then members, teams, sign-in identities and revocations, then the sign-in settings and invites. Restoring sets the target's instance name and join policy to the backup's. They're made through the same calls an administrator would use, so events, the cross-repository lists and owners' agent lists all follow. Then each repository, under its own name. Then, for each repository, the agents that were shut out of it, and its collaborators and team grants again, by login and slug. An account whose login is already taken on the target is left as it is, and so is any repository that isn't empty.
 
-Nobody has a working credential after a restore, and some of what agents need isn't backed up yet. **Agents' budgets and spending, their sessions, goals and transcripts, runners, and inboxes don't come back.** So after a restore no agent runs until its owner gives it a new token and a budget.
+Nobody has a working credential after a restore, and some of what agents need isn't backed up yet. **Agents' budgets and spending, their sessions, goals and transcripts, runners, and inboxes don't come back.** So after a restore no agent runs until its owner gives it a new token. Give it a budget again too: an agent without one has no limit on what it spends.
 
 Account by account:
 
