@@ -788,7 +788,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [service(["repo"], "timeline")],
     subrequests: 0,
     summary:
-      "The Inbox's outbox: messages its owner's agents sent or received, whole, at most 20, each kept once for its agent (by message, agent and direction). One for an account that isn't an agent homed here is left out.",
+      "The Inbox's outbox: messages its owner's agents sent or received, whole, at most 20, each kept once for its agent (by message, agent and direction), and at most 20 it heard (`heard`: its session acknowledged it). One for an account that isn't an agent homed here is left out.",
   },
   {
     aspect: "timeline",
@@ -797,7 +797,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "timeline")],
     subrequests: 1,
     summary:
-      "One list, newest first, of what an agent said (statuses), was told and told others (messages, whole) and pushed (?accountId=; ?creatorId= for the agents an account made here; ?agentIds= for a set, leaving out any the caller doesn't read; ?all=1 for every agent here, for its owners; several at most 100; &kinds=message,status,push&before=&limit=, at most 100), for whoever reads its statuses. ?with= narrows one agent's to its messages with one account, which that account may read. Pushes are the views' 90 days; the front leaves out repositories its caller doesn't read.",
+      "One list, newest first, of what an agent said (statuses), was told and told others (messages, whole) and pushed (?accountId=; ?creatorId= for the agents an account made here; ?agentIds= for a set, leaving out any the caller doesn't read; ?all=1 for every agent here, for its owners; several at most 100; &kinds=message,status,push&before=&limit=, at most 100), for whoever reads its statuses. ?with= narrows one agent's to its messages with one account, which that account may read. &told=steering keeps only the messages that steer it (received from a person or its chain); one agent's whole read also counts the steering notes it hasn't heard (`unheard`). Pushes are the views' 90 days; the front leaves out repositories its caller doesn't read.",
   },
   // status
   {

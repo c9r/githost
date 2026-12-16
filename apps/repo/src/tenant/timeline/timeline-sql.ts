@@ -1,9 +1,11 @@
 // The timeline aspect's table (migrations/timeline): the messages its agents sent and received. A
-// row is added once (by message, agent and direction) and never changes.
+// row is added once (by message, agent and direction); only when the agent heard one it received is
+// set after, once.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../../migrations/timeline/0001-messages.sql";
 import migration0002 from "../../../migrations/timeline/0002-sessions.sql";
+import migration0003 from "../../../migrations/timeline/0003-steering.sql";
 import type * as Ingest from "../ingest/ingest.ts";
 import type * as Status from "../status/status.ts";
 import type * as Timeline from "./timeline.ts";
@@ -11,6 +13,7 @@ import type * as Timeline from "./timeline.ts";
 const timelineMigrations: readonly Migration[] = [
   { aspect: "timeline", version: 1, name: "messages", sql: migration0001 },
   { aspect: "timeline", version: 2, name: "sessions", sql: migration0002 },
+  { aspect: "timeline", version: 3, name: "steering", sql: migration0003 },
 ];
 
 type MessageRow = {
@@ -24,11 +27,15 @@ type MessageRow = {
   readonly toKind: Timeline.AccountKind;
   readonly text: string;
   readonly session: string | null;
+  readonly steering: number;
+  readonly heardAt: number | null;
+  readonly heardIn: string | null;
 };
 
 const COLUMNS =
   "seq, at, account_id AS accountId, direction, from_id AS fromId, from_kind AS fromKind, " +
-  "to_id AS toId, to_kind AS toKind, text, session";
+  "to_id AS toId, to_kind AS toKind, text, session, steering, heard_at AS heardAt, " +
+  "heard_in AS heardIn";
 
 /** One message for one agent; nothing when it's already there. True when it was new. */
 function insertMessage(sql: SqlStorage, m: Timeline.Recorded): boolean {
@@ -36,7 +43,8 @@ function insertMessage(sql: SqlStorage, m: Timeline.Recorded): boolean {
     sql
       .exec(
         "INSERT INTO timeline_message (message_id, account_id, direction, other_id, at, from_id, " +
-          "from_kind, to_id, to_kind, text, session) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+          "from_kind, to_id, to_kind, text, session, steering) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
           "ON CONFLICT (message_id, account_id, direction) DO NOTHING RETURNING seq",
         m.id,
         m.accountId,
@@ -49,19 +57,46 @@ function insertMessage(sql: SqlStorage, m: Timeline.Recorded): boolean {
         m.toKind,
         m.text,
         m.session,
+        m.direction === "received" && m.steering ? 1 : 0,
       )
       .toArray().length > 0
   );
 }
 
+/** The agent heard a message it received: the first time only. */
+function hear(sql: SqlStorage, h: Timeline.Heard): void {
+  sql.exec(
+    "UPDATE timeline_message SET heard_at = ?, heard_in = ? WHERE message_id = ? " +
+      "AND account_id = ? AND direction = 'received' AND heard_at IS NULL",
+    h.at,
+    h.session,
+    h.id,
+    h.accountId,
+  );
+}
+
+/** How many steering notes `accountId` hasn't heard: the partial index timeline_message_unheard. */
+function countUnheard(sql: SqlStorage, accountId: number): number {
+  return (
+    sql
+      .exec<{ readonly n: number }>(
+        "SELECT count(*) AS n FROM timeline_message INDEXED BY timeline_message_unheard " +
+          "WHERE account_id = ? AND direction = 'received' AND steering = 1 AND heard_at IS NULL",
+        accountId,
+      )
+      .toArray()[0]?.n ?? 0
+  );
+}
+
 /**
- * The messages of `accountIds` (the caller bounds them), or of one with `other` alone, older than
- * `before` by (at, seq), newest first.
+ * The messages of `accountIds` (the caller bounds them), or of one with `other` alone, or only the
+ * steering notes they received, older than `before` by (at, seq), newest first.
  */
 function selectMessages(
   sql: SqlStorage,
   accountIds: readonly number[],
   other: number | null,
+  steering: boolean,
   before: readonly [number, number],
   limit: number,
 ): MessageRow[] {
@@ -71,6 +106,7 @@ function selectMessages(
         COLUMNS +
         " FROM timeline_message WHERE account_id IN (SELECT value FROM json_each(?))" +
         (other === null ? "" : " AND other_id = ?") +
+        (steering ? " AND direction = 'received' AND steering = 1" : "") +
         " AND (at, seq) < (?, ?) ORDER BY at DESC, seq DESC LIMIT ?",
       JSON.stringify(accountIds),
       ...(other === null ? [] : [other]),
@@ -201,6 +237,8 @@ function spokeWith(sql: SqlStorage, accountId: number, other: number): boolean {
 
 export type { ActRow, MessageRow, SessionRow };
 export {
+  countUnheard,
+  hear,
   insertMessage,
   insertSession,
   selectAgentNow,

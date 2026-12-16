@@ -2,6 +2,9 @@
 // either end, at that agent's home Tenant (tenant/timeline/). keep() writes the copies to the outbox
 // in the message's own transaction; timeline/send carries them, one home a turn.
 //
+// When the agent's session acknowledges a delivery that carried a message, hear() tells its home the
+// same way, so its stream says when, and in which session, it heard each note.
+//
 // Bounds: one message makes at most two rows (the sender's home, if it's an agent, and this
 // account's, if it's an agent); a `send` to five recipients is five messages, each in its own
 // recipient's Inbox, so this Inbox writes at most two rows for any one request. timeline/send makes
@@ -60,6 +63,8 @@ interface Kept {
   readonly to: { readonly id: number; readonly home: number };
   readonly text: string;
   readonly session: string | null;
+  /** Whether it steers its recipient: from a person, or an agent above it in its chain. */
+  readonly steering: boolean;
 }
 
 /**
@@ -84,23 +89,50 @@ function keep(context: Ctx.Context, k: Kept): void {
   let kept = false;
   if (k.from.kind === "agent") {
     TimelineSql.insertOut(sql, k.from.home, {
-      ...base,
-      accountId: k.from.id,
-      direction: "sent",
+      kind: "message",
+      recorded: {
+        ...base,
+        accountId: k.from.id,
+        direction: "sent",
+        steering: false,
+      },
     });
     kept = true;
   }
   // A retired agent's Inbox keeps nothing (deliverIn): the heir's own Inbox keeps what it's passed.
   if (toAgent && context.entity.retiredAt === null) {
     TimelineSql.insertOut(sql, k.to.home, {
-      ...base,
-      accountId: k.to.id,
-      direction: "received",
+      kind: "message",
+      recorded: {
+        ...base,
+        accountId: k.to.id,
+        direction: "received",
+        steering: k.steering,
+      },
     });
     kept = true;
   }
   if (kept)
     armMark(sql, TimelineSql.SEND_MARK, k.at, KEPT_BIT, sendMessage(KEPT_BIT));
+}
+
+/**
+ * The agent heard message `id` (its delivery was acknowledged): told to its home, after the
+ * message's own copy, in the same outbox. Call inside the ack's transaction.
+ */
+function hear(
+  context: Ctx.Context,
+  home: number,
+  heard: Timeline.Heard,
+): void {
+  TimelineSql.insertOut(context.sql, home, { kind: "heard", heard });
+  armMark(
+    context.sql,
+    TimelineSql.SEND_MARK,
+    heard.at,
+    KEPT_BIT,
+    sendMessage(KEPT_BIT),
+  );
 }
 
 /** timeline/send: the oldest waiting home's copies, one call; the rest wait for the successor. */
@@ -119,12 +151,18 @@ async function send(
   if (batch === null) return;
   let next = now;
   const messages = batch.rows.flatMap((r) =>
-    r.recorded === undefined ? [] : [r.recorded],
+    r.out?.kind === "message" ? [r.out.recorded] : [],
+  );
+  const heard = batch.rows.flatMap((r) =>
+    r.out?.kind === "heard" ? [r.out.heard] : [],
   );
   try {
     // Rows that don't fit go unsent; when none fits, there's nothing to ask the home.
-    if (messages.length > 0)
-      await context.ports.tenant.recordMessages(batch.homeId, { messages });
+    if (messages.length > 0 || heard.length > 0)
+      await context.ports.tenant.recordMessages(batch.homeId, {
+        messages,
+        heard,
+      });
     storage.transactionSync(() =>
       TimelineSql.deleteOut(
         sql,
@@ -159,4 +197,4 @@ async function send(
 }
 
 export type { Kept, SendMessage };
-export { keep, send, sendPolicy };
+export { hear, keep, send, sendPolicy };

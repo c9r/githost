@@ -54,6 +54,7 @@ import { isAgentId } from "@githost/directory/read";
 import type { Role } from "../../repo/actions.ts";
 import * as Reach from "../../tenant/reach/reach.ts";
 import * as ChainSql from "../chain/chain-sql.ts";
+import * as TimelineOps from "../timeline/timeline-ops.ts";
 import * as WakeOps from "../wake/wake-ops.ts";
 import * as SlotsSql from "./slots-sql.ts";
 import type { Held } from "./slots-sql.ts";
@@ -1256,6 +1257,9 @@ function lease(
   });
 }
 
+/** A message's slot key, before its id: subjectKey's for a Message subject with no repository. */
+const MESSAGE_KEY = "0|Message|";
+
 /** `POST /deliveries/take`: what's ready now within the token's scope, leased; no wait. */
 function take(
   context: Ctx.Context,
@@ -1319,11 +1323,15 @@ function ack(
   deliveryId: string,
   t: number,
   scope: Inbox.Scope | null,
+  /** The session whose credential acknowledged it; null when it wasn't a session's. */
+  session: string | null,
 ): void {
   const sql = context.sql;
   context.storage.transactionSync(() => {
     const rows = SlotsSql.ack(sql, deliveryId, scope);
     const agent = isAgentId(context.entity.accountId);
+    // Its home, where its stream says when it heard each message.
+    const home = agent ? ChainSql.select(sql)?.owner : undefined;
     let taken = 0;
     let again = false;
     for (const r of rows) {
@@ -1346,6 +1354,18 @@ function ack(
         SlotsSql.heard(sql, r.key);
         ThreadsSql.readKeys(sql, [r.key], t);
       }
+      if (
+        home !== undefined &&
+        r.reason === "message" &&
+        r.key.startsWith(MESSAGE_KEY) &&
+        context.entity.retiredAt === null
+      )
+        TimelineOps.hear(context, home, {
+          id: r.key.slice(MESSAGE_KEY.length),
+          accountId: context.entity.accountId,
+          at: t,
+          session,
+        });
     }
     if (again)
       armMark(
@@ -1382,7 +1402,7 @@ function messageState(
 ): Inbox.MessageState | undefined {
   const askerId = asker.id;
   // A message's slot and thread are keyed as subjectKey keys a Message subject with no repository.
-  const key = "0|Message|" + messageId;
+  const key = MESSAGE_KEY + messageId;
   const slot = SlotsSql.select(context.sql, key);
   if (slot === undefined || slot.reason !== "message") return undefined;
   const sender = stored(slot.actor, actorOf);
