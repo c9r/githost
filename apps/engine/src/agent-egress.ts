@@ -301,6 +301,9 @@ async function disk(
           message: `Not kept: R2 didn't take it as the bytes hashed (${e instanceof Error ? e.message : String(e)})`,
         });
       }
+      // R2 answers null when onlyIf fails; workers-types' overload for options without a literal
+      // `onlyIf` says it never does, so the narrowing below is the types' mistake, not dead code.
+      // oxlint-disable-next-line typescript/no-unnecessary-condition
       if (put === null)
         throw new HttpError({
           status: 412,
