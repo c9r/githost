@@ -78,5 +78,18 @@ Where githost differs:
 - A fine-grained token can't change a project over REST yet, as for every account- or
   organization-level write.
 
-Each item keeps a copy of its issue's title, body, state, labels, assignees, milestone and type, as
-they were when it was added, so a project is read in one call however many repositories it draws from.
+## Items follow their issues
+
+Each item keeps a copy of its issue's title, body, state, labels, assignees, milestone, type and
+sub-issue summary, so a project is read in one call however many repositories it draws from.
+
+- When an issue or pull request changes, its repository tells each project it's an item of, through
+  the repository's own queue. A project's copy is normally current within a second of the change.
+  While a project can't be reached, the repository retries for about two minutes.
+- What changes elsewhere, and not on the issue, reaches an item at the issue's next change: a label's
+  color, a milestone's title, a person's login.
+- GitHub's two default workflows run on those changes ("When your project initializes, two workflows
+  are enabled by default"): an issue closed, or a pull request merged, sets the item's Status to Done,
+  when the Status field has a Done option. It only runs when the item moves from open, so a Status
+  someone set on a closed item stays. A new item has no Status, as on GitHub. The other workflows,
+  and turning these off, aren't served yet.
