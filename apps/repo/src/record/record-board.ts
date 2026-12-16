@@ -70,7 +70,7 @@ const BOARD_RANGE =
 /** The board's cards with their state, rank and due read from front matter by the schema's keys. */
 const BOARD_WITH =
   "WITH b AS (" +
-  "SELECT f.path, f.project, n.number, f.title, f.front, f.changed_at, f.branch, f.diverged, " +
+  "SELECT f.path, f.project, n.number, f.title, f.front, f.changed_at, f.added_at, f.branch, f.diverged, " +
   "CAST(COALESCE(json_extract(f.front, ? || '[0]'), json_extract(f.front, ?)) AS TEXT) AS raw, " +
   "CAST(COALESCE(json_extract(f.front, ? || '[0]'), json_extract(f.front, ?)) AS TEXT) AS rnk, " +
   "CAST(COALESCE(json_extract(f.front, ? || '[0]'), json_extract(f.front, ?)) AS TEXT) AS due " +
@@ -94,13 +94,17 @@ const BOARD_OUTSIDE =
   " SELECT raw AS value, COUNT(*) AS count FROM c WHERE col IS NULL AND raw IS NOT NULL AND raw <> '' " +
   "GROUP BY raw ORDER BY count DESC, raw LIMIT ?";
 
-/** The first cards of each column, by rank as a number, then path. */
+/**
+ * The first cards of each column: those with a rank by it as a number, then path; then the rest,
+ * newest added first, so a card someone just made is near the top, never past the page.
+ */
 const BOARD_CARDS =
   BOARD_WITH +
   ", p AS (" +
   "SELECT *, COALESCE(col, CASE WHEN raw IN (SELECT value FROM json_each(?)) THEN raw END) AS place FROM c" +
   "), n AS (" +
-  "SELECT *, ROW_NUMBER() OVER (PARTITION BY place ORDER BY num IS NULL, num, path) AS rn, " +
+  "SELECT *, ROW_NUMBER() OVER (PARTITION BY place ORDER BY num IS NULL, num, " +
+  "CASE WHEN num IS NULL THEN added_at END DESC, path) AS rn, " +
   "COUNT(*) OVER (PARTITION BY place) AS total FROM p" +
   ") SELECT path, project, number, title, front, changed_at, branch, diverged, raw, place, rnk, due, total " +
   "FROM n WHERE rn <= ? ORDER BY rn";
@@ -160,7 +164,7 @@ function boardSums(n: number): string {
 
 /** Every issue file the board reads (a view's query filters them here, not in SQL). */
 const BOARD_ALL =
-  "SELECT f.path, f.project, n.number, f.title, f.front, f.changed_at, f.branch, f.diverged, " +
+  "SELECT f.path, f.project, n.number, f.title, f.front, f.changed_at, f.added_at, f.branch, f.diverged, " +
   "f.parent, f.parent_written FROM (SELECT * " +
   BOARD_RANGE +
   " ORDER BY path LIMIT ?) f " +
@@ -811,6 +815,7 @@ function gatherQueried(
       title: string;
       front: string;
       changed_at: number | null;
+      added_at: number | null;
       branch: string | null;
       diverged: number;
     }>(BOARD_ALL, ...range)
@@ -876,12 +881,12 @@ function gatherQueried(
   const rows: CardRow[] = [];
   const sums = new Map<string | null, Record<string, number>>();
   for (const [place, list] of places) {
+    // As BOARD_CARDS orders them: ranked by number, then the rest newest added first.
     list.sort((a, b) =>
       a.num === null
         ? b.num === null
-          ? a.r.path < b.r.path
-            ? -1
-            : 1
+          ? (b.r.added_at ?? -Infinity) - (a.r.added_at ?? -Infinity) ||
+            (a.r.path < b.r.path ? -1 : 1)
           : 1
         : b.num === null
           ? -1

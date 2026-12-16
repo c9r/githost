@@ -1591,7 +1591,7 @@ function applyIssues(
   // A rebuild the engine cut short leaves files out that still exist: their history stays.
   if (RecordSql.metaGet(sql, "issues_build_truncated") === undefined)
     RecordSql.pruneHistory(sql);
-  RecordSql.clearNoted(sql, "all");
+  // swapNext settled the noted files the rebuild read; those githost wrote since stay noted.
   // Nothing was compared, so what the pushes since the last index did to issues raised no event.
   const from = RecordSql.metaGet(sql, "issues_from");
   if (from !== undefined && from !== i.built_from)
