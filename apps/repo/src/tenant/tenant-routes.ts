@@ -172,6 +172,15 @@ const TENANT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "reach",
+    method: "GET",
+    path: "/reach/key-saver",
+    accepts: [service(["repo"], "authorize")],
+    subrequests: 0,
+    summary:
+      "At an agent's home, for a change to a key it saved: ?accountId=&above= to Reach.KeySaverAnswer, whether `above` is in its chain as kept here, or a person who owns this home. No for an account that isn't an agent homed here.",
+  },
+  {
+    aspect: "reach",
     method: "PUT",
     path: "/reach/agent-keys/:accountId",
     accepts: [service(["repo"], "authorize")],

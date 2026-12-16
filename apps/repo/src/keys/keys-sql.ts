@@ -13,6 +13,7 @@ import migration0007 from "../../migrations/keys/0007-asks.sql";
 import migration0008 from "../../migrations/keys/0008-sent-despite.sql";
 import migration0009 from "../../migrations/keys/0009-workflows.sql";
 import migration0010 from "../../migrations/keys/0010-mirror.sql";
+import migration0011 from "../../migrations/keys/0011-agent-saver.sql";
 import type * as Keys from "./keys.ts";
 
 /** Append only. */
@@ -32,6 +33,12 @@ const migrations: readonly Migration[] = [
   },
   { aspect: "keys", version: 9, name: "workflows", sql: migration0009 },
   { aspect: "keys", version: 10, name: "mirror", sql: migration0010 },
+  {
+    aspect: "keys",
+    version: 11,
+    name: "agent-saver",
+    sql: migration0011,
+  },
 ];
 
 type KeyRow = {
@@ -44,6 +51,7 @@ type KeyRow = {
   readonly version: number;
   readonly savedBy: number;
   readonly savedAt: number;
+  readonly saverHome: number | null;
   readonly changedBy: number;
   readonly changedAt: number;
 };
@@ -61,7 +69,7 @@ type UserRow = {
 
 const KEY_COLUMNS =
   "number, name, about, box, place, shape, version, saved_by AS savedBy, saved_at AS savedAt, " +
-  "changed_by AS changedBy, changed_at AS changedAt";
+  "saver_home AS saverHome, changed_by AS changedBy, changed_at AS changedAt";
 const USER_COLUMNS =
   "number, agent_id AS agentId, from_id AS fromId, owner_id AS ownerId, " +
   "given_by AS givenBy, given_at AS givenAt, until, may_pass_on AS mayPassOn";
@@ -156,7 +164,7 @@ function insertKey(
     sql
       .exec<KeyRow>(
         "INSERT INTO keys_saved (number, name, about, box, place, shape, version, saved_by, saved_at, " +
-          "changed_by, changed_at, sent_despite) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?) RETURNING " +
+          "saver_home, changed_by, changed_at, sent_despite) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?) RETURNING " +
           KEY_COLUMNS,
         key.number,
         key.name,
@@ -166,6 +174,7 @@ function insertKey(
         JSON.stringify(key.shape),
         key.savedBy,
         key.savedAt,
+        key.saverHome,
         key.savedBy,
         key.savedAt,
         sentDespite,
@@ -180,7 +189,7 @@ function updateKey(sql: SqlStorage, key: Keys.Val): Keys.Val {
     sql
       .exec<KeyRow>(
         "UPDATE keys_saved SET about = ?, box = ?, place = ?, shape = ?, version = version + 1, saved_by = ?, " +
-          "saved_at = ?, changed_by = ?, changed_at = ? WHERE number = ? RETURNING " +
+          "saved_at = ?, saver_home = ?, changed_by = ?, changed_at = ? WHERE number = ? RETURNING " +
           KEY_COLUMNS,
         key.about,
         key.box,
@@ -188,12 +197,29 @@ function updateKey(sql: SqlStorage, key: Keys.Val): Keys.Val {
         JSON.stringify(key.shape),
         key.savedBy,
         key.savedAt,
+        key.saverHome,
         key.changedBy,
         key.changedAt,
         key.number,
       )
       .one(),
   );
+}
+
+function handOver(
+  sql: SqlStorage,
+  from: { readonly agentId: number; readonly home: number },
+): readonly number[] {
+  return sql
+    .exec<{ readonly number: number }>(
+      "UPDATE keys_saved SET saved_by = ?, saver_home = ?, version = version + 1 " +
+        "WHERE saved_by = ? AND saver_home = ? RETURNING number",
+      to.heir,
+      from.agentId,
+      from.home,
+    )
+    .toArray()
+    .map((r) => r.number);
 }
 
 /** The key and everyone's use of it. False when there was none. */
@@ -825,6 +851,7 @@ export {
   selectJobKeys,
   deleteKey,
   deleteUser,
+  handOver,
   deleteUsers,
   hasName,
   insertKey,

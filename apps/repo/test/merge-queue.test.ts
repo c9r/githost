@@ -427,8 +427,50 @@ describe("a retired agent's work handed back (POST /hand-back)", () => {
       ? undefined
       : [row.actor, JSON.parse(row.data) as unknown];
   };
-  /** Asked or assigned by OTHER, who can write. */
-  const ASKED = actOf(OTHER);
+  /** What the agent's Inbox is sent: each notice's item and what changed. */
+  const heard = (access: Repo.ContextAccess): unknown[] =>
+    access.context.sql
+      .exec<{ event: string }>("SELECT event FROM replication_out ORDER BY seq")
+      .toArray()
+      .flatMap((r) => {
+        const e: unknown = JSON.parse(r.event);
+        if (Reflect.get(Object(e), "type") !== "inbox/delivery") return [];
+        const d: unknown = Reflect.get(Object(e), "delivery");
+        const state: unknown = Reflect.get(Object(d), "state");
+        const now: unknown = Reflect.get(Object(state), "now");
+        const keys = Object.entries(Object(now) as object);
+        if (!keys.some(([k]) => k.startsWith("merge_off:"))) return [];
+        const subject: unknown = Reflect.get(Object(d), "subject");
+        return [[Reflect.get(Object(subject), "number"), now]];
+      });
+  const armed = (
+    access: Repo.ContextAccess,
+    number: number,
+    by: Repo.Actor,
+    version: number | null,
+  ): void =>
+    MergeSql.putAutoMerge(
+      access.context.sql,
+      number,
+      {
+        enabledBy: by,
+        method: "squash",
+        commitTitle: null,
+        commitMessage: null,
+      },
+      version,
+      T0,
+      null,
+    );
+  const agent: Repo.Actor = { accountId: AGENT, ownerId: OWNER };
+  const stop = {
+    agentId: AGENT,
+    ownerId: OWNER,
+    version: 5,
+    by: "mona",
+    heir: null,
+  };
+  const stopped = { accountId: AGENT, ownerId: OWNER, by: "mona" };
 
   /** `access`, its Tenant giving `roles` to whoever's asked about, and keeping what it was asked. */
   const withRoles = (

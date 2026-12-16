@@ -337,7 +337,9 @@ function putGrant(
 /**
  * An agent homed here was retired, as its Account's stream says before the grant that closes it. One
  * that might act until now leaves the runs it set going to finish (GrantAnswer.retiredAt); one
- * stopped or revoked already had them cut off.
+ * stopped or revoked already had them cut off. The grant that closes it starts the visits to where it
+ * wrote (putGrant), which hand the keys it saved to its heir; one cut off already gets no such grant, so
+ * its visits start again here, at the version it has.
  */
 function retired(
   context: Tenant.Context,
@@ -346,10 +348,8 @@ function retired(
 ): void {
   const { sql } = context;
   const held = ReachSql.selectGrant(sql, accountId);
-  if (
-    held !== undefined &&
-    !isCutOff({ grant: storedGrant(held.limits), stopped: held.stopped })
-  )
+  if (held === undefined) return;
+  if (!isCutOff({ grant: storedGrant(held.limits), stopped: held.stopped }))
     ReachSql.setRetired(sql, accountId, now);
 }
 

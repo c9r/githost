@@ -450,9 +450,20 @@ function parseTransfer(body: unknown): Repo.Transfer {
 /** POST /hand-back's body. */
 function parseHandBack(body: unknown): AgentWork.HandBackBody {
   if (!isRecord(body)) return contract("Body must be an object");
+  const heir = body["heir"];
+  if (heir !== null && !isRecord(heir))
+    return contract("heir must be {id, home} or null");
+  const home = heir === null ? null : heir["home"];
   return {
     agentId: int(body["agentId"], "agentId"),
     ownerId: int(body["ownerId"], "ownerId"),
+    heir:
+      heir === null
+        ? null
+        : {
+            id: int(heir["id"], "heir.id"),
+            home: home === null ? null : int(home, "heir.home"),
+          },
   };
 }
 

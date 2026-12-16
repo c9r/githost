@@ -211,6 +211,13 @@ class KeysDomain extends DurableObject<Env> {
           Date.now(),
         );
         return noContent();
+      case "PUT /savers/:agentId(\\d+)":
+        KeysOps.handOver(
+          access,
+          agentId,
+          Date.now(),
+        );
+        return noContent();
       case "GET /agents/:agentId(\\d+)":
         return json(KeysOps.givenTo(access, agentId, Date.now()));
       case "POST /asks":

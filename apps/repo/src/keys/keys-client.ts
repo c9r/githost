@@ -251,6 +251,15 @@ async function takeAway(
   );
 }
 
+/** After agent `agentId` retired: the keys it saved here are its heir's. */
+async function handOver(
+  access: KeysAccess,
+  home: Keys.Home,
+  agentId: number,
+): Promise<void> {
+  await call(access, home, "PUT", "/savers/" + String(agentId), body);
+}
+
 /** Every key `agentId` was given here: for its home, which says who may read it. */
 const givenTo = async (
   access: KeysAccess,
@@ -287,6 +296,7 @@ export {
   giveWorkflows,
   giveMirror,
   givenTo,
+  handOver,
   held,
   list,
   mirrorKey,

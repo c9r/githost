@@ -1037,6 +1037,7 @@ describe("changing a key", () => {
           generation: 0,
           actor: actorFor(by),
           version: (await look()).version,
+          admin: false,
           ...body,
         },
       );
@@ -2710,6 +2711,387 @@ describe("the mirror", () => {
     expect(view.taken).toMatchObject({
       who: { kind: "mirror" },
       why: "repository-transferred",
+    });
+  });
+});
+
+describe("a key an agent saved", () => {
+  /** An agent on its own token, as auth seals it: its grant's version as its home has it now. */
+  const asAgent = (
+    agent: Agent,
+    credential: Principal["credential"] = {
+      kind: "token",
+      id: "at-" + String(agent.id),
+      expiresAt: null,
+    },
+  ): Principal => ({
+    kind: "agent",
+    id: agent.id,
+    login: "a" + String(agent.id),
+    owner: agent.ownerId,
+    chain: agent.chain,
+    token: null,
+    session: null,
+    credential,
+    grantVersion: versions.get(agent.id) ?? 0,
+  });
+  const keyPath = (key: Keys.View): string => "/keys/" + String(key.number);
+  const saveAs = (
+    repoId: number,
+    who: Principal,
+    part: Record<string, unknown> = {},
+  ) =>
+    asPerson<Keys.View & { type?: string }>(
+      repoId,
+      "POST",
+      "/keys",
+      { name: "DEPLOY_TOKEN", value: VALUE, where: WHERE, ...part },
+      who,
+    );
+  const giveAs = (repoId: number, key: Keys.View, to: Agent, who: Principal) =>
+    asPerson<Keys.View & { type?: string }>(
+      repoId,
+      "PUT",
+      keyPath(key) + "/users/" + String(to.id),
+      { ownerId: to.ownerId },
+      who,
+    );
+  const look = (repoId: number, key: Keys.View): Promise<Keys.View> =>
+    ok(asPerson<Keys.View>(repoId, "GET", keyPath(key)));
+  /** A new value, from the key's version as it is now. */
+  const replaceAs = async (
+    repoId: number,
+    key: Keys.View,
+    who: Principal,
+    value = "made-up-again-" + "r".repeat(24),
+  ) =>
+    asPerson<Keys.View & { type?: string }>(
+      repoId,
+      "PUT",
+      keyPath(key),
+      { value, version: (await look(repoId, key)).version },
+      who,
+    );
+  /** A lead the owner made, two agents it made, and one below the first: all with write here. */
+  async function family() {
+    const repoId = await makeRepo();
+    const lead = await makeAgent(repoId);
+    const saver = await makeAgent(repoId, { maker: lead });
+    const sibling = await makeAgent(repoId, { maker: lead });
+    const child = await makeAgent(repoId, { maker: saver });
+    const key = await ok(saveAs(repoId, asAgent(saver)));
+    return { repoId, lead, saver, sibling, child, key };
+  }
+  const keysLog = (repoId: number): Promise<readonly Audit.Entry[]> =>
+    runInDurableObject(
+      keysOf(repoId) as DurableObjectStub<KeysDomain>,
+      (_held: KeysDomain, state: DurableObjectState) =>
+        AuditSql.selectAfter(state.storage.sql, 0, 100).map((r) => r.entry),
+    );
+
+  it("is saved by an agent on its own token, with secrets:write there; never a job's token, a service's, or without it", async () => {
+    const repoId = await makeRepo();
+    const agent = await makeAgent(repoId);
+    // A session's token is its own too.
+    const session = await saveAs(repoId, asAgent(agent, { kind: "session" }), {
+      name: "SESSION_TOKEN",
+    });
+    expect(session.status).toBe(201);
+    const saved = await saveAs(repoId, asAgent(agent));
+    expect(saved).toMatchObject({
+      status: 201,
+      body: { savedBy: agent.id, savedByKind: "agent" },
+    });
+    expect(JSON.stringify(saved.body)).not.toContain(VALUE);
+    // Its grant without secrets:write.
+    const narrow = await makeAgent(repoId, { grant: grantOn([repoId]) });
+    expect(
+      (await saveAs(repoId, asAgent(narrow), { name: "NARROW_TOKEN" })).status,
+    ).toBe(403);
+    // A CI job's token, which writes here while its job runs.
+    const job = await testSeal({
+      iss: "repo",
+      key: TEST_KEYS.repoPrivate,
+      sub: {
+        kind: "job",
+        repoId,
+        run: 1,
+        job: 1,
+        attempt: 1,
+        perms: { contents: "write" },
+      },
+    });
+    const body = { name: "JOB_TOKEN", value: VALUE, where: WHERE };
+    expect(
+      (await call(repoOf(repoId), job, "POST", "/keys", body)).status,
+    ).toBeGreaterThanOrEqual(401);
+    // A front's service claim acting for the agent by its id.
+    const service = await testSeal({
+      iss: "api",
+      key: TEST_KEYS.apiPrivate,
+      sub: { kind: "service", purpose: "keys", for: agent.id },
+    });
+    expect(
+      (await call(repoOf(repoId), service, "POST", "/keys", body)).status,
+    ).toBeGreaterThanOrEqual(401);
+    // A person's token they didn't make signed in, as before.
+    expect(
+      (
+        await saveAs(
+          repoId,
+          person(OWNER, { kind: "token", id: "t1", expiresAt: null }),
+          { name: "TOKEN_TOKEN" },
+        )
+      ).body.type,
+    ).toBe("sign-in-needed");
+    // Never to workflows; and a value that looks like another service's waits for `sure`.
+    expect(
+      (
+        await saveAs(repoId, asAgent(agent), {
+          name: "FLOW_TOKEN",
+          workflows: true,
+        })
+      ).body.type,
+    ).toBe("agent-saved");
+    const npm = "npm_" + "m".repeat(36);
+    expect(
+      (await saveAs(repoId, asAgent(agent), { name: "NPM_TOKEN", value: npm }))
+        .body.type,
+    ).toBe("looks-elsewhere");
+    expect(
+      (
+        await saveAs(repoId, asAgent(agent), {
+          name: "NPM_TOKEN",
+          value: npm,
+          sure: true,
+        })
+      ).status,
+    ).toBe(201);
+    expect(
+      (await ok(asPerson<Keys.Answer>(repoId, "GET", "/keys"))).keys.map(
+        (k) => [k.name, k.savedByKind],
+      ),
+    ).toEqual([
+      ["DEPLOY_TOKEN", "agent"],
+      ["NPM_TOKEN", "agent"],
+      ["SESSION_TOKEN", "agent"],
+    ]);
+  });
+
+  it("is given by its saver only below it: not to itself, beside or above it, workflows or the mirror; a person's key never by an agent", async () => {
+    const { repoId, lead, saver, sibling, child, key } = await family();
+    const notBelow = { status: 422, body: { type: "not-below" } };
+    expect(await giveAs(repoId, key, saver, asAgent(saver))).toMatchObject(
+      notBelow,
+    );
+    expect(await giveAs(repoId, key, sibling, asAgent(saver))).toMatchObject(
+      notBelow,
+    );
+    expect(await giveAs(repoId, key, lead, asAgent(saver))).toMatchObject(
+      notBelow,
+    );
+    // Another agent's key, even one above it, or a person, gives it not.
+    expect(await giveAs(repoId, key, child, asAgent(lead))).toMatchObject({
+      status: 403,
+      body: { type: "not-saver" },
+    });
+    expect(await giveAs(repoId, key, child, person(OWNER))).toMatchObject({
+      status: 403,
+      body: { type: "not-saver" },
+    });
+    // Workflows and the mirror: not by the agent, and not by a person either.
+    for (const to of ["/workflows", "/mirror"]) {
+      expect(
+        (
+          await asPerson<{ type: string }>(
+            repoId,
+            "PUT",
+            keyPath(key) + to,
+            {},
+            asAgent(saver),
+          )
+        ).body.type,
+      ).toBe("sign-in-needed");
+      expect(
+        (await asPerson<{ type: string }>(repoId, "PUT", keyPath(key) + to, {}))
+          .body.type,
+      ).toBe("agent-saved");
+    }
+    const given = await giveAs(repoId, key, child, asAgent(saver));
+    expect(given).toMatchObject({
+      status: 200,
+      body: { users: [{ agentId: child.id, givenBy: saver.id }] },
+    });
+    expect(await use(key, child)).toMatchObject({ may: true });
+    // A person's key: the agent may neither give it nor change it.
+    const persons = await save(repoId);
+    expect(
+      (await giveAs(repoId, persons, child, asAgent(saver))).body.type,
+    ).toBe("sign-in-needed");
+    expect((await replaceAs(repoId, persons, asAgent(saver))).body.type).toBe(
+      "sign-in-needed",
+    );
+  });
+
+  it("is used only while its user is below its saver: a reassignment out from under it ends the use", async () => {
+    const { repoId, saver, sibling, child, key } = await family();
+    await ok(giveAs(repoId, key, child, asAgent(saver)));
+    expect(await use(key, child)).toMatchObject({ may: true });
+    expect((await held(repoId, child)).map((k) => k.key)).toEqual([key.id]);
+    // Its saver stopped: the uses it gave go on.
+    await setGrant(saver, null, { at: 1, by: "p" + String(OWNER) });
+    expect(await use(key, child)).toMatchObject({ may: true });
+    await setGrant(saver, null);
+    // Moved under its saver's sibling: no longer below the saver.
+    await tell(child.id, OWNER, {
+      type: "account/chain",
+      chain: [sibling.id, ...sibling.chain],
+    });
+    expect(await use(key, child)).toMatchObject({
+      may: false,
+      message: "this key was removed, or this agent may not use it any more",
+    });
+    expect(await held(repoId, child)).toEqual([]);
+    // Back under it, it may again: below is asked at each use.
+    await tell(child.id, OWNER, { type: "account/chain", chain: child.chain });
+    expect(await use(key, child)).toMatchObject({ may: true });
+  });
+
+  it("goes to whoever inherits its saver's agents when it retires: the use goes on, the log says so, and the heir gives it", async () => {
+    const { repoId, lead, saver, child, key } = await family();
+    await ok(giveAs(repoId, key, child, asAgent(saver)));
+    // auth's retire: the account's stream, the grant that closes it, then its agents moved up to its creator.
+    await tell(saver.id, OWNER, { type: "account/retired" });
+    await setGrant(saver, NO_GRANT);
+    const moved: Agent = { ...child, chain: [lead.id, ...lead.chain] };
+    await tell(child.id, OWNER, { type: "account/chain", chain: moved.chain });
+    const view = await look(repoId, key);
+    expect(view).toMatchObject({
+      savedBy: lead.id,
+      savedByKind: "agent",
+      version: key.version + 1,
+      users: [{ agentId: child.id, givenBy: saver.id }],
+    });
+    expect(await use(key, moved)).toMatchObject({ may: true });
+    const handed = (await keysLog(repoId)).at(-1);
+    expect(handed).toMatchObject({
+      by: null,
+      from: { why: "agent-retired" },
+      on: { kind: "key", id: key.id },
+      before: { savedBy: saver.id, saverHome: OWNER },
+      after: { savedBy: lead.id, saverHome: OWNER },
+    });
+    // The heir gives it, below itself; the retired agent no longer may.
+    const other = await makeAgent(repoId, { maker: lead });
+    expect((await giveAs(repoId, view, other, asAgent(lead))).status).toBe(200);
+    expect(await use(key, other)).toMatchObject({ may: true });
+    // Said again, nothing changes.
+    expect((await look(repoId, key)).version).toBe(view.version);
+  });
+
+  it("goes to a person when its saver's creator is one, and is then a person's to give", async () => {
+    const repoId = await makeRepo();
+    const saver = await makeAgent(repoId);
+    const child = await makeAgent(repoId, { maker: saver });
+    const key = await ok(saveAs(repoId, asAgent(saver)));
+    await ok(giveAs(repoId, key, child, asAgent(saver)));
+    // Stopped first, then retired: no new grant closes it, and the hand-over comes all the same.
+    await setGrant(saver, null, { at: 1, by: "p" + String(OWNER) });
+    await tell(saver.id, OWNER, { type: "account/retired" });
+    const moved: Agent = { ...child, chain: [OWNER] };
+    await tell(child.id, OWNER, { type: "account/chain", chain: moved.chain });
+    expect(await look(repoId, key)).toMatchObject({
+      savedBy: OWNER,
+      savedByKind: "person",
+    });
+    expect(await use(key, moved)).toMatchObject({ may: true });
+    expect((await ok(give(repoId, key, child))).savedByKind).toBe("person");
+  });
+
+  it("has its value given again by its saver or those above it, and a person who administers the repository; never a sibling or one below", async () => {
+    const { repoId, lead, saver, sibling, child, key } = await family();
+    await ok(giveAs(repoId, key, child, asAgent(saver)));
+    const notAbove = { status: 403, body: { type: "not-above" } };
+    expect(await replaceAs(repoId, key, asAgent(sibling))).toMatchObject(
+      notAbove,
+    );
+    expect(await replaceAs(repoId, key, asAgent(child))).toMatchObject(
+      notAbove,
+    );
+    // Nor where it goes, without a value.
+    expect(
+      await asPerson(
+        repoId,
+        "PUT",
+        keyPath(key),
+        { about: "Mine now", version: key.version },
+        asAgent(sibling),
+      ),
+    ).toMatchObject(notAbove);
+    expect(await replaceAs(repoId, key, asAgent(saver))).toMatchObject({
+      status: 200,
+      body: { savedBy: saver.id, savedByKind: "agent" },
+    });
+    // Its lead, asked of their home: the value is the lead's from then on, and its child still below it.
+    expect(await replaceAs(repoId, key, asAgent(lead))).toMatchObject({
+      status: 200,
+      body: { savedBy: lead.id, savedByKind: "agent" },
+    });
+    expect(await use(key, child)).toMatchObject({ may: true });
+    // Now the lead's, the agent below it gives it no value.
+    expect(await replaceAs(repoId, key, asAgent(saver))).toMatchObject(
+      notAbove,
+    );
+    // A person above it, who also administers the repository: replaces, and deletes.
+    const second = await ok(saveAs(repoId, asAgent(saver), { name: "SECOND" }));
+    expect(await replaceAs(repoId, second, person(OWNER))).toMatchObject({
+      status: 200,
+      body: { savedBy: OWNER, savedByKind: "person" },
+    });
+    expect((await asPerson(repoId, "DELETE", keyPath(second))).status).toBe(
+      204,
+    );
+    // Without the admin role, a person is asked about as an agent is: above it (its person), or not.
+    const third = await ok(saveAs(repoId, asAgent(saver), { name: "THIRD" }));
+    const token = async (by: number) =>
+      testSeal({
+        iss: "repo",
+        key: TEST_KEYS.repoPrivate,
+        sub: { kind: "service", purpose: "keys", for: by },
+      });
+    const change = async (by: number) =>
+      call<{ type?: string; savedBy?: number }>(
+        keysOf(repoId),
+        await token(by),
+        "PUT",
+        keyPath(third),
+        {
+          tenantId: OWNER,
+          generation: 0,
+          actor: actorFor(by),
+          version: (await look(repoId, third)).version,
+          admin: false,
+          about: "Changed",
+          sure: false,
+        },
+      );
+    expect(await change(WRITER)).toMatchObject(notAbove);
+    expect(await change(OWNER)).toMatchObject({ status: 200 });
+  });
+
+  it("is named on its view and in its record as the agent's", async () => {
+    const { repoId, saver, key } = await family();
+    expect(await look(repoId, key)).toMatchObject({
+      savedBy: saver.id,
+      savedByKind: "agent",
+    });
+    const [saved] = await keysLog(repoId);
+    expect(saved).toMatchObject({
+      by: { kind: "agent", id: saver.id, owner: OWNER, chain: saver.chain },
+      through: { kind: "token" },
+      on: { kind: "key", id: key.id },
+      before: null,
+      after: { savedBy: saver.id, saverHome: OWNER },
     });
   });
 });
