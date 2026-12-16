@@ -351,7 +351,7 @@ export function renderFetch(
   // last ACK or NAK): only then is an empty band-1 packet a keepalive, and not a protocol error. A
   // round that ends at its NAK (no `done`, nothing common) never says so, and gets none.
   let opened = false;
-  const keeping = (): boolean => opened && max > 0;
+  const inSection = (): boolean => opened && max > 0;
   /** The pack broke after it started: said on band 3, git prints why and stops. */
   const cutShort = (
     c: { enqueue(chunk: Uint8Array): void; close(): void },
@@ -377,7 +377,7 @@ export function renderFetch(
           if (pack) {
             let chunk: Uint8Array | null;
             try {
-              const got = await reads(() => answer.read(), keeping());
+              const got = await reads(() => answer.read(), inSection());
               if (got === QUIET) return c.enqueue(KEEPALIVE);
               chunk = got;
             } catch (error) {
@@ -410,7 +410,10 @@ export function renderFetch(
           }
           let line: FetchLine | null;
           try {
-            const got = await lines(() => answer.line(isFetchLine), keeping());
+            const got = await lines(
+              () => answer.line(isFetchLine),
+              inSection(),
+            );
             if (got === QUIET) return c.enqueue(KEEPALIVE);
             line = got;
           } catch (error) {
@@ -419,7 +422,7 @@ export function renderFetch(
             const why = error instanceof Error ? error.message : String(error);
             // Past the engine's bytes, which opened the packfile section on its sideband, as inside
             // repo's own section: band 3, git prints why.
-            if ((sectioned || engined) && max > 0) return cutShort(c, why);
+            if (inSection()) return cutShort(c, why);
             if (sectioned || engined || error instanceof MalformedAnswer)
               throw error;
             c.enqueue(
@@ -431,8 +434,7 @@ export function renderFetch(
           }
           if (line === null) {
             // Inside the packfile section with no pack yet: the answer ended early, which no error said.
-            if ((sectioned || engined) && max > 0)
-              return cutShort(c, "it ended before the pack");
+            if (inSection()) return cutShort(c, "it ended before the pack");
             return c.close();
           }
           if ("refused" in line || "error" in line) {
@@ -450,7 +452,7 @@ export function renderFetch(
             // progress, is git's own keepalive (upload-pack's uploadpack.keepAlive): an empty band-1
             // packet, so a long count with nothing said isn't a response idle to every hop between.
             // Never before the section, where git reads pkt-lines and a band byte is an error.
-            if (keeping() && (!progress || line.progress === ""))
+            if (inSection() && (!progress || line.progress === ""))
               return c.enqueue(KEEPALIVE);
             if (progress && max > 0)
               return c.enqueue(sideband(encoder.encode(line.progress), max, 2));
