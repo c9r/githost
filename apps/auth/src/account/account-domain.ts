@@ -652,6 +652,11 @@ class AccountDomain extends DurableObject<Env> {
         context.entity.type === "Bot"
           ? await BudgetOps.askShownState(context, access.rid)
           : null,
+      grant:
+        context.entity.type === "Bot"
+          ? (AgentsSql.selectGrant(context.sql, context.entity.accountId) ??
+            null)
+          : null,
     };
     return AccountOps.json(answer);
   }
