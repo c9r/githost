@@ -3,7 +3,7 @@
  * What you get (lib/features.ts), in one of two forms. `whole`, for /pricing: every section, its
  * name beside its lines, and each line a link to the docs page that shows how; on a phone the name
  * is above its lines. `front`, for the front page: every section with its two front lines, three
- * across on a desk, and no line a link, since one link after them goes to the whole list.
+ * across on a desk. In both, each line opens its docs page: that's how a doubter checks a claim.
  * design-head's drawings: program repository, project/design, projects/design/features/.
  *
  * Lines aren't blue: 55 blue lines would be all anyone saw. A thin, faint underline says each opens,
@@ -39,7 +39,7 @@ function split(f: Feature): { head: string[]; tail: string[] } {
       <H class="fl-h" id={`fl-${form}-${i}`}>{s.title}</H>
       <ul class="fl-lines">
         {s.lines.map((f) => {
-          const href = form === "whole" ? docsHref(f) : undefined;
+          const href = docsHref(f);
           const { head, tail } = split(f);
           const words = (
             <>
@@ -76,14 +76,15 @@ function split(f: Feature): { head: string[]; tail: string[] } {
   .fl-whole .fl-h { font-size: clamp(1.375rem, 1.1rem + 0.9vw, 1.75rem); line-height: 1.15; letter-spacing: -0.02em; }
   .fl-whole .fl-lines { columns: 2; column-gap: clamp(1.5rem, 3vw, 2.5rem); }
   .fl-whole .fl-lines li { padding: 0.3125rem 0; line-height: 1.45; }
-  .fl-whole a {
-    color: var(--fg-default);
+  .fl a {
+    color: inherit;
     text-decoration: underline;
     text-decoration-thickness: 1px;
-    text-decoration-color: color-mix(in oklab, var(--fg-default) 30%, transparent);
+    text-decoration-color: color-mix(in oklab, currentColor 30%, transparent);
     text-underline-offset: 0.25em;
   }
-  .fl-whole a:hover { text-decoration-color: currentColor; }
+  .fl a:hover { text-decoration-color: currentColor; }
+  .fl-whole .fl-lines li { color: var(--fg-default); }
   .fl-whole .soon > span { color: var(--fg-muted); }
   @media (max-width: 47.99rem) {
     .fl-whole .fl-s { grid-template-columns: minmax(0, 1fr); }
@@ -92,12 +93,15 @@ function split(f: Feature): { head: string[]; tail: string[] } {
     .fl-whole .fl-lines li { padding: 0.5rem 0; }
   }
 
-  /* The front page's: three across on a desk, two lines under each, none a link. */
+  /* The front page's: three across on a desk, two lines under each. */
   .fl-front { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(2rem, 3vw, 2.5rem) clamp(2rem, 4vw, 3.5rem); }
   .fl-front .fl-s { padding-top: 1.25rem; border-top: 1px solid var(--border-default); }
   .fl-front .fl-h { font-size: 1.25rem; line-height: 1.2; letter-spacing: -0.015em; }
   .fl-front .fl-lines { margin-top: 0.625rem; }
   .fl-front .fl-lines li { padding: 0.25rem 0; line-height: 1.45; color: var(--fg-muted); }
   @media (max-width: 63.99rem) { .fl-front { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  @media (max-width: 39.99rem) { .fl-front { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 39.99rem) {
+    .fl-front { grid-template-columns: minmax(0, 1fr); }
+    .fl-front .fl-lines li { padding: 0.4375rem 0; }
+  }
 </style>

@@ -204,7 +204,8 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">ex
       <nav aria-label="Site">
         <ul>
           <li><a href="/docs">Docs</a></li>
-          {priced && <li><a href="/pricing">Pricing</a></li>}
+          {/* /pricing is where the whole list is, on every instance; without plans it has no price to name. */}
+          <li><a href="/pricing">{priced ? "Pricing" : "What you get"}</a></li>
           <li><Button class="front-signin" href="/signin">Sign in</Button></li>
         </ul>
       </nav>

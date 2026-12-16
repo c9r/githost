@@ -821,10 +821,22 @@ try {
     expect(/href="\/signin"/.test(r.html), "no sign-in link");
     // The test host enables no sign-in provider, so nobody can join: no "Get started".
     expect(!/Get started/.test(r.html), "offered joining without a provider");
-    // No PLANS configured: no Pricing in the header, and the list's link doesn't name a price.
+    // No PLANS configured: the header still opens /pricing, as "What you get", since there's no price.
     expect(
-      !/href="\/pricing">Pricing</.test(r.html),
-      "offered pricing without PLANS",
+      /href="\/pricing"[^>]*>What you get</.test(r.html) &&
+        !/href="\/pricing"[^>]*>Pricing</.test(r.html),
+      "the header's /pricing link names a price without PLANS",
+    );
+    // Each front line opens its docs page, as on /pricing.
+    const { FEATURES } = await import("../../apps/web/src/lib/features.ts");
+    const frontLines = FEATURES.flatMap((s) => s.lines).filter(
+      (l) => l.front && l.docs !== undefined,
+    ).length;
+    const frontLinks = (r.html.match(/<li[^>]*><a href="\/docs\//g) ?? [])
+      .length;
+    expect(
+      frontLinks === frontLines,
+      `${frontLinks} front lines open docs, want ${frontLines}`,
     );
     // What you get: every section, and one link to the whole list.
     expect(/id="gets-title"/.test(r.html), "no What you get");
