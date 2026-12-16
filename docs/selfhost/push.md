@@ -6,8 +6,8 @@ order: 8
 
 # Push notifications
 
-> [Installing your own githost isn't ready yet](index.md). The parts about `pnpm selfhost` describe the command before
-> it was rebuilt, so don't rely on them.
+> The parts about `pnpm selfhost` here describe the command before it was rebuilt, so don't rely on them.
+> Today it makes the VAPID key itself and keeps it with the instance's keys ([Deploying](deploy.md)).
 
 githost sends people's notifications to their phones and browsers with Web Push. It needs one key
 pair per instance, its **VAPID key**, which identifies the instance to the browser vendors' push

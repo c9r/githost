@@ -361,8 +361,8 @@ so it can't commit files, for one. [What the app can do](connect.md#what-the-app
 ## Running your own instance
 
 
-[Installing your own githost isn't ready yet](../selfhost/index.md), so the deploy command's errors
-aren't listed here. These two can happen on any instance.
+The deploy command's errors aren't listed here: each says what to do ([Deploying](../selfhost/deploy.md)).
+These two can happen on any instance.
 
 - **CI runs fail with a job called "No sandbox on this runner"**: the runner found no working sandbox, and it refuses to run jobs without one, so that a job can't read other jobs' files. Every job log's first lines say which isolation it ran under. In githost's Container image, where bubblewrap can't start, the container itself is the boundary (one container per dispatch, each job a user of its own), and that needs the runner to start as root: the refusal there means it didn't. A runner you run yourself on Linux needs bubblewrap (`bwrap`) and unprivileged user namespaces ([Actions](ci.md), *Isolation*).
 - **A push fails with 413**: the push is over your zone plan's request limit (100 MB on Free and Pro). See [Large pushes](repositories.md#large-pushes).
