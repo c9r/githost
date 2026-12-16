@@ -47,7 +47,7 @@ export interface Target {
 /** One backup in a host's index.json. */
 export interface IndexEntry {
   at: string;
-  /** The githost commit (40 hex) the instance ran when the backup was taken. */
+  /** The githost commit the instance ran when the backup was taken: 12 to 40 hex, as its version tag gives it. */
   sha: string;
   /** Its folder in the bucket, under the host: `backups/<stamp>-<sha12>`. */
   dir: string;
@@ -300,22 +300,31 @@ export interface Uploaded {
  * Put a whole backup folder into `target` under `host`. Every repository the backup lists as done
  * is checked with `verify` first (backup.ts's verifyExport), and nothing is sent unless all are
  * whole. Packs already in the bucket at the same size aren't sent again. The index entry is
- * written last; uploading the same backup again replaces its entry.
+ * written last; uploading the same backup again replaces its entry. `sha` is the githost commit the
+ * instance ran (12 to 40 hex); null takes the `version` backup.json recorded.
  */
 export async function upload(
   dir: string,
   host: string,
-  sha: string,
+  given: string | null,
   target: Target,
   verify: (dir: string) => Promise<string[]>,
 ): Promise<Uploaded> {
-  if (!/^[0-9a-f]{40}$/.test(sha))
-    throw new Error(`a backup's version is a 40-hex commit, not ${sha}`);
   const backup = JSON.parse(readFileSync(join(dir, "backup.json"), "utf8")) as {
     at: string;
+    version?: string;
     done: string[];
     failed: unknown[];
   };
+  const sha = given ?? backup.version;
+  if (sha === undefined)
+    throw new Error(
+      "backup.json has no version (the instance didn't say what it ran): give the githost commit",
+    );
+  if (!/^[0-9a-f]{12,40}$/.test(sha))
+    throw new Error(
+      `a backup's version is a githost commit of 12 to 40 hex, not ${sha}`,
+    );
   const bad: string[] = [];
   for (const name of backup.done) {
     const p = await verify(join(dir, ...name.split("/")));
@@ -348,22 +357,28 @@ export async function upload(
     } else {
       const key = `${host}/${prefix}/${path}`;
       listed.push({ path, key, size });
+      // Sent before, by a run of the same backup that stopped short: the bucket may lock what's
+      // there against overwriting (restore-plan's bucket locks), and it's the same file.
+      if ((await target.head(key)) === size) return;
       await target.put(key, file);
       out.others++;
     }
     out.bytes += size;
   });
   listed.sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0));
-  await target.putJson(`${host}/${prefix}/files.json`, {
-    sha,
-    at: backup.at,
-    files: listed,
-  } satisfies FileList);
-  await target.putJson(`${host}/${prefix}/verify.json`, {
-    at: new Date().toISOString(),
-    repositories: backup.done.length,
-    problems: {},
-  });
+  // Written once: under a bucket lock, a second write of the same backup's files would be refused.
+  if ((await target.head(`${host}/${prefix}/files.json`)) === null)
+    await target.putJson(`${host}/${prefix}/files.json`, {
+      sha,
+      at: backup.at,
+      files: listed,
+    } satisfies FileList);
+  if ((await target.head(`${host}/${prefix}/verify.json`)) === null)
+    await target.putJson(`${host}/${prefix}/verify.json`, {
+      at: new Date().toISOString(),
+      repositories: backup.done.length,
+      problems: {},
+    });
 
   const entry: IndexEntry = {
     at: backup.at,
