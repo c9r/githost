@@ -10,30 +10,31 @@
  * @example <IssueFile name="acme/plans" repo={repo} conv={conv} doc={doc} note={note} />
  */
 import { uncheckedItems, withConvert } from "../../lib/checklist";
-import Breadcrumbs from "../Breadcrumbs.astro";
 import Button from "../Button.astro";
+import Composer from "../collab/Composer.astro";
+import IdentityMark from "../IdentityMark.astro";
+import SideParticipants from "../collab/SideParticipants.astro";
 import Flash from "../Flash.astro";
 import Icon from "../Icon.astro";
 import Due from "./Due.astro";
 import Label from "../Label.astro";
 import Outline from "../Outline.astro";
 import OutlineButton from "../OutlineButton.astro";
-import PageHeader from "../PageHeader.astro";
 import StateLabel from "../StateLabel.astro";
+import IssueState from "../collab/IssueState.astro";
+import NextBand from "../collab/NextBand.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
 import Comment from "../collab/Comment.astro";
-import Reach from "../collab/Reach.astro";
-import EventNote from "../collab/EventNote.astro";
 import EventRow from "../collab/EventRow.astro";
 import type { Readme } from "../../lib/api";
-import type { IssueEvent, User } from "../../lib/collab";
+import { names, type IssueEvent, type User } from "../../lib/collab";
 import { fileEntries } from "../../lib/entries";
 import { accountOf, assigneeNames, markOf, titleOf, type Named } from "../../lib/board-order";
-import { blobPath, commitsPath, plural, repoIssuesPath } from "../../lib/format";
+import { blobPath, issuePath, newIssuePath, plural } from "../../lib/format";
 import { outline } from "../../lib/doc";
 import { nested } from "../../lib/nest";
-import { boardPath, issueFilePath, recordPath, shortRef, type ConversationWho, type FileConversation, type FileEvent } from "../../lib/record";
+import { boardPath, issueFilePath, shortRef, type ConversationWho, type FileConversation, type FileEvent } from "../../lib/record";
 import TitleText from "../TitleText.astro";
 
 interface Props {
@@ -50,8 +51,10 @@ interface Props {
   note: { kind: "ok" | "bad"; text: string } | null;
   /** What was typed into a write the page refused, kept in the reply box. */
   draft?: string | undefined;
+  /** Where its forms post: the file's own route, which writes it (the page itself is at its number). */
+  postTo?: string | undefined;
 }
-const { name, repo, conv, doc, oids = new Map<string, string | null>(), named: accountNamed, note, draft = "" } = Astro.props;
+const { name, repo, conv, doc, oids = new Map<string, string | null>(), named: accountNamed, note, draft = "", postTo } = Astro.props;
 const baseOf = (file: string) => oids.get(file) ?? undefined;
 const path = conv.subject.path ?? "";
 const { subject, parent, children, viewer } = conv;
@@ -87,21 +90,36 @@ const total = children?.total ?? 0;
 const today = new Date().toISOString().slice(0, 10);
 const late = children?.late ?? [];
 const childPath = (id: string) => issueFilePath(name, id.replace(/^file:/, ""));
+const signedIn = Astro.locals.me ?? null;
+const me = signedIn?.name;
+// Whose move it is, said as a numbered issue says it: an agent by its own name and whom it acts for.
+const saidAs = (a: string): string => {
+  const w = whoIs(a);
+  return w.saidFor !== undefined && w.name.startsWith(`${w.saidFor}/`) ? `${w.name.slice(w.saidFor.length + 1)} for ${w.saidFor}` : w.name;
+};
+const assignedToMe = me !== undefined && subject.assignees.some((a) => same(a, me));
+const others = subject.assignees.filter((a) => me === undefined || !same(a, me)).map(saidAs);
 const projectName = project !== "" ? (project.split("/").at(-1) ?? project) : (name.split("/").pop() ?? name);
-const crumbs = [
-  // Under Issues, in its project: the tab it's under, then where it belongs (the sidebar has its board).
-  { label: "Issues", href: repoIssuesPath(name) },
-  { label: projectName, href: recordPath(name, project) },
-];
 // A comment's Edit and Delete: whoever may write the file, and its author where githost commits for
 // them. Closing: triage, or the issue's author. Hints only: the repo decides whose each is.
-const me = Astro.locals.me?.name;
 const mine = (who: ConversationWho | null | undefined): boolean => me !== undefined && viewer.comment && who?.login != null && same(who.login, me);
 const mayClose = viewer.triage || mine(opening?.author);
-const here = issueFilePath(name, path);
+// What the composer may offer, as a numbered issue's abilities say it (lib/collab.ts Abilities).
+const can = {
+  can_comment: { ok: viewer.comment, why: "You can't comment here." },
+  can_close: { ok: mayClose, why: "Its author or a triager can close it." },
+  can_edit: { ok: viewer.write, why: "" },
+  can_label: { ok: false, why: "" },
+  can_review: { ok: false, why: "" },
+  can_merge: { ok: false, why: "" },
+  can_apply_suggestion: { ok: false, why: "" },
+};
+// The page is at its number, as a numbered issue's is: nothing on it says which kind it is (design-head).
+const here = subject.number !== null ? issuePath(name, subject.number) : issueFilePath(name, path);
+const action = postTo ?? issueFilePath(name, path);
 // Convert to issue, for a writer: each unticked checklist line in the text gets a form that makes it
 // a child issue (lib/checklist.ts pairs the lines as written with the rendered boxes).
-const hereAttr = here.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+const hereAttr = action.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
 // The issue file's blob as the page read it: a promote of a file changed since is refused (an oid is hex).
 const fileBase = baseOf(path);
 const promoteBase = fileBase === undefined ? "" : `<input type="hidden" name="base" value="${fileBase}">`;
@@ -140,11 +158,9 @@ const owners = new Map([...conv.entries.map((c) => c.author), ...conv.events.map
   const o = ownerOf(w);
   return o === undefined || w === null || w.login === null ? [] : [[w.login, o]];
 }));
-const historyHref = commitsPath(name, { ref: branch, path });
 ---
   <article class="issue stack-lg">
-    <div class="stack-sm">
-      <Breadcrumbs items={crumbs} />
+    <header class="issue-header stack-sm">
       {parent !== null && (
         <p class="issue-parent small">
           <Icon name="issue-opened" /> Part of{" "}
@@ -154,34 +170,45 @@ const historyHref = commitsPath(name, { ref: branch, path });
           {parent.state === "closed" && <span>· closed</span>}
         </p>
       )}
-      <PageHeader title={subject.title} code>
-        <Fragment slot="status"><StateLabel kind="issue" state={subject.state} label={subject.column !== null ? titleOf(subject.column) : undefined} />{contents.length > 0 && <OutlineButton for="issue-outline" words class="issue-outline-btn" />}</Fragment>
-        <Fragment slot="description">
-          {/* Who it's for is the sidebar's Assignees: the head says who opened it, when, and where it lives. */}
-          {subject.author !== null && <>Opened by <Who name={userOf(subject.author).login} kind={subject.author.kind ?? undefined} saidFor={ownerOf(subject.author)} size={16} link={false} /></>}
-          {Number.isFinite(created) && <>{" "}<Time at={created} /></>}
-          {subject.author !== null || Number.isFinite(created) ? " · " : ""}<a class="issue-file" href={blobPath(name, branch, path)} title="The issue's file"><code>{path}</code></a>
-          {subject.diverged && (subject.branch !== null
-            ? <span class="issue-diverged">{" · "}Changed on {base} too: <a href={blobPath(name, base, path)}>{base}’s version</a></span>
-            : <span class="issue-diverged">{" · "}Deleted on its branch, changed on {base}</span>)}
-        </Fragment>
-      </PageHeader>
+      {/* The head a numbered issue has (issues/[n].astro): its title and number, Open or Closed, who
+          opened it and when, and whose move it is. Where it sits on the board is the sidebar's. */}
+      <div class="item-head-row">
+        <h1 class="item-head-title title-with-number"><TitleText text={subject.title} />{subject.number !== null && <> <span class="muted num">#{subject.number}</span></>}</h1>
+        <p class="item-head-meta">
+          <IssueState state={subject.state} reason={null} />
+          <span>{subject.author !== null && <><Who name={userOf(subject.author).login} kind={subject.author.kind === "agent" ? "agent" : "user"} showKind forWhom={ownerOf(subject.author)} /> opened this</>}{Number.isFinite(created) && <> <Time at={created} /></>} · {plural(subject.comments, "comment")}</span>
+          {contents.length > 0 && <OutlineButton for="issue-outline" words class="issue-outline-btn" />}
+        </p>
+        {subject.state === "open" && (assignedToMe ? (
+          <NextBand tone="author" icon="person" mine><strong>Assigned to you.</strong>{others.length > 0 && <> With {names(others)}.</>}<a slot="action" class="btn btn-sm" href="#new-comment">Comment</a></NextBand>
+        ) : subject.assignees.length > 0 ? (
+          <NextBand tone="author" icon="person"><span>Assigned to {names(subject.assignees.map(saidAs))}.</span></NextBand>
+        ) : (
+          <NextBand tone="idle" icon="issue-opened"><span>No one assigned.</span></NextBand>
+        ))}
+        {subject.diverged && (subject.branch !== null
+          ? <p class="issue-diverged small">Changed on {branch} and on {base} too: <a href={blobPath(name, base, path)}>{base}’s version</a>.</p>
+          : <p class="issue-diverged small">Deleted on its branch, changed on {base}.</p>)}
+        <div class="btn-group item-head-acts">
+          {me !== undefined && <Button size="sm" href={newIssuePath(name)}>New issue</Button>}
+        </div>
+      </div>
       {contents.length > 0 && <Outline id="issue-outline" heads={contents} />}
-    </div>
+    </header>
 
     {note !== null && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
     {conv.pending && <p class="flash flash-attention small" role="status">Catching up with the latest push. This is the issue as last read.</p>}
 
-    <div class="issue-cols">
-      <div class="stack-lg issue-main">
+    <div class="cols">
+      <div class="conv-col">
         {opening !== undefined && (
-          <Comment id="issue-body" user={userOf(opening.author)} forWhom={ownerOf(opening.author)} at={opening.at} verb="opened this" body={doc === null ? opening.markdown : null} empty="">
+          <Comment id="issue-body" user={userOf(opening.author)} forWhom={ownerOf(opening.author)} at={opening.at} verb="opened this" body={doc === null ? opening.markdown : null} empty="" isAuthor>
             {doc !== null && <div class="markdown talk issue-doc" set:html={nested(shownBody, 1)} />}
           </Comment>
         )}
 
         {children !== null && total > 0 && (
-          <section class="stack" aria-labelledby="kids-h">
+          <section class="gutter-item" aria-labelledby="kids-h"><span class="gutter-mark" aria-hidden="true"></span><div class="stack">
             <div class="kids-head"><h2 id="kids-h">Children</h2><span class="kids-bar" aria-hidden="true"><span style={`width: ${Math.round((100 * done) / total)}%`}></span></span><span class="small muted">{done} of {total} done{subject.due !== null && <> · <Due date={subject.due} past={subject.past_due} /></>}</span></div>
             <ul class="kids">
               {kids.map((k) => (
@@ -207,20 +234,17 @@ const historyHref = commitsPath(name, { ref: branch, path });
             )}
             {(children.more || total > kids.length) && <p class="small muted">{total - kids.length} more below these, on <a href={boardPath(name, project)}>the board</a>.</p>}
             {children.stale.count > 0 && <p class="small muted">{plural(children.stale.count, "issue")} still name{children.stale.count === 1 ? "s" : ""} this one's old path as its parent.</p>}
-          </section>
+          </div></section>
         )}
 
         {timeline.length > 0 && (
-          <section aria-label="Comments and history">
+          <section aria-label="Comments and history" class="conv">
             <ol class="conv-list file-tl">
-            {conv.events_earlier !== null && (
-              <EventNote icon="history">Changes before these are in <a href={historyHref}>the file's history</a>.</EventNote>
-            )}
             {timeline.map((x) => x.k === "event" ? <EventRow repo={name} e={x.e} owners={owners} /> : x.k === "comment" ? ((c) => (
-              <li class="tl-c"><Comment id={anchorOf(c.id)} reach={c.reach} user={userOf(c.author)} forWhom={ownerOf(c.author)} at={c.at} edited={c.edited} body={c.markdown} html={c.body_html} note={c === closing ? "The assignee's account" : undefined}
+              <li class="tl-c"><Comment id={anchorOf(c.id)} reach={c.reach} user={userOf(c.author)} forWhom={ownerOf(c.author)} at={c.at} edited={c.edited} body={c.markdown} html={c.body_html} note={c === closing ? "The assignee's account" : undefined} isAuthor={subject.author?.login != null && c.author?.login != null && same(c.author.login, subject.author.login)}
                 actions={(viewer.write || mine(c.author)) && !c.truncated ? { edit: `${here}?edit-comment=${encodeURIComponent(keyOf(c.id))}#${anchorOf(c.id)}`, remove: `${here}?delete-comment=${encodeURIComponent(keyOf(c.id))}#${anchorOf(c.id)}-delete` } : undefined}
-                editing={(viewer.write || mine(c.author)) && editKey === keyOf(c.id) ? { action: here, entry: c.id, base: baseOf(c.id), cancel: `${here}#${anchorOf(c.id)}` } : undefined}
-                deleting={(viewer.write || mine(c.author)) && deleteKey === keyOf(c.id) ? { action: here, entry: c.id, base: baseOf(c.id), cancel: `${here}#${anchorOf(c.id)}`, consequence: "It's removed in a commit by you. The file's history keeps it." } : undefined}>
+                editing={(viewer.write || mine(c.author)) && editKey === keyOf(c.id) ? { action, entry: c.id, base: baseOf(c.id), cancel: `${here}#${anchorOf(c.id)}` } : undefined}
+                deleting={(viewer.write || mine(c.author)) && deleteKey === keyOf(c.id) ? { action, entry: c.id, base: baseOf(c.id), cancel: `${here}#${anchorOf(c.id)}`, consequence: "It's gone from the conversation. Its history keeps it." } : undefined}>
                 {c === closing && doneWhen && <p class="closing-foot small muted"><Icon name="info" /> githost ran no check named in “Done when”.</p>}
                 {c.truncated && <p class="small"><a href={blobPath(name, branch, c.id)}>Read the whole comment</a></p>}
               </Comment></li>
@@ -230,28 +254,33 @@ const historyHref = commitsPath(name, { ref: branch, path });
           </section>
         )}
 
-        {viewer.comment && (
-          <form method="post" class="issue-reply stack-sm">
-            <label for="reply" class="small">Comment</label>
-            <textarea id="reply" name="markdown" rows="4">{draft}</textarea>
-            {baseOf(path) !== undefined && <input type="hidden" name="base" value={baseOf(path)} />}
-            <Reach repo={name} here={{ kind: "file", repo: name, path }} />
-            <div class="btn-row">
-              {mayClose && (subject.state === "closed"
-                ? <Button type="submit" name="action" value="reopen">Reopen with comment</Button>
-                : <Button type="submit" name="action" value="close">Close with comment</Button>)}
-              <Button type="submit" variant="primary" data-reach-button="">Comment</Button>
-            </div>
-          </form>
-        )}
+        {/* The numbered issue's composer, posting to the file's route: a comment, then a close or reopen. */}
+        {signedIn !== null && viewer.comment ? (
+          <div class="gutter-item" id="new-comment">
+            <span class="gutter-mark"><IdentityMark name={signedIn.name} kind={signedIn.kind} size={32} /></span>
+            <Composer noun="issue" state={subject.state} can={can} action={action} draft={draft} notPlanned={false} here={{ kind: "file", repo: name, path }}>
+              {baseOf(path) !== undefined && <input type="hidden" name="base" value={baseOf(path)} />}
+            </Composer>
+          </div>
+        ) : signedIn === null ? <Composer noun="issue" state={subject.state} can={can} /> : null}
       </div>
 
-      <aside class="issue-side small" aria-label="About this issue">
-        {contents.length > 0 && <div class="issue-outline-side"><Outline id="issue-outline-side" heads={contents} place="aside" /></div>}
-        <div><h2 class="side-h">Assignees</h2>{subject.assignees.length > 0 ? <ul class="side-list">{subject.assignees.map((a) => <li><Who {...whoIs(a)} size={20} link={whoIs(a).kind !== "unknown"} /></li>)}</ul> : <p class="muted">No one</p>}</div>
-        {subject.labels.length > 0 && <div><h2 class="side-h">Labels</h2><p class="side-labels">{subject.labels.map((l) => <Label size="sm">{l}</Label>)}</p></div>}
-        <div><h2 class="side-h">Board</h2><p><a href={boardPath(name, project)}>{projectName}</a>{subject.column !== null && <> · {titleOf(subject.column)}</>}</p></div>
-        {subject.comments > 0 && <div><h2 class="side-h">Comments</h2><p>{subject.comments}</p></div>}
+      <aside class="side stack issue-side" aria-label="Details">
+        {contents.length > 0 && <section class="side-sec issue-outline-side"><Outline id="issue-outline-side" heads={contents} place="aside" /></section>}
+        {/* The numbered page's order (collab/Sidebar.astro): who's here, then assignees, labels, and where it sits. */}
+        <SideParticipants people={conv.entries.map((c) => userOf(c.author))} author={userOf(subject.author).login} owners={owners} />
+        <section class="side-sec" aria-labelledby="side-assignees">
+          <h2 id="side-assignees" class="side-h">Assignees</h2>
+          {subject.assignees.length > 0 ? <ul class="side-list">{subject.assignees.map((a) => <li><Who {...whoIs(a)} showKind link={whoIs(a).kind !== "unknown"} /></li>)}</ul> : <p class="muted small">No one assigned</p>}
+        </section>
+        <section class="side-sec" aria-labelledby="side-labels">
+          <h2 id="side-labels" class="side-h">Labels</h2>
+          {subject.labels.length > 0 ? <p class="side-labels">{subject.labels.map((l) => <Label size="sm">{l}</Label>)}</p> : <p class="muted small">None yet</p>}
+        </section>
+        <section class="side-sec" aria-labelledby="side-board">
+          <h2 id="side-board" class="side-h">Board</h2>
+          <p class="small"><a href={boardPath(name, project)}>{projectName}</a>{subject.column !== null && <> · {titleOf(subject.column)}</>}</p>
+        </section>
       </aside>
     </div>
   </article>
@@ -281,9 +310,6 @@ const historyHref = commitsPath(name, { ref: branch, path });
   .issue :global(.page-header h1) { font-size: var(--text-2xl); line-height: 1.2; }
   .issue-parent { margin: 0; color: var(--fg-muted); }
   .issue-parent :global(svg) { vertical-align: text-bottom; }
-  .issue-cols { display: grid; gap: var(--space-6); }
-  @media (min-width: 64rem) { .issue-cols { grid-template-columns: minmax(0, 1fr) 16rem; } }
-  .issue-main { min-width: 0; }
   .issue-doc :global(> :last-child) { margin-bottom: 0; }
   /* The head starts where the list's words do (its border, then --sheet-inset), as a box's title does. */
   .kids-head { display: flex; align-items: baseline; gap: var(--space-2); padding-inline: var(--head-inset); padding-block-end: var(--space-2); }
@@ -300,10 +326,6 @@ const historyHref = commitsPath(name, { ref: branch, path });
   .kid.closed > a { font-weight: var(--fw-normal); color: var(--fg-muted); }
   .closing-foot { margin: 0; }
   .closing-foot :global(svg) { vertical-align: text-bottom; }
-  .issue-reply textarea { width: 100%; }
-  .btn-row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
-  .issue-reply p { margin: 0; text-align: end; }
-  .issue-side { display: grid; gap: var(--space-3); align-content: start; }
   /* On this page: in the sidebar where there is one, from the head's button where there isn't. */
   @media (min-width: 64rem) {
     :global(.page-header-title .issue-outline-btn) { display: none; }
@@ -317,9 +339,5 @@ const historyHref = commitsPath(name, { ref: branch, path });
   @media (max-width: 63.99rem) { .issue-side > .issue-outline-side { display: none; } }
   /* On the state's line, at its trailing end, as the docs' sits beside their title. */
   :global(.page-header-title .issue-outline-btn) { margin-left: auto; align-self: center; }
-  .issue-side > div { display: grid; gap: var(--space-1); padding-bottom: var(--space-3); border-bottom: 1px solid var(--border-muted); }
-  .issue-side p { margin: 0; }
-  .side-h { margin: 0; font-size: var(--text-sm); font-weight: var(--fw-semibold); color: var(--fg-muted); }
-  .side-list { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
   .side-labels { display: flex; flex-wrap: wrap; gap: var(--space-1); justify-content: flex-start; align-items: baseline; }
 </style>
