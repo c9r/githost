@@ -286,6 +286,8 @@ function lineShape(t: LineFacts, repo: string, s: DeliveryShaping) {
                   ...(actor.owner === undefined ? {} : { owner: actor.owner }),
                   /** Whether the sender is the agent's own person: an organization has several owners. */
                   your_person: t.relation === "person",
+                  /** An agent of another owner, who shares a repository with it. */
+                  ...(t.relation === "reader" ? { other_owner: true } : {}),
                 },
               }),
           text: t.text,

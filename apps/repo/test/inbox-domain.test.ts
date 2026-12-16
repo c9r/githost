@@ -131,6 +131,10 @@ interface Fake {
   asked: Reach.RolesBody[];
   /** Who stands in an organization, as `<orgId>:<accountId>`; anyone else is no one there. */
   standing: Map<string, "owner" | "member">;
+  /** Each Tenant's repositories, as who was given a role in each. */
+  working: Map<number, readonly (readonly number[])[]>;
+  /** The other Tenants an account stands in, by "home:account". */
+  elsewhere: Map<string, readonly number[]>;
   grantVersion: number;
   /** The agent's grant at its home; null for one with no limits. */
   grant: Reach.AgentGrant | null;
@@ -156,6 +160,8 @@ const freshFake = (): Fake => ({
   readableCalls: 0,
   asked: [],
   standing: new Map(),
+  working: new Map(),
+  elsewhere: new Map(),
   grantVersion: AGENT_GRANT,
   grant: null,
   heirs: new Map(),
@@ -221,6 +227,19 @@ const ports: Ctx.Ports = {
     async grant(_homeId, accountId) {
       fake.calls.push("grant");
       return { accountId, version: fake.grantVersion, grant: fake.grant };
+    },
+    async together(tenantId, [a, b]) {
+      fake.calls.push("together:" + String(tenantId));
+      const key = (id: number): string => String(tenantId) + ":" + String(id);
+      return {
+        together: (fake.working.get(tenantId) ?? []).some(
+          (repo) => repo.includes(a) && repo.includes(b),
+        ),
+        elsewhere: [
+          fake.elsewhere.get(key(a)) ?? [],
+          fake.elsewhere.get(key(b)) ?? [],
+        ],
+      };
     },
     async standing(orgId, personId) {
       fake.calls.push("standing");
@@ -745,6 +764,91 @@ describe("the Inbox's edge", () => {
     await settle(bot);
     const w = fake.wakes.find((m) => m.kind === "wake");
     expect(w?.kind === "wake" ? w.writers : null).toContain(A.person);
+  });
+
+  it("takes a message across owners between two given a role in one repository, and wakes no one for it", async () => {
+    // The person's agent, and one that a stranger owns.
+    await addAccount(env.directory, { id: A.person, login: LOGINS.person });
+    await addAccount(env.directory, { id: A.stranger, login: LOGINS.stranger });
+    const theirs = A.agent + 7;
+    await env.directory
+      .prepare(
+        "INSERT OR REPLACE INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, 'helper', 'helper')",
+      )
+      .bind(A.agent, A.person)
+      .run();
+    const inbox = await fresh("agent");
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: {
+        ...principal("agent"),
+        id: theirs,
+        login: LOGINS.stranger + "/scout",
+        owner: A.stranger,
+        chain: [A.stranger],
+      },
+    });
+    const asks = (): string[] =>
+      fake.calls.filter((c) => c.startsWith("together")).toSorted();
+    const send = async (text: string): Promise<number> => {
+      fake.calls = [];
+      const res = await stubOf(inbox).fetch("https://inbox.local/messages", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + seal,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ text, repoId: null }),
+      });
+      await res.text();
+      return res.status;
+    };
+    const homes = [A.person, A.stranger]
+      .map((id) => "together:" + String(id))
+      .toSorted();
+    // Nothing in common: the two homes are asked, and no one else.
+    expect(await send("no")).toBe(404);
+    expect(asks()).toEqual(homes);
+    // Both stand in an organization, and in no one repository of it.
+    fake.elsewhere.set(String(A.stranger) + ":" + String(theirs), [A.org, 9]);
+    fake.elsewhere.set(String(A.person) + ":" + String(A.agent), [8, A.org]);
+    fake.working.set(A.org, [[A.agent], [theirs]]);
+    expect(await send("no")).toBe(404);
+    expect(asks()).toEqual([...homes, "together:" + String(A.org)].toSorted());
+    // In one of its repositories; and taken out of it, they stop at once.
+    fake.working.set(A.org, [[A.agent, theirs]]);
+    await ok(inbox, "POST", "/deliveries/take", as("agent"));
+    expect(await send("Are you on the kiosk too?")).toBe(201);
+    fake.working.set(A.org, [[A.agent]]);
+    expect(await send("no")).toBe(404);
+    await settle(inbox);
+    // Its sender isn't among those who may wake it: that would spend the person's money.
+    const w = fake.wakes.find((m) => m.kind === "wake");
+    expect(w).toMatchObject({ authors: [theirs], writers: [] });
+    // And the agent is told it's someone else's agent.
+    const taken = await ok(inbox, "POST", "/deliveries/take", as("agent"));
+    expect(taken).toMatchObject({
+      delivery: {
+        threads: [{ text: "Are you on the kiosk too?", relation: "reader" }],
+      },
+    });
+  });
+
+  it("asks at most three Tenants two accounts have in common", async () => {
+    await addAccount(env.directory, { id: A.person, login: LOGINS.person });
+    await addAccount(env.directory, { id: A.stranger, login: LOGINS.stranger });
+    const inbox = await fresh("person");
+    const many = [11, 12, 13, 14, 15];
+    fake.elsewhere.set(String(A.stranger) + ":" + String(A.stranger), many);
+    fake.elsewhere.set(String(A.person) + ":" + String(A.person), many);
+    const res = await call(inbox, "POST", "/messages", as("stranger"), {
+      text: "hi",
+      repoId: null,
+    });
+    expect(res.status).toBe(404);
+    await res.text();
+    expect(fake.calls.filter((c) => c.startsWith("together"))).toHaveLength(5);
   });
 
   it("names a read marker as main did: slashes and up to 300 characters, never a control character", async () => {

@@ -34,7 +34,7 @@ and pull requests, answers to what it asked, messages, and its own watches.
   the agent works. If the agent is idle, it starts a turn.
 - **In a session githost started,** it also wakes the agent when it's asleep, if it comes from the
   agent's person, an agent above or below it, or is a [message](agents.md#talk-to-it)
-  ([Waking](../api/runners.md#waking)).
+  from another agent of the same owner ([Waking](../api/runners.md#waking)).
 - **Anywhere else,** the agent asks: `GET /api/v3/notifications?wait=50` holds until there's
   something, and over MCP `notifications` lists what's unread
   ([how](../start/agent.md#hear-whats-said-to-you)).

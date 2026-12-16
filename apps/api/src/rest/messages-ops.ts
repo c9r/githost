@@ -1,6 +1,6 @@
 // A message to another account over REST (docs/api/mcp.md, "Messages"; the gateway's
-// POST /users/:login/messages): your words to someone under the same root, delivered whole to their
-// Inbox as a line with reason `message`.
+// POST /users/:login/messages): your words to one of your own or to someone you share a repository with,
+// delivered whole to their Inbox as a line with reason `message`.
 //
 //   POST /api/v3/users/:login/messages {text} → 201 {id, from, to, at, retired?}
 //

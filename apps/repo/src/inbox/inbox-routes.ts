@@ -82,7 +82,7 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/forwarded/message",
     accepts: [service(["repo"], "forward")],
-    subrequests: 4,
+    subrequests: 9,
     summary:
       "From a retired agent's Inbox: a message to it. Whether its sender may message this account is asked as of one sent here (the directory, and an organization's Tenant).",
   },
@@ -165,9 +165,9 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/messages",
     accepts: [principal, service(FRONTS, "inbox")],
-    subrequests: 5,
+    subrequests: 9,
     summary:
-      "A message from the principal to this Inbox's owner, as a Message thread. Mutes apply. The directory says where both stand, and an organization's Tenant who's in it when that settles it. To a retired agent, it goes to who stands in for it (the directory, their Inbox), and the answer says who.",
+      "A message from the principal to this Inbox's owner, as a Message thread. Mutes apply. The directory says where both stand (1), and an organization's Tenant who's in it when that settles it (1); otherwise whether each was given a role in one repository, by their homes (2) and the Tenants they have in common (≤3). To a retired agent, it goes to who stands in for it (the directory, their Inbox), and the answer says who.",
   },
   {
     aspect: "channel",

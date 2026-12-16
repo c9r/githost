@@ -34,6 +34,7 @@ import {
   port,
   register,
   render,
+  renderMessage,
 } from "../hooks/register.ts";
 import { startStub, type Stub, type StubLine } from "./stub.ts";
 
@@ -156,6 +157,7 @@ void describe("the message", () => {
     kind: string,
     text: string,
     yours = kind === "user",
+    other = false,
   ) => ({
     thread: `m-${from}`,
     reason: "message",
@@ -166,8 +168,31 @@ void describe("the message", () => {
       url: `https://git.example.com/agents/${from}`,
     },
     change: "message",
-    from: { login: from, kind, your_person: yours },
+    from: {
+      login: from,
+      kind,
+      your_person: yours,
+      ...(other ? { other_owner: true } : {}),
+    },
     text,
+  });
+
+  void test("a message from an agent of another owner says so", () => {
+    const d = parseDelivery({
+      delivery: {
+        id: "m9",
+        lease_s: 120,
+        more: 0,
+        lines: [said("ana/scout", "agent", "Is the kiosk yours?", false, true)],
+      },
+    });
+    const m = d?.lines[0]?.message;
+    assert.ok(m);
+    assert.equal(m.otherOwner, true);
+    assert.equal(
+      renderMessage(m).split("\n")[0],
+      "- Message from ana/scout (an agent of another owner):",
+    );
   });
 
   void test("a message: its sender labeled, every line of its text quoted, spacing kept", () => {

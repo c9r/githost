@@ -1362,6 +1362,7 @@ describe("each tool", () => {
           from: "mona/scout",
           kind: "agent",
           yourPerson: false,
+          otherOwner: false,
           text: "Purge on delete, please.",
         },
       },

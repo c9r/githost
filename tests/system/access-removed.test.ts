@@ -217,6 +217,44 @@ void describe("access taken away holds on the next request", () => {
     deepStrictEqual(await reads(scout, DEN), READS);
   });
 
+  void it("someone writes to another owner's agent while both were given the repository", async () => {
+    const write = async (words: string): Promise<number> => {
+      const res = await call(
+        bob,
+        "POST",
+        `/api/v3/users/${encodeURIComponent(AGENT)}/messages`,
+        { text: words },
+      );
+      await res.arrayBuffer();
+      return res.status;
+    };
+    await did(ada, "PUT", scoutAt, { permission: "pull" });
+    strictEqual(await write("No repository in common yet"), 404);
+    const bobAt = `/api/v3/repos/${DEN}/collaborators/${KEEPER}`;
+    const invited = await did(ada, "PUT", bobAt, { permission: "pull" });
+    strictEqual(await write("Invited, and not yet in"), 404);
+    await did(
+      bob,
+      "PATCH",
+      `/api/v3/user/repository_invitations/${String(field(invited, "id"))}`,
+    );
+    const text = "Is the den ready?";
+    strictEqual(await write(text), 201);
+    // It reaches the agent, which is told whose it isn't.
+    const until = Date.now() + 20_000;
+    let heard = "";
+    while (!heard.includes(text) && Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 250));
+      heard = JSON.stringify(
+        await did(scout, "GET", "/api/v3/notifications?all=true"),
+      );
+    }
+    ok(heard.includes(text), heard.slice(0, 600));
+    ok(!heard.includes("yet"), heard.slice(0, 600));
+    await did(ada, "DELETE", bobAt);
+    strictEqual(await write("Taken out"), 404);
+  });
+
   void it("a member removed from an organization", async () => {
     deepStrictEqual(await reads(cal, VAULT), NOTHING);
     await joinOrg();

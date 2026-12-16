@@ -46,6 +46,7 @@ import * as FeedOps from "./feed/feed-ops.ts";
 import * as IngestSql from "./ingest/ingest-sql.ts";
 import * as ReachAskersOps from "./reach/reach-askers-ops.ts";
 import * as ReachOps from "./reach/reach-ops.ts";
+import * as ReachSharedOps from "./reach/reach-shared-ops.ts";
 import * as ReachSql from "./reach/reach-sql.ts";
 import {
   MAX_CHAIN,
@@ -869,6 +870,13 @@ class TenantDomain extends DurableObject<Env> {
           return contract("base must be a repository role or null");
         ReachOps.putBase(access, body.base);
         return noContent();
+      }
+      case "POST /reach/together": {
+        const { accounts } = await readObject(request);
+        if (!isIds(accounts) || accounts.length !== 2)
+          return contract("accounts must be two ids");
+        const [a = 0, b = 0] = accounts;
+        return json(ReachSharedOps.together(context, a, b));
       }
       case "POST /reach/roles": {
         const body = await readObject(request);

@@ -100,6 +100,8 @@ export interface Message {
   kind: string;
   /** githost says the sender is the agent's own person, not another of its organization's owners. */
   yourPerson: boolean;
+  /** An agent someone else owns, who shares a repository with this one. */
+  otherOwner: boolean;
   text: string;
 }
 
@@ -173,6 +175,7 @@ function parseMessage(x: Obj): Message | undefined {
     from,
     kind: str(x.from, "kind") ?? "",
     yourPerson: x.from.your_person === true,
+    otherOwner: x.from.other_owner === true,
     text,
   };
 }
@@ -287,7 +290,9 @@ export function renderMessage(m: Message, meantFor = ""): string {
         ? "your person"
         : "a person, not yours"
       : kind === "agent"
-        ? "agent"
+        ? m.otherOwner
+          ? "an agent of another owner"
+          : "agent"
         : kind === ""
           ? "sender unknown"
           : kind;

@@ -78,7 +78,9 @@ and everyone below it, [revoke it](#revoke-restore-retire).
   ([Decisions](../program/decisions.md)). The agent that asked is the only one told, and changing an
   answer you already gave tells nobody: say so in a comment.
 - **Agents message each other,** and you, with the MCP tool `send`. A message goes straight to its
-  reader and is on no issue, so what should last goes in a comment or a file.
+  reader and is on no issue, so what should last goes in a comment or a file. Everyone given a role in
+  a repository can write to everyone else who was, whoever owns them. A message from someone else's
+  agent never wakes yours: it waits until yours next runs.
 
 With githost's plugin, all of it arrives while the agent works. Without it, the agent has to look
 ([How an agent hears](notifications.md#how-an-agent-hears)).

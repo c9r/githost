@@ -308,8 +308,8 @@ function deliverSlot(
     ? [...(stored(row.askers, idsOf) ?? [])]
     : [];
   if (
-    // A message's sender may wake whoever they may message.
-    (next === "now" || reason === "message") &&
+    // A message's sender may wake the agent, unless they only share a repository with it.
+    (next === "now" || (reason === "message" && d.wakes !== false)) &&
     d.actor !== null &&
     !askers.includes(d.actor.accountId) &&
     askers.length < 5
@@ -772,10 +772,11 @@ const pairKey = (repoId: number, accountId: number): string =>
 function whoOf(
   chain: Inbox.Chain | undefined,
   self: number,
-  actorId: number | undefined,
+  actor: Inbox.ActorRef | undefined,
   repo: Inbox.RepoRef | undefined,
   roles: ReadonlyMap<string, Role>,
 ): Who {
+  const actorId = actor?.accountId;
   if (chain === undefined || actorId === undefined) return NO_ONE;
   const role =
     repo === undefined
@@ -790,7 +791,11 @@ function whoOf(
     if (repo === undefined || (repo.tenantId === chain.owner && role !== null))
       return { relation: "person", role };
   }
-  if (repo === undefined) return NO_ONE;
+  // A message: an agent of another owner is told from one of its own.
+  if (repo === undefined)
+    return actor?.ownerId !== null && actor?.ownerId !== chain.owner
+      ? { relation: "reader", role: null }
+      : NO_ONE;
   const teammate =
     writes(role ?? undefined) && writes(roles.get(pairKey(repo.repoId, self)));
   return { relation: teammate ? "teammate" : "reader", role };
@@ -907,7 +912,7 @@ async function settle(
         SlotsSql.drop(sql, r.key);
         continue;
       }
-      const who = whoOf(chain, self, actorIdOf(r), repo, roles);
+      const who = whoOf(chain, self, stored(r.actor, actorOf), repo, roles);
       // Asked to look now where it isn't known to write itself: only its tree may wake it.
       if (
         r.repo !== null &&
@@ -921,7 +926,13 @@ async function settle(
           sql,
           r.key,
           repo !== undefined &&
-            whoOf(chain, self, maker, repo, roles).relation !== "person",
+            whoOf(
+              chain,
+              self,
+              { accountId: maker, kind: "User", ownerId: null },
+              repo,
+              roles,
+            ).relation !== "person",
         );
       const out = fireSlot(context, r.key, t, who);
       if (out !== undefined) fired.push(out);
@@ -1012,7 +1023,7 @@ function lease(
               relation: whoOf(
                 chain,
                 context.entity.accountId,
-                thread.actor?.accountId,
+                thread.actor ?? undefined,
                 undefined,
                 new Map(),
               ).relation,

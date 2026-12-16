@@ -5,7 +5,7 @@
 // threads until slots/settle fires it; an account notice is its own thread at once. Every write is
 // one transaction; nothing here awaits.
 import { reads } from "@githost/directory/d1";
-import { messageEnds } from "@githost/directory/read";
+import { type MessageEnds, messageEnds } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import {
   isInt,
@@ -132,6 +132,9 @@ function messageOf(body: Readonly<Record<string, unknown>>): Inbox.MessageBody {
 const topOf = (chain: readonly number[] | undefined): number | undefined =>
   chain?.at(-1);
 
+/** Why a sender may message this account. */
+type Reachable = "near" | "shared";
+
 /**
  * Who may message whom; anyone else is told there's no such account (404), so a stranger can't
  * reach another owner's agent. The directory says where both ends stand (1):
@@ -139,26 +142,39 @@ const topOf = (chain: readonly number[] | undefined): number | undefined =>
  * - an organization's agent and each of the organization's owners, both ways;
  * - an organization's agent and whoever made it (the top of its chain), or that person's agents,
  *   both ways, while they're a member: someone removed keeps nothing over the agents they made.
- * The last two ask the organization's Tenant (1), and only when the directory doesn't settle it.
+ * - anyone, when each was given a role in one repository, whoever owns it (worksWith).
+ * The middle two ask the organization's Tenant (1), and only when the directory doesn't settle it.
+ * How they may: by standing `near`, or only as someone they `share` a repository with. Asked at each
+ * message, so someone removed stops at once.
  */
 async function requireMessageable(
   context: Ctx.Context,
   sender: Inbox.Sender,
-): Promise<void> {
+): Promise<Reachable> {
   const ends = await messageEnds(
     reads(context.env.directory),
     context.entity.accountId,
     sender.owner,
   );
   if (ends === undefined) return noOne();
+  if (await isNear(context, sender, ends)) return "near";
+  return (await worksWith(context, sender, ends.root)) ? "shared" : noOne();
+}
+
+/** By whose they are: one owner, or an organization and who runs it or made the agent. */
+async function isNear(
+  context: Ctx.Context,
+  sender: Inbox.Sender,
+  ends: MessageEnds,
+): Promise<boolean> {
   const { root } = ends;
-  if (root === sender.id || root === sender.owner) return;
+  if (root === sender.id || root === sender.owner) return true;
   const org = ends.rootIsOrg
     ? root
     : ends.senderOwnerIsOrg
       ? sender.owner
       : null;
-  if (org === null) return noOne();
+  if (org === null) return false;
   const senderTop = sender.kind === "agent" ? topOf(sender.chain) : sender.id;
   const person = ends.rootIsOrg ? senderTop : root;
   const top = ends.rootIsOrg
@@ -168,11 +184,43 @@ async function requireMessageable(
   const inPerson = ends.rootIsOrg
     ? sender.kind === "user"
     : root === context.entity.accountId;
-  if (person === undefined || (!inPerson && person !== top)) return noOne();
+  if (person === undefined || (!inPerson && person !== top)) return false;
   const standing = await context.ports.tenant.standing(org, person);
-  if (standing === "owner" && inPerson) return;
-  if (standing !== null && person === top) return;
-  return noOne();
+  return (
+    (standing === "owner" && inPerson) || (standing !== null && person === top)
+  );
+}
+
+/** The most Tenants both stand in that one message asks. */
+const MAX_COMMON = 3;
+
+/**
+ * Whether the sender and this account were each given a role in one repository (reach-shared-ops.ts).
+ * Their two homes first (2), which know their own repositories and where else each stands; then the
+ * Tenants they have in common (≤ MAX_COMMON), the lowest ids first, since only a repository's own
+ * Tenant says who works in it.
+ */
+async function worksWith(
+  context: Ctx.Context,
+  sender: Inbox.Sender,
+  root: number,
+): Promise<boolean> {
+  const { tenant } = context.ports;
+  const pair = [sender.id, context.entity.accountId] as const;
+  const senderHome = sender.owner ?? sender.id;
+  const [from, to] = await Promise.all([
+    tenant.together(senderHome, pair),
+    tenant.together(root, pair),
+  ]);
+  if (from.together || to.together) return true;
+  const theirs = new Set(to.elsewhere[1]);
+  const common = from.elsewhere[0]
+    .filter((id) => theirs.has(id))
+    .slice(0, MAX_COMMON);
+  const answers = await Promise.all(
+    common.map((id) => tenant.together(id, pair)),
+  );
+  return answers.some((a) => a.together);
 }
 
 const noOne = (): never => {
@@ -191,6 +239,7 @@ function message(
   context: Ctx.Context,
   sender: Inbox.Sender,
   m: Inbox.MessageBody,
+  how: Reachable,
   /** The retired agent it was sent to; null for one sent here. */
   meantFor: number | null = null,
   /** The id it already has, when it's passed on: the same one again changes nothing. */
@@ -230,6 +279,7 @@ function message(
     state: { v: 1, now: { message: m.text }, was: { message: "" } },
     look: false,
     admin: false,
+    wakes: how === "near",
     at: context.ports.now(),
   });
   return { messageId: id };
@@ -276,6 +326,7 @@ function readKeys(
   });
 }
 
+export type { Reachable };
 export {
   noOne,
   deliver,

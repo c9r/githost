@@ -59,6 +59,11 @@ interface InboxTenantPort {
    * readability and who's asking. A pair with no role is left out.
    */
   roles(tenantId: number, body: Reach.RolesBody): Promise<Reach.RolesAnswer>;
+  /** `POST /reach/together` at one Tenant: whether the two work in one repository there. */
+  together(
+    tenantId: number,
+    accounts: readonly [number, number],
+  ): Promise<Reach.TogetherAnswer>;
   /** `POST /reach/members/which` at an organization's Tenant: how a person stands in it, or null. */
   standing(orgId: number, personId: number): Promise<"owner" | "member" | null>;
 }

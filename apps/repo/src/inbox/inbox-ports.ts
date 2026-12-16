@@ -97,6 +97,12 @@ function inboxPortsFromEnv(env: Env): Ctx.Ports {
           body,
         );
       },
+      async together(tenantId, accounts) {
+        const ref: Tenant.Ref = { tenantId };
+        return TenantClient.together(await tenantAccess(env, ref, null), ref, {
+          accounts,
+        });
+      },
       async standing(orgId, personId) {
         const ref: Tenant.Ref = { tenantId: orgId };
         const which = await TenantClient.membersWhich(

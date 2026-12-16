@@ -572,11 +572,12 @@ class InboxDomain extends DurableObject<Env> {
     context: Ctx.Context,
     sender: Inbox.Sender,
     body: Inbox.MessageBody,
+    how: ThreadsOps.Reachable,
     meantFor: number | null,
     id: string | null = null,
   ): Promise<Inbox.MessageAnswer> {
     return context.entity.retiredAt === null
-      ? ThreadsOps.message(context, sender, body, meantFor, id)
+      ? ThreadsOps.message(context, sender, body, how, meantFor, id)
       : HeirOps.forwardMessage(context, sender, body, { meantFor, id });
   }
 
@@ -596,9 +597,16 @@ class InboxDomain extends DurableObject<Env> {
       }
       case "POST /forwarded/message": {
         const m = HeirOps.messageOf(body);
-        await ThreadsOps.requireMessageable(context, m.sender);
+        const how = await ThreadsOps.requireMessageable(context, m.sender);
         return json(
-          await this.message(context, m.sender, m.message, m.meantFor, m.id),
+          await this.message(
+            context,
+            m.sender,
+            m.message,
+            how,
+            m.meantFor,
+            m.id,
+          ),
           201,
         );
       }
@@ -745,8 +753,11 @@ class InboxDomain extends DurableObject<Env> {
       case "POST /messages": {
         if (principal === undefined) return notFound();
         const body = ThreadsOps.messageOf(await readObject(request));
-        await ThreadsOps.requireMessageable(context, principal);
-        return json(await this.message(context, principal, body, null), 201);
+        const how = await ThreadsOps.requireMessageable(context, principal);
+        return json(
+          await this.message(context, principal, body, how, null),
+          201,
+        );
       }
       case "POST /marks/:thing": {
         const thing = idParam(params, "thing", THING);
