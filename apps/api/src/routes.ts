@@ -4223,10 +4223,10 @@ const RUNNER_ROUTES: readonly Route[] = [
     aspect: "runner",
     method: "POST",
     path: "/api/runner/keys/use",
-    accepts: [service(["engine"], "key")],
+    accepts: [service(["engine"], "key"), service(["engine"], "job-key")],
     subrequests: 1,
     summary:
-      "May each of the requests an agent's container is about to make carry its saved key now: {uses: [{key, host, method, path, headers}]}, at most 32 and all of one repository's keys, to its keys object (1; its own 1). {answers: [{may: true, box, where} or {may: false, message}]}, in order.",
+      "May each of the requests an agent's container is about to make carry its saved key now: {uses: [{key, host, method, path, headers}]}, at most 32 and all of one repository's keys, to its keys object (1; its own 1). {answers: [{may: true, box, where} or {may: false, message}]}, in order. A CI job's container asks on the engine's job-key claim, with {job, uses}.",
   },
   {
     aspect: "runner",
