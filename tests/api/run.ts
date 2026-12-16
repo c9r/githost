@@ -6,7 +6,7 @@
 //   --serve, the final checks always run).
 //   Parts, in run order: see PARTS. Without --shard or --skip, every part, in order.
 // Node built-ins only. Exit status 0 iff every check passes.
-import { collabAuditCheck, record } from "./audit.ts";
+import { collabAuditCheck } from "./audit.ts";
 import { collabAudit } from "./collab-audit.ts";
 import { doAuditCheck } from "./do-audit.ts";
 import { execFile, spawn } from "node:child_process";
@@ -16,12 +16,10 @@ import {
   readFileSync,
   writeFileSync,
   rmSync,
-  createWriteStream,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createInterface } from "node:readline";
 import { startFakeRunner } from "./fake-runner.ts";
 import { witnessedChecks } from "./witnessed.ts";
 import { ciChecks } from "./ci.ts";
@@ -46,11 +44,9 @@ import {
   installRecorder,
   PLANS_EXTRA,
 } from "./budget.ts";
-import { unthrottle } from "./unthrottle.ts";
 import {
   must,
   type Call,
-  type CallOpts,
   type Helpers,
   type Ok,
   type Principal,
@@ -59,7 +55,8 @@ import {
 import { defaultOrder } from "./order.ts";
 import type { AddressInfo } from "node:net";
 import type { IncomingHttpHeaders } from "node:http";
-import { oldGateway } from "../../scripts/old-gateway.ts";
+import { startSystem } from "./system.ts";
+import { systemHelpers } from "./on-system.ts";
 
 // The API shapes this file reads (only the fields it reads), named where `ok<…>` / `call<…>` take them.
 interface Pull {
@@ -239,7 +236,9 @@ function envOr(name: string, fallback: string): string {
 const PORT = process.argv.includes("--serve")
   ? await servePort()
   : Number(envOr("PORT", "8790"));
-const TOKEN = envOr("ACCEPTANCE_TOKEN", "api-test-token");
+/** The acceptance interface's token; TOKEN, the administrator's, comes once the system is up. */
+const ACCEPTANCE_TOKEN = envOr("ACCEPTANCE_TOKEN", "api-test-token");
+let TOKEN = "";
 const BASE = `http://127.0.0.1:${PORT}`;
 // Platform's subrequest audit records every request this run makes (tests/api/budget.ts).
 installRecorder(BASE);
@@ -250,12 +249,8 @@ console.log(`scratch: ${tmp}`);
 // Whatever ends the run (success, a failure that throws, or TERM/INT/HUP from whoever stopped it),
 // the server's process group is stopped and the scratch directory goes with it: a stopped run
 // mustn't leave a server or its state behind.
-let serverPid: number | null = null;
+// system.ts stops serve's process group on exit; the scratch directory goes too.
 process.on("exit", () => {
-  if (serverPid !== null)
-    try {
-      process.kill(-serverPid, "SIGTERM");
-    } catch {}
   rmSync(tmp, { recursive: true, force: true });
 });
 for (const [sig, code] of [
@@ -490,150 +485,51 @@ async function oldTreeBody(
   });
 }
 
-const call: Call = async <T>(
-  method: string,
-  path: string,
-  { auth = `Bearer ${TOKEN}`, body, raw, headers = {} }: CallOpts = {},
-): Promise<Resp<T>> => {
-  const res = await fetch(BASE + path, {
-    method,
-    headers: {
-      ...(auth !== null && auth !== "" ? { authorization: auth } : {}),
-      ...(body !== undefined ? { "content-type": "application/json" } : {}),
-      ...headers,
-    },
-    body:
-      raw !== undefined
-        ? raw
-        : body !== undefined
-          ? JSON.stringify(body)
-          : null,
-  });
-  const text = await res.text();
-  let json: unknown = null;
-  try {
-    json = JSON.parse(text);
-  } catch {}
-  const sent = new Headers(headers);
-  record(
-    method,
-    path,
-    res.headers,
-    res.status,
-    sent.has("if-none-match") || sent.has("if-modified-since"),
-  ); // collab's subrequest audit (tests/api/audit.ts)
-  // The body is the shape the caller names (T): an API test's statement of what it reads.
-  return { status: res.status, json: json as T, text, headers: res.headers };
-};
-const ok: Ok = async <T>(
-  method: string,
-  path: string,
-  opts?: CallOpts,
-): Promise<T> => {
-  const r = await call<T>(method, path, opts);
-  if (r.status >= 300)
-    throw new Error(`${method} ${path} → ${r.status} ${r.text}`);
-  return r.json;
-};
-// Cross-repository views (/api/events, /api/repos, /api/pulls) read the index, which queues
-// feed after the write returns: poll until it has caught up (MODEL.md §5; lag is reported).
+// The host's helpers (on-system.ts), bound once serve:system is up.
+let call: Call;
+let ok: Ok;
+let until: Helpers["until"];
+let basic: Helpers["basic"];
+let bearer: Helpers["bearer"];
+let remote: Helpers["remote"];
+let mkRepo: Helpers["mkRepo"];
 const lags: Record<string, number[]> = {};
-const until: Helpers["until"] = async (f, okf, what = "index", ms = 15_000) => {
-  const t = Date.now();
-  for (;;) {
-    const v = await f();
-    if (okf(v)) {
-      (lags[what] ??= []).push(Date.now() - t);
-      return v;
-    }
-    if (Date.now() - t > ms)
-      throw new Error(
-        `${what}: not caught up after ${ms / 1000} s: ${JSON.stringify(v).slice(0, 300)}`,
-      );
-    await new Promise((r) => setTimeout(r, 25));
-  }
-};
-const basic: Helpers["basic"] = (a) => `Basic ${btoa(`${a.name}:${a.token}`)}`;
-const bearer: Helpers["bearer"] = (a) => `Bearer ${a.token}`;
-const remote: Helpers["remote"] = (repo, a) =>
-  `http://${a.name}:${encodeURIComponent(a.token)}@127.0.0.1:${PORT}/${repo}.git`;
-
-async function serve() {
-  const log = createWriteStream(join(tmp, "serve.log"));
-  // The fake runner leaves most dispatches without a completed run, so one repository passes 20 in
-  // flight; CI's limit on that is apps/gateway/test/ci-inflight.test.ts's to check, not this run's.
-  const child = spawn(process.execPath, oldGateway(), {
-    cwd: root,
-    env: {
-      ...process.env,
-      PORT: String(PORT),
-      ACCEPTANCE_TOKEN: TOKEN,
-      HOOK_BACKOFF: "1,1,1,1,1",
-      // Notifications without settling: these tests read them right after acting (slots: apps/gateway/test/slots.test.ts).
-      GITHOST_NOTIFY_SETTLE: "0",
-      GITHOST_AUDIT: "1",
-      // Webhook receivers at r<port>.receiver.test (scripts/serve.ts testReceivers).
-      GITHOST_TEST_RECEIVERS: "1",
-      // The connector's tests serve their client document and redirect on loopback (tests/api/oauth.ts).
-      OAUTH_CIMD_ALLOW_LOOPBACK: "1",
-      CI_MAX_INFLIGHT_DISPATCHES: "0",
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-    detached: true,
-  });
-  serverPid = child.pid!;
-  child.stderr.pipe(log);
-  await new Promise<void>((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error("no ready line")), 600_000);
-    createInterface({ input: child.stdout }).on("line", (l) => {
-      log.write(l + "\n");
-      if (l.includes("ready")) {
-        clearTimeout(t);
-        resolve();
-      }
-    });
-    // The scratch directory goes when the run ends, so the log's tail travels in the error.
-    child.on("exit", (c) =>
-      log.end(() =>
-        reject(
-          new Error(
-            `serve exited ${c}:\n${readFileSync(join(tmp, "serve.log"), "utf8").split("\n").slice(-40).join("\n")}`,
-          ),
-        ),
-      ),
-    );
-  });
-  return child;
-}
 
 async function main() {
-  // CI: a fake runner at RUNNER_URL (serve passes it to the gateway); ci.ts plays its side.
+  // CI: a fake runner at RUNNER_URL (serve-system takes it instead of starting its own); ci.ts plays its side.
   const runner = await startFakeRunner();
   process.env.RUNNER_URL = runner.url;
   process.env.INTERNAL_SECRET = runner.secret;
-  const server = process.argv.includes("--serve") ? await serve() : null;
+  const system = await startSystem({
+    tmp,
+    port: PORT,
+    token: ACCEPTANCE_TOKEN,
+    env: { GITHOST_TEST_RECEIVERS: "1", RUNNER_SECRET: runner.secret },
+  });
+  const server = system;
   const R = `api${Date.now().toString(36)}`;
+  const h: Helpers = systemHelpers({
+    system,
+    acceptanceToken: ACCEPTANCE_TOKEN,
+    port: PORT,
+    R,
+    tmp,
+    runner,
+    check,
+  });
+  ({ call, ok, until, basic, bearer, remote, mkRepo, TOKEN } = h);
   // Every principal the parts make is lifted past the rate limits (tests/api/unthrottle.ts): the
   // parts write in bulk through these few accounts. The defaults are tests/api/limits.ts's.
-  const mk: Helpers["mk"] = async (name, kind = "agent", admin = false) => {
-    const p = await ok<Principal>("POST", "/api/principals", {
-      body: { name: `${name}-${R}`, kind, admin },
-    });
-    await unthrottle(call, p.name);
-    return p;
-  };
+  const mk = h.mk;
   const alice = await mk("alice"); // writer, unscoped
   const bob = await mk("bob"); // writer scoped to refs/heads/bob/**
   const rita = await mk("rita"); // reader
   const olga = await mk("olga"); // outsider
   const hana = await mk("hana", "user", true); // admin human
-  await ok("POST", "/api/repos", {
-    body: {
-      name: R,
-      writers: [alice.name, { name: bob.name, refs: ["refs/heads/bob/**"] }],
-      readers: [rita.name],
-      protected: ["main"],
-    },
+  await mkRepo(R, {
+    writers: [alice.name, { name: bob.name, refs: ["refs/heads/bob/**"] }],
+    readers: [rita.name],
+    protected: ["main"],
   });
   const work = join(tmp, "w");
   await git(tmp, "init", "-q", "-b", "main", work);
@@ -2516,26 +2412,6 @@ async function main() {
   if (part("code")) await codeReads({ alice, rita, olga });
 
   // Every part gets the same helpers (tests/api/types.ts Helpers).
-  const h: Helpers = {
-    BASE,
-    PORT,
-    TOKEN,
-    R,
-    tmp,
-    call,
-    ok,
-    check,
-    expect,
-    eq,
-    sh,
-    git,
-    until,
-    mk,
-    bearer,
-    basic,
-    remote,
-    runner,
-  };
   if (part("ci")) await ciChecks(h);
   if (part("ci")) await witnessedChecks(h);
   if (part("v3")) await v3Checks(h);
@@ -4346,27 +4222,14 @@ async function main() {
 
   if (server !== null)
     await check(
-      "serve: stopping it leaves no state directory behind (nothing writes there after it's removed)",
+      "serve:system: stopping it leaves no state directory behind (nothing writes there after it's removed)",
       async () => {
         const state = /state in (\S+?)\)/.exec(
           readFileSync(join(tmp, "serve.log"), "utf8"),
         )?.[1];
         expect(state !== undefined, "serve didn't say where its state is");
-        process.kill(-server.pid!, "SIGTERM");
-        // serve's group (pnpm and serve) is gone once serve has stopped its children and removed the state.
-        const alive = () => {
-          try {
-            process.kill(-server.pid!, 0);
-            return true;
-          } catch (e) {
-            return (e as NodeJS.ErrnoException).code === "EPERM";
-          }
-        };
-        const t = Date.now();
-        while (alive() && Date.now() - t < 15_000)
-          await new Promise((r) => setTimeout(r, 100));
-        expect(!alive(), "serve still running 15 s after SIGTERM");
-        serverPid = null;
+        // serve's group (serve and what it started) is gone once stop() returns.
+        await server.stop();
         expect(!existsSync(state), `left ${state} behind`);
         await new Promise((r) => setTimeout(r, 1000));
         expect(
