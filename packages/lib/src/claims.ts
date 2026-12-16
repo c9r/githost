@@ -35,6 +35,19 @@
 // a seal older than the Tenant's, so narrowing, revoking or stopping an agent takes effect on the
 // next request instead of within the seal's 60 s.
 //
+// Changing the seal. Workers change over one at a time in a deploy, and a key rotation reaches them
+// one at a time too, so for a few minutes old and new answer side by side. The parser stays strict
+// (any key it doesn't know refuses the seal: nothing that narrows what a seal allows is ever
+// ignored), so a change goes out readers first: a release that adds a field or a version opens both
+// the old shape and the new and still makes the old; the next release makes the new. A key goes the
+// same way: published to every verifier, then signed with, then dropped (design/secrets.md). And a
+// seal a Worker can't open for want of what the next release brings (another version, a key it
+// doesn't list yet, a key its parser doesn't know under a signature that verifies) is 503 with
+// Retry-After (`changeover`), never 401 nor 500, so the caller tries again once the deploy is over;
+// unless the seal is already past its expiry, which is 401 claims-expired, so its holder renews it.
+// The fixtures (test/fixtures/claims) hold every seal a released Worker made: none is ever
+// remade, so a reader that can't open one fails the test before it ships.
+//
 // Wire fields use null for "none" (`owner`, `token`, `session`, `grantVersion`, `for`, `write`): the payload is
 // JSON, where an undefined member vanishes, and a fixed shape makes "none" a stated fact.
 import { b64url, unb64url, utf8Length } from "./bytes.ts";
@@ -900,6 +913,40 @@ const SERVICE_ACTING_KEYS = ["on", "anonymous", "for"] as const;
 const SERVICE_KEYS = ["kind", "purpose", ...SERVICE_ACTING_KEYS] as const;
 const PAYLOAD_KEYS = ["v", "iss", "kid", "sub", "aud", "exp", "rid"] as const;
 
+/** Every key any wire shape here takes (TOKEN_SCOPES for a token's scopes; a job's perms are capped, not checked). */
+const KNOWN_KEYS: ReadonlySet<string> = new Set<string>([
+  ...TOKEN_KEYS,
+  ...PRINCIPAL_KEYS,
+  ...JOB_KEYS,
+  ...DISPATCH_KEYS,
+  ...RUNNER_KEYS,
+  ...PACKS_KEYS,
+  ...SERVICE_KEYS,
+  ...PAYLOAD_KEYS,
+  // A credential's and a chain link's (parseCredential, parseChain).
+  "app",
+  "expiresAt",
+  "at",
+  "by",
+]);
+
+/**
+ * Whether `value` holds a key no shape here takes, at any depth: what a later release's seal would,
+ * as against known keys in a forbidden shape. A token's scopes are checked against TOKEN_SCOPES; a
+ * job's perms aren't, since capPerms drops what it doesn't know.
+ */
+function unknownKeyIn(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some((item) => unknownKeyIn(item));
+  if (!isRecord(value)) return false;
+  return Object.entries(value).some(([key, item]) => {
+    if (!KNOWN_KEYS.has(key)) return true;
+    if (key === "perms") return false;
+    if (key === "scopes" && isRecord(item))
+      return Object.keys(item).some((name) => !TOKEN_SCOPES.includes(name));
+    return unknownKeyIn(item);
+  });
+}
+
 /** A token's limits, every field present: one missing is a seal that doesn't open, not a wider token. */
 function parseToken(value: unknown): ClaimsToken | undefined {
   if (!isRecord(value) || !hasOnly(value, TOKEN_KEYS) || !isName(value.id))
@@ -1199,6 +1246,23 @@ function refused(type: string, message: string): HttpError {
   return new HttpError({ status: 401, type, message });
 }
 
+/** Seconds a seal refused for a changeover says to wait: a deploy's Workers change over in minutes. */
+const CHANGEOVER_RETRY_S = 5;
+
+/**
+ * A seal this Worker can't open yet, as a deploy or a key rotation would leave it for a few minutes
+ * (another version, a key not listed here yet, a key under a verified signature that this parser
+ * doesn't know): 503 with Retry-After and `type` saying why, never a 401 that would end a session.
+ */
+function changeover(type: string, message: string): HttpError {
+  return new HttpError({
+    status: 503,
+    type,
+    message: message + "; retry shortly",
+    retryAfter: CHANGEOVER_RETRY_S,
+  });
+}
+
 /** Whether `token` is a seal of any version rather than a raw token (SEAL_PREFIX). */
 function isSeal(token: string): boolean {
   return ANY_SEAL_PREFIX.test(token);
@@ -1216,7 +1280,7 @@ interface ClaimsUnverified {
 function readUnverified(token: string): ClaimsUnverified {
   if (!isSeal(token)) throw refused("claims-invalid", "The token isn't a seal");
   if (!token.startsWith(SEAL_PREFIX))
-    throw refused(
+    throw changeover(
       "claims-version",
       "The seal's version isn't " + String(SEAL_VERSION),
     );
@@ -1239,7 +1303,7 @@ function readUnverified(token: string): ClaimsUnverified {
   if (!isRecord(payload))
     throw refused("claims-invalid", "The seal's payload isn't one");
   if (payload.v !== SEAL_VERSION)
-    throw refused(
+    throw changeover(
       "claims-version",
       "The seal's version isn't " + String(SEAL_VERSION),
     );
@@ -1277,6 +1341,44 @@ async function verifySeal(
   params: ClaimsOpenParams,
   nested: boolean,
 ): Promise<ClaimsSealPayload> {
+  try {
+    return await verifyKnownSeal(token, params, nested);
+  } catch (error) {
+    // A seal already past its expiry is expired, whatever else: a changeover's 503 would have its
+    // holder retry a seal that will never open instead of renewing it. Saying so unverified admits
+    // nothing.
+    if (
+      error instanceof HttpError &&
+      error.status === 503 &&
+      pastExpiry(token, params.now)
+    )
+      throw refused("claims-expired", "The seal has expired");
+    throw error;
+  }
+}
+
+/** Whether `token`'s payload, read without verifying, states an `exp` already past the skew. */
+function pastExpiry(token: string, now: number): boolean {
+  const body = unb64url(token.split(".")[1] ?? "");
+  if (body === undefined) return false;
+  try {
+    const payload: unknown = JSON.parse(decoder.decode(body));
+    return (
+      isRecord(payload) &&
+      typeof payload.exp === "number" &&
+      now > payload.exp + CLAIMS_SKEW_MS
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** verifySeal before the expiry check that overrides a changeover. */
+async function verifyKnownSeal(
+  token: string,
+  params: ClaimsOpenParams,
+  nested: boolean,
+): Promise<ClaimsSealPayload> {
   const { encoded, signature, payload } = readUnverified(token);
   const { iss, kid } = payload;
   const kind = unverifiedKind(payload);
@@ -1297,12 +1399,17 @@ async function verifySeal(
   // signature, whatever its kid.
   if (!row.iss.includes(iss))
     throw refused("claims-issuer", iss + " may not state " + kind + " claims");
-  const key =
+  // An issuer whose ring this Worker doesn't list at all isn't one it hears from: refused. A key
+  // missing from a ring it does list is a rotation that hasn't reached this Worker yet.
+  const ring =
     row.ring === "principal"
-      ? params.keys.principal.get(kid)
-      : params.keys.service.get(iss)?.get(kid);
+      ? params.keys.principal
+      : params.keys.service.get(iss);
+  if (ring === undefined)
+    throw refused("claims-issuer", "This Worker lists no keys for " + iss);
+  const key = ring.get(kid);
   if (key === undefined)
-    throw refused(
+    throw changeover(
       "claims-issuer",
       "The seal's key isn't one this Worker lists for " + iss,
     );
@@ -1315,9 +1422,18 @@ async function verifySeal(
     ))
   )
     throw refused("claims-invalid", "The seal's signature doesn't verify");
+  // Signed by a key this Worker lists, so made by our own issuer: a key no shape here knows is the
+  // next release's, still changing over. Known keys in a shape they may not take (an authority field
+  // on a principal, two of a service claim's on, anonymous and for) are refused: no deploy clears
+  // those.
   const opened = parsePayload(payload, iss, kid);
   if (opened === undefined)
-    throw refused("claims-invalid", "The seal's payload isn't one");
+    throw unknownKeyIn(payload)
+      ? changeover(
+          "claims-invalid",
+          "The seal's payload has a key this Worker doesn't know",
+        )
+      : refused("claims-invalid", "The seal's payload isn't one");
   if (params.now > opened.exp + CLAIMS_SKEW_MS)
     throw refused("claims-expired", "The seal has expired");
   if (opened.exp - lifetimeOf(kind) > params.now + CLAIMS_SKEW_MS)
@@ -1350,14 +1466,16 @@ function sealedOf(sub: ClaimsSub): ClaimsSealed {
 
 /**
  * `token` opened against `keys` at the Worker `self` at `now`: its issuer and claims, or an
- * HttpError 401 thrown, its `type` saying why:
- * - `claims-version`: a seal of another version (its prefix, or its payload's `v`);
- * - `claims-invalid`: not a seal, malformed, a key outside its kind's shape (an authority field on a
- *   principal, two of a service claim's `on`, `anonymous` and `for`), a signature that doesn't
- *   verify, or an `exp` further ahead than its kind's lifetime;
- * - `claims-issuer`: a kind its issuer or ring may not state (KIND_KEYS), or a key this Worker
- *   doesn't list;
- * - `claims-expired`: past its `exp` and the skew;
+ * HttpError thrown (401, or 503 with Retry-After for a changeover), its `type` saying why:
+ * - `claims-version`: a seal of another version (its prefix, or its payload's `v`), as 503
+ *   (`changeover`): the next release's;
+ * - `claims-invalid`: not a seal, malformed, a signature that doesn't verify, known keys in a shape
+ *   they may not take (two of a service claim's `on`, `anonymous` and `for`), or an `exp` further
+ *   ahead than its kind's lifetime; as 503, a verified payload with a key no shape here takes (the
+ *   next release's, or an authority field on a principal: refused either way);
+ * - `claims-issuer`: a kind its issuer or ring may not state (KIND_KEYS), or an issuer this Worker
+ *   lists no ring for; as 503, a key missing from a ring it lists (a rotation not here yet);
+ * - `claims-expired`: past its `exp` and the skew, ahead of any 503;
  * - `claims-audience`: not addressed to `self`.
  * A service claim's `on` is opened the same way, by its own kind's row (a principal or runner
  * auth's principal ring's, a job repo's service ring's), so it too must be unexpired and addressed
@@ -1638,6 +1756,16 @@ function sealExpiry(token: string): number | undefined {
   }
 }
 
+/** The `kid` a seal names, read without verifying (for a log saying which key): undefined when unreadable. */
+function sealKid(token: string): string | undefined {
+  try {
+    const { payload } = readUnverified(token);
+    return typeof payload.kid === "string" ? payload.kid : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 // ---- Keys ----
 
 /** A configuration that can't be read: every call fails closed with a 500 that names it. */
@@ -1829,5 +1957,6 @@ export {
   requireJobFor,
   requireService,
   sealExpiry,
+  sealKid,
   sealSigningInput,
 };

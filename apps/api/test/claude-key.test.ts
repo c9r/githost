@@ -1,6 +1,7 @@
 // The Claude key over REST (src/rest/claude-key-ops.ts), which never answers it, and the engine's calls
 // for an agent's container (src/runner/runner-protocol.ts): its claim and the owner it names reach
 // auth's container routes at that owner, and nothing it isn't for.
+import * as Credential from "@githost/auth/credential";
 import { describe, expect, it } from "vitest";
 import { fakeWorld, type Answer, type Sent } from "./fakes.ts";
 import { call } from "./http.ts";
@@ -33,7 +34,9 @@ const world = () =>
     runnerQueue: (s) =>
       s.path === "/report"
         ? { status: 200, body: { stop: [], unknown: [] } }
-        : undefined,
+        : s.path === "/ended"
+          ? { status: 204, body: null }
+          : undefined,
   });
 
 const toAccount = (sent: readonly Sent[]) =>
@@ -115,6 +118,27 @@ describe("the engine's call for a container", () => {
       expect((await call(w, "POST", "/api/runner/claude", sent)).status).toBe(
         404,
       );
+  });
+
+  it("says a container ended on its claim alone, and nobody's report says so", async () => {
+    const w = world();
+    const headers = { "x-githost-owner": String(OWNER) };
+    const body = { cut: "it stopped" };
+    const path = "/api/runner/ended";
+    const r = await call(w, "POST", path, { auth: CLAIM, headers, body });
+    expect(r.status).toBe(200);
+    expect(w.sent.at(-1)).toMatchObject({ path: "/ended", body });
+    const n = w.sent.length;
+    for (const auth of [
+      "Bearer " + w.accounts.person.token,
+      "Bearer " + Credential.mint("n", OWNER),
+    ])
+      expect(
+        (await call(w, "POST", path, { auth, headers, body })).status,
+      ).toBe(404);
+    expect(w.sent.slice(n)).toEqual([]);
+    await call(w, "POST", "/api/runner/report", { auth: CLAIM, headers, body });
+    expect(JSON.stringify(w.sent.at(-1)?.body)).not.toContain("it stopped");
   });
 
   it("is refused and charged like any bad credential", async () => {

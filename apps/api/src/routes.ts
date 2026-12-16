@@ -311,6 +311,24 @@ const ADMIN_ROUTES: readonly Route[] = [
   {
     aspect: "admin",
     method: "GET",
+    path: "/api/v3/admin/accounts/:login/caps",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "The caps on what the account makes, whatever its plan (docs/using/limits.md): each one's limit, default and the change that set it, and the latest changes. The caller, auth's site-admin check (1), the directory (1), the Account's GET /caps on the caller's seal (1). 404 for anyone not a site administrator.",
+  },
+  {
+    aspect: "admin",
+    method: "PUT",
+    path: "/api/v3/admin/accounts/:login/caps",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{organizations?, agents?, tokens?, runners?, repositories?, reason?}, each a whole number up to its ceiling or null for the default: the caller, the site-admin check (1), the directory (1), the Account's PUT /caps on the caller's seal (1), which takes only a session the administrator signed in to (403 sign-in-required for a token) and keeps each change with who made it. Answers as GET. 404 for anyone not a site administrator; 422 a cap unknown or out of range, or an agent's.",
+  },
+  {
+    aspect: "admin",
+    method: "GET",
     path: "/api/v3/admin/accounts/:login/plan",
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
@@ -4478,9 +4496,9 @@ const RUNNER_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/runner",
     accepts: [raw],
-    subrequests: 3,
+    subrequests: 4,
     summary:
-      "The runner as githost has it: verify (1), its RunnerQueue's view (1), its owner's and agents' names from the directory (1).",
+      "The runner as githost has it: verify (1), its RunnerQueue's view (1), its owner's and agents' names from the directory (1), and for a container since when its agent shouldn't run, from the agent's Account (1).",
   },
   {
     aspect: "runner",
@@ -4526,6 +4544,15 @@ const RUNNER_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "The runner's reconcile, 413 past 200 sessions or 500 folders before any call: verify (1), the queue's report (1).",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/ended",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "An agent's container is gone, on the engine's claim alone (404 for a runner's credential): verify (1), the queue's ended (1).",
   },
   {
     aspect: "runner",

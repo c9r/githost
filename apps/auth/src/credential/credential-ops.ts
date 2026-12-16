@@ -27,6 +27,7 @@ import * as AgentsOps from "../agents/agents-ops.ts";
 import * as Agents from "../agents/agents.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as AccountOps from "../account/account-ops.ts";
+import * as CapsOps from "../caps/caps-ops.ts";
 import * as AccountSql from "../account/account-sql.ts";
 import * as ConnectorOps from "../connector/connector-ops.ts";
 import * as ConnectorSql from "../connector/connector-sql.ts";
@@ -848,18 +849,19 @@ function store(
   const { sql } = context;
   if (params.kind === "s")
     CredentialSql.deleteExpiredSessions(sql, entity.accountId, now);
-  else if (
-    CredentialSql.countLive(sql, entity.accountId, now) >=
-    CredentialSql.MAX_LIVE_TOKENS
-  )
-    throw new HttpError({
-      status: 422,
-      type: "too_many_tokens",
-      message:
-        "The account holds " +
-        CredentialSql.MAX_LIVE_TOKENS +
-        " live tokens; revoke one first",
-    });
+  else {
+    const most = CapsOps.capOf(context, "tokens");
+    if (CredentialSql.countLive(sql, entity.accountId, now) >= most)
+      throw new HttpError({
+        status: 422,
+        type: "too_many_tokens",
+        message:
+          "The account holds " +
+          String(most) +
+          " live personal tokens, as many as one account may on this githost: revoke one first, " +
+          "or ask a site administrator to raise the limit",
+      });
+  }
   const val = CredentialSql.insert(sql, {
     accountId: entity.accountId,
     tokenId: crypto.randomUUID(),

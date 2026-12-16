@@ -12,6 +12,7 @@ import * as AdminAccounts from "./admin/admin-accounts.ts";
 import * as LegacyAccounts from "./rest/legacy-accounts-ops.ts";
 import * as AdminGrants from "./admin/admin-grants.ts";
 import * as AdminPitr from "./admin/admin-pitr.ts";
+import * as AdminCaps from "./admin/admin-caps.ts";
 import * as AdminAccountBackup from "./admin/admin-account-backup.ts";
 import * as AdminLists from "./admin/admin-lists.ts";
 import * as AdminSignIn from "./admin/admin-signin.ts";
@@ -384,6 +385,21 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return await post(() => PrincipalsOps.postImpersonationToken(call, c));
   if (s.length === 2 && a === "admin" && b === "organizations")
     return await post(() => PrincipalsOps.postAdminOrganization(call));
+  // An administrator's caps on what one account makes (admin/admin-caps.ts).
+  if (
+    s.length === 4 &&
+    a === "admin" &&
+    b === "accounts" &&
+    c !== undefined &&
+    s[3] === "caps"
+  ) {
+    const m = routing.request.method;
+    return m === "GET"
+      ? await AdminCaps.getAdminCaps(adminCall(routing), c)
+      : m === "PUT"
+        ? await AdminCaps.putAdminCaps(adminCall(routing), c)
+        : notAllowed();
+  }
   // An administrator's plan and rate caps for one account (admin/admin-account-backup.ts).
   if (
     s.length === 4 &&

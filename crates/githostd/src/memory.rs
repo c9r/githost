@@ -218,6 +218,38 @@ fn under(root: &Path, rel: &str) -> Res<PathBuf> {
     Ok(root.join(p))
 }
 
+/// A folder a tool makes again from what's kept: one tagged as a cache (bford.info/cachedir, which
+/// cargo does to `target`), or a package's `node_modules`. One build's output is often gigabytes, and
+/// it would go out at every save and come back at every wake.
+fn made_again(dir: &Path) -> bool {
+    let tagged = || {
+        fs::File::open(dir.join("CACHEDIR.TAG")).is_ok_and(|mut f| {
+            let mut b = [0; 43];
+            f.read_exact(&mut b).is_ok() && &b == b"Signature: 8a477f597d28d172789f06886806bc55"
+        })
+    };
+    let installed = || {
+        dir.file_name().is_some_and(|n| n == "node_modules")
+            && dir.with_file_name("package.json").is_file()
+    };
+    (installed() || tagged()) && !committed(dir)
+}
+
+/// Whether the repository `dir` is in has files of it committed, as a JavaScript action has its
+/// node_modules: left out, git would show each as deleted after a wake.
+fn committed(dir: &Path) -> bool {
+    let (Some(parent), Some(name)) = (dir.parent(), dir.file_name()) else {
+        return false;
+    };
+    std::process::Command::new("git")
+        .arg("-C")
+        .arg(parent)
+        .args(["ls-files", "-z", "--"])
+        .arg(name)
+        .output()
+        .is_ok_and(|o| !o.stdout.is_empty())
+}
+
 /// The pack being filled.
 struct Packer<'a> {
     store: &'a dyn Store,
@@ -391,6 +423,9 @@ impl Memory {
                 };
                 let t = m.file_type();
                 if !(t.is_dir() || t.is_file() || t.is_symlink()) {
+                    continue;
+                }
+                if t.is_dir() && made_again(&p) {
                     continue;
                 }
                 if t.is_dir() {
@@ -652,6 +687,89 @@ mod tests {
         );
         let _ = fs::remove_dir_all(a);
         let _ = fs::remove_dir_all(b);
+    }
+
+    #[test]
+    fn what_a_build_makes_again_isnt_kept() {
+        let (root, store) = (dir("builds"), Fake::default());
+        for (p, b) in [
+            ("repo/package.json", "{}"),
+            ("repo/node_modules/a/index.js", "dependency"),
+            (
+                "repo/target/CACHEDIR.TAG",
+                "Signature: 8a477f597d28d172789f06886806bc55\n",
+            ),
+            ("repo/target/debug/big", "built"),
+            // Neither beside a package.json nor tagged: someone's own.
+            ("tools/node_modules/mine.txt", "kept"),
+            ("repo/out/target/notes.txt", "kept"),
+        ] {
+            let p = root.join(p);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, b).unwrap();
+        }
+        mem(&root, &store).save().unwrap();
+        let back = dir("builds-back");
+        assert!(mem(&back, &store).restore().unwrap());
+        assert!(!back.join("repo/node_modules").exists());
+        assert!(!back.join("repo/target").exists());
+        for p in [
+            "repo/package.json",
+            "tools/node_modules/mine.txt",
+            "repo/out/target/notes.txt",
+        ] {
+            assert!(back.join(p).is_file(), "{p}");
+        }
+    }
+
+    #[test]
+    fn a_committed_node_modules_is_kept() {
+        let (root, store) = (dir("action"), Fake::default());
+        fs::create_dir_all(root.join("node_modules/a")).unwrap();
+        fs::write(root.join("package.json"), "{}").unwrap();
+        fs::write(root.join("node_modules/a/index.js"), "committed").unwrap();
+        for args in [&["init", "-q"][..], &["add", "-A"]] {
+            let ok = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&root)
+                .args(args)
+                .status();
+            assert!(ok.unwrap().success());
+        }
+        mem(&root, &store).save().unwrap();
+        let back = dir("action-back");
+        assert!(mem(&back, &store).restore().unwrap());
+        assert!(back.join("node_modules/a/index.js").is_file());
+    }
+
+    /// A memory saved by githostd on 2026-12-16, kept as it was stored. An agent's saved memory
+    /// outlives the githostd that wrote it, and one that can't be read is an agent that can't wake:
+    /// so when the format changes, this goes on passing, and the new format gets one of its own.
+    #[test]
+    fn a_memory_saved_in_the_first_format_comes_back() {
+        let store = Fake::default();
+        let kept = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/memory-v1");
+        for e in fs::read_dir(&kept).unwrap().flatten() {
+            let name = e.file_name().into_string().unwrap();
+            store
+                .objects
+                .lock()
+                .unwrap()
+                .insert(name, fs::read(e.path()).unwrap());
+        }
+        let back = dir("v1-back");
+        assert!(mem(&back, &store).restore().unwrap());
+        let read = |p: &str| fs::read_to_string(back.join(p)).unwrap();
+        assert_eq!(read("work/notes.txt"), "the blue door\n");
+        assert_eq!(read("work/empty"), "");
+        assert_eq!(read("link"), "the blue door\n");
+        assert_eq!(
+            fs::read_link(back.join("link")).unwrap(),
+            Path::new("work/notes.txt")
+        );
+        let run = fs::metadata(back.join("work/run.sh")).unwrap();
+        assert_eq!(run.permissions().mode() & 0o777, 0o755);
+        assert_eq!(run.mtime(), 1_797_000_000);
     }
 
     #[test]

@@ -79,6 +79,14 @@ interface DirectoryPort {
     ownerIds: readonly number[],
     names: readonly string[],
   ): Promise<ReadonlySet<string>>;
+  /**
+   * The site administrators' ids, the first hundred by login, and `ownerId`'s login (null when it
+   * isn't found), in one D1 batch: who hears that a repository's database is filling, and its name.
+   */
+  siteAdmins(ownerId: number): Promise<{
+    readonly owner: string | null;
+    readonly ids: readonly number[];
+  }>;
 }
 
 export type { DirectoryPort as Port, DirectoryCodeOwners as CodeOwners };
