@@ -324,6 +324,15 @@ describe("overlap: the work on a push's paths (a push hook's e.work, program #36
         1,
       );
       expect([one.groups.length, one.more]).toEqual([1, true]);
+      // What's left out isn't more: base-work's push hears one, and nothing past it.
+      const own = OverlapOps.workOn(
+        access.context,
+        HEADS + "base-work",
+        ["lib.ts"],
+        agent2,
+        1,
+      );
+      expect([own.groups.length, own.more]).toEqual([1, false]);
     });
   });
 });

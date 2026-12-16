@@ -1018,6 +1018,9 @@ function forPull(access: Repo.ContextAccess, number: number): Overlap.Groups {
   };
 }
 
+/** Other refs workOn examines at most: twice what a push hook is shown, for the ones left out. */
+const WORK_REFS = 2 * PUSH_REFS;
+
 /**
  * The other active work changing any of `paths`, which a push to `ref` by `actor` changed (a `push`
  * hook's `e.work`, pushhooks-events.ts): one group per other ref, newest push first, ≤ `refs` of
@@ -1026,8 +1029,9 @@ function forPull(access: Repo.ContextAccess, number: number): Overlap.Groups {
  * branch, which overlaps the landing whole), and, for a push to anything but the default branch,
  * its own line of work. A pull request into the default branch is exactly who should hear the
  * default branch moved under it, so there it counts. `more`: there was work past what was read
- * (more than LOOKUP_ROWS rows or LOOKUP_ROWS paths, or more than `refs` refs).
- * Local SQL only: ≤ LOOKUP_ROWS rows, then a few indexed reads for each of ≤ PUSH_REFS refs.
+ * (more than LOOKUP_ROWS rows or LOOKUP_ROWS paths, or more than `refs` refs kept, or more than
+ * WORK_REFS refs to examine).
+ * Local SQL only: ≤ LOOKUP_ROWS rows, then a few indexed reads for each of ≤ WORK_REFS refs.
  */
 function workOn(
   context: Context,
@@ -1060,9 +1064,11 @@ function workOn(
     .toSorted((a, b) =>
       a.at !== b.at ? b.at - a.at : a.other < b.other ? -1 : 1,
     );
-  if (newestFirst.length > PUSH_REFS) more = true;
+  // Refs past what's kept are examined only to tell whether one would have been kept, up to
+  // WORK_REFS in all; past that, there may be more.
+  if (newestFirst.length > WORK_REFS) more = true;
   const groups: Overlap.Group[] = [];
-  for (const { other, mine } of newestFirst.slice(0, PUSH_REFS)) {
+  for (const { other, mine } of newestFirst.slice(0, WORK_REFS)) {
     if (sameLine(other) || !live(context, other)) continue;
     if (actor !== null && mine.every((r) => r.agentId === actor.accountId))
       continue;
