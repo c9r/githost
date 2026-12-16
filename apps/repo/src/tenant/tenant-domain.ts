@@ -40,6 +40,7 @@ import * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
 import * as AuditActs from "./audit-acts.ts";
 import * as AuditCopies from "./audit-copies.ts";
+import * as AuditRead from "./audit-read.ts";
 import * as QueueSql from "@githost/lib/queue-sql";
 import {
   actingAgent,
@@ -655,6 +656,7 @@ class TenantDomain extends DurableObject<Env> {
       case "ingest":
         return json(IngestOps.deliver(context, await readObject(request)));
       case "audit":
+        if (request.method === "GET") return json(AuditRead.list(access, url));
         AuditCopies.keep(context, await readObject(request), Date.now());
         return noContent();
       case "directory":

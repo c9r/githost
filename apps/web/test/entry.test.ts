@@ -1,6 +1,7 @@
 // web's entry (src/entry): www to the apex, git's infix paths to git unchanged, the rest Astro's.
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { describe, it } from "node:test";
+import type { CodeVersion } from "@githost/lib/code-version";
 import type { DomainRequestInit } from "@githost/lib/domain-fetch";
 import { apexLocation, isGitPath } from "../src/entry/paths.ts";
 import { receive } from "../src/entry/receive.ts";
@@ -31,7 +32,9 @@ function objects(
 }
 
 const versionOf = (tag: string) =>
-  Response.json({ tag, id: "v-" + tag }, { status: 200 });
+  Response.json({ tag, id: "v-" + tag } satisfies CodeVersion, {
+    status: 200,
+  });
 
 void describe("web's entry", () => {
   void it("takes git's smart HTTP paths, with or without .git, owned or not", () => {
