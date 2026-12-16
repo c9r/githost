@@ -589,8 +589,9 @@ comment`: `{"id", "pull_request_review_id", "path", "line", "side", "start_line"
 current one). A reply takes its thread's anchor; replying to a reply joins the thread's first
 comment. `diff_hunk` is GitHub's: the pull request's diff (from the merge base of the base
 branch's tip at the current revision) from the `@@` header of the hunk holding the line through
-that line, computed when the comment is made; replies share their thread's; `""` for file
-comments and lines outside the diff.
+that line, computed when the comment is made; replies share their thread's. A line the diff doesn't
+have is a 422, as on GitHub. `""` for file comments, and for one made while the diff couldn't be
+read.
 Each review comment also carries `"thread_id"` (its thread's first comment) and
 `"thread_resolved"` (githost). A comment or reply takes `reach`, and carries `reach` when it asked an
 agent to look now (see "Reaching an agent from a comment").

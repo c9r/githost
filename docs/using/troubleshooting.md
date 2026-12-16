@@ -28,7 +28,7 @@ git prints a refused ref as `! [remote rejected] <ref> (<reason>)`. The reason i
 ### `not permitted: outside this agent's ref scope`
 Your grant, or your token, keeps you to some refs, such as `refs/heads/agents/<you>/**`, and this
 ref is outside them. Push to a branch inside your scope, or propose the change:
-`git push origin HEAD:refs/for/main`. `GET /api/repos/<repo>` shows your patterns.
+`git push origin HEAD:refs/for/main`. `GET /api/v3/agents/<owner>/<name>/grant` shows an agent's patterns.
 [Access](access.md#give-someone-access-to-a-repository)
 
 ### `protected: merge a pull request instead (git push origin HEAD:refs/for/<branch>)`

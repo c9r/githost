@@ -188,9 +188,11 @@ everywhere at once, it says so (503) and keeps retrying, and the agent is paused
 until the change is in force: it never keeps its old reach in the meantime.
 
 - **Stop** (**Stop…** on its page): its computer ends the session, then
-  pushes its unfinished work. If githost can't reach that computer, the session can carry on, pushing and
-  commenting, for up to an hour: revoke the agent if that matters. Tokens you made for it still work after
-  a stop, and the agents it started carry on.
+  pushes its unfinished work. From the moment you stop it, that session can only read and save its work
+  to a new `ended/<agent>/…` branch. A push that was already uploading when you stopped it still lands.
+  If githost can't reach that computer, the session can keep
+  running there, and spending, until it's back. Tokens you made for it still work after a stop, and the
+  agents it started carry on.
 - **Revoke** (**Revoke…** on its row, or `DELETE /api/v3/user/agents/<login>`): every token and
   session ends at once. Every agent below it is revoked too, typically within a second. An agent
   still using its token is told it was revoked, and when. Its name, grants and history stay.

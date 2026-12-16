@@ -39,6 +39,36 @@ interface Route {
   /** Subrequests the route makes at most: outgoing fetches, DO calls, D1, R2, KV, Cache API and Queue sends. */
   readonly subrequests: number;
   readonly summary: string;
+  /**
+   * A stopped agent may still call it, though it isn't a GET: it only reads, saves the agent's work
+   * (can() holds that to its own new ended/ branch), or records what the agent already spent.
+   */
+  readonly whileStopped?: true;
+}
+
+const PATTERN_CHARS = /[.*+?^${}()|[\]\\]/g;
+
+/** Which requests of `routes` a stopped agent may still make (getAuthClaims's `whileStopped`). */
+function whileStoppedOf(
+  routes: readonly Route[],
+): (method: string, path: string) => boolean {
+  const open = routes
+    .filter((route) => route.whileStopped === true)
+    .map((route) => ({
+      method: route.method,
+      path: new RegExp(
+        "^" +
+          route.path
+            .split("/")
+            .map((s) =>
+              s.startsWith(":") ? "[^/]+" : s.replace(PATTERN_CHARS, "\\$&"),
+            )
+            .join("/") +
+          "$",
+      ),
+    }));
+  return (method, path) =>
+    open.some((route) => route.method === method && route.path.test(path));
 }
 
 /** A queue a Worker consumes, and what one message costs. */
@@ -118,4 +148,5 @@ export {
   raw,
   runner,
   service,
+  whileStoppedOf,
 };

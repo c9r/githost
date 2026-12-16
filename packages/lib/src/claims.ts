@@ -313,6 +313,9 @@ const MAX_PRINCIPAL_JSON =
   // grantVersion: an agent's, at its longest (a person's or connector's null is shorter).
   '"grantVersion":'.length +
   JSON_ID +
+  // stopped: when, at its longest.
+  '"stopped":{"at":},'.length +
+  JSON_ID +
   // Every key, brace, bracket and colon of sub and token, and the kind's name: about 220 bytes.
   256;
 
@@ -426,6 +429,17 @@ interface ClaimsPrincipal {
    * combination, so a seal never leaves the check out by omission.
    */
   readonly grantVersion: number | null;
+  /**
+   * Set when what was presented has been stopped, an agent's session so far: it may read, and save
+   * its work, and nothing else (getAuthClaims, repo's can()). Absent: not stopped. auth alone says
+   * it, in the one function that signs a principal.
+   */
+  readonly stopped?: ClaimsStopped;
+}
+
+/** When a stop began, ms since the epoch. */
+interface ClaimsStopped {
+  readonly at: number;
 }
 
 /** A CI job's GITHUB_TOKEN: its repository, run and capped permissions. repo's to state. */
@@ -628,6 +642,13 @@ interface ClaimsAuthParams {
   readonly keys: ClaimsIssuerKeys;
   readonly self: IssuerName;
   readonly now?: number | undefined;
+  /**
+   * Whether this request is one a stopped principal may still make, beside a GET or HEAD: one that
+   * only reads, or saves its work (a route's `whileStopped`, route-table.ts). Undefined: none is.
+   */
+  readonly whileStopped?:
+    | ((method: string, path: string) => boolean)
+    | undefined;
 }
 
 /**
@@ -842,6 +863,7 @@ const PRINCIPAL_KEYS = [
   "credential",
   "session",
   "grantVersion",
+  "stopped",
 ] as const;
 const JOB_KEYS = ["kind", "repoId", "run", "job", "attempt", "perms"] as const;
 const DISPATCH_KEYS = ["kind", "repoId", "dispatch"] as const;
@@ -907,6 +929,18 @@ function parseCredential(value: unknown): ClaimsCredential | undefined {
   }
 }
 
+/** A principal's stop: undefined for none, null for one that can't be read. */
+function parseStopped(value: unknown): ClaimsStopped | undefined | null {
+  if (value === undefined) return undefined;
+  return isRecord(value) &&
+    hasOnly(value, ["at"]) &&
+    typeof value.at === "number" &&
+    Number.isSafeInteger(value.at) &&
+    value.at >= 0
+    ? { at: value.at }
+    : null;
+}
+
 function parsePrincipal(
   value: Record<string, unknown>,
   kind: ClaimsPrincipalKind,
@@ -922,6 +956,8 @@ function parsePrincipal(
       : value.grantVersion === null
         ? null
         : undefined;
+  // Absent is not stopped; there and unreadable is refused, never read as absent.
+  const stopped = parseStopped(value.stopped);
   // As its owner is: without one, nothing says where an agent's grant is.
   const owner =
     kind === "agent"
@@ -941,7 +977,8 @@ function parsePrincipal(
     token === undefined ||
     credential === undefined ||
     !(value.session === null || isName(value.session)) ||
-    grantVersion === undefined
+    grantVersion === undefined ||
+    stopped === null
   )
     return undefined;
   return {
@@ -954,6 +991,7 @@ function parsePrincipal(
     credential,
     session: value.session,
     grantVersion,
+    ...(stopped === undefined ? {} : { stopped }),
   };
 }
 
@@ -1324,6 +1362,10 @@ async function openClaims(
  * unopened). Anything else, a raw token or another scheme: HttpError 401 `raw-token`, since only
  * auth reads raw tokens, and an edge reading one as no claims would turn a forgotten seal into a
  * signed-out read.
+ *
+ * A stopped principal's, bare or on a front's service claim, opens only for a GET or HEAD, or a
+ * request `params.whileStopped` lets through: HttpError 403 `agent-stopped` otherwise. Here, so a
+ * new route or Worker refuses it until its table says otherwise.
  */
 async function getAuthClaims(
   request: Request,
@@ -1339,10 +1381,43 @@ async function getAuthClaims(
     );
   if (token.length > MAX_SEAL_BYTES)
     throw refused("claims-invalid", "The seal is over its size");
-  return await openClaims(token, {
+  const opened = await openClaims(token, {
     keys: params.keys,
     self: params.self,
     now: params.now ?? Date.now(),
+  });
+  const stopped = stoppedOf(opened.claims);
+  if (
+    stopped !== undefined &&
+    request.method !== "GET" &&
+    request.method !== "HEAD" &&
+    params.whileStopped?.(request.method, new URL(request.url).pathname) !==
+      true
+  )
+    throw stoppedRefusal(stopped);
+  return opened;
+}
+
+/** The stop on the principal `claims` are for: its own, or the one a service claim acts on. */
+function stoppedOf(claims: Claims): ClaimsStopped | undefined {
+  const c =
+    claims.kind === "service" && claims.acting.kind === "on"
+      ? claims.acting.claims
+      : claims;
+  return c.kind === "user" || c.kind === "agent" || c.kind === "connector"
+    ? c.stopped
+    : undefined;
+}
+
+/** What a stopped agent hears for anything but reading and saving its work. */
+function stoppedRefusal(stopped: ClaimsStopped): HttpError {
+  return new HttpError({
+    status: 403,
+    type: "agent-stopped",
+    message:
+      "This agent's session was stopped at " +
+      new Date(stopped.at).toISOString().replace(/\.\d+Z$/, "Z") +
+      ". It can read, and save its work to ended/<agent>/<time>; everything else waits until it's started again",
   });
 }
 
