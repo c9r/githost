@@ -185,7 +185,10 @@ describe("a message whose type costs more than a whole invocation's budget", () 
           budget: 17,
           budgetLeft: () => 17,
           retryAfter: (attempts, retry) =>
-            Math.min(retry.baseMs * 2 ** Math.max(0, attempts - 1), retry.capMs),
+            Math.min(
+              retry.baseMs * 2 ** Math.max(0, attempts - 1),
+              retry.capMs,
+            ),
         });
         expect(ran).toEqual(["session/stop 2"]);
         expect(drained).toEqual({ done: 1, dropped: 0, more: false });
