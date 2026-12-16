@@ -2787,8 +2787,8 @@ export const area: Area = {
       main: "apps/gateway/src/runners/runner-api.ts:65",
       check:
         "A runner credential that doesn't verify charges its IP (limitIp); past the limit 429.",
-      system: "apps/api/src/runner/runner-protocol.ts:94",
-      anchor: "if (!(await chargeVerify(call.env.AnonLimiter, ip)))",
+      system: "apps/api/src/runner/runner-protocol.ts:120",
+      anchor: "return (await chargeVerify(call.env.AnonLimiter, ip))",
       status: "same",
       how: "A credential that doesn't verify (or isn't a runner's) charges the address's verify key on AnonLimiter, as caller-ops.ts does; past it, 429. A verified one charges nothing, as main.",
       owner: "plat-mainfix",

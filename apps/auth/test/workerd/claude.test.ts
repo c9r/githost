@@ -110,7 +110,7 @@ describe("a Claude key", () => {
       expect(text).not.toContain(KEY);
 
     // The engine opens it, for this account's use and no other's.
-    const box = String(rows[0]?.["box"]);
+    const box = rows[0]?.["box"] as string;
     const keys = inject("claudeKeys");
     const here = Claude.boxContext(ACCOUNTS.person);
     expect(await openBox(keys, here, box)).toBe(KEY);
