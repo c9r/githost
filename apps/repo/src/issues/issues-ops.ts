@@ -339,7 +339,7 @@ function setAssignees(
     );
   }
   for (const a of add) {
-    IssuesSql.insertAssignee(sql, row.number, a);
+    IssuesSql.insertAssignee(sql, row.number, a, actIdOf(sql, acting));
     happened(
       access,
       acting,
