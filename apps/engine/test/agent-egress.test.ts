@@ -3,6 +3,7 @@
 // it, with whose container it is in its props. One server stands in for githost's public origin and
 // another for Claude's API; no real key is used anywhere.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { resolve } from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
@@ -105,7 +106,7 @@ async function engineWith(token: string): Promise<Miniflare> {
                   async fetch(req, env) {
                     const { to, url, init } = await req.json();
                     const res = await env[to].fetch(url, { ...init, redirect: "manual" });
-                    return Response.json({ status: res.status, body: await res.text() });
+                    return Response.json({ status: res.status, body: await res.text(), headers: Object.fromEntries(res.headers) });
                   },
                 };`,
               },
@@ -163,6 +164,9 @@ beforeEach(async () => {
   };
 });
 
+/** The headers of the last call's answer. */
+let lastHeaders = new Headers();
+
 async function call(
   method: string,
   path: string,
@@ -181,7 +185,13 @@ async function call(
   const v: unknown = await res.json();
   const status: unknown = Reflect.get(Object(v), "status");
   const body: unknown = Reflect.get(Object(v), "body");
+  const headers: unknown = Reflect.get(Object(v), "headers");
   assert.ok(typeof status === "number" && typeof body === "string");
+  lastHeaders = new Headers(
+    typeof headers === "object" && headers !== null
+      ? Object.entries(headers).map(([k, x]) => [k, String(x)])
+      : [],
+  );
   return { status, body };
 }
 
@@ -533,5 +543,62 @@ void describe("ContainerEgress", () => {
       assert.equal((await call("GET", path, {}, "Other")).status, 404, path);
     assert.equal((await call("DELETE", "/disk/manifest")).status, 204);
     assert.equal((await call("GET", "/disk/manifest")).status, 404);
+  });
+
+  void it("keeps only what R2 got as the container hashed it, and answers the hash with a read", async () => {
+    const saved = "a pack's bytes";
+    const hash = createHash("sha256").update(saved).digest("hex");
+    const wrong = createHash("sha256").update("other bytes").digest("hex");
+    const damaged = await call("PUT", "/disk/pack-a", {
+      body: saved,
+      headers: { "x-githost-sha256": wrong },
+    });
+    assert.equal(damaged.status, 422, damaged.body);
+    assert.equal((await call("GET", "/disk/pack-a")).status, 404);
+    const bad = await call("PUT", "/disk/pack-a", {
+      body: saved,
+      headers: { "x-githost-sha256": "XYZ" },
+    });
+    assert.equal(bad.status, 400);
+    const put = await call("PUT", "/disk/pack-a", {
+      body: saved,
+      headers: { "x-githost-sha256": hash },
+    });
+    assert.equal(put.status, 204, put.body);
+    assert.equal((await call("GET", "/disk/pack-a")).body, saved);
+    assert.equal(lastHeaders.get("x-githost-sha256"), hash);
+    await call("DELETE", "/disk/pack-a");
+  });
+
+  void it("writes a manifest only over the version its writer last saw", async () => {
+    const first = await call("PUT", "/disk/manifest", {
+      body: "one",
+      headers: { "if-none-match": "*" },
+    });
+    assert.equal(first.status, 204, first.body);
+    const one = lastHeaders.get("etag");
+    assert.ok(one !== null && one !== "");
+    // A second writer that thought there was none loses, and nothing changes.
+    const again = await call("PUT", "/disk/manifest", {
+      body: "other",
+      headers: { "if-none-match": "*" },
+    });
+    assert.equal(again.status, 412);
+    const read = await call("GET", "/disk/manifest");
+    assert.equal(read.body, "one");
+    assert.equal(lastHeaders.get("etag"), one);
+    const two = await call("PUT", "/disk/manifest", {
+      body: "two",
+      headers: { "if-match": one },
+    });
+    assert.equal(two.status, 204, two.body);
+    // The writer still at the first version loses.
+    const stale = await call("PUT", "/disk/manifest", {
+      body: "stale",
+      headers: { "if-match": one },
+    });
+    assert.equal(stale.status, 412);
+    assert.equal((await call("GET", "/disk/manifest")).body, "two");
+    await call("DELETE", "/disk/manifest");
   });
 });

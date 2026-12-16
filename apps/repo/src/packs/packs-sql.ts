@@ -7,6 +7,7 @@ import type { Migration } from "@githost/lib/migrate";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as ExportSql from "../export/export-sql.ts";
+import type * as Repo from "../repo/repo.ts";
 import migration0001 from "../../migrations/packs/0001-packs.sql";
 import migration0002 from "../../migrations/packs/0002-pack-jobs.sql";
 import migration0003 from "../../migrations/packs/0003-receive-seal.sql";
@@ -15,7 +16,7 @@ import migration0005 from "../../migrations/packs/0005-receive-reserved.sql";
 import migration0006 from "../../migrations/packs/0006-receive-listed.sql";
 import migration0007 from "../../migrations/packs/0007-stray.sql";
 import migration0008 from "../../migrations/packs/0008-hidden.sql";
-import type * as Repo from "../repo/repo.ts";
+import migration0009 from "../../migrations/packs/0009-commit-removals.sql";
 import type { ReclaimPack } from "./packs.ts";
 import type { PackLive } from "./plan.ts";
 
@@ -33,6 +34,7 @@ const packsMigrations: readonly Migration[] = [
   },
   { aspect: "packs", version: 7, name: "stray", sql: migration0007 },
   { aspect: "packs", version: 8, name: "hidden", sql: migration0008 },
+  { aspect: "packs", version: 9, name: "commit-removals", sql: migration0009 },
 ];
 
 /** A pack's cut: the commits it starts from and the tips it reaches (the stream plan's). */
@@ -1176,7 +1178,232 @@ function selectWork(sql: SqlStorage, name: string): number | undefined {
   return row?.due_at ?? undefined;
 }
 
+/** A removal's state as its row has it (migrations/packs/0009). */
+type RemovalRowState =
+  | "looking"
+  | "shown"
+  | "counting"
+  | "ready"
+  | "confirmed"
+  | "stopped"
+  | "clearing"
+  | "removing"
+  | "gone"
+  | "refused"
+  | "failed";
+
+/** The states whose steps take the repository's pack job: at most one removal is in one. */
+const REMOVAL_UNDER_WAY =
+  "('looking', 'counting', 'confirmed', 'clearing', 'removing')";
+
+/**
+ * A commit being removed for good, while the rounds let go of what holds it: a root for reclaim, so it
+ * stays stored until nothing else holds it (removal-ops.ts release).
+ */
+const REMOVAL_ROOTS: readonly string[] = [
+  "SELECT id AS k, commit_oid AS oid FROM commit_removals WHERE state IN ('confirmed', 'clearing') AND commit_oid IS NOT NULL",
+];
+
+/** A removal of a commit for good, as its row has it. */
+interface RemovalVal {
+  readonly id: number;
+  /** The commit asked about, kept as the record of what was removed. */
+  readonly commit: string | null;
+  readonly state: RemovalRowState;
+  readonly askedBy: Repo.Actor;
+  readonly askedAt: number;
+  /** The step's job running now; null between steps. */
+  readonly jobId: string | null;
+  /** The look's job and the count's, whose answers stay on their rows. */
+  readonly lookJobId: string | null;
+  readonly countJobId: string | null;
+  /** Who confirmed it and when; null until confirmed. */
+  readonly confirmedBy: Repo.Actor | null;
+  readonly confirmedAt: number | null;
+  /** The rounds run since confirming, and how many holders they let go of. */
+  readonly rounds: number;
+  readonly letGo: number;
+  /** The clearing steps run, apart from the rounds: each clears the hunks of up to 500 commits. */
+  readonly clears: number;
+  /** Comments whose hunks it cleared, and those whose commit couldn't be read to tell. */
+  readonly commentsCleared: number;
+  readonly commentsUnchecked: number;
+  readonly error: string | null;
+}
+
+type RemovalRow = {
+  readonly id: number;
+  readonly commit_oid: string | null;
+  readonly state: RemovalRowState;
+  readonly asked_by_id: number;
+  readonly asked_by_owner_id: number | null;
+  readonly asked_at: number;
+  readonly job_id: string | null;
+  readonly look_job_id: string | null;
+  readonly count_job_id: string | null;
+  readonly confirmed_by_id: number | null;
+  readonly confirmed_by_owner_id: number | null;
+  readonly confirmed_at: number | null;
+  readonly rounds: number;
+  readonly clears: number;
+  readonly let_go: number;
+  readonly comments_cleared: number;
+  readonly comments_unchecked: number;
+  readonly error: string | null;
+};
+
+const REMOVAL_COLUMNS =
+  "id, commit_oid, state, asked_by_id, asked_by_owner_id, asked_at, job_id, look_job_id, count_job_id, confirmed_by_id, confirmed_by_owner_id, confirmed_at, rounds, clears, let_go, comments_cleared, comments_unchecked, error";
+
+const removalOf = (r: RemovalRow): RemovalVal => ({
+  id: r.id,
+  commit: r.commit_oid,
+  state: r.state,
+  askedBy: { accountId: r.asked_by_id, ownerId: r.asked_by_owner_id },
+  askedAt: r.asked_at,
+  jobId: r.job_id,
+  lookJobId: r.look_job_id,
+  countJobId: r.count_job_id,
+  confirmedBy:
+    r.confirmed_by_id === null
+      ? null
+      : { accountId: r.confirmed_by_id, ownerId: r.confirmed_by_owner_id },
+  confirmedAt: r.confirmed_at,
+  rounds: r.rounds,
+  clears: r.clears,
+  letGo: r.let_go,
+  commentsCleared: r.comments_cleared,
+  commentsUnchecked: r.comments_unchecked,
+  error: r.error,
+});
+
+/** A removal, looking, of `commit`, asked by `by` at `at`. → its id. */
+function insertRemoval(
+  sql: SqlStorage,
+  commit: string,
+  by: Repo.Actor,
+  at: number,
+): number {
+  const [row] = sql
+    .exec<{ id: number }>(
+      "INSERT INTO commit_removals (commit_oid, state, asked_by_id, asked_by_owner_id, asked_at) VALUES (?, 'looking', ?, ?, ?) RETURNING id",
+      commit,
+      by.accountId,
+      by.ownerId,
+      at,
+    )
+    .toArray();
+  if (row === undefined) throw new Error("no removal inserted");
+  return row.id;
+}
+
+function selectRemoval(sql: SqlStorage, id: number): RemovalVal | undefined {
+  const [row] = sql
+    .exec<RemovalRow>(
+      `SELECT ${REMOVAL_COLUMNS} FROM commit_removals WHERE id = ?`,
+      id,
+    )
+    .toArray();
+  return row === undefined ? undefined : removalOf(row);
+}
+
+/** The removal under way, if one is (at most one: commit_removals_under_way). */
+function selectRemovalUnderWay(sql: SqlStorage): RemovalVal | undefined {
+  const [row] = sql
+    .exec<RemovalRow>(
+      `SELECT ${REMOVAL_COLUMNS} FROM commit_removals WHERE state IN ${REMOVAL_UNDER_WAY}`,
+    )
+    .toArray();
+  return row === undefined ? undefined : removalOf(row);
+}
+
+/**
+ * The step `step` of removal `id` runs as the job `jobId`. The look's and the count's answers stay
+ * on their jobs' rows; a round's is read at its swap and counted.
+ */
+function setRemovalJob(
+  sql: SqlStorage,
+  id: number,
+  step: "look" | "count" | "round" | "clear" | "end",
+  jobId: string,
+): void {
+  const also =
+    step === "look"
+      ? ", look_job_id = ?1"
+      : step === "count"
+        ? ", count_job_id = ?1"
+        : step === "round"
+          ? ", rounds = rounds + 1"
+          : step === "clear"
+            ? ", clears = clears + 1"
+            : "";
+  sql.exec(
+    `UPDATE commit_removals SET job_id = ?1${also} WHERE id = ?2`,
+    jobId,
+    id,
+  );
+}
+
+/** Removal `id`, ready, confirmed by `by` at `at`. False if it isn't ready. */
+function confirmRemoval(
+  sql: SqlStorage,
+  id: number,
+  by: Repo.Actor,
+  at: number,
+): boolean {
+  return (
+    sql.exec(
+      "UPDATE commit_removals SET state = 'confirmed', confirmed_by_id = ?, confirmed_by_owner_id = ?, confirmed_at = ? WHERE id = ? AND state = 'ready'",
+      by.accountId,
+      by.ownerId,
+      at,
+      id,
+    ).rowsWritten > 0
+  );
+}
+
+/** Removal `id` cleared the hunks of `cleared` more comments; `unchecked` couldn't be told. */
+function addRemovalComments(
+  sql: SqlStorage,
+  id: number,
+  cleared: number,
+  unchecked: number,
+): void {
+  sql.exec(
+    "UPDATE commit_removals SET comments_cleared = comments_cleared + ?, comments_unchecked = ? WHERE id = ?",
+    cleared,
+    unchecked,
+    id,
+  );
+}
+
+/** A round of removal `id` let go of `n` more holders. */
+function addRemovalLetGo(sql: SqlStorage, id: number, n: number): void {
+  sql.exec(
+    "UPDATE commit_removals SET let_go = let_go + ? WHERE id = ?",
+    n,
+    id,
+  );
+}
+
+/** Removal `id` moves to `state`, between steps (no job running for it). */
+function setRemovalState(
+  sql: SqlStorage,
+  id: number,
+  state: RemovalRowState,
+  error: string | null,
+): void {
+  sql.exec(
+    "UPDATE commit_removals SET state = ?, error = ?, job_id = NULL WHERE id = ?",
+    state,
+    error,
+    id,
+  );
+}
+
 export type {
+  RemovalVal as Removal,
+  RemovalRowState as RemovalState,
   CollectVal as Collect,
   PackJobDef as JobDef,
   PackJobState as JobState,
@@ -1221,6 +1448,14 @@ export {
   setPurgeCursor,
   deletePack,
   insertJob,
+  insertRemoval,
+  selectRemoval,
+  selectRemovalUnderWay,
+  setRemovalJob,
+  confirmRemoval,
+  addRemovalLetGo,
+  addRemovalComments,
+  setRemovalState,
   selectJob,
   selectJobRunning,
   reportJob,

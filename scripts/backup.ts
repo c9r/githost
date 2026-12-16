@@ -146,7 +146,51 @@ const die: (s: string) => never = (s) => {
   process.exit(1);
 };
 
-export function client(base: string, token: string): Client {
+/**
+ * How long a request may go without an answer (its status and headers): a minute, plus its body's
+ * time at 64 KiB/s. Without a limit, one stalled upload hangs a restore for good and nothing says so.
+ */
+export const answerWithin = (bytes: number): number =>
+  60_000 + Math.ceil(bytes / 65_536) * 1000;
+
+/** Methods that do the same thing when sent twice, so a request that never answered can be sent again. */
+const SAFE_AGAIN = new Set(["GET", "HEAD", "PUT", "DELETE"]);
+
+/**
+ * The response, with a body that fails rather than hangs when no bytes come for `ms`: a big
+ * object's download reads its body long after the answer, and can stall there too. The caller
+ * that reads it sees the abort as an error, and a backup says what it didn't get.
+ */
+function quiet(r: Response, stop: AbortController, ms: number): Response {
+  if (r.body === null) return r;
+  let timer = setTimeout(() => stop.abort(), ms);
+  // A body nobody reads mustn't keep the process alive.
+  timer.unref();
+  const body = r.body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, out) {
+        clearTimeout(timer);
+        timer = setTimeout(() => stop.abort(), ms);
+        timer.unref();
+        out.enqueue(chunk);
+      },
+      flush() {
+        clearTimeout(timer);
+      },
+    }),
+  );
+  return new Response(body, {
+    status: r.status,
+    statusText: r.statusText,
+    headers: r.headers,
+  });
+}
+
+export function client(
+  base: string,
+  token: string,
+  within: (bytes: number) => number = answerWithin,
+): Client {
   base = base.replace(/\/+$/, "");
   async function req(
     method: string,
@@ -154,22 +198,41 @@ export function client(base: string, token: string): Client {
     { body, raw, headers = {}, ok = [200, 201, 204] }: ReqOptions = {},
   ): Promise<Response> {
     for (let attempt = 0; ; attempt++) {
-      const r = await fetch(base + path, {
-        method,
-        headers: {
-          authorization: `Bearer ${token}`,
-          ...(body !== undefined ? { "content-type": "application/json" } : {}),
-          ...headers,
-        },
-        body: raw ?? (body === undefined ? null : JSON.stringify(body)),
-        ...(raw !== undefined ? { duplex: "half" } : {}),
-      });
-      // Busy (503, 429): wait as told and try again, a few times.
-      if (
-        (r.status === 503 || r.status === 429) &&
-        attempt < 5 &&
-        raw === undefined
-      ) {
+      const limit = within(raw?.length ?? 0);
+      const stop = new AbortController();
+      const timer = setTimeout(() => stop.abort(), limit);
+      let r: Response;
+      try {
+        r = await fetch(base + path, {
+          method,
+          headers: {
+            authorization: `Bearer ${token}`,
+            ...(body !== undefined
+              ? { "content-type": "application/json" }
+              : {}),
+            ...headers,
+          },
+          body: raw ?? (body === undefined ? null : JSON.stringify(body)),
+          ...(raw !== undefined ? { duplex: "half" } : {}),
+          signal: stop.signal,
+        });
+      } catch (error) {
+        // No answer in time, or the connection failed: again, a few times, where sending twice is safe.
+        if (SAFE_AGAIN.has(method) && attempt < 5) {
+          log(
+            `${method} ${path}: ${stop.signal.aborted ? `no answer in ${limit / 1000} s` : String(error)}; trying again`,
+          );
+          await new Promise((d) => setTimeout(d, 1000 * 2 ** attempt));
+          continue;
+        }
+        throw error;
+      } finally {
+        // The answer came, or didn't: from here its body has a limit of its own (quiet).
+        clearTimeout(timer);
+      }
+      // Busy (503, 429): wait as told and try again, a few times. A raw body is a Buffer, so an
+      // upload can be sent again as it is.
+      if ((r.status === 503 || r.status === 429) && attempt < 5) {
         await r.arrayBuffer();
         await new Promise((d) =>
           setTimeout(
@@ -183,7 +246,7 @@ export function client(base: string, token: string): Client {
         const t = await r.text();
         throw new Error(`${method} ${path} → ${r.status} ${t.slice(0, 500)}`);
       }
-      return r;
+      return quiet(r, stop, within(0));
     }
   }
   const json = async <T = unknown>(
@@ -524,31 +587,45 @@ export async function restoreRepo(c: Client, dir: string, full: string) {
   });
   for (const o of contents.objects)
     await upload(c, api, id, o, join(dir, localPath(o.path)));
-  const PAGE = 2 << 20;
   for (const t of m.tables) {
     const lines = readFileSync(join(dir, "tables", `${t.name}.jsonl`), "utf8")
       .split("\n")
       .filter(Boolean);
     const { columns } = JSON.parse(lines.shift()!) as { columns: string[] };
-    for (let i = 0; i < lines.length;) {
-      const rows: unknown[] = [];
-      let bytes = 0;
-      for (
-        let line = lines[i];
-        line !== undefined && (rows.length === 0 || bytes + line.length < PAGE);
-        line = lines[++i]
-      ) {
-        bytes += line.length;
-        rows.push(JSON.parse(line));
-      }
+    for (const rows of tablePages(lines))
       await c.json(
         "POST",
         `${api}/restore/${id}/tables/${encodeURIComponent(t.name)}`,
         { body: { columns, rows } },
       );
-    }
   }
   return c.json("POST", `${api}/restore/${id}/commit`);
+}
+
+/**
+ * A table's rows in the pages a restore sends: each at most 2 MiB of JSON and at most 5,000 rows
+ * (the export's own page; restore-ops refuses one over twice that), and never empty.
+ */
+export function* tablePages(
+  lines: readonly string[],
+  maxBytes = 2 << 20,
+  maxRows = 5_000,
+): Generator<unknown[]> {
+  for (let i = 0; i < lines.length;) {
+    const rows: unknown[] = [];
+    let bytes = 0;
+    for (
+      let line = lines[i];
+      line !== undefined &&
+      (rows.length === 0 ||
+        (bytes + line.length < maxBytes && rows.length < maxRows));
+      line = lines[++i]
+    ) {
+      bytes += line.length;
+      rows.push(JSON.parse(line));
+    }
+    yield rows;
+  }
 }
 
 async function upload(

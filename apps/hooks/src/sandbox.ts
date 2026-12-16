@@ -60,7 +60,8 @@ export function sandboxRuntime(events: readonly string[]): Runtime {
     content: boolean;
     partial: boolean;
     from: "anyone" | null;
-    start: string | null;
+    /** A login, or the event's assignee or requested reviewer among agents its globs match. */
+    start: string | { assignee: string[] } | { reviewer: string[] } | null;
     fn: HookFn;
     onError: CatchFn | null;
   }
@@ -107,6 +108,63 @@ export function sandboxRuntime(events: readonly string[]): Runtime {
     }`;
   };
 
+  // As types.ts startProblem says it (this ships as source); repo checks the answer again.
+  const START_GLOB = /^[\w.*-]{1,99}\/[\w.*-]{1,99}$/;
+  const START_GLOBS = 20;
+  const ON_ISSUES = [
+    "issues",
+    "issue_comment",
+    "pull_request",
+    "pull_request_review",
+    "pull_request_review_comment",
+    "pull_request_review_thread",
+  ];
+  const NAMED_START =
+    "start is one agent's whole login, its owner's name first: \"ines/fixer\", or {assignee: globs} or {reviewer: globs}";
+  /** A matcher's `start`, checked: a login, a pick with its globs as a list, or null for none. */
+  const startOf = (event: string, v: unknown): Entry["start"] => {
+    if (v === undefined) return null;
+    if (typeof v === "string") {
+      if (/^[A-Za-z0-9][\w.-]{0,98}\/[A-Za-z0-9][\w.-]{0,98}$/.test(v))
+        return v;
+      if (v === "assignee" || v === "reviewer")
+        throw new Error(
+          `start: "${v}" says which agents nowhere: list them, as start: {${v}: "owner/*"}`,
+        );
+      throw new Error(NAMED_START);
+    }
+    if (typeof v !== "object" || v === null || Array.isArray(v))
+      throw new Error(NAMED_START);
+    const keys = Object.keys(v);
+    const [by] = keys;
+    if (keys.length !== 1 || (by !== "assignee" && by !== "reviewer"))
+      throw new Error(
+        "start: {assignee: globs} or {reviewer: globs}, one of them",
+      );
+    const given = (v as Record<string, unknown>)[by];
+    const list =
+      typeof given === "string" ? [given] : Array.isArray(given) ? given : [];
+    if (
+      list.length === 0 ||
+      list.length > START_GLOBS ||
+      !list.every((g) => typeof g === "string" && START_GLOB.test(g))
+    )
+      throw new Error(
+        `start: {${by}: globs}: one to ${START_GLOBS} agents' logins, each side a name or *: "acme/*"`,
+      );
+    const base = event.split(".")[0] ?? "";
+    const can =
+      by === "assignee" ? ON_ISSUES : ON_ISSUES.filter((x) => x !== "issues");
+    if (!can.includes(base))
+      throw new Error(
+        by === "assignee"
+          ? `start: {assignee}: ${event} isn't about an issue or a pull request, which is where assignees are`
+          : `start: {reviewer}: ${event} isn't about a pull request, which is where review requests are`,
+      );
+    const globs = list as string[];
+    return by === "assignee" ? { assignee: globs } : { reviewer: globs };
+  };
+
   /** Run register(on), collecting the hooks in order. */
   const collect = async (mod: ProgramModule): Promise<Entry[]> => {
     if (typeof mod.register !== "function")
@@ -139,14 +197,7 @@ export function sandboxRuntime(events: readonly string[]): Runtime {
         throw new Error(
           'from: "anyone", or left out for only people who can write here',
         );
-      if (
-        m.start !== undefined &&
-        (typeof m.start !== "string" ||
-          !/^[A-Za-z0-9][\w.-]{0,98}\/[A-Za-z0-9][\w.-]{0,98}$/.test(m.start))
-      )
-        throw new Error(
-          "start is one agent's whole login, its owner's name first: \"ines/fixer\"",
-        );
+      const start = startOf(event, m.start);
       const given =
         typeof m.name === "string" && m.name !== ""
           ? m.name
@@ -164,7 +215,7 @@ export function sandboxRuntime(events: readonly string[]): Runtime {
         content: m.content === true,
         partial: m.partial === true,
         from: m.from === "anyone" ? "anyone" : null,
-        start: m.start ?? null,
+        start,
         fn: fn as HookFn,
         onError: null,
       };
@@ -342,7 +393,10 @@ export function sandboxRuntime(events: readonly string[]): Runtime {
             body: text(body, "$.comment: the body", CAPS.commentChars),
           });
         },
-        /** Start the agent the matcher names: `$.start({goal?: <issue number>, message})`. */
+        /**
+         * Start the agent the matcher names: `$.start({goal?: <issue number>, message})`. With
+         * `start: {assignee}` or `{reviewer}`, `agent` chooses among several the event names.
+         */
         start(ask: unknown) {
           if (h.start === null)
             throw new Error(
@@ -352,15 +406,30 @@ export function sandboxRuntime(events: readonly string[]): Runtime {
             throw new Error("$.start: one start a reaction");
           if (typeof ask !== "object" || ask === null)
             throw new Error("$.start({goal?, message}): message is a string");
-          const o = ask as { goal?: unknown; message?: unknown };
+          const o = ask as {
+            goal?: unknown;
+            message?: unknown;
+            agent?: unknown;
+          };
           const { goal } = o;
           if (
             goal !== undefined &&
             (typeof goal !== "number" || !Number.isInteger(goal) || goal < 1)
           )
             throw new Error("$.start: goal is an issue's number");
+          // A login matcher's agent is the file's: one named here isn't read.
+          const picks = typeof h.start !== "string";
+          if (
+            picks &&
+            o.agent !== undefined &&
+            (typeof o.agent !== "string" || !o.agent.includes("/"))
+          )
+            throw new Error("$.start: agent is an agent's whole login");
           effects.push({
             kind: "start",
+            ...(picks && typeof o.agent === "string"
+              ? { agent: text(o.agent, "$.start: agent", 200) }
+              : {}),
             goal: goal ?? null,
             message: text(o.message, "$.start: the message", CAPS.startChars),
           });
