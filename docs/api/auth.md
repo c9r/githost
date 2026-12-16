@@ -93,6 +93,12 @@ member as a backup recorded them: added at once, where the owners' `PUT /api/org
 invites anyone who isn't the org's or the inviter's own agent (organization invitations, below).
 The `member_added` event carries `"restore": true`. `404` for an unknown org or account.
 
+### `POST /api/admin/repos` (admin)
+`{"owner", "name"}` → `201 {"name", "full_name", "id"}`. Makes an empty private repository under any
+user or organization, for a backup to be restored into. Its owner owns it as if they had made it, and the
+administrator gets no role on it. The repository's log names the administrator, with `"restore": true`.
+`404` for no such owner, `422` for a name taken.
+
 ### `PUT /api/admin/repos/:repo/grants/:login` (admin)
 `{"role", "refs"?, "paths"?}` → `{"name", "role", "permission", "refs", "paths", "restore": true}`. Restores a
 repository's collaborator the same way, where `PUT /api/v3/repos/:owner/:repo/collaborators/:username` would invite

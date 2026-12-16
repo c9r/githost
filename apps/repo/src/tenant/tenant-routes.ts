@@ -355,10 +355,19 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "GET",
     path: "/reach/repos/:repoId/teams",
-    accepts: [principal],
+    accepts: [principal, service(["api"], "admin")],
     subrequests: 1,
     summary:
-      "A page of the teams granted a repository, by team id (?after, ?limit ≤100), with their roles and next (a repository maintainer).",
+      "A page of the teams granted a repository, by team id (?after, ?limit ≤100), with their roles and next (a repository maintainer, or a site administrator's backup through api).",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
+    path: "/reach/repos/:repoId/grants",
+    accepts: [principal, service(["api"], "admin")],
+    subrequests: 1,
+    summary:
+      "A page of a repository's direct grants as written, by account id (?after, ?limit ≤100): {grants: [{accountId, role, refs, paths}], next}, for its export (a repository admin, or a site administrator's backup through api).",
   },
   {
     aspect: "reach",

@@ -6,6 +6,7 @@ import type {
   CodeActions,
   Granted,
 } from "@githost/engine/contract";
+import { HttpError } from "@githost/lib/http-error";
 import { describe, expect, it } from "vitest";
 import migration0006 from "../migrations/pulls/0006-verdicts.sql";
 import migration0007 from "../migrations/pulls/0007-thread-count.sql";
@@ -1270,7 +1271,7 @@ describe("pulls: a line comment's diff hunk", () => {
       const asked: Engine.Params[] = [];
       const access = withEngine(plain, asked, () => [
         { diffHunk: "@@ -1 +1,2 @@\n a\n+b", position: 2 },
-        null,
+        { diffHunk: "@@ -99 +99 @@\n-c", position: 1 },
       ]);
       const comments = await withHunks(
         access,
@@ -1291,7 +1292,35 @@ describe("pulls: a line comment's diff hunk", () => {
         ],
       },
     ]);
-    expect(out.hunks).toEqual(["@@ -1 +1,2 @@\n a\n+b", undefined, undefined]);
+    expect(out.hunks).toEqual([
+      "@@ -1 +1,2 @@\n a\n+b",
+      undefined,
+      "@@ -99 +99 @@\n-c",
+    ]);
+  });
+
+  it("refuses a line the diff doesn't have, naming it", async () => {
+    const refused = await withCollab((plain) => {
+      const n = open(plain).number;
+      const access = withEngine(plain, [], () => [
+        { diffHunk: "@@", position: 1 },
+        null,
+      ]);
+      return withHunks(
+        access,
+        n,
+        [line(), line({ path: "b.ts", line: 99, side: "LEFT" })],
+        null,
+      ).then(
+        () => null,
+        (e: unknown) =>
+          e instanceof HttpError ? [e.status, e.message] : [String(e)],
+      );
+    });
+    expect(refused).toEqual([
+      422,
+      "b.ts line 99 of the old side isn't in this pull request's diff: comment on a line the diff shows",
+    ]);
   });
 
   it("is left out when the engine fails or the head moves meanwhile, and the comment still stands", async () => {

@@ -42,7 +42,7 @@ trailers, so the session follows the change. **Session URLs are visible to every
 the repository**, like a commit message: keep private transcripts behind your own sign-in, and
 leave secrets out of the URL: githost won't store one that looks like it carries a token.
 
-Reading provenance: each commit in `GET /api/repos/<repo>/commits` has a `provenance` object, and
+Reading provenance: each commit in `GET /api/v3/repos/<owner>/<repo>/commits` has a `provenance` object, and
 `GET /api/v3/repos/<owner>/<repo>/provenance/<ref>` answers for one commit. The whole shape is in
 [Provenance](../api/provenance.md#provenance).
 
