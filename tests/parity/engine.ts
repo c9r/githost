@@ -97,7 +97,7 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1532",
     check:
       "The repository list's page is at most 500 (PAGE), resumed by `after`.",
-    system: "packages/directory/src/read.ts:960",
+    system: "packages/directory/src/read.ts:997",
     anchor: "export async function instanceRepos(",
     status: "different",
     how: "At most 500 a page, a full page linking the next, as main. The cursor is the last id, not the name: by id, a page is an index range on D1 whatever the instance's size. scripts/backup.ts follows the link, so it reads the same. apps/api/test/admin.test.ts",
@@ -802,7 +802,7 @@ const ENGINE: readonly Row[] = [
     "validation",
     "git.ts:692",
     "A pushed pack overlaps when a pack was listed since the engine's check: `known` is every pack the push was sent.",
-    "apps/repo/src/git/git-receive.ts:780",
+    "apps/repo/src/git/git-receive.ts:784",
     "same",
     "",
     "plat-pack",

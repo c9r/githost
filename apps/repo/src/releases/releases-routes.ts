@@ -7,6 +7,7 @@
 // object's reserve, R2's put, the object's complete); the download 2 (the object, R2's get).
 import {
   anonymous,
+  job,
   FRONTS,
   principal,
   service,
@@ -19,14 +20,14 @@ const COLLAB = service(FRONTS, "collab");
 /** RepoService calling its own object on the caller's behalf: S(repo, "assets"). */
 const ASSETS = service(["repo"], "assets");
 
-const callers = [principal, COLLAB];
+const callers = [principal, job, COLLAB];
 
 /**
  * Who may ask a read: anyone, signed out too (as issues' reads), since web calls on the viewer's own
  * seal and a stranger has none. can() still decides: a private repository's reads 404 to them, and
  * drafts show only to writers.
  */
-const readers = [anonymous, principal, COLLAB];
+const readers = [anonymous, principal, job, COLLAB];
 
 const RELEASES_ROUTES: readonly Route[] = [
   {
