@@ -152,7 +152,15 @@ export async function checkWrite(
     repo,
     branch: CHECK_BRANCH,
     message: `selfhost: end check ${stamp}`,
-    edits: [{ path: "mcp-check.txt", content: `${stamp}\n` }],
+    // A new file each time, with no base: it lands whatever the branch's tip, which the push beside
+    // it forces to a fresh commit every round.
+    edits: [
+      {
+        path: `mcp-check/${stamp.replace(/[^0-9A-Za-z.-]+/g, "-")}.txt`,
+        base: null,
+        content: `${stamp}\n`,
+      },
+    ],
   });
   return a.ok
     ? { name, ok: true, detail: `a commit to ${repo}@${CHECK_BRANCH}` }
