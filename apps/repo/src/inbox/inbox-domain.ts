@@ -346,10 +346,21 @@ class InboxDomain extends DurableObject<Env> {
     await this.channelClosed(ws);
   }
 
-  /** The last open channel closed: what waits is judged for a wake once the quiet minute passes. */
+  /**
+   * The last open channel closed: what waits is judged for a wake once the quiet minute passes. Not
+   * one closed because its session went asleep: nothing was listening on it until now, and a minute's
+   * wait would hold up whatever comes just after.
+   */
   async channelClosed(ws: WebSocket): Promise<void> {
     const context = this.initContext();
     if (context === undefined) return;
+    const attached: unknown = ws.deserializeAttachment();
+    if (
+      typeof attached === "object" &&
+      attached !== null &&
+      Reflect.get(attached, "asleep") === true
+    )
+      return;
     const open = this.ctx.getWebSockets().filter((s) => s !== ws).length;
     if (open === 0) {
       const now = context.ports.now();
@@ -522,6 +533,7 @@ class InboxDomain extends DurableObject<Env> {
         // The session's sockets belonged to it: closed, and the plugin reconnects if it lives.
         for (const ws of this.ctx.getWebSockets())
           try {
+            ws.serializeAttachment({ asleep: true });
             ws.close(4000, "asleep");
           } catch {
             // already closing

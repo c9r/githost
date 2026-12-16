@@ -42,7 +42,10 @@ export function withLeftOut(done: string, full: string, text: string): string {
   return said === undefined ? done : `${done} ${said}`;
 }
 
-/** withLeftOut for a conversation form: an edited comment, or one held for a review, tells no one. */
+/**
+ * withLeftOut for a conversation form: an edited comment, or one held for a review, tells no one. A
+ * pending review's submit says it itself, drafts included (pull-writes.ts).
+ */
 export function formLeftOut(
   done: string,
   full: string,
@@ -53,7 +56,8 @@ export function formLeftOut(
   return typeof body === "string" &&
     typeof action === "string" &&
     TELLS.has(action) &&
-    form.get("mode") !== "review"
+    form.get("mode") !== "review" &&
+    !(Number(form.get("pending")) > 0)
     ? withLeftOut(done, full, body)
     : done;
 }

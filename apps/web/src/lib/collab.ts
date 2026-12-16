@@ -1088,14 +1088,13 @@ function roleRules(
     );
   let merge: Can = yes;
   if (pull !== null) {
-    const head = pull.head.sha;
     const iApproved =
       me !== null &&
       reviews.some(
         (r) =>
           r.user.login === me.name &&
           r.state === "APPROVED" &&
-          r.commit_id === head,
+          r.revision === pull.revision,
       );
     const isProtected = repo.protected.some(
       (p) =>

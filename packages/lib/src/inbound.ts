@@ -19,7 +19,7 @@ const MEMBER_LEFT_QUEUE = "githost-member-left";
 const USAGE_NOTICE_QUEUE = "githost-usage-notice";
 
 /** What a usage notice is about: the plan's CI minutes this period. */
-const USAGE_METRICS = ["ci"] as const;
+const USAGE_METRICS = ["ci", "storage"] as const;
 type InboundUsageMetric = (typeof USAGE_METRICS)[number];
 
 /** The most authors one wake names; the producer cuts to these, newest first. */
@@ -162,8 +162,8 @@ function isMemberLeftMessage(v: unknown): v is InboundMemberLeftMessage {
 
 /**
  * A payer crossed `level` percent of its plan's `metric` in `period` ("YYYY-MM"): its Account tells
- * its people, once per metric, period and level (the Tenant sends each once; a resend is the same
- * notice, keyed by those three).
+ * its people: CI's once per period and level, storage's once per crossing (keyed by `at`). The
+ * Tenant sends each once, and a resend is the same notice.
  */
 interface InboundUsageNoticeMessage {
   readonly kind: "usage-notice";
@@ -171,10 +171,10 @@ interface InboundUsageNoticeMessage {
   readonly metric: InboundUsageMetric;
   readonly period: string;
   readonly level: 80 | 100;
-  /** What the period used and what the plan includes, in the metric's unit (CI: minutes). */
+  /** What the period used and what the plan includes, in the metric's unit (CI: minutes; storage: bytes). */
   readonly used: number;
   readonly included: number;
-  /** The plan's name, as the payer's limits carry it. */
+  /** The plan's label, as the payer's limits carry it. */
   readonly plan: string;
   readonly at: number;
 }

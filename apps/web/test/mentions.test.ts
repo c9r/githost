@@ -38,4 +38,6 @@ void test("formLeftOut: a form that tells no one yet says nothing", () => {
     form({ action: "line-comment", mode: "review", body: many }),
     "Done.",
   );
+  // Submitting a pending review says it itself, with its drafts' names.
+  assert.equal(form({ action: "review", pending: "4", body: many }), "Done.");
 });

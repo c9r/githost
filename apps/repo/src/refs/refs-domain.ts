@@ -28,7 +28,12 @@ import { allows, can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { MAX_PAGE } from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
-import { isRefName, LOG_LIMIT_DEFAULT, LOG_LIMIT_MAX } from "./refs.ts";
+import {
+  isRefName,
+  leadingNames,
+  LOG_LIMIT_DEFAULT,
+  LOG_LIMIT_MAX,
+} from "./refs.ts";
 import * as RefsOps from "./refs-ops.ts";
 import * as RefsSql from "./refs-sql.ts";
 
@@ -429,6 +434,14 @@ async function routeRefs(
     });
   await allows(access, "contents:read");
   const url = routing.url;
+  const leads = url.searchParams.get("leads");
+  if (leads !== null) {
+    const page: Repo.Page<Refs.Val> = {
+      items: RefsSql.selectNamed(access.context.sql, leadingNames(leads)),
+      next: null,
+    };
+    return Response.json(page);
+  }
   const limit = intParam(url, "limit", MAX_PAGE) ?? MAX_PAGE;
   if (limit < 1 || limit > MAX_PAGE)
     throw new HttpError({
