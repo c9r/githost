@@ -132,6 +132,7 @@ function ownerSetOf(v: unknown): Merge.OwnerSet | null {
   if (typeof pattern !== "string" || typeof paths !== "number") return null;
   return {
     pattern,
+    names: strings(Reflect.get(v, "names")),
     accounts: numbers(Reflect.get(v, "accounts")),
     teams: numbers(Reflect.get(v, "teams")),
     unresolved: strings(Reflect.get(v, "unresolved")),
