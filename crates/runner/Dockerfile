@@ -27,7 +27,7 @@ RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       bash git git-lfs openssh-client ca-certificates curl wget gnupg jq \
       build-essential pkg-config libssl-dev python3 python3-dev python3-pip python3-venv \
-      zip unzip xz-utils zstd bzip2 file rsync procps lsb-release tzdata sudo \
+      zip unzip xz-utils zstd bzip2 file rsync procps lsb-release tzdata sudo tini \
       docker.io docker-buildx docker-compose-v2 \
  && mkdir -p /data && chmod 0711 /data
 # Node runs JavaScript actions, and is the job's own until a setup action installs another. 24 is
@@ -77,4 +77,6 @@ ENV GITHOST_RUNNER_ISOLATION=job
 ENV GITHOST_GATEWAY=http://gateway.internal
 # Which of GitHub's images this stands for; some setup actions pick their downloads by it.
 ENV ImageOS=ubuntu24
-ENTRYPOINT ["/usr/local/bin/githost-trust-intercept", "/usr/local/bin/githost-runner", "--listen", "0.0.0.0:8080", "--data", "/data", "--gateway", "http://gateway.internal"]
+# tini is process 1, as on a machine with an init: it reaps every orphan a job leaves, which the runner
+# doesn't, so a process a job kills is gone, not a zombie that `kill -0` still finds.
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/githost-trust-intercept", "/usr/local/bin/githost-runner", "--listen", "0.0.0.0:8080", "--data", "/data", "--gateway", "http://gateway.internal"]

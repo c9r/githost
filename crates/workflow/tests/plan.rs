@@ -97,6 +97,35 @@ fn starts_the_workflows_an_event_starts_and_shows_the_broken_ones() {
 }
 
 #[test]
+fn a_release_starts_the_workflows_whose_types_name_its_action_at_its_tag() {
+    let files = [
+        ("any.yml", "on: release\njobs: {j: {runs-on: ubuntu-latest, steps: [{run: x}]}}"),
+        ("out.yml", "on:\n  release:\n    types: [released]\njobs: {j: {runs-on: ubuntu-latest, steps: [{run: x}]}}"),
+        ("push.yml", "on: push\njobs: {j: {runs-on: ubuntu-latest, steps: [{run: x}]}}"),
+    ];
+    let release = |action: &str| {
+        json!({"repo": "acme/app", "event": "release", "sha": "b".repeat(40), "ref": "refs/tags/v1.0.0", "actor": "ann", "action": action,
+            "payload": {"action": action, "release": {"tag_name": "v1.0.0", "prerelease": false}}})
+    };
+    let paths = |o: &StartOut| o.runs.iter().map(|r| r.path.clone()).collect::<Vec<_>>();
+    let out = start_with(&files, release("published"), json!({}));
+    assert_eq!(paths(&out), ["any.yml"]);
+    let r = &out.runs[0];
+    assert_eq!(r.github["event_name"], "release");
+    assert_eq!(r.github["ref"], "refs/tags/v1.0.0");
+    assert_eq!(r.github["ref_name"], "v1.0.0");
+    assert_eq!(r.github["ref_type"], "tag");
+    assert_eq!(r.github["sha"], "b".repeat(40));
+    assert_eq!(r.github["event"]["action"], "published");
+    assert_eq!(r.github["event"]["release"]["tag_name"], "v1.0.0");
+    assert_eq!(paths(&start_with(&files, release("released"), json!({}))), ["any.yml", "out.yml"]);
+    // Without an action, nothing: a release always has one.
+    let mut none = release("published");
+    none.as_object_mut().unwrap().remove("action");
+    assert!(start_with(&files, none, json!({})).runs.is_empty());
+}
+
+#[test]
 fn asks_for_the_changed_files_only_when_they_decide() {
     let docs = "on: {push: {branches: [main], paths: ['docs/**']}}\njobs: {j: {runs-on: ubuntu-latest, steps: [{run: x}]}}";
     let of = |rest: Value| start_with(&[("a.yml", docs)], push(), rest);
@@ -275,6 +304,22 @@ fn a_run_without_its_id_yet_says_where_it_goes() {
     assert_eq!((&r["jobs"][0]["name"], &r["jobs"][0]["key"]), (&json!("\"8\" at https://git.example"), &json!("j (71, true)")));
     assert_eq!((&r["github"]["run_id"], &r["github"]["run_number"], &r["github"]["run_attempt"]), (&json!("71"), &json!("8"), &json!("2")));
     assert_eq!(r["github"]["api_url"], "https://git.example/api/v3");
+}
+
+#[test]
+fn says_where_the_repository_is_and_its_default_branch() {
+    let file = "on: push\njobs: {j: {runs-on: ubuntu-latest, steps: [{run: x}]}}\n";
+    let mut e = push();
+    e["serverUrl"] = json!("https://githost.example");
+    e["defaultBranch"] = json!("trunk");
+    let r = start_with(&[(PATH, file)], e, json!({})).runs.remove(0);
+    let repo = &r.github["event"]["repository"];
+    assert_eq!(repo["default_branch"], "trunk");
+    assert_eq!(repo["html_url"], "https://githost.example/acme/app");
+    assert_eq!(repo["clone_url"], "https://githost.example/acme/app.git");
+    // Without them, it says only what it knows.
+    let r = start_with(&[(PATH, file)], push(), json!({})).runs.remove(0);
+    assert!(r.github["event"]["repository"].get("default_branch").is_none());
 }
 
 #[test]
