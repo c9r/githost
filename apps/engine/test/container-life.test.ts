@@ -36,7 +36,10 @@ class World {
   /** githost's calls, in order. */
   calls: string[] = [];
   /** The end reports' bodies. */
+  /** What each end told githost, but when it ran (in `ran`). */
   reports: unknown[] = [];
+  /** When each end said its container ran. */
+  ran: { from: unknown; to: unknown }[] = [];
   work = { open_jobs: 0, sessions: [] as { state: string }[] };
   ends: Record<string, number> = {};
   spend: unknown = { may: true, ownerId: OF.ownerId, box };
@@ -98,7 +101,12 @@ class World {
           const { pathname } = new URL(request.url);
           this.calls.push(`${request.method} ${pathname}`);
           if (pathname === "/api/runner/ended")
-            void request.json().then((body) => this.reports.push(body));
+            void request.json().then((sent: unknown) => {
+              const body: Record<string, unknown> = { ...Object(sent) };
+              const { ran_from: from, ran_to: to, ...rest } = body;
+              this.ran.push({ from, to });
+              this.reports.push(rest);
+            });
           if (this.closed)
             return Promise.resolve(new Response("no", { status: 401 }));
           if (pathname === "/v1/models")
@@ -319,6 +327,9 @@ void describe("an agent's container", () => {
     assert.equal(w.calls.at(-1), ENDED);
     // githost asked for it, so nothing is woken.
     assert.deepEqual(w.reports.at(-1), {});
+    // When it ran, for its owner's minutes: from its start to when it was seen to end.
+    assert.equal(typeof w.ran.at(-1)?.from, "number");
+    assert.ok(Number(w.ran.at(-1)?.to) >= Number(w.ran.at(-1)?.from));
     // A message wakes it, with its time to itself again.
     assert.equal((await w.life.boot(OF)).kind, "up");
     await w.tick();

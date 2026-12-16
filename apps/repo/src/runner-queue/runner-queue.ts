@@ -238,6 +238,11 @@ interface Report {
 interface EndedBody {
   /** Nobody asked it to end: how it did. What was running was cut off. */
   readonly cut?: string | undefined;
+  /**
+   * When the container started and ended, in ms: its minutes, charged once to its owner's minutes
+   * (CI's), keyed by its start. Absent from an engine that doesn't say: nothing is charged.
+   */
+  readonly ran?: { readonly from: number; readonly to: number } | undefined;
 }
 
 /** Most sessions and folders one report may carry (413 past it). */
