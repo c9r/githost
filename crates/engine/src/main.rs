@@ -540,6 +540,25 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
         let max_objects = header(&req, "x-githost-max-objects").and_then(|v| v.parse().ok());
         return respond_api(req, code::handle(cfg, &action, &body, max_objects));
     }
+    // An R2 flight's follow (flight.rs follow_events): `/repos/<repo>/flight/<hash>?follow&from=<n>`.
+    if let ["repos", repo, "flight", rest] = parts.as_slice()
+        && valid_repo(repo)
+    {
+        let (hash, query) = rest.split_once('?').unwrap_or((rest, ""));
+        let from = query.split('&').find_map(|p| p.strip_prefix("from=")).and_then(|n| n.parse::<u32>().ok()).unwrap_or(0);
+        let Some(flight) = flight::find(repo, hash) else {
+            return respond_json(req, 404, &serde_json::json!({"type": "unknown-flight", "error": "this engine doesn't know that flight"}));
+        };
+        drain(&mut req);
+        let mut socket = writer(req);
+        if write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n").is_err() {
+            return;
+        }
+        let mut out = Chunked::buffered(socket);
+        let followed = flight::follow_events(&flight, from, &mut out);
+        Chunked::end(out, followed.is_ok());
+        return;
+    }
     let (repo, action) = match parts.as_slice() {
         ["repos", repo, action] if valid_repo(repo) => (repo.to_string(), action.to_string()),
         _ => {
@@ -758,7 +777,8 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
                 Ok(j) => j.map(|j| (j, readable.map(|r| r.ids).unwrap_or_default())),
                 Err(e) => return respond_json(req, 500, &serde_json::json!({"error": e.to_string()})),
             };
-            upload_pack(&view, &repo, &body, v2, &tags, not.as_deref(), judge.as_ref(), req);
+            let follow = header(&req, "x-githost-follow") == Some("1");
+            upload_pack(cfg, &view, &repo, &body, v2, &tags, not.as_deref(), judge.as_ref(), follow, req);
         }
         "adopt" => match forks::adopt(cfg, &repo, &body) {
             Ok(v) => respond_json(req, 200, &v),
@@ -3786,7 +3806,7 @@ fn client_shallows(db: &gix::odb::Handle, lines: &[String]) -> HashSet<ObjectId>
 /// `judge`: the wants the Repo DO couldn't vouch for, and the check they must pass (readable.rs);
 /// one that fails is refused as one no pack holds.
 #[allow(clippy::too_many_arguments)]
-fn upload_pack(view: &View, repo: &str, body: &[u8], v2: bool, tags: &str, not: Option<&str>, judge: Option<&(readable::Judge, Vec<String>)>, req: tiny_http::Request) {
+fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: &str, not: Option<&str>, judge: Option<&(readable::Judge, Vec<String>)>, follow: bool, req: tiny_http::Request) {
     // Timed from here, after the view's fill (logged by ensure_packs when it cost anything).
     let timer = std::time::Instant::now();
     let fail = |req: tiny_http::Request, status: u16, e: String| respond_json(req, status, &serde_json::json!({"error": e}));
@@ -3964,12 +3984,21 @@ fn upload_pack(view: &View, repo: &str, body: &[u8], v2: bool, tags: &str, not: 
     // shares its build with every other of the same wants from the same packs (the view's names:
     // what the pack holds). Anything that narrows or thins the pack builds alone.
     let pack_dir = view.objects().join("pack");
-    let whole = shares_a_flight(&spec, judge.is_some());
+    // Borrowed grants (a fork's base's packs) read under this request's own grant: never shared.
+    let whole = shares_a_flight(&spec, judge.is_some() || !cfg.grants.is_empty());
     let plan = flight::Plan {
+        repo: repo.to_owned(),
+        r2: follow,
         key: whole.then(|| flight::key(repo, &view_packs(&pack_dir), &spec.wants, &spec.tags)),
         weight: if spec.common.is_empty() { flight::build_weight(flight::objects_in(&pack_dir)) } else { flight::FETCH_WEIGHT },
         bytes: flight::pack_bytes(&pack_dir),
     };
+    // Followed from R2 (program clone-via-r2.md): the parts are planned from the estimate, and a
+    // pack past what they hold is refused now, in git's words, rather than cut at the 40th part.
+    let size = flight::part_size(plan.bytes);
+    if follow && plan.bytes > flight::capacity(size) {
+        return refuse(req, &format!("githost: this repository's pack (about {} bytes) is larger than githost can serve in one fetch ({} bytes)", plan.bytes, flight::capacity(size)));
+    }
     let waiting = std::time::Instant::now();
     let start = match flight::begin(plan) {
         Ok(s) => s,
@@ -3980,6 +4009,12 @@ fn upload_pack(view: &View, repo: &str, body: &[u8], v2: bool, tags: &str, not: 
     };
     let waited = waiting.elapsed();
     let how = format!("{start:?}");
+    if follow {
+        return fly(cfg, start, &head, max, size, req, |w| write_pack(&db, &spec, shallow.as_ref(), w, &mut built), |built_line| {
+            let (wants, common) = (spec.wants.len(), spec.common.len());
+            eprintln!("upload-pack {repo}: {built_line}, {wants} wants, {common} common, in {:?}: view {:?}, gate {waited:?}, {how}, shallow {shallow_walked:?}; {}", timer.elapsed(), view.took, flight::line());
+        });
+    }
 
     // The pack streams back in this response as it is written, after the protocol lines before it
     // (`x-githost-pack-stream`: their length; the gateway frames the rest in side-band). Writing it
@@ -4031,6 +4066,100 @@ fn shares_a_flight(spec: &FetchSpec, restricted: bool) -> bool {
 fn view_packs(pack_dir: &Path) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(pack_dir) else { return Vec::new() };
     entries.flatten().filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(".pack")).map(str::to_owned)).collect()
+}
+
+/// An R2 flight's answer (flight.rs, program clone-via-r2.md): the protocol lines, with the flight's
+/// hash and part plan in headers, then the response ends; the pack is read from R2. Leading, this
+/// request's thread then builds it into the flight's file while its part writer stores the parts.
+#[allow(clippy::too_many_arguments)]
+fn fly(cfg: &Cfg, start: flight::Start, head: &[u8], max: usize, size: u64, req: tiny_http::Request, build: impl FnOnce(&mut dyn Write) -> Res<()>, log: impl FnOnce(&str)) {
+    let hash = start.hash().to_owned();
+    let mut socket = writer(req);
+    let headed = write!(
+        socket,
+        "HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-result\r\nx-githost-pack-stream: {}\r\nx-githost-sideband: {max}\r\nx-githost-flight: {hash}\r\nx-githost-flight-plan: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        head.len(),
+        flight::plan_header(size),
+        head.len()
+    )
+    .and_then(|()| socket.write_all(head))
+    .and_then(|()| socket.flush());
+    drop(socket);
+    // Built whether or not the head reached its client: a retried head joins this flight.
+    let flown = start.fly(&GatewayParts(cfg), size, build);
+    match (headed, flown) {
+        (_, Err(e)) => log(&format!("flight {hash} failed: {e}")),
+        (Err(e), Ok(())) => log(&format!("flight {hash} stored, its head not sent ({e})")),
+        (Ok(()), Ok(())) => log(&format!("flight {hash} answered")),
+    }
+}
+
+/// An R2 flight's parts through the gateway's egress: `/internal/flights/<repo>/<hash>/<n>`, one put
+/// each (at most PART), streamed from the flight's file; the last says the pack's total and trailer.
+struct GatewayParts<'a>(&'a Cfg);
+
+impl GatewayParts<'_> {
+    fn url(&self, repo: &str, hash: &str, name: &str) -> String {
+        format!("{}/internal/flights/{repo}/{hash}/{name}", self.0.gateway)
+    }
+}
+
+impl flight::Parts for GatewayParts<'_> {
+    fn put(&self, repo: &str, hash: &str, part: flight::Part<'_>) -> Res<()> {
+        use std::os::unix::fs::FileExt;
+        let flight::Part { n, file, start, len, last } = part;
+        let send = || -> Res<()> {
+            let mut r = gateway_http().put(self.url(repo, hash, &n.to_string())).header("x-githost-egress", &self.0.egress).header("content-length", &len.to_string());
+            if let Some(f) = last {
+                r = r.header("x-githost-flight-total", &f.total.to_string()).header("x-githost-flight-trailer", &f.trailer);
+            }
+            let mut body = At { file, at: start, left: len };
+            r.send(ureq::SendBody::from_reader(&mut body))?;
+            Ok(())
+        };
+        /// The file from `at`, `left` bytes of it.
+        struct At<'f> {
+            file: &'f std::fs::File,
+            at: u64,
+            left: u64,
+        }
+        impl Read for At<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let take = (buf.len() as u64).min(self.left) as usize;
+                if take == 0 {
+                    return Ok(0);
+                }
+                let n = self.file.read_at(&mut buf[..take], self.at)?;
+                if n == 0 {
+                    return Err(std::io::ErrorKind::UnexpectedEof.into());
+                }
+                self.at += n as u64;
+                self.left -= n as u64;
+                Ok(n)
+            }
+        }
+        // Once more on a failure that may pass: one put in forty shouldn't cost the clone.
+        match send() {
+            Err(e) if e.downcast_ref::<ureq::Error>().is_some_and(|u| matches!(u, ureq::Error::StatusCode(s) if *s < 500)) => Err(e),
+            Err(_) => send(),
+            Ok(()) => Ok(()),
+        }
+    }
+
+    fn failed(&self, repo: &str, hash: &str, reason: &str) -> Res<()> {
+        gateway_http().put(self.url(repo, hash, "failed")).header("x-githost-egress", &self.0.egress).send(reason.as_bytes())?;
+        Ok(())
+    }
+
+    fn delete(&self, repo: &str, hash: &str, parts: u32) -> Res<()> {
+        for name in (0..parts).map(|n| n.to_string()).chain(std::iter::once("failed".to_owned())) {
+            match gateway_http().delete(self.url(repo, hash, &name)).header("x-githost-egress", &self.0.egress).call() {
+                Ok(_) | Err(ureq::Error::StatusCode(404)) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Ok(())
+    }
 }
 
 /// A writer that counts the bytes written through it.
@@ -4235,7 +4364,7 @@ mod drop_merged_tests {
         let pkt = |s: &str| format!("{:04x}{s}", s.len() + 4);
         let body = pkt(&format!("want {want} side-band-64k ofs-delta\n")) + "0000" + &pkt("done\n");
         let asks = body.clone();
-        let (status, read) = asked(&body, move |req| upload_pack(&View::of(&cfg, "r", &[]).unwrap(), "r", asks.as_bytes(), false, "", None, None, req));
+        let (status, read) = asked(&body, move |req| upload_pack(&cfg, &View::of(&cfg, "r", &[]).unwrap(), "r", asks.as_bytes(), false, "", None, None, false, req));
         assert_eq!((status, read), (200, Ok(pkt(&format!("ERR upload-pack: not our ref {want}\n")))));
         std::fs::remove_dir_all(data).ok();
     }
@@ -4283,7 +4412,7 @@ mod drop_merged_tests {
         let body = format!("0032want {removed}\n00000009done\n");
         let (_, read) = asked(&body.clone(), {
             let cfg = cfg.clone();
-            move |req| upload_pack(&View::of(&cfg, "r", &["r/left.pack".into()]).unwrap(), "r", body.as_bytes(), false, "", None, None, req)
+            move |req| upload_pack(&cfg, &View::of(&cfg, "r", &["r/left.pack".into()]).unwrap(), "r", body.as_bytes(), false, "", None, None, false, req)
         });
         assert!(read.unwrap().contains(&format!("not our ref {removed}")));
 
