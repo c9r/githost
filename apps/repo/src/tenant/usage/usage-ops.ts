@@ -13,6 +13,7 @@
 
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError, type PlanLimit } from "@githost/lib/http-error";
+import { RESTORE_WINDOW_DAYS } from "@githost/lib/versions";
 import * as UsageSql from "./usage-sql.ts";
 import type * as Usage from "./usage.ts";
 
@@ -52,7 +53,7 @@ const MONTHS = [
   "December",
 ];
 
-/** A repository the refusal may name: its full name now (the directory's) and its stored bytes. */
+/** A repository the refusal may name: its name now, under the account the refusal names, and its stored bytes. */
 interface LargestRepo {
   readonly name: string;
   readonly bytes: number;
@@ -130,7 +131,11 @@ function useWords(use: Usage.Use): string {
   }
 }
 
-/** "free space by deleting … (largest: a/b 600 MB, a/c 300 MB), or upgrade". */
+/**
+ * "free space by deleting … (largest: a/b 600 MB, a/c 300 MB; a deleted one counts until …), or
+ * upgrade". A deleted repository is kept to be restored, and counts while it is, so the words say
+ * what does free its space.
+ */
 function freeSpace(largest: readonly LargestRepo[]): string {
   const big = largest
     .filter((r) => r.bytes > 0)
@@ -138,14 +143,16 @@ function freeSpace(largest: readonly LargestRepo[]): string {
     .slice(0, LARGEST);
   const list =
     big.length > 0
-      ? " (largest: " +
+      ? "largest: " +
         big.map((r) => r.name + " " + formatBytes(r.bytes)).join(", ") +
-        ")"
+        "; "
       : "";
   return (
-    "free space by deleting repositories, releases, artifacts or caches you no longer need" +
+    "free space by deleting releases, artifacts or caches you no longer need, or repositories (" +
     list +
-    ", or upgrade"
+    "a deleted one counts until it's deleted for good, in " +
+    String(RESTORE_WINDOW_DAYS) +
+    " days or when you do it sooner), or upgrade"
   );
 }
 
@@ -302,9 +309,9 @@ function reserve(
           },
         );
     }
-    // A create's slot alone takes no storage; anything else is refused once storage is past where
-    // refusing starts, or when its bytes would take it past.
-    if (body.repo !== true || body.bytes > 0) {
+    // A create's slot alone takes no storage, nor does a push that only deletes refs; anything else
+    // is refused once storage is past where refusing starts, or when its bytes would take it past.
+    if (body.deletes !== true && (body.repo !== true || body.bytes > 0)) {
       const used = before.storageBytes + before.reservedBytes;
       const at = refusedAt(limits.storageBytes, limits.grace);
       const numbers = {
@@ -392,7 +399,8 @@ function checkSettle(body: Usage.SettleBody): void {
 /**
  * Apply a change to the counters, once by `id`: release the reservation (if any, and still held),
  * add `bytes` to storage and to the repository's, and count or release a repository's slot. With
- * `repos` left out, a reservation that held a slot counts it. Answers the notice to send when the
+ * `repos` left out, a reservation that held a slot counts it. A deleted repository's bytes stay
+ * counted, since they're kept for a restore, until it's `gone`: then all it counted is released. Answers the notice to send when the
  * payer's stored bytes just crossed 80% or 100% of its plan: once a crossing, so again only after
  * they went back under.
  */
@@ -411,9 +419,14 @@ function settle(
     key === undefined ? undefined : UsageSql.deleteReservation(sql, key);
   const repos = body.repos ?? (held !== undefined && held.repo === 1 ? 1 : 0);
   const before = UsageSql.selectTotals(sql).storageBytes;
-  const used = UsageSql.addTotals(sql, body.bytes, repos).storageBytes;
-  if (repos === -1) UsageSql.deleteRepoBytes(sql, body.repoId);
-  else UsageSql.addRepoBytes(sql, body.repoId, body.bytes);
+  UsageSql.addRepoBytes(sql, body.repoId, body.bytes);
+  const released =
+    body.gone === true ? UsageSql.deleteRepoBytes(sql, body.repoId) : 0;
+  const used = UsageSql.addTotals(
+    sql,
+    body.bytes - released,
+    repos,
+  ).storageBytes;
   const limits = limitsOf(sql);
   if (limits.unlimited) return null;
   const level = levelOf(used, limits.storageBytes);

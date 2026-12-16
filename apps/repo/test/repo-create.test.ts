@@ -97,6 +97,7 @@ function fakeTenant(): FakeTenant {
         }),
       teamIds: async () => [],
       expandTeams: async () => [],
+      owns: async () => false,
     },
   };
   return t;

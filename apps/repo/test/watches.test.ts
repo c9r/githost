@@ -147,7 +147,6 @@ function push(
         act: actOf(by),
         reason: "push",
         session: null,
-        chain: [],
       },
       T0,
       true,

@@ -3,7 +3,7 @@
 // cross: what the plan page says before anything is used and as it fills; a warning past 80% where
 // docs say it's given (the plan, the push itself, the inbox); a refusal past the grace, in words
 // that name the numbers and the way out, with `plan_limit` for a program; nothing kept of what was
-// refused; room again once something is deleted or the plan is raised; and counters that stay exact
+// refused; room again once something is deleted (a repository, for good) or the plan is raised; and counters that stay exact
 // when pushes land at once. CI's minutes come from real jobs on the real runner.
 //
 // A month rolling over, an upload reserved by a running job and a reservation that expires need a
@@ -15,7 +15,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { servePort } from "../port.ts";
-import { startSystem, type Account, type System } from "./system.ts";
+import {
+  startSystem,
+  type Account,
+  type Person,
+  type System,
+} from "./system.ts";
 import { arr, must, num, obj, str, type ShResult } from "./types.ts";
 
 if (!process.argv.includes("--serve")) {
@@ -60,7 +65,11 @@ async function check(name: string, fn: () => Promise<void>): Promise<void> {
     console.log(`PASS ${name} (${String(Date.now() - t)} ms)`);
   } catch (e) {
     failures++;
-    console.log(`FAIL ${name}: ${(e as Error).message}`);
+    const why = `${name}: ${(e as Error).message}`;
+    console.log(`FAIL ${why}`);
+    // On GitHub's machines, where the run's page lists it without opening the log.
+    if (process.env["GITHUB_ACTIONS"] === "true")
+      console.log(`::error::${why.replaceAll("\n", "%0A")}`);
   }
 }
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -178,6 +187,48 @@ async function main(system: System): Promise<void> {
       },
       (n) => n >= 0,
       60_000,
+    );
+  };
+  /**
+   * Delete a repository, restore it, delete it again, then for good: until the last it counts, once,
+   * since it can be restored; a token can't finish it, and its owner signed in does, by its id.
+   */
+  const deleteForGood = async (who: Person, name: string): Promise<void> => {
+    const before = await settled(who);
+    const remove = async (): Promise<void> =>
+      eq(
+        (await send(who.token, "DELETE", `/repos/${who.login}/${name}`)).status,
+        204,
+        `delete ${name}`,
+      );
+    const listed = async () =>
+      arr(await ok(who, "GET", "/user/deleted-repos"))
+        .map((r) => obj(r))
+        .find((r) => r.name === name);
+    const deleted = async () =>
+      must(
+        await until(listed, (r) => r !== undefined),
+        `${name}, in the deleted list`,
+      );
+    await remove();
+    const row = await deleted();
+    eq(row.full_name, `${who.login}/${name}`, "its full name");
+    eq(await settled(who), before, "deleted, it still counts");
+    const path = `/deleted-repos/${String(num(row.id))}`;
+    await ok(who, "POST", `${path}/restore`);
+    eq(await settled(who), before, "restored, it counts once");
+    await until(listed, (r) => r === undefined);
+    await remove();
+    await deleted();
+    eq(await settled(who), before, "deleted again, the same");
+    const token = await send(who.token, "DELETE", path);
+    eq(token.status, 403, `a token deletes it for good: ${token.text}`);
+    const done = await send(who.session, "DELETE", path);
+    eq(done.status, 202, `its owner, signed in: ${done.text}`);
+    eq(
+      await until(listed, (r) => r === undefined),
+      undefined,
+      `${name} left the deleted list`,
     );
   };
   const warnings = async (who: Account) =>
@@ -363,6 +414,22 @@ async function main(system: System): Promise<void> {
         "club",
         "an administrator",
       );
+      // An administrator who's also in the organization still reads who set its plan: an export does.
+      const house = await fetch(`${system.base}/api/orgs`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${system.admin.token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ login: "house" }),
+      });
+      eq(house.status, 201, `the administrator's own: ${await house.text()}`);
+      await ok(system.admin, "PUT", "/admin/accounts/house/plan", {
+        plan: "paid",
+        reason: "ours",
+      });
+      const set = obj((await adminPlan("house")).assignment);
+      eq([set.plan, set.reason], ["paid", "ours"], "its assignment");
     },
   );
 
@@ -442,7 +509,7 @@ async function main(system: System): Promise<void> {
   );
 
   await check(
-    "storage: quiet under 80%; a pack past 110% refused whole, in git's words; past 80% the push, the plan and the inbox say so; past the limit a push is refused before its pack; deleting frees it",
+    "storage: quiet under 80%; a pack past 110% refused whole, in git's words; past 80% the push, the plan and the inbox say so; past the limit a push is refused before its pack; deleting it for good frees it",
     async () => {
       const a = await system.person("st");
       const url = system.remote(await system.repo(a, "s"), a);
@@ -465,7 +532,7 @@ async function main(system: System): Promise<void> {
         /would add .* past 330 kB, where the Free plan \(300 kB\) refuses new storage/.test(
           big.stderr,
         ) &&
-          /largest: .*\/s /.test(big.stderr) &&
+          /\(largest: s \d+ kB; a deleted one counts/.test(big.stderr) &&
           big.stderr.includes(PAGE),
         `the refusal's words: ${big.stderr}`,
       );
@@ -480,7 +547,7 @@ async function main(system: System): Promise<void> {
       const warned = await push(w, url);
       eq(warned.code, 0, "pushes go on");
       expect(
-        /remote: githost: storage \d+ kB of 300 kB \(8\d%\) on the Free plan\. Over 330 kB, pushes and uploads are refused\. Free space or upgrade\./.test(
+        /remote: githost: storage \d+ kB of 300 kB \(8\d%\) on the Free plan\. Over 330 kB, pushes and uploads are refused\. Free space or upgrade: /.test(
           warned.stderr,
         ) && warned.stderr.includes(PAGE),
         `the push says so: ${warned.stderr}`,
@@ -497,21 +564,21 @@ async function main(system: System): Promise<void> {
         ),
         `the notice: ${JSON.stringify(told[0])}`,
       );
+      const spare = "refs/heads/spare";
+      eq((await push(w, url, `HEAD:${spare}`)).code, 0, "a second branch");
       await setPlan(a.login, "tiny");
+      const gone = await push(w, url, `:${spare}`);
+      eq(gone.code, 0, `past the limit, a branch is deleted: ${gone.stderr}`);
       await commit(w, "tiny.txt", "tiny");
       const tiny = await push(w, url);
       expect(
         tiny.code !== 0 &&
-          /storage is .* of the 1 kB the Tiny plan includes .*so pushes and uploads are refused\. To push again, free space by deleting/.test(
+          /storage is .* of the 1 kB the Tiny plan includes .*so pushes and uploads are refused\. To push again, free space by deleting .*until it's deleted for good/.test(
             tiny.stderr,
           ),
         `refused before its pack: ${tiny.stderr}`,
       );
-      eq(
-        (await send(a.token, "DELETE", `/repos/${a.login}/s`)).status,
-        204,
-        "delete the repository",
-      );
+      await deleteForGood(a, "s");
       eq(
         await until(
           () => used(a),
@@ -520,6 +587,40 @@ async function main(system: System): Promise<void> {
         0,
         "its storage is freed",
       );
+    },
+  );
+
+  await check(
+    "a push far past the limit is told why, whether or not storage was over before it: git says so, not that the connection dropped",
+    async () => {
+      const a = await system.person("far");
+      const url = system.remote(await system.repo(a, "far"), a);
+      const w = await work(1_000);
+      const big = async (): Promise<ShResult> => {
+        await commit(w, "far.bin", randomBytes(30_000_000));
+        return await push(w, url);
+      };
+      const told = (r: ShResult, words: RegExp): void => {
+        expect(
+          r.code !== 0 &&
+            words.test(r.stderr) &&
+            r.stderr.includes(PAGE) &&
+            !/RPC failed|hung up|disconnect|reset|unexpected/i.test(r.stderr),
+          `git says: ${r.stderr}`,
+        );
+      };
+      // Room for some, not for this: only its size says so.
+      told(
+        await big(),
+        /would add .* past 330 kB, where the Free plan \(300 kB\)/,
+      );
+      eq(await settled(a), 0, "nothing of it is kept");
+      // Over already: known before the pack is read.
+      await git(w, "reset", "-q", "--hard", "HEAD~1");
+      eq((await push(w, url)).code, 0, "a small push fits");
+      await settled(a);
+      await setPlan(a.login, "tiny");
+      told(await big(), /storage is .* of the 1 kB the Tiny plan includes/);
     },
   );
 
@@ -595,7 +696,7 @@ async function main(system: System): Promise<void> {
   );
 
   await check(
-    "pushes at once are each counted once: deleting the repositories leaves nothing",
+    "pushes at once are each counted once: deleting the repositories for good leaves nothing",
     async () => {
       const a = await system.person("cc");
       await setPlan(a.login, "paid");
@@ -638,12 +739,7 @@ async function main(system: System): Promise<void> {
         all > four + 100_000 && all < four + 140_000,
         `used ${String(all)}, ${String(all - four)} of it for four 25 kB pushes`,
       );
-      for (const name of names)
-        eq(
-          (await send(a.token, "DELETE", `/repos/${a.login}/${name}`)).status,
-          204,
-          `delete ${name}`,
-        );
+      for (const name of names) await deleteForGood(a, name);
       eq(
         await until(
           () => used(a),
@@ -729,21 +825,22 @@ async function main(system: System): Promise<void> {
           ),
         ).jobs,
       );
+      eq(obj(jobs[0]).name, "Not started: CI minutes used up", "the job");
+      // As GitHub says why a job never started: an annotation on it.
       const why = obj(
-        obj(
+        arr(
           await ok(
             a,
             "GET",
-            `/repos/${repo}/check-runs/${String(num(obj(jobs[0]).id))}`,
+            `/repos/${repo}/check-runs/${String(num(obj(jobs[0]).id))}/annotations`,
           ),
-        ).output,
+        )[0],
       );
-      eq(why.title, "Not started: CI minutes used up", "title");
       expect(
         /has used 11 CI minutes in \w+, past 11 \(the Free plan includes 10\), so new CI runs are refused until \w+ 1 \(UTC\)\. Upgrade to run sooner\./.test(
-          str(why.summary),
-        ) && str(why.summary).includes(PAGE),
-        `why: ${str(why.summary)}`,
+          str(why.message),
+        ) && str(why.message).includes(PAGE),
+        `why: ${str(why.message)}`,
       );
       await minutes(11);
       await setPlan(a.login, "paid");

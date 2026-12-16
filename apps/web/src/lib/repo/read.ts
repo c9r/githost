@@ -184,6 +184,7 @@ export async function readRepo(s: Services, handle: string): Promise<RepoRead> {
     protected: [...view.protectedRefs],
     inside: view.inside,
     record: view.record,
+    issue_files: view.issueFiles,
     // For an administrator, the payer's warnings (repo reads them from its Tenant); else none.
     ...(view.usage === null ? {} : { plan_warnings: planWarnings(view.usage) }),
   };

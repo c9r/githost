@@ -28,7 +28,7 @@ git prints a refused ref as `! [remote rejected] <ref> (<reason>)`. The reason i
 ### `not permitted: outside this agent's ref scope`
 Your grant, or your token, keeps you to some refs, such as `refs/heads/agents/<you>/**`, and this
 ref is outside them. Push to a branch inside your scope, or propose the change:
-`git push origin HEAD:refs/for/main`. `GET /api/repos/<repo>` shows your patterns.
+`git push origin HEAD:refs/for/main`. `GET /api/v3/agents/<owner>/<name>/grant` shows an agent's patterns.
 [Access](access.md#give-someone-access-to-a-repository)
 
 ### `protected: merge a pull request instead (git push origin HEAD:refs/for/<branch>)`
@@ -92,10 +92,12 @@ Another open branch changes the same file. Nothing was refused; talk to its auth
 request before reviewers find out at merge.
 [Who else is changing these files](pull-requests.md#overlaps-who-else-is-changing-these-files)
 
-### `remote: githost: storage <used> of <included> (<pct>%) on the <plan> plan. …`
-On an instance with plans, the account is past 80% of its storage or CI minutes. Past the refusal
-point, pushes answer **`githost: <account>'s storage is <used> of the <included> the <plan> plan includes …, so pushes and uploads are refused.`**
-Delete what's no longer needed, or ask the account's owner to upgrade. Clones, fetches and the API keep
+### `storage limit`
+On an instance with plans, the account is past the storage its plan allows, so pushes and uploads
+are refused. The push says how much is used, the limit, and the page to change it on. Before that, past
+80%, every push prints `remote: githost: storage <used> of <included> (<pct>%) on the <plan> plan. …`.
+Delete what's no longer needed, or ask the account's owner to upgrade. A deleted repository counts until
+it's [deleted for good](../api/repositories.md#deleted-repositories). Clones, fetches and the API keep
 working.
 
 ## Signing in and permissions
@@ -109,7 +111,7 @@ The token didn't verify: mistyped, rotated, expired or revoked. Ask whoever star
 one, or rotate your own. [Tokens](access.md#personal-access-tokens-pats)
 
 ### `This agent was revoked at <time>`, `This agent was retired at <time>`
-The token was right, and the agent it belongs to was stopped, or one above it was. Stop, and tell
+The token was right, but the agent it belongs to, or one above it, was revoked or retired. Stop, and tell
 whoever started you what you finished. A revoked agent can be restored, with a new token; a retired
 one can't. [Revoke, restore, retire](agents.md#revoke-restore-retire)
 
@@ -128,7 +130,7 @@ Your role on the repository is below what that act takes, for example
 [Access](access.md#give-someone-access-to-a-repository).
 
 ### `token lacks <permission>:<level>`
-A fine-grained token is missing a permission, and the `hint` names the one to add. Make a token
+A fine-grained token is missing a permission, and the message names the one to add. Make a token
 with it. [Tokens](access.md#personal-access-tokens-pats)
 
 ### `token expired`
@@ -253,16 +255,37 @@ The limits and headers are in [Rate limits](../api/rate-limits.md#rate-limits).
 ### `Invalid workflow file` (a failed job)
 The workflow file doesn't parse, or uses something githost doesn't support. The log lists each
 error as `<path>:<line>: <message>`, such as
-`jobs.<id> needs runs-on (githost records it; any value works)`.
+`jobs.<id> needs runs-on (ubuntu-latest, for githost's runner)`.
 [The supported subset](ci.md#workflow-files-the-supported-subset)
 
-### `uses: <action> isn't supported by githost's runner: the built-in actions are actions/checkout, actions/upload-artifact, actions/download-artifact and actions/cache …`
-Third-party actions don't run. Replace the step with `run:` commands that do the same.
-[Steps](ci.md#steps)
+### `could not fetch the action <owner>/<repository>@<ref> …`
+Actions come from github.com. With a 404, check that the repository is public and that the branch,
+tag or commit exists. [Actions from GitHub](ci.md#actions-from-github)
 
-### `This run is from a fork and hasn't started`
-A pull request from a fork whose author can't write here waits until someone with write access
-chooses **Approve and run**. [Secrets and forks](ci.md#secrets-and-forks)
+### `uses: <action> can't run here: it runs a Docker container …`
+Docker actions, `container:` and `services:` aren't built yet. Use an action that runs in JavaScript,
+or do the same in a `run:` step. [Steps](ci.md#steps)
+
+### `sudo: this job shares its container, so it cannot become root …`
+Install what the job needs without root: with a setup action, or a download into `$RUNNER_TEMP` that
+you add to `$GITHUB_PATH`. [What's installed](ci.md#actions-from-github)
+
+### `jobs.<id>.runs-on: <label> asks for macOS, and githost doesn't have macOS runners yet …`
+githost runs jobs on x86 Linux only. A job that asks for macOS, Windows, ARM, a machine of your own
+(`self-hosted`), a runner group or a label githost doesn't know fails before its first step, because
+a pass on another machine could be untrue. If the job can run on x86 Linux, use
+`runs-on: ubuntu-latest`.
+[Jobs](ci.md#jobs)
+
+### `This run needs approval and hasn't started`
+A pull request from a fork whose author can't write here waits until someone who can write to the
+whole repository chooses **Approve and run**. [Secrets and forks](ci.md#secrets-and-forks)
+
+### `… so it runs without the repository's secrets and with a read-only token`
+The run's workflow file isn't the default branch's, and whoever pushed the commit may not change
+workflows: a fine-grained token without `workflows: write`, or a writer limited to other folders. Merge
+the workflow into the default branch, or have someone who may change workflows push the commit.
+[Secrets](ci.md#secrets)
 
 ### `Not started: CI minutes used up`
 On an instance with plans, the account used its CI minutes for the month. New runs start again on

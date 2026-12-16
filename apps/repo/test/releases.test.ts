@@ -64,6 +64,7 @@ function fakes(
             refs: [],
             paths: [],
             hooks: false,
+            countsAs: null,
             grantVersion: 0,
             grant: null,
             teams: [],
@@ -106,6 +107,7 @@ function fakes(
           }),
         teamIds: async () => [],
         expandTeams: async () => [],
+        owns: async () => false,
         deliver: async (_t, b) => ({
           acked: b.events.at(-1)?.seq ?? 0,
           refused: [],
@@ -208,7 +210,14 @@ async function repo(repoId: number, f: Fakes, ownerId = OWNER): Promise<Stub> {
             forced: false,
           },
         ],
-        { by: null, kind: "user", reason: "push", session: null, chain: [] },
+        {
+          by: null,
+          kind: "user",
+          reason: "push",
+          session: null,
+          chain: [],
+          countsAs: null,
+        },
         Date.now(),
         true,
       );
@@ -342,7 +351,7 @@ describe("releases", () => {
           .map((r) => r.reason),
       ),
     ).toEqual(["release"]);
-    const events = await call(stub, null, "GET", "/events");
+    const events = await as(stub, OWNER, "GET", "/events");
     expect(
       (events.body as { items: { type: string }[] }).items.map((e) => e.type),
     ).toEqual(

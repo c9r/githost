@@ -26,7 +26,7 @@ import { BOUNDS as BODIES, bodiesHtml } from "./bodies.ts";
 import { flag, invalid, text, type Body } from "./body.ts";
 import { answered } from "./code.ts";
 import type { Deps } from "./deps.ts";
-import { namesOf, notFound, signedIn, type Names } from "./names.ts";
+import { namesOf, notFound, credentialed, type Names } from "./names.ts";
 import {
   cursorOf,
   idKeyOf,
@@ -211,7 +211,7 @@ export async function createRelease(
   name: string,
   b: Body,
 ) {
-  signedIn(deps);
+  credentialed(deps);
   const tag = text(b, "tag_name");
   if (tag === undefined || tag === "") throw invalid("tag_name is required");
   if (b["generate_release_notes"] === true)
@@ -238,7 +238,7 @@ export async function updateRelease(
   releaseId: number,
   b: Body,
 ) {
-  signedIn(deps);
+  credentialed(deps);
   const tag = text(b, "tag_name");
   if (tag === "") throw invalid("tag_name can't be empty");
   const d = await repoNamed(deps, owner, name);
@@ -260,7 +260,7 @@ export async function deleteRelease(
   name: string,
   releaseId: number,
 ): Promise<void> {
-  signedIn(deps);
+  credentialed(deps);
   const d = await repoNamed(deps, owner, name);
   await deleteReleaseAt(deps.collab, d.id, releaseId);
 }
@@ -320,7 +320,7 @@ export async function updateAsset(
   assetId: number,
   b: Body,
 ) {
-  signedIn(deps);
+  credentialed(deps);
   const newName = text(b, "name");
   if (newName === "") throw invalid("name can't be empty");
   const d = await repoNamed(deps, owner, name);
@@ -338,7 +338,7 @@ export async function deleteAsset(
   name: string,
   assetId: number,
 ): Promise<void> {
-  signedIn(deps);
+  credentialed(deps);
   const d = await repoNamed(deps, owner, name);
   await deleteAssetAt(deps.collab, d.id, assetId);
 }
@@ -365,7 +365,7 @@ export async function uploadAsset(
   },
   body: ReadableStream<Uint8Array>,
 ) {
-  signedIn(deps);
+  credentialed(deps);
   if (asset.name === undefined || asset.name === "")
     throw invalid("name is required");
   if (

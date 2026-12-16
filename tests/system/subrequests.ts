@@ -114,6 +114,11 @@ const WAIVERS: Readonly<Record<string, { cause: string; owner: string }>> = {
       "the Repo's alarm sending the next CI dispatch (sendDue: admitCi at the Tenant, the placeholder, RunnerDomain) while the first one's runner reads its workflows; the read itself makes 1 call",
     owner: "sys-battery",
   },
+  "repo POST /ci/dispatches/:id/settled": {
+    cause:
+      "the same alarm's sendDue (the directory's logins, admitCi at the Tenant, RunnerDomain) while the first dispatch's runner says which workflows it starts; the route itself is SQL only, so a call added to it later would be hidden here whenever an alarm overlaps: drop this waiver then",
+    owner: "sys-battery",
+  },
   "repo POST /pulls/:number(\\d+)/reviews": {
     cause:
       "the Repo's alarm delivering what opening the pull request recorded, while the review waits for its line comments' hunks; the review itself makes at most 3 calls, one after another (can(), a fork head's loan, the engine)",
@@ -267,6 +272,26 @@ export async function countSubrequests(base: string): Promise<Count> {
     for (const r of table.routes.flat())
       if (!reached.has(r)) unreached.push(`${role} ${r.method} ${r.path}`);
   return { invocations, over, waived, unrouted, unreached };
+}
+
+/**
+ * Wait until no alarm has run for half a second on the counting serve at `base`, or ten seconds. A
+ * test that writes just after a push (whose CI dispatch an alarm sends) waits first, so the trace
+ * doesn't count the alarm's calls against its request (see WAIVERS) and the bound stays strict.
+ */
+export async function alarmsQuiet(base: string): Promise<void> {
+  const end = Date.now() + 10_000;
+  while (Date.now() < end) {
+    const { invocations } = await countSubrequests(base);
+    const since = Date.now() - 500;
+    if (
+      !invocations.some(
+        (i) => i.name === "alarm" && (i.end === null || i.end > since),
+      )
+    )
+      return;
+    await new Promise((r) => setTimeout(r, 200));
+  }
 }
 
 /** Rows of the collector's answer: `{result: {columns, rows}}`. */

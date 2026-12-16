@@ -99,8 +99,8 @@ export interface ReceiveHead extends Granted, Sizing {
   head: { ref: string; oid: string } | null;
   /** The repository's push-hook matchers, when it has a registration; null: none. */
   hooks: HookSpec | null;
-  /** A path-limited writer's scopes (pathgrant.rs Spec: `{s: paths[][]}`), for one only. */
-  pathGrant: { s: string[][] } | null;
+  /** A path-limited writer's scopes (pathgrant.rs Spec: `{s: paths[][], n: paths[]}`), for one only. */
+  pathGrant: { s: string[][]; n?: string[] } | null;
 }
 
 /** Push hooks' matchers (pushhooks.rs Spec): at most the registration's caps, checked at registration. */
@@ -250,9 +250,12 @@ export interface HookGithost {
 /**
  * One branch's path-grant check. `outside`: the first 5 paths (sorted) outside the writer's
  * scopes, of `count` in all; any makes repo refuse the push, so the rest are only for the message
- * (the whole set is a code read: `compare`). `unknown`: couldn't tell; repo refuses.
+ * (the whole set is a code read: `compare`). `unknown`: couldn't tell; repo refuses. `excused`:
+ * something outside them didn't count because `base`, the merge base with the default branch, has it
+ * too: the first such path. Repo asks whether `base` was ever accepted.
  */
 export interface PathsOutside {
+  excused?: { base: string; path: string } | undefined;
   ref: string;
   outside?: string[] | undefined;
   count?: number | undefined;
@@ -311,6 +314,8 @@ export type CodeAction =
   | "record"
   | "workflows"
   | "merge"
+  | "make"
+  | "reach"
   | "tags"
   | "mergeability"
   | "hunks"
@@ -1233,7 +1238,91 @@ export interface CodeActions {
       hooks?: (HookChanges & { error?: string | undefined }) | undefined;
     };
   };
+  /**
+   * One git object made from its parts (make.rs), with the subtrees and inline blobs a tree needs,
+   * stored as one pack under `key` (a push grant's write prefix). What it names must be stored and of
+   * the right kind, and a commit in `strangers` must also be one `tips` reach: else 422 in GitHub's
+   * words.
+   */
+  make: {
+    params: {
+      key: string;
+      /** The API's base for the repository, which a tree's entry URLs start with. */
+      api: string;
+      object: MakeObject;
+      tips: readonly string[];
+      strangers: readonly string[];
+    };
+    answer: {
+      oid: string;
+      kind: MakeObject["kind"];
+      /** Null: every object was stored already, and nothing was written. */
+      pack: { key: string; objects: number; bytes: number } | null;
+      /** The ids it names directly: holding it holds them. */
+      names: string[];
+      /** The object as its own read answers it (`commit`, `gitTag`, `object`); null for a blob. */
+      value: unknown;
+    };
+  };
+  /**
+   * Whether a ref may be pointed at `oid` (make.rs reach). `kind` null: not stored. `known`: a commit
+   * one of `tips` reaches. `forward`: moving from `old` only adds commits; null when `old` isn't
+   * given or either isn't a commit. 422 past compare's caps.
+   */
+  reach: {
+    params: { oid: string; tips: readonly string[]; old?: string | undefined };
+    answer: {
+      kind: MakeObject["kind"] | null;
+      known: boolean;
+      forward: boolean | null;
+    };
+  };
 }
+
+/** Who made a commit or a tag, and when: seconds since the epoch, the zone's offset in seconds. */
+export interface MakeWho {
+  readonly name: string;
+  readonly email: string;
+  readonly time: number;
+  readonly offset: number;
+}
+
+/** A git object as `make` takes it. */
+export type MakeObject =
+  | {
+      readonly kind: "blob";
+      readonly content: string;
+      readonly encoding: "utf-8" | "base64";
+    }
+  | {
+      readonly kind: "tree";
+      /** A tree, or a commit for its tree, that `entries` are laid over; null: an empty one. */
+      readonly base: string | null;
+      /** An entry with neither `sha` nor `content` takes its path out. */
+      readonly entries: readonly {
+        readonly path: string;
+        readonly mode?: string | undefined;
+        readonly sha?: string | undefined;
+        readonly content?: string | undefined;
+      }[];
+    }
+  | {
+      readonly kind: "commit";
+      readonly tree: string;
+      readonly parents: readonly string[];
+      readonly author: MakeWho;
+      readonly committer: MakeWho;
+      readonly message: string;
+      readonly signature?: string | undefined;
+    }
+  | {
+      readonly kind: "tag";
+      readonly tag: string;
+      readonly object: string;
+      readonly target: "commit" | "tree" | "blob" | "tag";
+      readonly tagger: MakeWho;
+      readonly message: string;
+    };
 
 /** How one merge method would go (api.rs mergeability). */
 export interface CodeMergeMethodState {
@@ -1528,7 +1617,7 @@ export interface ImportRequest extends Granted, Sizing {
   /** The default branch and its tip: what new branches compare against; null: unborn. */
   head: { ref: string; oid: string } | null;
   /** A path-limited writer's scopes (pathgrant.rs Spec: `{s: paths[][]}`), for one only. */
-  pathGrant: { s: string[][] } | null;
+  pathGrant: { s: string[][]; n?: string[] } | null;
 }
 /** A bundle's own refs, which are the updates when none are asked. */
 export interface ImportedRef {

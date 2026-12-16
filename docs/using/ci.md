@@ -25,18 +25,18 @@ on:
   workflow_dispatch:
 jobs:
   test:
-    runs-on: ubuntu-latest   # recorded; every job runs on githost's runner
+    runs-on: ubuntu-latest   # githost's runner is x86 Linux; anything else is refused
     steps:
       - uses: actions/checkout@v4
       - run: ./scripts/test.sh
 ```
 
-githost supports a subset of Actions: `run` steps, matrices, `needs`, `if`, concurrency, artifacts,
-caches, secrets and variables, and the built-in `actions/checkout`, `upload-artifact`,
-`download-artifact` and `cache`. Other `uses:` actions, containers and services are refused, with a
-message saying what to do instead. A file that doesn't parse still makes a run: one failed job
-whose log lists every error with its line. [The workflow reference](#workflow-files-the-supported-subset) says exactly
-what's supported.
+A workflow you have on GitHub usually runs here as it is: `run` steps, matrices, `needs`, `if`,
+concurrency, artifacts, caches, secrets and variables, and published actions such as
+`actions/setup-node`. Three things GitHub does aren't built yet: `sudo`, jobs in or beside containers
+(`container:`, `services:` and Docker actions), and reusable workflows. A file that doesn't parse
+still makes a run: one failed job whose log lists every error with its line.
+[The workflow reference](#workflow-files-the-supported-subset) says exactly what's supported.
 
 Two differences matter most. A pull request's run tests **its head commit as pushed**, not a merge
 with the base, so rebase onto the base and push if the base has moved. And a workflow whose checks
@@ -45,8 +45,10 @@ checks that never come.
 
 ## Read the results
 
-The repository's **Actions** tab lists runs. A run's page shows its jobs; a job's page, its steps
-and log, live while it runs. **Re-run failed jobs** keeps the passing jobs' results.
+The repository's **Actions** tab lists runs. A run's page shows its jobs and the artifacts
+they uploaded, each a ZIP to download. A job's page shows its steps and log, live while it runs, and
+the summary it wrote to `$GITHUB_STEP_SUMMARY`. **Re-run failed jobs** keeps the passing jobs'
+results.
 
 ![A failed run](../shots/run-failed.webp)
 
@@ -66,6 +68,13 @@ curl -sH "$H" -X POST "$A/actions/runs/<run>/rerun-failed-jobs"
 ```
 
 Read only the failed job's log, not the whole run's.
+
+## Run it by hand
+
+A workflow with `workflow_dispatch` under `on:` has a **Run workflow** button: choose it on the
+**Actions** tab. The button asks for the branch or tag to run on, and for the workflow's `inputs`,
+as the workflow's file on the default branch lists them. It takes write access. From a script, use
+`gh workflow run` or the dispatch call above.
 
 ## Require a check
 
@@ -87,12 +96,21 @@ that agent. Branch protection can require it by name, unless the name is one git
 
 ## Secrets and forks
 
-Set secrets under GitHub's API (`gh secret set` works) or with
+Set secrets under **Settings › Secrets and variables**, with `gh secret set`, or with
 `PUT …/actions/secrets/<NAME>` `{"value": "…"}`. Nobody can read a value back, and logs mask it.
+Settings that aren't secret go beside them as variables. It takes write access; the **Actions** tab
+links there too.
 
 A pull request from a fork runs code its author controls, so its runs get no secrets and a
 read-only token, and when its author can't write to the repository, the runs wait until someone
 who can chooses **Approve and run**.
+
+Any other run gets the secrets when its workflow file is the same as the default branch's, or when
+whoever pushed the commit could have changed the file, with the credential they pushed it with. So a
+token without `workflows: write`, or a writer limited to some folders, can push any branch, and a
+workflow file that differs there runs without the secrets and with a read-only token. So does a
+proposal (a push to `refs/for/`) that changes files outside the folders its author may write. Nothing
+is refused and nothing waits. The run's page says why.
 
 ## Related
 
@@ -163,11 +181,11 @@ twin can't both be given.
 | Key | Supported | Notes |
 |---|---|---|
 | `name` | yes | May use `matrix`, `github`, `inputs`. |
-| `runs-on` | recorded | Required (as on GitHub), shown in the log, not matched: every job runs on the githost runner. |
+| `runs-on` | x86 Linux only | Required (as on GitHub). `ubuntu-latest`, Ubuntu in any other version or size, and `githost` all mean githost's one runner, and the log's `Machine:` line says which system and how many CPUs the job got. A job that asks for anything else (macOS, Windows, ARM, `self-hosted`, a runner group, a label githost doesn't know) fails before its first step and says why. |
 | `needs` | yes | A string or list. Unknown jobs and cycles are errors. |
 | `if` | yes | Implicitly `success() && (...)` unless it calls a status function. |
 | `strategy.matrix` | yes | Lists, `include`, `exclude`, or one `${{ }}` (e.g. `fromJSON(inputs.m)`). At most 256 combinations. |
-| `strategy.fail-fast` | yes | Default true: a failed combination cancels its siblings. |
+| `strategy.fail-fast` | yes | Default true: a failed combination cancels its siblings, unless it has `continue-on-error`. One refused for its `runs-on` cancels them only if the workflow writes `fail-fast: true`. |
 | `strategy.max-parallel` | yes | |
 | `timeout-minutes` | yes | Default 360. Fractions work. Exceeding it ends the job with conclusion `timed_out`. |
 | `continue-on-error` | yes | The job still concludes `failure`, but jobs that need it see `success`. |
@@ -177,8 +195,8 @@ twin can't both be given.
 | `concurrency` | yes | See [Concurrency](#concurrency). `group` may use `github`, `inputs`, `needs`, `matrix`, `strategy`. |
 | `permissions` | yes | Replaces the workflow's for this job. See [GITHUB_TOKEN](#github_token). |
 | `environment` | accepted, ignored | The log says so. |
-| `container`, `services` | refused | The job fails saying so; install what it needs in a step. |
-| `uses`, `with`, `secrets` (reusable workflows) | refused | The job fails saying so. |
+| `container`, `services` | not built yet | The job fails saying so; install what it needs in a step. |
+| `uses`, `with`, `secrets` (reusable workflows) | not built yet | The job fails saying so. |
 
 Job ids start with a letter or `_` and hold letters, digits, `-` and `_`.
 
@@ -219,7 +237,7 @@ GitHub's rules, so agents that push fast don't pile up superseded runs:
 |---|---|---|
 | `id`, `name` | yes | |
 | `run` | yes | `${{ }}` are substituted before the shell sees the script. |
-| `shell` | `bash`, `sh` | `bash` runs `bash --noprofile --norc -eo pipefail {0}`, `sh` runs `sh -e {0}`; unspecified is `bash -e {0}` (or `sh -e {0}` without bash). Others are an error. |
+| `shell` | `bash`, `sh`, `python`, or a command with `{0}` | `bash` runs `bash --noprofile --norc -eo pipefail {0}`, `sh` runs `sh -e {0}`; unspecified is `bash -e {0}` (or `sh -e {0}` without bash). `{0}` is the script's path. The step fails if the shell isn't installed, as `pwsh` isn't. |
 | `working-directory` | yes | Relative to the workspace; must exist. |
 | `env` | yes | Overrides job and workflow env and values set through GITHUB_ENV. |
 | `if` | yes | |
@@ -229,13 +247,40 @@ GitHub's rules, so agents that push fast don't pile up superseded runs:
 | `uses: actions/upload-artifact@<any>` | built in | See *Artifacts*. |
 | `uses: actions/download-artifact@<any>` | built in | See *Artifacts*. |
 | `uses: actions/cache@<any>`, `actions/cache/restore@<any>`, `actions/cache/save@<any>` | built in | See *Caches*. |
-| any other `uses:` | refused | The job fails at that step: *uses: X isn't supported by githost's runner: the built-in actions are actions/checkout, actions/upload-artifact, actions/download-artifact and actions/cache (with actions/cache/restore and actions/cache/save). Replace this step with run: commands that do the same.* |
+| `uses: <owner>/<repository>[/<path>]@<ref>` | yes | A JavaScript or composite action from github.com. See [Actions from GitHub](#actions-from-github). |
+| `uses: ./<path>` | yes | An action in this repository, once a checkout step has run. |
+| `uses: docker://<image>`, and actions that run in Docker | not built yet | The step fails saying so. |
 
 **actions/checkout** is built in, whatever version is named. It writes the run's commit into
 the workspace (or `with.path`) and leaves a working `.git`: HEAD on the pushed branch (push to
-a branch) or detached, an index, and the history fetched to `with.fetch-depth` (default 1;
-0 fetches it all). `with.repository` and `with.ref` may only name this repository and this
-run's commit; other `with` keys (`token`, `submodules`, `lfs`, ...) are ignored with a note.
+a branch) or detached, an index, the history fetched to `with.fetch-depth` (default 1;
+0 fetches it all), and `origin` with the job's token, so a later `git push` works where
+`permissions:` has `contents: write` (`persist-credentials: false` leaves the token out). Asked for
+more than that (another `repository` or `ref`, `submodules`, `lfs`, `sparse-checkout`, a `token` of
+your own), githost runs the version you named from GitHub instead.
+
+### Actions from GitHub
+
+`uses: actions/setup-node@v4` and any other action published on **github.com** runs as it does there.
+The runner downloads it at the ref you name before the job's first step, and the log gives the
+commit it got. A branch or tag can move, so name a commit if you need the same code every time. An
+action always comes from github.com, never from a githost repository of the same name.
+
+- JavaScript actions run with Node 24, whichever `node` version they ask for, as on GitHub. Their
+  post scripts run after the job's steps, last first. A `pre` script runs just before the action's
+  main script, where GitHub runs it before the job's first step.
+- Composite actions run step by step, and may use others, up to 10 deep.
+- An action can't read the repository's secrets, whatever its file says: pass one as an input or in
+  `env` if it needs it. It can read the job's `GITHUB_TOKEN`, as on GitHub, so `permissions:` is what
+  limits an action you don't know.
+- An action's own caching, such as `cache: npm` in `setup-node`, doesn't work yet: the action warns
+  and goes on. An `actions/cache` step does.
+- Problem matchers, which turn a compiler's output into annotations, are ignored.
+
+**What's installed.** githost's runner is Ubuntu 24.04, as `ubuntu-latest` is, with git, git-lfs, gh,
+Node 24 and npm, Python 3.12, gcc and make, curl, wget, jq, zip and zstd. It has far less than
+GitHub's image, so install the rest in a step or with a setup action. `sudo` fails with a message,
+because a job can't be root yet, and so `sudo apt-get install` doesn't work.
 
 ### Artifacts
 
@@ -356,29 +401,57 @@ Each job gets a token of its own, as on GitHub: `${{ secrets.GITHUB_TOKEN }}` an
 `${{ github.token }}`. As on GitHub it is not in the environment unless a step puts it there
 (`env: GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}`).
 
-**In production, use githost's public address for now.** A step reaches githost over the internet, as
-anything else does. But `github.server_url` and `github.api_url` there still say
-`http://gateway.internal`, the runner's own way in, which refuses a step's calls to the API and its
-pushes (see [Isolation](#isolation)). So write the address out until the next runner image gives the
-real one.
+`github.server_url` and `github.api_url` are githost's address, so steps that call the API work.
+`gh` is on the runner and works on this host:
 
-- It acts as the `github-actions` Bot on **this repository only**, with write access capped by
+```yaml
+permissions:
+  contents: write
+  issues: write
+steps:
+  - uses: actions/checkout@v4
+  - run: |
+      gh release create "v$GITHUB_RUN_NUMBER" --notes "Built from $GITHUB_SHA"
+      gh issue comment 1 --body "Released v$GITHUB_RUN_NUMBER"
+    env:
+      GH_TOKEN: ${{ github.token }}
+```
+
+The runner sets `GH_HOST` to this host. `gh` reads a host other than github.com's token from
+`GH_ENTERPRISE_TOKEN` only, so the runner sets that to the step's `GH_TOKEN` (or `GITHUB_TOKEN`),
+unless the step sets it itself or points `GH_HOST` elsewhere. A token given inside the script
+(`GH_TOKEN=… gh …`) isn't seen: put it in `env`.
+
+- It acts as the `github-actions[bot]` Bot on **this repository only**, with write access capped by
   `permissions:` (the job's, else the workflow's). Without either it may read contents and
   metadata (GitHub's restricted default). `read-all` and `write-all` cover githost's scopes:
   `contents`, `issues`, `pull-requests`, `checks` (`statuses` grants it too: commit statuses
   live there), `actions` and `metadata`. GitHub's other scopes (`packages`, `id-token`,
   `deployments`, ...) grant nothing here; no job token can reach secrets, webhooks or
   administration.
+- It can't create or change a file in `.github/workflows/`, whatever `permissions:` gives it, as on
+  GitHub, nor `.githost/register.ts`, the hooks that judge pushes: not with a push, a commit through the API, or a merge. Merging a branch whose workflow
+  changes are already on the default branch is fine, and so is a new tag or branch at any commit
+  that was already a branch's tip here.
 - A pull request from a fork gets it **read-only**, whatever `permissions:` asks (see [Secrets](#secrets)).
+- Within those permissions it opens, edits and labels issues and pull requests, comments, requests reviews,
+  makes releases and their assets, commits files, reports checks and statuses, and re-runs or
+  cancels runs, through `gh`, `/api/v3` or `/api/graphql`.
+- It is no account, so it does nothing that takes one: it gets GitHub's 403, "Resource not
+  accessible by integration", for approving or requesting changes on a pull request, deciding,
+  reacting, `GET /user`, notifications, and anything of an account's or organization's. Unlike
+  on GitHub, it can't merge a pull request either. A comment it left is any later job's of this
+  repository to edit.
+- A pull request a job opens is `github-actions[bot]`'s, so whoever set the job off may approve
+  it, though they wrote the change. Where a review must come from someone else, don't give
+  `pull-requests: write` to workflows that people or agents without that trust can run or edit.
 - It works only while the job runs: refused once the job completes, is cancelled, or a newer
   attempt starts, and after 24 hours in any case. It is masked in every log byte.
-- Its API calls are rate-limited per job: 1,000 an hour ([Rate limits](../api/rate-limits.md)). Past it, calls get GitHub's 403 with `X-RateLimit-Remaining: 0`
-  until the window resets.
 - Use it as `Authorization: Bearer <token>`, or with git over HTTP as Basic with any user name
   (`x-access-token`).
 - Its `/api/v3` and `/api/graphql` calls from workflow steps are rate limited **per job, 1,000 an
-  hour** (GitHub's GITHUB_TOKEN figure), with GitHub's `X-RateLimit-*` headers and a 403 past it
-  ([[Rate limits](../api/rate-limits.md#rate-limits)](../api/rate-limits.md#rate-limits)). Git with it is never limited, and neither are
+  hour** (GitHub's GITHUB_TOKEN figure; GraphQL's points count apart), with GitHub's
+  `X-RateLimit-*` headers and a 403 past it ([Rate limits](../api/rate-limits.md)). Git with it is never limited, and neither are
   the runner's own calls (`/api/runner/ci/*`).
 - Its ref updates are logged under `github-actions`, and like GitHub, what it pushes or
   opens **starts no workflow runs** (so a job can't trigger itself in a loop).
@@ -393,9 +466,12 @@ real one.
   stored as the job's summary, at most 1 MiB (cut with a note saying so; a single step
   writing more than 1 MiB has its summary dropped with a warning, as on GitHub). The job's
   JSON gives `summary_url` ([Actions API](../api/ci.md)).
+- `$GITHUB_STATE` keeps values for an action's post script.
 - Workflow commands on stdout or stderr: `::add-mask::`, `::group::` / `::endgroup::`,
-  `::error`, `::warning`, `::notice`, `::debug` (with `file`, `line`, `endLine`, `col`,
-  `endColumn`, `title`), `::stop-commands::`, and the deprecated `::set-output`. `::set-env` and
+  `::debug` (shown only when a secret or variable `ACTIONS_STEP_DEBUG` is `true`, as on GitHub),
+  `::error`, `::warning`, `::notice` (with `file`, `line`, `endLine`, `col`,
+  `endColumn`, `title`), `::stop-commands::`, and the deprecated `::set-output` and
+  `::save-state`. `::set-env` and
   `::add-path` are refused, as on GitHub.
 - **Annotations.** Each `::error`, `::warning` and `::notice` is also an annotation on the job's
   check run (levels `failure`, `warning`, `notice`), as on GitHub. The message, title and file
@@ -406,7 +482,7 @@ real one.
   They show through the checks API ([Actions API](../api/ci.md)) and on the pull request's Files changed tab, under
   their line where the diff has it.
 - Environment: `CI`, `GITHUB_ACTIONS`, the `GITHUB_*` variables GitHub sets (including
-  `GITHUB_EVENT_PATH`), `RUNNER_OS`, `RUNNER_ARCH`, `RUNNER_NAME`, `RUNNER_TEMP`,
+  `GITHUB_EVENT_PATH`), `GH_HOST`, `RUNNER_OS`, `RUNNER_ARCH`, `RUNNER_NAME`, `RUNNER_TEMP`,
   `RUNNER_TOOL_CACHE`, and `HOME` and `TMPDIR` inside the job's own directory. Nothing else
   from the runner's environment is passed (PATH excepted, and USER/LOGNAME).
 
@@ -415,8 +491,8 @@ real one.
 The repository's configuration variables (`/actions/variables`, as on GitHub) are the `vars`
 context: `${{ vars.NAME }}` anywhere expressions are, including `strategy.matrix`
 and `concurrency`. A run sees them as they were when it was dispatched (a re-run
-or an approval sees them as they are then). They're configuration, not secrets: readers can
-read them, logs don't mask them, and pull requests from forks get them too. A variable that
+or an approval sees them as they are then). They're configuration, not secrets: anyone with a role in the
+repository, or an agent of its owner, can read them, logs don't mask them, and pull requests from forks get them too. A variable that
 isn't set is `''`.
 
 ### Secrets and logs
@@ -475,25 +551,30 @@ runner's fallback: it needs the runner to start as root, and refuses jobs otherw
 - **One container per dispatch, never shared.** The gateway's Runner Durable Object is named by
   the dispatch id (`ci/runner.ts`, `idFromName(dispatchId)`), so each dispatch gets its own
   container. A re-run is a new dispatch, so a new container. The container sleeps 5 minutes after
-  its last request, and its disk goes with it.
+  its last request, and its disk goes with it. While a step's command runs, the runner reports
+  at least every 30 seconds, so a job runs for as long as its timeout allows, and a deploy of
+  githost doesn't end it. Only reports githost accepts count, so nothing a job leaves behind keeps
+  its container. One thing is missing: the runner doesn't report during its own `actions/checkout`,
+  so one that takes over 5 minutes can be cut off.
 - **The internet, as on GitHub.** A step can install packages, call any service and connect on any
   port. So a job can send out anything its workflow was given, its secrets included, as on GitHub:
   give a workflow only what you'd trust everyone who can change it with. A pull request from a fork
-  gets no secrets. The log's isolation line still says "no internet" until the next runner image.
+  gets no secrets.
 - **One address for githost's own calls.** The runner reaches githost at `http://gateway.internal`,
   which passes on two kinds of call: this dispatch's own (`/api/runner/ci/dispatches/<id>/*`), and a
   checkout's fetch (`POST /<owner>/<name>/git-upload-pack`). Anything else there gets a 403 that says
   so, another dispatch's path and a push included.
-- **Treat any job as able to read all its repository's secrets,** not only those its workflow names.
-  The runner is root and writes into directories the job owns, following links, so a job that sets
-  out to could have it read or write elsewhere, reach the dispatch's token, and through that the
-  secrets. Where bubblewrap doesn't start there's less still: Cloudflare says that in a deployed
-  container every process has root's capabilities, whatever its user. A pull request from a fork
-  gets no secrets.
-- **Each job is a user of its own,** against accidents. The runner runs as root and starts each job's
-  processes as a user of its own (20000 and up), with the job's directory handed to that user and
-  closed to others. That's meant to keep the runner's environment, memory and files from it, and
-  other jobs' processes and workspaces.
+- **Don't count on a job being kept from its repository's other secrets yet.** A job is given only
+  what its workflow names, but the runner beside it holds a token that reads them all. What stands
+  between them is bubblewrap and the job's own user, and where bubblewrap doesn't start there's
+  less: Cloudflare says that in a deployed container every process has root's capabilities, whatever
+  its user. A container for each job, holding only what that job may use, is being built.
+- **Each job is a user of its own.** The runner runs as root and starts each job's processes as a
+  user of its own (20000 and up), with the job's directory handed to that user and closed to others.
+  The runner itself touches that directory only with the same user's rights, so a link a job leaves
+  there leads nowhere the job couldn't go. A runner you host yourself that isn't root has no user to
+  give each job: it follows such a link with its own rights, so give it an account that can read
+  nothing you'd keep from a job.
 - **The runner's secret is this dispatch's own.** It is derived from `RUNNER_SECRET`, which no
   container holds, and the dispatch id, so even if read it would open no other dispatch's
   container. githost doesn't take it at all.
@@ -507,10 +588,11 @@ runner's fallback: it needs the runner to start as root, and refuses jobs otherw
 
 ### Differences from GitHub, in short
 
-- One kind of runner: `runs-on` is recorded, not matched.
-- Only `actions/checkout`, `actions/upload-artifact`, `actions/download-artifact` and
-  `actions/cache` (with `/restore` and `/save`) among actions, built in; no reusable
-  workflows, containers or services.
+- One kind of runner, x86 Linux: a job whose `runs-on` asks for another system or processor, or for a
+  label githost doesn't know, fails and says so.
+- `actions/checkout`, `actions/upload-artifact`, `actions/download-artifact` and `actions/cache` are
+  built in; other actions come from github.com. Not built yet: `sudo`, reusable workflows,
+  `container:`, `services:` and Docker actions.
 - Artifacts download only within their run; the archive endpoint streams the zip instead of
   redirecting.
 - Pull request runs use the head commit, not a merge commit; `paths` for pull requests
@@ -623,7 +705,37 @@ and a read-only `GITHUB_TOKEN` (every permission it asks for, at most read). Pul
 repository get the secrets as usual. Agents that need secrets for a fork's change: push it to a
 branch here (a writer can) and open the pull request from that.
 
-### Approval for runs from forks
+**A workflow file nobody trusted wrote gets none either.** A run gets the repository's secrets, and the
+token its workflow's `permissions:` asks for, when either holds:
+
+- its workflow file is the same as the default branch's, as that stands when the run starts;
+- whoever pushed the commit could have changed that file, with the credential they pushed it with: a
+  role that writes, [paths](../api/auth.md#path-grants) that take the file in, and `workflows: write` if
+  it was a fine-grained token. A job's own token never could.
+
+Otherwise the run starts all the same, with an empty `secrets` context and a read-only `GITHUB_TOKEN`,
+and its page says why: `Its workflow file isn't the default branch's, and whoever pushed the commit may
+not change workflows, so it runs without the repository's secrets and with a read-only token.` (the API's
+`no_secrets`). To give it them, merge the workflow into the default branch, or have someone who may
+change workflows push the commit.
+
+This holds however the file came to be there: an old commit of the default branch, one in the middle of
+somebody's push, a tag. Each run is judged by its own workflow file, so one push can start some with
+secrets and some without. A run by hand (`workflow_dispatch`) and a re-run are judged by whoever pushed
+the commit, not by who started them. `schedule`, `issues` and the other events that run the default
+branch's own workflow have the secrets, and so does a merge queue's group, whose every change
+whoever queued it could land.
+
+**A proposal is judged on all it changes.** A writer limited to some folders may propose any change with
+a push to `refs/for/<branch>`. When it changes something outside their folders that isn't as it is on the
+default branch, none of its runs gets secrets, since its jobs would run that change. One that stays
+inside them runs as their branch would.
+
+A workflow the default branch has may still run scripts and actions the commit changed: what a writer
+pushes to a branch, its jobs run with the repository's secrets, as on GitHub. Keep a secret from some of
+your writers by keeping it out of this repository.
+
+### Runs that wait for approval
 
 As GitHub does by default, **a pull request from a fork whose author can't write here waits for
 approval** before anything runs. The runner reads the workflow files and registers the runs, but
@@ -637,10 +749,10 @@ starts and no secrets or token go out.
   pull request's `author_association` (as of its opening) doesn't decide. A writer only through an
   organization or a team waits too, since the repository doesn't see memberships. That's safe; it asks
   more often than needed.
-- **Approving** takes write access (`actions:write`): **Approve and run** on the run's page or next
+- **Approving** takes write access (`actions:write`) that isn't limited to some paths: **Approve and run** on the run's page or next
   to the check on the pull request, or `POST /repos/{owner}/{repo}/actions/runs/{run_id}/approve`. The
-  run then goes to the runner and runs as its next attempt, still as a fork's run: no secrets, a
-  read-only `GITHUB_TOKEN`. Readers get 403 and outsiders 404; approving it again gets 409 while it
+  run then goes to the runner and runs as its next attempt, with no secrets and a read-only
+  `GITHUB_TOKEN`. Its re-runs stay that way. Readers get 403 and outsiders 404; approving it again gets 409 while it
   waits to start, and 403 after.
 - **What counts as a fork**: a pull request whose head is in another repository, as collab's
   `pull_request` events say (`pull_request.head.repo` with `fork: true`, or another `full_name`).
@@ -659,6 +771,8 @@ work, whatever the history.
 
 Job timeouts are capped at 360 minutes, as on GitHub: a larger `timeout-minutes` counts as 360,
 and the job's log says so in a line.
+
+A push to `ended/…`, where an agent's unfinished work is saved when it's stopped, starts no run.
 
 A push starts runs for its default branch and at most 20 other branches. If it pushes more than 3
 tags, it starts none for tags, as GitHub does. Every ref still updates.

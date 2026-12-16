@@ -9,6 +9,7 @@
 //   answers not-found on the tombstone, so nothing writes. After: the job row is re-read before the
 //   next step.
 // - The wipe (deleteAll) is last, after every external resource is gone (backend-domain).
+import * as KeysTold from "../keys/keys-told.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as ImportsOps from "../imports/imports-ops.ts";
@@ -115,6 +116,14 @@ async function receiveRepoDelete(context: Repo.Context): Promise<void> {
       RepoSql.markDeletionPart(context.sql, "purge_drained");
     }
     if (!job.unlisted) {
+      // Its storage stops counting here, with the purge and not the 15 minutes later its packs go.
+      await context.ports.tenant.settle(repo.tenantId, {
+        repoId: job.repoId,
+        id: `purge:${String(job.repoId)}:${String(job.startedAt)}`,
+        bytes: 0,
+        gone: true,
+      });
+      await KeysTold.tellPurged(context);
       await context.ports.tenant.unlist(repo.tenantId, job.repoId);
       RepoSql.markDeletionPart(context.sql, "unlisted");
     }
@@ -242,7 +251,7 @@ type TransferRow = {
 };
 
 /**
- * repo/transfer: settle the old payer, list the directory row at the owner this object holds now
+ * repo/transfer: end what its keys' users were given, settle the old payer, list the directory row at the owner this object holds now
  * (POST /transfer moved it already; this converges a raced or interrupted move), settle the new
  * payer's reservation. Within one payer only the relist runs.
  */
@@ -267,12 +276,14 @@ async function receiveRepoTransfer(
     );
   };
   try {
+    await KeysTold.tellMoved(context);
     if (job.uncounted === 0) {
       await context.ports.tenant.settle(job.fromTenant, {
         repoId,
         id: `transfer-out:${String(repoId)}:${String(message.generation)}`,
         bytes: -job.bytes,
         repos: -1,
+        gone: true,
       });
       mark("uncounted");
     }
@@ -386,8 +397,8 @@ const repoPolicies: Queue.Policies<RepoMessage> = {
   },
   "repo/delete": {
     kind: "must-not-be-lost",
-    why: "A tombstoned repository whose wipe is lost leaves rows and R2 objects nobody can reach. Scheduled: it waits on the stream's ack between parts. Its costliest step is the purge's last parts in one go: unlist and release (1 each), then a pack page's list, the network ledger's release and the delete (3).",
-    cost: 5,
+    why: "A tombstoned repository whose wipe is lost leaves rows and R2 objects nobody can reach. Scheduled: it waits on the stream's ack between parts. Its costliest step is the purge's last parts in one go: its usage, its keys, unlist and release (1 each), then a pack page's list, the network ledger's release and the delete (3).",
+    cost: 7,
   },
   "repo/purge": {
     kind: "must-not-be-lost",

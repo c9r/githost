@@ -26,11 +26,12 @@ git asks for your githost name, and a token as the password ([Tokens](../using/a
 One push can be at most 100 MB. A larger history goes up in parts, as an
 [import](../using/repositories.md#imports).
 
-If your default branch isn't `main`, say so, or githost goes on calling `main` the default:
+The default branch is `main` if you pushed one, otherwise `master`, otherwise the first branch that
+arrived. If yours is another, say so:
 
 ```sh
 curl -s -X PATCH -H "Authorization: Bearer $TOKEN" \
-  https://git.example.com/api/v3/repos/<owner>/<name> -d '{"default_branch": "master"}'
+  https://git.example.com/api/v3/repos/<owner>/<name> -d '{"default_branch": "develop"}'
 ```
 
 This brings the git history. **Issues, pull requests, reviews and releases don't come with it:**
@@ -50,9 +51,9 @@ githost has no importer for them.
 
 ## What's different
 
-- **Actions.** Your workflow files stay where they are, but githost runs a subset. `run` steps
-  work, and so do GitHub's own `checkout`, `cache`, `upload-artifact` and `download-artifact`. Any other
-  action from the marketplace is refused, and so are service containers
+- **Actions.** Your workflow files stay where they are, and JavaScript and composite actions from
+  github.com run. Docker actions, `container:`, `services:` and reusable workflows don't yet. The machine
+  has far less installed than GitHub's, and `sudo` doesn't work
   ([what's supported](../using/ci.md#workflow-files-the-supported-subset)).
 - **A pull request's checks run on its own commit,** not on a merge with the base.
 - **GraphQL** serves the part of GitHub's schema that `gh` uses ([GraphQL](../api/graphql.md)).

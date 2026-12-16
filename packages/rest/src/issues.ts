@@ -510,7 +510,11 @@ export async function deleteComment(
 const reactionId = (r: Issues.ReactionVal): number =>
   r.at * REACTIONS.length + REACTIONS.indexOf(r.content);
 
-function reactionShape(s: Shaping, r: Issues.ReactionVal) {
+/** The content a reaction's id names, or undefined for an id this host never gave. */
+export const reactionContent = (id: number): Reaction | undefined =>
+  REACTIONS[id % REACTIONS.length];
+
+export function reactionShape(s: Shaping, r: Issues.ReactionVal) {
   return {
     id: reactionId(r),
     node_id: btoa("REA_" + String(reactionId(r))),
@@ -567,7 +571,7 @@ export async function deleteReaction(
   subjectId: number,
   id: number,
 ): Promise<void> {
-  const content = REACTIONS[id % REACTIONS.length];
+  const content = reactionContent(id);
   if (content === undefined) throw notFound();
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined) throw notFound();
@@ -714,6 +718,34 @@ function eventIds(e: Issues.EventVal): number[] {
   ];
 }
 
+/**
+ * What mentioned an issue, in its own repository, as GitHub's `source` names it: as it is now. Its
+ * title and state are null where the caller's token doesn't read its kind (the Repo withholds them). One
+ * in another repository isn't here: whether the caller reads that repository isn't known.
+ */
+function sourceShape(s: Shaping, source: Issues.Source) {
+  const { number } = source;
+  const api = repoApiUrl(s.origin, s.repo);
+  return {
+    type: "issue",
+    issue: {
+      number,
+      title: source.title,
+      state: source.state,
+      url: `${api}/issues/${number}`,
+      html_url: `${s.origin}/${s.repo.owner}/${s.repo.name}/${source.isPull === true ? "pull" : "issues"}/${number}`,
+      ...(source.isPull === true
+        ? {
+            pull_request: {
+              url: `${api}/pulls/${number}`,
+              merged_at: source.mergedAt === null ? null : iso(source.mergedAt),
+            },
+          }
+        : {}),
+    },
+  };
+}
+
 /** An issue event as GitHub's issue events and timeline give it. */
 function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
   const api = repoApiUrl(s.origin, s.repo);
@@ -757,7 +789,23 @@ function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
       : {}),
     ...(d.event === "renamed" ? { rename: { from: d.from, to: d.to } } : {}),
     ...(d.event === "locked" ? { lock_reason: d.lockReason } : {}),
-    ...(d.event === "closed" ? { state_reason: d.stateReason } : {}),
+    ...(d.event === "closed"
+      ? {
+          state_reason: d.stateReason,
+          // Ours: the pull request whose merge closed it.
+          ...(d.pull === null
+            ? {}
+            : {
+                pull_request: {
+                  number: d.pull,
+                  url: `${api}/pulls/${d.pull}`,
+                },
+              }),
+        }
+      : {}),
+    ...(d.event === "cross-referenced" && e.source?.repoId === s.repo.id
+      ? { source: sourceShape(s, e.source) }
+      : {}),
     // Ours: why it left the merge queue (GitHub's reason, in GraphQL only), and why a push hook
     // refused its auto-merge.
     ...(d.event === "removed_from_merge_queue"

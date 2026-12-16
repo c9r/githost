@@ -101,6 +101,8 @@ interface TenantPort {
     slugs: readonly string[],
     actorId: Repo.AccountId,
   ): Promise<Reach.TeamsExpandAnswer["teams"]>;
+  /** `POST /reach/members/which`: whether this account is an owner of the organization, as it stands. */
+  owns(orgId: Repo.AccountId, accountId: Repo.AccountId): Promise<boolean>;
 }
 
 export type {

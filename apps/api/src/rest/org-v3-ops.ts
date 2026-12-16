@@ -6,6 +6,7 @@
 //   PUT    /orgs/:org/memberships/:username {role}          → the membership     (owners)
 //   DELETE /orgs/:org/members/:username, /memberships/:u    → 204                (owners; self)
 //   POST   /orgs/:org/teams {name}                          → 201 the team       (owners)
+//   DELETE /orgs/:org/teams/:team_slug                      → 204                (owners)
 //   DELETE /orgs/:org/teams/:team_slug/memberships/:u       → 204                (owners)
 //   GET    /orgs/:org/teams/:team_slug/repos                → the team's repos   (members)
 //   GET    /orgs/:org/plan                                  → plan and usage     (members)
@@ -246,14 +247,18 @@ async function postTeam(call: RestCall, orgLogin: string): Promise<Response> {
   }
 }
 
-/** @route DELETE /api/v3/orgs/:org/teams/:team_slug */
+/**
+ * Its members' roles through it and its repository grants go with it.
+ *
+ * @route DELETE /api/v3/orgs/:org/teams/:team_slug
+ */
 async function deleteTeam(
   call: RestCall,
   orgLogin: string,
   slug: string,
 ): Promise<Response> {
-  if (!TEAM_SLUG.test(slug)) return notFound();
   const deps = await depsOf(call, WRITE_METER);
+  if (!TEAM_SLUG.test(slug)) return notFound();
   const org = await orgNamed(deps, orgLogin);
   const ref = { tenantId: org.id };
   const { teams } = await TenantClient.teamsWhich(deps.tenant, ref, {

@@ -30,7 +30,11 @@ async function check(name: string, fn: () => Promise<void>) {
     console.log(`PASS ${name} (${String(Date.now() - t)} ms)`);
   } catch (e) {
     failures++;
-    console.log(`FAIL ${name}: ${(e as Error).message}`);
+    const why = `${name}: ${(e as Error).message}`;
+    console.log(`FAIL ${why}`);
+    // On GitHub's machines, where the run's page lists it without opening the log.
+    if (process.env["GITHUB_ACTIONS"] === "true")
+      console.log(`::error::${why.replaceAll("\n", "%0A")}`);
   }
 }
 const sh = (args: readonly string[], cwd: string) =>
@@ -230,7 +234,8 @@ async function main(system: System): Promise<void> {
   });
 
   await check("a token's refs hold, its owner unlimited", async () => {
-    const r = await send("POST", "/user/tokens", pia.token, {
+    // Signed in: a token can't make another.
+    const r = await send("POST", "/user/tokens", pia.session, {
       name: "one branch",
       permissions: { contents: "write", metadata: "read" },
       repositories: [repo],
@@ -263,7 +268,7 @@ async function main(system: System): Promise<void> {
       }
       const read = await send("GET", `/repos/${repo}`, bot.token);
       expect(read.status === 404, `it reads the repository: ${read.text}`);
-      const token = await send("POST", "/user/tokens", pia.token, {
+      const token = await send("POST", "/user/tokens", pia.session, {
         name: "typo",
         permissions: { contents: "write" },
         ref_patterns: ["bot/**"],
