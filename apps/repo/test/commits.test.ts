@@ -7,7 +7,7 @@ import { actOf } from "./fixtures/acts.ts";
 import type {
   CodeAction,
   CodeActions,
-  Granted,
+  CodeGranted,
 } from "@githost/engine/contract";
 import { describe, expect, it } from "vitest";
 import { parseCommit } from "../src/commits/commits-http.ts";
@@ -53,7 +53,7 @@ function world(
   const strangers = new Set<string>();
   const engine: Engine.Port = {
     ...noEngine,
-    code<T>(granted: Granted, action: CodeAction, params: Engine.Params) {
+    code<T>(granted: CodeGranted, action: CodeAction, params: Engine.Params) {
       if (action === "reach") {
         const oid = String(params["oid"]);
         const found: CodeActions["reach"]["answer"] = {
@@ -477,7 +477,11 @@ describe("POST /commits", () => {
               hooks: leaf,
               engine: {
                 ...engine,
-                code<T>(g: Granted, action: CodeAction, params: Engine.Params) {
+                code<T>(
+                  g: CodeGranted,
+                  action: CodeAction,
+                  params: Engine.Params,
+                ) {
                   if (action !== "push-hooks")
                     return engine.code<T>(g, action, params);
                   asked.push(
@@ -970,7 +974,11 @@ describe("POST /commits", () => {
               },
               engine: {
                 ...engine,
-                code<T>(g: Granted, action: CodeAction, params: Engine.Params) {
+                code<T>(
+                  g: CodeGranted,
+                  action: CodeAction,
+                  params: Engine.Params,
+                ) {
                   if (action !== "push-hooks")
                     return engine.code<T>(g, action, params);
                   judged.push(action);
