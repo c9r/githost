@@ -97,6 +97,24 @@ async function putNamed(
   return { view: await res.json<Keys.View>(), created: res.status === 201 };
 }
 
+/** Who used a key and when, latest first: a page, and `after` for the next (by number or by name). */
+const used = async (
+  access: CollabAccess,
+  repoId: number,
+  key: Keys.Ref | string,
+  after: string | null = null,
+): Promise<Keys.UsedAnswer> =>
+  (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      (typeof key === "string" ? namedPath(key) : keyPath(key)) +
+        "/uses" +
+        (after === null ? "" : "?after=" + encodeURIComponent(after)),
+    )
+  ).json<Keys.UsedAnswer>();
+
 async function removeNamed(
   access: CollabAccess,
   repoId: number,
@@ -137,6 +155,7 @@ export {
   save,
   takeAway,
   takeNamed,
+  used,
   view,
   viewNamed,
 };

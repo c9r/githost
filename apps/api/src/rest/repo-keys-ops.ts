@@ -108,6 +108,18 @@ async function routeRepoKeys(
         return notAllowed();
     }
   }
+  if (area === "uses" && login === undefined) {
+    if (method !== "GET") return notAllowed();
+    const repoId = await repoIdOf(deps, owner, repo);
+    return json(
+      await KeysClient.used(
+        deps.collab,
+        repoId,
+        name,
+        call.url.searchParams.get("after"),
+      ),
+    );
+  }
   if (area !== "agents" || login === undefined || login === "")
     return notFound();
   if (method !== "PUT" && method !== "DELETE") return notAllowed();

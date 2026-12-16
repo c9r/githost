@@ -172,8 +172,8 @@ const isSelf = s.viewerId === (a?.agent.id ?? person?.id);
 const feed = a?.feed ?? person?.feed ?? null;
 const events = feed?.events ?? [];
 const tokens = a?.tokens ?? person?.tokens ?? null;
-// Sessions: shown to whoever auth shows them (its person, its chain, an administrator, itself);
-// the agent itself reads its own but doesn't act on them.
+// Sessions: shown to whoever auth shows them (its person, its chain, an owner of its organization,
+// itself), who may also fund it; the agent itself reads its own but doesn't act on them.
 const sess = a?.sessions ?? null;
 const sessions = sess?.sessions ?? [];
 const compact = sess?.compact ?? { state: "none" as const, since: null, session: null };

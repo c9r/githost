@@ -37,6 +37,24 @@ function issuePath(v: string | null | undefined): string | null {
   return p === "" ? null : p;
 }
 
+/**
+ * `column` (a state; "" the cards with none) and `offset`: one column's cards from there, a page of
+ * them (an agent reading a column past its first page). Null without `column`.
+ */
+function columnPage(url: URL): RecordBoard.Page | null {
+  const column = url.searchParams.get("column");
+  if (column === null) return null;
+  const raw = url.searchParams.get("offset") ?? "0";
+  const offset = /^\d{1,5}$/.test(raw) ? Number(raw) : NaN;
+  if (!(offset <= Record_.BOARD_SCAN))
+    throw new HttpError({
+      status: 400,
+      type: "validation",
+      message: `offset: a whole number up to ${String(Record_.BOARD_SCAN)}`,
+    });
+  return { column: column === "" ? null : column, offset };
+}
+
 /** A project's path as the index keys it: no leading or trailing slash; "" the root. */
 function projectParam(url: URL): string {
   return (url.searchParams.get("project") ?? "").replace(/^\/+|\/+$/g, "");
@@ -529,6 +547,7 @@ async function routeRecord(
           q.trim() === "" ? null : { q, me: me ?? undefined },
           writes,
           answer === null ? null : pushesTo(access.context, answer),
+          columnPage(url),
         ),
       );
     }

@@ -534,6 +534,191 @@ describe("usage", () => {
   });
 });
 
+describe("the engine's count, for an agent in githost's container", () => {
+  /** The engine's claim for `agentId`'s container. */
+  const container = (agentId: number = ACCOUNTS.agent): Promise<string> =>
+    serviceSeal("engine", "container", { for: agentId });
+
+  /** One call to claude-opus-5-5 that wrote `output` tokens, as the engine read Claude's answer. */
+  const used = (id: string, output: number, at = 5) => ({
+    call: id,
+    at,
+    usage: {
+      model: "claude-opus-5-5",
+      input: 0,
+      output,
+      cacheCreation: 0,
+      cacheRead: 0,
+      cacheCreation1h: 0,
+    },
+  });
+
+  const door = async (body: unknown, as?: string) =>
+    await call(
+      ACCOUNTS.agent,
+      as ?? (await container()),
+      "POST",
+      "/usage/claude",
+      body,
+    );
+
+  /** The agent's session runs in githost's container. */
+  const metered = async (): Promise<void> => {
+    await inAgent(ACCOUNTS.agent, (context) => {
+      context.sql
+        .exec("UPDATE Session SET metered = 1 WHERE id = 's1' RETURNING id")
+        .toArray();
+    });
+  };
+
+  const spentNow = async (): Promise<number> =>
+    (await stateOf(ACCOUNTS.agent)).spent;
+
+  it("is the spend, each call once; the plugin's report then says only what the session is doing", async () => {
+    await world();
+    await funded(1e6);
+    await metered();
+    expect((await door(used("c1", 10))).status).toBe(200);
+    expect(await spentNow()).toBe(200);
+    // Told twice, counted once.
+    expect((await door(used("c1", 10))).status).toBe(200);
+    expect(await spentNow()).toBe(200);
+    // One Claude refused used nothing.
+    expect((await door({ call: "c0", at: 6, usage: null })).status).toBe(200);
+
+    // The plugin says the turn cost far more, and is idle now: only the second is taken.
+    const plugin = await report([{ ...turn("t1", 50, 1000), state: "idle" }]);
+    expect(plugin.status).toBe(200);
+    expect(plugin.body).toMatchObject({ budget: { spent: 200 } });
+    expect(await spentNow()).toBe(200);
+    const doing = await inAgent(
+      ACCOUNTS.agent,
+      (context) =>
+        SessionSql.select(context.sql, { accountId: ACCOUNTS.agent, id: "s1" })
+          ?.doing,
+    );
+    expect(doing).toMatchObject({ activity: "idle", activityAt: 50 });
+
+    await door(used("c2", 5, 60));
+    expect(await spentNow()).toBe(300);
+  });
+
+  it("keeps what a call cost until the budget that let it go can be told", async () => {
+    const MID = 1_099_511_700_003;
+    await world();
+    await funded(1e6);
+    await child(MID, ACCOUNTS.agent);
+    await inAgent(MID, (context) => {
+      SessionSql.insert(
+        context.sql,
+        {
+          accountId: MID,
+          id: "s1",
+          runner: "r1",
+          runnerOwnerId: ACCOUNTS.person,
+          startedBy: ACCOUNTS.person,
+          goal: null,
+          message: null,
+          renews: null,
+          resumes: null,
+          metered: true,
+        },
+        Date.now(),
+      );
+    });
+    const above = env.AccountDomain.getByName(
+      Account.objectName({ accountId: ACCOUNTS.agent }),
+    );
+    // The budget above answers 503, as an object that isn't set up does.
+    const from = await runInDurableObject(above, (_i, state) =>
+      state.storage.sql
+        .exec<{ since: number; budgetId: number }>(
+          "DELETE FROM SpendsFrom RETURNING since, budgetId",
+        )
+        .toArray(),
+    );
+    const cost = await call(
+      MID,
+      await container(MID),
+      "POST",
+      "/usage/claude",
+      { ...used("c1", 10), budgetId: ACCOUNTS.agent },
+    );
+    expect(cost.status).toBe(200);
+    expect(await spentNow()).toBe(0);
+    await runInDurableObject(above, (_i, state) => {
+      for (const { since, budgetId } of from)
+        state.storage.sql.exec(
+          "INSERT INTO SpendsFrom (accountId, since, budgetId) VALUES (?, ?, ?)",
+          ACCOUNTS.agent,
+          since,
+          budgetId,
+        );
+    });
+    await runs(MID, "budget/spend");
+    expect(await spentNow()).toBe(200);
+    expect(await ledgerOf(ACCOUNTS.agent)).toMatchObject([
+      { kind: "spend", amount: 200, other: MID, output: 10 },
+      { kind: "set" },
+    ]);
+  });
+
+  it("spends the budget out, and says so, as a report would", async () => {
+    await world();
+    await funded(100);
+    await metered();
+    expect((await door(used("c1", 10))).status).toBe(200);
+    expect((await stateOf(ACCOUNTS.agent)).exhaustedAt).toEqual(anyNumber);
+    expect(await deliveries(ACCOUNTS.person)).toHaveLength(1);
+  });
+
+  it("is taken on the engine's claim for this agent's own container alone", async () => {
+    await world();
+    await metered();
+    expect((await door(used("c1", 1), await seal("agent"))).status).toBe(403);
+    expect(
+      (await door(used("c1", 1), await container(ACCOUNTS.agent + 1))).status,
+    ).toBe(404);
+    expect((await door({ ...used("c1", 1), call: "" })).status).toBe(422);
+    expect(await spentNow()).toBe(0);
+  });
+
+  it("keeps what a call cost until its budget is set up", async () => {
+    await world();
+    await funded(1e6);
+    const { since } = await inAgent(ACCOUNTS.agent, (context) =>
+      context.sql
+        .exec<{ since: number }>("DELETE FROM SpendsFrom RETURNING since")
+        .one(),
+    );
+    // Nor is it known yet that this is the session whose calls the engine counts.
+    expect((await door(used("c1", 10))).status).toBe(200);
+    expect(await spentNow()).toBe(0);
+    await runs(ACCOUNTS.agent, "budget/spend").catch(() => undefined);
+    await inAgent(ACCOUNTS.agent, (context) => {
+      context.sql.exec(
+        "INSERT INTO SpendsFrom (accountId, since, budgetId) VALUES (?, ?, ?)",
+        ACCOUNTS.agent,
+        since,
+        ACCOUNTS.agent,
+      );
+    });
+    await runs(ACCOUNTS.agent, "budget/spend");
+    expect(await spentNow()).toBe(200);
+  });
+
+  it("has no session to count on for an agent not in githost's container", async () => {
+    await world();
+    const r = await door(used("c1", 1));
+    expect(r.status).toBe(404);
+    expect(r.body).toMatchObject({ type: "no-session" });
+    // And the plugin's report is its spend, as ever.
+    await funded(1e6);
+    await report([turn("t1", 1, 10)]);
+    expect(await spentNow()).toBe(200);
+  });
+});
+
 describe("a budget running low", () => {
   const LOW = 1_099_511_700_001;
   const LOWER = 1_099_511_700_002;
