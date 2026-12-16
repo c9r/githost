@@ -542,6 +542,9 @@ describe("restore", () => {
     });
     await env.packs.put("packs/" + srcKey + "/1-x.pack", "PACK");
     const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
+    expect(m.packs.map((p) => p.key)).toEqual([
+      "{key}/1-x.pack",
+    ]);
     type Page = { columns: string[]; rows: unknown[][]; next: number | null };
     const pages = new Map<string, Page>();
     for (const t of m.tables)

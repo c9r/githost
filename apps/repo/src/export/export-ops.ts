@@ -2,6 +2,7 @@
 // Every route is the repository's admins' (members:admin, B-1) on api's S(api, export). Each call
 // is one SQL transaction and at most one directory read: the owner's login at the start, or a
 // page of `people`'s logins.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { requireService } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
@@ -86,12 +87,14 @@ async function start(access: Repo.ContextAccess): Promise<Manifest> {
       exported_at: new Date(now).toISOString(),
       migrations: [...appliedMigrations(context.sql)].sort(),
       tables,
-      packs: PacksSql.select(context.sql).map((p) => ({
-        key: packPath(p.key),
-        r2: p.key,
-        bytes: p.bytes,
-        objects: p.objects,
-      })),
+      packs: [
+        ...PacksSql.select(context.sql).map((p) => ({
+          key: packPath(p.key),
+          r2: p.key,
+          bytes: p.bytes,
+          objects: p.objects,
+        })),
+      ],
       prefixes: PREFIXES,
       not_exported: NOT_EXPORTED,
     };
