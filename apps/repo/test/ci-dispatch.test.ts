@@ -34,6 +34,7 @@ import * as RecordEvent from "../src/events/record.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
+import * as RecordSql from "../src/record/record-sql.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import { allows, type Answer as CanAnswer } from "../src/repo/can.ts";
 import { pathGate } from "../src/repo/path-gate.ts";
@@ -5061,6 +5062,18 @@ describe("the default branch's events", () => {
     await moveMain(w, A);
     await drain(w, Date.now());
     expect(await of()).toMatchObject({ canStart: true, unsupportedEvents: [] });
+    // Where issues are kept as files, an issue's change starts nothing yet, and it says so.
+    w.files = [{ path: release, content: "on: [issues, push]" }];
+    await moveMain(w, B);
+    await drain(w, Date.now());
+    expect(await of()).toMatchObject({ canStart: true, unsupportedEvents: [] });
+    await withAccess(w, (a) =>
+      RecordSql.putSummary(a.context.sql, true, null, 1, Date.now()),
+    );
+    expect(await of()).toMatchObject({
+      canStart: true,
+      unsupportedEvents: ["issues"],
+    });
   });
 
   it("hides a workflow disabled after its runner started from that runner", async () => {

@@ -9,8 +9,11 @@ const starts = (content: string, e: CiTriggers.TriggerEvent) =>
   CiTriggers.triggerOf(content, e).starts;
 
 /** What of a workflow's `on:` starts nothing, through what's stored of it. */
-const unstarted = (content: string) =>
-  CiAsks.unstarted(CiAsks.stored(CiTriggers.listeningOf(content)?.asks ?? []));
+const unstarted = (content: string, filed = false) =>
+  CiAsks.unstarted(
+    CiAsks.stored(CiTriggers.listeningOf(content)?.asks ?? []),
+    filed,
+  );
 
 describe("CiTriggers", () => {
   it("names the events and types that start nothing, and says when that's all there is", () => {
@@ -73,6 +76,15 @@ describe("CiTriggers", () => {
     const comments = ["created", "edited", "deleted"];
     expect(types("issue_comment", "comment_", comments)).toEqual(comments);
     expect(never("issue_comment", comments)).toEqual([]);
+    // Where issues are files under `.githost/`, a push changes them, and that starts nothing yet.
+    expect(unstarted("on: [issues, issue_comment, push]", true)).toEqual({
+      canStart: true,
+      unsupportedEvents: ["issues", "issue_comment"],
+    });
+    expect(unstarted("on: { issues: { types: [opened] } }", true)).toEqual({
+      canStart: false,
+      unsupportedEvents: ["issues"],
+    });
   });
 
   it("says what running a workflow by hand asks for, and that others can't be", () => {
