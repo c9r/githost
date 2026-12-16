@@ -148,6 +148,7 @@ function refusedResponse(error: RateRefused): Response {
   return json(
     {
       message: error.message,
+      code: "rate_limited",
       documentation_url: error.documentationUrl,
       status: String(error.status),
     },
