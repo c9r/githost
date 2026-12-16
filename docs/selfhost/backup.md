@@ -46,6 +46,8 @@ acme-web/
   manifest.json        what was exported: format, repository, time, migrations, R2 layout, tables, packs
   contents.json        each table's row count and sha256, each object's path, size and sha256
   tables/<table>.jsonl the first line is {"columns": […]}, then one JSON array per row, in column order
+  grants.json          who has access: direct grants and team grants by login and slug, and the agents shut out
+  keys.json            saved keys, still sealed, with who may use them and their record of use
   objects/packs/…      the git packs, byte for byte
   objects/assets/…     release assets
   objects/ci/…         CI logs (still inside their window), summaries, artifacts, and archived check output and steps
@@ -56,6 +58,11 @@ Every table of the repository is exported, including issues, pull requests, revi
 - rate-limit windows, pack clean-up in progress, CI caches, and CI work in flight, all of which are momentary;
 - a fork network's ledger, because a restore is a repository of its own;
 - **CI secrets**, which are encrypted to the instance's key. Enter them again after a restore.
+- **Saved keys travel sealed, in keys.json.** Each key is exported as its box, which is encrypted to the instance's engine (`KEYS_PRIVATE_KEYS`) and bound to the repository it was saved in. Nothing in the backup opens it, and the export never does. A restore puts each key back with the id it was sealed under, and the engine opens it with that id. Three rules apply:
+  - Keys come back only into the repository restored from that export, under the same owner by login. The repository's id comes from the restore's manifest, never from the rows in keys.json, so an edited keys.json can't move one repository's keys into another.
+  - A key works only on an instance with the same `KEYS_PRIVATE_KEYS`. On another instance, the key's page says it came from a backup, every use is refused, and its owner replaces it with the key itself.
+  - Givings name agents by login. A giving to an agent that has no account on the instance is dropped, and `pnpm backup` names it. The record of use comes back too. Agents' open asks, CI jobs in flight and the keys' audit log stay behind; the audit log stays with the source and its owner.
+  A key restored this way and not saved again since is left out of the next restore, since its box opens only under the repository it was first saved in. Replacing its value seals it again for its new home.
 - **Webhooks and their deliveries.** A hook sends events to outside URLs, so a restore mustn't start one on its own, and each hook's secret is encrypted to the instance and the repository. Add them again after a restore.
 - **The merge queue.** Its entries are work in flight: their groups were built on the source.
 - **Search indexes**, which are derived: the issue and comment indexes are rebuilt from the restored rows during the restore's commit, and the commit and code indexes (code-search segments in R2 included) are rebuilt from git by the search queue the first time the repository is searched.

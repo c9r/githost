@@ -7,6 +7,7 @@
 //   POST   /api/repos/:r/export                              → 201 manifest
 //   GET    /api/repos/:r/export/:id                          → manifest
 //   GET    /api/repos/:r/export/:id/tables/:table?after=n    → {columns, rows, next}
+//   GET    /api/repos/:r/export/:id/keys/:part?after=        → the keys, their givings or their use, by login
 //   GET    /api/repos/:r/export/:id/objects?prefix=i&cursor= → {objects: [{path, size}], cursor}
 //   GET    /api/repos/:r/export/:id/object?path=             → the bytes
 //   GET    /api/repos/:r/export/:id/collaborators?after=n    → {collaborators, unnamed, next}
@@ -25,6 +26,7 @@
 //   POST   /api/repos/:r/restore/:id/uploads?path=                   → 201 {upload, partSize}
 //   PUT    /api/repos/:r/restore/:id/uploads/:u/parts/:n?path=       → {partNumber, etag}
 //   POST   /api/repos/:r/restore/:id/uploads/:u/complete?path=       → {path, size}
+//   POST   /api/repos/:r/restore/:id/keys/:part {rows}             → {restored, skipped, dropped}
 //   POST   /api/repos/:r/restore/:id/commit                          → {rows}
 //   DELETE /api/repos/:r/restore/:id                                 → 204
 //
@@ -259,6 +261,17 @@ async function exportRoute(
         id,
         table,
         query.get("after") ?? "0",
+      ),
+    );
+  if (what === "keys" && table !== undefined && rest.length === 3)
+    return json(
+      await ExportClient.keys(
+        await access(call),
+        owner,
+        name,
+        id,
+        table,
+        query.get("after"),
       ),
     );
   if (rest.length !== 2) throw notFound();
