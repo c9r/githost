@@ -1,0 +1,489 @@
+// GitHub's Projects, end to end in the Workers runtime: an owner's Tenant numbers and makes one, the
+// Project decides who reads and writes by the Tenant's word on the caller, and its items copy their
+// issue's facts once, from the issue's own Repo on the caller's seal. Tenants, Repos and the directory
+// are real.
+import { env } from "cloudflare:workers";
+import { beforeAll, describe, expect, it } from "vitest";
+import type { Principal } from "@githost/lib/claims";
+import {
+  projectByNumber,
+  ownerProjects,
+} from "@githost/directory/project-reads";
+import { reads } from "@githost/directory/d1";
+import type * as Projects from "../src/projects/projects.ts";
+import { handleRepoService } from "../src/service.ts";
+import { addAccount, applyDirectory } from "./directory.ts";
+import { TEST_KEYS } from "./keys.ts";
+import { testSeal } from "./seal.ts";
+
+const OWNER = 4801;
+const MEMBER = 4802;
+const STRANGER = 4803;
+const ORG = 4804;
+
+const person = (id: number): Principal => ({
+  kind: "user",
+  id,
+  login: "p" + String(id),
+  owner: null,
+  chain: [],
+  token: null,
+  session: null,
+  credential: { kind: "signed-in" },
+  grantVersion: null,
+});
+
+const sealOf = (id: number): Promise<string> =>
+  testSeal({ iss: "auth", key: TEST_KEYS.authPrivate, sub: person(id) });
+
+interface Answered<T> {
+  readonly status: number;
+  readonly body: T;
+}
+
+async function call<T>(
+  stub: { fetch(url: string, init: RequestInit): Promise<Response> },
+  token: string | undefined,
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<Answered<T>> {
+  const res = await stub.fetch("https://do.local" + path, {
+    method,
+    headers: {
+      ...(token === undefined ? {} : { Authorization: "Bearer " + token }),
+      "Content-Type": "application/json",
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const text = await res.text();
+  const answered: unknown = text === "" ? null : JSON.parse(text);
+  return { status: res.status, body: answered as T };
+}
+
+async function ok<T>(answer: Promise<Answered<T>>): Promise<T> {
+  const { status, body } = await answer;
+  if (status >= 300)
+    throw new Error(String(status) + " " + JSON.stringify(body));
+  return body;
+}
+
+const tenantOf = (id: number) =>
+  env.TenantDomain.getByName("t" + String(id)) as never;
+const repoOf = (id: number) =>
+  env.RepoDomain.getByName("r" + String(id)) as never;
+const projectOf = (id: number) =>
+  env.ProjectDomain.getByName("p" + String(id)) as never;
+
+async function fromAuth(
+  tenantId: number,
+  path: string,
+  purpose: string,
+  body: unknown,
+): Promise<void> {
+  const token = await testSeal({
+    iss: "auth",
+    key: TEST_KEYS.authPrivate,
+    sub: { kind: "service", purpose, anonymous: true },
+  });
+  await ok(call(tenantOf(tenantId), token, "POST", path, body));
+}
+
+/** A person joins an org: an owner invites them, and they accept. */
+async function join(orgId: number, accountId: number): Promise<void> {
+  const made = await ok(
+    call(tenantOf(orgId), await sealOf(OWNER), "POST", "/reach/invitations", {
+      kind: "org",
+      repoId: null,
+      inviteeId: accountId,
+      role: "member",
+    }),
+  );
+  const id = String(Reflect.get(Object(made), "inviteId"));
+  await ok(
+    call(
+      tenantOf(orgId),
+      await sealOf(accountId),
+      "POST",
+      "/reach/invitations/" + id + "/accept",
+    ),
+  );
+}
+
+let names = 0;
+async function makeRepo(
+  ownerId: number,
+): Promise<{ id: number; name: string }> {
+  const name = "proj-" + String(names++);
+  const token = await testSeal({
+    iss: "api",
+    key: TEST_KEYS.apiPrivate,
+    sub: { kind: "service", purpose: "create", on: await sealOf(OWNER) },
+  });
+  const res = await handleRepoService(
+    new Request("https://repo/repos", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        owner: { id: ownerId },
+        name,
+        visibility: "private",
+      }),
+    }),
+    env,
+  );
+  const made: unknown = await res.json();
+  if (res.status !== 201) throw new Error(JSON.stringify(made));
+  return { id: Number(Reflect.get(Object(made), "repoId")), name };
+}
+
+async function makeProject(
+  ownerId: number,
+  ownerLogin: string,
+  by: number,
+  title: string,
+): Promise<Projects.ProjectVal> {
+  return ok(
+    call<Projects.ProjectVal>(
+      tenantOf(ownerId),
+      await sealOf(by),
+      "POST",
+      "/projects",
+      {
+        title,
+        ownerLogin,
+      },
+    ),
+  );
+}
+
+beforeAll(async () => {
+  await applyDirectory(env.directory);
+  for (const id of [OWNER, MEMBER, STRANGER]) {
+    await addAccount(env.directory, { id, login: "p" + String(id) });
+    await fromAuth(id, "/", "construct", {
+      tenantId: id,
+      kind: "User",
+      firstOwner: null,
+    });
+  }
+  await addAccount(env.directory, { id: ORG, login: "projorg" });
+  await env.directory
+    .prepare("UPDATE accounts SET type = 'Organization' WHERE id = ?")
+    .bind(ORG)
+    .run();
+  await fromAuth(ORG, "/", "construct", {
+    tenantId: ORG,
+    kind: "Organization",
+    firstOwner: OWNER,
+  });
+});
+
+describe("a Project", () => {
+  it("is numbered by its owner, from 1, and found by owner and number", async () => {
+    const a = await makeProject(OWNER, "p4801", OWNER, "Roadmap");
+    const b = await makeProject(OWNER, "p4801", OWNER, "Hooks");
+    expect([a.number, b.number]).toEqual([1, 2]);
+    expect(a.ownerType).toBe("User");
+    const found = await projectByNumber(reads(env.directory), "P4801", 2);
+    expect(found?.id).toBe(b.id);
+    const page = await ownerProjects(reads(env.directory), OWNER, {
+      query: "road",
+      first: 10,
+      before: undefined,
+    });
+    expect(page.projects.map((p) => p.title)).toEqual(["Roadmap"]);
+  });
+
+  it("starts with GitHub's built-in fields and Status's three options", async () => {
+    const p = await makeProject(OWNER, "p4801", OWNER, "Fields");
+    const { fields } = await ok(
+      call<Projects.Framed>(
+        projectOf(p.id),
+        await sealOf(OWNER),
+        "GET",
+        "/fields",
+      ),
+    );
+    expect(fields.map((f) => f.name).slice(0, 3)).toEqual([
+      "Title",
+      "Assignees",
+      "Status",
+    ]);
+    expect(
+      fields.find((f) => f.name === "Status")?.options.map((o) => o.name),
+    ).toEqual(["Todo", "In Progress", "Done"]);
+  });
+
+  it("is its owner's alone while private, and anyone's to read once public", async () => {
+    const p = await makeProject(OWNER, "p4801", OWNER, "Private");
+    expect(
+      (await call(projectOf(p.id), await sealOf(STRANGER), "GET", "/")).status,
+    ).toBe(404);
+    expect((await call(projectOf(p.id), undefined, "GET", "/")).status).toBe(
+      404,
+    );
+    await ok(
+      call(projectOf(p.id), await sealOf(OWNER), "PATCH", "/", {
+        public: true,
+      }),
+    );
+    const seen = await ok(
+      call<Projects.ProjectView>(
+        projectOf(p.id),
+        await sealOf(STRANGER),
+        "GET",
+        "/",
+      ),
+    );
+    expect(seen.role).toBe("read");
+    expect(
+      (
+        await call(projectOf(p.id), await sealOf(STRANGER), "POST", "/drafts", {
+          title: "x",
+        })
+      ).status,
+    ).toBe(403);
+    const indexed = await projectByNumber(
+      reads(env.directory),
+      "p4801",
+      p.number,
+    );
+    expect(indexed?.public).toBe(true);
+  });
+
+  it("lets an organization's members write, and outsiders make none there", async () => {
+    await join(ORG, MEMBER);
+    const p = await makeProject(ORG, "projorg", MEMBER, "Board");
+    expect(p.baseRole).toBe("write");
+    const { item: draft } = await ok(
+      call<Projects.FramedItem>(
+        projectOf(p.id),
+        await sealOf(MEMBER),
+        "POST",
+        "/drafts",
+        {
+          title: "Plan it",
+          body: "first",
+        },
+      ),
+    );
+    expect(draft.content.type).toBe("DraftIssue");
+    expect(
+      (
+        await call(tenantOf(ORG), await sealOf(STRANGER), "POST", "/projects", {
+          title: "no",
+          ownerLogin: "projorg",
+        })
+      ).status,
+    ).toBe(404);
+    // Only an admin renames it.
+    expect(
+      (
+        await call(projectOf(p.id), await sealOf(MEMBER), "PATCH", "/", {
+          title: "Mine",
+        })
+      ).status,
+    ).toBe(403);
+  });
+});
+
+describe("its fields and items", () => {
+  it("adds an issue with its facts, sets values, orders and archives items", async () => {
+    const p = await makeProject(OWNER, "p4801", OWNER, "Work");
+    const repo = await makeRepo(OWNER);
+    const owner = await sealOf(OWNER);
+    const opened = await ok(
+      call<{ number: number }>(repoOf(repo.id), owner, "POST", "/issues", {
+        title: "Fix the hooks",
+        body: "They drop deliveries",
+      }),
+    );
+    const { item } = await ok(
+      call<Projects.FramedItem>(projectOf(p.id), owner, "POST", "/items", {
+        repoId: repo.id,
+        owner: "p4801",
+        repo: repo.name,
+        number: opened.number,
+      }),
+    );
+    expect(item.content.type).toBe("Issue");
+    if (item.content.type !== "DraftIssue") {
+      expect(item.content.facts.title).toBe("Fix the hooks");
+      expect(item.content.facts.body).toBe("They drop deliveries");
+    }
+    // Added again, it's the same item.
+    const { item: again } = await ok(
+      call<Projects.FramedItem>(projectOf(p.id), owner, "POST", "/items", {
+        repoId: repo.id,
+        owner: "p4801",
+        repo: repo.name,
+        number: opened.number,
+      }),
+    );
+    expect(again.itemId).toBe(item.itemId);
+    // Someone who can't read the repository can't add from it, even to a Project they write.
+    const pub = await makeProject(STRANGER, "p4803", STRANGER, "Theirs");
+    expect(
+      (
+        await call(
+          projectOf(pub.id),
+          await sealOf(STRANGER),
+          "POST",
+          "/items",
+          {
+            repoId: repo.id,
+            owner: "p4801",
+            repo: repo.name,
+            number: opened.number,
+          },
+        )
+      ).status,
+    ).toBe(404);
+
+    const { fields } = await ok(
+      call<Projects.Framed>(projectOf(p.id), owner, "GET", "/fields"),
+    );
+    const status = fields.find((f) => f.name === "Status");
+    const done = status?.options.find((o) => o.name === "Done");
+    const { field: due } = await ok(
+      call<Projects.FramedField>(projectOf(p.id), owner, "POST", "/fields", {
+        name: "Due",
+        dataType: "DATE",
+      }),
+    );
+    const { field: sprint } = await ok(
+      call<Projects.FramedField>(projectOf(p.id), owner, "POST", "/fields", {
+        name: "Sprint",
+        dataType: "ITERATION",
+        iteration: { startDate: "2026-12-14", duration: 14, iterations: [] },
+      }),
+    );
+    expect(sprint.iteration?.iterations.map((i) => i.startDate)).toEqual([
+      "2026-12-14",
+      "2026-12-28",
+      "2027-01-11",
+    ]);
+    const { item: set } = await ok(
+      call<Projects.FramedItem>(
+        projectOf(p.id),
+        owner,
+        "PATCH",
+        "/items/" + String(item.itemId),
+        {
+          values: [
+            { fieldId: status?.fieldId, value: { optionId: done?.id } },
+            { fieldId: due.fieldId, value: { raw: "2027-01-05" } },
+            {
+              fieldId: sprint.fieldId,
+              value: { iterationId: sprint.iteration?.iterations[0]?.id },
+            },
+          ],
+        },
+      ),
+    );
+    expect(set.values.map((v) => v.kind).sort()).toEqual([
+      "date",
+      "iteration",
+      "option",
+    ]);
+    expect(
+      (
+        await call(
+          projectOf(p.id),
+          owner,
+          "PATCH",
+          "/items/" + String(item.itemId),
+          {
+            values: [{ fieldId: due.fieldId, value: { raw: "not a date" } }],
+          },
+        )
+      ).status,
+    ).toBe(422);
+
+    const { item: second } = await ok(
+      call<Projects.FramedItem>(projectOf(p.id), owner, "POST", "/drafts", {
+        title: "Second",
+      }),
+    );
+    await ok(
+      call(
+        projectOf(p.id),
+        owner,
+        "PUT",
+        "/items/" + String(second.itemId) + "/position",
+        {
+          after: null,
+        },
+      ),
+    );
+    const { page } = await ok(
+      call<Projects.FramedItems>(
+        projectOf(p.id),
+        owner,
+        "GET",
+        "/items?first=1",
+      ),
+    );
+    expect(page.rows.map((r) => r.itemId)).toEqual([second.itemId]);
+    expect(page.total).toBe(2);
+    const { page: next } = await ok(
+      call<Projects.FramedItems>(
+        projectOf(p.id),
+        owner,
+        "GET",
+        "/items?first=1&after=" + String(page.after),
+      ),
+    );
+    expect(next.rows.map((r) => r.itemId)).toEqual([item.itemId]);
+    expect(next.after).toBeNull();
+
+    await ok(
+      call(projectOf(p.id), owner, "PATCH", "/items/" + String(item.itemId), {
+        archived: true,
+      }),
+    );
+    const { page: open } = await ok(
+      call<Projects.FramedItems>(projectOf(p.id), owner, "GET", "/items"),
+    );
+    expect(open.rows.map((r) => r.itemId)).toEqual([second.itemId]);
+
+    // Options replaced: a value naming one gone is cleared.
+    await ok(
+      call(
+        projectOf(p.id),
+        owner,
+        "PATCH",
+        "/fields/" + String(status?.fieldId),
+        {
+          options: [
+            { name: "Todo", color: "GREEN", id: status?.options[0]?.id },
+          ],
+        },
+      ),
+    );
+    const { item: after } = await ok(
+      call<Projects.FramedItem>(
+        projectOf(p.id),
+        owner,
+        "GET",
+        "/items/" + String(item.itemId),
+      ),
+    );
+    expect(after.values.some((v) => v.kind === "option")).toBe(false);
+  });
+
+  it("is deleted by an admin, and the directory forgets it", async () => {
+    const p = await makeProject(OWNER, "p4801", OWNER, "Gone");
+    await ok(call(projectOf(p.id), await sealOf(OWNER), "DELETE", "/"));
+    expect(
+      await projectByNumber(reads(env.directory), "p4801", p.number),
+    ).toBeUndefined();
+    expect(
+      (await call(projectOf(p.id), await sealOf(OWNER), "GET", "/")).status,
+    ).toBe(404);
+  });
+});

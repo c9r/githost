@@ -7,6 +7,7 @@
 // - `DELETE /export-restore/:id` → 204
 // - `POST /export-restore/:id/tables/:table` {columns, rows} → {staged}
 // - `POST /export-restore/:id/commit` → {rows}
+// - `POST /export-restore/:id/keys/:part` {rows} → {restored, skipped, dropped}: before the commit (export-keys.ts)
 // - `POST /export-restore/:id/key` {path} → {key}: where a whole object goes
 // - `POST /export-restore/:id/stored` {path, size} → 204: a whole object stored
 // - `POST /export-restore/:id/uploads` {path} → 201 {upload, partSize}
@@ -18,6 +19,7 @@ import type { R2UploadedPart } from "@cloudflare/workers-types";
 import type { Env } from "../cloudflare.ts";
 import type * as Repo from "../repo/repo.ts";
 import { EXPORT_ID } from "./export-http.ts";
+import * as ExportKeys from "./export-keys.ts";
 import * as RestoreOps from "./restore-ops.ts";
 
 const notFound = (): never => {
@@ -118,6 +120,16 @@ async function routeRestore(
     const { columns, rows } = pageOf(await body(request));
     return json(await RestoreOps.rows(access, id, arg, columns, rows));
   }
+  if (
+    what === "keys" &&
+    arg !== undefined &&
+    arg !== "" &&
+    isPathEnd(afterArg) &&
+    method === "POST"
+  )
+    return json(
+      await ExportKeys.restorePart(access, id, arg, await body(request)),
+    );
   if (what === "key" && isPathEnd(afterWhat) && method === "POST")
     return json(await RestoreOps.key(access, id, pathOf(await body(request))));
   if (what === "stored" && isPathEnd(afterWhat) && method === "POST") {
