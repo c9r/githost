@@ -2382,7 +2382,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/api.ts:904",
     check:
       "workflow_dispatch: actions:write; ref required; ≤25 inputs, ≤65535 bytes; workflow path `.github/workflows/*.yml`; ref must be a branch/tag not a sha.",
-    system: "apps/repo/src/ci/ci-control-ops.ts:217",
+    system: "apps/repo/src/ci/ci-control-ops.ts:221",
     anchor:
       "const found = SHA.test(ask.ref) ? undefined : refOf(sql, ask.ref);",
     status: "same",
@@ -2639,7 +2639,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/internal.ts:224",
     check:
       "Run registration: jobs 1..256, each {key,name,needs[]}, unique keys, permissions keys ⊂ JOB_PERMISSIONS with read/write, sha 40-hex, title cut 256.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:843",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:852",
     anchor: "const MAX_JOBS = 256;",
     status: "same",
     how: "[G-ci-52] Stricter; unknown permission keys silently dropped instead of 400.",
@@ -2676,7 +2676,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/internal.ts:169",
     check:
       "Runner's git door read-only: upload-pack only, repo in scope; workflows read at a 40-hex commit in scope (188-199)",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:814",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:823",
     anchor: "async function dispatchWorkflows(",
     status: "same",
     how: "[G-ci-55] Checkout path is the engine's grants (not this aspect).",
@@ -5690,7 +5690,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/auth/actions.ts:122",
     check:
       "settings:write = min role maintain, token permission administration:write.",
-    system: "apps/repo/src/repo/actions.ts:123",
+    system: "apps/repo/src/repo/actions.ts:132",
     anchor: '"settings:write": {',
     status: "same",
     how: "[G-rest-200] Table copied verbatim.",
