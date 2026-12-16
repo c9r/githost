@@ -4192,18 +4192,18 @@ pub(crate) mod upload_tests {
     }
 
     fn answer(mut req: tiny_http::Request, log: &Mutex<Vec<Call>>) {
-                let mut body = Vec::new();
-                req.as_reader().read_to_end(&mut body).unwrap();
-                let (method, path) = (req.method().to_string(), req.url().to_owned());
-                let answer = if path.ends_with("/uploads") {
-                    r#"{"uploadId":"u1"}"#.to_owned()
-                } else if method == "PUT" && path.contains("/uploads/") {
-                    format!(r#"{{"partNumber":{},"etag":"e"}}"#, path.rsplit('/').next().unwrap())
-                } else {
-                    "{}".to_owned()
-                };
-                log.lock().unwrap().push((method, path, body));
-                req.respond(tiny_http::Response::from_string(answer)).ok();
+        let mut body = Vec::new();
+        req.as_reader().read_to_end(&mut body).unwrap();
+        let (method, path) = (req.method().to_string(), req.url().to_owned());
+        let answer = if path.ends_with("/uploads") {
+            r#"{"uploadId":"u1"}"#.to_owned()
+        } else if method == "PUT" && path.contains("/uploads/") {
+            format!(r#"{{"partNumber":{},"etag":"e"}}"#, path.rsplit('/').next().unwrap())
+        } else {
+            "{}".to_owned()
+        };
+        log.lock().unwrap().push((method, path, body));
+        req.respond(tiny_http::Response::from_string(answer)).ok();
     }
 
     pub(crate) fn cfg(gateway: &str) -> Cfg {
