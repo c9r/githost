@@ -194,6 +194,17 @@ function parseEnqueue(body: Json): EnqueueBody {
   };
 }
 
+/**
+ * A repository's name as a kept entry carries it, `owner/name` (an agent's owner has a slash of its
+ * own): only a link on the session's record, so a shape check is enough.
+ */
+function isRepositoryName(v: string): boolean {
+  return (
+    /^[A-Za-z0-9][A-Za-z0-9._-]*(\/[A-Za-z0-9._-]+){1,2}$/.test(v) &&
+    !v.split("/").some((p) => p === "." || p === "..")
+  );
+}
+
 function keptOf(v: unknown): readonly KeptWork[] | undefined {
   if (v === undefined) return undefined;
   if (!Array.isArray(v) || v.length > MAX_KEPT)
@@ -215,8 +226,12 @@ function keptOf(v: unknown): readonly KeptWork[] | undefined {
       (!Array.isArray(notes) || notes.length > 20 || !notes.every(isStr))
     )
       return contract("kept.notes must be at most 20 strings");
+    const repository = optStr(k, "repository", MAX_REPO);
     return {
       repo: k.repo,
+      ...(repository !== undefined && isRepositoryName(repository)
+        ? { repository }
+        : {}),
       ref: optStr(k, "ref", MAX_REPO),
       sha: optStr(k, "sha", MAX_SHA),
       result,

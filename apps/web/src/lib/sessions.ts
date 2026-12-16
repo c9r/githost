@@ -58,6 +58,55 @@ export interface AgentSession {
   resumes: string | null;
   resumed: boolean | null;
   freshWhy: string | null;
+  /** What its runner kept of its work when it ended, repository by repository; null before an end. */
+  kept: Kept[] | null;
+}
+
+/** One repository's work at a session's end, as its runner kept it (or couldn't). */
+export interface Kept {
+  /** The repository's folder, relative to the agent's. */
+  folder: string;
+  /** The repository on githost, owner/name, where the runner said. */
+  repository: string | null;
+  /** The ended branch it was pushed to, and its commit; null when nothing was pushed. */
+  ref: string | null;
+  sha: string | null;
+  /** Not kept: nothing to keep, skipped or failed; null when kept. */
+  result: "nothing" | "skipped" | "failed" | null;
+  notes: string[];
+}
+
+/** A kept entry from the API (`kept` on a session), or null when it isn't one. */
+export function keptOf(v: unknown): Kept | null {
+  if (typeof v !== "object" || v === null) return null;
+  const o = v as Record<string, unknown>;
+  if (typeof o.repo !== "string") return null;
+  const result = o.result === "nothing" || o.result === "skipped" || o.result === "failed" ? o.result : null;
+  return {
+    folder: o.repo,
+    repository: str(o.repository),
+    ref: str(o.ref),
+    sha: str(o.sha),
+    result,
+    notes: Array.isArray(o.notes) ? o.notes.filter((n): n is string => typeof n === "string") : [],
+  };
+}
+
+/** A session's kept work from the API: null when it has none to say. */
+export function keptListOf(v: unknown): Kept[] | null {
+  if (!Array.isArray(v)) return null;
+  return v.flatMap((k) => {
+    const one = keptOf(k);
+    return one === null ? [] : [one];
+  });
+}
+
+/** What happened to one repository's work, in a few words, beside its branch when it has one. */
+export function keptWords(k: Kept): string {
+  if (k.result === "nothing") return "nothing to keep: all of it was pushed";
+  if (k.result === "skipped") return "not kept";
+  if (k.result === "failed") return "couldn't be kept";
+  return "kept on";
 }
 
 export interface Role {
@@ -276,6 +325,7 @@ export function sessionOf(s: Json): AgentSession {
     resumes: str(s.resumes),
     resumed: typeof s.resumed === "boolean" ? s.resumed : null,
     freshWhy: str(s.fresh_why),
+    kept: keptListOf(s.kept),
   };
 }
 

@@ -25,6 +25,7 @@ import * as Tenant from "@githost/repo/tenant";
 import { people } from "../repo/collab";
 import { repoNames } from "../reviews/read";
 import {
+  keptListOf,
   shownState,
   type AgentSession,
   type Budget as WebBudget,
@@ -196,6 +197,7 @@ export function sessionFrom(
     resumes: d.resumes,
     resumed: d.resumed,
     freshWhy: d.freshWhy,
+    kept: keptListOf(d.kept),
   };
 }
 
