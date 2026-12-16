@@ -505,7 +505,12 @@ async function reclaim(context: Repo.Context): Promise<void> {
       );
     const job: Job =
       pick === undefined
-        ? { kind: "scan", rootsKey, ...split, ...(reach === null ? {} : { reach: reach.key }) }
+        ? {
+            kind: "scan",
+            rootsKey,
+            ...split,
+            ...(reach === null ? {} : { reach: reach.key }),
+          }
         : {
             kind: "rewrite",
             pack: pick,

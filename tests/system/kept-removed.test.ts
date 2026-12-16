@@ -322,7 +322,10 @@ void describe("a kept tip removed for good", () => {
           packs.every((p) => field(p, "marked") === false)
         )
           return s;
-        ok(Date.now() - asked < 180_000, "not split three minutes on: " + JSON.stringify(s));
+        ok(
+          Date.now() - asked < 180_000,
+          "not split three minutes on: " + JSON.stringify(s),
+        );
         await new Promise((r) => setTimeout(r, 1000));
       }
     };
@@ -336,7 +339,10 @@ void describe("a kept tip removed for good", () => {
     for (const sha of [secret, later])
       await rejects(git(first, "cat-file", "-e", sha), "in a fetch");
     // Kept, it's still served by its id, to be restored.
-    strictEqual((await call(ada, "GET", `${API}/commits/${later}`)).status, 200);
+    strictEqual(
+      (await call(ada, "GET", `${API}/commits/${later}`)).status,
+      200,
+    );
 
     // Restored to a branch: the hidden packs are marked, so the engine builds the clone, whole. (The
     // scan that re-splits it comes on reclaim's ten-minute cadence: the engine's split test and
@@ -433,6 +439,110 @@ void describe("a kept tip removed for good", () => {
     await git(clone, "update-ref", "-d", "refs/remotes/origin/landed");
     await git(clone, "fetch", "-q", "origin");
     await rejects(git(clone, "cat-file", "-e", turnedAway), "in a fetch");
+  });
+
+  void it("answers a read by id of what nothing here reaches as it answers one never pushed", async () => {
+    const work = join(tmp, "by-id");
+    await git(tmp, "clone", "-q", gitUrl(ada), work);
+    const commit = async (branch: string, file: string): Promise<string> => {
+      await git(work, "switch", "-q", "-c", branch, "origin/main");
+      writeFileSync(
+        join(work, file),
+        branch + " " + randomBytes(8).toString("hex") + "\n",
+      );
+      await git(work, "add", file);
+      await git(work, "commit", "-q", "-m", "Add " + file);
+      return git(work, "rev-parse", "HEAD");
+    };
+    const landed = await commit("by-id-landed", "landed.txt");
+    const away = await commit("by-id-away", "away.txt");
+    const never = await commit("by-id-never", "never.txt");
+    await rejects(
+      git(
+        work,
+        "push",
+        "-q",
+        "origin",
+        "by-id-landed",
+        "by-id-away:refs/archive/away",
+      ),
+      "a ref was refused",
+    );
+    const ids = async (sha: string, file: string) => ({
+      commit: sha,
+      tree: await git(work, "rev-parse", sha + "^{tree}"),
+      blob: await git(work, "rev-parse", `${sha}:${file}`),
+      file,
+    });
+    const [here, there, nowhere] = [
+      await ids(landed, "landed.txt"),
+      await ids(away, "away.txt"),
+      await ids(never, "never.txt"),
+    ];
+    /** Every read by id, of `o`'s commit, its tree and its file. */
+    const reads = (o: typeof here): readonly (readonly [string, string])[] => [
+      ["commit", `${API}/commits/${o.commit}`],
+      ["git commit", `${API}/git/commits/${o.commit}`],
+      ["tree", `${API}/git/trees/${o.tree}`],
+      ["commit's tree", `${API}/git/trees/${o.commit}`],
+      ["blob", `${API}/git/blobs/${o.blob}`],
+      ["file at it", `${API}/contents/${o.file}?ref=${o.commit}`],
+      ["history from it", `${API}/commits?sha=${o.commit}`],
+      ["commit page", `/${REPO}/commit/${o.commit}`],
+      ["file page", `/${REPO}/blob?ref=${o.commit}&path=${o.file}`],
+      ["raw file", `/${REPO}/raw?ref=${o.commit}&path=${o.file}`],
+    ];
+    /** What each read answers, its ids put back as the never-pushed one's. */
+    const answers = async (credential: string | null, o: typeof here) => {
+      const out: Record<string, string> = {};
+      for (const [name, path] of reads(o)) {
+        const res = await call(credential, "GET", path);
+        let text = await res.text();
+        ok(res.status < 500, `${name}: ${String(res.status)} ${text}`);
+        for (const k of ["commit", "tree", "blob", "file"] as const)
+          text = text.replaceAll(o[k], nowhere[k]);
+        // A page carries its own nonces: its status is what's compared.
+        out[name] = path.startsWith("/api/")
+          ? `${String(res.status)} ${text}`
+          : String(res.status);
+      }
+      return out;
+    };
+    for (const credential of [null, ada]) {
+      const control = await answers(credential, here);
+      deepStrictEqual(
+        Object.entries(control)
+          .filter(([, a]) => !a.startsWith("2"))
+          .map(([name]) => name),
+        [],
+        "what landed is read by id",
+      );
+      const refused = await answers(credential, there);
+      for (const [name, a] of Object.entries(refused))
+        ok(a.startsWith("404"), `${name}: ${a}`);
+      deepStrictEqual(refused, await answers(credential, nowhere));
+    }
+    ok(!(await fetches(null, there.commit)), "git fetch by its id");
+    ok(await fetches(null, here.commit), "what landed, by its id");
+    // A partial clone asks for each file by its id when it's read.
+    const partial = join(tmp, "by-id-partial");
+    await git(
+      tmp,
+      "clone",
+      "-q",
+      "--filter=blob:none",
+      "--no-checkout",
+      gitUrl(null),
+      partial,
+    );
+    strictEqual(
+      await git(partial, "cat-file", "-p", here.blob),
+      await git(work, "cat-file", "-p", here.blob),
+    );
+    await rejects(
+      git(partial, "cat-file", "-p", there.blob),
+      "a file nothing here reaches",
+    );
   });
 
   void it("removes every one at once when asked to", async () => {

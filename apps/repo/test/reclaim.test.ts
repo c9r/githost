@@ -421,7 +421,9 @@ describe("reclaim", () => {
       expect(list[3]).toMatchObject({ duplicates: 0, merged: [p1] });
       // The extra holds what roots that moved meanwhile reach, a kept tip's perhaps: no clone is
       // given it until a scan looks.
-      expect(list.filter((p) => p.stray !== undefined).map((p) => p.key)).toEqual([rewrite.extra]);
+      expect(
+        list.filter((p) => p.stray !== undefined).map((p) => p.key),
+      ).toEqual([rewrite.extra]);
       expect(garbage(c.sql)).toEqual([p1]);
       expect(PacksSql.selectForget(c.sql)).toEqual([p1]);
       expect(PacksSql.selectCacheEpoch(c.sql)).toBe(1);
@@ -1480,7 +1482,12 @@ describe("reclaimPick (the rewrite's trigger)", () => {
     // 1 MiB of it a ref's.
     const settled = l("h", 10 * MiB, 10 * MiB, 0, 0, 10 * MiB, true);
     expect(pick([l("a", GiB, 0.9 * GiB), settled])).toBe(undefined);
-    expect(pick([l("a", GiB, 0.9 * GiB), l("h", 10 * MiB, 10 * MiB, 0, 0, 9 * MiB, true)])).toBe("h");
+    expect(
+      pick([
+        l("a", GiB, 0.9 * GiB),
+        l("h", 10 * MiB, 10 * MiB, 0, 0, 9 * MiB, true),
+      ]),
+    ).toBe("h");
   });
 
   it("then a frozen pack with any duplicates, however few", () => {

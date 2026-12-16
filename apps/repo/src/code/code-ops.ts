@@ -927,8 +927,7 @@ async function diff(call: CodeCall, p: Params): Answer<"diff"> {
   }
   const head = resolve(call, needString(p, "head"));
   const baseName = optString(p, "base");
-  const base =
-    baseName === undefined ? undefined : resolve(call, baseName);
+  const base = baseName === undefined ? undefined : resolve(call, baseName);
   return await engine<CodeActions["diff"]["answer"]>(call, "diff", {
     head: head.oid,
     ...(base === undefined ? {} : { base: base.oid }),

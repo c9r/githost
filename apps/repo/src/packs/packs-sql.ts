@@ -1034,7 +1034,9 @@ function countJobRoots(sql: SqlStorage, visible = false): number {
   const [row] = sql
     .exec<{
       n: number;
-    }>(`SELECT COUNT(*) AS n FROM pack_job_roots${visible ? " WHERE visible = 1" : ""}`)
+    }>(
+      `SELECT COUNT(*) AS n FROM pack_job_roots${visible ? " WHERE visible = 1" : ""}`,
+    )
     .toArray();
   return row?.n ?? 0;
 }

@@ -853,7 +853,11 @@ describe("RepoService /code", () => {
           recursive: true,
           api: "https://h/api",
           // A tree by its id: checked. A ref's commit isn't.
-          readable: { reach: null, fresh: expect.any(Array), ids: ["d".repeat(40)] },
+          readable: {
+            reach: null,
+            fresh: expect.any(Array),
+            ids: ["d".repeat(40)],
+          },
         },
       ],
       [
@@ -1047,7 +1051,11 @@ describe("RepoService /code", () => {
           oid: "7".repeat(40),
           kind: "blob",
           encoding: "base64",
-          readable: { reach: null, fresh: expect.any(Array), ids: ["7".repeat(40)] },
+          readable: {
+            reach: null,
+            fresh: expect.any(Array),
+            ids: ["7".repeat(40)],
+          },
         },
       ],
     ]);

@@ -19,7 +19,6 @@ import * as ObjectsSql from "./objects-sql.ts";
  */
 const MAX_TIPS = 10_000;
 
-
 function tipsOf(context: Repo.Context): Repo.Oid[] {
   const { sql, entity } = context;
   const refs = RefsSql.selectTips(
