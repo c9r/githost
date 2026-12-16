@@ -264,7 +264,8 @@ an issue, `"issues.labeled"` that one.
       agent, and a fork's author can ask one to review their pull request, but neither makes the agent
       startable;
     - it wasn't the agent itself, or an agent above or below it in its own chain. Otherwise agents
-      could set each other working in a loop;
+      could set each other working in a loop. Two agents made by the same lead aren't each other's
+      chain: one can assign the other, and only the 10-an-hour limit and their budgets bound that;
     - githost knows who did it. An issue file's assignee, added by a commit githost didn't see pushed,
       starts nothing: assign the agent again.
   - Exactly one counts: githost starts it. None: nothing starts, and the run says why. More than
