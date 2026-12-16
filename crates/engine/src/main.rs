@@ -963,14 +963,16 @@ pub(crate) struct View {
     _using: Using,
     /// How long making it took: the fill, when the cache lacked a listed pack.
     took: std::time::Duration,
+    /// Of its packs, those the fill fetched (none: the cache held them all).
+    fetched: usize,
 }
 
 impl View {
     /// Every listed pack in the cache (`ensure_packs`), and the view of them.
     pub(crate) fn of(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<View> {
         let started = std::time::Instant::now();
-        let using = ensure_packs(cfg, repo, keys)?;
-        let mut view = View { dir: cfg.data.join("tmp").join(format!("view-{}", unique_id())), _using: using, took: std::time::Duration::ZERO };
+        let (using, filled) = ensure_packs_filled(cfg, repo, keys)?;
+        let mut view = View { dir: cfg.data.join("tmp").join(format!("view-{}", unique_id())), _using: using, took: std::time::Duration::ZERO, fetched: filled.fetched };
         let to = view.objects().join("pack");
         std::fs::create_dir_all(&to)?;
         let from = objects_dir(cfg, repo).join("pack");
@@ -1806,6 +1808,11 @@ pub(crate) fn listed_index(cfg: &Cfg, repo: &str, key: &str) -> Res<(String, gix
 /// the swap names it, and its pushed-away objects must not come back into the cache, which serves
 /// every pack on disk. Such a request may then miss an object the rewrite kept, and fails.
 fn ensure_packs(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Using> {
+    ensure_packs_filled(cfg, repo, keys).map(|(using, _)| using)
+}
+
+/// `ensure_packs`, and what its fill fetched.
+fn ensure_packs_filled(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<(Using, Filled)> {
     let (started, mut filled) = (std::time::Instant::now(), Filled::default());
     let using = ensure_packs_counted(cfg, repo, keys, &mut filled)?;
     // Logged whenever it costs something: a cold engine's fill was a silent minute before a push
@@ -1813,7 +1820,7 @@ fn ensure_packs(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Using> {
     if filled.fetched > 0 || filled.waited >= std::time::Duration::from_secs(1) {
         eprintln!("fill {repo}: {filled}, {:?} in all, {} live packs", started.elapsed(), keys.len());
     }
-    Ok(using)
+    Ok((using, filled))
 }
 
 /// Whether key `k`'s pack is in the cache: its marker, and the pack and index the marker names.
@@ -4129,39 +4136,192 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
     // (`x-githost-pack-stream`: their length; the gateway frames the rest in side-band). Writing it
     // to R2 first and answering only once it was all stored left git with no byte for as long as a
     // large clone took to build: minutes, and a client that looked hung. The response is written
-    // here, chunk by chunk, so the protocol lines leave at once (tiny_http's own chunking holds
-    // 8 KiB before it sends any) and memory holds one 64 KiB chunk.
-    let head_len = head.len();
-    let mut socket = writer(req);
-    let started = write!(
-        socket,
-        "HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-result\r\nx-githost-pack-stream: {head_len}\r\nx-githost-sideband: {max}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
-    );
-    let mut out = Tally(Chunked::buffered(socket), 0);
-    let headed = started
-        .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })
-        .and_then(|()| Ok(out.write_all(&head)?))
-        .and_then(|()| Ok(out.flush()?));
-    // Run even when the head didn't go: a flight this request leads has readers of its own.
-    let ran = start.run(&mut out, |w| write_pack(&db, &spec, shallow.as_ref(), w, &mut built));
-    let sent = headed.and(ran).and_then(|()| Ok(out.flush()?));
+    // here, chunk by chunk, and memory holds one 64 KiB chunk. Its head waits for the pack's first
+    // byte (the count, a second or two, or a flight's leader's), so that a side-band client is told,
+    // before the pack, where this request's time went (`Opening`).
+    let line = (max > 0).then(|| {
+        let alone = match &start {
+            flight::Start::Alone(_, flight::Alone::Unshared) => format!("alone ({})", unshared_because(&spec, judge.is_some(), !cfg.grants.is_empty())),
+            flight::Start::Alone(_, why) => format!("alone ({why})"),
+            flight::Start::Lead(..) => "led".to_owned(),
+            flight::Start::Follow(_) => "joined".to_owned(),
+        };
+        let took = view.took.as_secs_f64();
+        let cache = match view.fetched {
+            // Waited on another request's fill of the same packs (their fill locks).
+            0 if took >= 0.5 => format!("filled by another request, waited {took:.1} s"),
+            0 => "warm".to_owned(),
+            n => format!("filled {n} of its packs in {took:.1} s"),
+        };
+        format!("githost engine {}: cache {cache}; gate {:.1} s; flight {alone}", engine_label(), waited.as_secs_f64())
+    });
+    let opening = Opening::new(writer(req), head, max, line, waiting + waited);
+    let (ran, bytes) = std::thread::scope(|s| {
+        // Past OPEN_AFTER with no pack byte (a long count, a leader still in the gate), the answer
+        // opens anyway: nothing between git and here waits on a head that waits on the count.
+        s.spawn(|| opening.open_after(OPEN_AFTER));
+        let mut out = Tally(&opening, 0);
+        // Run even when the answer can't be written: a flight this request leads has readers of its own.
+        let ran = start.run(&mut out, |w| write_pack(&db, &spec, shallow.as_ref(), w, &mut built)).and_then(|()| Ok(out.flush()?));
+        opening.finish();
+        (ran, out.1)
+    });
+    let sent = ran.and_then(|()| Ok(opening.open(false)?));
     // One line a pack, sent or not, with where its time went: the view (the fill, on a cold
     // engine), the walk, the count and the write. A clone that stalls is otherwise silent until it
     // fails (githost.ai, 2026-12-16: githost/program's clones queued for minutes with no line at
     // all), and a slow one says which part was slow.
-    let (wants, common, bytes) = (spec.wants.len(), spec.common.len(), out.1);
+    let (wants, common) = (spec.wants.len(), spec.common.len());
     let phases = format!("view {:?}, gate {waited:?}, {how}, shallow {shallow_walked:?}, {built}, {bytes} bytes; {}", view.took, flight::line());
-    let Tally(out, _) = out;
     match sent {
         Ok(()) => {
             eprintln!("upload-pack {repo}: sent, {wants} wants, {common} common, in {:?}: {phases}", timer.elapsed());
-            Chunked::end(out, true);
+            opening.end(true);
         }
         Err(e) => {
             eprintln!("engine: upload-pack {repo}: {e} ({wants} wants, {common} common, after {:?}: {phases})", timer.elapsed());
-            Chunked::end(out, false);
+            opening.end(false);
         }
     }
+}
+
+/// Why a pack isn't one a flight shares (`shares_a_flight`), in the progress line's words.
+fn unshared_because(spec: &FetchSpec, restricted: bool, borrowed: bool) -> &'static str {
+    if restricted {
+        "a restricted reader"
+    } else if borrowed {
+        "a fork's borrowed packs"
+    } else if !spec.common.is_empty() {
+        "a fetch with haves"
+    } else if !spec.client_shallow.is_empty() || spec.deepen.is_some() {
+        "shallow"
+    } else if !spec.filter.is_none() {
+        "a filter"
+    } else {
+        "not shared"
+    }
+}
+
+/// How long an answer waits for its pack's first byte before it opens without it (`Opening`).
+const OPEN_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// An upload-pack's answer, opened at the pack's first byte, or at OPEN_AFTER without one: the
+/// status and headers, the protocol lines (`head`), and with side-band (`max` > 0) one progress
+/// line (band 2, which git prints as "remote: ...") saying where this request's time went: the
+/// fill, the gate, the flight, and the build to the first byte. Only this request's own: anyone
+/// cloning a public repository reads it.
+struct Opening {
+    state: Mutex<OpeningState>,
+    /// Told when the pack is done (`finish`), so `open_after` stops waiting.
+    done: std::sync::Condvar,
+}
+
+struct OpeningState {
+    socket: Option<Box<dyn Write + Send>>,
+    out: Option<std::io::BufWriter<Chunked<Box<dyn Write + Send>>>>,
+    head: Vec<u8>,
+    max: usize,
+    line: Option<String>,
+    /// When the gate let the build (or the flight) go.
+    admitted: std::time::Instant,
+    finished: bool,
+}
+
+impl OpeningState {
+    /// Write the status, headers and head, once; `early`: before the pack's first byte.
+    fn open(&mut self, early: bool) -> std::io::Result<()> {
+        let Some(mut socket) = self.socket.take() else { return Ok(()) };
+        let mut head = std::mem::take(&mut self.head);
+        if let Some(line) = self.line.take() {
+            let after = self.admitted.elapsed().as_secs_f64();
+            let first = if early { format!("no pack byte yet {after:.1} s after it") } else { format!("first pack byte {after:.1} s after it") };
+            let mut band = vec![2u8];
+            band.extend_from_slice(format!("{line}; {first}\n").as_bytes());
+            githost_wire::push_pkt(&mut head, &band);
+        }
+        let max = self.max;
+        write!(
+            socket,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-result\r\nx-githost-pack-stream: {}\r\nx-githost-sideband: {max}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
+            head.len()
+        )?;
+        let mut out = Chunked::buffered(socket);
+        let wrote = out.write_all(&head).and_then(|()| out.flush());
+        self.out = Some(out);
+        wrote
+    }
+}
+
+impl Opening {
+    fn new(socket: Box<dyn Write + Send>, head: Vec<u8>, max: usize, line: Option<String>, admitted: std::time::Instant) -> Opening {
+        let state = OpeningState { socket: Some(socket), out: None, head, max, line, admitted, finished: false };
+        Opening { state: Mutex::new(state), done: std::sync::Condvar::new() }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, OpeningState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Open it, if it isn't yet.
+    fn open(&self, early: bool) -> std::io::Result<()> {
+        self.lock().open(early)
+    }
+
+    /// Wait until the pack is done or `after` has passed; then, if no pack byte has opened it, open.
+    fn open_after(&self, after: std::time::Duration) {
+        let t = std::time::Instant::now();
+        let mut s = self.lock();
+        while !s.finished && t.elapsed() < after {
+            s = self.done.wait_timeout(s, after.saturating_sub(t.elapsed())).unwrap_or_else(|e| e.into_inner()).0;
+        }
+        if !s.finished {
+            // A failed write is the pack's to find: its next write fails the same way.
+            s.open(true).ok();
+        }
+    }
+
+    /// The pack is done, sent or not: `open_after` stops waiting.
+    fn finish(&self) {
+        self.lock().finished = true;
+        self.done.notify_all();
+    }
+
+    /// End the body (`Chunked::end`), opened first if nothing was written.
+    fn end(&self, whole: bool) {
+        let mut s = self.lock();
+        let opened = s.open(false).is_ok();
+        if let Some(out) = s.out.take() {
+            Chunked::end(out, whole && opened);
+        }
+    }
+}
+
+impl Write for &Opening {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        let mut s = self.lock();
+        s.open(false)?;
+        s.out.as_mut().map_or(Ok(0), |o| o.write(b))
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self.lock().out.as_mut() {
+            Some(o) => o.flush(),
+            None => Ok(()),
+        }
+    }
+}
+
+/// A short label of this engine, the same for its life and across its restarts on one host: which
+/// reader served a request, said without naming it (a hash of the host name, 4 hex digits).
+fn engine_label() -> &'static str {
+    static LABEL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    LABEL.get_or_init(|| {
+        use std::hash::{Hash, Hasher};
+        let host = std::env::var("HOSTNAME").ok().or_else(|| std::fs::read_to_string("/etc/hostname").ok()).unwrap_or_default();
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        host.trim().hash(&mut h);
+        format!("{:04x}", h.finish() & 0xffff)
+    })
 }
 
 /// Whether a fetch's pack is the same for every request of its wants (flight.rs): a whole clone,
@@ -4456,7 +4616,8 @@ mod drop_merged_tests {
         let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(20))).build().into();
         let started = std::time::Instant::now();
         let mut res = agent.post(url).send(body.as_bytes()).unwrap();
-        let read = res.body_mut().read_to_string().map_err(|e| e.to_string());
+        // Lossy: a pack's bytes aren't text, and the tests read only the lines around them.
+        let read = res.body_mut().read_to_vec().map(|b| String::from_utf8_lossy(&b).into_owned()).map_err(|e| e.to_string());
         assert!(started.elapsed() < std::time::Duration::from_secs(10), "the answer never ended");
         over.send(()).unwrap();
         serving.join().unwrap();
@@ -4476,6 +4637,91 @@ mod drop_merged_tests {
         let (status, read) = asked(&body, move |req| upload_pack(&cfg, &View::of(&cfg, "r", &[]).unwrap(), "r", asks.as_bytes(), false, "", None, None, false, req));
         assert_eq!((status, read), (200, Ok(pkt(&format!("ERR upload-pack: not our ref {want}\n")))));
         std::fs::remove_dir_all(data).ok();
+    }
+
+    /// A side-band client is told, before the pack, where its request's time went: the cache, the
+    /// gate, the flight, and the build to the first byte; a client without side-band gets the pack
+    /// as before.
+    #[test]
+    fn a_pack_opens_with_a_progress_line_saying_where_its_time_went() {
+        let data = std::env::temp_dir().join(format!("opening-{}", std::process::id()));
+        std::fs::remove_dir_all(&data).ok();
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default(), wait: crate::flight::WAIT_CAP };
+        let src = data.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        ref_delta_tests::git(&src, &["init", "-q"], "");
+        std::fs::write(src.join("a.txt"), "a\n").unwrap();
+        ref_delta_tests::git(&src, &["add", "."], "");
+        ref_delta_tests::git(&src, &["-c", "user.name=t", "-c", "user.email=t@t.invalid", "commit", "-qm", "a"], "");
+        ref_delta_tests::git(&src, &["repack", "-adq"], "");
+        let tip = ref_delta_tests::git(&src, &["rev-parse", "HEAD"], "");
+        let packs = src.join(".git/objects/pack");
+        let name = std::fs::read_dir(&packs).unwrap().flatten().find_map(|e| e.file_name().to_str()?.strip_prefix("pack-")?.strip_suffix(".pack").map(str::to_owned)).unwrap();
+        let cache = objects_dir(&cfg, "r").join("pack");
+        std::fs::create_dir_all(&cache).unwrap();
+        for e in ["pack", "idx"] {
+            std::fs::copy(packs.join(format!("pack-{name}.{e}")), cache.join(format!("pack-{name}.{e}"))).unwrap();
+        }
+        let m = marker(&cfg, "r", "r/a.pack");
+        std::fs::create_dir_all(m.parent().unwrap()).unwrap();
+        std::fs::write(m, &name).unwrap();
+        let pkt = |s: &str| format!("{:04x}{s}", s.len() + 4);
+        for caps in [" side-band-64k ofs-delta", " ofs-delta"] {
+            let body = pkt(&format!("want {tip}{caps}\n")) + "0000" + &pkt("done\n");
+            let (status, read) = asked(&body.clone(), {
+                let cfg = cfg.clone();
+                move |req| upload_pack(&cfg, &View::of(&cfg, "r", &["r/a.pack".into()]).unwrap(), "r", body.as_bytes(), false, "", None, None, false, req)
+            });
+            let read = read.unwrap();
+            assert_eq!(status, 200);
+            assert!(read.starts_with("0008NAK\n"), "{read:?}");
+            let pack = read.find("PACK").expect("a pack");
+            match read.find("\u{2}githost engine ") {
+                Some(at) => {
+                    assert!(caps.contains("side-band") && at < pack, "{read:?}");
+                    let line = &read[at..pack];
+                    assert!(line.contains("cache warm; gate ") && line.contains("; flight ") && line.contains("first pack byte "), "{line:?}");
+                }
+                None => assert!(!caps.contains("side-band"), "no line: {read:?}"),
+            }
+        }
+        std::fs::remove_dir_all(data).ok();
+    }
+
+    /// An answer whose pack has no byte by its deadline opens without it, its line saying so, and
+    /// the pack follows; one whose pack comes first opens at that byte, once.
+    #[test]
+    fn an_answer_opens_by_its_deadline_whatever_the_count_takes() {
+        #[derive(Clone, Default)]
+        struct Shared(Arc<Mutex<Vec<u8>>>);
+        impl Write for Shared {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        for late in [true, false] {
+            let wire = Shared::default();
+            let opening = Opening::new(Box::new(wire.clone()), b"0008NAK\n".to_vec(), 65515, Some("githost engine t: cache warm".into()), std::time::Instant::now());
+            std::thread::scope(|s| {
+                s.spawn(|| opening.open_after(std::time::Duration::from_millis(if late { 50 } else { 5000 })));
+                if late {
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                    let text = String::from_utf8_lossy(&wire.0.lock().unwrap()).into_owned();
+                    assert!(text.contains("no pack byte yet") && text.contains("0008NAK"), "opened by its deadline: {text:?}");
+                }
+                (&opening).write_all(b"PACK").unwrap();
+                opening.finish();
+            });
+            opening.end(true);
+            let text = String::from_utf8_lossy(&wire.0.lock().unwrap()).into_owned();
+            assert_eq!(text.matches("HTTP/1.1 200").count(), 1, "{text:?}");
+            assert_eq!(text.contains("no pack byte yet"), late, "{text:?}");
+            assert!(text.find("githost engine t").unwrap() < text.find("PACK").unwrap() && text.ends_with("0\r\n\r\n"), "{text:?}");
+        }
     }
 
     /// A pack that fails while it streams breaks the body, so its reader knows at once; one written

@@ -629,7 +629,7 @@ const GIT: readonly Row[] = [
     main: "crates/engine/src/main.rs:1646",
     check:
       "Pack object count against the engine class (objects in the repo plus the pack header's count over max_objects)",
-    system: "crates/engine/src/main.rs:2469",
+    system: "crates/engine/src/main.rs:2388",
     anchor: "if needs > max {",
     status: "same",
     how: "[G-git-53] ",
@@ -641,7 +641,7 @@ const GIT: readonly Row[] = [
     main: "crates/engine/src/main.rs:1756",
     check:
       "Every referenced object and tip must be in the pushed pack or a listed one (connectivity)",
-    system: "crates/engine/src/main.rs:2617",
+    system: "crates/engine/src/main.rs:2536",
     anchor: 'return Err(format!("missing object {id}").into());',
     status: "same",
     how: "[G-git-54] ",
@@ -1002,7 +1002,7 @@ const IMPORTS: readonly Row[] = [
     main: "crates/engine/src/main.rs:2555",
     check:
       "A bundle may name at most 5,000 refs: the engine checks and so does the gateway.",
-    system: "crates/engine/src/main.rs:3798",
+    system: "crates/engine/src/main.rs:3694",
     anchor: "if refs.len() == MAX_REF_UPDATES {",
     status: "same",
     how: "[G-import-19] I1 fixed.",
@@ -1014,7 +1014,7 @@ const IMPORTS: readonly Row[] = [
     kind: "size",
     main: "crates/engine/src/main.rs:2496",
     check: "Each bundle header line is at most 8 KiB.",
-    system: "crates/engine/src/main.rs:3694",
+    system: "crates/engine/src/main.rs:3590",
     anchor: "const MAX_BUNDLE_LINE: u64 = 8 << 10;",
     status: "same",
     how: "[G-import-20] I7 fixed.",
@@ -1026,7 +1026,7 @@ const IMPORTS: readonly Row[] = [
     kind: "authorization",
     main: "crates/engine/src/main.rs:2523",
     check: "The engine reads only an object under its own repo's prefix.",
-    system: "crates/engine/src/main.rs:3757",
+    system: "crates/engine/src/main.rs:3653",
     anchor:
       "if !r.object.strip_prefix(repo).is_some_and(|o| o.starts_with('/')) {",
     status: "same",
@@ -4803,7 +4803,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:349",
     check:
       'PUT contents: content is required (422); sha is required when the file exists (422 "sha wasn\'t supplied"); a mismatched sha gives 409.',
-    system: "packages/rest/src/contents.ts:267",
+    system: "packages/rest/src/contents.ts:284",
     anchor: "throw base === null",
     status: "same",
     how: "POST /api/v3/repos/:o/:r/files and PUT and DELETE contents/*path are served by api (apps/api/src/rest/contents-ops.ts, @githost/rest/contents) and committed by the Repo object's POST /commits on the caller's seal. PUT: message and content required (422). The edit is based on sha (null: no file), so the Repo refuses a file that's there when sha is left out, answered 422 \"sha\" wasn't supplied, and another file than sha, answered 409 <path> does not match <sha>.",
@@ -4815,7 +4815,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:390",
     check:
       "DELETE contents: sha is required (422); the branch must have a tip (404); a missing file gives 404.",
-    system: "packages/rest/src/contents.ts:312",
+    system: "packages/rest/src/contents.ts:339",
     anchor: 'if (base === undefined || base === null) throw unsupplied("sha");',
     status: "same",
     how: "POST /api/v3/repos/:o/:r/files and PUT and DELETE contents/*path are served by api (apps/api/src/rest/contents-ops.ts, @githost/rest/contents) and committed by the Repo object's POST /commits on the caller's seal. DELETE: sha is required (422). A branch with no tip is the Repo's 404; a file that isn't there is the Repo's 409 gone (none of the files there), answered 404; another file than sha is 409.",

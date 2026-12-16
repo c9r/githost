@@ -540,10 +540,32 @@ pub(crate) fn key(repo: &str, packs: &[String], wants: &[gix::ObjectId], tags: &
     format!("{repo}\n{}\n{}\n{}", packs.join(","), wants.join(","), tags.join(","))
 }
 
+/// Why a pack was built alone, not shared in a flight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Alone {
+    /// Not a pack anyone else's request would be (main.rs `shares_a_flight`): a fetch with haves,
+    /// shallow, filtered, or a restricted reader's.
+    Unshared,
+    /// The disk can't hold its file beside the live packs and the flights still being written.
+    Disk,
+    /// Its file couldn't be made.
+    File,
+}
+
+impl std::fmt::Display for Alone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Alone::Unshared => "unshared",
+            Alone::Disk => "disk",
+            Alone::File => "file",
+        })
+    }
+}
+
 /// How a pack request goes, once [`begin`] has admitted it: before any byte of its answer.
 pub(crate) enum Start {
-    /// Built for this request alone, into its response.
-    Alone(Permit),
+    /// Built for this request alone, into its response, and why.
+    Alone(Permit, Alone),
     /// Building it for every reader of the flight: this request's thread builds, and streams it.
     Lead(Arc<Flight>, Permit),
     /// Streaming a flight another request leads.
@@ -555,7 +577,7 @@ impl Start {
     pub(crate) fn hash(&self) -> &str {
         match self {
             Start::Lead(f, _) | Start::Follow(f) => &f.hash,
-            Start::Alone(_) => "",
+            Start::Alone(..) => "",
         }
     }
 }
@@ -563,7 +585,7 @@ impl Start {
 impl std::fmt::Debug for Start {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Start::Alone(p) => write!(f, "built alone, {p:?}"),
+            Start::Alone(p, why) => write!(f, "built alone ({why}), {p:?}"),
             Start::Lead(_, p) => write!(f, "led a flight, {p:?}"),
             Start::Follow(_) => write!(f, "joined a flight"),
         }
@@ -573,10 +595,11 @@ impl std::fmt::Debug for Start {
 /// Admit a pack request: join the flight already building its pack, or lead a new one, or build
 /// alone; each waiting at most its plan's cap for the gate.
 pub(crate) fn begin(plan: Plan) -> Result<Start, Busy> {
-    let alone = plan.r2 && plan.key.is_none();
+    let built_alone = |why: Alone| builds().admit(plan.weight, plan.cap).map(|p| Start::Alone(p, why));
+    let own = plan.r2 && plan.key.is_none();
     let key = match (plan.key, plan.r2) {
         (Some(k), false) => k,
-        (None, false) => return builds().admit(plan.weight, plan.cap).map(Start::Alone),
+        (None, false) => return built_alone(Alone::Unshared),
         // R2 flights are apart from local ones: a local reader tails the file, which an R2 flight
         // drops once its parts are stored.
         (Some(k), true) => format!("{k}\nr2"),
@@ -613,7 +636,7 @@ pub(crate) fn begin(plan: Plan) -> Result<Start, Busy> {
         if plan.r2 {
             return Err(Busy("disk", Duration::ZERO));
         }
-        return builds().admit(plan.weight, plan.cap).map(Start::Alone);
+        return built_alone(Alone::Disk);
     }
     // At most one finished flight a repository: an older one nobody reads goes.
     let repo = key.split('\n').next().unwrap_or("").to_owned();
@@ -624,10 +647,10 @@ pub(crate) fn begin(plan: Plan) -> Result<Start, Busy> {
         if plan.r2 {
             return Err(Busy("disk", Duration::ZERO));
         }
-        return builds().admit(plan.weight, plan.cap).map(Start::Alone);
+        return built_alone(Alone::File);
     }
     let hash = sha256_hex(&key);
-    let flight = Arc::new(Flight { repo, hash, r2: plan.r2, alone, path, bytes: plan.bytes, counted: Arc::default(), state: Mutex::new(FlightState { readers: 1, ..FlightState::default() }), grew: Condvar::new() });
+    let flight = Arc::new(Flight { repo, hash, r2: plan.r2, alone: own, path, bytes: plan.bytes, counted: Arc::default(), state: Mutex::new(FlightState { readers: 1, ..FlightState::default() }), grew: Condvar::new() });
     map.insert(key.clone(), flight.clone());
     drop(map);
     f.led.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -732,7 +755,7 @@ impl Start {
     /// never stops the build the flight's other readers are reading.
     pub(crate) fn run(self, out: &mut (dyn Write + Send), build: impl FnOnce(&mut dyn Write) -> Res<()>) -> Res<()> {
         match self {
-            Start::Alone(_permit) => build(out),
+            Start::Alone(_permit, _) => build(out),
             Start::Follow(flight) => tail(&flight, out),
             Start::Lead(flight, permit) => std::thread::scope(|s| {
                 // A build that panics still ends the flight, before the scope waits for its reader.
@@ -833,7 +856,7 @@ impl Start {
                 }
                 Ok(())
             }
-            Start::Alone(_) => Err("an R2 flight is never built alone".into()),
+            Start::Alone(..) => Err("an R2 flight is never built alone".into()),
             Start::Lead(flight, permit) => std::thread::scope(|s| {
                 let _ending = Ending(&flight);
                 let writer = s.spawn(|| store_parts(&flight, parts, size));

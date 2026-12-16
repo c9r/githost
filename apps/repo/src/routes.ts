@@ -108,7 +108,10 @@ const SERVICE_ROUTES: readonly Route[] = [
  * message type (test/alarms.test.ts), or that message would never run.
  */
 const ALARM_BUDGETS = {
-  /** Its costliest message is a hook's comment on an issue file (pushhooks/comment-file, 35); the rest wait for the next alarm. */
+  /**
+   * pushhooks/comment-file (25): whoever landed the hook (1) and a commit's calls
+   * (pushhooks-effects.ts). Then record/close and merge/auto; the rest wait for the next alarm.
+   */
   RepoDomain: 35,
   /** Its views' deliveries (1 each). */
   TenantDomain: 4,
