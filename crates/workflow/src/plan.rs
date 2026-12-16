@@ -16,6 +16,11 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 pub const MAX_JOBS: usize = 256;
 /// Read though no workflow names them: each turns debug logging on.
 const DEBUG_SECRETS: [&str; 2] = ["ACTIONS_STEP_DEBUG", "ACTIONS_RUNNER_DEBUG"];
+/// What stands for a new run's id and number until Repo, making the run, has them: it puts them in place
+/// of these wherever the run's answer holds them (its group, names, matrices, `github`). Private-use
+/// characters, which no real value has and `toJSON` leaves as they are.
+pub const RUN_ID: &str = "\u{e000}run_id\u{e000}";
+pub const RUN_NUMBER: &str = "\u{e000}run_number\u{e000}";
 const ZERO: &str = "0000000000000000000000000000000000000000";
 
 #[derive(Debug, Clone, Deserialize)]
@@ -61,6 +66,10 @@ pub struct Event {
     /// GitHub's webhook body, for an event Repo judged itself: laid over `github.event`.
     pub payload: Option<Map<String, Value>>,
     pub vars: BTreeMap<String, String>,
+    /// Which attempt this is: none is the first.
+    pub run_attempt: Option<u64>,
+    /// Where people reach githost.
+    pub server_url: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -89,7 +98,8 @@ pub struct StartOut {
     /// A `paths:` filter needs the changed files: ask again with them. Nothing else is answered.
     pub needs_changed: bool,
     pub runs: Vec<Run>,
-    /// The workflows that don't start, by name, so one that only runs by hand can be listed.
+    /// The workflows that don't start, by name, so one that only runs by hand can be listed. None
+    /// where `only` chose.
     pub others: Vec<Other>,
 }
 
@@ -796,6 +806,7 @@ fn github_context(e: &Event, wf: &Workflow, commit: &Value, inputs: &Value) -> V
         Some(p) if e.event == "pull_request" => (p.head_ref.as_str(), p.base_ref.as_str()),
         _ => ("", ""),
     };
+    let url = |path: &str| if e.server_url.is_empty() { String::new() } else { format!("{}{path}", e.server_url) };
     json!({
         "event_name": e.event,
         "event": event,
@@ -812,12 +823,13 @@ fn github_context(e: &Event, wf: &Workflow, commit: &Value, inputs: &Value) -> V
         "triggering_actor": e.actor,
         "workflow": wf.display_name(),
         "workflow_ref": format!("{}/{}@{}", e.repo, wf.path, e.git_ref),
-        "server_url": "",
-        "api_url": "",
+        "server_url": e.server_url,
+        "api_url": url("/api/v3"),
+        "graphql_url": url("/api/graphql"),
         "token": "",
         "retention_days": "90",
-        "run_id": "",
-        "run_number": "",
-        "run_attempt": "",
+        "run_id": RUN_ID,
+        "run_number": RUN_NUMBER,
+        "run_attempt": e.run_attempt.unwrap_or(1).to_string(),
     })
 }
