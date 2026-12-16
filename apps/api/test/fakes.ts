@@ -428,6 +428,9 @@ function isIssuers(v: unknown): v is IssuerName[] {
   );
 }
 
+/** A body's string field, or "" for anything else. */
+const textOf = (v: unknown): string => (typeof v === "string" ? v : "");
+
 const field = (body: unknown, name: string): unknown =>
   typeof body === "object" && body !== null
     ? Reflect.get(body, name)
@@ -1099,8 +1102,8 @@ function fakeAccount(s: Sent): Answer {
         login: "mona",
         type: "User",
         ownerId: null,
-        name: String(field(s.body, "name") ?? ""),
-        bio: String(field(s.body, "bio") ?? ""),
+        name: textOf(field(s.body, "name")),
+        bio: textOf(field(s.body, "bio")),
         siteAdmin: field(s.body, "siteAdmin") === true,
         createdAt: 0,
         revokedAt: null,
