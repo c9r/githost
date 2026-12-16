@@ -118,6 +118,9 @@ curl -X DELETE -H "Authorization: Bearer $TOKEN" \
 On the web, it's **Remove…** beside the tip in the repository's ref log. A forced push or a deletion
 prints that page's address, and until when the old commits are kept.
 
+**First force the secret off every branch and tag that has it.** Each one keeps its own commits, and its
+own kept tip.
+
 - **The tip leaves the list at once,** and nobody can restore it. With `?all=1` they all go a
   moment later.
 - **Its commits are served until storage is rewritten without them.** That starts at once and
@@ -127,6 +130,12 @@ prints that page's address, and until when the old commits are kept.
 - **A commit stays if something else still reaches it:** another branch or tag, another kept tip
   (each force push keeps its own), or a pull request. The name of each kept tip is in the list
   above, so check it for others.
+- **A pull request keeps its commits for good:** its head, its base and its merge, closed and merged
+  ones too. Forcing an open one's branch moves its head. There's no way yet to make a closed or merged
+  one let go, so a secret in its history stays fetchable by SHA and can be in new clones.
+- **Some pages still show the old SHA:** a pull request's earlier revisions, and the CI runs of the
+  commit. It opens nothing once the commit is gone. The ref log and Activity leave it out for anyone
+  who can't write.
 - **A secret that was public is known.** Change it as well. Removing the commits doesn't reach
   anyone's clone or fork.
 

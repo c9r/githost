@@ -41,7 +41,8 @@ function seqOf(cursor: string): number {
  * A push event without the ids its repository took back, for a reader who can't write there (`null`
  * in their place): of one at or before the ref's last deletion or forced update, what it moved from,
  * and unless it's that update itself, what it moved to. The feed can't ask whether a branch reaches
- * them still, so it says less than the ref log might. At most two seeks.
+ * them still, so it says less than the ref log might. It goes by the reader's role, where the ref log
+ * goes by can(): a writer's read-only token reads the ids here. At most two seeks.
  */
 function withoutTakenBack(
   sql: SqlStorage,
