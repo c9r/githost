@@ -90,7 +90,8 @@ a new branch instead. A `ref` that already exists, other than the tip's own, is 
 A restore is a ref update like a push:
 
 - **Who may.** Anyone who may push that ref now: write access, a token whose permissions and refs
-  include it, and the branch's protection rule. A reader gets 403.
+  include it, and the branch's protection rule. A reader gets 403. A writer limited to some paths may
+  restore only to a new ref.
 - **What it replaces is kept too.** If the branch has moved on since, its current tip becomes a
   kept tip in turn. A restore can always be undone the same way.
 - **Protected branches.** Restoring over the tip of a branch whose rule refuses force pushes is a

@@ -2311,6 +2311,7 @@ describe("pulls: applying suggestions", () => {
     expect(out.applied.sha).not.toBe("b".repeat(40));
     expect(out.refsAfter).toBe(out.refsBefore);
   });
+
 });
 
 describe("record: noting a landed commit (plat-record's review of /32)", () => {

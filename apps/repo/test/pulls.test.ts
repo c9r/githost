@@ -1926,7 +1926,8 @@ describe("pulls: reach on reviews and line comments", () => {
       const excerpts = (type: string) =>
         sql
           .exec<{ payload: string }>(
-            "SELECT payload FROM repo_events WHERE type = ? ORDER BY seq",
+            "SELECT json_extract(event, '$.payload') AS payload FROM replication_out " +
+              "WHERE json_extract(event, '$.kind') = ? ORDER BY seq",
             type,
           )
           .toArray()

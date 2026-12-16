@@ -21,6 +21,11 @@ pub type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 /// fetched once, when the first job checks out at depth 1.
 pub struct Snapshot {
     pub meta: Store,
+    pub objects: std::sync::Arc<Objects>,
+}
+
+/// Where jobs check out from: a repository, and the credential that reads it.
+pub struct Objects {
     full: std::sync::Mutex<Option<std::sync::Arc<Store>>>,
     base: String,
     secret: String,
@@ -29,7 +34,18 @@ pub struct Snapshot {
 
 impl Snapshot {
     pub fn new(meta: Store, base: String, secret: String, dir: PathBuf) -> Snapshot {
-        Snapshot { meta, full: std::sync::Mutex::new(None), base, secret, dir }
+        Snapshot { meta, objects: std::sync::Arc::new(Objects::new(base, secret, dir)) }
+    }
+}
+
+impl Objects {
+    pub fn new(base: String, secret: String, dir: PathBuf) -> Objects {
+        Objects { full: std::sync::Mutex::new(None), base, secret, dir }
+    }
+
+    /// The commit with `depth` of its history (0: all of it), for one job, into `dir`.
+    pub fn at_depth(&self, sha: &ObjectId, depth: u32, dir: &Path) -> Res<Store> {
+        fetch(&self.base, &self.secret, &[*sha], depth, dir)
     }
 
     /// The commit's whole tree, one deep: fetched by the first job that asks, shared after.
