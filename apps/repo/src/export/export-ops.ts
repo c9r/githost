@@ -2,12 +2,16 @@
 // Every route is the repository's admins' (members:admin, B-1) on api's S(api, export). Each call
 // is one SQL transaction and at most one directory read: the owner's login at the start, or a
 // page of `people`'s logins.
-import type { SqlStorage } from "@cloudflare/workers-types";
+import type { DurableObjectStorage } from "@cloudflare/workers-types";
 import { requireService } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
-import { appliedMigrations } from "@githost/lib/migrate";
+import {
+  appliedMigrations,
+  applyAspectMigrations,
+  type Migration,
+} from "@githost/lib/migrate";
 import { opened } from "../git/git.ts";
 import * as CollectOps from "../packs/collect-ops.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
@@ -182,13 +186,27 @@ function expire(context: Repo.Context, id: string): void {
 }
 
 /**
- * After the Domain's migrations, at each wake: a snapshot taken under other migrations is dropped
- * (ExportSql.dropOutdated), so an upgrade never leaves its triggers failing the repository's writes.
+ * The Domain's migrations, with no export snapshot in their way: one is dropped before them if any
+ * is still to apply (ExportSql.dropBeforeMigrating), and after them if it was taken under others
+ * (ExportSql.dropOutdated: a deploy whose migrations ran under code without this). An upgrade
+ * never leaves a snapshot's triggers failing the repository's writes or its migrations.
  */
-function dropOutdated(sql: SqlStorage): void {
-  if (!ExportSql.dropOutdated(sql)) return;
-  CollectOps.rearm(sql, Date.now());
-  console.warn("export: a snapshot taken before an upgrade was dropped");
+function migrate(
+  storage: DurableObjectStorage,
+  list: readonly Migration[],
+): void {
+  const before = storage.transactionSync(() =>
+    ExportSql.dropBeforeMigrating(storage.sql, list),
+  );
+  applyAspectMigrations(storage, list);
+  const after = storage.transactionSync(() =>
+    ExportSql.dropOutdated(storage.sql),
+  );
+  if (!before && !after) return;
+  storage.transactionSync(() => {
+    CollectOps.rearm(storage.sql, Date.now());
+  });
+  console.warn("export: a snapshot an upgrade outlived was dropped");
 }
 
-export { admin, drop, dropOutdated, expire, manifest, page, start };
+export { admin, drop, expire, manifest, migrate, page, start };

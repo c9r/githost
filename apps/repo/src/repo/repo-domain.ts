@@ -309,12 +309,10 @@ class RepoDomain extends DurableObject<Env> {
   initContext(): Repo.Context | undefined {
     // Never constructed (or wiped): nothing to read, and nothing written (lib/migrate.ts hasTable).
     if (!hasTable(this.ctx.storage.sql, "repo")) return undefined;
-    applyAspectMigrations(this.ctx.storage, MIGRATIONS);
-    // Once a wake, after a deploy's migrations: a snapshot they outlived would fail every write.
+    // Once a wake, a deploy's migrations with no export snapshot in their way (ExportOps.migrate).
     if (this.context === undefined)
-      this.ctx.storage.transactionSync(() => {
-        ExportOps.dropOutdated(this.ctx.storage.sql);
-      });
+      ExportOps.migrate(this.ctx.storage, MIGRATIONS);
+    else applyAspectMigrations(this.ctx.storage, MIGRATIONS);
     const entity = RepoSql.select(this.ctx.storage.sql);
     if (entity === undefined) return undefined;
     if (this.context !== undefined) {
@@ -484,7 +482,7 @@ class RepoDomain extends DurableObject<Env> {
     const now = Date.now();
     if (routing.request.method === "POST") {
       requireService(opened, CONSTRUCT);
-      applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+      ExportOps.migrate(this.ctx.storage, MIGRATIONS);
       const body = await readJson(routing.request);
       const { def, reservationId, fork, act, makers, cause, restorer } =
         Messages.parseConstruct(body);
@@ -526,8 +524,7 @@ class RepoDomain extends DurableObject<Env> {
         return json(await RepoOps.viewRepo(access));
       case "PATCH": {
         const edit = Messages.parseEdit(await readJson(routing.request));
-        const edited = await RepoOps.editRepo(access, edit, now);
-        return json(edited);
+        return json(await RepoOps.editRepo(access, edit, now));
       }
       case "DELETE":
         await RepoOps.removeRepo(access, now);

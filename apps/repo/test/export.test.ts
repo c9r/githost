@@ -8,13 +8,15 @@ import type {
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import type { Principal } from "@githost/lib/claims";
+import type { Migration } from "@githost/lib/migrate";
 import { describe, expect, it } from "vitest";
+import * as ExportOps from "../src/export/export-ops.ts";
 import * as ExportSql from "../src/export/export-sql.ts";
 import { EXPORTED, NOT_EXPORTED } from "../src/export/export-tables.ts";
 import type { Manifest } from "../src/export/export.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import * as RestoreOps from "../src/export/restore-ops.ts";
-import type { RepoDomain } from "../src/repo/repo-domain.ts";
+import { MIGRATIONS, type RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { portsFromEnv } from "../src/repo/ports.ts";
 import * as Said from "../src/said/said.ts";
@@ -378,6 +380,35 @@ describe("RepoService /export", () => {
       instance.initContext();
     });
     expect((await call(r.name, "GET", "/" + kept.id)).status).toBe(200);
+  });
+
+  it("a migration that adds a column and fills it runs under an open snapshot: the snapshot goes first", async () => {
+    const r = await repository("private");
+    const m = await body<Manifest>(await call(r.name, "POST", ""), 201);
+    // The fill would fire the snapshot's trigger inside the migration, a column short (rev-wire).
+    const backfill: Migration = {
+      aspect: "later",
+      version: 1,
+      name: "backfill",
+      sql: "ALTER TABLE repo ADD COLUMN later INTEGER; UPDATE repo SET later = 1;",
+    };
+    await runInDurableObject(
+      domain(r.repoId),
+      (_: RepoDomain, state: DurableObjectState) => {
+        ExportOps.migrate(state.storage, [...MIGRATIONS, backfill]);
+      },
+    );
+    expect(
+      await sql(r.repoId, (s) => ({
+        later: s.exec<{ l: number }>("SELECT later AS l FROM repo").one().l,
+        left: s
+          .exec(
+            "SELECT name FROM sqlite_master WHERE name LIKE '\\_x\\_%' ESCAPE '\\'",
+          )
+          .toArray(),
+      })),
+    ).toEqual({ later: 1, left: [] });
+    expect((await call(r.name, "GET", "/" + m.id)).status).toBe(404);
   });
 
   it("lists and serves its objects by path, and no path outside them (B-4, B-5)", async () => {

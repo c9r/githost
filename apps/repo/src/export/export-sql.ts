@@ -11,7 +11,11 @@
 // A table WITHOUT ROWID has nothing to bound the moment by, so it's copied whole into
 // `_x_c_<table>` at the start; those are the small link tables (labels on issues, reviewers, …).
 import type { SqlStorage, SqlStorageValue } from "@cloudflare/workers-types";
-import { appliedMigrations, type Migration } from "@githost/lib/migrate";
+import {
+  appliedMigrations,
+  hasTable,
+  type Migration,
+} from "@githost/lib/migrate";
 import migration0001 from "../../migrations/export/0001-exports.sql";
 import { EXPORTED, NOT_EXPORTED } from "./export-tables.ts";
 import { GHOST_ID } from "./restore-remap.ts";
@@ -320,6 +324,7 @@ function sameMigrations(sql: SqlStorage, m: Manifest): boolean {
  * export row are a snapshot whose row is gone: dropped too.
  */
 function dropOutdated(sql: SqlStorage): boolean {
+  if (!hasTable(sql, "exports")) return false;
   const triggers = sql
     .exec<{ n: number }>(
       "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name LIKE '\\_x\\_%' ESCAPE '\\'",
@@ -336,6 +341,32 @@ function dropOutdated(sql: SqlStorage): boolean {
       return isManifest(manifest) && sameMigrations(sql, manifest);
     });
   if (current) return false;
+  drop(sql);
+  return true;
+}
+
+/**
+ * Before `list` migrates: drop any snapshot if one of its migrations is still to apply, and say
+ * whether one was dropped. A migration that adds a column and fills it (ALTER, then UPDATE) would
+ * fire the snapshot's trigger inside itself, a column short, and throw on every wake, so the
+ * repository could never migrate (rev-wire). The snapshot is lost once the migrations change.
+ */
+function dropBeforeMigrating(
+  sql: SqlStorage,
+  list: readonly Migration[],
+): boolean {
+  if (!hasTable(sql, "exports")) return false;
+  const done = appliedMigrations(sql);
+  if (list.every((m) => done.has(m.aspect + "/" + String(m.version))))
+    return false;
+  const open =
+    sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM exports").one().n +
+    sql
+      .exec<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name LIKE '\\_x\\_%' ESCAPE '\\'",
+      )
+      .one().n;
+  if (open === 0) return false;
   drop(sql);
   return true;
 }
@@ -415,6 +446,7 @@ export {
   exportMigrations as migrations,
   PINNED,
   drop,
+  dropBeforeMigrating,
   dropOutdated,
   insertExport as insert,
   sameMigrations,
