@@ -19,6 +19,7 @@ import { addAccount, applyDirectory } from "./directory.ts";
 import { POSTED_SQL } from "../src/events/excerpt.ts";
 import * as DirectoryCursor from "../src/tenant/directory/directory-cursor.ts";
 import * as DirectorySql from "../src/tenant/directory/directory-sql.ts";
+import { ZERO_OID } from "../src/refs/refs.ts";
 import * as Feed from "../src/tenant/feed/feed.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
 import * as ReachSql from "../src/tenant/reach/reach-sql.ts";
@@ -4571,6 +4572,79 @@ describe("the feed and reviews, as a reader sees them", () => {
       ["refs.pushed", null, null],
       ["pulls.closed", { kind: "pull", id: "7" }, "Faster merges"],
     ]);
+  });
+
+  it("leaves out the ids of commits taken back for who can't write, and keeps a writer's", async () => {
+    const t = tenantName("org");
+    const [a, b, c, d] = ["a", "b", "c", "d"].map((x) => x.repeat(40));
+    const pushed = (
+      seq: number,
+      ref: string,
+      old: string | undefined,
+      to: string | undefined,
+      forced: boolean | null = false,
+    ): Ingest.StreamEvent => ({
+      type: "feed/event",
+      seq,
+      at: T0 + seq,
+      repoId: REPOS.orgRepo,
+      actorId: A.person,
+      actorHome: null,
+      kind: "refs.pushed",
+      payload: { ref, old, new: to, forced },
+      involved: [],
+      subject: { kind: "ref", id: ref },
+      title: null,
+    });
+    const ids = async (who: Account, path = "/feed/events?limit=20") =>
+      eventsOf(await ok(t, "GET", path, as(who)))
+        .events.map((e) => [e.seq, e.payload["old"], e.payload["new"]])
+        .toSorted((x, y) => Number(x[0]) - Number(y[0]));
+    const main = "refs/heads/main";
+    const all = [
+      [1, ZERO_OID, a],
+      [2, a, b],
+      [3, b, c],
+      [4, c, d],
+      [5, ZERO_OID, a],
+      [6, ZERO_OID, b],
+    ];
+    await deliver(t, orgStream, [
+      pushed(2, main, ZERO_OID, a),
+      pushed(3, main, a, b),
+      pushed(4, main, b, c, true),
+      pushed(5, main, c, d),
+      pushed(6, "refs/heads/other", ZERO_OID, a),
+      pushed(7, "refs/tags/v1", ZERO_OID, b),
+    ]);
+    // Up to the forced update, main's ids go; that update's new tip, and what came after, stay.
+    const read = [
+      [1, ZERO_OID, null],
+      [2, null, null],
+      [3, null, c],
+      [4, c, d],
+      [5, ZERO_OID, a],
+      [6, ZERO_OID, b],
+    ];
+    expect(await ids("member")).toEqual(read);
+    expect(await ids("member", "/feed/pull?kind=events&after=0")).toEqual(read);
+    expect(await ids("person")).toEqual(all);
+    // A replacement takes back its branch's; a push that moved many tags, every tag's before it.
+    await deliver(t, orgStream, [
+      // Not known to be forced is kept, so it counts.
+      pushed(8, "refs/heads/other", a, d, null),
+      { type: "repo/tags-replaced", seq: 9, at: T0 + 9, repoId: REPOS.orgRepo },
+      pushed(10, "refs/tags/v2", ZERO_OID, c),
+      pushed(11, "refs/tags/v2", c, ZERO_OID),
+    ]);
+    expect((await ids("member")).slice(4)).toEqual([
+      [5, ZERO_OID, null],
+      [6, ZERO_OID, null],
+      [7, null, d],
+      [8, ZERO_OID, null],
+      [9, null, ZERO_OID],
+    ]);
+    expect((await ids("person")).slice(0, 6)).toEqual(all);
   });
 
   it("filters events and the tail to one repository or one actor", async () => {

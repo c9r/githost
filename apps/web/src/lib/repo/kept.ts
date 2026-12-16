@@ -5,7 +5,7 @@
 // the suffix says which.
 //
 // Bounds, in subrequests: readDeleted 2 (one page of deleted branches, then the people it names);
-// restoring 1, and 1 more to suggest a free name after "already exists".
+// removing 1; restoring 1, and 1 more to suggest a free name after "already exists".
 
 import { HttpError } from "@githost/lib/http-error";
 import * as RefsClient from "@githost/repo/refs-client";
@@ -56,6 +56,25 @@ export async function readDeleted(
     reason: k.reason,
   }));
   return { items, next: page.next };
+}
+
+/** Remove the kept tip `archive` names for good (an administrator's); false when it isn't kept. */
+export async function removeKeptTip(
+  s: Services,
+  repoId: number,
+  archive: string,
+): Promise<boolean> {
+  const seq = seqOf(archive);
+  if (seq === null) return false;
+  try {
+    await onRepo(s, "repo remove kept tip", (a) =>
+      RefsClient.removeKept(a, repoId, { seq, name: archive }),
+    );
+    return true;
+  } catch (e) {
+    if (e instanceof HttpError && e.status === 404) return false;
+    throw e;
+  }
 }
 
 /** lib/restore.ts's two calls on repo: a restore by seq, and whether a branch exists. */
