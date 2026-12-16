@@ -2,6 +2,7 @@
 // with no namespace. Each call is one DO subrequest to `t<tenantId>` inside the repo Worker, made
 // through plat-git's tenant-client with service claims repo mints (ports.ts). The shapes are the
 // Tenant's own (tenant/reach, tenant/usage), so nothing is translated.
+import type * as Audit from "@githost/lib/audit";
 import type { PlanLimit } from "@githost/lib/http-error";
 import type * as Ingest from "../tenant/ingest/ingest.ts";
 import type * as Reach from "../tenant/reach/reach.ts";
@@ -80,8 +81,14 @@ interface TenantPort {
     tenantId: Repo.AccountId,
     body: Ingest.DeliverBody,
   ): Promise<Ingest.DeliverAnswer>;
-  /** `DELETE /directory/repos/:repoId`. 204 also when already gone. */
-  unlist(tenantId: Repo.AccountId, repoId: number): Promise<void>;
+  /** `DELETE /directory/repos/:repoId`, with the act that purged it. 204 also when already gone. */
+  unlist(
+    tenantId: Repo.AccountId,
+    repoId: number,
+    cause: Audit.Cause | null,
+  ): Promise<void>;
+  /** `POST /audit/copies`: entries of this repository's audit log, kept once however often sent. */
+  audit(tenantId: Repo.AccountId, body: Audit.CopiesBody): Promise<void>;
   /**
    * `POST /reach/teams/which`: an org's team ids for at most 100 slugs (more is 422, never
    * truncated). An unknown slug is left out, so an owner set naming it stays unmet (fail closed).

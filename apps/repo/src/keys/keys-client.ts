@@ -1,5 +1,6 @@
 // The keys Domain's typed client (backend-client): one function a route, each one subrequest. Repo's calls
 // take its own `keys` claim for whoever it let in; `use` takes the engine's `key` claim for the agent.
+import type * as Audit from "@githost/lib/audit";
 import {
   type DomainResponse,
   type DomainStub,
@@ -42,8 +43,9 @@ async function moved(
   access: KeysAccess,
   home: Keys.Home,
   owner: Keys.Owner,
+  cause: Audit.Cause | null,
 ): Promise<void> {
-  await call(access, home, "PUT", "/owner", owner);
+  await call(access, home, "PUT", "/owner", { ...owner, cause });
 }
 
 /** As a trusted plan's job starts: what it may use, by the names its workflow uses. */
@@ -67,8 +69,12 @@ async function endJob(
 }
 
 /** At the repository's purge: every key, for good. */
-async function forget(access: KeysAccess, home: Keys.Home): Promise<void> {
-  await call(access, home, "DELETE", "/");
+async function forget(
+  access: KeysAccess,
+  home: Keys.Home,
+  cause: Audit.Cause | null,
+): Promise<void> {
+  await call(access, home, "DELETE", "/", { cause });
 }
 
 const keyPath = (ref: Keys.Ref): string => "/keys/" + String(ref.number);
