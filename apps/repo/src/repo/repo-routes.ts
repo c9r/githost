@@ -36,6 +36,7 @@ const REPO_SERVICE_ROUTES: readonly Route[] = [
     accepts: [
       service(["api", "mcp", "web"], "create"),
       service(["api"], "acceptance"),
+      service(["api"], "admin"),
     ],
     subrequests: 4,
     summary:
@@ -199,7 +200,25 @@ const REPO_ROUTES: readonly Route[] = [
     accepts: [anonymous, principal, COLLAB],
     subrequests: 1,
     summary:
-      "Kept tips, newest first: what deletions and force pushes replaced, for 90 days. `?ref=` one ref's, `?deleted=1` deleted refs only; paged by `before` (contents:read).",
+      "Kept tips, newest first: what deletions and force pushes replaced, for 90 days. `?ref=` one ref's, `?deleted=1` deleted refs only; paged by `before` (contents:write: it lists what was taken back).",
+  },
+  {
+    aspect: "refs",
+    method: "DELETE",
+    path: "/refs/kept",
+    accepts: [principal, COLLAB],
+    subrequests: 1,
+    summary:
+      "Every kept tip removed for good, by the repository's administrator (members:admin, 1): on the expiry pass, now, with reclaim due. 202 `{removed}`.",
+  },
+  {
+    aspect: "refs",
+    method: "DELETE",
+    path: "/refs/kept/:seq(\\d+)",
+    accepts: [principal, COLLAB],
+    subrequests: 1,
+    summary:
+      "One kept tip removed for good, by the repository's administrator (members:admin, 1), with reclaim due now: its commits are served by SHA until the packs are rewritten without them. `?name=` is its whole name; another for its seq is 404. 202 `{removed: 1}`.",
   },
   {
     aspect: "refs",

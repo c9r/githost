@@ -945,6 +945,8 @@ type ReviewInsert = {
   readonly teams: readonly number[];
   /** The reviewer's agent chain (can()'s), [] for a person. */
   readonly chain: readonly Repo.AccountId[];
+  /** The branches they were held to (can()'s `refs`); null when that isn't known. */
+  readonly refs: readonly (readonly string[])[] | null;
   /** Who delegated it, when it was given through a decision. */
   readonly delegatedBy: readonly Repo.AccountId[];
   readonly at: Repo.Millis;
@@ -1056,6 +1058,18 @@ function selectReview(
   return row === undefined ? undefined : fromReviewRow(repoId, row);
 }
 
+/** How a page walks its ids: which are past its cursor, and the way it sorts them. */
+const ORDERED: Readonly<
+  Record<Pulls.PageOrder, { readonly past: string; readonly by: string }>
+> = {
+  asc: { past: ">", by: "ASC" },
+  desc: { past: "<", by: "DESC" },
+};
+
+/** The id a page starts past; 0, a first page's, is every id newest first too. */
+const pastOf = (order: Pulls.PageOrder, after: number): number =>
+  order === "desc" && after === 0 ? Number.MAX_SAFE_INTEGER : after;
+
 /** One page of a pull's submitted reviews, oldest first, after review `after`. */
 function selectReviews(
   sql: SqlStorage,
@@ -1063,14 +1077,19 @@ function selectReviews(
   number: number,
   after: number,
   limit: number,
+  order: Pulls.PageOrder = "asc",
 ): Repo.Page<Pulls.ReviewVal> {
   const rows = sql
     .exec<ReviewRow>(
       "SELECT " +
         REVIEW_COLUMNS +
-        " FROM reviews WHERE number = ? AND review_id > ? ORDER BY review_id LIMIT ?",
+        " FROM reviews WHERE number = ? AND review_id " +
+        ORDERED[order].past +
+        " ? ORDER BY review_id " +
+        ORDERED[order].by +
+        " LIMIT ?",
       number,
-      after,
+      pastOf(order, after),
       limit + 1,
     )
     .toArray();
@@ -1248,6 +1267,35 @@ function selectStaleApprovals(
       revision,
     )
     .toArray();
+}
+
+/** Whether githost itself ever dismissed review `reviewId` (a push or a new base; no actor). */
+function wasDismissedByGithost(sql: SqlStorage, reviewId: number): boolean {
+  return (
+    sql
+      .exec(
+        `SELECT version FROM ${VERSIONS_TABLE} WHERE thing_id = ? AND actor IS NULL LIMIT 1`,
+        "review/" + String(reviewId),
+      )
+      .toArray().length > 0
+  );
+}
+
+/** Whether pull `number` took another base at or after `since`. */
+function baseChangedSince(
+  sql: SqlStorage,
+  number: number,
+  since: Repo.Millis,
+): boolean {
+  return (
+    sql
+      .exec(
+        `SELECT version FROM ${VERSIONS_TABLE} WHERE thing_id = ? AND at >= ? LIMIT 1`,
+        "pull/" + String(number) + "/base",
+        since,
+      )
+      .toArray().length > 0
+  );
 }
 
 function updateReview(
@@ -1686,13 +1734,18 @@ function selectThreads(
   limit: number,
   perThread: number,
   maxBytes: number,
+  order: Pulls.PageOrder = "asc",
 ): Repo.Page<Pulls.ReviewThreadVal> {
   const threads = sql
     .exec<ThreadRow>(
       "SELECT root_id AS rootId, number, resolved_at AS resolvedAt, resolved_by_id AS resolvedById, " +
-        "resolved_by_owner_id AS resolvedByOwnerId, live_count AS liveCount FROM review_threads WHERE number = ? AND root_id > ? ORDER BY root_id LIMIT ?",
+        "resolved_by_owner_id AS resolvedByOwnerId, live_count AS liveCount FROM review_threads WHERE number = ? AND root_id " +
+        ORDERED[order].past +
+        " ? ORDER BY root_id " +
+        ORDERED[order].by +
+        " LIMIT ?",
       number,
-      after,
+      pastOf(order, after),
       limit + 1,
     )
     .toArray();
@@ -2159,6 +2212,9 @@ export {
   countUnresolvedThreads,
   selectStanding,
   selectStaleApprovals,
+  wasDismissedByGithost,
+  baseChangedSince,
+  selectHeadAct,
   selectRevisionOf,
   updateReview,
   selectLastSpoke,

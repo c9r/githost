@@ -35,6 +35,8 @@ void describe("mcp on serve:system", () => {
   let base = "";
   let log = "";
   let token = "";
+  /** Another agent that writes to the repository, whom w1's work is reviewed by. */
+  let reviewer = "";
 
   before(async () => {
     const port = await servePort("");
@@ -82,9 +84,12 @@ void describe("mcp on serve:system", () => {
     token = String(
       field(await admin("/acceptance/agents", { name: "w1" }), "token"),
     );
+    reviewer = String(
+      field(await admin("/acceptance/agents", { name: "w2" }), "token"),
+    );
     await admin("/acceptance/repos", {
       name: "r1",
-      writers: ["w1"],
+      writers: ["w1", "w2"],
       readers: [],
     });
   });
@@ -279,6 +284,63 @@ void describe("mcp on serve:system", () => {
       field(await tool("issue", { repo, number }), "issue", "body"),
       "- [Tell them](tell-them.md)",
     );
+  });
+
+  void it("pull_request says why a pull request was sent back: the review's words and its line's", async () => {
+    const repo = "acceptance/r1";
+    const edit = (content: string, base: string | null) => ({
+      path: "src/name.ts",
+      base,
+      content,
+    });
+    await tool("commit_files", {
+      repo,
+      branch: "rename",
+      from: "main",
+      message: "Rename it",
+      edits: [edit("export const name = 1;\n", null)],
+    });
+    const number = field(
+      await tool("open_pull_request", {
+        repo,
+        head: "rename",
+        base: "main",
+        title: "Rename it",
+      }),
+      "number",
+    );
+    ok(typeof number === "number");
+    const sent = await fetch(
+      `${base}/api/v3/repos/${repo}/pulls/${String(number)}/reviews`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + reviewer,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          event: "REQUEST_CHANGES",
+          body: "Callers still use the old name.",
+          comments: [
+            { path: "src/name.ts", line: 1, body: "Export the old one too." },
+          ],
+        }),
+      },
+    );
+    ok(sent.ok, `${String(sent.status)} ${await sent.text()}`);
+    const pull = await tool("pull_request", { repo, number });
+    strictEqual(field(pull, "review_state"), "changes_requested");
+    const [review] = field(pull, "reviews", "items") as unknown[];
+    strictEqual(field(review, "author"), "acceptance-agents/w2");
+    strictEqual(field(review, "state"), "CHANGES_REQUESTED");
+    strictEqual(field(review, "body"), "Callers still use the old name.");
+    const [thread] = field(pull, "line_comments", "items") as unknown[];
+    strictEqual(field(thread, "path"), "src/name.ts");
+    strictEqual(field(thread, "line"), 1);
+    strictEqual(field(thread, "resolved"), false);
+    const [said] = field(thread, "comments") as unknown[];
+    strictEqual(field(said, "body"), "Export the old one too.");
+    strictEqual(field(said, "review"), field(review, "id"));
   });
 
   void it("left no failed delivery or error in the serve's log", () => {

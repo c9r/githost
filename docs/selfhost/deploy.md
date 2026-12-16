@@ -6,6 +6,10 @@ order: 7
 
 # Deploying
 
+> **This page describes githost before it was split into new Workers.** Names, sizes and costs here
+> can be wrong for the system on `main`, and `pnpm selfhost` no longer does what it says.
+> [Installing your own githost isn't ready yet](index.md).
+
 This is the reference for what a githost deployment consists of, the limits it stays within, and what it costs. To deploy an instance, follow [Installing](index.md). `pnpm selfhost` does every step this page describes, and `pnpm selfhost --dry-run` checks them all without an account.
 
 ## What deploys where
@@ -22,7 +26,7 @@ This is the reference for what a githost deployment consists of, the limits it s
 
 The engine container has no internet access (`enableInternet: false`). Its only route out is `http://gateway.internal`, which the runtime hands to the gateway's `EngineEgress` entrypoint. That entrypoint serves the same `/internal/packs` routes as in local development, with the gateway's own R2 binding, one R2 call per request. No R2 API tokens exist anywhere. The container's disk is a cache: it refills from R2 after the container sleeps (2 minutes idle by default, `ENGINE_IDLE_MS`) or moves. A signed-in writer starting a push wakes it while git builds the pack (prewarm on intent, `src/prewarm.ts`), so a push rarely waits on the start. Reading a repository doesn't prewarm: a read that needs the engine starts it itself.
 
-Instance type: chosen per repository at each start, by its object count and pack bytes. `basic` (1 GiB, 4 GB disk) for up to 2M objects and 1.6 GB of packs; `standard-1` (4 GiB, 8 GB) for up to 12M objects and 3.5 GB; `standard-2` (1 vCPU, 6 GiB, 12 GB) for up to 18M objects and 6.5 GB, and for an empty repository or one whose size isn't known yet, so the first push of an imported project fits; `standard-3` (2 vCPU, 8 GiB, 16 GB) for up to 24M objects and 10 GB; and `standard-4` (4 vCPU, 12 GiB, 20 GB) for anything larger (ARCHITECTURE.md, "Engine sizing and the awake set"). The byte limits are the disk's: a repository's packs and a merge must fit at once. Clones and archives the engine serves stream to R2 as they're written and take no disk. A push that outgrows its engine's class by objects is refused with "push again", and the retry starts the larger class; a repository that outgrows it by bytes moves up between calls. `ENGINE_CLASS_OBJECTS` and `ENGINE_CLASS_BYTES` ("<basic limit>,<standard-1 limit>[,…]") replace the first limits.
+Instance type: chosen per repository at each start, by its object count and pack bytes. `basic` (1 GiB, 4 GB disk) for up to 2M objects and 1.6 GB of packs; `standard-1` (4 GiB, 8 GB) for up to 12M objects and 3.5 GB; `standard-2` (1 vCPU, 6 GiB, 12 GB) for up to 18M objects and 6.5 GB, and for an empty repository or one whose size isn't known yet, so the first push of an imported project fits; `standard-3` (2 vCPU, 8 GiB, 16 GB) for up to 24M objects and 10 GB; and `standard-4` (4 vCPU, 12 GiB, 20 GB) for anything larger. The byte limits are the disk's: a repository's packs and a merge must fit at once. Clones and archives the engine serves stream to R2 as they're written and take no disk. A push that outgrows its engine's class by objects is refused with "push again", and the retry starts the larger class; a repository that outgrows it by bytes moves up between calls. `ENGINE_CLASS_OBJECTS` and `ENGINE_CLASS_BYTES` ("<basic limit>,<standard-1 limit>[,…]") replace the first limits.
 
 **How many containers can be awake at once.** Nothing in githost caps it. Containers under the Durable Object scheduling policy, which both the engine and the runner use, can't set `max_instances`. Cloudflare counts every running instance against the account's limits instead: by default 60 TiB of memory, 15,000 vCPU and 300 TB of disk at once ([Containers limits](https://developers.cloudflare.com/containers/platform/limits/)). Whichever runs out first sets the ceiling:
 
@@ -40,7 +44,7 @@ A real instance mixes types, so add the instances up: each engine awake uses its
 
 **What to watch:** running container instances and their memory in the Cloudflare dashboard (Workers & Pages → Containers), against the account's limits, and 500s from the gateway on code reads and pushes. When peak use approaches the limit, ask Cloudflare to raise it. The limits "can be increased", but that's a request to Cloudflare, not a setting. A shorter `ENGINE_IDLE_MS` is the lever on your side: halving it halves the awake set for the same traffic.
 
-Secrets (`pnpm selfhost` generates each one that the Worker doesn't have yet, keeps it in the instance's [secrets folder](index.md#the-secrets-folder), and uploads it with the deploy):
+Secrets (`pnpm selfhost` generates each one that the Worker doesn't have yet, keeps it in the instance's secrets folder, and uploads it with the deploy):
 
 - `INTERNAL_SECRET`: gateway ↔ engine. A random 32 bytes. Neither the engine nor the CI runner gets it. The engine's containers get `GITHOST_ENGINE_SECRET` and `GITHOST_PROXY_KEY`, derived from it, and each call's own token, good for that repository's storage. The runner's get `GITHOST_RUNNER_SECRET`, derived from it, and each dispatch's own token ([CI and workflows](../using/ci.md), _Isolation_). Rotating it rotates them all (`pnpm selfhost --rotate INTERNAL_SECRET`).
 - `ACCEPTANCE_TOKEN`: the administrator token for `/acceptance/*`. Set only with `pnpm selfhost --acceptance`. Without it, those three routes answer 404.
@@ -89,7 +93,6 @@ The Workers as a production build makes them (`pnpm deploy:dry-run`, cf 1.1.0, 2
 | githost-gateway | 5.0 MiB (4.0 MiB of it the script, unminified; the rest wasm and SQL) | 1.2 MiB | 64 MiB uncompressed  |
 | githost-web     | 4.7 MiB                                                               | 1.1 MiB | 64 MiB uncompressed  |
 
-`pnpm deploy:dry-run` is `pnpm selfhost --dry-run --host git.example.com`: it builds both Workers for a pretend instance and checks each with `cf deploy --dry-run`, against a stand-in of Cloudflare's API, so it needs no account. The container images in it are references into a stand-in registry, recorded rather than built, so it needs no Docker either. A real run uses the image CI pushed for the commit, or builds it with Docker, in the account's registry, pinned by digest ([Container images](index.md#container-images)).
 
 Production limits the design stays within:
 
@@ -234,34 +237,6 @@ What would move it:
 
 - Containers left running: 10 repositories busy around the clock would add about $400 a month of memory. The idle timeout (`ENGINE_IDLE_MS`, 2 minutes by default), prewarming (`src/prewarm.ts`) and the instance type are the levers.
 - Streamed clones cost no container time. Shallow, filtered and non-aligned fetches do.
-
-## What `pnpm selfhost` runs
-
-What the command in [Installing](index.md) does, as `cf` commands (run in `apps/gateway`), for anyone auditing it or doing a step by hand. `<p>` is the prefix (`githost`). Every account command prints the API's JSON, which the command reads.
-
-1. `cf auth whoami --json`: the accounts your login can use. Every later command runs with `CLOUDFLARE_ACCOUNT_ID` set to the chosen one.
-2. For each D1 database in `apps/gateway/resources.ts`: `cf d1 list --name <p>-<name>`, then `cf d1 create --name <p>-<name>` if it's absent. Then `cf d1 get <id>`, and if read replication isn't on, `cf d1 edit <id> --read-replication-mode auto`. Without replication, every read goes to the primary: correct, only not spread out. Nothing applies D1 migrations here: the writer DOs apply their own (step 8).
-3. `cf r2 buckets get <p>-packs`, then `cf r2 buckets create --name <p>-packs` if it's absent. Then `cf r2 buckets lifecycle get <p>-packs`, and if a rule is missing, `cf r2 buckets lifecycle replace <p>-packs --rules <json> --force` with every rule it had plus:
-   - `expire-fetch-tmp`: `tmp/`, 1 day. Archives the engine builds, a cache it rebuilds when one is gone, and an import's upload whose delete failed. (The name is older than streamed fetches, which store nothing.)
-   - `expire-ci-live`: `ci/live/`, 7 days. Live CI log parts, which nothing deletes by request (whole logs stay).
-   - an abort-multipart rule (7 days), if the bucket's default one is gone: the backstop for multipart uploads (below). The API replaces the whole rule set, so the command always sends back the rules it read.
-   - `expire-ci`: `ci/`, 90 days. CI logs, artifacts and summaries a missed sweep left behind. 90 days is the longest retention a repository may set (`log_retention_days` is capped there), since a longer one would be cut short by this rule. A cache entry lives under `ci/` too: one created more than 90 days ago is deleted even if it's still used, and the next restore misses.
-
-   These rules are the backstop. githost deletes what it writes once it's used, and aborts each multipart upload it starts that fails or is abandoned; each has an owner that ends it:
-   - the engine's (packs, archives, search segments, CI logs ZIPs): the repository's EngineDomain, from its start until it completes or is aborted, and its alarm aborts one still open once the egress token that started it has expired (`apps/engine/src/uploads.ts`). One whose owner can't be recorded is aborted at its start.
-   - an import's: its row in the repository's RepoDomain, and `imports/expire` aborts it a day after its start; a completed import's object is deleted at once, and by a queued delete that retries (`apps/repo/src/imports/imports-ops.ts`).
-   - a restore's: its staging, which holds at most 8 open and aborts them when it's dropped, expires, commits or is replaced (`apps/repo/src/export/restore-ops.ts`).
-   - a CI artifact's or cache entry's: its row, and `ci/abandon-artifact` or `ci/abandon-cache`, queued as it's reserved, aborts it once the job's claims that could finish it are dead (`apps/repo/src/ci/`).
-   - a fetch stores nothing: the engine streams its pack, and EngineEgress refuses a fetch pack's key.
-
-   The rules catch what that misses: an abort R2 refused, or a deleted repository's uploads. A bucket set up by hand needs the same rules.
-4. For every queue the resources name (producers, consumers, dead-letter queues): `cf queues list`, then `cf queues create --queue-name <name>` for each that's absent.
-5. `cf containers registries credentials generate registry.cloudflare.com --expiration-minutes 60 --permissions push --permissions pull`, then, for each image not already there, `docker build --platform linux/amd64` from its Dockerfile and `docker push` to `registry.cloudflare.com/<account>/githost-{engine,runner}:src-<hash>` (scripts/selfhost/images.ts names the tag).
-6. `cf workers secrets list --worker <p>-gateway` (and `<p>-web`), so it generates only what's missing. What it generates goes to the secrets folder's `githost-gateway.prod.env` first, and the sign-in providers' credentials come from its `githost-auth.prod.env`.
-7. `cf build --mode production` of the web UI for the instance, then, on a first run, `cf deploy --mode production` of the gateway without its `WebService` binding (with `--secrets-file`), the web UI (`--prebuilt`), and the gateway again. Afterwards: the gateway, then the web UI. The web UI calls the gateway's `UiApi` entrypoint, so the gateway goes first. A deploy keeps every secret it isn't given, and fails if the config declares one the Worker neither has nor is given.
-8. `POST https://<host>/-/setup/migrate` with `SETUP_TOKEN`, until it answers `"pending": 0`. This is the D1 sync (`src/mirror-sync.ts`) behind a third door: each call wakes every writer DO, which migrates its database and copies one bounded batch of rows. Until it reports `pending: 0`, reads may see an empty or partial D1, so the command doesn't report success before then. A site administrator can make the same call at `POST /api/admin/mirror/sync`. Locally, `scripts/serve.ts` makes it through `/internal/mirror/sync` (loopback only) before it prints "ready".
-
-After a first deploy, also measure what only a deploy can show: a 90 MB stock `git push` (under the 100 MB cap), timed with the zone's request body buffering on Standard and then on Full (Configuration Rules). This settles whether the deployed edge and runtime read a trickled push body as slowly as local workerd does, which the local front (`scripts/front.ts`) assumes away. See "Request bodies" above. The rest of the checks after a first deploy are in [Installing](index.md#after-your-first-deploy).
 
 ## Billing with Stripe (optional)
 

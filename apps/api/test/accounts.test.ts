@@ -292,11 +292,19 @@ describe("REST v3 repository and account writes", () => {
       200,
       { ref: "refs/heads/topic", sha: "c".repeat(40) },
     ]);
+    const gone = await call(
+      w,
+      "DELETE",
+      "/api/v3/repos/acceptance/pin/archived-refs?archive=refs/archive/heads/topic/19700101T000000Z-41",
+      { auth },
+    );
+    expect([gone.status, gone.body]).toEqual([202, { removed: 1 }]);
     expect(
       w.sent.filter((s) => s.to === "repo").map((s) => s.method + " " + s.path),
     ).toEqual([
       "GET /refs/kept?ref=refs%2Fheads%2Ftopic&limit=30",
       "POST /refs/kept/41/restore",
+      "DELETE /refs/kept/41?name=refs%2Farchive%2Fheads%2Ftopic%2F19700101T000000Z-41",
     ]);
   });
 });
