@@ -21,7 +21,7 @@ describe("the daily step", () => {
   it("is queued once by what's written, and not again with nothing left to expire", async () => {
     await withCollab(async (access) => {
       take(access);
-      RetentionSql.setDue(access.context.sql, null);
+      RetentionSql.setDue(access.context.sql, undefined);
       RetentionOps.written(access.context, NOW);
       RetentionOps.written(access.context, NOW + 1);
       expect(steps(access)).toEqual([NOW + RetentionOps.DAY_MS]);

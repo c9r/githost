@@ -633,6 +633,20 @@ describe("pick", () => {
       },
     ]);
   });
+  it("takes githost's own container when it's asked for by name, or says why there's none", async () => {
+    await world();
+    const a = await register("person", "person", "a");
+    await standing(a.id, 1000, 0);
+    // A computer with room is there, and the start still asks for the container.
+    expect((await pickBy(ACCOUNTS.person, "githost")).body).toEqual({
+      picked: false,
+      why: "no-container",
+      because: "no-key",
+      owner: "mona",
+      ownerType: "User",
+    });
+  });
+
   it("takes a start from an agent whose own session runs on the computer, for helpers beside it", async () => {
     await world();
     const a = await register("person", "person", "a");

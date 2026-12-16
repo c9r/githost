@@ -20,15 +20,17 @@ async function keyOut(
   call: RestCall,
   answer: Claude.KeyAnswer,
 ): Promise<Response> {
-  const { key, containers } = answer;
-  if (key === null) return json({ key: null, containers });
+  const { key, containers, tokens } = answer;
+  if (key === null) return json({ key: null, containers, tokens });
   const named = await namedByIds(reads(call.env.directory), [key.addedBy]);
   return json({
     key: {
+      kind: key.kind,
       added_by: named.accounts.get(key.addedBy)?.login ?? null,
       added_at: iso(key.addedAt),
     },
     containers,
+    tokens,
   });
 }
 

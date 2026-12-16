@@ -1066,7 +1066,56 @@ describe("ci check-run annotations", () => {
       output: { annotations: 1 },
       annotationsExpiredAt: null,
     });
-    expect((await stub.fetch(path + "/annotations")).status).toBe(200);
+    const again = await (await stub.fetch(path + "/annotations")).json();
+    expect(again).toMatchObject({ items: [{ message: "again" }] });
+    expect(again).toHaveProperty("items.length", 1);
+  });
+
+  it("read alone when added partway through their expiry", async () => {
+    const stub = await fresh("ci-annotations-partway");
+    const made = await (
+      await post(stub, "/ci/checks", {
+        name: "lint",
+        headOid: HEAD,
+        output: output([note("src/a.ts", 1), note("src/a.ts", 2)]),
+      })
+    ).json<Ci.CheckVal>();
+    const path = "https://repo/ci/checks/" + String(made.checkId);
+    const now = Date.now();
+    await runInDurableObject(
+      stub,
+      (_i: RepoDomain, state: DurableObjectState) => {
+        const db = state.storage.sql;
+        db.exec(
+          "UPDATE ci_checks SET annotations_at = ? WHERE check_id = ?",
+          now - 100 * 86_400_000,
+          made.checkId,
+        );
+        // A page of one: the check run's first is gone, its second still stored.
+        expect(CiSql.pruneAnnotations(db, now, 1)).toBe(1);
+        CiSql.appendAnnotations(
+          db,
+          made.checkId,
+          [
+            {
+              path: "src/a.ts",
+              startLine: 3,
+              endLine: 3,
+              level: "notice",
+              message: "again",
+            },
+          ],
+          now,
+        );
+      },
+    );
+    expect(await (await stub.fetch(path)).json()).toMatchObject({
+      output: { annotations: 1 },
+      annotationsExpiredAt: null,
+    });
+    const read = await (await stub.fetch(path + "/annotations")).json();
+    expect(read).toMatchObject({ items: [{ message: "again" }] });
+    expect(read).toHaveProperty("items.length", 1);
   });
 
   it("isn't read by a caller without checks:read", async () => {

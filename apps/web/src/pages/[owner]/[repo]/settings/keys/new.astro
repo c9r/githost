@@ -57,7 +57,7 @@ const focus = firstProblem(problems);
     <div class="set-body">
       <div class="field">
         <label for="key-name">Name</label>
-        <input id="key-name" name="name" type="text" class="mono" required maxlength="255" autocomplete="off" spellcheck="false" autocapitalize="characters" placeholder="EXAMPLE_API_KEY" value={typed.name} aria-describedby={problems.name === undefined ? "key-name-hint" : "key-name-why key-name-hint"} aria-invalid={problems.name === undefined ? undefined : "true"} {...(focus === "name" ? { "data-focus-on-load": "" } : {})} />
+        <input id="key-name" name="name" type="text" class="mono" required maxlength="128" autocomplete="off" spellcheck="false" autocapitalize="characters" placeholder="EXAMPLE_API_KEY" value={typed.name} aria-describedby={problems.name === undefined ? "key-name-hint" : "key-name-why key-name-hint"} aria-invalid={problems.name === undefined ? undefined : "true"} {...(focus === "name" ? { "data-focus-on-load": "" } : {})} />
         <KeyWhy id="key-name-why" why={problems.name} link={taken === undefined ? undefined : { href: `${list}/${String(taken)}`, text: "Open it" }} />
         <span class="hint" id="key-name-hint">What programs look for.</span>
       </div>

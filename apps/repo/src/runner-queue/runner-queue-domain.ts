@@ -287,8 +287,16 @@ class RunnerQueueDomain extends DurableObject<Env> {
         const moved = storage.transactionSync(() => [
           // Before the reconcile, which would put them to sleep as if they'd finished.
           ...(cut === undefined ? [] : CutOps.cutOff(context, cut, now)),
-          ...SessionsOps.reconcile(context, { sessions: [], folders: [] }, now)
-            .moved,
+          // A container's githostd always has the plugin: what it last said stands.
+          ...SessionsOps.reconcile(
+            context,
+            {
+              sessions: [],
+              folders: [],
+              budgets: context.entity.budgets ?? true,
+            },
+            now,
+          ).moved,
         ]);
         if (moved.length > 0) this.ready(context);
         return noContent();
