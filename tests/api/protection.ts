@@ -1690,11 +1690,17 @@ export async function protection(t: Helpers, c: CollabRepo) {
         0,
         "past the end",
       );
-      const p = await ok<{
-        changed_files: number;
-        additions: number;
-        deletions: number;
-      }>("GET", `${V3}/pulls/${pr.number}`, { auth: bearer(rita) });
+      // The sizes are null until githost has counted them, a moment after the pull opens (docs/api/pulls.md).
+      const p = await t.until(
+        () =>
+          ok<{
+            changed_files: number | null;
+            additions: number | null;
+            deletions: number | null;
+          }>("GET", `${V3}/pulls/${pr.number}`, { auth: bearer(rita) }),
+        (x) => x.changed_files !== null,
+        "the 120-file pull's sizes",
+      );
       eq(
         [p.changed_files, p.additions, p.deletions],
         [120, 120, 0],
