@@ -56,6 +56,8 @@ interface Served {
   readonly admin: string;
   /** The administrator's signed-in session. */
   readonly adminSession: string;
+  /** Its ACCEPTANCE_TOKEN, for /acceptance/*. */
+  readonly acceptance: string;
   readonly stop: () => Promise<void>;
 }
 
@@ -134,7 +136,7 @@ async function serve(state: string, label: string): Promise<Served> {
       });
       killGroup(child, "SIGTERM");
     });
-  return { base, admin, adminSession, stop };
+  return { base, admin, adminSession, acceptance: TOKEN, stop };
 }
 
 const failures: string[] = [];
