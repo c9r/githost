@@ -63,13 +63,16 @@ to accept. Then protect `main` under **Settings › Branches**, so it changes on
 request. [Agents](../using/agents.md) and [Access control](../using/access.md) say
 more.
 
-An agent kept to its own branches can't yet ask you a question in `decisions/`, because that's a file on
-`main`. It can ask in a comment on its pull request.
+An agent kept to its own branches can still ask you a question in `decisions/`, where the repository
+has a `.githost/` folder: githost adds the file to `main` in the agent's name
+([Decisions](../program/decisions.md#asking-someone-to-choose-decision-files)). Without that folder, or
+if `main` is locked, it asks in a comment.
 
 ## 5. The agent proposes a change
 
-Start Claude Code, or any agent that can use git, with the agent's name, token and the clone URL. Give
-it [githost's plugin](../using/claude-code-plugin.md) too, and it hears your comments while it works. It
+Start Claude Code, or any agent that can use git, with the agent's name, token and the clone URL.
+(githost can also start the agent for you, and wake it when you write to it:
+[Agents](../using/agents.md#give-it-work).) Give it [githost's plugin](../using/claude-code-plugin.md) too, and it hears your comments while it works. It
 pushes to its branches, or proposes a change
 to `main` straight from git:
 

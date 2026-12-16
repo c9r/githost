@@ -50,6 +50,33 @@ async function deleteRunner(
   return new Response(null, { status: 204 });
 }
 
+/** GET /runners/:id/allowed: who may start agents on a computer. */
+async function getAllowed(
+  access: Account.ContextAccess,
+  id: string,
+): Promise<Response> {
+  return AccountOps.json(await RunnerOps.listAllowed(access, id));
+}
+
+/** PUT or DELETE /runners/:id/allowed/:accountId: add to a computer's list, or take off it. */
+async function changeAllowed(
+  access: Account.ContextAccess,
+  id: string,
+  accountId: string,
+  change: "added" | "removed",
+): Promise<Response> {
+  const allowedId = Number(accountId);
+  if (!/^[1-9]\d{0,15}$/.test(accountId) || !AccountOps.isId(allowedId))
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not Found",
+    });
+  return AccountOps.json(
+    await RunnerOps.changeAllowed(access, id, allowedId, change, Date.now()),
+  );
+}
+
 /** POST /runner/verify: the bearer, a runner's credential, to its seal. */
 async function postVerify(access: Account.ContextAccess): Promise<Response> {
   if (access.caller.kind !== "raw")
@@ -57,6 +84,11 @@ async function postVerify(access: Account.ContextAccess): Promise<Response> {
   return AccountOps.json(
     await RunnerOps.verifyRunner(access, access.caller.credential, Date.now()),
   );
+}
+
+/** POST /runner/container: the engine's claim for an agent's container, to its runner's seal. */
+async function postContainer(access: Account.ContextAccess): Promise<Response> {
+  return AccountOps.json(await RunnerOps.verifyContainer(access, Date.now()));
 }
 
 /** POST /runners/pick: the runner an owned agent's session goes to. */
@@ -69,9 +101,12 @@ async function postPick(
 }
 
 export {
+  changeAllowed,
+  getAllowed,
   deleteRunner,
   getRunner,
   getRunners,
+  postContainer,
   postPick,
   postRunners,
   postVerify,

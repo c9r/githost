@@ -261,11 +261,9 @@ async function postReceive(
       refused: s.refused,
       bypass: s.bypass,
       scopes: s.scopes,
-      hooksRule: s.hooksRule,
       admin: s.admin,
       choosesDefault: s.choosesDefault,
-      countsAs: s.countsAs,
-      refs: s.refs,
+      act: s.act,
       outcome:
         engineAnswer === STALLED
           ? { kind: "stalled", error: PUSH_STALLED }
@@ -275,7 +273,18 @@ async function postReceive(
       propose: proposeOptions(head.options.pushOptions),
     })
   ).json<{ report: Report }>();
-  return answer([line({ report: inOrder(head.commands, committed.report) })]);
+  const report = inOrder(head.commands, committed.report);
+  return answer([
+    line({
+      report:
+        s.notice === undefined
+          ? report
+          : {
+              ...report,
+              messages: [...(report.messages ?? []), "githost: " + s.notice],
+            },
+    }),
+  ]);
 }
 
 /**
@@ -328,7 +337,6 @@ async function judgePush(
     updates: s.engine.commands,
     pusher: h.pusher,
     admin: h.admin,
-    hooksGranted: h.hooksGranted,
     skip: h.skip,
     registering: h.registering,
   });
@@ -553,4 +561,4 @@ async function readJson(request: Request): Promise<unknown> {
   }
 }
 
-export { watched, STALLED, routeGitService, changedOf, outcomeOf };
+export { watched, STALLED, routeGitService, changedOf, judgePush, outcomeOf };

@@ -199,7 +199,9 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   push_hook_registering:
     "push hooks' registrations per day: a rate limit's count, started afresh on the target",
   push_hook_pushed:
-    "which `pushed` hooks have acted on which of the source's ref updates: delivery bookkeeping for updates the target never saw",
+    "which hooks have acted on which of the source's events: delivery bookkeeping for events the target never saw",
+  push_hook_spent:
+    "what each hook has done about one cause lately: a limit's count, started afresh on the target",
 
   // Repository state that is the source's alone: its delete, restore and transfer sagas.
   repo_deletion: "a deletion in progress",
@@ -207,6 +209,11 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   repo_transfer: "a transfer in progress",
   stored:
     "stored-bytes accounting with the payer: the restore reserves and counts its own",
+
+  // Objects made through the API that no ref reaches yet.
+  made_objects:
+    "objects nothing points at, which go after 7 days: an export carries what its refs reach",
+  made_expiry: "when those go: the target has none to expire",
 
   // Refs: derived and in flight.
   ref_facts:
@@ -299,6 +306,12 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "CI work in flight: a dispatch's queued runs before a runner takes it",
   ci_dispatch_watch:
     "CI work in flight: when each sent dispatch's runner was last heard from",
+  ci_listeners:
+    "derived: read again from the default branch's workflows at the next push or issue",
+  ci_schedules:
+    "CI work in flight: a restore must not start runs; read again at the next push or issue",
+  ci_default_state:
+    "derived: what the two tables above were read at, and the queued schedule's mark",
   ci_job_rates:
     "CI work in flight: what running jobs' tokens have used of the API this hour",
   ci_concurrency:

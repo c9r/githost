@@ -576,8 +576,10 @@ name = "githost-engine"
 version = "0.1.0"
 dependencies = [
  "ammonia",
+ "base64",
  "crc32fast",
  "flate2",
+ "githost-commit",
  "githost-wire",
  "gix",
  "gix-archive",
@@ -634,6 +636,7 @@ dependencies = [
 name = "githostd"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "githost-commit",
  "githost-wire",
  "gix",

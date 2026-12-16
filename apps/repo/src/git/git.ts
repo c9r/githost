@@ -81,6 +81,8 @@ type ReceiveStarted =
   | {
       readonly started: {
         readonly id: string;
+        /** The payer is past 80% of its plan's storage: said with the push's report. */
+        readonly notice?: string | undefined;
         /** The engine's call: the commands can() allowed, the grant, the sizing. */
         readonly engine: EngineReceiveHead;
         /** The commands can() refused, reported as they are. */
@@ -89,8 +91,6 @@ type ReceiveStarted =
         readonly bypass: readonly string[];
         /** A path-limited writer's scopes, which commit checks the engine's answer against. */
         readonly scopes: readonly PathScope[];
-        /** The refs where this writer may not change the hooks (HOOKS_PATH): commit checks them. */
-        readonly hooksRule: readonly string[];
         /** The writer is an admin: past a rule that doesn't enforce admins, it may force-push. */
         readonly admin: boolean;
         /** The writer may choose an empty repository's default branch (RefsOps.mayChoose). */
@@ -157,8 +157,6 @@ interface ReceiveCommit {
   /** The refs whose pull request requirement can() let this push bypass. */
   readonly bypass: readonly string[];
   readonly scopes: readonly PathScope[];
-  /** The refs where this writer may not change the hooks (start's `hooksRule`). */
-  readonly hooksRule: readonly string[];
   /** The writer is an admin (start's `admin`). */
   readonly admin: boolean;
   /** Start's `choosesDefault`. */

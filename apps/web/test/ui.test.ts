@@ -156,6 +156,7 @@ const PAGES: readonly (readonly [
   ["/settings/tokens?new=1", "Tokens"],
   ["/settings/tokens?agents=t3", "Tokens"],
   ["/settings/tokens?for=ada/builder-1", "Tokens for ada/builder-1"],
+  ["/settings/tokens/ending", "Agents whose tokens end"],
   ["/orgs/acceptance/agents?new=1", "Acceptance"],
   ["/orgs/acceptance/settings/runners/r2", "Acceptance"],
   ["/settings/agents", "Agents"],
@@ -190,6 +191,7 @@ const PAGES: readonly (readonly [
   ["/acceptance/atlas/search?q=parse", "Search atlas"],
   ["/agents/ada/builder-1?confirm=revoke", "Builder"],
   ["/agents/ada/old-bot", "old-bot"],
+  ["/agents/ada/x-sync", "x-sync"],
   ["/acceptance/atlas", "atlas"],
   ["/acceptance/empty-repo", "empty-repo"],
   ["/acceptance/atlas/log", "Ref log"],
@@ -1368,7 +1370,10 @@ void describe("server rendering", () => {
       held,
       /label-attention[^"]*"[^>]*>[\s\S]{0,400}not yet approved/,
     );
-    assert.match(held, /someone who can write to it approves them/);
+    assert.match(
+      held,
+      /Someone who can write the whole repository approves it\./,
+    );
     assert.match(held, /<dt[^>]*>Queued<\/dt>/);
     assert.doesNotMatch(held, /<dt[^>]*>Took<\/dt>/);
     assert.match(held, /No jobs until it's approved\./);
@@ -1558,6 +1563,26 @@ void describe("server rendering", () => {
       )
     ).text();
     assert.match(bad, /unbalanced parenthesis/);
+    // repo: adds repositories, each asked as the viewer; past five, or with org:, the page says so.
+    const search = async (q: string) =>
+      (
+        await fetch(
+          `${base}/acceptance/atlas/search?q=${encodeURIComponent(q)}`,
+          { headers: { cookie: `githost_session=${SESSION}` } },
+        )
+      ).text();
+    const named = (n: number) =>
+      Array.from(
+        { length: n },
+        (_, i) => ` repo:acceptance/r${String(i)}`,
+      ).join("");
+    assert.match(
+      await search("parse" + named(5)),
+      /at most 5 repositories, this one included, and this one names 6/,
+    );
+    const org = await search("parse org:acme");
+    assert.match(org, /<mark[^>]*>parse<\/mark>Csv/);
+    assert.match(org, /Searched without[\s\S]{0,80}org:acme/);
   });
 
   void test("signed out, / is the front page, in the instance's name", async () => {
@@ -2149,6 +2174,42 @@ void describe("server rendering", () => {
     ).text();
     assert.match(page, /href="\/acceptance\/atlas\/releases\/tag\/v0\.1"/);
     assert.match(page, /First cut/);
+  });
+
+  void test("GitHub's file and folder addresses lead to ours, a branch's slashes told from the path's", async () => {
+    const at = async (path: string) => {
+      const r = await fetch(`${base}/acceptance/atlas/${path}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+        redirect: "manual",
+      });
+      await r.body?.cancel();
+      return `${r.status} ${r.headers.get("location")}`;
+    };
+    const ours = (page: string, ref: string, path: string) =>
+      `302 /acceptance/atlas/${page}?${new URLSearchParams(path === "" ? { ref } : { ref, path })}`;
+    const sha = "a1".repeat(20);
+    assert.equal(
+      await at("blob/agents/builder-1/csv/src/parse.ts"),
+      ours("blob", "refs/heads/agents/builder-1/csv", "src/parse.ts"),
+    );
+    assert.equal(
+      await at("blob/main/README.md?plain=1"),
+      `${ours("blob", "refs/heads/main", "README.md")}&plain=1`,
+    );
+    assert.equal(
+      await at(`blob/${sha}/README.md`),
+      ours("blob", sha, "README.md"),
+    );
+    assert.equal(
+      await at("tree/v0.1/src"),
+      ours("tree", "refs/tags/v0.1", "src"),
+    );
+    assert.equal(await at("tree/main"), ours("tree", "refs/heads/main", ""));
+    assert.equal(
+      await at("blob/HEAD/a%20b%23.md"),
+      ours("blob", "", "a b#.md"),
+    );
+    assert.match(await at("blob/%E0%A4%A/x"), /^40[04] /);
   });
 
   void test("every code page's header names the owner, the viewer's role and the open pulls", async () => {
@@ -3000,6 +3061,11 @@ void describe("server rendering", () => {
     assert.match(people, />Owner</);
     // By login, as main lists them.
     assert.match(people, /acceptance\/scout[\s\S]*>ada<[\s\S]*>grace</);
+    // An owner finds the way to add someone here, as well as in the settings.
+    assert.match(
+      people,
+      /href="\/orgs\/acceptance\/settings#people-h"[\s\S]{0,3000}?Add a person/,
+    );
     const teams = await get("/orgs/acceptance/teams");
     assert.match(teams, /Core/);
     assert.match(teams, /2 members/);
@@ -3215,6 +3281,79 @@ void describe("server rendering", () => {
     });
     assert.equal(restored.status, 200);
     assert.match(await restored.text(), /ghp_shownonce/);
+  });
+
+  void test("agents whose tokens end are carried on together, those to know first unticked; a paused one from its page", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const get = async (path: string) =>
+      (await fetch(`${base}${path}`, { headers: { cookie } })).text();
+    const post = (path: string, form: readonly (readonly string[])[]) =>
+      fetch(`${base}${path}`, {
+        method: "POST",
+        body: new URLSearchParams(form.map(([k = "", v = ""]) => [k, v])),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const page = await get("/settings/tokens/ending");
+    // One group for each day they end on: yesterday's, paused, then the rest.
+    assert.match(page, /The token of 1 agent ended on/);
+    assert.match(page, /The tokens of 5 agents end on/);
+    const row = (login: string): string => {
+      const of = page.split("<li").find((x) => x.includes(login));
+      assert.ok(of !== undefined, login);
+      return of;
+    };
+    const box = (login: string): string =>
+      /<input type="checkbox"[^>]*>/.exec(row(login))?.[0] ?? "";
+    for (const login of ["ada/builder-1", "acceptance/scout", "ada/x-sync"])
+      assert.match(box(login), /checked/, login);
+    // Made with a token since replaced, and never used: for her to know, and to tick.
+    assert.doesNotMatch(box("ada/y-sync"), /checked|disabled/);
+    assert.match(
+      row("ada/y-sync"),
+      /Made with a token you(&#39;|')ve since replaced or revoked\. Tick it only if you know it/,
+    );
+    assert.doesNotMatch(box("ada/z-sync"), /checked|disabled/);
+    assert.match(
+      row("ada/z-sync"),
+      /never used\.[\s\S]*Tick it only if you know it/,
+    );
+    // Another organization's: only its owner can, said before she presses.
+    assert.match(box("elsewhere/bot"), /disabled/);
+    assert.match(row("elsewhere/bot"), /An owner of elsewhere can keep it/);
+    const ends = /name="ends" value="(\d+)"/g;
+    const last = [...page.matchAll(ends)].at(-1)?.[1] ?? "";
+    const done = await post("/settings/tokens/ending", [
+      ["ends", last],
+      ["agent", "1"],
+      ["agent", "2"],
+    ]);
+    assert.equal(done.status, 303);
+    assert.match(
+      new URL(done.headers.get("location") ?? "", base).searchParams.get(
+        "done",
+      ) ?? "",
+      /^2 agents go on until \w+ \d+, with the tokens they have\.$/,
+    );
+    const none = await post("/settings/tokens/ending", [["ends", last]]);
+    assert.match(none.headers.get("location") ?? "", /failed=Tick/);
+
+    const paused = await get("/agents/ada/x-sync");
+    assert.match(paused, /Paused\.<\/strong>[\s\S]*?Its token ended on/);
+    assert.match(paused, /Keep it going until/);
+    const on = await post("/agents/ada/x-sync", [["action", "carry"]]);
+    assert.match(
+      new URL(on.headers.get("location") ?? "", base).searchParams.get(
+        "done",
+      ) ?? "",
+      /^ada\/x-sync goes on until \w+ \d+, with the token it has\.$/,
+    );
+    // One whose token works isn't paused.
+    assert.doesNotMatch(await get("/agents/ada/builder-1"), /Paused\./);
   });
 
   void test("the tokens page reads and writes auth's tokens, an owned agent's too, and shows a new one once", async () => {
@@ -3543,7 +3682,7 @@ void describe("server rendering", () => {
     // An agent can't be invited: it could never accept.
     await done(
       await post({ action: "member", login: "ada/builder-1", role: "member" }),
-      /builder-1 is an agent, and only a person can be a member of an organization/,
+      /ada\/builder-1 is an agent\. An organization's members are people; its agents are the ones it starts/,
     );
     await done(
       await post({ action: "delete-team", team: "nope" }),
@@ -3851,9 +3990,14 @@ void describe("server rendering", () => {
       org.slice(org.indexOf('id="people-h"')),
       />grace<[\s\S]*?Writes every repository in acceptance · administers <a href="\/acceptance\/atlas"/,
     );
-    // A site administrator's own: every agent in the directory by owner/name and every person by
-    // login, with how many repositories each person owns, as main had it.
-    const admin = await getAs("/agents", SESSION);
+    // A site administrator's own is who works in their repositories, as anyone's is; "Everyone here"
+    // lists every agent in the directory by owner/name and every person by login, with how many
+    // repositories each person owns, as main had it.
+    const own = await getAs("/agents", SESSION);
+    assert.match(own, /href="\/agents\?everyone=1"[\s\S]{0,200}?Everyone here/);
+    assert.doesNotMatch(own, /Everyone with an account here/);
+    const admin = await getAs("/agents?everyone=1", SESSION);
+    assert.match(admin, /Everyone with an account here/);
     const everyone = admin.slice(admin.indexOf('id="people-h"'));
     const agentsList = admin.slice(0, admin.indexOf('id="people-h"'));
     assert.match(
@@ -3891,11 +4035,17 @@ void describe("server rendering", () => {
       /In \d+ repositor/,
     );
     // A page at a time by owner/name; a key that isn't one reads from the start.
-    const after = await getAs("/agents?aafter=acceptance/scout", SESSION);
+    const after = await getAs(
+      "/agents?everyone=1&aafter=acceptance/scout",
+      SESSION,
+    );
     assert.doesNotMatch(after, /href="\/agents\/acceptance\/scout"/);
     assert.match(after, /href="\/agents\/ada\/builder-1"/);
     assert.match(
-      await getAs("/agents?aafter=" + encodeURIComponent("<x>"), SESSION),
+      await getAs(
+        "/agents?everyone=1&aafter=" + encodeURIComponent("<x>"),
+        SESSION,
+      ),
       /href="\/agents\/acceptance\/scout"/,
     );
     assert.match(

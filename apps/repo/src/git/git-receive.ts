@@ -48,7 +48,7 @@ import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import { recordedSession } from "../provenance/session.ts";
 import { can, decidingClaims, subjectOf } from "../repo/can.ts";
 import { mintPacksGrant, REQUEST_GRANT_MS } from "../repo/mint.ts";
-import { engineScopes, type PathGate } from "../repo/path-gate.ts";
+import { engineScopes } from "../repo/path-gate.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "../refs/refs.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
@@ -62,6 +62,7 @@ import * as GitPropose from "./git-propose.ts";
 import { isRefName, ZERO_OID } from "../refs/refs.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
+import * as ObjectsSql from "../objects/objects-sql.ts";
 import { readPrefixes, storageKey } from "./git-fetch.ts";
 import {
   pathRefusal,
@@ -79,6 +80,8 @@ import {
   type Report,
   refusalOf,
 } from "./git.ts";
+import { overLimitWords } from "../repo/over-limit.ts";
+import type * as TenantPort from "../repo/tenant-port.ts";
 
 /** An import's refs/for refs: an import brings history, and opens no pull request (G-89). */
 const REVIEWS_NOT_YET =
@@ -200,17 +203,56 @@ function refusedAll(
   };
 }
 
+/** git's push, started: its claim, then openReceive. */
 async function startReceive(
   access: Repo.ContextAccess,
   req: ReceiveStart,
 ): Promise<ReceiveStarted> {
+  try {
+    requireService(opened(access), GIT_PUSH);
+  } catch (error) {
+    const refusal = refusalOf(error, anonymous(access));
+    if (refusal === undefined) throw error;
+    return refusal;
+  }
+  const started = await openReceive(access, req);
+  // Reported as a pack bigger than the storage left is: git prints a report's words, and nothing of
+  // a 403 to the push itself.
+  return "overLimit" in started
+    ? {
+        report: refusedAll(
+          req.commands,
+          started.refs,
+          STORAGE_LIMIT,
+          overLimitWords(started.overLimit),
+        ),
+      }
+    : started;
+}
+
+/** What opening a receive answers: as git's push is told, but a plan's refusal as the Tenant gave it. */
+type ReceiveOpened =
+  | ReceiveStarted
+  | {
+      readonly overLimit: TenantPort.OverLimit;
+      /** The refs refused before storage was asked for. */
+      readonly refs: readonly RefReport[];
+    };
+
+/**
+ * A receive's start, its caller's claim already checked: git's push (startReceive), or a ref pointed
+ * at an object stored already (objects-ops.ts), which is a push of an empty pack.
+ */
+async function openReceive(
+  access: Repo.ContextAccess,
+  req: ReceiveStart,
+): Promise<ReceiveOpened> {
   const once = roleOnce(access);
   let paths;
   let admin;
   let act;
   let choosesDefault;
   try {
-    requireService(opened(access), GIT_PUSH);
     const answer = await can(once, "contents:write");
     paths = answer.paths;
     admin = answer.role === "admin";
@@ -275,13 +317,16 @@ async function startReceive(
 
   const { context } = access;
   const repo = context.entity;
+  // Deleting refs sends no pack, and an account past its limit may still do it, to free space.
+  const deletes = req.commands.every((c) => c.new === ZERO_OID);
+  const reserved = deletes ? 0 : pushReservation(req.declared);
   const held = await context.ports.tenant.reserve(repo.tenantId, {
     repoId: repo.repoId,
-    bytes: pushReservation(req.declared),
+    bytes: reserved,
     use: "push",
+    deletes,
   });
-  if (!held.ok) return { refused: "forbidden", message: held.message };
-  const reserved = pushReservation(req.declared);
+  if (!held.ok) return { overLimit: held, refs: refused };
 
   const now = Date.now();
   const id = crypto.randomUUID();
@@ -338,7 +383,6 @@ async function startReceive(
     },
     {
       admin,
-      hooksGranted: paths.hooksGranted,
       skip: req.hooksOption === "skip",
     },
     now,
@@ -346,6 +390,7 @@ async function startReceive(
   return {
     started: {
       id,
+      notice: held.notice,
       engine: {
         grant,
         scope,
@@ -360,26 +405,12 @@ async function startReceive(
       refused,
       bypass,
       scopes: paths.scopes,
-      hooksRule: hooksRuled(paths, allowed),
       admin,
       act,
       choosesDefault,
       hooks,
     },
   };
-}
-
-/**
- * The refs of `commands` where the writer may not change the hooks: the default branch, for a
- * writer who isn't an admin and has no grant naming `.githost/` (path-gate.ts). A path-limited
- * writer is the engine's path grant check's instead.
- */
-function hooksRuled(
-  paths: PathGate,
-  commands: readonly EngineCommand[],
-): string[] {
-  if (paths.hooksGranted) return [];
-  return commands.filter((c) => paths.needed(c.ref)).map((c) => c.ref);
 }
 
 /**
@@ -410,7 +441,7 @@ async function commitReceive(
     bytes: o.bytes - reserved,
     use: "push",
   });
-  if (!more.ok) return applyReceive(access, req, more.message);
+  if (!more.ok) return applyReceive(access, req, overLimitWords(more));
   const report = applyReceive(access, req);
   PacksActor.enqueueSettleOf(
     context.sql,
@@ -422,8 +453,9 @@ async function commitReceive(
 }
 
 /**
- * A receive's commit, its caller's claim already checked: git's push (commitReceive) or api's
- * import (imports-ops.ts), which checks and stores its pack as a push does.
+ * A receive's commit, its caller's claim already checked: git's push (commitReceive), api's import
+ * (imports-ops.ts), which checks and stores its pack as a push does, or a ref pointed at an object
+ * stored already (objects-ops.ts).
  */
 function applyReceive(
   access: Repo.ContextAccess,
@@ -537,7 +569,6 @@ function applyReceive(
       changed: new Map(o.changed.map((c) => [c.ref, c.changed])),
     };
     const changed = facts.changed;
-    const hooksRule = new Set(req.hooksRule);
     const rules = ProtectionSql.list(sql).map(Protection.summary);
     const refusals: RefReport[] = [];
     const going: Refs.Command[] = [];
@@ -571,7 +602,6 @@ function applyReceive(
         req.scopes,
         (oid) => RefsSql.wasTip(sql, oid),
         req.admin,
-        hooksRule.has(c.ref),
       );
       // githost's own policy first, then the hooks (main's order).
       const refusal = error ?? hookRefused.get(c.ref) ?? null;
@@ -617,6 +647,7 @@ function applyReceive(
       session,
       chain: subject.chain,
       countsAs: req.countsAs,
+      runPeople: runPeopleOf(access),
       refs: req.refs,
       // Not when a ref was refused: it may be the one that would have been chosen, and the engine
       // looked for the hooks there.
@@ -666,6 +697,12 @@ function applyReceive(
       req.atomic && results.some((r) => !r.ok),
       now,
     );
+    // What was made through the API and waited for a ref has one now (objects-ops.ts).
+    if (applied.length > 0)
+      ObjectsSql.forget(
+        sql,
+        applied.map((u) => u.new),
+      );
     // Provenance: the pack's commits are this push's (pushed_by), each first one kept, in the
     // transaction that moved the refs naming them, with the ref that carried each (provenance-ops).
     // A push that moved nothing attributes nothing.
@@ -718,6 +755,7 @@ function applyReceive(
             },
           },
           now,
+          { act },
         );
     if (applied.some((u) => fanout.quiet.has(u.name) && RefsSql.keeps(u)))
       ReplicationOps.recordTagsReplaced(context, context.entity, now);
@@ -983,7 +1021,8 @@ function pushFanout(
 }
 
 export {
-  hooksRuled,
+  openReceive,
+  PUSH_AGAIN,
   pushFanout,
   applyReceive,
   commitReceive,

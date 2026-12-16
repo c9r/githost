@@ -1,5 +1,5 @@
 // The hooks Worker, built as it deploys (`cf build`) and run in Miniflare with a real Worker
-// Loader: its four routes load register.ts beside the runtime and answer what it said; a call
+// Loader: its three routes load register.ts beside the runtime and answer what it said; a call
 // that can't run says why.
 import { execFileSync } from "node:child_process";
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
@@ -38,6 +38,7 @@ const pushInput = {
       new: ONE,
       changes: [],
       hooks: [0],
+      cut: [],
       builtin: null,
     },
   ],
@@ -74,7 +75,7 @@ void describe("with hooks on", () => {
     const { status, answer } = await post(mf, "/register", {
       key: "r1",
       bundle: "b1",
-      code: `export function register(on) { on("push", function strict() {}); }`,
+      code: `export function register(on) { on("pre-receive", function strict() {}); }`,
     });
     strictEqual(status, 200);
     ok(answer.ran, JSON.stringify(answer));
@@ -86,10 +87,10 @@ void describe("with hooks on", () => {
   });
 
   void it("judges a push: a hook's refusal comes back as its ref's verdict", async () => {
-    const { answer } = await post(mf, "/push", {
+    const { answer } = await post(mf, "/pre-receive", {
       key: "r2",
       bundle: "b2",
-      code: `export function register(on) { on("push", function no() { return { refuse: "not today" }; }); }`,
+      code: `export function register(on) { on("pre-receive", function no() { return { refuse: "not today" }; }); }`,
       input: pushInput,
     });
     ok(answer.ran, JSON.stringify(answer));
@@ -113,7 +114,7 @@ void describe("with hooks on", () => {
       }`,
       input: {
         event: "issues.labeled",
-        number: 7,
+        key: "#7",
         payload: {
           action: "labeled",
           issue: { number: 7 },
@@ -132,6 +133,58 @@ void describe("with hooks on", () => {
     ok(JSON.stringify(runs).includes("issues.labeled bug"));
   });
 
+  void it("gives a push its changes by each hook's paths, and says where a refusal belongs", async () => {
+    const { answer } = await post(mf, "/event", {
+      key: "r5",
+      bundle: "b5",
+      code: `export function register(on) {
+        on("push", { paths: ["docs/**"] }, function docs($, e) {
+          $.log(e.event, e.ref, e.truncated, ...e.changes.map((c) => c.path));
+        });
+        on("push", function late() { return { refuse: "no" }; });
+      }`,
+      input: {
+        event: "push",
+        key: "refs/heads/main",
+        payload: { ref: "refs/heads/main" },
+        hooks: [0, 1],
+        changes: [
+          { path: "docs/a.md", status: "M", m: [0, 1] },
+          { path: "src/a.ts", status: "M", m: [1] },
+        ],
+        cut: [0],
+      },
+    });
+    ok(answer.ran, JSON.stringify(answer));
+    const { runs, logs } = answer.result as {
+      runs: { outcome: string; message: string | null }[];
+      logs: string[];
+    };
+    deepStrictEqual(logs, ["docs: push refs/heads/main true docs/a.md"]);
+    deepStrictEqual(
+      runs.map((r) => r.outcome),
+      ["pass", "threw"],
+    );
+    ok(runs[1]?.message?.includes('on("pre-receive"') === true);
+  });
+
+  void it("names an event's actions when the action is wrong, and every event when there's none such", async () => {
+    const said = async (event: string): Promise<string> => {
+      const { answer } = await post(mf, "/register", {
+        key: "r6",
+        bundle: event,
+        code: `export function register(on) { on("${event}", () => {}); }`,
+      });
+      ok(answer.ran, JSON.stringify(answer));
+      return (answer.result as { error: string }).error;
+    };
+    const action = await said("release.made");
+    ok(action.includes('"release.published"') && !action.includes("issues"));
+    const none = await said("pushed");
+    ok(none.includes('"push"') && none.includes('"workflow_run"'));
+    ok(!none.includes('"release.published"'));
+  });
+
   void it("a register.ts that throws is the runtime's answer, not a failed call", async () => {
     const { answer } = await post(mf, "/register", {
       key: "r3",
@@ -143,9 +196,9 @@ void describe("with hooks on", () => {
   });
 
   void it("refuses a request that isn't a bundle, and answers only its own routes", async () => {
-    strictEqual((await post(mf, "/push", { key: "" })).status, 400);
+    strictEqual((await post(mf, "/pre-receive", { key: "" })).status, 400);
     strictEqual((await post(mf, "/elsewhere", {})).status, 404);
-    const get = await mf.dispatchFetch("http://hooks.local/push");
+    const get = await mf.dispatchFetch("http://hooks.local/pre-receive");
     strictEqual(get.status, 405);
   });
 });

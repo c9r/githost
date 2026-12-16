@@ -27,7 +27,6 @@ import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
 import { isEnded, isRefName, keptName, ZERO_OID } from "./refs.ts";
 import * as RefsSql from "./refs-sql.ts";
-import * as PushHooksActor from "../pushhooks/pushhooks-actor.ts";
 import * as OverlapOps from "../overlap/overlap-ops.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import type * as PushHooks from "../pushhooks/pushhooks.ts";
@@ -179,12 +178,13 @@ function applyRefs(
       WatchesOps.refMoved(access, write, c, now);
       // A moved branch joins the overlap index (overlap/fold, armed here; a deleted one leaves it).
       OverlapOps.refMoved(access, write, c, now);
-      // The registration's `pushed` hooks react to it, off this write (pushhooks/pushed).
     }
     // The default branch moved (not created or deleted): what it gained may close issues. An issue or
-    // a comment githost wrote closes nothing by its words: its writer may have no right to.
+    // a comment githost wrote closes nothing by its words: its writer may have no right to. Nor does
+    // a hook's commit, whose message quotes a title anyone may have written.
     if (
       r.ok &&
+      write.act.hook === null &&
       write.as !== "issue" &&
       c !== undefined &&
       r.name === defaultRef &&
@@ -224,6 +224,8 @@ function applyRefs(
             after: c.new,
             // Unknown counts as a rewrite (protect.rs's check): the outdate then reads both sides.
             forced: c.forced !== false,
+            act: write.act,
+            quiet: write.standsFor !== undefined,
           },
           now,
         );
@@ -404,8 +406,6 @@ async function restoreKept(
     old: current?.oid ?? ZERO_OID,
     new: kept.oid,
     admin: answer.role === "admin",
-    hooksGranted: answer.paths.hooksGranted,
-    adminOnly: "putting back a tip whose .githost/ differs is an admin's",
   });
   const claims = decidingClaims(access.claims);
   const subject = answer.subject;
@@ -435,11 +435,6 @@ async function restoreKept(
       kind: subject.kind === "agent" ? "agent" : "user",
       reason,
       session,
-      chain: subject.chain,
-      countsAs: answer.countsAs,
-      refs: answer.refs,
-      login: subject.login,
-      accepted: true,
     };
     const [result] = applyRefs(
       access,
@@ -491,6 +486,7 @@ async function restoreKept(
         },
       },
       now,
+      { act: ActsSql.put(context.sql, answer.act) },
     );
     return { ref: target, oid: kept.oid };
   });
@@ -525,6 +521,7 @@ function recordPushed(
       },
     },
     now,
+    { act: ActsSql.put(access.context.sql, write.act) },
   );
 }
 
@@ -603,15 +600,12 @@ async function deleteRef(
     );
   }
   const answer = await deletionAllowed(access, ref);
-  // Judged by the push hooks as git's deletion is. It changes no paths, so the hooks' admin rule
-  // never applies here (main's deleteRef).
+  // Judged by the push hooks as git's deletion is. It changes no paths.
   const hooks = await judged(access, {
     ref,
     old: current.oid,
     new: ZERO_OID,
     admin: answer.role === "admin",
-    hooksGranted: answer.paths.hooksGranted,
-    adminOnly: null,
     paths: [],
   });
   const claims = decidingClaims(access.claims);
@@ -641,10 +635,6 @@ async function deleteRef(
       kind: subject.kind === "agent" ? "agent" : "user",
       reason,
       session,
-      chain: subject.chain,
-      countsAs: answer.countsAs,
-      refs: answer.refs,
-      login: subject.login,
     };
     const [result] = applyRefs(
       access,
@@ -687,6 +677,7 @@ async function deleteRef(
         },
       },
       now,
+      { act: ActsSql.put(context.sql, answer.act) },
     );
     return { ref, oid: current.oid, kept: RefsSql.lastLogSeq(context.sql) };
   });

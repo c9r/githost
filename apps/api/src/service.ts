@@ -27,6 +27,7 @@ import * as IssuesOps from "./rest/issues-ops.ts";
 import * as PullsOps from "./rest/pulls-ops.ts";
 import * as ReviewsOps from "./rest/reviews-ops.ts";
 import * as CodeOps from "./rest/code-ops.ts";
+import * as GitObjectsOps from "./rest/git-objects-ops.ts";
 import * as ContentsOps from "./rest/contents-ops.ts";
 import * as ProvenanceOps from "./rest/provenance-ops.ts";
 import * as RecordOps from "./rest/record-ops.ts";
@@ -40,6 +41,7 @@ import * as ReleasesOps from "./rest/releases-ops.ts";
 import * as InstanceOps from "./rest/instance-ops.ts";
 import * as PushHooksOps from "./rest/pushhooks-ops.ts";
 import * as UserInbox from "./rest/user-inbox-ops.ts";
+import * as DeletedRepos from "./rest/deleted-repos-ops.ts";
 import * as UserAgents from "./rest/user-agents-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
 import * as OrgPeopleOps from "./rest/org-people-ops.ts";
@@ -47,6 +49,7 @@ import * as OrgV3Ops from "./rest/org-v3-ops.ts";
 import * as RepoTeamGrantOps from "./rest/repo-team-grant-ops.ts";
 import * as CollaboratorOps from "./rest/collaborator-ops.ts";
 import * as ReposOps from "./rest/repos-ops.ts";
+import * as ClaudeKeyOps from "./rest/claude-key-ops.ts";
 import * as RunnersOps from "./rest/runners-ops.ts";
 import * as MessagesOps from "./rest/messages-ops.ts";
 import * as SessionsOps from "./rest/sessions-ops.ts";
@@ -66,6 +69,8 @@ import { postGraphql } from "./graphql/graphql-ops.ts";
 import type { Bindings, Env } from "./cloudflare.ts";
 import { Budget, budgeted } from "@githost/lib/subrequest-budget";
 import { apiMaxSubrequests } from "./routes.ts";
+import { planLimitResponse } from "./rest/rest-http.ts";
+import { asRead, conventional, withoutBody } from "./rest/conventions.ts";
 
 /** An import's id (repo's imports.ts IMPORT_ID). */
 const IMPORT_ID =
@@ -420,6 +425,27 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return routing.request.method === "POST"
       ? await PrincipalsOps.postAgent(call, undefined)
       : await get(() => UserAgents.getAgents(call));
+  // Deleted repositories: listed by owner, restored or deleted for good by id.
+  if (s.length === 2 && a === "user" && b === "deleted-repos")
+    return await get(() => DeletedRepos.getUserDeletedRepos(call));
+  if (
+    s.length === 3 &&
+    a === "orgs" &&
+    b !== undefined &&
+    c === "deleted-repos"
+  )
+    return await get(() => DeletedRepos.getOrgDeletedRepos(call, b));
+  if (s.length === 2 && a === "deleted-repos" && b !== undefined)
+    return routing.request.method === "DELETE"
+      ? await DeletedRepos.deleteForGood(call, b)
+      : notAllowed();
+  if (
+    s.length === 3 &&
+    a === "deleted-repos" &&
+    b !== undefined &&
+    c === "restore"
+  )
+    return await post(() => DeletedRepos.postRestore(call, b));
   // One of the caller's own agents (rest/user-agents-ops.ts), by name or `owner%2Fname`.
   if (s.length === 3 && a === "user" && b === "agents" && c !== undefined)
     return routing.request.method === "DELETE"
@@ -483,6 +509,40 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     (s.length === 3 || s.length === 4)
   )
     return await RunnersOps.runnersRoute(call, { kind: "org", login: b }, s[3]);
+  // Who may start agents on a computer (runners-ops.ts): a login, or an agent's owner/name.
+  if (
+    a === "user" &&
+    b === "runners" &&
+    c !== undefined &&
+    s[3] === "allowed" &&
+    s.length <= 6
+  )
+    return await RunnersOps.allowedRoute(
+      call,
+      { kind: "user" },
+      c,
+      s.length === 4 ? undefined : s.slice(4).join("/"),
+    );
+  if (
+    a === "orgs" &&
+    b !== undefined &&
+    c === "runners" &&
+    s[3] !== undefined &&
+    s[4] === "allowed" &&
+    s.length >= 5 &&
+    s.length <= 7
+  )
+    return await RunnersOps.allowedRoute(
+      call,
+      { kind: "org", login: b },
+      s[3],
+      s.length === 5 ? undefined : s.slice(5).join("/"),
+    );
+  // The Claude key its agents run on in githost's containers (claude-key-ops.ts).
+  if (a === "user" && b === "claude-key" && s.length === 2)
+    return await ClaudeKeyOps.claudeKeyRoute(call, { kind: "user" });
+  if (a === "orgs" && b !== undefined && c === "claude-key" && s.length === 3)
+    return await ClaudeKeyOps.claudeKeyRoute(call, { kind: "org", login: b });
   // An account's sessions (sessions-ops.ts), tokens (tokens-ops.ts) and retirement, an agent's
   // `owner/name` one segment (%2F) or two.
   const under = underUser(s);
@@ -920,41 +980,42 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
           : CodeOps.getProvenance(call, b, c, ref),
       );
     }
-    // Tags: the list, the git refs under refs/tags/ three ways, and a tag object (tags.ts).
     if (tail.length === 1 && tail[0] === "tags")
       return await get(() => CodeOps.listTags(call, b, c));
-    if (
-      tail.length >= 3 &&
-      tail[0] === "git" &&
-      (tail[1] === "refs" ||
-        tail[1] === "matching-refs" ||
-        (tail[1] === "ref" && tail.length >= 4)) &&
-      tail[2] === "tags" &&
-      routing.request.method === "GET"
-    ) {
-      const mode =
-        tail[1] === "refs" ? "refs" : tail[1] === "ref" ? "ref" : "matching";
-      return await CodeOps.getGitTagRefs(
-        call,
-        b,
-        c,
-        mode,
-        tail.slice(3).join("/"),
-      );
-    }
-    if (
-      tail.length === 3 &&
-      tail[0] === "git" &&
-      tail[1] === "tags" &&
-      tail[2] !== undefined
-    ) {
-      const sha = tail[2];
-      return await get(() => CodeOps.getGitTag(call, b, c, sha));
-    }
-    // GitHub's git refs: a delete (gh pr merge --delete-branch); the ref is the rest of the path.
-    if (tail.length >= 3 && tail[0] === "git" && tail[1] === "refs") {
-      if (routing.request.method !== "DELETE") return notAllowed();
-      return await ReposOps.deleteGitRef(call, b, c, tail.slice(2).join("/"));
+    // GitHub's git database: refs read three ways, created, moved and deleted, and objects made from
+    // their parts. A ref is the rest of the path.
+    if (tail.length >= 2 && tail[0] === "git") {
+      const m = routing.request.method;
+      const what = tail[1];
+      const rest = tail.slice(2).join("/");
+      if (tail.length === 2 && m === "POST" && GitObjectsOps.isWhat(what))
+        return await GitObjectsOps.postGit(call, b, c, what);
+      if (
+        (what === "refs" && m === "GET") ||
+        ((what === "ref" || what === "matching-refs") && tail.length >= 3)
+      )
+        return await get(() =>
+          CodeOps.getGitRefs(
+            call,
+            b,
+            c,
+            what === "matching-refs" ? "matching" : what,
+            rest,
+          ),
+        );
+      if (what === "refs" && tail.length >= 3) {
+        if (m === "PATCH")
+          return await GitObjectsOps.patchRef(call, b, c, rest);
+        if (m === "DELETE")
+          return await ReposOps.deleteGitRef(call, b, c, rest);
+        return notAllowed();
+      }
+      if (tail.length === 3 && what === "tags")
+        return await get(() => CodeOps.getGitTag(call, b, c, rest));
+      if (tail.length === 3 && what === "commits")
+        return await get(() => GitObjectsOps.getGitCommit(call, b, c, rest));
+      if (tail.length === 2 && (what === "refs" || GitObjectsOps.isWhat(what)))
+        return notAllowed();
     }
     if (tail.length === 1 && tail[0] === "archived-refs") {
       if (routing.request.method === "DELETE")
@@ -1197,6 +1258,22 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     ) {
       if (routing.request.method !== "POST") return notAllowed();
       return await CiOps.postWorkflowDispatch(call, b, c, tail[2]);
+    }
+    if (
+      tail.length === 4 &&
+      tail[0] === "actions" &&
+      tail[1] === "workflows" &&
+      tail[2] !== undefined &&
+      (tail[3] === "enable" || tail[3] === "disable")
+    ) {
+      if (routing.request.method !== "PUT") return notAllowed();
+      return await CiOps.putWorkflowEnabled(
+        call,
+        b,
+        c,
+        tail[2],
+        tail[3] === "enable",
+      );
     }
     if (
       tail.length === 3 &&
@@ -1552,8 +1629,12 @@ async function routePulls(
     return await only("GET", () => PullsOps.listFiles(call, owner, name, n));
   if (s.length === 3 && c === "commits")
     return await only("GET", () => PullsOps.listCommits(call, owner, name, n));
-  if (s.length === 3 && c === "queue")
-    return await only("PUT", () => PullsOps.putQueue(call, owner, name, n));
+  if (s.length === 3 && c === "queue") {
+    if (method === "PUT") return await PullsOps.putQueue(call, owner, name, n);
+    if (method === "DELETE")
+      return await PullsOps.deleteQueue(call, owner, name, n);
+    return notAllowed();
+  }
   if (s.length === 3 && c === "reviews") {
     if (method === "GET")
       return await PullsOps.listReviews(call, owner, name, n);
@@ -1915,7 +1996,11 @@ async function routeRunner(routing: ApiRouting): Promise<Response> {
   const s = segmentsOf(routing.path);
   if (s === undefined) return notFound();
   const [ci, dispatches, id, jobs, jobId, log, parts, seq] = s;
-  // The engine's question about a saved key (key-ops.ts).
+  // The engine's questions about an agent's saved keys (key-ops.ts).
+  if (s.length === 1 && ci === "keys")
+    return routing.request.method === "GET"
+      ? await KeyOps.getKeys(routing)
+      : notAllowed();
   if (s.length === 2 && ci === "keys" && dispatches === "use")
     return routing.request.method === "POST"
       ? await KeyOps.postKeyUse(routing)
@@ -2192,9 +2277,9 @@ async function routeApiService(routing: ApiRouting): Promise<Response> {
   }
 }
 
-/** One request to api's host, `env` its bindings: what the entrypoint runs, and what tests call. */
 /**
- * One request, answered. The API shares the instance's own origin with people's sessions
+ * One request to api's host, `env` its bindings, answered: what the entrypoint runs, and what tests
+ * call. The API shares the instance's own origin with people's sessions
  * (config/workers.ts `apex`), so no answer may be read as a type it doesn't name.
  */
 async function handleApiRequest(
@@ -2202,7 +2287,9 @@ async function handleApiRequest(
   env: Bindings,
   after: (work: Promise<void>) => void,
 ): Promise<Response> {
-  const answer = await answerApiRequest(request, env, after);
+  const read = asRead(request, new URL(request.url));
+  const whole = await answerApiRequest(read, env, after);
+  const answer = read === request ? whole : await withoutBody(whole);
   // A copy: a response passed on from another Worker has headers that can't be set.
   const out = new Response(answer.body, answer);
   out.headers.set("X-Content-Type-Options", "nosniff");
@@ -2222,10 +2309,14 @@ async function answerApiRequest(
     // A stranger's JSON leaves out what's about people (rest/strangers.ts), for every route.
     return settleRate(
       request,
-      await answerStranger(
+      await conventional(
         request,
         url,
-        await routeApiService({ env, url, path: url.pathname, request }),
+        await answerStranger(
+          request,
+          url,
+          await routeApiService({ env, url, path: url.pathname, request }),
+        ),
       ),
       after,
     );
@@ -2234,7 +2325,17 @@ async function answerApiRequest(
       return settleRate(request, refusedResponse(error), after);
     if (!(error instanceof HttpError) || error.status === 500)
       console.error(error);
-    return settleRate(request, toHttpErrorResponse(error), after);
+    return settleRate(
+      request,
+      await conventional(
+        request,
+        url,
+        error instanceof HttpError && error.planLimit !== undefined
+          ? planLimitResponse(error, error.planLimit, url.origin)
+          : toHttpErrorResponse(error),
+      ),
+      after,
+    );
   } finally {
     // An unread body holds resources whether the route answered or threw.
     if (!request.bodyUsed) await request.body?.pipeTo(new WritableStream());
