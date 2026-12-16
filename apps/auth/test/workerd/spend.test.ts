@@ -598,6 +598,42 @@ describe("a budget running low", () => {
     expect(await titles(ACCOUNTS.person)).toHaveLength(2);
   });
 
+  it("isn't said again for a sum that leaves it low", async () => {
+    await world();
+    await funded(10e6);
+    await spends(ACCOUNTS.agent, 7);
+    await tells(ACCOUNTS.agent);
+    expect(await titles(ACCOUNTS.person)).toHaveLength(1);
+    for (let i = 0; i < 3; i++) {
+      await funded(10_000);
+      await spends(ACCOUNTS.agent, 0.01);
+      await tells(ACCOUNTS.agent);
+    }
+    expect(await titles(ACCOUNTS.person)).toHaveLength(1);
+  });
+
+  it("asks for nothing for an agent somebody stopped, until it's started again", async () => {
+    await world();
+    await funded(10e6);
+    const stop = async (method: "PUT" | "DELETE"): Promise<number> =>
+      (await call(ACCOUNTS.agent, await seal("person"), method, "/stop", null))
+        .status;
+    // Found low just before the stop, and not yet told; then its last turn comes in.
+    await spends(ACCOUNTS.agent, 7);
+    expect(await stop("PUT")).toBeLessThan(300);
+    await spends(ACCOUNTS.agent, 0.5);
+    await tells(ACCOUNTS.agent);
+    const said = async (): Promise<unknown[]> =>
+      (await titles(ACCOUNTS.person)).filter((t) =>
+        String(t).includes("Add to its budget"),
+      );
+    expect(await said()).toEqual([]);
+    expect(await stop("DELETE")).toBeLessThan(300);
+    await spends(ACCOUNTS.agent, 0.5);
+    await tells(ACCOUNTS.agent);
+    expect(await said()).toHaveLength(1);
+  });
+
   it("tells the agent that made it, and no person, when that agent can cover it", async () => {
     await world();
     await funded(1000e6);
