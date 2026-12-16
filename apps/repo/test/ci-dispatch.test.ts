@@ -11,6 +11,7 @@ import * as CiDispatchSql from "../src/ci/ci-dispatch-sql.ts";
 import { retryDelay } from "../src/ci/ci-retry.ts";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as RecordEvent from "../src/events/record.ts";
+import * as ForksSql from "../src/forks/forks-sql.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
@@ -18,10 +19,13 @@ import { ALARM_BUDGETS } from "../src/routes.ts";
 import {
   A,
   B,
+  OWNER,
   type World,
   ZERO,
   drive,
+  jobsNow,
   person,
+  personSeal,
   pushed,
   queued,
   rows,
@@ -32,7 +36,11 @@ import {
   withAccess,
   world,
 } from "./fixtures/ci-world.ts";
+import { unusedForks } from "./fixtures/forks-port.ts";
+import { listPack } from "./fixtures/packs.ts";
 import { workflow } from "./fixtures/planner-fake.ts";
+import { TEST_KEYS } from "./keys.ts";
+import { testSeal } from "./seal.ts";
 
 const CI = ".github/workflows/ci.yml";
 const LINT = ".github/workflows/lint.yml";
@@ -360,6 +368,7 @@ describe("ci/dispatch", () => {
                 payload: {},
               },
               Date.now(),
+              byOf(context.sql, "writer"),
             ),
           );
         event("pulls.opened", mine);
@@ -403,6 +412,207 @@ describe("ci/dispatch", () => {
         "stranger",
       ],
     ]);
+  });
+
+  it("reads a fork pull's commit with the fork's packs borrowed, for its own run alone", async () => {
+    const w = await world();
+    const FORK_PACK = "r5555/f1.pack";
+    const OWN_PACK = `r${String(w.repoId)}/p1.pack`;
+    // The pull's author writes here, so whether it does is the Tenant's answer, one call.
+    const WRITER = OWNER + 1;
+    w.roles.set(WRITER, "write");
+    const loans: unknown[] = [];
+    const read: { action: string; keys: readonly string[] }[] = [];
+    const roleReads: number[] = [];
+    let lent = true;
+    const number = await runInDurableObject(
+      w.stub,
+      (instance: RepoDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        ForksSql.setNetwork(sql, w.repoId);
+        listPack(
+          sql,
+          {
+            key: OWN_PACK,
+            objects: 10,
+            bytes: 100,
+            duplicates: 0,
+            agent: "acme",
+            cut: null,
+            merged: null,
+          },
+          1,
+        );
+        sql.exec(
+          "INSERT INTO refs (name, oid, peeled) VALUES ('refs/heads/main', ?, NULL)",
+          A,
+        );
+        const real = instance.portsOf();
+        instance.ports = {
+          ...real,
+          tenant: {
+            ...real.tenant,
+            role: (t, q) => {
+              roleReads.push(q.accountId);
+              return real.tenant.role(t, q);
+            },
+          },
+          forks: {
+            ...unusedForks,
+            lend: (head, base, networkId, track, reader, caller) => {
+              loans.push({ head, base, networkId, track, reader, caller });
+              return Promise.resolve(
+                lent ? { keys: [FORK_PACK] } : ("unreadable" as const),
+              );
+            },
+          },
+          engine: {
+            ...real.engine,
+            code: (granted, action, params) => {
+              read.push({ action, keys: granted.scope.keys });
+              return real.engine.code(granted, action, params);
+            },
+          },
+        };
+        instance.context = undefined;
+        const context = instance.initContext();
+        if (context === undefined) throw new Error("not constructed");
+        return state.storage.transactionSync(() => {
+          const n = IssuesSql.allocateNumber(sql, "pull", null, 1);
+          IssuesSql.insert(sql, {
+            repoId: w.repoId,
+            number: n,
+            title: "From a fork",
+            body: "",
+            author: { accountId: WRITER, ownerId: null },
+            isPull: true,
+            authorRelation: "collaborator",
+            milestone: null,
+            createdAt: 1,
+          });
+          PullsSql.insert(sql, {
+            number: n,
+            head: { ref: "refs/heads/fix", oid: B, repoId: 5555 },
+            base: { ref: "refs/heads/main", oid: A, repoId: w.repoId },
+            draft: false,
+            maintainerCanModify: true,
+            waitingOn: { kind: "reviewers", accounts: [] },
+            topic: null,
+            act: actOf(WRITER),
+          });
+          RecordEvent.event(
+            context,
+            {
+              type: "pulls.opened",
+              actor: person,
+              subject: { kind: "pull", id: String(n) },
+              payload: {},
+            },
+            Date.now(),
+            byOf(context.sql),
+          );
+          return n;
+        });
+      },
+    );
+    expect(number).toBe(1);
+
+    // Which workflows it starts: read with the fork's packs, lent to the pull's author.
+    await step(w);
+    const both = [OWN_PACK, FORK_PACK];
+    expect(read).toEqual([{ action: "workflows", keys: both }]);
+    expect(loans).toEqual([
+      {
+        head: 5555,
+        base: { repoId: w.repoId, visibility: "private" },
+        networkId: w.repoId,
+        track: null,
+        reader: { ...actOf(WRITER), id: 1 },
+        caller: null,
+      },
+    ]);
+    expect(roleReads).toEqual([WRITER]);
+    expect(w.admits).toHaveLength(1);
+    expect(w.planned).toHaveLength(1);
+    // One logins read and the fork dispatch's own calls: the most a dispatch makes.
+    expect(
+      1 +
+        CiDispatchOps.DISPATCH_BATCH *
+          (w.admits.length +
+            roleReads.length +
+            loans.length +
+            read.length +
+            w.planned.length),
+    ).toBe(CiDispatchOps.DISPATCH_COST);
+
+    // The checkout, whole history and all: the engine's, over both, never the stored packs.
+    const fetched = async (
+      on: string,
+      wants: readonly string[],
+    ): Promise<unknown> => {
+      const res = await w.stub.fetch("https://repo/git/fetch", {
+        method: "POST",
+        headers: {
+          authorization:
+            "Bearer " +
+            (await testSeal({
+              iss: "git",
+              key: TEST_KEYS.gitPrivate,
+              sub: { kind: "service", purpose: "fetch", on },
+            })),
+        },
+        body: JSON.stringify({
+          repo: { owner: "acme", name: "ci" },
+          protocol: 2,
+          wants,
+          haves: [],
+          shallow: [],
+          deepen: null,
+          deepenSince: null,
+          deepenNot: [],
+          filter: null,
+          done: true,
+          caps: [],
+        }),
+      });
+      expect(res.status, await res.clone().text()).toBe(200);
+      return res.json();
+    };
+    const borrowed = { engine: { scope: { keys: both } } };
+    const own = { concat: { scope: { keys: [OWN_PACK] } } };
+
+    // Its job's token (the real actions/checkout), the run and job the dispatch made.
+    const run = await runNow(w);
+    const job = Object.values(await jobsNow(w, run.runId))[0]?.id;
+    if (job === undefined) throw new Error("no job registered");
+    const jobSeal = await testSeal({
+      iss: "repo",
+      key: TEST_KEYS.repoPrivate,
+      sub: {
+        kind: "job",
+        repoId: w.repoId,
+        run: run.runId,
+        job,
+        attempt: 1,
+        perms: { contents: "read" },
+      },
+    });
+    expect(await fetched(jobSeal, [B])).toMatchObject(borrowed);
+    // Beside its base, for a paths filter.
+    expect(await fetched(jobSeal, [B, A])).toMatchObject(borrowed);
+    // Never another commit of the fork's by its name, beside its own or alone.
+    const other = "e".repeat(40);
+    expect(await fetched(jobSeal, [B, other])).toMatchObject(own);
+    expect(await fetched(jobSeal, [other])).toMatchObject(own);
+
+    // Anyone else reads this repository's own packs, the owner too.
+    expect(await fetched(await personSeal(), [B])).toMatchObject(own);
+
+    // Once its author can't read the fork, git says so.
+    lent = false;
+    expect(await fetched(jobSeal, [B])).toEqual({
+      error: "head: the pull's author can't read the head repository",
+    });
   });
 
   it("declares what a full step calls, within the Repo's alarm budget", async () => {
