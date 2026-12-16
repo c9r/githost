@@ -3765,7 +3765,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "Save a key, or change the one of that name: {value, or encrypted_value and key_id sealed to actions/secrets/public-key as gh seals one; where: {hosts, headers, calls (null for any)} (a new key's, or another); about?}. Secrets:write, from a person signed in or on a token they made signed in, never an agent's. 201 Keys.View when new, else 200; 422 for a value that doesn't open, and a new host or header takes the value again: directory repoByName (1), the Repo (1).",
+      "Save a key, or change the one of that name: {value, or encrypted_value and key_id sealed to actions/secrets/public-key as gh seals one; where: {hosts, headers, calls (null for any)} (a new key's, or another); about?}. Secrets:write, from a person signed in or on a token they made signed in, or an agent on its own token (never a CI job's): an agent's key is changed only by it, those above it, or a person who administers the repository (403 not-above), and a person's never by an agent; an agent's value that looks like another service's key waits for sure: true (422 looks-elsewhere). 201 Keys.View when new, else 200; 422 for a value that doesn't open, and a new host or header takes the value again: directory repoByName (1), the Repo (1).",
   },
   {
     aspect: "rest",
@@ -3864,7 +3864,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "Let the repository's workflows use a key: {until?} (ms; null until it's taken away). A trusted run's CI job (any branch pushed here, never a fork's pull request) gets its stand-in from its next start. Secrets:write, from a person as for a save. Keys.View: directory repoByName (1), the Repo (1).",
+      "Let the repository's workflows use a key: {until?} (ms; null until it's taken away). A trusted run's CI job (any branch pushed here, never a fork's pull request) gets its stand-in from its next start. Secrets:write, from a person who chose to; never an agent's key (422 agent-saved). Keys.View: directory repoByName (1), the Repo (1).",
   },
   {
     aspect: "rest",
@@ -3878,11 +3878,29 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "PUT",
+    path: "/api/repos/:owner/:repo/keys/:name/mirror",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Let the repository's mirror push with a key: {} (until it's taken away). Its pushes to GitHub go through the key door with it, only while it's given. Secrets:write, from a person who chose to; never an agent's key (422 agent-saved). Keys.View: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/repos/:owner/:repo/keys/:name/mirror",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Take a key away from the repository's mirror (secrets:write): its next request with it is refused, and no push starts. 204; 404 when it wasn't given: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
     path: "/api/repos/:owner/:repo/keys/:name/agents/:login",
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "Let the agent :login use a key: {until?} (ms; null until it's taken away). Secrets:write, from a person as for a save. Keys.View; 422 no-agent: directory repoByName (1) and the agent (1), the Repo (1).",
+      "Let the agent :login use a key: {until?} (ms; null until it's taken away). Secrets:write, from a person as for a save, for a person's key; for an agent's key, only the agent that saved it, on its own token, to an agent below it, or once that agent has retired those above it and the people who administer the repository (403 not-saver, 422 not-below). Keys.View; 422 no-agent: directory repoByName (1) and the agent (1), the Repo (1).",
   },
   {
     aspect: "rest",
@@ -4915,10 +4933,14 @@ const RUNNER_ROUTES: readonly Route[] = [
     aspect: "runner",
     method: "POST",
     path: "/api/runner/keys/use",
-    accepts: [service(["engine"], "key"), service(["engine"], "job-key")],
+    accepts: [
+      service(["engine"], "key"),
+      service(["engine"], "job-key"),
+      service(["engine"], "mirror-key"),
+    ],
     subrequests: 1,
     summary:
-      "May each of the requests an agent's container is about to make carry its saved key now: {uses: [{key, host, method, path, headers}]}, at most 32 and all of one repository's keys, to its keys object (1; its own 1). {answers: [{may: true, box, where} or {may: false, message}]}, in order. A CI job's container asks on the engine's job-key claim, with {job, uses}.",
+      "May each of the requests an agent's container is about to make carry its saved key now: {uses: [{key, host, method, path, headers}]}, at most 32 and all of one repository's keys, to its keys object (1; its own 1). {answers: [{may: true, box, where} or {may: false, message}]}, in order. A CI job's container asks on the engine's job-key claim, with {job, uses}; a repository's mirror on its mirror-key claim, with {mirror: repoId, uses}.",
   },
   // A running job's, for that job alone on its report claims: api opens them itself, at no call, and
   // goes to repo. No caller step: the claims are the engine's, not a credential. What decides which

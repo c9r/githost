@@ -427,6 +427,13 @@ session is `stopping`, so the agent can still push its work.
 **Sessions** are `starting`, `running`, `asleep`, `stopping` or `ended`. An agent has at most one
 session that isn't ended.
 
+A start, resume or renewal that no runner takes doesn't wait forever. Fifteen minutes after it was
+queued, if its computer hasn't reported in the last five, it ends as a failed start, `never started`,
+saying when the computer was last in touch, and whoever made the agent is told it couldn't start. A
+computer still reporting is only full, so its start waits on and is looked at again fifteen minutes
+later. githost's own containers have their own bound: ten minutes for the container to ask for its
+work.
+
 **The report.** At start and every few minutes the runner says what it holds: `sessions`
 (`{session, agent, state: running|asleep|ended, native_id?, why?}`, at most 200) and `folders`
 (`{agent, bytes}`, at most 500); more is 413. It also says whether it can keep a budget (`budgets`;
@@ -652,7 +659,12 @@ or narrow its grant.
   an owner of its organization or a site administrator; an agent funds the agents it made, out of its
   headroom, and an agent with `agents: write` on an organization funds any of the organization's agents
   not above it the same way. One that had spent its budget is told (reason `budget`) and goes on in the same session,
-  with its memory: `resumed: true`.
+  with its memory: `resumed: true`. The answer comes as soon as the funding is recorded; the agent is
+  told from its queue just after. Send an `Idempotency-Key` header (1 to 255 printable ASCII characters,
+  any text you choose) and asking again, after a timeout say, adds it once: the same key, agent and
+  amount from you answers what the first did, with `Idempotent-Replayed: true`, and moves
+  nothing; the same key for another amount or agent is 422. MCP's `fund` takes it as `key` and says
+  `already: true`.
 - **Set to a number, up or down.** `PUT /api/v3/users/<agent>/budget {"budget_usd", "was_usd"}`, or the
   MCP tool `set_budget`, by whoever may fund it. `was_usd` is its `budget_usd` as you last read it
   (null when it had none); if it changed since, nothing is set and the answer is 409 with it as it
@@ -705,7 +717,7 @@ repository. It's a pure read of what's stored, at most 7 subrequests.
 
 ```json
 {"state": "working", "goal": {"repo": "maya/notes", "number": 7, "title": "Write the plan"},
- "owner": "maya", "funder": "maya", "may_now": true, "default": "now", "manage": true}
+ "owner": "maya", "funder": "maya", "may_now": true, "manage": true}
 ```
 
 - **`state`:** `working` (its live session runs, toward a goal in `repo` or none), `elsewhere` (it
@@ -716,9 +728,6 @@ repository. It's a pure read of what's stored, at most 7 subrequests.
 - **`may_now`:** the viewer may interrupt or wake it. That's its tree (its person, or anyone in its
   chain), or a writer to `repo` where the agent can write too. Never for a stopped or exhausted
   agent.
-- **`default`:** what the box starts on. `now` for a working agent the viewer may reach, and for an
-  asleep one only from its tree, since a wake spends someone else's budget. Otherwise `send`, which
-  waits for its next turn.
 - **`owner`** is its person or organization. **`funder`**, whose budget it spends, is the agent that
   made it, or else its owner. **`manage`** says the viewer is its person or in its chain, so they
   may start and fund it.

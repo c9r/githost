@@ -117,6 +117,7 @@ pub(crate) fn cover(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value
     let haves = oids(&r.haves, "a have")?;
     let t = std::time::Instant::now();
     let _using = ensure_packs(cfg, repo, &r.packs)?;
+    crate::verify_filled(cfg, repo, &r.packs)?;
     let db = odb(cfg, repo)?;
     // The base's index, fetched once and kept as receives keep theirs (ranged.rs).
     let base = match &r.exclude {

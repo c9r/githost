@@ -483,6 +483,17 @@ function takeReceive(sql: SqlStorage, id: string): ReceiveVal | undefined {
 }
 
 /** What a live receive reserved before its size was known: null when sized otherwise or gone. */
+/** The pack key a receive was started with (its engine call's `key`); null once it's gone. */
+function receiveKey(sql: SqlStorage, id: string): string | null {
+  const [row] = sql
+    .exec<{ pack_key: string }>(
+      "SELECT pack_key FROM receives WHERE id = ?",
+      id,
+    )
+    .toArray();
+  return row?.pack_key ?? null;
+}
+
 function receiveReserved(sql: SqlStorage, id: string): number | null {
   const [row] = sql
     .exec<{ reserved: number | null }>(
@@ -1005,6 +1016,15 @@ function replaceLive(
       p.hidden ?? 0,
       p.key,
     );
+    // And it's set, after the clear, on a hidden pack a visible root reaches into, whatever listed
+    // it unmarked: while it's marked, a fetch's grant lists the hidden packs (readable-ops.ts
+    // packsFor), and reclaim's rewrite takes it apart (plan.ts reclaimPick).
+    if (p.live - (p.hidden ?? 0) > 0)
+      sql.exec(
+        `UPDATE packs SET stray = CASE WHEN stray IS NULL THEN ?1 ELSE stray || ',' || ?1 END WHERE key = ?2 AND hidden = 1 AND instr(',' || COALESCE(stray, '') || ',', ',' || ?1 || ',') = 0`,
+        UNKNOWN_TIP,
+        p.key,
+      );
   }
 }
 
@@ -1585,6 +1605,7 @@ export {
   insertPack as insert,
   insertGarbage,
   insertReceive,
+  receiveKey,
   receiveReserved,
   receiveSeal,
   takeReceive,

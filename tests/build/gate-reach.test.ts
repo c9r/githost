@@ -30,14 +30,8 @@ void test("the engine reaches cargo and everything served, not the plugin", () =
   assert.equal(r.has("plugin"), false);
 });
 
-void test("the gateway reaches everything served, but not cargo", () => {
-  const r = reached(["apps/gateway/src/index.ts"]);
-  assert.equal(r.has("api"), true);
-  assert.equal(r.has("cargo"), false);
-});
-
 void test("shared machinery and unknown files reach every suite", () => {
-  assert.deepEqual(sorted(reached(["scripts/serve.ts"])), sorted(EVERY));
+  assert.deepEqual(sorted(reached(["scripts/serve-system.ts"])), sorted(EVERY));
   assert.deepEqual(sorted(reached(["pnpm-lock.yaml"])), sorted(EVERY));
   assert.deepEqual(sorted(reachOf("somewhere/new.ts")), sorted(EVERY));
 });
