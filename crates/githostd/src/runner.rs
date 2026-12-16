@@ -619,8 +619,18 @@ impl Runner {
         let why = self.session(session).and_then(|s| {
             let failed = self.transcript_path(&s).and_then(|p| failed_turn(&p));
             match (failed, self.unheard(&s)) {
+                // Failed for good: said, and githost doesn't wake it again (it would fail again).
                 (Some(e), _) => Some(format!("its last turn failed: {e}")),
-                (None, Some(_)) => Some("it never answered what it was last told".into()),
+                // Not a failure: whatever cut it short (it was stopped before its first turn, say),
+                // what it's sent next wakes it. Said here only, so githost's Inbox hears it's asleep;
+                // its backoff bounds the wakes if it goes on not answering.
+                (None, Some(_)) => {
+                    record(
+                        &self.home,
+                        json!({ "warning": format!("session {session} went to sleep without answering what it was last told") }),
+                    );
+                    None
+                }
                 (None, None) => None,
             }
         });
