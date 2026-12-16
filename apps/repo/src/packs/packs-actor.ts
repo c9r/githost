@@ -25,6 +25,7 @@ import * as CheckOps from "./check-ops.ts";
 import * as CollectOps from "./collect-ops.ts";
 import * as OrphansOps from "./orphans-ops.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
+import * as RemovalOps from "./removal-ops.ts";
 import * as CommitsOps from "../search/commits-ops.ts";
 import * as SearchOps from "../search/search-ops.ts";
 
@@ -53,6 +54,7 @@ type PacksMessage =
   | PacksReceiveExpireMessage
   | PacksSettleMessage
   | CheckOps.CheckMessage
+  | RemovalOps.RemovalMessage
   | CollectOps.CollectMessage
   | OrphansOps.OrphansMessage
   | Jobs.CommitsMessage
@@ -163,6 +165,8 @@ async function receivePacksMessage(
       return SearchOps.index(access.context);
     case "packs/check":
       return CheckOps.start(access.context, message);
+    case "packs/removal":
+      return RemovalOps.look(access.context, message);
     case "packs/commits":
       return CommitsOps.walk(access.context);
     case "packs/collect":
@@ -328,6 +332,11 @@ const packsPolicies: Queue.Policies<PacksMessage> = {
   "packs/check": {
     kind: "must-not-be-lost",
     why: "An administrator's connectivity check, recorded as the running pack job: lost, its job holds the repository's one job slot until its deadline swap refuses it. Two calls: the roots object's put, then the Container job's start; a failed start ends the job refused, never thrown.",
+    cost: 2,
+  },
+  "packs/removal": {
+    kind: "must-not-be-lost",
+    why: "A removal's look, which an administrator waits for: lost, the removal stays looking and no other can be asked. Two calls: the roots object's put, then the Container job's start; a failed start ends the removal failed, never thrown. Sent again when a pack job it waited for ends.",
     cost: 2,
   },
   "packs/commits": {

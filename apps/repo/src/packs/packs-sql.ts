@@ -7,6 +7,7 @@ import type { Migration } from "@githost/lib/migrate";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as ExportSql from "../export/export-sql.ts";
+import type * as Repo from "../repo/repo.ts";
 import migration0001 from "../../migrations/packs/0001-packs.sql";
 import migration0002 from "../../migrations/packs/0002-pack-jobs.sql";
 import migration0003 from "../../migrations/packs/0003-receive-seal.sql";
@@ -14,6 +15,7 @@ import migration0004 from "../../migrations/packs/0004-reclaim.sql";
 import migration0005 from "../../migrations/packs/0005-receive-reserved.sql";
 import migration0006 from "../../migrations/packs/0006-receive-listed.sql";
 import migration0007 from "../../migrations/packs/0007-stray.sql";
+import migration0008 from "../../migrations/packs/0008-commit-removals.sql";
 import type { ReclaimPack } from "./packs.ts";
 import type { PackLive } from "./plan.ts";
 
@@ -30,6 +32,7 @@ const packsMigrations: readonly Migration[] = [
     sql: migration0006,
   },
   { aspect: "packs", version: 7, name: "stray", sql: migration0007 },
+  { aspect: "packs", version: 8, name: "commit-removals", sql: migration0008 },
 ];
 
 /** A pack's cut: the commits it starts from and the tips it reaches (the stream plan's). */
@@ -1108,7 +1111,106 @@ function selectWork(sql: SqlStorage, name: string): number | undefined {
   return row?.due_at ?? undefined;
 }
 
+/** A removal's state as its row has it (migrations/packs/0008). */
+type RemovalRowState = "looking" | "shown" | "refused" | "failed";
+
+/** A removal of a commit for good, as its row has it. */
+interface RemovalVal {
+  readonly id: number;
+  /** Null once the removal has ended. */
+  readonly commit: string | null;
+  readonly state: RemovalRowState;
+  readonly askedBy: Repo.Actor;
+  readonly askedAt: number;
+  readonly jobId: string | null;
+  readonly error: string | null;
+}
+
+type RemovalRow = {
+  readonly id: number;
+  readonly commit_oid: string | null;
+  readonly state: RemovalRowState;
+  readonly asked_by_id: number;
+  readonly asked_by_owner_id: number | null;
+  readonly asked_at: number;
+  readonly job_id: string | null;
+  readonly error: string | null;
+};
+
+const REMOVAL_COLUMNS =
+  "id, commit_oid, state, asked_by_id, asked_by_owner_id, asked_at, job_id, error";
+
+const removalOf = (r: RemovalRow): RemovalVal => ({
+  id: r.id,
+  commit: r.commit_oid,
+  state: r.state,
+  askedBy: { accountId: r.asked_by_id, ownerId: r.asked_by_owner_id },
+  askedAt: r.asked_at,
+  jobId: r.job_id,
+  error: r.error,
+});
+
+/** A removal, looking, of `commit`, asked by `by` at `at`. → its id. */
+function insertRemoval(
+  sql: SqlStorage,
+  commit: string,
+  by: Repo.Actor,
+  at: number,
+): number {
+  const [row] = sql
+    .exec<{ id: number }>(
+      "INSERT INTO commit_removals (commit_oid, state, asked_by_id, asked_by_owner_id, asked_at) VALUES (?, 'looking', ?, ?, ?) RETURNING id",
+      commit,
+      by.accountId,
+      by.ownerId,
+      at,
+    )
+    .toArray();
+  if (row === undefined) throw new Error("no removal inserted");
+  return row.id;
+}
+
+function selectRemoval(sql: SqlStorage, id: number): RemovalVal | undefined {
+  const [row] = sql
+    .exec<RemovalRow>(
+      `SELECT ${REMOVAL_COLUMNS} FROM commit_removals WHERE id = ?`,
+      id,
+    )
+    .toArray();
+  return row === undefined ? undefined : removalOf(row);
+}
+
+/** The removal looking, if one is (at most one: commit_removals_looking). */
+function selectRemovalLooking(sql: SqlStorage): RemovalVal | undefined {
+  const [row] = sql
+    .exec<RemovalRow>(
+      `SELECT ${REMOVAL_COLUMNS} FROM commit_removals WHERE state = 'looking'`,
+    )
+    .toArray();
+  return row === undefined ? undefined : removalOf(row);
+}
+
+function setRemovalJob(sql: SqlStorage, id: number, jobId: string): void {
+  sql.exec("UPDATE commit_removals SET job_id = ? WHERE id = ?", jobId, id);
+}
+
+function setRemovalState(
+  sql: SqlStorage,
+  id: number,
+  state: RemovalRowState,
+  error: string | null,
+): void {
+  sql.exec(
+    "UPDATE commit_removals SET state = ?, error = ? WHERE id = ?",
+    state,
+    error,
+    id,
+  );
+}
+
 export type {
+  RemovalVal as Removal,
+  RemovalRowState as RemovalState,
   CollectVal as Collect,
   PackJobDef as JobDef,
   PackJobState as JobState,
@@ -1153,6 +1255,11 @@ export {
   setPurgeCursor,
   deletePack,
   insertJob,
+  insertRemoval,
+  selectRemoval,
+  selectRemovalLooking,
+  setRemovalJob,
+  setRemovalState,
   selectJob,
   selectJobRunning,
   reportJob,
