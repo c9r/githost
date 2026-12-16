@@ -150,6 +150,8 @@ async function principalSeal(
   connector = false,
   // The agent's session the seal is bound to (a runner-held `a` token's), or none.
   session: string | null = null,
+  // A token its person made signed in (auth's madeBy and madeWith): what Repo's keys take.
+  madeSignedIn = false,
 ): Promise<string> {
   const def = WORLD[as];
   const sub: Principal = {
@@ -181,6 +183,7 @@ async function principalSeal(
               kind: "token",
               id: token === "full" ? "t-full" : "t-fine",
               expiresAt: null,
+              ...(madeSignedIn ? { madeSignedIn: true as const } : {}),
             },
     session,
   };
