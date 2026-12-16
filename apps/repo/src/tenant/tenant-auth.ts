@@ -255,6 +255,14 @@ function requireRepoAdmin(
   return requireRepoRole(access, repoId, "admin", "write");
 }
 
+/** A read of a repository's grants for its export: a repository admin's, or a site administrator's. */
+function requireRepoAdminOrSite(
+  access: Tenant.ContextAccess,
+  repoId: number,
+): void {
+  if (!isSiteAdmin(access)) requireRepoAdmin(access, repoId);
+}
+
 /** A repository maintainer or admin here by the one rule (an owner is both), or 403/404: a read of its reach. */
 function requireRepoMaintainer(
   access: Tenant.ContextAccess,
@@ -388,6 +396,7 @@ export {
   requireOwner,
   requireOwnerOrAdmin,
   requireRepoAdmin,
+  requireRepoAdminOrSite,
   requireRepoMaintainer,
   requireWithin,
 };

@@ -1,6 +1,6 @@
 // The documentation (/docs): githost's own docs/ folder at the repository root, the Markdown people
-// and agents also read in the file view, and ARCHITECTURE.md, which stays at the root (its anchors
-// are cited across the program). lib/docs/ builds the pages; lib/docs/loader.ts says why it isn't
+// and agents also read in the file view, and ARCHITECTURE.md, which stays at the root, where
+// people look for it. lib/docs/ builds the pages; lib/docs/loader.ts says why it isn't
 // Astro's glob loader.
 import { defineCollection } from "astro:content";
 import { glob } from "astro/loaders";
@@ -34,7 +34,7 @@ const docs = defineCollection({
         ? {
             title: "Architecture",
             description:
-              "Modules, routes, Durable Objects and storage: how githost is built, and where the Worker and Container line falls.",
+              "How githost works: its eight Workers, who owns which data, how a push, a clone, a CI run and a notification travel, and what runs in a Container.",
             order: 1,
           }
         : {},

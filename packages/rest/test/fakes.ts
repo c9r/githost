@@ -320,8 +320,8 @@ const orgMembers: readonly Reach.Member[] = [
   { accountId: INVITEE, role: "member", state: "pending" },
 ];
 const orgTeams: readonly Reach.Team[] = [
-  { teamId: 1, slug: "core", name: "Core", members: 2 },
-  { teamId: 2, slug: "docs", name: "Docs", members: 0 },
+  { teamId: ORG * 1_000_000 + 1, slug: "core", name: "Core", members: 2 },
+  { teamId: ORG * 1_000_000 + 2, slug: "docs", name: "Docs", members: 0 },
 ];
 const sources = new Map<number, Views.SourcesAnswer>([
   [

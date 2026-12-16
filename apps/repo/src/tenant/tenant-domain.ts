@@ -1087,8 +1087,10 @@ class TenantDomain extends DurableObject<Env> {
         const repoId = param(params, "repoId");
         if (DirectorySql.selectRepo(context.sql, repoId) === undefined)
           return notFound();
-        // Its maintainers read which teams it has (they manage its people's page), as admins do.
-        TenantAuth.requireRepoMaintainer(access, repoId);
+        // Its maintainers read which teams it has (they manage its people's page), as admins do; and
+        // a site administrator's backup.
+        if (!TenantAuth.isSiteAdmin(access))
+          TenantAuth.requireRepoMaintainer(access, repoId);
         const limit = limitParam(url, PAGE);
         const teams = ReachSql.repoTeams(
           context.sql,
@@ -1104,6 +1106,15 @@ class TenantDomain extends DurableObject<Env> {
         };
         return json(answer);
       }
+      case "GET /reach/repos/:repoId/grants":
+        return json(
+          ReachOps.grants(
+            access,
+            param(params, "repoId"),
+            intParam(url, "after", 0),
+            limitParam(url, PAGE),
+          ),
+        );
       case "POST /reach/access/:repoId": {
         const repoId = param(params, "repoId");
         const body = await readObject(request);
