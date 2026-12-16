@@ -125,11 +125,11 @@ INSERT INTO audit_entry SELECT 'base-role', 'everyone', tenant_id, 'organization
   json_object('role', b.role) FROM base b, tenant WHERE b.role IS NOT NULL;
 INSERT INTO audit_entry SELECT 'team-member', 'account', account_id, 'team', team_id, NULL,
   json_object('member', json('true')) FROM team_members;
-INSERT INTO audit_entry SELECT 'invitation', 'account', invitee_id,
-  CASE kind WHEN 'org' THEN 'organization' ELSE 'repository' END,
-  CASE kind WHEN 'org' THEN tenant_id ELSE repo_id END, NULL,
-  json_object('role', role, 'refs', json(refs), 'paths', json(paths), 'expiresAt', expires_at)
-  FROM invitations, tenant;
+INSERT INTO audit_entry SELECT 'invitation', 'account', i.invitee_id,
+  CASE i.kind WHEN 'org' THEN 'organization' ELSE 'repository' END,
+  CASE i.kind WHEN 'org' THEN t.tenant_id ELSE i.repo_id END, NULL,
+  json_object('role', i.role, 'refs', json(i.refs), 'paths', json(i.paths), 'expiresAt', i.expires_at)
+  FROM invitations i, tenant t;
 DELETE FROM audit_act;
 INSERT INTO audit_name SELECT 'account', account_id, login, CAST(unixepoch('subsec') * 1000 AS INTEGER) FROM accounts;
 INSERT INTO audit_name SELECT 'repository', repo_id, name, CAST(unixepoch('subsec') * 1000 AS INTEGER) FROM repos;
