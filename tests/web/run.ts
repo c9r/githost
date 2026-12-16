@@ -9145,7 +9145,9 @@ jobs:
         "ada-helper's activity",
       );
       expect(
-        />1 repository<[\s\S]*Last active<\/dt>\s*<dd[^>]*><time/.test(row(reach.html)),
+        />1 repository<[\s\S]*Last active<\/dt>\s*<dd[^>]*><time/.test(
+          row(reach.html),
+        ),
         `ada-helper's row doesn't say 1 repository, active: ${row(reach.html)
           .replace(/<[^>]+>/g, " ")
           .replace(/\s+/g, " ")
