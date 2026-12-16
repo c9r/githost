@@ -5453,6 +5453,11 @@ describe("the feed and reviews, as a reader sees them", () => {
         subject: { kind: "review", id: "1" },
         payload: { pull: 3, state: "APPROVED" },
       }),
+      // githost noticed it, under the agent's name: not something the agent did.
+      event(8, 0.5, "overlap.found", {
+        subject: { kind: "ref", id: "refs/heads/carriers" },
+        payload: { ref: "refs/heads/carriers", otherRef: "refs/heads/queue" },
+      }),
     ]);
     const since = await ok(home, "GET", "/statuses/since", agent);
     expect(since).toMatchObject({
