@@ -2267,8 +2267,7 @@ async function tellWaited(
     );
     return;
   }
-  const over = (): void =>
-    SessionSql.setWaitsUntil(context.sql, live, null);
+  const over = (): void => SessionSql.setWaitsUntil(context.sql, live, null);
   try {
     const budget = await BudgetSpendOps.standing(context, crypto.randomUUID());
     if (budget.spentAt !== null) return over();

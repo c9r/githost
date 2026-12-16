@@ -1546,7 +1546,10 @@ describe("a container runner", () => {
     const job = await takeAs();
     await ok(CN, "POST", "/jobs/" + idOf(job) + "/ack", seal, { ok: true });
     const until = Date.now() + 3_600_000;
-    await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "asleep", until });
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, {
+      state: "asleep",
+      until,
+    });
     await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "running" });
     // A why is a failure for good, whatever else is said; an until that isn't a time is none.
     await ok(CN, "PUT", "/sessions/c-1/state", seal, {

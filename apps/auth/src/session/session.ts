@@ -361,7 +361,12 @@ type SessionWakeCheck =
        * `running`: nothing takes its deliveries, so it's marked unheard; never woken twice.
        * `waiting`: asleep on its owner's Claude limit, until githost wakes it when that resets.
        */
-      readonly why: "no-session" | "not-trusted" | "budget" | "running" | "waiting";
+      readonly why:
+        | "no-session"
+        | "not-trusted"
+        | "budget"
+        | "running"
+        | "waiting";
     };
 
 /** POST /session/heard. */
