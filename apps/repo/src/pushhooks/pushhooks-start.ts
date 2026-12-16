@@ -31,7 +31,8 @@ interface StartMessage {
   readonly goal: number | null;
   readonly message: string;
   readonly cause: Inbound.ModStartMessage["cause"];
-  readonly lander: Inbound.ModStartPerson;
+  /** By id: their logins are read when it's sent. */
+  readonly lander: Lander;
   readonly at: number;
   readonly attempt: number;
 }
@@ -55,11 +56,13 @@ interface StartAnswer {
   readonly why: string | null;
 }
 
+type Lander = Omit<Inbound.ModStartPerson, "login">;
+
 /** An agent is an account with an owner; a person has none. */
 const personOf = (a: {
   readonly accountId: number;
   readonly ownerId: number | null;
-}): Inbound.ModStartPerson => ({
+}): Lander => ({
   id: a.accountId,
   kind: a.ownerId === null ? "user" : "agent",
 });
@@ -161,10 +164,34 @@ async function receiveStart(
       });
       return;
     }
-    const owners = await context.ports.directory.logins([entity.ownerId]);
-    const owner = owners.get(entity.ownerId);
+    const landerId = ActsSql.select(sql, m.landing).accountId;
+    const acts = ActsSql.selectMany(
+      sql,
+      (pick?.candidates ?? []).map((c) => c.act),
+    );
+    const logins = await context.ports.directory.logins([
+      entity.ownerId,
+      m.lander.id,
+    ]);
+    const owner = logins.get(entity.ownerId);
     if (owner === undefined)
       throw new Error("the repository's owner has no login");
+    const named = (p: Lander): Inbound.ModStartPerson | null => {
+      const login = logins.get(p.id);
+      return login === undefined ? null : { ...p, login };
+    };
+    const lander = named(m.lander);
+    if (lander === null) {
+      context.storage.transactionSync(() => {
+        PushHooksSql.answerStart(sql, keyOf(entity.repoId, m.run), Date.now());
+        PushHooksSql.failRun(
+          sql,
+          m.run,
+          `didn't start ${m.agent}: whoever landed register.ts no longer has an account`,
+        );
+      });
+      return;
+    }
     await sender(context).send({
       kind: "mod-start",
       key: keyOf(entity.repoId, m.run),
@@ -176,7 +203,7 @@ async function receiveStart(
       },
       run: m.run,
       hook: m.hook,
-      lander: m.lander,
+      lander,
       goal: m.goal,
       message: m.message,
       cause: m.cause,

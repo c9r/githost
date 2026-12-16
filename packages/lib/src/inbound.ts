@@ -105,6 +105,8 @@ interface InboundSessionMovedMessage {
 interface InboundModStartPerson {
   readonly id: number;
   readonly kind: "user" | "agent";
+  /** Their login now, from the directory. */
+  readonly login: string;
 }
 
 /**
@@ -254,7 +256,8 @@ function isUsageNoticeMessage(v: unknown): v is InboundUsageNoticeMessage {
 const isPerson = (v: unknown): v is InboundModStartPerson =>
   isRecord(v) &&
   isId(v["id"]) &&
-  (v["kind"] === "user" || v["kind"] === "agent");
+  (v["kind"] === "user" || v["kind"] === "agent") &&
+  typeof v["login"] === "string";
 
 /** Is `v` a message auth's `githost-mod-start` consumer accepts? */
 function isModStartMessage(v: unknown): v is InboundModStartMessage {
