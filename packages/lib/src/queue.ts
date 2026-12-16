@@ -16,8 +16,10 @@
 // are never messages of their own.
 //
 // Handlers are built not to fail repeatedly (the owner's rule): a throw is consent to be dropped. A
-// receiver that throws stops the drain; its message holds the head through its attempts with backoff
-// (nothing behind it runs meanwhile), and is then dropped and logged loudly, and the drain goes on.
+// receiver that throws holds its message's lane (its aspect, the type before the slash) through its
+// attempts with backoff: nothing else in that lane runs meanwhile, the other lanes go on, and at its
+// last attempt it's dropped and logged loudly. Order holds within an aspect, never across aspects:
+// a handler that needs another aspect's work done first re-reads it, or is enqueued by it.
 // So every message type declares its kind:
 // - may be dropped: losing it costs nothing the next cause won't redo (a pointer behind a cursor, a
 //   report the next supersedes); its receiver may throw;
