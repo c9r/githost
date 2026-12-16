@@ -220,7 +220,8 @@ repository again each time:
 - **A review comment** anywhere made on a commit that descends from the removed one loses its diff
   excerpt too (`comments_cleared`). One whose commit can't be read is left as it is and counted
   (`comments_unchecked`), and so, on a repository with more commented commits than one removal
-  clears (100,000), is each commit past those. A comment made on a commit that doesn't descend
+  clears (100,000), is each commit past those, as one comment, so the count is then the least
+  there may be. A comment made on a commit that doesn't descend
   from it keeps its excerpt, even where that excerpt shows lines the removed commit brought in (a
   diff against a base that has them): edit or delete such a comment yourself.
 - If a round finds something in the way after all (a branch pushed meanwhile, say), it stops,

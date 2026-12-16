@@ -2237,7 +2237,7 @@ void describe("server rendering", () => {
     const short = await post("/acceptance/atlas/log/removals", { commit: commit.slice(0, 8) });
     assert.equal(short.status, 422);
     const shortPage = await short.text();
-    assert.match(shortPage, /Give the commit's full id/);
+    assert.match(shortPage, /Give the commit(?:'|&#39;)s full id/);
     assert.match(shortPage, /id="rm-commit"[^>]*aria-invalid="true"/);
     const busy = await post("/acceptance/atlas/log/removals", { commit: "ab".repeat(20) });
     assert.equal(busy.status, 422);
@@ -2247,14 +2247,14 @@ void describe("server rendering", () => {
     assert.equal(ready.headers.get("x-githost-web-subrequests"), "5");
     const readyPage = await ready.text();
     assert.match(readyPage, /Ready to remove/);
-    assert.match(readyPage, /1 kept tip<\/strong>, which can't be restored afterwards/);
+    assert.match(readyPage, /1 kept tip<\/strong>, which can(?:'|&#39;)t be restored afterwards/);
     assert.match(readyPage, /href="\/acceptance\/atlas\/pull\/1"[^>]*>#1</);
     assert.match(readyPage, /config\/prod\.env/);
     assert.match(readyPage, /not for the secret itself/);
     assert.doesNotMatch(readyPage, /Yes, remove it for good/);
     const confirming = await (await fetch(`${at}/3?confirm=remove`, { headers: { cookie } })).text();
     assert.match(confirming, /Yes, remove it for good/);
-    assert.match(confirming, /This can't be undone/);
+    assert.match(confirming, /This can(?:'|&#39;)t be undone/);
     const confirmed = await post("/acceptance/atlas/log/removals/3", { action: "confirm" });
     assert.equal(confirmed.status, 303);
     assert.equal(confirmed.headers.get("location"), "/acceptance/atlas/log/removals/3?confirmed=1");
@@ -2264,6 +2264,7 @@ void describe("server rendering", () => {
     assert.match(shown, /href="\/acceptance\/atlas\/log\?ref=refs%2Fheads%2Fmain"/);
     assert.doesNotMatch(shown, /Remove it…/);
     const gone = await (await fetch(`${at}/5`, { headers: { cookie } })).text();
+    assert.match(gone, /a push can(?:'|&#39;)t bring it back/);
     assert.equal((await fetch(`${at}/99`, { headers: { cookie } })).status, 404);
   });
 
