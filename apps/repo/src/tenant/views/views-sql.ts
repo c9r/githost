@@ -14,6 +14,7 @@ import migration0008 from "../../../migrations/views/0008-agent-reach.sql";
 import migration0009 from "../../../migrations/views/0009-agents-made.sql";
 import migration0010 from "../../../migrations/views/0010-words.sql";
 import { POSTED_SQL } from "../../events/excerpt.ts";
+import migration0011 from "../../../migrations/views/0011-actor-repo.sql";
 import type * as Feed from "../feed/feed.ts";
 import type * as Reach from "../reach/reach.ts";
 import type * as Views from "./views.ts";
@@ -29,6 +30,7 @@ const viewsMigrations: readonly Migration[] = [
   { aspect: "views", version: 8, name: "agent-reach", sql: migration0008 },
   { aspect: "views", version: 9, name: "agents-made", sql: migration0009 },
   { aspect: "views", version: 10, name: "words", sql: migration0010 },
+  { aspect: "views", version: 11, name: "actor-repo", sql: migration0011 },
 ];
 
 // ---- a home's sources ----
@@ -540,6 +542,31 @@ function selectActed(
 }
 
 /**
+ * The pushes of `accountIds` (the caller bounds them), wherever they pushed, from `since` and older
+ * than `before` by (at, tenant_id, seq), newest first: the timeline's (timeline-ops.ts).
+ */
+function selectPushesOf(
+  sql: SqlStorage,
+  accountIds: readonly number[],
+  since: number,
+  before: readonly [number, number, number],
+  limit: number,
+): (ActedRow & { readonly accountId: number })[] {
+  return sql
+    .exec<ActedRow & { readonly accountId: number }>(
+      "SELECT account_id AS accountId, tenant_id AS tenantId, seq, at, repo_id AS repoId, kind, payload, " +
+        "subject_kind AS subjectKind, subject_id AS subjectId, title FROM actor_feed " +
+        "WHERE account_id IN (SELECT value FROM json_each(?)) AND kind = 'refs.pushed' AND at >= ? " +
+        "AND (at, tenant_id, seq) < (?, ?, ?) ORDER BY at DESC, tenant_id DESC, seq DESC LIMIT ?",
+      JSON.stringify(accountIds),
+      since,
+      ...before,
+      limit,
+    )
+    .toArray();
+}
+
+/**
  * An agent's activity at its home, wherever it acted: its events counted to at most `cap` (so
  * `cap` reads as "at least"), its latest event's time and its latest push's, each over its own
  * index range.
@@ -617,12 +644,55 @@ function patterns(stored: string | null): readonly string[] | null {
 }
 
 export type { ActedRow, CursorRow, GrantRow, ReceivedRow, SourceRow };
+/** When each of `accountIds` last acted in a repository, since `since`: one index seek each. */
+function selectActedIn(
+  sql: SqlStorage,
+  accountIds: readonly number[],
+  repoId: number,
+  since: number,
+): Map<number, number> {
+  const rows = sql
+    .exec<{ readonly id: number; readonly at: number | null }>(
+      "SELECT a.value AS id, (SELECT MAX(f.at) FROM actor_feed f WHERE f.account_id = a.value " +
+        "AND f.repo_id = ? AND f.at >= ?) AS at FROM json_each(?) a",
+      repoId,
+      since,
+      JSON.stringify(accountIds),
+    )
+    .toArray();
+  return new Map(
+    rows.flatMap((row): [number, number][] =>
+      row.at === null ? [] : [[row.id, row.at]],
+    ),
+  );
+}
+
+/** The repositories `accountId` acted in, the one it acted in last first. Its rows in the index, once. */
+function selectWorkedIn(
+  sql: SqlStorage,
+  accountId: number,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ readonly repoId: number }>(
+      "SELECT repo_id AS repoId FROM actor_feed WHERE account_id = ? " +
+        "GROUP BY repo_id ORDER BY MAX(at) DESC LIMIT ?",
+      accountId,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.repoId);
+}
+
 export {
   actedSummary,
   rewordActed,
   countGrants,
   putActed,
   selectActed,
+  selectActedIn,
+  selectWorkedIn,
+  selectPushesOf,
   pruneActed,
   anyActed,
   putGrant,

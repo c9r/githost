@@ -38,6 +38,7 @@ const run: Ci.RunVal = {
   workflowId: 1,
   workflowPath: ci.path,
   workflowName: ci.name,
+  workflowState: "active",
   runNumber: 1,
   attempt: 1,
   title: "Wrap the header",
@@ -94,6 +95,7 @@ const job = (checkId: number, key: string, needs: string[]): Ci.CheckVal => ({
   workflowName: "CI",
   runEvent: "pull_request",
   summaryBytes: null,
+  waitsFor: null,
   createdAt: AT,
   updatedAt: AT,
 });

@@ -33,6 +33,7 @@ import {
   openClaims,
   packsDigest,
   type Principal,
+  type Token as ClaimsToken,
   sealExpiry,
 } from "@githost/lib/claims";
 import { updateRefusal } from "../src/git/git-push-checks.ts";
@@ -75,7 +76,8 @@ import {
   PART,
   TOO_MANY_IMPORT_UPDATES,
 } from "../src/imports/imports.ts";
-import { NO_RUNNER } from "./fixtures/runner-fake.ts";
+import { NO_JOBS } from "./fixtures/jobs-fake.ts";
+import { NO_PLANNER } from "./fixtures/planner-fake.ts";
 import { NO_BEACON } from "./fixtures/beacon-fake.ts";
 import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
 import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
@@ -145,7 +147,8 @@ async function repository(
       crossRefs: NO_CROSS_REFS,
       webhooks: NO_WEBHOOKS,
       forks: unusedForks,
-      runner: NO_RUNNER,
+      jobs: NO_JOBS,
+      planner: NO_PLANNER,
       tenant: {
         roles: () => Promise.reject(new Error("no roles batch here")),
         role: async () => ({
@@ -173,6 +176,7 @@ async function repository(
                   },
                 ],
           countsAs: tenant.countsAs,
+          cappedBy: null,
           grantVersion: null,
           grant: null,
           teams: [],
@@ -189,6 +193,7 @@ async function repository(
             : { ok: true, reservationId: "res-" + String(repoId) };
         },
         chargeCi: () => Promise.resolve(),
+        places: () => Promise.reject(new Error("no places here")),
         admitCi: () => Promise.resolve({ ok: true as const }),
         settle: async (_t, s) => {
           tenant.settles.push({
@@ -203,6 +208,8 @@ async function repository(
           acked: b.events.at(-1)?.seq ?? 0,
           refused: [],
         }),
+        removeStatus: () => Promise.resolve(),
+        markAnswered: () => Promise.resolve(),
         audit: () => Promise.resolve(),
         unlist: async () => {},
         usage: () =>
@@ -615,12 +622,12 @@ describe("RepoService POST /git/receive", () => {
         .map((x) => x.ref),
     );
     expect(log).toEqual(["refs/heads/topic"]);
-    // A ref that is there is still checked: zero to zero against main is stale.
+    // A ref that is there is still checked: zero to zero against topic is stale.
     const stale = JSON.stringify(
       await push(
         await pushClaim(OWNER),
         r.name,
-        [{ ref: "refs/heads/main", old: ZERO_OID, new: ZERO_OID }],
+        [{ ref: "refs/heads/topic", old: ZERO_OID, new: ZERO_OID }],
         engine,
       ),
     );
@@ -664,6 +671,37 @@ describe("RepoService POST /git/receive", () => {
         garbage: s.exec("SELECT reason FROM pack_garbage").toArray(),
       })),
     ).toEqual({ b: undefined, garbage: [{ reason: "storage limit" }] });
+  });
+
+  it("refuses to delete the default branch, that ref alone, even the owner's", async () => {
+    const r = await repository("private", [
+      ["refs/heads/main", A],
+      ["refs/heads/topic", B],
+    ]);
+    const { engine } = fakeEngine((h) => stored(h));
+    const got = (await push(
+      await pushClaim(OWNER),
+      r.name,
+      [
+        { ref: "refs/heads/main", old: A, new: ZERO_OID },
+        { ref: "refs/heads/topic", old: B, new: ZERO_OID },
+      ],
+      engine,
+    )) as { report: { unpack: string; refs: unknown[] } };
+    expect(got.report.unpack).toBe("ok");
+    expect(got.report.refs).toEqual([
+      {
+        ref: "refs/heads/main",
+        error: "refusing to delete the current branch: refs/heads/main",
+      },
+      { ref: "refs/heads/topic", ok: true },
+    ]);
+    expect(
+      await sql(r.repoId, (s) => ({
+        main: RefsSql.select(s, "refs/heads/main")?.oid,
+        topic: RefsSql.select(s, "refs/heads/topic"),
+      })),
+    ).toEqual({ main: A, topic: undefined });
   });
 
   it("refuses a ref name git wouldn't accept, that ref alone", async () => {
@@ -961,10 +999,15 @@ describe("RepoService POST /git/receive", () => {
     expect(
       await sql(r.repoId, (s) => RefsSql.select(s, "refs/heads/from-job")),
     ).toBeDefined();
-    // As on GitHub, whatever its permissions, it can't create or change a workflow.
+    // As on GitHub, whatever its permissions, it can't create or change a workflow, nor policy.
     expect(calls[0]?.head.pathGrant).toEqual({
       s: [],
-      n: [".github/workflows/", ".githost/register.ts"],
+      n: [
+        ".github/workflows/",
+        ".githost/workflows/",
+        ".githost/register.ts",
+        ".githost/config",
+      ],
     });
     expect(await send(writer, "refs/heads/plants", B)).toEqual({
       report: {
@@ -973,7 +1016,7 @@ describe("RepoService POST /git/receive", () => {
           {
             ref: "refs/heads/plants",
             error:
-              "a workflow's GITHUB_TOKEN can't create or change .github/workflows/ or .githost/register.ts; this changes .github/workflows/new.yml",
+              "a workflow's GITHUB_TOKEN can't create or change .github/workflows/ or .githost/workflows/ or .githost/register.ts or .githost/config; this changes .github/workflows/new.yml",
             code: "path_limit",
           },
         ],
@@ -1693,8 +1736,9 @@ describe("RepoService POST /git/receive", () => {
     ]);
     await sql(r.repoId, (s) =>
       s.exec(
-        "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES ('refs/heads/maps', 'src/map.ts', ?, NULL, 1)",
+        "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES ('refs/heads/maps', 'src/map.ts', ?, NULL, ?)",
         OTHER_ID,
+        Date.now() - 60_000, // pushed within the week: open work
       ),
     );
     const { engine } = fakeEngine((h) =>
@@ -1742,7 +1786,7 @@ describe("RepoService POST /git/receive", () => {
           "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES (?, 'src/map.ts', ?, NULL, ?)",
           `refs/heads/${n}`,
           OTHER_ID,
-          i + 1,
+          Date.now() - 60_000 + i, // within the week, o24 the newest
         ),
       );
     });
@@ -2499,6 +2543,81 @@ describe("RepoService POST /git/receive", () => {
       await push(await pushClaim(OWNER), r.name, [gone], engine),
     ).toMatchObject({ report: { refs: [{ ref: gone.ref, ok: true }] } });
     expect(r.tenant.reserved.at(-1)).toBe(0);
+  });
+
+  it("holds a token without workflows: write off each path that runs with secrets, and lets one with it through", async () => {
+    const r = await repository("private");
+    const paths = [
+      ".github/workflows/x.yml",
+      ".githost/workflows/x.yml",
+      ".githost/register.ts",
+    ];
+    // The engine finds each branch's one change outside what may change: branch i changes paths[i].
+    const { engine, calls } = fakeEngine((h) =>
+      stored(h, {
+        paths_outside: h.commands.map(({ ref }) => {
+          const path = paths[Number(ref.slice(-1))];
+          return h.pathGrant === null || path === undefined
+            ? { ref }
+            : { ref, outside: [path], count: 1 };
+        }),
+      }),
+    );
+    const withToken = (scopes: ClaimsToken["scopes"]): Principal => ({
+      ...OTHER,
+      token: {
+        id: "t",
+        scopes,
+        repos: "all",
+        refs: null,
+        paths: null,
+        expiresAt: null,
+        agentsOrg: null,
+      },
+      credential: { kind: "token", id: "t", expiresAt: null },
+    });
+    const branches = paths.map((_, i) => ({
+      ref: "refs/heads/b" + String(i),
+      old: ZERO_OID,
+      new: A,
+    }));
+    const narrow = await push(
+      await pushClaim(withToken({ contents: "write" })),
+      r.name,
+      branches,
+      engine,
+    );
+    expect(calls[0]?.head.pathGrant).toEqual({
+      s: [],
+      n: [
+        ".github/workflows/",
+        ".githost/workflows/",
+        ".githost/register.ts",
+        ".githost/config",
+      ],
+    });
+    expect(narrow).toMatchObject({
+      report: {
+        refs: paths.map((path, i) => ({
+          ref: "refs/heads/b" + String(i),
+          error: `this token lacks workflows: write, which changing ${path} takes (create a token with workflows: write)`,
+          code: "token_limit",
+        })),
+      },
+    });
+    const wide = await push(
+      await pushClaim(withToken({ contents: "write", workflows: "write" })),
+      r.name,
+      branches,
+      engine,
+    );
+    // Still held off the repository's config, which takes administration: write.
+    expect(calls[1]?.head.pathGrant).toEqual({ s: [], n: [".githost/config"] });
+    expect(wide).toMatchObject({
+      report: {
+        refs: branches.map(({ ref }) => ({ ref, ok: true })),
+      },
+    });
   });
 
   it("hands a path-limited writer's scopes to the engine and refuses a branch that leaves them", async () => {
@@ -3455,6 +3574,7 @@ describe("a stopped agent's push", () => {
   it("saves its work to its own ended/ branch, and that starts no workflow and no push hook", async () => {
     const r = await registered();
     const { engine } = fakeEngine((h) => stored(h));
+    const logged = vi.spyOn(console, "log");
     expect(
       await push(
         await pushClaim(stopped),
@@ -3465,6 +3585,26 @@ describe("a stopped agent's push", () => {
     ).toEqual({ report: { unpack: "ok", refs: [{ ref: SAVED, ok: true }] } });
     expect(await sql(r.repoId, (q) => RefsSql.select(q, SAVED))).toBeDefined();
     expect(await started(r.repoId)).toEqual([]);
+    // The save is audited on its own line: what, where, and under whose stop.
+    const audit = logged.mock.calls
+      .map(([line]: unknown[]) => line)
+      .filter(
+        (line): line is string =>
+          typeof line === "string" && line.includes('"stopped-save"'),
+      )
+      .map((line): unknown => JSON.parse(line));
+    logged.mockRestore();
+    expect(audit).toEqual([
+      expect.objectContaining({
+        event: "stopped-save",
+        repoId: r.repoId,
+        ref: SAVED,
+        commit: A,
+        login: "helper",
+        stoppedBy: "mona",
+        stoppedAt: 1_700_000_000_000,
+      }),
+    ]);
   });
 
   it("pushes nowhere else, proposals included; running, it does, and that starts both", async () => {

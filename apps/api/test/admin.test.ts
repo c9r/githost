@@ -1123,6 +1123,7 @@ describe("an administrator's restored agent grant (PUT /api/admin/accounts/:logi
           refs: ["refs/heads/main"],
           paths: ["docs/"],
           expires_at: "2099-01-01T00:00:00.000Z",
+          make_repositories: false,
         },
       },
     ]);
@@ -1143,6 +1144,7 @@ describe("an administrator's restored agent grant (PUT /api/admin/accounts/:logi
         refs: ["refs/heads/main"],
         paths: ["docs/"],
         expiresAt: Date.parse("2099-01-01T00:00:00.000Z"),
+        makesRepos: false,
       },
       version: null,
     });
@@ -1407,6 +1409,52 @@ describe("an account as a backup carries it (B-17..B-20)", () => {
     });
   });
 
+  it("reads and sets how much runs at once for an account, jobs and sessions apart", async () => {
+    const w = fakeWorld();
+    const PLACES = "/api/v3/admin/accounts/mona/places";
+    const auth = "Bearer " + w.accounts.admin.token;
+    const asked = () => w.sent.filter((s) => s.path === "/places");
+    const got = await call(w, "GET", PLACES, { auth });
+    expect(got.body).toEqual({
+      account: "mona",
+      jobs: { places: 20, taken: 3, waiting: 1 },
+      sessions: { places: 20, taken: 0, waiting: 0 },
+    });
+    const read = asked()[0];
+    if (read === undefined) throw new Error("no call");
+    expect(await claimAt(read, "repo")).toEqual({
+      iss: "api",
+      purpose: "places",
+      acting: "for",
+    });
+    const set = await call(w, "PUT", PLACES, {
+      auth,
+      body: { jobs: 100, sessions: null },
+    });
+    expect(set.status).toBe(200);
+    expect(asked().map((s) => [s.method, s.body])).toEqual([
+      ["GET", null],
+      ["PUT", { kind: "job", places: 100 }],
+      ["PUT", { kind: "session", places: null }],
+    ]);
+    // Neither is set when one is wrong.
+    for (const body of [
+      {},
+      { jobs: 100, sessions: -1 },
+      { jobs: 10_001 },
+      { jobs: "100" },
+    ])
+      expect([
+        body,
+        (await call(w, "PUT", PLACES, { auth, body })).status,
+      ]).toEqual([body, 422]);
+    for (const who of ["person", "agent"] as const) {
+      const other = "Bearer " + w.accounts[who].token;
+      expect((await call(w, "GET", PLACES, { auth: other })).status).toBe(404);
+    }
+    expect(asked()).toHaveLength(3);
+  });
+
   it("sets rate caps, and refuses a malformed one before asking", async () => {
     const w = fakeWorld();
     const auth = "Bearer " + w.accounts.admin.token;
@@ -1490,6 +1538,7 @@ describe("GET /api/instance", () => {
         providers: [{ id: "github", name: "GitHub" }],
         claim: false,
         plans: null,
+        version: null,
       });
       // The credential isn't verified: the sign-in info is the same for everyone.
       expect(w.sent.map((s) => [s.method, s.path])).toEqual([
@@ -1505,6 +1554,19 @@ describe("GET /api/instance", () => {
       expect(w.anon.keys).toHaveLength(1);
       expect(w.subrequests()).toBe(2);
     }
+  });
+
+  it("answers the commit the instance was deployed from as version, with no call for it", async () => {
+    const w = fakeWorld({
+      version: {
+        id: "0b5e6f7a-1c2d-4e3f-8a9b-0c1d2e3f4a5b",
+        tag: "3ab1d77fd34f",
+      },
+    });
+    const r = await call(w, "GET", "/api/instance");
+    expect(r.status).toBe(200);
+    expect((r.body as { version: unknown }).version).toBe("3ab1d77fd34f");
+    expect(w.subrequests()).toBe(2);
   });
 
   it("refuses a write", async () => {

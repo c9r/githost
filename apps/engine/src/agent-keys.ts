@@ -15,6 +15,7 @@ import { CLAIMS_MS } from "@githost/lib/claims";
 import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
 import { refusedName } from "@githost/lib/key-names";
 import * as KeyPlace from "@githost/lib/key-place";
+import type { Fetcher } from "@cloudflare/workers-types";
 import type * as AgentGithost from "./agent-githost.ts";
 import type * as KeyEgress from "./key-egress.ts";
 import type * as KeySwap from "./key-swap.ts";
@@ -87,16 +88,40 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 const isStrings = (v: unknown): v is readonly string[] =>
   Array.isArray(v) && v.every((s) => typeof s === "string");
 
-/** The caller a stand-in is made for: the agent, whole. */
-const callerOf = (of: AgentGithost.Of): string => "agent/" + String(of.agentId);
+/**
+ * Whose container uses the keys: an agent's (container-domain.ts), or one CI job's (job-domain.ts), whose
+ * keys repo's ci pump chose and wrote in the keys object as it started the job.
+ */
+type KeyCaller =
+  | { readonly kind: "agent"; readonly of: AgentGithost.Of }
+  | { readonly kind: "job"; readonly repoId: number; readonly jobId: number }
+  /** A repository's mirror: githost's own push from its engine container (crates/engine push.rs). */
+  | { readonly kind: "mirror"; readonly repoId: number };
+
+/** The caller a stand-in is made for, whole: another's is worth nothing. */
+const callerOf = (caller: KeyCaller): string =>
+  caller.kind === "agent"
+    ? "agent/" + String(caller.of.agentId)
+    : caller.kind === "mirror"
+      ? "mirror/" + String(caller.repoId)
+      : "job/" + String(caller.repoId) + "/" + String(caller.jobId);
 
 /** For the record and the logs. */
-const whoOf = (of: AgentGithost.Of): string => "agent " + String(of.agentId);
+const whoOf = (caller: KeyCaller): string =>
+  caller.kind === "agent"
+    ? "agent " + String(caller.of.agentId)
+    : caller.kind === "mirror"
+      ? "the mirror of repository " + String(caller.repoId)
+      : "job " + String(caller.repoId) + "/" + String(caller.jobId);
 
-/** The headers of a call about the agent's keys: the engine's claim, for a minute. */
+/**
+ * The headers of a call about the caller's keys: the engine's claim, for a minute. For an agent, for the
+ * agent; for a job, anonymous, with the job named in the body, which the keys object checks against the row
+ * the pump wrote for it.
+ */
 async function keyClaim(
   githost: AgentGithost.Githost,
-  of: AgentGithost.Of,
+  caller: KeyCaller,
 ): Promise<Readonly<Record<string, string>>> {
   const key = await importSigningKey(githost.serviceKeys, {
     iss: "engine",
@@ -106,7 +131,12 @@ async function keyClaim(
   const claim = await signClaims(
     key,
     {
-      sub: { kind: "service", purpose: "key", for: of.agentId },
+      sub:
+        caller.kind === "agent"
+          ? { kind: "service", purpose: "key", for: caller.of.agentId }
+          : caller.kind === "mirror"
+            ? { kind: "service", purpose: "mirror-key", anonymous: true }
+            : { kind: "service", purpose: "job-key", anonymous: true },
       aud: ["api", "repo"],
       exp: now + CLAIMS_MS,
       rid: crypto.randomUUID(),
@@ -118,7 +148,7 @@ async function keyClaim(
 
 async function askApi(
   githost: AgentGithost.Githost,
-  of: AgentGithost.Of,
+  caller: KeyCaller,
   path: string,
   body?: unknown,
 ): Promise<unknown> {
@@ -126,7 +156,7 @@ async function askApi(
     new Request(new URL(path, githost.origin), {
       method: body === undefined ? "GET" : "POST",
       headers: {
-        ...(await keyClaim(githost, of)),
+        ...(await keyClaim(githost, caller)),
         ...(body === undefined ? {} : { "content-type": "application/json" }),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -169,11 +199,20 @@ async function heldKeys(
   githost: AgentGithost.Githost,
   of: AgentGithost.Of,
 ): Promise<readonly HeldKey[]> {
-  const answer = await askApi(githost, of, "/api/runner/keys");
+  const answer = await askApi(
+    githost,
+    { kind: "agent", of },
+    "/api/runner/keys",
+  );
   const keys: unknown = isRecord(answer) ? answer.keys : undefined;
   if (!Array.isArray(keys)) throw new Error("/api/runner/keys: no list");
+  return listedKeys(keys);
+}
+
+/** The keys in a list (api's for an agent, repo's in a job), each read with care; past MAX_HELD, none. */
+function listedKeys(items: readonly unknown[]): HeldKey[] {
   const held: HeldKey[] = [];
-  for (const item of keys.slice(0, MAX_HELD)) {
+  for (const item of items.slice(0, MAX_HELD)) {
     const one = heldOf(item);
     if (one === undefined)
       console.error("agent-keys: a key listed that can't be used, left out");
@@ -224,7 +263,7 @@ async function standInSecret(opens: string): Promise<StandIn.Key> {
  */
 async function keysFor(
   opens: string,
-  of: AgentGithost.Of,
+  caller: KeyCaller,
   held: readonly HeldKey[],
   taken: ReadonlySet<string>,
 ): Promise<AgentKeys> {
@@ -257,7 +296,7 @@ async function keysFor(
     }
     const standIn = await StandIn.standInOf(
       secret,
-      callerOf(of),
+      callerOf(caller),
       key.key,
       key.shape,
     );
@@ -282,9 +321,15 @@ async function agentKeys(
   if (opens === undefined || opens.trim() === "") return NONE;
   try {
     const held = await heldKeys(githost, of);
-    return held.length === 0 ? NONE : await keysFor(opens, of, held, taken);
+    return held.length === 0
+      ? NONE
+      : await keysFor(opens, { kind: "agent", of }, held, taken);
   } catch (error) {
-    console.error("agent-keys: started without keys", whoOf(of), error);
+    console.error(
+      "agent-keys: started without keys",
+      whoOf({ kind: "agent", of }),
+      error,
+    );
     return NONE;
   }
 }
@@ -311,24 +356,81 @@ function verdictOf(v: unknown): KeyEgress.Answer {
   return { may: true, box: v.box, where: { hosts, headers: read } };
 }
 
-/** May the agent use this key for this call now: one use, asked by itself. */
+/** May the caller use this key for this call now: one use, asked by itself. A job is named in the body. */
 async function askUse(
   githost: AgentGithost.Githost,
-  of: AgentGithost.Of,
+  caller: KeyCaller,
   question: KeyEgress.Question,
 ): Promise<KeyEgress.Answer> {
-  const answer = await askApi(githost, of, "/api/runner/keys/use", {
-    uses: [question],
-  });
+  const answer = await askApi(
+    githost,
+    caller,
+    "/api/runner/keys/use",
+    caller.kind === "agent"
+      ? { uses: [question] }
+      : caller.kind === "mirror"
+        ? // The keys object answers only for a key of its own repository given to the mirror.
+          { mirror: true, uses: [question] }
+        : {
+            // Its id in its repository: the keys object asked is that repository's alone (the key's id says).
+            job: caller.jobId,
+            uses: [question],
+          },
+  );
   const answers: unknown = isRecord(answer) ? answer.answers : undefined;
   if (!Array.isArray(answers) || answers.length !== 1)
     throw new Error("/api/runner/keys/use: not one answer");
   return verdictOf(answers[0]);
 }
 
-export type { AgentKeys, HeldKey };
+/** What a KeyDoor (index.ts) is given for one host: whose container calls it, and the stand-ins that go there. */
+interface KeyDoorProps {
+  readonly caller: KeyCaller;
+  readonly host: string;
+  readonly standIns: readonly KeySwap.StandIn[];
+  /**
+   * The container speaks plain HTTP to `host` and the door sends it on as HTTPS (the mirror's push:
+   * the engine has no TLS client, and the hop to the door never leaves the machine).
+   */
+  readonly upgrade?: true;
+}
+
+/** The KeyDoor entrypoint, from `exports` (a Durable Object's ctx.exports), with these props. */
+function keyDoor(exports: unknown, props: KeyDoorProps): Fetcher {
+  const door: unknown = Reflect.get(Object(exports), "KeyDoor");
+  const fetcher: unknown =
+    typeof door === "function"
+      ? Reflect.apply(door, undefined, [{ props }])
+      : door;
+  if (
+    (typeof fetcher !== "object" && typeof fetcher !== "function") ||
+    fetcher === null ||
+    typeof Reflect.get(fetcher, "fetch") !== "function"
+  )
+    throw new Error("no KeyDoor in ctx.exports");
+  return fetcher as Fetcher;
+}
+
+/**
+ * Hosts a key never takes: githost's own (`origins`), which its programs call with their own credential,
+ * and Claude's, which ContainerEgress answers. An intercept there would be a second door.
+ */
+function answeredElsewhere(origins: readonly string[]): ReadonlySet<string> {
+  const hosts = new Set<string>(["api.anthropic.com"]);
+  for (const origin of origins)
+    try {
+      hosts.add(new URL(origin).hostname.toLowerCase());
+    } catch {
+      // not set here: nothing to keep out
+    }
+  return hosts;
+}
+
+export type { AgentKeys, HeldKey, KeyCaller, KeyDoorProps };
 export {
   INTERCEPT_CA,
+  answeredElsewhere,
+  keyDoor,
   MAX_HOSTS,
   TRUST_ENV,
   agentKeys,
@@ -336,6 +438,7 @@ export {
   callerOf,
   isKeyName,
   keysFor,
+  listedKeys,
   standInSecret,
   whoOf,
 };

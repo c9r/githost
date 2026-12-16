@@ -141,9 +141,38 @@ async function issuesOf(
     [],
     read.flatMap((x) => x.assignees),
   );
+  // Who closed each closed one, and when: the last change its history has that set its state to
+  // its schema's closed value (an issue file has no close of its own to read).
+  const folder = RecordOps.issuesFolderOf(sql);
+  const keys = new Map<string, Record_.IssueKeys>();
+  const closing = (path: string, project: string) => {
+    const k = keys.get(project) ?? RecordOps.issueKeysOf(sql, project, folder);
+    keys.set(project, k);
+    const to = k.state.closed;
+    return (
+      RecordSql.selectHistory(sql, path)
+        .reverse()
+        .find((e) => {
+          const v = e.changed[k.state.key]?.new;
+          const first: unknown = Array.isArray(v) ? v[0] : v;
+          return (
+            typeof first === "string" &&
+            (first === to || first.toLowerCase() === "closed")
+          );
+        }) ?? null
+    );
+  };
   return read.map(({ r, front, assignees }) => {
     const author = whoOf(r.added_by);
     const closed = r.is_closed !== 0;
+    // Before a pass reads the close into its history (a close githost noted just now), its last
+    // change is the close.
+    const shut = !closed
+      ? null
+      : (closing(r.path, r.project) ??
+        (r.changed_at === null
+          ? null
+          : { at: r.changed_at, author: whoOf(r.changed_by) }));
     return {
       repoId: entity.repoId,
       number: r.number,
@@ -176,8 +205,8 @@ async function issuesOf(
       reactions: IssuesSql.noReactions(),
       createdAt: r.added_at ?? r.changed_at ?? 0,
       updatedAt: r.active_at,
-      closedAt: null,
-      closedBy: null,
+      closedAt: shut?.at ?? null,
+      closedBy: shut === null ? null : actorOf(shut.author),
       mergedAt: null,
       version: r.oid ?? "0",
       file: {
@@ -425,9 +454,13 @@ async function behalfOf(
         ? "this issue is a file, and changing it takes a role in the repository"
         : "a question is a file here, and asking takes a role in the repository",
     );
+  // Consent to githost's files is the owner's, never a role's: a file on the default branch of a
+  // mirror, or of a repository shared with GitHub, splits the two. So say what to do instead.
   if (paths === null)
     return forbidden(
-      `this repository has no folder githost commits ${what}s to for you: ask someone who can push`,
+      what === "question"
+        ? "This repository doesn't keep decisions yet. Open an issue with your question, or ask an admin to let githost keep decisions here."
+        : "This repository doesn't keep issues as files yet. Open a numbered issue, or ask an admin to let githost keep issues here.",
     );
   return RecordWrites.writerOf(
     access.context,
@@ -507,11 +540,18 @@ function forbidden(message: string): never {
 }
 
 /** What can() answers, or null when it refuses; anything else it throws is a failure. */
-async function ifAllowed<T>(asked: Promise<T>): Promise<T | null> {
+async function ifAllowed<T>(
+  asked: Promise<T>,
+  /** Given the refusal's words, when it's refused. */
+  why: (message: string) => void = () => {},
+): Promise<T | null> {
   try {
     return await asked;
   } catch (error) {
-    if (error instanceof HttpError && error.status < 500) return null;
+    if (error instanceof HttpError && error.status < 500) {
+      why(error.message);
+      return null;
+    }
     throw error;
   }
 }
@@ -609,20 +649,26 @@ async function viewerOf(
 /**
  * `POST /issues` in a repository that keeps its issues as files: a file, whichever way it's opened,
  * so whoever works here next finds it, and what's said on it, where they look. One who can't commit
- * to the default branch has githost commit it (writerOf). Undefined where the repository keeps none,
- * or the caller has no role here: a stranger's issue is a numbered one, as it always was.
+ * to the default branch has githost commit it (writerOf). Where it isn't a file, why: the repository
+ * keeps none, or it couldn't be committed for the caller (no role here, a branch that takes nothing),
+ * with the refusal's words: a stranger's issue is a numbered one, as it always was.
  */
 async function open(
   access: Repo.ContextAccess,
   asked: CanAnswer,
   create: Issues.Create,
   now: number,
-): Promise<Issues.Val | undefined> {
+): Promise<
+  | Issues.Val
+  | { readonly kept: "no-files" | "refused"; readonly refused: string | null }
+> {
   const { context } = access;
-  if (!RecordOps.keepsIssueFiles(context.sql)) return undefined;
+  if (!RecordOps.keepsIssueFiles(context.sql))
+    return { kept: "no-files", refused: null };
   const { title, body } = IssuesOps.checkOpen(context, create);
   const project = create.project ?? "";
   const folder = RecordOps.issuesFolderOf(context.sql) ?? "";
+  let refused = "";
   const answer = await ifAllowed(
     writerOf(
       access,
@@ -631,8 +677,9 @@ async function open(
       { project },
       asked,
     ),
+    (message) => (refused = message),
   );
-  if (answer === null) return undefined;
+  if (answer === null) return { kept: "refused", refused };
   if (create.milestone !== undefined && create.milestone !== null)
     throw new HttpError({
       status: 422,

@@ -31,6 +31,7 @@ import { jobLiveLog, jobLogRange, jobPage, jobSummary, rerunJob, type JobLogRang
 import { readRepo } from "../../../../../lib/repo/read";
 import { repoPage } from "../../../../../lib/repo/page";
 import { HttpError } from "@githost/lib/http-error";
+import { waitWhy } from "../../../../../lib/ci";
 
 const name = repoParam(Astro.params);
 const id = Astro.params.id!;
@@ -103,9 +104,11 @@ const steps = settledSteps(job);
 const raw = `${Astro.url.pathname.replace(/\/$/, "")}/logs`;
 const summaryRaw = `${Astro.url.pathname.replace(/\/$/, "")}/summary`;
 const note = flash(Astro.url);
-// A finished run's latest attempt, not held for approval and with no re-run already waiting.
+// A finished run's latest attempt, not held for approval, with no re-run already waiting, and one
+// that can still be re-run (its workflow on, the run within 30 days).
 const canRerun = Astro.locals.me !== null && viewerCan(found.detail, "actions:write") && run.status === "completed"
-  && job.run_attempt === run.run_attempt && run.conclusion !== "action_required" && run.rerun_waiting?.state !== "pending";
+  && job.run_attempt === run.run_attempt && run.conclusion !== "action_required" && run.rerun_waiting?.state !== "pending"
+  && run.rerun_closed === null;
 ---
 <Layout title={`${job.name} · ${run.name} #${run.run_number} · ${name}`} repo={{ name, tab: "actions", detail: found.detail, openPulls: found.openPulls }}>
   <div class="stack-lg">
@@ -127,6 +130,7 @@ const canRerun = Astro.locals.me !== null && viewerCan(found.detail, "actions:wr
           : <div><dt>{job.status === "completed" ? "Took" : "Running for"}</dt><dd>{jobTook || "not started"}</dd></div>}
         {started && <div><dt>Started</dt><dd><Time at={started} /></dd></div>}
         <div><dt>Commit</dt><dd class="row"><Oid oid={job.head_sha} href={commitPath(name, job.head_sha)} />{job.head_branch && <Ref name={job.head_branch} />}</dd></div>
+        {job.waits_for && <div><dt>Waiting for</dt><dd>{waitWhy(job.waits_for)}</dd></div>}
         {job.needs.length > 0 && <div><dt>After</dt><dd>{job.needs.join(", ")}</dd></div>}
         <div><dt>Log</dt><dd>{job.log.expired_at ? <span class="muted">expired <Time at={ms(job.log.expired_at)!} /></span> : live ? <span class="muted">{done ? "being stored" : "still being written"}</span> : cut ? <span class="muted">ends early</span> : range !== null ? <Fragment><a class="link" href={raw}>View the raw log</a>{endAt !== null && <Fragment> · <a class="link" href={`${Astro.url.pathname}?log=${endAt}&log_end=1#log-chunk`}>Go to the end</a></Fragment>}</Fragment> : <span class="muted">{read.state === "expired" ? "expired" : done ? "none stored" : "stored when it ends"}</span>}</dd></div>
       </dl>

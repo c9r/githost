@@ -1,7 +1,7 @@
 // An agent's sessions over REST (the gateway's runners/sessions-routes.ts; docs/api/runners.md):
 //
 //   GET   /api/v3/users/:agent/sessions                 its state and sessions, newest first
-//   POST  /api/v3/users/:agent/sessions                 start it {runner?, goal?, message?, role?, program?, repos?, fresh?}
+//   POST  /api/v3/users/:agent/sessions                 start it {runner?, goal?, message?, role?, program?, repos?, fresh?, size?}
 //   PATCH /api/v3/users/:agent/sessions/:id             {goal, message?} or {role, program?}
 //   POST  /api/v3/users/:agent/sessions/:id/renew       a fresh session in its place {goal?, message?, role?, program?, repos?}
 //   POST  /api/v3/users/:agent/sessions/:id/stop        202, stopping
@@ -35,6 +35,11 @@ import {
   type Named,
 } from "@githost/directory/read";
 import type { Principal } from "@githost/lib/claims";
+import {
+  agentSizesSaid,
+  isAgentSize,
+  type AgentSize,
+} from "@githost/lib/agent-size";
 import { HttpError } from "@githost/lib/http-error";
 import { json } from "./rest-http.ts";
 import {
@@ -335,6 +340,14 @@ function freshOf(b: Record<string, unknown>): boolean {
   throw fail(422, "fresh is true or false");
 }
 
+/** Its container's size from this start on (lib's agent-size.ts); left out, it keeps the one it has. */
+function sizeOf(b: Record<string, unknown>): AgentSize | undefined {
+  const v = b["size"];
+  if (v === undefined || v === null) return undefined;
+  if (isAgentSize(v)) return v;
+  throw fail(422, "size is one of " + agentSizesSaid());
+}
+
 /** A session id the path names, else 404 before any call. */
 function sessionIdOf(id: string): string {
   if (!SESSION_ID.test(id)) throw notFound();
@@ -414,6 +427,7 @@ async function start(call: RestCall, login: string): Promise<Response> {
   const fresh = freshOf(b);
   const role = roleOf(b, goal, undefined);
   const repos = reposOf(b);
+  const size = sizeOf(b);
   const r = await resolve(call, login, true);
   const s = await SessionClient.startSession(access(call, r), ref(r), {
     runner,
@@ -423,6 +437,7 @@ async function start(call: RestCall, login: string): Promise<Response> {
     repos,
     fresh: false,
     resume: !fresh,
+    ...(size === undefined ? {} : { size }),
   });
   const name = await namesOf(call, [s]);
   return json(sessionOut(r.agent, s, name), 201);
@@ -787,13 +802,80 @@ async function fundBudget(call: RestCall, login: string): Promise<Response> {
 }
 
 /**
+ * {budget_usd, was_usd}: set the agent's budget to a number, from the one the caller saw (null: it had
+ * none). A person's, or a lowering by the agent that made it: auth's PUT /budget (1). The maker's raise
+ * is the difference handed down out of its own budget (PUT /budget/children/:id, 1).
+ */
+async function setBudget(call: RestCall, login: string): Promise<Response> {
+  const b = await bodyOf(call.request);
+  const dollars = b["budget_usd"];
+  const wasDollars = b["was_usd"];
+  if (typeof dollars !== "number" || !Number.isFinite(dollars) || dollars < 0)
+    throw fail(
+      422,
+      "budget_usd is the US dollars it may spend in all, 0 or more",
+    );
+  if (
+    wasDollars !== null &&
+    (typeof wasDollars !== "number" ||
+      !Number.isFinite(wasDollars) ||
+      wasDollars < 0)
+  )
+    throw fail(
+      422,
+      "was_usd is its budget as you last saw it (budget_usd from GET), or null when it had none",
+    );
+  const budget = Math.round(dollars * 1_000_000);
+  const was = wasDollars === null ? null : Math.round(wasDollars * 1_000_000);
+  const r = await resolve(call, login, true);
+  if (r.callerKind === "agent" && was !== null && budget > was) {
+    const funded = await BudgetClient.fundBy(
+      access(call, r),
+      { kind: r.callerKind, id: r.callerId },
+      ref(r),
+      budget - was,
+      was,
+    );
+    return json({
+      set: true,
+      ...budgetOut(funded.state),
+      floor: false,
+      back_usd: 0,
+      resumed: funded.resumed,
+    });
+  }
+  const answer = await BudgetClient.setBudget(access(call, r), ref(r), {
+    budget,
+    was,
+  });
+  if (!answer.set)
+    return json(
+      {
+        message:
+          "its budget changed since you saw it: nothing was set. It's as below now; set it again from that",
+        ...budgetOut(answer.state),
+      },
+      409,
+    );
+  return json({
+    set: true,
+    ...budgetOut(answer.state),
+    floor: answer.floor,
+    back_usd: usd(answer.back),
+    resumed: answer.resumed,
+  });
+}
+
+/**
  * @route GET /api/v3/users/:agent/budget
  * @route POST /api/v3/users/:agent/budget
+ * @route PUT /api/v3/users/:agent/budget
  */
 async function budgetRoute(call: RestCall, agent: string): Promise<Response> {
   const m = call.request.method;
   if (m === "GET") return await getBudget(call, agent);
   if (m === "POST") return await fundBudget(call, agent);
+  if (m === "PUT") return await setBudget(call, agent);
   throw notAllowed();
 }
 

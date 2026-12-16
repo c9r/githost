@@ -2,12 +2,12 @@
 // `pnpm selfhost`: provision and deploy the split system (config/workers.ts: eight Workers)
 // on the operator's Cloudflare account, as one instance under one hostname. The switch's deploy:
 // no compatibility with what an instance ran before (no version record, stops, contract check or
-// rollback floor). A new prefix is a new instance; what an older prefix holds is left for the
-// operator to delete.
+// rollback floor). A new prefix is a new instance; `--remove` takes one down whole.
 //
 //   node scripts/selfhost-system.ts --host githost.ai --prefix gh [--env prod] [--plan]
 //          [--config githost.config.jsonc] [--secrets-dir DIR] [--acceptance] [--namespace 3001]
 //          [--rotate-key RING]...
+//   node scripts/selfhost-system.ts --remove --host githost.ai --prefix gh [--confirm gh]
 //
 // In order:
 //   1. the account: the one holding the host's zone, through cf's `githost` profile
@@ -16,12 +16,15 @@
 //      the account's registry doesn't hold is built here with Docker and pushed)
 //   3. secrets: the key set (config/keys.ts) and the instance's own values, kept in the secrets
 //      folder before anything uploads them (githost-system.<env>.env); the sign-in providers from
-//      githost-auth.<env>.env; R2's S3 credentials, a bucket-scoped API token
+//      githost-auth.<env>.env, and Stripe's two secrets from the same file when it has them
+//      (billing stays off without); R2's S3 credentials, a bucket-scoped API token
 //   4. the instance file (scripts/selfhost/instance.ts `workers`): each Worker's name, resources
 //      resolved, vars and host (web: the host and www; api: api.<host>; mcp: mcp.<host>, which sends
 //      everything to <host>/mcp)
 //   5. build the wasm and every Worker, then deploy them, leaves first by the production bindings
 //      (config/workers.ts), each with its secrets
+//   6. check that every Worker serves this commit, then wait (10 minutes at most) until web and the
+//      organizations' Tenants answer on it too (scripts/selfhost/serving.ts)
 //
 // --rotate-key RING takes the next step of a signing key's rotation (scripts/selfhost/rotate-key.ts:
 // publish, switch, retire; RING `principal` for auth's seals, or an issuer's name for its service
@@ -31,6 +34,8 @@
 // with placeholder ids for what doesn't exist yet, and creates, writes and uploads nothing. An
 // image the registry doesn't hold yet gets a placeholder too, and the plan fails, after building,
 // if this machine couldn't build it (no Docker, no buildx, uncommitted inputs).
+// --remove lists the instance's Workers and resources, and with --confirm <prefix> deletes them
+// (scripts/selfhost/remove.ts).
 // Secret values are never printed. Node built-ins and the repository's own modules only.
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -39,6 +44,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -74,7 +80,21 @@ import {
 import { loadConfig, validHost } from "./selfhost/config.ts";
 import { takenHosts, type DnsRecord } from "./selfhost/dns.ts";
 import { deployInOrder } from "./selfhost/deploy-in-order.ts";
-import { readServing, servingProblems } from "./selfhost/serving.ts";
+import {
+  builtShape,
+  readLive,
+  uploadProblems,
+  type BuiltConfig,
+  type Shape,
+} from "./selfhost/drops.ts";
+import {
+  ORG_TENANTS_SQL,
+  orgTenantsOf,
+  readServing,
+  servingProblems,
+  waitForObjects,
+} from "./selfhost/serving.ts";
+import { removeInstance, type Removal } from "./selfhost/remove.ts";
 import { imageTag, registry, root } from "./selfhost/images.ts";
 import { INSTANCE_ENV, type Instance } from "./selfhost/instance.ts";
 import { takeCheckout } from "./selfhost/one-at-a-time.ts";
@@ -86,6 +106,7 @@ import {
   providerCredentials,
   readEnvFile,
   refreshReadme,
+  stripeCredentials,
   writeEnvFile,
   type SecretsEnv,
 } from "./selfhost/secrets.ts";
@@ -101,6 +122,8 @@ const { values: flags } = parseArgs({
     acceptance: { type: "boolean", default: false },
     namespace: { type: "string", default: "3001" },
     "rotate-key": { type: "string", multiple: true, default: [] },
+    remove: { type: "boolean", default: false },
+    confirm: { type: "string" },
   },
 });
 
@@ -141,6 +164,66 @@ if (!validHost(host)) fail("--host <hostname> names the instance.");
 const prefix = flags.prefix ?? "";
 if (!/^[a-z][a-z0-9-]{0,20}$/.test(prefix))
   fail("--prefix <name>: lowercase letters, digits and dashes.");
+
+// --remove: the instance down whole (scripts/selfhost/remove.ts). It needs no secrets or settings,
+// only the account, which it finds as a deploy does, through the host's zone.
+if (flags.remove) {
+  const remove = flags.confirm === prefix;
+  if (flags.confirm !== undefined && !remove)
+    fail(
+      `--confirm names the prefix being removed: --confirm ${prefix}. It was ${flags.confirm}.`,
+    );
+  const cf = realCf();
+  const zone = await zoneOf(host, (name) =>
+    cf
+      .run(["zones", "list", "--name", name])
+      .then((r) =>
+        r.code === 0
+          ? jsonOf<Zone[]>(r, "cf zones list")
+          : fail(`cf zones list failed:\n${said(r)}`),
+      ),
+  );
+  if (zone === undefined)
+    fail(
+      `cf's profile (${authProfile()}) reaches no zone that holds ${host}, so it can't tell which account to remove ${prefix} from.`,
+    );
+  cf.setAccount(zone.account.id);
+  step(
+    remove
+      ? `Removing the instance with prefix ${prefix}`
+      : `What the instance with prefix ${prefix} has`,
+  );
+  let removal: Removal;
+  try {
+    removal = await removeInstance(prefix, remove, {
+      run: (args) => cf.run(args),
+      say,
+    });
+  } catch (e) {
+    fail((e as Error).message);
+  }
+  if (removal.others.length > 0)
+    say(
+      `  left in place, another instance's (its prefix starts with ${prefix}-):\n    ${removal.others.join("\n    ")}`,
+    );
+  if (!remove) {
+    say(
+      removal.left.length === 0
+        ? "\n  nothing to remove"
+        : `\n  nothing was removed. To delete all of it, every repository and account included, with no way back but a backup:\n    pnpm selfhost --remove --host ${host} --prefix ${prefix} --confirm ${prefix}`,
+    );
+    process.exit(0);
+  }
+  if (removal.left.length > 0)
+    fail(
+      `these are still there; run the same command again:\n  ${removal.left.join("\n  ")}`,
+    );
+  step("Removed");
+  say(
+    `  ${prefix}'s Workers, domains and resources are gone. The secrets folder's files for it are yours to delete once nothing needs what they open; the container images stay, shared by the account's instances.`,
+  );
+  process.exit(0);
+}
 const env = flags.env as SecretsEnv;
 if (!["prod", "staging"].includes(env)) fail("--env is prod or staging.");
 const plan = flags.plan;
@@ -181,6 +264,10 @@ if (creds.on.length === 0)
   fail(
     `no sign-in provider: put one's client id and secret in ${authFile} (GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET, say; docs/selfhost/signin.md), then rerun.`,
   );
+// Stripe's secrets ride in the same file: auth declares them, and a half pair is refused here, before
+// anything is made, rather than deployed as billing that can never turn on.
+const stripe = stripeCredentials(authFile);
+if ("error" in stripe) fail(stripe.error);
 /** The providers' settings that aren't credentials, as auth's vars (githost.config.jsonc, `signin`). */
 const signinVars: Record<string, string> = {};
 if (cfg.signin?.github?.url !== undefined)
@@ -567,6 +654,12 @@ for (const c of creds.on) {
 say(
   `  sign-in: ${creds.on.map((c) => c.keys.id).join(", ")} (from ${envFileName("auth", env)})`,
 );
+// Given to every Worker that declares them (auth), as the providers' are; never kept in the
+// system file, since the operator's file is already their copy.
+Object.assign(own, stripe.values);
+say(
+  `  billing: ${Object.keys(stripe.values).length > 0 ? `Stripe's secrets (from ${envFileName("auth", env)})` : "off (no Stripe secrets)"}`,
+);
 
 // R2's S3 credentials for the packs bucket: a bucket-scoped API token, its id and the SHA-256 of
 // its value (R2's S3 secret). Made once and kept; the value never leaves this process.
@@ -822,6 +915,47 @@ for (const role of order) {
   if (r.code !== 0) fail(`cf build (${role}) failed:\n${said(r)}`);
   say(`  ${workerName(role)}: built`);
 }
+
+// Cloudflare checks each upload against what's live at that moment, and a refusal partway leaves the
+// instance on two releases. So walk the uploads first, from what's live (scripts/selfhost/drops.ts).
+step("Each upload against what's live");
+const liveShapes = new Map<string, Shape>();
+const plannedShapes = new Map<string, Shape>();
+for (const role of order) {
+  const name = workerName(role);
+  let now: Shape | undefined;
+  try {
+    now = await readLive(run, name);
+  } catch (e) {
+    fail(`couldn't read what ${name} serves: ${(e as Error).message}`);
+  }
+  if (now !== undefined) liveShapes.set(name, now);
+  const built = join(
+    roleDir(role),
+    ".cloudflare/output/v1/workers/default/worker.config.json",
+  );
+  if (!existsSync(built))
+    fail(`${name}'s build left no ${relative(root, built)} to check.`);
+  plannedShapes.set(
+    name,
+    builtShape(name, JSON.parse(readFileSync(built, "utf8")) as BuiltConfig),
+  );
+}
+const refused = uploadProblems(
+  order.map(workerName),
+  liveShapes,
+  plannedShapes,
+);
+if (refused.length > 0) {
+  if (plan) planStops.push(...refused);
+  else
+    fail(
+      `nothing was uploaded, but Cloudflare would refuse an upload partway:\n  ${refused.join("\n  ")}`,
+    );
+} else
+  say(
+    `  every upload goes through: ${liveShapes.size} of ${order.length} Workers live, no Durable Object class dropped while bound`,
+  );
 if (plan) {
   if (planStops.length > 0)
     fail(
@@ -914,8 +1048,42 @@ if (confirmedNow.confirmed.length > 0) {
   );
 }
 // That's what Cloudflare reports, not what every request meets: for some minutes yet, isolates and
-// Durable Objects still on the earlier code answer beside the new. Only versions that read each
-// other's seals and wire keep that window from failing requests.
+// Durable Objects still on the earlier code answer beside the new. A busy object is the last to go,
+// so the deploy asks the busiest ones, the organizations' Tenants, which code they run, through web
+// (serving.ts waitForObjects), and waits until they run this commit. Only versions that read each
+// other's seals and wire keep the rest of that window from failing requests.
+step("Busy objects on this version");
+const directoryDb = prod.repo.d1.find((d) => d.binding === "directory");
+if (directoryDb === undefined) fail("repo declares no directory database");
+const orgTenants = orgTenantsOf(
+  await mustJson<unknown>([
+    "d1",
+    "query",
+    d1Ids[rn(directoryDb.name)]!,
+    "--sql",
+    ORG_TENANTS_SQL,
+  ]),
+);
+if (orgTenants.length === 0) say("  no organization yet: nothing to wait for");
+else {
+  say(
+    `  waiting until web and ${orgTenants.length} organization Tenant${orgTenants.length === 1 ? "" : "s"} run ${commit} (at most 10 minutes)`,
+  );
+  const behindNow = await waitForObjects({
+    host,
+    tag: commit,
+    tenants: orgTenants,
+    say,
+  });
+  if (behindNow.length > 0)
+    fail(
+      [
+        `every Worker serves ${commit}, but after 10 minutes these objects still answer on earlier code:`,
+        ...behindNow.map((p) => `  ${p}`),
+        "Requests to them can fail on routes only this commit has. Check the repo Worker's logs; running the same command again deploys and waits again.",
+      ].join("\n"),
+    );
+}
 say(
   "  (for some minutes, the earlier code may still answer some requests beside it)",
 );

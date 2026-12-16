@@ -762,9 +762,48 @@ function askExpireKept(
   return sql.exec<{ n: number }>("SELECT count(*) AS n FROM kept_tips").one().n;
 }
 
-/** Forget one kept tip now. The expiry pass, if armed for it, finds it gone. */
-function deleteKept(sql: SqlStorage, seq: number): void {
-  sql.exec("DELETE FROM kept_tips WHERE seq = ? RETURNING seq", seq).toArray();
+/** The branches and tags at any of `oids` (a JSON array, at most a few hundred), or peeled to one: one scan. */
+function selectRefsAt(
+  sql: SqlStorage,
+  oids: string,
+): { readonly name: string; readonly oid: string }[] {
+  return sql
+    .exec<{ name: string; oid: string }>(
+      "SELECT name, CASE WHEN oid IN (SELECT value FROM json_each(?1)) THEN oid ELSE peeled END AS oid FROM refs WHERE oid IN (SELECT value FROM json_each(?1)) OR peeled IN (SELECT value FROM json_each(?1)) ORDER BY name",
+      oids,
+    )
+    .toArray();
+}
+
+/** The kept tips at any of `oids` (a JSON array, at most a few hundred), or peeled to one: one scan. */
+function selectKeptAt(
+  sql: SqlStorage,
+  oids: string,
+): {
+  readonly seq: number;
+  readonly ref: string;
+  readonly oid: string;
+  readonly at: number;
+}[] {
+  return sql
+    .exec<{ seq: number; ref: string; oid: string; at: number }>(
+      "SELECT seq, ref, at, CASE WHEN oid IN (SELECT value FROM json_each(?1)) THEN oid ELSE peeled END AS oid FROM kept_tips WHERE oid IN (SELECT value FROM json_each(?1)) OR peeled IN (SELECT value FROM json_each(?1)) ORDER BY seq",
+      oids,
+    )
+    .toArray();
+}
+
+/** How many tips are kept. */
+function countKept(sql: SqlStorage): number {
+  return sql.exec<{ n: number }>("SELECT count(*) AS n FROM kept_tips").one().n;
+}
+
+/** Remove kept tip `seq` for good; the expiry pass, if armed for it, finds it gone. → whether it was there. */
+function deleteKept(sql: SqlStorage, seq: number): boolean {
+  return (
+    sql.exec("DELETE FROM kept_tips WHERE seq = ? RETURNING seq", seq).toArray()
+      .length > 0
+  );
 }
 
 /** Record a removal of kept tips before they expired: who, when and which ref, never the ids. */
@@ -865,16 +904,24 @@ export type {
  * moved root), so no list of them is ever held: one per column, as a DO's SQLite caps a compound
  * SELECT's terms.
  */
-const ROOTS: readonly string[] = [
+const REF_ROOTS: readonly string[] = [
   "SELECT rowid AS k, oid FROM refs",
   "SELECT rowid AS k, peeled AS oid FROM refs WHERE peeled IS NOT NULL",
+];
+const KEPT_ROOTS: readonly string[] = [
   "SELECT rowid AS k, oid FROM kept_tips",
   "SELECT rowid AS k, peeled AS oid FROM kept_tips WHERE peeled IS NOT NULL",
 ];
+const ROOTS: readonly string[] = [...REF_ROOTS, ...KEPT_ROOTS];
 
 export {
   iterateBranches,
   ROOTS,
+  REF_ROOTS,
+  KEPT_ROOTS,
+  selectKeptAt,
+  selectRefsAt,
+  countKept,
   refsMigrations as migrations,
   selectRef as select,
   selectHead,

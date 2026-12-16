@@ -89,6 +89,9 @@ const TOKEN_PERMISSIONS = [
   "repository_hooks",
   "administration",
   "metadata",
+  // Write only: changing workflows and hooks, which run with the repository's secrets (repo's
+  // path-gate.ts WORKFLOW_PATHS). Contents: write alone doesn't, as on GitHub.
+  "workflows",
 ] as const;
 /**
  * What an agent's grant may name: a token's permissions, and `agents: "write"`, to make agents and
@@ -145,7 +148,7 @@ type ClaimsKindRow =
   | "principal"
   | "runner"
   | "job"
-  | "dispatch"
+  | "report"
   | "packs"
   | "service";
 
@@ -170,32 +173,20 @@ const MAX_JOB_CLAIMS_MS = 24 * 3600_000;
  * non-job purpose expiring more than 10 minutes out.
  */
 const MAX_PACKS_CLAIMS_MS = 6 * 3600_000;
-/**
- * A dispatch's claims live as long as its runs may: the runner reads its workflows, registers its
- * runs, reports their jobs and uploads their logs under them until the last job ends, which a job's
- * claims bound (MAX_JOB_CLAIMS_MS), as main's dispatch tokens did. Repo's 6-hour horizon is only
- * for a dispatch no runner took. A superseded attempt's runner is refused by attempt, not by expiry
- * (ci-dispatch-sql registeredRun).
- */
-const MAX_DISPATCH_CLAIMS_MS = MAX_JOB_CLAIMS_MS;
 /** Clock skew allowed between the isolate that signed a seal and the callee that opens it. */
 const CLAIMS_SKEW_MS = 5_000;
 
 /**
  * Which ring and issuers may state which claims (system-design.md, "Who may issue which kind"): a
  * principal or a runner only auth's principal ring; a job or a pack grant only repo's service ring;
- * a service claim any Worker's own service ring. The one table: opening and signing both read it.
+ * a job's report only the engine's service ring; a service claim any Worker's own service ring. The one table: opening and signing both read it.
  * (The engine's pack-job report goes unsigned by queue, so it has no kind here: repo-packs.md.)
  */
 const KIND_KEYS: Readonly<Record<ClaimsKindRow, ClaimsKindKeys>> = {
   principal: { ring: "principal", iss: ["auth"], lifetime: CLAIMS_MS },
   runner: { ring: "principal", iss: ["auth"], lifetime: CLAIMS_MS },
   job: { ring: "service", iss: ["repo"], lifetime: MAX_JOB_CLAIMS_MS },
-  dispatch: {
-    ring: "service",
-    iss: ["repo"],
-    lifetime: MAX_DISPATCH_CLAIMS_MS,
-  },
+  report: { ring: "service", iss: ["engine"], lifetime: MAX_JOB_CLAIMS_MS },
   packs: { ring: "service", iss: ["repo"], lifetime: MAX_PACKS_CLAIMS_MS },
   service: { ring: "service", iss: ISSUER_NAMES, lifetime: CLAIMS_MS },
 };
@@ -506,17 +497,18 @@ interface ClaimsJob {
 }
 
 /**
- * A CI dispatch on its way to a runner, before any run or job exists for a job's claims to name:
- * the runner reads the workflows at the dispatch's commit and registers its runs with it, and
- * nothing else. repo's to state. The routes that take it check `dispatch` against their own row
- * and read the commit from that row, never from the request.
+ * A CI job's own calls home: its reports, log, artifacts and caches, and nothing else. The engine's
+ * to state, for the Container it started for that job, as each call leaves it (a job never holds
+ * one there); a native runner's is made once, with the job. It isn't what the job may do with the
+ * repository, which is the job's own claims (ClaimsJob): only the routes under the job's own path
+ * take this, and they check the job is still going.
  */
-interface ClaimsDispatch {
-  readonly kind: "dispatch";
+interface ClaimsReport {
+  readonly kind: "report";
   /** The repository's id. */
   readonly repoId: number;
-  /** The dispatch's id. */
-  readonly dispatch: string;
+  /** The job's id, which names its run and attempt. */
+  readonly job: number;
 }
 
 /**
@@ -556,7 +548,7 @@ interface ClaimsPacks {
  * job claims. Each is verified by its own row of KIND_KEYS, so a job nested there is still repo's
  * service ring's alone and lives at most MAX_JOB_CLAIMS_MS.
  */
-type ClaimsSealed = ClaimsPrincipal | ClaimsRunner | ClaimsJob | ClaimsDispatch;
+type ClaimsSealed = ClaimsPrincipal | ClaimsRunner | ClaimsJob;
 
 /** The kinds of ClaimsSealed: what a service claim's `on` may be. */
 const SEALED_KINDS: readonly ClaimsSealed["kind"][] = [
@@ -565,7 +557,6 @@ const SEALED_KINDS: readonly ClaimsSealed["kind"][] = [
   "connector",
   "runner",
   "job",
-  "dispatch",
 ];
 
 /** A service claim acting on a principal's seal or a job's claims, as signed: verbatim. */
@@ -625,7 +616,7 @@ interface ClaimsService {
 type ClaimsSub =
   | ClaimsPrincipal
   | ClaimsJob
-  | ClaimsDispatch
+  | ClaimsReport
   | ClaimsRunner
   | ClaimsPacks
   | ClaimsServiceSub;
@@ -634,7 +625,7 @@ type ClaimsSub =
 type Claims =
   | ClaimsPrincipal
   | ClaimsJob
-  | ClaimsDispatch
+  | ClaimsReport
   | ClaimsRunner
   | ClaimsPacks
   | ClaimsService;
@@ -790,7 +781,7 @@ function kindRow(kind: (ClaimsSub | Claims)["kind"]): ClaimsKindRow {
     case "connector":
       return "principal";
     case "job":
-    case "dispatch":
+    case "report":
     case "runner":
     case "packs":
     case "service":
@@ -930,7 +921,7 @@ const PRINCIPAL_KEYS = [
   "stopped",
 ] as const;
 const JOB_KEYS = ["kind", "repoId", "run", "job", "attempt", "perms"] as const;
-const DISPATCH_KEYS = ["kind", "repoId", "dispatch"] as const;
+const REPORT_KEYS = ["kind", "repoId", "job"] as const;
 const RUNNER_KEYS = ["kind", "runner", "owner", "queues"] as const;
 const PACKS_KEYS = [
   "kind",
@@ -949,7 +940,6 @@ const KNOWN_KEYS: ReadonlySet<string> = new Set<string>([
   ...TOKEN_KEYS,
   ...PRINCIPAL_KEYS,
   ...JOB_KEYS,
-  ...DISPATCH_KEYS,
   ...RUNNER_KEYS,
   ...PACKS_KEYS,
   ...SERVICE_KEYS,
@@ -1127,16 +1117,10 @@ function parseJob(value: Record<string, unknown>): ClaimsJob | undefined {
   };
 }
 
-function parseDispatch(
-  value: Record<string, unknown>,
-): ClaimsDispatch | undefined {
-  if (
-    !hasOnly(value, DISPATCH_KEYS) ||
-    !isId(value.repoId) ||
-    !isName(value.dispatch)
-  )
+function parseReport(value: Record<string, unknown>): ClaimsReport | undefined {
+  if (!hasOnly(value, REPORT_KEYS) || !isId(value.repoId) || !isId(value.job))
     return undefined;
-  return { kind: "dispatch", repoId: value.repoId, dispatch: value.dispatch };
+  return { kind: "report", repoId: value.repoId, job: value.job };
 }
 
 function parseRunner(value: Record<string, unknown>): ClaimsRunner | undefined {
@@ -1228,8 +1212,8 @@ function parseSub(value: unknown): ClaimsSub | undefined {
       return parsePrincipal(value, value.kind);
     case "job":
       return parseJob(value);
-    case "dispatch":
-      return parseDispatch(value);
+    case "report":
+      return parseReport(value);
     case "runner":
       return parseRunner(value);
     case "packs":
@@ -1352,7 +1336,7 @@ function unverifiedKind(
     case "agent":
     case "connector":
     case "job":
-    case "dispatch":
+    case "report":
     case "runner":
     case "packs":
     case "service":
@@ -1485,12 +1469,11 @@ function sealedOf(sub: ClaimsSub): ClaimsSealed {
     case "connector":
     case "runner":
     case "job":
-    case "dispatch":
       return sub;
     default:
       throw refused(
         "claims-issuer",
-        "A service claim's seal isn't a principal's, a runner's, a job's or a dispatch's",
+        "A service claim's seal isn't a principal's, a runner's or a job's",
       );
   }
 }
@@ -1604,7 +1587,7 @@ function stoppedRefusal(login: string, stopped: ClaimsStopped): HttpError {
       new Date(stopped.at).toISOString().replace(/\.\d+Z$/, "Z") +
       ". You can read, and save your work to a new branch under ended/" +
       login.toLowerCase() +
-      "/. Everything else waits until you're started again",
+      "/ in a repository you can write to. Everything else waits until you're started again",
   });
 }
 
@@ -1680,41 +1663,37 @@ function requireJobFor(
 }
 
 /**
- * The dispatch a request acts for: its claims (the runner, at repo) or a service claim acting `on`
- * them (a front's). The callee resolved `repoId` and holds the dispatch's row, so another
- * repository's dispatch or another dispatch is refused here:
+ * The running job a request reports for: its report claims, presented as they are (never through a
+ * service claim, so no front can act on them). `job` is the path's:
  * - no claims at all: 401 `claims-missing`;
- * - claims, but not a dispatch's: 403 `dispatch-required`;
- * - another repository's or another dispatch's: 403 `dispatch-other`.
- * The commit it may read is the row's, never the request's: the caller reads it from there.
+ * - claims, but not a report's: 403 `report-required`;
+ * - another repository's or another job's: 403 `report-other`.
+ * Whether the job is still going is the callee's row's to say.
  */
-function requireDispatchFor(
+function requireReportFor(
   opened: ClaimsOpened | undefined,
   repoId: number,
-  dispatch: string,
-): ClaimsDispatch {
+  job: number,
+): ClaimsReport {
   if (opened === undefined)
-    throw refused("claims-missing", "This endpoint takes a dispatch's claims");
+    throw refused(
+      "claims-missing",
+      "This endpoint takes a job's report claims",
+    );
   const { claims } = opened;
-  const sealed =
-    claims.kind === "service"
-      ? claims.acting.kind === "on"
-        ? claims.acting.claims
-        : undefined
-      : claims;
-  if (sealed === undefined || sealed.kind !== "dispatch")
+  if (claims.kind !== "report")
     throw new HttpError({
       status: 403,
-      type: "dispatch-required",
-      message: "This endpoint takes a dispatch's claims",
+      type: "report-required",
+      message: "This endpoint takes a job's report claims",
     });
-  if (sealed.repoId !== repoId || sealed.dispatch !== dispatch)
+  if (claims.repoId !== repoId || claims.job !== job)
     throw new HttpError({
       status: 403,
-      type: "dispatch-other",
-      message: "These claims are for another dispatch",
+      type: "report-other",
+      message: "These claims are for another job",
     });
-  return sealed;
+  return claims;
 }
 
 /**
@@ -1896,7 +1875,6 @@ export type {
   ClaimsAuthParams as AuthParams,
   ClaimsIssuerKeys as IssuerKeys,
   ClaimsJob as Job,
-  ClaimsDispatch as Dispatch,
   ClaimsKey as Key,
   ClaimsKindKeys as KindKeys,
   ClaimsKindRow as KindRow,
@@ -1944,7 +1922,6 @@ export {
   MAX_GRANT_REFS,
   MAX_GRANT_REPOS,
   MAX_JOB_CLAIMS_MS,
-  MAX_DISPATCH_CLAIMS_MS,
   MAX_LOGIN,
   MAX_NORMALIZED_PATTERN,
   MAX_PACKS_CLAIMS_MS,
@@ -1986,7 +1963,7 @@ export {
   mayState,
   openClaims,
   packsDigest,
-  requireDispatchFor,
+  requireReportFor,
   requireJobFor,
   requireService,
   sealExpiry,

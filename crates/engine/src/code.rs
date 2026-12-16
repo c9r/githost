@@ -148,9 +148,9 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
                 if write != Some(repo) || !key.is_some_and(|k| super::valid_key(k, repo)) {
                     Out::Json(403, json!({"error": format!("a {action} writes only under a grant's own repository")}))
                 } else if action == "make" {
-                    super::make::make(cfg, repo, &g, o)?
+                    api::refused_for_tokens(super::make::make(cfg, repo, &g, fence.as_ref(), lent_reach, o))?
                 } else {
-                    api::merge(cfg, repo, g, o, max_objects)?
+                    api::refused_for_tokens(api::merge(cfg, repo, g, o, max_objects))?
                 }
             }
             // What a ref may be pointed at over the API (make.rs).
@@ -906,14 +906,26 @@ const MAX_WORKFLOWS: usize = 100;
 const MAX_WORKFLOW_BYTES: usize = 512 * 1024;
 const MAX_WORKFLOWS_BYTES: usize = 4 << 20;
 
-/// `{commit}` → `{files: [{path, content}], truncated}`: `.github/workflows/*.yml|*.yaml` at the
-/// commit (not subdirectories), sorted, as text. A file past MAX_WORKFLOW_BYTES, or past the total,
-/// is left out and `truncated` set. A commit without the directory has none.
+/// Changed paths an answer to `workflows` lists, at most: past it they're not known.
+const MAX_CHANGED_PATHS: usize = 20_000;
+
+/// `{commit, since?, fork_point?, changes?}` → `{files: [{path, content}], truncated, head, changed}`:
+/// `.github/workflows/*.yml|*.yaml` at the commit (not subdirectories), sorted, as text. A file past
+/// MAX_WORKFLOW_BYTES, or past the total, is left out and `truncated` set. A commit without the
+/// directory has none.
+///
+/// `head` is the commit as GitHub's `github.event.head_commit` has it. `changed` is what the event
+/// changed, for `paths:` filters, and is read only when some file says `paths` or `changes` asks: from `since`, or
+/// with `fork_point` from where the commit left `since` (a pull request's), or from the first
+/// parent without `since`. It's null when no file asks, and when it can't be known (`since` isn't
+/// stored, or the change is past a cap), which passes every filter, as on GitHub.
 fn workflows(g: &gix::Repository, o: &Value) -> Res<Value> {
     let id = api::oid(o, "commit")?;
-    let tree = g.find_object(id)?.peel_to_commit()?.tree()?;
+    let commit = g.find_object(id)?.peel_to_commit()?;
+    let tree = commit.tree()?;
     let mut files = Vec::new();
     let mut truncated = false;
+    let mut asks = o["changes"].as_bool() == Some(true);
     let entry = tree.lookup_entry_by_path(".github/workflows")?;
     if let Some(e) = entry.filter(|e| e.mode().is_tree()) {
         let dir = g.find_tree(e.object_id())?;
@@ -939,10 +951,48 @@ fn workflows(g: &gix::Repository, o: &Value) -> Res<Value> {
             }
             let b = g.find_object(oid)?;
             total += b.data.len();
+            asks = asks || memchr::memmem::find(&b.data, b"paths").is_some();
             files.push(json!({"path": format!(".github/workflows/{n}"), "content": String::from_utf8_lossy(&b.data)}));
         }
     }
-    Ok(json!({"files": files, "truncated": truncated}))
+    // `changed_of`: the commit whose change is counted, when it isn't the one the files are read at
+    // (pull_request_target reads the default branch's tip, and counts its pull's head).
+    let changed = match (asks, o["changed_of"].as_str()) {
+        (false, _) => None,
+        (true, None) => event_paths(g, &commit, o),
+        (true, Some(of)) => ObjectId::from_hex(of.as_bytes())
+            .ok()
+            .and_then(|id| g.find_commit(id).ok())
+            .and_then(|c| event_paths(g, &c, o)),
+    };
+    Ok(json!({"files": files, "truncated": truncated, "head": head_commit(&commit)?, "changed": changed}))
+}
+
+/// A commit as GitHub's push event has it.
+fn head_commit(c: &gix::Commit<'_>) -> Res<Value> {
+    let d = c.decode()?;
+    let who = |s: gix::actor::SignatureRef<'_>| json!({"name": s.name.to_str_lossy(), "email": s.email.to_str_lossy()});
+    Ok(json!({
+        "id": c.id.to_string(),
+        "tree_id": d.tree().to_string(),
+        "message": d.message.to_str_lossy(),
+        "author": who(d.author()?),
+        "committer": who(d.committer()?),
+    }))
+}
+
+/// What `workflows` answers as `changed`.
+fn event_paths(g: &gix::Repository, c: &gix::Commit<'_>, o: &Value) -> Option<Vec<String>> {
+    let from = match o["since"].as_str() {
+        Some(s) => {
+            let since = ObjectId::from_hex(s.as_bytes()).ok()?;
+            g.find_commit(since).ok()?;
+            if o["fork_point"].as_bool() == Some(true) { merge_base(g, since, c.id).ok()? } else { Some(since) }
+        }
+        None => c.parent_ids().next().map(gix::Id::detach),
+    };
+    let paths = super::owners::paths_between(g, from, c.id, MAX_CHANGED_PATHS).ok()?;
+    (paths.len() <= MAX_CHANGED_PATHS).then_some(paths)
 }
 
 /// Most bytes of entries a git/trees answer holds before it says `truncated` (GitHub's: 7 MB).
@@ -1469,6 +1519,35 @@ fn base64(data: &[u8]) -> String {
     s
 }
 
+/// Most documents one `markdown` call renders, and the most bytes of each (longer ones are cut).
+/// A pull request's page is its body, a page of 100 reviews and one of 100 review comments, each
+/// cut where it suggests a change (apps/gateway/src/bodies.ts): 512 leaves room for that.
+const MAX_DOCS: usize = 512;
+/// Most commit id prefixes one `markdown` call resolves.
+const MAX_SHAS: usize = 100;
+const MAX_DOC: usize = 128 * 1024;
+
+/// `{docs: [markdown]}` → `{html: [html]}`: each rendered as a README is (CommonMark plus GitHub's
+/// extensions, sanitized), relative links left as written. At most MAX_DOCS, each cut at MAX_DOC.
+fn markdown_docs(o: &Value, refs: Option<&markdown::Refs>) -> Value {
+    let html: Vec<String> = o
+        .get("docs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .take(MAX_DOCS)
+        .map(|d| {
+            let s = d.as_str().unwrap_or("");
+            let mut end = s.len().min(MAX_DOC);
+            while !s.is_char_boundary(end) {
+                end -= 1;
+            }
+            markdown::render_with(&s[..end], &|_, _| None, refs)
+        })
+        .collect();
+    json!({ "html": html })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1655,6 +1734,38 @@ mod tests {
         assert!(all.len() > 2, "{all:?}");
         let (none, next) = ask(json!({"hide": hide, "maxScan": 2}));
         assert_eq!((none.len(), next), (0, json!("")));
+    }
+
+    #[test]
+    fn workflows_answer_the_head_commit_and_what_changed_when_a_file_asks() {
+        let r = crate::merge::tests::Repo::new("workflows-changed");
+        r.commit(".github/workflows/ci.yml", "on: push\n", "plain");
+        let g = r.open();
+        let plain = workflows(&g, &json!({"commit": r.head().to_string()})).unwrap();
+        assert_eq!(plain["files"][0]["path"], ".github/workflows/ci.yml");
+        assert_eq!(plain["head"]["message"].as_str().unwrap().trim(), "plain");
+        assert_eq!(plain["head"]["id"], r.head().to_string());
+        assert!(plain["changed"].is_null(), "no file says paths, so nothing is compared");
+
+        let base = r.commit(".github/workflows/ci.yml", "on: {push: {paths: [src/**]}}\n", "asks");
+        r.git(&["checkout", "-q", "-b", "side"]);
+        let first = r.commit("src-a.txt", "a", "a");
+        r.commit("src-b.txt", "b", "b");
+        let side = r.head().to_string();
+        r.git(&["checkout", "-q", "main"]);
+        let moved = r.commit("other.txt", "o", "main moves");
+        let g = r.open();
+        let ask = |o: Value| workflows(&g, &o).unwrap()["changed"].clone();
+        // A push: from where the branch was, or from the parent when it's new.
+        assert_eq!(ask(json!({"commit": side, "since": base.to_string()})), json!(["src-a.txt", "src-b.txt"]));
+        assert_eq!(ask(json!({"commit": side, "since": first.to_string()})), json!(["src-b.txt"]));
+        assert_eq!(ask(json!({"commit": side})), json!(["src-b.txt"]));
+        // Read at one commit, counted at another: main's files, the side's change.
+        assert_eq!(ask(json!({"commit": moved.to_string(), "changed_of": side, "since": moved.to_string(), "fork_point": true})), json!(["src-a.txt", "src-b.txt"]));
+        // A pull request: what it changes, not what its base did since.
+        assert_eq!(ask(json!({"commit": side, "since": moved.to_string(), "fork_point": true})), json!(["src-a.txt", "src-b.txt"]));
+        // A base that isn't here: not known.
+        assert!(ask(json!({"commit": side, "since": "1".repeat(40)})).is_null());
     }
 
     #[test]
@@ -2050,33 +2161,4 @@ mod tests {
         assert!(!valid_repo(""));
         assert!(!valid_repo("a/"));
     }
-}
-
-/// Most documents one `markdown` call renders, and the most bytes of each (longer ones are cut).
-/// A pull request's page is its body, a page of 100 reviews and one of 100 review comments, each
-/// cut where it suggests a change (apps/gateway/src/bodies.ts): 512 leaves room for that.
-const MAX_DOCS: usize = 512;
-/// Most commit id prefixes one `markdown` call resolves.
-const MAX_SHAS: usize = 100;
-const MAX_DOC: usize = 128 * 1024;
-
-/// `{docs: [markdown]}` → `{html: [html]}`: each rendered as a README is (CommonMark plus GitHub's
-/// extensions, sanitized), relative links left as written. At most MAX_DOCS, each cut at MAX_DOC.
-fn markdown_docs(o: &Value, refs: Option<&markdown::Refs>) -> Value {
-    let html: Vec<String> = o
-        .get("docs")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .take(MAX_DOCS)
-        .map(|d| {
-            let s = d.as_str().unwrap_or("");
-            let mut end = s.len().min(MAX_DOC);
-            while !s.is_char_boundary(end) {
-                end -= 1;
-            }
-            markdown::render_with(&s[..end], &|_, _| None, refs)
-        })
-        .collect();
-    json!({ "html": html })
 }

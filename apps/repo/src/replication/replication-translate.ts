@@ -234,10 +234,16 @@ function label(sql: SqlStorage, repoId: number, labelId: number): Outgoing[] {
       ];
 }
 
-/** A feed payload, without its fields when they'd outgrow a feed row. */
+/**
+ * A feed payload, without its fields when they'd outgrow a feed row. `tell` and `own` are for notify,
+ * which reads them from the event itself: whom it tells, and what each hears.
+ */
 function feedPayload(
-  payload: Events.Def["payload"],
+  event: Events.Def["payload"],
 ): Readonly<Record<string, unknown>> {
+  const payload = Object.fromEntries(
+    Object.entries(event).filter(([k]) => k !== "tell" && k !== "own"),
+  );
   return JSON.stringify(payload).length > MAX_FEED_PAYLOAD
     ? { truncated: true }
     : payload;

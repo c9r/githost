@@ -1,10 +1,11 @@
 ---
 // An organization's members (target URL `/orgs/<org>/people`): its Tenant's, to its members only,
 // in login order, each with their role (lib/account/orgs.ts).
+import Label from "../../../components/Label.astro";
 import Blankslate from "../../../components/Blankslate.astro";
 import Button from "../../../components/Button.astro";
 import IdentityMark from "../../../components/IdentityMark.astro";
-import { accountPath, orgSettingsPath } from "../../../lib/format";
+import { accountPath, agentsPath, orgSettingsPath } from "../../../lib/format";
 import ProfileLayout from "../../../layouts/ProfileLayout.astro";
 import { orgTabs } from "../../../lib/nav";
 import { orgMembers, readOrg } from "../../../lib/account/orgs";
@@ -42,12 +43,13 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
       {members.map((m) => (
         <li class="op-row">
           <IdentityMark name={m.login} kind={m.type} size={32} />
-          <span class="op-name"><a href={accountPath(m.login, m.type)}>{m.login}</a>{m.type === "Bot" && <span class="op-kind">agent</span>}</span>
+          <span class="op-name"><a href={accountPath(m.login, m.type)}>{m.login}</a>{m.type === "Bot" && <Label size="sm">Agent</Label>}</span>
           {m.role !== null && <span class="op-role">{m.role === "owner" ? "Owner" : "Member"}</span>}
         </li>
       ))}
     </ul>
   )}
+  {o.viewerRole !== null && <p class="op-foot ink-links"><a href={`${agentsPath()}?org=${encodeURIComponent(o.login)}`}>What {o.login}'s agents are doing</a></p>}
   <Pagination label="Member pages" previous={links.previous} following={links.next} />
   </div>
 </ProfileLayout>
@@ -58,5 +60,7 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
   .op-name { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; font-size: var(--text-body); }
   .op-name a { font-weight: var(--fw-medium); color: var(--fg-default); text-decoration: none; overflow-wrap: anywhere; }
   .op-name a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
-  .op-kind, .op-role { font-size: var(--text-meta); color: var(--fg-muted); }
+  .op-foot { margin: 0; padding-inline: var(--head-inset); font-size: var(--text-sm); }
+  /* Its role: a fact about this member, in ink. The role names itself. An agent is marked by a Label. */
+  .op-role { font-size: var(--text-sm); }
 </style>

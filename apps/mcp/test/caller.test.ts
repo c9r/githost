@@ -1,7 +1,7 @@
 // Authentication, once per request (design/mcp.md): the 401 and the resource metadata it names,
 // the seal cache, the shed with a fresh random credential each time, and a Domain's grant-stale
 // re-verified once and never more.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { handleMcpRequest } from "../src/service.ts";
 import {
   REVOKED_MESSAGE,
@@ -95,37 +95,53 @@ describe("the 401 and the metadata", () => {
     expect(other.status).toBe(404);
   });
 
-  it("sends a subdomain of its host, mcp.<host> before /mcp moved, to the same path there; another host isn't sent", async () => {
+  it("answers at mcp.<host>, its first address, with no redirect: a token there initializes, and its metadata names that URL", async () => {
     const w = fakeWorld();
-    const moved = await handleMcpRequest(
-      new Request("http://mcp.localhost:7800/mcp?x=1", {
-        method: "POST",
-        body: "{}",
-      }),
-      w.bindings,
-    );
+    const first = "http://mcp.localhost:7800";
+    const token = w.accounts.person.token;
+    const init = await rpc(w, {
+      token,
+      method: "initialize",
+      modern: false,
+      origin: first,
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "t", version: "1" },
+      },
+    });
     expect([
-      moved.status,
-      moved.headers.get("location"),
-      moved.headers.get("x-content-type-options"),
-    ]).toEqual([308, "http://localhost:7800/mcp?x=1", "nosniff"]);
+      init.status,
+      at(init.body, "result", "serverInfo", "name"),
+    ]).toEqual([200, "githost"]);
+    const listed = await rpc(w, { token, method: "tools/list", origin: first });
+    expect(listed.status).toBe(200);
+    expect(at(listed.body, "error")).toBeUndefined();
+    // Unauthenticated there, the 401 and the metadata name that address, not the other.
+    const none = await rpc(w, {
+      token: null,
+      method: "tools/list",
+      origin: first,
+    });
+    expect(none.headers.get("www-authenticate")).toContain(
+      'resource_metadata="http://mcp.localhost:7800/.well-known/oauth-protected-resource/mcp"',
+    );
     const meta = await handleMcpRequest(
-      new Request(
-        "http://mcp.localhost:7800/.well-known/oauth-protected-resource/mcp",
-      ),
+      new Request(first + "/.well-known/oauth-protected-resource/mcp"),
       w.bindings,
     );
-    expect(meta.headers.get("location")).toBe(
-      "http://localhost:7800/.well-known/oauth-protected-resource/mcp",
-    );
+    expect([meta.status, at(await meta.json(), "resource")]).toEqual([
+      200,
+      "http://mcp.localhost:7800/mcp",
+    ]);
+    // Any other host is refused, and nothing is sent anywhere.
     const elsewhere = await handleMcpRequest(
       new Request("http://evil.example/mcp", { method: "POST", body: "{}" }),
       w.bindings,
     );
-    expect(elsewhere.status).not.toBe(308);
+    expect(elsewhere.status).toBeGreaterThanOrEqual(400);
     // No answer of mcp's may be sniffed into a page on the web app's origin, an error's included.
     expect(elsewhere.headers.get("x-content-type-options")).toBe("nosniff");
-    expect(w.sent).toEqual([]);
   });
 });
 
@@ -307,5 +323,35 @@ describe("grant-pending", () => {
     ]).toEqual([200, -32003, "grant-pending", 0]);
     expect(w.authCalls()).toHaveLength(1);
     expect(w.repoCalls()).toHaveLength(2);
+  });
+});
+
+describe("the request's log line", () => {
+  it("names who made it, and its owner, never its credential", async () => {
+    const w = fakeWorld();
+    const lines: string[] = [];
+    const log = vi.spyOn(console, "log").mockImplementation((line: unknown) => {
+      lines.push(String(line));
+    });
+    try {
+      await rpc(w, { token: w.accounts.agent.token, method: "tools/list" });
+    } finally {
+      log.mockRestore();
+    }
+    const requests = lines
+      .filter((l) => l.startsWith("{"))
+      .map((l): unknown => JSON.parse(l));
+    expect(requests).toEqual([
+      expect.objectContaining({
+        front: "mcp",
+        method: "POST",
+        status: 200,
+        rpc: "tools/list",
+        caller: "agent",
+        login: "mona-bot",
+        owner: 101,
+      }),
+    ]);
+    expect(lines.join("\n")).not.toContain(w.accounts.agent.token);
   });
 });

@@ -67,6 +67,9 @@ pub struct Job {
     /// For `wake`: the session's container ended while it was running, and how, in words.
     #[serde(default)]
     pub cut: Option<String>,
+    /// What its role's program gives its agents (kit.rs): with a start, a renew or a resume.
+    #[serde(default)]
+    pub kit: Option<crate::kit::Kit>,
 }
 
 #[derive(Deserialize)]
@@ -220,6 +223,16 @@ impl Client {
         }
         self.post(&format!("/api/runner/sessions/{session}/state"), &b)
             .map(|_| ())
+    }
+
+    /// One report of a session's turns, as its plugin sends them (`POST /api/v3/user/sessions/:id/usage`),
+    /// on a client holding that session's own token. githost counts each turn once.
+    pub fn usage(&self, session: &str, turns: &[serde_json::Value]) -> Res<()> {
+        self.post(
+            &format!("/api/v3/user/sessions/{session}/usage"),
+            &serde_json::json!({ "turns": turns }),
+        )
+        .map(|_| ())
     }
 
     pub fn report(&self, body: &serde_json::Value) -> Res<ReportAnswer> {

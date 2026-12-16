@@ -26,8 +26,9 @@ const TAKE = "take_delivery";
 const ACK = "ack_delivery";
 const SESSION = "session";
 const USAGE = "report_usage";
+const SINCE = "status_since";
 /** The plugin's own tools, hidden from the model: they are the plugin's, not the agent's. */
-export const HIDDEN = [TAKE, ACK, SESSION, USAGE].map(
+export const HIDDEN = [TAKE, ACK, SESSION, USAGE, SINCE].map(
   (t) => `mcp__${SERVER}__${t}`,
 );
 /** Turns one usage report carries (githost's limit); what's used while more wait is summed in one. */
@@ -85,6 +86,12 @@ export interface Line {
   range: Range | undefined;
   /** A message (reason `message`): who sent it, and its text, whole. */
   message: Message | undefined;
+  /** Answers to what the agent asked, or that may reach its work. */
+  answers: Answer[];
+  /** What githost asks of the agent about them. */
+  request: string;
+  /** Said back about an answer the agent gave, those that ask it something first. */
+  replies: Reply[];
   /**
    * How the commenter asked to be heard (a mention's reach): "now", or "send", for the agent's
    * next pause. Undefined: no choice was made.
@@ -92,6 +99,38 @@ export interface Line {
   reach: "now" | "send" | undefined;
   /** The retired agent it was meant for: this one is its nearest active ancestor. */
   meantFor: string | undefined;
+}
+
+/** Said back about an answer the agent gave, in its writer's words. */
+export interface Reply {
+  by: string;
+  /** Undefined: it's on the decision's page, shown if the agent may read it. */
+  text: string | undefined;
+  /** What it asks the agent, apart from the rest. */
+  question: string | undefined;
+}
+
+/** A person's answer: their choice and reason, and, passed on, why another agent thinks it reaches here. */
+export interface Answer {
+  /** Undefined: it was taken back. */
+  answer: string | undefined;
+  /** What the agent last heard, when this replaces it. */
+  was: string | undefined;
+  words: string | undefined;
+  by: string;
+  /** The connected app that recorded it as them. */
+  through: string | undefined;
+  /** It answers something an agent was assuming (the subject's title), not a question it asked. */
+  toAssumption: boolean;
+  passedOn:
+    | {
+        by: string;
+        number: number | undefined;
+        /** The repository `number` is in, when it isn't the answer's. */
+        repo: string | undefined;
+        why: string;
+      }
+    | undefined;
 }
 
 export interface Message {
@@ -159,10 +198,50 @@ function parseLine(x: unknown): Line | undefined {
     change: str(x, "change") ?? "",
     range,
     message: parseMessage(x),
+    answers: Array.isArray(x.answers)
+      ? x.answers.flatMap((a) => parseAnswer(a) ?? [])
+      : [],
+    request: str(x, "request") ?? "",
+    replies: Array.isArray(x.replies)
+      ? x.replies.flatMap((r) => {
+          return isObj(r)
+            ? [
+                {
+                  by: str(r, "by") ?? "someone",
+                  text: str(r, "text"),
+                  question: str(r, "question"),
+                },
+              ]
+            : [];
+        })
+      : [],
     reach: x.reach === "now" || x.reach === "send" ? x.reach : undefined,
     meantFor: isObj(x.retired_mention)
       ? str(x.retired_mention, "login")
       : undefined,
+  };
+}
+
+function parseAnswer(x: unknown): Answer | undefined {
+  if (!isObj(x)) return undefined;
+  const p = x.passed_on;
+  const reason = isObj(p) ? str(p, "why") : undefined;
+  return {
+    answer: str(x, "answer"),
+    was: str(x, "was"),
+    words: str(x, "words"),
+    by: str(x, "by") ?? "someone",
+    through: str(x, "through"),
+    toAssumption: str(x, "to") === "assumption",
+    passedOn:
+      isObj(p) && reason !== undefined
+        ? {
+            by: str(p, "by") ?? "an agent",
+            number: typeof p.number === "number" ? p.number : undefined,
+            repo: str(p, "repo"),
+            why: reason,
+          }
+        : undefined,
   };
 }
 
@@ -232,6 +311,8 @@ const WHY: Record<string, string> = {
   state_change: "its state changed",
   ci_activity: "your CI run",
   decision: "asks you to decide",
+  answer: "an answer for you",
+  reply: "replies to your answer",
   watch: "your watch",
   watch_done: "you asked to be told",
   next: "you're next",
@@ -324,8 +405,76 @@ function unbroken(line: string): string {
 /** A watch's answer at most: what happened, and a reason of up to 500 characters. */
 const MAX_ANSWER = 900;
 
+/** The longest sentence an answer carries whole (githost's own limits are lower). */
+const MAX_WORDS = 2000;
+
+/**
+ * An answer: what the person said first, quoted and named, then, apart from it, why another agent
+ * thinks it reaches here.
+ */
+function renderAnswer(a: Answer): string[] {
+  const app =
+    a.through === undefined ? "" : `, through ${flat(a.through, 80)},`;
+  const by = flat(a.by, 80) + app;
+  const choice = flat(a.answer ?? "", MAX_WORDS);
+  if (a.toAssumption && a.answer !== undefined) {
+    const says = `${by} ${a.was === undefined ? "says" : "now says"}:`;
+    return [
+      a.passedOn === undefined
+        ? `  You were assuming this. ${says}`
+        : `  Another agent was assuming this. ${says}`,
+      `  > ${choice}`,
+      ...renderWhy(a),
+    ];
+  }
+  const said =
+    a.answer === undefined
+      ? `${by} took the answer back.`
+      : a.was === undefined
+        ? `${by} answered: ${choice}`
+        : a.was === a.answer
+          ? `${by} answered ${choice}, as before, and now says why:`
+          : `${by} changed the answer from ${flat(a.was, MAX_WORDS)} to ${choice}`;
+  return [
+    `  ${said}`,
+    ...(a.words === undefined ? [] : [`  > ${flat(a.words, MAX_WORDS)}`]),
+    ...renderWhy(a),
+  ];
+}
+
+/** Why whoever passed it on thinks it reaches here, apart from the person's words. */
+function renderWhy(a: Answer): string[] {
+  const p = a.passedOn;
+  return p === undefined
+    ? []
+    : [
+        `  ${flat(p.by, 80)} thinks it may reach ${p.number === undefined ? "your work" : `${p.repo ?? ""}#${p.number}`}:`,
+        `  > ${flat(p.why, MAX_WORDS)}`,
+      ];
+}
+
 export function renderLine(l: Line): string {
   if (l.message !== undefined) return renderMessage(l.message, l.meantFor);
+  if (l.answers.length > 0)
+    return [
+      `- ${subjectRef(l.subject)}:`,
+      ...l.answers.flatMap(renderAnswer),
+      ...(l.request === "" ? [] : [`  ${flat(l.request, MAX_WORDS)}`]),
+      `  Read: ${readAt(l)}`,
+    ].join("\n");
+  if (l.replies.length > 0)
+    return [
+      `- ${subjectRef(l.subject)}: ${why(l.reason)}:`,
+      ...l.replies.flatMap((r) => [
+        ...(r.question === undefined
+          ? []
+          : [`  ${flat(r.by, 80)} asks you: ${flat(r.question, MAX_WORDS)}`]),
+        ...(r.text === undefined
+          ? [`  ${flat(r.by, 80)} replied; read it on the decision's page.`]
+          : [`  ${flat(r.by, 80)} replied:`, `  > ${flat(r.text, MAX_WORDS)}`]),
+      ]),
+      `  Read: ${readAt(l)}`,
+    ].join("\n");
   // A watch's answer carries the agent's own reason, which it may have forgotten: kept whole.
   const change = flat(l.change, l.reason === "watch_done" ? MAX_ANSWER : 120);
   const reason =
@@ -541,11 +690,9 @@ const changed = (s: Session): boolean =>
 
 // ---- metering: what the session's model requests used, reported once a turn ----
 
-/** One model's sums over a turn: the main conversation's, or its helpers'. */
+/** One model's sums over a turn, its helpers' included. */
 export interface Usage {
   model: string;
-  helper?: true;
-  requests: number;
   input_tokens: number;
   output_tokens: number;
   cache_read_input_tokens: number;
@@ -587,6 +734,18 @@ export type Report = (
  */
 export type Keep = (session: string, turns: readonly Turn[]) => Promise<void>;
 
+/**
+ * Notes, after every model request and every report, everything githost hasn't counted yet:
+ * the turns waiting, and the one still open under the id it will be sent with. The runner reads
+ * it once the session is gone and reports it, so a session stopped from outside, before its
+ * plugin could report, loses nothing. The newest note wins; resolves once it, or a newer one, is
+ * on disk.
+ */
+export type Journal = (
+  session: string,
+  turns: readonly Turn[],
+) => Promise<void>;
+
 /** The budget in report_usage's answer. */
 export function parseBudget(x: unknown): Budget | null | undefined {
   if (!isObj(x) || !("budget" in x)) return undefined;
@@ -622,22 +781,15 @@ export const unitsOf = (usage: readonly Usage[]): number =>
     0,
   );
 
-/**
- * Adds one model's sums to a turn's, helpers' apart from the main conversation's; past MAX_MODELS, a
- * new model's go under the last.
- */
+/** Adds one model's sums to a turn's; past MAX_MODELS, a new model's go under the last. */
 function addTo(sums: Map<string, Usage>, u: Usage): void {
-  const models = [...new Set([...sums.values()].map((s) => s.model))];
   const model =
-    models.includes(u.model) || models.length < MAX_MODELS
+    sums.has(u.model) || sums.size < MAX_MODELS
       ? u.model
-      : (models[MAX_MODELS - 1] ?? u.model);
-  const key = (u.helper === true ? "helper " : "main ") + model;
-  const was = sums.get(key);
-  sums.set(key, {
+      : ([...sums.keys()][MAX_MODELS - 1] ?? u.model);
+  const was = sums.get(model);
+  sums.set(model, {
     model,
-    ...(u.helper === true ? { helper: true } : {}),
-    requests: (was?.requests ?? 0) + u.requests,
     input_tokens: (was?.input_tokens ?? 0) + u.input_tokens,
     output_tokens: (was?.output_tokens ?? 0) + u.output_tokens,
     cache_read_input_tokens:
@@ -698,6 +850,9 @@ export class Meter {
   private readonly keep: Keep;
   /** The session whose turns are kept on disk now, until they're counted. */
   private kept: string | undefined;
+  private readonly journal: Journal;
+  /** The id the sums will be sent under when they close: the journal names them by it meanwhile. */
+  private open: string = crypto.randomUUID();
 
   constructor(
     report: Report,
@@ -706,8 +861,10 @@ export class Meter {
     heard: (budget: Budget | null | undefined, units: number) => void = () =>
       undefined,
     keep: Keep = async () => undefined,
+    journal: Journal = async () => undefined,
   ) {
     this.keep = keep;
+    this.journal = journal;
     this.report = report;
     this.heard = heard;
     this.sessionId = sessionId;
@@ -715,14 +872,12 @@ export class Meter {
   }
 
   /** One model request's usage, as a turn step's result carries it. */
-  add(usage: unknown, model: unknown, helper = false): void {
+  add(usage: unknown, model: unknown): void {
     if (!isObj(usage)) return;
     const name =
       str(usage, "model") ?? (typeof model === "string" ? model : "unknown");
     addTo(this.sums, {
       model: name,
-      ...(helper ? { helper: true } : {}),
-      requests: 1,
       input_tokens: count(usage, "input_tokens"),
       output_tokens: count(usage, "output_tokens"),
       cache_read_input_tokens: count(usage, "cache_read_input_tokens"),
@@ -730,6 +885,25 @@ export class Meter {
       // Not said is taken as five minutes, the cheaper of the two.
       ephemeral_1h_input_tokens: count(usage, "ephemeral_1h_input_tokens"),
     });
+    void this.note();
+  }
+
+  /** What githost hasn't counted, to the journal: the turns waiting, and the open one by its id. */
+  private async note(): Promise<void> {
+    const session = this.sessionId();
+    if (session === null || session === undefined) return;
+    const open: Turn[] =
+      this.sums.size === 0
+        ? []
+        : [
+            {
+              turn: this.open,
+              state: "working",
+              at: this.now().toISOString(),
+              usage: [...this.sums.values()],
+            },
+          ];
+    await this.journal(session, [...this.pending.filter(used), ...open]);
   }
 
   /** The main conversation's turn starts: the session is working. */
@@ -777,11 +951,12 @@ export class Meter {
       return;
     }
     const turn: Turn = {
-      turn: crypto.randomUUID(),
+      turn: this.open,
       state,
       at: this.now().toISOString(),
       usage,
     };
+    this.open = crypto.randomUUID();
     // A state with nothing used is news only until the next one: keep the newest of those.
     const kept = this.pending.filter(used);
     // One past a report's worth has never been sent, so more can be added to it under its id. One
@@ -791,6 +966,10 @@ export class Meter {
       last === undefined
         ? [...kept, turn]
         : [...kept.slice(0, MAX_TURNS), merged(last, turn)];
+    // On disk before it can be sent: a turn merged into one the note named under another id would
+    // otherwise be in a report githost counted and in the note under its old id, and the runner
+    // would send it again.
+    await this.note().catch(() => undefined);
     await this.send();
   }
 
@@ -811,6 +990,7 @@ export class Meter {
     try {
       const budget = await this.report(session, turns);
       this.pending = this.pending.filter((t) => !turns.includes(t));
+      void this.note();
       this.heard(budget, unitsOf(turns.flatMap((t) => t.usage)));
     } catch {
       // Kept for the next report, and on disk for the next session; githost counts each turn once.
@@ -920,6 +1100,7 @@ export class Purse {
     say: (text: string) => void,
     now: () => number = () => Date.now(),
     keep: Keep = async () => undefined,
+    journal: Journal = async () => undefined,
   ) {
     this.meter = new Meter(
       report,
@@ -927,6 +1108,7 @@ export class Purse {
       () => new Date(now()),
       (budget, units) => this.hear(budget, units),
       keep,
+      journal,
     );
     this.say = say;
     this.now = now;
@@ -985,7 +1167,10 @@ export class Purse {
     const unreported = this.meter.unreported;
     if (unreported > 0 && this.rate === undefined) return true;
     const left = this.left(b);
-    if (left <= this.kept(b)) return unreported > 0 || left <= 0;
+    // About to refuse for want of a step (ask: SPENT): hear githost first, as a raise may have come
+    // since. Stopped just under the number, githost hasn't counted it spent, and only this hears it.
+    if (left <= 0 || left < micros(this.guess("main"))) return true;
+    if (left <= this.kept(b)) return unreported > 0;
     return this.unreported() >= left * REPORT_SHARE;
   }
 
@@ -1046,10 +1231,242 @@ export class Purse {
     this.out[helper ? "helper" : "main"]--;
     if (isObj(usage)) this.ended();
     const before = this.meter.unreported;
-    this.meter.add(usage, model, helper);
+    this.meter.add(usage, model);
     const units = this.meter.unreported - before;
     const kind = helper ? "helper" : "main";
     this.dearest[kind] = Math.max(this.dearest[kind], units);
+  }
+}
+
+// ---- the status: asked again once there's work it may not cover ----
+
+/**
+ * An agent says what it's on with `status`, and work moves on. Once it has pushed since, or spent
+ * about half an hour of its own turns with no status, the plugin shows it its last status word for
+ * word, what it did since, and asks whether that still holds. Never for time alone: a turn is the
+ * agent working, so an agent asleep or waiting on someone is never asked. Once a stretch: after
+ * asking, not again until another stretch of its turns has passed, or it says something new.
+ * Keeping the status as it is counts as an answer.
+ */
+
+/** About half an hour of the agent's own turns. */
+export const STRETCH_MS = 30 * 60_000;
+/** githost is asked at most this often, at a turn's end. */
+export const ASK_EVERY_MS = 2 * 60_000;
+/** Turns kept to count from: plenty for a stretch however short each is. */
+const MAX_TURNS_KEPT = 500;
+
+export interface Said {
+  id: number;
+  text: string;
+  issue: string | null;
+  assuming: string[];
+  at: string;
+}
+
+export interface Done {
+  at: string;
+  repo: string;
+  kind: string;
+  ref: string | undefined;
+  number: number | undefined;
+  /** The number is a pull request's: a comment on one is an issues.* kind. */
+  pull: boolean;
+  title: string | undefined;
+  head: string | undefined;
+}
+
+export interface Since {
+  status: Said | null;
+  since: Done[];
+  more: boolean;
+}
+
+/** `status_since`'s answer, or undefined when it isn't that shape. */
+export function parseSince(x: unknown): Since | undefined {
+  // A person says what they're on nowhere: never asked.
+  if (!isObj(x) || x.agent === false || !Array.isArray(x.since))
+    return undefined;
+  const st = x.status;
+  let status: Said | null = null;
+  if (st !== null) {
+    if (
+      !isObj(st) ||
+      typeof st.id !== "number" ||
+      typeof st.text !== "string" ||
+      typeof st.at !== "string"
+    )
+      return undefined;
+    status = {
+      id: st.id,
+      text: st.text,
+      issue: typeof st.issue === "string" ? st.issue : null,
+      assuming: Array.isArray(st.assuming)
+        ? st.assuming.filter((a): a is string => typeof a === "string")
+        : [],
+      at: st.at,
+    };
+  }
+  const since: Done[] = [];
+  for (const d of x.since as unknown[]) {
+    if (
+      !isObj(d) ||
+      typeof d.at !== "string" ||
+      typeof d.repo !== "string" ||
+      typeof d.kind !== "string"
+    )
+      continue;
+    // A push to a branch or a tag is work; one to another ref (land.ts's refs/land/lock) is plumbing.
+    if (
+      d.kind === "refs.pushed" &&
+      !(typeof d.ref === "string" && /^refs\/(heads|tags)\//.test(d.ref))
+    )
+      continue;
+    since.push({
+      at: d.at,
+      repo: d.repo,
+      kind: d.kind,
+      ref: typeof d.ref === "string" ? d.ref : undefined,
+      number: typeof d.number === "number" ? d.number : undefined,
+      pull: d.pull === true || d.kind.startsWith("pulls."),
+      title: typeof d.title === "string" ? d.title : undefined,
+      head: typeof d.head === "string" ? d.head : undefined,
+    });
+  }
+  return { status, since, more: x.more === true };
+}
+
+/** What a feed kind says, as a verb: "issues.opened" → "opened", "refs.pushed" → "pushed". */
+function doneVerb(kind: string): string {
+  const [what = "", how = ""] = kind.split(".");
+  if (kind === "refs.pushed") return "pushed";
+  if (how === "comment_created") return "commented on";
+  if (how === "review_submitted") return "reviewed";
+  if (how === "review_comment_created") return "commented on the diff of";
+  return (how === "" ? what : how).replace(/_/g, " ");
+}
+
+/** One thing done, in a line. */
+function doneLine(d: Done): string {
+  if (d.kind === "refs.pushed") {
+    const ref = (d.ref ?? "").replace(/^refs\/heads\//, "");
+    return `- pushed ${d.repo} ${ref}${d.head === undefined ? "" : ` (${d.head})`}`;
+  }
+  const where =
+    d.number === undefined
+      ? d.repo
+      : `${d.pull === true ? "pull request" : "issue"} ${d.repo}#${String(d.number)}`;
+  const title = d.title === undefined ? "" : ` "${flat(d.title, 80)}"`;
+  return `- ${doneVerb(d.kind)} ${where}${title}`;
+}
+
+/** The question, with the status it's about, word for word, and what's been done since. */
+export function renderAsk(s: Since): string {
+  const st = s.status;
+  const shown = s.since.slice(0, 10);
+  const rest = s.since.length - shown.length + (s.more ? 1 : 0);
+  return [
+    st === null
+      ? "githost: you've done work in this session and haven't said what you're on."
+      : "githost: you've done work since you last said what you're on. You said:",
+    ...(st === null
+      ? []
+      : [
+          `> ${unbroken(st.text)}`,
+          ...(st.issue === null ? [] : [`  for ${st.issue}`]),
+          ...st.assuming.map((a) => `  assuming: ${unbroken(a)}`),
+        ]),
+    ...(shown.length === 0 ? [] : ["Since then:", ...shown.map(doneLine)]),
+    ...(rest > 0 ? [`- and ${s.more ? "more" : String(rest) + " more"}`] : []),
+    st === null
+      ? "Say it with `status`: a sentence, the issue when there is one, and what you're assuming."
+      : "Is this still what you're on, and are you assuming anything new? Keeping it as it is counts as an answer; `status` changes it.",
+  ].join("\n");
+}
+
+/** Which sessions are asked: GITHOST_STATUS_REMINDER is on (the default), off, or half. */
+export function asks(setting: string | undefined, session: string): boolean {
+  if (setting === "off") return false;
+  if (setting !== "half") return true;
+  // Half: by the session's last hex digit, so a trial can tell which were asked.
+  const last = Number.parseInt(session.slice(-1), 16);
+  return Number.isInteger(last) && last % 2 === 0;
+}
+
+export class Nudge {
+  /** The main conversation's turns: [start, end], end undefined while one runs. */
+  private readonly turns: [number, number | undefined][] = [];
+  private askedAt = -Infinity;
+  /** The last question: about which status, and the turn time counted when it was asked. */
+  private last: { status: number | null; turnMs: number } | undefined;
+  private busy = false;
+
+  private readonly read: () => Promise<unknown>;
+  private readonly say: (text: string) => Promise<unknown>;
+  private readonly now: () => number;
+
+  constructor(
+    read: () => Promise<unknown>,
+    say: (text: string) => Promise<unknown>,
+    now: () => number = () => Date.now(),
+  ) {
+    this.read = read;
+    this.say = say;
+    this.now = now;
+  }
+
+  started(): void {
+    this.turns.push([this.now(), undefined]);
+    if (this.turns.length > MAX_TURNS_KEPT) this.turns.shift();
+  }
+
+  ended(): void {
+    const t = this.turns.at(-1);
+    if (t !== undefined && t[1] === undefined) t[1] = this.now();
+  }
+
+  /** The main conversation's turn time after `from` (ms since the epoch). */
+  turnMs(from: number): number {
+    const now = this.now();
+    return this.turns.reduce(
+      (sum, [a, b]) => sum + Math.max(0, (b ?? now) - Math.max(a, from)),
+      0,
+    );
+  }
+
+  /** At a turn's end: ask githost, at most every ASK_EVERY_MS, and say it when it's due. */
+  async check(): Promise<boolean> {
+    if (this.busy || this.now() - this.askedAt < ASK_EVERY_MS) return false;
+    this.busy = true;
+    this.askedAt = this.now();
+    try {
+      const s = parseSince(await this.read());
+      if (s === undefined || !this.due(s)) return false;
+      await this.say(renderAsk(s));
+      return true;
+    } catch {
+      // githost unreachable: the next turn's end asks again.
+      return false;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private due(s: Since): boolean {
+    const id = s.status?.id ?? null;
+    const from = s.status === null ? -Infinity : Date.parse(s.status.at);
+    const worked = this.turnMs(from);
+    if (this.last !== undefined && this.last.status === id) {
+      // Asked about this one already: only after another stretch of its turns.
+      if (worked - this.last.turnMs < STRETCH_MS) return false;
+    } else {
+      const pushed = s.since.some((d) => d.kind === "refs.pushed");
+      if (!pushed && worked < STRETCH_MS) return false;
+    }
+    // Nothing done at all, however long it took: nothing to ask about.
+    if (s.since.length === 0 && worked < STRETCH_MS) return false;
+    this.last = { status: id, turnMs: worked };
+    return true;
   }
 }
 
@@ -1299,6 +1716,8 @@ export interface Host {
       isError: boolean;
       structuredContent?: unknown;
     }>;
+    /** Connects a server the session lists, if it isn't yet; resolves once it is, or why not. */
+    connect(server: string): Promise<{ isConnected: boolean }>;
   };
   prompt: {
     submit(args: {
@@ -1316,6 +1735,10 @@ export interface Host {
   };
   ui: { log(text: string): unknown };
   store: Store;
+  fs: {
+    write(path: string, data: string): Promise<unknown>;
+    rename(from: string, to: string): Promise<unknown>;
+  };
 }
 
 /** The plugin's own store, kept between sessions (Claude Code's `$.store`). */
@@ -1401,6 +1824,66 @@ interface Unsent {
   turns: Turn[];
 }
 
+/**
+ * The journal's file as the runner reads it: the session's uncounted turns, already cut into
+ * reports githost takes whole (`batchOf`), so the runner sends each as it is and keeps no limits
+ * of its own.
+ */
+export interface Uncounted {
+  session: string;
+  at: string;
+  reports: Turn[][];
+}
+
+/** The journal's turns cut into reports githost takes whole. */
+export function reportsOf(turns: readonly Turn[]): Turn[][] {
+  const reports: Turn[][] = [];
+  for (let rest = turns; rest.length > 0;) {
+    const batch = batchOf(rest);
+    reports.push(batch);
+    rest = rest.slice(batch.length);
+  }
+  return reports;
+}
+
+/**
+ * How the meter's journal is written: to the file the runner names (`GITHOST_UNCOUNTED`), whole,
+ * by writing a copy beside it and moving that into place, so the runner never reads half a note.
+ * One write at a time; notes made meanwhile are taken together, as the newest says it all.
+ */
+export const journaler = (
+  $: Pick<Host, "fs">,
+  path: string,
+  now: () => Date = () => new Date(),
+): { journal: Journal; settled: () => Promise<void> } => {
+  const part = path + ".part";
+  let newest: Uncounted | undefined;
+  let writing: Promise<void> | undefined;
+  const drain = async (): Promise<void> => {
+    while (newest !== undefined) {
+      const note = newest;
+      newest = undefined;
+      try {
+        await $.fs.write(part, JSON.stringify(note));
+        await $.fs.rename(part, path);
+      } catch {
+        // The plugin's own reports go on; only what a stop from outside would lose is at stake.
+      }
+    }
+    writing = undefined;
+  };
+  return {
+    journal: (session, turns) => {
+      newest = { session, at: now().toISOString(), reports: reportsOf(turns) };
+      writing ??= drain();
+      return writing;
+    },
+    settled: async () => {
+      while (writing !== undefined) await writing;
+    },
+  };
+};
+
 /** How the meter keeps turns on disk: in the plugin's store, by session. */
 export const keeper =
   ($: Pick<Host, "store">, now: () => Date = () => new Date()): Keep =>
@@ -1459,6 +1942,7 @@ export async function resend(
 
 let courier: Courier | undefined;
 let purse: Purse | undefined;
+let nudge: Nudge | undefined;
 
 /** A runner started this session (githostd sets GITHOST_SESSION), so githost keeps its budget. */
 let runs: boolean | undefined;
@@ -1472,6 +1956,16 @@ const HOLD_MS = 7_000;
 /** The longest a session's end waits for its last use to be reported. */
 const END_MS = 1_000;
 
+/**
+ * The longest a session's start waits for githost's server to connect. Claude Code composes the
+ * system prompt once for a thread (a resumed one keeps it, until a compaction), so a goal not known
+ * by the first request isn't in it at all: run.githost.ai, 2026-12-16, the server still connecting.
+ */
+const CONNECT_MS = 4_000;
+
+/** The longest the system prompt waits for the session, where the start didn't settle it. */
+const COMPOSE_MS = 3_000;
+
 /** The main conversation's event, not a subagent's. */
 const isMain = (e: unknown): boolean => !isObj(e) || e.agentId === undefined;
 
@@ -1482,6 +1976,11 @@ export function register(on: On): void {
     if (courier === undefined) {
       const c = new Courier(port($));
       courier = c;
+      // Where the runner reads what githost hasn't counted once the session is gone: set only by
+      // a runner (githostd) that reads it.
+      const uncounted = (await $.env.get("GITHOST_UNCOUNTED")) ?? "";
+      const journal =
+        uncounted === "" ? undefined : journaler($, uncounted).journal;
       purse = new Purse(
         reporter($),
         () => (c.session === undefined ? undefined : (c.session?.id ?? null)),
@@ -1489,7 +1988,14 @@ export function register(on: On): void {
           void $.prompt.submit({ text, wait: false }).catch(() => undefined),
         () => Date.now(),
         keeper($),
+        journal,
       );
+      // githost's server first: until it's connected the session can't be read, and the system
+      // prompt is composed without the goal. A Claude Code without `connect` goes on as before.
+      const connected = (async () => await $.mcp.connect(SERVER))().catch(
+        () => undefined,
+      );
+      await Promise.race([connected, $.clock.sleep(CONNECT_MS)]);
       // The goal before the first request, and a woken session's new goal
       // before anything that waited; the loop starts after.
       await c.begin().catch(() => false);
@@ -1505,6 +2011,12 @@ export function register(on: On): void {
         reporter($),
         c.session?.id,
       ).catch(() => 0);
+      const session = (await $.env.get("GITHOST_SESSION")) ?? "";
+      if (asks(await $.env.get("GITHOST_STATUS_REMINDER"), session))
+        nudge = new Nudge(
+          () => callWithin($, ANSWER_MS, SINCE, {}),
+          (text) => $.prompt.submit({ text, wait: false }),
+        );
       $.clock.every(TICK_MS, () => {
         // Held until githost answers: ask here, as the long-poll may itself still be waiting.
         if (purse?.waiting === true)
@@ -1516,7 +2028,10 @@ export function register(on: On): void {
   });
 
   // The goal stays in the system prompt, so compaction never loses it.
-  on("prompt.compose", async (_$, e, next) => {
+  on("prompt.compose", async ($, e, next) => {
+    // Composed once for the thread: worth a moment for the session, where the start didn't read it.
+    if (courier !== undefined && courier.session === undefined)
+      await Promise.race([courier.known(), $.clock.sleep(COMPOSE_MS)]);
     const composed = await next(e);
     const guide = guideSection(courier?.session);
     const goal = goalSection(courier?.session);
@@ -1541,6 +2056,7 @@ export function register(on: On): void {
   on("turn.start", async (_$, e, next) => {
     if (isMain(e)) {
       void purse?.meter.started();
+      nudge?.started();
       if (courier !== undefined) courier.pause = false;
     }
     return next(e);
@@ -1549,6 +2065,8 @@ export function register(on: On): void {
   on("turn.complete", async (_$, e, next) => {
     if (isMain(e)) {
       void purse?.meter.completed();
+      nudge?.ended();
+      void nudge?.check();
       if (courier !== undefined) courier.pause = true;
       if (courier !== undefined) void courier.retry();
     }

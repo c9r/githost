@@ -25,6 +25,7 @@ const OWN: Agents.Grant = {
   refs: ["refs/heads/work/*"],
   paths: ["src/"],
   expiresAt: Date.UTC(2100, 0, 1),
+  makesRepos: false,
 };
 const NARROWER: Agents.Grant = {
   ...OWN,
@@ -128,15 +129,24 @@ describe("POST /tree/making", () => {
   it("refuses a grant wider in any field, naming it, and records nothing", async () => {
     await maker(OWN);
     const wider: [Partial<Agents.Grant>, string][] = [
-      [{ scopes: { issues: "write" } }, "issues: write"],
-      [{ scopes: { administration: "read" } }, "administration: read"],
+      [{ scopes: { issues: "write" } }, "issues: write (yours: read)"],
+      [
+        { scopes: { administration: "read" } },
+        "administration: read (yours: none)",
+      ],
       [{ repos: [501, 999] }, "repos: 999"],
       [{ repos: "all" }, "repos: all"],
-      [{ refs: null }, "refs: every"],
-      [{ refs: ["refs/heads/main"] }, "refs: refs/heads/main"],
-      [{ paths: null }, "paths: every"],
-      [{ paths: ["docs/"] }, "paths: docs/"],
-      [{ expiresAt: null }, "expiresAt: later"],
+      [{ refs: null }, "refs: every ref (yours: refs/heads/work/*)"],
+      [
+        { refs: ["refs/heads/main"] },
+        "refs: refs/heads/main (yours: refs/heads/work/*)",
+      ],
+      [{ paths: null }, "paths: every path (yours: src/)"],
+      [{ paths: ["docs/"] }, "paths: docs/ (yours: src/)"],
+      [
+        { expiresAt: null },
+        "expires_at: never (yours: 2100-01-01T00:00:00.000Z)",
+      ],
     ];
     for (const [change, excess] of wider) {
       const answer = await making({ ...NARROWER, ...change });

@@ -62,6 +62,8 @@ void describe("a kept tip removed for good", () => {
   let secret = "";
   let later = "";
   let clean = "";
+  /** The clone the commits were made in, which still has the removed ones. */
+  let old = "";
   let ready = 0;
   /** A visitor's address, a new one each request: strangers are limited by address. */
   let address = 0;
@@ -224,6 +226,7 @@ void describe("a kept tip removed for good", () => {
 
     // main holds a secret for two commits, then is rewritten without it.
     const work = mkdtempSync(join(tmp, "work-"));
+    old = work;
     await git(work, "init", "-q", "-b", "main");
     await git(work, "remote", "add", "origin", gitUrl(ada));
     const commit = async (file: string, text: string): Promise<string> => {
@@ -292,6 +295,78 @@ void describe("a kept tip removed for good", () => {
     deepStrictEqual(
       [field(kept, 0, "sha"), field(kept, 0, "reason"), field(kept, 1)],
       [later, "force_push", undefined],
+    );
+  });
+
+  void it("gives no clone or fetch what a force push took back while it's kept, before reclaim looks or after, and a restored commit to every clone", async () => {
+    // Before reclaim looks: every pack listed at the force push is marked, and the engine builds
+    // each clone from what the refs reach.
+    const first = join(tmp, "kept-first");
+    await git(tmp, "clone", "-q", gitUrl(null), first);
+    await git(first, "fsck", "--strict");
+    for (const sha of [secret, later])
+      await rejects(git(first, "cat-file", "-e", sha), "before reclaim");
+
+    // Reclaim scans and splits what only the kept tips reach into a hidden pack, and no pack is
+    // marked any more: clones stream from the stored packs again.
+    const state = `/api/admin/repos/${encodeURIComponent(REPO)}/reclaim`;
+    const settled = async (): Promise<unknown> => {
+      const asked = Date.now();
+      for (;;) {
+        const s = await did(ada, "GET", state);
+        const packs = field(s, "packs");
+        if (
+          Array.isArray(packs) &&
+          field(s, "job") === null &&
+          packs.some((p) => field(p, "hidden") === true) &&
+          packs.every((p) => field(p, "marked") === false)
+        )
+          return s;
+        ok(
+          Date.now() - asked < 180_000,
+          "not split three minutes on: " + JSON.stringify(s),
+        );
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+    };
+    await settled();
+    const split = join(tmp, "kept-split");
+    await git(tmp, "clone", "-q", gitUrl(null), split);
+    await git(split, "fsck", "--strict");
+    for (const sha of [secret, later])
+      await rejects(git(split, "cat-file", "-e", sha), "after the split");
+    await git(first, "fetch", "-q", "origin");
+    for (const sha of [secret, later])
+      await rejects(git(first, "cat-file", "-e", sha), "in a fetch");
+    // Kept, it's still served by its id, to be restored.
+    strictEqual(
+      (await call(ada, "GET", `${API}/commits/${later}`)).status,
+      200,
+    );
+
+    // Restored to a branch: the hidden packs are marked, so the engine builds the clone, whole. (The
+    // scan that re-splits it comes on reclaim's ten-minute cadence: the engine's split test and
+    // reclaimPick's cover that part.)
+    const kept = await did(ada, "GET", list + "?ref=refs/heads/main");
+    const archive = String(field(kept, 0, "name"));
+    await did(ada, "POST", list + "/restore", {
+      archive,
+      ref: "refs/heads/rescued",
+    });
+    const restored = join(tmp, "kept-restored");
+    await git(tmp, "clone", "-q", gitUrl(null), restored);
+    await git(restored, "fsck", "--strict");
+    await git(restored, "cat-file", "-e", later);
+    // Deleted again, and its own kept tip removed, so main's is the one the next case removes.
+    await git(first, "push", "-q", gitUrl(ada), ":refs/heads/rescued");
+    const rescued = await did(ada, "GET", list + "?ref=refs/heads/rescued");
+    deepStrictEqual(
+      await did(
+        ada,
+        "DELETE",
+        `${list}?archive=${encodeURIComponent(String(field(rescued, 0, "name")))}`,
+      ),
+      { removed: 1 },
     );
   });
 

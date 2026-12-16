@@ -3,9 +3,11 @@
 // (S(mcp, profile)), with the people it names in one directory batch and a goal issue's title from
 // its Repo. report_usage: the plugin's per-turn usage, onto the Account's POST /session/usage
 // (S(mcp, session)). `session` follows when the Account serves GET /session (runner-server's
-// port); the goal's project status line comes back with the record.
+// port); the goal's project status line comes back with the record. An agent's whoami also says what
+// it and those around it are on (around-kit.ts).
 import * as AccountClient from "@githost/auth/account-client";
 import type * as Account from "@githost/auth/account";
+import type * as Agents from "@githost/auth/agents";
 import type * as Budget from "@githost/auth/budget";
 import type * as Session from "@githost/auth/session";
 import { namedByIds, reposByIds, type Named } from "@githost/directory/read";
@@ -22,6 +24,7 @@ import {
   resolve,
 } from "./collab-kit.ts";
 import * as SessionClient from "@githost/auth/session-client";
+import { AROUND_PURPOSES, around, aroundView } from "./around-kit.ts";
 import {
   READ,
   badArguments,
@@ -126,22 +129,49 @@ async function goalIssue(
 async function credentialView(
   ctx: ToolContext,
   principal: Principal,
+  grant: Agents.GrantView | null,
 ): Promise<Record<string, unknown>> {
   const token = principal.token;
-  if (token === null) return { kind: "full" };
-  const permissions = Object.fromEntries(permissionsOfToken(token));
-  const repos =
-    token.repos === "all" ? null : await reposByIds(ctx.directory, token.repos);
+  const limits = grant?.grant ?? null;
+  // The token's and the grant's repositories, named in one directory read.
+  const ids = [
+    ...(token === null || token.repos === "all" ? [] : token.repos),
+    ...(limits === null || limits.repos === "all" ? [] : limits.repos),
+  ];
+  const named = await reposByIds(ctx.directory, ids);
+  const reposOf = (repos: readonly number[] | "all"): unknown =>
+    repos === "all"
+      ? "all"
+      : repos.flatMap((id) => {
+          const r = named.get(id);
+          return r === undefined ? [] : [r.owner + "/" + r.name];
+        });
+  const own: Record<string, unknown> =
+    token === null
+      ? { kind: "full" }
+      : {
+          kind: "fine-grained",
+          permissions: Object.fromEntries(permissionsOfToken(token)),
+          repositories: reposOf(token.repos),
+          refs: token.refs,
+          paths: token.paths,
+          expires_at: token.expiresAt === null ? null : iso(token.expiresAt),
+        };
+  if (grant === null) return own;
+  // An agent: its grant bounds whatever credential it uses; null is its whole reach.
   return {
-    kind: "fine-grained",
-    permissions,
-    repositories:
-      repos === null
-        ? "all"
-        : [...repos.values()].map((r) => r.owner + "/" + r.name),
-    refs: token.refs,
-    paths: token.paths,
-    expires_at: token.expiresAt === null ? null : iso(token.expiresAt),
+    ...own,
+    grant:
+      limits === null
+        ? null
+        : {
+            permissions: limits.scopes,
+            repositories: reposOf(limits.repos),
+            refs: limits.refs,
+            paths: limits.paths,
+            expires_at:
+              limits.expiresAt === null ? null : iso(limits.expiresAt),
+          },
   };
 }
 
@@ -149,28 +179,31 @@ const whoami: Tool = {
   name: "whoami",
   title: "Who you are",
   description:
-    "Who you are and what you're for: your login, git identity, owner, and chain (who made you, and who made them); what the credential you're using may do (full, or a fine-grained token's permissions, repositories, refs, paths and end); and, in a session a runner started, who started it, their first words to you (your brief), your goal with its title and state, and your budget. Read from the record each time, so it's current after a goal changes.",
+    "Who you are and what you're for: your login, git identity, owner, and chain (who made you, and who made them); what the credential you're using may do (full, or a fine-grained token's permissions, repositories, refs, paths and end); and, in a session a runner started, who started it, their first words to you (your brief), your goal with its title and state, and your budget. An agent also gets what it last said it was on (`status`) and the agents around it, each with what it last said: who it answers to, those beside it (made by the same account), and those it made. `send` reaches any of them. Read from the record each time, so it's current after a goal changes or a compaction.",
   inputSchema: object({}, []),
   annotations: { title: "Who you are", ...READ },
   purpose: "profile",
-  otherPurposes: [COLLAB_PURPOSE],
-  // The Account's whoami, the names, a fine-grained token's repositories, and a goal issue's
-  // repository and issue.
-  bound: 5,
+  otherPurposes: [COLLAB_PURPOSE, ...AROUND_PURPOSES],
+  // The Account's whoami, what those around it said and which of it the agent reads, the names, a
+  // fine-grained token's repositories, and a goal issue's repository and issue.
+  bound: 7,
   write: false,
   async handler(_a, ctx) {
-    const me = await ctx.call("auth", (token) =>
-      AccountClient.whoAmI(
-        { AccountDomain: ctx.bindings.AccountDomain, token },
-        { accountId: ctx.principal.id },
+    const [me, near] = await Promise.all([
+      ctx.call("auth", (token) =>
+        AccountClient.whoAmI(
+          { AccountDomain: ctx.bindings.AccountDomain, token },
+          { accountId: ctx.principal.id },
+        ),
       ),
-    );
+      around(ctx),
+    ]);
     const { account, session, budget } = me;
     const chain = ctx.principal.chain;
-    const named = await namedByIds(
-      ctx.directory,
-      namedIds(account, chain, session),
-    );
+    const named = await namedByIds(ctx.directory, [
+      ...namedIds(account, chain, session),
+      ...(near === null ? [] : near.ids),
+    ]);
     const who: Record<string, unknown> = {
       login: account.login,
       name: account.name,
@@ -182,8 +215,9 @@ const whoami: Tool = {
             chain: chain.map((id) => loginOf(named, id)),
           }
         : {}),
-      credential: await credentialView(ctx, ctx.principal),
+      credential: await credentialView(ctx, ctx.principal, me.grant),
       ...(budget === null ? {} : { budget: budgetView(budget) }),
+      ...(account.type === "Bot" ? aroundView(near, named) : {}),
     };
     if (session === null) return toolResult(false, { ...who, session: null });
     const view = sessionView(session, named);

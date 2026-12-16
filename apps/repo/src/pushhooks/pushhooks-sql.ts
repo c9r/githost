@@ -187,13 +187,12 @@ function insertRuns(
 
 /**
  * Something a hook asked for couldn't be done, found after its run was recorded (its effects are
- * their own messages): the run becomes `threw`, its message saying so.
+ * their own messages): the run becomes `threw`, its message saying so after what it logged.
  */
 function failRun(sql: SqlStorage, seq: number, why: string): void {
   sql.exec(
     `UPDATE push_hook_runs SET
-       message = substr(CASE WHEN outcome = 'pass' OR message IS NULL THEN ?1
-                             ELSE message || '; ' || ?1 END, 1, 2000),
+       message = substr(CASE WHEN message IS NULL THEN ?1 ELSE message || '; ' || ?1 END, 1, 2000),
        outcome = CASE WHEN outcome = 'pass' THEN 'threw' ELSE outcome END
      WHERE seq = ?2`,
     why,
@@ -206,6 +205,20 @@ function noteRun(sql: SqlStorage, seq: number, said: string): void {
   sql.exec(
     `UPDATE push_hook_runs SET
        message = substr(CASE WHEN message IS NULL THEN ?1 ELSE message || '; ' || ?1 END, 1, 2000)
+     WHERE seq = ?2`,
+    said,
+    seq,
+  );
+}
+
+/**
+ * Something a hook asked for that wasn't done, put first on its run without changing how it came out:
+ * a run that passed is listed as one, so its message must show this before a long log that's cut.
+ */
+function headRun(sql: SqlStorage, seq: number, said: string): void {
+  sql.exec(
+    `UPDATE push_hook_runs SET
+       message = substr(CASE WHEN message IS NULL THEN ?1 ELSE ?1 || '; ' || message END, 1, 2000)
      WHERE seq = ?2`,
     said,
     seq,
@@ -243,6 +256,11 @@ function insertStart(
     start.agent,
     now,
   );
+}
+
+/** The agent a start picked from its event (a StartPick), once it's known: what its answer names. */
+function setStartAgent(sql: SqlStorage, key: string, agent: string): void {
+  sql.exec("UPDATE push_hook_starts SET agent = ? WHERE key = ?", agent, key);
 }
 
 /** auth's answer to a start, taken once: the start, the first time; undefined after, or for none. */
@@ -418,7 +436,9 @@ function putSpent(
 export {
   answerStart,
   insertStart,
+  setStartAgent,
   noteRun,
+  headRun,
   startsSince,
   countRegistering,
   putSpent,

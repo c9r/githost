@@ -51,6 +51,8 @@ const REASONS: readonly Inbox.Reason[] = [
   "next",
   "goal_closed",
   "decision",
+  "answer",
+  "reply",
   "goal",
   "message",
   "budget",
@@ -131,7 +133,8 @@ function actorOf(v: unknown): Inbox.ActorRef | undefined {
     return undefined;
   if (oneOf(["User", "Bot"] as const, v.kind) === undefined) return undefined;
   // The kind is the id's to say, whatever the sender inferred.
-  return actorRef(v.accountId, v.ownerId);
+  const ref = actorRef(v.accountId, v.ownerId);
+  return isIdList(v.above) ? { ...ref, above: v.above } : ref;
 }
 
 function watchMatchOf(v: unknown): Inbox.WatchMatch | undefined {
@@ -196,6 +199,26 @@ function onceOf(v: unknown): Inbox.WatchOnceCopy | undefined {
     : undefined;
 }
 
+const isStrOrNull = (v: unknown): v is string | null => v === null || isStr(v);
+
+/** An answer as a change carries it; a slot's facet holds the same without its kind (slots-ops.ts). */
+function answerOf(
+  kind: "answered" | "told",
+  v: Readonly<Record<string, unknown>>,
+): Inbox.Change | undefined {
+  const { choice, words, byId, number, why } = v;
+  if (!isStrOrNull(words) || !isIntOrNull(byId)) return undefined;
+  const belief = v.belief === true;
+  const repo = isStr(v.repo) ? v.repo : null;
+  if (kind === "answered")
+    return isStrOrNull(choice) && isStrOrNull(v.was)
+      ? { kind, choice, was: v.was, words, byId, belief }
+      : undefined;
+  return isStr(choice) && isIntOrNull(number) && isStr(why)
+    ? { kind, choice, words, byId, belief, number, repo, why }
+    : undefined;
+}
+
 function changeOf(v: unknown): Inbox.Change | undefined {
   if (!isObject(v)) return undefined;
   const on = typeof v.on === "boolean" ? v.on : undefined;
@@ -219,7 +242,19 @@ function changeOf(v: unknown): Inbox.Change | undefined {
         : { kind: "merge_off", what, by: v.by };
     }
     case "answered":
-      return isStr(v.to) ? { kind: "answered", to: v.to } : undefined;
+    case "told":
+      return answerOf(v.kind, v);
+    case "replied":
+      return isInt(v.byId) && isStrOrNull(v.text) && isStrOrNull(v.question)
+        ? {
+            kind: "replied",
+            byId: v.byId,
+            text: v.text,
+            question: v.question,
+          }
+        : undefined;
+    case "recorded":
+      return isStr(v.to) ? { kind: "recorded", to: v.to } : undefined;
     case "through":
       return isStr(v.app) ? { kind: "through", app: v.app } : undefined;
     case "goal":

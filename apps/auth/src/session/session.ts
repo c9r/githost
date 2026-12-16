@@ -2,6 +2,7 @@
 // runners, what they used, and what they said. A session's job queue is its runner's RunnerQueue,
 // in repo; its record is here, at the agent.
 
+import type { AgentSize } from "@githost/lib/agent-size";
 import type * as Account from "../account/account.ts";
 import type * as Stop from "../stop/stop.ts";
 import type * as Budget from "../budget/budget.ts";
@@ -63,6 +64,10 @@ interface SessionCause {
   readonly by: { readonly accountId: number; readonly login: string };
   /** It came by git, whose author lines can name anyone. */
   readonly brought: boolean;
+  /** It was about a pull request from a fork. Absent: it wasn't. */
+  readonly fork?: boolean;
+  /** Who chose the agent, when the event named it (start: {assignee} or {reviewer}). */
+  readonly picker?: { readonly accountId: number; readonly login: string };
 }
 
 /** What a mod's start was answered, kept by its key: the session started, or why not. */
@@ -162,6 +167,11 @@ interface SessionStartBody {
   readonly fresh: boolean;
   /** Resume the last stopped session's conversation, if it can. */
   readonly resume: boolean;
+  /**
+   * In githost's own container: its size from this start on (lib's agent-size.ts). Left out, it keeps
+   * the size it has, the smallest for a new one. Refused for a start on a computer.
+   */
+  readonly size?: AgentSize | undefined;
 }
 
 /** PUT /session/goal. */
@@ -359,13 +369,16 @@ interface SessionListedBody {
   readonly usage: UsageListed | null;
   /** Its budget, spend and allotments; null until it has a budget or spends. */
   readonly budget: Budget.State | null;
+  /** What its live session is on (goalKey); null with no goal or no live session. */
+  readonly goal: string | null;
 }
 
-/** An agent as its owner's list keeps it (SessionListed): its compact state, usage and budget. */
+/** An agent as its owner's list keeps it (SessionListed): its compact state, usage, budget and goal. */
 interface SessionOwnerListed {
   readonly session: SessionCompact;
   readonly usage: UsageListed | null;
   readonly budget: Budget.State | null;
+  readonly goal: string | null;
 }
 
 type UsageActivity = "working" | "idle";
@@ -618,9 +631,10 @@ const isNullableString = (value: unknown): value is string | null =>
 /** One kept repository's work, as lib's Inbound says it. */
 function readKept(value: unknown): Inbound.KeptWork | undefined {
   if (!isRecord(value)) return undefined;
-  const { repo, ref, sha, result, notes } = value;
+  const { repo, repository, ref, sha, result, notes } = value;
   if (
     typeof repo !== "string" ||
+    !(repository === undefined || isNullableString(repository)) ||
     !isNullableString(ref) ||
     !isNullableString(sha) ||
     !(
@@ -634,7 +648,14 @@ function readKept(value: unknown): Inbound.KeptWork | undefined {
     return undefined;
   const lines = notes.filter((n): n is string => typeof n === "string");
   if (lines.length !== notes.length) return undefined;
-  return { repo, ref, sha, result, notes: lines };
+  return {
+    repo,
+    repository: repository ?? null,
+    ref,
+    sha,
+    result,
+    notes: lines,
+  };
 }
 
 function decodeKept(text: string): Inbound.KeptWork[] {

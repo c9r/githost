@@ -11,13 +11,14 @@
 // Environment: PORT (default 8787), ACCEPTANCE_TOKEN (admin bearer token), GITHOST_STATE_DIR
 // (default: a fresh temporary directory per run, removed when serve stops), PUBLIC_ORIGIN (the origin
 // the browser uses, when it isn't http://127.0.0.1:$PORT: docs/selfhost/signin.md, "Locally"),
+// GITHOST_PREBUILT=<dir> (build nothing: start from what `node scripts/prebuild.ts <dir>` made),
 // GITHOST_TEST_RECEIVERS=1 (auth fetches a test's client documents on loopback by a public name),
 // GITHOST_COUNT_SUBREQUESTS=1 (record each invocation's subrequests for tests/system/subrequests.ts),
 // ADMIN_CLAIM and AUTH_* (sign-in's providers), GITHOST_PLANS and GITHOST_STRIPE_* (plans and billing),
 // GITHOST_CLAUDE_API (Claude's API for auth and the engine; by default a stand-in on loopback,
 // scripts/claude-key-stand-in.ts, which takes made-up keys, sk-ant-stand-in-…).
 //
-// The CI runner (crates/runner) stands in for RunnerDomain's Container the same way: a native
+// The CI runner (crates/runner) stands in for each JobDomain's Container the same way: a native
 // process on loopback at RUNNER_URL, behind a door secret made fresh each start (RUNNER_SECRET), that
 // reports to this origin's /api/runner/ci. RUNNER_URL in the environment means someone else's runner
 // (a test's fake): then none is started here. Ours starts after "ready", and its failing doesn't stop
@@ -31,7 +32,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
 import type { Miniflare } from "miniflare";
-import { makeKeys } from "../config/keys.ts";
+import { keysIn } from "../config/keys.ts";
 // By path, as config/keys.ts imports lib: the root package doesn't depend on @githost/lib.
 import { readPrivateRing } from "../packages/lib/src/claims-sign.ts";
 import {
@@ -48,7 +49,7 @@ import {
 import { env } from "./env.ts";
 import { RESOURCES } from "../config/all-resources.ts";
 import { LOCAL_ORIGIN } from "../config/resources.ts";
-import type { Role } from "../config/workers.ts";
+import { type Role, workerSpec } from "../config/workers.ts";
 import {
   buildSystem,
   migrateSystem,
@@ -56,7 +57,9 @@ import {
   systemRoles,
 } from "./system.ts";
 import { startClaudeKeyStandIn } from "./claude-key-stand-in.ts";
+import { missingFrom } from "./prebuild.ts";
 import { vapidKeysIn } from "./vapid-keys.ts";
+import { listenFree } from "../tests/port.ts";
 import { ghLocalWorker, startWorkers, testReceivers } from "./workers.ts";
 
 const port = Number(env("PORT") ?? 8787);
@@ -145,18 +148,20 @@ function forward(stream: Readable, prefix: string): void {
 
 // ---- ports: $PORT must be free (else a stranger would answer the probe), and two of our own ----
 
+/** `at` if it's free, else an error; with no `at`, a free port from below the ephemeral range (tests/port.ts says why). */
 async function freePort(at = 0): Promise<number> {
-  return await new Promise((resolve, reject) => {
-    const s = createServer();
-    s.once("error", reject);
-    s.listen(at, "127.0.0.1", () => {
-      const a = s.address();
-      const p = typeof a === "object" && a !== null ? a.port : 0;
-      s.close(() => {
-        resolve(p);
-      });
-    });
-  });
+  const s = createServer();
+  const p =
+    at === 0
+      ? await listenFree(s)
+      : await new Promise<number>((resolve, reject) => {
+          s.once("error", reject);
+          s.listen(at, "127.0.0.1", () => {
+            resolve(at);
+          });
+        });
+  await new Promise<void>((resolve) => s.close(() => resolve()));
+  return p;
 }
 try {
   await freePort(port);
@@ -179,29 +184,46 @@ const egressPort = await freePort();
 
 // ---- build: wire.wasm, every Worker, and the native engine ----
 
-log(`building (state in ${state})`);
-const unlock = await lock();
+const prebuilt = env("GITHOST_PREBUILT");
 let engineBin: string | undefined;
 let runnerBin: string | undefined;
-try {
-  await buildWasm();
-  await Promise.all([
-    buildNative({
-      onBinary: (name, path) => {
-        if (name === "githost-engine") engineBin = path;
-        if (name === "githost-runner") runnerBin = path;
-      },
-    }),
-    Promise.resolve().then(() => {
-      buildSystem();
-    }),
-  ]);
-} catch (e) {
-  log(`build failed: ${String(e)}`);
+if (prebuilt !== undefined) {
+  log(`prebuilt, from ${prebuilt} (state in ${state})`);
+  const missing = missingFrom(prebuilt);
+  if (missing.length > 0) {
+    log(
+      `GITHOST_PREBUILT is missing ${missing.join(", ")}: run node scripts/prebuild.ts ${prebuilt}`,
+    );
+    await shutdown(1);
+  }
+  engineBin = join(prebuilt, "githost-engine");
+  runnerBin = join(prebuilt, "githost-runner");
+} else await buildHere();
+
+/** Build in the checkout, under its build lock. */
+async function buildHere(): Promise<void> {
+  log(`building (state in ${state})`);
+  const unlock = await lock();
+  try {
+    await buildWasm();
+    await Promise.all([
+      buildNative({
+        onBinary: (name, path) => {
+          if (name === "githost-engine") engineBin = path;
+          if (name === "githost-runner") runnerBin = path;
+        },
+      }),
+      Promise.resolve().then(() => {
+        buildSystem();
+      }),
+    ]);
+  } catch (e) {
+    log(`build failed: ${String(e)}`);
+    unlock();
+    await shutdown(1);
+  }
   unlock();
-  await shutdown(1);
 }
-unlock();
 if (engineBin === undefined) {
   log("cargo built no githost-engine");
   await shutdown(1);
@@ -216,9 +238,11 @@ log(`built (${since()})`);
 
 // ---- the Workers, web first, and the engine Worker's egress socket ----
 
-const keys = makeKeys();
+// Kept with the state: sessions, sealed secrets and push subscriptions outlast a restart on it.
+const keys = keysIn(join(state, "keys.json"));
 // Every var config fills with the local origin (PUBLIC_ORIGIN, mcp's MCP_ORIGIN) names the origin
 // this serve answers on, so the URLs the host hands out (a repository's clone url) reach it.
+// PUBLIC_ORIGIN names another, for a real sign-in provider that refuses an address (docs/selfhost/signin.md).
 const local = `http://127.0.0.1:${String(port)}`;
 const origin = env("PUBLIC_ORIGIN") ?? local;
 const vars: Partial<Record<Role, Readonly<Record<string, string>>>> = {};
@@ -284,31 +308,42 @@ if (pushOrigins !== undefined)
   vars.repo = { ...vars.repo, PUSH_ORIGINS: pushOrigins };
 vars.api = { ...vars.api, VAPID_PUBLIC_KEY: vapidPublicKey };
 vars.web = { ...vars.web, VAPID_PUBLIC_KEY: vapidPublicKey };
-const projects = systemProjects({ acceptanceToken: token, keys, vars }).map(
-  (p) =>
-    p.dir.endsWith("/apps/engine")
-      ? {
-          ...p,
-          dev: {
-            unsafeDirectSockets: [
-              {
-                host: "127.0.0.1",
-                port: egressPort,
-                entrypoint: "EngineEgress",
-              },
-            ],
-          },
-        }
-      : p.dir.endsWith("/apps/auth")
-        ? { ...p, outbound: testReceivers() }
-        : p,
+const projects = systemProjects({
+  acceptanceToken: token,
+  keys,
+  vars,
+  from: prebuilt,
+}).map((p) =>
+  p.dir.endsWith("/apps/engine")
+    ? {
+        ...p,
+        dev: {
+          unsafeDirectSockets: [
+            {
+              host: "127.0.0.1",
+              port: egressPort,
+              entrypoint: "EngineEgress",
+            },
+          ],
+        },
+      }
+    : p.dir.endsWith("/apps/auth")
+      ? { ...p, outbound: testReceivers() }
+      : p,
 );
 try {
   miniflare = await startWorkers({
-    // gh's local hosts last: the first Worker takes what no route does (tests/gh, --system).
+    // gh's local hosts last: the first Worker takes what no route does (tests/gh, tests/serve).
     workers: [
       ...projects,
-      ghLocalWorker({ GATEWAY: "githost-web", API: "githost-api" }),
+      ghLocalWorker({
+        GATEWAY: "githost-web",
+        API: "githost-api",
+        AUTH: {
+          worker: "githost-auth",
+          patterns: workerSpec("auth").apex ?? [],
+        },
+      }),
     ],
     port,
     persist: join(state, "workers"),
@@ -399,7 +434,7 @@ await until(
 );
 console.log(`githost ready on http://127.0.0.1:${String(port)}`);
 
-// ---- the native runner, standing in for RunnerDomain's Container, after "ready" ----
+// ---- the native runner, standing in for each job's Container, after "ready" ----
 
 if (ownRunner) {
   const why =

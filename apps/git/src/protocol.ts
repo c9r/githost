@@ -257,7 +257,26 @@ export function renderFetch(
       async pull(c) {
         for (;;) {
           if (pack) {
-            const chunk = await answer.read();
+            let chunk: Uint8Array | null;
+            try {
+              chunk = await answer.read();
+            } catch (error) {
+              // The pack broke after it started (the engine stopped, its connection dropped). Said on
+              // band 3, git prints why and stops, where a bare end is "early EOF" or "bad pack header".
+              if (max === 0) throw error;
+              const why =
+                error instanceof Error ? error.message : String(error);
+              c.enqueue(
+                sideband(
+                  encoder.encode(
+                    `githost: the pack was cut short (${oneLine(why)}); fetch again\n`,
+                  ),
+                  max,
+                  3,
+                ),
+              );
+              return c.close();
+            }
             if (chunk === null) {
               if (max > 0) c.enqueue(FLUSH);
               return c.close();
@@ -328,6 +347,8 @@ export interface ReceiveCall {
   quiet: boolean;
   /** Pushed from a shallow clone. */
   shallow: boolean;
+  /** The client asked for report-status, so a refusal can be answered in it. */
+  reports: boolean;
   /** The pack, or null when every command is a deletion. */
   pack: ReadableStream<Uint8Array> | null;
 }
@@ -373,6 +394,7 @@ export async function readReceive(
     max: sidebandMax(false, caps),
     quiet: caps.includes("quiet"),
     shallow: parsed.shallow.length > 0,
+    reports: caps.includes("report-status"),
     pack: deletesOnly ? (await body.cancel("no pack"), null) : body.rest(),
   };
 }

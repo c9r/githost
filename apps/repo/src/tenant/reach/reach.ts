@@ -44,6 +44,13 @@ interface CountsAs {
   readonly login: string;
 }
 
+/** Who caps an agent's role on a repository (RoleAnswer.cappedBy), and what they hold there. */
+interface CappedBy {
+  readonly accountId: number;
+  readonly login: string;
+  readonly role: Role | null;
+}
+
 interface RoleAnswer {
   readonly role: Role | null;
   /**
@@ -63,6 +70,12 @@ interface RoleAnswer {
    * one, and as the topmost agent if none was. An agent a person made counts as itself.
    */
   readonly countsAs: CountsAs | null;
+  /**
+   * For an agent: who in its chain holds less here than it would on its own, and so caps `role`,
+   * with what they hold (null: nothing). The furthest up of equals, whom the rest inherit it from.
+   * Null when nothing in the chain takes anything away.
+   */
+  readonly cappedBy: CappedBy | null;
   /**
    * For an agent, its grant's version at its home Tenant: read from this Tenant's own rows when
    * it's the agent's home, else from the home's `GET /reach/grants/:accountId` inside this route
@@ -95,6 +108,11 @@ interface AgentGrant {
   readonly paths: readonly string[] | null;
   /** ms since the epoch; null: it doesn't expire. Expired reads as no reach, never as no limit. */
   readonly expiresAt: number | null;
+  /**
+   * May it make repositories here, where its chain may. Each it makes joins `repos` at its home
+   * (agent_made_repos), so it reaches what it makes; a stored list may then pass MAX_GRANT_REPOS.
+   */
+  readonly makesRepos: boolean;
 }
 
 /**
@@ -416,8 +434,11 @@ interface Invitation extends InvitationCreate {
  * (one of the org's teams granted it, by slug), `direct` (a grant to the account).
  */
 interface Source {
-  /** `maker`: an agent another agent made, acting with that agent's role (docs/using/agents.md). */
-  readonly kind: "owner" | "org" | "team" | "direct" | "maker";
+  /**
+   * `maker`: an agent another agent made, acting with that agent's role (docs/using/agents.md).
+   * `grant`: an organization's agent in one of its repositories, whose grant is its role.
+   */
+  readonly kind: "owner" | "org" | "team" | "direct" | "maker" | "grant";
   /** The team's slug, for `team` only. */
   readonly team?: string;
   /** The agent that made it, for `maker` only. */
@@ -425,10 +446,14 @@ interface Source {
   readonly role: Role;
 }
 
-/** Someone holding a role on a repository: the highest its sources give, and each source, highest first. */
+/**
+ * Someone holding a role on a repository: the highest its sources give, at most what `limitedBy`
+ * leaves an agent (null: none at all, as GET /reach/role and a write have it), and each source,
+ * highest first.
+ */
 interface Person {
   readonly accountId: number;
-  readonly role: Role;
+  readonly role: Role | null;
   readonly sources: readonly Source[];
   /** A direct grant's narrowing, if it has one (null: every ref, every path). */
   readonly refs: readonly string[] | null;
@@ -724,6 +749,7 @@ export type {
   Role,
   MemberRole,
   RoleQuery,
+  CappedBy,
   CountsAs,
   RoleAnswer,
   GrantScope,

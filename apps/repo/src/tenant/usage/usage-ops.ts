@@ -482,6 +482,43 @@ function ciAdmit(
 ): Usage.CiAdmitAnswer {
   if (!Number.isSafeInteger(body.repoId) || body.repoId < 1)
     throw contract("repoId must be a positive integer");
+  return minutesAdmit(
+    sql,
+    {
+      unit: "CI minutes",
+      what: "new CI runs are",
+      going: "Jobs already running finish",
+    },
+    now,
+  );
+}
+
+/**
+ * May an agent's container start: the same minutes as CI's (a container's time is charged to them),
+ * refused alike past the period's limit times grace. A container running now is never stopped.
+ */
+function containerAdmit(sql: SqlStorage, now: number): Usage.CiAdmitAnswer {
+  return minutesAdmit(
+    sql,
+    {
+      unit: "minutes (agents' containers and CI)",
+      what: "agents' containers and new CI runs are",
+      going: "Agents already running finish their turn",
+    },
+    now,
+  );
+}
+
+/** 403 `over-limit` past the period's minutes: `words.what` is refused until the next period. */
+function minutesAdmit(
+  sql: SqlStorage,
+  words: {
+    readonly unit: string;
+    readonly what: string;
+    readonly going: string;
+  },
+  now: number,
+): Usage.CiAdmitAnswer {
   const limits = limitsOf(sql);
   const m = metersOf(sql, now);
   if (!limits.unlimited) {
@@ -492,7 +529,9 @@ function ciAdmit(
         limits.account +
           " has used " +
           String(minutes(m.ciSeconds)) +
-          " CI minutes in " +
+          " " +
+          words.unit +
+          " in " +
           monthName(m.period) +
           ", past " +
           String(minutes(at)) +
@@ -500,9 +539,13 @@ function ciAdmit(
           limits.label +
           " plan includes " +
           String(minutes(limits.ciSeconds)) +
-          "), so new CI runs are refused until " +
+          "), so " +
+          words.what +
+          " refused until " +
           nextMonthDay(m.period) +
-          " (UTC). Upgrade to run sooner. Jobs already running finish; pushes, clones and the API keep working.",
+          " (UTC). Upgrade to run sooner. " +
+          words.going +
+          "; pushes, clones and the API keep working.",
         {
           code: "ci_minutes_limit",
           used: minutes(m.ciSeconds),
@@ -622,6 +665,7 @@ export {
   settle,
   largestRepos,
   ciAdmit,
+  containerAdmit,
   ciCharge,
   recordEngine,
   usage,

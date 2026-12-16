@@ -7,6 +7,7 @@ import {
   runInDurableObject,
 } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
+import * as AuditSql from "@githost/lib/audit-sql";
 import * as Account from "../../src/account/account.ts";
 import type { AccountDomain } from "../../src/account/account-domain.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
@@ -476,6 +477,27 @@ describe("a token with an end", () => {
     expect(replaced.status).toBe(201);
     expect(endOf(replaced, "token")).toBe(at);
     expect((await call(id, seal, "POST", "/revoke")).status).toBe(200);
+    // The agent's own log: its replacement token made and ended, and the revoke itself, each by the
+    // person who did it.
+    const entries = await runInDurableObject(stubOfId(id), (_instance, state) =>
+      AuditSql.selectAfter(state.storage.sql, 0, 50).map((r) => r.entry),
+    );
+    const revoke = entries.findLast((e) => e.what === "account");
+    expect([
+      revoke?.by?.id,
+      revoke?.before?.["revokedAt"],
+      typeof revoke?.after?.["revokedAt"],
+    ]).toEqual([ACCOUNTS.person, null, "number"]);
+    const replacement = entries.findLast(
+      (e) =>
+        e.what === "token" && e.before === null && e.after?.["full"] === true,
+    );
+    const tokenId = replacement?.after?.["token"];
+    expect(
+      entries
+        .filter((e) => e.what === "token" && e.before?.["token"] === tokenId)
+        .map((e) => [e.by?.id, e.act === revoke?.act]),
+    ).toEqual([[ACCOUNTS.person, true]]);
   });
 
   it("gives an agent that can't outlast it by any token of its own", async () => {
@@ -1072,6 +1094,19 @@ describe("replacing an agent's token", () => {
     const agent = await makeAgent(await signedIn("person"), "keyless");
     expect(
       credentialIn(await sealFor(agent.id, agent.token)),
+    ).not.toHaveProperty("madeSignedIn");
+    // One a site administrator makes for the person, signed in themselves: not the person's own
+    // choice, so it never gives the person's keys.
+    const byAdmin = await call(
+      ACCOUNTS.person,
+      await principalSeal("admin", "session"),
+      "POST",
+      "/tokens",
+      { ...FINE, agentsOrg: ACCOUNTS.org },
+    );
+    expect(byAdmin.status).toBe(201);
+    expect(
+      credentialIn(await sealFor(ACCOUNTS.person, text(byAdmin.body, "token"))),
     ).not.toHaveProperty("madeSignedIn");
   });
 

@@ -74,7 +74,13 @@ type InboundSessionState = (typeof SESSION_STATES)[number];
 
 /** One repository's work at a session's end, as the runner kept it (or couldn't). */
 interface InboundKeptWork {
+  /** The repository's folder, relative to the agent's. */
   readonly repo: string;
+  /**
+   * The repository on githost the work went to, `owner/name`, where the runner said; absent from
+   * moves made before it was carried.
+   */
+  readonly repository?: string | null | undefined;
   readonly ref: string | null;
   readonly sha: string | null;
   /** Not kept: nothing to keep, skipped, or failed; null when kept. */
@@ -136,6 +142,12 @@ interface InboundModStartMessage {
   readonly hook: string;
   /** Whoever landed register.ts, whom the hook acts for: they must be able to start the agent by hand. */
   readonly lander: InboundModStartPerson;
+  /**
+   * Who chose the agent, when the event named it (`start: {assignee}` or `{reviewer}`): whoever
+   * assigned it or asked it to review. auth refuses an agent its own chain chose. Absent: the
+   * matcher named it.
+   */
+  readonly picker?: InboundModStartPerson;
   /** An issue's number in `repo`, or none. */
   readonly goal: number | null;
   /** The hook's words (at most MOD_START_CHARS). */
@@ -147,6 +159,8 @@ interface InboundModStartMessage {
     readonly by: { readonly accountId: number; readonly login: string };
     /** It came by git: a commit's author line can name anyone, so it was brought, not written. */
     readonly brought: boolean;
+    /** It was about a pull request from a fork. Absent: it wasn't. */
+    readonly fork?: boolean;
   };
   /** The repository's clock when the hook ran. */
   readonly at: number;
@@ -167,6 +181,7 @@ function isKeptWork(v: unknown): v is InboundKeptWork {
   return (
     isRecord(v) &&
     typeof v["repo"] === "string" &&
+    (v["repository"] === undefined || isNullableString(v["repository"])) &&
     isNullableString(v["ref"]) &&
     isNullableString(v["sha"]) &&
     (v["result"] === null ||
@@ -292,6 +307,8 @@ function isModStartMessage(v: unknown): v is InboundModStartMessage {
     isId(by["accountId"]) &&
     typeof by["login"] === "string" &&
     typeof cause["brought"] === "boolean" &&
+    (cause["fork"] === undefined || typeof cause["fork"] === "boolean") &&
+    (v["picker"] === undefined || isPerson(v["picker"])) &&
     isTime(v["at"])
   );
 }

@@ -94,10 +94,10 @@ pub(super) struct Containers {
 fn ports_of(out: &str) -> Map<String, Value> {
     let mut m = Map::new();
     for l in out.lines() {
-        if let Some((inner, outer)) = l.split_once(" -> ") {
-            if let Some((_, port)) = outer.rsplit_once(':') {
-                m.insert(inner.trim().trim_end_matches("/tcp").to_string(), json!(port.trim()));
-            }
+        if let Some((inner, outer)) = l.split_once(" -> ")
+            && let Some((_, port)) = outer.rsplit_once(':')
+        {
+            m.insert(inner.trim().trim_end_matches("/tcp").to_string(), json!(port.trim()));
         }
     }
     m

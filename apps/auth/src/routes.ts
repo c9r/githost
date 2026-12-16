@@ -187,6 +187,33 @@ const ACCOUNT_ROUTES: readonly Route[] = [
       "A person's full-access token, shown once, on their web session's own text: {name, expires}. 403 for any token, and for a session a token opened; it always ends (422 for never).",
   },
   {
+    aspect: "device",
+    method: "POST",
+    path: "/device/look",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "web's /login/device: the pending grant a typed code names (signin D1, 1), with where and when it was asked for, on the person's own web session's text; charged to the person (CredentialLimiter, 1). 404 \"No such code\" for anything else.",
+  },
+  {
+    aspect: "device",
+    method: "POST",
+    path: "/device/approve",
+    accepts: [raw],
+    subrequests: 3,
+    summary:
+      "web's /login/device approves a code {code, repositories}: on a session the person signed in to themselves (never a token, nor a session a token opened: 403), gh's token is made here (DEVICE_PERMISSIONS, 90 days) and held sealed in the grant (signin D1: the read and the approval, 2) for the poll to take once; charged to the person (1). A grant gone meanwhile revokes the token and is 404.",
+  },
+  {
+    aspect: "device",
+    method: "POST",
+    path: "/device/deny",
+    accepts: [raw],
+    subrequests: 3,
+    summary:
+      "web's /login/device denies a code {code}: the client's next poll is access_denied (signin D1, 2); charged to the person (1).",
+  },
+  {
     aspect: "credential",
     method: "POST",
     path: "/tokens/:tokenId/agents",
@@ -460,6 +487,8 @@ const ACCOUNT_ROUTES: readonly Route[] = [
       principal,
       service(FRONTS, "tree"),
       service(["auth"], "inbox/wake"),
+      // A mod's start: whether the agent that picked the one it starts is below it.
+      service(["auth"], "mod-start"),
     ],
     subrequests: 3,
     summary:
@@ -940,6 +969,24 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "budget",
+    method: "PUT",
+    path: "/budget",
+    accepts: [principal, service(FRONTS, "budget")],
+    subrequests: 8,
+    summary:
+      "Set the budget to a number, from the one the caller saw (`was`; changed since, nothing moves): its person owner, an owner of its organization, a person in its chain or a site administrator (as POST /budget/fund, 2), or the agent that made it, lowering only. Never below what it spent and handed on, which a lower number is set to instead, stopping it. A lowering takes what people gave first, then what agents gave, newest first, each back to the budget it came from, from its queue (budget/land). The agent hears it on its Inbox, from its queue (budget/tell).",
+  },
+  {
+    aspect: "budget",
+    method: "POST",
+    path: "/budget/give",
+    accepts: [service(["auth"], "budget")],
+    subrequests: 0,
+    summary:
+      "At the budget an agent spends from (auth `budget`, for that agent): some of what's left, at most all of it, is written out for another agent, once by its entry's id, and sent on to it from the queue (budget/land). Or who to ask instead, as POST /budget/below/ask answers.",
+  },
+  {
+    aspect: "budget",
     method: "POST",
     path: "/budget/land",
     accepts: [service(["auth"], "budget")],
@@ -1185,6 +1232,8 @@ const PUBLIC_PATTERNS: readonly string[] = [
   "/oauth/*",
   "/.well-known/oauth-authorization-server*",
   "/billing/*",
+  "/login/device/code*",
+  "/login/oauth/access_token*",
 ];
 
 /** How a public route sheds before any object is called (config/resources.ts limiters). */
@@ -1290,6 +1339,24 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
       "A code or refresh token to an access token, JSON: the account its tail names (/connector/token).",
   },
   {
+    method: "POST",
+    path: "/login/device/code",
+    shed: "address",
+    subrequests: 5,
+    redirects: [],
+    summary:
+      "gh's device flow starts (src/device/device-public.ts): a grant in signin's device_grants under a user code drawn until one is free (each draw one D1 write that also deletes a page of expired grants; at most 4), and GitHub's {device_code, user_code, verification_uri, expires_in, interval}. Nothing approves here: only web's /login/device form does.",
+  },
+  {
+    method: "POST",
+    path: "/login/oauth/access_token",
+    shed: "address",
+    subrequests: 3,
+    redirects: [],
+    summary:
+      "gh's device-flow poll: the grant by its user code (D1, 1), its secret compared in constant time, then one write (D1, 1): a pending grant stamped (slow_down when polled sooner than its interval), a denied one deleted, an approved one's token taken once. GitHub's 200 errors: authorization_pending, slow_down, expired_token, access_denied, incorrect_device_code, unsupported_grant_type.",
+  },
+  {
     method: "GET",
     path: "/.well-known/oauth-authorization-server",
     shed: "address",
@@ -1319,6 +1386,8 @@ const SERVICE_ROUTES: readonly Route[] = [
     aspect: "ratelimit",
     method: "POST",
     path: "/service/rate/charge",
+    // As /rate/charge: a stopped agent still saves its work to ended/<login>/ over git.
+    whileStopped: true,
     accepts: [service(["git"], "rate")],
     subrequests: 1,
     summary:

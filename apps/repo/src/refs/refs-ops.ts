@@ -21,6 +21,7 @@ import * as ReplicationOps from "../replication/replication-ops.ts";
 import { pusherOf } from "../repo/acting.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
 import * as SearchOps from "../search/search-ops.ts";
+import * as MirrorOps from "../mirror/mirror-ops.ts";
 import { can, decidingClaims } from "../repo/can.ts";
 import type { Answer as CanAnswer } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -139,6 +140,20 @@ function applyRefs(
         : [],
     ),
   );
+  // What a clone may be given changed (clone-carries.md, step 2): a kept tip's commits, or a ref
+  // that may now reach into a hidden pack. A push's check never sees a hidden pack.
+  ReclaimOps.noteHidden(
+    access.context.sql,
+    {
+      kept: commands.some(
+        (c, i) => results[i]?.ok === true && RefsSql.keeps(c),
+      ),
+      moved:
+        write.visibleOnly !== true &&
+        commands.some((c, i) => results[i]?.ok === true && c.new !== ZERO_OID),
+    },
+    now,
+  );
   if (first) chooseDefault(access, results, write, now);
   // An update let past its branch's rule is in the audit log with it.
   AuditBypass.recordSkips(
@@ -186,6 +201,13 @@ function applyRefs(
     results.some((r) => r.ok && r.name === head)
   )
     SearchOps.noteTip(access.context.sql, now);
+  // The default branch or a v* tag moved: the mirror follows it (MirrorOps.noteRefs, a push a little later).
+  MirrorOps.noteRefs(
+    access.context.sql,
+    access.context.entity.defaultBranch,
+    results.filter((r) => r.ok).map((r) => r.name),
+    now,
+  );
   const defaultRef = HEADS + access.context.entity.defaultBranch;
   // And the open pulls it heads follow it (MergeQueueOps.pushedHead): a new revision each, as the
   // ref's author. Each branch heads at most PullsOps.MAX_TRACKING open pulls.
@@ -322,9 +344,12 @@ function actorOf(answer: CanAnswer): Repo.Actor | null {
 }
 
 /**
+ * commits are served by SHA until reclaim has rewritten the packs holding them, and after that
+ * only if something else reaches them. Who removed it is recorded. `name` guards against another
+ * tip's seq.
  * Remove kept tip `seq` for good, by an administrator of the repository: gone from the list now, and
- * reclaim is due now. Its commits are served by SHA until reclaim has rewritten the packs holding
- * them, and after that only if something else reaches them. Who removed it is recorded. `name` guards against another tip's seq.
+ * reclaim is asked for, which drops what only it reached. No pack listed since the last scan vouches
+ * for a read by id any more (ReclaimOps.noteExpired), but what that scan found reachable through the tip may still be read by its SHA until the next scan, and
  */
 async function removeKept(
   access: Repo.ContextAccess,
@@ -350,16 +375,18 @@ async function removeKept(
   });
 }
 
-/** Remove every tip kept so far, as removeKept, a page at a time from the queue. → how many. */
+/** Remove every tip kept so far, as removeKept. → how many. */
 async function removeAllKept(
   access: Repo.ContextAccess,
   now: number,
 ): Promise<number> {
   const by = actorOf(await can(access, "members:admin"));
   const { sql, storage } = access.context;
-  return storage.transactionSync(() =>
-    RefsSql.askExpireKept(sql, now, by, now),
-  );
+  return storage.transactionSync(() => {
+    const tips = RefsSql.askExpireKept(sql, now, by, now);
+    if (tips > 0) ReclaimOps.noteExpired(sql, now);
+    return tips;
+  });
 }
 
 /**
@@ -464,6 +491,7 @@ async function restoreKept(
           new: kept.oid,
           peeled: kept.peeled,
           forced: true,
+          skipped: answer.skipped,
         },
       ],
       write,

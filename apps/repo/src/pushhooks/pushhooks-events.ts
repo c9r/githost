@@ -1,4 +1,4 @@
-// register.ts's hooks on what happens in the repository (docs/using/hooks.md, "React to what happens";
+// register.ts's hooks on what happens in the repository (docs/using/mods.md, "React to what happens";
 // program projects/hooks notebooks/mods.md): each of the events a webhook could be sent sets off
 // the registration's hooks that react to it, off the write that made it, from this Domain's actor
 // queue. A hook sees the body the webhook would have (webhooks-body.ts), so whatever githost can tell
@@ -413,7 +413,8 @@ async function receiveEvent(
             {
               run,
               hook: r.hook,
-              agent: reg.hooks.find((h) => h.name === r.hook)?.start,
+              start: reg.hooks.find((h) => h.name === r.hook)?.start,
+              agent: x.agent,
               goal: x.goal,
               message: x.message,
             },
@@ -425,8 +426,9 @@ async function receiveEvent(
                 subject: { type: "ref", id: of.ref },
                 by: { accountId: e.by.accountId, login: sender },
               },
-              // A push, or an issue file's event: it came in a commit, whose author line names anyone.
-              brought: moved !== null || "file" in e.ev.payload,
+              // A push, or an issue file's change someone pushed: it came in a commit, whose author
+              // line names anyone. One githost committed for an API or MCP act is theirs alone.
+              brought: moved !== null || e.ev.payload["pushed"] === true,
             },
             landing,
             now,

@@ -36,6 +36,10 @@ interface Who {
   name: string;
   token: string;
 }
+/** The first administrator, and the session they signed in to (SEED_ADMIN_SESSION's, with SEED_ADMIN_TOKEN). */
+interface FirstAdmin extends Who {
+  session: string | null;
+}
 /** `v`, or a loud failure naming what the host didn't give us. */
 function must<T>(v: T | undefined, what: string): T {
   if (v === undefined) throw new Error(`${what}: missing`);
@@ -164,7 +168,7 @@ const ago = (m: number) => new Date(T0 - (m + SHIFT) * 60_000).toISOString();
  * the setup's ADMIN_CLAIM code. Or, given SEED_ADMIN_TOKEN and SEED_ADMIN_SESSION (the value of their
  * githost_session cookie), an administrator already claimed (login SEED_ADMIN, "ines" by default).
  */
-async function firstAdmin(): Promise<Who> {
+async function firstAdmin(): Promise<FirstAdmin> {
   const name = process.env.SEED_ADMIN ?? "ines";
   const given = process.env.SEED_ADMIN_TOKEN ?? "";
   if (given !== "") {
@@ -172,7 +176,7 @@ async function firstAdmin(): Promise<Who> {
       process.env.SEED_ADMIN_SESSION,
       "SEED_ADMIN_SESSION (with SEED_ADMIN_TOKEN)",
     );
-    return { name, token: given };
+    return { name, token: given, session: adminSession };
   }
   const code = must(
     process.env.ADMIN_CLAIM,
@@ -180,7 +184,7 @@ async function firstAdmin(): Promise<Who> {
   );
   const claimed = await claimFirstAdminSession(BASE, code, name);
   adminSession = claimed.session;
-  return { name, token: claimed.token };
+  return { name, token: claimed.token, session: claimed.session };
 }
 /**
  * A person, made by the administrator, and a full token to act as them. Only the account itself
@@ -1463,6 +1467,24 @@ function orbit(
   commit(O, who, msg, files, ago(m + 3));
   git(O, "push", "-q", "origin", `HEAD:refs/heads/${branch}`);
 }
+/** An agent says what it's on (docs/api/statuses.md), for orbit's issue file at `path` when there's one. */
+async function says(
+  who: Who,
+  text: string,
+  path: string | undefined,
+  assuming: readonly string[] = [],
+): Promise<void> {
+  await api(
+    "POST",
+    "/api/v3/user/statuses",
+    {
+      text,
+      ...(path === undefined ? {} : { issue: `${ORG}/orbit:${path}` }),
+      assuming,
+    },
+    who.token,
+  );
+}
 const GA = "/issues/reverse-ga.md";
 /** The calendar date `d` days from the seed's now (YYYY-MM-DD, UTC), for `due:`. */
 const day = (d: number) =>
@@ -1745,6 +1767,16 @@ commit(
   ago(2 * D + 7 * H),
 );
 git(A, "push", "-q", "origin", "HEAD:refs/heads/feat/radius");
+// What builder-7 says it's on before it opens the pull request, so the merge box shows what it rests on.
+await says(
+  builder,
+  "Finding the nearest named place within a radius, and its distance in meters.",
+  `${geo}/issues/radius-search.md`,
+  [
+    "2 km is far enough: every city I tried answers within it. I haven't tried anywhere rural.",
+    "Nobody calls nearest() without a radius yet, so giving it a default changes nothing for anyone. I searched atlas and orbit for callers and found two, and both pass one. I haven't searched the apps that use atlas from outside, and the access log doesn't record whether a radius was sent.",
+  ],
+);
 const radiusPr = await api(
   "POST",
   AT + "/pulls",
@@ -2004,6 +2036,55 @@ orbit(
   },
   30,
 );
+// 13. What each agent is on now. auditor leaves none, planner names no card, and the migration planner's
+// issue has been closed.
+await api(
+  "PUT",
+  `${OT}/collaborators/${encodeURIComponent(migrator.name)}`,
+  { permission: "pull" },
+  human.token,
+);
+await says(
+  migrator,
+  "Checking that nothing still reads the old gazetteer's table.",
+  `${geo}/issues/old-gazetteer.md`,
+);
+await says(
+  scout,
+  "Warming the busiest 500 tiles at 07:00 in each region. The first region is done.",
+  `${geo}/issues/warm-tiles.md`,
+  [
+    "December's busiest tiles are the same as November's. I only had November's logs to look at.",
+    "07:00 is before the morning rush everywhere we serve. I took that from the London logs alone.",
+  ],
+);
+// Its next status leaves the guess out, as agents often do when a piece is done. Nobody checked it.
+await says(
+  builder,
+  "Finding which fonts drop the accents from street labels at zoom 16.",
+  `${geo}/issues/diacritics.md`,
+  [
+    "The fonts we ship all have the accented letters. I opened two of the five.",
+  ],
+);
+await says(
+  builder,
+  "Keeping the accents on street labels at zoom 16, while radius search is in review.",
+  `${geo}/issues/diacritics.md`,
+);
+await says(
+  planner,
+  "Writing down what has to be true before we launch, so the go-ahead is one page.",
+  undefined,
+  [
+    "The 20th doesn't move. It's the date in the plan, and I haven't asked ines again.",
+  ],
+);
+await says(
+  ledgerBot,
+  "Running November's usage through the new invoice line to see whether it adds up.",
+  `${bill}/issues/invoice-per-thousand.md`,
+);
 // (seed-demo.ts waits here for orbit's record summary and warms the Overview as ines, through the
 // gateway's /api/repos/orbit/record and /api/session; web's own reads take their place at the switch.)
 writeFileSync(
@@ -2012,6 +2093,7 @@ writeFileSync(
     {
       human: human.name,
       token: human.token,
+      session: human.session,
       reviews: byTopic,
       issues: {
         diacritics: i1.number,

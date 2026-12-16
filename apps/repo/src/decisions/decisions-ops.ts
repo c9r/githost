@@ -556,19 +556,23 @@ function decided(
     IssuesOps.atLeast(acting, "write") &&
     base !== undefined &&
     PullsOps.mayJudge(acting, base);
+  // An approval stands as one wherever its reviewer could give one directly: an agent acting for the
+  // author's is kept as an approval and the gate doesn't count it (merge-gate's actingFor). Without
+  // write it's a comment, with why.
   const event: Pulls.ReviewVerdict =
     d.state === "approved"
-      ? res.counts
+      ? res.counts || write
         ? "APPROVE"
         : "COMMENT"
       : write
         ? "REQUEST_CHANGES"
         : "COMMENT";
+  const body = d.note ?? (event === "COMMENT" ? res.reason : undefined) ?? "";
   PullsOps.submitReview(
     access,
     acting,
     d.subject,
-    { event, body: d.note ?? res.reason ?? "", mentions: named.mentions },
+    { event, body, mentions: named.mentions },
     now,
     d.chain.map((h) => h.from),
     named.teamMentions,

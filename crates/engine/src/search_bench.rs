@@ -58,7 +58,7 @@ fn line(rng: &mut Rng, vocab: &[String]) -> String {
 
 fn random_buf(rng: &mut Rng, size: usize) -> Vec<u8> {
     let mut b = vec![0u8; size];
-    for c in b.chunks_exact_mut(4) {
+    for c in b.as_chunks_mut::<4>().0 {
         c.copy_from_slice(&rng.next().to_le_bytes());
     }
     for o in (0..size).step_by(65536) {

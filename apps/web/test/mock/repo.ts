@@ -911,9 +911,23 @@ function legacyRepo(request: Request): Response {
 }
 
 /** A streamed action's bytes: the blob, its oid and size in the headers. */
+/** Decision files whose text a page's form rewrites: pricing.md, answered from a connected chat. */
+const DECISION_FILES = new Map([
+  [
+    "decisions/pricing.md",
+    {
+      oid: oid(0xb2),
+      text: "---\noptions: [Ship, Wait]\ndecided: Wait\n---\n\n# Charge for seats?\n",
+      // What taking the answer back writes: open again, and a line saying what was taken back.
+      back: "---\noptions: [Ship, Wait]\n---\n\n# Charge for seats?\n\n## Feedback\n\nTook back the answer “Wait”, which a connected app had recorded.\n",
+    },
+  ],
+]);
+
 function blob(p: Record<string, unknown>): Response {
   // The board's cards, as files with front matter a move rewrites.
-  const card = BOARD_CARDS.get(String(p.path));
+  const card =
+    BOARD_CARDS.get(String(p.path)) ?? DECISION_FILES.get(String(p.path));
   if (p.path !== "README.md" && p.path !== "src/parse.ts" && card === undefined)
     return failed(404, "file not found");
   const bytes = new TextEncoder().encode(card?.text ?? README);
@@ -1743,6 +1757,7 @@ const ciRun = (runId: number, over: Record<string, unknown>) => ({
   workflowId: 1,
   workflowPath: ciWorkflow.path,
   workflowName: "CI",
+  workflowState: "active",
   runNumber: runId - 7,
   attempt: 1,
   title: "Parse quoted fields",
@@ -1790,6 +1805,15 @@ const ciRuns = [
     startedAt: now - 8 * H,
   }),
 ];
+// A finished run from 31 days ago: past re-running. Not in the runs list.
+const ciOldRuns = [
+  ciRun(14, {
+    conclusion: "failure",
+    createdAt: now - 31 * 24 * H,
+    updatedAt: now - 31 * 24 * H,
+    startedAt: now - 31 * 24 * H,
+  }),
+];
 const ciCheck = (
   checkId: number,
   over: Record<string, unknown>,
@@ -1827,6 +1851,7 @@ const ciCheck = (
   workflowName: "CI",
   runEvent: "push",
   summaryBytes: null,
+  waitsFor: null,
   createdAt: now - 4 * H,
   updatedAt: now - 4 * H,
   ...over,
@@ -2029,7 +2054,7 @@ function ciAnswer(url: URL): Response | undefined {
   }
   const run = /^\/ci\/runs\/(\d+)(\/jobs)?$/.exec(p);
   if (run !== null) {
-    const r = ciRuns.find((x) => x.runId === Number(run[1]));
+    const r = [...ciRuns, ...ciOldRuns].find((x) => x.runId === Number(run[1]));
     if (r === undefined)
       return json({ type: "not-found", message: "Not Found" }, 404);
     return run[2] === undefined
@@ -2907,8 +2932,22 @@ export class RepoDomain {
           e === null ||
           !("path" in e) ||
           !("base" in e) ||
-          BOARD_CARDS.get(String(e.path))?.oid !== e.base,
+          (
+            BOARD_CARDS.get(String(e.path)) ??
+            DECISION_FILES.get(String(e.path))
+          )?.oid !== e.base,
       );
+      // A decision file is written only as the page should write it: a test reads a refusal.
+      const wrong = edits.some((e: unknown) => {
+        if (typeof e !== "object" || e === null || !("path" in e)) return false;
+        const d = DECISION_FILES.get(String(e.path));
+        return d !== undefined && (!("content" in e) || e.content !== d.back);
+      });
+      if (!stale && wrong)
+        return json(
+          { type: "validation", message: "not the file the test expects" },
+          422,
+        );
       return stale
         ? json(
             { type: "conflict", message: "a file changed since it was read" },
@@ -2945,10 +2984,12 @@ export class RepoDomain {
             409,
           );
     }
-    // The record: an issue file, open in "doing", with a comment, a parent and two children.
+    // The record: an issue file, open in "doing", with a comment, a parent and two children; and one
+    // at the root of issues/, whose address is one segment (/issues/roadmap.md), like it.
+    const roadmap = url.searchParams.get("path") === "issues/roadmap.md";
     if (
       url.pathname === "/record/file" &&
-      url.searchParams.get("path") === "issues/csv/quoting.md"
+      (url.searchParams.get("path") === "issues/csv/quoting.md" || roadmap)
     ) {
       const by = (who: number, name: string, at: number) => ({
         sha: oid(0xd2),
@@ -2992,9 +3033,9 @@ export class RepoDomain {
       });
       return json({
         file: file(
-          "issues/csv/quoting.md",
+          roadmap ? "issues/roadmap.md" : "issues/csv/quoting.md",
           "issue",
-          "Quote-aware fields",
+          roadmap ? "Plan the 0.3 roadmap" : "Quote-aware fields",
           "Commas inside quotes stay in their field.\n\n- [ ] Doubled quotes\n",
           by(ADA, "Ada", now - 4 * H),
           oid(0xc1),
@@ -3859,6 +3900,88 @@ export class RepoDomain {
         ? json({ removed: 1 }, 202)
         : json({ type: "not-found", message: "not kept" }, 404);
     }
+    // Its removals of a commit (removal-client): asking for oid(0xa1) starts removal 3, which is
+    // ready (old-idea's kept tip and pull #1 let go, a copy of one file elsewhere); 4 has main in
+    // the way; 5 is gone. Any other commit is refused as another under way.
+    if (url.pathname.startsWith("/refs/kept/removals")) {
+      const rest = url.pathname.slice("/refs/kept/removals".length);
+      const look = (holding: string[]) => ({
+        commit: oid(0xa1),
+        kind: "commit",
+        stored: true,
+        roots: 12,
+        holding,
+        holding_total: holding.length,
+        broken: [],
+        broken_total: 0,
+        files_total: 2,
+        files_checked: 2,
+        files_unread: 0,
+        copies_total: 1,
+        copies_unread: 0,
+        copies: [{ id: oid(0xc1), path: "config/prod.env", root: oid(0xc2) }],
+      });
+      if (request.method === "POST" && rest === "") {
+        const { commit } = (await request.json()) as { commit: string };
+        return commit === oid(0xa1)
+          ? json({ id: 3, state: "looking" }, 202)
+          : json(
+              {
+                type: "conflict",
+                message: "another removal is under way in this repository",
+              },
+              409,
+            );
+      }
+      if (request.method === "POST" && rest === "/3/confirm")
+        return json(
+          {
+            id: 3,
+            state: "confirmed",
+            commit: oid(0xa1),
+            confirmedBy: { accountId: 101, ownerId: null },
+            rounds: 0,
+            letGo: 0,
+          },
+          202,
+        );
+      if (request.method === "GET" && rest === "/3")
+        return json({
+          id: 3,
+          state: "ready",
+          commit: oid(0xa1),
+          look: look([]),
+          count: look([oid(0xa1), oid(0x9f)]),
+          letsGo: [
+            {
+              kind: "kept",
+              seq: 40,
+              ref: "refs/heads/old-idea",
+              oid: oid(0xa1),
+              at: Date.now() - 48 * 3_600_000,
+            },
+            { kind: "pull", number: 1, oid: oid(0x9f) },
+          ],
+        });
+      if (request.method === "GET" && rest === "/4")
+        return json({
+          id: 4,
+          state: "shown",
+          commit: oid(0xa1),
+          look: look([oid(0xaa)]),
+          inTheWay: [{ kind: "ref", ref: "refs/heads/main", oid: oid(0xaa) }],
+        });
+      if (request.method === "GET" && rest === "/5")
+        return json({
+          id: 5,
+          state: "gone",
+          commit: oid(0xa1),
+          letGo: 2,
+          commentsCleared: 1,
+          commentsUnchecked: 0,
+        });
+      return json({ type: "not-found", message: "no such removal" }, 404);
+    }
     // Its kept tips (refs-client listKept, listDeleted): ada deleted old-idea two days ago, and
     // its tip is kept; with `ref`, that ref's kept tips. Newest first, one page.
     if (request.method === "GET" && url.pathname === "/refs/kept") {
@@ -4254,14 +4377,24 @@ const TENANTS: Record<
     if (method === "GET" && url.pathname === "/reach/teams/1/members")
       return json({ accountIds: [101, 102], next: null });
     // An owner's changes, as the Tenant answers them; nothing is kept. A PUT on someone who
-    // isn't a member (anyone but ada, grace and scout) invites them.
+    // isn't a member (anyone but ada, grace and scout) invites them; an agent joins at once.
     const put = /^\/reach\/members\/(\d+)$/.exec(url.pathname)?.[1];
     if (method === "PUT" && put !== undefined) {
       const known = members.find((m) => m.accountId === Number(put));
+      const agent = Number(put) >= 2 ** 40;
+      if (agent && Reflect.get(Object(body), "role") === "owner")
+        return json(
+          {
+            type: "not-a-user",
+            message:
+              "Only a person can own an organization: add the agent as a member",
+          },
+          422,
+        );
       return json({
         accountId: Number(put),
         role: "member",
-        state: known?.state === "active" ? "active" : "pending",
+        state: agent || known?.state === "active" ? "active" : "pending",
       });
     }
     if (method === "POST" && url.pathname === "/reach/teams")
@@ -4379,6 +4512,19 @@ const TENANTS: Record<
       return json({
         repos: [{ repoId: 10, tenantId: 101, role: "admin", effective: true }],
         next: null,
+      });
+    // What stopping builder-1 put down, at its home: a pull request in atlas, one in a repository
+    // nobody here can name, and a CI run (only asked while it's stopped).
+    if (method === "GET" && url.pathname === `/stops/${String(BUILDER)}`)
+      return json({
+        done: false,
+        merging: 2,
+        pulls: [
+          { repoId: 7, number: 3, title: "Fold diacritics in lookups" },
+          { repoId: 99_999, number: 8, title: "A title nobody here reads" },
+        ],
+        running: 1,
+        runs: [{ repoId: 7, runId: 23, name: "ship" }],
       });
     if (method === "GET" && url.pathname === "/views/repos")
       return url.searchParams.get("accountId") !== String(BUILDER)

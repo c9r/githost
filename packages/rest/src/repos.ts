@@ -174,6 +174,13 @@ async function createUnder(
 ): Promise<RepoFound> {
   const name = text(b, "name");
   if (name === undefined || name === "") throw invalid("name is required");
+  // Never dropped: whoever asked would think those people had access.
+  for (const k of ["admins", "writers", "readers", "collaborators"])
+    if (b[k] !== undefined)
+      throw invalid(
+        k +
+          " isn't taken here: once it's made, add each with PUT /repos/{owner}/{repo}/collaborators/{username}",
+      );
   // A field asking for nothing (auto_init: false, as clients send their defaults) is no ask.
   const unknown = Object.keys(b).filter(
     (k) =>

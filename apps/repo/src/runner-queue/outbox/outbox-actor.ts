@@ -69,6 +69,7 @@ async function receiveSend(context: Ctx.Context): Promise<void> {
     kept:
       m.kept?.map((k) => ({
         repo: k.repo,
+        repository: k.repository ?? null,
         ref: k.ref ?? null,
         sha: k.sha ?? null,
         result: k.result ?? null,

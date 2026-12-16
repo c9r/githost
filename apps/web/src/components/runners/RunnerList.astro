@@ -93,11 +93,11 @@ const now = Date.now();
                   <span class="set-icon" aria-hidden="true"><Icon name="device-desktop" /></span>
                   <div class="set-row-main">
                     <p class="set-row-h"><a href={`${here}/${encodeURIComponent(r.id)}`} class="rl-name">{r.name}</a> <Label size="sm">{r.kind}</Label></p>
-                    <p class="set-row-d rl-meta">
-                      <StateLabel kind="runner" state={on ? "online" : "offline"} size="sm" />
-                      <span>{last !== null ? <>last heard from <Time at={last} /></> : "hasn't been heard from"}</span>
-                      <span>up to {r.capacity} {r.capacity === 1 ? "session" : "sessions"} at once</span>
-                    </p>
+                    <dl class="set-facts">
+                      <div><dt>Status</dt><dd><StateLabel kind="runner" state={on ? "online" : "offline"} size="sm" /></dd></div>
+                      <div><dt>Last heard from</dt><dd>{last !== null ? <Time at={last} /> : "Never"}</dd></div>
+                      <div><dt>Capacity</dt><dd>{r.capacity} {r.capacity === 1 ? "session" : "sessions"} at once</dd></div>
+                    </dl>
                   </div>
                 </div>
               </div>
@@ -115,9 +115,6 @@ const now = Date.now();
   .rl-cmd { margin: 0; padding: var(--space-2) var(--space-3); background: var(--bg-inset); border-radius: var(--radius-control); font-size: var(--text-meta); overflow-x: auto; white-space: pre; }
   .rl-name { font-weight: var(--fw-medium); }
   /* Each "·" belongs to the item after it and is clipped where that item starts a line (ui.md, "Separators"). */
-  .rl-meta { --sep-gap: calc(var(--space-2) * 2 + 0.35em); display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--sep-gap); clip-path: inset(-3px); }
-  .rl-meta > * { position: relative; }
-  .rl-meta > span:not(.state)::before { content: "·"; position: absolute; right: 100%; width: var(--sep-gap); text-align: center; color: var(--fg-subtle); }
   @media (max-width: 33.99rem) {
     .rl-two { grid-template-columns: minmax(0, 1fr); }
   }

@@ -4,6 +4,11 @@
 /** The permissions a token can carry, in the order the form shows them. */
 export const TOKEN_PERMISSIONS = [
   { key: "contents", label: "Contents", hint: "clone, fetch, push" },
+  {
+    key: "workflows",
+    label: "Workflows",
+    hint: "change workflows and hooks (write)",
+  },
   { key: "pull_requests", label: "Pull requests", hint: "open, review, merge" },
   { key: "issues", label: "Issues", hint: "open, comment, triage" },
   { key: "checks", label: "Checks", hint: "report check runs" },

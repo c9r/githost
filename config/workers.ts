@@ -62,7 +62,15 @@ export interface WorkerSpec {
    * the default entrypoint stays uncached. Each is exported by name from the Worker's entry.
    */
   readonly cached?: readonly string[] | undefined;
+  /**
+   * It binds its version's metadata as VERSION (id and tag, the commit a deploy uploaded from), and
+   * answers it: the deploy's last check asks which code its busiest objects run (serving.ts).
+   */
+  readonly version?: boolean | undefined;
 }
+
+/** The binding a Worker with `version` reads its version's metadata from. */
+export const VERSION_BINDING = "VERSION";
 
 /** repo's Domains, as the Workers that call them directly bind them. */
 const REPO_DOMAINS = [
@@ -93,6 +101,8 @@ export const WORKERS: readonly WorkerSpec[] = [
     www: true,
     // Strangers' pages of public repositories (apps/web/src/lib/stranger-pages.ts).
     cached: ["Pages"],
+    // `/healthz/version`: its own tag, and a Tenant's and a Repo's.
+    version: true,
     binds: [
       edge("auth", ["AccountDomain"]),
       edge("repo", REPO_DOMAINS),
@@ -114,13 +124,16 @@ export const WORKERS: readonly WorkerSpec[] = [
       edge("auth", ["AccountDomain"]),
       edge("repo", [...REPO_DOMAINS, "KeysDomain"]),
     ],
+    // /api/instance answers `version`: the commit the instance was deployed from.
+    version: true,
   },
   {
     role: "mcp",
     dir: "apps/mcp",
     defines: ["SessionDomain"],
-    // Its one address is <host>/mcp, on the instance's own host, which the docs give and people type,
-    // with the protected resource's metadata beside it. mcp.<host> sends both there (service.ts).
+    // <host>/mcp, on the instance's own host, which the docs give and people type, with the protected
+    // resource's metadata beside it; and mcp.<host>, its own route, where enrolled agents connect.
+    // Both answer, with no redirect between them: a client drops Authorization crossing hosts.
     apex: ["/mcp", "/.well-known/oauth-protected-resource/mcp"],
     binds: [edge("auth", ["AccountDomain"]), edge("repo", REPO_DOMAINS)],
   },
@@ -147,9 +160,11 @@ export const WORKERS: readonly WorkerSpec[] = [
     defines: [...REPO_DOMAINS, "NetworkDomain", "KeysDomain"],
     // The visibility beacon (src/repo/beacon.ts).
     cached: ["Beacon"],
+    // Its Tenants and Repos answer `GET /version`.
+    version: true,
     binds: [
       edge("hooks"),
-      edge("engine", ["EngineDomain", "RunnerDomain", "ContainerDomain"]),
+      edge("engine", ["EngineDomain", "JobDomain", "ContainerDomain"]),
     ],
   },
   {
@@ -163,7 +178,9 @@ export const WORKERS: readonly WorkerSpec[] = [
   {
     role: "engine",
     dir: "apps/engine",
-    defines: ["EngineDomain", "RunnerDomain", "ContainerDomain"],
+    // RunnerDomain is retired: defined for one release more, while a repo from before jobs-apart
+    // still binds it, and then declared deleted (runner-domain.ts).
+    defines: ["EngineDomain", "JobDomain", "ContainerDomain", "RunnerDomain"],
     binds: [],
   },
 ];

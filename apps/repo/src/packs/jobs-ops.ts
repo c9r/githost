@@ -34,7 +34,9 @@ import * as RepoSql from "../repo/repo-sql.ts";
 import * as PacksSql from "./packs-sql.ts";
 import * as OrphansOps from "./orphans-ops.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
+import * as RemovalOps from "./removal-ops.ts";
 import * as SearchOps from "../search/search-ops.ts";
+import * as MirrorOps from "../mirror/mirror-ops.ts";
 import {
   MAX_STREAM_PACKS,
   REPACK_MAX_BYTES,
@@ -62,6 +64,32 @@ function ownPacks(
 }
 
 /**
+ * The packs a repack may merge: its own, and none hidden (clone-carries.md, step 2), which holds
+ * what no clone may be given and must never be merged into a pack one is.
+ */
+const mergeable = (
+  sql: SqlStorage,
+  packs?: readonly PacksSql.Val[],
+): PacksSql.Val[] => ownPacks(sql, packs).filter((p) => !p.hidden);
+
+/**
+ * The packs a rewrite under way depends on staying listed: its pick and every pack before it in
+ * `packs` (oldest first). None without one.
+ */
+function heldByRewrite(
+  sql: SqlStorage,
+  packs: readonly PacksSql.Val[],
+): Set<string> {
+  const collect = PacksSql.selectCollect(sql);
+  if (collect === undefined) return new Set();
+  const at = packs.findIndex((p) => p.key === collect.pick);
+  return new Set([
+    ...(collect.older ?? []),
+    ...packs.slice(0, at + 1).map((p) => p.key),
+  ]);
+}
+
+/**
  * After a pack is listed, in the same transaction: mark a repack due when one is, and enqueue
  * packs/repack only when the mark goes from unset to set.
  */
@@ -81,10 +109,10 @@ function noteInsert(sql: SqlStorage, now: number): void {
 /**
  * Mark a repack due when one is, and enqueue packs/repack only when the mark goes from unset to
  * set: after an insert, and after a reclaim or index job ends, since packs/repack clears the mark
- * and returns while such a job runs or a rewrite is under way.
+ * and returns while such a job runs.
  */
 function noteRepack(sql: SqlStorage, now: number): void {
-  if (repackPlan(ownPacks(sql), MAX_STREAM_PACKS, REPACK_MAX_BYTES) === null)
+  if (repackPlan(mergeable(sql), MAX_STREAM_PACKS, REPACK_MAX_BYTES) === null)
     return;
   if (PacksSql.markWork(sql, "repack", now))
     QueueSql.enqueue<RepackMessage>(
@@ -99,25 +127,29 @@ function noteRepack(sql: SqlStorage, now: number): void {
  * the next insert, or the end of the job that stopped it, free to set it again. A start that fails
  * ends its job and throws: the message's retry plans again.
  *
- * Not while a rewrite is under way (its collect record, kept from its first start until its swap or
- * its drop, across every start again): a merge of its pack, or of one older, makes what it stored
- * stale (staleOf), and a repository that repacks between its starts would never finish one. The
- * gateway's repack holds off for the same span (reclaim_job).
+ * Beside a rewrite under way (its collect record, kept from its first start until its swap or its
+ * drop, across every start again), its pick and the packs older than it stay out of the merge: a
+ * merge of any of them makes what it stored stale (staleOf), and a repository that merged them
+ * between its starts would never finish one. The newer packs merge as ever (heldByRewrite).
  */
 async function repack(context: Repo.Context): Promise<void> {
   const { sql } = context;
   const now = Date.now();
   const started = context.storage.transactionSync(() => {
     PacksSql.clearWork(sql, "repack");
-    if (
-      context.entity.state !== "live" ||
-      PacksSql.selectJobRunning(sql) ||
-      PacksSql.selectCollect(sql) !== undefined
-    )
+    if (context.entity.state !== "live" || PacksSql.selectJobRunning(sql))
       return undefined;
     const packs = PacksSql.select(sql);
-    const own = ownPacks(sql, packs);
-    const plan = repackPlan(own, MAX_STREAM_PACKS, REPACK_MAX_BYTES);
+    const own = mergeable(sql, packs);
+    // Held packs count as frozen. Holding every repack for the rewrite instead let a busy
+    // repository's pushes pile up while a rewrite of a large pack kept missing its deadline, and
+    // every clone then went to the engine (githost/program, 2026-12-16: 61 packs).
+    const held = heldByRewrite(sql, own);
+    const plan = repackPlan(
+      own.map((p) => (held.has(p.key) ? { ...p, bytes: Infinity } : p)),
+      MAX_STREAM_PACKS,
+      REPACK_MAX_BYTES,
+    );
     if (plan === null) return undefined;
     const merge = plan.flatMap((i) => {
       const p = own[i];
@@ -145,7 +177,14 @@ async function repack(context: Repo.Context): Promise<void> {
   const { job, packs, merge, key } = started;
   try {
     const accepted = await context.ports.engine.startJob({
-      ...(await grantFor(context, "job", null, packs)),
+      // Without the hidden packs: a merge leaves out what a pack it's given holds, and a clone is
+      // never given a hidden one.
+      ...(await grantFor(
+        context,
+        "job",
+        null,
+        packs.filter((p) => !p.hidden),
+      )),
       // The repository's objects and bytes, which size its engine (engine-size.ts).
       objects: objectsOf(packs),
       bytes: packs.reduce((n, p) => n + p.bytes, 0),
@@ -165,6 +204,7 @@ async function repack(context: Repo.Context): Promise<void> {
       );
       ReclaimOps.afterJob(sql, Date.now());
       SearchOps.afterJob(sql, Date.now());
+      RemovalOps.afterJob(sql, Date.now());
     });
     throw error;
   }
@@ -214,8 +254,11 @@ function swap(context: Repo.Context, message: SwapMessage): void {
     if (job.state === "running") {
       if (now >= job.deadline) {
         refuse(context, job.jobId, "no report by its deadline", now);
+        RemovalOps.swapped(context, job.jobId, now);
         ReclaimOps.afterJob(sql, now);
         SearchOps.afterJob(sql, now);
+        RemovalOps.afterJob(sql, now);
+        MirrorOps.afterJob(sql, now);
         if (job.kind !== "repack") noteRepack(sql, now);
       }
       return;
@@ -226,6 +269,7 @@ function swap(context: Repo.Context, message: SwapMessage): void {
       result = parseResult(JSON.parse(job.result ?? "null"));
     } catch (error) {
       refuse(context, job.jobId, "report: " + messageOf(error), now);
+      RemovalOps.swapped(context, job.jobId, now);
       return;
     }
     if (!result.ok) refuse(context, job.jobId, "engine: " + result.error, now);
@@ -234,11 +278,17 @@ function swap(context: Repo.Context, message: SwapMessage): void {
         for (const x of result.value.extras)
           PacksSql.insertGarbage(sql, x.key, "job refused", now);
       refuse(context, job.jobId, "the repository is being deleted", now);
+    } else if (result.kind === "cover") {
+      // A cover is never one of pack_jobs' (cover-ops.ts keeps its own): what it stored goes.
+      PacksSql.insertGarbage(sql, result.value.key, "not a pack job's", now);
+      refuse(context, job.jobId, "a cover's report for a pack job", now);
     } else if (result.kind === "check" || result.kind === "reaches")
       // Read-only: its answer stays on the row (pack_jobs.result) for whoever asked.
       PacksSql.endJob(sql, job.jobId, "swapped", null);
     else if (result.kind === "index")
       SearchOps.swapIndex(context, job, result.value, now);
+    else if (result.kind === "mirror")
+      MirrorOps.swapMirror(sql, job, result.value, now);
     else if (result.kind === "scan")
       ReclaimOps.swapScan(sql, context.entity.repoId, job, result.value, now);
     else if (result.kind === "rewrite") {
@@ -254,9 +304,13 @@ function swap(context: Repo.Context, message: SwapMessage): void {
         noteInsert(sql, now);
     } else swapRepack(context, job, result.value, now);
     // A reclaim step or an index build that found this job running goes now, and a repack that
-    // did (a repack's own swap marks the next, and its refusal waits for an insert).
+    // did (a repack's own swap marks the next, and its refusal waits for an insert). A removal's
+    // look leaves `looking` first, so another can be asked.
+    RemovalOps.swapped(context, job.jobId, now);
     ReclaimOps.afterJob(sql, now);
     SearchOps.afterJob(sql, now);
+    RemovalOps.afterJob(sql, now);
+    MirrorOps.afterJob(sql, now);
     if (job.kind !== "repack") noteRepack(sql, now);
   });
 }
@@ -345,6 +399,8 @@ function refuse(
   if (job.kind === "index") SearchOps.refused(context.sql, reason, now);
   else if (job.kind === "scan" || job.kind === "rewrite")
     ReclaimOps.refused(context.sql, now);
+  else if (job.kind === "mirror")
+    MirrorOps.refused(context.sql, job, reason, now);
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -367,6 +423,8 @@ function parseResult(v: unknown): JobResult {
   const value = v.value;
   if (!isRecord(value)) return bad("result.value must be an object");
   switch (v.kind) {
+    case "mirror":
+      return { ok: true, kind: "mirror", value: MirrorOps.resultOf(value) };
     case "repack":
     case "rewrite":
       if (
@@ -405,6 +463,25 @@ function parseResult(v: unknown): JobResult {
                         ),
                   )
                 : bad("a rewrite's report lists its extras"),
+              // Absent from an engine before the split (clone-carries.md, step 2).
+              ...(value.kept === undefined
+                ? {}
+                : value.kept === null
+                  ? { kept: null }
+                  : isRecord(value.kept) &&
+                      typeof value.kept.key === "string" &&
+                      count(value.kept.objects) &&
+                      count(value.kept.bytes)
+                    ? {
+                        kept: {
+                          key: value.kept.key,
+                          objects: value.kept.objects,
+                          bytes: value.kept.bytes,
+                        },
+                      }
+                    : bad(
+                        "a rewrite's kept pack names its key, objects and bytes",
+                      )),
             },
           };
     case "scan":
@@ -427,6 +504,7 @@ function parseResult(v: unknown): JobResult {
                   live: p.live,
                   unreachable: p.unreachable,
                   duplicates: p.duplicates,
+                  ...(count(p.hidden) ? { hidden: p.hidden } : {}),
                 }
               : bad(
                   "a scanned pack names its key, bytes, live, unreachable and duplicates",
@@ -434,6 +512,7 @@ function parseResult(v: unknown): JobResult {
           ),
           reachable: count(value.reachable) ? value.reachable : 0,
           missing: count(value.missing) ? value.missing : 0,
+          ...(value.split === true ? { split: true } : {}),
         },
       };
     case "index":
@@ -557,7 +636,7 @@ function parseResult(v: unknown): JobResult {
     }
     default:
       return bad(
-        "result.kind must be repack, scan, rewrite, index, check or reaches",
+        "result.kind must be repack, scan, rewrite, index, check, reaches or removed",
       );
   }
 }

@@ -1,6 +1,10 @@
 // A fork pull's run reading its own commit (forks.md, fork reads). The head's packs are never listed
 // in the base, so whatever reads the commit for the run borrows them for that one read: the
 // dispatch's workflow files (ci-dispatch-ops.ts), and the checkout, planned here for git's fetch.
+//
+// pull_request_target's run is the repository's own, at the default branch's tip: its workflow read
+// borrows a fork's head only to count what the pull changes, and its jobs' fetches borrow nothing,
+// so no checkout of it, githost's or actions/checkout's, can reach a fork's commit.
 import { HttpError } from "@githost/lib/http-error";
 import { codeGrant } from "../code/code-ops.ts";
 import { borrowedFor } from "../forks/forks-ops.ts";
@@ -31,6 +35,8 @@ const lendsNothing = (error: unknown): error is HttpError =>
 async function readWorkflows<T>(
   context: Repo.Context,
   body: Dispatch.Body,
+  /** More of the read's parameters, beside the commit. */
+  more: Readonly<Record<string, unknown>> = {},
 ): Promise<EngineAnswer<T>> {
   let refused: HttpError | undefined;
   let grant: Awaited<ReturnType<typeof codeGrant>>;
@@ -42,7 +48,12 @@ async function readWorkflows<T>(
     grant = await codeGrant(context, null);
   }
   const answer = await context.ports.engine.code<T>(grant, "workflows", {
+    ...more,
     commit: body.sha,
+    // pull_request_target: the default branch's files, the pull's change (paths filters).
+    ...(body.event === "pull_request_target" && body.pr?.headSha !== undefined
+      ? { changed_of: body.pr.headSha }
+      : {}),
   });
   if (refused !== undefined && !answer.ok && answer.status === 404)
     throw refused;
@@ -66,12 +77,10 @@ async function holds(
   );
 }
 
-/** The dispatch a CI fetch acts for: its runner's own claims, or a job's token's run's attempt. */
+/** The dispatch a CI fetch acts for: a job's token's run's attempt's. */
 function dispatchOf(access: Repo.ContextAccess): Dispatch.Val | undefined {
   const { sql } = access.context;
   const c = decidingClaims(access.claims);
-  if (c?.kind === "dispatch")
-    return CiDispatchSql.select(sql, { dispatchId: c.dispatch });
   if (c?.kind === "job")
     return CiDispatchSql.selectRegistering(sql, c.run, c.attempt);
   return undefined;
@@ -91,7 +100,8 @@ async function borrowedByRun(
   wants: readonly Repo.Oid[],
 ): Promise<readonly string[]> {
   const body = dispatchOf(access)?.body;
-  if (body === undefined) return [];
+  // A pull_request_target job runs with the base's secrets: a fork's commit is never lent to it.
+  if (body === undefined || body.event === "pull_request_target") return [];
   const pull = headPull(body);
   if (pull === null || !wants.includes(body.sha)) return [];
   const { context } = access;

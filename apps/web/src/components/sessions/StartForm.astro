@@ -8,7 +8,7 @@
  * agent with no budget runs unlimited, and the button names it. After a refusal, everything typed but
  * the key comes back. The POST is lib/account/start.ts startPost.
  *
- * @example <StartForm agent="ines/builder-7" action="/agents/ines/builder-7?tab=sessions" … />
+ * @example <StartForm short="builder-7" action="/agents/ines/builder-7?tab=sessions" … />
  */
 import Button from "../Button.astro";
 import KeyPaste from "../keys/KeyPaste.astro";
@@ -16,8 +16,6 @@ import { online, type Runner } from "../../lib/sessions";
 import { amountWords, centsUp, dollars, ON_GITHOST, type ClaudeKeyState, type StartRefusal, type StartValues } from "../../lib/account/start";
 
 interface Props {
-  /** The agent's full name, owner/name. */
-  agent: string;
   /** Its short name, for sentences. */
   short: string;
   /** Whose it is: "your" for the viewer's own, else the owner's login. */
@@ -37,7 +35,7 @@ interface Props {
   action: string;
   cancel: string;
 }
-const { agent, short, owner, runners, claude, mayGiveKey, left, remembered, values, refused, action, cancel } = Astro.props;
+const { short, owner, runners, claude, mayGiveKey, left, remembered, values, refused, action, cancel } = Astro.props;
 const now = Date.now();
 const computers = runners
   .filter((r) => r.kind !== "container")

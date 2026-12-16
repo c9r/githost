@@ -24,6 +24,7 @@ import type { OpenedClaims } from "@githost/lib/claims";
 import { requireService } from "@githost/lib/claims";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
+import * as RemovalOps from "../packs/removal-ops.ts";
 import { allows, can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { MAX_PAGE } from "../repo/repo.ts";
@@ -34,6 +35,7 @@ import {
   LOG_LIMIT_DEFAULT,
   LOG_LIMIT_MAX,
 } from "./refs.ts";
+import * as ReclaimOps from "../packs/reclaim-ops.ts";
 import * as RefsOps from "./refs-ops.ts";
 import * as RefsSql from "./refs-sql.ts";
 
@@ -261,7 +263,11 @@ function keptPage(url: URL): {
   return { before: intParam(url, "before", null), limit };
 }
 
-/** `/refs/kept`, `/refs/kept/expire`, `/refs/kept/removed`, `/refs/kept/:seq`, `/refs/kept/:seq/restore`. */
+/**
+ * `/refs/kept`, `/refs/kept/expire`, `/refs/kept/removed`, `/refs/kept/removals` (removing a
+ * commit for good, by an administrator: packs/removal-ops.ts), `/refs/kept/:seq`,
+ * `/refs/kept/:seq/restore`.
+ */
 async function routeKept(
   access: Repo.ContextAccess,
   routing: Routing<Env>,
@@ -288,14 +294,45 @@ async function routeKept(
       }
     const before = parseKeptExpire(body, now);
     const { context } = access;
-    const kept = context.storage.transactionSync(() =>
-      RefsSql.askExpireKept(context.sql, before, null, now),
-    );
+    const kept = context.storage.transactionSync(() => {
+      const tips = RefsSql.askExpireKept(context.sql, before, null, now);
+      if (tips > 0) ReclaimOps.noteExpired(context.sql, now);
+      return tips;
+    });
     const answer: Refs.KeptExpired = {
       before: new Date(before).toISOString(),
       kept,
     };
     return Response.json(answer, { status: 202 });
+  }
+  if (segment === "removals") {
+    const [id, tail] = nextPathSegment(rest);
+    const { method } = routing.request;
+    if (id === undefined) {
+      if (method !== "POST") return notAllowed();
+      const body: unknown = await routing.request.json().catch(() => {
+        throw new HttpError({
+          status: 400,
+          type: "contract",
+          message: "Body must be JSON",
+        });
+      });
+      return Response.json(await RemovalOps.askAt(access, body, Date.now()), {
+        status: 202,
+      });
+    }
+    if (isPathEnd(tail)) {
+      if (method !== "GET") return notAllowed();
+      return Response.json(await RemovalOps.stateAt(access, id));
+    }
+    const [action, end] = nextPathSegment(tail);
+    if (action === "confirm" && isPathEnd(end)) {
+      if (method !== "POST") return notAllowed();
+      return Response.json(await RemovalOps.confirmAt(access, id, Date.now()), {
+        status: 202,
+      });
+    }
+    return notFound();
   }
   if (segment === "removed" && isPathEnd(rest)) {
     if (routing.request.method !== "GET") return notAllowed();

@@ -13,10 +13,10 @@ its token. `tests/gh` (in `pnpm gate:quick`) runs it against `pnpm serve:system`
 downloads, checks its SHA-256, and prints the binary's path. It is cached in `$GITHOST_GH_CACHE`,
 else `$XDG_CACHE_HOME/githost-gh`, else `~/.cache/githost-gh`, and never committed.
 
-| asset | sha256 |
-|---|---|
-| `gh_2.107.0_macOS_arm64.zip` | `91e143fc21df77ec3130b7e68711f71075dd6aae330296f25fc8819a2f574fbe` |
-| `gh_2.107.0_macOS_amd64.zip` | `fdaeb8bc75e2af94ef5beb57723c9d7521e546070479dffa370f98de95f006be` |
+| asset                           | sha256                                                             |
+| ------------------------------- | ------------------------------------------------------------------ |
+| `gh_2.107.0_macOS_arm64.zip`    | `91e143fc21df77ec3130b7e68711f71075dd6aae330296f25fc8819a2f574fbe` |
+| `gh_2.107.0_macOS_amd64.zip`    | `fdaeb8bc75e2af94ef5beb57723c9d7521e546070479dffa370f98de95f006be` |
 | `gh_2.107.0_linux_arm64.tar.gz` | `2aa49071b5cc4665ae6f3af7d513f874fa9a648daf0aa4107f0630444ffbca1f` |
 | `gh_2.107.0_linux_amd64.tar.gz` | `3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270` |
 
@@ -60,11 +60,11 @@ proxy). Serve's `$PORT` is workerd itself, which takes those absolute-form reque
 whole, and routes exactly these two host names to a small Worker of serve's own
 (`scripts/gh-local.ts`, never deployed), which rewrites them onto the production paths:
 
-| gh sends | githost gets |
-|---|---|
-| `http://api.github.localhost/graphql` | `/api/graphql` |
-| `http://api.github.localhost/<path>` | `/api/v3/<path>` |
-| `http://github.localhost/<path>` | `/<path>` (git, the UI) |
+| gh sends                              | githost gets            |
+| ------------------------------------- | ----------------------- |
+| `http://api.github.localhost/graphql` | `/api/graphql`          |
+| `http://api.github.localhost/<path>`  | `/api/v3/<path>`        |
+| `http://github.localhost/<path>`      | `/<path>` (git, the UI) |
 
 Another port on those hosts gets `403`. Any other absolute-form target goes to githost, which
 answers it as itself and forwards nothing, and workerd refuses `CONNECT`: serve is not an open proxy.
@@ -82,6 +82,38 @@ hosts, which includes `github.localhost`. It doesn't for enterprise hosts, nor w
 anything but the host.
 Production has no such Worker, and nothing in githost depends on this mapping. URLs githost
 builds still use `PUBLIC_ORIGIN` (`http://127.0.0.1:$PORT` locally), which gh reaches directly.
+
+### Signing in: `gh auth login`
+
+`gh auth login --hostname <host>` signs gh in as you, by GitHub's device flow:
+
+```sh
+gh auth login --hostname githost.ai --web --git-protocol https
+# ! First copy your one-time code: BCDF-GHJK
+# Open this URL to continue in your web browser: https://githost.ai/login/device
+```
+
+Open the page signed in, type the code, and read what it shows before you answer: when and from
+where the code was asked for (the address, a rough place and the program's own description of
+itself), and what the token can do. Approve, and gh's next poll takes the token and signs in;
+Deny, and gh is told no. A code lasts 15 minutes and is answered once.
+
+- What gh gets is a **fine-grained token of yours**, named `gh, approved <date>, asked from <place>`.
+  It's listed in Settings → Tokens, where you can revoke it, and it ends after 90 days, when gh says
+  `Bad credentials` and you sign in again. In every repository you can reach (or only those you
+  list on the page), it can read and push code, change issues and pull requests, change workflows, run
+  Actions and set their secrets.
+- Only a session you signed in to yourself can approve. A session opened with a token can only
+  deny: the device would keep its access after that token was revoked.
+- The program's name on the page is what it says it is, and nobody checks that. Approve only a code
+  your own terminal showed you, just now. Someone who sends you a code is asking for your account.
+- `gh auth status` shows `Token scopes: none`. gh asks for classic scopes, but the token is
+  fine-grained, like a GitHub fine-grained token, so gh skips its scope check.
+- Each code typed is counted against you and against your address, and a wrong one says only
+  `No such code`.
+
+`tests/gh` (group `auth`) runs `gh auth login` against serve, approving and denying through the
+page.
 
 ### What works
 
@@ -119,6 +151,7 @@ Only the commands under "What works" are tested. Everything below is known not t
 depends on something githost doesn't have.
 
 **Known not to work:**
+
 - `gh codespace`, `gh gist`, `gh project`, `gh copilot`, `gh attestation`, `gh ssh-key`, `gh gpg-key`,
   `gh org`: githost has no Codespaces, gists, Projects, Copilot, attestations or SSH access.
 - `gh search …` and `gh status`: GitHub's search GraphQL (`search(type: …)`) isn't served.
@@ -131,7 +164,6 @@ depends on something githost doesn't have.
 - `gh run download` (artifacts), `gh run cancel`, `gh run delete`, `gh workflow …`, `gh cache …`,
   `gh secret …`, `gh variable …`, `gh ruleset …`, `gh release …`, `gh label …`.
   Several of these have REST endpoints here, but gh's use of them isn't tested.
-- `gh auth login` / `gh auth status`: untested. Use `GH_TOKEN` (and `GH_ENTERPRISE_TOKEN`) instead.
 - Any `--json` field outside the catalog's queries: gh builds those queries from the fields
   asked for, so an unknown field set is a new operation, and may ask for fields githost lacks.
 - Interactive flows (prompts, `--web`, editors): the suite runs with `GH_PROMPT_DISABLED=1`.

@@ -31,6 +31,8 @@ const KIND: { readonly [K in PackJobReport["kind"]]: K } = {
   index: "index",
   check: "check",
   reaches: "reaches",
+  removed: "removed",
+  mirror: "mirror",
 };
 const KINDS: readonly PackJobReport["kind"][] = Object.values(KIND);
 

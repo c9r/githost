@@ -5,10 +5,11 @@
 // multipart upload its runner drives a part at a time through RepoService (ci-service.ts), which
 // holds the bucket; this module decides every step and keeps the rows.
 //
-// Scopes, so one branch can't poison another's cache: a job writes only to its own dispatch's ref,
+// Scopes, so one branch can't poison another's cache: a job writes only to its own run's ref,
 // and reads that ref's entries, then (a pull request) its base branch's, then the default branch's.
+// A pull_request_target run's ref is the default branch: it writes refs/pull/<n>/target instead.
 // Lookup is actions/cache's: the key exactly, then each restore key as a prefix (newest first), each
-// in that order of scopes, all with the same version. Only a job of its dispatch's current run
+// in that order of scopes, all with the same version. Only a running job of its run's current
 // attempt, while that run hasn't completed, may use the cache.
 //
 // Size: a reservation says its size before any byte is sent. It's held against the owner's storage
@@ -23,10 +24,9 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import * as ReleasesActor from "../releases/releases-actor.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
-import type * as Dispatch from "./ci-dispatch.ts";
 import * as CiCachesSql from "./ci-caches-sql.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
-import { dispatchJob } from "./ci-logs-ops.ts";
+import { ownJob } from "./ci-logs-ops.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
 import { overLimit } from "../repo/over-limit.ts";
 
@@ -90,13 +90,12 @@ const fail = (status: number, message: string, type = "validation"): never => {
 const cacheKey = (repoId: number, id: number): string =>
   "ci/r" + String(repoId) + "/caches/" + String(id);
 
-/** Where job `jobId` of the dispatch reads (in order) and writes; 409 once its run has completed. */
+/** Where job `jobId` reads (in order) and writes, by what started its run; 409 once its run has completed. */
 function scopes(
   context: Repo.Context,
-  ref: Dispatch.Ref,
   jobId: number,
 ): { write: string; read: string[]; runId: number } {
-  const job = dispatchJob(context, ref, jobId);
+  const job = ownJob(context, jobId);
   const run =
     job.runId === null
       ? undefined
@@ -109,14 +108,21 @@ function scopes(
     );
   if (run.status === "completed")
     return fail(409, "this job's run has finished", "conflict");
+  const ref = CiDispatchSql.dispatchOfRunning(context.sql, jobId);
   const d =
-    CiDispatchSql.select(context.sql, ref) ??
+    (ref === undefined ? undefined : CiDispatchSql.select(context.sql, ref)) ??
     fail(404, "no such dispatch", "not-found");
-  const read = [d.body.ref];
+  // pull_request_target runs at the default branch for anyone's pull: it writes a scope of its pull's
+  // own, never the default branch's, which every branch reads.
+  const write =
+    d.body.event === "pull_request_target" && d.body.pr !== undefined
+      ? "refs/pull/" + String(d.body.pr.number) + "/target"
+      : d.body.ref;
+  const read = [write];
   if (d.body.pr?.baseRef !== undefined)
     read.push("refs/heads/" + d.body.pr.baseRef);
   read.push("refs/heads/" + context.entity.defaultBranch);
-  return { write: d.body.ref, read: [...new Set(read)], runId: run.runId };
+  return { write, read: [...new Set(read)], runId: run.runId };
 }
 
 const validKey = (k: unknown): k is string =>
@@ -136,12 +142,11 @@ const capOf = (context: Repo.Context): number =>
 /** POST …/caches/lookup {keys, version}: actions/cache's lookup. The hit's last use is now. */
 function lookup(
   context: Repo.Context,
-  ref: Dispatch.Ref,
   jobId: number,
   body: unknown,
   now: number,
 ): Ci.CacheLookup {
-  const sc = scopes(context, ref, jobId);
+  const sc = scopes(context, jobId);
   const keys = field(body, "keys");
   const version = field(body, "version");
   if (
@@ -175,11 +180,10 @@ function lookup(
 /** GET …/caches/:cacheId: may this job download the entry (one of the scopes it reads)? Its R2 key. */
 function download(
   context: Repo.Context,
-  ref: Dispatch.Ref,
   jobId: number,
   id: number,
 ): Ci.CacheObject {
-  const sc = scopes(context, ref, jobId);
+  const sc = scopes(context, jobId);
   const c = CiCachesSql.select(context.sql, id);
   if (c === undefined || c.status !== "ready" || !sc.read.includes(c.scope))
     return fail(404, "cache entry not found", "not-found");
@@ -193,12 +197,11 @@ function download(
  */
 async function reserve(
   context: Repo.Context,
-  ref: Dispatch.Ref,
   jobId: number,
   body: unknown,
   now: number,
 ): Promise<Ci.CacheReserved> {
-  const sc = scopes(context, ref, jobId);
+  const sc = scopes(context, jobId);
   const key = field(body, "key");
   const version = field(body, "version");
   const size = field(body, "size");
@@ -328,11 +331,10 @@ function gone(
 /** The job's own upload `id`, still uploading; 404 otherwise. */
 function ownUpload(
   context: Repo.Context,
-  ref: Dispatch.Ref,
   jobId: number,
   id: number,
 ): CiCachesSql.Row {
-  dispatchJob(context, ref, jobId);
+  ownJob(context, jobId);
   const c = CiCachesSql.select(context.sql, id);
   if (c === undefined || c.jobId !== jobId || c.status !== "uploading")
     return fail(404, "no such upload", "not-found");
@@ -342,7 +344,6 @@ function ownUpload(
 /** POST …/caches/:cacheId/upload {uploadId}: RepoService's multipart upload, recorded once. */
 function started(
   context: Repo.Context,
-  ref: Dispatch.Ref,
   jobId: number,
   id: number,
   body: unknown,
@@ -350,7 +351,7 @@ function started(
   const uploadId = field(body, "uploadId");
   if (typeof uploadId !== "string" || uploadId === "" || uploadId.length > 1024)
     fail(400, "uploadId is an upload's id");
-  const c = ownUpload(context, ref, jobId, id);
+  const c = ownUpload(context, jobId, id);
   if (c.uploadId !== null && c.uploadId !== uploadId)
     fail(409, "this entry's upload has begun", "conflict");
   CiCachesSql.setUpload(context.sql, id, uploadId as string);
@@ -363,12 +364,11 @@ function started(
  */
 function part(
   context: Repo.Context,
-  ref: Dispatch.Ref,
   jobId: number,
   id: number,
   body: unknown,
 ): Ci.CachePart {
-  const c = ownUpload(context, ref, jobId, id);
+  const c = ownUpload(context, jobId, id);
   const n = field(body, "part");
   if (c.uploadId === null || field(body, "uploadId") !== c.uploadId)
     fail(403, "uploadId isn't this cache entry's upload", "forbidden");
@@ -393,13 +393,12 @@ function part(
  */
 function complete(
   context: Repo.Context,
-  ref: Dispatch.Ref,
   jobId: number,
   id: number,
   body: unknown,
   now: number,
 ): Ci.CacheDone {
-  const c = ownUpload(context, ref, jobId, id);
+  const c = ownUpload(context, jobId, id);
   if (c.uploadId === null || field(body, "uploadId") !== c.uploadId)
     fail(403, "uploadId isn't this cache entry's upload", "forbidden");
   const size = field(body, "size");
@@ -439,12 +438,11 @@ function complete(
 /** POST …/caches/:cacheId/abort {uploadId}: failed, its hold released; its upload is RepoService's to abort. */
 function abort(
   context: Repo.Context,
-  ref: Dispatch.Ref,
   jobId: number,
   id: number,
   now: number,
 ): Ci.CacheObject {
-  const c = ownUpload(context, ref, jobId, id);
+  const c = ownUpload(context, jobId, id);
   context.storage.transactionSync(() => {
     CiCachesSql.setStatus(context.sql, id, "failed");
     ReleasesActor.enqueueSettle(

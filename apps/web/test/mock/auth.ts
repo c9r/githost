@@ -381,8 +381,22 @@ async function agentRoutes(
     // ada's own (the Account itself), or the acceptance org's, which she owns.
     if (path === "/agents" || path.startsWith("/agents/"))
       if (at.name !== "a101" && at.name !== "a1") return forbidden();
+    // The tree (?tree=1), or below one agent (?under=): a cursor it didn't give is 400.
+    const asked = new URL(request.url).searchParams;
+    if (method === "GET" && path === "/agents" && asked.has("tree"))
+      return asked.get("after") !== null
+        ? refused(400, "invalid", "after: not a cursor")
+        : json(
+            JSON.stringify(
+              record(fixture.trees)[
+                asked.has("under")
+                  ? `${at.name}:${asked.get("under") ?? ""}`
+                  : at.name
+              ] ?? { agents: [], next: null },
+            ),
+          );
     // The agents one of them made (?creator=), for its Revoke confirm.
-    const creator = new URL(request.url).searchParams.get("creator");
+    const creator = asked.get("creator");
     if (method === "GET" && path === "/agents" && creator !== null)
       return json(
         JSON.stringify(
@@ -658,6 +672,9 @@ export default {
   },
 };
 
+/** Agents someone stopped (PUT /stop), by account id, with when: until DELETE /stop lifts it. */
+const stops = new Map<number, number>();
+
 /** An agent's sessions, transcripts and budget (SESSIONS, by its Account): builder-1's and scout's. */
 function sessionRoutes(
   at: AccountDomain,
@@ -680,9 +697,26 @@ function sessionRoutes(
         ownerId,
         retiredAt: null,
         cascade: null,
-        stopped: null,
+        stopped: stops.has(accountId)
+          ? { reason: "stopped", at: stops.get(accountId), by: "ada" }
+          : null,
       }),
     );
+  }
+  // Stop it, and lift its stop: ada may, for her agents.
+  if (Number(at.name.slice(1)) >= 2 ** 40 && path === "/stop") {
+    const accountId = Number(at.name.slice(1));
+    if (method === "PUT") {
+      const when = stops.get(accountId) ?? Date.now();
+      stops.set(accountId, when);
+      return json(
+        JSON.stringify({ stopped: { at: when, by: "ada" }, session: null }),
+      );
+    }
+    if (method === "DELETE") {
+      stops.delete(accountId);
+      return new Response(null, { status: 204 });
+    }
   }
   const fixture = record(record(JSON.parse(at.env.SESSIONS))[at.name]);
   if (Object.keys(fixture).length === 0) return undefined;

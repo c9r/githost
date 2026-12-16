@@ -524,6 +524,11 @@ type WaitingRow = {
   readonly reason: string;
   /** 1: the agent's maker may have left its organization, and their change is no cause. */
   readonly makerOut: number;
+  /**
+   * When its newest event happened (`at`, which only an event moves; a look or a lease doesn't): a
+   * later one is something the last wake didn't name.
+   */
+  readonly newestAt: number;
 };
 
 /**
@@ -539,7 +544,7 @@ function waitingSlots(
   const scoped = scopeTerm(scope, "th");
   return sql
     .exec<WaitingRow>(
-      "SELECT th.actor, s.askers, s.by, th.reason, s.maker_out AS makerOut FROM slots s JOIN threads th ON th.key = s.key " +
+      "SELECT th.actor, s.askers, s.by, th.reason, s.maker_out AS makerOut, s.at AS newestAt FROM slots s JOIN threads th ON th.key = s.key " +
         "WHERE s.fired IS NOT NULL AND (s.delivered IS NULL OR s.delivered != s.fired) " +
         "AND th.unread = 1 AND th.done = 0 AND (s.reach IS NULL OR s.reach != 'send') AND " +
         scoped.sql +

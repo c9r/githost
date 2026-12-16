@@ -701,6 +701,11 @@ export type CodeRecordIssues = {
   sources: Record<string, string>;
   at: number;
   files: CodeRecordFile[];
+  /** The ask's `seek`, found in all of history: each file's adding commit and its version's, or null. */
+  found?: Record<
+    string,
+    { added_by: CodeRecordCommit | null; changed_by: CodeRecordCommit | null }
+  >;
 } & (
   | {
       mode: "diff";
@@ -774,7 +779,16 @@ export type CodeRecordAnswer =
 export type CodeRecordIssuesAsk =
   | Record<string, never>
   | { cursor: string }
-  | { from: string; sig: string; sources: Record<string, string> };
+  | {
+      from: string;
+      sig: string;
+      sources: Record<string, string>;
+      /**
+       * Files the record has no adding commit for (a rebuild's bounded walk missed them), at most
+       * 50: sought in all of history, with the blob when its version's commit is missing too.
+       */
+      seek?: { path: string; oid?: string }[];
+    };
 
 /** Each JSON action's parameters (as a surface sends them: refs by name) and its answer. */
 export interface CodeActions {
@@ -1388,6 +1402,20 @@ export interface CodeStreams {
   rawdiff: { format: "diff" | "patch" };
 }
 
+/**
+ * What a clone may be given, of a reclaim job's roots and packs (program design/clone-carries.md,
+ * step 2). Absent: every root is visible and no pack hidden, as before it.
+ */
+export interface Split {
+  /**
+   * How many of the roots, from the first, a clone or fetch may reach (refs, pull request heads);
+   * the rest only keep what they reach (kept tips, drafts, decisions, the queue).
+   */
+  visible?: number;
+  /** Listed packs no clone or fetch is given. */
+  hidden?: string[];
+}
+
 /** A Container job: repo's pack maintenance, reported by queue (PackJobReport). */
 export type Job =
   /** Merge `merge` (of the live `keys`) into one pack stored under `key`. */
@@ -1400,20 +1428,25 @@ export type Job =
    * roots). EngineDomain streams it into the engine's body, so no Worker or Durable Object holds the
    * list, however many roots a repository has.
    */
-  | { kind: "scan"; rootsKey: string }
+  | ({ kind: "scan"; rootsKey: string } & Split)
   /**
    * Copy `pack`'s live entries into a new pack under `key`; what roots that moved since the
    * engine's record of this job reach that only `pack` holds goes into a pack under `extra`
    * (reclaim.rs collect). The engine keeps the job by `key`: the same job started again is
    * collected, never rewritten.
    */
-  | {
+  | ({
       kind: "rewrite";
       pack: string;
       rootsKey: string;
       key: string;
       extra: string;
-    }
+      /**
+       * Key for a pack of the live entries only roots past `visible` reach, which repo lists
+       * hidden: stored only when there are some. Only with `visible`.
+       */
+      kept?: string;
+    } & Split)
   /**
    * A read-only connectivity check from the roots stored at `rootsKey` (reclaim.rs check): every
    * object they reach that no live pack holds, named with its root. Writes nothing; an
@@ -1439,8 +1472,36 @@ export type Job =
       base: string | null;
       segments: SearchSegment[];
       prefix: string;
+    }
+  /**
+   * The repository's mirror: githost's own push of `refs` to `remote` (crates/engine push.rs), with the
+   * saved key `key` (given to the mirror; its value never leaves the key door). Fast-forwards only: a
+   * mirror never forces.
+   */
+  | {
+      kind: "mirror";
+      repoId: number;
+      remote: MirrorRemote;
+      refs: [string, string][];
+      key: MirrorKey;
     };
 
+/** Where a mirror pushes: `https://<host>/<path>.git`. */
+export interface MirrorRemote {
+  host: string;
+  /** `owner/name`. */
+  path: string;
+}
+
+/** The saved key a mirror pushes with, as the keys object lists it for a stand-in. */
+export interface MirrorKey {
+  key: string;
+  name: string;
+  shape: { prefix: string; length: number; alphabet: string };
+  hosts: string[];
+}
+
+  digest: string;
 /** A code search index segment in R2 (search.rs SegRef): `search/<repo>/<name>.seg`. */
 export interface SearchSegment {
   key: string;
@@ -1517,6 +1578,21 @@ export interface CheckResult {
 }
 /** What holds a commit (reaches.rs), or what the id is when it isn't a commit's. */
 export type ReachesResult = HoldsResult | NotCommitResult;
+
+/** A mirror's push (push.rs): each ref's outcome, and what it cost. */
+export interface MirrorResult {
+  refs: {
+    ref: string;
+    old: string;
+    new: string;
+    ok: boolean;
+    message: string;
+  }[];
+  unpack?: string;
+  upToDate?: boolean;
+  bytes: number;
+  ms: number;
+}
 /** The id asked about is a tag's, a tree's or a file's: nothing here says what holds it. */
 export interface NotCommitResult {
   commit: string;
@@ -1563,12 +1639,16 @@ export interface ScanResult {
     live: number;
     /** Bytes of entries nothing reaches. */
     unreachable: number;
+    /** Of `live`, the bytes only roots past `visible` reach. Absent from an engine before it. */
+    hidden?: number;
     /** Entries an older pack holds (exact). */
     duplicates: number;
   }[];
   reachable: number;
   /** Roots the engine couldn't find. */
   missing: number;
+  /** Whether it was asked for `hidden` (an engine before it never says). */
+  split?: boolean;
 }
 /** `objects: 0`: nothing of the pack is live, nothing stored. */
 export interface RewriteResult extends RepackResult {
@@ -1576,6 +1656,11 @@ export interface RewriteResult extends RepackResult {
   deduplicated: number;
   /** Packs of what roots that moved during the job reach that only the rewritten pack held. */
   extras: RepackResult[];
+  /**
+   * The pack of what only roots past `visible` reach, null when there was none: present only when
+   * the job asked for it (`kept`) and the engine knows how. Absent, the output holds it all.
+   */
+  kept?: RepackResult | null;
 }
 
 /**
@@ -1836,6 +1921,7 @@ export interface PackJobReport {
     | { ok: true; kind: "index"; value: IndexResult }
     | { ok: true; kind: "check"; value: CheckResult }
     | { ok: true; kind: "reaches"; value: ReachesResult }
+    | { ok: true; kind: "mirror"; value: MirrorResult }
     | { ok: false; error: string };
 }
 

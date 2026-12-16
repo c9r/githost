@@ -27,7 +27,8 @@ import { noEngine } from "./fixtures/engine-fake.ts";
 import { ACCOUNTS, REPOS, type Caller } from "./fixtures/fixture.ts";
 import { unusedForks } from "./fixtures/forks-port.ts";
 import { MAIN, RELEASES_FIXTURES } from "./fixtures/releases.ts";
-import { NO_RUNNER } from "./fixtures/runner-fake.ts";
+import { NO_JOBS } from "./fixtures/jobs-fake.ts";
+import { NO_PLANNER } from "./fixtures/planner-fake.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 
@@ -53,7 +54,8 @@ function fakes(
   return {
     calls,
     ports: {
-      runner: NO_RUNNER,
+      jobs: NO_JOBS,
+      planner: NO_PLANNER,
       tenant: {
         roles: () => Promise.reject(new Error("no roles batch here")),
         role: async (_t, q) => {
@@ -74,6 +76,7 @@ function fakes(
                     },
                   ],
             countsAs: null,
+            cappedBy: null,
             grantVersion: 0,
             grant: null,
             teams: [],
@@ -90,6 +93,7 @@ function fakes(
               };
         },
         chargeCi: () => Promise.resolve(),
+        places: () => Promise.reject(new Error("no places here")),
         admitCi: () => Promise.resolve({ ok: true as const }),
         settle: async (_t, b) => {
           calls.push(
@@ -121,6 +125,8 @@ function fakes(
           acked: b.events.at(-1)?.seq ?? 0,
           refused: [],
         }),
+        removeStatus: () => Promise.resolve(),
+        markAnswered: () => Promise.resolve(),
         audit: () => Promise.resolve(),
         unlist: async () => undefined,
         grant: () => Promise.reject(new Error("no grant reads here")),
@@ -405,6 +411,30 @@ describe("releases", () => {
     expect(
       release(await as(stub, STRANGER, "GET", "/releases/latest")).tag,
     ).toBe("v3");
+  });
+
+  it("says beside an edit that it unpublished a release, or made a published prerelease a release", async () => {
+    const stub = await repo(nextRepo++, fakes());
+    await as(stub, OWNER, "POST", "/releases", { tag: "v1", prerelease: true });
+    await as(stub, OWNER, "PATCH", "/releases/1", { prerelease: false });
+    await as(stub, OWNER, "PATCH", "/releases/1", { name: "One" });
+    await as(stub, OWNER, "PATCH", "/releases/1", { draft: true });
+    const edits = await sqlOf(stub, (sql) =>
+      sql
+        .exec<{ payload: string }>(
+          "SELECT payload FROM repo_events WHERE type = 'releases.edited' ORDER BY rowid",
+        )
+        .toArray()
+        .map((r) => {
+          const p = JSON.parse(r.payload) as Record<string, unknown>;
+          return [p["released"] ?? null, p["unpublished"] ?? null];
+        }),
+    );
+    expect(edits).toEqual([
+      [true, null],
+      [null, null],
+      [null, true],
+    ]);
   });
 
   it("makes the latest what make_latest asks: until a later one is published, or never", async () => {

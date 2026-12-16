@@ -29,10 +29,13 @@ import migration0022 from "../../migrations/ci/0022-job-rates.sql";
 import migration0023 from "../../migrations/ci/0023-default-events.sql";
 import migration0024 from "../../migrations/ci/0024-workflow-asks.sql";
 import migration0025 from "../../migrations/ci/0025-annotations-gone.sql";
+import migration0026 from "../../migrations/ci/0026-jobs-apart.sql";
+import migration0027 from "../../migrations/ci/0027-pull-target.sql";
 import type * as Merge from "../merge/merge.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
+import type * as Plans from "./ci-plans.ts";
 
 const ciMigrations: readonly Migration[] = [
   { aspect: "ci", version: 1, name: "checks", sql: migration0001 },
@@ -65,6 +68,8 @@ const ciMigrations: readonly Migration[] = [
   { aspect: "ci", version: 23, name: "default-events", sql: migration0023 },
   { aspect: "ci", version: 24, name: "workflow-asks", sql: migration0024 },
   { aspect: "ci", version: 25, name: "annotations-gone", sql: migration0025 },
+  { aspect: "ci", version: 26, name: "jobs-apart", sql: migration0026 },
+  { aspect: "ci", version: 27, name: "pull-target", sql: migration0027 },
 ];
 
 /** The most failing contexts besides the required ones that one read reports (GitHub's checks box). */
@@ -133,6 +138,10 @@ type CheckRow = {
   readonly workflowName: string | null;
   readonly runEvent: string | null;
   readonly summaryBytes: number | null;
+  readonly phase: Plans.Phase | null;
+  readonly tries: number | null;
+  readonly startError: string | null;
+  readonly held: number | null;
 };
 
 const CHECK_COLUMNS =
@@ -146,11 +155,17 @@ const CHECK_COLUMNS =
   "c.created_at AS createdAt, c.updated_at AS updatedAt, c.log_bytes AS logBytes, c.log_at AS logAt, " +
   "c.annotations_at AS annotationsAt, c.annotations_gone_at AS annotationsGoneAt, " +
   "c.log_gone_at AS logGoneAt, c.log_parts AS logParts, w.name AS workflowName, r.event AS runEvent, " +
-  "(SELECT s.bytes FROM ci_summaries s WHERE s.job_id = c.check_id) AS summaryBytes";
+  "(SELECT s.bytes FROM ci_summaries s WHERE s.job_id = c.check_id) AS summaryBytes, " +
+  "p.phase AS phase, p.tries AS tries, p.error AS startError, " +
+  "(SELECT n.held FROM ci_plans n WHERE n.run_id = p.run_id) AS held";
 
-/** A job's run and workflow, for its workflowName and runEvent (null for an app's check run). */
+/**
+ * A job's run and workflow, for its workflowName and runEvent (null for an app's check run), and while
+ * it's queued its plan, for what it waits for.
+ */
 const CHECK_RUN_JOIN =
-  " LEFT JOIN ci_runs r ON r.run_id = c.run_id LEFT JOIN ci_workflows w ON w.workflow_id = r.workflow_id";
+  " LEFT JOIN ci_runs r ON r.run_id = c.run_id LEFT JOIN ci_workflows w ON w.workflow_id = r.workflow_id" +
+  " LEFT JOIN ci_job_plans p ON p.job_id = c.check_id AND c.status = 'queued'";
 
 const strings = (json: string | null): string[] => {
   const v: unknown = json === null ? [] : JSON.parse(json);
@@ -163,6 +178,29 @@ const steps = (json: string | null): Ci.Step[] => {
   const v: unknown = json === null ? [] : JSON.parse(json);
   return Array.isArray(v) ? (v as Ci.Step[]) : [];
 };
+
+/** What a queued job's plan says it waits for: null without one, and once it runs. */
+function waitOf(r: CheckRow): Ci.Wait | null {
+  const on = (what: Ci.Wait["for"]): Ci.Wait => ({
+    for: what,
+    tries: r.tries ?? 0,
+    error: r.startError,
+  });
+  switch (r.phase) {
+    case "waiting":
+      return on(r.held === 1 ? "group" : "jobs");
+    case "group":
+    case "place":
+      return on(r.phase);
+    case "starting":
+      return on("start");
+    case "running":
+    case "stopping":
+    case "over":
+    case null:
+      return null;
+  }
+}
 
 /** A check's row as its value, its log's state under the retention `retentionMs` (retentionMs(sql)). */
 function fromCheckRow(
@@ -204,6 +242,7 @@ function fromCheckRow(
     workflowName: r.workflowName,
     runEvent: r.runEvent,
     summaryBytes: r.summaryBytes,
+    waitsFor: waitOf(r),
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
   };
@@ -238,6 +277,23 @@ function setRetentionDays(sql: SqlStorage, days: number): void {
   sql.exec(
     "INSERT INTO ci_retention (id, days) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET days = excluded.days",
     days,
+  );
+}
+
+/** Whether an admin has allowed pull_request_target (ci_pull_target); not until one has. */
+function selectPullTargetAllowed(sql: SqlStorage): boolean {
+  const row = sql
+    .exec<{ allowed: number }>(
+      "SELECT allowed FROM ci_pull_target WHERE id = 1",
+    )
+    .toArray()[0];
+  return row !== undefined && row.allowed !== 0;
+}
+
+function setPullTargetAllowed(sql: SqlStorage, allowed: boolean): void {
+  sql.exec(
+    "INSERT INTO ci_pull_target (id, allowed) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET allowed = excluded.allowed",
+    allowed ? 1 : 0,
   );
 }
 
@@ -482,6 +538,75 @@ function insertCheck(
   const made = selectCheck(sql, repoId, checkId);
   if (made === undefined) throw new Error("check missing after insert");
   return made;
+}
+
+/**
+ * Job `job`, which stood for a matrix, is the first of its jobs now: its key and its name, under
+ * which it's the newest at its head.
+ */
+function renameJob(
+  sql: SqlStorage,
+  job: Ci.CheckVal,
+  to: { readonly key: string; readonly name: string },
+  now: number,
+): void {
+  sql.exec(
+    "UPDATE ci_checks SET job_key = ?, name = ?, version = version + 1, updated_at = ? WHERE check_id = ?",
+    to.key,
+    to.name,
+    now,
+    job.checkId,
+  );
+  if (to.name === job.name) return;
+  sql.exec(
+    "DELETE FROM ci_check_latest WHERE head_oid = ? AND name = ? AND check_id = ?",
+    ProvenanceSql.codeOf(sql, job.headOid),
+    job.name,
+    job.checkId,
+  );
+  // An earlier run's job by the old name is the newest by it again.
+  const before = sql
+    .exec<{
+      checkId: number;
+      status: Ci.Status;
+      conclusion: Ci.Conclusion | null;
+    }>(
+      "SELECT check_id AS checkId, status, conclusion FROM ci_checks WHERE head_oid = ? AND name = ? " +
+        "ORDER BY check_id DESC LIMIT 1",
+      job.headOid,
+      job.name,
+    )
+    .toArray()[0];
+  if (before !== undefined)
+    keepCheckLatest(
+      sql,
+      job.headOid,
+      job.name,
+      before.checkId,
+      checkRank(before.status, before.conclusion),
+    );
+  keepCheckLatest(
+    sql,
+    job.headOid,
+    to.name,
+    job.checkId,
+    checkRank(job.status, job.conclusion),
+  );
+}
+
+/** The keys job `jobId` waits on, once a matrix among them is worked out. */
+function setNeeds(
+  sql: SqlStorage,
+  jobId: number,
+  needs: readonly string[],
+  now: number,
+): void {
+  sql.exec(
+    "UPDATE ci_checks SET needs = ?, version = version + 1, updated_at = ? WHERE check_id = ?",
+    JSON.stringify(needs),
+    now,
+    jobId,
+  );
 }
 
 function selectCheck(
@@ -1481,6 +1606,8 @@ export {
   retentionMs,
   selectRetentionDays,
   setRetentionDays,
+  selectPullTargetAllowed,
+  setPullTargetAllowed,
   CHECK_COLUMNS,
   CHECK_RUN_JOIN,
   fromCheckRow,
@@ -1488,7 +1615,9 @@ export {
   MAX_FAILING,
   checkRank,
   insertCheck,
+  renameJob,
   selectCheck,
+  setNeeds,
   updateCheck,
   selectChecksAt,
   selectChecksByState,

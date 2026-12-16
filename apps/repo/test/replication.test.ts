@@ -35,6 +35,7 @@ import * as ReplicationSql from "../src/replication/replication-sql.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import * as RepoSql from "../src/repo/repo-sql.ts";
 import type * as Repo from "../src/repo/repo.ts";
+import * as MirrorSql from "../src/mirror/mirror-sql.ts";
 import * as RetentionSql from "../src/retention/retention-sql.ts";
 import * as StoredSql from "../src/stored/stored-sql.ts";
 import type * as Stream from "../src/inbox/stream/stream.ts";
@@ -44,7 +45,8 @@ import { isInt, isObject, isStr } from "../src/tenant/tenant-parse.ts";
 import { acting, AGENT, OWNER, PERSON, T0 } from "./fixtures/collab-world.ts";
 import { repo } from "./fixtures/repo-values.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
-import { NO_RUNNER } from "./fixtures/runner-fake.ts";
+import { NO_JOBS } from "./fixtures/jobs-fake.ts";
+import { NO_PLANNER } from "./fixtures/planner-fake.ts";
 import { NO_BEACON } from "./fixtures/beacon-fake.ts";
 import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
 import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
@@ -86,6 +88,7 @@ async function withRepo<T>(
         ...AuditSql.migrations,
         ...EventsSql.migrations,
         ...RetentionSql.migrations,
+        ...MirrorSql.migrations,
         ...WebhooksSql.migrations,
         ...IssuesSql.migrations,
         ...PullsSql.migrations,
@@ -114,15 +117,19 @@ async function withRepo<T>(
           crossRefs: NO_CROSS_REFS,
           webhooks: NO_WEBHOOKS,
           forks: unusedForks,
-          runner: NO_RUNNER,
+          jobs: NO_JOBS,
+          planner: NO_PLANNER,
           tenant: {
             role: () => Promise.reject(new Error("unused")),
             roles: () => Promise.reject(new Error("no roles batch here")),
             grant: () => Promise.reject(new Error("no grant reads here")),
             reserve: () => Promise.reject(new Error("unused")),
             chargeCi: () => Promise.resolve(),
+            places: () => Promise.reject(new Error("no places here")),
             admitCi: () => Promise.resolve({ ok: true as const }),
             settle: () => Promise.reject(new Error("unused")),
+            removeStatus: () => Promise.resolve(),
+            markAnswered: () => Promise.resolve(),
             audit: () => Promise.resolve(),
             unlist: () => Promise.reject(new Error("unused")),
             usage: () =>
@@ -716,6 +723,42 @@ describe("replication: delivery", () => {
     });
     expect(out.result).toBe("done");
     expect(out.drained).toBe(true);
+  });
+});
+
+describe("replication: the feed", () => {
+  it("leaves out whom an event tells and what each hears, which are notify's", async () => {
+    const out = await withRepo((access) => {
+      RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
+      RecordEvent.event(
+        access.context,
+        {
+          type: "answers.told",
+          actor: { accountId: OWNER, ownerId: null },
+          subject: { kind: "file", id: "decisions/ship.md" },
+          payload: {
+            path: "decisions/ship.md",
+            title: "Ship?",
+            number: null,
+            tell: [{ accountId: AGENT, reason: "answer", reach: "send" }],
+            own: { [String(AGENT)]: { why: "It reads acme/secret#12." } },
+          },
+        },
+        T0 + 1,
+        byOf(access.context.sql),
+      );
+      return ReplicationSql.selectPending(
+        access.context.sql,
+        DEST,
+        0,
+        parseEvent,
+      ).findLast((e) => isObject(e) && e.type === "feed/event");
+    });
+    expect(out).toMatchObject({
+      kind: "answers.told",
+      payload: { path: "decisions/ship.md", title: "Ship?", number: null },
+    });
+    expect(JSON.stringify(out)).not.toMatch(/tell|own|secret/);
   });
 });
 

@@ -24,7 +24,7 @@ import {
   type RefusalCode,
 } from "@githost/lib/http-error";
 import { ENDED, isEnded } from "../refs/refs.ts";
-import * as CiDispatchSql from "../ci/ci-dispatch-sql.ts";
+import * as Acts from "../acts/acts.ts";
 import * as CiRunsSql from "../ci/ci-runs-sql.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
@@ -45,7 +45,9 @@ import {
 } from "./actions.ts";
 import {
   JOB_SCOPE,
+  heldScope,
   pathGate,
+  type HeldBy,
   type PathGate,
   type PathScope,
 } from "./path-gate.ts";
@@ -96,6 +98,12 @@ interface CanAnswer {
   readonly subject: CanSubject;
   /** The protection pattern whose pull request requirement this write bypasses, if any. */
   readonly bypass: string | null;
+  /**
+   * What of that pattern's rule a write to `ref` is let past, by GitHub's rule names
+   * (`pull_request`, `non_fast_forward`): written to the audit log with the move. [] for none, or
+   * without a ref.
+   */
+  readonly skipped: readonly string[];
   /** The caller's path limits, for the write's changed paths. */
   readonly paths: PathGate;
   /**
@@ -215,7 +223,7 @@ function subjectOf(access: Repo.ContextAccess): CanSubject {
     case "job":
       return { ...NO_ONE, kind: "job" };
     case "runner":
-    case "dispatch":
+    case "report":
     case "packs":
       return NO_ONE;
   }
@@ -266,25 +274,6 @@ async function factsOf(
       latest: null,
     };
   }
-  // A CI dispatch's claims read their own repository while the dispatch is in flight (sent, and
-  // its runs not long finished: CiDispatchSql.isLive, as its runner routes hold it): the runner's
-  // checkout of its commit, as main's /internal/ci/git door allowed. Never more.
-  if (c?.kind === "dispatch")
-    return {
-      ...base,
-      role:
-        c.repoId === repo.repoId &&
-        CiDispatchSql.isLive(
-          access.context.sql,
-          { dispatchId: c.dispatch },
-          Date.now(),
-        )
-          ? "read"
-          : null,
-      reach: null,
-      grant: null,
-      latest: null,
-    };
   const floor: Role | null =
     repo.visibility === "public" ||
     (repo.visibility === "internal" && subject.accountId !== null)
@@ -362,38 +351,112 @@ async function factsOf(
 }
 
 /**
- * A job writes for whoever set its run going. An agent's does only while the agent itself may act:
- * 403 `agent-stopped` once it's stopped or revoked, and still when it has begun again since it set
- * the run going, because starting an agent again doesn't bring back what it had going. The run goes
- * on and reads as before. Retiring an agent says its work is finished, so what it set going before
- * then finishes too, such as the release its last merge started; nothing it does while it saves its
- * work sets going a run that writes. A person's run isn't asked about; an agent's home is (1).
+ * A job writes for whoever set its run going. An agent's does only while the agent itself may act
+ * (cutOffAgent): 403 `agent-stopped` otherwise. The run goes on and reads as before.
  */
 async function requireSetGoing(
   access: Repo.ContextAccess,
   live: CiRunsSql.LiveJob,
 ): Promise<void> {
+  const why = await cutOffAgent(access, live);
+  if (why === undefined) return;
+  throw new HttpError({
+    status: 403,
+    type: "agent-stopped",
+    message:
+      why +
+      ". The run can read, and change nothing on githost: to let it write, someone who may write here re-runs it",
+  });
+}
+
+/**
+ * Why a job no longer works for the agent that set its run going, a sentence for a person with no
+ * full stop; undefined while it does. It doesn't once the agent is stopped or revoked, and still not
+ * when it has begun again since it set the run going, because starting an agent again doesn't bring
+ * back what it had going. Retiring an agent says its work is finished, so what it set going before
+ * then finishes too, such as the release its last merge started; nothing it does while it saves its
+ * work sets going a run that writes. A person's run isn't asked about; an agent's home is (1), and
+ * this throws when it can't say.
+ */
+async function cutOffAgent(
+  access: Repo.ContextAccess,
+  live: CiRunsSql.LiveJob,
+): Promise<string | undefined> {
   const { accountId, ownerId } = live.triggeringActor;
-  if (!isAgentId(accountId)) return;
+  if (!isAgentId(accountId)) return undefined;
   if (ownerId === null) return noGrant();
   const held = await readHomeGrant(access, ownerId, accountId);
   const { resumedAt, retiredAt, stopped } = held;
   const now =
     retiredAt === null ? isCutOff(held) : live.setGoingAt >= retiredAt;
-  if (!now && (resumedAt === null || live.setGoingAt > resumedAt)) return;
-  throw new HttpError({
-    status: 403,
-    type: "agent-stopped",
-    message:
-      (stopped === null
-        ? now
-          ? "The agent that started this run was revoked or retired"
-          : "The agent that started this run was stopped after it began"
-        : stopped.by +
-          " stopped the agent that started this run at " +
-          new Date(stopped.at).toISOString()) +
-      ". The run can read, and change nothing on githost: to let it write, someone who may write here re-runs it",
-  });
+  if (!now && !isBefore(live.setGoingAt, resumedAt)) return undefined;
+  if (stopped !== null)
+    return (
+      stopped.by +
+      " stopped the agent that started this run at " +
+      new Date(stopped.at).toISOString()
+    );
+  return now
+    ? "The agent that started this run was revoked or retired"
+    : "The agent that started this run was stopped after it began";
+}
+
+/** Whether what an agent did at `at` came before it last began again: a stop between them ended it. */
+const isBefore = (at: number, resumedAt: number | null): boolean =>
+  resumedAt !== null && at <= resumedAt;
+
+/** How long a page may go on an agent's home's answer about its stop; what acts for it always asks. */
+const STANDING_HELD_MS = ROLE_HELD_MS;
+interface HeldStanding {
+  readonly at: number;
+  readonly answer: Reach.GrantAnswer;
+}
+/** Each Repo DO's answers about agents' stops, by its state: for pages alone. */
+const standingBy = new WeakMap<object, Map<Repo.AccountId, HeldStanding>>();
+
+/**
+ * Whose stop ended what `actor` arranged here at `at` (an auto-merge, a place in a merge queue), or
+ * undefined while it may go on: the agent is stopped, revoked or retired now, or has begun again
+ * since, which doesn't bring back what it had arranged. A person's is never ended so. An agent's home
+ * says (1), and this throws when it can't. `page`: for a page, which may go on an answer it had in the
+ * last minute.
+ */
+async function arrangementEnded(
+  access: Repo.ContextAccess,
+  actor: Repo.Actor,
+  at: number,
+  page = false,
+): Promise<Issues.StoppedAgent | undefined> {
+  const { accountId, ownerId } = actor;
+  if (!isAgentId(accountId)) return undefined;
+  if (ownerId === null) return noGrant();
+  const { state } = access.context;
+  const held = standingBy.get(state) ?? new Map<Repo.AccountId, HeldStanding>();
+  standingBy.set(state, held);
+  const now = Date.now();
+  const kept = page ? held.get(accountId) : undefined;
+  // One heard before `at` says nothing of it: the agent may have begun again in between.
+  const answer =
+    kept !== undefined && at < kept.at && now - kept.at < STANDING_HELD_MS
+      ? kept.answer
+      : await readHomeGrant(access, ownerId, accountId);
+  if (held.size >= REACH_HELD) held.clear();
+  if (kept?.answer !== answer) held.set(accountId, { at: now, answer });
+  return isCutOff(answer) || isBefore(at, answer.resumedAt)
+    ? { accountId, ownerId, by: answer.stoppedBy }
+    : undefined;
+}
+
+/** "githost/pd-tryall is capped by githost/sh-sysdog, who has no role here" (RoleAnswer.cappedBy). */
+function cappedWords(subject: CanSubject, capped: Reach.CappedBy): string {
+  return (
+    (subject.login ?? "this agent") +
+    " is capped by " +
+    capped.login +
+    ", who has " +
+    (capped.role === null ? "no role" : "only " + capped.role) +
+    " here"
+  );
 }
 
 /**
@@ -688,6 +751,9 @@ function refScopes(f: CanFacts, ended: boolean): (readonly string[])[] {
 }
 
 /** The caller's path limits, each named for the refusal. */
+/** What a narrowed credential needs to change some paths (path-gate.ts heldScope). */
+const HELD: readonly HeldBy[] = ["workflows", "administration"];
+
 function pathScopes(f: CanFacts): PathScope[] {
   const out: PathScope[] = [];
   const me = f.subject.login ?? "this caller";
@@ -703,6 +769,15 @@ function pathScopes(f: CanFacts): PathScope[] {
     out.push({ source: "this token", paths: f.token.paths });
   if (f.grant !== null && f.grant.paths !== null)
     out.push({ source: `${me}'s agent grant`, paths: f.grant.paths });
+  // Workflows and hooks run with the repository's secrets, and .githost/config is its policy: a
+  // narrowed credential changes them only with workflows: write and administration: write, as
+  // GitHub's fine-grained tokens change workflows and rulesets.
+  for (const permission of HELD) {
+    if (f.token !== null && f.token.scopes[permission] !== "write")
+      out.push(heldScope(permission, "this token", "token"));
+    if (f.grant !== null && f.grant.scopes[permission] !== "write")
+      out.push(heldScope(permission, `${me}'s agent grant`, "grant"));
+  }
   if (f.jobPerms !== null) out.push(JOB_SCOPE);
   if (f.arranged !== null) out.push(...Acts.pathScopesOf(f.arranged));
   return out;
@@ -819,6 +894,24 @@ function queueOwns(rules: readonly Protection.Summary[], ref: string): boolean {
     if (mostSpecific(`refs/heads/${rest.slice(0, i)}`, rules)?.queue === true)
       return true;
   return false;
+}
+
+/**
+ * What of its rule a write to `ref` that checkRef let through skipped: a force push the rule
+ * doesn't allow (an admin's, where admins aren't held to it), and the pull request requirement.
+ */
+function skippedAt(
+  access: Repo.ContextAccess,
+  ref: string,
+  params: CanParams,
+): string[] {
+  const rules = ProtectionSql.list(access.context.sql).map(protectionSummary);
+  const p = mostSpecific(ref, rules);
+  if (p === null || params.delete === true) return [];
+  return [
+    ...(p.pr ? ["pull_request"] : []),
+    ...(params.force === true && !p.forcePushes ? ["non_fast_forward"] : []),
+  ];
 }
 
 /**
@@ -1186,7 +1279,26 @@ async function canAs(
       refuse(403, "forbidden", outside.message, undefined, outside.code);
     return notFound(role === null ? undefined : outside);
   }
-  if (role === null) return notFound();
+  const capped = f.reach?.cappedBy ?? null;
+  // An agent its chain leaves nothing here is told who, not that there's no such repository, only
+  // where its grant names this one: it was told of it. Any wider grant (all, or none) would let it
+  // probe for private names its chain can't see (rev-authority), so that stays a 404.
+  if (role === null) {
+    if (
+      capped !== null &&
+      f.grant !== null &&
+      f.grant.repos !== "all" &&
+      f.grant.repos.includes(repo.repoId)
+    )
+      refuse(
+        403,
+        "forbidden",
+        cappedWords(subject, capped),
+        "whoever gives " + capped.login + " a role here unblocks it",
+        "role_required",
+      );
+    return notFound();
+  }
   // Anonymous callers (public repositories) only read.
   if (subject.kind === "anonymous" && !action.endsWith(":read"))
     refuse(401, "unauthenticated", "authentication required");
@@ -1207,7 +1319,8 @@ async function canAs(
     refuse(
       403,
       "forbidden",
-      `${rule.does} needs the ${rule.min} role (you have ${role})`,
+      `${rule.does} needs the ${rule.min} role (you have ${role})` +
+        (capped === null ? "" : ": " + cappedWords(subject, capped)),
       readOnly
         ? "open a pull request or ask an admin for write access"
         : undefined,
@@ -1221,6 +1334,10 @@ async function canAs(
       ? null
       : checkRef(access, f, role, rule, normalizePattern(ref), how);
   const bypass = params.ref === undefined ? null : on(params.ref, params);
+  const skipped =
+    bypass === null || params.ref === undefined || rule.ref !== "write"
+      ? []
+      : skippedAt(access, normalizePattern(params.ref), params);
   const push = ACTIONS["contents:write"];
   const holds = (asked: ActionRule): boolean =>
     [
@@ -1241,6 +1358,7 @@ async function canAs(
     inside: insideOf(f, repo),
     subject,
     bypass,
+    skipped,
     pushes,
     withheld,
     act: actOf(access, f, role),
@@ -1266,6 +1384,7 @@ export {
   canAsCaller,
   canNow,
   canStill,
+  cutOffAgent,
   arrangementEnded,
   sameCaller,
   subjectOf,

@@ -21,24 +21,25 @@
 //                                             pages), with its expected status, signed out where it says
 //   --visual-only                             pixels alone: skip the overflow and line checks
 //   --no-selftest                             skip step 1 (ui-same runs it once, not per tree)
+//   $UI_SESSION                               with --base: the githost_session cookie of somebody signed in there
 //   $UI_ROOT                                  serve and seed the githost at this path (default: this file's tree)
 //
 // 0. tests/ui/inline-baseline.ts: no inline box with overflow (Safari lifts its text off the line).
 // 1. Self-test (tests/ui/selftest.ts), when comparing pixels (ui-same): a planted 1px shift, faint
 //    fill, misaligned name, ref, mark, count and icon, and a page wider than its viewport must each
 //    fail; clean controls pass. The gate (--rule) skips it.
-// 2. Serve githost (scripts/serve.ts, GITHOST_PREBUILT honored) with the dev clock, seed it with
-//    scripts/seed-demo.ts and seed-ci.ts at a fixed SEED_NOW, so commit ids and recorded times repeat.
+// 2. Serve and seed githost (scripts/demo-system.ts: serve:system, GITHOST_PREBUILT honored, and
+//    scripts/seed-system.ts). The seed has no workflow runs, runners or sessions, so the pages that
+//    show one aren't loaded: the run names how many.
 // 3. For every page, at 1440 and 390 (and light and dark when shooting): load it signed in as the seeded admin, then
 //    measure, in the DOM, horizontal overflow, inline components off their line and heads off their
 //    sheet's inset (rule.ts), with every <details> open. With --baselines (ui-same), also freeze
-//    relative times at SEED_NOW (shoot.ts normalize), shoot the full page at 1x and compare it with
+//    relative times at one moment (shoot.ts normalize), shoot the full page at 1x and compare it with
 //    DIR/<page>.<theme>.<width>.png (pixelmatch).
 // Fails (exit 1) on any page wider than its viewport, component off its line or head off its inset,
 // with page, theme, width and selector; with --baselines, on any differing page, its diff, actual
 // and baseline images written to $UI_DIFF_DIR (else a temp dir) and their paths printed.
 // --plant injects a known violation into every page, to see a failing run (docs/contributing/ui.md).
-import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import {
   existsSync,
@@ -52,14 +53,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import type { Browser } from "playwright-core";
-import { startFakeRunner } from "../api/fake-runner.ts";
-import type { FakeRunner } from "../api/fake-runner.ts";
-import { seedCi } from "../../scripts/seed-ci.ts";
-import { seedRunners } from "../../scripts/seed-runners.ts";
-import type { Dispatch } from "../../scripts/seed-ci.ts";
+import { serveDemo } from "../../scripts/demo-served.ts";
 import { servePort } from "../port.ts";
 import {
   baselineRule,
@@ -73,6 +69,7 @@ import {
   h1Rule,
   rowRule,
   widthRule,
+  tagHidden,
 } from "./rule.ts";
 import type { Overflow } from "./rule.ts";
 import {
@@ -88,20 +85,21 @@ import { SELFTEST_CAPTURES, selfTest } from "./selftest.ts";
 import { scan as inlineBaseline } from "./inline-baseline.ts";
 import { findCommits, shots as allPages } from "../../scripts/ui-pages.ts";
 import type { Seed } from "../../scripts/ui-pages.ts";
-import { oldGateway } from "../../scripts/old-gateway.ts";
 
 /** A page the gate loads. `mask`: selectors hidden in the shot (what the seed can't freeze); `hide`: taking no space. */
 interface UiPage {
   id: string;
   path: string;
   auth?: boolean;
+  joining?: boolean;
   status?: number;
   mask?: string[];
   hide?: string[];
 }
-/** scripts/seed-demo.ts's seed.json: the shot list's Seed, with the human's token and the pull requests it opened. */
+/** scripts/seed-system.ts's seed.json: the shot list's Seed, with the human's token and session and the pull requests it opened. */
 interface DemoSeed extends Seed {
   token: string;
+  session: string;
   pulls: Record<string, string | number>;
 }
 
@@ -122,15 +120,7 @@ const UI_ROOT = process.env.UI_ROOT;
 const root = given(UI_ROOT)
   ? resolve(UI_ROOT)
   : join(dirname(fileURLToPath(import.meta.url)), "../..");
-// Its scripts (serve, seed-demo): .ts since step 1 of the TypeScript change, .mjs in an older tree.
-// seed-ci and ui-pages are imported, from this harness's own tree (ui-same copies them beside it).
-const script = (name: string): string =>
-  join(
-    root,
-    existsSync(join(root, `scripts/${name}.ts`))
-      ? `scripts/${name}.ts`
-      : `scripts/${name}.mjs`,
-  );
+// ui-pages is imported, from this harness's own tree (ui-same copies it beside it).
 const BASELINES_DIR = opt("--baselines");
 // No baselines are committed: the gate compares no pixels. Shooting and comparing is ui-same's
 // (scripts/ui-same.ts), which shoots both trees into a folder of its own and passes it here.
@@ -157,8 +147,9 @@ const PATHS = opt("--paths")?.split(",").filter(Boolean);
 // --all-pages: also every other page scripts/ui-pages.ts lists (no shots): it loads with its
 // expected status and fits its width.
 const ALL_PAGES = flag("--all-pages");
-// The story's "now": every seeded time is before it, and relative times are read at it.
-const SEED_NOW = "2026-12-01T12:00:00.000Z";
+// When the pages are read: relative times are frozen at it. ui-same gives both its runs one ($UI_NOW).
+const UI_NOW = process.env.UI_NOW;
+const readAt = given(UI_NOW) ? Date.parse(UI_NOW) : undefined;
 // Pages measured at once in each of the four views (light and dark, 1440 and 390). The DOM checks
 // share nothing between pages; a capture uses the window's one screencast, so shooting goes one by one.
 const CONCURRENCY = given(RULE) ? 6 : 1;
@@ -207,25 +198,25 @@ const PAGES = (s: { pulls: Record<string, string | number> }): UiPage[] => [
   { id: "needs-you", path: "/" },
   // The public front page: what a signed-out visitor sees at / (this instance has no PLANS).
   { id: "front", path: "/", auth: false },
-  { id: "pull", path: `/acceptance/atlas/pull/${s.pulls.diacritics}` },
+  { id: "pull", path: `/geo/atlas/pull/${s.pulls.diacritics}` },
   {
     id: "pull-files",
-    path: `/acceptance/atlas/pull/${s.pulls.diacritics}/files`,
+    path: `/geo/atlas/pull/${s.pulls.diacritics}/files`,
   },
   // A required gate githost ran itself (app_id 15368) beside a reported check: ready to merge.
-  { id: "pull-satisfied", path: `/acceptance/atlas/pull/${s.pulls.satisfied}` },
-  { id: "code", path: "/acceptance/atlas" },
+  { id: "pull-satisfied", path: `/geo/atlas/pull/${s.pulls.satisfied}` },
+  { id: "code", path: "/geo/atlas" },
   // A record repository's home (.githost/config), and a long notebook read as a document.
-  { id: "record", path: "/acceptance/orbit" },
+  { id: "record", path: "/geo/orbit" },
   {
     id: "notebook",
-    path: "/acceptance/orbit/blob?ref=main&path=projects%2Fgeocoding%2Fnotebooks%2Flatency.md",
+    path: "/geo/orbit/blob?ref=main&path=projects%2Fgeocoding%2Fnotebooks%2Flatency.md",
   },
   // Who works here, and for whom: every source, grouped (the code page's "Access" → Everyone with access).
-  { id: "people", path: "/acceptance/atlas/people" },
+  { id: "people", path: "/geo/atlas/people" },
   // A list with a labeled row (target sizes: a label in a title line).
-  { id: "pulls", path: "/acceptance/atlas/pulls" },
-  { id: "actions", path: "/acceptance/atlas/actions" },
+  { id: "pulls", path: "/geo/atlas/pulls" },
+  { id: "actions", path: "/geo/atlas/actions" },
   { id: "notifications", path: "/notifications" },
   { id: "settings", path: "/settings/profile" },
 ];
@@ -283,23 +274,17 @@ const say = (s: string) =>
   console.log(
     `[ui ${((performance.now() - t0) / 1000).toFixed(0).padStart(4)}s] ${s}`,
   );
-const ACCEPTANCE_TOKEN = process.env.ACCEPTANCE_TOKEN;
-const TOKEN = given(ACCEPTANCE_TOKEN)
-  ? ACCEPTANCE_TOKEN
-  : `ui-gate-${process.pid}`;
 // "" when not given: served and seeded here.
 let BASE = opt("--base") ?? "",
   seedFile = opt("--seed") ?? "";
-let server: ChildProcess | undefined,
-  runner: FakeRunner<Dispatch> | undefined,
-  browser: Browser | undefined;
+let server: ChildProcess | undefined, browser: Browser | undefined;
 // Browsers besides Chromium (WebKit), closed with it.
 const browsers: Browser[] = [];
 // The seed's temp dir, while there is one.
 let work = "";
 const cleanup = () => {
-  // SIGTERM to serve.ts alone: it stops each of its children's process groups (scripts/serve.ts),
-  // which a SIGKILL to it, or to its group, would orphan.
+  // SIGTERM to demo-system.ts alone: it stops its serve, which stops each of its children's process
+  // groups; a SIGKILL to it, or to its group, would orphan them.
   server?.kill("SIGTERM");
   if (work !== "")
     rmSync(work, { recursive: true, force: true, maxRetries: 3 });
@@ -391,88 +376,18 @@ try {
     );
 
   // 2. A seeded host.
-  if (BASE === "") {
-    const port = await servePort();
-    BASE = `http://127.0.0.1:${port}`;
-    runner = await startFakeRunner<Dispatch>();
-    const srv = spawn(process.execPath, oldGateway(), {
-      cwd: root,
-      env: {
-        ...process.env,
-        PORT: String(port),
-        ACCEPTANCE_TOKEN: TOKEN,
-        GITHOST_DEV_CLOCK: "1",
-        // Notifications without settling: seeding reads them right after acting.
-        GITHOST_NOTIFY_SETTLE: "0",
-        RUNNER_URL: runner.url,
-        INTERNAL_SECRET: runner.secret,
-      },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    server = srv;
-    srv.stderr.on("data", () => {});
-    await new Promise<void>((ok, bad) => {
-      createInterface({ input: srv.stdout }).on("line", (l) => {
-        if (l.includes("ready")) ok();
-      });
-      srv.on("exit", (c) => bad(new Error(`serve exited (${c})`)));
-    });
-    for (let i = 0; i < 30; i++) {
-      if (
-        await fetch(`${BASE}/signin`).then(
-          (r) => r.ok,
-          () => false,
-        )
-      )
-        break;
-      await new Promise((ok) => setTimeout(ok, 500));
-    }
-    say(`serving ${BASE}`);
-  }
-  /** The seed hands the host back to the real clock when its story ends, and pages are read at
-   * SEED_NOW, so anything the host records later (a pull request's mergeability, computed on a
-   * first visit) would read "in 12 d". Set the host's clock to SEED_NOW before each page (it
-   * advances in real time from there). A host served without the dev clock answers 404: no-op. */
-  const holdClock = async (): Promise<void> => {
-    await fetch(`${BASE}/api/dev/clock`, {
-      method: "PUT",
-      headers: {
-        authorization: `Bearer ${TOKEN}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({ at: SEED_NOW }),
-    });
-  };
-  if (seedFile === "") {
+  if (BASE === "" || seedFile === "") {
     work = mkdtempSync(join(resolve(tmpdir()), "githost-ui-"));
-    const env = { ...process.env, BASE, ACCEPTANCE_TOKEN: TOKEN, SEED_NOW };
-    const r = spawnSync(process.execPath, [script("seed-demo"), work], {
-      env,
-      encoding: "utf8",
+    const demo = serveDemo({
+      root,
+      work,
+      port: await servePort(),
+      serving: (base) => say(`serving ${base}`),
     });
-    if (r.status !== 0)
-      throw new Error(
-        `seed failed:\n${r.stdout.split("\n").slice(-6).join("\n")}\n${r.stderr}`,
-      );
-    seedFile = join(work, "seed.json");
-    const demo = JSON.parse(readFileSync(seedFile, "utf8")) as DemoSeed;
-    process.env.SEED_NOW = SEED_NOW; // seed-ci reads it
-    if (runner !== undefined)
-      demo.ci = await seedCi({
-        base: BASE,
-        admin: TOKEN,
-        human: { name: demo.human, token: demo.token },
-        runner,
-        holdClock: true,
-      });
-    demo.runners = await seedRunners({
-      base: BASE,
-      admin: TOKEN,
-      human: { name: demo.human, token: demo.token },
-      issue: Number(demo.issues?.diacritics ?? 1),
-      holdClock: true,
-    });
-    writeFileSync(seedFile, JSON.stringify(demo));
+    server = demo.child;
+    BASE = demo.base;
+    seedFile = demo.seedFile;
+    await demo.seeded;
     say("seeded");
   }
   // The platform's endpoints close a connection left idle for minutes, as one is through a seed:
@@ -498,31 +413,30 @@ try {
     browsers.push(again);
   }
   const seed = JSON.parse(readFileSync(seedFile, "utf8")) as DemoSeed;
-  const session = (await (
-    await fetch(`${BASE}/api/session`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: seed.human, token: seed.token }),
-    })
-  ).json()) as { session: string };
+  // The deployed system signs people in through their provider: a session given outright wins.
+  if (given(process.env.UI_SESSION)) seed.session = process.env.UI_SESSION;
   if (EVERY_PAGE) {
-    const cookie = `githost_session=${session.session}`;
-    seed.commits = await findCommits(BASE, seed, cookie);
+    seed.commits = await findCommits(BASE, seed, seed.token);
     // A list shows a pull request's mergeability as last computed, and GET pull computes it: which
     // page a run reaches first would decide what the Overview says ("unchecked" or "fast-forward").
     // Open every open pull request first, so every run shoots the same state.
-    // Open in every sense the lists use (pulls.astro: open, approved, rejected): a pull request with
-    // changes requested left out here got its size from whichever context opened its page first,
-    // so /pulls showed "+1 −1" in some views and not others.
-    const open = (await (
-      await fetch(`${BASE}/api/pulls?state=open,approved,rejected&limit=100`, {
-        headers: { cookie },
-      })
-    ).json()) as { pulls?: { repo: string; number?: number; id?: number }[] };
-    for (const r of open.pulls ?? [])
-      await fetch(`${BASE}/api/repos/${r.repo}/pulls/${r.number ?? r.id}`, {
-        headers: { cookie },
-      });
+    const headers = { authorization: `Bearer ${seed.token}` };
+    for (const repo of [
+      "geo/atlas",
+      "geo/orbit",
+      "geo/scout-notes",
+      "rhea/field-guide",
+    ]) {
+      const r = await fetch(
+        `${BASE}/api/v3/repos/${repo}/pulls?state=open&per_page=100`,
+        { headers },
+      );
+      if (!r.ok) throw new Error(`${repo}'s pull requests: ${r.status}`);
+      for (const { number } of (await r.json()) as { number: number }[])
+        await fetch(`${BASE}/api/v3/repos/${repo}/pulls/${number}`, {
+          headers,
+        });
+    }
   }
   const pages: UiPage[] = EVERY_PAGE
     ? // Every page and state ui-shots lists, by its id; focus shots are the same pages again.
@@ -544,11 +458,7 @@ try {
     !UPDATE &&
     RULE !== "baseline"
   ) {
-    seed.commits = await findCommits(
-      BASE,
-      seed,
-      `githost_session=${session.session}`,
-    );
+    seed.commits = await findCommits(BASE, seed, seed.token);
     const shot = new Set(pages.map((p) => p.path));
     // Focus shots are the same pages again; ui-shots' list keeps its own ids and expected statuses.
     rulePages = allPages(seed).filter(
@@ -574,6 +484,7 @@ try {
     console.log(
       `WARN baselines were shot with ${manifest.browser}, this browser is ${version}: anti-aliasing may differ (shoot both trees in one run, as ui-same does)`,
     );
+  const now = readAt ?? Date.now();
   const visual: string[] = [],
     overflows: string[] = [],
     baselines: string[] = [],
@@ -590,11 +501,11 @@ try {
       viewport: { width: 1440, height: 900 },
     });
     await warm.addCookies([
-      { name: "githost_session", value: session.session, url: BASE },
+      { name: "githost_session", value: seed.session, url: BASE },
     ]);
     const page = await warm.newPage();
     await page
-      .goto(`${BASE}/acceptance/atlas`, { waitUntil: "load", timeout: 120_000 })
+      .goto(`${BASE}/geo/atlas`, { waitUntil: "load", timeout: 120_000 })
       .then(() =>
         page.waitForFunction(
           () => document.querySelector('[aria-busy="true"]') === null,
@@ -624,7 +535,7 @@ try {
           });
           ctx.setDefaultTimeout(120_000); // a loaded machine (the gate runs beside its other suites)
           await ctx.addCookies([
-            { name: "githost_session", value: session.session, url: BASE },
+            { name: "githost_session", value: seed.session, url: BASE },
           ]);
           // Signed-out pages in a context of their own, so pages can load side by side.
           const anon = await eb.newContext({
@@ -634,16 +545,29 @@ try {
             reducedMotion: "reduce",
           });
           anon.setDefaultTimeout(120_000);
+          // Someone new choosing a username: signed out, with auth's join cookie (its presence is all
+          // the page reads).
+          const joiner = await eb.newContext({
+            viewport: { width, height: width < 600 ? 844 : 900 },
+            deviceScaleFactor: 1,
+            colorScheme: theme,
+            reducedMotion: "reduce",
+          });
+          joiner.setDefaultTimeout(120_000);
+          await joiner.addCookies([
+            { name: "githost_join", value: "waiting", url: BASE },
+          ]);
           try {
             await pool(pages, CONCURRENCY, async (p) => {
               const name = `${p.id}.${theme}.${width}${engine === "chromium" ? "" : `.${engine}`}`;
-              const page = await (p.auth === false ? anon : ctx).newPage();
+              const page = await (
+                p.joining === true ? joiner : p.auth === false ? anon : ctx
+              ).newPage();
               page.on("console", (m) => {
                 if (/Content Security Policy/i.test(m.text()))
                   refused.push(`${name} (${p.path}): ${m.text()}`);
               });
               try {
-                await holdClock();
                 const res = await page.goto(BASE + p.path, {
                   waitUntil: "load",
                 });
@@ -654,7 +578,7 @@ try {
                   return;
                 }
                 await normalize(page, {
-                  now: Date.parse(SEED_NOW),
+                  now,
                   mask: p.mask,
                   hide: p.hide,
                 });
@@ -674,6 +598,7 @@ try {
                     if (o !== null) overflows.push(overflowed(p, view, o));
                   }
                   await openDetails(page);
+                  await page.evaluate(tagHidden);
                   if (RULE !== "overflow")
                     for (const v of await page.evaluate(baselineRule, {
                       debug: flag("--debug"),
@@ -759,10 +684,9 @@ try {
                   // and fails only if that one differs too (a real change differs on every load).
                   if (!r.ok) {
                     const first = r.why;
-                    await holdClock();
                     await page.goto(BASE + p.path, { waitUntil: "load" });
                     await normalize(page, {
-                      now: Date.parse(SEED_NOW),
+                      now,
                       mask: p.mask,
                       hide: p.hide,
                     });
@@ -800,6 +724,7 @@ try {
                 const o = await page.evaluate(overflowRule);
                 if (o !== null) overflows.push(overflowed(p, view, o));
                 await openDetails(page);
+                await page.evaluate(tagHidden);
                 for (const v of await page.evaluate(baselineRule, {}))
                   baselines.push(
                     `${p.id} (${p.path}) ${view}: ${v.offset > 0 ? "+" : ""}${v.offset}px ${v.mark === true ? "off the name's middle" : v.row === true ? "off the row's baseline" : "off the line's baseline"}: ${v.selector} "${v.text}"`,
@@ -847,10 +772,10 @@ try {
               }
             });
             for (const p of rulePages) {
-              if (p.auth === false) await ctx.clearCookies();
-              const page = await ctx.newPage();
+              const page = await (
+                p.joining === true ? joiner : p.auth === false ? anon : ctx
+              ).newPage();
               try {
-                await holdClock();
                 const res = await page.goto(BASE + p.path, {
                   waitUntil: "load",
                 });
@@ -869,17 +794,10 @@ try {
                 );
               } finally {
                 await page.close();
-                if (p.auth === false)
-                  await ctx.addCookies([
-                    {
-                      name: "githost_session",
-                      value: session.session,
-                      url: BASE,
-                    },
-                  ]);
               }
             }
           } finally {
+            await joiner.close();
             await anon.close();
             await ctx.close();
           }
@@ -904,7 +822,7 @@ try {
       JSON.stringify(
         {
           browser: version,
-          seedNow: SEED_NOW,
+          now: new Date(now).toISOString(),
           widths: WIDTHS,
           themes: THEMES,
           pages: (EVERY_PAGE ? pages : PAGES(seed)).map((p) => p.id),
@@ -962,7 +880,6 @@ try {
   );
 } finally {
   await closeBrowser();
-  runner?.close();
   cleanup();
 }
 say(failures > 0 ? `FAILED (${failures})` : "passed");

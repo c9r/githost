@@ -36,7 +36,12 @@ class World {
   /** githost's calls, in order. */
   calls: string[] = [];
   /** The end reports' bodies. */
+  /** What each end told githost, but when it ran (in `ran`). */
   reports: unknown[] = [];
+  /** When each end said its container ran. */
+  ran: { start: unknown; from: unknown; to: unknown }[] = [];
+  /** Each hour's charge while it runs. */
+  charged: unknown[] = [];
   work = { open_jobs: 0, sessions: [] as { state: string }[] };
   ends: Record<string, number> = {};
   spend: unknown = { may: true, ownerId: OF.ownerId, box };
@@ -98,7 +103,23 @@ class World {
           const { pathname } = new URL(request.url);
           this.calls.push(`${request.method} ${pathname}`);
           if (pathname === "/api/runner/ended")
-            void request.json().then((body) => this.reports.push(body));
+            void request.json().then((sent: unknown) => {
+              const body = new Map<string, unknown>(
+                Object.entries(Object(sent) as object),
+              );
+              const from = body.get("ran_from");
+              const to = body.get("ran_to");
+              this.ran.push({ start: body.get("ran_start"), from, to });
+              body.delete("ran_start");
+              body.delete("ran_from");
+              body.delete("ran_to");
+              const rest = Object.fromEntries(body);
+              this.reports.push(rest);
+            });
+          if (pathname === "/api/runner/ran")
+            void request
+              .json()
+              .then((sent: unknown) => this.charged.push(sent));
           if (this.closed)
             return Promise.resolve(new Response("no", { status: 401 }));
           if (pathname === "/v1/models")
@@ -155,11 +176,12 @@ void describe("an agent's container", () => {
     ]);
     await w.life.boot(OF);
     assert.equal(w.starts, 1);
-    assert.deepEqual(w.calls, [
-      "POST /api/runner/claude",
+    // May it spend, and the runner as githost has it, are asked together: either may answer first.
+    assert.deepEqual(w.calls.slice(0, 2).toSorted(), [
       "GET /api/runner",
-      "GET /v1/models",
+      "POST /api/runner/claude",
     ]);
+    assert.deepEqual(w.calls.slice(2), ["GET /v1/models"]);
   });
 
   void it("isn't started when the agent may not call Claude, and says why", async () => {
@@ -318,6 +340,13 @@ void describe("an agent's container", () => {
     assert.equal(w.calls.at(-1), ENDED);
     // githost asked for it, so nothing is woken.
     assert.deepEqual(w.reports.at(-1), {});
+    // Its minutes: charged on the hour while it ran, then the rest from there to when it was seen to end.
+    assert.equal(w.charged.length, 1);
+    const hour = w.charged[0] as { ran_start: number; ran_to: number };
+    assert.equal(hour.ran_to - hour.ran_start, Life.CHARGE_MS);
+    assert.deepEqual(w.ran.at(-1)?.start, hour.ran_start);
+    assert.deepEqual(w.ran.at(-1)?.from, hour.ran_to);
+    assert.ok(Number(w.ran.at(-1)?.to) > hour.ran_to);
     // A message wakes it, with its time to itself again.
     assert.equal((await w.life.boot(OF)).kind, "up");
     await w.tick();

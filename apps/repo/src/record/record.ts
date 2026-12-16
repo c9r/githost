@@ -3,8 +3,10 @@
 // git by the engine's record pass and kept in this Domain's SQL. The files are the truth; the
 // index is derived and rebuilt from git when it's lost. Principals are account ids: a commit's
 // author is the account its email names on this host, or null (its name is still shown).
+import type * as Answers from "../answers/answers.ts";
 import type * as Issues from "../issues/issues.ts";
 import type * as Repo from "../repo/repo.ts";
+import type { JobKit } from "../runner-queue/runner-queue.ts";
 import type * as ViewsFile from "./record-views-file.ts";
 
 /** Front matter as the index reads it: top-level strings and lists. */
@@ -154,6 +156,8 @@ interface Guide {
   /** It was longer than the limit, and cut. */
   readonly cut: boolean;
   readonly text: string;
+  /** What the program gives its agents beyond githost's own, read at the same commit; null for nothing. */
+  readonly kit: JobKit | null;
 }
 
 /** GET /record/transcripts: days kept, 0 for none, null for githost's default. */
@@ -330,7 +334,7 @@ interface Decided extends Signed {
   readonly app: string | null;
 }
 
-/** A decision file's own facts: who decided (the commit that set `decided:`), asked, gave feedback. */
+/** A decision file's own facts: who decided (the commit that gave the answer), asked, gave feedback. */
 interface DecisionFacts {
   readonly oid: string | null;
   readonly decided: Decided | null;
@@ -444,6 +448,8 @@ interface IssueKeys {
 interface Conversation {
   readonly file: RecordFileFull;
   readonly decision: DecisionFacts | null;
+  /** Who has been told a decision's answer, and what they said back; null while it's open. */
+  readonly after: Answers.After | null;
   readonly comments: readonly RecordFileFull[];
   readonly commentsMore: boolean;
   /** Every comment the index holds on the issue, not only the page's; 0 for other files. */
@@ -526,6 +532,11 @@ interface Card {
   readonly movable: boolean;
   /** Why not, as a sentence to show, where the viewer writes here but not to this file: its branch is locked, protected or gone, or their access doesn't reach it. */
   readonly held: string | null;
+  /**
+   * A numbered issue's assignees as account ids, which the board's route names into `assignees` and
+   * leaves out of what it answers (the repository holds ids, the directory their names).
+   */
+  readonly accounts?: readonly number[];
   /**
    * Its own project's schema, when a project below the page has one that isn't the page's: the
    * keys a move writes. Null when the page's schema applies.
@@ -812,6 +823,8 @@ interface ListCard {
   readonly movable: boolean;
   /** Why not, as a sentence to show, where the viewer writes here but not to this file: its branch is locked, protected or gone, or their access doesn't reach it. */
   readonly held: string | null;
+  /** A numbered issue's assignees as account ids, which the route names into `assignees` (Card's). */
+  readonly accounts?: readonly number[];
 }
 
 /** GET /record/board?layout=list: dated cards by start, then due, then path; then, with include=undated, open undated cards by path. */
@@ -862,6 +875,13 @@ interface BoardQuery {
 interface Written {
   readonly path: string;
   readonly commit: string;
+  readonly number: number | null;
+}
+
+/** PATCH /record/cards: a move's first card; `commit` null for numbered issues alone, which commit nothing. */
+interface Moved {
+  readonly path: string;
+  readonly commit: string | null;
   readonly number: number | null;
 }
 
@@ -977,6 +997,7 @@ const COUNTS_VALUE_CHARS = 100;
 
 export type {
   CardMove,
+  Moved,
   CardMoves,
   Asked,
   Question,

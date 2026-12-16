@@ -321,11 +321,10 @@ impl<D: Db> Walk<'_, D> {
 
     fn file(&mut self, path: &BString, status: &'static str, old: Option<ObjectId>, new: Option<ObjectId>) {
         let p = path.to_str_lossy().into_owned();
-        if let (Some(n), None) = (new, old) {
-            if self.added.len() < PATHS * 4 {
+        if let (Some(n), None) = (new, old)
+            && self.added.len() < PATHS * 4 {
                 self.added.insert(n, p.clone());
             }
-        }
         let m = self.matchers(&p);
         if m.is_empty() && status != "D" {
             return;
@@ -410,11 +409,10 @@ fn prefix_agrees(g: &str, dir: &str) -> bool {
 fn renames(list: Vec<Change>, added: &HashMap<ObjectId, String>) -> Vec<Change> {
     let mut gone: HashMap<String, Change> = HashMap::new();
     for c in &list {
-        if c.status == "D" {
-            if let Some(id) = &c.old_oid {
+        if c.status == "D"
+            && let Some(id) = &c.old_oid {
                 gone.entry(id.clone()).or_insert_with(|| c.clone());
             }
-        }
     }
     let mut taken = std::collections::HashSet::new();
     let mut out = Vec::new();

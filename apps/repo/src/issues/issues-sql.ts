@@ -13,6 +13,8 @@ import migration0007 from "../../migrations/issues/0007-open-pulls.sql";
 import migration0008 from "../../migrations/issues/0008-cross-references.sql";
 import migration0009 from "../../migrations/issues/0009-commit-references.sql";
 import migration0010 from "../../migrations/issues/0010-decision-notes.sql";
+import migration0011 from "../../migrations/issues/0011-board.sql";
+import migration0012 from "../../migrations/issues/0012-assigned-by.sql";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesReach from "./issues-reach.ts";
@@ -53,6 +55,8 @@ const issuesMigrations: readonly Migration[] = [
     name: "decision-notes",
     sql: migration0010,
   },
+  { aspect: "issues", version: 11, name: "board", sql: migration0011 },
+  { aspect: "issues", version: 12, name: "assigned-by", sql: migration0012 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -81,6 +85,9 @@ type IssueRow = {
   readonly mergedAt: number | null;
   readonly version: number;
   readonly comments: number;
+  /** Its column on the repository's board, where it was moved (migration 11); null for none. */
+  readonly boardState: string | null;
+  readonly boardRank: string | null;
 };
 
 const ISSUE_COLUMNS =
@@ -89,7 +96,7 @@ const ISSUE_COLUMNS =
   "i.state_reason AS stateReason, i.locked, i.lock_reason AS lockReason, i.milestone, " +
   "i.created_at AS createdAt, i.updated_at AS updatedAt, i.closed_at AS closedAt, " +
   "i.closed_by_id AS closedById, i.closed_by_owner_id AS closedByOwnerId, " +
-  "i.merged_at AS mergedAt, i.version, " +
+  "i.merged_at AS mergedAt, i.version, i.board_state AS boardState, i.board_rank AS boardRank, " +
   "(SELECT COUNT(*) FROM issue_comments c WHERE c.number = i.number AND c.deleted_at IS NULL) AS comments";
 
 type LabelRow = {
@@ -393,6 +400,19 @@ function selectFilePath(sql: SqlStorage, number: number): string | undefined {
   );
 }
 
+/** The issue files holding any of `numbers`, on whichever branch each is. One read. */
+function selectFilePaths(
+  sql: SqlStorage,
+  numbers: readonly number[],
+): { readonly number: number; readonly path: string }[] {
+  return sql
+    .exec<{ number: number; path: string }>(
+      "SELECT number, path FROM issue_numbers WHERE kind = 'file' AND path IS NOT NULL AND number IN (SELECT value FROM json_each(?)) ORDER BY number",
+      JSON.stringify(numbers),
+    )
+    .toArray();
+}
+
 /** Which of `numbers` an issue file holds (issue_numbers' kind 'file' with a path). One read. */
 function selectFileNumbers(
   sql: SqlStorage,
@@ -468,6 +488,10 @@ type IssueUpdate = IssueRowKey & {
   readonly closedAt?: Repo.Millis | null | undefined;
   readonly closedBy?: Repo.Actor | null | undefined;
   readonly mergedAt?: Repo.Millis | null | undefined;
+  /** Its column on the repository's board (null: none, where its state puts it); a close or reopen without one clears it. */
+  readonly boardState?: string | null | undefined;
+  /** Its order in that column. */
+  readonly boardRank?: string | null | undefined;
   readonly updatedAt: Repo.Millis;
 };
 
@@ -482,6 +506,19 @@ function updateIssue(sql: SqlStorage, update: IssueUpdate): void {
   if (update.body !== undefined) {
     columns.push("body = ?");
     values.push(update.body);
+  }
+  if (update.boardState !== undefined) {
+    columns.push("board_state = ?");
+    values.push(update.boardState);
+  } else if (update.state !== undefined) {
+    // A close or reopen takes the card out of the column it was moved to: it stands where its state
+    // puts it (an UPDATE reads the row as it was, so `state` here is the old one).
+    columns.push("board_state = CASE WHEN state = ? THEN board_state END");
+    values.push(update.state);
+  }
+  if (update.boardRank !== undefined) {
+    columns.push("board_rank = ?");
+    values.push(update.boardRank);
   }
   if (update.state !== undefined) {
     columns.push("state = ?");
@@ -564,6 +601,28 @@ function selectHeadlines(
         { title: r.title, author: actorOf(r.authorId, r.authorOwnerId) },
       ]),
   );
+}
+
+/** Each of `numbers`' title and whether it's open, in one read. An issue file's number has no row here. */
+function selectTitles(
+  sql: SqlStorage,
+  numbers: readonly number[],
+): {
+  readonly number: number;
+  readonly title: string;
+  readonly open: boolean;
+}[] {
+  return sql
+    .exec<{ number: number; title: string; state: string }>(
+      "SELECT number, title, state FROM issues WHERE number IN (SELECT value FROM json_each(?))",
+      JSON.stringify(numbers),
+    )
+    .toArray()
+    .map((r) => ({
+      number: r.number,
+      title: r.title,
+      open: r.state === "open",
+    }));
 }
 
 /** The whole issue: its row, labels, assignees, milestone and reactions. */
@@ -1248,16 +1307,38 @@ function selectAssignees(sql: SqlStorage, number: number): Repo.AccountId[] {
     .map((r) => r.accountId);
 }
 
+/**
+ * Assign `accountId`, keeping the act that did it (Acts.NOBODY: githost itself, and no one's to start
+ * an agent with).
+ */
 function insertAssignee(
   sql: SqlStorage,
   number: number,
   accountId: Repo.AccountId,
+  act: Acts.Id,
 ): void {
   sql
     .exec(
-      "INSERT OR IGNORE INTO issue_assignees (number, account_id) VALUES (?, ?) RETURNING number",
+      "INSERT OR IGNORE INTO issue_assignees (number, account_id, act) VALUES (?, ?, ?) RETURNING number",
       number,
       accountId,
+      act,
+    )
+    .toArray();
+}
+
+/** An issue's or pull request's assignee, and the act that assigned them. */
+interface Assigned {
+  readonly accountId: Repo.AccountId;
+  readonly act: Acts.Id;
+}
+
+/** Issue `number`'s assignees, with who assigned each (at most MAX_ASSIGNEES: one range of the key). */
+function selectAssigned(sql: SqlStorage, number: number): Assigned[] {
+  return sql
+    .exec<{ accountId: number; act: number }>(
+      "SELECT account_id AS accountId, act FROM issue_assignees WHERE number = ? ORDER BY account_id",
+      number,
     )
     .toArray();
 }
@@ -2208,6 +2289,7 @@ function selectNextSweepDue(sql: SqlStorage): number | null {
 }
 
 export type {
+  Assigned,
   SliceFrom,
   ClosingRow,
   IssueRow,
@@ -2368,8 +2450,10 @@ function deleteClosing(sql: SqlStorage, id: number): void {
 }
 
 export {
+  selectFilePaths,
   selectRepoComments,
   selectHeadlines,
+  selectTitles,
   putClosing,
   selectClosing,
   startClosing,
@@ -2420,6 +2504,7 @@ export {
   purgeMilestones,
   selectAssignees,
   insertAssignee,
+  selectAssigned,
   deleteAssignee,
   insertMentions,
   insertComment,

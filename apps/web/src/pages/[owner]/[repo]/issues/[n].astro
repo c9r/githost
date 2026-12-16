@@ -31,7 +31,7 @@ import { bodies, issueIds, issueOf, labelOf, milestoneOf, onRepo, people as name
 import { repoIssueWrites } from "../../../../lib/repo/collab-writes";
 import { repoPage } from "../../../../lib/repo/page";
 import * as IssuesClient from "@githost/repo/issues-client";
-import { issuePath, newIssuePath, plural, pullPath, repoParam } from "../../../../lib/format";
+import { issuePath, newIssuePath, plural, pullPath, repoParam, repoPath } from "../../../../lib/format";
 import { flash, load } from "../../../../lib/page";
 import { issueFilePath } from "../../../../lib/record";
 import { linkedPulls } from "../../../../lib/linked";
@@ -43,7 +43,10 @@ const s = Astro.locals.services;
 const { me } = Astro.locals;
 const here = issuePath(name, n);
 const num = /^\d{1,9}$/.test(n) ? Number(n) : 0;
-if (num === 0) return Astro.rewrite("/404");
+// A root issue file's address is one segment too (/issues/quoting.md, @githost/lib/record-page): the
+// file page takes it, by the address that names its folder, a post's body and all.
+if (num === 0)
+  return n.endsWith(".md") ? Astro.rewrite(`${repoPath(name)}/issues/issues/${encodeURIComponent(n)}`) : Astro.rewrite("/404");
 const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
 const repo = found.detail;
@@ -163,7 +166,7 @@ const open = issue.state === "open";
           <h1 class="item-head-title title-with-number"><TitleText text={issue.title} /> <span class="muted num">#{issue.number}</span></h1>
           <p class="item-head-meta">
             <IssueState state={issue.state} reason={issue.state_reason} />
-            <span><Who name={issue.user.login} kind={kindOf(issue.user)} showKind forWhom={owners.get(issue.user.login)} /> opened this <Time at={ms(issue.created_at)} /> · {plural(issue.comments, "comment")}</span>
+            <span><Who name={issue.user.login} kind={kindOf(issue.user)} showKind forWhom={owners.get(issue.user.login)} /> opened this{issue.created_at !== null && <> <Time at={ms(issue.created_at)} /></>} · {plural(issue.comments, "comment")}</span>
           </p>
           {open && (isMine ? (
             <NextBand tone="author" icon="person" mine>
@@ -197,7 +200,7 @@ const open = issue.state === "open";
             {timeline.map((x) => "more" in x ? (
               <MoreRow list="timeline" n={x.more.n} noun={["item", "items"]} href={x.more.href} kind={x.more.kind} tone="rail" />
             ) : ((it, chunk) => it.k === "comment" ? (
-              <li class="tl-c" {...chunkAttrs(chunk)}><Comment id={`issuecomment-${it.c.id}`} reach={it.c.reach} user={it.c.user} forWhom={owners.get(it.c.user.login)} at={it.c.created_at} edited={ms(it.c.updated_at) > ms(it.c.created_at) ? it.c.updated_at : null} body={it.c.body} html={it.c.body_html}
+              <li class="tl-c" {...chunkAttrs(chunk)}><Comment id={`issuecomment-${it.c.id}`} reach={it.c.reach} user={it.c.user} forWhom={owners.get(it.c.user.login)} at={it.c.created_at} edited={it.c.created_at !== null && ms(it.c.updated_at) > ms(it.c.created_at) ? it.c.updated_at : null} body={it.c.body} html={it.c.body_html}
                 actions={mayChange(it.c.user.login) ? { edit: `${here}?edit-comment=${it.c.id}#issuecomment-${it.c.id}`, remove: `${here}?delete-comment=${it.c.id}#issuecomment-${it.c.id}-delete` } : undefined}
                 editing={mayChange(it.c.user.login) && editComment === String(it.c.id) ? { action: here, entry: String(it.c.id), cancel: `${here}#issuecomment-${it.c.id}` } : undefined}
                 deleting={mayChange(it.c.user.login) && deleteComment === String(it.c.id) ? { action: here, entry: String(it.c.id), cancel: `${here}#issuecomment-${it.c.id}`, consequence: "It's gone for everyone, with its reactions." } : undefined} reactions={it.c.reactions} target={`comment:${it.c.id}`} canReact={can.can_comment.ok} isAuthor={isAuthor(it.c.user.login)} /></li>

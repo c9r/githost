@@ -9,6 +9,7 @@ import type {
   KVNamespace,
   Queue,
   R2Bucket,
+  WorkerVersionMetadata,
 } from "@cloudflare/workers-types";
 
 interface RepoEnv {
@@ -23,7 +24,7 @@ interface RepoEnv {
   readonly KeysDomain: DurableObjectNamespace;
   /** The engine Worker's Domains (repo → engine). */
   readonly EngineDomain: DurableObjectNamespace;
-  readonly RunnerDomain: DurableObjectNamespace;
+  readonly JobDomain: DurableObjectNamespace;
   readonly ContainerDomain: DurableObjectNamespace;
   /** The engine's and the hooks leaf's services (config/workers.ts: repo → {engine, hooks}). */
   readonly EngineService: Fetcher;
@@ -51,6 +52,12 @@ interface RepoEnv {
   readonly MemberLeftQueue: Queue;
   /** A payer's plan limits crossed (80%, 100%), consumed in auth, which tells its people. */
   readonly UsageNoticeQueue: Queue;
+
+  /**
+   * Which upload this code is (config/workers.ts `version`): its tag is the commit deployed. The
+   * Vitest pool binds none; `GET /version` answers null then.
+   */
+  readonly VERSION?: WorkerVersionMetadata | undefined;
 
   /** repo's own Ed25519 ring (secrets.md): service claims, grants, job tokens. */
   readonly SERVICE_KEYS: string;

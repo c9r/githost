@@ -40,6 +40,11 @@ interface ActorRef {
   readonly kind: "User" | "Bot";
   /** An agent's owner; null for a person, and for an agent whose owner its sender didn't know. */
   readonly ownerId: number | null;
+  /**
+   * Who answered for an agent that sent a message, as its credential said then (its creator first):
+   * they may ask whether it was read. Absent for anyone else's line.
+   */
+  readonly above?: readonly number[];
 }
 
 type SubjectType =
@@ -87,6 +92,10 @@ type Reason =
   | "next"
   | "goal_closed"
   | "decision"
+  // A question you asked was answered, or an answer may reach your work (answers-ops.ts).
+  | "answer"
+  // Someone said something back about an answer you gave (answers-ops.ts reply).
+  | "reply"
   | "goal"
   | "message"
   | "budget"
@@ -146,6 +155,39 @@ type Change =
     }
   | { readonly kind: "asked"; readonly on: boolean }
   | { readonly kind: "feedback" }
+  // The answer to a question you asked, in its giver's own words; `choice` null: taken back.
+  | {
+      readonly kind: "answered";
+      readonly choice: string | null;
+      /** The answer the agent last heard, when this one replaces it. */
+      readonly was: string | null;
+      readonly words: string | null;
+      readonly byId: number | null;
+      /** It answers something the agent was assuming, not a question it asked. */
+      readonly belief: boolean;
+    }
+  // An answer that may reach your work: the same, and why, in the words of whoever passed it on.
+  | {
+      readonly kind: "told";
+      readonly choice: string;
+      readonly words: string | null;
+      readonly byId: number | null;
+      readonly belief: boolean;
+      readonly number: number | null;
+      /** The repository `number` is in, when it isn't the answer's. */
+      readonly repo: string | null;
+      readonly why: string;
+    }
+  /**
+   * Said back about an answer you gave; `question`: what it asks you, apart from the report. `text`
+   * null: it may be about work you can't read, so it's on the decision's page, shown if you may.
+   */
+  | {
+      readonly kind: "replied";
+      readonly byId: number;
+      readonly text: string | null;
+      readonly question: string | null;
+    }
   /** A merge the agent had arranged here was put down when `by` stopped it. */
   | {
       readonly kind: "merge_off";
@@ -153,7 +195,7 @@ type Change =
       readonly by: string;
     }
   /** A connected app recorded this answer as you. */
-  | { readonly kind: "answered"; readonly to: string }
+  | { readonly kind: "recorded"; readonly to: string }
   /** The app it was done through. */
   | { readonly kind: "through"; readonly app: string }
   | {
@@ -637,10 +679,22 @@ interface MessageAnswer {
   readonly to?: StandIn;
 }
 
+/**
+ * `GET /messages/:messageId`, asked by its sender, this Inbox's owner, or whoever answers for either:
+ * when it was sent, and when it was read, which for an agent is when its session took it in
+ * (ack_delivery). Null until then. Absent where a person read it and the message isn't from one of
+ * their own agents: when a person reads is theirs.
+ */
+interface MessageState {
+  readonly messageId: string;
+  readonly sentAt: number;
+  readonly readAt?: number | null;
+}
+
 /** Who sends a message, as their credential says. */
 type Sender = Pick<
   ClaimsPrincipal,
-  "kind" | "id" | "login" | "owner" | "chain"
+  "kind" | "id" | "login" | "owner" | "chain" | "session"
 >;
 
 /** `POST /forwarded/deliveries`: what was addressed to a retired agent, for who stands in for it. */
@@ -669,6 +723,7 @@ export type {
   MarkAnswer,
   MessageBody,
   MessageAnswer,
+  MessageState,
   Sender,
   ForwardedDeliveries,
   ForwardedMessage,

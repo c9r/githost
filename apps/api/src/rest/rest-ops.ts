@@ -145,7 +145,16 @@ async function callerOf(call: RestCall, asked: Meter): Promise<RestCaller> {
   if (who.kind === "refused") throw badCredentials(who.message);
   if (who.kind === "limited") throw limited(who.retryAfter);
   if (who.kind === "over")
-    refuseRate(request, { kind: "account", id: who.principal?.id }, who.rate);
+    refuseRate(
+      request,
+      {
+        kind: "account",
+        id: who.principal?.id,
+        login: who.principal?.login,
+        owner: who.principal?.owner,
+      },
+      who.rate,
+    );
   recordCredential(request, who.caller.principal);
   refuseFineGrainedWrite(request, call.url, who.caller.principal);
   if (meter.conditional)
@@ -153,7 +162,12 @@ async function callerOf(call: RestCall, asked: Meter): Promise<RestCaller> {
   if (who.caller.rate !== null)
     recordRate(
       request,
-      { kind: "account", id: who.caller.principal.id },
+      {
+        kind: "account",
+        id: who.caller.principal.id,
+        login: who.caller.principal.login,
+        owner: who.caller.principal.owner,
+      },
       who.caller.rate,
     );
   return {
@@ -198,7 +212,8 @@ async function jobCaller(
 /**
  * A fine-grained token's account- or org-level write, decided here once for every route, as main's
  * v3 router did (auth/can.ts fineGrainedWrite): its repositories and permissions describe
- * repositories, so a write that isn't a repository's is refused 403 unless it opts in. Creating a
+ * repositories, so a write that isn't a repository's is refused 403 unless it opts in. A repository's keys
+ * (/api/repos/:owner/:repo/keys) are its own, and its Repo decides. Creating a
  * repository does with every repository and administration: write (GitHub's rule; the Domain's
  * creator.ts checks it again); the caller's own inbox does. Managing an organization's agents does
  * for a token with its "agents: write", which auth checks against the agent. GraphQL is decided by its
@@ -217,6 +232,11 @@ function refuseFineGrainedWrite(
   // A deleted repository is one still, by its id: its Repo decides, as for a live one.
   if (/^\/api\/v3\/(repos|repositories|deleted-repos)\//.test(path)) return;
   if (/^\/api\/v3\/notifications(\/|$)/.test(path)) return;
+  // A repository's keys: the Repo decides, by the token's secrets permission and its repositories.
+  if (/^\/api\/repos\/[^/]+\/[^/]+\/keys(\/|$)/.test(path)) return;
+  // An agent saying what it's on changes no account: a fine-grained token is what most agents hold.
+  if (request.method === "POST" && /^\/api\/v3\/user\/statuses\/?$/.test(path))
+    return;
   if (path === "/api/graphql") return;
   if (
     token.agentsOrg !== null &&
@@ -525,6 +545,27 @@ async function getRateLimit(call: RestCall): Promise<Response> {
   return json(rateLimitBody(rate));
 }
 
+/**
+ * @route GET /api/v3
+ * The API's root, as GitHub's: where its main resources are. gh reads it for the credential's
+ * headers (`gh auth status`), so it authenticates and charges as any read does.
+ */
+async function getRoot(call: RestCall): Promise<Response> {
+  await callerOf(call, READ_METER);
+  const api = call.url.origin + "/api/v3";
+  return json({
+    current_user_url: api + "/user",
+    current_user_repositories_url:
+      api + "/user/repos{?type,page,per_page,sort}",
+    issues_url: api + "/issues",
+    notifications_url: api + "/notifications",
+    organization_url: api + "/orgs/{org}",
+    rate_limit_url: api + "/rate_limit",
+    repository_url: api + "/repos/{owner}/{repo}",
+    user_url: api + "/users/{user}",
+  });
+}
+
 /** @route GET /api/v3/repositories/:id */
 async function getRepoById(call: RestCall, id: string): Promise<Response> {
   const n = Number(id);
@@ -561,6 +602,7 @@ export {
   getOrgTeams,
   getRepo,
   getRateLimit,
+  getRoot,
   getRepoById,
   getUser,
   getViewer,

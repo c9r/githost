@@ -83,7 +83,8 @@ already has as many identities as allowed.
 `{"role": "member"|"owner"}` → `{"login", "role", "restore": true}`. Restores an organization's
 member as a backup recorded them: added at once, where the owners' `PUT /api/v3/orgs/:org/memberships/:username`
 invites anyone who isn't the org's or the inviter's own agent (organization invitations, below).
-The `member_added` event carries `"restore": true`. `404` for an unknown org or account.
+The `member_added` event carries `"restore": true`. An agent is restored
+as `member` only, and a person's agent after its person (422). `404` for an unknown org or account.
 
 ### `POST /api/admin/repos` (admin)
 
@@ -162,12 +163,14 @@ which end in a `githost_session` cookie, good for 7 days. A person sees and unli
 sign-ins under **Settings → Sign-in**. The API around them:
 
 - `GET /api/instance` (also `GET /api/signin`; no credential) → `{"name", "join":
-  "open"|"domains"|"invite", "providers": [{"id", "name"}], "claim": bool, "plans"}`: what the
+  "open"|"domains"|"invite", "providers": [{"id", "name"}], "claim": bool, "plans", "version"}`: what the
   instance calls itself, who may join (never the domain list), the enabled providers, whether the
   first-admin claim is still open, and its plans as the public front page shows them: `null` unless
   the operator configured `PLANS`, else `[{"id", "label", "price", "description", "limits":
   {"ciMinutes", "storage", "repositories", "agents"}}]` in the operator's order (a missing limit is
-  unlimited; Stripe ids never appear). Limited per address like any anonymous call.
+  unlimited; Stripe ids never appear). Then `"version"`: the commit the instance was deployed from,
+  its first 12 hex digits as the deploy tagged the upload, or `null` where no deploy tagged it.
+  Limited per address like any anonymous call.
 - `GET /api/admin/signin` (admin) → `{"name", "join", "domains", "verifiedEmail", "claimed",
   "invites": [{"email", "invitedBy", "createdAt", "usedBy", "usedAt"}], "providers"}`.
 - `PUT /api/admin/signin` (admin) `{"join", "domains"?: [...], "verifiedEmail"?: bool}`: the
@@ -204,7 +207,8 @@ Tokens**. An agent makes its own with its full token, and its owner may make the
   …}, "repositories": "all" | ["owner/name", …], "organization"?: {"login", "permissions": {"agents": "write"}}, "refs"?: [pattern], "paths"?: [path],
   "expires_at"?: ISO | null}` →
   `201` the token, with `"token"` shown once. Permissions: `contents`, `issues`,
-  `pull_requests`, `checks`, `actions`, `secrets`, `variables`, `repository_hooks`, `administration`, `metadata`.
+  `pull_requests`, `checks`, `actions`, `secrets`, `variables`, `repository_hooks`, `administration`, `metadata`,
+  `workflows` (write only; [Workflows](#workflows)).
   `"expires_at": null` is never. Left out, a user's expires in 90 days and an agent's never does; a
   time is at most a year away. An agent's token made with another token ends when that one does at the
   latest: left out, it ends then, and asking for longer is `422` with the date. `organization` lets a person's token manage the agents of an
@@ -223,6 +227,24 @@ Tokens**. An agent makes its own with its full token, and its owner may make the
 A token never exceeds its account: what it may do is the account's role **and** the token's
 permissions, repositories, refs and paths. A private repository the token isn't granted answers
 404; a missing permission answers 403 with a hint naming it.
+
+### Workflows
+
+Workflows and the push hooks run with the repository's secrets, so changing them takes more than
+`contents: write`, as on GitHub. A fine-grained token or an agent's grant needs **`workflows: write`**
+to create, change or delete anything under `.github/workflows/` or `.githost/workflows/`, or
+`.githost/register.ts`. That holds on every way of writing: a push, a merge (by the paths it
+changes), a commit made on the server, and the contents API. Without it the write is refused `403`
+with `code` `token_limit` (a token) or `agent_grant` (an agent's grant), words that say which
+permission is missing and who can give it, and `X-Accepted-GitHub-Permissions: workflows=write`. A
+change too large for githost to read whole is refused the same way, since it can't tell. A person's
+role, a session and a full-access token are unchanged. A CI job's `GITHUB_TOKEN` can't change these
+at all, whatever its `permissions`.
+
+`.githost/config` is the repository's policy (it switches the [built-in rules](../using/hooks.md)
+that judge pushes on and off), so changing it takes **`administration: write`** on a token or an
+agent's grant, as editing a ruleset does on GitHub, refused the same way with
+`X-Accepted-GitHub-Permissions: administration=write`.
 
 **A token never sees less than a visitor with none.** On a public repository the token isn't
 granted, or where it lacks the permission, it reads exactly what a signed-out visitor reads, over
@@ -373,4 +395,4 @@ folded into the merge's dry run when it makes one.
 
 **The hooks.** `.githost/register.ts` is a file like any other: a path-limited writer changes it only
 when every grant takes in `.githost/` or names the file, and anyone else who may push to the branch
-may change it ([Hooks](../using/hooks.md#who-may-change-hooks)).
+may change it ([Mods](../using/mods.md#who-may-change-hooks)).

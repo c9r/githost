@@ -58,6 +58,24 @@ struct ScanReq {
     packs: Vec<String>,
     /// Object ids everything live is reachable from.
     roots: Vec<String>,
+    #[serde(flatten)]
+    split: Split,
+}
+
+/// What a clone may be given, of a scan's or rewrite's roots and packs (program
+/// design/clone-carries.md, step 2). Absent (a caller from before it): every root is visible and no
+/// pack is hidden, as before.
+#[derive(serde::Deserialize, Clone, Default)]
+struct Split {
+    /// How many of `roots`, from the first, a clone or fetch may reach (refs, pull request heads).
+    /// The rest only keep what they reach (kept tips, drafts, decisions, the queue).
+    #[serde(default)]
+    visible: Option<usize>,
+    /// Listed packs no clone or fetch is given: what only the second kind of root reaches. An entry
+    /// of a pack that isn't hidden is never a duplicate of a hidden one's, since a clone has only the
+    /// first.
+    #[serde(default)]
+    hidden: Vec<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -87,11 +105,10 @@ pub(crate) fn forget(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Valu
             Err(std::sync::TryLockError::WouldBlock) => continue,
         };
         let m = marker(cfg, repo, k);
-        if let Some(n) = name_of(&m) {
-            if crate::unmark(cfg, repo, &m, &n) {
+        if let Some(n) = name_of(&m)
+            && crate::unmark(cfg, repo, &m, &n) {
                 names.push(n);
             }
-        }
     }
     // A pack file another key's marker names stays (two keys can hold one pack's bytes).
     let held: HashSet<String> = std::fs::read_dir(cfg.data.join(repo).join("keys"))
@@ -128,6 +145,12 @@ struct RewriteReq {
     /// Key for a pack of what roots that moved since the rewrite reach and it dropped (`collect`):
     /// written only then.
     extra: String,
+    /// Key for a pack of `pack`'s entries that only roots past `visible` reach, listed hidden:
+    /// written only when there are some, and only with `visible`.
+    #[serde(default)]
+    kept: Option<String>,
+    #[serde(flatten)]
+    split: Split,
     /// Wait for the job to end, however long, rather than START_WAIT: a caller that holds its call
     /// through a job anyway (EngineDomain's job run). A lost call still loses nothing.
     #[serde(default)]
@@ -139,9 +162,10 @@ struct Listed {
     key: String,
     index: gix_pack::index::File,
     bytes: u64,
+    hidden: bool,
 }
 
-fn listed(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Vec<Listed>> {
+fn listed(cfg: &Cfg, repo: &str, keys: &[String], hidden: &[String]) -> Res<Vec<Listed>> {
     let dir = objects_dir(cfg, repo).join("pack");
     keys.iter()
         .map(|k| {
@@ -151,6 +175,7 @@ fn listed(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Vec<Listed>> {
                 key: k.clone(),
                 index: gix_pack::index::File::at(dir.join(format!("pack-{name}.idx")), gix::hash::Kind::Sha1)?,
                 bytes: std::fs::metadata(dir.join(format!("pack-{name}.pack")))?.len(),
+                hidden: hidden.contains(k),
             })
         })
         .collect()
@@ -224,9 +249,37 @@ fn entries(p: &Listed) -> Vec<(ObjectId, u64)> {
         .collect()
 }
 
+/// Does a pack older than `i` hold `id`, as a clone sees it: a hidden pack holds nothing for one
+/// that isn't, since no clone is given it.
+fn held_older(packs: &[Listed], i: usize, id: &ObjectId) -> bool {
+    packs[..i].iter().any(|o| (packs[i].hidden || !o.hidden) && o.index.lookup(id).is_some())
+}
+
 /// Is entry `id` of pack `i` live: reachable, and held by no older pack?
 fn live(packs: &[Listed], i: usize, id: &ObjectId, reach: &HashSet<ObjectId>) -> bool {
-    reach.contains(id) && !packs[..i].iter().any(|o| o.index.lookup(id).is_some())
+    reach.contains(id) && !held_older(packs, i, id)
+}
+
+/// What the roots reach (`all`), and of it what only the roots past `visible` do (`kept`): the
+/// visible roots are walked first, then the rest only beyond them, so the second set costs what it
+/// holds. Without `visible`, nothing is kept apart.
+struct Reach {
+    all: HashSet<ObjectId>,
+    kept: HashSet<ObjectId>,
+    missing: usize,
+}
+
+fn reach_split(db: &gix::odb::Handle, roots: &[String], visible: Option<usize>) -> Res<Reach> {
+    let ids = parse_oids(roots);
+    let Some(v) = visible else {
+        let (all, missing) = reachable(db, &ids)?;
+        return Ok(Reach { all, kept: HashSet::new(), missing });
+    };
+    let v = v.min(ids.len());
+    let (mut all, missing) = reachable(db, &ids[..v])?;
+    let kept = beyond(db, &ids[v..], &all)?;
+    all.extend(kept.iter().copied());
+    Ok(Reach { all, kept, missing })
 }
 
 pub(crate) fn scan(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
@@ -234,19 +287,21 @@ pub(crate) fn scan(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value>
     let t = std::time::Instant::now();
     let _using = ensure_packs(cfg, repo, &r.packs)?;
     let db = odb(cfg, repo)?;
-    let (reach, missing) = reachable(&db, &parse_oids(&r.roots))?;
-    let packs = listed(cfg, repo, &r.packs)?;
+    let Reach { all: reach, kept, missing } = reach_split(&db, &r.roots, r.split.visible)?;
+    let packs = listed(cfg, repo, &r.packs, &r.split.hidden)?;
     let out: Vec<serde_json::Value> = (0..packs.len())
         .map(|i| {
             let all = entries(&packs[i]);
             let live_bytes: u64 = all.iter().filter(|(id, _)| live(&packs, i, id, &reach)).map(|(_, n)| n).sum();
+            // Of the live bytes, those only roots past `visible` reach: what no clone may be given.
+            let hidden: u64 = all.iter().filter(|(id, _)| kept.contains(id) && live(&packs, i, id, &reach)).map(|(_, n)| n).sum();
             let unreachable: u64 = all.iter().filter(|(id, _)| !reach.contains(id)).map(|(_, n)| n).sum();
-            let duplicates = all.iter().filter(|(id, _)| packs[..i].iter().any(|o| o.index.lookup(id).is_some())).count();
-            serde_json::json!({"key": packs[i].key, "bytes": packs[i].bytes, "live": live_bytes, "unreachable": unreachable, "duplicates": duplicates})
+            let duplicates = all.iter().filter(|(id, _)| held_older(&packs, i, id)).count();
+            serde_json::json!({"key": packs[i].key, "bytes": packs[i].bytes, "live": live_bytes, "hidden": hidden, "unreachable": unreachable, "duplicates": duplicates})
         })
         .collect();
-    eprintln!("scan {repo}: {} packs, {} reachable objects, {missing} roots missing, in {:?}", packs.len(), reach.len(), t.elapsed());
-    Ok(serde_json::json!({"packs": out, "reachable": reach.len(), "missing": missing}))
+    eprintln!("scan {repo}: {} packs, {} reachable objects ({} only kept), {missing} roots missing, in {:?}", packs.len(), reach.len(), kept.len(), t.elapsed());
+    Ok(serde_json::json!({"packs": out, "reachable": reach.len(), "missing": missing, "split": r.split.visible.is_some()}))
 }
 
 /// A rewrite's job, kept beside its output key (`rewrites/` in the repository's data): what the
@@ -313,6 +368,10 @@ struct Record {
     bytes: u64,
     deduplicated: usize,
     extras: Vec<Extra>,
+    /// The pack of what only roots past `visible` reach, when the job was asked to keep it apart
+    /// (`kept`, null when there was none of it); absent when it wasn't asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kept: Option<Option<Extra>>,
 }
 
 /// `POST /repos/<repo>/rewrite`: None while the job runs (the call that starts it waits START_WAIT
@@ -326,6 +385,11 @@ pub(crate) fn rewrite(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<Option<serde_js
     let fresh = |k: &String| valid_key(k, repo) && !r.packs.contains(k);
     if !fresh(&r.key) || !fresh(&r.extra) || r.key == r.extra {
         return Err("invalid rewrite request".into());
+    }
+    if let Some(k) = &r.kept
+        && (!fresh(k) || *k == r.key || *k == r.extra || r.split.visible.is_none())
+    {
+        return Err("invalid rewrite request: its kept key".into());
     }
     let base = job(cfg, repo, &r.key);
     let Some(running) = Running::take(&base) else {
@@ -383,15 +447,27 @@ fn run(cfg: &Cfg, repo: &str, r: &RewriteReq, base: &Path) -> Res<()> {
     let _using = ensure_packs_counted(cfg, repo, &r.packs, &mut filled)?;
     let db = odb(cfg, repo)?;
     let at = std::time::Instant::now();
-    let (reach, _) = reachable(&db, &parse_oids(&r.roots))?;
+    let split = r.kept.as_ref().and(r.split.visible);
+    let Reach { all: reach, kept, .. } = reach_split(&db, &r.roots, split)?;
     let walked = at.elapsed();
-    let packs = listed(cfg, repo, &r.packs)?;
+    let packs = listed(cfg, repo, &r.packs, &r.split.hidden)?;
     let all = entries(&packs[i]);
-    let keep: Vec<ObjectId> = all.iter().filter(|(id, _)| live(&packs, i, id, &reach)).map(|(id, _)| *id).collect();
+    let live_ids: Vec<ObjectId> = all.iter().filter(|(id, _)| live(&packs, i, id, &reach)).map(|(id, _)| *id).collect();
+    // What only roots past `visible` reach goes into a pack of its own, listed hidden.
+    let (apart, keep): (Vec<ObjectId>, Vec<ObjectId>) = live_ids.into_iter().partition(|id| kept.contains(id));
     // Reachable entries left to the older pack holding them: the copy's links may then lead to
     // objects neither it nor its cut's bottom holds, so the Repo DO drops its cut (fetch/plan.ts).
-    let deduplicated = all.iter().filter(|(id, _)| reach.contains(id)).count() - keep.len();
+    let deduplicated = all.iter().filter(|(id, _)| reach.contains(id)).count() - keep.len() - apart.len();
     let n = keep.len();
+    let kept_pack = match (&r.kept, split) {
+        (Some(k), Some(_)) if !apart.is_empty() => {
+            let counts = count(&db, apart.clone(), AsIs)?;
+            let (o, bytes, _) = store_counts(cfg, repo, k, &db, counts)?;
+            Some(Some(Extra { key: k.clone(), objects: o.index.num_objects, bytes }))
+        }
+        (Some(_), Some(_)) => Some(None),
+        _ => None,
+    };
     let (objects, bytes, stored) = if keep.is_empty() {
         (0, 0, None)
     } else {
@@ -400,11 +476,12 @@ fn run(cfg: &Cfg, repo: &str, r: &RewriteReq, base: &Path) -> Res<()> {
         (o.index.num_objects, bytes, Some(stored))
     };
     write_whole(&with_ext(base, "reach"), &reach.iter().flat_map(|id| id.as_bytes().to_vec()).collect::<Vec<u8>>())?;
-    let rec = Record { pack: r.pack.clone(), roots: r.roots.clone(), objects, bytes, deduplicated, extras: Vec::new() };
+    let rec = Record { pack: r.pack.clone(), roots: r.roots.clone(), objects, bytes, deduplicated, extras: Vec::new(), kept: kept_pack };
     write_whole(&with_ext(base, "json"), &serde_json::to_vec(&rec)?)?;
     eprintln!(
-        "rewrite {repo}: kept {n} of {} objects, {} → {bytes} bytes, in {:?} ({filled}; walk {walked:?}{})",
+        "rewrite {repo}: kept {n} of {} objects ({} more apart), {} → {bytes} bytes, in {:?} ({filled}; walk {walked:?}{})",
         all.len(),
+        apart.len(),
         packs[i].bytes,
         t.elapsed(),
         stored.map(|s| format!(", {s}")).unwrap_or_default()
@@ -431,7 +508,7 @@ fn collect(cfg: &Cfg, repo: &str, r: &RewriteReq, base: &Path) -> Res<serde_json
         let _using = ensure_packs(cfg, repo, &r.packs)?;
         let db = odb(cfg, repo)?;
         let added = beyond(&db, &parse_oids(&moved), &reach)?;
-        let packs = listed(cfg, repo, &r.packs)?;
+        let packs = listed(cfg, repo, &r.packs, &r.split.hidden)?;
         let i = r.packs.iter().position(|k| *k == r.pack).ok_or("the pack isn't listed")?;
         let only_there = |id: &ObjectId| {
             packs[i].index.lookup(id).is_some() && !packs.iter().enumerate().any(|(j, p)| j != i && p.index.lookup(id).is_some())
@@ -456,7 +533,11 @@ fn collect(cfg: &Cfg, repo: &str, r: &RewriteReq, base: &Path) -> Res<serde_json
             t.elapsed()
         );
     }
-    Ok(serde_json::json!({"key": r.key, "objects": rec.objects, "bytes": rec.bytes, "deduplicated": rec.deduplicated, "extras": rec.extras}))
+    let mut out = serde_json::json!({"key": r.key, "objects": rec.objects, "bytes": rec.bytes, "deduplicated": rec.deduplicated, "extras": rec.extras});
+    if let Some(k) = &rec.kept {
+        out["kept"] = serde_json::json!(k);
+    }
+    Ok(out)
 }
 
 /// What `roots` reach that `known` doesn't: the walk stops at anything in `known` (its closure is
@@ -704,6 +785,81 @@ pub(crate) mod tests {
         assert_eq!(out["missing_total"], 1, "{out}");
         assert_eq!(out["missing"][0]["id"], gone.as_str());
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A deleted branch's commits stay for the restore window, kept by its kept tip, but no clone
+    /// may be given them. The scan says how much of a pack only such roots reach; the rewrite puts
+    /// that in a pack of its own, to be listed hidden, and the rest in the output. Then a newer pack
+    /// holding an object the hidden one also holds is no duplicate (a clone has only the first),
+    /// while the hidden pack's copy of something a visible pack holds is one.
+    #[test]
+    fn a_rewrite_keeps_what_only_kept_roots_reach_apart() {
+        let root = std::env::temp_dir().join(format!("rewrite-split-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let (url, _seen) = crate::upload_tests::gateway();
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        git(&src, &["init", "-q", "--bare"], "");
+        let blob = |s: &str| git(&src, &["hash-object", "-w", "--stdin"], s);
+        let shared = blob("shared\n");
+        let tree_a = git(&src, &["mktree"], &format!("100644 blob {shared}\tshared\n"));
+        let a = git(&src, &["commit-tree", &tree_a, "-m", "a"], "");
+        let secret = blob("secret\n");
+        let tree_b = git(&src, &["mktree"], &format!("100644 blob {shared}\tshared\n100644 blob {secret}\tsecret\n"));
+        let b = git(&src, &["commit-tree", &tree_b, "-p", &a, "-m", "b"], "");
+        let gone = blob("gone\n");
+        let (repo, k) = ("r", |n: &str| format!("r/{n}.pack"));
+        pack(&cfg, repo, &src, &k("old"), &[&a, &tree_a, &shared, &b, &tree_b, &secret, &gone]);
+        // `a` a branch's, `b` only a kept tip's.
+        let roots = serde_json::json!([a, b]);
+        let scan_of = |packs: &[&str], hidden: &[&str]| {
+            let body = serde_json::json!({"packs": packs.iter().map(|p| k(p)).collect::<Vec<_>>(), "roots": roots, "visible": 1, "hidden": hidden.iter().map(|p| k(p)).collect::<Vec<_>>()});
+            scan(&cfg, repo, &serde_json::to_vec(&body).unwrap()).unwrap()
+        };
+        let s = scan_of(&["old"], &[]);
+        let p = &s["packs"][0];
+        assert!(p["hidden"].as_u64().unwrap() > 0 && p["unreachable"].as_u64().unwrap() > 0, "{s}");
+        assert!(p["live"].as_u64().unwrap() > p["hidden"].as_u64().unwrap(), "{s}");
+
+        let req = serde_json::json!({"packs": [k("old")], "pack": k("old"), "roots": roots, "key": k("out"), "extra": k("x"), "kept": k("kept"), "visible": 1});
+        let out = answer(&cfg, repo, &req);
+        assert_eq!(out["objects"].as_u64(), Some(3), "a, its tree and the shared blob: {out}");
+        assert_eq!(out["kept"]["key"], serde_json::json!(k("kept")), "{out}");
+        assert_eq!(out["kept"]["objects"].as_u64(), Some(3), "b, its tree and the secret: {out}");
+        let idx = |key: &str| {
+            let name = std::fs::read_to_string(marker(&cfg, repo, key)).unwrap();
+            gix_pack::index::File::at(objects_dir(&cfg, repo).join(format!("pack/pack-{}.idx", name.trim())), gix::hash::Kind::Sha1).unwrap()
+        };
+        let has = |key: &str, id: &str| idx(key).lookup(ObjectId::from_hex(id.as_bytes()).unwrap()).is_some();
+        for id in [&a, &tree_a, &shared] {
+            assert!(has(&k("out"), id) && !has(&k("kept"), id), "{id} only in the output");
+        }
+        for id in [&b, &tree_b, &secret] {
+            assert!(has(&k("kept"), id) && !has(&k("out"), id), "{id} only in the kept pack");
+        }
+        assert!(!has(&k("out"), &gone) && !has(&k("kept"), &gone), "nothing reaches it");
+
+        // After the swap: the output, then the kept pack, hidden. Nothing of the first is hidden, and
+        // all the second holds is.
+        let s = scan_of(&["out", "kept"], &["kept"]);
+        assert_eq!(s["packs"][0]["hidden"], 0, "{s}");
+        assert_eq!(s["packs"][1]["hidden"], s["packs"][1]["live"], "{s}");
+        // A push brings the secret back on a branch: its pack holds it again. That's no duplicate of
+        // the hidden pack's, which no clone is given, so a clone of the visible packs is whole.
+        let tree_c = git(&src, &["mktree"], &format!("100644 blob {secret}\tsecret\n"));
+        let c = git(&src, &["commit-tree", &tree_c, "-p", &a, "-m", "c"], "");
+        pack(&cfg, repo, &src, &k("push"), &[&c, &tree_c, &secret]);
+        let body = serde_json::json!({"packs": [k("out"), k("kept"), k("push")], "roots": [a, c, b], "visible": 2, "hidden": [k("kept")]});
+        let s = scan(&cfg, repo, &serde_json::to_vec(&body).unwrap()).unwrap();
+        assert_eq!(s["packs"][2]["duplicates"], 0, "{s}");
+        assert!(s["packs"][1]["hidden"].as_u64().unwrap() < s["packs"][1]["live"].as_u64().unwrap(), "the hidden pack holds a visible object now: {s}");
+
+        // A caller from before the split: no `visible`, so nothing is kept apart.
+        let old = serde_json::json!({"packs": [k("old")], "pack": k("old"), "roots": [a, b], "key": k("whole"), "extra": k("y")});
+        let out = answer(&cfg, repo, &old);
+        assert_eq!((out["objects"].as_u64(), out.get("kept")), (Some(6), None), "{out}");
+        std::fs::remove_dir_all(root).ok();
     }
 
     /// The dogfood threw away four rewrites in five (843 MB each, minutes of work) because a push

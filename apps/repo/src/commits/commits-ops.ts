@@ -26,7 +26,8 @@
 // has none, and the tries' ≤ TRY_CALLS (10): each the engine's dirs 1, putPack 1, and the hooks' ≤ 3
 // (judgeWrite: the engine's push-hooks 1, the leaf's /register 1 and /push 1), none when nothing could
 // match. So commitFiles makes ≤ 12 (COMMIT_CALLS), and with can() a route ≤ 13; a commit id in `from` is
-// looked for first, the engine's reach 1.
+// looked for first, the engine's reach 1. POST /commits on the default branch then reads the commit
+// into the record before it answers (RecordOps.settle: ≤ 3), so that route makes ≤ 16.
 //
 // Not here yet, plainly: a tree mirror (each try reads its directories from the engine).
 import * as ActsSql from "../acts/acts-sql.ts";
@@ -280,7 +281,7 @@ async function commitFiles(
         status: 403,
         type: "forbidden",
         message: paths.reason,
-        code: "path_limit",
+        code: paths.code ?? "path_limit",
       });
   }
   // A CI job's token commits as github-actions[bot], the author that is no account (acting.ts).
@@ -490,6 +491,7 @@ async function commitFiles(
               old: tip ?? ZERO_OID,
               new: out.commit,
               forced: false,
+              skipped: answer.skipped,
               // The edited paths, whole (≤ MAX_EDITS); their blob ids aren't kept here.
               changed: {
                 paths: req.edits.map((e) => e.path).toSorted(),

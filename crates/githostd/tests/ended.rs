@@ -337,3 +337,64 @@ fn finds_repositories_without_following_symlinks() {
     let _ = std::fs::remove_dir_all(&wd);
     let _ = std::fs::remove_dir_all(&elsewhere);
 }
+
+/// The runner's own `.xdg/` folder, which sits in the agent's folder and so often in its clone,
+/// is the runner's, not the agent's work: a session that changed nothing keeps nothing, though its
+/// tools wrote there. (git ignores it through the session's global excludesFile, which keep, reading
+/// the clone isolated, doesn't see.) An agent stopped on githost.ai pushed a commit of it.
+#[test]
+fn the_runners_own_folder_in_the_clone_is_not_work() {
+    let fake = Fake::start();
+    fake.agent("alice", "t1");
+    let url = fake.repo("r-xdg");
+    let wd = tmp("wd");
+    let repo = clone(&fake, &url, &wd, "alice", "t1");
+    let state = repo.join(".xdg/state/tool");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join("history"), "a command\n").unwrap();
+    let k = ended::keep(
+        &repo,
+        &repo,
+        &ctx(&fake, "t1", "ended/alice/20261213T000000Z"),
+        &http(),
+    );
+    assert_eq!(k.result, "nothing", "{k:?}");
+    let _ = std::fs::remove_dir_all(&wd);
+}
+
+/// A repository the agent may only read (githost.ai: sd-budget's clone of the record): githost
+/// refuses its push, so its work there is skipped, kept on disk, and the note says why in githost's
+/// words, for a person to save it by hand.
+#[test]
+fn a_repository_the_agent_may_only_read_is_skipped_with_githosts_reason() {
+    let fake = Fake::start();
+    fake.agent("alice", "t1");
+    let url = fake.repo("r-read");
+    let wd = tmp("wd");
+    let repo = clone(&fake, &url, &wd, "alice", "t1");
+    std::fs::write(repo.join("notes.md"), "work\n").unwrap();
+    fake.state
+        .0
+        .lock()
+        .unwrap()
+        .read_only
+        .insert("alice".into());
+    let http: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let k = ended::keep(
+        &wd,
+        &repo,
+        &ctx(&fake, "t1", "ended/alice/20261213T000000Z"),
+        &http,
+    );
+    assert_eq!(k.result, "skipped", "{k:?}");
+    let note = k.notes.join(" ");
+    assert!(note.contains(&url), "names the repository: {note}");
+    assert!(
+        note.contains("403") && note.contains("Only read access"),
+        "githost's reason: {note}"
+    );
+    let _ = std::fs::remove_dir_all(&wd);
+}

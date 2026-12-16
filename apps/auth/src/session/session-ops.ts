@@ -20,6 +20,7 @@
 // `goal`), so a running agent hears it in its channel and an asleep one may be woken by it. It's
 // queued in the change's transaction (session/line) and sent from the agent's queue after the
 // request, so the request's calls stay as its row says.
+import { agentSizesSaid, isAgentSize } from "@githost/lib/agent-size";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { reads } from "@githost/directory/d1";
 import { isAgentId, repoByName } from "@githost/directory/read";
@@ -37,6 +38,7 @@ import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as AccountSql from "../account/account-sql.ts";
 import { agentPage } from "../account/names.ts";
+import * as AgentsClient from "../agents/agents-client.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as Budget from "../budget/budget.ts";
@@ -105,6 +107,10 @@ type SessionRoleAsk = NonNullable<Session.StartBody["role"]>;
 
 /** A guide as read from its program, before it's set on a session. */
 type SessionGuideRead = Omit<Session.Guide, "setAt" | "setBy">;
+/** A guide as read, with what its program gives its agents (for the start's job, never kept). */
+type SessionGuideKit = SessionGuideRead & {
+  readonly kit: RunnerQueue.JobKit | null;
+};
 
 function parseRole(value: unknown): SessionRoleAsk | null {
   if (value === null) return null;
@@ -124,7 +130,7 @@ function parseRole(value: unknown): SessionRoleAsk | null {
 /** POST /session's body. */
 function parseStartBody(body: unknown): Session.StartBody {
   if (!Session.isRecord(body)) throw invalid("Expected an object");
-  const { runner, goal, message, role, fresh, resume } = body;
+  const { runner, goal, message, role, fresh, resume, size } = body;
   const repos = Session.parseRepos(body.repos);
   if (typeof repos === "string") throw invalid(repos);
   if (
@@ -136,6 +142,8 @@ function parseStartBody(body: unknown): Session.StartBody {
     );
   if (typeof fresh !== "boolean") throw invalid("fresh: true or false");
   if (typeof resume !== "boolean") throw invalid("resume: true or false");
+  if (size !== undefined && size !== null && !isAgentSize(size))
+    throw invalid("size: one of " + agentSizesSaid() + ", or left out");
   return {
     runner,
     goal: parseGoal(goal),
@@ -144,6 +152,7 @@ function parseStartBody(body: unknown): Session.StartBody {
     repos,
     fresh,
     resume,
+    ...(size === undefined || size === null ? {} : { size }),
   };
 }
 
@@ -227,6 +236,9 @@ function parseHeardBody(body: unknown): Session.HeardBody {
 }
 
 /** PUT /session/listed's body. */
+/** The longest goal a list keeps: a repository's full name and an issue file's path. */
+const MAX_GOAL_KEY = 1024;
+
 function parseListedBody(body: unknown): Session.ListedBody {
   if (!Session.isRecord(body)) throw invalid("Expected an object");
   const { agentId, generation, compact, runner } = body;
@@ -252,6 +264,10 @@ function parseListedBody(body: unknown): Session.ListedBody {
   const budget = body.budget === null ? null : Budget.readState(body.budget);
   if (budget === undefined)
     throw invalid("budget: {budget, spent, allotted, unpriced, exhaustedAt}");
+  // Absent from an agent that told its list before goals were listed: none.
+  const goal = body.goal ?? null;
+  if (goal !== null && (typeof goal !== "string" || goal.length > MAX_GOAL_KEY))
+    throw invalid("goal: what it's on, or null");
   return {
     agentId,
     generation,
@@ -263,6 +279,7 @@ function parseListedBody(body: unknown): Session.ListedBody {
     runner,
     usage: parseListedUsage(body.usage),
     budget,
+    goal,
   };
 }
 
@@ -740,7 +757,7 @@ function callerSeal(access: Account.ContextAccess): string {
 async function readGuide(
   access: Account.ContextAccess,
   role: SessionRoleAsk,
-): Promise<SessionGuideRead> {
+): Promise<SessionGuideKit> {
   const { context } = access;
   const refused = (message: string): HttpError =>
     new HttpError({ status: 422, type: "no-role", message });
@@ -762,7 +779,7 @@ async function readGuide(
       repo.id,
       role.role,
     );
-    return { ...read, program: role.program };
+    return { ...read, kit: read.kit ?? null, program: role.program };
   } catch (error) {
     if (!(error instanceof HttpError) || error.status >= 500) {
       console.error("session/role: reading the guide", repo.id, error);
@@ -902,6 +919,13 @@ async function startAs(
     by,
     renewed?.runner ?? resumes?.runner ?? body.runner,
   );
+  if (body.size !== undefined && container === null)
+    throw new HttpError({
+      status: 422,
+      type: "no-size",
+      message:
+        "A size is for an agent in githost's own container; this one runs on a computer, which has the size it has",
+    });
   // After the await: what the record holds now decides. A revoke or retire meanwhile refuses,
   // and nothing has been recorded yet, so nothing is left live.
   agent = requireRunnable(context, was.budget);
@@ -991,6 +1015,8 @@ async function startAs(
     goal: goal ?? undefined,
     message: body.message ?? undefined,
     repos: reposOf(body.repos, goal, origin),
+    // What its role's program gives its agents, read with the guide just now.
+    ...(read?.kit != null ? { kit: read.kit } : {}),
     // Off: the runner uploads none (and an append would be refused).
     ...(keepDays === 0 ? { transcripts: false as const } : {}),
   };
@@ -1003,7 +1029,14 @@ async function startAs(
         spec,
         agentId: accountId,
         ownerId: agent.ownerId,
-        ...(container === null ? {} : { container }),
+        ...(container === null
+          ? {}
+          : {
+              container:
+                body.size === undefined
+                  ? container
+                  : { ...container, size: body.size },
+            }),
       },
     );
   } catch (error) {
@@ -1045,7 +1078,7 @@ async function startByMod(
       error.status === 429
     )
       throw error;
-    answer = { key: m.key, session: null, why: error.message };
+    answer = { key: m.key, session: null, why: modWhy(error, entity.login) };
   }
   return SessionSql.insertModStart(sql, entity.accountId, answer, Date.now());
 }
@@ -1074,6 +1107,7 @@ async function modStart(
     );
   if (lander.rank === "agent")
     await AgentsOps.requireStartsAgents(access, lander, now);
+  if (m.picker !== undefined) await refuseOwnPick(access, m.picker);
   const mark = StopOps.markOf(context);
   if (mark !== undefined)
     throw refusedByMod(
@@ -1094,6 +1128,10 @@ async function modStart(
     subject: m.cause.subject,
     by: m.cause.by,
     brought: m.cause.brought,
+    ...(m.cause.fork === true ? { fork: true } : {}),
+    ...(m.picker === undefined
+      ? {}
+      : { picker: { accountId: m.picker.id, login: m.picker.login } }),
   };
   const body: Session.StartBody = {
     runner: null,
@@ -1106,6 +1144,52 @@ async function modStart(
   return await startAs(access, lander, body, undefined, cause, now);
 }
 
+/**
+ * A mod starts no agent that its own chain picked (program project/hooks notebooks/api-as-author.md
+ * §6): an assignment or review request made by the agent itself, by an agent above it, or by one it
+ * made (or one they made), so agents can't set each other off in a loop. Below it is the picker's own
+ * chain's to say (GET /tree there, 1); a person or an account with no tree has none.
+ */
+async function refuseOwnPick(
+  access: Account.ContextAccess,
+  picker: Inbound.ModStartPerson,
+): Promise<void> {
+  const { context } = access;
+  const { entity } = context;
+  const refuse = (): never => {
+    throw refusedByMod(
+      entity.login +
+        " was picked by " +
+        (picker.id === entity.accountId
+          ? "itself"
+          : picker.login + ", an agent in its own chain") +
+        ", and a mod doesn't start an agent its own chain picked",
+    );
+  };
+  if (picker.id === entity.accountId) refuse();
+  if (picker.kind !== "agent") return;
+  const above =
+    AgentsSql.selectTree(context.sql, entity.accountId)?.chain ?? [];
+  if (above.includes(picker.id)) refuse();
+  const token = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "mod-start",
+    aud: ["auth"],
+    acting: { for: entity.accountId },
+    rid: access.rid,
+  });
+  try {
+    const tree = await AgentsClient.getTree(
+      { AccountDomain: context.env.AccountDomain, token },
+      { accountId: picker.id },
+    );
+    if (tree.chain.includes(entity.accountId)) refuse();
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) return;
+    throw error;
+  }
+}
+
 /** The line githost writes above a mod's words: which hook started the session, and on what. */
 function modLine(c: Session.Cause): string {
   return (
@@ -1116,18 +1200,36 @@ function modLine(c: Session.Cause): string {
     " started you, on " +
     c.event +
     " (" +
-    c.subject.type +
-    " " +
-    c.subject.id +
+    (c.fork === true
+      ? "a fork's pull request " + c.subject.id
+      : c.subject.type + " " + c.subject.id) +
     ") by " +
     c.by.login +
     (c.brought ? ", who brought it by git" : "") +
+    (c.picker === undefined
+      ? ""
+      : ", and " + c.picker.login + " chose you there") +
     "."
   );
 }
 
 const refusedByMod = (message: string): HttpError =>
   new HttpError({ status: 422, type: "mod-start", message });
+
+/**
+ * A refusal of a mod's start in the words of the docs' list (docs/using/mods.md, `$.start`), for the
+ * hook's run, where it follows "didn't start <agent>: ": the start by hand's own words are said to
+ * whoever asked, and some begin with a capital or tell them to stop or renew it.
+ */
+function modWhy(error: HttpError, login: string): string {
+  if (error.type === "busy")
+    return (
+      login + " is already running, and a mod starts only an agent that isn't"
+    );
+  if (error.type === "revoked") return login + " is retired or revoked";
+  const m = error.message;
+  return m.charAt(0).toLowerCase() + m.slice(1);
+}
 
 /** The agent, if it may start a session: not revoked or retired, with something left of its budget (422). */
 function requireRunnable(
@@ -1565,6 +1667,8 @@ async function setGoal(
       by: by.id,
       now,
     });
+    // Its owner's list shows what it's on.
+    if (set !== undefined) relist(context);
     if (set !== undefined && by.id !== agent.accountId)
       enqueueLine(context, {
         kind: "goal",
@@ -2284,6 +2388,10 @@ async function tellListed(
     compact: Session.compactOfRow(row),
     runner: live?.runner ?? null,
     ...use,
+    goal:
+      live === undefined || live.goal === null
+        ? null
+        : Session.goalKey(live.goal),
   };
   let told: boolean;
   try {

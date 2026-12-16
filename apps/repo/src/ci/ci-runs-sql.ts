@@ -12,7 +12,6 @@ import type * as Events from "../events/events.ts";
 import type * as Ci from "./ci.ts";
 import * as CiAsks from "./ci-asks.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
-import * as CiPlaceholderSql from "./ci-placeholder-sql.ts";
 import * as CiSql from "./ci-sql.ts";
 
 /** The most index entries one runs page walks when it filters by more than one key. */
@@ -188,6 +187,7 @@ type RunRow = {
   readonly workflowId: number;
   readonly workflowPath: string;
   readonly workflowName: string;
+  readonly workflowState: Ci.WorkflowState;
   readonly runNumber: number;
   readonly attempt: number;
   readonly title: string | null;
@@ -215,7 +215,7 @@ type RunRow = {
 
 const RUN_COLUMNS =
   "r.run_id AS runId, r.workflow_id AS workflowId, w.path AS workflowPath, w.name AS workflowName, " +
-  "r.run_number AS runNumber, r.attempt AS attempt, r.title AS title, r.event AS event, " +
+  "w.state AS workflowState, r.run_number AS runNumber, r.attempt AS attempt, r.title AS title, r.event AS event, " +
   "r.head_oid AS headOid, r.head_branch AS headBranch, r.actor_id AS actorId, " +
   "r.actor_owner_id AS actorOwnerId, r.triggering_actor_id AS triggeringActorId, " +
   "r.triggering_actor_owner_id AS triggeringActorOwnerId, r.status AS status, " +
@@ -242,6 +242,7 @@ function fromRunRow(repoId: number, r: RunRow): Ci.RunVal {
     workflowId: r.workflowId,
     workflowPath: r.workflowPath,
     workflowName: r.workflowName,
+    workflowState: r.workflowState,
     runNumber: r.runNumber,
     attempt: r.attempt,
     title: r.title,
@@ -264,7 +265,8 @@ function fromRunRow(repoId: number, r: RunRow): Ci.RunVal {
             by: { accountId: r.approvedById, ownerId: r.approvedByOwnerId },
             at: r.approvedAt,
           },
-    // A single run's read fills it (selectRun); a list fills a placeholder's (selectRuns).
+    noSecrets: r.noSecrets,
+    // A single run's read fills it (selectRun).
     dispatch: null,
     pulls: numbers(r.pulls),
     createdAt: r.createdAt,
@@ -397,14 +399,9 @@ function selectRun(
     .toArray()[0];
   if (row === undefined) return undefined;
   const run = fromRunRow(repoId, row);
-  // A re-run that hasn't started: waiting for a runner, or refused (the payer's CI minutes).
+  // A re-run that hasn't started: not planned yet, or refused (the payer's CI minutes).
   const waiting = CiDispatchSql.rerunWaiting(sql, runId);
-  if (waiting === undefined) {
-    // A placeholder whose dispatch no runner has taken yet.
-    const placeheld = CiPlaceholderSql.waiting(sql, [runId]).get(runId);
-    return placeheld === undefined ? run : { ...run, dispatch: placeheld };
-  }
-  return waiting.state === "cancelled"
+  return waiting === undefined || waiting.state === "cancelled"
     ? run
     : {
         ...run,
@@ -519,16 +516,7 @@ function selectRuns(
       filtered ? skip : 0,
     )
     .toArray();
-  // A placeholder whose dispatch no runner has taken yet says so (one read for the page).
-  const placeheld = CiPlaceholderSql.waiting(
-    sql,
-    rows.map((r) => r.runId),
-  );
-  const items = rows.map((r) => {
-    const run = fromRunRow(repoId, r);
-    const d = placeheld.get(run.runId);
-    return d === undefined ? run : { ...run, dispatch: d };
-  });
+  const items = rows.map((r) => fromRunRow(repoId, r));
   const last = items.at(-1);
   if (items.length === limit && last !== undefined)
     return { items, next: String(last.runId) };
@@ -853,7 +841,7 @@ function startAttempt(
   );
 }
 
-/** Ask run `runId`'s jobs to stop: the runner hears it in its next report's answer. */
+/** Run `runId` was asked to stop (ci-cancel-ops.ts stops its jobs). */
 function requestCancel(sql: SqlStorage, runId: number, now: number): void {
   sql.exec(
     "UPDATE ci_runs SET cancel_requested = 1, version = version + 1, updated_at = ? WHERE run_id = ?",

@@ -32,6 +32,7 @@ import type * as Ctx from "../inbox-context.ts";
 import {
   actorOf,
   doneOf,
+  changeOf,
   isIdList,
   isReason,
   parseText,
@@ -118,6 +119,7 @@ function kindOf(reason: string): SettleKind {
     reason === "review_requested" ||
     reason === "delegated" ||
     reason === "decision" ||
+    reason === "answer" ||
     reason === "goal" ||
     reason === "message" ||
     reason === "watch_done" ||
@@ -130,6 +132,8 @@ function kindOf(reason: string): SettleKind {
     reason === "mention" ||
     reason === "team_mention" ||
     reason === "hook" ||
+    // Replies to an answer gather while they come in: one thread, read together.
+    reason === "reply" ||
     // An overlap, or the repository's guidance changed: the work under way may be wrong already.
     reason === "subscribed"
   )
@@ -166,12 +170,14 @@ const PRIORITY: readonly string[] = [
   "watch_done",
   "delegated",
   "decision",
+  "answer",
   "review_requested",
   "assign",
   "goal_closed",
   "next",
   "mention",
   "team_mention",
+  "reply",
   "comment",
   "hook",
   "watch",
@@ -626,6 +632,8 @@ function netChange(
     });
   for (const k of keys) {
     if (k.startsWith("path:") || k === "rest") continue;
+    // The answer says it's decided, or open again.
+    if (k === "state" && keys.includes("answer")) continue;
     const c = changeFor(
       k,
       seen[k]?.[0] ?? "",
@@ -635,12 +643,55 @@ function netChange(
     );
     if (c !== undefined) items.push(c);
   }
+  // A reply that asks something comes before those that only report, so it isn't lost among them.
+  items.sort((a, b) => Number(asks(b)) - Number(asks(a)));
   const words = items.map(say);
   return {
     by,
     items,
     text: words.join(", "),
   };
+}
+
+/** An answer's facet (AnswersOps.answerFacet, tell) as its change. */
+function answerChange(
+  kind: "answered" | "told",
+  facet: string,
+  was: string | null = null,
+): Inbox.Change | undefined {
+  const v = parseText(facet);
+  return typeof v === "object" && v !== null && !Array.isArray(v)
+    ? changeOf({ ...v, kind, was })
+    : undefined;
+}
+
+/** A reply's facet (AnswersOps.reply) as its change. */
+function repliedChange(facet: string): Inbox.Change | undefined {
+  const v = parseText(facet);
+  return typeof v === "object" && v !== null && !Array.isArray(v)
+    ? changeOf({ ...v, kind: "replied" })
+    : undefined;
+}
+
+/** A reply that asks whoever answered something. */
+const asks = (c: Inbox.Change): boolean =>
+  c.kind === "replied" && c.question !== null;
+
+/** The longest a reply's words run in the plain line: the rest is on the decision's page. */
+const REPLY_SAID = 200;
+
+/** Words on one line, cut to fit the plain line. */
+function flatWords(s: string): string {
+  const one = s.replace(/\s+/g, " ").trim();
+  return one.length <= REPLY_SAID
+    ? '"' + one + '"'
+    : '"' + one.slice(0, REPLY_SAID - 1).trimEnd() + '…"';
+}
+
+/** The choice an answer's facet holds; null for none. */
+function choiceIn(facet: string): string | null {
+  const c = facet === "" ? undefined : answerChange("answered", facet);
+  return c?.kind === "answered" ? c.choice : null;
 }
 
 function changeFor(
@@ -685,13 +736,24 @@ function changeFor(
       return { kind: "asked", on: to === "1" };
     case "feedback":
       return { kind: "feedback" };
+    case "answer":
+      return to === ""
+        ? {
+            kind: "answered",
+            choice: null,
+            was: choiceIn(from),
+            words: null,
+            byId: null,
+            belief: false,
+          }
+        : answerChange("answered", to, choiceIn(from));
     case "merge_off:auto_merge":
       return { kind: "merge_off", what: "auto_merge", by: to };
     case "merge_off:queue":
       return { kind: "merge_off", what: "queue", by: to };
     case "answered":
       // Taken back, or answered again on the page: the reopening says so.
-      return to === "" ? undefined : { kind: "answered", to };
+      return to === "" ? undefined : { kind: "recorded", to };
     case "through":
       return to === "" ? undefined : { kind: "through", app: to };
     case "head":
@@ -718,6 +780,8 @@ function changeFor(
     }
     default:
       if (k.startsWith("said:")) return saidOf(k.slice("said:".length), to);
+      if (k.startsWith("told:")) return answerChange("told", to);
+      if (k.startsWith("replied:")) return repliedChange(to);
       // A mention with no state of its own (its event is its facet) says what a mention facet does.
       if (reason === "mention" || reason === "team_mention")
         return { kind: "mentioned" };
@@ -748,6 +812,9 @@ const VERDICT: Readonly<
   commented: "reviewed",
 };
 
+const quoted = (choice: string, words: string | null): string =>
+  '"' + choice + '"' + (words === null ? "" : ': "' + words + '"');
+
 /** One change as the agents' plain line says it. */
 function say(c: Inbox.Change): string {
   switch (c.kind) {
@@ -776,6 +843,29 @@ function say(c: Inbox.Change): string {
         ? "auto-merge turned off when " + c.by + " stopped you"
         : "taken out of the merge queue when " + c.by + " stopped you";
     case "answered":
+      return c.choice === null
+        ? "the answer was taken back"
+        : c.belief
+          ? "on what you were assuming: " + quoted(c.choice, c.words)
+          : "answered " + quoted(c.choice, c.words);
+    case "told":
+      return (
+        (c.belief
+          ? "something an agent was assuming may reach "
+          : "an answer that may reach ") +
+        (c.number === null
+          ? "your work"
+          : (c.repo ?? "") + "#" + String(c.number)) +
+        ", " +
+        quoted(c.choice, c.words)
+      );
+    case "replied":
+      return c.question !== null
+        ? "asks you: " + flatWords(c.question)
+        : c.text === null
+          ? "replied; read it on the decision's page"
+          : "replied: " + flatWords(c.text);
+    case "recorded":
       return "recorded as your answer: " + c.to;
     case "through":
       return "through " + c.app;
@@ -1256,6 +1346,48 @@ function readSubjects(context: Ctx.Context, keys: readonly string[]): void {
 }
 
 export type { Settled, SettleMessage };
+/**
+ * `GET /messages/:messageId`: a message's state for whoever may read it: its sender, this Inbox's
+ * owner, and whoever answers for either (the chain above each, as their credentials said). Undefined
+ * for anyone else, and for one that isn't here (never sent here, passed on to who stands in for a
+ * retired agent, or pruned), so asking tells a stranger nothing. Read is the thread's read: an
+ * agent's session took it in (ack_delivery), or a person read it.
+ */
+function messageState(
+  context: Ctx.Context,
+  asker: { readonly id: number; readonly chain: readonly number[] },
+  messageId: string,
+): Inbox.MessageState | undefined {
+  const askerId = asker.id;
+  // A message's slot and thread are keyed as subjectKey keys a Message subject with no repository.
+  const key = "0|Message|" + messageId;
+  const slot = SlotsSql.select(context.sql, key);
+  if (slot === undefined || slot.reason !== "message") return undefined;
+  const sender = stored(slot.actor, actorOf);
+  const above = ChainSql.select(context.sql);
+  const own = context.entity.accountId;
+  // A person's own agents ask for them: the person is in their chain.
+  const ownAgent = !isAgentId(own) && asker.chain.includes(own);
+  const may =
+    askerId === sender?.accountId ||
+    askerId === own ||
+    ownAgent ||
+    (sender?.above ?? []).includes(askerId) ||
+    (above !== undefined &&
+      (above.chain.includes(askerId) || above.owner === askerId));
+  if (!may) return undefined;
+  // When a person reads is theirs: anyone may message a person, and a read time told to anyone
+  // would say when they're online (rev-authority). Told to them, and to their own agents.
+  if (!isAgentId(own) && askerId !== own && !ownAgent)
+    return { messageId, sentAt: slot.firstAt ?? slot.at };
+  const thread = ThreadsSql.selectRead(context.sql, key);
+  return {
+    messageId,
+    sentAt: slot.firstAt ?? slot.at,
+    readAt: thread?.unread === 0 ? thread.lastReadAt : null,
+  };
+}
+
 export {
   DELIVERY_LINES,
   LEASE_MS,
@@ -1265,6 +1397,7 @@ export {
   deliverSlot as deliver,
   differing,
   lookSlot as look,
+  messageState,
   offer,
   pending,
   readSubjects,
