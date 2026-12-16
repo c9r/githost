@@ -847,18 +847,22 @@ function selectRollup(
  */
 function runnerState(
   sql: SqlStorage,
+  /** The commit `at` stands for: where its checks are filed. */
   head: Repo.Oid,
+  /** The commit asked about: its own jobs count, whatever was posted under their name since. */
+  at: Repo.Oid,
   context: string,
 ): Merge.CheckState["state"] {
   const job = sql
     .exec<{ status: Ci.Status; conclusion: Ci.Conclusion | null }>(
       "SELECT c.status, c.conclusion FROM ci_checks c JOIN ci_runs r " +
         "ON r.run_id = c.run_id AND r.attempt = c.attempt " +
-        "WHERE (c.head_oid = ?1 OR c.check_id = (SELECT check_id FROM ci_check_latest WHERE head_oid = ?1 AND name = ?2)) " +
+        "WHERE (c.head_oid IN (?1, ?3) OR c.check_id = (SELECT check_id FROM ci_check_latest WHERE head_oid = ?1 AND name = ?2)) " +
         "AND c.name = ?2 AND c.kind = 'job' " +
         "ORDER BY c.check_id DESC LIMIT 1",
       head,
       context,
+      at,
     )
     .toArray()[0];
   if (job !== undefined)
@@ -935,7 +939,7 @@ function checkStates(
     if (seen.has(context)) continue;
     seen.add(context);
     if (byRunner.has(context)) {
-      out.push({ context, state: runnerState(sql, code, context) });
+      out.push({ context, state: runnerState(sql, code, head, context) });
       continue;
     }
     const ranks = sql
