@@ -1102,6 +1102,63 @@ describe("a container runner", () => {
     expect(await other.json()).toMatchObject({ type: "wrong-agent" });
   });
 
+  it("boots at the size its start chose, kept for its later boots, and only its agent's starts change it", async () => {
+    const f = await fresh(CN);
+    const sized = (
+      sessionId: string,
+      size: "standard-2" | "standard-4",
+      agentId = 901,
+    ): RunnerQueue.EnqueueBody => {
+      const job = firstJob(sessionId, agentId);
+      return job.container === undefined
+        ? job
+        : { ...job, container: { ...job.container, size } };
+    };
+    await ok(
+      CN,
+      "POST",
+      "/jobs",
+      session("session"),
+      sized("c-1", "standard-4"),
+    );
+    await later(0);
+    expect(f.boots).toEqual([
+      {
+        runnerId: "c0ffee",
+        ownerId: A.person,
+        agentId: 901,
+        size: "standard-4",
+      },
+    ]);
+    await call(
+      CN,
+      "POST",
+      "/jobs",
+      session("session"),
+      sized("c-2", "standard-2", 902),
+    );
+    expect(await ok(CN, "GET", "/", seal)).toMatchObject({
+      runner: { size: "standard-4" },
+    });
+    await call(
+      CN,
+      "POST",
+      "/jobs",
+      session("session"),
+      sized("c-3", "standard-2"),
+    );
+    expect(await ok(CN, "GET", "/", seal)).toMatchObject({
+      runner: { size: "standard-2" },
+    });
+  });
+
+  it("boots with no size when no start chose one, so the engine keeps its own", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await later(0);
+    expect(f.boots[0]).not.toHaveProperty("size");
+  });
+
   it("takes an agent with a budget whatever its last container said of its plugin", async () => {
     await fresh(CN);
     await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
