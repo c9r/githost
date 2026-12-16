@@ -10,6 +10,7 @@ import { matchRoute, requireAccepted } from "../route-guard.ts";
 import { PUSH_HOOKS_ROUTES } from "./pushhooks-routes.ts";
 import * as PushHooksLanding from "./pushhooks-landing.ts";
 import * as PushHooksSql from "./pushhooks-sql.ts";
+import * as PushHooksStart from "./pushhooks-start.ts";
 import type { Landed, Landing, Listing } from "./pushhooks.ts";
 
 /** A page of runs, when per_page doesn't say (main's). */
@@ -51,6 +52,13 @@ async function routePushHooks(
   const { request, url } = routing;
   const { route } = matchRoute(PUSH_HOOKS_ROUTES, request.method, url.pathname);
   requireAccepted(route, openedOf(access));
+  if (route.path === "/push-hooks/start-answer") {
+    const answer = PushHooksStart.parseAnswer(await request.json());
+    if (answer === null)
+      throw new HttpError({ status: 400, message: "Not a start's answer" });
+    PushHooksStart.answerStart(access.context, answer, Date.now());
+    return new Response(null, { status: 204 });
+  }
   const writes = await readerMayWrite(access);
   const { limit, before } = pageOf(url);
   const { sql } = access.context;

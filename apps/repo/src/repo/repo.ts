@@ -9,6 +9,7 @@
 // @githost/github-shapes, in the fronts and in the webhook delivery consumer, never here.
 
 import type { HooksService } from "@githost/hooks/client";
+import type * as Inbound from "@githost/lib/inbound";
 import type * as ForksPort from "../forks/forks-port.ts";
 import type * as BeaconPort from "./beacon-port.ts";
 import type * as CrossRefsPort from "./cross-refs-port.ts";
@@ -283,6 +284,13 @@ interface RepoPorts {
   readonly webhooks: WebhooksPort.Port;
   /** The hooks leaf (pushhooks-write.ts); absent: env's HooksService binding. */
   readonly hooks?: HooksService;
+  /** Where a hook's `$.start` goes (pushhooks-start.ts); absent: env's ModStartQueue, which auth consumes. */
+  readonly starts?: RepoStartsPort;
+}
+
+/** A hook's start, for auth to check at the agent (githost-mod-start). */
+interface RepoStartsPort {
+  send(message: Inbound.ModStartMessage): Promise<void>;
 }
 
 /** For ops inside the Domain: the context, and who is asking (undefined: anonymous, or queued work). */
@@ -322,6 +330,7 @@ interface RepoDomainAccess {
 export type {
   RepoContext as Context,
   RepoPorts as Ports,
+  RepoStartsPort as StartsPort,
   RepoContextAccess as ContextAccess,
   RepoDomainAccess as DomainAccess,
   AccountId,

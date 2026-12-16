@@ -92,9 +92,9 @@ Unlike GitHub, it accepts a pull request that could merge now, and merges it at 
 
 A branch can land pull requests through a queue: each is tested on top of those ahead of it, on a
 `gh-readonly-queue/<branch>/…` branch, and the branch moves to it in order. One that fails leaves,
-and those behind it are rebuilt without it. Turn it on in the branch's protection rule
-(GitHub's `merge_queue` parameters), then use **Merge when ready**, `gh pr merge --auto`, or
-`PUT …/pulls/<n>/queue`.
+and those behind it are rebuilt without it. Turn it on in the repository's **Settings → Branches**,
+on the branch's rule, or through the API (GitHub's `merge_queue` parameters). Then use
+**Merge when ready**, `gh pr merge --auto`, or `PUT …/pulls/<n>/queue`.
 
 ![A merge queue](../shots/queue.webp)
 

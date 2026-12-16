@@ -3023,7 +3023,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:1722",
+    system: "apps/auth/src/session/session-ops.ts:1860",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -3165,7 +3165,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:4114",
     check:
       "starting, stopping or renewing a session (which enqueues runner jobs) needs mayRun: person, chain while entitled, site admin.",
-    system: "apps/auth/src/session/session-ops.ts:316",
+    system: "apps/auth/src/session/session-ops.ts:320",
     anchor:
       "* mayRun: the principal acting when it is this agent's person owner, an account in its chain, or a",
     status: "same",
@@ -5130,7 +5130,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-pushhooks.ts:69",
     check: "GET /repos/:o/:r/push-hooks needs contents:read.",
-    system: "apps/repo/src/pushhooks/pushhooks-http.ts:65",
+    system: "apps/repo/src/pushhooks/pushhooks-http.ts:73",
     anchor: "const writes = await readerMayWrite(access);",
     status: "same",
     how: "readerMayWrite asks contents:read, then whether the reader also writes, who alone sees a draft release's runs.",
