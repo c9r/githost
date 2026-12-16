@@ -39,6 +39,7 @@ import * as AccountOps from "../account/account-ops.ts";
 import * as AccountSql from "../account/account-sql.ts";
 import { agentPage } from "../account/names.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
+import * as AuditSql from "@githost/lib/audit-sql";
 import * as AuditActs from "../audit/audit-acts.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as Budget from "../budget/budget.ts";
@@ -1606,13 +1607,30 @@ async function setGoal(
   const agent = refreshAgent(context);
   const live = SessionSql.selectLive(context.sql, agent.accountId);
   if (live === undefined) throw noSession();
-  const after = context.storage.transactionSync(() => {
+  const after = AuditActs.byCaller(access, now, () => {
     const set = SessionSql.setGoal(context.sql, live, {
       goal: body.goal,
       message: body.message,
       by: by.id,
       now,
     });
+    // That it was set, and its version: never the words, which stay where they can be taken out.
+    if (set !== undefined)
+      AuditSql.entry(context.sql, {
+        what: "goal",
+        who: { kind: "account", id: agent.accountId },
+        on: { kind: "agent", id: agent.accountId },
+        before: {
+          session: live.id,
+          version: live.goalVersion,
+          set: live.goal !== null,
+        },
+        after: {
+          session: set.id,
+          version: set.goalVersion,
+          set: set.goal !== null,
+        },
+      });
     // Its owner's list shows what it's on.
     if (set !== undefined) relist(context);
     if (set !== undefined && by.id !== agent.accountId)

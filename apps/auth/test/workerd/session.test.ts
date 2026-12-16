@@ -601,6 +601,23 @@ describe("an agent with nothing left of its budget", () => {
       message: null,
     });
     expect(await jobs()).toHaveLength(count + 1);
+    // Each in the agent's audit log as the person's, by version: never the goal's words.
+    const goals = await inAccount(AGENT, (c) =>
+      AuditSql.selectAfter(c.sql, 0, 50)
+        .map((r) => r.entry)
+        .filter((e) => e.what === "goal"),
+    );
+    expect(
+      goals.map((e) => [
+        e.before?.["version"],
+        e.after?.["version"],
+        e.after?.["set"],
+      ]),
+    ).toEqual([
+      [0, 1, true],
+      [1, 2, true],
+    ]);
+    expect(JSON.stringify(goals)).not.toContain("mona/site");
   });
 
   it("with none of its own, isn't started or woken while the budget it spends from is spent", async () => {
@@ -1423,9 +1440,11 @@ describe("a stopped agent", () => {
     expect((await as("person", "PUT", "/stop")).status).toBe(200);
     const id = await started();
     await move(moveOf(id, 1, "running"));
-    // Who did it, by id, as what; never a login or the why.
+    // Who did it, by id, as what; never a login or the why. (Its making and grant come first.)
     const entries = await inAccount(AGENT, (c) =>
-      AuditSql.selectAfter(c.sql, 0, 10).map((r) => r.entry),
+      AuditSql.selectAfter(c.sql, 0, 10)
+        .map((r) => r.entry)
+        .filter((e) => e.what === "stop"),
     );
     expect(
       entries.map((e) => [e.what, e.by?.id, e.on, e.before, e.after]),
@@ -1457,7 +1476,8 @@ describe("a stopped agent", () => {
       "a" + String(AGENT),
     ]);
     const sent = field(copies[0]?.body, "copies");
-    expect(Array.isArray(sent) ? sent.length : 0).toBe(2);
+    // Its making and first grant, then the stop and the start that lifted it.
+    expect(Array.isArray(sent) ? sent.length : 0).toBe(4);
     expect(await inAccount(AGENT, (c) => AuditSql.drained(c.sql))).toBe(true);
   });
 
