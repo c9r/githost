@@ -271,6 +271,8 @@ titles. Qualifiers:
 `is:issue|pr|open|closed|merged|unmerged|draft`,
 `draft:true|false`, `author:`, `assignee:`, `mentions:`, `commenter:`, `review-requested:`, `involves:` (any of those), with a login or `@me`,
 `label:` (repeat for all of several), `no:label|assignee`,
+`type:` an organization's issue type by name (issues only; `type:issue` and `type:pr` are `is:`'s),
+`parent-issue:owner/name#n` (its sub-issues; it reads that repository alone),
 `comments:` (`>3`, `1..5`), `created:`, `updated:`, `closed:`, `merged:` (date syntax as
 above), and `repo:` (at most one; without it, every repository you can read). Any other qualifier is ignored.
 Only the first 100 results are available (422 past that). `sort=created` or `comments`, or

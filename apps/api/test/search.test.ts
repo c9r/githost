@@ -77,6 +77,42 @@ describe("GET /api/v3/search/code", () => {
     }
   });
 
+  it("narrows an issue search by type: and parent-issue:, reading the parent's repository alone", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const r = await call(
+      w,
+      "GET",
+      "/api/v3/search/issues?q=" +
+        encodeURIComponent("type:Bug parent-issue:acceptance/pin#1"),
+      { auth },
+    );
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const reads = w.sent.filter((s) => s.path.startsWith("/reads/reviews?"));
+    expect(reads).toHaveLength(1);
+    const params = new URL("http://x" + (reads[0]?.path ?? "")).searchParams;
+    expect([
+      params.get("kind"),
+      params.get("parent"),
+      params.get("type"),
+    ]).toEqual(["issue", "1", "Bug"]);
+    expect(params.get("repoId")).not.toBeNull();
+    // Another repo: beside it matches nothing, and reads nothing.
+    const other = await call(
+      w,
+      "GET",
+      "/api/v3/search/issues?q=" +
+        encodeURIComponent(
+          "parent-issue:acceptance/pin#1 repo:acceptance/atlas",
+        ),
+      { auth },
+    );
+    expect(other.body).toMatchObject({ total_count: 0 });
+    expect(
+      w.sent.filter((s) => s.path.startsWith("/reads/reviews?")),
+    ).toHaveLength(1);
+  });
+
   it("says which permission an issue search lacked, and nothing when it lacked none", async () => {
     const w = fakeWorld({
       service: (s) =>
