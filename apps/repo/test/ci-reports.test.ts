@@ -280,7 +280,7 @@ describe("a job's reports", () => {
       expect((await ask(path, r.seal, {}, method)).status, path).toBe(401);
     // Nor does its own GITHUB_TOKEN open its path.
     const token = w.started.find((j) => j.jobId === r.build)?.githubToken ?? "";
-    expect((await ask(r.path, token, going)).status).toBe(401);
+    expect((await ask(r.path, token, going)).status).toBe(403);
 
     // The last report ends them; its run goes on with the other job.
     const ended = await ask(r.path, r.seal, {

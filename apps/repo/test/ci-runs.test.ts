@@ -235,21 +235,22 @@ describe("what a job is handed", () => {
       run_number: "1",
       run_attempt: "1",
     });
-    const keys = await importIssuerKeys("", TEST_KEYS.servicePublic);
+    const keys = await importIssuerKeys(
+      TEST_KEYS.principalPublic,
+      TEST_KEYS.servicePublic,
+    );
     const opened = await openClaims(names?.githubToken ?? "", {
       keys,
       self: "repo",
       now: Date.now(),
     });
     expect(opened.claims).toMatchObject({
-      sub: {
-        kind: "job",
-        repoId: w.repoId,
-        run: run.runId,
-        job: names?.jobId,
-        attempt: 1,
-        perms: { contents: "write" },
-      },
+      kind: "job",
+      repoId: w.repoId,
+      run: run.runId,
+      job: names?.jobId,
+      attempt: 1,
+      perms: { contents: "write" },
     });
     // No secret's value is in what the repository keeps of the run, or in its queue.
     await withAccess(w, ({ context }) => {
