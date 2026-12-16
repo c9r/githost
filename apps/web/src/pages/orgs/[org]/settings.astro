@@ -16,8 +16,8 @@ import Confirm from "../../../components/Confirm.astro";
 import InvitedRow from "../../../components/InvitedRow.astro";
 import Flash from "../../../components/Flash.astro";
 import Icon from "../../../components/Icon.astro";
-import IdentityMark from "../../../components/IdentityMark.astro";
 import Label from "../../../components/Label.astro";
+import IdentityMark from "../../../components/IdentityMark.astro";
 import ProfileLayout from "../../../layouts/ProfileLayout.astro";
 import { HttpError } from "@githost/lib/http-error";
 import { PERMISSIONS, type Permission } from "../../../lib/access";
@@ -227,14 +227,14 @@ const soleOwner = owners === 1;
                   <div class="set-who">
                     <IdentityMark name={m.login} kind={m.type} size={32} />
                     <div class="set-row-main">
-                      <p class="set-row-h"><a href={accountPath(m.login, m.type)} class="set-name">{m.login}</a> <span class="set-kind">{m.type === "Bot" ? "agent" : "user"}</span> {m.role === "owner" && <Label size="sm">owner</Label>}</p>
-                      <p class="set-row-d">{m.role === "owner" ? "Owns the organization: its settings, members and teams" : "Member: the base role, and what their teams give"}</p>
+                      <p class="set-row-h"><a href={accountPath(m.login, m.type)} class="set-name">{m.login}</a>{m.type === "Bot" && <> <Label size="sm">Agent</Label></>}</p>
+                      <p class="set-fact">{m.role === "owner" ? <>Owner<span class="muted">: its settings, members and teams</span></> : <>Member<span class="muted">: the base role, and what their teams give</span></>}</p>
                     </div>
                   </div>
                   {removing !== m && (
                     <div class="set-row-side">
                       {/* An organization keeps an owner: the only one isn't offered to step down or leave. */}
-                      {m.role === "owner" && soleOwner ? <span class="small muted">The only owner</span> : <>
+                      {m.role === "owner" && soleOwner ? <span class="small">The only owner</span> : <>
                       <form method="post" action={here}>
                         <input type="hidden" name="login" value={m.login} />
                         <input type="hidden" name="role" value={m.role === "owner" ? "member" : "owner"} />
@@ -297,7 +297,7 @@ const soleOwner = owners === 1;
                     <span class="set-icon" aria-hidden="true"><Icon name="people" /></span>
                     <div class="set-row-main">
                       <p class="set-row-h"><a href={`${orgSettingsPath(o.login, { ...keep, team: t.slug })}#team`} class="set-name" aria-current={t.slug === team ? "true" : undefined}>{t.name}</a></p>
-                      {t.members !== null && <p class="set-row-d">{plural(t.members, "member")}</p>}
+                      {t.members !== null && <p class="set-fact">{plural(t.members, "member")}</p>}
                     </div>
                   </div>
                 </div>
@@ -330,7 +330,7 @@ const soleOwner = owners === 1;
                   <div class="set-row">
                     <div class="set-who">
                       <IdentityMark name={m.login} kind={m.type} size={24} />
-                      <p class="set-row-h"><a href={accountPath(m.login, m.type)} class="set-name">{m.login}</a> <span class="set-kind">{m.type === "Bot" ? "agent" : "user"}</span></p>
+                      <p class="set-row-h"><a href={accountPath(m.login, m.type)} class="set-name">{m.login}</a>{m.type === "Bot" && <> <Label size="sm">Agent</Label></>}</p>
                     </div>
                     {removingFromTeam !== m && <div class="set-row-side"><Button size="sm" href={`${back({ confirm: "remove-team-member", login: m.login })}#remove-team-member`} aria-label={`Remove ${m.login} from ${current.name}`}>Remove…</Button></div>}
                   </div>
