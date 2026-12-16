@@ -2048,6 +2048,7 @@ const REPO_VIEW: Repo.View = {
   openPulls: 0,
   inside: false,
   record: false,
+  issueFiles: false,
   usage: null,
 };
 
@@ -2099,6 +2100,7 @@ const RECORD_SUMMARY = {
   projectsTotal: 0,
   projectActivity: [],
   activityMore: false,
+  workers: [],
   decisions: null,
   issues: null,
 };
@@ -2165,6 +2167,7 @@ const RECORD_PROJECTS = {
   ],
   next: "web",
   truncated: false,
+  workers: [],
   pending: false,
 };
 

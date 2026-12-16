@@ -16,7 +16,7 @@ const read = [anonymous, principal, job, service(FRONTS, "collab")];
  * decision tools), as POST /commits takes. can() checks the caller either way.
  */
 const write = [principal, service(FRONTS, "collab")];
-/** can() 1, the caller's login ≤ 1, the engine's blobs ≤ 1, commitFiles ≤ 12 (record-writes.ts). */
+/** can() 1 or 2 (one who can't push is asked about again, as an issue's writer), the caller's login ≤ 1, the engine's blobs ≤ 1, commitFiles ≤ 11 but for its login (record-writes.ts). */
 const WRITE_SUBREQUESTS = 15;
 
 const RECORD_ROUTES: readonly Route[] = [
@@ -123,6 +123,15 @@ const RECORD_ROUTES: readonly Route[] = [
   {
     aspect: "record",
     method: "POST",
+    path: "/record/decisions",
+    accepts: write,
+    subrequests: WRITE_SUBREQUESTS,
+    summary:
+      "Ask for a decision, {path, title, question, options (2 to 20), recommend?, for?, means?, message?}: one commit adding the decision file, written whole by githost (record-ask.ts). By one who may push it, or for anyone with a role here and issues: write, in a repository with a .githost/ directory, at a project's decisions folder. 201 with Record.Asked; 409 where a file is there already; 422 what isn't a question.",
+  },
+  {
+    aspect: "record",
+    method: "POST",
     path: "/record/comments",
     accepts: write,
     subrequests: WRITE_SUBREQUESTS,
@@ -191,6 +200,15 @@ const RECORD_ROUTES: readonly Route[] = [
     subrequests: WRITE_SUBREQUESTS,
     summary:
       "Edit an issue or comment file (contents:write), {path, base: <blob read>, state?, assignees?, labels? (null removes), body?}: an issue's front matter in place (state under its schema's key), every other line as it was; a comment's body only (422 for anything else, or an empty body). 409 when it changed since `base`. Record.Written.",
+  },
+  {
+    aspect: "record",
+    method: "PATCH",
+    path: "/record/cards",
+    accepts: write,
+    subrequests: WRITE_SUBREQUESTS,
+    summary:
+      "Move a card on its board, in one commit on the branch its file is on: {said, cards: [{path, column?, rank?, start?, due?, assignees?}]}, the card first and then any renumbered to make room (1 to 50, all on one branch); each value set under its issue's schema's key, null removing it, and nothing else of the file. By one who may push there, or by githost for someone with triage here, a protected branch or not; 403 on a locked one, 409 when a file changed meanwhile. Record.Written.",
   },
   {
     aspect: "record",

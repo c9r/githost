@@ -63,6 +63,10 @@ const TRY_JUDGED = 5;
 const TRY_CALLS = 2 * TRY_JUDGED;
 /** commitFiles' most subrequests: the Tenant's reserve, the caller's login, and its tries. */
 const COMMIT_CALLS = 2 + TRY_CALLS;
+/** A `few` request's tries: two, or one once push hooks judge it. */
+const FEW_TRY_CALLS = TRY_JUDGED + TRY_PLAIN;
+/** Its most subrequests, for a caller that knows its login: the Tenant's reserve and its tries. */
+const FEW_CALLS = 1 + FEW_TRY_CALLS;
 /** The engine's `dirs` answers at most this many directories (crates/engine mirror.rs MAX_DIRS). */
 const MAX_DIRS = 64;
 const OID = /^[0-9a-f]{40}$/;
@@ -288,7 +292,8 @@ async function commitFiles(
   let receive: PacksSql.Receive | undefined;
   try {
     // Another try only while one that's judged would still fit: hooks can be added between tries.
-    for (let calls = 0; calls + TRY_JUDGED <= TRY_CALLS;) {
+    const most = req.few === true ? FEW_TRY_CALLS : TRY_CALLS;
+    for (let calls = 0; calls + TRY_JUDGED <= most;) {
       const tip = tipNow();
       const parent = parentAt(
         sql,
@@ -444,6 +449,8 @@ async function commitFiles(
           // Its edits are inside the caller's paths, and its parent is or was a tip.
           accepted: true,
           ...(req.hook === undefined ? {} : { hook: req.hook }),
+          ...(req.as === undefined ? {} : { as: req.as }),
+          ...(req.role === undefined ? {} : { role: req.role }),
         };
         const [result] = RefsOps.apply(
           access,
@@ -521,6 +528,7 @@ async function commitFiles(
               new: out.commit,
               forced: false,
               reason: "push",
+              ...(req.as === undefined ? {} : { as: req.as }),
             },
           },
           at,
@@ -616,4 +624,4 @@ function release(
 }
 
 export type { Onto };
-export { COMMIT_CALLS, MAX_DIR_ROWS, commitFiles, dirsOn };
+export { COMMIT_CALLS, FEW_CALLS, MAX_DIR_ROWS, commitFiles, dirsOn };
