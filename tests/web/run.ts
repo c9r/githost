@@ -7623,7 +7623,17 @@ try {
       );
 
       is("revoked", await as(enroll, "POST", `${at}/revoke`), 200);
-      is("it's out", await as(second, "GET", plans), 401);
+      const out = await as(second, "GET", plans);
+      is("it's out", out, 401);
+      expect(
+        String(out.body["message"]).startsWith("This agent was revoked at 20"),
+        `it isn't told: ${JSON.stringify(out.body)}`,
+      );
+      const told = await push("pushed once it's revoked").catch(String);
+      expect(
+        told.includes("This agent was revoked at 20"),
+        `git doesn't say it was revoked: ${told}`,
+      );
       is("no new token", await as(enroll, "POST", `${at}/token`), 409);
       is("no restore", await as(enroll, "POST", `${at}/restore`), 403);
       const kept = await as(enroll, "POST", agents, {

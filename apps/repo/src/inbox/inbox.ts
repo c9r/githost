@@ -261,12 +261,12 @@ interface ThreadsQuery {
 /** Where a thread is: in a repository, or the account's own (no repository). */
 type ThreadPlace = "repository" | "account";
 
-interface ThreadsAnswer {
+interface ThreadsAnswer extends Withheld {
   readonly threads: readonly Thread[];
   readonly next: string | null;
 }
 
-interface CountAnswer {
+interface CountAnswer extends Withheld {
   readonly unread: number;
 }
 
@@ -302,22 +302,37 @@ interface Taken {
   readonly leaseUntil: number;
 }
 
-/** A frame on `GET /channel`'s WebSocket. Taking stays idempotent and leased in `slots`. */
 /**
- * The repositories a narrowed token sees (lib's claims, `token.repos`); null: every one. A line
- * with no repository (a goal, a message, an account notice) is outside any narrowed scope: a token
- * limited to some repositories sees only their notifications (design/inbox.md).
+ * What a narrowed credential sees (inbox-scope.ts): a fine-grained token's, an agent's grant's, or
+ * both. Null in its place: nothing narrows the caller.
  */
-type RepoScope = readonly number[] | null;
+interface Scope {
+  /** The token's repositories; null: every one. */
+  readonly repos: readonly number[] | null;
+  /** The grant's, which a public repository needn't be among; null: every one. */
+  readonly granted: readonly number[] | null;
+  /** The permissions it leaves out, of those a line may ask for. */
+  readonly lacks: readonly string[];
+  /** Whether it sees lines with no repository: notices, messages and goals. */
+  readonly own: boolean;
+}
+
+/**
+ * What an answer left out of what the caller may have waiting: permissions by GitHub's names, and
+ * "account" for lines with no repository. Absent when nothing is.
+ */
+interface Withheld {
+  readonly withheld?: readonly string[];
+}
 
 /** `POST /deliveries/take`: what was ready, leased to the taker; null when nothing is. */
-interface TakeAnswer {
+interface TakeAnswer extends Withheld {
   readonly delivery: Taken | null;
 }
 
 type ChannelFrame =
   | { readonly kind: "ready"; readonly delivery: Taken }
-  | { readonly kind: "hello"; readonly pending: number };
+  | ({ readonly kind: "hello"; readonly pending: number } & Withheld);
 
 interface AsleepBody {
   readonly sessionId: string;
@@ -359,7 +374,7 @@ interface FeedBody {
   readonly decisions: readonly DecisionEntry[];
 }
 
-interface DecisionsAnswer {
+interface DecisionsAnswer extends Withheld {
   readonly decisions: readonly DecisionEntry[];
   readonly total: number;
 }
@@ -610,7 +625,8 @@ export type {
   SubjectsReadBody,
   Taken,
   ChannelFrame,
-  RepoScope,
+  Scope,
+  Withheld,
   TakeAnswer,
   AsleepBody,
   WatchCopy,

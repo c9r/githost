@@ -207,6 +207,15 @@ const isReady = (
   v.kind === "ready" &&
   "delivery" in v;
 
+/** What the channel's hello says it holds back. */
+const withheldOf = (v: unknown): Inbox.Withheld =>
+  typeof v === "object" &&
+  v !== null &&
+  "withheld" in v &&
+  Array.isArray(v.withheld)
+    ? { withheld: v.withheld.filter((p) => typeof p === "string") }
+    : {};
+
 /**
  * What's ready, or the first to be within `ms`: one subrequest, `GET /channel` (the owner). The
  * Inbox sends what's ready as the channel opens, else when something settles, leased as a take's is,
@@ -226,15 +235,17 @@ async function waitForInboxDelivery(
   if (!isChannelSocket(socket)) throw await fromHttpErrorResponse(response);
   try {
     return await new Promise<Inbox.TakeAnswer>((resolve) => {
+      let held: Inbox.Withheld = {};
       const done = (delivery: Inbox.Taken | null): void => {
         clearTimeout(timer);
-        resolve({ delivery });
+        resolve({ delivery, ...held });
       };
       const timer = setTimeout(() => done(null), ms);
       socket.addEventListener("message", (event) => {
         if (typeof event.data !== "string") return;
         const frame: unknown = JSON.parse(event.data);
         if (isReady(frame)) done(frame.delivery);
+        else held = { ...held, ...withheldOf(frame) };
       });
       socket.addEventListener("close", () => done(null));
       socket.addEventListener("error", () => done(null));

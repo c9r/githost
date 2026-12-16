@@ -132,6 +132,8 @@ interface Fake {
   /** Who stands in an organization, as `<orgId>:<accountId>`; anyone else is no one there. */
   standing: Map<string, "owner" | "member">;
   grantVersion: number;
+  /** The agent's grant at its home; null for one with no limits. */
+  grant: Reach.AgentGrant | null;
   /** Outside calls made, by port. */
   calls: string[];
 }
@@ -149,6 +151,7 @@ const freshFake = (): Fake => ({
   asked: [],
   standing: new Map(),
   grantVersion: AGENT_GRANT,
+  grant: null,
   calls: [],
 });
 
@@ -171,9 +174,9 @@ const ports: Ctx.Ports = {
     },
   },
   tenant: {
-    async grantVersion() {
-      fake.calls.push("grantVersion");
-      return fake.grantVersion;
+    async grant(_homeId, accountId) {
+      fake.calls.push("grant");
+      return { accountId, version: fake.grantVersion, grant: fake.grant };
     },
     async standing(orgId, personId) {
       fake.calls.push("standing");
@@ -264,7 +267,10 @@ const repoSvc = (purpose: string): Caller => ({
 const as = (who: Account): Caller => ({ kind: "seal", as: who });
 
 /** The person's seal carrying a fine-grained token over these repositories. */
-async function tokenSeal(repos: readonly number[] | "all"): Promise<string> {
+async function tokenSeal(
+  repos: readonly number[] | "all",
+  scopes: Readonly<Record<string, "read" | "write">> = { metadata: "read" },
+): Promise<string> {
   return testSeal({
     iss: "auth",
     key: TEST_KEYS.authPrivate,
@@ -272,7 +278,7 @@ async function tokenSeal(repos: readonly number[] | "all"): Promise<string> {
       ...principal("person"),
       token: {
         id: "t1",
-        scopes: { metadata: "read" },
+        scopes,
         repos,
         refs: null,
         paths: null,
@@ -313,10 +319,11 @@ async function chainOf(
 async function tokenGet(
   object: string,
   path: string,
-  repos: readonly number[],
+  repos: readonly number[] | "all",
+  scopes?: Readonly<Record<string, "read" | "write">>,
 ): Promise<unknown> {
   const res = await stubOf(object).fetch("https://inbox.local" + path, {
-    headers: { Authorization: "Bearer " + (await tokenSeal(repos)) },
+    headers: { Authorization: "Bearer " + (await tokenSeal(repos, scopes)) },
   });
   expect(res.status, path).toBe(200);
   return res.json();
@@ -851,16 +858,19 @@ describe("a Repo's stream of notifications", () => {
       "/decisions",
       "/decisions?repoIds=" + String(REPOS.personRepo),
     ])
-      expect(await tokenGet(name, path, [REPOS.personRepo + 1]), path).toEqual({
-        decisions: [],
-        total: 0,
-      });
+      expect(
+        await tokenGet(name, path, [REPOS.personRepo + 1], { issues: "read" }),
+        path,
+      ).toMatchObject({ decisions: [], total: 0 });
     expect(
-      Reflect.get(
-        Object(await tokenGet(name, "/decisions", [REPOS.personRepo])),
-        "total",
-      ),
-    ).toBe(1);
+      await tokenGet(name, "/decisions", [REPOS.personRepo], {
+        issues: "read",
+      }),
+    ).toMatchObject({ total: 1 });
+    // Nor does one without `issues`, which says so.
+    const without = await tokenGet(name, "/decisions", [REPOS.personRepo]);
+    expect(without).toMatchObject({ decisions: [], total: 0 });
+    expect(Reflect.get(Object(without), "withheld")).toContain("issues");
     await send(name, [decision(4, 6, false)]);
     expect(
       ((await ok(name, "GET", "/decisions", as("person"))) as { total: number })
@@ -2093,7 +2103,7 @@ describe("taking without the channel, and a narrowed token", () => {
     });
     expect(Reflect.get(Object(listed), "threads")).toHaveLength(1);
     const count = await narrowed(name, "GET", "/threads/count", mine);
-    expect(await count.json()).toEqual({ unread: 1 });
+    expect(await count.json()).toMatchObject({ unread: 1 });
     expect(await unread(name, "person")).toBe(2);
     // The other repository's thread is as if it weren't there, and the ack of a delivery that
     // holds it acks only what's in scope.
@@ -2128,6 +2138,262 @@ describe("taking without the channel, and a narrowed token", () => {
       (await takeAs(name, null)).delivery?.threads.map((t) => t.repo?.repoId),
     ).toEqual([otherRepo.repoId]);
     expect(await takeAs(name, [])).toEqual({ delivery: null });
+  });
+});
+
+describe("what a credential's permissions show", () => {
+  beforeEach(() => {
+    fake = freshFake();
+  });
+
+  const closed: Inbox.RepoRef = {
+    ...personRepo,
+    repoId: 778,
+    visibility: "private",
+  };
+  const PULL: Inbox.Delivery["subject"] = {
+    type: "PullRequest",
+    number: 2,
+    title: "A private pull request",
+    url: "/repos/778/pull/2",
+  };
+  const ALL: Readonly<Record<string, "read" | "write">> = {
+    metadata: "read",
+    contents: "read",
+    issues: "read",
+    pull_requests: "read",
+    checks: "read",
+  };
+
+  /** A private issue and pull request, a public issue and a goal, all settled. */
+  async function seeded(who: "person" | "agent"): Promise<string> {
+    const name = await fresh(who);
+    await deliver(name, delivery(1, { event: "p1", repo: closed }));
+    await deliver(
+      name,
+      delivery(2, { event: "p2", repo: closed, subject: PULL }),
+    );
+    await deliver(name, delivery(3, { event: "p3" }));
+    await deliver(
+      name,
+      delivery(4, {
+        event: "p4",
+        repo: null,
+        reason: "goal",
+        subject: { type: "Session", title: "Goal: ship", url: "/agents/x" },
+      }),
+    );
+    await settle(name);
+    return name;
+  }
+
+  const titles = (answer: unknown): string[] =>
+    isThreads(answer)
+      ? answer.threads.map((t) => t.subject.title).toSorted()
+      : ["not threads"];
+
+  const post = async (
+    name: string,
+    path: string,
+    seal: string,
+  ): Promise<unknown> => {
+    const res = await stubOf(name).fetch("https://inbox.local" + path, {
+      method: "POST",
+      headers: { Authorization: "Bearer " + seal },
+    });
+    expect(res.status, path).toBeLessThan(300);
+    const text = await res.text();
+    return text === "" ? null : JSON.parse(text);
+  };
+
+  const takenTitles = (answer: unknown): string[] =>
+    (takenOf(Reflect.get(Object(answer), "delivery"))?.threads ?? [])
+      .map((t) => t.subject.title)
+      .toSorted();
+
+  it("holds a person's token to its permissions in a list, a count, one thread, a take and an ack", async () => {
+    const name = await seeded("person");
+    const whole = await threadsOf(name, "person");
+    expect(whole.threads).toHaveLength(4);
+    expect(whole.withheld).toBeUndefined();
+
+    const metadata = await tokenGet(name, "/threads", "all");
+    expect(titles(metadata)).toEqual(["Issue 3"]);
+    expect(Reflect.get(Object(metadata), "withheld")).toEqual([
+      "checks",
+      "contents",
+      "issues",
+      "pull_requests",
+      "account",
+    ]);
+    expect(await tokenGet(name, "/threads/count", "all")).toMatchObject({
+      unread: 1,
+    });
+    const some: typeof ALL = { metadata: "read", issues: "read" };
+    expect(titles(await tokenGet(name, "/threads", "all", some))).toEqual([
+      "Issue 1",
+      "Issue 3",
+    ]);
+    // Every permission, and still not the account's own lines.
+    const all = await tokenGet(name, "/threads", "all", ALL);
+    expect(titles(all)).toEqual([
+      "A private pull request",
+      "Issue 1",
+      "Issue 3",
+    ]);
+    expect(Reflect.get(Object(all), "withheld")).toEqual(["account"]);
+
+    const hidden = whole.threads.find((t) => t.subject.title === "Issue 1");
+    const one = await stubOf(name).fetch(
+      "https://inbox.local/threads/" + String(hidden?.threadId),
+      { headers: { Authorization: "Bearer " + (await tokenSeal("all")) } },
+    );
+    expect(one.status).toBe(404);
+    await one.text();
+
+    // An ack of everything, by a token that may see one line, acknowledges that one.
+    const taken = takenOf(
+      Reflect.get(
+        Object(await ok(name, "POST", "/deliveries/take", as("person"))),
+        "delivery",
+      ),
+    );
+    expect(taken?.threads).toHaveLength(4);
+    await post(
+      name,
+      "/deliveries/" + (taken?.deliveryId ?? "") + "/ack",
+      await tokenSeal("all"),
+    );
+    expect(await statsOf(name, "person")).toMatchObject({ taken: 1 });
+    await settle(name, 5 * 60_000);
+    expect(
+      takenTitles(
+        await post(name, "/deliveries/take", await tokenSeal("all", some)),
+      ),
+    ).toEqual(["Issue 1"]);
+
+    for (const path of ["/involved", "/open-work", "/decisions/repos"]) {
+      const res = await stubOf(name).fetch("https://inbox.local" + path, {
+        headers: { Authorization: "Bearer " + (await tokenSeal("all", ALL)) },
+      });
+      expect([path, res.status]).toEqual([path, 403]);
+      await res.text();
+    }
+  });
+
+  it("holds an agent to its grant, and always gives it its own goals", async () => {
+    const name = await seeded("agent");
+    expect((await threadsOf(name, "agent")).threads).toHaveLength(4);
+    const limited = (
+      scopes: Reach.AgentGrant["scopes"],
+      repos: Reach.AgentGrant["repos"] = "all",
+    ): Reach.AgentGrant => ({
+      scopes,
+      repos,
+      refs: null,
+      paths: null,
+      expiresAt: null,
+    });
+
+    fake.grant = limited({ metadata: "read", contents: "write" });
+    const narrow = await threadsOf(name, "agent");
+    expect(titles(narrow)).toEqual(["Goal: ship", "Issue 3"]);
+    expect(narrow.withheld).toEqual(["checks", "issues", "pull_requests"]);
+    expect(await unread(name, "agent")).toBe(2);
+    expect(
+      takenTitles(await ok(name, "POST", "/deliveries/take", as("agent"))),
+    ).toEqual(["Goal: ship", "Issue 3"]);
+
+    // Every permission, on another repository: a public one still shows.
+    fake.grant = limited(ALL, [1]);
+    expect(titles(await threadsOf(name, "agent"))).toEqual([
+      "Goal: ship",
+      "Issue 3",
+    ]);
+    fake.grant = limited(ALL, [closed.repoId]);
+    expect((await threadsOf(name, "agent")).threads).toHaveLength(4);
+    // A narrow token of its own, made for a helper, isn't the agent: its goals stay out.
+    const helper = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: {
+        ...principal("agent"),
+        token: {
+          id: "t2",
+          scopes: ALL,
+          repos: "all",
+          refs: null,
+          paths: null,
+          expiresAt: null,
+          agentsOrg: null,
+        },
+      },
+    });
+    const helped = await stubOf(name).fetch("https://inbox.local/threads", {
+      headers: { Authorization: "Bearer " + helper },
+    });
+    const seen: unknown = await helped.json();
+    expect(titles(seen)).toEqual([
+      "A private pull request",
+      "Issue 1",
+      "Issue 3",
+    ]);
+    expect(Reflect.get(Object(seen), "withheld")).toEqual(["account"]);
+    // An expired grant reaches nothing of its own.
+    fake.grant = { ...limited(ALL), expiresAt: 1 };
+    expect(titles(await threadsOf(name, "agent"))).toEqual([
+      "Goal: ship",
+      "Issue 3",
+    ]);
+  });
+
+  it("says on the channel what it withholds, and holds an open one to a grant narrowed since", async () => {
+    const name = await fresh("agent");
+    const access = {
+      InboxDomain: { getByName: () => stubOf(name) },
+      token: (await sealFor(as("agent"))) ?? "",
+    };
+    const waiting = InboxClient.waitForDelivery(
+      access,
+      { accountId: A.agent },
+      1500,
+    );
+    await until(async () => (await openSockets(name)) === 1);
+    fake.grant = {
+      scopes: { contents: "read" },
+      repos: "all",
+      refs: null,
+      paths: null,
+      expiresAt: null,
+    };
+    expect(await unread(name, "agent")).toBe(0);
+    await deliver(name, delivery(1, { event: "n1", repo: closed }));
+    await settle(name);
+    expect(await waiting).toEqual({ delivery: null });
+    expect(
+      await InboxClient.waitForDelivery(access, { accountId: A.agent }, 20),
+    ).toEqual({
+      delivery: null,
+      withheld: ["checks", "issues", "pull_requests"],
+    });
+  });
+
+  it("doesn't wake an agent for what its grant hides", async () => {
+    const name = await fresh("agent");
+    fake.grant = {
+      scopes: { contents: "read" },
+      repos: "all",
+      refs: null,
+      paths: null,
+      expiresAt: null,
+    };
+    await ok(name, "POST", "/deliveries/take", as("agent"));
+    await deliver(name, delivery(1, { event: "w1", repo: closed }));
+    await settle(name, 5 * 60_000);
+    expect(fake.wakes).toEqual([]);
+    await deliver(name, delivery(2, { event: "w2" }));
+    await settle(name, 5 * 60_000);
+    expect(fake.wakes).toMatchObject([{ kind: "wake", agentId: A.agent }]);
   });
 });
 
@@ -2354,6 +2620,44 @@ describe("who's asking", () => {
     );
     await settle(name);
     expect(wakes()).toEqual([[[A.member], []]]);
+  });
+
+  it("doesn't count an organization's agent's maker as waking it once they may have left", async () => {
+    const name = await fresh("orgAgent");
+    await chainOf(
+      name,
+      { owner: A.org, chain: [A.member], version: 1 },
+      "orgAgent",
+    );
+    await ok(name, "POST", "/deliveries/take", as("orgAgent"));
+    const repo: Inbox.RepoRef = {
+      repoId: 888,
+      tenantId: A.org,
+      visibility: "public",
+    };
+    const other: Inbox.ActorRef = { ...member, accountId: A.stranger };
+    const say = (n: number, event: string, actor: Inbox.ActorRef, ms = 0) =>
+      deliver(
+        name,
+        delivery(n, { event, repo, actor, at: 1_700_000_000_000 + ms }),
+      );
+    // There: their comment is a cause, and still is when someone else's folds in after it.
+    fake.roles.set("888:" + String(A.member), "read");
+    fake.roles.set("888:" + String(A.stranger), null);
+    await say(1, "m1", member);
+    await say(1, "m2", other, 500);
+    await settle(name, 120_000);
+    await settle(name);
+    expect([...(wakes().at(-1)?.[0] ?? [])].toSorted((a, b) => a - b)).toEqual(
+      [A.member, A.stranger].toSorted((a, b) => a - b),
+    );
+    // Gone: the same two comments name only the other.
+    fake.roles.set("888:" + String(A.member), null);
+    await say(1, "m3", member, 1_000);
+    await say(1, "m4", other, 1_500);
+    await settle(name, 120_000);
+    await settle(name);
+    expect(wakes().at(-1)?.[0]).toEqual([A.stranger]);
   });
 
   it("wakes no one for what was only sent, until something else waits with it", async () => {

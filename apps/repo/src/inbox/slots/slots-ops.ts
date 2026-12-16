@@ -39,6 +39,7 @@ import {
   watchMatchOf,
 } from "../inbox-json.ts";
 import { SUCCESSOR, armMark, takeMark } from "../inbox-marks.ts";
+import { NOTHING, narrower, parseScope, withheldBy } from "../inbox-scope.ts";
 import type * as Inbox from "../inbox.ts";
 import * as MutesSql from "../mutes/mutes-sql.ts";
 import * as PushOps from "../push/push-ops.ts";
@@ -825,6 +826,7 @@ async function settle(
   const due = SlotsSql.due(sql, start, SETTLE_TURN);
   const self = context.entity.accountId;
   const chain = ChainSql.select(sql);
+  const maker = ChainSql.makerOf(chain);
   const checked = (r: SlotsSql.DueRow): Inbox.RepoRef | undefined => {
     const repo = stored(r.repo, repoRefOf);
     return repo !== undefined && repo.visibility !== "public" && r.admin === 0
@@ -848,7 +850,7 @@ async function settle(
     turn ??= {
       tenantId: repo.tenantId,
       repos: new Set(),
-      accounts: new Set([self]),
+      accounts: new Set(maker === undefined ? [self] : [self, maker]),
       roles: new Map(),
     };
     if (repo.tenantId !== turn.tenantId) continue;
@@ -935,6 +937,15 @@ async function settle(
         (repo === undefined || !writes(roles.get(pairKey(repo.repoId, self))))
       )
         SlotsSql.dropAskers(sql, r.key);
+      // Auth trusts everyone in the chain, and can't tell that its maker left: the wake leaves them
+      // out. Judged whoever the line's actor is, since they may be among those folded into it.
+      if (maker !== undefined)
+        SlotsSql.setMakerOut(
+          sql,
+          r.key,
+          repo !== undefined &&
+            whoOf(chain, self, maker, repo, roles).relation !== "person",
+        );
       const out = fireSlot(context, r.key, t, who);
       if (out !== undefined) fired.push(out);
     }
@@ -1000,7 +1011,7 @@ function deliveryIdOf(rows: readonly SlotsSql.ReadyRow[]): string {
 function lease(
   context: Ctx.Context,
   t: number,
-  scope: Inbox.RepoScope,
+  scope: Inbox.Scope | null,
 ): Inbox.Taken | null {
   const sql = context.sql;
   return context.storage.transactionSync(() => {
@@ -1040,9 +1051,9 @@ function lease(
 function take(
   context: Ctx.Context,
   t: number,
-  scope: Inbox.RepoScope,
+  scope: Inbox.Scope | null,
 ): Inbox.TakeAnswer {
-  return { delivery: lease(context, t, scope) };
+  return { delivery: lease(context, t, scope), ...withheldBy(scope) };
 }
 
 /**
@@ -1052,8 +1063,9 @@ function take(
  */
 function offer(context: Ctx.Context, t: number): number {
   let offered = 0;
+  const heard = ChainSql.selectScope(context.sql);
   for (const ws of context.state.getWebSockets()) {
-    const delivery = lease(context, t, socketScope(ws));
+    const delivery = lease(context, t, narrower(socketScope(ws), heard));
     if (delivery === null) continue;
     const frame: Inbox.ChannelFrame = { kind: "ready", delivery };
     offered += delivery.threads.length;
@@ -1067,21 +1079,20 @@ function offer(context: Ctx.Context, t: number): number {
 }
 
 /** The scope a channel's socket was accepted with; a socket without one sees nothing (fail closed). */
-function socketScope(ws: WebSocket): Inbox.RepoScope {
+function socketScope(ws: WebSocket): Inbox.Scope | null {
   const attached: unknown = ws.deserializeAttachment();
-  if (typeof attached !== "object" || attached === null) return [];
-  const scope: unknown = Reflect.get(attached, "scope");
-  if (scope === null) return null;
-  return Array.isArray(scope) && scope.every((n) => Number.isSafeInteger(n))
-    ? scope.filter((n): n is number => typeof n === "number")
-    : [];
+  const scope =
+    typeof attached === "object" && attached !== null
+      ? parseScope(Reflect.get(attached, "scope"))
+      : undefined;
+  return scope === undefined ? NOTHING : scope;
 }
 
 /** What's ready now within the scope, for a channel's hello. */
 function pending(
   context: Ctx.Context,
   t: number,
-  scope: Inbox.RepoScope,
+  scope: Inbox.Scope | null,
 ): number {
   return SlotsSql.countReady(context.sql, t, scope);
 }
@@ -1098,7 +1109,7 @@ function ack(
   context: Ctx.Context,
   deliveryId: string,
   t: number,
-  scope: Inbox.RepoScope,
+  scope: Inbox.Scope | null,
 ): void {
   const sql = context.sql;
   context.storage.transactionSync(() => {

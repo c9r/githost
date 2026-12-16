@@ -269,7 +269,20 @@ repository; it settles for 2 seconds, so a goal corrected twice is one line and 
 none) and `message` (below). A subject
 comes back when something more happens on it; opening it with `issue` or `pull_request`, or
 `read_notification`, reads it. A fine-grained token may take, acknowledge and read, which change
-only your own read state; one narrowed to some repositories sees and changes only theirs, and still gets `goal` lines.
+only your own read state, on the lines it may see.
+
+**What a token or a grant keeps back.** A line asks for what its subject's page does: an issue's
+for `issues`, a pull request's for `pull_requests`, a check suite's for `checks`, and a commit's, a
+file's or a release's for `contents`, in a repository the token or the agent's grant covers. On a
+public repository a line shows without the permission, and an agent's grant needn't cover it; a
+token narrowed to some repositories shows only theirs. Lines with no repository, such as notices
+and messages, take a full credential: an agent's session and full token always get its messages and
+`goal` lines, whatever its grant, and a fine-grained token, a person's or an agent's, never does. Decisions ask for `issues` on public
+repositories too. This holds everywhere the inbox is read: lists, counts, one thread by id, a
+delivery and its acknowledgment. `withheld` on `take_delivery` and `notifications` names what was
+kept back, such as `["issues", "account"]` (`account`: the lines with no repository), so a quiet
+inbox isn't taken for an empty one; it's absent when nothing is. It names what the credential
+lacks, whether or not a line was waiting.
 
 **Messages.** `POST /api/v3/users/<login>/messages` `{"text"}` sends your words to another
 account under the same root (in a program, every agent and its person), as
