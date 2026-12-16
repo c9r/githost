@@ -110,7 +110,7 @@ struct Cfg {
     wait: std::time::Duration,
 }
 
-/// Whether this process is a reader (`--reader`, program design/engine-reads.md): it serves
+/// Whether this process is a reader (`GITHOST_ENGINE_READER=1`, program design/engine-reads.md): it serves
 /// upload-pack, its flights, forget and health, and nothing else, whatever it's asked.
 static READER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
@@ -261,12 +261,7 @@ fn main() {
         return;
     }
     let mut args = std::env::args().skip(1);
-    let mut is_reader = false;
     while let Some(a) = args.next() {
-        if a == "--reader" {
-            is_reader = true;
-            continue;
-        }
         let v = args.next().unwrap_or_default();
         match a.as_str() {
             "--listen" => listen = v,
@@ -279,6 +274,9 @@ fn main() {
     // the secret itself: one the gateway's calls carry, and the image proxy's, which signs URLs.
     let inbound = std::env::var("GITHOST_ENGINE_SECRET").expect("GITHOST_ENGINE_SECRET");
     let proxy = std::env::var("GITHOST_PROXY_KEY").expect("GITHOST_PROXY_KEY");
+    // A reader's Container is started with GITHOST_ENGINE_READER=1 (engine-reader.ts): in its
+    // env, beside its keys, so the Dockerfile's arguments are said once.
+    let is_reader = std::env::var("GITHOST_ENGINE_READER").is_ok_and(|v| v == "1");
     READER.set(is_reader).ok();
     std::fs::create_dir_all(&data).expect("data dir");
     sweep_tmp(&data);

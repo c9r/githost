@@ -154,10 +154,10 @@ fn engine(data: &Path, gateway: &str, memory: u64) -> Engine {
     engine_as(data, gateway, memory, &[])
 }
 
-/// The engine, with `flags` (`--reader`) after its arguments.
-fn engine_as(data: &Path, gateway: &str, memory: u64, flags: &[&str]) -> Engine {
+/// The engine, with `env` (`GITHOST_ENGINE_READER`) beside its own.
+fn engine_as(data: &Path, gateway: &str, memory: u64, env: &[(&str, &str)]) -> Engine {
     let mut child = Command::new(env!("CARGO_BIN_EXE_githost-engine"))
-        .args(flags)
+        .envs(env.iter().copied())
         .args(["--listen", "127.0.0.1:0", "--data"])
         .arg(data)
         .args(["--gateway", gateway])
@@ -352,7 +352,7 @@ fn a_followed_clone_is_answered_at_once_and_its_pack_is_in_r2() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// A reader (`--reader`, program design/engine-reads.md) serves reads alone. It builds from the
+/// A reader (`GITHOST_ENGINE_READER=1`, program design/engine-reads.md) serves reads alone. It builds from the
 /// packs a request lists and no others, whatever else it holds (I3). Full, it turns a try with a
 /// second choice away before reading it, as `reader-busy`, while a last choice queues for room.
 #[test]
@@ -380,7 +380,7 @@ fn a_reader_serves_what_it_is_granted_and_turns_tries_away_when_full() {
         ("r2/0-slow.pack".to_owned(), k),
     ]));
     // 100 MiB: builds may hold 50 MiB, so one fill (32 MiB and more) leaves no room for a fetch.
-    let engine = engine_as(&dir.join("data"), &url, 100 * MIB, &["--reader"]);
+    let engine = engine_as(&dir.join("data"), &url, 100 * MIB, &[("GITHOST_ENGINE_READER", "1")]);
 
     // I3: with both packs in its cache, a grant listing K alone is served from K, and a want only L
     // holds is not ours.
