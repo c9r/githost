@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { after, before, describe, it } from "node:test";
 import { servePort } from "../port.ts";
-import { claimFirstAdmin, claimIdp } from "../signin/claim.ts";
+import { claimFirstAdminSession, claimIdp } from "../signin/claim.ts";
 import {
   countSubrequests,
   describeCount,
@@ -50,6 +50,8 @@ void describe("an agent makes, runs and retires another", () => {
   let base = "";
   let log = "";
   let person = "";
+  /** The same person, signed in: only so may they make a token. */
+  let signedIn = "";
   let runner = "";
   let lead = "";
   let worker = "";
@@ -242,7 +244,11 @@ void describe("an agent makes, runs and retires another", () => {
       });
     });
     ok(ready, "serve exited before ready:\n" + log.slice(-4000));
-    person = await claimFirstAdmin(base, code, PERSON);
+    ({ token: person, session: signedIn } = await claimFirstAdminSession(
+      base,
+      code,
+      PERSON,
+    ));
     for (const name of ["shop", "notes"])
       await rest("POST", "/api/v3/user/repos", person, { name, private: true });
     runner = String(
@@ -312,13 +318,13 @@ void describe("an agent makes, runs and retires another", () => {
       await refused(lead, "start_agent", { agent: "worker", grant: NARROW }),
       /budget/,
     );
-    // What's left is named, so the lead can ask again for what it has.
+    // What it can give is named, so the lead can ask again.
     match(
       await refused(lead, "start_agent", {
         agent: "worker",
         grant: { ...NARROW, budget_usd: 11 },
       }),
-      /\$?10(\.00)?\b/,
+      /at most \$10\.00/,
     );
     // Nothing was made or put aside by any of them.
     strictEqual(list(await tool(lead, "agents", {}), "agents").length, 0);
@@ -483,6 +489,55 @@ void describe("an agent makes, runs and retires another", () => {
       body: "",
     });
     strictEqual(field(opened, "number"), 1);
+    // A private issue given to its person reaches their inbox, and not a token without `issues`,
+    // which is told so.
+    const title = "Choose the launch date";
+    await tool(orgWorker, "open_issue", {
+      repo: ORG + "/plans",
+      title,
+      body: "",
+      assignees: [PERSON],
+    });
+    const inbox = async (
+      token: string,
+    ): Promise<{ readonly text: string; readonly held: string | null }> => {
+      const res = await fetch(base + "/api/v3/notifications?all=true", {
+        headers: { Authorization: "Bearer " + token },
+      });
+      strictEqual(res.status, 200);
+      return {
+        text: await res.text(),
+        held: res.headers.get("x-githost-withheld"),
+      };
+    };
+    const deadline = Date.now() + 20_000;
+    let whole = await inbox(person);
+    while (!whole.text.includes(title) && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 250));
+      whole = await inbox(person);
+    }
+    ok(whole.text.includes(title), whole.text.slice(0, 600));
+    strictEqual(whole.held, null);
+    const narrow = async (permissions: unknown) =>
+      inbox(
+        String(
+          field(
+            await rest("POST", "/api/v3/user/tokens", signedIn, {
+              name: "reads " + JSON.stringify(permissions),
+              permissions,
+              repositories: "all",
+            }),
+            "token",
+          ),
+        ),
+      );
+    const metadata = await narrow({ metadata: "read" });
+    ok(!metadata.text.includes(title), metadata.text.slice(0, 600));
+    ok(
+      (metadata.held ?? "").split(", ").includes("issues"),
+      String(metadata.held),
+    );
+    ok((await narrow({ issues: "read" })).text.includes(title));
     await refused(orgWorker, "open_issue", { repo: SHOP, title: "x" });
     await tool(orgLead, "fund", { agent: "worker", amount_usd: 1 });
     await tool(orgLead, "stop_agent", { agent: "worker" });

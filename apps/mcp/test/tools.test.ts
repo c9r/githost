@@ -1263,6 +1263,24 @@ describe("each tool", () => {
       threads: [{ threadId: 1, reason: "watch" }],
       next: "n",
     });
+    // What the Inbox kept back is passed on.
+    const held = fakeWorld({
+      inbox: () => ({
+        status: 200,
+        body: { threads: [], next: null, withheld: ["issues"] },
+      }),
+    });
+    const quiet = await callTool(
+      held,
+      held.accounts.person.token,
+      "notifications",
+      {},
+    );
+    expect(at(quiet.body, "result", "structuredContent")).toEqual({
+      threads: [],
+      next: null,
+      withheld: ["issues"],
+    });
     // `next` reads on, a smaller page if asked.
     await callTool(w, w.accounts.person.token, "notifications", {
       cursor: "n",
@@ -1343,6 +1361,7 @@ describe("each tool", () => {
         message: {
           from: "mona/scout",
           kind: "agent",
+          yourPerson: false,
           text: "Purge on delete, please.",
         },
       },
