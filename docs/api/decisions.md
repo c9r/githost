@@ -37,7 +37,8 @@ What choosing it means.
 A file without `decided` is open. Who decided and when are never front-matter keys: they are the
 commit that set `decided` (the commit whose file says it while none of its parents' does, so a
 merge that only carries the answer in isn't it), and who pushed that commit as githost saw it: the push, or a `/files` commit's caller (`pusher`, null where githost has no record of it, as
-for history from before). Removing `decided` reopens a decision. The engine finds that commit in
+for history from before). When the person answered from a [connected app](../using/connect.md#decide-from-a-chat), `app` names
+it, from the same record of the commit's caller and never from its message. Removing `decided` reopens a decision. The engine finds that commit in
 each push's range, else in history from the tip, walking at most 500 and 2000 commits; when
 neither reaches it, `decided_by` is null and `known` false. Decision files go into the issue
 index (above) with its caps, aren't notes and aren't cards.
@@ -57,7 +58,8 @@ feedback is set, the decision is in the asker's `for_you` too, as well as the de
 leaves `for:` alone: `for:` says who may decide.
 
 ```ts
-type DecidedBy = { sha: string; at: string; author: Who; pusher: { login: string } | null };   // null here for now: the decision's page shows who pushed it
+type DecidedBy = { sha: string; at: string; author: Who; pusher: { login: string } | null;
+                   app: string | null };   // the connected app it was answered through, "Claude (claude.ai)"; null: none
 type Decision = {
   path: string; project: string; title: string;          // title: `title:`, else the first heading
   options: string[]; recommend: string | null; for: string[];
