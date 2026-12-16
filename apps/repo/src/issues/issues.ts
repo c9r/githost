@@ -791,12 +791,16 @@ interface ReactionCursor {
   readonly content: string;
 }
 
-/** What subscribed an account to an issue: the first thing it did, or its own watch (`manual`). */
+/**
+ * What subscribed an account to an issue: the first thing it did, or its own watch (`manual`).
+ * `review` is a pull request's reviewer: asked for a review, or giving one, as on GitHub.
+ */
 type SubscribedBy =
   | "author"
   | "comment"
   | "assign"
   | "mention"
+  | "review"
   | "status"
   | "manual";
 const SUBSCRIBED_BY: readonly SubscribedBy[] = [
@@ -804,6 +808,7 @@ const SUBSCRIBED_BY: readonly SubscribedBy[] = [
   "comment",
   "assign",
   "mention",
+  "review",
   "status",
   "manual",
 ];
