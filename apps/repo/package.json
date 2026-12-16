@@ -41,6 +41,7 @@
     "./paths": "./src/repo/paths.ts",
     "./projects": "./src/projects/projects.ts",
     "./projects-client": "./src/projects/projects-client.ts",
+    "./project-items-client": "./src/project-items/project-items-client.ts",
     "./patterns": "./src/repo/patterns.ts",
     "./protection": "./src/protection/protection.ts",
     "./protection-client": "./src/protection/protection-client.ts",

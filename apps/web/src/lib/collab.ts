@@ -197,6 +197,10 @@ export interface Issue {
   labels: Label[];
   assignees: User[];
   milestone: Milestone | null;
+  /** The issue it's a sub-issue of, by number; absent for none. */
+  parent?: number | undefined;
+  /** Its sub-issues, counted; absent for none. */
+  sub_issues?: { total: number; completed: number } | undefined;
   /** Its organization's issue type; absent for none. */
   type?:
     | { name: string; description: string | null; color: string | null }
@@ -233,6 +237,8 @@ export interface IssueEvent {
   /** removed_from_merge_queue: what the removal's reason was about (a push hook's lines, the rules' hints). */
   detail?: string | null;
   commit_id: string | null;
+  /** referenced: the commit closes it by its words, and the path rule held it open: why. */
+  held_open?: string | undefined;
   label?: { name: string; color?: string };
   assignee?: User;
   requested_reviewer?: User;

@@ -1110,6 +1110,19 @@
           "fieldId": "PVTF_MToxMg"
         }
       }
+    },
+    {
+      "operation": "IssueByNumber",
+      "sha256": "3a6a01fa2cb4d2ed",
+      "commands": [
+        "gh issue view"
+      ],
+      "query": "query IssueByNumber($owner: String!, $repo: String!, $number: Int!) {\n    repository(owner: $owner, name: $repo) {\n      hasIssuesEnabled\n      issue: issueOrPullRequest(number: $number) {\n        __typename\n        ...on Issue{id,number}\n        ...on PullRequest{id,number}\n      }\n    }\n  }",
+      "variables": {
+        "number": 1,
+        "owner": "gwen",
+        "repo": "proj-ghmxqnm9kl"
+      }
     }
   ],
   "rest": [
@@ -1368,6 +1381,13 @@
     {
       "method": "GET",
       "path": "/repos/gwen/made-{R}",
+      "commands": [
+        "gh api"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/users/gwen/projectsV2/{n}/views",
       "commands": [
         "gh api"
       ]

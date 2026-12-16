@@ -45,15 +45,18 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: images-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
   image:
     if: github.server_url != 'https://github.com' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    # One build of each image at a time, and the newest push's waiting in line (an older one waiting
+    # is replaced: tags are content-addressed, so the newer builds a superset). Per image, not per
+    # run: a deploy waits on the engine far more often than on the agent images, and a group for the
+    # whole run held the engine's next build behind the slowest image of the last.
+    concurrency:
+      group: images-${{ github.ref }}-${{ matrix.key }}
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:

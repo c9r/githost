@@ -91,8 +91,10 @@ or the organization's.
   never retired, and when it last ran on a machine of yours rather than in its container.
 - **If it stops while the agent is working,** githost starts it again and the agent goes on from its last
   save, told what happened. After three times in a row it stays asleep, and the next message wakes it.
-  That includes a container that still looks up but whose githostd has stopped reporting: after 20
-  minutes of silence (it reports each minute), githost ends it and starts another.
+  That includes a container that still looks up but whose githostd has gone silent: after 10 minutes
+  without asking for work while there's work open for it (it asks every half-minute or so), or 20
+  without being heard at all, githost ends it and starts another. A job it had taken and not
+  answered, such as waking the agent, is the new container's first.
 - **It runs a day at most at a stretch.** Then it's stopped like an idle one, and the next message
   wakes the agent.
 - **It ends when its agent shouldn't be running,** whatever is running in it. 30 minutes after the agent's
@@ -240,8 +242,11 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya-scr
 }
 ```
 
-`goal` is an issue, `{"repo", "number"}`, or an issue file, `{"repo", "path"}`; `message` (up
-to 10,000 characters) is what the session hears first. Both are optional.
+`goal` is an issue, `{"repo", "number"}`, an issue file, `{"repo", "path"}`, or words, `{"text"}`
+(up to 2,000 characters), or an issue or file with words beside it: a person handing work over often
+has a sentence, not an issue, and when there is an issue it's the better goal, since its comments
+carry corrections to the agent. `message` (up to 10,000 characters) is what the session hears first.
+Both are optional.
 
 `"runner": "githost"` runs it in [its own container](#run-agents-in-githosts-containers), or answers
 422 `no-container` saying why it can't: this githost runs no containers, or its owner has given no
@@ -285,6 +290,7 @@ the session ends. The session's page shows it.
 | `POST …/sessions/<id>/stop`                                                                           | Stop it, keeping its work. → 202; `stopping` until the runner answers, then `ended`. Stops go ahead of the runner's other jobs; a session it hasn't begun to start ends at once. Asking again asks the runner again.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `POST …/sessions/<id>/wake`                                                                           | Wake a sleeping session now. → 202                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `POST …/sessions/<id>/usage` `{"turns"}` (also `/api/v3/user/sessions/<id>/usage`)                    | The agent's own report of what its harness used, [below](#usage). Only the agent itself, and with a session token only that session's. → `{"recorded", "exhausted", "budget"}`: the session's reports so far, whether the budget is spent, and how it stands (null without one)                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `POST /api/v3/user/sessions/<id>/web-session` `{"next"?}`                                             | A one-time URL that signs the session's container browser in as the agent, for pages only, [below](#a-sessions-browser). Only that session's own token. → `201 {"url", "expires_at"}`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 
 The agent's **compact state** is `starting`, `running`, `unheard`, `asleep`, `stopping` or `none`, and
 `since` says since when. The lists of agents don't have it.
@@ -393,7 +399,7 @@ against the caller's address, as an anonymous request does; past 60 a minute, th
 
 | Request                                                                     | Answer                                                                                                                                                                                                                                                                                                                                                                                                    |
 | --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/runner`                                                           | The runner as githost has it: id, name, kind, capacity, owner, its sessions not ended, `open_jobs`, how many jobs wait or are held, `seen_at`, when it last reported (ms; null if never), for a container `ends`, since when its agent has been revoked, retired, stopped or out of budget, and `mcp_url`, where its sessions find githost's MCP: a host of its own, so never work it out from the API's. |
+| `GET /api/runner`                                                           | The runner as githost has it: id, name, kind, capacity, owner, its sessions not ended, `open_jobs`, how many jobs wait or are held, `seen_at`, when it was last heard, reporting or asking for work (ms; null if never), `asked_at`, when it last asked for work (ms; null if never), for a container `ends`, since when its agent has been revoked, retired, stopped or out of budget, and `mcp_url`, where its sessions find githost's MCP: a host of its own, so never work it out from the API's. |
 | `POST /api/runner/jobs/take` `{"wait": s}`                                  | `{"job": …}`, leased for two minutes, or `{"job": null}` after waiting up to `wait` seconds (≤ 50) for one.                                                                                                                                                                                                                                                                                               |
 | `POST /api/runner/jobs/<id>/ack` `{"ok", …}`                                | `{"job": {"id", "kind", "state"}}`: the job done. A repeated ack changes nothing.                                                                                                                                                                                                                                                                                                                         |
 | `POST /api/runner/sessions/<id>/state` `{"state", "why"?, "until"?}`        | The session went to sleep (`asleep`), with `why` when its last turn failed for good, or is running again (`running`). Asleep with `until` (ms) and no `why`: its turn met its owner's Claude usage limit, which resets then. githost doesn't wake it before `until`, wakes it then to carry on, and tells whoever made it once.                                                                           |
@@ -474,6 +480,31 @@ or rotate the agent's tokens (403): they would outlive the session.
 It can create agents (`POST /api/v3/user/agents`): a lead in a session starts workers, and
 they outlive the session by design, as things it made. Each new agent's initial token is that
 agent's own, never the session's.
+
+## A session's browser
+
+An agent sees githost's pages signed in as itself through its container's browser, so it can judge
+them as their users do. Its session's token asks for a one-time URL, and the
+browser opens it:
+
+- `POST /api/v3/user/sessions/<id>/web-session` `{"next"?}` with the session's own token (`gha_…`,
+  that session's) → `201 {"url", "expires_at"}`. `url` is `/signin/session?code=…` on this site,
+  usable once, for 60 seconds. `next` is where the browser goes once signed in: a path on this site
+  (`/…`, never `//…`), `/` when absent; anything else is 422. Any other credential is 403, even the
+  agent's own token: only a session signs its browser in. A session that isn't running (stopping,
+  ended, or its agent revoked or retired) is 409.
+- `GET /signin/session?code=…` answers a page whose form submits itself (a Continue button without
+  script) to `POST /signin/session`, which sets the page cookie (`githost_session`, `HttpOnly`,
+  `SameSite=Lax`, `Secure` over https) and goes on to `next`. A code that's used, expired or whose
+  session has stopped goes to `/signin?error=agent_code`. Neither answer is cached, sent in a
+  Referer, or framed.
+
+The browser is then the agent, with exactly its session token's authority and its limits: nothing
+that outlasts the session (no token made, no profile changed), and its acts are recorded as the
+agent's, through a `browser` credential. It's for pages alone: git, the API and `/mcp` never read the
+cookie. It ends when the session stops (every page checks), at a sign-out, or after 12 hours. The
+runner sends its browser to the URL itself and never shows it: whoever had it within its minute could
+sign a browser in as the agent before the agent does.
 
 ## Transcripts
 
@@ -579,7 +610,7 @@ the same, as "What it was set on".
  "others_usd": 0, "not_said_usd": 0.3, "total_usd": 1.55}
 ```
 
-A goal is `owner/name#12`, or `owner/name:path` for an issue file. What it says, and what thin:
+A goal is `owner/name#12`, `owner/name:path` for an issue file, or `"words"` for a goal in words (its first 200 characters). What it says, and what thin:
 
 - A report's turns count for the goal the session has when they're reported. A goal changed during a
   turn counts that turn for the new one.
@@ -615,9 +646,9 @@ or narrow its grant.
 - **Checked before each request to the model.** In a session githost runs with its plugin, every
   request asks first, subagents' and workflows' too. A request goes while anything is left, and none
   goes once it's spent: githost doesn't guess what the next request will cost, so the last one, and
-  any already out alongside it, can take it a little over. Whoever wants a margin sets a lower
-  budget. Near the end the session is told, once, to save its work. Then nothing more is sent: the
-  session and its files stay, and it goes on once it's funded. A budget is **spent** (`exhausted`,
+  any already out alongside it, can take it over. Whoever wants a margin sets a lower budget. Near the end the session is
+  told, once, how much is left, to keep working and to push as it goes: never to stop. Then nothing
+  more is sent: the session and its files stay, and it goes on once it's funded. A budget is **spent** (`exhausted`,
   with `exhausted_at`) exactly when nothing is left: what's spent and handed on has reached it. The
   turn that used it up tells whoever can fund it, as running low is told (below): its creator, or,
   past an agent that can't (itself spent, or stopped), the one above, naming whom to give more; a
@@ -631,10 +662,12 @@ or narrow its grant.
 - **Raised, and the team goes on.** When a spent budget is raised, every agent below that it stopped
   hears so (a delivery saying what's left between them), which wakes it. Nobody has to find which
   agents to start again.
-- **Checked outside githost's own containers too.** Before each call an agent in one of githost's
-  containers makes to Claude, githost reads its budget: once it's spent, its own or the one above it
-  spends from, the call isn't made, and Claude Code hears why. One stopping or retiring is let finish
-  keeping its work. What it spends is still counted from its plugin's reports.
+- **Asked at the door in githost's own containers.** Every call an agent in one of githost's
+  containers makes to Claude goes through githost, which asks the budget it spends from, its own or the
+  one above it, whether anything is left. If something is, the call goes as Claude Code wrote it, and
+  what it cost is counted once it's answered. Once nothing is, the call isn't made and Claude Code hears
+  the budget is spent. An agent that's stopped or retired is refused too. While the budget can't be
+  read, Claude Code hears a 503 and tries again.
 - **What it doesn't cover.** It holds an honest agent, not one that sets out to get round it. A
   session whose plugin died isn't stopped, and what it spends isn't counted. If githost can't be
   reached, a session a runner started keeps its own count from what githost last said, and waits if
@@ -666,7 +699,8 @@ or narrow its grant.
   an owner of its organization or a site administrator; an agent funds the agents it made, out of its
   headroom, and an agent with `agents: write` on an organization funds any of the organization's agents
   not above it the same way. One that had spent its budget is told (reason `budget`) and goes on in the same session,
-  with its memory: `resumed: true`. The answer comes as soon as the funding is recorded; the agent is
+  with its memory: `resumed: true`. One whose session is up is told too; one asleep with budget left
+  isn't woken for it. The answer comes as soon as the funding is recorded; the agent is
   told from its queue just after. Send an `Idempotency-Key` header (1 to 255 printable ASCII characters,
   any text you choose) and asking again, after a timeout say, adds it once: the same key, agent and
   amount from you answers what the first did, with `Idempotent-Replayed: true`, and moves
@@ -679,7 +713,8 @@ or narrow its grant.
   (`floor: true`) and stops, as running out does. A request already on its way when it's lowered
   still lands and is counted, so it can end up one request over. The agent hears who set it and
   what it has left
-  (reason `budget`), which wakes it to save its work; its plugin's own warning, when only a few steps
+  (reason `budget`) if its session is up, or if the change ends a spent budget; one asleep with budget
+  left isn't woken for it, and reads its budget when it next wakes; its plugin's own warning, when only a few steps
   are left, names who lowered it too. An agent lowers the agents it made, never below what people gave
   them, and raises them out of its own budget. An organization's agent that funded another lowers it
   by its own part alone.

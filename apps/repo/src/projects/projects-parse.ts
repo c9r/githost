@@ -2,6 +2,7 @@
 // without casts: a body that doesn't fit is a 400 `contract`. The fronts turn GitHub's shapes into
 // these; what GitHub would answer 422 for (a blank title, an unknown option) the ops decide.
 import { HttpError } from "@githost/lib/http-error";
+import type * as Issues from "../issues/issues.ts";
 import * as Projects from "./projects.ts";
 
 type Json = Readonly<Record<string, unknown>>;
@@ -170,6 +171,48 @@ function parseItemAdd(b: Json): Projects.ItemAdd {
   };
 }
 
+/**
+ * An issue as its Repo sent it (Issues.Val, as IssuesClient.get reads one): the facts an item copies
+ * checked here; the rest is the Repo's own JSON, on repo's own signed claim.
+ */
+function isIssueVal(v: unknown): v is Issues.Val {
+  return (
+    isObject(v) &&
+    isId(v["number"]) &&
+    typeof v["isPull"] === "boolean" &&
+    typeof v["title"] === "string" &&
+    typeof v["body"] === "string" &&
+    (v["state"] === "open" || v["state"] === "closed") &&
+    Array.isArray(v["labels"]) &&
+    Array.isArray(v["assignees"]) &&
+    isObject(v["author"]) &&
+    isObject(v["subIssues"]) &&
+    typeof v["createdAt"] === "number" &&
+    typeof v["updatedAt"] === "number"
+  );
+}
+
+/** PUT /folder: a repository and a folder in it (its Repo checks the folder's form). */
+function parseFolder(b: Json): {
+  readonly repoId: number;
+  readonly path: string;
+} {
+  // As its Repo keeps it: no slash at either end (the Repo refuses what isn't a folder).
+  const path = str(b["path"], "path").replace(/^\/+|\/+$/g, "");
+  return { repoId: id(b["repoId"], "repoId"), path };
+}
+
+/** PUT /items/facts, from an item's Repo (project-items-ops.ts). */
+function parseFactsTold(b: Json): Projects.FactsTold {
+  const issue = b["issue"];
+  if (!isIssueVal(issue)) return contract("issue must be an issue");
+  return {
+    repoId: id(b["repoId"], "repoId"),
+    repo: str(b["repo"], "repo"),
+    issue,
+  };
+}
+
 function parseDraftAdd(b: Json): Projects.DraftAdd {
   return {
     title: str(b["title"], "title"),
@@ -253,11 +296,143 @@ function parsePosition(b: Json): Projects.ItemMove {
   return { after: afterOf(b["after"]), expect: expectOf(b["expect"]) };
 }
 
+// ---- views ----
+
+const LAYOUTS = new Set<string>(Projects.LAYOUTS);
+const ZOOMS = new Set<string>(Projects.ZOOMS);
+
+function layoutOf(v: unknown): Projects.ViewLayout {
+  return typeof v === "string" && LAYOUTS.has(v)
+    ? (Projects.LAYOUTS.find((l) => l === v) ?? contract("layout"))
+    : contract("layout must be table, board or roadmap");
+}
+
+function ids(v: unknown, name: string): number[] {
+  if (!Array.isArray(v)) return contract(name + " must be a list of field ids");
+  return v.map((x: unknown) => id(x, name));
+}
+
+function idsOrNull(v: unknown, name: string): number[] | null {
+  return v === undefined || v === null ? null : ids(v, name);
+}
+
+function sorts(v: unknown): Projects.ViewSort[] {
+  if (!Array.isArray(v)) return contract("sortBy must be a list");
+  return v.map((s: unknown) => {
+    if (!isObject(s)) return contract("a sort is {fieldId, direction}");
+    const direction = s["direction"];
+    if (direction !== "asc" && direction !== "desc")
+      return contract("a sort's direction is asc or desc");
+    return { fieldId: id(s["fieldId"], "sortBy.fieldId"), direction };
+  });
+}
+
+function idOrNull(v: unknown, name: string): number | null {
+  return v === undefined || v === null ? null : id(v, name);
+}
+
+function roadmap(v: unknown): Projects.RoadmapSettings {
+  if (!isObject(v)) return contract("roadmap must be an object");
+  const zoom = v["zoom"];
+  const markers = v["markers"] ?? [];
+  if (!Array.isArray(markers))
+    return contract("roadmap.markers must be a list");
+  return {
+    startField: idOrNull(v["startField"], "roadmap.startField"),
+    targetField: idOrNull(v["targetField"], "roadmap.targetField"),
+    zoom:
+      typeof zoom === "string" && ZOOMS.has(zoom)
+        ? (Projects.ZOOMS.find((z) => z === zoom) ?? "month")
+        : contract("roadmap.zoom must be month, quarter or year"),
+    markers: markers.map((m: unknown): Projects.RoadmapMarker => {
+      if (!isObject(m)) return contract("a marker must be an object");
+      const kind = m["kind"];
+      if (kind === "milestone") return { kind };
+      if (kind === "iteration" || kind === "date")
+        return { kind, fieldId: id(m["fieldId"], "a marker's fieldId") };
+      return contract("a marker's kind is iteration, milestone or date");
+    }),
+  };
+}
+
+function fieldSums(v: unknown): Projects.FieldSums {
+  if (!isObject(v)) return contract("fieldSums must be an object");
+  return {
+    fields: ids(v["fields"] ?? [], "fieldSums.fields"),
+    count: boolOrNull(v["count"], "fieldSums.count") ?? false,
+  };
+}
+
+function columns(v: unknown): Projects.ColumnSettings {
+  if (!isObject(v)) return contract("columns must be an object");
+  const limits = v["limits"] ?? {};
+  const hidden = v["hidden"] ?? [];
+  if (!isObject(limits)) return contract("columns.limits must be an object");
+  if (!Array.isArray(hidden)) return contract("columns.hidden must be a list");
+  const out: Record<string, number> = {};
+  for (const [k, n] of Object.entries(limits))
+    out[k] =
+      typeof n === "number" ? n : contract("a column's limit must be a number");
+  return {
+    limits: out,
+    hidden: hidden.map((h: unknown) => str(h, "columns.hidden")),
+  };
+}
+
+function parseViewCreate(b: Json): Projects.ViewCreate {
+  return {
+    name: str(b["name"], "name"),
+    layout: layoutOf(b["layout"]),
+    filter: strOrNull(b["filter"], "filter"),
+    visibleFields: idsOrNull(b["visibleFields"], "visibleFields"),
+    sortBy: b["sortBy"] === undefined ? [] : sorts(b["sortBy"]),
+    groupBy: idsOrNull(b["groupBy"], "groupBy") ?? [],
+    verticalGroupBy: idsOrNull(b["verticalGroupBy"], "verticalGroupBy") ?? [],
+  };
+}
+
+function parseViewPatch(b: Json): Projects.ViewPatch {
+  const slice = b["sliceBy"];
+  return {
+    name: strOrNull(b["name"], "name"),
+    layout:
+      b["layout"] === undefined || b["layout"] === null
+        ? null
+        : layoutOf(b["layout"]),
+    filter: strOrNull(b["filter"], "filter"),
+    visibleFields: idsOrNull(b["visibleFields"], "visibleFields"),
+    sortBy:
+      b["sortBy"] === undefined || b["sortBy"] === null
+        ? null
+        : sorts(b["sortBy"]),
+    groupBy: idsOrNull(b["groupBy"], "groupBy"),
+    verticalGroupBy: idsOrNull(b["verticalGroupBy"], "verticalGroupBy"),
+    // Present and null clears it; absent leaves it.
+    sliceBy: slice === undefined ? null : { field: idOrNull(slice, "sliceBy") },
+    fieldSums:
+      b["fieldSums"] === undefined || b["fieldSums"] === null
+        ? null
+        : fieldSums(b["fieldSums"]),
+    roadmap:
+      b["roadmap"] === undefined || b["roadmap"] === null
+        ? null
+        : roadmap(b["roadmap"]),
+    columns:
+      b["columns"] === undefined || b["columns"] === null
+        ? null
+        : columns(b["columns"]),
+  };
+}
+
 export {
+  parseViewCreate,
+  parseViewPatch,
   parseCreate,
   parseDraftAdd,
   parseFieldCreate,
   parseFieldPatch,
+  parseFactsTold,
+  parseFolder,
   parseItemAdd,
   parseItemPatch,
   parseItemsQuery,

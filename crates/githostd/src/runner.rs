@@ -1338,12 +1338,7 @@ impl Runner {
             )
         };
         if let Some(g) = &job.goal {
-            let repo = g["repo"].as_str().unwrap_or("");
-            if let Some(n) = g["number"].as_u64() {
-                p += &format!("\nYour goal: {repo}#{n}.");
-            } else if let Some(path) = g["path"].as_str() {
-                p += &format!("\nYour goal: {repo}, {path}.");
-            }
+            p += &goal_line(g);
         }
         // Nobody answers this session's terminal (the first run's turns ended in questions and
         // sat blocked).
@@ -3084,9 +3079,49 @@ impl Runner {
     }
 }
 
+/// The first prompt's line for a job's goal: an issue, an issue file, or words alone, and an issue's
+/// or file's words after it. Empty when it names none of these.
+fn goal_line(g: &serde_json::Value) -> String {
+    let repo = g["repo"].as_str().unwrap_or("");
+    let text = g["text"].as_str().map(str::trim).filter(|t| !t.is_empty());
+    let named = if let Some(n) = g["number"].as_u64() {
+        Some(format!("{repo}#{n}"))
+    } else {
+        g["path"].as_str().map(|path| format!("{repo}, {path}"))
+    };
+    match (named, text) {
+        (Some(named), Some(text)) => format!("\nYour goal: {named}: {text}"),
+        (Some(named), None) => format!("\nYour goal: {named}."),
+        (None, Some(text)) => format!("\nYour goal: {text}"),
+        (None, None) => String::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_goal_line_names_an_issue_a_file_or_words() {
+        let line = |v: serde_json::Value| goal_line(&v);
+        assert_eq!(
+            line(serde_json::json!({"repo": "o/r", "number": 4})),
+            "\nYour goal: o/r#4."
+        );
+        assert_eq!(
+            line(serde_json::json!({"repo": "o/r", "path": "issues/x.md"})),
+            "\nYour goal: o/r, issues/x.md."
+        );
+        assert_eq!(
+            line(serde_json::json!({"text": " Ship the login page. "})),
+            "\nYour goal: Ship the login page."
+        );
+        assert_eq!(
+            line(serde_json::json!({"repo": "o/r", "number": 4, "text": "the mobile half"})),
+            "\nYour goal: o/r#4: the mobile half"
+        );
+        assert_eq!(line(serde_json::json!({})), "");
+    }
 
     /// githost's storage, away for the first `away` writes.
     struct Away {

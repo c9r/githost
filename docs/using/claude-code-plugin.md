@@ -146,7 +146,7 @@ answers itself; they show on the session and the agent as `reported_usage` ([usa
 ## Holding a session to its budget
 
 When the agent has a [budget](agents.md#budgets), the plugin checks it before every request to the
-model, subagents' and workflows' included. Near the end it tells the session to save its work. Requests
+model, subagents' and workflows' included. Near the end it tells the session how much is left, to keep working and to push as it goes. Requests
 go while anything is left, so the last one can take it a little over. Once it's spent the plugin sends
 nothing more, and the session waits, with its memory, until someone funds the agent. If githost can't be reached, a session githost started keeps its own
 count from what it last heard, and one you started goes on.

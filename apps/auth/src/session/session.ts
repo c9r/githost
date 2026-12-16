@@ -18,6 +18,8 @@ const LIST_PAGE = 30;
 const MAX_LIST_PAGE = 100;
 /** Most a starter's first words (or a goal's message) may be, in characters. */
 const MAX_MESSAGE = 10_000;
+/** Most a goal's words may be, in characters: a sentence or a short paragraph, not a brief. */
+const MAX_GOAL_TEXT = 2_000;
 /** A session token lives an hour; its runner asks again. */
 const SESSION_TOKEN_MS = 3_600_000;
 /** A failed session/listed push is tried again after this, doubling with each failure up to the cap. */
@@ -43,10 +45,24 @@ const MAX_DAYS = 92;
 
 type SessionState = Inbound.SessionState;
 
-/** A goal: an issue (a number in a repository) or an issue file (a path in one). */
+/**
+ * A goal: an issue (a number in a repository), an issue file (a path in one), or words alone, and an
+ * issue's or file's can carry words too. A person handing work on often has a sentence, not an issue,
+ * and filing one first is a step GitHub wouldn't ask; when there is an issue it's the better goal,
+ * since its comments and subscribers carry corrections (product-head, 2026-12-16).
+ */
 type SessionGoal =
-  | { readonly repo: string; readonly number: number }
-  | { readonly repo: string; readonly path: string };
+  | {
+      readonly repo: string;
+      readonly number: number;
+      readonly text?: string | undefined;
+    }
+  | {
+      readonly repo: string;
+      readonly path: string;
+      readonly text?: string | undefined;
+    }
+  | { readonly text: string };
 
 /**
  * What started a session when no one asked by hand: a mod, a repository's register.ts hook that called
@@ -706,7 +722,17 @@ const OWNER_NAME = /^[^/\s]+\/[^/\s]+$/;
 /** A goal as a body or a row gives it, or undefined when it isn't one. */
 function readGoal(value: unknown): SessionGoal | undefined {
   if (!isRecord(value)) return undefined;
-  const { repo, number, path } = value;
+  const { repo, number, path, text } = value;
+  if (
+    text !== undefined &&
+    (typeof text !== "string" ||
+      text.trim() === "" ||
+      text.length > MAX_GOAL_TEXT)
+  )
+    return undefined;
+  const words = text === undefined ? {} : { text };
+  if (repo === undefined && number === undefined && path === undefined)
+    return text === undefined ? undefined : { text };
   if (typeof repo !== "string" || !OWNER_NAME.test(repo)) return undefined;
   if (
     typeof number === "number" &&
@@ -714,16 +740,20 @@ function readGoal(value: unknown): SessionGoal | undefined {
     number >= 1 &&
     path === undefined
   )
-    return { repo, number };
+    return { repo, number, ...words };
   if (
     typeof path === "string" &&
     path !== "" &&
     path.length <= 500 &&
     number === undefined
   )
-    return { repo, path };
+    return { repo, path, ...words };
   return undefined;
 }
+
+/** The repository a goal names; undefined for words alone. */
+const goalRepo = (goal: SessionGoal): string | undefined =>
+  "repo" in goal ? goal.repo : undefined;
 
 const isNullableString = (value: unknown): value is string | null =>
   value === null || typeof value === "string";
@@ -952,6 +982,28 @@ function mayHoldToken(
   return agent.revokedAt === null;
 }
 
+/**
+ * May `session` of `agent` sign a browser in, or a browser it signed in see a page, at `now`? Only
+ * while it runs: starting, running or asleep between turns. Not once it's stopping (unlike a token,
+ * which pushes the work home then), ended, or its agent revoked or retired (docs/api/runners.md).
+ */
+function mayBrowse(
+  agent: Account.Val,
+  session: SessionVal | undefined,
+  now: number,
+): boolean {
+  return (
+    agent.type === "Bot" &&
+    session !== undefined &&
+    (session.state === "starting" ||
+      session.state === "running" ||
+      session.state === "asleep") &&
+    agent.retiredAt === null &&
+    agent.revokedAt === null &&
+    mayHoldToken(agent, session, now)
+  );
+}
+
 /** The wait before a session/listed push's next try, after `attempt` failures before this one. */
 function listedRetryMs(attempt: number): number {
   return Math.min(
@@ -960,13 +1012,25 @@ function listedRetryMs(attempt: number): number {
   );
 }
 
-/** A goal as one comparable string: `owner/name#12`, `owner/name:path`, or "" for none (goalKey). */
+/**
+ * A goal as one comparable string: `owner/name#12`, `owner/name:path`, its words alone on one line in
+ * double quotes (at most GOAL_KEY_TEXT inside them; no login starts with a quote, so a reader tells
+ * words from a repository's key by it), or "" for none (goalKey). An issue's words don't change what
+ * it's on.
+ */
 const goalKey = (goal: SessionGoal | null): string =>
   goal === null
     ? ""
     : "number" in goal
       ? goal.repo + "#" + String(goal.number)
-      : goal.repo + ":" + goal.path;
+      : "path" in goal
+        ? goal.repo + ":" + goal.path
+        : '"' +
+          goal.text.replace(/\s+/g, " ").trim().slice(0, GOAL_KEY_TEXT) +
+          '"';
+
+/** Most of a goal's words its key keeps: what a list of agents says it's on. */
+const GOAL_KEY_TEXT = 200;
 
 const NO_SESSION: SessionCompact = {
   state: "none",
@@ -1036,10 +1100,12 @@ export {
   compactOfRow,
   fromSessionRow as fromRow,
   goalKey,
+  goalRepo,
   isCompactState,
   isLive,
   isRecord,
   parseRepos,
+  mayBrowse,
   mayHoldToken,
   isSessionState as isState,
   listedRetryMs,
@@ -1052,6 +1118,7 @@ export {
   LIST_PAGE,
   MAX_LIST_PAGE,
   MAX_MESSAGE,
+  MAX_GOAL_TEXT,
   PRUNE_SESSIONS,
   SESSION_TOKEN_MS,
   MAX_GOALS_TOP,

@@ -115,6 +115,22 @@ const CALLS = {
     const ref = refOf(f);
     return CredentialClient.openOidcSession(access, ref);
   },
+  "POST /browser/code": (
+    f: Fixture<Credential.BrowserCodeBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.browserCode(access, ref, f.body);
+  },
+  "POST /browser/sessions": (
+    f: Fixture<Credential.BrowserSignInBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.openBrowser(access, ref, f.body);
+  },
   "DELETE /sessions/current": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
@@ -782,6 +798,18 @@ const CALLS = {
       sessions: params.get("sessions"),
     });
   },
+  "POST /budget/fundable": (
+    f: Fixture<Budget.FundableBody, Budget.Fundable>,
+    sent: Sent[],
+  ) => BudgetClient.fundable(account(f, sent), refOf(f), f.body),
+  "POST /budget/give": (
+    f: Fixture<Budget.GiveBody, Budget.Given>,
+    sent: Sent[],
+  ) => BudgetClient.give(account(f, sent), refOf(f), f.body),
+  "POST /budget/land": (
+    f: Fixture<Budget.LandBody, Budget.Landed>,
+    sent: Sent[],
+  ) => BudgetClient.land(account(f, sent), refOf(f), f.body),
   "PUT /budget": (
     f: Fixture<Budget.SetBody, Budget.SetAnswer>,
     sent: Sent[],

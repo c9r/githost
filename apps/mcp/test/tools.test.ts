@@ -191,6 +191,11 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
       message: "Note",
       edits: [{ path: "NOTES.md", content: "hi", base: null }],
     },
+    archived_refs: { repo: "mona/kiosk", ref: "refs/heads/scratch" },
+    remove_archived: {
+      repo: "mona/kiosk",
+      archive: "refs/archive/heads/scratch/20261216T200000Z-7",
+    },
   };
 
 /** The connector's own `record`: an agent has another tool of that name. */
@@ -1013,6 +1018,13 @@ function issuePage(path: string): Issues.PageRead {
 }
 
 function repoAnswer(s: Sent): Answer {
+  if (s.path.startsWith("/refs/kept"))
+    return s.method === "DELETE"
+      ? { status: 202, body: { removed: 1 } satisfies Refs.KeptRemoved }
+      : {
+          status: 200,
+          body: { items: [], next: null } satisfies Repo.Page<Refs.KeptVal>,
+        };
   if (s.path === "/statuses/101/4" && s.method === "GET")
     return { status: 200, body: SCOUT_STATUS };
   if (s.path.startsWith("/answers/beliefs"))
@@ -2095,7 +2107,7 @@ describe("each tool", () => {
       dropped,
     });
     expect(String(at(r.body, "result", "structuredContent", "ask"))).toContain(
-      "You no longer say \"Nobody calls it.\" (status 3, belief 2). Was it confirmed, found wrong, or no longer relevant? If this status doesn't already say, say so in your next one, with how you know, and name it in that one's answers.",
+      'You no longer say "Nobody calls it." (status 3, belief 2). Was it confirmed, found wrong, or no longer relevant? If this status doesn\'t already say, say so in your next one, with how you know; if your status tool takes `answers`, name it there too.',
     );
     // A belief named as answered that the status doesn't drop is said back, so a typo shows.
     const answered = await callTool(w, agent, "status", {
@@ -5739,6 +5751,91 @@ describe("commit_files", () => {
       expect(at(r.body, "result", "isError"), JSON.stringify(edits)).toBe(true);
       expect(w.repoCalls().filter((s) => s.to === "repo")).toEqual([]);
     }
+  });
+});
+
+describe("archived refs", () => {
+  const AT = Date.UTC(2026, 11, 16, 20);
+  const kept = (seq: number): Refs.KeptVal => ({
+    seq,
+    ref: "refs/heads/scratch",
+    oid: HEAD,
+    peeled: null,
+    at: AT,
+    expiresAt: AT + 86_400_000,
+    reason: "force_push",
+    by: null,
+    kind: "user",
+  });
+
+  it("lists every one kept for a ref, named as REST names them, with the next page", async () => {
+    const w = fakeWorld({
+      repo: (s) =>
+        s.path.startsWith("/refs/kept")
+          ? {
+              status: 200,
+              body: {
+                items: [kept(9), kept(7)],
+                next: "7",
+              } satisfies Repo.Page<Refs.KeptVal>,
+            }
+          : repoAnswer(s),
+    });
+    const r = await callTool(w, w.accounts.agent.token, "archived_refs", {
+      repo: "mona/kiosk",
+      ref: "refs/heads/scratch",
+    });
+    const sent = w.repoCalls().filter((s) => s.to === "repo");
+    expect(sent.map((s) => [s.method, s.path])).toEqual([
+      ["GET", "/refs/kept?ref=refs%2Fheads%2Fscratch&limit=30"],
+    ]);
+    const out = at(r.body, "result", "structuredContent");
+    expect(at(out, "next")).toBe(7);
+    expect(JSON.stringify(at(out, "archived"))).toContain(
+      "refs/archive/heads/scratch/20261216T200000Z-9",
+    );
+  });
+
+  it("removes one by its name, and passes on the Repo's refusal of a caller without administration", async () => {
+    const name = "refs/archive/heads/scratch/20261216T200000Z-7";
+    for (const [status, refused] of [
+      [202, false],
+      [403, true],
+    ] as const) {
+      const w = fakeWorld({
+        repo: (s) =>
+          s.method === "DELETE" && s.path.startsWith("/refs/kept/")
+            ? status === 202
+              ? { status, body: { removed: 1 } satisfies Refs.KeptRemoved }
+              : {
+                  status,
+                  body: {
+                    type: "forbidden",
+                    message: "Only an administrator removes kept tips",
+                  },
+                }
+            : repoAnswer(s),
+      });
+      const r = await callTool(w, w.accounts.agent.token, "remove_archived", {
+        repo: "mona/kiosk",
+        archive: name,
+      });
+      const sent = w.repoCalls().filter((s) => s.to === "repo");
+      expect(sent.map((s) => [s.method, s.path])).toEqual([
+        ["DELETE", "/refs/kept/7?name=" + encodeURIComponent(name)],
+      ]);
+      expect(at(r.body, "result", "isError") === true).toBe(refused);
+    }
+  });
+
+  it("refuses a name that isn't a kept tip's before sending", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(w, w.accounts.agent.token, "remove_archived", {
+      repo: "mona/kiosk",
+      archive: "refs/heads/scratch",
+    });
+    expect(at(r.body, "result", "isError")).toBe(true);
+    expect(w.repoCalls().filter((s) => s.to === "repo")).toEqual([]);
   });
 });
 
