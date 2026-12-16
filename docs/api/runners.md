@@ -279,7 +279,7 @@ native_id?, goal?, message?, repos?, lease_until}`. Its `kind` is one of:
   ended branch in any repository it may write to, even outside its ref scope, but never update,
   force or delete one, nor touch another's. Branch protection and path grants still apply.
 - `retire`: end it and delete the agent's folder, its work kept first. githost doesn't send this one
-  yet: retiring an agent tells its runner nothing, so [stop it](#start-an-agent-on-a-runner) first.
+  yet: retiring an agent sends its runner a `stop`, so its folder stays on that computer.
 
 Jobs come in order, one at a time per agent, so a stop never overtakes its start. A `start`,
 `resume` or `wake` waits while the runner's running sessions fill its capacity, without holding up the

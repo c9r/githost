@@ -102,6 +102,22 @@ function putStop(
 }
 
 /**
+ * The agent is being retired by `who` while its session runs: it's stopped too, so all it can still
+ * do is save its work. A stop that stands already is kept. Nobody lifts it: it's retired for good.
+ */
+function putRetired(
+  context: Account.Context,
+  who: { readonly id: number; readonly login: string },
+  now: number,
+): void {
+  if (markOf(context) !== undefined) return;
+  StopSql.putMark(context.sql, context.entity.accountId, {
+    at: now,
+    by: { id: who.id, login: who.login, rank: "person" },
+  });
+}
+
+/**
  * `who` may undo the stop that stands: whoever made it, someone level with them, or someone above.
  * So a person's is undone only by a person, an organization owner's only by one, and an agent's by
  * it, by one above it or by a person. 403 `stopped` otherwise, naming who stopped it and who can.
@@ -150,4 +166,12 @@ function requireSameStop(
     });
 }
 
-export { factOf, markOf, putStop, requireMayLift, requireSameStop, standingOf };
+export {
+  factOf,
+  markOf,
+  putRetired,
+  putStop,
+  requireMayLift,
+  requireSameStop,
+  standingOf,
+};
