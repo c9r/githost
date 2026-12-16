@@ -4440,6 +4440,85 @@ describe("RepoService /imports", () => {
     ).toBeUndefined();
   });
 
+  it("served, failed and abandoned: nothing is left under tmp/imports, and no upload open", async () => {
+    const r = await repository("private");
+    const claim = await importClaim(OWNER);
+    const main = { ref: "refs/heads/main", oid: A };
+    const object = (id: string) => `r${String(r.repoId)}/${id}`;
+    const refused = new Set<string>();
+    const { engine } = importEngine((req) =>
+      refused.has(req.object)
+        ? bundled(req, [], { error: "missing objects", stored: false })
+        : bundled(req, [main]),
+    );
+    const bytes = encoder.encode("PACK");
+    const start = async () => {
+      const { id } = await (
+        await imports(claim, `acme/${r.name}`, sized(4), engine)
+      ).json<{ id: string }>();
+      const part = await (
+        await imports(
+          claim,
+          `acme/${r.name}/${id}/parts/1`,
+          { method: "PUT", body: bytes, length: bytes.byteLength },
+          engine,
+        )
+      ).json<{ partNumber: number; etag: string }>();
+      const uploadId = await sql(
+        r.repoId,
+        (s) =>
+          s
+            .exec<{
+              u: string;
+            }>("SELECT upload_id AS u FROM imports WHERE import_id = ?", id)
+            .one().u,
+      );
+      return { id, part, uploadId, key: `tmp/imports/${object(id)}` };
+    };
+    const complete = async (i: { id: string; part: unknown }) =>
+      (
+        await imports(
+          claim,
+          `acme/${r.name}/${i.id}/complete`,
+          { method: "POST", body: JSON.stringify({ parts: [i.part] }) },
+          engine,
+        )
+      ).status;
+    /** Whether R2 still has the upload open: a part it takes. */
+    const isOpen = async (i: { key: string; uploadId: string }) => {
+      try {
+        await env.packs
+          .resumeMultipartUpload(i.key, i.uploadId)
+          .uploadPart(9, "probe");
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const left = async () =>
+      (
+        await env.packs.list({
+          prefix: `tmp/imports/r${String(r.repoId)}/`,
+        })
+      ).objects.map((o) => o.key);
+
+    const served = await start();
+    expect(await complete(served)).toBe(200);
+    const failed = await start();
+    refused.add(object(failed.id));
+    expect(await complete(failed)).toBe(422);
+    const abandoned = await start();
+    expect(await left()).toEqual([failed.key]);
+    expect(await isOpen(abandoned)).toBe(true);
+
+    await drain(r.repoId);
+    expect(await left()).toEqual([]);
+    expect(await isOpen(abandoned)).toBe(false);
+    expect(
+      await sql(r.repoId, (s) => s.exec("SELECT * FROM imports").toArray()),
+    ).toEqual([]);
+  });
+
   it("aborts an upload left open at its expiry, and forgets it", async () => {
     const r = await repository("private");
     const claim = await importClaim(OWNER);
