@@ -194,17 +194,30 @@ fn secret_eq(sent: &[u8], secret: &[u8]) -> bool {
 /// The largest request taken: a job's comes with its workflow file, its event and what it needs of other jobs.
 const BODY_MAX: u64 = 32 << 20;
 
-/// Whether `id` is new here, remembering it: a request retried runs once.
-fn first_time(seen: &Mutex<VecDeque<String>>, id: String) -> bool {
+#[derive(Debug, PartialEq)]
+enum Seen {
+    New,
+    /// A request retried: it runs once.
+    Again,
+    /// Another came first, where only one may.
+    Full,
+}
+
+/// Whether `id` is new here, remembering it. Where `only_one`, nothing is new after the first. One lock
+/// for both questions, so that two sent together can't both be the first.
+fn admit(seen: &Mutex<VecDeque<String>>, id: String, only_one: bool) -> Seen {
     let mut s = seen.lock().unwrap();
     if s.contains(&id) {
-        return false;
+        return Seen::Again;
+    }
+    if only_one && !s.is_empty() {
+        return Seen::Full;
     }
     s.push_back(id);
     if s.len() > 1000 {
         s.pop_front();
     }
-    true
+    Seen::New
 }
 
 /// Whether this container is one job's own.
@@ -241,7 +254,7 @@ fn handle(sh: &Arc<Shared>, gw: &Http, secret: &str, seen: &Mutex<VecDeque<Strin
             if !matches!(d.event.as_str(), "push" | "pull_request" | "merge_group" | "workflow_dispatch") {
                 return respond(req, 400, serde_json::json!({"error": format!("event {:?} isn't one the runner handles", d.event)}));
             }
-            if !first_time(seen, d.dispatch_id.clone()) {
+            if admit(seen, d.dispatch_id.clone(), false) != Seen::New {
                 return respond(req, 202, serde_json::json!({"accepted": true, "duplicate": true}));
             }
             respond(req, 202, serde_json::json!({"accepted": true}));
@@ -255,13 +268,11 @@ fn handle(sh: &Arc<Shared>, gw: &Http, secret: &str, seen: &Mutex<VecDeque<Strin
             if let Err(e) = j.check() {
                 return respond(req, 400, serde_json::json!({"error": e}));
             }
-            let id = format!("job {}", j.id());
-            // Nothing in a job's own container is kept from it, so no second job may follow it there.
-            if one_job(sh) && seen.lock().unwrap().iter().any(|s| *s != id) {
-                return respond(req, 409, serde_json::json!({"error": "this container has had its one job"}));
-            }
-            if !first_time(seen, id) {
-                return respond(req, 202, serde_json::json!({"accepted": true, "duplicate": true}));
+            // Nothing in a job's own container is kept from it, so no second job may join or follow it there.
+            match admit(seen, format!("job {}", j.id()), one_job(sh)) {
+                Seen::New => {}
+                Seen::Again => return respond(req, 202, serde_json::json!({"accepted": true, "duplicate": true})),
+                Seen::Full => return respond(req, 409, serde_json::json!({"error": "this container has had its one job"})),
             }
             let flag = one::take(sh, &j);
             respond(req, 202, serde_json::json!({"accepted": true}));
@@ -283,5 +294,21 @@ fn handle(sh: &Arc<Shared>, gw: &Http, secret: &str, seen: &Mutex<VecDeque<Strin
             }
         }
         _ => respond(req, 404, serde_json::json!({"error": "not found"})),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_container_of_its_own_takes_one_job() {
+        let seen = Arc::new(Mutex::new(VecDeque::new()));
+        let together: Vec<_> = (0..16).map(|i| { let seen = seen.clone(); std::thread::spawn(move || admit(&seen, format!("job {i}"), true)) }).collect();
+        let got: Vec<Seen> = together.into_iter().map(|t| t.join().unwrap()).collect();
+        assert_eq!(got.iter().filter(|s| **s == Seen::New).count(), 1, "{got:?}");
+        let first = seen.lock().unwrap()[0].clone();
+        assert_eq!(admit(&seen, first.clone(), true), Seen::Again);
+        assert_eq!(admit(&seen, "another".into(), false), Seen::New);
     }
 }

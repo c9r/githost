@@ -2047,6 +2047,10 @@ jobs:
     steps:
       - run: for i in 1 2 3; do ln -sf SECRET "$RUNNER_TEMP/step-$i.sh"; done
       - run: echo overwritten
+  raise:
+    runs-on: ubuntu-latest
+    steps:
+      - run: grep NoNewPrivs /proc/self/status; /usr/bin/sudo -n id || true
   swap:
     runs-on: ubuntu-latest
     steps:
@@ -2058,9 +2062,11 @@ jobs:
     );
     let sh = image_runner(&fake, &root.join("data"), Some(Sandbox { job_users: true, ..Sandbox::none("the test's: no sandbox hides the links") }));
     dispatch::handle(&sh, push("acme/links", &sha, None));
-    for j in ["read", "write", "swap"] {
+    for j in ["read", "write", "raise", "swap"] {
         println!("===== {j}: {}\n{}", fake.conclusion(j), fake.log(j));
     }
+    let l = fake.log("raise");
+    assert!(l.contains("NoNewPrivs:\t1") && l.contains("no new privileges") && !l.contains("uid=0"), "{l}");
     let l = fake.log("read");
     assert!(l.contains("got=[]") && !l.contains("root-only-value"), "{l}");
     let s = fake.state.lock().unwrap();
