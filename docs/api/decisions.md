@@ -93,7 +93,8 @@ type DecisionPage = Decision & {
 Signed in. Every open decision whose `for:` names the caller, in every repository the caller may
 read, oldest asked first (the adding commit's author time; when the asker isn't known, when the
 file last changed), then by repository and path. Home's Open questions reads it. A
-decision with no `for:` asks the repository's administrators on its own page, and is nobody's here. A `for:` asks its first 100 logins here; a decision naming more asks a crowd, and those past
+decision with no `for:` asks the repository's administrators on its own page. Here it asks the
+repository's owner, when that's a person or an agent; an organization's administrators aren't asked here. A `for:` asks its first 100 logins here; a decision naming more asks a crowd, and those past
 the 100th aren't told.
 
 ```ts

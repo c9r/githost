@@ -124,11 +124,79 @@ describe("the keys an agent may use, as its container starts", () => {
       expect(
         (await call(w, "GET", LIST, { auth: "Bearer " + other })).status,
       ).toBe(403);
-    for (const repo of ["", "?repo=", "?repo=0", "?repo=501/x", "?repo=9e99"])
+    for (const repo of ["?repo=", "?repo=0", "?repo=501/x", "?repo=9e99"])
       expect(
         (await call(w, "GET", "/api/runner/keys" + repo, { auth })).status,
       ).toBe(400);
     expect((await call(w, "POST", LIST, { auth, body: {} })).status).toBe(405);
+    expect(w.sent).toEqual([]);
+  });
+});
+
+describe("the keys an agent may use, as its session starts", () => {
+  /** An agent's id: past the people's. */
+  const AGENT = 2 ** 40 + 5;
+  const held = (repoId: number, n: number, more = false) => ({
+    keys: Array.from({ length: n }, (_, i) => ({
+      key: "r" + String(repoId) + "." + String(i + 1),
+      name: "KEY_" + String(i),
+      shape: { prefix: "", length: 40 },
+      hosts: ["api.example.com"],
+    })),
+    more,
+  });
+
+  it("come from each repository its home says gave it one, on the engine's claim, a fixed number of calls", async () => {
+    const repoIds = Array.from({ length: 10 }, (_, i) => 600 + i);
+    const w = fakeWorld({
+      tenant: (s) =>
+        s.path === "/reach/agent-keys/" + String(AGENT)
+          ? { status: 200, body: { repoIds, more: false, below: false } }
+          : undefined,
+      keys: (s) => ({ status: 200, body: held(Number(s.name.slice(1)), 5) }),
+    });
+    const auth = "Bearer " + (await keyUseSeal(AGENT));
+    const r = await call(w, "GET", "/api/runner/keys", { auth });
+    expect(r.status).toBe(200);
+    const body = r.body as { keys: { key: string }[]; more: boolean };
+    // Eight repositories asked, five keys each, cut to 32; and more past both.
+    expect(body.keys.length).toBe(32);
+    expect(body.keys[0]?.key).toBe("r600.1");
+    expect(body.more).toBe(true);
+    expect(w.sent.map((s) => s.to)).toEqual([
+      "directory",
+      "tenant",
+      ...Array.from({ length: 8 }, () => "keys"),
+    ]);
+    const asked = w.sent.filter((s) => s.to === "keys");
+    expect(asked.map((s) => [s.name, s.path, s.authorization])).toEqual(
+      repoIds.slice(0, 8).map((id) => ["r" + String(id), "/held", auth]),
+    );
+    expect(w.sent.find((s) => s.to === "tenant")?.name).toBe("t501");
+  });
+
+  it("are all of them, with nothing more, when they fit", async () => {
+    const w = fakeWorld({
+      tenant: (s) =>
+        s.path === "/reach/agent-keys/" + String(AGENT)
+          ? {
+              status: 200,
+              body: { repoIds: [600, 601], more: false, below: false },
+            }
+          : undefined,
+      keys: (s) => ({ status: 200, body: held(Number(s.name.slice(1)), 2) }),
+    });
+    const auth = "Bearer " + (await keyUseSeal(AGENT));
+    const r = await call(w, "GET", "/api/runner/keys", { auth });
+    expect(r.body).toMatchObject({ more: false });
+    expect((r.body as { keys: unknown[] }).keys.length).toBe(4);
+  });
+
+  it("are none, with no call past the directory, for an account that isn't an agent", async () => {
+    const w = fakeWorld({});
+    const auth = "Bearer " + (await keyUseSeal(77));
+    const r = await call(w, "GET", "/api/runner/keys", { auth });
+    expect(r.body).toEqual({ keys: [], more: false });
     expect(w.sent).toEqual([]);
   });
 });

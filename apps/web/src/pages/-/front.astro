@@ -13,7 +13,8 @@
 // the same story as text.
 //
 // The same page on every instance, in that instance's name; sign-in and joining follow its join
-// policy, and plans show only when the operator configured PLANS. One call: auth's sign-in info.
+// policy. "What you get" (components/FeatureList.astro) ends in a link to /pricing, where the price
+// and the whole list are. One call: auth's sign-in info.
 import "@fontsource/red-hat-text/latin-400.css";
 import "@fontsource/red-hat-text/latin-500.css";
 import "@fontsource/red-hat-text/latin-600.css";
@@ -23,6 +24,7 @@ import "../../styles/global.css";
 import Button from "../../components/Button.astro";
 import Icon from "../../components/Icon.astro";
 import IdentityMark from "../../components/IdentityMark.astro";
+import FeatureList from "../../components/FeatureList.astro";
 import { icon } from "../../lib/icons";
 import { individual } from "../../lib/critters/colony";
 import { deepStills } from "../../lib/front-colony";
@@ -45,30 +47,10 @@ const name = info.name.trim() || "githost";
 const own = name.toLowerCase() !== "githost";
 // Joining happens by signing in with a provider, so it's offered only when one is enabled.
 const canJoin = info.providers.length > 0 && info.join !== "invite";
-const plans = info.plans !== null && info.plans.length > 0 ? info.plans : null;
+// Where the operator sells plans, the link to the whole list names the price too.
+const priced = info.plans !== null && info.plans.length > 0;
 
-// The instance's own documentation (pages/docs).
-const SELFHOST_DOC = "/docs/selfhost";
-
-/** Plans count storage in decimal units, as the limits are written (1 GB = 10^9 bytes). */
-function storage(n: number): string {
-  for (const [u, s] of [[1e12, "TB"], [1e9, "GB"], [1e6, "MB"]] as const) if (n >= u) return `${Number((n / u).toFixed(1))} ${s}`;
-  return `${n} bytes`;
-}
-const count = (n: number) => n.toLocaleString("en-US");
-const everyUnlimited = (k: keyof Service.PublicPlan["limits"]) => !!plans && plans.every((p) => p.limits[k] === null);
-function rows(p: Service.PublicPlan): { k: string; v: string }[] {
-  const l = p.limits;
-  const out = [
-    { k: "CI minutes", v: l.ciMinutes === null ? "Unlimited" : `${count(l.ciMinutes)} a month` },
-    { k: "Storage", v: l.storage === null ? "Unlimited" : storage(l.storage) },
-  ];
-  if (!everyUnlimited("repositories")) out.push({ k: "Repositories", v: l.repositories === null ? "Unlimited" : count(l.repositories) });
-  if (!everyUnlimited("agents")) out.push({ k: "Agents", v: l.agents === null ? "Unlimited" : count(l.agents) });
-  return out;
-}
 const DEEP = deepStills();
-const unlimited = [everyUnlimited("repositories") && "repositories", everyUnlimited("agents") && "agents"].filter(Boolean) as string[];
 
 // ---- The colony: orbit's cast as critters of the brand's kit, on one stem, as a siphonophore is
 // many individuals on one. Positions are percentages of the band they swim in.
@@ -222,7 +204,8 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">ex
       <nav aria-label="Site">
         <ul>
           <li><a href="/docs">Docs</a></li>
-          {plans && <li><a href="#plans">Pricing</a></li>}
+          {/* /pricing is where the whole list is, on every instance; without plans it has no price to name. */}
+          <li><a href="/pricing">{priced ? "Pricing" : "What you get"}</a></li>
           <li><Button class="front-signin" href="/signin">Sign in</Button></li>
         </ul>
       </nav>
@@ -492,33 +475,11 @@ ines: geocoding: decide cache-ttl: honor
         <p class="oss">Open source under the MIT license. <a class="link-brand" href="https://github.com/c9r/githost">Read the code</a>.</p>
       </section>
 
-      {plans && (
-        <section id="plans" class="section plans" aria-labelledby="plans-title">
-          <h2 id="plans-title">Plans</h2>
-          <ul class="plan-list">
-            {plans.map((p) => (
-              <li class="plan" aria-labelledby={`plan-${p.id}`}>
-                <h3 id={`plan-${p.id}`} class="plan-label">{p.label}</h3>
-                {p.price && <p class="plan-price">{p.price}</p>}
-                {p.description && <p class="plan-desc">{p.description}</p>}
-                <dl class="plan-ruled">
-                  {rows(p).map((r) => <div><dt>{r.k}</dt><dd>{r.v}</dd></div>)}
-                </dl>
-              </li>
-            ))}
-            {/* Every instance runs the same open source, so any instance that shows pricing says so (owner, 2026-12-11). */}
-            <li class="plan" aria-labelledby="plan-front-selfhost">
-              <h3 id="plan-front-selfhost" class="plan-label">Self-hosted</h3>
-              <p class="plan-price">Open source</p>
-              <div class="plan-ruled">
-                <p class="plan-desc">githost is made to run on your own Cloudflare account, under the MIT license. Installing it there isn’t ready yet.</p>
-                <a class="link-brand plan-link" href={SELFHOST_DOC}>Where self-hosting stands</a>
-              </div>
-            </li>
-          </ul>
-          {unlimited.length > 0 && <p class="plan-note">Every plan here includes unlimited {unlimited.join(" and ")}.</p>}
-        </section>
-      )}
+      <section class="section gets" aria-labelledby="gets-title">
+        <h2 id="gets-title">What you get</h2>
+        <FeatureList form="front" level={3} />
+        <p class="gets-all"><a class="link-brand" href="/pricing">{priced ? "See the whole list, and the price" : "See the whole list"}</a></p>
+      </section>
 
       <section class="close" aria-labelledby="close-title">
         <div class="colony close-colony" aria-hidden="true">
@@ -1289,19 +1250,9 @@ ines: geocoding: decide cache-ttl: honor
   .tools li code { display: inline-block; padding: 0.5rem 1rem; border-radius: var(--radius-control); background: var(--bg-canvas); box-shadow: var(--shadow-card); font-size: 0.95rem !important; }
 
   .section { padding: 8rem var(--b-pad) 0; }
-  .plan-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-6); margin: 0; padding: 0; list-style: none; }
-  .plan { display: flex; flex-direction: column; gap: var(--space-2); padding: 1.5rem; border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
-  .plan-label { margin: 0; font-size: var(--text-md); font-weight: var(--fw-medium); }
-  .plan-price { margin: 0; font-family: var(--display); font-size: 1.75rem; font-weight: 600; letter-spacing: -0.01em; }
-  .plan-desc { margin: 0; font-size: var(--text-sm); line-height: 1.5; color: var(--fg-muted); }
-  .plan-ruled { margin: var(--space-2) 0 0; border-top: 1px solid var(--b-line); }
-  .plan-ruled div { display: flex; justify-content: space-between; gap: var(--space-3); padding: var(--space-2) 0; font-size: var(--text-sm); }
-  .plan-ruled div + div { border-top: 1px solid var(--b-line); }
-  .plan-ruled dt { color: var(--fg-muted); }
-  .plan-ruled dd { margin: 0; font-weight: var(--fw-medium); }
-  div.plan-ruled { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-3); padding-top: var(--space-2); }
-  .plan-link { font-size: var(--text-sm); }
-  .plan-note { margin: var(--space-4) 0 0; font-size: var(--text-sm); color: var(--fg-muted); }
+  /* What you get: the heading on the left, as the page's other sections set theirs. */
+  .gets h2 { margin-bottom: clamp(2rem, 4vw, 3rem); }
+  .gets-all { margin: clamp(2rem, 4vw, 3rem) 0 0; font-size: var(--text-md); }
 
   /* ---- The close: the agents on their stem, ines apart from it, and the line that answers the hero's. */
   .close {
@@ -1384,7 +1335,6 @@ ines: geocoding: decide cache-ttl: honor
     .facts { margin-top: 5rem; padding-block: 4rem; }
     .side { padding: 1.5rem; }
     .pair, .beside, .section { padding-top: 5rem; }
-    .plan-list { grid-template-columns: minmax(0, 1fr); gap: var(--space-6); }
     .close { margin-top: 5rem; }
     .close-colony { --cs: 64px; height: 9rem; }
     .front-foot { margin-top: 2rem; }
