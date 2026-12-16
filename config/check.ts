@@ -5,7 +5,8 @@
 // - every Durable Object class has exactly one defining Worker;
 // - every queue has exactly one consumer, and only the Workers QUEUES names send to it;
 // - every Worker's fetch goes out as the internet's does (global_fetch_strictly_public);
-// - the hooks Worker binds the Worker Loader exactly when the instance has hooks on.
+// - the hooks Worker binds the Worker Loader exactly when the instance has hooks on;
+// - the Workers that answer which upload they run bind its metadata, and only they.
 //
 // Node, not the Workers pool: it runs `cf build`.
 import {
@@ -53,6 +54,7 @@ import {
   WORKERS,
   edgesIn,
   serviceBinding,
+  VERSION_BINDING,
   type Mode,
   type Role,
   type WorkerSpec,
@@ -355,6 +357,11 @@ for (const c of CASES) {
           b.env.HookLoader?.type === "worker-loader",
           spec.role === "hooks",
           "HookLoader is bound in the hooks Worker, and only there",
+        );
+        strictEqual(
+          b.env[VERSION_BINDING]?.type === "version-metadata",
+          spec.version === true,
+          `${VERSION_BINDING} is bound exactly where its entry asks for it`,
         );
       });
 
