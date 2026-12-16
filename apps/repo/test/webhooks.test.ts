@@ -634,7 +634,9 @@ describe("a hook's fields (G-500..G-507)", () => {
     const entries = await inObject(
       stub,
       (_i: RepoDomain, state: DurableObjectState) =>
-        AuditSql.selectAfter(state.storage.sql, 0, 10).map((r) => r.entry),
+        AuditSql.selectAfter(state.storage.sql, 0, 10)
+          .map((r) => r.entry)
+          .filter((e) => e.what === "webhook"),
     );
     const made = {
       webhookId: id,
@@ -668,7 +670,11 @@ describe("a hook's fields (G-500..G-507)", () => {
         );
         applyAspectMigrations(storage, WebhooksSql.migrations);
         applyAspectMigrations(storage, WebhooksSql.migrations);
-        return AuditSql.selectAfter(storage.sql, 1, 10).map((r) => r.entry);
+        // The repository's own making, then the hook's, then what stood.
+        return AuditSql.selectAfter(storage.sql, 0, 10)
+          .map((r) => r.entry)
+          .filter((e) => e.what === "webhook")
+          .slice(1);
       },
     );
     expect(entries).toHaveLength(1);
