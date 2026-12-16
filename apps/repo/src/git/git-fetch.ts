@@ -11,6 +11,7 @@
 import type { GrantScope, UploadPackHead } from "@githost/engine/contract";
 import type { FetchHead } from "../packs/packs.ts";
 import * as CoverOps from "../packs/cover-ops.ts";
+import * as ForksSql from "../forks/forks-sql.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import { objectsOf, planClone, planStream } from "../packs/plan.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -145,8 +146,17 @@ async function planFetch(
     deepenNot: deepenNot.oids,
     protocol: head.protocol,
     ...(readable === undefined ? {} : { readable }),
+    // What the build weighs in a reader's admission (engine-reader.ts).
+    objects: objectsOf(packs),
   };
-  return { engine };
+  const network = ForksSql.selectNetwork(sql);
+  return {
+    engine,
+    affinity:
+      network === undefined
+        ? storageKey(context.entity.repoId)
+        : "n" + String(network),
+  };
 }
 
 /**

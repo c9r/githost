@@ -46,7 +46,14 @@ type FetchPlan =
       /** The concatenated pack's length (12 + Σ(size − 32) + 20), with `concat`. */
       bytes?: number;
     })
-  | { engine: UploadPackHead };
+  | {
+      engine: UploadPackHead;
+      /**
+       * Which reader builds it (git/readers.ts): the fork network's id when the repository is in
+       * one, so a fork and its parent share a reader's cache, else its own storage key.
+       */
+      affinity: string;
+    };
 
 /**
  * A full clone that waits for its cover (packs/cover-ops.ts): only to a caller that takes lines

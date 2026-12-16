@@ -48,6 +48,7 @@ import {
   validPackKey,
   validReachKey,
 } from "./packstore.ts";
+import { readerMay } from "./reader-egress.ts";
 import { startOwned } from "./uploads.ts";
 
 /** Search segment keys, after `search/`: `<repo>/<name>.seg`. */
@@ -108,6 +109,15 @@ const notFound = (): Response => new Response("not found\n", { status: 404 });
 const json = (v: unknown, status = 200): Response =>
   Response.json(v, { status });
 
+/**
+ * What EngineDomain gives each Container start (EngineEgress's props): the repository it serves; or,
+ * for a reader's (engine-reader.ts), `reader`: any repository's, reads only.
+ */
+export interface EgressProps {
+  readonly repo?: string | undefined;
+  readonly reader?: boolean | undefined;
+}
+
 /** The EngineDomain that owns a repository's multipart uploads (uploads.ts). */
 export interface UploadOwner {
   /** Started: abort at `until` unless it ends first. */
@@ -131,6 +141,11 @@ export interface EgressContext {
   secrets: EngineSecrets;
   /** The repository this Container start serves (the entrypoint's props); undefined: any. */
   repo: string | undefined;
+  /**
+   * A reader's Container (engine-reader.ts): any repository's packs under the call's token, and
+   * reads of them only: no write, no tmp, no upload, no import, search or CI object.
+   */
+  readOnly?: boolean | undefined;
   now: number;
 }
 
@@ -152,6 +167,8 @@ export async function egress(
     (c.repo !== undefined && scope.w !== c.repo) ||
     !/^\/internal\/(packs|search|imports|ci)\//.test(url.pathname)
   )
+    return forbidden();
+  if (c.readOnly === true && !readerMay(req.method, url.pathname))
     return forbidden();
   if (url.pathname.startsWith("/internal/ci/"))
     return ciEgress(req, url, scope, c);
