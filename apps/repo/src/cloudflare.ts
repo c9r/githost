@@ -23,7 +23,7 @@ interface RepoEnv {
   readonly KeysDomain: DurableObjectNamespace;
   /** The engine Worker's Domains (repo → engine). */
   readonly EngineDomain: DurableObjectNamespace;
-  readonly RunnerDomain: DurableObjectNamespace;
+  readonly JobDomain: DurableObjectNamespace;
   readonly ContainerDomain: DurableObjectNamespace;
   /** The engine's and the hooks leaf's services (config/workers.ts: repo → {engine, hooks}). */
   readonly EngineService: Fetcher;

@@ -5,6 +5,7 @@
 import type * as Audit from "@githost/lib/audit";
 import type { PlanLimit } from "@githost/lib/http-error";
 import type * as Ingest from "../tenant/ingest/ingest.ts";
+import type * as Places from "../tenant/places/places.ts";
 import type * as Reach from "../tenant/reach/reach.ts";
 import type * as Status from "../tenant/status/status.ts";
 import type * as Usage from "../tenant/usage/usage.ts";
@@ -62,6 +63,8 @@ interface TenantPort {
     tenantId: Repo.AccountId,
     body: Usage.CiAdmitBody,
   ): Promise<TenantAdmitted>;
+  /** `POST /places`: the jobs that hold a place and those that want one; which may start. */
+  places(tenantId: Repo.AccountId, body: Places.Ask): Promise<Places.Answer>;
   /**
    * `POST /usage/ci/charge`: a finished run attempt's CI seconds, applied once by its key. The
    * Tenant records the 80% and 100% notices when the charge crosses them.

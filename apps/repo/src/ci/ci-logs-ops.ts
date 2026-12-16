@@ -24,8 +24,6 @@ import { storageKey } from "../git/git-fetch.ts";
 import { mintPacksGrant, REQUEST_GRANT_MS } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
-import type * as Dispatch from "./ci-dispatch.ts";
-import * as CiDispatchSql from "./ci-dispatch-sql.ts";
 import * as CiLogsSql from "./ci-logs-sql.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
 import * as CiSql from "./ci-sql.ts";
@@ -147,42 +145,26 @@ async function logGrant(
   return { grant, scope, key };
 }
 
-/** The job `jobId`, if the dispatch's claims reach it: one of its own run attempts' jobs, else 403. */
-function dispatchJob(
-  context: Repo.Context,
-  ref: Dispatch.Ref,
-  jobId: number,
-): Ci.CheckVal {
-  const { sql } = context;
-  const job =
-    CiRunsSql.selectJob(sql, context.entity.repoId, jobId) ?? notFound(jobId);
-  // Its own run attempts' jobs only: a superseded attempt's runner can't upload the next one's logs.
-  if (
-    job.runId === null ||
-    job.attempt === null ||
-    !CiDispatchSql.registeredRun(sql, ref, job.runId, job.attempt)
-  )
-    throw new HttpError({
-      status: 403,
-      type: "forbidden",
-      message: "job " + String(jobId) + " isn't this dispatch's",
-    });
-  return job;
+/** The job `jobId` a call is about: its own, which its route checked (ci-http.ts ownJob). Else 404. */
+function ownJob(context: Repo.Context, jobId: number): Ci.CheckVal {
+  return (
+    CiRunsSql.selectJob(context.sql, context.entity.repoId, jobId) ??
+    notFound(jobId)
+  );
 }
 
 /**
- * The job `jobId`, if its log may be written now: the dispatch's own (dispatchJob), of its run's
+ * The job `jobId`, if its log may be written now: of its run's
  * current attempt (a re-run supersedes it), and, for a new upload or a live part, with no whole log
  * stored yet (live parts may come first). Else
  * 409, main's {cancel: true}: the runner stores nothing.
  */
 function writableLogJob(
   context: Repo.Context,
-  ref: Dispatch.Ref,
   jobId: number,
   upload: boolean,
 ): Ci.CheckVal {
-  const job = dispatchJob(context, ref, jobId);
+  const job = ownJob(context, jobId);
   const run =
     job.runId === null
       ? undefined
@@ -201,19 +183,18 @@ function writableLogJob(
   return job;
 }
 
-/** POST /ci/dispatches/:id/jobs/:jobId/log: the grant the runner uploads the job's log under. */
+/** POST /ci/running/:jobId/log: the grant the runner uploads the job's log under. */
 async function logUpload(
   access: Repo.ContextAccess,
-  ref: Dispatch.Ref,
   jobId: number,
 ): Promise<Ci.LogUpload> {
-  writableLogJob(access.context, ref, jobId, true);
+  writableLogJob(access.context, jobId, true);
   const { grant, scope, key } = await logGrant(access.context, jobId, true);
   return { grant, scope, key, maxBytes: LOG_MAX_BYTES };
 }
 
 /**
- * POST /ci/dispatches/:id/jobs/:jobId/log/parts/:seq: the grant the runner uploads live part `seq`
+ * POST /ci/running/:jobId/log/parts/:seq: the grant the runner uploads live part `seq`
  * under, while the job has no whole log (writableLogJob's 409 otherwise). The part is counted first
  * (log_parts, one past the highest seq), so a reader names it at once; a put that then fails leaves
  * a part that reads as "", as main's did. 422 for a seq at or past MAX_LOG_PARTS: the runner sends
@@ -221,7 +202,6 @@ async function logUpload(
  */
 async function logPartUpload(
   access: Repo.ContextAccess,
-  ref: Dispatch.Ref,
   jobId: number,
   seq: number,
 ): Promise<Ci.LogUpload> {
@@ -236,7 +216,7 @@ async function logPartUpload(
         " live parts; send the rest with the whole log",
     });
   context.storage.transactionSync(() => {
-    writableLogJob(context, ref, jobId, true);
+    writableLogJob(context, jobId, true);
     CiLogsSql.notePart(context.sql, jobId, seq);
   });
   const key = partKey(context.entity.repoId, jobId, seq);
@@ -264,17 +244,16 @@ function parseLogStored(body: unknown): Ci.LogStored {
   return { bytes };
 }
 
-/** POST /ci/dispatches/:id/jobs/:jobId/log/stored: the log recorded, and the job as it now reads. */
+/** POST /ci/running/:jobId/log/stored: the log recorded, and the job as it now reads. */
 function logStored(
   access: Repo.ContextAccess,
-  ref: Dispatch.Ref,
   jobId: number,
   stored: Ci.LogStored,
   now: number,
 ): Ci.CheckVal {
   const { context } = access;
   return context.storage.transactionSync(() => {
-    const job = writableLogJob(context, ref, jobId, false);
+    const job = writableLogJob(context, jobId, false);
     CiRunsSql.setJobLog(context.sql, jobId, stored.bytes, now);
     armPrune(context.sql, now + PRUNE_EVERY_MS);
     // The whole log replaces its live parts: deleted once a reader tailing them has had time to finish.
@@ -681,7 +660,7 @@ function releaseRunLogs(
 
 export type { DropPartsMessage };
 export {
-  dispatchJob,
+  ownJob,
   writableLogJob,
   dropParts,
   liveLog,
