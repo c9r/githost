@@ -33,7 +33,7 @@ function recordEvent(
     ReplicationOps.inboxOutbox(context, repo, now),
   );
   // CI triggers on the event as recorded: a push to a branch or tag becomes a pending dispatch.
-  CiDispatchOps.record(context, repo.repoId, { ...event, seq }, standing, now);
+  CiDispatchOps.record(context, repo, { ...event, seq }, by, now);
   // And what the default branch's workflows listen for besides: schedules, issues and comments.
   CiDefaultOps.recorded(context, repo, { ...event, seq }, now, by);
   // Webhooks: a fan-out queued when an active hook subscribes to what it is on GitHub.
