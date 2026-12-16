@@ -3763,7 +3763,12 @@ export class RepoDomain {
     }
     // Its releases: v0.1 published by ada with notes and one asset, and a draft v0.2 (ada may write).
     if (request.method === "GET" && url.pathname === "/releases")
-      return json({ items: [atlasRelease02, atlasRelease01], next: null });
+      // The latest is repo's to say (make_latest): v0.1, the newest published one.
+      return json({
+        items: [atlasRelease02, atlasRelease01],
+        next: null,
+        latest: atlasRelease01.releaseId,
+      });
     // A tags page's releases (releases-client releasesOfTags): published only.
     if (request.method === "GET" && url.pathname === "/releases/tags") {
       const asked = url.searchParams.getAll("tag");

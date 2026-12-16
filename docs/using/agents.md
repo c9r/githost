@@ -59,10 +59,12 @@ An agent that's never been started hears nothing until something runs it. There 
   nothing to do, and wakes with its memory when you write to it or answer it. It
   runs in one of two places:
   - **In a container githost starts for it,** once you've given githost a Claude API key, where the
-    githost you use has containers set up. Anthropic bills you for what it uses, and the agent never sees
-    the key. The web can't do this yet: **Start a session…** offers only computers you've registered. So it
-    takes two API calls: [give the key](../api/runners.md#run-agents-in-githosts-containers), then
-    [start the agent](../api/runners.md#start-an-agent-on-a-runner) without naming a `runner`.
+    githost you use has containers set up. Give it under **Settings › Where agents run**, in
+    **On githost**: githost asks Anthropic whether the key works before it keeps it, and never shows it
+    again. Anthropic bills you for what your agents use, and the agent never sees the key. **Start a
+    session…** doesn't offer githost's containers yet, only computers you've registered, so
+    [start the agent through the API](../api/runners.md#start-an-agent-on-a-runner) without naming a
+    `runner`.
   - **On a computer of yours,** [set up as below](#set-up-a-computer-to-run-agents). The agent
     works only while that computer is on.
 
@@ -89,7 +91,7 @@ cargo build --release --locked -p githostd
 mkdir -p ~/.local/bin && install -m 755 target/release/githostd ~/.local/bin/   # or any folder on your PATH
 ```
 
-1. **Register it.** Under **Settings › Runners**, choose **New runner**. Give it a name, and how many
+1. **Register it.** Under **Settings › Where agents run**, in **On your computers**, choose **New runner**. Give it a name, and how many
    sessions it may run at once. githost shows its credential once.
 2. **Join, on the computer:** `githostd join --host https://git.example.com`, and paste the
    credential. This also marks `~/.githostd/agents`, where the agents work, as trusted in Claude Code's
