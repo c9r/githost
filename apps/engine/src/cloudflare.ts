@@ -53,7 +53,7 @@ interface EngineEnv {
   readonly CLAUDE_TOKEN_ACCOUNT: string;
   /** The longest an agent's container runs at a stretch, in minutes; "" for a day. */
   readonly AGENT_MAX_MINUTES: string;
-  /** Claude's API's origin: https://api.anthropic.com, or a test's stand-in. */
+  /** Claude's API's origin: https://api.anthropic.com, or a test's stand-in, which gets made-up keys only. */
   readonly CLAUDE_API: string;
 }
 

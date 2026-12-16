@@ -88,7 +88,6 @@ export class ContainerEgress extends WorkerEntrypoint<
       return await agentEgress(req, {
         of,
         githost: githostOf(this.env),
-        claudeApi: this.env.CLAUDE_API,
         folders: this.env.folders,
       });
     } catch (e) {

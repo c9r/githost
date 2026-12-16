@@ -23,6 +23,8 @@ interface AgentGithost {
   readonly serviceKeys: string;
   /** What opens a Claude key (CLAUDE_KEYS). */
   readonly claudeKeys: string;
+  /** Claude's API's origin (CLAUDE_API). */
+  readonly claudeApi: string;
   /** The operator's own token and the one account it's for (CLAUDE_TOKEN). */
   readonly claudeToken: {
     readonly account: string;
@@ -94,6 +96,34 @@ async function callAs(
 const boxContext = (ownerId: number): string =>
   "claude-key a" + String(ownerId);
 
+const ANTHROPIC = "https://api.anthropic.com";
+/** A key or token nobody could take for a real one. */
+const MADE_UP = /^(?:sk-ant-)?stand-in-/;
+
+/**
+ * `spend`, unless it would send a real key somewhere that isn't Anthropic: a test instance's CLAUDE_API
+ * names a stand-in, and one left there would be handed every key and the operator's token.
+ */
+function onlyToAnthropic(githost: AgentGithost, spend: AgentSpend): AgentSpend {
+  if (!spend.may || githost.claudeApi === ANTHROPIC || MADE_UP.test(spend.key))
+    return spend;
+  console.error(
+    JSON.stringify({
+      event: "claude-api",
+      message:
+        "CLAUDE_API isn't " +
+        ANTHROPIC +
+        ", so only a made-up key (stand-in-…) is sent there. This one wasn't",
+      kind: spend.kind,
+    }),
+  );
+  return {
+    may: false,
+    message:
+      "This githost is set to call a stand-in for Claude, so it won't send a real key",
+  };
+}
+
 /**
  * May this agent call Claude now, and with what key: asked before every call (`call`: a message's id,
  * which its budget is asked for) and every start, and
@@ -130,7 +160,7 @@ async function spendOf(
       token !== "" &&
       account === String(of.ownerId) &&
       part("ownerId") === of.ownerId
-      ? { may: true, kind: "token", key: token }
+      ? onlyToAnthropic(githost, { may: true, kind: "token", key: token })
       : {
           may: false,
           message: "This githost has no Claude token for this account's agents",
@@ -146,7 +176,7 @@ async function spendOf(
         message:
           "githost can't open the Claude key it was given: give it again",
       }
-    : { may: true, kind: "key", key };
+    : onlyToAnthropic(githost, { may: true, kind: "key", key });
 }
 
 export type { AgentGithost as Githost, AgentOf as Of, AgentSpend as Spend };

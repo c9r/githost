@@ -22,8 +22,8 @@ const DIR = resolve(import.meta.dirname, "..");
 const keys = makeKeys();
 const CLAUDE_KEYS = keys.shared["CLAUDE_KEYS"] ?? "";
 const CLAUDE_PUBLIC_KEYS = keys.shared["CLAUDE_PUBLIC_KEYS"] ?? "";
-const KEY = "sk-ant-api03-not-a-real-key";
-const TOKEN = "sk-ant-oat01-not-a-real-token";
+const KEY = "sk-ant-stand-in-key";
+const TOKEN = "stand-in-token";
 const MINE = { runnerId: "runner-a", ownerId: 101, agentId: 7 };
 const OTHER = { runnerId: "runner-b", ownerId: 102, agentId: 8 };
 
@@ -327,6 +327,29 @@ void describe("ContainerEgress", () => {
       const r = await call("POST", "/claude/v1/messages", SENT, "Other");
       assert.equal(r.status, 403);
       assert.match(r.body, /no Claude token for this account/);
+    }
+    assert.equal(claude.length, 0);
+  });
+
+  void it("sends nothing that could be a real key to anywhere but Anthropic", async () => {
+    // Made up, but not plainly so; CLAUDE_API here is a stand-in.
+    for (const key of [
+      "sk-ant-api03-abc",
+      "sk-ant-oat01-stand-in-",
+      "stand-in",
+    ]) {
+      spend = {
+        status: 200,
+        body: JSON.stringify({
+          may: true,
+          ownerId: MINE.ownerId,
+          box: await sealBox(CLAUDE_PUBLIC_KEYS, boxContext(MINE.ownerId), key),
+        }),
+      };
+      const r = await call("POST", "/claude/v1/messages", SENT);
+      assert.equal(r.status, 403, key);
+      assert.match(r.body, /won't send a real key/);
+      assert.ok(!r.body.includes(key));
     }
     assert.equal(claude.length, 0);
   });
