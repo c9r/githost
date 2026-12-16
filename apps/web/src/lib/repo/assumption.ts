@@ -17,9 +17,12 @@ export const SAID_MAX = BECAUSE_MAX;
 const AGENT =
   /^([A-Za-z0-9][A-Za-z0-9._-]{0,63})\/([A-Za-z0-9][A-Za-z0-9._-]{0,63})$/;
 
-/** The page where `ref` is put right, in the repository its answer is kept in. */
-export const assumptionPath = (repo: string, ref: BeliefRef): string =>
-  `/${repo}/decisions/assumption?${new URLSearchParams({ agent: ref.agent, status: String(ref.status), belief: String(ref.n) })}`;
+/**
+ * The page where `ref` is put right, in the repository its answer is kept in; with none, the page where
+ * the person picks one.
+ */
+export const assumptionPath = (repo: string | null, ref: BeliefRef): string =>
+  `${repo === null ? "/agents" : `/${repo}/decisions`}/assumption?${new URLSearchParams({ agent: ref.agent, status: String(ref.status), belief: String(ref.n) })}`;
 
 /** The belief an address names; undefined when it doesn't name one. */
 export function beliefRefOf(q: URLSearchParams): BeliefRef | undefined {

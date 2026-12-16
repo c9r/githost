@@ -70,3 +70,15 @@ test("the sentence reads back as it was written, whatever it starts with", () =>
   );
   assert.match(two, /\n# One --- # Two\n/);
 });
+
+test("an answer with no repository yet goes to the page that asks which", () => {
+  const asked = { agent: "ines/wren", status: 41, n: 2 };
+  assert.equal(
+    assumptionPath(null, asked),
+    "/agents/assumption?agent=ines%2Fwren&status=41&belief=2",
+  );
+  assert.match(
+    assumptionPath("geo/orbit", asked),
+    /^\/geo\/orbit\/decisions\/assumption\?/,
+  );
+});

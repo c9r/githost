@@ -17,6 +17,7 @@ import {
   frontValue,
   withDecided,
 } from "@githost/lib/front-matter";
+import * as Answers from "@githost/repo/answers";
 import * as AnswersClient from "@githost/repo/answers-client";
 import * as IssuesClient from "@githost/repo/issues-client";
 import type { Principal } from "@githost/lib/claims";
@@ -211,7 +212,7 @@ const decision: Tool = {
   name: "decision",
   title: "A decision",
   description:
-    "One decision file: its question, options, recommendation and whom it asks; if decided, the answer, who decided (the commit that set it, and who pushed that commit as githost witnessed it), their reason in their own words (`because`), whether it was reported, who has been told of it and about which work (`told`; `unseen` marks work in a repository you can't read), and what they said back (`replies`); for something an agent was assuming, whose it was (`assumed_by`); its blob id and body; and whether you may decide it (`viewer.can_decide`). `record` and `project` list open and decided ones.",
+    "One decision file: its question, options, recommendation and whom it asks; if decided, the answer, who decided (the commit that set it, and who pushed that commit as githost witnessed it), their reason in their own words (`because`), whether it was reported, who has been told of it and about which work (`told`) and what they said back (`replies`), as far as you can see: work in a repository you can't read isn't listed, so they may not be everyone; for something an agent was assuming, whose it was (`assumed_by`); its blob id and body; and whether you may decide it (`viewer.can_decide`). `record` and `project` list open and decided ones.",
   inputSchema: object({ repo: S.repo, path: DECISION_PATH }, ["repo", "path"]),
   annotations: { title: "A decision", ...READ },
   purpose: COLLAB_PURPOSE,
@@ -235,7 +236,7 @@ const decision: Tool = {
       s === null || s.author.accountId === null ? [] : [s.author.accountId],
     );
     const pusher = facts.decided?.pushedBy?.accountId;
-    const reads = await readableElsewhere(ctx, c);
+    const seen = Answers.seenBy(c.after, await readableElsewhere(ctx, c));
     const named = await namedByIds(ctx.directory, [
       ...new Set([
         ...ids,
@@ -278,32 +279,24 @@ const decision: Tool = {
       assumed_by: first(f.front["assumed_by"]) ?? null,
       // Feedback waits on the asker while the decision is open.
       feedback: decided === null ? whoOf(facts.feedback, named) : null,
-      told: (c.after?.told ?? []).map((t) => {
-        const who = {
-          login: loginOf(named, t.accountId),
-          at: iso(t.at),
-          /** Passed on by them; null when githost told them. */
-          by: loginOf(named, t.byId),
-          /** False: the agent is retired, so nobody was there to tell. */
-          reached: t.reached,
-        };
-        // Work in a repository the caller can't read: that they were told, and nothing of it.
-        if (t.repo !== null && !reads.has(t.repo.toLowerCase()))
-          return { ...who, number: null, why: null, unseen: true };
-        return {
-          ...who,
-          /** The pull request or issue it may reach; null for whoever asked. */
-          number: t.number,
-          /** The repository it's in, when it isn't this one. */
-          ...(t.repo === null ? {} : { repo: t.repo }),
-          ...(t.work === null
-            ? {}
-            : { title: t.work.title, state: t.work.state }),
-          /** In the words of whoever passed it on. */
-          why: t.why,
-        };
-      }),
-      replies: (c.after?.replies ?? []).map((x) => ({
+      told: seen.told.map((t) => ({
+        login: loginOf(named, t.accountId),
+        at: iso(t.at),
+        /** Passed on by them; null when githost told them. */
+        by: loginOf(named, t.byId),
+        /** False: the agent is retired, so nobody was there to tell. */
+        reached: t.reached,
+        /** The pull request or issue it may reach; null for whoever asked. */
+        number: t.number,
+        /** The repository it's in, when it isn't this one. */
+        ...(t.repo === null ? {} : { repo: t.repo }),
+        ...(t.work === null
+          ? {}
+          : { title: t.work.title, state: t.work.state }),
+        /** In the words of whoever passed it on. */
+        why: t.why,
+      })),
+      replies: seen.replies.map((x) => ({
         login: loginOf(named, x.accountId),
         at: iso(x.at),
         text: x.text,

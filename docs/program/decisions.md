@@ -136,7 +136,8 @@ decided: The billing job calls the old gateway every night.
   agent that can write to the repository to look.
 - **A status that names no issue** can be read only by the people its agent answers to. Answering puts the
   belief where everyone who reads the repository can read it, so the page says who that is, and nothing
-  is shared until you choose to. You can keep the answer in any repository you can write to. When that
+  is shared until you choose to. At `/agents/assumption?agent=<owner/name>&status=<id>&belief=<n>` you
+  pick which repository keeps the answer, from those the agent works in and you can write to. When that
   isn't one the agent's owner owns, the belief stops showing as open only if the answer came from someone
   the agent answers to.
 - **The file quotes the belief,** because your sentence means little without it. If the status is
@@ -167,7 +168,8 @@ decided and when, their reason in their own words, and the commit; an answer rec
 it was reported, and one given from a [connected chat](../using/connect.md#decide-from-a-chat) says
 through which app. Below it, **Who this was sent to** lists everyone the answer went to, the work each
 was told about and by whom, and what each said back. Someone who hasn't replied yet is shown as just
-that. Work in a repository you can't read is shown as that, without its name or the reason. For a retired agent it says nobody is there to tell.
+that. The list is as far as you can see: work in a repository you can't read isn't on it, nor what was said back about it, and
+everybody's page says so. For a retired agent it says nobody is there to tell.
 Whoever could decide it can **Take it back**: the decision is open again, everyone who was told the
 answer is told that, and the file keeps a line under `## Feedback` that it was answered and taken back.
 

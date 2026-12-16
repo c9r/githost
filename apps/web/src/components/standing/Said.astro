@@ -6,6 +6,7 @@
  * @example <Said agent={who(id)} text={status.text} at={status.at} />
  */
 import IdentityMark from "../IdentityMark.astro";
+import Belief from "./Belief.astro";
 import Time from "../Time.astro";
 import { accountPath, agentShown } from "../../lib/format";
 import type { User } from "../../lib/collab";
@@ -13,20 +14,17 @@ interface Props {
   agent: User;
   text: string;
   at: number;
-  /** An assumption: its words carry the dotted line that marks what's assumed. */
-  assumed?: boolean;
+  /** An assumption: its words carry the dotted line that marks what's assumed, until it's answered. */
+  assumed?: "open" | "answered" | undefined;
 }
-const { agent, text, at, assumed = false } = Astro.props;
-// An agent writes the belief, then how it knows. The dotted line is the belief's, so it stops at the
-// first sentence when there's another after it. Both are in full ink: what nobody checked is often last.
-const cut = assumed ? /^.+?[.?!](?=\s+["“(]?\p{Lu})/su.exec(text)?.[0].length ?? text.length : text.length;
+const { agent, text, at, assumed } = Astro.props;
 const shown = agent.type === "Bot" ? agentShown(agent.login, agent.agent_owner?.login) : agent.login;
 ---
 <div class="said">
   <IdentityMark name={agent.login} kind={agent.type} size={32} />
   <div class="said-main">
     <p class="said-who"><a href={accountPath(agent.login, agent.type === "Bot" ? "agent" : "user")} title={agent.login}>{shown}</a> · <Time at={at} /></p>
-    <p class="said-words"><span class:list={{ assumed }}>{text.slice(0, cut)}</span>{cut < text.length && text.slice(cut)}</p>
+    <p class="said-words">{assumed !== undefined ? <Belief text={text} answered={assumed === "answered"} /> : text}</p>
     <slot />
   </div>
 </div>
@@ -37,5 +35,4 @@ const shown = agent.type === "Bot" ? agentShown(agent.login, agent.agent_owner?.
   .said-who { font-size: var(--text-meta); color: var(--fg-muted); }
   .said-who a { color: var(--fg-muted); font-weight: var(--fw-medium); }
   .said-words { font-size: var(--text-body); line-height: var(--lh-normal); overflow-wrap: anywhere; text-wrap: pretty; }
-  .assumed { text-decoration: underline dotted 2px var(--fg-attention); text-underline-offset: 0.28em; }
 </style>
