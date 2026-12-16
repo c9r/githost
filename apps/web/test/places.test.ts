@@ -24,7 +24,7 @@ const repo = (over: Partial<Entry>): Entry => ({
   ...over,
 });
 
-test("offers the repositories the viewer can write to, the latest to change first, and says which anyone can read", () => {
+void test("offers the repositories the viewer can write to, the latest to change first, and says which anyone can read", () => {
   assert.deepEqual(
     placesOf([
       repo({ name: "read-only", role: "read", updatedAt: 9 }),
