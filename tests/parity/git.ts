@@ -2130,7 +2130,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/ci/store.ts:1769",
     check: "Fork PR runs get a read-only job token whatever the workflow asks.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:909",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:917",
     anchor: "perms: trusted ? perms : readOnly(perms),",
     status: "same",
     how: "[G-ci-8] Every job of a run without secrets (ci_runs.no_secrets), a fork's included, has its permissions cut to reading when it's made (readOnly, ci-retry.ts).",
