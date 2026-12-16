@@ -709,6 +709,10 @@ describe("ci/dispatch", () => {
     };
     const borrowed = { engine: { scope: { keys: both } } };
     const own = { concat: { scope: { keys: [OWN_PACK] } } };
+    // A commit no ref is at goes to the engine, which serves it only if this repository reaches it.
+    const checked = (id: string): unknown => ({
+      engine: { scope: { keys: [OWN_PACK] }, readable: { ids: [id] } },
+    });
 
     // Its job's token (the real actions/checkout), the run and job the dispatch made.
     const run = await runNow(w);
@@ -731,11 +735,13 @@ describe("ci/dispatch", () => {
     expect(await fetched(jobSeal, [B, A])).toMatchObject(borrowed);
     // Never another commit of the fork's by its name, beside its own or alone.
     const other = "e".repeat(40);
-    expect(await fetched(jobSeal, [B, other])).toMatchObject(own);
-    expect(await fetched(jobSeal, [other])).toMatchObject(own);
+    expect(await fetched(jobSeal, [B, other])).toMatchObject(checked(other));
+    expect(await fetched(jobSeal, [other])).toMatchObject(checked(other));
 
-    // Anyone else reads this repository's own packs, the owner too.
-    expect(await fetched(await personSeal(), [B])).toMatchObject(own);
+    // Anyone else who reads this repository fetches the pull's head as refs/pull/<n>/head: lent to the
+    // fetch, as to any read of the pull (git-fetch.ts).
+    expect(await fetched(await personSeal(), [B])).toMatchObject(borrowed);
+    expect(await fetched(await personSeal(), [A])).toMatchObject(own);
 
     // Once its author can't read the fork, git says so.
     lent = false;

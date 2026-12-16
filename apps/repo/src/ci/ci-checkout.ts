@@ -86,6 +86,11 @@ function dispatchOf(access: Repo.ContextAccess): Dispatch.Val | undefined {
   return undefined;
 }
 
+/** Whether a fetch is a CI job's: the fork commits it reads are borrowedByRun's to lend, and no others. */
+function isJobs(access: Repo.ContextAccess): boolean {
+  return decidingClaims(access.claims)?.kind === "job";
+}
+
 /**
  * The fork's keys a fetch of `wants` borrows: for a fork pull's own run alone, and only when all it
  * wants is the run's commit and what this repository serves anyone who reads it: the pull's base, its
@@ -122,4 +127,4 @@ async function borrowedByRun(
   }
 }
 
-export { borrowedByRun, readWorkflows };
+export { borrowedByRun, isJobs, readWorkflows };
