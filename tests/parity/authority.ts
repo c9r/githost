@@ -1886,7 +1886,7 @@ export const area: Area = {
       main: "apps/gateway/src/plans/plans-ops.ts:368",
       check:
         "A new CI dispatch is refused once the month's CI minutes are past the plan's refusal point.",
-      system: "apps/repo/src/ci/ci-dispatch-ops.ts:393",
+      system: "apps/repo/src/ci/ci-dispatch-ops.ts:407",
       anchor: "const admitted = await ports.tenant.admitCi(repo.tenantId, {",
       status: "same",
       how: "",
@@ -2372,7 +2372,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:715",
       check:
         "Fine-grained tokens are refused on POST /users/:agent/sessions/:id/usage and POST /user/sessions/:id/usage (the router's write rule; the route has no opt-in).",
-      system: "apps/auth/src/usage/usage-ops.ts:156",
+      system: "apps/auth/src/usage/usage-ops.ts:170",
       anchor: "AccountOps.requireFullCredential(access);",
       status: "same",
       how: "",
@@ -2636,7 +2636,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4907",
       check:
         "Usage report (POST .../sessions/:id/usage): only the agent itself, and with a session token only for that session; the session must exist.",
-      system: "apps/auth/src/usage/usage-ops.ts:138",
+      system: "apps/auth/src/usage/usage-ops.ts:152",
       anchor: "function requireReporter(",
       status: "different",
       how: "Same self and session-token rules; stricter: the session must not be ended (usage-ops.ts:101). Reached over REST by POST /api/v3/users/:agent/sessions/:id/usage and /api/v3/user/sessions/:id/usage (apps/api/src/rest/sessions-ops.ts), which put main's report in auth's terms and pass it to this op on the caller's seal.",
@@ -2648,7 +2648,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:751",
       check:
         "Usage report: at most MAX_TURNS (20) turns, at most MAX_MODELS (8) models per turn, turn id 1..200 chars, model id 1..100 chars, counts safe non-negative integers (422).",
-      system: "apps/auth/src/usage/usage-ops.ts:25",
+      system: "apps/auth/src/usage/usage-ops.ts:31",
       anchor: "const MAX_MODEL = 100;",
       status: "same",
       how: "Reached over REST by POST /api/v3/users/:agent/sessions/:id/usage and /api/v3/user/sessions/:id/usage (apps/api/src/rest/sessions-ops.ts), which put main's report in auth's terms and pass it to this op on the caller's seal.",
@@ -3144,7 +3144,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/messages.ts:113",
       check:
         "POST /users/:login/messages: the recipient must share the sender's root (the same person's tree of agents, rootOf :29-39); anyone else is 404.",
-      system: "apps/repo/src/inbox/threads/threads-ops.ts:143",
+      system: "apps/repo/src/inbox/threads/threads-ops.ts:147",
       anchor: "async function requireMessageable(",
       status: "different",
       how: "The directory says whose each end is (packages/directory/src/read.ts messageEnds): one owner, and the message goes. Where it differs: main had only the person at the top of both chains; here an organization's agents also reach each other and the organization's owners, both ways, and whoever made an agent there reaches it only while the organization's Tenant says they're a member. Anyone else is 404. The Inbox knows an agent's chain from the credential the agent calls it with, so a maker who isn't an owner is refused until the agent has first listened.",
@@ -3167,7 +3167,7 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/events/messages.ts:97",
       check: "POST /users/:login/messages: text is 1 to 16384 bytes.",
-      system: "apps/repo/src/inbox/threads/threads-ops.ts:108",
+      system: "apps/repo/src/inbox/threads/threads-ops.ts:115",
       anchor:
         "function messageOf(body: Readonly<Record<string, unknown>>): Inbox.MessageBody {",
       status: "same",
@@ -3179,7 +3179,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/events/messages.ts:105",
       check: "POST /users/:login/messages: a message to oneself is refused.",
-      system: "apps/repo/src/inbox/threads/threads-ops.ts:194",
+      system: "apps/repo/src/inbox/threads/threads-ops.ts:198",
       anchor: "if (sender.id === context.entity.accountId)",
       status: "same",
       how: "",
@@ -3347,7 +3347,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:2468",
       check:
         "readersOf (notify consumer, inbox, forks): notification recipients are filtered to those who read the repository (public: all; else rank > 0 or site admin).",
-      system: "apps/repo/src/inbox/slots/slots-ops.ts:861",
+      system: "apps/repo/src/inbox/slots/slots-ops.ts:892",
       anchor:
         "const answer = await context.ports.tenant.roles(turn.tenantId, {",
       status: "different",
@@ -3640,7 +3640,7 @@ export const area: Area = {
       main: "apps/gateway/src/watches/store.ts:183",
       check:
         "PUT watch: a repository holds at most REPO_GLOBS 1,000 globs over all watchers (422).",
-      system: "apps/repo/src/watches/watches-ops.ts:184",
+      system: "apps/repo/src/watches/watches-ops.ts:188",
       anchor:
         "if (total - (had?.paths.length ?? 0) + def.paths.length > Watches.REPO_GLOBS)",
       status: "same",
@@ -7860,7 +7860,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:831",
       check:
         "POST /users/:agent/sessions/:sid/usage and /user/sessions/:sid/usage (:837) refuse a fine-grained token.",
-      system: "apps/auth/src/usage/usage-ops.ts:156",
+      system: "apps/auth/src/usage/usage-ops.ts:170",
       anchor: "AccountOps.requireFullCredential(access);",
       status: "same",
       how: "",
@@ -8456,7 +8456,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:2080",
       check:
         "MCP `watch / unwatch / watches` acts as the caller through PUT/DELETE /api/v3/repos/:o/:r/watches/:id and GET /api/v3/user/watches (tools.ts:2143, :2173), so that route's authorization (credential kind, token narrowing, role, visibility) applies to the tool.",
-      system: "apps/mcp/src/tools/watch-tools.ts:42",
+      system: "apps/mcp/src/tools/watch-tools.ts:85",
       anchor: 'name: "watch",',
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",

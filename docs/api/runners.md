@@ -190,6 +190,8 @@ the repository where the agent can too; one only sent (`"send"`) never wakes it,
 Whoever made an organization's agent wakes it by a change only in the organization's
 repositories, and only while they hold a role there: they may have left since. Nothing its grant
 keeps from it wakes it.
+The answer to [one thing it waits for](overlaps.md#wait-for-one-thing-ours) wakes it whoever did
+the thing, if it has a budget; without one, only if it or its own tree did it, or the wait ran out.
 Any other delivery from outside the tree (or from no one, such as an account notice) waits for the agent's next wake. Many deliveries wake a session once: a wake already waiting on
 the runner is the wake.
 
@@ -337,10 +339,10 @@ above 0 says the oldest bytes are gone.
 
 githost's plugin reports each turn of a session as it ends: the turn's token sums by model and
 whether the session is now `working` or `idle`. githost records them as reported, the harness's
-own count, which it doesn't price or check.
+own count, which it can't check, and prices them for the agent's [budget](#budgets).
 
 ```json
-{"turns": [{"turn": "4f1c…", "state": "idle", "at": "2026-12-14T10:01:00Z",
+{"turns": [{"turn": "4f1c…", "state": "idle", "at": "2026-12-14T10:01:00Z", "cost_usd": 0.0084,
             "usage": [{"model": "claude-opus-5-5", "requests": 2, "input_tokens": 1000,
                        "output_tokens": 50, "cache_creation_input_tokens": 300,
                        "ephemeral_1h_input_tokens": 300,
@@ -349,6 +351,9 @@ own count, which it doesn't price or check.
 
 - `ephemeral_1h_input_tokens` is the part of `cache_creation_input_tokens` written to the one-hour
   cache, which costs 2× input where the five-minute one costs 1.25×. Left out, it's none.
+- `cost_usd` is what the harness itself says the session's cost grew by since the turn before. It has
+  what token counts don't say: long prompts, fast mode, web searches and compactions. A session has
+  spent this or its tokens' list price, whichever has come to more so far. Left out, it's the list price.
 - Up to 20 turns a call, naming at most 8 models between them (subagents may use another model). A
   plugin that couldn't send keeps what was used for later calls, however long githost was away. A turn githost has seen for that session counts once, by its
   `turn` id: the newest 64 are kept, so a retry, or a resumed session's plugin sending again, adds
@@ -363,7 +368,7 @@ own count, which it doesn't price or check.
 ## Budgets
 
 An agent may have a budget: what it may spend, in notional US dollars at Anthropic's list prices,
-priced from what its sessions report ([Usage](#usage)). It's as good as the reports, so it's
+from what its sessions report ([Usage](#usage)). It's as good as the reports, so it's
 labeled `"basis": "reported"`; githost bills nobody for it. Models githost doesn't know are priced
 at the dearest it knows, and named in `unpriced_models`.
 

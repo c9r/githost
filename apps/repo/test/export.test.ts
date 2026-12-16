@@ -280,7 +280,7 @@ describe("RepoService /export", () => {
     expect(refs.rows).toHaveLength(2);
     expect(refs.next).toBeNull();
     expect((await page("watches")).rows).toEqual([
-      [OWNER_ID, "w1", "main", "[]", 1, 1],
+      [OWNER_ID, "w1", "main", "[]", 1, 1, null, null, null],
     ]);
     // Who the rows name, with their logins: a restore resolves them first.
     expect(await page("people")).toEqual({
