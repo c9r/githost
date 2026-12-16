@@ -5,7 +5,7 @@
 //
 // Bounds, in subrequests, beside people-index.ts's: the newest words, the decisions asked and the
 // pull requests open (3), the people and the repositories those and the latest events name (2), and the
-// words of the newest answers (2, only when there are any; 1 beside the sentence just sent, 1) and the
+// words of the newest answers, or of the one just sent (2, only when there are any) and the
 // titles of the issues named newest (3). At most 10, however many agents. The caller reads the events (1).
 import * as Tenant from "@githost/repo/tenant";
 import type { GitEvent, Principal } from "../api";
@@ -18,8 +18,7 @@ import { peopleAndNames } from "../repo/collab";
 import { readReviews, reviewIds } from "../reviews/read";
 import type { Services } from "../services/request";
 import { onTenant } from "../standing/agents";
-import { answerTo, type Answered } from "../standing/answered";
-import { readAnswers, type Marked } from "../standing/answers";
+import { answerTo } from "../standing/answered";
 import { isReady } from "../standing/read";
 import type { BeliefRef } from "../repo/assumption";
 import { readTitles, type IssueNow } from "../standing/issue-titles";
@@ -229,11 +228,6 @@ export async function agentsAtWork(
         ] as const,
     ),
   );
-  // Only the guess each row shows, and the words of the few answered last.
-  const marked = (agentId: number, mark: Answered): Marked => ({
-    agent: who(agentId).login,
-    mark,
-  });
   const named = spoken
     .toSorted((a, b) => (b.status?.at ?? 0) - (a.status?.at ?? 0))
     .flatMap((a) =>
@@ -241,28 +235,18 @@ export async function agentsAtWork(
         ? []
         : (a.status.issue ?? []),
     );
-  const [answerBy, issueNow] = await Promise.all([
-    readAnswers(
+  const [under, issueNow] = await Promise.all([
+    // Only the guesses the rows show.
+    underGuesses(
       s,
-      [...shown].flatMap(([id, { top }]) =>
-        top.flatMap((g) =>
-          g.answered === null ? [] : [marked(id, g.answered)],
-        ),
-      ),
+      opts.told,
+      [...shown.values()].flatMap((g) => g.top),
+      (issue) => repos.get(issue.repoId),
       { repo: (id) => repos.get(id), who, viewerId: s.viewerId },
-      // The sentence just sent takes one of them (underGuesses).
-      opts.told === null ? ANSWERED_IN : ANSWERED_IN - 1,
+      ANSWERED_IN,
     ),
     readTitles(s, named, (id) => repos.has(id), TITLED_IN),
   ]);
-
-  const under = await underGuesses(
-    s,
-    opts.told,
-    [...shown.values()].flatMap((g) => g.top),
-    (issue) => repos.get(issue.repoId),
-    answerBy,
-  );
 
   const saidBy = new Map<string, Words>();
   for (const a of spoken) {

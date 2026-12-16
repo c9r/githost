@@ -278,7 +278,6 @@ void test("a guess someone answered comes after the open ones, with the newest a
     belief: { status: 1, n },
     at: when,
     repoId: HERE,
-    path: `decisions/${when}.md`,
     byId: 9,
   });
   const agents = [

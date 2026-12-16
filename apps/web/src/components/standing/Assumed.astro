@@ -33,7 +33,7 @@ const elsewhere = shown.some((a) => a.answer === null && a.telling === null);
 ---
 <div class:list={["assumed", { merged }]}>
   <h3><Who name={author.login} kind={kindOf(author)} size={16} saidFor={owner} /> {merged ? "was" : "is"} assuming</h3>
-  <ul>{shown.map((a) => <li><Belief text={a.text} /> <span class="at"><Time at={a.at} /></span>{a.answer !== null && <Answer answer={a.answer} sentTo={a.sent ? called : undefined} />}{!merged && a.telling !== null && <Tell telling={a.telling} />}</li>)}</ul>
+  <ul>{shown.map((a) => <li><Belief text={a.text} answered={a.answer !== null} /> <span class="at"><Time at={a.at} /></span>{a.answer !== null && <Answer answer={a.answer} sentTo={a.sent ? called : undefined} />}{!merged && a.telling !== null && <Tell telling={a.telling} />}</li>)}</ul>
   {correctAt !== undefined && elsewhere && <p class="ink-links">If you know otherwise, <a href={correctAt}>tell {called}</a>.</p>}
 </div>
 <style>

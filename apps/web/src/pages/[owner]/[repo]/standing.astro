@@ -115,7 +115,7 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
         <ul class="sheet">
           {guesses.slice(0, OPEN).map((a) => (
             <li class="st-card" id={`said-${a.agentId}-${a.said.id}-${a.index}`}>
-              <Said agent={who(a.agentId)} text={a.text} at={a.said.at} assumed>
+              <Said agent={who(a.agentId)} text={a.text} at={a.said.at} assumed={a.answer === null ? "open" : "answered"}>
                 {a.answer !== null && <Answer answer={a.answer} sentTo={a.sent ? a.called : undefined} />}
                 {a.telling !== null && <Tell telling={a.telling} />}
                 {a.card !== null && <p class="meta-line ink-links">For <a href={issueFilePath(name, a.card.path)}>{a.card.title}</a></p>}
@@ -128,7 +128,7 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
             <summary>{folded.length} more, from {names(folded.map((a) => a.agentId))}</summary>
             <ul class="sheet">
               {folded.map((a) => (
-                <li class="st-card" id={`said-${a.agentId}-${a.said.id}-${a.index}`}><Said agent={who(a.agentId)} text={a.text} at={a.said.at} assumed>{a.answer !== null && <Answer answer={a.answer} sentTo={a.sent ? a.called : undefined} />}{a.telling !== null && <Tell telling={a.telling} />}</Said></li>
+                <li class="st-card" id={`said-${a.agentId}-${a.said.id}-${a.index}`}><Said agent={who(a.agentId)} text={a.text} at={a.said.at} assumed={a.answer === null ? "open" : "answered"}>{a.answer !== null && <Answer answer={a.answer} sentTo={a.sent ? a.called : undefined} />}{a.telling !== null && <Tell telling={a.telling} />}</Said></li>
               ))}
             </ul>
           </details>
@@ -150,8 +150,8 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
             <li class="st-card">
               <a class="item-title" href={pullPath(name, p.number)}>{p.title}</a>
               <p class="meta-line"><Who name={p.author.login} kind={p.author.type} size={16} forWhom={p.author.agent_owner?.login} /> · <Time at={p.updatedAt} /> · ready to review</p>
-              {p.assuming.length > 0 && <p class="st-rests">{agentShown(p.author.login, p.author.agent_owner?.login)} is assuming: {p.assuming.map((a, i) => <>{i > 0 && " "}<Belief text={a.text} /></>)}</p>}
-              {p.assuming.map((a) => a.answered !== null && <Answer answer={answerTo(p.authorId, a.answered)} />)}
+              {p.assuming.length > 0 && <p class="st-rests">{agentShown(p.author.login, p.author.agent_owner?.login)} is assuming: {p.assuming.map((a, i) => <>{i > 0 && " "}<Belief text={a.text} answered={a.answered !== null} /></>)}</p>}
+              {p.assuming.map((a) => { const answer = answerTo(a); return answer !== null && <Answer answer={answer} />; })}
             </li>
           ))}
         </ul>

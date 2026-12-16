@@ -34,7 +34,6 @@ const mark = (
     belief: { status: at, n: 2 },
     at,
     repoId,
-    path: "decisions/keep.md",
     byId: 9,
     ...rest,
   },

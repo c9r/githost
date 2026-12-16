@@ -5,7 +5,7 @@
 // Bounds, in subrequests, after the repository's own two (lib/repo/page.ts): the board, the record
 // summary, the open pull requests and the agents' statuses together (5, or 6 when the repository isn't the viewer's own); the first card's
 // history (1), for who put it first; which other repositories a status names the viewer may read
-// (1, only when one does); and everyone named (1). And what someone said to them here (1, only when someone has), or the sentence the viewer just sent (1). At most 11, whatever the repository holds.
+// (1, only when one does); and everyone named (1). And what someone said to them here (1, only when someone has) and the sentence the viewer just sent (1). At most 11, whatever the repository holds.
 
 import { HttpError } from "@githost/lib/http-error";
 import type * as Record_ from "@githost/repo/record";
@@ -21,9 +21,8 @@ import type { FoundRepo } from "../repo/page";
 import { readReviews, reviewIds, type Listed } from "../reviews/read";
 import type { Services } from "../services/request";
 import { agentsNow } from "./agents";
-import type { Answered } from "./answered";
-import { readAnswers, type Answer, type Marked } from "./answers";
-import { assumedFor, type Assumed } from "./assumed";
+import type { Answer } from "./answers";
+import { assumedFor } from "./assumed";
 import {
   assumedIn,
   countWords,
@@ -48,7 +47,7 @@ export interface ReadyPull {
   readonly updatedAt: number;
   /** What its author was assuming, as ./assumed.ts ties it to this pull request. Read from its newest
    *  status alone, so it can leave one out (the pull request's own page reads them all). */
-  readonly assuming: readonly Assumed[];
+  readonly assuming: readonly Guess[];
 }
 
 export interface StandingPage extends Standing<Record_.Card> {
@@ -62,8 +61,8 @@ export interface StandingPage extends Standing<Record_.Card> {
   readonly unranked: number;
   /** Whether every agent whose beliefs are listed is the viewer's own. */
   readonly assumingYours: boolean;
-  /** What someone said to one of an agent's guesses. */
-  readonly answerTo: (agentId: number, mark: Answered) => Answer;
+  /** What someone said to one of a ready pull request's guesses. */
+  readonly answerTo: (g: Guess) => Answer | null;
   /** What's under one of the listed guesses: what someone said to it, or the way to say it. */
   readonly under: (a: Assumption<Record_.Card>) => Under;
   /** The board, just after a push, is still being read. */
@@ -212,33 +211,43 @@ export async function readStanding(
       `${f.repo.ownerLogin}/${f.repo.name}`,
     ]),
   );
-  // Every guess the page shows with a mark: this repository's answers come with their words.
-  const marked = (agentId: number, mark: Answered): Marked => ({
-    agent: who(agentId).login,
-    mark,
-  });
-  const answerBy = await readAnswers(
-    s,
-    said.agents.flatMap((a) =>
-      (assumedIn(a)?.answered ?? []).map((m) => marked(a.agentId, m)),
-    ),
-    {
-      repo: (id) => (id === repoId ? full : reads.get(id)),
-      who,
-      viewerId: s.viewerId,
-    },
-    1,
-  );
   const guessOf = (a: Assumption<Record_.Card>): Guess => ({
     ref: { agent: who(a.agentId).login, status: a.said.id, n: a.index + 1 },
     text: a.text,
     issue: a.said.issue,
     answered: a.answered,
   });
+  const ready = pulls.map((e) => ({
+    number: e.number,
+    title: e.title,
+    author: who(e.authorId),
+    authorId: e.authorId,
+    updatedAt: e.updatedAt,
+    assuming: assumedFor(
+      said.agents.flatMap((a) =>
+        a.agentId === e.authorId ? (assumedIn(a) ?? []) : [],
+      ),
+      // The list holds no body, so a status about another issue than one only the body names is
+      // still shown here; the pull request's own page knows better.
+      {
+        repoId,
+        number: e.number,
+        repo: full,
+        text: e.title,
+        openedAt: e.createdAt,
+      },
+    ).map((a): Guess => ({
+      ref: { agent: who(e.authorId).login, status: a.status, n: a.n },
+      text: a.text,
+      issue: a.issue,
+      answered: a.answered,
+    })),
+  }));
+  // This repository's answers come with their words.
   const under = await underGuesses(
     s,
     told,
-    standing.assuming.map(guessOf),
+    [...standing.assuming.map(guessOf), ...ready.flatMap((p) => p.assuming)],
     // Kept in the issue's own repository; here, only where the viewer writes.
     ({ repoId: at }) =>
       at !== repoId
@@ -246,7 +255,12 @@ export async function readStanding(
         : found.detail.permissions?.push === true
           ? full
           : undefined,
-    answerBy,
+    {
+      repo: (id) => (id === repoId ? full : reads.get(id)),
+      who,
+      viewerId: s.viewerId,
+    },
+    2,
   );
   return {
     ...standing,
@@ -272,31 +286,11 @@ export async function readStanding(
         (x) => x.agentId === a.agentId && x.ownerId === s.viewerId,
       ),
     ),
-    answerTo: (agentId, mark) => answerBy(marked(agentId, mark)),
+    answerTo: (g) => under(g).answer,
     unranked: open.length - standing.rows.length,
     pending: board?.pending ?? false,
     decisions: asked.map((d) => decisionOf(d, d.decision, who)),
-    pulls: pulls.map((e) => ({
-      number: e.number,
-      title: e.title,
-      author: who(e.authorId),
-      authorId: e.authorId,
-      updatedAt: e.updatedAt,
-      assuming: assumedFor(
-        said.agents.flatMap((a) =>
-          a.agentId === e.authorId ? (assumedIn(a) ?? []) : [],
-        ),
-        // The list holds no body, so a status about another issue than one only the body names is
-        // still shown here; the pull request's own page knows better.
-        {
-          repoId,
-          number: e.number,
-          repo: full,
-          text: e.title,
-          openedAt: e.createdAt,
-        },
-      ),
-    })),
+    pulls: ready,
     who,
     named,
     closedCard: (issue) =>
