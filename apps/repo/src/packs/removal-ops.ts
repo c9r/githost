@@ -58,6 +58,13 @@ interface PacksRemovalMessage {
  */
 const MAX_ROUNDS = 20;
 
+/**
+ * The most clearing steps, counted apart from the rounds: each clears the hunks of comments on up
+ * to 500 commits that descend from the removed one. Past them, the commits left are counted as
+ * unchecked (at least one comment each), never passed over in silence (rev-git).
+ */
+const MAX_CLEARS = 200;
+
 /** A commit's id as a removal takes it: 40 lowercase hex digits, as git names it. */
 const COMMIT = /^[0-9a-f]{40}$/;
 
@@ -617,7 +624,8 @@ function release(sql: SqlStorage, id: number, now: number): void {
 /**
  * A clearing step's answer, at its swap: the hunks of the comments made on the commits it names
  * (each reaches the removed commit) are cleared, and those of commits it couldn't read counted.
- * More named than fit the answer: another step, within the rounds' bound. Then released.
+ * More named than fit the answer: another step, within MAX_CLEARS; past it, the commits not named
+ * are counted with the unchecked, whose hunks stay. Then released.
  */
 function clearing(
   sql: SqlStorage,
@@ -627,11 +635,15 @@ function clearing(
 ): void {
   const cleared = PullsSql.clearHunksAt(sql, JSON.stringify(answer.holding));
   const unchecked = PullsSql.countHunksAt(sql, JSON.stringify(answer.broken));
-  PacksSql.addRemovalComments(sql, removal.id, cleared, unchecked);
-  if (
-    answer.holding_total > answer.holding.length &&
-    removal.rounds < MAX_ROUNDS
-  ) {
+  const left = answer.holding_total - answer.holding.length;
+  const more = left > 0 && removal.clears < MAX_CLEARS;
+  PacksSql.addRemovalComments(
+    sql,
+    removal.id,
+    cleared,
+    unchecked + (more ? 0 : left),
+  );
+  if (more) {
     PacksSql.setRemovalState(sql, removal.id, "clearing", null);
     send(sql, removal.id, now);
     return;

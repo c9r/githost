@@ -44,6 +44,7 @@ CREATE TABLE commit_removals (
   confirmed_by_owner_id INTEGER,
   confirmed_at INTEGER,
   rounds INTEGER NOT NULL DEFAULT 0,
+  clears INTEGER NOT NULL DEFAULT 0,
   let_go INTEGER NOT NULL DEFAULT 0,
   comments_cleared INTEGER NOT NULL DEFAULT 0,
   comments_unchecked INTEGER NOT NULL DEFAULT 0,

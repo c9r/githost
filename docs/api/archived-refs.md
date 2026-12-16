@@ -217,9 +217,12 @@ repository again each time:
 - **A closed or merged pull request** keeps none of its commits. Its conversation stays, but its
   files, commits and diff answer 410 Gone, its review comments lose their diff excerpts, and it
   can't be reopened.
-- **A review comment** anywhere whose commit descends from the removed one loses its diff excerpt
-  too (`comments_cleared`). One whose commit can't be read is left as it is and counted
-  (`comments_unchecked`).
+- **A review comment** anywhere made on a commit that descends from the removed one loses its diff
+  excerpt too (`comments_cleared`). One whose commit can't be read is left as it is and counted
+  (`comments_unchecked`), and so, on a repository with more commented commits than one removal
+  clears (100,000), is each commit past those. A comment made on a commit that doesn't descend
+  from it keeps its excerpt, even where that excerpt shows lines the removed commit brought in (a
+  diff against a base that has them): edit or delete such a comment yourself.
 - If a round finds something in the way after all (a branch pushed meanwhile, say), it stops,
   `stopped`, with the `reason`. What it let go of before stays let go of.
 

@@ -1156,6 +1156,8 @@ interface RemovalVal {
   /** The rounds run since confirming, and how many holders they let go of. */
   readonly rounds: number;
   readonly letGo: number;
+  /** The clearing steps run, apart from the rounds: each clears the hunks of up to 500 commits. */
+  readonly clears: number;
   /** Comments whose hunks it cleared, and those whose commit couldn't be read to tell. */
   readonly commentsCleared: number;
   readonly commentsUnchecked: number;
@@ -1176,6 +1178,7 @@ type RemovalRow = {
   readonly confirmed_by_owner_id: number | null;
   readonly confirmed_at: number | null;
   readonly rounds: number;
+  readonly clears: number;
   readonly let_go: number;
   readonly comments_cleared: number;
   readonly comments_unchecked: number;
@@ -1183,7 +1186,7 @@ type RemovalRow = {
 };
 
 const REMOVAL_COLUMNS =
-  "id, commit_oid, state, asked_by_id, asked_by_owner_id, asked_at, job_id, look_job_id, count_job_id, confirmed_by_id, confirmed_by_owner_id, confirmed_at, rounds, let_go, comments_cleared, comments_unchecked, error";
+  "id, commit_oid, state, asked_by_id, asked_by_owner_id, asked_at, job_id, look_job_id, count_job_id, confirmed_by_id, confirmed_by_owner_id, confirmed_at, rounds, clears, let_go, comments_cleared, comments_unchecked, error";
 
 const removalOf = (r: RemovalRow): RemovalVal => ({
   id: r.id,
@@ -1200,6 +1203,7 @@ const removalOf = (r: RemovalRow): RemovalVal => ({
       : { accountId: r.confirmed_by_id, ownerId: r.confirmed_by_owner_id },
   confirmedAt: r.confirmed_at,
   rounds: r.rounds,
+  clears: r.clears,
   letGo: r.let_go,
   commentsCleared: r.comments_cleared,
   commentsUnchecked: r.comments_unchecked,
@@ -1261,9 +1265,11 @@ function setRemovalJob(
       ? ", look_job_id = ?1"
       : step === "count"
         ? ", count_job_id = ?1"
-        : step === "round" || step === "clear"
+        : step === "round"
           ? ", rounds = rounds + 1"
-          : "";
+          : step === "clear"
+            ? ", clears = clears + 1"
+            : "";
   sql.exec(
     `UPDATE commit_removals SET job_id = ?1${also} WHERE id = ?2`,
     jobId,

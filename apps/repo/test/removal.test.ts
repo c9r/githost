@@ -575,10 +575,30 @@ describe("removing a commit for good: confirming", () => {
     expect(stored.get(comments.job.rootsKey)?.sort()).toEqual(
       [oid(5), oid(6), oid(7)].sort(),
     );
+    // More commits reach it than one answer names: another step, which cleared hunks drop out of.
     await answer(9406, comments, {
       ok: true,
       kind: "reaches",
-      value: holds(commit, [oid(5)]),
+      value: { ...holds(commit, [oid(5)]), holding_total: 3 },
+    });
+    await inRepo(9406, (c) => {
+      expect(RemovalOps.state(c.sql, id)).toMatchObject({
+        state: "clearing",
+        commentsCleared: 1,
+        commentsUnchecked: 0,
+      });
+      // The let-go rounds don't use up the clearing steps, and they don't use up the rounds: at
+      // the last step, what one answer can't name is counted, never passed over (rev-git).
+      c.sql.exec("UPDATE commit_removals SET clears = 199, rounds = 20 WHERE id = ?", id);
+    });
+    await look(9406, id);
+    const last = started.at(-1);
+    if (last?.job.kind !== "reaches" || last === comments)
+      throw new Error("no second clearing step");
+    await answer(9406, last, {
+      ok: true,
+      kind: "reaches",
+      value: { ...holds(commit, []), holding_total: 2 },
     });
     await inRepo(9406, (c) => {
       expect(RemovalOps.state(c.sql, id)).toEqual({
@@ -587,7 +607,7 @@ describe("removing a commit for good: confirming", () => {
         commit,
         letGo: 3,
         commentsCleared: 1,
-        commentsUnchecked: 0,
+        commentsUnchecked: 2,
       });
       expect(
         c.sql
@@ -638,7 +658,7 @@ describe("removing a commit for good: confirming", () => {
         commit,
         letGo: 3,
         commentsCleared: 1,
-        commentsUnchecked: 0,
+        commentsUnchecked: 2,
       });
       // Over: another can be asked.
       expect(RemovalOps.ask(c, oid(8), ADMIN, Date.now()).state).toBe(
