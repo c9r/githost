@@ -39,6 +39,8 @@ const STARTS: ReadonlyMap<string, ReadonlySet<string> | null> = new Map([
       "unlocked",
       "milestoned",
       "demilestoned",
+      "typed",
+      "untyped",
       // An issue file's (record-events.ts); a numbered issue can't be deleted.
       "deleted",
     ]),

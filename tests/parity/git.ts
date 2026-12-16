@@ -716,7 +716,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:202",
     check:
       "v2 upload-pack takes only `ls-refs` or `fetch`; anything else is 400.",
-    system: "apps/git/src/protocol.ts:171",
+    system: "apps/git/src/protocol.ts:179",
     anchor: "throw new WireError(`unknown command ${cmd.command}`);",
     status: "same",
     how: "[G-git-60] ",
@@ -3023,7 +3023,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:2285",
+    system: "apps/auth/src/session/session-ops.ts:2289",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
