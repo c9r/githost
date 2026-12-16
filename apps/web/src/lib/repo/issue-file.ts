@@ -223,6 +223,7 @@ export function issueFileOf(
   return {
     subject: {
       id: `file:${f.path}`,
+      number: f.number,
       title: f.title,
       state,
       column: stateValue,
