@@ -9,7 +9,9 @@
 //   call again, once. A second one is the refusal it says, never a loop.
 //
 // Each retry is one more call, so a page's subrequests stay fixed: at most 1 + PENDING_TRIES + 1
-// calls and one more verify, whatever happens.
+// calls and one more verify, whatever happens. A retry asks first (`retry`): the page counts its
+// retries apart from its own calls, with a cap for the whole page (lib/budget.ts RETRIES), and
+// once that's spent the refusal stands.
 
 import { HttpError } from "@githost/lib/http-error";
 import { GrantStale } from "./code/reads.ts";
@@ -27,6 +29,11 @@ export interface GrantDeps {
   reverify(): Promise<string | null>;
   /** Waits `ms`; a test's is instant. */
   sleep(ms: number): Promise<void>;
+  /**
+   * Whether the call may be made again, `calls` more of them (a fresh seal's verify counts):
+   * false once the page's retries are spent. Absent: always.
+   */
+  retry?(why: "grant-pending" | "grant-stale", calls: number): boolean;
 }
 
 /** Seconds a `grant-pending` refusal says to wait, or undefined when `e` isn't one. */
@@ -59,12 +66,16 @@ export async function withGrant<T>(
       return { value: await call(seal), seal };
     } catch (e) {
       const wait = pendingWait(e);
-      if (wait !== undefined && pending < PENDING_TRIES) {
+      if (
+        wait !== undefined &&
+        pending < PENDING_TRIES &&
+        (d.retry?.("grant-pending", 1) ?? true)
+      ) {
         pending++;
         await d.sleep(wait * 1000);
         continue;
       }
-      if (isStale(e) && !reverified) {
+      if (isStale(e) && !reverified && (d.retry?.("grant-stale", 2) ?? true)) {
         reverified = true;
         const fresh = await d.reverify();
         if (fresh === null) throw e;

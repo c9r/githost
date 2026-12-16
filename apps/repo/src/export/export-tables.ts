@@ -210,6 +210,12 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   stored:
     "stored-bytes accounting with the payer: the restore reserves and counts its own",
 
+  // The audit log: who could reach the source, and who changed it. It stays with the source and its
+  // owner's Tenant, where nobody can alter it; a file somebody holds isn't a record of that.
+  audit_log: "the audit log of the source's access: kept there",
+  audit_names: "what the accounts in the source's audit log were called",
+  audit_act: "the audit log's act in force: empty between changes",
+  audit_out: "audit entries in flight to the source's Tenant",
   // Objects made through the API that no ref reaches yet.
   made_objects:
     "objects nothing points at, which go after 7 days: an export carries what its refs reach",
@@ -368,9 +374,6 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
 const JSON_IDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   acts: {
     chain: "array of account ids (an agent's chain, its maker first)",
-  },
-  commit_pushes: {
-    chain: "array of account ids (an agent's chain, creator first), or null",
   },
   // ? Payloads differ by type and are untyped (Events.Def payload). Known: {askedBy, holder, from}
   //   on decisions.*, {assignee, handedFrom: {accountId, ownerId}} on *.assigned, {reviewer, team}

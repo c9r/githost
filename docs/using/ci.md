@@ -175,8 +175,9 @@ even by YAML 1.1 tools that make it `true`.
 - **issues** and **issue_comment**: `types` (every one by default). `issue_comment` covers pull
   requests' conversations too, as on GitHub. `github.event` is the body GitHub's webhook has.
 - **Other GitHub events** (`release`, `workflow_run`, `pull_request_target`, `workflow_call`, ...)
-  are accepted so existing files parse, and don't start anything yet. An unknown event name is an
-  error.
+  are accepted so existing files parse, and don't start anything yet. Nor do `pull_request`'s other
+  types (`labeled`, `closed`, ...). The workflow's page under **Actions** names the ones its file asks
+  for, and says when they're all it asks for, so nothing starts it. An unknown event name is an error.
 
 #### Schedules and issues
 
@@ -201,7 +202,8 @@ listening once it's on the default branch.
   activity. A new fork's scheduled workflows start turned off too.
 - **Issues kept as files don't start `issues` or `issue_comment` workflows yet.** In a repository with a
   `.githost/` directory that's every issue, however it's opened. A change to one that's pushed with git
-  runs `on: push` workflows as any push does; one made on the page or through the API starts nothing.
+  runs `on: push` workflows as any push does; one made on the page or through the API starts nothing. There
+  the Actions page and `unsupported_events` name `issues` and `issue_comment` as starting nothing.
 
 To turn a workflow off or on: `PUT …/actions/workflows/<file>/disable` and `/enable`. While it's
 off nothing starts it, pushes included.

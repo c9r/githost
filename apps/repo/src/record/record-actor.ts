@@ -11,6 +11,7 @@ import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { canStill } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as RecordEvents from "./record-events.ts";
 import * as RecordFeed from "./record-feed.ts";
 import * as RecordOps from "./record-ops.ts";
 import * as RecordWrites from "./record-writes.ts";
@@ -37,6 +38,7 @@ interface RecordCloseMessage extends Record_.CloseFiles {
 type RecordMessage =
   | RecordComputeMessage
   | RecordFeedMessage
+  | RecordEvents.Message
   | RecordCloseMessage;
 
 /** Attempts a close job makes before it's dropped, logged; the first retry a minute on, doubling. */
@@ -102,6 +104,8 @@ function receiveRecordMessage(
       return RecordOps.compute(access, Date.now());
     case "record/feed":
       return RecordFeed.step(access, Date.now());
+    case "record/events":
+      return RecordEvents.receive(receive.context, message);
     case "record/close":
       return receiveClose(access, message);
   }
@@ -117,6 +121,11 @@ const recordPolicies: Queue.Policies<RecordMessage> = {
     kind: "may-be-dropped",
     why: "The marks it reads stay until a step tells them: a lost step leaves them for the next pass that marks a decision to arm again (a mark older than a minute is taken as lost and replaced). One directory batch for the `for:` names of at most FEED_PATHS decisions 1, and for the owner's agents of bare names 1; the Inbox deliveries go through the outbox.",
     cost: 2,
+  },
+  "record/events": {
+    kind: "must-not-be-lost",
+    why: "What a push did to issue files, as issues' events, queued by the pass that found it and recorded off it, a bounded number a message. Lost, webhooks and hooks would never hear of those issues. Local SQL in one transaction: it records all of them or none.",
+    cost: 0,
   },
   "record/close": {
     kind: "must-not-be-lost",

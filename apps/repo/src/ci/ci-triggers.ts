@@ -6,6 +6,7 @@
 // too, and the runner shows what's wrong with it as a failed run: a file that doesn't parse, one
 // without a readable `on:`, a filter that isn't a list of names or whose pattern doesn't compile.
 import { parse } from "yaml";
+import type { Ask } from "./ci-asks.ts";
 import { checkSchedule, CronError, type Schedule } from "./ci-cron.ts";
 
 /** The event as the filters see it: its name, the branch or tag it's on, and a pull's action. */
@@ -169,6 +170,8 @@ type DefaultBranchEvent = (typeof DEFAULT_BRANCH_EVENTS)[number];
 /** A workflow of the default branch: what it listens for there besides pushes and pulls. */
 interface Listening {
   readonly name: string | null;
+  /** Every event it asks for, whether or not it starts anything here. */
+  readonly asks: readonly Ask[];
   readonly events: readonly {
     readonly event: DefaultBranchEvent;
     /** Its `types:`; null when it names none, for every one. */
@@ -225,22 +228,25 @@ function listeningOf(content: string): Listening | null {
   const name = typeof top["name"] === "string" ? top["name"] : null;
   const on = "on" in top ? top["on"] : top["true"];
   const map = record(on) ?? {};
-  const asks = new Set([...named(on), ...Object.keys(map)]);
-  const events = DEFAULT_BRANCH_EVENTS.filter((event) => asks.has(event)).map(
-    (event) => ({ event, types: typesOf(record(map[event])?.["types"]) }),
+  const asks = [...new Set([...named(on), ...Object.keys(map)])].map(
+    (event): Ask => [event, typesOf(record(map[event])?.["types"])],
   );
-  const asked = asks.has("schedule");
-  if (!asked) return { name, events, schedules: [], problem: null };
+  const events = DEFAULT_BRANCH_EVENTS.flatMap((event) =>
+    asks.flatMap(([name, types]) => (name === event ? [{ event, types }] : [])),
+  );
+  const asked = asks.some(([event]) => event === "schedule");
+  if (!asked) return { name, asks, events, schedules: [], problem: null };
   try {
     return {
       name,
+      asks,
       events,
       schedules: schedulesOf(map["schedule"]),
       problem: null,
     };
   } catch (error) {
     if (!(error instanceof CronError)) throw error;
-    return { name, events, schedules: [], problem: error.message };
+    return { name, asks, events, schedules: [], problem: error.message };
   }
 }
 

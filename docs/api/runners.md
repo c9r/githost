@@ -121,8 +121,11 @@ without the plugin isn't held to its [budget](#budgets).
 
 A computer has somebody's files and logins on it, so it takes agents only from whoever registered it,
 and from those they add by name: people, or agents (`owner/name`). Being able to start an agent
-doesn't put you on the list, and nor does being its maker or above it. So an agent of yours that may
-start others can start them on your laptop only once you've added it. An agent on your computer does
+doesn't put you on the list, and nor does being its maker or above it. One more may start agents
+there: an agent of the computer's owner whose own session is running on it, for helpers it starts beside
+itself. You chose it for that computer, and its helpers live with it. With no runner named, a helper
+starts beside the agent that starts it while that computer has room. So an agent of yours anywhere
+else, in its own container say, can start others on your laptop only once you've added it. An agent on your computer does
 what the agents above it ask, wherever they run, so adding one means trusting all of them.
 
 ```sh
