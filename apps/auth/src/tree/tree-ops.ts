@@ -395,16 +395,31 @@ async function retire(
     await AgentsOps.deliverGrantChange(access, "The agent is retired");
 }
 
+/** A move of this agent's creator, other than by a retirement, as its record will say it. */
+interface MoveAct {
+  readonly what: Agents.MoveKind;
+  /** Who reassigned it, or who stopped its creator; null: not known. */
+  readonly byId: number | null;
+  readonly from: number;
+  readonly to: number;
+}
+
+/** The act a rechain records at the child for a reassign or a pass up. */
+function moveAct(move: Agents.RechainMove, to: number): MoveAct {
+  return { what: move.kind, byId: move.byId, from: move.from, to };
+}
+
 /**
- * POST /tree/rechain, at a child: its creator (auth acting for it) retired, and the child moves up to
- * `to` with `chain`. Applied only while its creator is still the caller; a repeat, once it's moved,
- * changes nothing. Its owner's list learns the new creator from the child's own saga.
+ * POST /tree/rechain, at a child: its creator (auth acting for it) retired, handed it on or was
+ * stopped (`move`), and the child moves to `to` with `chain`. Applied only while its creator is still
+ * the caller; a repeat, once it's moved, changes nothing. Its owner's list learns the new creator from
+ * the child's own saga. The act it records for a `move`; undefined for a retirement or a repeat.
  */
 async function rechain(
   access: Account.ContextAccess,
   body: Agents.RechainBody,
   now: number,
-): void {
+): MoveAct | undefined {
   const { context } = access;
   const from = actingFor(access, "tree");
   const tree = AgentsSql.selectTree(context.sql, context.entity.accountId);
@@ -416,10 +431,10 @@ async function rechain(
     (from !== body.to ||
       JSON.stringify(tree.chain) === JSON.stringify(body.chain))
   )
-    return;
+    return undefined;
   if (tree.creatorId !== from)
     throw forbidden("Only the agent's creator moves it up");
-  context.storage.transactionSync(() => {
+  return context.storage.transactionSync(() => {
     AgentsSql.rechain(context.sql, context.entity.accountId, from, {
       creatorId: body.to,
       chain: body.chain,
@@ -443,10 +458,14 @@ async function rechain(
       now,
     );
     StreamOps.scheduleDelivery(context, now, 0);
+    const act =
+      body.move === undefined ? undefined : moveAct(body.move, body.to);
+    // AgentActOps.record(context, act) once agent-acts lands
     TreeSql.markListed(context.sql, now);
     // Its own agents' chains follow, a page per step, and theirs from them.
     TreeSql.startRechain(context.sql);
     queueStep(context, now);
+    return act;
   });
 }
 
@@ -730,7 +749,20 @@ function parseRechain(body: unknown): Agents.RechainBody {
       type: "invalid",
       message: "to: the new creator; chain: its ids, the new creator first",
     });
-  return { to, chain: ids };
+  const move = AccountOps.isRecord(body) ? body["move"] : undefined;
+  if (move === undefined) return { to, chain: ids };
+  const kind = AccountOps.isRecord(move) ? move["kind"] : undefined;
+  const byId = AccountOps.isRecord(move) ? move["byId"] : undefined;
+  const from = AccountOps.isRecord(move) ? move["from"] : undefined;
+  if (
+    (kind !== "reassigned" && kind !== "passed") ||
+    !(byId === null || isId(byId)) ||
+    !isId(from)
+  )
+    throw invalid(
+      'move: {kind: "reassigned" or "passed", byId: an id or null, from: an id}, or absent',
+    );
+  return { to, chain: ids, move: { kind, byId, from } };
 }
 
 /** The creator is auth acting for this account, for the tree. 403 otherwise. */
@@ -1048,6 +1080,17 @@ interface ChildMove {
   readonly childId: number;
   readonly toId: number;
   readonly chain: readonly number[];
+  /** Why it moves, for the child's record; absent: this account retired. */
+  readonly move?: Agents.RechainMove | undefined;
+}
+
+/** The rechain a move sends the child. */
+function rechainBodyOf(move: ChildMove): Agents.RechainBody {
+  return {
+    to: move.toId,
+    chain: move.chain,
+    ...(move.move === undefined ? {} : { move: move.move }),
+  };
 }
 
 /**
@@ -1085,7 +1128,7 @@ async function moveChild(
         ),
       },
       { accountId: childId },
-      { to: toId, chain: move.chain },
+      rechainBodyOf(move),
     );
     await AgentsClient.addChild(
       creator,
@@ -1114,6 +1157,7 @@ function pendingMove(context: Account.Context, m: TreeSql.Move): ChildMove {
     toId: m.toId,
     chain: m.chain,
     moved: { from, allotted: m.allotted, back: m.back, kind: m.kind },
+    move: { kind: m.kind, byId: m.byId, from },
   };
 }
 
@@ -1596,6 +1640,10 @@ export {
   parseReassign,
   reassign,
   rechain,
+  rechainBodyOf,
+  pendingMove,
+  retireMove,
+  moveAct,
   startPass,
   recordChild,
   restore,

@@ -15,6 +15,7 @@ import * as BudgetMoneyOps from "../../src/budget/budget-money-ops.ts";
 import * as Ledger from "../../src/budget/ledger.ts";
 import * as LedgerSql from "../../src/budget/ledger-sql.ts";
 import * as SessionSql from "../../src/session/session-sql.ts";
+import * as TreeOps from "../../src/tree/tree-ops.ts";
 import * as TreeSql from "../../src/tree/tree-sql.ts";
 import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
@@ -1290,5 +1291,73 @@ describe("handing an agent on", () => {
       ...WRITER,
       scopes: { contents: "read" },
     });
+  });
+
+  it("tells a report why it moved and who moved it, for a reassign and a pass up, not for a retirement", async () => {
+    await world();
+    const lead = madeOf(
+      await send(
+        ACCOUNTS.person,
+        await principalSeal("person", "session"),
+        "POST",
+        "/agents",
+        body("lead", GRANT),
+      ),
+    );
+    const second = madeOf(await makes(lead, body("second", READ)));
+    const worker = madeOf(await makes(lead, body("worker", READ)));
+    expect((await reassign(lead, worker, second.id)).status).toBe(202);
+    const chain = [second.id, lead.id, ACCOUNTS.person];
+    const sent = await within(lead.id, (c) => {
+      const pending = TreeSql.selectMove(c.sql, worker.id);
+      if (pending === undefined) throw new Error("no move");
+      const passed: TreeSql.Move = {
+        ...pending,
+        toId: ACCOUNTS.person,
+        chain: [ACCOUNTS.person],
+        kind: "passed",
+        byId: ACCOUNTS.person,
+        grant: null,
+      };
+      const tree = AgentsSql.selectTree(c.sql, lead.id);
+      if (tree === undefined) throw new Error("no tree");
+      return {
+        reassigned: TreeOps.rechainBodyOf(TreeOps.pendingMove(c, pending)),
+        passed: TreeOps.rechainBodyOf(TreeOps.pendingMove(c, passed)),
+        retired: TreeOps.rechainBodyOf(TreeOps.retireMove(tree, worker.id)),
+      };
+    });
+    expect(sent).toEqual({
+      reassigned: {
+        to: second.id,
+        chain,
+        move: { kind: "reassigned", byId: lead.id, from: lead.id },
+      },
+      passed: {
+        to: ACCOUNTS.person,
+        chain: [ACCOUNTS.person],
+        move: { kind: "passed", byId: ACCOUNTS.person, from: lead.id },
+      },
+      retired: { to: ACCOUNTS.person, chain: [ACCOUNTS.person] },
+    });
+    expect(TreeOps.parseRechain(sent.reassigned)).toEqual(sent.reassigned);
+    expect(TreeOps.parseRechain(sent.retired)).toEqual(sent.retired);
+    expect(() =>
+      TreeOps.parseRechain({ ...sent.retired, move: { kind: "retired" } }),
+    ).toThrow();
+    expect(
+      TreeOps.moveAct(
+        { kind: "reassigned", byId: lead.id, from: lead.id },
+        second.id,
+      ),
+    ).toEqual({
+      what: "reassigned",
+      byId: lead.id,
+      from: lead.id,
+      to: second.id,
+    });
+    // The child takes it: the move is carried out with it.
+    await settle([lead, second, worker]);
+    expect((await treeOf(worker.id))?.creatorId).toBe(second.id);
   });
 });

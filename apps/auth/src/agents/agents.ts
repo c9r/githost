@@ -256,6 +256,17 @@ interface TreeRechainBody {
   readonly to: number;
   /** The new creator first, up to the root: the retired creator's own chain. */
   readonly chain: readonly number[];
+  /** Why it moves, for the child's record of it; absent: its creator retired. */
+  readonly move?: TreeRechainMove | undefined;
+}
+
+/** A child's move other than by its creator's retirement, as the child records it (TreeRechainBody). */
+interface TreeRechainMove {
+  readonly kind: TreeMoveKind;
+  /** Who moved it: who reassigned it, or who stopped its creator; null: not known. */
+  readonly byId: number | null;
+  /** Its creator until now. */
+  readonly from: number;
 }
 
 /** PUT /creator, at the agent's object: adopt it. The adopter is the caller, named again. */
@@ -543,6 +554,7 @@ export type {
   TreeAdopted as Adopted,
   TreeChildBody as ChildBody,
   TreeMoveKind as MoveKind,
+  TreeRechainMove as RechainMove,
   TreeReassignBody as ReassignBody,
   TreeReassigned as Reassigned,
   TreeMakingBody as MakingBody,
