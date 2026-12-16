@@ -62,8 +62,6 @@ type Holder =
 interface Resolved {
   readonly caller: RestCaller & { readonly seal: string };
   readonly accountId: number;
-  /** The account is an agent: its token may never expire. */
-  readonly agent: boolean;
 }
 
 async function resolve(
@@ -81,11 +79,7 @@ async function resolve(
     });
   const signed = { ...caller, seal };
   if (holder.kind === "self")
-    return {
-      caller: signed,
-      accountId: caller.principal.id,
-      agent: caller.principal.kind === "agent",
-    };
+    return { caller: signed, accountId: caller.principal.id };
   const directory = reads(call.env.directory);
   const id = holder.login.includes("/")
     ? [...(await agentsByLogins(directory, [holder.login])).values()][0]?.id
@@ -93,7 +87,7 @@ async function resolve(
         a === undefined || a.type === "Organization" ? undefined : a.id,
       );
   if (id === undefined) throw fail(404, "Not Found");
-  return { caller: signed, accountId: id, agent: holder.login.includes("/") };
+  return { caller: signed, accountId: id };
 }
 
 const access = (call: RestCall, r: Resolved) => ({
@@ -238,7 +232,7 @@ async function create(call: RestCall, holder: Holder): Promise<Response> {
       agentsOrg: org?.id ?? null,
       expires:
         expiresAt === undefined
-          ? { kind: r.agent ? "never" : "default" }
+          ? { kind: "default" }
           : expiresAt === null
             ? { kind: "never" }
             : { kind: "at", at: expiresAt },

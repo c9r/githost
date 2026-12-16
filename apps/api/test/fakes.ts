@@ -897,7 +897,10 @@ function fakeAccount(s: Sent): Answer {
   if (pitr !== undefined) return pitr;
   const admin = fakeAdminAccount(s);
   if (admin !== undefined) return admin;
-  const token = { token: "ghp_agentnew", view: {} };
+  const token = {
+    token: "ghp_agentnew",
+    view: { expiresAt: 2_000_000_000_000 },
+  };
   if (s.method === "POST" && s.path === "/agents")
     return {
       status: 201,

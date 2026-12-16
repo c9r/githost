@@ -3,7 +3,7 @@
   "description": "An unrestricted agent whose token was revoked (version 0 to 1) gets a fresh seal at version 1: accepted at the Tenant's 1",
   "self": "repo",
   "headers": {
-    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6WzVdLCJjcmVkZW50aWFsIjp7ImlkIjoidG9rLTMiLCJraW5kIjoidG9rZW4ifSwiZ3JhbnRWZXJzaW9uIjoxLCJpZCI6MTMsImtpbmQiOiJhZ2VudCIsImxvZ2luIjoiYW5hL3J1bm5lci1ib3QiLCJvd25lciI6NSwic2Vzc2lvbiI6bnVsbCwidG9rZW4iOm51bGx9LCJ2IjoyfQ.2GIvjK2CtUElSkVjJq_-_kT15Xl9gYWHQJxSNf9WKCyC50lcwuv0LGEkw6vPXlnhNrfE3uzPmWNm6IAtyuzhBg"
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6WzVdLCJjcmVkZW50aWFsIjp7ImV4cGlyZXNBdCI6bnVsbCwiaWQiOiJ0b2stMyIsImtpbmQiOiJ0b2tlbiJ9LCJncmFudFZlcnNpb24iOjEsImlkIjoxMywia2luZCI6ImFnZW50IiwibG9naW4iOiJhbmEvcnVubmVyLWJvdCIsIm93bmVyIjo1LCJzZXNzaW9uIjpudWxsLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.Tu4asazXYzriIy2WjQyH2zJXx4tPyYLKv3devqspVkksj1V9d1iy83SjbgCimzugd7YGB9SHJqNDB8WbEkNRDg"
   },
   "grantCurrent": 1,
   "expect": {
@@ -14,11 +14,14 @@
       "id": 13,
       "login": "ana/runner-bot",
       "owner": 5,
-      "chain": [5],
+      "chain": [
+        5
+      ],
       "token": null,
       "credential": {
         "kind": "token",
-        "id": "tok-3"
+        "id": "tok-3",
+        "expiresAt": null
       },
       "session": null,
       "grantVersion": 1

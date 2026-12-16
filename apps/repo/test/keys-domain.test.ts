@@ -651,7 +651,11 @@ describe("the next use is refused once", () => {
 });
 
 describe("who may", () => {
-  const TOKEN: Principal["credential"] = { kind: "token", id: "t1" };
+  const TOKEN: Principal["credential"] = {
+    kind: "token",
+    id: "t1",
+    expiresAt: null,
+  };
 
   it("give a key or change one: only a person signed in, never a token or an agent", async () => {
     const { repoId, agent, key } = await ready();
