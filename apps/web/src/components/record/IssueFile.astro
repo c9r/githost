@@ -26,13 +26,12 @@ import NextBand from "../collab/NextBand.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
 import Comment from "../collab/Comment.astro";
-import EventNote from "../collab/EventNote.astro";
 import EventRow from "../collab/EventRow.astro";
 import type { Readme } from "../../lib/api";
 import { names, type IssueEvent, type User } from "../../lib/collab";
 import { fileEntries } from "../../lib/entries";
 import { accountOf, assigneeNames, markOf, titleOf, type Named } from "../../lib/board-order";
-import { blobPath, commitsPath, issuePath, newIssuePath, plural } from "../../lib/format";
+import { blobPath, issuePath, newIssuePath, plural } from "../../lib/format";
 import { outline } from "../../lib/doc";
 import { nested } from "../../lib/nest";
 import { boardPath, issueFilePath, shortRef, type ConversationWho, type FileConversation, type FileEvent } from "../../lib/record";
@@ -159,7 +158,6 @@ const owners = new Map([...conv.entries.map((c) => c.author), ...conv.events.map
   const o = ownerOf(w);
   return o === undefined || w === null || w.login === null ? [] : [[w.login, o]];
 }));
-const historyHref = commitsPath(name, { ref: branch, path });
 ---
   <article class="issue stack-lg">
     <header class="issue-header stack-sm">
@@ -242,9 +240,6 @@ const historyHref = commitsPath(name, { ref: branch, path });
         {timeline.length > 0 && (
           <section aria-label="Comments and history" class="conv">
             <ol class="conv-list file-tl">
-            {conv.events_earlier !== null && (
-              <EventNote icon="history">Earlier changes are in <a href={historyHref}>its history</a>.</EventNote>
-            )}
             {timeline.map((x) => x.k === "event" ? <EventRow repo={name} e={x.e} owners={owners} /> : x.k === "comment" ? ((c) => (
               <li class="tl-c"><Comment id={anchorOf(c.id)} reach={c.reach} user={userOf(c.author)} forWhom={ownerOf(c.author)} at={c.at} edited={c.edited} body={c.markdown} html={c.body_html} note={c === closing ? "The assignee's account" : undefined} isAuthor={subject.author?.login != null && c.author?.login != null && same(c.author.login, subject.author.login)}
                 actions={(viewer.write || mine(c.author)) && !c.truncated ? { edit: `${here}?edit-comment=${encodeURIComponent(keyOf(c.id))}#${anchorOf(c.id)}`, remove: `${here}?delete-comment=${encodeURIComponent(keyOf(c.id))}#${anchorOf(c.id)}-delete` } : undefined}
@@ -272,6 +267,8 @@ const historyHref = commitsPath(name, { ref: branch, path });
 
       <aside class="side stack issue-side" aria-label="Details">
         {contents.length > 0 && <section class="side-sec issue-outline-side"><Outline id="issue-outline-side" heads={contents} place="aside" /></section>}
+        {/* The numbered page's order (collab/Sidebar.astro): who's here, then assignees, labels, and where it sits. */}
+        <SideParticipants people={conv.entries.map((c) => userOf(c.author))} author={userOf(subject.author).login} owners={owners} />
         <section class="side-sec" aria-labelledby="side-assignees">
           <h2 id="side-assignees" class="side-h">Assignees</h2>
           {subject.assignees.length > 0 ? <ul class="side-list">{subject.assignees.map((a) => <li><Who {...whoIs(a)} showKind link={whoIs(a).kind !== "unknown"} /></li>)}</ul> : <p class="muted small">No one assigned</p>}
@@ -284,7 +281,6 @@ const historyHref = commitsPath(name, { ref: branch, path });
           <h2 id="side-board" class="side-h">Board</h2>
           <p class="small"><a href={boardPath(name, project)}>{projectName}</a>{subject.column !== null && <> · {titleOf(subject.column)}</>}</p>
         </section>
-        <SideParticipants people={conv.entries.map((c) => userOf(c.author))} author={userOf(subject.author).login} owners={owners} />
       </aside>
     </div>
   </article>
