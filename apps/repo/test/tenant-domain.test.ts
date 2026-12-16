@@ -5322,9 +5322,9 @@ describe("the feed and reviews, as a reader sees them", () => {
     ).toEqual({ texts: ["Moving the carriers first"], next: null });
     expect(
       await ok(home, "GET", "/statuses/" + String(id), as("person")),
-    ).toEqual({ ...Object(said), dropped: undefined });
+    ).toEqual({ ...Object(said), dropped: undefined, notDropped: undefined });
     // Saying one answers what it dropped too; reading it doesn't.
-    expect(said).toMatchObject({ dropped: [] });
+    expect(said).toMatchObject({ dropped: [], notDropped: [] });
 
     // Anyone else: as if there were no such agent, or no such status. The agent reads its own, not
     // everyone's under its owner.
@@ -5520,6 +5520,7 @@ describe("the feed and reviews, as a reader sees them", () => {
             text,
             issue: { repoId: 9001, repo: "elsewhere/secret", number: 1 },
             assuming: ["A guess."],
+            answers: [],
             at: 5,
             agentId,
             creatorId,
@@ -5665,6 +5666,7 @@ describe("the feed and reviews, as a reader sees them", () => {
           text: "Moving the carriers",
           issue: null,
           assuming: [],
+          answers: [],
           at: now - 10 * 60_000,
           agentId: A.agent,
           creatorId: A.person,
@@ -6248,6 +6250,7 @@ describe("the feed and reviews, as a reader sees them", () => {
             text,
             issue: null,
             assuming: [],
+            answers: [],
             at: now - minutesAgo * 60_000,
             agentId: A.agent,
             creatorId: A.person,
@@ -6578,6 +6581,75 @@ describe("the feed and reviews, as a reader sees them", () => {
         })
       ).status,
     ).toBe(405);
+  });
+
+  it("asks nothing about a belief a status says it answers, and says back one it names that it doesn't drop", async () => {
+    const home = tenantName("person");
+    const issue = { repoId: REPOS.personRepo, repo: "person/r", number: 11 };
+    const say = async (
+      answers: unknown,
+      ...assuming: string[]
+    ): Promise<{ id: number; dropped: unknown; notDropped: unknown }> => {
+      const said: unknown = await ok(home, "POST", "/statuses", as("agent"), {
+        text: "On it",
+        issue,
+        assuming,
+        answers,
+      });
+      return {
+        id: Number(Reflect.get(Object(said), "id")),
+        dropped: Reflect.get(Object(said), "dropped"),
+        notDropped: Reflect.get(Object(said), "notDropped"),
+      };
+    };
+    const first = await say(undefined, "One server.", "Nobody calls it.");
+    // Reworded, and the other answered in these words: nothing to ask. One it still says, and one
+    // of its own that isn't the last's, are said back.
+    const second = await say(
+      [
+        { status: first.id, n: 2 },
+        { status: first.id, n: 1 },
+        { status: first.id, n: 2 },
+      ],
+      "One server, behind the queue.",
+    );
+    expect(second).toMatchObject({ dropped: [], notDropped: [] });
+    const third = await say(
+      [
+        { status: first.id, n: 1 },
+        { status: second.id, n: 1 },
+      ],
+      "One server, behind the queue.",
+    );
+    expect(third).toMatchObject({
+      dropped: [],
+      notDropped: [
+        { status: first.id, n: 1 },
+        { status: second.id, n: 1 },
+      ],
+    });
+    // A mistyped one names no belief of the agent's: refused, and nothing is kept.
+    for (const answers of [
+      [{ status: third.id, n: 2 }],
+      [{ status: third.id + 100, n: 1 }],
+      [{ status: third.id, n: 0 }],
+      [{ status: "x", n: 1 }],
+      Array.from({ length: 11 }, (_, i) => ({ status: first.id, n: i + 1 })),
+    ])
+      expect(
+        (
+          await call(home, "POST", "/statuses", as("agent"), {
+            text: "On it",
+            issue,
+            assuming: [],
+            answers,
+          })
+        ).status,
+      ).toBe(422);
+    // Without answers, the belief dropped is asked about, as before.
+    expect((await say(undefined)).dropped).toEqual([
+      { status: third.id, n: 1, belief: "One server, behind the queue." },
+    ]);
   });
 
   it("marks a guess someone answered, on the words said again too, until the agent has moved on", async () => {

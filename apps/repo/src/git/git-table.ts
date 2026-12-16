@@ -77,7 +77,7 @@ const GIT_OBJECT_ROUTES: readonly Route[] = [
     path: "/git/receive/commit",
     whileStopped: true,
     accepts: [service(["git"], "push")],
-    subrequests: 10,
+    subrequests: 19,
     summary:
       "A push's commit (ReceiveCommit → {report}): when the engine found githost credentials, the owner's login (the directory, 1) and their hashes on githost-credential-leaked (one sendBatch, 1); the rest of the bytes reserved when the pack is bigger than its start reserved (the Tenant, ≤1); then the engine's answer checked, the refs applied with their CAS, the pack recorded and the settle enqueued, in one transaction.",
   },
