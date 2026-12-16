@@ -11,7 +11,7 @@
 // Environment: PORT (default 8787), ACCEPTANCE_TOKEN (admin bearer token), GITHOST_STATE_DIR
 // (default: a fresh temporary directory per run, removed when serve stops), PUBLIC_ORIGIN (the origin
 // the browser uses, when it isn't http://127.0.0.1:$PORT: docs/selfhost/signin.md, "Locally"),
-// GITHOST_TEST_RECEIVERS=1 (auth fetches a test's client documents on loopback by a public name),
+// GITHOST_TEST_RECEIVERS=1 (auth fetches a test's client documents, and repo delivers a test's webhooks, on loopback by a public name),
 // GITHOST_COUNT_SUBREQUESTS=1 (record each invocation's subrequests for tests/system/subrequests.ts),
 // ADMIN_CLAIM and AUTH_* (sign-in's providers), GITHOST_PLANS and GITHOST_STRIPE_* (plans and billing),
 // GITHOST_CLAUDE_API (Claude's API for auth and the engine; by default a stand-in on loopback,
@@ -299,7 +299,8 @@ const projects = systemProjects({ acceptanceToken: token, keys, vars }).map(
             ],
           },
         }
-      : p.dir.endsWith("/apps/auth")
+      : // auth fetches a client's documents, and repo delivers webhooks, to test receivers.
+        p.dir.endsWith("/apps/auth") || p.dir.endsWith("/apps/repo")
         ? { ...p, outbound: testReceivers() }
         : p,
 );
