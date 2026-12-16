@@ -27,7 +27,10 @@ const sleep = (ms: number): Promise<void> =>
   new Promise((r) => setTimeout(r, ms));
 
 type State = {
-  acks: Record<string, { ok: boolean; resumed?: boolean; error?: string; why?: string }>;
+  acks: Record<
+    string,
+    { ok: boolean; resumed?: boolean; error?: string; why?: string }
+  >;
   states: { session: string; state: string; why?: string; saves: number }[];
   saves: number;
   disk: Record<string, number>;
@@ -37,7 +40,8 @@ type State = {
     command?: string;
     model: string;
     tools: string[];
-    messages: number; said: string
+    messages: number;
+    said: string;
   }[];
   sent: { runner: string[]; claude: string[]; disk: string[] };
 };
@@ -64,7 +68,8 @@ async function until(
   }
   console.error(docker(["logs", NAME], false));
   // Its home, to look into: a container that has ended can't be asked.
-  if (process.env.KEEP !== undefined) docker(["cp", `${NAME}:/home/agent`, process.env.KEEP], false);
+  if (process.env.KEEP !== undefined)
+    docker(["cp", `${NAME}:/home/agent`, process.env.KEEP], false);
   console.error(
     docker(
       [
@@ -100,10 +105,39 @@ const job = (
 };
 function boot(saveSecs = 3): void {
   docker([
-    ...["run", "-d", "--name", NAME, "--network", NAME, "--memory", "4g", "--cpus", "0.5"],
-    ...["-e", "GITHOST_URL=http://gateway.internal", "-e", "GITHOST_GATEWAY=http://gateway.internal"],
-    ...["-e", "GITHOSTD_TOKEN=placeholder", "-e", "GITHOSTD_IDLE_SECS=5", "-e", "GITHOSTD_TICK_SECS=2"],
-    ...["-e", `GITHOST_CLAUDE=${CLAUDE}`, "-e", `GITHOSTD_SAVE_SECS=${String(saveSecs)}`, IMAGE],
+    ...[
+      "run",
+      "-d",
+      "--name",
+      NAME,
+      "--network",
+      NAME,
+      "--memory",
+      "4g",
+      "--cpus",
+      "0.5",
+    ],
+    ...[
+      "-e",
+      "GITHOST_URL=http://gateway.internal",
+      "-e",
+      "GITHOST_GATEWAY=http://gateway.internal",
+    ],
+    ...[
+      "-e",
+      "GITHOSTD_TOKEN=placeholder",
+      "-e",
+      "GITHOSTD_IDLE_SECS=5",
+      "-e",
+      "GITHOSTD_TICK_SECS=2",
+    ],
+    ...[
+      "-e",
+      `GITHOST_CLAUDE=${CLAUDE}`,
+      "-e",
+      `GITHOSTD_SAVE_SECS=${String(saveSecs)}`,
+      IMAGE,
+    ],
   ]);
 }
 /** The container ends by itself, with nothing to do; then it's gone. */
@@ -123,7 +157,8 @@ async function ends(): Promise<string> {
     }
     await sleep(500);
   }
-  if (process.env.KEEP !== undefined) docker(["cp", `${NAME}:/home/agent`, process.env.KEEP], false);
+  if (process.env.KEEP !== undefined)
+    docker(["cp", `${NAME}:/home/agent`, process.env.KEEP], false);
   throw new Error(`the container never ended: ${docker(["logs", NAME])}`);
 }
 const said = (s: State, text: RegExp): boolean =>
@@ -186,9 +221,18 @@ try {
   // githost's storage goes away just as the session would fall asleep: it isn't asleep until it's
   // saved, because then its container, and its only copy, may go.
   ask("/test/away", { away: "/disk/" });
-  docker(["exec", NAME, "sh", "-c", "echo last-words > ~/.githostd/agents/a1/last.txt"]);
+  docker([
+    "exec",
+    NAME,
+    "sh",
+    "-c",
+    "echo last-words > ~/.githostd/agents/a1/last.txt",
+  ]);
   await sleep(30_000);
-  assert.ok(!state().states.some((y) => y.state === "asleep"), "not asleep while it can't be saved");
+  assert.ok(
+    !state().states.some((y) => y.state === "asleep"),
+    "not asleep while it can't be saved",
+  );
   assert.equal(docker(["inspect", "-f", "{{.State.Running}}", NAME]), "true");
   ask("/test/away", { away: null });
   s = await until("asleep", (x) => x.states.some((y) => y.state === "asleep"));
@@ -199,9 +243,21 @@ try {
   job("j2", "wake", "s1");
   boot();
   await until("the folder is back", (x) => x.acks.j2 !== undefined);
-  assert.equal(docker(["exec", NAME, "cat", "/home/agent/.githostd/agents/a1/last.txt"]), "last-words");
+  assert.equal(
+    docker(["exec", NAME, "cat", "/home/agent/.githostd/agents/a1/last.txt"]),
+    "last-words",
+  );
   step("githost's storage away as it fell asleep: it waited, and lost nothing");
-  const signIn = docker(["exec", NAME, "sh", "-c", "ls ~/.claude/.credentials.json ~/.githostd/agents/a1/work.txt"], false);
+  const signIn = docker(
+    [
+      "exec",
+      NAME,
+      "sh",
+      "-c",
+      "ls ~/.claude/.credentials.json ~/.githostd/agents/a1/work.txt",
+    ],
+    false,
+  );
   assert.match(signIn, /^\/\S*work\.txt$/m, "the agent's file came back");
   assert.doesNotMatch(
     signIn,
@@ -258,11 +314,20 @@ try {
     undefined,
     "a process of the last container isn't taken for a running one",
   );
-  assert.equal(docker(["exec", NAME, "cat", "/home/agent/.githostd/agents/a1/work.txt"]), "half");
+  assert.equal(
+    docker(["exec", NAME, "cat", "/home/agent/.githostd/agents/a1/work.txt"]),
+    "half",
+  );
   // Its turn was cut off, and Claude Code resumed without a word would wait for ever: it's told.
-  await until("told it was cut off", (x) => x.answers.some((a) => a.said.startsWith("The machine you were working on stopped")));
+  await until("told it was cut off", (x) =>
+    x.answers.some((a) =>
+      a.said.startsWith("The machine you were working on stopped"),
+    ),
+  );
   console.log(await ends());
-  step("killed while working: told so at its wake, and asleep again once it had answered");
+  step(
+    "killed while working: told so at its wake, and asleep again once it had answered",
+  );
   job("j8", "stop", "s3");
   boot();
   await until("stopped after dying", (x) => x.acks.j8?.ok === true);
@@ -293,7 +358,14 @@ try {
   });
   boot(600);
   await until("it has the job", (x) => x.acks.j11?.ok === true);
-  await until("its file is written", () => docker(["exec", NAME, "sh", "-c", "cat ~/.githostd/agents/a1/late.txt"], false) === "late");
+  await until(
+    "its file is written",
+    () =>
+      docker(
+        ["exec", NAME, "sh", "-c", "cat ~/.githostd/agents/a1/late.txt"],
+        false,
+      ) === "late",
+  );
   docker(["exec", "-u", "root", NAME, "sh", "-c", "kill -TERM -1"], false);
   docker(["kill", "-s", "TERM", NAME], false);
   await sleep(5000);
@@ -301,8 +373,13 @@ try {
   job("j12", "wake", "s5", { cut: "its container was stopped" });
   boot();
   await until("woken after Cloudflare's stop", (x) => x.acks.j12?.ok === true);
-  assert.equal(docker(["exec", NAME, "cat", "/home/agent/.githostd/agents/a1/late.txt"]), "late");
-  await until("told how", (x) => x.answers.some((a) => a.said.includes("(its container was stopped)")));
+  assert.equal(
+    docker(["exec", NAME, "cat", "/home/agent/.githostd/agents/a1/late.txt"]),
+    "late",
+  );
+  await until("told how", (x) =>
+    x.answers.some((a) => a.said.includes("(its container was stopped)")),
+  );
   step("stopped with five seconds' notice: what it had just written was saved");
   await ends();
 
@@ -312,12 +389,23 @@ try {
   boot();
   await until("stopped for the last time", (x) => x.acks.j13?.ok === true);
   await ends();
-  job("j14", "resume", "s6", { resumes: "s5", native_id: native, message: "RUN sleep 8 && echo unseen" });
-  const commands = state().answers.filter((a) => a.command !== undefined).length;
+  job("j14", "resume", "s6", {
+    resumes: "s5",
+    native_id: native,
+    message: "RUN sleep 8 && echo unseen",
+  });
+  const commands = state().answers.filter(
+    (a) => a.command !== undefined,
+  ).length;
   boot();
-  await until("its last command runs", (x) => x.answers.filter((a) => a.command !== undefined).length > commands);
+  await until(
+    "its last command runs",
+    (x) => x.answers.filter((a) => a.command !== undefined).length > commands,
+  );
   ask("/test/away", { away: "/claude/", status: 400 });
-  s = await until("asleep, and why", (x) => x.states.some((y) => y.session === "s6" && y.state === "asleep"));
+  s = await until("asleep, and why", (x) =>
+    x.states.some((y) => y.session === "s6" && y.state === "asleep"),
+  );
   assert.match(
     s.states.find((y) => y.session === "s6" && y.state === "asleep")?.why ?? "",
     /^its last turn failed: API Error: 400/,

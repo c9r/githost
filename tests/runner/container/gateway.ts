@@ -22,7 +22,12 @@ type Job = { id: string; kind: string; session: string } & Record<
 
 const jobs: Job[] = [];
 const acks: Record<string, unknown> = {};
-const states: { session: string; state: string; why?: string; saves: number }[] = [];
+const states: {
+  session: string;
+  state: string;
+  why?: string;
+  saves: number;
+}[] = [];
 const reports: unknown[] = [];
 const disk = new Map<string, Buffer>();
 /** Paths that answer 503, as while githost is away: "/disk/", "/" for all of it. */
@@ -63,7 +68,9 @@ createServer((req, res) => {
         saves,
         waiting: jobs.length,
         reports: reports.at(-1) ?? null,
-        warnings: reports.flatMap((r) => (r as { warnings?: string[] }).warnings ?? []),
+        warnings: reports.flatMap(
+          (r) => (r as { warnings?: string[] }).warnings ?? [],
+        ),
         disk: Object.fromEntries([...disk].map(([k, v]) => [k, v.length])),
         transcripts: Object.fromEntries(
           [...transcripts].map(([k, v]) => [k, v.length]),
@@ -78,14 +85,20 @@ createServer((req, res) => {
         },
       });
     if (path === "/test/away") {
-      const asked = JSON.parse((await body(req)).toString()) as { away: string | null; status?: number };
+      const asked = JSON.parse((await body(req)).toString()) as {
+        away: string | null;
+        status?: number;
+      };
       away = asked.away;
       awayStatus = asked.status ?? 503;
       return json({});
     }
     if (away !== null && !path.startsWith("/test/") && path.startsWith(away)) {
       refused.push(`${new Date().toISOString().slice(11, 19)} ${path}`);
-      return json({ type: "error", error: { type: "api_error", message: "away" } }, awayStatus);
+      return json(
+        { type: "error", error: { type: "api_error", message: "away" } },
+        awayStatus,
+      );
     }
     if (path === "/test/job") {
       jobs.push(JSON.parse((await body(req)).toString()) as Job);
@@ -178,8 +191,16 @@ createServer((req, res) => {
         expires_at: Math.floor(Date.now() / 1000) + 3600,
       });
     if (what === "state") {
-      const { state, why } = JSON.parse((await body(req)).toString()) as { state: string; why?: string };
-      states.push({ session, state, ...(why === undefined ? {} : { why }), saves });
+      const { state, why } = JSON.parse((await body(req)).toString()) as {
+        state: string;
+        why?: string;
+      };
+      states.push({
+        session,
+        state,
+        ...(why === undefined ? {} : { why }),
+        saves,
+      });
       return json({});
     }
     if (what === "transcript") {

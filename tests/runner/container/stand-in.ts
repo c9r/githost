@@ -42,9 +42,12 @@ function answer(body: Body): Answer {
   const said = textOf(last);
   // Claude Code asks what state the session is in after each turn, and wants JSON.
   if (JSON.stringify(body.system ?? "").includes("which of four states"))
-    return { text: '{"state":"done","detail":"answered","tempo":"idle","output":{}}' };
+    return {
+      text: '{"state":"done","detail":"answered","tempo":"idle","output":{}}',
+    };
   const run = /^(?: *> )?RUN (.+)$/m.exec(said)?.[1];
-  if (run !== undefined && body.tools?.some((t) => t.name === "Bash")) return { command: run };
+  if (run !== undefined && body.tools?.some((t) => t.name === "Bash") === true)
+    return { command: run };
   if (/^(?: *> )?RECALL$/m.test(said)) {
     const notes = body.messages
       .filter((m) => m.role === "user")
@@ -60,9 +63,16 @@ function answer(body: Body): Answer {
 /** The output tokens to report: what the person's latest message says to spend. */
 function spend(body: Body): number {
   const asked = body.messages
-    .filter((m) => m.role === "user" && !blocks(m).some((b) => b.type === "tool_result"))
+    .filter(
+      (m) =>
+        m.role === "user" && !blocks(m).some((b) => b.type === "tool_result"),
+    )
     .at(-1);
-  return Number(/^(?: *> )?SPEND (\d+)$/m.exec(asked === undefined ? "" : textOf(asked))?.[1] ?? 5);
+  return Number(
+    /^(?: *> )?SPEND (\d+)$/m.exec(
+      asked === undefined ? "" : textOf(asked),
+    )?.[1] ?? 5,
+  );
 }
 
 const answers: (Answer & {
