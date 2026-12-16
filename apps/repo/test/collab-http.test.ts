@@ -1474,7 +1474,7 @@ describe("requested reviewers' bound", () => {
             n,
             "team",
             5000 + t,
-            OWNER,
+            actOf(OWNER),
             1,
           );
       },

@@ -334,7 +334,10 @@ function setAssignees(
     );
   }
   for (const a of add) {
-    IssuesSql.insertAssignee(sql, row.number, a);
+    IssuesSql.insertAssignee(sql, row.number, a, {
+      accountId: acting?.actor.accountId ?? null,
+      standing: standingOf(acting),
+    });
     happened(
       access,
       acting,

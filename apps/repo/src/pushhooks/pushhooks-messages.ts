@@ -10,6 +10,7 @@ import type {
   RegisteredHook,
   Registration,
   Run,
+  StartPick,
 } from "@githost/hooks/types";
 import { BUILTIN, type RegistrationWrite, type Verdict } from "./pushhooks.ts";
 
@@ -59,6 +60,16 @@ function event(v: unknown, at: string): HookEvent {
     : contract(at + " must be an event a hook can have");
 }
 
+function start(v: unknown, at: string): string | StartPick {
+  if (typeof v === "string") return v;
+  if (!isRecord(v)) return contract(at + " must be a login or a pick");
+  if ("assignee" in v)
+    return { assignee: strings(v.assignee, at + ".assignee") };
+  if ("reviewer" in v)
+    return { reviewer: strings(v.reviewer, at + ".reviewer") };
+  return contract(at + " must be {assignee} or {reviewer}");
+}
+
 function hook(v: unknown, at: string): RegisteredHook {
   if (!isRecord(v)) return contract(at + " must be an object");
   return {
@@ -72,7 +83,7 @@ function hook(v: unknown, at: string): RegisteredHook {
     catches: bool(v.catches, at + ".catches"),
     from: v.from === "anyone" ? "anyone" : null,
     // Lost here, a hook landed by a push starts no agent: its run says its matcher names none.
-    ...(v.start === undefined ? {} : { start: str(v.start, at + ".start") }),
+    ...(v.start === undefined ? {} : { start: start(v.start, at + ".start") }),
   };
 }
 

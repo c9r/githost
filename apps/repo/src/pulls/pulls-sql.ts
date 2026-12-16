@@ -25,6 +25,7 @@ import migration0012 from "../../migrations/pulls/0012-merged-into.sql";
 import * as IssuesReach from "../issues/issues-reach.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
+import type * as Events from "../events/events.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Reach from "../tenant/reach/reach.ts";
 import * as Pulls from "./pulls.ts";
@@ -1003,6 +1004,28 @@ function selectReviewers(sql: SqlStorage, number: number): Reviewers {
   return { accounts, teams };
 }
 
+/** Pull `number`'s requested reviewers that are accounts, with who asked each; null where githost didn't keep it. */
+function selectRequested(
+  sql: SqlStorage,
+  number: number,
+): {
+  readonly accountId: Repo.AccountId;
+  readonly by: Repo.AccountId | null;
+  readonly standing: Events.Standing | null;
+}[] {
+  return sql
+    .exec<{
+      accountId: number;
+      by: number | null;
+      standing: Events.Standing | null;
+    }>(
+      "SELECT reviewer_id AS accountId, requested_by AS by, standing FROM pull_reviewers WHERE number = ? AND kind = 'account' ORDER BY reviewer_id LIMIT ?",
+      number,
+      Pulls.MAX_REQUESTED,
+    )
+    .toArray();
+}
+
 /** How many reviewers and teams pull `number` has requested: a range of the primary key. */
 function countReviewers(sql: SqlStorage, number: number): number {
   return sql
@@ -1013,22 +1036,30 @@ function countReviewers(sql: SqlStorage, number: number): number {
     .one().n;
 }
 
+/**
+ * Request a review, keeping who asked and what they were here as then (acting.ts standingOf): a mod's
+ * start: {reviewer} starts only an agent a writer asked.
+ */
 function insertReviewer(
   sql: SqlStorage,
   number: number,
   kind: "account" | "team",
   reviewerId: number,
-  by: Repo.AccountId | null,
+  by: {
+    readonly accountId: Repo.AccountId | null;
+    readonly standing: Events.Standing;
+  },
   at: Repo.Millis,
 ): boolean {
   return (
     sql
       .exec(
-        "INSERT OR IGNORE INTO pull_reviewers (number, kind, reviewer_id, requested_by, at) VALUES (?, ?, ?, ?, ?) RETURNING number",
+        "INSERT OR IGNORE INTO pull_reviewers (number, kind, reviewer_id, requested_by, standing, at) VALUES (?, ?, ?, ?, ?, ?) RETURNING number",
         number,
         kind,
         reviewerId,
-        by,
+        by.accountId,
+        by.standing,
         at,
       )
       .toArray().length > 0
@@ -2446,6 +2477,7 @@ export {
   selectReviewers,
   countReviewers,
   insertReviewer,
+  selectRequested,
   deleteReviewer,
   insertReview,
   selectReviewRow,
