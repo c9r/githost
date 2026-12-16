@@ -414,6 +414,89 @@ export interface AgentProfile {
     readonly names: readonly string[];
     readonly total: number;
   } | null;
+  /**
+   * The overview's stream, newest first: what it said, the notes steering it with whether it heard
+   * them, and its sessions' moments. Null off the overview, or where its home doesn't show the
+   * viewer its whole timeline (only those it answers to read it).
+   */
+  readonly stream: AgentStream | null;
+}
+
+/** How many of its stream's newest entries the overview reads, and how many it shows. */
+export const STREAM_READ = 24;
+export const STREAM_SHOWN = 8;
+
+/** One entry of an agent's stream (program#379), as its overview shows it. */
+export type StreamEntry =
+  | {
+      /** A note to it from someone it answers to (`send`), and when it heard it. */
+      readonly kind: "note";
+      readonly id: string;
+      readonly at: number;
+      readonly from: string;
+      readonly text: string;
+      readonly heard: {
+        readonly at: number;
+        readonly session: string | null;
+      } | null;
+    }
+  | {
+      /** What it wrote to a person. */
+      readonly kind: "said";
+      readonly id: string;
+      readonly at: number;
+      readonly to: string;
+      readonly text: string;
+    }
+  | {
+      readonly kind: "status";
+      readonly id: string;
+      readonly at: number;
+      readonly text: string;
+      /** One belief each, as it put them. */
+      readonly assuming: readonly string[];
+      /** The issue it's on, by its repository's name now; null for none, or one the viewer doesn't read. */
+      readonly issue:
+        | { readonly repo: string; readonly number: number }
+        | { readonly repo: string; readonly path: string }
+        | null;
+    }
+  | {
+      readonly kind: "session";
+      readonly id: string;
+      readonly at: number;
+      readonly session: string;
+      readonly moment: Tenant.Timeline.SessionEvent["moment"];
+      readonly why: Tenant.Timeline.SessionEvent["why"];
+      readonly until: number | null;
+      readonly detail: string | null;
+    };
+
+export interface AgentStream {
+  readonly entries: readonly StreamEntry[];
+  /** How many notes steering it it hasn't heard yet. */
+  readonly unheard: number;
+}
+
+/**
+ * The stream's entries the overview shows: notes steering it, what it said to a person, its
+ * statuses and its sessions' moments. Its messages to and from other agents are its own work, read
+ * on their pages, and a removed status says nothing.
+ */
+function streamShown(
+  events: readonly Tenant.Timeline.Event[],
+): Tenant.Timeline.Event[] {
+  return events
+    .filter((e) =>
+      e.kind === "message"
+        ? e.direction === "received"
+          ? e.steering
+          : e.toKind === "user"
+        : e.kind === "status"
+          ? e.status.removed === null
+          : e.kind === "session",
+    )
+    .slice(0, STREAM_SHOWN);
 }
 
 /**
@@ -576,8 +659,8 @@ async function readableOf(
  * with them its activity: on the newest page its home's and the merged reads' (whose tail the page
  * follows), 2, and, revoking, the agents it made 1; on an older page its home's 1, again from the
  * newest for a cursor it refuses 1, or the merged reads instead where the home refuses the viewer
- * 2. Then the names and the repositories 2, and, stopped and not revoking, the agents it started 1,
- * then which repositories the viewer reads 1: 15 at most.
+ * 2; on the overview its stream 1. Then the names and the repositories 2, and, stopped and not
+ * revoking, the agents it started 1, then which repositories the viewer reads 1: 16 at most.
  */
 export async function agentProfile(
   s: Services,
@@ -645,6 +728,7 @@ export async function agentProfile(
     feedRead,
     made,
     left,
+    streamRead,
     spentOn,
   ] = await Promise.all([
     onAccount(s, "auth account", (a) => AccountClient.getAccount(a, ref)),
@@ -718,6 +802,22 @@ export async function agentProfile(
           }),
         )
       : Promise.resolve(null),
+    // Its stream, for the overview's note box: its home shows it whole to those it answers to.
+    tab === "overview"
+      ? unlessRefused(
+          s.withSeal(async (on) => {
+            s.budget.spend("tenant agent stream");
+            return Tenant.agentTimeline(await tenantAccess(s, on), home, {
+              accountId: agent.id,
+              with: null,
+              kinds: ["message", "status", "session"],
+              steering: false,
+              before: null,
+              limit: STREAM_READ,
+            });
+          }),
+        )
+      : Promise.resolve(null),
     // What it bought: its spend by goal, the Sessions tab's.
     tab === "sessions"
       ? unlessRefused(
@@ -741,8 +841,13 @@ export async function agentProfile(
   const narrowed = tree.narrowed ?? [];
   const sessions = list?.sessions ?? [];
   const ledger = tab === "sessions" ? (budget?.ledger ?? []) : [];
+  const streamEvents =
+    streamRead === null ? [] : streamShown(streamRead.events);
   const ids = [
     ...eventIds(kept),
+    ...streamEvents.flatMap((e) =>
+      e.kind === "message" ? [e.fromId, e.toId] : [],
+    ),
     ...chain,
     ...(tree.creatorId === null ? [] : [tree.creatorId]),
     ...(creatorLeft === null ? [] : [creatorLeft.orgId]),
@@ -764,6 +869,11 @@ export async function agentProfile(
       ...(repos?.repos ?? []).map((r) => r.repoId),
       ...(left?.pulls ?? []).map((p) => p.repoId),
       ...(left?.runs ?? []).map((r) => r.repoId),
+      ...streamEvents.flatMap((e) =>
+        e.kind === "status" && e.status.issue !== null
+          ? [e.status.issue.repoId]
+          : [],
+      ),
     ]),
     // A stopped agent's page says which of the agents it started still work.
     halted !== null && tab === "overview" && made === null
@@ -819,6 +929,11 @@ export async function agentProfile(
     ...leftPulls.map((p) => p.repo),
     ...leftRuns.map((r) => r.repo),
     ...keptRefs.map((k) => k.repo),
+    ...streamEvents.flatMap((e) => {
+      if (e.kind !== "status" || e.status.issue === null) return [];
+      const name = repo(e.status.issue.repoId);
+      return name === undefined ? [] : [name];
+    }),
   ]);
   const reads = (n: string) => readable.has(n.toLowerCase());
   const shownRepos = repoRows.filter((r) => reads(r.name));
@@ -943,6 +1058,65 @@ export async function agentProfile(
               .slice(0, MADE_NAMED)
               .map((m) => m.key.name),
             total: made.total,
+          },
+    stream:
+      streamRead === null
+        ? null
+        : {
+            entries: streamEvents.map((e): StreamEntry => {
+              switch (e.kind) {
+                case "message":
+                  return e.direction === "received"
+                    ? {
+                        kind: "note",
+                        id: e.id,
+                        at: e.at,
+                        from: loginOf(e.fromId),
+                        text: e.text,
+                        heard: e.heard,
+                      }
+                    : {
+                        kind: "said",
+                        id: e.id,
+                        at: e.at,
+                        to: loginOf(e.toId),
+                        text: e.text,
+                      };
+                case "status": {
+                  const on = e.status.issue;
+                  const repoName = on === null ? undefined : repo(on.repoId);
+                  return {
+                    kind: "status",
+                    id: e.id,
+                    at: e.at,
+                    text: e.status.text,
+                    assuming: e.status.assuming,
+                    issue:
+                      on === null || repoName === undefined || !reads(repoName)
+                        ? null
+                        : "number" in on
+                          ? { repo: repoName, number: on.number }
+                          : { repo: repoName, path: on.path },
+                  };
+                }
+                case "session":
+                  return {
+                    kind: "session",
+                    id: e.id,
+                    at: e.at,
+                    session: e.session,
+                    moment: e.moment,
+                    why: e.why,
+                    until: e.until,
+                    detail: e.detail,
+                  };
+                default:
+                  throw new Error(
+                    "the stream shows messages, statuses and sessions",
+                  );
+              }
+            }),
+            unheard: streamRead.unheard ?? 0,
           },
   };
 }

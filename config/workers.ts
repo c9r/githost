@@ -78,6 +78,7 @@ const REPO_DOMAINS = [
   "TenantDomain",
   "InboxDomain",
   "RunnerQueueDomain",
+  "ProjectDomain",
 ] as const;
 
 const edge = (

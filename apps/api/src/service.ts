@@ -50,6 +50,7 @@ import * as UserAgents from "./rest/user-agents-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
 import * as OrgPeopleOps from "./rest/org-people-ops.ts";
 import * as OrgV3Ops from "./rest/org-v3-ops.ts";
+import * as ProjectsOps from "./rest/projects-ops.ts";
 import * as RepoTeamGrantOps from "./rest/repo-team-grant-ops.ts";
 import * as CollaboratorOps from "./rest/collaborator-ops.ts";
 import * as ReposOps from "./rest/repos-ops.ts";
@@ -383,6 +384,11 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     routing.request.method === "GET" ? answer() : Promise.resolve(notAllowed());
   const [a, b, c] = s;
   if (s.length === 0) return await get(() => RestOps.getRoot(call));
+  // GitHub's Projects: /orgs|users/:owner/projectsV2/… and /user/:user_id/projectsV2/:n/drafts.
+  if (b !== undefined && c === "projectsV2") {
+    const answer = await ProjectsOps.routeProjects(call, s);
+    if (answer !== undefined) return answer;
+  }
   const post = (answer: () => Promise<Response>): Promise<Response> =>
     routing.request.method === "POST"
       ? answer()

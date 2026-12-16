@@ -3,6 +3,10 @@
 import { principal, service, type Route } from "@githost/lib/route-table";
 
 const MANAGE = service(["repo"], "keys");
+/** Repo's export, for the administrator taking it (export-ops.ts): the only reads that carry boxes out. */
+const EXPORT = service(["repo"], "keys-export");
+/** Repo's restore, for the administrator restoring (restore-ops.ts): the only writes of `sealed_as`. */
+const RESTORE = service(["repo"], "keys-restore");
 
 const KEYS_ROUTES: readonly Route[] = [
   {
@@ -187,6 +191,60 @@ const KEYS_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "The job is over or stopped: its next use fails. 204, also when there was no such job.",
+  },
+  {
+    aspect: "keys",
+    method: "GET",
+    path: "/export/keys",
+    accepts: [EXPORT],
+    subrequests: 0,
+    summary:
+      "A repository's export (program#364): every key by number, its box still sealed, with its giving to workflows: Keys.ExportedKeys, accounts by id.",
+  },
+  {
+    aspect: "keys",
+    method: "GET",
+    path: "/export/users",
+    accepts: [EXPORT],
+    subrequests: 0,
+    summary:
+      "A page of the givings to agents, of Keys.EXPORT_PAGE (?after= the last page's next): Keys.ExportedPage of Keys.ExportedUser, accounts by id.",
+  },
+  {
+    aspect: "keys",
+    method: "GET",
+    path: "/export/used",
+    accepts: [EXPORT],
+    subrequests: 0,
+    summary:
+      "A page of the record of use, of Keys.EXPORT_PAGE (?after= the last page's next): Keys.ExportedPage of Keys.ExportedUse.",
+  },
+  {
+    aspect: "keys",
+    method: "POST",
+    path: "/restore/keys",
+    accepts: [RESTORE],
+    subrequests: 0,
+    summary:
+      "Keys.RestoreKeysBody: an export's keys, each sealed_as `r<source>.<number>`, audited as restored by the administrator. Keys.RestoredAnswer; 409 keys-here when this repository has keys saved of its own.",
+  },
+  {
+    aspect: "keys",
+    method: "POST",
+    path: "/restore/users",
+    accepts: [RESTORE],
+    subrequests: 0,
+    summary:
+      "Keys.RestoreUsersBody: givings of keys restored here; any other's skipped. Keys.RestoredAnswer.",
+  },
+  {
+    aspect: "keys",
+    method: "POST",
+    path: "/restore/used",
+    accepts: [RESTORE],
+    subrequests: 0,
+    summary:
+      "Keys.RestoreUsedBody: the record of use of keys restored here; any other's skipped. Keys.RestoredAnswer.",
   },
 ];
 
