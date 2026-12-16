@@ -3023,7 +3023,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:2041",
+    system: "apps/auth/src/session/session-ops.ts:2089",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -5130,7 +5130,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-pushhooks.ts:69",
     check: "GET /repos/:o/:r/push-hooks needs contents:read.",
-    system: "apps/repo/src/pushhooks/pushhooks-http.ts:73",
+    system: "apps/repo/src/pushhooks/pushhooks-http.ts:82",
     anchor: "const writes = await readerMayWrite(access);",
     status: "same",
     how: "readerMayWrite asks contents:read, then whether the reader also writes, who alone sees a draft release's runs.",
