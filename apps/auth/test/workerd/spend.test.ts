@@ -865,6 +865,10 @@ describe("a team spending one budget", () => {
     expect(
       await asked(await serviceSeal("auth", "budget", { for: MID }), LEAF),
     ).toBe(403);
+    // auth's word for that agent, for something else: refused.
+    expect(
+      await asked(await serviceSeal("auth", "session", { for: LEAF }), LEAF),
+    ).toBe(403);
     expect(
       await asked(await serviceSeal("auth", "budget", { for: LEAF }), LEAF),
     ).toBe(200);
