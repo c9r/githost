@@ -891,7 +891,7 @@ describe("POST /commits", () => {
       });
       expect(out.puts).toBe(puts);
       expect(out.judged).toEqual(
-        hooks ? ["push-hooks", "/push", "push-hooks", "/push"] : [],
+        hooks ? ["push-hooks", "/pre-receive", "push-hooks", "/pre-receive"] : [],
       );
       expect(out.all).toBeLessThanOrEqual(CommitsOps.COMMIT_CALLS);
       // Nothing is kept of it: the payer's reservation is settled at 0.
