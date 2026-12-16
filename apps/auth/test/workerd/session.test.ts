@@ -792,6 +792,7 @@ describe("an agent revoked or retired while its session runs", () => {
 
   it("retired, ends when its runner hasn't stopped it in an hour, and its home hears", async () => {
     const { id, held } = await running();
+    let tries = 0;
     await call(AGENT, await seal("person"), "POST", "/retire", {});
     await runDurableObjectAlarm(stubOf("agent"));
     expect(await newest()).toMatchObject({ id, state: "stopping" });
@@ -810,8 +811,26 @@ describe("an agent revoked or retired while its session runs", () => {
           id,
         )
         .toArray();
-      await SessionOps.tellStop(c, { session: id });
+      await SessionOps.tellStop(
+        {
+          ...c,
+          env: {
+            ...c.env,
+            RunnerQueueDomain: answering(
+              c.env.RunnerQueueDomain,
+              503,
+              "down",
+              () => {
+                tries++;
+              },
+            ),
+          },
+        },
+        { session: id },
+      );
     });
+    // Its runner is told a last time, and reached or not, the session is over.
+    expect(tries).toBe(1);
     expect(await newest()).toMatchObject({
       id,
       state: "ended",
@@ -892,6 +911,53 @@ describe("an agent revoked or retired while its session runs", () => {
       await SessionOps.tellStop(c, { session: id, attempt: 3 });
       expect(queued()).toEqual([]);
     });
+  });
+});
+
+describe("a renewal that fails while its agent is stopped or ended", () => {
+  it("has the session it was renewing stopped, not put back to work", async () => {
+    for (const way of ["stopped", "revoked", "retired"] as const) {
+      await world();
+      const id = await started();
+      await move(moveOf(id, 1, "running"));
+      await inAccount(AGENT, async (c) => {
+        const by = { id: ACCOUNTS.person, login: "mona" };
+        const now = Date.now();
+        const meanwhile = (): void => {
+          if (way === "revoked")
+            AccountSql.update(c.sql, { accountId: AGENT, revokedAt: now });
+          if (way === "retired")
+            AccountSql.update(c.sql, { accountId: AGENT, retiredAt: now });
+          SessionOps.stopEnded(c, by, now);
+          if (way === "stopped")
+            StopOps.putStop(c, { ...by, rank: "person" }, now);
+          if (way === "retired") StopOps.putRetired(c, by, now);
+        };
+        const queue = c.env.RunnerQueueDomain;
+        const access: Account.ContextAccess = {
+          context: {
+            ...c,
+            env: {
+              ...c.env,
+              RunnerQueueDomain: answering(queue, 503, "down", meanwhile),
+            },
+          },
+          caller: { kind: "claims", opened: await open(await seal("person")) },
+          rid: "test",
+        };
+        await expect(
+          SessionOps.startSession(access, startBody({ fresh: true }), now),
+        ).rejects.toThrow();
+        expect(SessionSql.selectOpen(c.sql, AGENT), way).toMatchObject({
+          id,
+          state: "stopping",
+        });
+        await SessionOps.tellStop(c, { session: id, by: "mona" });
+      });
+      expect((await jobs()).at(-1), way).toMatchObject({
+        spec: { kind: "stop", session: id, by: "mona" },
+      });
+    }
   });
 });
 
@@ -1400,6 +1466,7 @@ function answering(
   namespace: DurableObjectNamespace,
   status: number,
   type = "status-" + String(status),
+  meanwhile: () => void = () => {},
 ): DurableObjectNamespace {
   return new Proxy(namespace, {
     get(target, prop): unknown {
@@ -1414,10 +1481,12 @@ function answering(
               const value: unknown = Reflect.get(stub, key);
               return value;
             }
-            return () =>
-              Promise.resolve(
+            return () => {
+              meanwhile();
+              return Promise.resolve(
                 Response.json({ type, message: "No" }, { status }),
               );
+            };
           },
         });
     },
