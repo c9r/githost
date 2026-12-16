@@ -9,6 +9,7 @@
 // Who may read a private repository is the Inbox's settle to decide, as for every reason. The org
 // expands them only for a writer who is its member (main's readersOf): anyone else, an outside
 // collaborator or a commenter on a public repository, notifies no team.
+import * as IssuesXref from "../issues/issues-xref.ts";
 import type * as Repo from "../repo/repo.ts";
 
 /** The accounts in the owner org's teams `slugs` names, once each, ascending. */
@@ -36,9 +37,9 @@ async function expandTeamMentions(
 
 /**
  * The teams among `slugs` that `before`, an edited text as it was, didn't already mention: an edit
- * tells a team once, not every time its text is touched. The repository's owner isn't named here,
- * so `@anyone/<slug>` there counts as the team: at worst one that moved to another owner's name is
- * not told.
+ * tells a team once, not every time its text is touched. A name in code isn't a mention, as the
+ * fronts read it. The repository's owner isn't named here, so `@anyone/<slug>` in the old text
+ * counts as the team: where it meant another owner's, the team the edit adds isn't told.
  */
 function newlyMentioned(
   slugs: readonly string[],
@@ -46,7 +47,7 @@ function newlyMentioned(
 ): readonly string[] {
   if (slugs.length === 0) return slugs;
   const named = new Set(
-    [...before.matchAll(/@[\w-]+\/([\w.-]+)/g)].map((m) =>
+    [...IssuesXref.prose(before).matchAll(/@[\w-]+\/([\w.-]+)/g)].map((m) =>
       (m[1] ?? "").toLowerCase().replace(/[._-]+$/, ""),
     ),
   );

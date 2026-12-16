@@ -15,6 +15,7 @@ import type * as Pulls from "@githost/repo/pulls";
 import type { IssueUpdate, IssueWrites, ReactTarget } from "../collab-forms";
 import type { Services } from "../services/request";
 import { accountIds, onRepo } from "./collab";
+import { namedIn } from "../mentions";
 import { reachByIds } from "../reach";
 
 /** Repo's cap on one issue's assignees (GitHub's). */
@@ -48,16 +49,13 @@ export async function mentionsOf(
   readonly mentions: readonly number[];
   readonly mentionedTeams: readonly string[];
 }> {
-  const found = texts.map((t) => candidates(t ?? "", full));
-  const logins = [...new Set(found.flatMap((c) => c.logins))].slice(
-    0,
-    MAX_LOOKUP,
-  );
+  const named = namedIn(full, texts);
+  const logins = named.logins.slice(0, MAX_LOOKUP);
   const ids =
     logins.length === 0 ? [] : [...(await accountIds(s, logins)).values()];
   return {
     mentions: [...new Set(ids)],
-    mentionedTeams: [...new Set(found.flatMap((c) => c.teams))],
+    mentionedTeams: named.teams,
   };
 }
 
