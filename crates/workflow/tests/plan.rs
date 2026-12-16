@@ -129,6 +129,24 @@ fn goes_in_needs_order_and_carries_outputs() {
 }
 
 #[test]
+fn names_each_job_and_says_what_it_may_do() {
+    let r = Run::new(
+        "  build:\n    runs-on: ubuntu-latest\n    strategy: {matrix: {os: [linux, mac], v: [1]}}\n    steps: [{run: x}]\n  named: {name: \"Test ${{ matrix.n }}\", runs-on: ubuntu-latest, strategy: {matrix: {n: [1, 2]}}, steps: [{run: x}]}\n  fixed: {name: Lint, runs-on: ubuntu-latest, strategy: {matrix: {n: [1, 2]}}, permissions: {}, steps: [{run: x}]}\n",
+    );
+    let all = |k: &str| r.jobs.iter().map(|j| j[k].as_str().unwrap()).collect::<Vec<_>>();
+    assert_eq!(all("key"), ["build (linux, 1)", "build (mac, 1)", "named (1)", "named (2)", "fixed (1)", "fixed (2)"]);
+    assert_eq!(all("name"), ["build (linux, 1)", "build (mac, 1)", "Test 1", "Test 2", "Lint (1)", "Lint (2)"]);
+    assert_eq!((&r.jobs[1]["strategy"]["job-index"], &r.jobs[1]["strategy"]["job-total"]), (&json!(1), &json!(2)));
+    assert_eq!(r.jobs[4]["permissions"], json!({"metadata": "read"}));
+}
+
+#[test]
+fn says_the_group_a_job_waits_in() {
+    let mut r = Run::new("  a: {runs-on: ubuntu-latest, concurrency: {group: \"deploy-${{ github.ref_name }}\", cancel-in-progress: true}, steps: [{run: x}]}\n");
+    assert_eq!(json!(r.step().ready[0].concurrency), json!({"group": "deploy-main", "cancelInProgress": true}));
+}
+
+#[test]
 fn a_failure_stops_its_matrix_and_what_needs_it() {
     let matrix = "  m:\n    runs-on: ubuntu-latest\n    strategy: {max-parallel: 2, matrix: {n: [1, 2, 3]}}\n    steps: [{run: x}]\n  after: {needs: m, runs-on: ubuntu-latest, steps: [{run: x}]}\n  onfail: {needs: m, if: failure(), runs-on: ubuntu-latest, steps: [{run: x}]}\n";
     let mut r = Run::new(matrix);
