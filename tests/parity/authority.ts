@@ -15,7 +15,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/tokens.ts:141",
       check:
         "Making, rotating or revoking a token, creating an agent or an account, refuses a fine-grained token (main: 403 'fine-grained tokens can't manage tokens').",
-      system: "apps/auth/src/account/account-ops.ts:292",
+      system: "apps/auth/src/account/account-ops.ts:268",
       anchor:
         "function requireFullCredential(access: Account.ContextAccess): void {",
       status: "same",
@@ -42,7 +42,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4136",
       check:
         "A person in an org agent's chain counts only while still a member of the org, checked at the call, at every depth, whatever credential acts as them.",
-      system: "apps/auth/src/account/account-ops.ts:219",
+      system: "apps/auth/src/account/account-ops.ts:195",
       anchor: "async function isChainMember(",
       status: "same",
       how: "",
@@ -573,7 +573,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/authorize.ts:343",
       check:
         "Site-administrator authority goes only with a full credential: an administrator's fine-grained token is not site admin (every admin route, can()).",
-      system: "apps/auth/src/account/account-ops.ts:245",
+      system: "apps/auth/src/account/account-ops.ts:221",
       anchor: "if (principal.token !== null) return false;",
       status: "same",
       how: "",
@@ -731,7 +731,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:715",
       check:
         'Account-level writes on /api/v3 "user" routes, including PATCH /user (profile name/bio, api/agents.ts:828) and PATCH /orgs/:org, refuse fine-grained tokens.',
-      system: "apps/auth/src/account/account-ops.ts:598",
+      system: "apps/auth/src/account/account-ops.ts:574",
       anchor: "requireFullCredential(access);",
       status: "same",
       how: "",
@@ -936,7 +936,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/tokens.ts:157",
       check:
         "Managing another account's tokens: its Bot owner, an agent ancestor in its chain, a chain person still a member of the owning org, an org owner, or a site admin; anyone else 404.",
-      system: "apps/auth/src/account/account-ops.ts:347",
+      system: "apps/auth/src/account/account-ops.ts:323",
       anchor: "async function requireSelfOwnerOrAdmin(",
       status: "different",
       how: "Self, person owner, org owner (Tenant asked) or site admin (full credential); chain ancestors are not admitted, so it is narrower, never wider.",
@@ -1922,7 +1922,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:148",
       check:
         "Fine-grained tokens are refused (fullCredential) on PATCH /api/v3/user (name, bio).",
-      system: "apps/auth/src/account/account-ops.ts:598",
+      system: "apps/auth/src/account/account-ops.ts:574",
       anchor: "requireFullCredential(access);",
       status: "same",
       how: "",
@@ -7624,7 +7624,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:828",
       check:
         "PATCH /api/v3/user (profile) refuses a fine-grained token (router fineGrainedWrite).",
-      system: "apps/auth/src/account/account-ops.ts:598",
+      system: "apps/auth/src/account/account-ops.ts:574",
       anchor: "requireFullCredential(access);",
       status: "same",
       how: "",
@@ -7636,7 +7636,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:632",
       check:
         "PATCH /api/v3/orgs/:org refuses a fine-grained token (router fineGrainedWrite).",
-      system: "apps/auth/src/account/account-ops.ts:598",
+      system: "apps/auth/src/account/account-ops.ts:574",
       anchor: "requireFullCredential(access);",
       status: "same",
       how: "",

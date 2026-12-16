@@ -1,6 +1,8 @@
 // The stop aspect's ops: who may stop an agent and who may undo it, and the stop as others are told
 // it. Stopping and starting themselves are the session aspect's (session-ops.ts), which holds the
 // session and its runner.
+import type * as Audit from "@githost/lib/audit";
+import * as AuditSql from "@githost/lib/audit-sql";
 import { HttpError } from "@githost/lib/http-error";
 import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
@@ -135,8 +137,61 @@ function putStop(
 ): boolean {
   const held = markOf(context);
   if (held !== undefined && compare(context, who, held.by) <= 0) return false;
-  StopSql.putMark(context.sql, context.entity.accountId, { at: now, by: who });
+  const mark = { at: now, by: who };
+  StopSql.putMark(context.sql, context.entity.accountId, mark);
+  auditStop(context, held ?? null, mark);
   return true;
+}
+
+/**
+ * Lift the stop that stands, from a start (`sessionId`, the session it starts) or a lift (''). True
+ * when one stood. Call it under an act (AuditActs), in the transaction that raises the grant version.
+ */
+function lift(context: Account.Context, sessionId: string): boolean {
+  const held = markOf(context);
+  const lifted = StopSql.liftMark(
+    context.sql,
+    context.entity.accountId,
+    sessionId,
+  );
+  if (lifted && held !== undefined) auditStop(context, held, null);
+  return lifted;
+}
+
+/**
+ * Put back the stop the start of `sessionId` lifted, its start undone. False when it lifted none, or
+ * one came since. Call it under an act.
+ */
+function restore(context: Account.Context, sessionId: string): boolean {
+  const restored = StopSql.restoreMark(
+    context.sql,
+    context.entity.accountId,
+    sessionId,
+  );
+  const mark = restored ? markOf(context) : undefined;
+  if (mark !== undefined) auditStop(context, null, mark);
+  return restored;
+}
+
+/**
+ * The stop as the audit log has it (@githost/lib/audit): when, by whose id, as what. Never the why,
+ * which is free text, nor a login, which is a name.
+ */
+function auditStop(
+  context: Account.Context,
+  before: Stop.Mark | null,
+  after: Stop.Mark | null,
+): void {
+  const state = (m: Stop.Mark | null): Audit.State | null =>
+    m === null ? null : { at: m.at, by: m.by.id, rank: m.by.rank };
+  const agent = context.entity.accountId;
+  AuditSql.entry(context.sql, {
+    what: "stop",
+    who: { kind: "account", id: agent },
+    on: { kind: "agent", id: agent },
+    before: state(before),
+    after: state(after),
+  });
 }
 
 /**
@@ -206,11 +261,13 @@ function requireSameStop(
 
 export {
   factOf,
+  lift,
   markOf,
   putRetired,
   putStop,
   requireMayLift,
   requireSameStop,
+  restore,
   standingOf,
   standingsOf,
 };
