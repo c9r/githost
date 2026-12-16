@@ -586,7 +586,23 @@ describe("RepoService POST /git/fetch, with readers (design/engine-reads.md)", (
     expect(calls.reader.map((c) => [c.reader, c.last, c.request])).toEqual([
       [first, false, "the client's upload-pack request"],
     ]);
-    expect(calls.reader[0]?.head.objects).toBeGreaterThan(0);
+    expect(
+      calls.reader[0]?.head.objects,
+      "a clone weighs the repository's objects",
+    ).toBeGreaterThan(0);
+  });
+
+  it("weighs a fetch with haves by the base alone: its walk is the fetch's, not the repository's", async () => {
+    const { engine, calls } = fakeEngine();
+    await postFetch(
+      await gitClaim(true),
+      fetchHead("widgets", { deepen: 1, haves: [BASE] }),
+      engine,
+      undefined,
+      "4",
+    );
+    expect(calls.reader).toHaveLength(1);
+    expect(calls.reader[0]?.head.objects).toBeUndefined();
   });
 
   it("tries the second choice once, as the last, when the first is busy, with the same request", async () => {

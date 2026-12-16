@@ -5,7 +5,8 @@
 //   to the repository's own EngineDomain, as before readers.
 // - A plan's `affinity` (the fork network, else the repository) is rendezvous-hashed over the pool:
 //   the same network goes to the same reader, whose cache and single-flight it shares, and changing
-//   N moves 1/N of networks. Only the first two are ever tried: one spill, so the route's
+//   N moves 1/N of networks. A repository's affinity moves once, from `r<id>` to `n<network>`, when
+//   it's first forked: its cache moves with it, once. Only the first two are ever tried: one spill, so the route's
 //   subrequests stay fixed whatever N is.
 // - A build too large for any reader (fitsReader) goes to the writer instead.
 // - The client's request is read up to SPILL_BYTES + 1 before the first try, so a busy first

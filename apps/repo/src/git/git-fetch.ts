@@ -146,8 +146,12 @@ async function planFetch(
     deepenNot: deepenNot.oids,
     protocol: head.protocol,
     ...(readable === undefined ? {} : { readable }),
-    // What the build weighs in a reader's admission (engine-reader.ts).
-    objects: objectsOf(packs),
+    // What the build weighs in a reader's admission (engine-reader.ts): a clone (no haves) sends
+    // about every object, so it weighs the repository's count; a fetch with haves walks and sends
+    // only what's past them, so it weighs the base alone (eng-load, 2026-12-16: the walk and the
+    // count scale with the fetch; the repository shows only as mmapped, reclaimable pages). The
+    // engine's own gate is the bound when this is wrong.
+    ...(head.haves.length === 0 ? { objects: objectsOf(packs) } : {}),
   };
   const network = ForksSql.selectNetwork(sql);
   return {
