@@ -4115,6 +4115,12 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
     if follow && plan.bytes > flight::capacity(size) {
         return refuse(req, &format!("githost: this repository's pack (about {} bytes) is larger than githost can serve in one fetch ({} bytes)", plan.bytes, flight::capacity(size)));
     }
+    // A flight's file needs its pack's bytes on the disk beside the cache: other repositories'
+    // folders go first (least recently used), so it needn't be built alone, its permit held at
+    // its client's pace.
+    if plan.r2 || plan.key.is_some() {
+        evict::make_room_to(cfg, repo, Some(flight::room_for(plan.bytes)));
+    }
     let waiting = std::time::Instant::now();
     let start = match flight::begin(plan) {
         Ok(s) => s,
@@ -4125,7 +4131,9 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
     };
     let waited = waiting.elapsed();
     let how = format!("{start:?}");
-    if follow {
+    // Built alone (no room for a flight's file, even after eviction): streamed in the answer as
+    // before flights, with no flight header, which RepoService reads as a stream.
+    if follow && !matches!(start, flight::Start::Alone(..)) {
         return fly(cfg, start, &head, max, size, req, |w| write_pack(&db, &spec, shallow.as_ref(), w, &mut built), |built_line| {
             let (wants, common) = (spec.wants.len(), spec.common.len());
             eprintln!("upload-pack {repo}: {built_line}, {wants} wants, {common} common, in {:?}: view {:?}, gate {waited:?}, {how}, shallow {shallow_walked:?}; {}", timer.elapsed(), view.took, flight::line());
