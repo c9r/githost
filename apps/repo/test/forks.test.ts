@@ -450,7 +450,14 @@ describe("forks", () => {
         RefsSql.apply(
           state.storage.sql,
           [{ name: "refs/heads/newer", old: "0".repeat(40), new: branched }],
-          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          {
+            by: null,
+            kind: "user",
+            reason: "push",
+            session: null,
+            chain: [],
+            countsAs: null,
+          },
           Date.now(),
           false,
         );
@@ -1018,7 +1025,14 @@ describe("forks", () => {
               new: oid(0xa24),
             },
           ],
-          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          {
+            by: null,
+            kind: "user",
+            reason: "push",
+            session: null,
+            chain: [],
+            countsAs: null,
+          },
           Date.now(),
           false,
         );
@@ -1042,9 +1056,17 @@ describe("forks", () => {
         },
         engine: {
           ...ports.engine,
-          adopt: async ({ source, from, head, have }) => {
+          adopt: async ({ source, from, head, have, key }) => {
             adopted.push({ source, from, head, have });
-            return { objects: 2, bytes: 200, duplicates: 0 };
+            return {
+              key,
+              objects: 2,
+              bytes: 200,
+              duplicates: 0,
+              commits: [...head],
+              fastForward: true,
+              forgotten: [],
+            };
           },
           code: async <T>(_g: unknown, action: string, params: unknown) => {
             const { carry, theirs } = params as Record<string, unknown>;
