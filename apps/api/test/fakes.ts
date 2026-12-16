@@ -2890,7 +2890,10 @@ function fakeCi(s: Sent): Answer | undefined {
   if (s.path.startsWith("/ci/running/"))
     return { status: 200, body: { asked: s.method + " " + s.path } };
   // A workflow_dispatch: taken, at the branch asked.
-  if (s.path === "/ci/workflows/dispatches" && s.method === "POST")
+  if (
+    (s.path === "/ci/workflows/dispatches" && s.method === "POST") ||
+    (s.path === "/ci/workflows/enabled" && s.method === "PUT")
+  )
     return {
       status: 201,
       body: {

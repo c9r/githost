@@ -1,4 +1,4 @@
-// The ci aspect's plans (migrations/ci/0023-jobs-apart.sql), and the queued messages that go on with
+// The ci aspect's plans (migrations/ci/0024-jobs-apart.sql), and the queued messages that go on with
 // them: ci/step for a run and ci/pump for the repository. Only this module writes the tables. Every
 // read is by primary key, one run's jobs (at most 256), or the jobs in flight.
 import type { SqlStorage } from "@cloudflare/workers-types";

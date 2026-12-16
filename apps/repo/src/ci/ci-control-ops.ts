@@ -23,6 +23,7 @@ import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
 import * as CiCancelOps from "./ci-cancel-ops.ts";
+import * as CiDefaultOps from "./ci-default-ops.ts";
 import * as CiDispatchOps from "./ci-dispatch-ops.ts";
 import type * as Dispatch from "./ci-dispatch.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
@@ -203,19 +204,8 @@ function workflowDispatch(
   if (JSON.stringify(ask.inputs).length > MAX_DISPATCH_INPUT_BYTES)
     fail(422, "validation", "inputs too large");
   return context.storage.transactionSync(() => {
-    const registered = /^\d+$/.test(ask.workflow)
-      ? CiRunsSql.selectWorkflow(sql, repoId, Number(ask.workflow))
-      : undefined;
-    const path =
-      registered?.path ??
-      (/^\d+$/.test(ask.workflow)
-        ? undefined
-        : ask.workflow.includes("/")
-          ? ask.workflow
-          : ".github/workflows/" + ask.workflow);
-    if (path === undefined || !WORKFLOW_PATH.test(path))
-      fail(404, "not-found", "workflow not found");
-    if (registered !== undefined && registered.state !== "active")
+    const { path, known } = workflowNamed(sql, repoId, ask.workflow);
+    if (known !== undefined && known.state !== "active")
       fail(422, "validation", "the workflow is disabled: enable it to run it");
     const found = SHA.test(ask.ref) ? undefined : refOf(sql, ask.ref);
     if (found === undefined)
@@ -241,6 +231,43 @@ function workflowDispatch(
     );
     CiDispatchOps.arm(sql, now);
     return { dispatchId, workflow: path, ref: found.ref, sha: found.sha };
+  });
+}
+
+/**
+ * The workflow `name` means: a registered workflow's id, a file name under .github/workflows, or its
+ * whole path. 404 when it can't be one; `known` is it as registered, if it is.
+ */
+function workflowNamed(
+  sql: Repo.Context["sql"],
+  repoId: number,
+  name: string,
+): { readonly path: string; readonly known: Ci.WorkflowVal | undefined } {
+  if (/^\d+$/.test(name)) {
+    const known =
+      CiRunsSql.selectWorkflow(sql, repoId, Number(name)) ??
+      fail(404, "not-found", "workflow not found");
+    return { path: known.path, known };
+  }
+  const path = name.includes("/") ? name : ".github/workflows/" + name;
+  if (!WORKFLOW_PATH.test(path)) fail(404, "not-found", "workflow not found");
+  return { path, known: CiRunsSql.workflowAt(sql, repoId, path) };
+}
+
+/** PUT /ci/workflows/enabled: a workflow on or off (actions:write). One transaction, no subrequest. */
+function enableWorkflow(
+  access: Repo.ContextAccess,
+  ask: Ci.WorkflowEnable,
+  now: number,
+): Ci.WorkflowVal {
+  const { context } = access;
+  const { sql } = context;
+  const { repoId } = context.entity;
+  return context.storage.transactionSync(() => {
+    const { path, known } = workflowNamed(sql, repoId, ask.workflow);
+    if (known === undefined) fail(404, "not-found", "workflow not found");
+    CiDefaultOps.setEnabled(context, path, ask.enabled, now);
+    return CiRunsSql.workflowAt(sql, repoId, path) ?? known;
   });
 }
 
@@ -351,4 +378,4 @@ function cancel(
 }
 
 export type { RerunAsk };
-export { approve, FAILED, rerun, cancel, workflowDispatch };
+export { approve, FAILED, rerun, cancel, workflowDispatch, enableWorkflow };

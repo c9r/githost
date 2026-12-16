@@ -67,6 +67,9 @@ const PULL_ACTIONS: { readonly [type: string]: string } = {
 /** A title's most characters in a dispatch (the run's display title). */
 const MAX_TITLE = 256;
 
+/** How often a run's account is looked up again before it's taken to be gone. */
+const NAME_TRIES = 3;
+
 /**
  * The `pull_request` dispatch a pull event asks for, from the pull as it stands (read in the event's
  * transaction), or undefined. A head in another repository (a fork's) is marked `fork`: its jobs get
@@ -440,6 +443,20 @@ async function sendDue(context: Repo.Context, now: number): Promise<void> {
       for (const d of live) {
         const owner = logins.get(repo.ownerId);
         const actor = d.actorId === null ? undefined : logins.get(d.actorId);
+        // The directory answered and doesn't know them: a moment's lag, or an account that's gone.
+        if (
+          owner !== undefined &&
+          actor === undefined &&
+          d.tries >= NAME_TRIES
+        ) {
+          CiDispatchSql.markEnded(
+            sql,
+            d,
+            "failed",
+            "The account it would run as doesn't exist",
+          );
+          continue;
+        }
         if (owner === undefined || actor === undefined) {
           retry(
             sql,
@@ -510,9 +527,18 @@ async function planOne(
   }
   const { files, truncated, head, changed } = found.value;
   // A run started by hand names its one workflow, whose `on:` says whether it may be; a re-run's
-  // starts whatever it says.
+  // starts whatever it says, and so do those an event judged here named (ci-default-ops.ts). A
+  // disabled workflow starts nothing, a re-run's aside.
   const named = d.body.workflow;
-  const asked = files.filter((f) => named === undefined || f.path === named);
+  const judged = d.body.workflows;
+  const off =
+    d.body.rerun === undefined ? CiRunsSql.disabledPaths(sql) : new Set();
+  const asked = files.filter(
+    (f) =>
+      (named === undefined || f.path === named) &&
+      (judged === undefined || judged.includes(f.path)) &&
+      !off.has(f.path),
+  );
   const own = await ownFiles(context, asks, admitted.ok ? asked : [], changed);
   let runs: readonly Plan.Run[];
   let others: Plan.Started["others"] = [];
@@ -531,6 +557,7 @@ async function planOne(
         pr: d.body.pr,
         mergeGroup: d.body.mergeGroup,
         inputs: d.body.inputs,
+        payload: d.body.payload as Plan.Event["payload"],
         vars: CiSecretsOps.varsOf(context),
         runAttempt: attemptOf(sql, repoId, d.body),
         serverUrl: context.env.PUBLIC_ORIGIN.replace(/\/+$/, ""),
@@ -538,7 +565,9 @@ async function planOne(
       commit: head,
       ...(d.body.rerun !== undefined && named !== undefined
         ? { only: [named] }
-        : {}),
+        : judged !== undefined
+          ? { only: judged }
+          : {}),
       changedRead: true,
       changed,
     });
@@ -684,6 +713,7 @@ function registerRun(
         workflowId: workflow.workflowId,
         title:
           d.body.pr?.title ??
+          d.body.headTitle ??
           (answer.title === undefined ? null : CiJobsOps.clip(answer.title)),
         event: d.body.event,
         headOid: d.body.sha,
@@ -1014,10 +1044,8 @@ function holdRun(
 }
 
 /**
- * What an approval of a held run is about: the ref, who asks for it, and whose change it is, who
- * can't approve it. A pull's is its author's; a push's, whoever pushed the commit. A run started by
- * hand has no author: starting it doesn't make the commit theirs, and a repository's only writer
- * could otherwise never approve a run they started.
+ * What an approval of a held run is about: the branch the pull request is for, who asks for it, and
+ * whose change it is, who can't approve it: the pull request's author, both.
  */
 function changeOf(
   sql: Repo.Context["sql"],
@@ -1031,10 +1059,53 @@ function changeOf(
       ? run.actor
       : { accountId: issue.authorId, ownerId: issue.authorOwnerId };
   return {
-    ref: body.ref,
-    askedBy: run.actor,
-    author: body.event === "workflow_dispatch" ? null : run.actor,
+    ref:
+      pr === undefined
+        ? null
+        : (PullsSql.selectRow(sql, pr.number)?.baseRef ?? null),
+    askedBy: author,
+    act: ActsSql.select(sql, CiRunsSql.selectAct(sql, run.runId)),
+    author,
   };
+}
+
+/**
+ * A queued run of `workflow`, with no jobs, as the dispatch `d` would make it: for one that can't
+ * start, to say why (ci-default-ops.ts). Undefined for one made for no one, or a disabled workflow.
+ */
+function insertQueued(
+  context: Repo.Context,
+  d: Pick<Dispatch.Def, "body" | "actorId" | "actorOwnerId">,
+  workflow: { readonly path: string; readonly name: string | null },
+  now: number,
+): Ci.RunVal | undefined {
+  const { sql } = context;
+  const { repoId } = context.entity;
+  if (d.actorId === null) return undefined;
+  const actor: Repo.Actor = { accountId: d.actorId, ownerId: d.actorOwnerId };
+  const { workflowId, state } = CiRunsSql.registerWorkflow(
+    sql,
+    repoId,
+    { path: workflow.path, name: workflow.name ?? workflow.path },
+    now,
+  );
+  if (state !== "active") return undefined;
+  return CiRunsSql.insertRun(
+    sql,
+    repoId,
+    {
+      workflowId,
+      title: d.body.pr?.title ?? d.body.headTitle ?? null,
+      event: d.body.event,
+      headOid: d.body.sha,
+      headBranch: headBranchOf(d.body),
+      actor,
+      triggeringActor: actor,
+      status: "queued",
+      pulls: d.body.pr === undefined ? [] : [d.body.pr.number],
+    },
+    now,
+  );
 }
 
 function retry(
@@ -1055,6 +1126,10 @@ export {
   DISPATCH_BATCH,
   DISPATCH_COST,
   DISPATCH_HORIZON_MS,
+  MAX_TITLE,
+  insertQueued,
+  messageOf,
+  retryDelay,
   dispatchFor,
   pullDispatchFor,
   recordDispatch as record,

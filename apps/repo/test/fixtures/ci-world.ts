@@ -212,7 +212,7 @@ async function world(): Promise<World> {
             warnings: [],
           }),
         teamIds: () => Promise.resolve([]),
-        expandTeams: () => Promise.resolve([]),
+        expandTeams: () => Promise.resolve({ members: [], next: null }),
       },
       directory: {
         ...unusedDirectory,

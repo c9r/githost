@@ -43,6 +43,13 @@ interface DispatchWire {
   readonly rerun?: DispatchRerun | undefined;
   readonly vars?: { readonly [name: string]: string } | undefined;
   readonly headTitle?: string | undefined;
+  /**
+   * The workflows this event starts, already judged here (ci-default-ops.ts), for an event that runs
+   * the default branch's: the runner is given no others, and doesn't judge their `on:` again.
+   */
+  readonly workflows?: readonly string[] | undefined;
+  /** That event's own part of `github.event`: GitHub's webhook body, or `{schedule}`. */
+  readonly payload?: { readonly [key: string]: unknown } | undefined;
   readonly mergeGroup?:
     | { readonly baseRef: string; readonly baseSha: string }
     | undefined;
