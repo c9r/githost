@@ -1907,12 +1907,16 @@ const CASES: readonly Case[] = [
       ["PUT", "/agents/deployer", { until: null }],
       ["DELETE", "/agents/deployer", undefined],
       ["GET", "/uses", undefined],
+      ["PUT", "/workflows", { until: null }],
+      ["DELETE", "/workflows", undefined],
     ] as const
   ).map(([method, below, body]): Case => ({
     method,
     route:
       "/api/repos/:owner/:repo/keys/:name" +
-      (below === "" ? "" : below === "/uses" ? "/uses" : "/agents/:login"),
+      (below === "" || below === "/uses" || below === "/workflows"
+        ? below
+        : "/agents/:login"),
     name: "a signed-in caller's key, by name: " + method + below,
     exact: false,
     async run() {
@@ -3582,6 +3586,7 @@ describe("each route's subrequest bound", () => {
       "/api/repos/:owner/:repo/keys/asks": 3 + 2,
       "/api/repos/:owner/:repo/keys/asks/:id": 3 + 2,
       "/api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
+      "/api/repos/:owner/:repo/keys/:name/workflows": 3 + 2,
     });
     const P = "/api/v3/repos/:owner/:repo";
     expect(
@@ -4028,6 +4033,8 @@ describe("each route's subrequest bound", () => {
       "DELETE /api/repos/:owner/:repo/keys/asks/:id": 3 + 2,
       "PUT /api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
       "DELETE /api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
+      "PUT /api/repos/:owner/:repo/keys/:name/workflows": 3 + 2,
+      "DELETE /api/repos/:owner/:repo/keys/:name/workflows": 3 + 2,
       "POST /api/repos/:owner/:repo/conversations":
         3 + RecordRest.BOUNDS.openConversations,
       "GET /api/runner": 4,
