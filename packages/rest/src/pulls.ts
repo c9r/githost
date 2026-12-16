@@ -19,6 +19,7 @@ import {
 } from "@githost/github-shapes/pulls";
 import type { Team } from "@githost/github-shapes/orgs";
 import type { Account } from "@githost/github-shapes/users";
+import { bypassWords } from "@githost/repo/merge-bypass";
 import { mergePull as merge, readMergeBox } from "@githost/repo/merge-client";
 import { branchTip } from "@githost/repo/refs-client";
 import { dequeue, enqueue, readQueue } from "@githost/repo/merge-queue-client";
@@ -670,7 +671,11 @@ export async function mergePull(
   return {
     sha: done.oid,
     merged: done.merged,
-    message: "Pull Request successfully merged",
+    message:
+      "Pull Request successfully merged" +
+      (done.bypass === null ? "" : ", " + bypassWords(done.bypass)),
+    // Ours: what of the base's rule the merger skipped, as the timeline's merge says it.
+    bypass: done.bypass,
   };
 }
 

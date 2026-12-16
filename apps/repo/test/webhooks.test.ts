@@ -1558,12 +1558,18 @@ describe("delivery bodies are GitHub's", () => {
     const made = await conversation();
     const ds = await delivered(made, (access) => {
       access.context.storage.transactionSync(() => {
-        PullsOps.recordMerged(access, acting(ADMIN), 2, {
-          at: 4000,
-          by: acting(ADMIN).actor,
-          oid: OID.tip,
-          method: "squash",
-        });
+        PullsOps.recordMerged(
+          access,
+          acting(ADMIN),
+          2,
+          {
+            at: 4000,
+            by: acting(ADMIN).actor,
+            oid: OID.tip,
+            method: "squash",
+          },
+          null,
+        );
       });
     });
     expect(named(ds)).toEqual([["pull_request", "closed"]]);

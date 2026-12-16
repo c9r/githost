@@ -907,6 +907,8 @@ function recordMerged(
   acting: Issues.Acting,
   number: number,
   merged: Pulls.Merged,
+  /** What of the base's rule the merger skipped, said on the timeline's merge; null: nothing. */
+  bypass: Issues.Bypass | null,
 ): void {
   const row = mustPullRow(access, number);
   if (row.mergedAt !== null)
@@ -930,7 +932,9 @@ function recordMerged(
     access.context.sql,
     number,
     acting.actor,
-    { event: "merged", commitOid: merged.oid },
+    bypass === null
+      ? { event: "merged", commitOid: merged.oid }
+      : { event: "merged", commitOid: merged.oid, bypass },
     merged.at,
   );
   IssuesOps.emit(

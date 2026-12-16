@@ -4433,12 +4433,18 @@ describe("what an agent's line says changed", () => {
     const merged = await lines(
       await fresh("agent"),
       await told((access) => {
-        PullsOps.recordMerged(access, ada, pull(access), {
-          oid: NEXT,
-          method: "squash",
-          by: ada.actor,
-          at: at + 1,
-        });
+        PullsOps.recordMerged(
+          access,
+          ada,
+          pull(access),
+          {
+            oid: NEXT,
+            method: "squash",
+            by: ada.actor,
+            at: at + 1,
+          },
+          null,
+        );
       }),
     );
     expect(merged).toEqual([["state_change", "merged"]]);

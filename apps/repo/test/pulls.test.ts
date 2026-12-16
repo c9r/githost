@@ -148,12 +148,18 @@ describe("pulls: opening", () => {
       state(a, "closed");
       state(1, "closed");
       state(a, "open");
-      PullsOps.recordMerged(access, owner, b, {
-        at: T0 + 2,
-        by: owner.actor,
-        oid: B,
-        method: "merge",
-      });
+      PullsOps.recordMerged(
+        access,
+        owner,
+        b,
+        {
+          at: T0 + 2,
+          by: owner.actor,
+          oid: B,
+          method: "merge",
+        },
+        null,
+      );
       seen.push(IssuesSql.countOpenPulls(sql));
       return seen;
     });
@@ -1073,12 +1079,18 @@ describe("pulls: threads and merging", () => {
         T0 + 4,
       );
       const thread = PullsOps.threads(access, n, 0, 10).items[0];
-      PullsOps.recordMerged(access, owner, n, {
-        at: T0 + 5,
-        by: owner.actor,
-        oid: C,
-        method: "squash",
-      });
+      PullsOps.recordMerged(
+        access,
+        owner,
+        n,
+        {
+          at: T0 + 5,
+          by: owner.actor,
+          oid: C,
+          method: "squash",
+        },
+        null,
+      );
       const merged = PullsSql.select(sql, 1001, n);
       return {
         refused,
@@ -1657,12 +1669,18 @@ describe("pulls: what a closed, merged or draft pull keeps", () => {
         { number: n, patch: { state: "open" }, mentions: [] },
         T0 + 4,
       );
-      PullsOps.recordMerged(access, owner, n, {
-        at: T0 + 5,
-        by: owner.actor,
-        oid: C,
-        method: "squash",
-      });
+      PullsOps.recordMerged(
+        access,
+        owner,
+        n,
+        {
+          at: T0 + 5,
+          by: owner.actor,
+          oid: C,
+          method: "squash",
+        },
+        null,
+      );
       const reopened = thrown(() =>
         IssuesOps.editIssue(
           access,
