@@ -313,17 +313,33 @@ const contextOf = (w: World) =>
     return instance.context;
   });
 
-/** One ci/dispatch step at `now`. */
-const step = (w: World, now = Date.now()) =>
+/** One ci/dispatch step at `now`, every one due taken with it, or only `taken` of them. */
+const step = (w: World, now = Date.now(), taken = -1) =>
   runInDurableObject(w.stub, async (instance: RepoDomain) => {
     const context = instance.context;
     if (context === undefined) throw new Error("not constructed");
     // As the alarm would: the ci/dispatch due by now is claimed and runs.
     context.sql.exec(
-      "DELETE FROM actor_queue WHERE type = 'ci/dispatch' AND scheduled <= ?",
+      "DELETE FROM actor_queue WHERE messageId IN (SELECT messageId FROM actor_queue WHERE type = 'ci/dispatch' AND scheduled <= ? LIMIT ?)",
       now,
+      taken,
     );
     await CiDispatchOps.sendDue(context, now);
+  });
+
+/** Every ci/dispatch due by `now`, each claimed and run on its own, as the alarm does. → how many. */
+const runDue = (w: World, now: number) =>
+  runInDurableObject(w.stub, async (instance: RepoDomain) => {
+    const context = instance.context;
+    if (context === undefined) throw new Error("not constructed");
+    const due = context.sql
+      .exec(
+        "DELETE FROM actor_queue WHERE type = 'ci/dispatch' AND scheduled <= ? RETURNING messageId",
+        now,
+      )
+      .toArray();
+    for (const _ of due) await CiDispatchOps.sendDue(context, now);
+    return due.length;
   });
 
 /** Send the queued ci/charge messages, as the alarm would, and answer what they carried. */
@@ -619,6 +635,101 @@ describe("ci/dispatch", () => {
     );
     await step(w, now + 60_000);
     expect(w.sent).toHaveLength(3);
+  });
+
+  /** The repository's CI at its cap, so what's pending waits and each step queues the next. */
+  const atCap = (w: World) =>
+    withAccess(w, (a) =>
+      a.context.sql.exec(
+        "INSERT INTO ci_run_counts (dim, value, n) VALUES ('status', 'in_progress', ?) " +
+          "ON CONFLICT (dim, value) DO UPDATE SET n = excluded.n",
+        CiDispatchOps.MAX_IN_FLIGHT,
+      ),
+    );
+
+  it("goes on with one step queued, however many pushes armed it for sooner while one waited", async () => {
+    const w = await world();
+    await atCap(w);
+    let now = Date.now();
+    for (let i = 0; i < 20; i++) {
+      await pushed(w, "refs/heads/s" + String(i), ZERO, A);
+      // In place of the one waiting 30 s, not beside it.
+      expect(await queued(w)).toHaveLength(1);
+      now = Math.max(now, Date.now());
+      await runDue(w, now);
+    }
+    for (let i = 0; i < 4; i++) {
+      now += 31_000;
+      await runDue(w, now);
+      expect(await queued(w)).toEqual([now + 30_000]);
+    }
+    expect(w.sent).toEqual([]);
+  });
+
+  it("drains a queue already flooded with steps, and still sends what waits", async () => {
+    const w = await world();
+    await atCap(w);
+    await pushed(w, "refs/heads/main", ZERO, A);
+    let now = Date.now();
+    await withAccess(w, (a) => {
+      for (let i = 0; i < 1_000; i++)
+        a.context.sql.exec(
+          "INSERT INTO actor_queue (type, payload, priority, scheduled, attempts, createdAt) " +
+            "SELECT type, payload, priority, scheduled, attempts, createdAt FROM actor_queue WHERE type = 'ci/dispatch' LIMIT 1",
+        );
+    });
+    expect(await queued(w)).toHaveLength(1_001);
+    // The first step clears the rest as it arms the next.
+    now = Math.max(now, Date.now());
+    await step(w, now, 1);
+    expect(await queued(w)).toEqual([now + 30_000]);
+    await withAccess(w, (a) => {
+      a.context.sql.exec("UPDATE ci_run_counts SET n = 0");
+    });
+    now += 30_000;
+    await runDue(w, now);
+    expect(w.sent).toHaveLength(1);
+  });
+
+  it("leaves a step that threw to wait out its backoff, and it adds nothing when it runs", async () => {
+    const w = await world();
+    await atCap(w);
+    await pushed(w, "refs/heads/main", ZERO, A);
+    let now = Math.max(Date.now(), (await queued(w))[0] ?? 0);
+    await withAccess(w, (a) => {
+      a.context.sql.exec(
+        "UPDATE actor_queue SET heldUntil = ?, attempts = 1 WHERE type = 'ci/dispatch'",
+        now + 60_000,
+      );
+      a.context.sql.exec("DELETE FROM ci_dispatch_armed");
+    });
+    await pushed(w, "refs/heads/next", ZERO, A);
+    expect(await queued(w)).toHaveLength(2);
+    now += 60_000;
+    await runDue(w, now);
+    expect(await queued(w)).toEqual([now + 30_000]);
+  });
+
+  it("queues one step, for the sooner, at the cap with a silent runner nearly due", async () => {
+    const w = await world();
+    await pushed(w, "refs/heads/silent", ZERO, A);
+    await step(w);
+    await pushed(w, "refs/heads/waits", ZERO, A);
+    const now = Date.now();
+    await withAccess(w, (a) => {
+      a.context.sql.exec(
+        "INSERT INTO ci_run_counts (dim, value, n) VALUES ('status', 'in_progress', ?) " +
+          "ON CONFLICT (dim, value) DO UPDATE SET n = excluded.n",
+        CiDispatchOps.MAX_IN_FLIGHT,
+      );
+      a.context.sql.exec(
+        "UPDATE ci_dispatch_watch SET seen_at = ?",
+        now - CiDispatchSql.DISPATCH_GRACE_MS + 10_000,
+      );
+      a.context.sql.exec("DELETE FROM actor_queue WHERE type = 'ci/dispatch'");
+    });
+    await step(w, now);
+    expect(await queued(w)).toEqual([now + 10_000]);
   });
 
   it("makes a pull_request dispatch of a pull opened, reopened or pushed to, a fork's marked", async () => {
@@ -1328,6 +1439,7 @@ const ownerAnswer: CanAnswer = {
   },
   pushes: true,
   bypass: null,
+  refs: [],
   paths: pathGate([], "admin", () => false, false),
 };
 
@@ -2671,6 +2783,7 @@ describe("a fork's runs", () => {
     actor,
     role: "write",
     relation: "collaborator",
+    refs: [],
   });
 
   it("holds a non-writer's run for approval, which the author can't give and a writer's starts read-only", async () => {
@@ -3611,6 +3724,11 @@ describe("a runner that stops answering", () => {
       state.storage.sql.exec(
         "UPDATE ci_dispatch_watch SET seen_at = ?",
         at - ago,
+      );
+      // The sweep armed when it was heard from moves with it.
+      state.storage.sql.exec(
+        "UPDATE ci_dispatch_armed SET due = ?",
+        at - ago + CiDispatchSql.DISPATCH_GRACE_MS,
       );
     });
   const watched = (w: World) =>

@@ -18,7 +18,7 @@ agent has its own account, and works under its own name. You read where the work
 pages and a board, and go deeper only where something needs it. Answer a decision, and the
 agent that asked hears you mid-task.
 
-An agent can start agents of its own, each with a grant and a budget inside its maker's.
+An agent can start agents of its own, each with a grant inside its maker's. If the maker has a budget, each gets one out of it.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/hero.light.webp">
@@ -85,9 +85,9 @@ An agent's page: who it works for, what it did, and its tokens.</td>
 
 ## Self-host
 
-githost is MIT-licensed and runs on your own Cloudflare account, so your repositories and
-their history stay on your account, not a vendor's. [Self-hosting](docs/selfhost/index.md) walks through setting
-one up, then sign-in, upgrades and backups.
+githost is MIT-licensed, and it's made to run on your own Cloudflare account, so your repositories and
+their history stay with you. [Installing your own isn't ready yet](docs/selfhost/index.md): the deploy
+command is being rebuilt. You can run it on your own machine today, as in [Try it](#try-it).
 
 ## Contributing
 
