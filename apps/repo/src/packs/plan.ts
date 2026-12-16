@@ -6,6 +6,7 @@
 // everything its objects point to, proved at receive; and `heads`, the ref values it holds. A set
 // of live packs can be streamed when:
 // - every pack in it has a cut, no duplicates (no object twice) and no stray tip (a refused ref's);
+// - none is hidden (what only kept tips, drafts, decisions and the queue reach: clone-carries.md);
 // - each pack's bottom is a `have`, or a head of a pack in the set;
 // - every `want` is a head of the set.
 // Then everything the wants reach is in the set or in the client's history. Packs outside the set
@@ -37,10 +38,14 @@ const isStray = (p: PacksSql.Val): boolean =>
   p.stray !== undefined && p.stray.length > 0;
 
 /**
- * A full clone's stream: every live pack, when there are a few with no duplicates. Undefined when
- * the engine must build the pack (too many packs, a duplicate, a stray tip, nothing stored).
+ * A full clone's stream: every live pack but the hidden ones, when there are a few with no
+ * duplicates. Undefined when the engine must build the pack (too many packs, a duplicate, a stray
+ * tip, nothing stored), or when a ref may reach into a hidden pack (one marked since a ref moved):
+ * the packs streamed would then lack what it needs.
  */
-function planClone(packs: readonly PacksSql.Val[]): StreamPlan | undefined {
+function planClone(all: readonly PacksSql.Val[]): StreamPlan | undefined {
+  if (all.some((p) => p.hidden && isStray(p))) return undefined;
+  const packs = all.filter((p) => !p.hidden);
   if (
     packs.length === 0 ||
     packs.length > MAX_STREAM_PACKS ||
@@ -67,7 +72,7 @@ function planStream(
   const byHead = new Map<string, PacksSql.Val & { cut: PacksSql.Cut }>();
   for (const p of packs) {
     const cut = p.cut;
-    if (cut !== null && p.duplicates === 0 && !isStray(p))
+    if (cut !== null && p.duplicates === 0 && !isStray(p) && !p.hidden)
       for (const h of cut.heads) byHead.set(h, { ...p, cut });
   }
   const chosen = new Map<string, PacksSql.Cut>();
@@ -208,8 +213,12 @@ type PackLive = {
   readonly key: string;
   readonly bytes: number;
   readonly live: number;
+  /** Of `live`, the bytes only kept tips, drafts, decisions and the queue reach. */
+  readonly hidden: number;
   readonly unreachable: number;
   readonly duplicates: number;
+  /** Whether the pack is listed hidden. */
+  readonly apart: boolean;
 };
 
 /** Duplicated bytes a repository keeps without a rewrite, at least: below it, a rewrite costs more than it frees. */
@@ -222,10 +231,13 @@ const RECLAIM_DUP_FLOOR = 64 * 2 ** 20;
  * 1. Any pack holding unreachable bytes, the most first, with no threshold: one byte of a
  *    pushed-away secret is reason enough, and unreachable bytes appear only after a deletion or a
  *    forced update. Frozen or not: a merge copies unreachable objects along.
- * 2. Any frozen pack (over `rMax / 2`) with duplicates, the most duplicated bytes first, with no
+ * 2. Any pack holding what it mayn't: a pack a clone is given holding what only kept roots reach (a
+ *    deleted branch's commits), or a hidden pack holding what a ref reaches (one restored), the
+ *    most first, with no threshold. Its rewrite splits the two.
+ * 3. Any frozen pack (over `rMax / 2`) with duplicates, the most duplicated bytes first, with no
  *    threshold: a merge never takes it in, and while it overlaps an earlier pack every full clone
  *    goes to the engine instead of streaming.
- * 3. Duplicates in unfrozen packs, which merges also drop: a pack under half live, or the most
+ * 4. Duplicates in unfrozen packs, which merges also drop: a pack under half live, or the most
  *    duplicated pack once all the packs' duplicated bytes pass max(live / 8, RECLAIM_DUP_FLOOR).
  *    So what a repository stores converges to about 9/8 of what it holds, whatever its size; a
  *    bound from `rMax` alone would let a repository far smaller than it keep that much overlap.
@@ -246,6 +258,14 @@ function reclaimPick(
   const garbage = most(scanned, (p) => p.unreachable);
   if (garbage !== undefined)
     return { key: garbage, why: "it holds unreachable bytes" };
+  const misplaced = most(scanned, (p) =>
+    p.apart ? p.live - p.hidden : p.hidden,
+  );
+  if (misplaced !== undefined)
+    return {
+      key: misplaced,
+      why: "it holds what a clone may be given beside what it mayn't",
+    };
   const dup = (p: PackLive): number =>
     Math.max(0, p.bytes - p.live - p.unreachable);
   const frozen = most(
