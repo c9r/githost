@@ -16,12 +16,14 @@ const router: Named = {
   login: "ines/router",
   ownerId: INES,
   newest: null,
+  run: { kind: "at-work" },
 };
 const tiler: Named = {
   agentId: 22,
   login: "ines/tiler",
   ownerId: INES,
   newest: null,
+  run: { kind: "at-work" },
 };
 const comment = (
   commentId: number,
@@ -89,10 +91,11 @@ test("the viewer's comments that name an agent, newest first, each agent under i
       at: 3_000,
       words: "not so.",
       agents: [
-        { agentId: 21, since: null },
+        { agentId: 21, since: null, run: { kind: "at-work" } },
         {
           agentId: 22,
           since: { at: 3_500, text: "Checked: the seams are in the source." },
+          run: { kind: "at-work" },
         },
       ],
     },
@@ -105,7 +108,9 @@ test("an agent that said something before the comment hasn't said anything since
     [comment(5, { createdAt: 3_000 })],
     [{ ...router, newest: { at: 2_900, text: "Before it." } }],
   );
-  assert.deepEqual(asked?.agents, [{ agentId: 21, since: null }]);
+  assert.deepEqual(asked?.agents, [
+    { agentId: 21, since: null, run: { kind: "at-work" } },
+  ]);
 });
 
 test("nothing asked is nothing shown", () => {

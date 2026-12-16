@@ -15,6 +15,7 @@ import * as IssuesClient from "@githost/repo/issues-client";
 import * as RecordClient from "@githost/repo/record-client";
 import * as ReadsClient from "@githost/repo/reads";
 import type { User } from "../collab";
+import { agentShown } from "../format";
 import { firstsOf, inRankOrder, type Account } from "../board-order";
 import { onRepo, peopleAndNames } from "../repo/collab";
 import { recordPeople } from "../repo/record-summary";
@@ -23,6 +24,7 @@ import { readReviews, reviewIds, type Listed } from "../reviews/read";
 import type { Services } from "../services/request";
 import { askedBy, type Asked, type ListedComment } from "./after";
 import { agentsNow } from "./agents";
+import { runOf } from "./run";
 import { assumedFor, type Assumed } from "./assumed";
 import {
   assumedIn,
@@ -221,6 +223,7 @@ export async function readStanding(
               a.status === null
                 ? null
                 : { at: a.status.at, text: a.status.text },
+            run: a.status === null ? { kind: "unknown" } : runOf(a.status),
           })),
         );
   const reads = new Map(
@@ -267,6 +270,10 @@ export async function readStanding(
         : countWords(standing.count, {
             more: said.more,
             yours: said.agents.every((a) => a.ownerId === s.viewerId),
+            name: (id) => {
+              const u = who(id);
+              return agentShown(u.login, u.agent_owner?.login);
+            },
           }),
     assumingYours: standing.assuming.every((a) =>
       said.agents.some(

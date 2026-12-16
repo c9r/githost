@@ -4,6 +4,8 @@
 // else is kept. Read from one page of the repository's comments of the last few days, so it only
 // ever says what it found: a comment past that page isn't claimed absent, it's just not shown.
 
+import type { Run } from "./run.ts";
+
 /** A comment as the repository's comment list gives it. */
 export interface ListedComment {
   readonly commentId: number;
@@ -22,6 +24,8 @@ export interface Named {
   readonly ownerId: number;
   /** Its newest status, when it has one. */
   readonly newest: { readonly at: number; readonly text: string } | null;
+  /** Where the session its newest status was said in stands (./run.ts): why it may not have heard. */
+  readonly run: Run;
 }
 
 /** A comment of the viewer's that asked agents something, and whether each has said anything since. */
@@ -35,6 +39,7 @@ export interface Asked {
     readonly agentId: number;
     /** The agent's newest status, when it's newer than the comment; null when it hasn't said anything since. */
     readonly since: { readonly at: number; readonly text: string } | null;
+    readonly run: Run;
   }[];
 }
 
@@ -96,6 +101,7 @@ export function askedBy(
               words: firstWords(c.body),
               agents: named.map((a) => ({
                 agentId: a.agentId,
+                run: a.run,
                 since:
                   a.newest !== null && a.newest.at > c.createdAt
                     ? a.newest
