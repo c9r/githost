@@ -6039,7 +6039,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/hooks/api.ts:44",
     check: 'secret never returned (masked "********")',
-    system: "apps/repo/src/webhooks/webhooks-sql.ts:69",
+    system: "apps/repo/src/webhooks/webhooks-sql.ts:74",
     anchor: "hasSecret: r.secret !== null,",
     status: "different",
     how: "[G-rest-231] Stronger: never returned (masked as main), and also sealed at rest under DATA_KEYS (AES-GCM bound to the repository) and opened only inside the Repo to sign a delivery, so it never leaves the Domain, not even to the delivery consumer. Main stored it in clear and handed it to the consumer.",
@@ -6097,7 +6097,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/hooks/api.ts:349",
     check:
       "redelivery refused 422 when the stored payload was cut and the event expired.",
-    system: "apps/repo/src/webhooks/webhooks-ops.ts:258",
+    system: "apps/repo/src/webhooks/webhooks-ops.ts:280",
     anchor: "if (!d.redeliverable)",
     status: "different",
     how: "[G-rest-236] Same 422 when the stored body was cut and its event has gone. The system keeps repository events (repo_events) without main's 7-day outbox expiry, so a cut body's redelivery is rebuilt from its event for as long as the delivery is kept (30 days).",
@@ -6133,7 +6133,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/hooks/deliver.ts:20",
     check:
       "response read capped at 4096 chars (16 KiB bytes); stored bodies cut at 64 KB; 500 deliveries/hook kept; 30-day retention.",
-    system: "apps/repo/src/webhooks/webhooks-sql.ts:335",
+    system: "apps/repo/src/webhooks/webhooks-sql.ts:355",
     anchor:
       '"DELETE FROM webhook_deliveries WHERE webhook_id = ? AND (delivered_at < ? OR delivery_id <= COALESCE(" +',
     status: "different",
