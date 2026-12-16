@@ -470,14 +470,6 @@ const README_SHOTS: {
     thumb: true,
     clip: { x: 0, y: 170, w: 1280, h: 720 },
   },
-  // From the path above the question through both options: who it asks, what, and the choices.
-  {
-    id: "decision",
-    width: 390,
-    to: "decision",
-    thumb: true,
-    clip: { x: 0, y: 168, w: 390, h: 522 },
-  },
   // A run: githost's failing links beside builder-7's own report, and the broken link in the diff,
   // at 1024 so its text reads at the README's 420-wide thumbnail.
   {
@@ -540,13 +532,6 @@ const CHANGELOG_SHOTS: {
     el: ".project-head .watch-form, aside[aria-label='For you']",
     to: "watch",
     pad: 24,
-  },
-  {
-    id: "decision",
-    width: 390,
-    el: ".decision > header, .dc-options",
-    to: "decide",
-    pad: 16,
   },
   {
     id: "job-failed",

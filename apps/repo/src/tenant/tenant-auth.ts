@@ -77,10 +77,14 @@ function requireInsideOrAdmin(access: Tenant.ContextAccess): void {
   if (!isSiteAdmin(access)) requireInside(access);
 }
 
-/** The person whose Tenant this is, or an owner of the org whose Tenant it is. */
+/**
+ * The person whose Tenant this is, or an owner of the org whose Tenant it is. A person's connector
+ * acts as them (its id is theirs), here as it already does in an org's member rows; what it may
+ * change is held apart by requireFullCredential.
+ */
 function isOwner(access: Tenant.ContextAccess, p: ClaimsPrincipal): boolean {
   const t = access.context.entity;
-  if (t.kind === "User") return p.kind === "user" && p.id === t.tenantId;
+  if (t.kind === "User") return p.kind !== "agent" && p.id === t.tenantId;
   return ReachSql.selectMember(access.context.sql, p.id)?.role === "owner";
 }
 

@@ -6,6 +6,7 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import * as CiCancelOps from "../src/ci/ci-cancel-ops.ts";
 import * as CiPumpOps from "../src/ci/ci-pump-ops.ts";
+import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as CiSecretsOps from "../src/ci/ci-secrets-ops.ts";
 import * as CiStepOps from "../src/ci/ci-step-ops.ts";
 import * as KeysClient from "../src/keys/keys-client.ts";
@@ -24,6 +25,7 @@ import {
   rows,
   runNow,
   says,
+  sendCharges,
   step,
   withAccess,
   world,
@@ -96,6 +98,7 @@ const savesKey = (w: World, name: string, workflows = true) =>
         about: "",
         value: "made-up-" + "j".repeat(32),
         workflows,
+        sure: false,
         where: {
           hosts: ["api.example.com"],
           headers: [{ header: "authorization", how: "bearer" }],
@@ -512,6 +515,38 @@ describe("stopping", () => {
       conclusion: "cancelled",
     });
     expect(startedKeys(w)).toEqual(["a", "b"]);
+    // Only what a machine was asked for is charged: a and b, each as long as it lasted, a minute at
+    // least. b never reported a start, so it has none, as GitHub shows it, and counts from when its
+    // machine was asked for. c and d never ran.
+    const minutesOf = async (id: number): Promise<number> => {
+      const job = await withAccess(w, (x) =>
+        CiRunsSql.selectJob(x.context.sql, w.repoId, id),
+      );
+      const sent = await withAccess(
+        w,
+        (x) =>
+          x.context.sql
+            .exec<{ sentAt: number | null }>(
+              "SELECT sent_at AS sentAt FROM ci_job_plans WHERE job_id = ?",
+              id,
+            )
+            .one().sentAt,
+      );
+      const from = job?.startedAt ?? sent ?? undefined;
+      const to = job?.completedAt ?? undefined;
+      if (from === undefined || to === undefined)
+        throw new Error("a job a machine was asked for has a start and an end");
+      return Math.max(1, Math.ceil((to - from) / MINUTE));
+    };
+    const bId = await idOf(w, "b");
+    const b = await withAccess(w, (x) =>
+      CiRunsSql.selectJob(x.context.sql, w.repoId, bId),
+    );
+    expect(b?.startedAt).toBeNull();
+    await sendCharges(w);
+    expect(w.charges.map((c) => c.seconds)).toEqual([
+      ((await minutesOf(a)) + (await minutesOf(await idOf(w, "b")))) * 60,
+    ]);
   });
 
   it("takes nothing more from a job that's over, and nothing from one that isn't started", async () => {

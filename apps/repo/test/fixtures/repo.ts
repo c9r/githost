@@ -210,12 +210,7 @@ const REPO_FIXTURES = {
     path: "/agent-work/" + String(ACCOUNTS.agent),
     object: repoObject(REPOS.personRepo),
     caller: { kind: "service", iss: "repo", purpose: "agent-work", for: null },
-    body: {
-      agentId: ACCOUNTS.agent,
-      ownerId: ACCOUNTS.person,
-      version: 4,
-      by: "person",
-    },
+    body: null,
     status: 200,
     answer: { merging: 0, pulls: [], running: 0, runs: [] },
     match: ["merging", "pulls", "running", "runs"],

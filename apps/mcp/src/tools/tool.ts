@@ -27,6 +27,10 @@ interface ToolBindings {
   readonly RepoService: DomainStreamStub;
   /** mcp's own sessions: where a view's bindings are kept (S(mcp, session)). */
   readonly SessionDomain: SessionDomainAccess["SessionDomain"];
+  /** This upload's tag and time (whoami's `githost`); unset where no deploy bound it. */
+  readonly VERSION?:
+    | { readonly tag: string; readonly timestamp: string }
+    | undefined;
 }
 
 /** The MCP session a request names: its id, and the client's name as it said at initialize. */
@@ -373,6 +377,7 @@ export {
   MAX_TEXT,
   READ,
   badArguments,
+  isObject,
   named,
   failed,
   fitResult,

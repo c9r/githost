@@ -325,6 +325,19 @@ const RUNNER_EGRESS_ROUTES: readonly Route[] = RUNNER_EGRESS_PATHS.map(
   }),
 );
 
+/** EngineReader (engine-reader.ts): a reader's one route. */
+const READER_ROUTES: readonly Route[] = [
+  {
+    aspect: "reader",
+    method: "POST",
+    path: "/upload-pack",
+    accepts: [packs],
+    subrequests: FORWARD,
+    summary:
+      "Admitted by its estimated memory, then forwarded to the reader's Container (FORWARD); a 503 reader-busy before the client's request is read when there's no room.",
+  },
+];
+
 const ENGINE_ROUTES: readonly Route[] = [
   ...SERVICE_ROUTES,
   ...DOMAIN_ROUTES,
@@ -337,7 +350,9 @@ const ENGINE_ROUTES: readonly Route[] = [
 
 /** The engine's `limits.subrequests`: its worst route. */
 function engineMaxSubrequests(): number {
-  return maxSubrequests(ENGINE_ROUTES, []);
+  // A reader's route is another object's path of the same shape as EngineDomain's: counted here, kept
+  // out of ENGINE_ROUTES, whose shapes are one object's.
+  return maxSubrequests([...ENGINE_ROUTES, ...READER_ROUTES], []);
 }
 
 export {
@@ -345,6 +360,7 @@ export {
   EGRESS_ROUTES,
   ENGINE_ROUTES,
   HEALTH_TRIES,
+  READER_ROUTES,
   HEALTH_WAITS_MS,
   JOB_ROUTES,
   MAX_CONCAT,

@@ -852,6 +852,15 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
     f: SessionF.claudeUsed,
     call: (sent) => CALLS["POST /usage/claude"](SessionF.claudeUsed, sent),
   },
+  usageGoals: {
+    f: SessionF.usageGoals,
+    call: (sent) => CALLS["GET /usage/goals"](SessionF.usageGoals, sent),
+  },
+  usageGoalsStranger: {
+    f: SessionF.usageGoalsStranger,
+    call: (sent) =>
+      CALLS["GET /usage/goals"](SessionF.usageGoalsStranger, sent),
+  },
   usageDays: {
     f: SessionF.usageDays,
     call: (sent) => CALLS["GET /usage/days"](SessionF.usageDays, sent),
@@ -893,6 +902,14 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
   belowAsk: {
     f: SessionF.belowAsk,
     call: (sent) => CALLS["POST /budget/below/ask"](SessionF.belowAsk, sent),
+  },
+  usedFrom: {
+    f: SessionF.usedFrom,
+    call: (sent) => CALLS["GET /budget/used"](SessionF.usedFrom, sent),
+  },
+  fundable: {
+    f: SessionF.fundable,
+    call: (sent) => CALLS["POST /budget/fundable"](SessionF.fundable, sent),
   },
   setBudget: {
     f: SessionF.setBudget,

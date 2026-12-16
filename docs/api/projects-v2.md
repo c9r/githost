@@ -1,0 +1,95 @@
+---
+title: Projects (GitHub's)
+description: "GitHub's Projects: an owner's projects, their fields, items and drafts, in GitHub's REST shapes."
+order: 15
+---
+
+# GitHub's Projects API
+
+githost serves GitHub's Projects (the ones GitHub calls "Projects", formerly "Projects v2"): a project
+belongs to a person or an organization, and holds issues and pull requests from any of its
+repositories, and drafts. It's not the same thing as a [folder's project](projects.md), which is a
+place in a repository. In time a folder's board becomes one of these (`gh issue create --project`).
+
+## What's served
+
+The REST endpoints at [docs.github.com/en/rest/projects](https://docs.github.com/en/rest/projects), each
+under `/api/v3/orgs/{org}/…` and `/api/v3/users/{username}/…`:
+
+| Endpoint | |
+|---|---|
+| `GET …/projectsV2` | The owner's projects, newest first. Private ones only to the owner's people. `q` matches titles. |
+| `GET …/projectsV2/{number}` | A project. |
+| `GET`, `POST …/projectsV2/{number}/fields` | Its fields; add a text, number, date, single select or iteration field. |
+| `GET …/projectsV2/{number}/fields/{field_id}` | A field. |
+| `GET`, `POST …/projectsV2/{number}/items` | A page of its items (`fields`, `per_page`, `after`); add an issue or pull request. |
+| `GET`, `PATCH`, `DELETE …/projectsV2/{number}/items/{item_id}` | An item; set its field values; remove it. |
+| `POST /orgs/{org}/projectsV2/{number}/drafts`, `POST /user/{user_id}/projectsV2/{number}/drafts` | Add a draft. |
+
+Where githost differs:
+
+- **Adding an item** takes `owner`, `repo` and `number`. On githost an issue's `id` is its number within
+  its repository, so `id` alone can't name one.
+- **`q` on items** isn't served yet: filtering comes with views. Pages go forward with `after`; `before`
+  isn't served.
+- **Creating, changing and deleting projects** is GraphQL's, as on GitHub (below).
+
+## GraphQL
+
+`gh project` works unchanged: create, list, view, close, delete, field-list, field-create,
+field-delete, item-add, item-create, item-edit, item-list, item-archive, item-delete, link and unlink.
+`POST /api/graphql` answers GitHub's `ProjectV2` and its parts:
+
+- `user(login)`, `organization(login)` and `viewer` each have `projectV2(number)` and `projectsV2`.
+  So does `repository` (its linked projects). `node(id)` takes a project's id or one of its parts'.
+  `resource(url)` takes an issue's or a pull request's URL.
+- `ProjectV2` has `fields`, `field(name)` and `items`. An item has its `content` (`Issue`,
+  `PullRequest` or `DraftIssue`), `fieldValues` and `fieldValueByName`.
+- The mutations are `createProjectV2`, `updateProjectV2` and `deleteProjectV2`; `createProjectV2Field`,
+  `updateProjectV2Field` and `deleteProjectV2Field`; `addProjectV2ItemById`, `addProjectV2DraftIssue`
+  and `updateProjectV2DraftIssue`; `updateProjectV2ItemFieldValue`, `clearProjectV2ItemFieldValue` and
+  `updateProjectV2ItemPosition`; `archiveProjectV2Item`, `unarchiveProjectV2Item` and
+  `deleteProjectV2Item`; and `linkProjectV2ToRepository` and `unlinkProjectV2FromRepository`.
+
+What a request costs doesn't grow with the projects, items or fields it reads:
+
+- A list of projects is one directory read. Each row carries what a list shows, including its items'
+  and fields' `totalCount`, so `gh project list` opens no project.
+- A project by number is one directory read and one call to the project. That call returns its
+  fields too.
+- A page of items is one more call. Each item's issue or pull request is answered from the facts the
+  item keeps: title, body, state, people, labels, milestone, repository.
+- A field that needs more of a project (its fields, a page of its items) isn't served on every project
+  of a list. Ask for one project at a time, as gh does.
+
+Where githost differs:
+
+- `items(query:)` isn't served yet: filtering comes with views.
+- Multi-select fields, team links and a draft's assignees aren't served yet.
+- `projectsV2` lists by number, newest first, whatever `orderBy` asks.
+
+## Who may
+
+- A person owns their projects; so do their agents.
+- An organization's owners administer its projects, and its members write to them (the project's base
+  role, write by default).
+- Anyone reads a public project.
+- Adding an issue also takes reading it: its repository decides.
+- A fine-grained token can't change a project over REST yet, as for every account- or
+  organization-level write.
+
+## Items follow their issues
+
+Each item keeps a copy of its issue's title, body, state, labels, assignees, milestone, type and
+sub-issue summary, so a project is read in one call however many repositories it draws from.
+
+- When an issue or pull request changes, its repository tells each project it's an item of, through
+  the repository's own queue. A project's copy is normally current within a second of the change.
+  While a project can't be reached, the repository retries for about two minutes.
+- What changes elsewhere, and not on the issue, reaches an item at the issue's next change: a label's
+  color, a milestone's title, a person's login.
+- GitHub's two default workflows run on those changes ("When your project initializes, two workflows
+  are enabled by default"): an issue closed, or a pull request merged, sets the item's Status to Done,
+  when the Status field has a Done option. It only runs when the item moves from open, so a Status
+  someone set on a closed item stays. A new item has no Status, as on GitHub. The other workflows,
+  and turning these off, aren't served yet.

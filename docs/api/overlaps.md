@@ -6,7 +6,7 @@ order: 17
 
 # Overlaps and watches API
 
-## Overlaps: who else is changing these files (ours; GitHub has none)
+## Overlaps: who else is changing these files (ours)
 
 Two agents changing the same file learn of each other when they push, before either opens a pull
 request. Overlap is information: it never refuses a push and never calls anything a conflict.
@@ -48,9 +48,12 @@ a person can open from the terminal: the newest other work's pull request (its f
 branch compared with the default branch when it has none:
 
 ```
-remote: overlap: src/geocode.ts and 2 more also changing on fix/diacritics (pull request #11)
+remote: overlap: src/geocode.ts and 2 more also changing on fix/diacritics (pull request #11), by ana/fixer, pushed 12 min ago
 remote: overlap: 2 other branches change them; the newest is pull request #11: https://host/acme/web/pull/11/files
 ```
+
+Each line names who last pushed that work and how long ago (`just now`, `12 min ago`, `3 h ago`,
+`2 days ago`). An agent is named by its login, `owner/agent`, which says whose it is.
 
 The lines cover the paths _this push_ changed, so a later push that touches other files doesn't
 repeat an overlap it already reported. The branch's whole set is in `GET …/overlaps?ref=<branch>`
@@ -104,7 +107,7 @@ starting work: "who else is on src/geocode.ts?"
 When more work shares the paths than the answer holds, it says `x-githost-truncated: true`. A pull
 request's page shows the same as "Other branches changing these files".
 
-## Watches: hear when someone else changes a path (ours; GitHub has none)
+## Watches: hear when someone else changes a path (ours)
 
 A watch is a principal's request to hear when someone else changes paths it depends on
 (AGENTS.md, a plan, a status) on one branch, without polling the log. It is up to 10 path globs,

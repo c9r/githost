@@ -24,6 +24,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { claimFirstAdminSession, signInByLink } from "../tests/signin/claim.ts";
+import { seedRunners } from "./seed-runners.ts";
 const BASE = process.env.BASE!,
   // Absolute: git runs with it as its working directory, and clones into paths under it.
   WORK = resolve(process.argv[2]!);
@@ -2032,7 +2033,7 @@ orbit(
   "main",
   "Status: where the launch stands",
   {
-    "STATUS.md": `# Status\n\nReverse geocoding is on track for the 20th. atlas at ${atlasAt} has forward lookups live; radius search is in review there.\n\n## Waiting on ines\n\n- Decide how far reverse lookups reach: [2 km or 5](projects/geocoding/decisions/reverse-radius.md).\n\n## Projects\n\n- **geocoding:** plan v2 merged; warm tiles first, then the antimeridian.\n- **billing:** the invoice line is in the dry run; the runbook waits on pat's cutover week.\n\n## Main issues\n\n- [Reverse geocoding GA](issues/reverse-ga.md)\n- [Write the launch note](issues/launch-note.md)\n`,
+    "STATUS.md": `# Status\n\nReverse geocoding is on track for the 20th. atlas at ${atlasAt} has forward lookups live; radius search is in review there.\n\n## Open questions\n\n- How far reverse lookups reach: [2 km or 5](projects/geocoding/decisions/reverse-radius.md).\n\n## Projects\n\n- **geocoding:** plan v2 merged; warm tiles first, then the antimeridian.\n- **billing:** the invoice line is in the dry run; the runbook waits on pat's cutover week.\n\n## Main issues\n\n- [Reverse geocoding GA](issues/reverse-ga.md)\n- [Write the launch note](issues/launch-note.md)\n`,
   },
   30,
 );
@@ -2087,6 +2088,14 @@ await says(
 );
 // (seed-demo.ts waits here for orbit's record summary and warms the Overview as ines, through the
 // gateway's /api/repos/orbit/record and /api/session; web's own reads take their place at the switch.)
+// Last: ines's runners and her agents' sessions, one of them running with a live transcript
+// (scripts/seed-runners.ts), for the agent and session pages and their live views.
+const runners = await seedRunners({
+  base: BASE,
+  human: { name: human.name, token: human.token },
+  org: ORG,
+  issue: i1.number,
+});
 writeFileSync(
   join(WORK, "seed.json"),
   JSON.stringify(
@@ -2113,6 +2122,7 @@ writeFileSync(
         plan: plan2.number,
       },
       merged: { oid: merged.sha, method: "rebase" },
+      runners,
     },
     null,
     2,

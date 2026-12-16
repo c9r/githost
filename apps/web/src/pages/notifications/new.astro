@@ -1,0 +1,57 @@
+---
+/**
+ * A new message to an agent, from the Inbox (program#379): the Inbox answered only what an agent
+ * sent first. Name the agent and write; it hears it in its running session, or wakes for it. The
+ * box says, before anything is sent, who else reads it (components/agents/NoteBox.astro). The
+ * agent's Inbox decides who may: its person, its chain, an organization's owner, anyone who works
+ * with it in a repository. ?to=owner/name fills the name in, as an agent's page links here.
+ *
+ * Calls: the send (2: the directory's name, then the agent's Inbox).
+ */
+import Flash from "../../components/Flash.astro";
+import Breadcrumbs from "../../components/Breadcrumbs.astro";
+import NoteBox from "../../components/agents/NoteBox.astro";
+import PageHeader from "../../components/PageHeader.astro";
+import Layout from "../../layouts/Layout.astro";
+import { HttpError } from "@githost/lib/http-error";
+import * as Inbox from "../../lib/inbox/read";
+import { accountPath, notificationsPath } from "../../lib/format";
+
+const s = Astro.locals.services;
+if (s.viewerId === null) return Astro.redirect(`/signin?${new URLSearchParams({ next: Astro.url.pathname + Astro.url.search })}`, 303);
+const AGENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,98}\/[A-Za-z0-9][A-Za-z0-9._-]{0,98}$/;
+let named = Astro.url.searchParams.get("to") ?? "";
+let draft = "";
+let refused: string | null = null;
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  named = String(form.get("to") ?? "").trim().replace(/^@/, "");
+  draft = String(form.get("text") ?? "");
+  if (!AGENT.test(named)) refused = "Name an agent in full, as ines/builder-7.";
+  else if (draft.trim() === "") refused = "Write a message first.";
+  else
+    try {
+      await Inbox.message(s, { login: named }, draft);
+      return Astro.redirect(`${accountPath(named, "agent")}?${new URLSearchParams({ done: `Sent to ${named.slice(named.indexOf("/") + 1)}.` })}`, 303);
+    } catch (e) {
+      if (!(e instanceof HttpError) || e.status >= 500) throw e;
+      refused = e.status === 404 ? `There's no agent ${named} that you can reach.` : e.message;
+    }
+  Astro.response.status = 422;
+}
+---
+<Layout narrow title="New message" section={null}>
+  <Breadcrumbs items={[{ label: "Notifications", href: notificationsPath() }, { label: "New message" }]} />
+  <PageHeader title="New message" description="Start a conversation with one of your agents, or one you work with." />
+  <div class="nm">
+    {refused !== null && <Flash variant="danger" title="Not sent." focus>{refused}</Flash>}
+    <NoteBox to={null} action={Astro.url.pathname} draft={draft} named={named} />
+  </div>
+</Layout>
+<style>
+  .nm {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+  }
+</style>

@@ -246,7 +246,7 @@ pub(crate) fn tree(g: &gix::Repository, o: &Value) -> Res<Out> {
             let name = e.filename.to_str_lossy().into_owned();
             let p = if dir.is_empty() { name.clone() } else { format!("{dir}/{name}") };
             let size = if e.mode.is_blob() || e.mode.is_link() {
-                g.find_header(e.oid).ok().map(|h| h.size())
+                Some(g.find_header(e.oid)?.size())
             } else {
                 None
             };
@@ -338,11 +338,13 @@ pub(crate) fn is_binary(d: &[u8]) -> bool {
     d[..d.len().min(8000)].contains(&0)
 }
 
-pub(crate) fn blob_data(g: &gix::Repository, id: &gix::oid, mode: gix::objs::tree::EntryMode) -> Vec<u8> {
+/// A side's bytes: none for no blob (the null id) or a submodule; a blob that isn't here is an
+/// error, never empty, so a read over too few packs fails rather than answering wrong.
+pub(crate) fn blob_data(g: &gix::Repository, id: &gix::oid, mode: gix::objs::tree::EntryMode) -> Res<Vec<u8>> {
     if mode.is_commit() || id.is_null() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    g.find_blob(id).map(|b| b.data.clone()).unwrap_or_default()
+    Ok(g.find_blob(id)?.data.clone())
 }
 
 pub(crate) fn file_diff(path: String, old_path: Option<String>, status: &str, old: &[u8], new: &[u8]) -> Value {
@@ -474,31 +476,32 @@ pub(crate) fn tree_changes(g: &gix::Repository, old: Option<ObjectId>, new: Obje
     Ok((out, more))
 }
 
-/// A blob's size from its object header (nothing loaded): 0 for none or a submodule.
-fn side_size(g: &gix::Repository, (id, mode): &Side) -> u64 {
-    if id.is_null() || mode.is_commit() { 0 } else { g.find_header(*id).map(|h| h.size()).unwrap_or(0) }
+/// A blob's size from its object header (nothing loaded): 0 for none or a submodule; one that
+/// isn't here is an error.
+fn side_size(g: &gix::Repository, (id, mode): &Side) -> Res<u64> {
+    Ok(if id.is_null() || mode.is_commit() { 0 } else { g.find_header(*id)?.size() })
 }
 
 /// One changed file as a diff read returns it: `{path, oldPath, status, additions, deletions,
 /// binary, patch, lines, omitted, sha, changes}`. Its header (path, status, counts) always; its
 /// patch, and `hl`, only within `budget`. `omitted`: null (inline), "budget", "large", "binary" or
 /// "generated". `additions`, `deletions`, `lines` and `changes` are null where it wasn't read.
-pub(crate) fn budgeted(g: &gix::Repository, c: &Changed, budget: &mut Budget, hl: Option<&mut super::code::DiffHl>) -> Value {
-    let (osize, nsize) = (side_size(g, &c.old), side_size(g, &c.new));
+pub(crate) fn budgeted(g: &gix::Repository, c: &Changed, budget: &mut Budget, hl: Option<&mut super::code::DiffHl>) -> Res<Value> {
+    let (osize, nsize) = (side_size(g, &c.old)?, side_size(g, &c.new)?);
     let sha = if c.status == "deleted" { c.old.0 } else { c.new.0 }.to_string();
     let head = |omitted: &str| {
         json!({"path": c.path, "oldPath": c.from, "status": c.status, "additions": null, "deletions": null, "binary": false,
             "patch": null, "lines": null, "changes": null, "omitted": omitted, "sha": sha})
     };
     if osize > FILE_SIZE || nsize > FILE_SIZE {
-        return head("large");
+        return Ok(head("large"));
     }
     if osize + nsize > budget.read {
-        return head(if budget.spent { "budget" } else { "large" });
+        return Ok(head(if budget.spent { "budget" } else { "large" }));
     }
     budget.read -= osize + nsize;
-    let od = blob_data(g, &c.old.0, c.old.1);
-    let nd = blob_data(g, &c.new.0, c.new.1);
+    let od = blob_data(g, &c.old.0, c.old.1)?;
+    let nd = blob_data(g, &c.new.0, c.new.1)?;
     let mut v = file_diff(c.path.clone(), c.from.clone(), c.status, &od, &nd);
     let lines = v["additions"].as_u64().unwrap_or(0) + v["deletions"].as_u64().unwrap_or(0);
     v["lines"] = json!(lines);
@@ -533,7 +536,7 @@ pub(crate) fn budgeted(g: &gix::Repository, c: &Changed, budget: &mut Budget, hl
             }
         }
     }
-    v
+    Ok(v)
 }
 
 /// A tree diff, sorted by path, listed up to MAX_CHANGES (`more` past it). With `range` (offset,
@@ -566,20 +569,22 @@ pub(crate) fn diff_paged(
     let mut files = Vec::new();
     let mut budget = Budget::page();
     for c in changes.iter().skip(from_i).take(count) {
-        files.push(budgeted(g, c, &mut budget, hl.as_deref_mut()));
+        files.push(budgeted(g, c, &mut budget, hl.as_deref_mut())?);
     }
-    let stats = stats.then(|| {
+    let stats = if stats {
         let mut counting = Budget::counts();
         let (mut adds, mut dels, mut partial) = (0u64, 0u64, more);
         for c in &changes {
-            let v = budgeted(g, c, &mut counting, None);
+            let v = budgeted(g, c, &mut counting, None)?;
             match (v["additions"].as_u64(), v["deletions"].as_u64()) {
                 (Some(a), Some(d)) => (adds, dels) = (adds + a, dels + d),
                 _ => partial = true,
             }
         }
-        (adds, dels, partial)
-    });
+        Some((adds, dels, partial))
+    } else {
+        None
+    };
     Ok(Paged { files, total, more, stats })
 }
 
@@ -804,10 +809,18 @@ fn store(cfg: &Cfg, repo: &str, o: &Value, write: impl FnOnce(&mut dyn std::io::
         std::io::Write::flush(&mut file)?;
     }
     let bytes = std::fs::metadata(&path)?.len();
-    super::upload(cfg, key, &path)?;
-    let indexed = super::index_into(cfg, repo, &mut std::io::BufReader::new(std::fs::File::open(&path)?))?;
-    if let Some(i) = &indexed.index_path {
-        super::ranged::store_index(cfg, key, i);
+    // What was made, looked through whole before any of it is stored, as receive does a push, for
+    // githost's own tokens.
+    // Clean, it's uploaded, then moved into the repository's cache as the same pass indexed it.
+    let look = tmp.join(format!("look-{}", key.replace('/', "_")));
+    let into = super::objects_dir(cfg, repo).join("pack");
+    let indexed = super::look_made(&look, &path, &into, || super::upload(cfg, key, &path))?;
+    // Stored with its index, or not at all (the delete takes both).
+    if let Some(i) = &indexed.index_path
+        && let Err(e) = super::ranged::store_index(cfg, key, i)
+    {
+        super::delete_object(cfg, key);
+        return Err(e);
     }
     super::record(cfg, repo, key, &indexed)?;
     Ok(json!({"key": key, "objects": indexed.index.num_objects, "bytes": bytes}))
@@ -1254,4 +1267,72 @@ mod carry_tests {
         assert_eq!(able(false, 1).0, 200, "only a carrying pull is capped");
     }
 
+    /// githost's own tokens in what the engine makes: a suggestion's line or a blob made
+    /// over the API holding one, or a merge whose message does, is refused with its account and hash (never
+    /// its text) and stores nothing. What a merge stores is only what it makes: a head's own objects were
+    /// looked through when they were pushed (receive), so a clean merge of them stores. Clean, each is stored.
+    #[test]
+    fn a_merge_a_suggestion_or_a_make_holding_a_token_is_refused_and_stores_nothing() {
+        // Made up: the shape of a token, no real one.
+        let token = format!("ghp_{}.1.101", "A".repeat(43));
+        let src = Repo::new("tokens-made");
+        src.commit("a.txt", "1\n", "base");
+        src.git(&["checkout", "-q", "-b", "side"]);
+        let theirs = src.commit("b.txt", "2\n", "side");
+        src.git(&["checkout", "-q", "main"]);
+        let ours = src.commit("c.txt", "3\n", "main");
+        let (url, seen) = crate::upload_tests::gateway();
+        let cfg = Cfg { data: src.dir.join("engine"), ..crate::upload_tests::cfg(&url) };
+        let repo = "tokensmade1";
+        let pack = super::super::objects_dir(&cfg, repo).join("pack");
+        std::fs::create_dir_all(&pack).unwrap();
+        src.git(&["pack-objects", "-q", "--all", pack.join("pack").to_str().unwrap()]);
+        let sent = |key: &str| seen.lock().unwrap().iter().any(|(_, path, _)| path.contains(key));
+        let left = || std::fs::read_dir(cfg.data.join("tmp")).map(|d| d.count()).unwrap_or(0);
+        let g = || open(&cfg.data.join(repo)).unwrap();
+        let json_of = |out: Out| match out {
+            Out::Json(s, v) => (s, v),
+            _ => panic!("not JSON"),
+        };
+        let hash = super::super::leaked::hash(token.as_bytes());
+        let refused = |v: &Value| {
+            assert_eq!((v["tokens"][0]["account"].as_u64(), v["tokens"][0]["hash"].as_str()), (Some(101), Some(hash.as_str())), "{v}");
+            assert!(!v.to_string().contains(&token), "never the token: {v}");
+        };
+
+        let o = json!({"key": format!("{repo}/1-suggest.pack"), "head": ours.to_string(), "now": 1_700_000_000, "name": "t", "email": "t@t.invalid",
+            "edits": [{"path": "c.txt", "startLine": 1, "replacement": format!("TOKEN={token}")}]});
+        let (status, v) = json_of(refused_for_tokens(suggest(&cfg, repo, g(), &o)).unwrap());
+        assert_eq!((status, v["tokens"][0]["path"].as_str()), (422, Some("c.txt")), "{v}");
+        refused(&v);
+        assert!(!sent("1-suggest.pack"));
+        assert_eq!(left(), 0, "nor stays on disk, the refused pack or its scan's index");
+
+        let made = |key: &str, content: &str| {
+            let o = json!({"write": repo, "key": format!("{repo}/{key}"), "object": {"kind": "blob", "content": content, "encoding": "utf-8"}});
+            json_of(refused_for_tokens(super::super::make::make(&cfg, repo, &g(), None, None, &o)).unwrap())
+        };
+        let (status, v) = made("2-make.pack", &format!("{token}\n"));
+        assert_eq!(status, 422, "{v}");
+        refused(&v);
+        assert!(!sent("2-make.pack"));
+        let (status, v) = made("3-make.pack", "nothing here\n");
+        assert_eq!(status, 200, "{v}");
+        assert!(sent("3-make.pack"));
+
+        let merge_with = |key: &str, message: &str| {
+            let o = json!({"key": format!("{repo}/{key}"), "ours": ours.to_string(), "theirs": theirs.to_string(), "method": "merge",
+                "now": 1_700_000_000, "message": message});
+            json_of(refused_for_tokens(merge(&cfg, repo, g(), &o, None)).unwrap())
+        };
+        let (status, v) = merge_with("4-merge.pack", &format!("Merge side\n\nTOKEN={token}"));
+        assert_eq!((status, v["tokens"][0]["path"].as_str()), (422, None), "{v}");
+        assert!(v["tokens"][0]["commit"].is_string(), "the merge's own commit: {v}");
+        refused(&v);
+        assert!(!sent("4-merge.pack"));
+        assert_eq!(left(), 0);
+        let (status, v) = merge_with("5-merge.pack", "Merge side");
+        assert_eq!(status, 200, "{v}");
+        assert!(sent("5-merge.pack"));
+    }
 }

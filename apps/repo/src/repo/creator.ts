@@ -34,7 +34,7 @@ interface Making {
   readonly agent: Usage.MakingAgent | undefined;
   /**
    * An agent making it, then its whole chain as its seal has it (creator first, up to the person). The
-   * new repository's Tenant makes its own agents among them admins as it lists it, and records all.
+   * new repository's Tenant makes the maker its admin when it's its own agent, and records them all.
    */
   readonly makers: readonly number[];
   /** The site administrator restoring a backup under its owner: who `repo.created` says made it. */
@@ -52,9 +52,9 @@ const OWN_MAKING: Omit<Making, "cause"> = {
  * How `caller` makes a repository under `ownerId`. Under its own account, nothing is checked and no
  * one added: ownership is the role. An owned agent owns no repositories and creates in its owner's
  * account (main's rule), where ownership gives an agent nothing, so it's made the repository's
- * admin. So is each agent of its chain: an agent's role is the lowest over its chain, so without
- * them an agent started by an agent couldn't read what it made, and each could have made it itself.
- * Anyone else is the Tenant's to let in.
+ * admin. Only it: the agents above it don't lower its rank there (ReachSql's linkRank), and a chain
+ * answers for an agent without owning what it makes (product-head). Anyone else is the Tenant's to
+ * let in.
  */
 function makingUnder(caller: Principal, ownerId: number): Making {
   const cause = Audit.causeOf(caller);

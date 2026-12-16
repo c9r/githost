@@ -13,6 +13,8 @@
 // is asked once whether they're an administrator, and the Tenant is then called on api's
 // S(api, admin) for them instead of their seal; its routes take that claim for these reads and
 // changes only. Anyone else outside the org gets 404, a member asking for an owner's change 403.
+// The instance's scheduled backup reads as its site administrator (admin/instance-export.ts): the
+// three lists, on S(api, admin) for them, with neither the membership nor auth asked again.
 //
 // A page is at most 100 (the Tenant's page), by id; `after` names the last row of the page before
 // by login or slug, as main's did, and a full page links the next as main's did.
@@ -52,6 +54,7 @@ const ROUTE_CALLS = {
   createTeam: 4,
   addTeamMember: 5,
   restoreMember: 3,
+  auditLog: 4,
 } as const;
 
 /** The largest page: the Tenant's. */
@@ -172,6 +175,19 @@ async function standingOf(
     TenantDomain: call.env.TenantDomain,
     token: caller.seal,
   };
+  // The scheduled backup (admin/instance-export.ts): its administrator, confirmed already, for a
+  // read; no one for a change, which it never asks for.
+  if (caller.instanceExport !== undefined)
+    return need === "member"
+      ? {
+          standing: "admin",
+          tenant: await adminTenant(
+            call,
+            caller,
+            caller.instanceExport.adminId,
+          ),
+        }
+      : { standing: null, tenant: own };
   const p = caller.principal;
   if (p === undefined) return { standing: null, tenant: own };
   let standing: Standing = null;
@@ -304,6 +320,94 @@ async function getMembers(call: RestCall, org: string): Promise<Response> {
     answer.next !== null,
     limit,
   );
+}
+
+/** `?what=` and `?why=`: a short fixed word (Audit.What, Audit.Why), or null when absent. */
+function wordOf(url: URL, name: string): string | null {
+  const v = url.searchParams.get(name);
+  if (v === null || v === "") return null;
+  return /^[a-z][a-z-]{0,39}$/.test(v)
+    ? v
+    : fail(400, name + " is a short word, as role or repository-made");
+}
+
+/** `?before=`: the `_document_id` the page before ended with; null when absent. */
+function beforeOf(url: URL): number | null {
+  const raw = url.searchParams.get("before");
+  if (raw === null || raw === "") return null;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n > 0
+    ? n
+    : fail(400, "before is a _document_id from the page before");
+}
+
+/**
+ * @route GET /api/v3/orgs/:org/audit-log
+ * GitHub's route: the org's audit log, newest first, for its owners and site administrators (404
+ * outside, 403 for a member). `?per_page=≤100&before=<_document_id>&what=&why=`, Link-paged with
+ * `before`. Each entry in GitHub's keys where it has them (`@timestamp`, `_document_id`, `action`,
+ * `actor`, `org`, `repo`, `user`) and githost's whole entry as `entry` (the notebook audit-log.md
+ * says each key): `action` is its `what`, `why` what it followed from (`repository-made`).
+ */
+async function getAuditLog(call: RestCall, org: string): Promise<Response> {
+  const caller = await callerOf(call, READ_METER);
+  const perPage = call.url.searchParams.get("per_page");
+  const limit =
+    perPage === null || perPage === ""
+      ? 30
+      : Number.isInteger(Number(perPage)) && Number(perPage) > 0
+        ? Math.min(Number(perPage), MAX_PAGE)
+        : fail(400, "per_page must be a whole number");
+  const o = await orgAnd(call, org, []);
+  const { standing, tenant } = await standingOf(
+    call,
+    caller,
+    o.org.id,
+    "owner",
+  );
+  requireStanding(standing, "owner");
+  const page = await TenantClient.auditLog(
+    tenant,
+    { tenantId: o.org.id },
+    {
+      before: beforeOf(call.url),
+      limit,
+      what: wordOf(call.url, "what"),
+      why: wordOf(call.url, "why"),
+    },
+  );
+  const rows = page.entries.map(({ seq, origin, entry, names, repository }) => {
+    const nameOf = (id: number | undefined): string | null =>
+      id === undefined ? null : (names.find((n) => n.id === id)?.name ?? null);
+    const userId =
+      entry.who?.kind === "account" ? Number(entry.who.id) : undefined;
+    return {
+      "@timestamp": entry.at,
+      _document_id: String(seq),
+      action: entry.what,
+      why: entry.from?.why ?? null,
+      actor: nameOf(entry.by?.id),
+      actor_id: entry.by?.id ?? null,
+      org: o.org.login,
+      org_id: o.org.id,
+      repo: repository === null ? null : o.org.login + "/" + repository,
+      repo_id: entry.on.kind === "repository" ? Number(entry.on.id) : null,
+      user: nameOf(userId),
+      user_id: userId ?? null,
+      created_at: entry.at,
+      // Where it was written: null for the org's own, else the object that sent it (`r7`, `a12`).
+      origin,
+      entry,
+    };
+  });
+  const headers = new Headers({ "Content-Type": "application/json" });
+  if (page.next !== null) {
+    const next = new URL(call.url);
+    next.searchParams.set("before", String(page.next));
+    next.searchParams.set("per_page", String(limit));
+    headers.set("Link", `<${next.toString()}>; rel="next"`);
+  }
+  return new Response(JSON.stringify(rows), { headers });
 }
 
 /** @route GET /api/orgs/:org/teams */
@@ -492,6 +596,7 @@ async function putRestoredMember(
 
 export {
   ROUTE_CALLS,
+  getAuditLog,
   getMembers,
   isSiteAdmin,
   getTeamMembers,

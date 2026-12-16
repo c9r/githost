@@ -6,7 +6,7 @@ order: 5
 
 # GraphQL
 
-GitHub's GraphQL API, the subset `gh` sends (pinned gh 2.107.0: repo view/clone/create, issue create/list/view/comment/close, pr create/list/view/checks/diff/review/merge, `--auto` included, and run view/watch's pull-request lookup). Types and fields use GitHub's names and shapes. Introspection (`__type`, `__schema`) answers from the schema githost serves. It costs no Durable Object call.
+GitHub's GraphQL API, the subset `gh` sends (pinned gh 2.107.0: repo view/clone/create, issue create/list/view/comment/close, pr create/list/view/checks/diff/review/merge, `--auto` included, run view/watch's pull-request lookup, and `gh project`: see [Projects](projects-v2.md#graphql)). Types and fields use GitHub's names and shapes. Introspection (`__type`, `__schema`) answers from the schema githost serves. It costs no Durable Object call.
 
 - **Request:** `POST /api/graphql` with `{"query", "variables"?, "operationName"?}`. Without `operationName`, the query's only operation runs, as gh sends it. A credential is required, in any form the REST API takes (`Authorization: token …`, `Bearer`, Basic, the session cookie). Without one the answer is 401 `This endpoint requires you to be authenticated.`, and a bad one gets 401 `Bad credentials`. Queries are at most 64 KiB.
 - **Answers:** HTTP 200 with `{"data", "errors"}` as GitHub writes them. Each error is `{type?, path, locations, message}`:
@@ -21,7 +21,7 @@ GitHub's GraphQL API, the subset `gh` sends (pinned gh 2.107.0: repo view/clone/
 | Limit                                                                                                                                       | Value                                                                  | Error `type`                                            |
 | ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------- |
 | `first` or `last` on a connection whose `nodes` or `edges` are selected                                                                     | required, 1–100                                                        | `MISSING_PAGINATION_BOUNDARIES`, `EXCESSIVE_PAGINATION` |
-| Nodes: each connection's `first`/`last` times its parents'                                                                                  | ≤ 100,000                                                              | `MAX_NODE_LIMIT_EXCEEDED`                               |
+| Nodes: each connection's `first`/`last` times its parents' (`first: 0` asks a count alone, with no nodes below it)                             | ≤ 500,000, GitHub's own                                                 | `MAX_NODE_LIMIT_EXCEEDED`                               |
 | Depth (introspection exempt)                                                                                                                | ≤ 12                                                                   | `MAX_DEPTH_EXCEEDED`                                    |
 | Repositories per request, counting every node id in the arguments however long the list                                                     | ≤ 3                                                                    | `RESOURCE_LIMITS_EXCEEDED`                              |
 | Worst-case subrequests: authorize (1 + 2 per repository) plus each route the query can reach, at that route's audited ceiling               | ≤ 10 (the program holds every route to 10 of the 16-subrequest budget) | `RESOURCE_LIMITS_EXCEEDED`                              |
@@ -51,7 +51,11 @@ So `comments(first: N)` and `comments(last: N)` (N ≤ 100) and the head commit'
 
 **Also served:** `Repository.labels` (by name) and `milestones`, a page
 each in one call, with `totalCount` from one more call only when the page isn't the whole list;
-`assignedActors` on issues and pull requests; and `updateIssue`, `updateIssueComment`,
+`assignedActors` on issues and pull requests; `Issue.parent`, `subIssues` and `subIssuesSummary`,
+from one read of the issue's parent and sub-issues (their number, title and state; more of one loads it);
+`Issue.issueType` with the issue, and `issueTypeId` on `createIssue` and `updateIssue`, and
+`updateIssueIssueType` (an `IssueType` id names its organization and the type there, so another
+owner's is NOT_FOUND); and `updateIssue`, `updateIssueComment`,
 `deleteIssueComment`, `addLabelsToLabelable`, `removeLabelsFromLabelable` (a read and one write,
 however many labels) and `replaceActorsForAssignable` (logins, an agent's as `owner/name`, in one
 directory read); `reopenPullRequest`, `convertPullRequestToDraft`, `markPullRequestReadyForReview`;
@@ -63,7 +67,8 @@ fields with `... on Issue` or `... on PullRequest`.
 
 **Not served here:**
 
-- `search`, Projects (always empty `projectItems`), sub-issues, issue types and dependencies (empty or null);
+- `search`, Projects (always empty `projectItems`), dependencies (empty), an organization's list
+  of issue types (use REST's `GET /orgs/{org}/issue-types`), and the sub-issue mutations (use REST's `…/sub_issues`);
 - reactions' users (counts only);
 - `commits` beyond the head commit (use `GET …/pulls/{n}/commits`);
 - creating repositories for an organization (use `POST /orgs/{org}/repos`), template repositories;

@@ -7,18 +7,23 @@
 //
 // Read from the state's Durable Object SQLite files (read-only, so while the host serves too):
 // a pending dispatch has no run yet, so no API lists it.
-import { readdirSync, statSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+// The host serves while this reads, so its temporary files (the engine's views) come and go: one
+// gone between the listing and its stat, or its own listing, was never a Durable Object's file.
 const files = (dir: string): string[] =>
-  readdirSync(dir).flatMap((n) => {
-    const p = join(dir, n);
-    return statSync(p).isDirectory()
-      ? files(p)
-      : p.endsWith(".sqlite")
-        ? [p]
-        : [];
+  readdirSync(dir, { withFileTypes: true }).flatMap((d) => {
+    const p = join(dir, d.name);
+    if (d.isFile()) return p.endsWith(".sqlite") ? [p] : [];
+    if (!d.isDirectory()) return [];
+    try {
+      return files(p);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw e;
+    }
   });
 
 /** What in `state` CI hasn't finished: one line each, none when settled. */

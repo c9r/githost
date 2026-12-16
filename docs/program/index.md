@@ -1,6 +1,6 @@
 ---
 title: Running a program
-description: How a program runs from a repository on githost: status, plans, issues, decisions and evals, as one practice.
+description: How a program runs from a repository on githost: status, plans, issues and evals, as one practice.
 order: 1
 ---
 
@@ -17,8 +17,7 @@ This guide is about keeping them well. It describes one practice, in the order a
 1. **[Status](status-and-plans.md):** where the work stands now.
 2. **[Plans](status-and-plans.md):** what's intended, and why.
 3. **[Issues](issues.md):** what's wanted, one file per issue, and the board built from them.
-4. **[Decisions](decisions.md):** what was chosen, by whom, and why.
-5. **[Evals](evals.md):** judging the work against what the plan meant, in writing, by a judge
+4. **[Evals](evals.md):** judging the work against what the plan meant, in writing, by a judge
    the program chose.
 
 Each part is a habit of writing files, not a feature to turn on. githost's part is to make the
@@ -37,7 +36,7 @@ There's no switch. githost reads the parts from their names in any repository
   included. In the program that builds githost, `projects/platform/` and `projects/docs/` are
   projects because each has a `STATUS.md`; a folder inside one that has its own status is a
   sub-project. Nothing else declares a project: start one by writing its status.
-- **A project's `issues/` folder holds its issues, and its `decisions/` folder its decisions.**
+- **A project's `issues/` folder holds its issues.**
 - **A project's own branch is `project/<name>`,** where its agents commit as they work, so
   `projects/docs/` works on `project/docs`.
 
@@ -49,7 +48,7 @@ every field githost builds from the files.
 
 The repository's **Overview** tab shows them: the root status, each project with its status line,
 plan, branch and who has been working in it, recently changed notes, activity across every branch,
-and a "For you" list for the repository's administrators. It's a view of the files at the default
+and the open issues assigned to you. It's a view of the files at the default
 branch's tip, rebuilt a second or two after each push.
 
 Everything else in the repository (notebooks, scripts, briefs, templates) is ordinary files that

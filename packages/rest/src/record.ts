@@ -51,7 +51,6 @@ export function authorIds(s: Record_.Summary): number[] {
   for (const b of s.branches) add(b.last);
   for (const a of s.activity) add(a);
   for (const a of s.projectActivity) add(a);
-  for (const f of s.forYou) add(f.last);
   const signed = (x: Record_.Signed | null): void => {
     if (x !== null && x.author.accountId !== null) ids.push(x.author.accountId);
   };
@@ -154,14 +153,6 @@ export function recordShape(
           },
     below: p.below,
   });
-  const forYou = s.forYou.map((f) => ({
-    path: f.path,
-    branch: f.branch,
-    project: f.project,
-    line: f.line,
-    text: f.text,
-    last: last(f.last),
-  }));
   const values = (v: string | readonly string[] | undefined) =>
     v === undefined ? [] : typeof v === "string" ? [v] : [...v];
   const first = (v: string | readonly string[] | undefined) =>
@@ -222,7 +213,7 @@ export function recordShape(
     s.issues === null
       ? null
       : {
-          for_you: s.issues.forYou.map((f) => ({
+          assigned: s.issues.assigned.map((f) => ({
             path: f.path,
             project: f.project,
             number: f.number,
@@ -239,7 +230,7 @@ export function recordShape(
             branch: f.branch,
             diverged: f.diverged,
           })),
-          for_you_more: s.issues.forYouMore,
+          assigned_more: s.issues.assignedMore,
         };
   if (brief)
     return {
@@ -257,7 +248,6 @@ export function recordShape(
       plan: s.plan,
       projects: s.projects.map(slim),
       projects_total: s.projectsTotal,
-      for_you: forYou,
       issues,
       decisions,
       page,
@@ -308,7 +298,6 @@ export function recordShape(
     branches_truncated: s.branchesTruncated,
     activity: (root ? s.activity : s.projectActivity).map(activity),
     activity_more: s.activityMore,
-    for_you: forYou,
     decisions,
     issues,
     page,

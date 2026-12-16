@@ -43,6 +43,26 @@ export interface Principal {
   id: number;
   type: "User" | "Bot";
   owner: string | null;
+  /** A person's session (for what a token may not do, such as answering an invitation). */
+  session?: string | undefined;
+}
+
+/** A repository's grant: a login (an agent's or a person's), or one limited to refs or paths. */
+export type RepoGrant =
+  | string
+  | {
+      readonly name: string;
+      readonly refs?: readonly string[] | undefined;
+      readonly paths?: readonly string[] | undefined;
+    };
+
+/** A repository for mkRepo: who may do what, and which branches are protected. */
+export interface RepoSpec {
+  readonly admins?: readonly RepoGrant[] | undefined;
+  readonly writers?: readonly RepoGrant[] | undefined;
+  readonly readers?: readonly RepoGrant[] | undefined;
+  /** Branches that change only through a pull request. */
+  readonly protected?: readonly string[] | undefined;
 }
 
 export interface ShResult {
@@ -55,8 +75,10 @@ export interface Helpers {
   /** The host under test, e.g. http://127.0.0.1:8790. */
   BASE: string;
   PORT: number;
-  /** The acceptance (administrator) token. */
+  /** The site administrator's token (on serve:system, the person it claims first). */
   TOKEN: string;
+  /** The acceptance interface's token: it opens /acceptance/* and nothing else. */
+  ACCEPTANCE_TOKEN: string;
   /** This run's suffix: the shared repository's name, and every principal's. */
   R: string;
   /** This run's scratch directory. */
@@ -81,6 +103,8 @@ export interface Helpers {
     kind?: "agent" | "user",
     admin?: boolean,
   ) => Promise<Principal>;
+  /** `acceptance/<name>` with these grants and protected branches; answers its full name. */
+  mkRepo: (name: string, spec?: RepoSpec) => Promise<string>;
   bearer: (a: { token: string }) => string;
   basic: (a: { name: string; token: string }) => string;
   /** A git remote URL for `repo` with `a`'s credentials. */
@@ -132,7 +156,9 @@ export interface CollabRepo {
   olga: Principal;
   /** The working clone. */
   work: string;
-  /** `/api/repos/<R><path>`. */
+  /** The repository's admin (it can set protection, which the site administrator can't on acceptance's repositories). */
+  keeper: Principal;
+  /** `/api/v3/repos/acceptance/<R><path>`. */
   api: (path: string) => string;
   /** The first pull request's number. */
   n1: number;

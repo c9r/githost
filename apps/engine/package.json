@@ -5,6 +5,8 @@
   "exports": {
     "./contract": "./src/engine.ts",
     "./client": "./src/engine-client.ts",
+    "./admission": "./src/reader-admission.ts",
+    "./flights": "./src/flight-bounds.ts",
     "./plan": "./src/plan.ts",
     "./plan-client": "./src/plan-client.ts"
   },
