@@ -169,7 +169,7 @@ async function main() {
     await push("Config");
     await until("the record's first build", async () => {
       const r = await fetch(`${BASE}/api/repos/acceptance/${repo}/record`, {
-        headers: { authorization: `Bearer ${TOKEN}` },
+        headers: { authorization: bearer(pat) },
       });
       const j = (await r.json()) as {
         pending?: boolean;
