@@ -10,6 +10,7 @@
 //
 // Subrequests: the limiter (1, or 2 when a cached seal no longer opens), auth's verify on a cache
 // miss (≤1), auth's route (1).
+import { recordCredential } from "../rest/credential-http.ts";
 import { recordRate, refuseRate } from "../rest/rate-http.ts";
 import {
   checkSiteAdmin,
@@ -110,6 +111,7 @@ async function adminCaller(
       },
       who.rate,
     );
+  recordCredential(request, who.caller.principal);
   if (who.caller.rate !== null)
     recordRate(
       request,

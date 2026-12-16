@@ -77,8 +77,10 @@ and so on) for its calls.
 3. **Retire,** once every seal the old key signed has expired: 16 minutes after the switch for most rings
    (their seals live a minute), and a day and 15 minutes for `repo`'s, whose job tokens live a day. The old key goes.
 
-The engine's key can't be rotated this way yet. Its pack containers take secrets derived from it when they
-start, and a switch would shut out every one already running.
+The engine's key waits longer to retire: 6 hours and 15 minutes, for the tokens its containers use to
+reach storage. Its containers keep using the key they started on, and each starts again on the new key at
+its first moment with no call in flight. One that's never had such a moment by retire is restarted
+then, after its calls in flight finish or a minute passes.
 
 A step's wait counts from the end of its run, once every Worker is on the deploy that carries it. If a run
 fails before then, run it again without `--rotate-key` to finish it; the next step waits until you have.

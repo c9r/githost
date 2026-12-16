@@ -209,6 +209,7 @@ export const QUEUES: Readonly<
   "githost-session-moved": { consumer: "auth", producers: ["repo"] },
   "githost-member-left": { consumer: "auth", producers: ["repo"] },
   "githost-usage-notice": { consumer: "auth", producers: ["repo"] },
+  "githost-mod-start": { consumer: "auth", producers: ["repo"] },
 };
 
 /**

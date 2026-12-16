@@ -73,6 +73,7 @@ import type { Bindings, Env } from "./cloudflare.ts";
 import { Budget, budgeted } from "@githost/lib/subrequest-budget";
 import { apiMaxSubrequests } from "./routes.ts";
 import { planLimitResponse } from "./rest/rest-http.ts";
+import { stampCredential } from "./rest/credential-http.ts";
 import { asRead, conventional, withoutBody } from "./rest/conventions.ts";
 
 /** An import's id (repo's imports.ts IMPORT_ID). */
@@ -2320,6 +2321,7 @@ async function handleApiRequest(
   // A copy: a response passed on from another Worker has headers that can't be set.
   const out = new Response(answer.body, answer);
   out.headers.set("X-Content-Type-Options", "nosniff");
+  stampCredential(read, out.headers);
   // Charged as `read`, the request the routes saw.
   console.log(JSON.stringify(requestLine(read, out.status)));
   return out;

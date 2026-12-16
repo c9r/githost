@@ -49,6 +49,12 @@ interface DispatchWire {
   readonly workflows?: readonly string[] | undefined;
   /** That event's own part of `github.event`: GitHub's webhook body, or `{schedule}`. */
   readonly payload?: { readonly [key: string]: unknown } | undefined;
+  /**
+   * A pull dispatch's `github.event`: GitHub's pull_request body, made when it's sent (ci-dispatch-ops
+   * pullBodyOf). Apart from `payload` because a runner that doesn't know it must still judge the
+   * workflows' `types`: one that reads `payload` would take them as judged and start them all.
+   */
+  readonly pullPayload?: { readonly [key: string]: unknown } | undefined;
   readonly mergeGroup?:
     | { readonly baseRef: string; readonly baseSha: string }
     | undefined;

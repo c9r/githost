@@ -7,7 +7,8 @@
 // Subrequests: the caller (CALLER_CALLS: the limiter, auth's verify on a miss), then the rest
 // function's own bound (its BOUNDS), each route's sum in routes.ts.
 import { credentialed, jobRefused } from "@githost/rest/names";
-import { HttpError } from "@githost/lib/http-error";
+import { HttpError, acceptedPermissions } from "@githost/lib/http-error";
+import { recordCredential } from "./credential-http.ts";
 import { isSeal, type Principal } from "@githost/lib/claims";
 import type { Meter } from "@githost/lib/ratelimit";
 import { reads } from "@githost/directory/read";
@@ -154,6 +155,7 @@ async function callerOf(call: RestCall, asked: Meter): Promise<RestCaller> {
       },
       who.rate,
     );
+  recordCredential(request, who.caller.principal);
   refuseFineGrainedWrite(request, call.url, who.caller.principal);
   if (meter.conditional)
     recordLate(request, () => chargeAfter(env, who.caller.principal, rid));
@@ -267,6 +269,7 @@ function refuseNarrowCreate(principal: Principal): void {
     type: "forbidden",
     message:
       'fine-grained tokens can\'t create repositories without repositories "all" and administration: write; use a session or a full-access token',
+    accepted: acceptedPermissions([[["administration", "write"]]]),
   });
 }
 

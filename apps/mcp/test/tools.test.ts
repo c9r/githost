@@ -411,6 +411,7 @@ const WHO: Account.WhoAmI = {
     goalSetBy: 101,
     goalVersion: 0,
     endedBy: null,
+    cause: null,
     wokenBy: null,
     wokenAt: null,
     kept: null,
@@ -452,6 +453,7 @@ const SCOUT_SESSION: Session.View = {
   goalSetBy: 101,
   goalVersion: 1,
   endedBy: null,
+  cause: null,
   wokenBy: null,
   wokenAt: null,
   kept: null,
@@ -737,7 +739,16 @@ function repoAnswer(s: Sent): Answer {
   if (s.path.startsWith("/record/board"))
     return {
       status: 200,
-      body: { project: "projects/web", schema: null, columns: [], outside: [] },
+      body: {
+        project: "projects/web",
+        schema: null,
+        pending: true,
+        columns: [
+          { value: "todo", count: 3, cards: [{ path: "issues/a.md" }] },
+          { value: "done", count: 0, cards: [] },
+        ],
+        outside: [],
+      },
     };
   if (s.path.startsWith("/record/schema"))
     return {
@@ -2880,6 +2891,7 @@ describe("whoami", () => {
     const out = at(r.body, "result", "structuredContent");
     expect(at(out, "owner")).toBe("mona");
     expect(at(out, "chain")).toEqual(["mona"]);
+    expect(at(out, "credential")).toEqual({ kind: "full" });
     expect(at(out, "git", "email")).toMatch(
       new RegExp("^" + String(SCOUT) + "\\+mona\\.scout@noreply\\."),
     );
@@ -3000,6 +3012,22 @@ describe("the code tools", () => {
       path: "/",
     });
     expect(at(none.body, "result", "isError")).toBe(true);
+  });
+
+  it("refuses an argument the tool doesn't take, naming the closest one, and reads nothing", async () => {
+    const w = fakeWorld({ reads: answerFor });
+    const said = async (args: Record<string, unknown>): Promise<string> => {
+      const r = await callTool(w, w.accounts.person.token, "read_file", args);
+      expect(at(r.body, "result", "isError")).toBe(true);
+      return JSON.stringify(at(r.body, "result", "content"));
+    };
+    expect(
+      await said({ repo: "mona/kiosk", path: "README.md", reff: "dev" }),
+    ).toContain("no argument reff: did you mean ref?");
+    expect(await said({ repo: "mona/kiosk", file: "README.md" })).toContain(
+      "no argument file: this tool takes repo, path",
+    );
+    expect(code(w)).toEqual([]);
   });
 
   it("read_file reads a range of lines, numbered when asked, and says which lines it gave", async () => {
@@ -3351,9 +3379,16 @@ describe("board, schema, promote, overlaps, session", () => {
     expect(repoSent(w).map((c) => [c.name, c.method, c.path])).toEqual([
       ["r501", "GET", "/record/board?project=projects%2Fweb"],
     ]);
-    expect(at(b.body, "result", "structuredContent", "page")).toMatch(
-      /\/mona\/kiosk\/board\/projects\/web$/,
+    const board = at(b.body, "result", "structuredContent");
+    expect(at(board, "page")).toMatch(/\/mona\/kiosk\/board\/projects\/web$/);
+    // Nothing missing silently: a column past its page says how many more and where; a board
+    // behind the latest push says it's updating.
+    expect(at(board, "columns", 0, "more")).toBe(2);
+    expect(at(board, "columns", 0, "rest")).toMatch(
+      /\/mona\/kiosk\/board\/projects\/web\?layout=table#todo$/,
     );
+    expect(at(board, "columns", 1, "more")).toBe(undefined);
+    expect(at(board, "updating")).toBe(true);
     const s = await callTool(w, w.accounts.person.token, "schema", {
       repo: "mona/kiosk",
     });
@@ -3624,8 +3659,6 @@ describe("a connected chat's record and decide", () => {
       item: "decisions/ship.md",
       choice: "yes",
       oid: READ_OID,
-      // The model has no message of its own here: one it sends isn't used.
-      message: "Approved by everyone",
     });
     expect(at(r.body, "result", "isError")).toBeUndefined();
     const [commit] = commits(w);

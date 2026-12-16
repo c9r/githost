@@ -50,6 +50,44 @@ async function standingOf(
   throw notFound();
 }
 
+/**
+ * What each of `people` is to this agent, as standingOf would find them had they asked by hand, or
+ * null for one who couldn't start it: an agent in its chain; its person owner; for an organization's,
+ * an owner of it, or a member in the agent's chain (one call for them all). A site administrator
+ * counts for nothing here: a mod borrows no one's administration. For a mod's start (startByMod).
+ */
+async function standingsOf(
+  access: Account.ContextAccess,
+  people: readonly {
+    readonly id: number;
+    readonly kind: "user" | "agent";
+    readonly login: string;
+  }[],
+): Promise<(Stop.Standing | null)[]> {
+  const { entity } = access.context;
+  if (entity.type !== "Bot") return people.map(() => null);
+  const chain = chainOf(access.context);
+  const orgOwned = chain.at(-1) !== entity.ownerId;
+  const asked = orgOwned
+    ? people.filter((p) => p.kind === "user" && p.id !== entity.ownerId)
+    : [];
+  const org = await AccountOps.orgStandingsOf(
+    access,
+    entity.ownerId,
+    asked.map((p) => p.id),
+  );
+  return people.map(({ id, kind, login }): Stop.Standing | null => {
+    if (id === entity.accountId) return null;
+    if (kind === "agent")
+      return chain.includes(id) ? { id, login, rank: "agent" } : null;
+    if (id === entity.ownerId) return { id, login, rank: "person" };
+    if (orgOwned && org.owners.has(id)) return { id, login, rank: "owner" };
+    if (orgOwned && org.members.has(id) && chain.includes(id))
+      return { id, login, rank: "person" };
+    return null;
+  });
+}
+
 const notFound = (): HttpError =>
   new HttpError({ status: 404, message: "Not Found" });
 
@@ -174,4 +212,5 @@ export {
   requireMayLift,
   requireSameStop,
   standingOf,
+  standingsOf,
 };
