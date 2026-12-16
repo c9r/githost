@@ -348,6 +348,18 @@ function setChain(
     .toArray();
 }
 
+/** When the account retired, as heard here; null while it hasn't, or for an account not held here. */
+function selectRetiredAt(sql: SqlStorage, accountId: number): number | null {
+  return (
+    sql
+      .exec<{ readonly at: number | null }>(
+        "SELECT retired_at AS at FROM accounts WHERE account_id = ?",
+        accountId,
+      )
+      .toArray()[0]?.at ?? null
+  );
+}
+
 /** An agent's chain as its home keeps it; null when none is kept. */
 function selectChain(
   sql: SqlStorage,
@@ -540,6 +552,7 @@ export {
   selectRepoFull,
   setChain,
   selectChain,
+  selectRetiredAt,
   setFacts,
   directoryMigrations as migrations,
   REPO_COLUMNS,
