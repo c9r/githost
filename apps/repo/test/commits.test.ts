@@ -114,11 +114,13 @@ function owner(scopes: PathScope[] = []): CanAnswer {
       app: null,
     },
     pushes: true,
+    withheld: [],
     bypass: null,
     act: actOf(OWNER, null, {
       login: "octo",
       role: scopes.length > 0 ? "write" : "admin",
     }),
+    on: () => null,
     refs: [],
     paths: pathGate(
       scopes,
@@ -185,6 +187,25 @@ async function first(w: World): Promise<Commits.Committed> {
 }
 
 describe("POST /commits", () => {
+  it("makes an empty repository's first branch its default for an administrator, and for nobody else", async () => {
+    const after = (by: ReturnType<typeof owner>) =>
+      withCollab(async (base) => {
+        const w = world(base);
+        await CommitsOps.commitFiles(w.access, by, {
+          branch: "trunk",
+          expect: null,
+          message: "Start\n",
+          edits: [edit("README.md", "# web\n")],
+        });
+        return w.access.context.entity.defaultBranch;
+      });
+    expect(await after(owner())).toBe("trunk");
+    expect(await after({ ...owner(), role: "write" })).toBe("main");
+    expect(await after({ ...owner(), refs: [["refs/heads/trunk"]] })).toBe(
+      "main",
+    );
+  });
+
   it("makes the first commit of an empty repository, then one on it against the file's base", async () => {
     const out = await withCollab(async (base) => {
       const w = world(base);
@@ -321,6 +342,7 @@ describe("POST /commits", () => {
                   content: false,
                   partial: false,
                   catches: false,
+                  from: null,
                 },
               ],
               builtins: { "keep-comments": null },
@@ -465,6 +487,7 @@ describe("POST /commits", () => {
                 content: false,
                 partial: false,
                 catches: false,
+                from: null,
               },
             ],
             builtins: { "keep-comments": null },
@@ -489,8 +512,32 @@ describe("POST /commits", () => {
       const push = ProvenanceSql.selectCommitPushes(sql, [two.commit]).get(
         two.commit,
       );
+      w.roots.set(two.commit, [
+        ["README.md", 0o100644, one.blobs["README.md"] ?? ""],
+        ["notes.md", 0o100644, two.blobs["notes.md"] ?? ""],
+      ]);
+      // An issue githost writes for someone who can't push: their commit, but not a push.
+      const three = await CommitsOps.commitFiles(w.access, owner(), {
+        branch: "main",
+        expect: two.commit,
+        message: "Open it\n",
+        edits: [edit("issues/it.md", "# It\n")],
+        as: "issue",
+        role: "triage",
+      });
+      const rows = ProvenanceSql.selectCommitPushes(sql, [
+        two.commit,
+        three.commit,
+      ]);
       return {
         push: { agentId: push?.agentId, login: push?.act.login },
+        marks: [two.commit, three.commit].map((c) => {
+          const r = rows.get(c);
+          return [r?.act.login, r?.as, r?.act.hook, r?.act.role];
+        }),
+        runs: sql
+          .exec<{ n: number }>("SELECT count(*) AS n FROM ci_dispatches")
+          .one().n,
         log: sql
           .exec<{ login: string | null }>(
             "SELECT a.login FROM ref_log l JOIN acts a ON a.id = l.act ORDER BY l.seq",
@@ -505,8 +552,14 @@ describe("POST /commits", () => {
           .map((r) => r.name),
       };
     });
-    expect(out.log).toEqual(["octo", "octo"]);
+    expect(out.log).toEqual(["octo", "octo", "octo"]);
+    // The notes set off the `pushed` hook and a run, as the first commit did its run; the issue, neither.
     expect(out.pushers).toEqual(["octo"]);
+    expect(out.runs).toBe(2);
+    expect(out.marks).toEqual([
+      ["octo", null, null, "admin"],
+      ["octo", "issue", null, "triage"],
+    ]);
     // Who pushed the commit, as a decision's page reads it.
     expect(out.push).toEqual({ agentId: OWNER, login: "octo" });
   });
@@ -709,6 +762,7 @@ describe("POST /commits", () => {
                     content: false,
                     partial: false,
                     catches: false,
+                    from: null,
                   },
                 ],
                 builtins: { "keep-comments": null },

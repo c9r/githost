@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  doneWords,
   muteShape,
   notificationSummary,
   repoSubscriptionShape,
+  thingOf,
+  thingShape,
   threadShape,
   threadSubscriptionShape,
   watchShape,
@@ -45,6 +48,54 @@ const thread: ThreadFacts = {
   },
   text: null,
 };
+
+void describe("a watch's answer", () => {
+  void it("says what happened, who did it, and what they had asked", () => {
+    const c = {
+      kind: "done",
+      what: "finished: failure",
+      how: "started",
+      askedAt: Date.UTC(2026, 11, 15, 22, 10, 9),
+      why: "If green, merge #3.",
+    } as const;
+    const asked =
+      'You asked at 2026-12-15 22:10 UTC, and your reason was: "If green, merge #3."';
+    assert.equal(
+      doneWords(c, ["bo"]),
+      "finished: failure, started by bo. " + asked,
+    );
+    assert.equal(doneWords(c, []), "finished: failure. " + asked);
+    assert.equal(
+      doneWords({ ...c, what: "merged", how: "" }, ["bo"]),
+      "merged by bo. " + asked,
+    );
+  });
+
+  void it("reads the one thing named, and names it back the same way", () => {
+    const sha = "A".repeat(40);
+    assert.equal(thingOf({ paths: ["a"] }), undefined);
+    for (const [given, thing] of [
+      [{ run: 41 }, "run/41"],
+      [{ commit: sha.toLowerCase() }, "commit/" + sha.toLowerCase()],
+      [{ issue: 12 }, "issue/12"],
+      [{ pull_request: 7 }, "pull/7"],
+    ] as const) {
+      assert.deepEqual(thingOf(given), { thing });
+      assert.deepEqual(thingShape(thing), given);
+    }
+    assert.deepEqual(thingOf({ commit: sha }), {
+      thing: "commit/" + sha.toLowerCase(),
+    });
+    for (const bad of [
+      { run: 41, issue: 2 },
+      { run: "41" },
+      { issue: 0 },
+      { commit: "abc1234" },
+      { issue: 1, ref: "dev" },
+    ])
+      assert.equal("wrong" in (thingOf(bad) ?? {}), true, JSON.stringify(bad));
+  });
+});
 
 void describe("threads", () => {
   void it("answers the gateway's thread fields, with the subject's path made absolute", () => {
@@ -245,8 +296,20 @@ void describe("the summary", () => {
     );
     assert.equal(s("ci_activity", []), "Ci activity");
     assert.equal(
-      s("x", [{ kind: "said", hook: "h", text: "t".repeat(200) }]).length,
+      s("x", [{ kind: "said", hook: "h", on: null, text: "t".repeat(200) }])
+        .length,
       140,
+    );
+    assert.equal(
+      s("hook", [
+        {
+          kind: "said",
+          hook: "triage",
+          on: "when ines labeled #12",
+          text: "t",
+        },
+      ]),
+      "register.ts's hook triage, when ines labeled #12",
     );
   });
 });

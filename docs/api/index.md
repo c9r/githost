@@ -56,9 +56,6 @@ repository, its history or the number of anything. githost runs on Cloudflare Wo
 every call to a Durable Object, R2 or another service counts, and production enforces the limit.
 So every route is held to a budget of 16, and most use far fewer:
 
-- every response carries `x-githost-subrequests`, the count it made, and
-  `x-githost-directory-writes`, the directory's write batches among them, when there were any (no
-  read makes one);
 - reference pages give each route's count where it matters;
 - GraphQL plans a query's worst case before running it and refuses one that could exceed its
   ceiling (`x-githost-graphql-plan`);
@@ -81,8 +78,8 @@ field names are camelCase, times are milliseconds since the Unix epoch, object i
 SHA-1. Errors are `{"error": "<message>"}` with status 400 (bad input), 401 (no or bad
 credentials), 403 (authenticated but not allowed), 404 (no such thing, *or* not visible to you),
 409 (conflict: stale state, merge conflict, name taken). Refusals from the permission check
-(`can()`, in [Repositories API](repositories.md)) add `"hint"`: what to do instead
-(`"git push origin HEAD:refs/for/main"`).
+often end with what to do instead, in parentheses: `token lacks issues:write (create a token with
+issues:write)`.
 
 **GitHub's shapes** (`/api/v3`, GraphQL) keep GitHub's field names, errors and paging, so
 existing clients work unchanged. `/api/v3` is GitHub Enterprise Server's base path, so `gh` works

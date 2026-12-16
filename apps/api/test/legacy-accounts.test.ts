@@ -6,7 +6,7 @@ import { call } from "./http.ts";
 
 /** What POST /api/principals says with a person: how they get in. */
 const SIGN_IN_LINK =
-  'A person makes their own tokens once signed in. Give them a one-time sign-in link: POST /api/admin/signin/links {"login":"octocat"}';
+  'A person makes their own tokens once signed in. Give them a one-time sign-in link, from a session you signed in to: POST /api/admin/signin/links {"login":"octocat"}';
 
 describe("POST /api/orgs", () => {
   it("makes a site administrator's organization with no owner, its bio and its base role, as a restore asks", async () => {

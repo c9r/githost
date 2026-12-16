@@ -67,8 +67,8 @@ const RESTORED_TOKEN: Credential.TokenCreateBody = {
   refs: null,
   paths: null,
   agentsOrg: null,
-  // An agent's token lasts until it's revoked, as main's did.
-  expires: { kind: "never" },
+  // An agent's: until it's revoked, or the token that restores it ends.
+  expires: { kind: "default" },
 };
 
 const forbidden = (message: string): HttpError =>
@@ -266,12 +266,10 @@ async function restore(
     queueStep(context, now);
     return AgentsOps.bumpGrantVersion(context, now);
   });
-  const token = await CredentialOps.createToken(
-    context,
-    RESTORED_TOKEN,
-    now,
-    principal?.id ?? null,
-  );
+  const token = await CredentialOps.createToken(context, RESTORED_TOKEN, now, {
+    id: principal?.id ?? null,
+    end: CredentialOps.endGivenBy(access),
+  });
   if (bumped)
     await AgentsOps.deliverGrantChange(access, "The agent is restored");
   return { agent: { ...AgentsOps.selfKey(agent), revoked: false }, token };

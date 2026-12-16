@@ -410,11 +410,13 @@ void describe("server rendering", () => {
     assert.doesNotMatch(html, /the secret plan/);
     const section = (id: string) =>
       html.split(`id="${id}"`)[1]?.split("</section>")[0] ?? "";
-    // Approved by the viewer at its current head, clean: theirs to merge, not to review again.
+    // Approved by the viewer and clean, but already in the merge queue: it's in line, with its place,
+    // and asks no one to merge or review it.
     assert.match(
-      section("ready-h"),
-      /Parse quoted fields[\s\S]*Merge<span class="sr-only"[^>]*> Parse quoted fields/,
+      section("queued-h"),
+      /Parse quoted fields[\s\S]*2nd in line for <a[^>]*>main</,
     );
+    assert.doesNotMatch(section("ready-h"), /Parse quoted fields/);
     assert.doesNotMatch(
       section("await-h"),
       /Review<span class="sr-only"[^>]*> on Parse quoted fields/,
@@ -841,7 +843,7 @@ void describe("server rendering", () => {
     ).text();
     assert.match(html, /Notes app/);
     assert.match(html, /From app\.example, returning to app\.example/);
-    assert.match(html, /Not used yet/);
+    assert.match(html, /Last used<\/dt><dd[^>]*>Never/);
     const confirm = await (
       await fetch(`${base}/settings/connections?confirm=revoke&id=c1`, {
         headers: { cookie },
@@ -2029,6 +2031,46 @@ void describe("server rendering", () => {
     assert.doesNotMatch(one, /<td class="num muted"[^>]*>66<\/td>/);
   });
 
+  void test("an administrator removes a kept tip for good from the ref log, once asked", async () => {
+    const at = `${base}/acceptance/atlas/log`;
+    const cookie = `githost_session=${SESSION}`;
+    const page = await (await fetch(at, { headers: { cookie } })).text();
+    const archive = decodeURIComponent(
+      /confirm=remove&(?:amp;)?archive=(refs%2Farchive%2F[^"#&]+)#remove"/.exec(
+        page,
+      )![1]!,
+    );
+    const asked = await (
+      await fetch(
+        `${at}?${new URLSearchParams({ confirm: "remove", archive })}`,
+        { headers: { cookie } },
+      )
+    ).text();
+    assert.match(asked, /Remove [0-9a-f]{8} for good\?/);
+    assert.match(asked, /If they held a secret, change it too/);
+    const post = (name: string) =>
+      fetch(at, {
+        method: "POST",
+        body: new URLSearchParams({ action: "remove", archive: name }),
+        headers: {
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+          cookie,
+        },
+        redirect: "manual",
+      });
+    const said = async (name: string): Promise<URLSearchParams> => {
+      const r = await post(name);
+      assert.equal(r.status, 303);
+      return new URL(r.headers.get("location")!, base).searchParams;
+    };
+    assert.match((await said(archive)).get("done") ?? "", /^Removed\. /);
+    assert.match(
+      (await said(archive.replace(/\d+$/, "9999"))).get("failed") ?? "",
+      /^Not removed: /,
+    );
+  });
+
   void test("a kept tip restores from the ref log, and a taken name is refused beside the field", async () => {
     const page = await (
       await fetch(`${base}/acceptance/atlas/log`, {
@@ -2548,6 +2590,15 @@ void describe("server rendering", () => {
         /<textarea[^>]*name="markdown"[^>]*>Shipping it\.<\/textarea>/,
       );
     }
+    // A comment the branch was too busy for: why, and the words kept.
+    const busy = await send({ markdown: "Busy." });
+    assert.equal(busy.status, 409);
+    const told = await busy.text();
+    assert.match(
+      told,
+      /Other pushes to main kept landing first, so nothing was committed; try again\./i,
+    );
+    assert.match(told, /<textarea[^>]*name="markdown"[^>]*>Busy\.<\/textarea>/);
     // An edit from a stale page too, and only an entry in this issue's folder.
     assert.equal(
       (
@@ -3194,7 +3245,7 @@ void describe("server rendering", () => {
     );
     assert.match(
       mine,
-      /old-laptop[\s\S]{0,1500}?Revoked <time[\s\S]{0,200}?Never used/,
+      /old-laptop[\s\S]{0,1500}?Revoked<\/dt>[\s\S]{0,500}?Last used<\/dt><dd[^>]*>Never/,
     );
     const oldLaptop = mine.slice(mine.indexOf("old-laptop<"));
     assert.doesNotMatch(
@@ -3203,7 +3254,10 @@ void describe("server rendering", () => {
     );
     assert.doesNotMatch(mine, /No expiration/);
     // Every token ends on a date; in its last two weeks the row warns, and says how to replace it.
-    assert.match(mine, /Expires <time[^>]*>in\u00a06\u00a0days<\/time>/);
+    assert.match(
+      mine,
+      /Expires<\/dt>[\s\S]{0,300}?<time[^>]*>in\u00a06\u00a0days<\/time>/,
+    );
     assert.match(mine, /generate its replacement first/);
     assert.match(
       await (await get("/settings/tokens?for=ada/builder-1")).text(),
@@ -3360,8 +3414,8 @@ void describe("server rendering", () => {
     );
     // The list says which organization's agents it manages. Revoking it counts the agents it made
     // that still work, leaves them by default, and says what else to look at if it leaked.
-    assert.match(mine, /Agents: write for acceptance/);
-    assert.match(mine, /Never expires/);
+    assert.match(mine, /Can write<\/dt><dd[^>]*>[^<]*Agents of acceptance/);
+    assert.match(mine, /Expires<\/dt><dd[^>]*>Never/);
     const asks = await (
       await get("/settings/tokens?confirm=revoke&id=t3")
     ).text();

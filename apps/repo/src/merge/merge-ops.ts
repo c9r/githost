@@ -151,13 +151,16 @@ function requestCompute(
     );
 }
 
-/** A base branch moved: page its open pulls into merge/compute (merge/base), never all at once. */
+/**
+ * A base branch moved: page its open pulls into merge/compute (merge/base), never all at once. A walk
+ * that hasn't started covers this move too, so a busy branch has one waiting.
+ */
 function baseMoved(
   access: Repo.ContextAccess,
   baseRef: string,
   now: number,
 ): void {
-  QueueSql.enqueue(
+  QueueSql.ensure(
     access.context.sql,
     { type: "merge/base", baseRef, after: 0 },
     { priority: Queue.PRIORITY_BACKGROUND, scheduled: now },
@@ -187,7 +190,7 @@ function baseStep(
     }
     const last = numbers[BASE_PAGE - 1];
     if (numbers.length > BASE_PAGE && last !== undefined)
-      QueueSql.enqueue(
+      QueueSql.ensure(
         context.sql,
         { type: "merge/base", baseRef, after: last },
         { priority: Queue.PRIORITY_BACKGROUND },
@@ -309,8 +312,11 @@ function merged(access: Repo.ContextAccess, number: number): void {
 
 /**
  * The push path's head move, in one transaction: the pull's new revision (PullsOps.moveHead), its
- * compute, and its auto-merge turned off when someone other than its enabler pushed (GitHub's rule:
- * an enabler arms what they saw).
+ * compute, and its auto-merge turned off when whoever pushed couldn't have landed it themselves
+ * (GitHub's rule: someone without write access here), so nobody's commits ride another's merge past
+ * what they may do. Ours besides: someone held to branches that leave the base out, and a proposal
+ * that changes files its pusher may not. Its enabler's own push keeps it, since the merge asks what
+ * they may do again.
  */
 function headMoved(
   access: Repo.ContextAccess,
@@ -322,12 +328,23 @@ function headMoved(
     PullsOps.moveHead(access, by, move, now);
     requestCompute(access, move.number, now);
     const auto = MergeSql.selectAutoMerge(access.context.sql, move.number);
-    if (auto !== null && by?.actor.accountId !== auto.enabledBy.accountId)
+    const pull = PullsSql.selectRow(access.context.sql, move.number);
+    if (
+      pull !== undefined &&
+      auto !== null &&
+      by?.actor.accountId !== auto.enabledBy.accountId &&
+      !(
+        by !== null &&
+        IssuesOps.atLeast(by, "write") &&
+        !move.pastPaths &&
+        PullsOps.mayJudge(by, pull.baseRef)
+      )
+    )
       disableAutoMerge(
         access,
         null,
         move.number,
-        "new commits were pushed by someone other than its enabler",
+        "new commits were pushed by someone who can't merge it",
         now,
       );
   });

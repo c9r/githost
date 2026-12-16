@@ -78,9 +78,9 @@ const REPO_ROUTES: readonly Route[] = [
     method: "PATCH",
     path: "/",
     accepts: [principal, COLLAB],
-    subrequests: 2,
+    subrequests: 4,
     summary:
-      "Edit the name, description, homepage, default branch, visibility or settings (admin). A rename claims the name in D1's directory first: 422 when the owner already has a repository by it.",
+      "Edit the name, description, homepage, default branch, visibility or settings (admin). A rename claims the name in D1's directory first: 422 when the owner already has a repository by it. A new default branch's .githost/register.ts is registered as a push of it would be (the engine and the hooks leaf): 422 when it doesn't load.",
   },
   {
     aspect: "repo",
@@ -145,9 +145,10 @@ const REPO_ROUTES: readonly Route[] = [
     aspect: "events",
     method: "GET",
     path: "/events",
-    accepts: [anonymous, principal],
+    accepts: [principal],
     subrequests: 1,
-    summary: "The repository's events after `after`, oldest first.",
+    summary:
+      "The repository's events after `after`, oldest first, as recorded (contents:write).",
   },
   // refs
   {
@@ -155,9 +156,9 @@ const REPO_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/log",
     accepts: [anonymous, principal, service(["api"], "acceptance"), COLLAB],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "The ref log: `?before=` newest first (contents:read), `?after=` oldest first, or `?format=acceptance` (api's acceptance claim only): the whole log as the acceptance interface's JSON array, streamed in pages, whatever its size.",
+      "The ref log: `?before=` newest first (contents:read), `?after=` oldest first, or `?format=acceptance` (api's acceptance claim only): the whole log as the acceptance interface's JSON array, streamed in pages, whatever its size. What a later deletion or forced update took back has null ids for a reader who can't write (contents:write, asked when a page holds any: 1).",
   },
   {
     aspect: "refs",
@@ -201,6 +202,15 @@ const REPO_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Kept tips, newest first: what deletions and force pushes replaced, for 90 days. `?ref=` one ref's, `?deleted=1` deleted refs only; paged by `before` (contents:write: it lists what was taken back).",
+  },
+  {
+    aspect: "refs",
+    method: "GET",
+    path: "/refs/kept/removed",
+    accepts: [principal, COLLAB],
+    subrequests: 1,
+    summary:
+      "Removals of kept tips before they expired, newest first: who, when, and which ref's (null: every one's), never the ids. Paged by `before` (contents:write).",
   },
   {
     aspect: "refs",

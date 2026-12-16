@@ -12,7 +12,8 @@ export function actOf(
 ): (Act & { key: string; session: string | null }) | null {
   const key = `e${String(e.id)}`;
   if (e.type === "ref.updated") {
-    if (/^0+$/.test(e.new)) return null;
+    // A deletion; or a commit since taken back, which the reader isn't told.
+    if (e.new === null || /^0+$/.test(e.new)) return null;
     const r = refWords(e.ref);
     if (r.kind === "pull") return null;
     const s = sessionOf(e) ?? null;

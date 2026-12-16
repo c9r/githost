@@ -387,8 +387,11 @@ async function routeIssues(
     }
     case "POST /issues": {
       const open = Parse.parseIssueOpen(await readBody(request));
-      const acting = await writerOrJob(access, "issues:write");
+      const answer = await can(access, "issues:write");
+      const acting = actingWithJob(access, answer);
       await mustAssign(access, "assignees", open.create.assignees);
+      const filed = await RecordNumbers.open(access, answer, open.create, now);
+      if (filed !== undefined) return json(filed, 201);
       const teamMentions = await NotifyTeams.expand(
         access.context,
         open.teams,
@@ -409,11 +412,15 @@ async function routeIssues(
         issueAction("issues:read", "pulls:read"),
       );
       return json(
-        PullsOps.readIssuePage(
+        IssuesOps.withholdPage(
           access,
-          readerOf(access, answer),
-          number(),
-          pageParams(url),
+          answer.withheld,
+          PullsOps.readIssuePage(
+            access,
+            readerOf(access, answer),
+            number(),
+            pageParams(url),
+          ),
         ),
       );
     }
@@ -614,13 +621,24 @@ async function routeIssues(
       return json(posted, 201);
     }
     case "GET /issues/:number(\\d+)/timeline": {
-      await can(access, issueAction("issues:read", "pulls:read"));
+      const { withheld } = await can(
+        access,
+        issueAction("issues:read", "pulls:read"),
+      );
       IssuesOps.mustIssue(access, number());
       const after = Parse.timelineCursor(url, "cursor") ?? null;
       const limit = Parse.queryLimit(url, DEFAULT_LIMIT);
-      return json(
-        IssuesSql.selectTimeline(sql, repoId, number(), after, limit),
+      const page = IssuesSql.selectTimeline(
+        sql,
+        repoId,
+        number(),
+        after,
+        limit,
       );
+      return json({
+        ...page,
+        items: IssuesOps.withholdItems(access, withheld, page.items),
+      });
     }
     case "GET /issues/comments": {
       await allows(access, "issues:read");
@@ -635,18 +653,23 @@ async function routeIssues(
       );
     }
     case "GET /issues/:number(\\d+)/events": {
-      await can(access, issueAction("issues:read", "pulls:read"));
-      IssuesOps.mustIssue(access, number());
-      return json(
-        IssuesSql.selectEvents(
-          sql,
-          repoId,
-          number(),
-          Parse.queryAfter(url),
-          Parse.queryLimit(url, DEFAULT_LIMIT),
-          skipParam(url),
-        ),
+      const { withheld } = await can(
+        access,
+        issueAction("issues:read", "pulls:read"),
       );
+      IssuesOps.mustIssue(access, number());
+      const page = IssuesSql.selectEvents(
+        sql,
+        repoId,
+        number(),
+        Parse.queryAfter(url),
+        Parse.queryLimit(url, DEFAULT_LIMIT),
+        skipParam(url),
+      );
+      return json({
+        ...page,
+        items: IssuesOps.withhold(access, withheld, page.items),
+      });
     }
     case "GET /issues/comments/:commentId(\\d+)": {
       await allows(access, "issues:read");

@@ -173,7 +173,11 @@ async function principalSeal(
         ? { kind: "session" }
         : token === "session"
           ? { kind: "signed-in" }
-          : { kind: "token", id: token === "full" ? "t-full" : "t-fine" },
+          : {
+              kind: "token",
+              id: token === "full" ? "t-full" : "t-fine",
+              expiresAt: null,
+            },
     session,
   };
   const key = await importSigningKey(inject("rings").principal, {

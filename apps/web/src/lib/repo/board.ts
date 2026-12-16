@@ -32,6 +32,7 @@ function cardOf(c: Record_.Card): Card {
     past_due: c.pastDue,
     start: c.start,
     movable: c.movable,
+    held: c.held,
     schema:
       c.schema === null ? null : { ...c.schema, states: [...c.schema.states] },
   };

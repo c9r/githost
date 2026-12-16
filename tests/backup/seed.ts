@@ -2,10 +2,11 @@
 // fresh host, through the API and git only. Returns a JSON-serializable manifest of what it made,
 // for snapshot.ts.
 //
-//   seed({ base, admin, work }) → manifest
-//     base:  "http://127.0.0.1:PORT"; admin: the ACCEPTANCE_TOKEN; work: a scratch dir for clones.
+//   seed({ base, admin, adminSession, acceptance, work }) → manifest
+//     base:  "http://127.0.0.1:PORT"; admin: the administrator's token; adminSession: their signed-in
+//     session, which a sign-in link takes; acceptance: the ACCEPTANCE_TOKEN; work: a scratch dir for clones.
 //
-// CLI (debugging): node tests/backup/seed.ts <base> <admin> <work>  → the manifest on stdout.
+// CLI (debugging): node tests/backup/seed.ts <base> <admin> <admin session> <acceptance> <work>  → the manifest on stdout.
 //
 // Deterministic where it can be: fixed names, fixed commit/tag dates and authors (so the pushed
 // shas repeat run to run). Server-made things (squash commit, ids, times) are whatever the host gives.
@@ -89,6 +90,8 @@ export interface Manifest {
 export interface SeedOptions {
   base: string;
   admin: string;
+  /** The administrator's signed-in session: sign-in links are made in one, never on a token. */
+  adminSession: string;
   /** The instance's ACCEPTANCE_TOKEN, for /acceptance/*. */
   acceptance: string;
   work: string;
@@ -122,6 +125,7 @@ export const PEOPLE: readonly string[] = ["ada", "hal"];
 export async function seed({
   base,
   admin,
+  adminSession,
   acceptance,
   work,
   log = (s: string) => process.stderr.write(`[seed] ${s}\n`),
@@ -278,6 +282,7 @@ export async function seed({
       "POST",
       "/api/admin/signin/links",
       { login: name },
+      adminSession,
     );
     const { token } = await signInByLink(base, url, name, name);
     return { name, token, kind: "user", admin: isAdmin };
@@ -852,14 +857,14 @@ export async function seed({
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const [base = "", admin = "", acceptance = "", work = ""] =
+  const [base = "", admin = "", adminSession = "", acceptance = "", work = ""] =
     process.argv.slice(2);
-  if (base === "" || admin === "" || acceptance === "" || work === "") {
+  if ([base, admin, adminSession, acceptance, work].includes("")) {
     console.error(
-      "usage: node tests/backup/seed.ts <base> <admin token> <acceptance token> <work dir>",
+      "usage: node tests/backup/seed.ts <base> <admin token> <admin session> <acceptance token> <work dir>",
     );
     process.exit(2);
   }
-  const m = await seed({ base, admin, acceptance, work });
+  const m = await seed({ base, admin, adminSession, acceptance, work });
   process.stdout.write(JSON.stringify(m, null, 2) + "\n");
 }

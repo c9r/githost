@@ -7,9 +7,10 @@ import * as ReviewsOps from "../reviews/reviews-ops.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as FactsOps from "../facts/facts-ops.ts";
+import { ZERO_OID } from "../../refs/refs.ts";
 import * as FeedSql from "../feed/feed-sql.ts";
 import * as MadeOps from "../reach/made-ops.ts";
-import { grantOf } from "../reach/reach-grant.ts";
+import { grantOf, stopOf } from "../reach/reach-grant.ts";
 import * as ReachOps from "../reach/reach-ops.ts";
 import * as Reach from "../reach/reach.ts";
 import * as ReachAskersOps from "../reach/reach-askers-ops.ts";
@@ -243,13 +244,18 @@ function parseEvent(v: unknown): StreamEvent | null {
     }
     case "account/grant": {
       const grant = grantOf(v.grant);
+      const stopped = stopOf(v.stopped);
       return isInt(v.accountId) && isInt(v.version) && v.version >= 0
         ? {
             ...base,
             type: v.type,
             accountId: v.accountId,
             version: v.version,
-            grant: grant === undefined ? "unreadable" : grant,
+            grant:
+              grant === undefined || stopped === undefined
+                ? "unreadable"
+                : grant,
+            stopped: stopped ?? null,
           }
         : null;
     }
@@ -319,6 +325,7 @@ function parseEvent(v: unknown): StreamEvent | null {
     }
     case "repo/deleted":
     case "repo/removed":
+    case "repo/tags-replaced":
       return isInt(v.repoId)
         ? { ...base, type: v.type, repoId: v.repoId }
         : null;
@@ -450,6 +457,7 @@ function applyEvent(
     case "repo/label":
     case "repo/deleted":
     case "repo/removed":
+    case "repo/tags-replaced":
     case "feed/event":
     case "feed/reworded":
     case "review/removed":
@@ -516,6 +524,7 @@ function applyEvent(
         e.accountId,
         e.version,
         e.grant === null ? null : JSON.stringify(e.grant),
+        e.stopped,
       );
       return e.grant !== "unreadable";
     }
@@ -571,8 +580,27 @@ function applyEvent(
       ReviewsSql.removeRepoReviews(sql, e.repoId);
       TenantSql.bumpEpoch(sql);
       return true;
+    case "repo/tags-replaced":
+      FeedSql.markReplaced(
+        sql,
+        e.repoId,
+        FeedSql.ALL_TAGS,
+        FeedSql.selectHead(sql).seq,
+      );
+      // The feed's head doesn't move, so a page read before this mustn't answer for one after it.
+      TenantSql.bumpEpoch(sql);
+      return true;
     case "feed/event": {
       const seq = FeedSql.insertEvent(sql, e);
+      const { ref } = e.payload;
+      if (
+        e.kind === "refs.pushed" &&
+        typeof ref === "string" &&
+        e.payload["old"] !== ZERO_OID &&
+        // As the repository keeps a tip (RefsSql.keeps): `forced` unknown counts as forced.
+        (e.payload["forced"] !== false || e.payload["new"] === ZERO_OID)
+      )
+        FeedSql.markReplaced(sql, e.repoId, ref, seq);
       const now = Date.now();
       RetentionOps.written(context, now);
       // An agent's act: its home keeps a copy for its activity, wherever it acted.

@@ -295,6 +295,8 @@ export async function runPage(
   next: string | null;
   total: number;
   artifacts: { listed: RunArtifact[]; total: number };
+  /** Why the run waits for approval, in repo's words (its one stand-in job says), else null. */
+  heldFor: string | null;
 }> {
   const run = await onRepo(s, "repo ci run", (a) =>
     CiClient.getRun(a, repoId, runId),
@@ -337,6 +339,10 @@ export async function runPage(
       })),
       total: artifacts.total,
     },
+    heldFor:
+      run.conclusion === "action_required"
+        ? (jobs.items[0]?.output.summary ?? null)
+        : null,
   };
 }
 

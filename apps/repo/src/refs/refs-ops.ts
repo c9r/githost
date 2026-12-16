@@ -14,15 +14,18 @@ import * as RecordOps from "../record/record-ops.ts";
 import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
 import { recordedSession } from "../provenance/session.ts";
+import * as PacksSql from "../packs/packs-sql.ts";
 import * as ReclaimOps from "../packs/reclaim-ops.ts";
+import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import { pusherOf } from "../repo/acting.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
 import * as SearchOps from "../search/search-ops.ts";
 import { can, decidingClaims } from "../repo/can.ts";
+import type { Answer as CanAnswer } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
-import { isRefName, keptName, ZERO_OID } from "./refs.ts";
+import { isEnded, isRefName, keptName, ZERO_OID } from "./refs.ts";
 import * as RefsSql from "./refs-sql.ts";
 import * as PushHooksActor from "../pushhooks/pushhooks-actor.ts";
 import * as OverlapOps from "../overlap/overlap-ops.ts";
@@ -37,6 +40,72 @@ const HEADS = "refs/heads/";
 const QUEUE_REFS = "refs/heads/gh-readonly-queue/";
 
 /**
+ * Whether `answer`'s caller may choose an empty repository's default branch by the first branch they
+ * make. Choosing one by hand is an administrator's (repo-ops.ts editRepo), so this is too, and not for
+ * one held to some branches or paths: theirs would become the branch the limit was there to guard.
+ */
+const mayChoose = (
+  answer: Pick<CanAnswer, "role" | "refs" | "paths">,
+): boolean =>
+  answer.role === "admin" && answer.refs.length === 0 && !answer.paths.limited;
+
+/**
+ * The first branches of a repository with none choose its default branch, so someone bringing one whose
+ * branch is `master` gets a working front page at once: the name it was made with when that came, else
+ * main, then master, then the first the write names. Never an agent's saved work, nor when a
+ * protection rule names the default it has: whoever wrote that has said which branch matters. Only
+ * then: a default branch can't be deleted, so a repository that has one never comes back here. Inside
+ * the write's transaction, so of two first pushes only one chooses.
+ */
+function chooseDefault(
+  access: Repo.ContextAccess,
+  results: readonly Refs.Result[],
+  write: Refs.Write,
+  now: number,
+): void {
+  const { context } = access;
+  const made = results
+    .filter(
+      (r) =>
+        r.ok &&
+        r.name.startsWith(HEADS) &&
+        !r.name.startsWith(QUEUE_REFS) &&
+        !isEnded(r.name),
+    )
+    .map((r) => r.name.slice(HEADS.length));
+  const was = context.entity.defaultBranch;
+  const name = [was, "main", "master"].find((n) => made.includes(n)) ?? made[0];
+  if (name === undefined || name === was) return;
+  const rules = ProtectionSql.list(context.sql).map(protectionSummary);
+  if (mostSpecific(HEADS + was, rules) !== null) return;
+  const after = RepoSql.update(
+    context.sql,
+    context.entity,
+    { defaultBranch: name },
+    now,
+  );
+  context.entity = after;
+  RecordEvent.event(
+    context,
+    {
+      type: "repo.edited",
+      actor: Acts.actorOf(write.act),
+      subject: { kind: "repo", id: String(after.repoId) },
+      payload: {
+        name: after.name,
+        visibility: after.visibility,
+        defaultBranch: after.defaultBranch,
+        defaultBranchFrom: was,
+        renamedFrom: null,
+        visibilityFrom: null,
+      },
+    },
+    now,
+    { act: ActsSql.put(context.sql, write.act) },
+  );
+}
+
+/**
  * Every ref write's one door, inside the caller's transaction (synchronous, no await): RefsSql.apply,
  * then what follows a moved ref in this Domain. The push (/git/receive/commit), a restore, a merge
  * and the merge queue's group refs all write through here, so what a moved branch sets off (the
@@ -49,6 +118,8 @@ function applyRefs(
   now: number,
   atomic: boolean,
 ): Refs.Result[] {
+  const first =
+    write.choosesDefault === true && !RefsSql.hasBranches(access.context.sql);
   const results = RefsSql.apply(
     access.context.sql,
     commands,
@@ -56,6 +127,19 @@ function applyRefs(
     now,
     atomic,
   );
+  // A merge queue group's own ref goes when the group is dropped, and its commit with it: only the
+  // landing on its base reaches it for good.
+  PacksSql.reachStray(
+    access.context.sql,
+    commands.flatMap((c, i) =>
+      results[i]?.ok === true &&
+      c.new !== ZERO_OID &&
+      !c.name.startsWith(QUEUE_REFS)
+        ? [c.new]
+        : [],
+    ),
+  );
+  if (first) chooseDefault(access, results, write, now);
   // The repository's row at the payer's Tenant follows every write that moved a ref: pushed_at
   // first (a push's, which GitHub's `pushed` order reads), then its facts.
   if (results.some((r) => r.ok)) {
@@ -97,9 +181,11 @@ function applyRefs(
       OverlapOps.refMoved(access, write, c, now);
       // The registration's `pushed` hooks react to it, off this write (pushhooks/pushed).
     }
-    // The default branch moved (not created or deleted): what it gained may close issues.
+    // The default branch moved (not created or deleted): what it gained may close issues. An issue or
+    // a comment githost wrote closes nothing by its words: its writer may have no right to.
     if (
       r.ok &&
+      write.as !== "issue" &&
       c !== undefined &&
       r.name === defaultRef &&
       c.old !== ZERO_OID &&
@@ -125,7 +211,7 @@ function applyRefs(
         access.context.sql,
         branch,
         { before: c.old, after: c.new, forced: c.forced !== false },
-        by === null ? null : { by: by.actor, chain: write.chain },
+        write.act,
       );
       if (c.new !== ZERO_OID)
         MergeQueueOps.pushedHead(
@@ -154,10 +240,70 @@ const notKept = (): never => {
   });
 };
 
+/** Whether the caller may write here: what decides who sees a tip that was taken back. */
+async function mayWrite(access: Repo.ContextAccess): Promise<boolean> {
+  try {
+    await can(access, "contents:write");
+    return true;
+  } catch (error) {
+    if (error instanceof HttpError && [401, 403, 404].includes(error.status))
+      return false;
+    throw error;
+  }
+}
+
+/**
+ * A page of the log without the ids that were taken back: those of updates a later deletion or
+ * forced update of the same ref came after, and what that one replaced. Every id before it, since
+ * which of them it undid takes a walk of history to say; but one a ref points at now, or a pull
+ * request shows, stays. Undefined when there's nothing to leave out.
+ */
+function withoutTakenBack(
+  sql: SqlStorage,
+  updates: readonly Repo.RefUpdate[],
+): Repo.RefUpdate[] | undefined {
+  const replaced = new Map<string, number>();
+  const shown = new Map<string, boolean>();
+  const of = (ref: string, oid: Repo.Oid | null): Repo.Oid | null => {
+    if (oid === null || oid === ZERO_OID) return oid;
+    const key = `${ref} ${oid}`;
+    let show = shown.get(key);
+    if (show === undefined) {
+      show = RefsSql.isTip(sql, ref, oid) || PullsSql.selectShows(sql, oid);
+      shown.set(key, show);
+    }
+    return show ? oid : null;
+  };
+  const items = updates.map((u) => {
+    let last = replaced.get(u.ref);
+    if (last === undefined) {
+      last = RefsSql.selectLastReplaced(sql, u.ref);
+      replaced.set(u.ref, last);
+    }
+    if (u.seq > last) return u;
+    const old = of(u.ref, u.old);
+    return {
+      ...u,
+      old,
+      new: u.seq < last ? of(u.ref, u.new) : u.new,
+      kept: u.kept && old !== null,
+    };
+  });
+  return items.some((u) => u.old === null || u.new === null)
+    ? items
+    : undefined;
+}
+
+/** Who can() let through, for the record: an administrator is always someone. */
+function actorOf(answer: CanAnswer): Repo.Actor | null {
+  const { accountId, ownerId } = answer.subject;
+  return accountId === null ? null : { accountId, ownerId };
+}
+
 /**
  * Remove kept tip `seq` for good, by an administrator of the repository: gone from the list now, and
  * reclaim is due now. Its commits are served by SHA until reclaim has rewritten the packs holding
- * them, and after that only if something else reaches them. `name` guards against another tip's seq.
+ * them, and after that only if something else reaches them. Who removed it is recorded. `name` guards against another tip's seq.
  */
 async function removeKept(
   access: Repo.ContextAccess,
@@ -165,13 +311,20 @@ async function removeKept(
   name: string | undefined,
   now: number,
 ): Promise<void> {
-  await can(access, "members:admin");
+  const by = actorOf(await can(access, "members:admin"));
   const { sql, storage } = access.context;
   storage.transactionSync(() => {
     const kept = RefsSql.selectKept(sql, seq);
     if (kept === undefined || (name !== undefined && keptName(kept) !== name))
       return notKept();
     RefsSql.deleteKept(sql, seq);
+    RefsSql.insertKeptRemoval(sql, {
+      ref: kept.ref,
+      replacedAt: kept.at,
+      tips: 1,
+      by,
+      at: now,
+    });
     ReclaimOps.askReclaim(sql, now);
   });
 }
@@ -181,9 +334,11 @@ async function removeAllKept(
   access: Repo.ContextAccess,
   now: number,
 ): Promise<number> {
-  await can(access, "members:admin");
+  const by = actorOf(await can(access, "members:admin"));
   const { sql, storage } = access.context;
-  return storage.transactionSync(() => RefsSql.askExpireKept(sql, now, now));
+  return storage.transactionSync(() =>
+    RefsSql.askExpireKept(sql, now, by, now),
+  );
 }
 
 /**
@@ -275,6 +430,17 @@ async function restoreKept(
         ? null
         : { accountId: subject.accountId, ownerId: subject.ownerId };
     const reason = answer.bypass !== null ? "bypass" : "restore";
+    const write: Refs.Write = {
+      by,
+      kind: subject.kind === "agent" ? "agent" : "user",
+      reason,
+      session,
+      chain: subject.chain,
+      countsAs: answer.countsAs,
+      refs: answer.refs,
+      login: subject.login,
+      accepted: true,
+    };
     const [result] = applyRefs(
       access,
       [
@@ -286,16 +452,7 @@ async function restoreKept(
           forced: true,
         },
       ],
-      {
-        by,
-        kind: subject.kind === "agent" ? "agent" : "user",
-        reason,
-        session,
-        chain: subject.chain,
-        countsAs: answer.countsAs,
-        login: subject.login,
-        accepted: true,
-      },
+      write,
       now,
       true,
     );
@@ -305,7 +462,18 @@ async function restoreKept(
         type: "conflict",
         message: `${target} moved while restoring`,
       });
-    PushHooksWrite.commitWrite(access, hooks, true, now);
+    PushHooksWrite.commitWrite(
+      access,
+      hooks,
+      {
+        act: write.act,
+        ref: target,
+        old: now2,
+        new: kept.oid,
+        pull: null,
+      },
+      now,
+    );
     RecordEvent.event(
       context,
       {
@@ -468,18 +636,20 @@ async function deleteRef(
         ? null
         : { accountId: subject.accountId, ownerId: subject.ownerId };
     const reason = answer.bypass !== null ? "bypass" : "push";
+    const write: Refs.Write = {
+      by,
+      kind: subject.kind === "agent" ? "agent" : "user",
+      reason,
+      session,
+      chain: subject.chain,
+      countsAs: answer.countsAs,
+      refs: answer.refs,
+      login: subject.login,
+    };
     const [result] = applyRefs(
       access,
       [{ name: ref, old: current.oid, new: ZERO_OID, forced: false }],
-      {
-        by,
-        kind: subject.kind === "agent" ? "agent" : "user",
-        reason,
-        session,
-        chain: subject.chain,
-        countsAs: answer.countsAs,
-        login: subject.login,
-      },
+      write,
       now,
       true,
     );
@@ -489,7 +659,18 @@ async function deleteRef(
         type: "conflict",
         message: `${ref} moved while deleting`,
       });
-    PushHooksWrite.commitWrite(access, hooks, true, now);
+    PushHooksWrite.commitWrite(
+      access,
+      hooks,
+      {
+        act: write.act,
+        ref,
+        old: current.oid,
+        new: ZERO_OID,
+        pull: null,
+      },
+      now,
+    );
     RecordEvent.event(
       context,
       {
@@ -607,7 +788,10 @@ export {
   deleteMergedHead,
   deleteRef,
   recordPushed,
+  mayChoose,
+  mayWrite,
   removeAllKept,
   removeKept,
   restoreKept,
+  withoutTakenBack,
 };

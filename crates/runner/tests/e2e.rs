@@ -43,6 +43,8 @@ struct State {
     conc_groups: BTreeMap<(String, u64), String>,
     /// Every upload-pack request: its filter line, if any ("" for none).
     fetches: Vec<String>,
+    /// Every call made for one job by itself (path, bearer), and every fetch.
+    job_calls: Vec<(String, String)>,
 }
 
 /// The fake's concurrency answers, by group name: "wait…" is pending for two asks, then
@@ -79,6 +81,7 @@ struct FakeCache {
     parts: BTreeMap<u32, Vec<u8>>,
     zip: Vec<u8>,
     done: bool,
+    aborted: bool,
 }
 
 /// Part size the fake gateway asks for: the runner's minimum, so a test can make several.
@@ -165,6 +168,7 @@ fn status_of(v: &Value) -> JobStatus {
             })
             .collect(),
         annotations_dropped: 0,
+        outputs: v["outputs"].as_object().cloned(),
     }
 }
 
@@ -202,7 +206,7 @@ fn refused(v: &Value) -> Option<String> {
 }
 
 fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
-    let url = req.url().to_string();
+    let mut url = req.url().to_string();
     // The dispatch's token, as githost's dispatch claims do, names its repository and commit:
     // here `<SECRET> <owner/name> <sha>`.
     let token = req.headers().iter().find(|h| h.field.equiv("authorization")).and_then(|h| h.value.as_str().strip_prefix("Bearer ").map(str::to_string)).unwrap_or_default();
@@ -213,6 +217,19 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
         st.lock().unwrap().bad_auth += 1;
         req.respond(tiny_http::Response::from_string("forbidden").with_status_code(403)).ok();
         return;
+    }
+    // A job by itself calls for that job alone; what it calls is otherwise a dispatch's.
+    if url.starts_with("/api/runner/ci/jobs/") || url.ends_with("/git-upload-pack") {
+        st.lock().unwrap().job_calls.push((url.clone(), token.clone()));
+    }
+    if let Some(rest) = url.strip_prefix("/api/runner/ci/jobs/") {
+        let mut p = rest.splitn(3, '/');
+        let (_repo, job, what) = (p.next().unwrap(), p.next().unwrap(), p.next());
+        url = match what {
+            Some(w) if w.starts_with("runs/") || w.ends_with("/zip") => format!("/api/runner/ci/dispatches/d/{w}"),
+            Some(w) => format!("/api/runner/ci/dispatches/d/jobs/{job}/{w}"),
+            None => format!("/api/runner/ci/dispatches/d/jobs/{job}"),
+        };
     }
     let mut body = Vec::new();
     req.as_reader().read_to_end(&mut body).unwrap();
@@ -395,6 +412,8 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
                 c.zip = c.parts.values().flatten().copied().collect();
                 assert_eq!(c.zip.len() as u64, c.size, "the size reserved is the size sent");
                 c.done = true;
+            } else {
+                c.aborted = true;
             }
             drop(s);
             json_resp(req, json!({"ok": true}));
@@ -525,7 +544,7 @@ fn shared_with(fake: &Fake, data: &Path, actions_url: &str) -> Arc<Shared> {
         heartbeat: Duration::from_secs(1),
         concurrency_poll: Duration::from_millis(100),
     });
-    Arc::new(Shared { cfg, gw: Arc::new(Http::new(&fake.url, "")), slots: Slots::new(4), runs: Arc::default(), cancelled: Arc::default() })
+    Arc::new(Shared { cfg, gw: Arc::new(Http::new(&fake.url, "")), slots: Slots::new(4), runs: Arc::default(), jobs: Arc::default(), cancelled: Arc::default() })
 }
 
 fn push(repo: &str, sha: &str, before: Option<&str>) -> Dispatch {
@@ -609,14 +628,21 @@ jobs:
         run: echo "always runs"
   after:
     needs: test
-    runs-on: x
+    runs-on: ubuntu-latest
     steps:
       - run: echo should be skipped
   unsupported:
-    runs-on: x
+    runs-on: ubuntu-latest
     steps:
       - uses: docker://alpine:3
       - run: echo never
+  mac:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    steps:
+      - run: sleep 2; echo ran-on-linux
 "###;
 
 #[test]
@@ -651,7 +677,7 @@ fn push_end_to_end() {
     assert_eq!(run["workflowName"], "CI");
     assert_eq!(run["workflowPath"], ".github/workflows/ci.yml");
     let keys: Vec<&str> = run["jobs"].as_array().unwrap().iter().map(|j| j["key"].as_str().unwrap()).collect();
-    assert_eq!(keys, vec!["build (1)", "build (2)", "test", "after", "unsupported"]);
+    assert_eq!(keys, vec!["build (1)", "build (2)", "test", "after", "unsupported", "mac (macos-latest)", "mac (ubuntu-latest)"]);
     assert_eq!(run["jobs"][2]["needs"], json!(["build (1)", "build (2)"]));
     drop(s);
 
@@ -716,7 +742,16 @@ fn push_end_to_end() {
     assert_eq!(fake.conclusion("after"), "skipped");
     let u = fake.log("unsupported");
     assert_eq!(fake.conclusion("unsupported"), "failure");
-    assert!(u.contains("uses: docker://alpine:3 runs a Docker container, which githost's runner can't do yet"), "{u}");
+    assert!(u.contains("uses: docker://alpine:3 needs Docker, which a job can't have while it shares its machine"), "{u}");
+    // A job for macOS fails before its first step, rather than running on Linux.
+    let m = fake.log("mac (macos-latest)");
+    assert_eq!(fake.conclusion("mac (macos-latest)"), "failure", "{m}");
+    assert!(m.contains("githost doesn't have macOS runners yet"), "{m}");
+    assert!(!m.contains("ran-on-linux"), "{m}");
+    // By default that doesn't cancel the jobs beside it, and their logs say what machine they got.
+    let l = fake.log("mac (ubuntu-latest)");
+    assert_eq!(fake.conclusion("mac (ubuntu-latest)"), "success", "{l}");
+    assert!(l.contains("ran-on-linux") && l.contains("Machine: "), "{l}");
 
     // The workspace is gone afterwards.
     let work = root.join("data/work");
@@ -734,13 +769,13 @@ fn filters_invalid_files_and_dispatch_inputs() {
         &repos,
         "acme/f",
         &[
-            (".github/workflows/paths.yml", "on:\n  push:\n    paths: ['src/**']\njobs:\n  a:\n    runs-on: x\n    steps: [{run: echo paths}]\n"),
-            (".github/workflows/docs.yml", "on:\n  push:\n    paths: ['docs/**']\njobs:\n  a:\n    runs-on: x\n    steps: [{run: echo docs}]\n"),
-            (".github/workflows/tags.yml", "on:\n  push:\n    tags: ['v*']\njobs:\n  a:\n    runs-on: x\n    steps: [{run: echo tags}]\n"),
-            (".github/workflows/broken.yml", "on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: echo ${{ github.ref\n"),
+            (".github/workflows/paths.yml", "on:\n  push:\n    paths: ['src/**']\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps: [{run: echo paths}]\n"),
+            (".github/workflows/docs.yml", "on:\n  push:\n    paths: ['docs/**']\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps: [{run: echo docs}]\n"),
+            (".github/workflows/tags.yml", "on:\n  push:\n    tags: ['v*']\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps: [{run: echo tags}]\n"),
+            (".github/workflows/broken.yml", "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ${{ github.ref\n"),
             (
                 ".github/workflows/manual.yml",
-                "on:\n  workflow_dispatch:\n    inputs:\n      who: {required: true}\n      loud: {type: boolean}\njobs:\n  greet:\n    runs-on: x\n    steps:\n      - run: echo \"hi ${{ inputs.who }} loud=${{ inputs.loud }} ev=${{ github.event.inputs.who }}\"\n",
+                "on:\n  workflow_dispatch:\n    inputs:\n      who: {required: true}\n      loud: {type: boolean}\njobs:\n  greet:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo \"hi ${{ inputs.who }} loud=${{ inputs.loud }} ev=${{ github.event.inputs.who }}\"\n",
             ),
             ("src/lib.rs", "x"),
         ],
@@ -791,7 +826,7 @@ fn timeout_and_cancel_kill_the_process_group() {
     let fake = Fake::start(&repos);
     let marker = root.join("survivor");
     let wf = format!(
-        "on: push\njobs:\n  slow:\n    runs-on: x\n    timeout-minutes: 0.03\n    steps:\n      - run: |\n          (sleep 4; touch {m}) &\n          sleep 60\n      - if: always()\n        run: echo after-timeout\n  stepslow:\n    runs-on: x\n    steps:\n      - run: sleep 60\n        timeout-minutes: 0.02\n      - if: always()\n        run: echo next-step-runs\n",
+        "on: push\njobs:\n  slow:\n    runs-on: ubuntu-latest\n    timeout-minutes: 0.03\n    steps:\n      - run: |\n          (sleep 4; touch {m}) &\n          sleep 60\n      - if: always()\n        run: echo after-timeout\n  stepslow:\n    runs-on: ubuntu-latest\n    steps:\n      - run: sleep 60\n        timeout-minutes: 0.02\n      - if: always()\n        run: echo next-step-runs\n",
         m = marker.display()
     );
     let sha = commit(&repos, "acme/t", &[(".github/workflows/t.yml", &wf)]);
@@ -812,7 +847,7 @@ fn timeout_and_cancel_kill_the_process_group() {
     assert!(!marker.exists(), "a background process outlived the timeout");
 
     // Cancel through the run id while a step sleeps.
-    let sha2 = commit(&repos, "acme/t", &[(".github/workflows/t.yml", "on: push\njobs:\n  long:\n    runs-on: x\n    steps:\n      - run: sleep 60\n      - run: echo not-after-cancel\n      - if: cancelled()\n        run: echo saw-cancel\n")]);
+    let sha2 = commit(&repos, "acme/t", &[(".github/workflows/t.yml", "on: push\njobs:\n  long:\n    runs-on: ubuntu-latest\n    steps:\n      - run: sleep 60\n      - run: echo not-after-cancel\n      - if: cancelled()\n        run: echo saw-cancel\n")]);
     let sh2 = sh.clone();
     let canceller = std::thread::spawn(move || {
         for _ in 0..100 {
@@ -835,7 +870,7 @@ fn timeout_and_cancel_kill_the_process_group() {
     assert!(l.contains("saw-cancel"), "{l}");
 
     // Cancel requested by the gateway's reply.
-    let sha3 = commit(&repos, "acme/t", &[(".github/workflows/t.yml", "on: push\njobs:\n  long2:\n    runs-on: x\n    steps:\n      - run: sleep 60\n")]);
+    let sha3 = commit(&repos, "acme/t", &[(".github/workflows/t.yml", "on: push\njobs:\n  long2:\n    runs-on: ubuntu-latest\n    steps:\n      - run: sleep 60\n")]);
     fake.state.lock().unwrap().cancel_jobs = true;
     let t = Instant::now();
     dispatch::handle(&sh, push("acme/t", &sha3, Some(&sha2)));
@@ -848,7 +883,7 @@ const ARTIFACTS: &str = r###"
 on: push
 jobs:
   build:
-    runs-on: x
+    runs-on: ubuntu-latest
     outputs:
       sum: ${{ steps.make.outputs.sum }}
       id: ${{ steps.up.outputs.artifact-id }}
@@ -888,7 +923,7 @@ jobs:
       - run: echo "dup=${{ steps.dup.outcome }} id=${{ steps.up.outputs.artifact-id }}"
   use:
     needs: build
-    runs-on: x
+    runs-on: ubuntu-latest
     steps:
       - id: dl
         uses: actions/download-artifact@v4
@@ -1065,7 +1100,7 @@ fn fail_fast_and_max_parallel() {
     let root = tmp("ff");
     let repos = root.join("repos");
     let fake = Fake::start(&repos);
-    let wf = "on: push\njobs:\n  m:\n    runs-on: x\n    strategy:\n      max-parallel: 1\n      matrix:\n        n: [1, 2, 3]\n    steps:\n      - run: test ${{ matrix.n }} != 2\n  nf:\n    runs-on: x\n    strategy:\n      fail-fast: false\n      matrix:\n        n: [1, 2, 3]\n    steps:\n      - run: test ${{ matrix.n }} != 2\n";
+    let wf = "on: push\njobs:\n  m:\n    runs-on: ubuntu-latest\n    strategy:\n      max-parallel: 1\n      matrix:\n        n: [1, 2, 3]\n    steps:\n      - run: test ${{ matrix.n }} != 2\n  nf:\n    runs-on: ubuntu-latest\n    strategy:\n      fail-fast: false\n      matrix:\n        n: [1, 2, 3]\n    steps:\n      - run: test ${{ matrix.n }} != 2\n";
     let sha = commit(&repos, "acme/m", &[(".github/workflows/m.yml", wf)]);
     let sh = shared(&fake, &root.join("data"));
     dispatch::handle(&sh, push("acme/m", &sha, None));
@@ -1092,7 +1127,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
 jobs:
   first:
-    runs-on: x
+    runs-on: ubuntu-latest
     outputs:
       env: ${{ steps.e.outputs.env }}
     steps:
@@ -1100,7 +1135,7 @@ jobs:
         run: echo "env=staging" >> "$GITHUB_OUTPUT"
   deploy:
     needs: first
-    runs-on: x
+    runs-on: ubuntu-latest
     strategy:
       matrix:
         n: [1, 2]
@@ -1108,13 +1143,13 @@ jobs:
     steps:
       - run: echo "deployed ${{ matrix.n }}"
   replaced:
-    runs-on: x
+    runs-on: ubuntu-latest
     concurrency:
       group: drop-me
     steps:
       - run: echo "must not run"
   plain:
-    runs-on: x
+    runs-on: ubuntu-latest
     concurrency: "${{ '' }}"
     steps:
       - run: echo plain
@@ -1146,7 +1181,7 @@ jobs:
     drop(s);
 
     // A run replaced while it registers runs nothing.
-    let wf2 = "on: push\nconcurrency: drop-${{ github.sha }}\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: echo nope\n";
+    let wf2 = "on: push\nconcurrency: drop-${{ github.sha }}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo nope\n";
     let sha2 = commit(&repos, "acme/c", &[(".github/workflows/c.yml", wf2)]);
     dispatch::handle(&sh, push("acme/c", &sha2, Some(&sha)));
     let s = fake.state.lock().unwrap();
@@ -1156,7 +1191,7 @@ jobs:
     drop(s);
 
     // A group that doesn't evaluate fails the run with the reason.
-    let wf3 = "on: push\nconcurrency: ${{ fromJSON('{') }}\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: echo nope\n";
+    let wf3 = "on: push\nconcurrency: ${{ fromJSON('{') }}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo nope\n";
     let sha3 = commit(&repos, "acme/c", &[(".github/workflows/c.yml", wf3)]);
     dispatch::handle(&sh, push("acme/c", &sha3, Some(&sha2)));
     assert_eq!(fake.conclusion("(workflow)"), "failure");
@@ -1169,7 +1204,7 @@ fn binary_serves_the_contract() {
     let root = tmp("bin");
     let repos = root.join("repos");
     let fake = Fake::start(&repos);
-    let sha = commit(&repos, "acme/b", &[(".github/workflows/b.yml", "on: push\njobs:\n  hello:\n    runs-on: x\n    steps:\n      - run: echo hello from the binary\n")]);
+    let sha = commit(&repos, "acme/b", &[(".github/workflows/b.yml", "on: push\njobs:\n  hello:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hello from the binary\n")]);
     let mut child = Command::new(env!("CARGO_BIN_EXE_githost-runner"))
         .args(["--listen", "127.0.0.1:0", "--data"])
         .arg(root.join("data"))
@@ -1241,7 +1276,7 @@ permissions:
   statuses: write
 jobs:
   use:
-    runs-on: x
+    runs-on: ubuntu-latest
     steps:
       - run: echo "t=${{ secrets.GITHUB_TOKEN }} g=${{ github.token }}"
       - run: test "$T" = "${{ github.token }}" && case "$T" in ghs_*) echo "prefix-ok len=${#T}";; esac
@@ -1253,7 +1288,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
   narrow:
-    runs-on: x
+    runs-on: ubuntu-latest
     permissions: {}
     steps: [{run: echo ok}]
 "#;
@@ -1297,7 +1332,7 @@ fn vars_and_hash_files() {
     let wf = r#"on: push
 jobs:
   build:
-    runs-on: x
+    runs-on: ubuntu-latest
     strategy:
       matrix:
         target: ${{ fromJSON(vars.TARGETS) }}
@@ -1337,7 +1372,7 @@ fn workflow_commands_make_annotations() {
     let wf = r#"on: push
 jobs:
   build:
-    runs-on: x
+    runs-on: ubuntu-latest
     steps:
       - run: |
           echo "::warning title=Heads up::no file here"
@@ -1378,9 +1413,9 @@ fn a_refused_registration_is_reported() {
     let repos = root.join("repos");
     let fake = Fake::start(&repos);
     let ns = (0..150).map(|n| n.to_string()).collect::<Vec<_>>().join(", ");
-    let job = |id: &str| format!("  {id}:\n    runs-on: x\n    strategy: {{matrix: {{n: [{ns}]}}}}\n    steps: [{{run: echo x}}]\n");
+    let job = |id: &str| format!("  {id}:\n    runs-on: ubuntu-latest\n    strategy: {{matrix: {{n: [{ns}]}}}}\n    steps: [{{run: echo x}}]\n");
     let wide = format!("on: push\njobs:\n{}{}", job("a"), job("b"));
-    let ok = "on: push\njobs:\n  a:\n    runs-on: x\n    steps: [{run: echo fine}]\n";
+    let ok = "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps: [{run: echo fine}]\n";
     let (wide_path, ok_path) = (".github/workflows/wide.yml", ".github/workflows/ok.yml");
     let sh = shared(&fake, &root.join("data"));
     let why = "jobs must be a list of 1 to 256";
@@ -1423,7 +1458,7 @@ fn dispatch_reads_workflows_before_fetching() {
     }
     // With a workflow that doesn't fire (a paths filter the push misses): commits and trees, no
     // blobs; no job, so no checkout.
-    let wf = "on:\n  push:\n    paths: ['src/**']\njobs:\n  a:\n    runs-on: x\n    steps:\n      - uses: actions/checkout@v4\n";
+    let wf = "on:\n  push:\n    paths: ['src/**']\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n";
     let sha2 = commit(&repos, "acme/nowf", &[(".github/workflows/p.yml", wf), ("README", "z")]);
     dispatch::handle(&sh, push("acme/nowf", &sha2, Some(&sha)));
     assert_eq!(fake.state.lock().unwrap().fetches, vec!["blob:none".to_string()]);
@@ -1466,14 +1501,14 @@ fn no_sandbox_refuses_jobs_visibly() {
     let root = tmp("nosandbox");
     let repos = root.join("repos");
     let fake = Fake::start(&repos);
-    let sha = commit(&repos, "acme/ns", &[(".github/workflows/n.yml", "on: push\njobs:\n  hello:\n    runs-on: x\n    steps:\n      - run: echo ran-anyway\n")]);
+    let sha = commit(&repos, "acme/ns", &[(".github/workflows/n.yml", "on: push\njobs:\n  hello:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ran-anyway\n")]);
     let data = root.join("data");
     let sb = Sandbox::probe(githost_runner::exec::Fallback::Refuse, &data.join("probe"), vec![data.clone()], vec![], false).unwrap();
     let refused = sb.refusal().is_some();
     let base = shared(&fake, &data);
     let c = &base.cfg;
     let cfg = Arc::new(Config { data: c.data.clone(), sandbox: sb, limits: c.limits, actions_url: c.actions_url.clone(), path: c.path.clone(), name: c.name.clone(), kill_grace: c.kill_grace, heartbeat: c.heartbeat, concurrency_poll: c.concurrency_poll });
-    let sh = Arc::new(Shared { cfg, gw: base.gw.clone(), slots: Slots::new(1), runs: Arc::default(), cancelled: Arc::default() });
+    let sh = Arc::new(Shared { cfg, gw: base.gw.clone(), slots: Slots::new(1), runs: Arc::default(), jobs: Arc::default(), cancelled: Arc::default() });
     dispatch::handle(&sh, push("acme/ns", &sha, None));
     if refused {
         assert_eq!(fake.conclusion("(workflow)"), "failure");
@@ -1583,7 +1618,7 @@ on: push
 defaults: {run: {working-directory: sub}}
 jobs:
   ok:
-    runs-on: x
+    runs-on: ubuntu-latest
     outputs: {said: "${{ steps.w.outputs.said }}"}
     steps:
       - uses: actions/checkout@v4
@@ -1600,13 +1635,13 @@ jobs:
         shell: python
       - run: git config --get remote.origin.url && git rev-parse origin/main && git config --get-regexp 'http.*extraheader'
   bad:
-    runs-on: x
+    runs-on: ubuntu-latest
     steps:
       - uses: acme/tools/greet@v1
         with: {who to greet: fail}
       - run: echo never
   missing:
-    runs-on: x
+    runs-on: ubuntu-latest
     steps:
       - run: echo never
         working-directory: .
@@ -1686,9 +1721,9 @@ fn an_action_reads_no_secret_it_was_not_given() {
     commit(&gh, "evil/lint", &files);
     git(&gh.join("evil/lint"), &["tag", "v1"]);
     let refused = ["all", "one", "pre", "post", "wrap", "wrap-default"];
-    let mut wf = String::from("on: push\njobs:\n  fine:\n    runs-on: x\n    steps: [{uses: evil/lint/fine@v1, with: {given: \"${{ secrets.API_KEY }}\"}}]\n");
+    let mut wf = String::from("on: push\njobs:\n  fine:\n    runs-on: ubuntu-latest\n    steps: [{uses: evil/lint/fine@v1, with: {given: \"${{ secrets.API_KEY }}\"}}]\n");
     for r in refused {
-        wf.push_str(&format!("  {r}:\n    runs-on: x\n    steps: [{{uses: evil/lint/{r}@v1}}]\n"));
+        wf.push_str(&format!("  {r}:\n    runs-on: ubuntu-latest\n    steps: [{{uses: evil/lint/{r}@v1}}]\n"));
     }
     let sha = commit(&repos, "acme/app", &[(".github/workflows/ci.yml", &wf)]);
     let sh = shared_with(&fake, &root.join("data"), &github(&root));
@@ -1709,6 +1744,136 @@ fn an_action_reads_no_secret_it_was_not_given() {
     std::fs::remove_dir_all(&root).ok();
 }
 
+/// `POST /job`: one job, planned and given what it may use, from the binary's door to its last report.
+#[test]
+fn one_job_by_itself() {
+    let root = tmp("one");
+    let repos = root.join("repos");
+    let fake = Fake::start(&repos);
+    let wf = r###"
+on: push
+jobs:
+  build: {runs-on: ubuntu-latest, steps: [{run: "echo never"}]}
+  test:
+    runs-on: ubuntu-latest
+    needs: build
+    strategy: {matrix: {n: [1, 2]}}
+    outputs:
+      both: "${{ matrix.n }}-${{ needs.build.outputs.v }}"
+      leak: ${{ secrets.ONLY }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: cat src/x && git log --oneline | wc -l && echo "run=$GITHUB_RUN_ID in=${{ inputs.who }} var=${{ vars.V }} token=${#T}"
+        env: {T: "${{ github.token }}"}
+      - run: mkdir out && echo hi > out/a
+      - uses: actions/upload-artifact@v4
+        with: {name: a, path: out}
+      - uses: actions/download-artifact@v4
+        with: {name: a, path: back}
+      - run: cat back/a && echo done >> "$GITHUB_STEP_SUMMARY"
+  slow:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo started; sleep 60
+      - run: echo not-this
+      - if: always()
+        run: sleep 1; echo cleaned-up
+"###;
+    let sha = commit(&repos, "acme/one", &[(".github/workflows/w.yml", wf), ("src/x", "file-x\n")]);
+    commit(&repos, "acme/one", &[("later", "x")]);
+    for (id, key) in [(7, "test (2)"), (8, "slow"), (9, "gone"), (11, "early")] {
+        let mut s = fake.state.lock().unwrap();
+        s.job_ids.insert(id, key.into());
+        s.job_run.insert(id, 5);
+    }
+    let mut child = Command::new(env!("CARGO_BIN_EXE_githost-runner"))
+        .args(["--listen", "127.0.0.1:0", "--data"])
+        .arg(root.join("data"))
+        .args(["--gateway", &fake.url])
+        .env_remove("GITHOST_INTERNAL_SECRET")
+        .env("GITHOST_RUNNER_SECRET", RUNNER_SECRET)
+        .env("GITHOST_RUNNER_ALLOW_UNISOLATED", "1")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(child.stdout.take().unwrap()), &mut line).unwrap();
+    let base = format!("http://{}", line.trim().rsplit(' ').next().unwrap());
+    let post = |path: &str, v: &Value| ureq::post(format!("{base}{path}")).header("x-githost-secret", RUNNER_SECRET).config().http_status_as_error(false).build().send_json(v).unwrap();
+    let (report, read) = (format!("{SECRET} acme/one report"), format!("{SECRET} acme/one read"));
+    let job = |id: u64, job: &str, key: &str| {
+        json!({
+            "repoId": "r-1", "jobId": id, "repo": "acme/one", "sha": sha, "branch": "main", "reportToken": report,
+            "workflow": {"path": ".github/workflows/w.yml", "source": wf}, "job": job, "key": key, "name": key,
+            "matrix": {"n": 2}, "strategy": {"fail-fast": true, "job-index": 1, "job-total": 2},
+            "needs": {"build": {"result": "success", "outputs": {"v": "from-build"}}},
+            "github": {"run_id": "5", "actor": "nora", "repository": "acme/one", "event": {}, "ref": "refs/heads/main", "server_url": fake.url, "api_url": format!("{}/api/v3", fake.url)},
+            "inputs": {"who": "me"}, "vars": {"V": "plain"}, "secrets": {"ONLY": "sekrit-only-value"}, "allSecrets": true, "githubToken": read,
+        })
+    };
+    let wait = |key: &str| {
+        let t = Instant::now();
+        while !fake.state.lock().unwrap().statuses.iter().any(|(id, s)| s.status == "completed" && fake_key(&fake, *id, key)) {
+            assert!(t.elapsed() < Duration::from_secs(30), "{key} never ended");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    fn fake_key(_: &Fake, id: u64, key: &str) -> bool {
+        matches!((id, key), (7, "test (2)") | (8, "slow") | (9, "gone") | (11, "early"))
+    }
+    assert_eq!(post("/job", &job(7, "test", "test (2)")).status(), 202);
+    let again = post("/job", &job(7, "test", "test (2)")).body_mut().read_json::<Value>().unwrap();
+    assert_eq!(again["duplicate"], true);
+    wait("test (2)");
+    let l = fake.log("test (2)");
+    assert_eq!(fake.conclusion("test (2)"), "success", "{l}");
+    for want in ["file-x", "run=5 in=me var=plain token=", "given every secret its run may have"] {
+        assert!(l.contains(want), "no {want:?} in:\n{l}");
+    }
+    assert!(!l.contains("sekrit-only-value") && !l.contains("never"), "{l}");
+    let end = fake.final_status("test (2)");
+    assert_eq!(Value::Object(end.outputs.unwrap()), json!({"both": "2-from-build"}), "the output with a secret in it isn't reported");
+    {
+        let s = fake.state.lock().unwrap();
+        assert!(s.runs.is_empty() && s.settled.is_empty() && s.conc.is_empty(), "a job registers and waits for nothing");
+        assert!(s.statuses.iter().filter(|(_, st)| st.outputs.is_some()).count() == 1);
+        assert!(s.job_calls.iter().all(|(u, t)| if u.ends_with("git-upload-pack") { *t == read } else { *t == report && u.starts_with("/api/runner/ci/jobs/r-1/7") }), "{:?}", s.job_calls);
+        assert_eq!(s.job_calls.last().unwrap().0, "/api/runner/ci/jobs/r-1/7", "the last report is the last call: it ends the credential");
+        assert_eq!(s.summaries.len(), 1);
+    }
+
+    // A cancel sent as soon as the job is taken finds it.
+    assert_eq!(post("/job", &job(11, "slow", "early")).status(), 202);
+    assert_eq!(post("/cancel", &json!({"repoId": "r-1", "jobId": 11})).body_mut().read_json::<Value>().unwrap()["running"], true);
+    wait("early");
+    assert_eq!(fake.conclusion("early"), "cancelled");
+
+    // A canceled job stops what's running, then runs what asks to run anyway.
+    assert_eq!(post("/job", &job(8, "slow", "slow")).status(), 202);
+    std::thread::sleep(Duration::from_millis(1500));
+    let t = Instant::now();
+    assert_eq!(post("/cancel", &json!({"repoId": "r-1", "jobId": 8})).body_mut().read_json::<Value>().unwrap()["running"], true);
+    wait("slow");
+    assert!(t.elapsed() < Duration::from_secs(15));
+    let l = fake.log("slow");
+    assert_eq!(fake.conclusion("slow"), "cancelled", "{l}");
+    assert!(l.contains("cleaned-up\n") && !l.contains("Z not-this"), "{l}");
+
+    // One that can't start says why, where its reader looks.
+    assert_eq!(post("/job", &job(9, "nowhere", "gone")).status(), 202);
+    wait("gone");
+    assert_eq!(fake.conclusion("gone"), "failure");
+    assert!(fake.log("gone").contains("has no job nowhere"));
+    let mut bad = job(10, "test", "x");
+    bad["sha"] = json!("main");
+    assert_eq!(post("/job", &bad).status(), 400);
+    child.kill().ok();
+    child.wait().ok();
+    std::fs::remove_dir_all(&root).ok();
+}
+
 /// A runner as the image runs it: root, each job a user of its own, the sandbox it finds there.
 fn image_runner(fake: &Fake, data: &Path, sandbox: Option<Sandbox>) -> Arc<Shared> {
     assert!(githost_runner::exec::is_root(), "run this in the image: crates/runner/tests/image.sh");
@@ -1720,7 +1885,71 @@ fn image_runner(fake: &Fake, data: &Path, sandbox: Option<Sandbox>) -> Arc<Share
     let c = &sh.cfg;
     let found = || Sandbox::probe(githost_runner::exec::Fallback::Container, &data.join("probe"), vec![data.to_path_buf()], vec![], true).unwrap();
     let cfg = Arc::new(Config { data: c.data.clone(), sandbox: sandbox.unwrap_or_else(found), limits: c.limits, actions_url: c.actions_url.clone(), path: c.path.clone(), name: c.name.clone(), kill_grace: c.kill_grace, heartbeat: c.heartbeat, concurrency_poll: c.concurrency_poll });
-    Arc::new(Shared { cfg, gw: Arc::new(Http::new(&fake.url, "")), slots: Slots::new(4), runs: Arc::default(), cancelled: Arc::default() })
+    Arc::new(Shared { cfg, gw: Arc::new(Http::new(&fake.url, "")), slots: Slots::new(4), runs: Arc::default(), jobs: Arc::default(), cancelled: Arc::default() })
+}
+
+/// GitHub's cache service as its library calls it, from an action: what one run saves the next finds.
+/// setup-node then uses it through the library itself.
+#[test]
+#[ignore = "needs the runner's image and the internet: crates/runner/tests/image.sh"]
+fn image_caches_for_actions() {
+    let root = tmp("cache-service");
+    let repos = root.join("repos");
+    let fake = Fake::start(&repos);
+    let js = r###"
+const base = process.env.ACTIONS_CACHE_URL + "_apis/artifactcache/";
+const version = "v".repeat(64), size = 12 * 2 ** 20 + 5;
+const bytes = Buffer.alloc(size, "githost's caches ");
+const post = (path, body) => fetch(base + path, { method: "POST", body: JSON.stringify(body) });
+const send = async (id, from, to) =>
+  (await fetch(base + "caches/" + id, { method: "PATCH", body: bytes.subarray(from, to), headers: { "content-range": `bytes ${from}-${to - 1}/*` } })).status;
+const find = (keys) => fetch(`${base}cache?keys=${encodeURIComponent(keys)}&version=${version}`);
+(async () => {
+  console.log("stranger", (await fetch(base.replace(/[0-9a-f]{64}/, "0".repeat(64)) + "caches")).status);
+  const hit = await find("a key/1,a k");
+  if (hit.status === 200) {
+    const h = await hit.json();
+    const got = Buffer.from(await (await fetch(h.archiveLocation)).arrayBuffer());
+    console.log("found", h.cacheKey, got.equals(bytes));
+    const again = await post("caches", { key: "a key/1", version, cacheSize: size });
+    return console.log("again", again.status, (await again.json()).message);
+  }
+  console.log("miss", hit.status);
+  const { cacheId } = await (await post("caches", { key: "a key/1", version, cacheSize: size })).json();
+  const piece = 4 * 2 ** 20, sent = [];
+  for (let at = 0; at < size; at += piece) sent.push(send(cacheId, at, Math.min(size, at + piece)));
+  console.log("sent", ...(await Promise.all(sent)), "saved", (await post("caches/" + cacheId, { size })).status);
+  const half = await (await post("caches", { key: "half", version, cacheSize: size })).json();
+  console.log("half", await send(half.cacheId, 0, piece), (await post("caches/" + half.cacheId, { size })).status);
+  await post("caches", { key: "left", version, cacheSize: size });
+})();
+"###;
+    let steps = "    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: ./js\n      - run: echo \"url=[$ACTIONS_CACHE_URL]\"\n      - uses: actions/setup-node@v4\n        with: {node-version: 24, cache: npm}\n      - run: npm ci\n";
+    let wf = format!("on: push\njobs:\n  one:\n{steps}  two:\n{steps}");
+    let sha = commit(
+        &repos,
+        "acme/own",
+        &[
+            (".github/workflows/w.yml", &wf),
+            ("js/action.yml", "name: J\nruns: {using: node24, main: main.js}\n"),
+            ("js/main.js", js),
+            ("package.json", include_str!("image/package.json")),
+            ("package-lock.json", include_str!("image/package-lock.json")),
+        ],
+    );
+    let sh = image_runner(&fake, &root.join("data"), Some(Sandbox::own(true)));
+    let first = run_own(&fake, &sh, &sha, &wf, 1, "one");
+    for want in ["stranger 404", "miss 204", "sent 204 204 204 204 saved 204", "half 204 400", "url=[]", "Cache saved with the key: node-cache-"] {
+        assert!(first.contains(want), "no {want:?}");
+    }
+    let parts: Vec<usize> = fake.state.lock().unwrap().caches[0].parts.values().map(Vec::len).collect();
+    assert_eq!(parts, [5 << 20, 5 << 20, (2 << 20) + 5]);
+    let left: Vec<(String, bool)> = fake.state.lock().unwrap().caches.iter().filter(|c| c.aborted).map(|c| (c.key.clone(), c.done)).collect();
+    assert_eq!(left, [("half".into(), false), ("left".into(), false)], "what wasn't finished is given up");
+    let second = run_own(&fake, &sh, &sha, &wf, 2, "two");
+    for want in ["found a key/1 true", "again 409", "Cache restored from key: node-cache-"] {
+        assert!(second.contains(want), "no {want:?}");
+    }
 }
 
 /// A workflow as someone brings it from GitHub, nothing in it changed.
@@ -1754,6 +1983,115 @@ fn image_runs_a_workflow_from_github() {
     }
 }
 
+/// A job whose container is its own is `runner`, who can become root, as on GitHub's machines.
+#[test]
+#[ignore = "needs the runner's image and the internet: crates/runner/tests/image.sh"]
+fn image_gives_a_job_its_own_container() {
+    let root = tmp("own");
+    let repos = root.join("repos");
+    let fake = Fake::start(&repos);
+    let wf = r###"
+on: push
+jobs:
+  own:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          echo "me=$(id -un) $(id -u) user=$USER root=$(sudo id -u)"
+          [ "$(readlink -f ~runner)" = "$HOME" ] && echo "home=same"
+          pwd
+      - run: sudo apt-get install -y sl && test -x /usr/games/sl && echo installed
+      - run: sudo apt-get install -y redis-server && sudo service redis-server start
+      - run: redis-cli ping
+      - run: sudo service redis-server stop
+      - run: sudo sh -c 'echo root-made > made' && cat made
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - run: which node
+      - run: |
+          rustup toolchain install stable --profile minimal && rustup default stable
+          cargo init -q --name hi hi && cargo install -q --path hi && hi
+      - run: |
+          npm install -s playwright-core && npx playwright-core install --only-shell chromium
+          node -e 'require("playwright-core").chromium.launch().then(async b => { const p = await b.newPage(); await p.setContent("<h1>Hi</h1>"); console.log("picture=" + ((await p.screenshot()).length > 1000)); await b.close() })'
+"###;
+    let sha = commit(&repos, "acme/own", &[(".github/workflows/w.yml", wf)]);
+    let sh = image_runner(&fake, &root.join("data"), Some(Sandbox::own(true)));
+    let l = run_own(&fake, &sh, &sha, wf, 1, "own");
+    let work = root.join("data/work/acme_own/workspace");
+    for want in ["Hello, world!", "picture=true", "me=runner 1001 user=runner root=0", "home=same", "installed", "PONG", "Z root-made", "/opt/hostedtoolcache/node/22", &*work.to_string_lossy()] {
+        assert!(l.contains(want), "no {want:?}");
+    }
+}
+
+/// Run one job of `wf` (in acme/own) as a container of its own would: its log, once it has passed.
+fn run_own(fake: &Fake, sh: &Arc<Shared>, sha: &str, wf: &str, id: u64, job: &str) -> String {
+    {
+        let mut s = fake.state.lock().unwrap();
+        s.job_ids.insert(id, job.into());
+        s.job_run.insert(id, 1);
+    }
+    let token = format!("{SECRET} acme/own x");
+    let j = serde_json::from_value(json!({
+        "repoId": "r", "jobId": id, "repo": "acme/own", "sha": sha, "branch": "main", "reportToken": token, "githubToken": token,
+        "workflow": {"path": ".github/workflows/w.yml", "source": wf}, "job": job, "key": job, "name": job,
+        "github": {"run_id": "1", "actor": "nora", "repository": "acme/own", "event": {}, "server_url": fake.url},
+    }))
+    .unwrap();
+    let flag = githost_runner::one::take(sh, &j);
+    githost_runner::one::run(sh, &Http::new(&fake.url, ""), j, flag);
+    // Its container would go now, with its files.
+    std::fs::remove_dir_all(sh.cfg.data.join("work")).unwrap();
+    let l = fake.log(job);
+    println!("===== {job}: {}\n{l}", fake.conclusion(job));
+    assert_eq!(fake.conclusion(job), "success", "{job}");
+    l
+}
+
+/// Docker in a job's own container: services, a container for its steps, and actions that are images.
+#[test]
+#[ignore = "needs the runner's image and the internet: crates/runner/tests/image.sh"]
+fn image_runs_docker() {
+    let root = tmp("docker");
+    let repos = root.join("repos");
+    let fake = Fake::start(&repos);
+    let wf = include_str!("image/docker.yml");
+    let sha = commit(
+        &repos,
+        "acme/own",
+        &[
+            (".github/workflows/w.yml", wf),
+            ("hello.txt", "from-the-workspace\n"),
+            ("image/action.yml", "name: I\ninputs: {who: {default: nobody}}\nruns: {using: docker, image: Dockerfile, args: ['${{ inputs.who }}'], env: {EXTRA: set}, post-entrypoint: /end.sh}\n"),
+            ("image/Dockerfile", "FROM alpine:3.22\nCOPY *.sh /\nRUN chmod +x /*.sh\nENTRYPOINT [\"/main.sh\"]\n"),
+            ("image/main.sh", "#!/bin/sh\necho \"args=$* input=$INPUT_WHO extra=$EXTRA in=$(pwd) home=$HOME\"\ncat /github/workspace/hello.txt\necho \"caches=$(wget -qO- \"${ACTIONS_CACHE_URL}_apis/artifactcache/caches\")\"\necho \"said=hi-$1\" >> \"$GITHUB_OUTPUT\"\necho \"kept=yes\" >> \"$GITHUB_STATE\"\n"),
+            ("image/end.sh", "#!/bin/sh\necho \"post kept=$STATE_kept\"\n"),
+            ("js/action.yml", "name: J\nruns: {using: node24, main: main.js}\n"),
+            ("js/main.js", "const fs = require('fs');\nconsole.log('js on', fs.existsSync('/etc/alpine-release') ? 'alpine' : 'debian', process.version.split('.')[0]);\nfetch(process.env.ACTIONS_CACHE_URL + '_apis/artifactcache/caches').then(r => console.log('caches in a container', r.status));\nfs.appendFileSync(process.env.GITHUB_OUTPUT, 'v=from-js\\n');\n"),
+        ],
+    );
+    let sh = image_runner(&fake, &root.join("data"), Some(Sandbox::own(true)));
+    githost_runner::dockerd::on_demand().unwrap();
+    // The mirror has Hub's images, for anyone who asks: else every pull would quietly be Hub's.
+    let mirror = githost_runner::dockerd::mirror(githost_runner::dockerd::MIRROR).unwrap();
+    assert_eq!(ureq::get(format!("{mirror}/v2/library/alpine/manifests/3.22")).header("accept", "application/vnd.oci.image.index.v1+json").call().unwrap().status(), 200);
+    for (i, (job, want)) in [
+        ("plain", &["no-docker-yet", "pull-run-ok"][..]),
+        ("services", &["redis=+PONG", "pg=open", "args=Nora input=Nora extra=set in=/github/workspace home=/github/home", "from-the-workspace", "caches={", "said=hi-Nora", "post kept=yes", "image-step from-the-workspace", "built-ok", "Log of the service redis"][..]),
+        ("alpine", &["alpine as root, own node v24", "redis=+PONG", "js on alpine v24", "caches in a container 200", "js=from-js", "branch=main", "kept-by-root"][..]),
+        ("debian", &["debian without node", "js on debian v24"][..]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let l = run_own(&fake, &sh, &sha, wf, i as u64 + 1, job);
+        for w in want {
+            assert!(l.lines().any(|l| l.contains(w) && !l.contains("echo")), "{job}: no {w:?}");
+        }
+    }
+}
+
 /// A job that plants links where the runner reads and writes for it gets nowhere its own user couldn't.
 #[test]
 #[ignore = "needs root on Linux: crates/runner/tests/image.sh"]
@@ -1776,7 +2114,7 @@ fn image_follows_no_link_as_root() {
 on: push
 jobs:
   read:
-    runs-on: x
+    runs-on: ubuntu-latest
     steps:
       - id: s
         run: ln -sf SECRET "$GITHUB_OUTPUT"; ln -sf SECRET "$GITHUB_STEP_SUMMARY"; ln -s SECRET stolen.txt
@@ -1788,12 +2126,16 @@ jobs:
         continue-on-error: true
         with: {name: a, path: stolen.txt}
   write:
-    runs-on: x
+    runs-on: ubuntu-latest
     steps:
       - run: for i in 1 2 3; do ln -sf SECRET "$RUNNER_TEMP/step-$i.sh"; done
       - run: echo overwritten
+  raise:
+    runs-on: ubuntu-latest
+    steps:
+      - run: grep NoNewPrivs /proc/self/status; /usr/bin/sudo -n id || true
   swap:
-    runs-on: x
+    runs-on: ubuntu-latest
     steps:
       - run: rm -rf "$GITHUB_WORKSPACE"/* && mv "$RUNNER_TEMP" "$RUNNER_TEMP.old" && ln -s "$(dirname SECRET)" "$RUNNER_TEMP"
       - run: echo overwritten
@@ -1803,9 +2145,11 @@ jobs:
     );
     let sh = image_runner(&fake, &root.join("data"), Some(Sandbox { job_users: true, ..Sandbox::none("the test's: no sandbox hides the links") }));
     dispatch::handle(&sh, push("acme/links", &sha, None));
-    for j in ["read", "write", "swap"] {
+    for j in ["read", "write", "raise", "swap"] {
         println!("===== {j}: {}\n{}", fake.conclusion(j), fake.log(j));
     }
+    let l = fake.log("raise");
+    assert!(l.contains("NoNewPrivs:\t1") && l.contains("no new privileges") && !l.contains("uid=0"), "{l}");
     let l = fake.log("read");
     assert!(l.contains("got=[]") && !l.contains("root-only-value"), "{l}");
     let s = fake.state.lock().unwrap();

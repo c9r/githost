@@ -11,7 +11,8 @@ import migration0005 from "../../migrations/issues/0005-reach.sql";
 import migration0006 from "../../migrations/issues/0006-closing.sql";
 import migration0007 from "../../migrations/issues/0007-open-pulls.sql";
 import migration0008 from "../../migrations/issues/0008-cross-references.sql";
-import migration0009 from "../../migrations/issues/0009-decision-notes.sql";
+import migration0009 from "../../migrations/issues/0009-commit-references.sql";
+import migration0010 from "../../migrations/issues/0010-decision-notes.sql";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesReach from "./issues-reach.ts";
@@ -43,8 +44,14 @@ const issuesMigrations: readonly Migration[] = [
   {
     aspect: "issues",
     version: 9,
-    name: "decision-notes",
+    name: "commit-references",
     sql: migration0009,
+  },
+  {
+    aspect: "issues",
+    version: 10,
+    name: "decision-notes",
+    sql: migration0010,
   },
 ];
 
@@ -2339,6 +2346,23 @@ function closedByCommit(
   );
 }
 
+/** Whether issue `number` already says `commit` mentioned it (a page read again adds nothing). */
+function referencedByCommit(
+  sql: SqlStorage,
+  number: number,
+  commit: string,
+): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM issue_events WHERE number = ? AND event = 'referenced' AND json_extract(data, '$.commitOid') = ? LIMIT 1",
+        number,
+        commit,
+      )
+      .toArray().length > 0
+  );
+}
+
 function deleteClosing(sql: SqlStorage, id: number): void {
   sql.exec("DELETE FROM issue_closing WHERE id = ?", id);
 }
@@ -2354,6 +2378,7 @@ export {
   failClosing,
   deleteClosing,
   closedByCommit,
+  referencedByCommit,
   issuesMigrations as migrations,
   armSweep,
   setSweepDue,

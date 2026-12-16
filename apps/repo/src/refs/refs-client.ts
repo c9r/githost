@@ -163,6 +163,23 @@ async function listKept(
   ).json<Repo.Page<Refs.KeptVal>>();
 }
 
+/** `GET /refs/kept/removed`: who removed kept tips before they expired, newest first (writers). */
+async function listKeptRemovals(
+  access: CollabAccess,
+  repoId: number,
+  q: DeletedParams,
+): Promise<Repo.Page<Refs.KeptRemoval>> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/refs/kept/removed" +
+        query({ before: q.before ?? null, limit: q.limit }),
+    )
+  ).json<Repo.Page<Refs.KeptRemoval>>();
+}
+
 /**
  * `GET /refs/kept?deleted=1`: each deleted ref's latest kept tip, newest first, where the ref
  * hasn't been made again: the branches page's "Deleted branches".
@@ -330,6 +347,7 @@ export {
   expireKept,
   listDeleted,
   listKept,
+  listKeptRemovals,
   listRefs as list,
   logAfter,
   logBefore,

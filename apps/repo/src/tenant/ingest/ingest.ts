@@ -96,6 +96,8 @@ interface AccountGrantEvent extends StreamEventBase {
    * left with the older, wider grant (fail closed).
    */
   readonly grant: Reach.AgentGrant | null | "unreadable";
+  /** The agent's stop, while one stands (auth's src/stop/). One off its shape makes the grant unreadable. */
+  readonly stopped: Reach.AgentStop | null;
 }
 
 /**
@@ -209,6 +211,16 @@ interface RepoRemovedEvent extends StreamEventBase {
   readonly repoId: number;
 }
 
+/**
+ * A push took back tags of the repository (deleted, or forced elsewhere) that have no event of their
+ * own, since a push of many tags records none: the feed's earlier events about its tags leave out
+ * their ids for a reader who can't write there.
+ */
+interface RepoTagsReplacedEvent extends StreamEventBase {
+  readonly type: "repo/tags-replaced";
+  readonly repoId: number;
+}
+
 /** Something that happened in a repository, for the feed: its kind and payload are the Repo's. */
 interface FeedEvent extends StreamEventBase {
   readonly type: "feed/event";
@@ -279,6 +291,7 @@ type RepoEvent =
   | RepoLabelEvent
   | RepoDeletedEvent
   | RepoRemovedEvent
+  | RepoTagsReplacedEvent
   | FeedEvent
   | FeedRewordedEvent
   | ReviewUpsertEvent
@@ -327,6 +340,7 @@ export type {
   RepoLabelEvent,
   RepoDeletedEvent,
   RepoRemovedEvent,
+  RepoTagsReplacedEvent,
   FeedEvent,
   FeedRewordedEvent,
   FeedSubject as Subject,

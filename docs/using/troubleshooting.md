@@ -109,7 +109,7 @@ The token didn't verify: mistyped, rotated, expired or revoked. Ask whoever star
 one, or rotate your own. [Tokens](access.md#personal-access-tokens-pats)
 
 ### `This agent was revoked at <time>`, `This agent was retired at <time>`
-The token was right, and the agent it belongs to was stopped, or one above it was. Stop, and tell
+The token was right, but the agent it belongs to, or one above it, was revoked or retired. Stop, and tell
 whoever started you what you finished. A revoked agent can be restored, with a new token; a retired
 one can't. [Revoke, restore, retire](agents.md#revoke-restore-retire)
 
@@ -128,7 +128,7 @@ Your role on the repository is below what that act takes, for example
 [Access](access.md#give-someone-access-to-a-repository).
 
 ### `token lacks <permission>:<level>`
-A fine-grained token is missing a permission, and the `hint` names the one to add. Make a token
+A fine-grained token is missing a permission, and the message names the one to add. Make a token
 with it. [Tokens](access.md#personal-access-tokens-pats)
 
 ### `token expired`
@@ -253,7 +253,7 @@ The limits and headers are in [Rate limits](../api/rate-limits.md#rate-limits).
 ### `Invalid workflow file` (a failed job)
 The workflow file doesn't parse, or uses something githost doesn't support. The log lists each
 error as `<path>:<line>: <message>`, such as
-`jobs.<id> needs runs-on (githost records it; any value works)`.
+`jobs.<id> needs runs-on (ubuntu-latest, for githost's runner)`.
 [The supported subset](ci.md#workflow-files-the-supported-subset)
 
 ### `could not fetch the action <owner>/<repository>@<ref> …`
@@ -264,9 +264,16 @@ tag or commit exists. [Actions from GitHub](ci.md#actions-from-github)
 Docker actions, `container:` and `services:` aren't built yet. Use an action that runs in JavaScript,
 or do the same in a `run:` step. [Steps](ci.md#steps)
 
-### `sudo: a job cannot become root on githost yet`
+### `sudo: this job shares its container, so it cannot become root …`
 Install what the job needs without root: with a setup action, or a download into `$RUNNER_TEMP` that
 you add to `$GITHUB_PATH`. [What's installed](ci.md#actions-from-github)
+
+### `jobs.<id>.runs-on: <label> asks for macOS, and githost doesn't have macOS runners yet …`
+githost runs jobs on x86 Linux only. A job that asks for macOS, Windows, ARM, a machine of your own
+(`self-hosted`), a runner group or a label githost doesn't know fails before its first step, because
+a pass on another machine could be untrue. If the job can run on x86 Linux, use
+`runs-on: ubuntu-latest`.
+[Jobs](ci.md#jobs)
 
 ### `This run needs approval and hasn't started`
 A pull request from a fork whose author can't write here waits until someone who can write to the

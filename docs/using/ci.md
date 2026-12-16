@@ -25,7 +25,7 @@ on:
   workflow_dispatch:
 jobs:
   test:
-    runs-on: ubuntu-latest   # recorded; every job runs on githost's runner
+    runs-on: ubuntu-latest   # githost's runner is x86 Linux; anything else is refused
     steps:
       - uses: actions/checkout@v4
       - run: ./scripts/test.sh
@@ -105,6 +105,13 @@ A pull request from a fork runs code its author controls, so its runs get no sec
 read-only token, and when its author can't write to the repository, the runs wait until someone
 who can chooses **Approve and run**.
 
+Any other run gets the secrets when its workflow file is the same as the default branch's, or when
+whoever pushed the commit could have changed the file, with the credential they pushed it with. So a
+token without `workflows: write`, or a writer limited to some folders, can push any branch, and a
+workflow file that differs there runs without the secrets and with a read-only token. So does a
+proposal (a push to `refs/for/`) that changes files outside the folders its author may write. Nothing
+is refused and nothing waits. The run's page says why.
+
 ## Related
 
 - [Pull requests](pull-requests.md): required checks and the merge queue.
@@ -174,11 +181,11 @@ twin can't both be given.
 | Key | Supported | Notes |
 |---|---|---|
 | `name` | yes | May use `matrix`, `github`, `inputs`. |
-| `runs-on` | recorded | Required (as on GitHub), shown in the log, not matched: every job runs on the githost runner. |
+| `runs-on` | x86 Linux only | Required (as on GitHub). `ubuntu-latest`, Ubuntu in any other version or size, and `githost` all mean githost's one runner, and the log's `Machine:` line says which system and how many CPUs the job got. A job that asks for anything else (macOS, Windows, ARM, `self-hosted`, a runner group, a label githost doesn't know) fails before its first step and says why. |
 | `needs` | yes | A string or list. Unknown jobs and cycles are errors. |
 | `if` | yes | Implicitly `success() && (...)` unless it calls a status function. |
 | `strategy.matrix` | yes | Lists, `include`, `exclude`, or one `${{ }}` (e.g. `fromJSON(inputs.m)`). At most 256 combinations. |
-| `strategy.fail-fast` | yes | Default true: a failed combination cancels its siblings. |
+| `strategy.fail-fast` | yes | Default true: a failed combination cancels its siblings, unless it has `continue-on-error`. One refused for its `runs-on` cancels them only if the workflow writes `fail-fast: true`. |
 | `strategy.max-parallel` | yes | |
 | `timeout-minutes` | yes | Default 360. Fractions work. Exceeding it ends the job with conclusion `timed_out`. |
 | `continue-on-error` | yes | The job still concludes `failure`, but jobs that need it see `success`. |
@@ -422,6 +429,10 @@ unless the step sets it itself or points `GH_HOST` elsewhere. A token given insi
   live there), `actions` and `metadata`. GitHub's other scopes (`packages`, `id-token`,
   `deployments`, ...) grant nothing here; no job token can reach secrets, webhooks or
   administration.
+- It can't create or change a file in `.github/workflows/`, whatever `permissions:` gives it, as on
+  GitHub, nor `.githost/register.ts`, the hooks that judge pushes: not with a push, a commit through the API, or a merge. Merging a branch whose workflow
+  changes are already on the default branch is fine, and so is a new tag or branch at any commit
+  that was already a branch's tip here.
 - A pull request from a fork gets it **read-only**, whatever `permissions:` asks (see [Secrets](#secrets)).
 - Within those permissions it opens, edits and labels issues and pull requests, comments, requests reviews,
   makes releases and their assets, commits files, reports checks and statuses, and re-runs or
@@ -577,7 +588,8 @@ runner's fallback: it needs the runner to start as root, and refuses jobs otherw
 
 ### Differences from GitHub, in short
 
-- One kind of runner: `runs-on` is recorded, not matched.
+- One kind of runner, x86 Linux: a job whose `runs-on` asks for another system or processor, or for a
+  label githost doesn't know, fails and says so.
 - `actions/checkout`, `actions/upload-artifact`, `actions/download-artifact` and `actions/cache` are
   built in; other actions come from github.com. Not built yet: `sudo`, reusable workflows,
   `container:`, `services:` and Docker actions.
@@ -693,11 +705,37 @@ and a read-only `GITHUB_TOKEN` (every permission it asks for, at most read). Pul
 repository get the secrets as usual. Agents that need secrets for a fork's change: push it to a
 branch here (a writer can) and open the pull request from that.
 
-**A proposal is judged on all it changes.** A writer limited to some folders may propose any change with
-a push to `refs/for/<branch>`. When it changes something outside their folders, none of its runs gets
-secrets, since its jobs would run that change. One that stays inside them runs as their branch would.
+**A workflow file nobody trusted wrote gets none either.** A run gets the repository's secrets, and the
+token its workflow's `permissions:` asks for, when either holds:
 
-### Approval for runs from forks
+- its workflow file is the same as the default branch's, as that stands when the run starts;
+- whoever pushed the commit could have changed that file, with the credential they pushed it with: a
+  role that writes, [paths](../api/auth.md#path-grants) that take the file in, and `workflows: write` if
+  it was a fine-grained token. A job's own token never could.
+
+Otherwise the run starts all the same, with an empty `secrets` context and a read-only `GITHUB_TOKEN`,
+and its page says why: `Its workflow file isn't the default branch's, and whoever pushed the commit may
+not change workflows, so it runs without the repository's secrets and with a read-only token.` (the API's
+`no_secrets`). To give it them, merge the workflow into the default branch, or have someone who may
+change workflows push the commit.
+
+This holds however the file came to be there: an old commit of the default branch, one in the middle of
+somebody's push, a tag. Each run is judged by its own workflow file, so one push can start some with
+secrets and some without. A run by hand (`workflow_dispatch`) and a re-run are judged by whoever pushed
+the commit, not by who started them. `schedule`, `issues` and the other events that run the default
+branch's own workflow have the secrets, and so does a merge queue's group, whose every change
+whoever queued it could land.
+
+**A proposal is judged on all it changes.** A writer limited to some folders may propose any change with
+a push to `refs/for/<branch>`. When it changes something outside their folders that isn't as it is on the
+default branch, none of its runs gets secrets, since its jobs would run that change. One that stays
+inside them runs as their branch would.
+
+A workflow the default branch has may still run scripts and actions the commit changed: what a writer
+pushes to a branch, its jobs run with the repository's secrets, as on GitHub. Keep a secret from some of
+your writers by keeping it out of this repository.
+
+### Runs that wait for approval
 
 As GitHub does by default, **a pull request from a fork whose author can't write here waits for
 approval** before anything runs. The runner reads the workflow files and registers the runs, but
@@ -713,8 +751,8 @@ starts and no secrets or token go out.
   more often than needed.
 - **Approving** takes write access (`actions:write`) that isn't limited to some paths: **Approve and run** on the run's page or next
   to the check on the pull request, or `POST /repos/{owner}/{repo}/actions/runs/{run_id}/approve`. The
-  run then goes to the runner and runs as its next attempt, still as a fork's run: no secrets, a
-  read-only `GITHUB_TOKEN`. Readers get 403 and outsiders 404; approving it again gets 409 while it
+  run then goes to the runner and runs as its next attempt, with no secrets and a read-only
+  `GITHUB_TOKEN`. Its re-runs stay that way. Readers get 403 and outsiders 404; approving it again gets 409 while it
   waits to start, and 403 after.
 - **What counts as a fork**: a pull request whose head is in another repository, as collab's
   `pull_request` events say (`pull_request.head.repo` with `fork: true`, or another `full_name`).

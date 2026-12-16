@@ -30,6 +30,7 @@ import {
   setGrant,
 } from "@githost/auth/agents-client";
 import type * as Agents from "@githost/auth/agents";
+import type * as Credential from "@githost/auth/credential";
 import { NONE } from "@githost/auth/budget";
 import { createFullToken } from "@githost/auth/credential-client";
 import { registerAccount } from "@githost/auth/service-client";
@@ -229,7 +230,7 @@ async function postAdminOrganization(call: RestCall): Promise<Response> {
 function agentAnswer(
   call: RestCall,
   agent: { accountId: number; login: string; name: string; revoked: boolean },
-  token: string | undefined,
+  made: Credential.TokenCreated | undefined,
 ) {
   return {
     ...simpleUser(originOf(call.env, call.url), {
@@ -239,7 +240,16 @@ function agentAnswer(
     }),
     name: agent.name,
     revoked: agent.revoked,
-    ...(token === undefined ? {} : { token }),
+    ...(made === undefined
+      ? {}
+      : {
+          token: made.token,
+          // When it ends: with the token that gave it, or never.
+          token_expires_at:
+            made.view.expiresAt === null
+              ? null
+              : new Date(made.view.expiresAt).toISOString(),
+        }),
   };
 }
 
@@ -293,7 +303,7 @@ async function postAgent(
   const creator = chain[0];
   return json(
     {
-      ...agentAnswer(call, made.agent, made.token.token),
+      ...agentAnswer(call, made.agent, made.token),
       creator:
         creator === undefined ? null : { login: creator.login, id: creator.id },
       chain,
@@ -340,12 +350,10 @@ async function postAgentState(
   }
   if (act === "token") {
     const replaced = await replaceAgentTokens(access, ref);
-    return json(agentAnswer(call, replaced.agent, replaced.token.token), 201);
+    return json(agentAnswer(call, replaced.agent, replaced.token), 201);
   }
   const restored = await restoreAgent(access, ref);
-  return json(
-    agentAnswer(call, { ...key, revoked: false }, restored.token.token),
-  );
+  return json(agentAnswer(call, { ...key, revoked: false }, restored.token));
 }
 
 /** An agent's grant as a body gives it, with its version; `repositories` are the ones to name. */

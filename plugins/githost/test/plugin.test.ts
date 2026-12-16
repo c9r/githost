@@ -292,6 +292,36 @@ void describe("the message", () => {
     );
   });
 
+  void test("a watch's answer keeps the agent's whole reason, on one line", () => {
+    const why = "x".repeat(490) + "\nlast";
+    const d = parseDelivery({
+      delivery: {
+        id: "w",
+        lines: [
+          {
+            thread: "9",
+            reason: "watch_done",
+            subject: {
+              type: "build",
+              repo: "acme/web",
+              title: "Build 41",
+              url: "https://git.example.com/acme/web/actions/runs/41",
+            },
+            change: `finished: success, started by bo. You asked at 2026-12-15 22:10 UTC, and your reason was: "${why}"`,
+          },
+        ],
+        more: 0,
+      },
+    });
+    assert.ok(d !== null && d !== undefined);
+    const lines = render(d).split("\n");
+    assert.equal(lines.length, 2);
+    assert.equal(
+      lines[1],
+      `- acme/web build "Build 41": you asked to be told; finished: success, started by bo. You asked at 2026-12-15 22:10 UTC, and your reason was: "${why.replace("\n", " ")}". Read: https://git.example.com/acme/web/actions/runs/41`,
+    );
+  });
+
   void test("a change that already says why it's yours says it once", () => {
     const d = parseDelivery({
       delivery: {
@@ -978,6 +1008,7 @@ void describe("metering", () => {
     output_tokens: 1,
     cache_read_input_tokens: 0,
     cache_creation_input_tokens: 0,
+    ephemeral_1h_input_tokens: 0,
   });
 
   void test("a turn's requests summed by model; a failed report waits for the next, the same turn ids", async () => {
@@ -1060,6 +1091,29 @@ void describe("metering", () => {
       .flatMap((t) => t.usage)
       .reduce((sum, u) => sum + u.input_tokens, 0);
     assert.equal(counted, 260);
+  });
+
+  void test("helpers' tokens count with the main conversation's; what's used after the last turn goes as the session ends", async () => {
+    const sent: Turn[] = [];
+    const m = new Meter(
+      async (_session, turns) => void sent.push(...turns),
+      () => "s1",
+    );
+    m.add(used("claude-opus-5-5", 3), undefined);
+    m.add(used("claude-opus-5-5", 4), undefined);
+    await m.completed();
+    assert.deepEqual(
+      sent.splice(0).map((t) => t.usage.map((u) => [u.model, u.input_tokens])),
+      [[["claude-opus-5-5", 7]]],
+    );
+    m.add(used("claude-opus-5-5", 5), undefined);
+    await m.over();
+    assert.deepEqual(
+      sent.splice(0).map((t) => [t.state, t.usage[0]?.input_tokens]),
+      [["idle", 5]],
+    );
+    await m.over();
+    assert.equal(sent.length, 0);
   });
 
   void test("a session no runner started reports nothing, and keeps nothing", async () => {
@@ -1371,7 +1425,9 @@ void describe("in Claude Code", () => {
             input_tokens: 10,
             output_tokens: 2,
             cache_read_input_tokens: 100,
-            cache_creation_input_tokens: 0,
+            cache_creation_input_tokens: 40,
+            ephemeral_5m_input_tokens: 10,
+            ephemeral_1h_input_tokens: 30,
           },
         };
       }
@@ -1404,15 +1460,16 @@ void describe("in Claude Code", () => {
           input_tokens: 20,
           output_tokens: 4,
           cache_read_input_tokens: 200,
-          cache_creation_input_tokens: 0,
+          cache_creation_input_tokens: 80,
+          ephemeral_1h_input_tokens: 60,
         },
         {
           model: "claude-haiku-5-5",
-          requests: 1,
           input_tokens: 10,
           output_tokens: 2,
           cache_read_input_tokens: 100,
-          cache_creation_input_tokens: 0,
+          cache_creation_input_tokens: 40,
+          ephemeral_1h_input_tokens: 30,
         },
       ]);
 

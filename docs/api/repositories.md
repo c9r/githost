@@ -21,6 +21,15 @@ These are GitHub's routes, in GitHub's shapes ([Creating repositories](v3.md#cre
 
 Acceptance repositories stay private.
 
+**The default branch** is `main` until the first push. If the first branches to arrive don't include it,
+the default becomes `master` if that's among them, otherwise the first one named. Later pushes never
+change it. Setting it is an administrator's, so it stays `main` when:
+
+- the pusher isn't a repository administrator, or is held to some branches or folders;
+- a ref of that push was refused;
+- a protection rule covers `main`. Rules name branches, and they don't follow the default;
+- what arrived is only an agent's saved work, under `ended/`.
+
 ### `PUT /api/repos/:repo/teams/:slug` (repository admins; org repositories)
 `{"role"}` grants a team of the owning org a role; `DELETE` removes it. `404` if the org has no
 such team.
@@ -46,6 +55,7 @@ A whole repository, out and back in bounded pieces. `pnpm backup` drives these, 
 - `GET …/export/:id/objects?prefix=<i>&cursor=` → `{objects: [{path, size}], cursor}`, the R2 objects under `prefixes[i]`, 1,000 at a time.
 - `GET …/export/:id/object?path=<path>` → the bytes of a pack (`packs/{key}/…`) or an object.
 - `GET …/export/:id/collaborators?after=<n>` → `{collaborators: [{login, role, refs, paths}], unnamed, next}`, and `GET …/export/:id/teams?after=<n>` → `{teams: [{slug, role}], next}`: who has access, at most 100 at a time, as it stands now rather than at the snapshot. Retired accounts are left out. `unnamed` holds the ids of accounts with no name here, which a restore couldn't give access back to.
+- `GET …/export/:id/shut-out?after=<n>` → `{agents: [login], unnamed, next}`: the agents shut out of the repository, paged the same way.
 - `DELETE …/export/:id` → `204`.
 - `POST …/restore` `{manifest}` → `201 {id}`. The repository must be empty. An export from a newer githost answers `422`.
 - `POST …/restore/:id/tables/:table` `{columns, rows}` → `{staged}`, at most 8 MiB per request.
@@ -87,12 +97,12 @@ remove it for good sooner (`DELETE …/archived-refs?archive=`): [Kept tips](arc
   that exact pattern, else the one that applies to the branch, else `404 Branch not protected`.
   PUT takes GitHub's body: `required_pull_request_reviews` (`required_approving_review_count`
   0–6, `dismiss_stale_reviews`, `require_last_push_approval`, `require_code_owner_reviews`,
-  `bypass_pull_request_allowances.users|teams|apps`, and ours, `require_merger_approval`),
+  `bypass_pull_request_allowances.users|teams`, and ours, `require_merger_approval`),
   `required_status_checks` (`strict`, `contexts` and/or `checks: [{context, app_id}]`),
   `enforce_admins`, `required_linear_history`, `allow_force_pushes`, `allow_deletions`,
   `lock_branch`, `required_conversation_resolution`. An absent field means null or false.
-  Non-empty `restrictions` and `dismissal_restrictions` are refused with 422; use ref-scoped
-  grants instead. `bypass_pull_request_allowances.teams` names teams of the organization that
+  `restrictions` must be null, and `dismissal_restrictions` and the bypass list's `apps` empty, or it's
+  422: limit who may push with a role's or a token's refs instead. `bypass_pull_request_allowances.teams` names teams of the organization that
   owns the repository, by slug: each is kept by the organization's id for it, so a team deleted
   and made again under its name isn't on the list, and an unknown slug (or teams on a repository
   no organization owns) is 422. Membership is read when the rule is checked. A merge or a push
@@ -144,8 +154,7 @@ remove it for good sooner (`DELETE …/archived-refs?archive=`): [Kept tips](arc
   in its bypass list (or an admin with `enforce_admins` off); deletions need
   `allow_deletions`, for everyone (admins and bypass actors included, as on GitHub); `lock_branch` refuses everything; force pushes need `allow_force_pushes`;
   `required_linear_history` refuses merge commits. Bypass never widens a token's or an
-  agent's ref scope. A bypass push is logged with `reason: "bypass"` in
-  `GET /api/repos/:repo/log`. A rule without `required_pull_request_reviews` allows direct
+  agent's ref scope. A bypass push is logged as one. A rule without `required_pull_request_reviews` allows direct
   pushes.
 
 **Ref patterns** match full ref names. `*` matches within one path component, `**` across
@@ -173,16 +182,12 @@ with one table of what each action needs: roles are
 
 ## Refs, log, history and content
 
-### `GET /api/repos/:repo/log?limit=50&before=<seq>`
-The attributed ref-update log, newest first:
-`[{"seq", "agent", "kind": "agent"|"user"|"admin", "ref", "old", "new", "at",
-"reason": "push"|"merge"|"pull_request"|"suggestion"|"release"|"fork"|"bypass", "pull_request"?}]`.
-`agent` is the authenticated principal that made the update (for merges, the approver who
-merged), whatever the commits claim. A pull request's head moving (opened, or a new revision)
-is `reason: "pull_request"` with `ref` `refs/pull/<n>/head` and `pull_request` its number
-(before 0.1.0 these rows said `refs/reviews/<n>` and `review`; the acceptance log still records
-the internal ref unchanged). Page with
-`before=<smallest seq seen>`.
+### `GET /api/v3/repos/:owner/:repo/activity?ref=&direction=&per_page=`
+Every ref update, newest first, as GitHub's repository activities: `[{"id", "before", "after",
+"ref", "timestamp", "activity_type", "actor"}]`. `activity_type` is `push`, `force_push`,
+`branch_creation`, `branch_deletion`, `pr_merge` or `merge_queue_merge`. `actor` is the account that
+made the update (for a merge, whoever merged), whatever the commits claim. `ref` keeps one ref's, newest
+first only. Follow `Link` for more.
 
 ### History and files
 
@@ -200,4 +205,4 @@ These are GitHub's routes, under `/api/v3/repos/:owner/:repo`, in GitHub's shape
 | `GET …/readme`, `GET …/readme/:dir` | Rendered with `Accept: application/vnd.github.html` |
 | `GET …/tarball/:ref`, `GET …/zipball/:ref` | Up to 100,000 files and 1 GiB; past that, 413 |
 
-Blame and highlighted source are on the file's pages, not in the API.
+Blame is [`GET …/blame/{path}`](code.md). Highlighted source is on the file's pages, not in the API.

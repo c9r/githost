@@ -6,7 +6,7 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Principal } from "@githost/lib/claims";
 import type * as Usage from "../usage/usage.ts";
-import { excessOf, givenBy } from "@githost/lib/grant";
+import { excessOfToken } from "@githost/lib/grant";
 import { HttpError } from "@githost/lib/http-error";
 import { pastCounting } from "@githost/lib/page-skip";
 import { reads } from "@githost/directory/d1";
@@ -48,6 +48,7 @@ import {
   type GrantPut,
   type GrantScope,
   type GrantsAnswer,
+  type ShutOutAnswer,
   type Invitation,
   type InvitationAsk,
   type InvitationCreate,
@@ -211,7 +212,7 @@ function grantOf(context: Tenant.Context, accountId: number): GrantAnswer {
       "not-found",
       "No such agent here, or no grant for it yet",
     );
-  return { accountId, version: row.version, grant };
+  return { accountId, version: row.version, grant, stopped: row.stopped };
 }
 
 /** `POST /reach/members/which`: of ≤ MAX_WHICH ids, the members and the owners. 422 past it. */
@@ -946,7 +947,7 @@ function requireAgentsRole(
   if (
     limits === null ||
     Object.keys(limits.scopes).length === 0 ||
-    excessOf(givenBy(token), limits).length > 0
+    excessOfToken(token, limits).length > 0
   )
     return TenantAuth.forbidden(
       "This agent's grant isn't inside the token's: it has none, is wider, or the agent is revoked",
@@ -984,6 +985,46 @@ function grants(
     })),
     next: rows.length === limit && last !== undefined ? last.accountId : null,
   };
+}
+
+/**
+ * `GET /reach/repos/:repoId/shut-out`: a page of the agents kept out of it, by account id, for its
+ * export: a repository admin's, or a site administrator's backup.
+ */
+function shutOutOf(
+  access: Tenant.ContextAccess,
+  repoId: number,
+  after: number,
+  limit: number,
+): ShutOutAnswer {
+  const { context } = access;
+  requireRepo(context, repoId);
+  TenantAuth.requireRepoAdminOrSite(access, repoId);
+  const accountIds = ReachSql.listShutOut(context.sql, repoId, after, limit);
+  return {
+    accountIds,
+    next: accountIds.length === limit ? (accountIds.at(-1) ?? null) : null,
+  };
+}
+
+/**
+ * The same route with a null role: an agent shut out again as it was. One given a role here since
+ * stays in: a grant is what lets an agent back in.
+ */
+function restoreShutOut(
+  context: Tenant.Context,
+  repoId: number,
+  accountId: number,
+): void {
+  requireRepo(context, repoId);
+  if (!isAgentId(accountId))
+    refuse(400, "contract", "Only an agent is shut out: role can't be null");
+  context.storage.transactionSync(() => {
+    if (ReachSql.selectAccess(context.sql, repoId, accountId) !== undefined)
+      return;
+    if (ReachSql.shutOut(context.sql, repoId, accountId))
+      ReachAskersOps.changed(context);
+  });
 }
 
 /**
@@ -2023,6 +2064,8 @@ export {
   putTeamMember,
   removeAccess,
   restoreAccess,
+  restoreShutOut,
+  shutOutOf,
   grants,
   restoreBase,
   mayCreate,

@@ -3,6 +3,7 @@
 // in repo; its record is here, at the agent.
 
 import type * as Account from "../account/account.ts";
+import type * as Stop from "../stop/stop.ts";
 import type * as Budget from "../budget/budget.ts";
 import type * as Inbound from "@githost/lib/inbound";
 
@@ -34,6 +35,9 @@ const MAX_MODELS = 8;
 /** The goals GET /usage/goals lists when none is asked, and the most it lists. */
 const GOALS_TOP = 10;
 const MAX_GOALS_TOP = 50;
+/** The days GET /usage/days gives when none is asked, and the most it gives. */
+const DAYS = 30;
+const MAX_DAYS = 92;
 
 type SessionState = Inbound.SessionState;
 
@@ -60,6 +64,15 @@ interface SessionGuide {
    */
   readonly setAt: number;
   readonly setBy: number;
+}
+
+/** PUT /stop's answer: the stop that stands, and the session it's ending, if the agent has one. */
+interface SessionStopped {
+  readonly stopped: Stop.Fact;
+  readonly session: {
+    readonly id: string;
+    readonly state: SessionState;
+  } | null;
 }
 
 /** A session as the agent's record keeps it. */
@@ -321,13 +334,24 @@ interface UsageModelTokens extends UsageTokens {
   readonly model: string;
 }
 
+/** One model's use in a turn or a call, in the Messages API's terms. */
+interface UsageTurnTokens {
+  readonly model: string;
+  readonly input: number;
+  readonly output: number;
+  readonly cacheCreation: number;
+  readonly cacheRead: number;
+  /** The part of `cacheCreation` written to the one-hour cache, which costs more. */
+  readonly cacheCreation1h: number;
+}
+
 /** One turn as the plugin reports it. */
 interface UsageTurn {
   /** The plugin's id for the turn: a retry reuses it. */
   readonly turn: string;
   readonly state: UsageActivity;
   readonly at: number;
-  readonly usage: readonly UsageModelTokens[];
+  readonly usage: readonly UsageTurnTokens[];
 }
 
 /** POST /session/usage. */
@@ -767,6 +791,7 @@ export type {
   SessionState as State,
   SessionGoal as Goal,
   SessionGuide as Guide,
+  SessionStopped as Stopped,
   SessionView as View,
   SessionCompact as Compact,
   SessionStartBody as StartBody,
@@ -792,6 +817,9 @@ export type {
   UsageActivity as Activity,
   UsageTokens as Tokens,
   UsageModelTokens as ModelTokens,
+  UsageTurnTokens as TurnTokens,
+  UsageDay as Day,
+  UsageDays as Days,
   UsageTurn as Turn,
   UsageBody,
   UsageRecorded,
@@ -826,6 +854,8 @@ export {
   PRUNE_SESSIONS,
   SESSION_TOKEN_MS,
   MAX_GOALS_TOP,
+  DAYS,
+  MAX_DAYS,
   MAX_MODELS,
   MAX_TURNS,
 };

@@ -18,6 +18,8 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 mod actions;
+mod caches;
+mod docker;
 
 /// Runner-wide settings.
 pub struct Config {
@@ -43,7 +45,13 @@ pub struct RunEnv {
     pub gw: Arc<dyn Gateway>,
     pub repo: String,
     /// The dispatch's objects; jobs check out from its full tree (fetched by the first that asks).
-    pub store: Arc<crate::git::Snapshot>,
+    pub store: Arc<crate::git::Objects>,
+    /// The job's GITHUB_TOKEN, where it came with the job (else the first report's answer has it).
+    pub token: Option<String>,
+    /// The last report carries the job's outputs: what comes next is decided where reports go.
+    pub reports_outputs: bool,
+    /// Whether `secrets` is everything the run may have, not only what the job's part of the file names.
+    pub all_secrets: bool,
     pub sha: gix::ObjectId,
     /// The branch checkout puts HEAD on (push to a branch), else detached.
     pub branch: Option<String>,
@@ -78,6 +86,16 @@ pub struct Outcome {
     /// What dependents see as needs.<id>.result (continue-on-error turns failure into success).
     pub result: String,
     pub outputs: Map<String, Value>,
+    /// Its `runs-on` asks for a machine githost doesn't have. That says nothing about the code, so it
+    /// cancels its matrix siblings only where the workflow writes `fail-fast: true`.
+    pub refused: bool,
+}
+
+impl Outcome {
+    /// A job that ended without outputs, `result` the same as its conclusion.
+    pub fn of(conclusion: &str) -> Outcome {
+        Outcome { conclusion: conclusion.into(), result: conclusion.into(), outputs: Map::new(), refused: false }
+    }
 }
 
 struct GwSink {
@@ -120,6 +138,8 @@ struct Runner<'a> {
     workspace: PathBuf,
     /// The user this job's processes run as, where each job has its own (exec::Sandbox::job_users).
     uid: Option<u32>,
+    /// Where setup actions keep tools (RUNNER_TOOL_CACHE).
+    tools: PathBuf,
     pgids: Vec<u32>,
     /// Set by GITHUB_ENV, carried to later steps.
     added_env: Vec<(String, String)>,
@@ -132,6 +152,17 @@ struct Runner<'a> {
     summary: String,
     steps_ctx: Map<String, Value>,
     failed: bool,
+    /// The job's services, and the container its steps run in (docker.rs).
+    containers: docker::Containers,
+    /// What GitHub's cache library talks to, once an action has run (caches.rs).
+    caches: Option<caches::Caches>,
+    /// Images Docker actions have pulled or built here.
+    images: std::collections::HashSet<String>,
+    /// The job's outputs, for its last report (reports_outputs).
+    outputs: Option<Map<String, Value>>,
+    /// When what's left of a canceled job must be done: set as the cancel is first seen, which stops
+    /// the step then running. Steps and post steps that ask to run anyway (always()) have until then.
+    canceled_until: Option<Instant>,
     /// What steps left to do after the job's last one, in step order.
     posts: Vec<Post>,
     /// The `needs` context.
@@ -148,6 +179,10 @@ struct Runner<'a> {
     annotations_dropped: u32,
 }
 
+/// How long a canceled job's remaining steps may take in all, those that run anyway (GitHub's figure).
+const CANCEL_GRACE: Duration = Duration::from_secs(300);
+/// The largest all of a job's outputs may be together.
+const OUTPUTS_MAX: usize = 256 << 10;
 /// Annotations a job sends at most (the gateway stores up to its own cap and counts the rest).
 const MAX_ANNOTATIONS: usize = 1000;
 /// Pending annotations that make the runner report at once (the gateway's per-request batch).
@@ -206,8 +241,15 @@ pub fn run(env: &RunEnv, plan: &Plan, job_id: u64, needs: Value, cancel: Arc<Ato
     }
     // The dispatch's token never reaches a job, but if it ever showed in a log line, it's masked.
     masker.add(env.gw.secret());
+    if let Some(t) = &env.token {
+        masker.add(t);
+    }
     let sink = GwSink { gw: env.gw.clone(), repo: env.repo.clone(), job_id };
-    let root = env.cfg.data.join("work").join(format!("{}-{job_id}-{}", sanitize(&env.repo), unique()));
+    // In a container of its own a job's paths are the same each time, as on GitHub's machines: what it
+    // caches may hold them (a Python environment, a build's records).
+    let own = matches!(env.cfg.sandbox.kind, exec::Kind::Own);
+    let work = if own { sanitize(&env.repo) } else { format!("{}-{job_id}-{}", sanitize(&env.repo), unique()) };
+    let root = env.cfg.data.join("work").join(work);
     let mut r = Runner {
         env,
         plan,
@@ -217,11 +259,12 @@ pub fn run(env: &RunEnv, plan: &Plan, job_id: u64, needs: Value, cancel: Arc<Ato
         steps: Vec::new(),
         started_at: now(),
         last_report: Instant::now(),
-        token: None,
+        token: env.token.clone(),
         cancel,
         workspace: root.join("workspace"),
+        tools: if own { PathBuf::from(exec::TOOL_CACHE) } else { root.join("toolcache") },
         root,
-        uid: env.cfg.sandbox.job_users.then(crate::exec::next_job_uid),
+        uid: env.cfg.sandbox.job_uid(),
         pgids: Vec::new(),
         added_env: Vec::new(),
         added_path: Vec::new(),
@@ -231,6 +274,11 @@ pub fn run(env: &RunEnv, plan: &Plan, job_id: u64, needs: Value, cancel: Arc<Ato
         summary: String::new(),
         steps_ctx: Map::new(),
         failed: false,
+        containers: docker::Containers::default(),
+        caches: None,
+        images: std::collections::HashSet::new(),
+        outputs: None,
+        canceled_until: None,
         posts: Vec::new(),
         needs: needs.clone(),
         actions: BTreeMap::new(),
@@ -328,6 +376,14 @@ impl Runner<'_> {
         self.cancel.load(Ordering::Relaxed) || self.env.cancel.load(Ordering::Relaxed) || self.log.cancel_requested
     }
 
+    /// How long what runs next has: until `deadline`, or once the job is canceled, until its grace ends.
+    fn until(&mut self, deadline: Instant) -> Instant {
+        if self.canceled_until.is_none() && self.cancelled() {
+            self.canceled_until = Some(Instant::now() + CANCEL_GRACE);
+        }
+        self.canceled_until.map_or(deadline, |c| deadline.min(c))
+    }
+
     fn report(&mut self, status: &str, conclusion: Option<&str>) {
         let s = JobStatus {
             status: status.into(),
@@ -337,6 +393,7 @@ impl Runner<'_> {
             steps: self.steps.clone(),
             annotations: std::mem::take(&mut self.annotations),
             annotations_dropped: std::mem::take(&mut self.annotations_dropped),
+            outputs: self.outputs.take(),
         };
         match self.env.gw.job_status(&self.env.repo, self.job_id, &s) {
             Ok(r) => {
@@ -383,7 +440,12 @@ impl Runner<'_> {
         s.set("needs", needs.clone());
         s.set("steps", Value::Object(self.steps_ctx.clone()));
         let job_status = if status.cancelled { "cancelled" } else if status.failed { "failure" } else { "success" };
-        s.set("job", json!({"status": job_status, "container": {}, "services": {}}));
+        let mut job = self.containers.context.clone();
+        for k in ["container", "services"] {
+            job.entry(k).or_insert_with(|| json!({}));
+        }
+        job.insert("status".into(), json!(job_status));
+        s.set("job", Value::Object(job));
         s.set("runner", self.runner_ctx());
         let mut secrets: Map<String, Value> = self.env.secrets.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
         if let Some(t) = &self.token {
@@ -409,7 +471,7 @@ impl Runner<'_> {
             "os": runner_os(),
             "arch": runner_arch(),
             "temp": self.root.join("tmp").to_string_lossy(),
-            "tool_cache": self.root.join("toolcache").to_string_lossy(),
+            "tool_cache": self.tools.to_string_lossy(),
             "environment": "self-hosted",
             "debug": if self.debugging() { "1" } else { "" },
         })
@@ -457,7 +519,10 @@ impl Runner<'_> {
             .collect();
         self.report("in_progress", None);
         self.line(&format!("##[group]Runner {}", self.env.cfg.name));
-        self.line(&format!("Job: {} ({}), runs-on: {} (recorded, not matched)", self.plan.name, self.plan.key, expr::to_string(&job.runs_on).replace("Array", &serde_json::to_string(&job.runs_on).unwrap_or_default())));
+        let runs_on = expr::eval_deep(&job.runs_on, &base_scope);
+        let asked = expr::to_json(runs_on.as_ref().unwrap_or(&job.runs_on));
+        self.line(&format!("Machine: {}", machine()));
+        self.line(&format!("Job: {} ({}), runs-on: {asked}", self.plan.name, self.plan.key));
         self.line(&format!("Workflow: {} at {}", wf.path, self.env.sha));
         self.line(&format!("Sandbox: {}", self.env.cfg.sandbox.describe()));
         if matches!(self.env.cfg.sandbox.kind, crate::exec::Kind::None(_)) {
@@ -465,6 +530,9 @@ impl Runner<'_> {
         }
         if matches!(self.env.cfg.sandbox.kind, crate::exec::Kind::Container(_)) {
             self.line(&format!("Isolation: this run's container is the boundary (no OS sandbox started in it); this job runs as user {}, apart from the runner and other jobs.", self.uid.unwrap_or_default()));
+        }
+        if self.env.all_secrets {
+            self.line("Secrets: this job was given every secret its run may have, because the workflow doesn't say by name which it uses (toJSON(secrets), or a name worked out as it runs).");
         }
         if !job.ignored.is_empty() {
             self.line(&format!("Ignored (not supported by githost): {}", job.ignored.join(", ")));
@@ -484,6 +552,14 @@ impl Runner<'_> {
         }
         if let Some(u) = &job.unsupported {
             return fail(self, u);
+        }
+        match &runs_on {
+            Ok(v) => {
+                if let Some(m) = workflow::runs_on::refusal(v) {
+                    return Outcome { refused: true, ..fail(self, &format!("jobs.{}.runs-on: {m}", job.id)) };
+                }
+            }
+            Err(e) => return fail(self, &format!("jobs.{}.runs-on: {e}", job.id)),
         }
         if let Err(e) = self.setup_dirs() {
             return fail(self, &format!("could not create the job's workspace: {e}"));
@@ -519,6 +595,9 @@ impl Runner<'_> {
         };
         let deadline = Instant::now() + timeout;
         let mut timed_out = false;
+        if let Err(e) = self.start_containers(&needs, deadline) {
+            return fail(self, &e);
+        }
 
         for i in 0..job.steps.len() {
             let step = &job.steps[i];
@@ -529,6 +608,9 @@ impl Runner<'_> {
                 env_ctx.insert(k.clone(), json!(v));
             }
             let status = Status { failed: self.failed, cancelled: self.cancelled() || timed_out, blocked: false };
+            if status.cancelled {
+                self.until(deadline);
+            }
             let scope = self.scope(&env_ctx, &needs, status);
             let cond = step.cond.clone().unwrap_or_default();
             let run_it = match expr::parse_condition(&cond).and_then(|e| e.eval(&scope)) {
@@ -629,6 +711,12 @@ impl Runner<'_> {
                 Err(e) => self.line(&format!("##[warning]outputs.{name}: {e}")),
             }
         }
+        let size: usize = outputs.iter().map(|(k, v)| k.len() + v.as_str().map_or(0, str::len)).sum();
+        if size > OUTPUTS_MAX {
+            self.line(&format!("##[error]The job's outputs are {} KiB together; the most is {} KiB. Pass larger results as an artifact.", size.div_ceil(1024), OUTPUTS_MAX >> 10));
+            self.failed = true;
+            outputs = Map::new();
+        }
         self.store_summary();
         let conclusion = if self.cancelled() {
             "cancelled"
@@ -650,12 +738,17 @@ impl Runner<'_> {
             }
         }
         self.kill_all();
+        self.caches = None;
+        self.stop_containers();
         self.line(&format!("Job finished: {conclusion}"));
         let sink = GwSink { gw: self.env.gw.clone(), repo: self.env.repo.clone(), job_id: self.job_id };
         let log = std::mem::replace(&mut self.log, JobLog::new(sink, Masker::new()));
         let whole = log.finish();
         if let Err(e) = self.env.gw.log_whole(&self.env.repo, self.job_id, &whole) {
             eprintln!("runner: job {}: {e}", self.job_id);
+        }
+        if self.env.reports_outputs {
+            self.outputs = Some(outputs.clone());
         }
         self.report("completed", Some(conclusion));
         let continue_on_error = self
@@ -673,7 +766,7 @@ impl Runner<'_> {
             conclusion
         };
         let result = if result == "failure" && continue_on_error { "success" } else { result };
-        Outcome { conclusion: conclusion.into(), result: result.into(), outputs }
+        Outcome { conclusion: conclusion.into(), result: result.into(), outputs, refused: false }
     }
 
     /// Make the job's directory, and from here on touch files only as the job's user (act_as):
@@ -683,13 +776,21 @@ impl Runner<'_> {
         std::fs::create_dir_all(&self.root)?;
         if let Some(uid) = self.uid {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&self.root, std::fs::Permissions::from_mode(0o700))?;
+            // Closed to other jobs; open to other users where there's no other job, so that what a job
+            // starts as another user (a database, say) can read what it's given.
+            let mode = if self.owns_container() { 0o755 } else { 0o700 };
+            std::fs::set_permissions(&self.root, std::fs::Permissions::from_mode(mode))?;
+            if self.owns_container() {
+                std::fs::remove_file(exec::RUNNER_HOME).ok();
+                std::os::unix::fs::symlink(self.root.join("home"), exec::RUNNER_HOME)?;
+            }
             exec::give(&self.root, uid, uid)?;
             exec::act_as(Some(uid))?;
         }
-        for d in ["workspace", "home", "tmp", "files", "toolcache"] {
+        for d in ["workspace", "home", "tmp", "files"] {
             std::fs::create_dir_all(self.root.join(d))?;
         }
+        std::fs::create_dir_all(&self.tools)?;
         std::fs::write(self.root.join("files/event.json"), serde_json::to_vec_pretty(&self.env.github["event"]).unwrap_or_default())?;
         Ok(())
     }
@@ -708,6 +809,11 @@ impl Runner<'_> {
         full
     }
 
+    /// Whether the container is this job's own, with nothing in it to keep from the job.
+    fn owns_container(&self) -> bool {
+        matches!(self.env.cfg.sandbox.kind, exec::Kind::Own)
+    }
+
     fn kill_all(&mut self) {
         for pg in self.pgids.drain(..) {
             exec::signal_group(pg, libc::SIGKILL);
@@ -718,6 +824,10 @@ impl Runner<'_> {
         self.kill_all();
         if self.uid.is_some() {
             exec::act_as(None).ok();
+        }
+        // A container of the job's own goes with everything in it, and until then costs money.
+        if self.owns_container() {
+            return;
         }
         if std::fs::remove_dir_all(&self.root).is_err() {
             // Read-only files a job made: make them writable and try again.
@@ -731,6 +841,8 @@ impl Runner<'_> {
         let gs = |k: &str| expr::to_string(&g[k]);
         let files = self.root.join("files");
         let mut path = self.added_path.clone();
+        // Where `cargo install` and `pip install --user` put programs, as GitHub has it.
+        path.extend([".local/bin", ".cargo/bin"].map(|d| self.root.join("home").join(d).to_string_lossy().into_owned()));
         path.push(self.env.cfg.path.clone());
         let mut v: Vec<(String, String)> = vec![
             ("PATH".into(), path.join(":")),
@@ -772,8 +884,8 @@ impl Runner<'_> {
             ("RUNNER_ARCH".into(), runner_arch().into()),
             ("RUNNER_NAME".into(), self.env.cfg.name.clone()),
             ("RUNNER_TEMP".into(), self.root.join("tmp").to_string_lossy().into()),
-            ("RUNNER_TOOL_CACHE".into(), self.root.join("toolcache").to_string_lossy().into()),
-            ("AGENT_TOOLSDIRECTORY".into(), self.root.join("toolcache").to_string_lossy().into()),
+            ("RUNNER_TOOL_CACHE".into(), self.tools.to_string_lossy().into()),
+            ("AGENT_TOOLSDIRECTORY".into(), self.tools.to_string_lossy().into()),
             ("RUNNER_ENVIRONMENT".into(), "self-hosted".into()),
         ];
         // A step's commits are the run's actor's (githost's commit identity): without these, git in
@@ -784,7 +896,9 @@ impl Runner<'_> {
         }
         // ImageOS: some setup actions pick their downloads by it (the image sets it).
         for k in ["USER", "LOGNAME", "ImageOS"] {
-            if let Ok(u) = std::env::var(k) {
+            if self.owns_container() && k != "ImageOS" {
+                v.push((k.into(), "runner".into()));
+            } else if let Ok(u) = std::env::var(k) {
                 v.push((k.into(), u));
             }
         }
@@ -834,7 +948,9 @@ impl Runner<'_> {
                 };
                 let file = self.root.join("tmp").join(format!("step-{number}.sh"));
                 std::fs::write(&file, &script).map_err(|e| e.to_string())?;
-                let find = |n: &str| self.find(n);
+                // In the job's container, programs are the container's to find.
+                let inside = self.containers.own.is_some();
+                let find = |n: &str| if inside { Some(n.to_string()) } else { self.find(n) };
                 let f = file.to_string_lossy().to_string();
                 let (argv, shown): (Vec<String>, String) = match shell.as_deref() {
                     Some("bash") => {
@@ -855,13 +971,13 @@ impl Runner<'_> {
                         };
                         let mut argv: Vec<String> = line.split_whitespace().map(|w| w.replace("{0}", &f)).collect();
                         // From the job's PATH, so that what a setup action installed is the one used.
-                        let own = self.added_path.iter().map(|d| Path::new(d).join(&argv[0])).find(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned());
+                        let own = self.added_path.iter().map(|d| Path::new(d).join(&argv[0])).find(|p| !inside && p.is_file()).map(|p| p.to_string_lossy().into_owned());
                         argv[0] = own.or_else(|| find(&argv[0])).ok_or_else(|| format!("shell: {other}: {} isn't installed on this runner", argv[0]))?;
                         (argv, line.to_string())
                     }
-                    None => match find("bash") {
+                    None => match find("bash").filter(|_| !inside) {
                         Some(b) => (vec![b.clone(), "-e".into(), f], format!("{b} -e {{0}}")),
-                        None => (vec!["/bin/sh".into(), "-e".into(), f], "/bin/sh -e {0}".into()),
+                        None => (vec!["sh".into(), "-e".into(), f], "sh -e {0}".into()),
                     },
                 };
                 let first = script.lines().find(|l| !l.trim().is_empty()).unwrap_or("").to_string();
@@ -879,7 +995,7 @@ impl Runner<'_> {
                 self.line("##[endgroup]");
                 self.reset_files()?;
                 let penv = self.process_env(number, step.id.as_deref(), env_ctx, step_env);
-                let argv = self.env.cfg.sandbox.wrap(argv, &self.root);
+                let argv = self.enter(argv, &wd, &penv);
                 let res = self.process(&argv, &wd, &penv, deadline);
                 self.read_files();
                 res
@@ -946,6 +1062,12 @@ impl Runner<'_> {
     }
 
     fn process(&mut self, argv: &[String], cwd: &Path, env: &[(String, String)], deadline: Instant) -> Result<Proc, String> {
+        // A cancel already seen has stopped its step; this one runs in the time that's left.
+        let cancel_seen = self.canceled_until.is_some();
+        let deadline = self.until(deadline);
+        if !cancel_seen && self.canceled_until.is_some() {
+            return Ok(Proc::Cancelled);
+        }
         let remaining = deadline.saturating_duration_since(Instant::now());
         let limits = Limits { cpu_secs: remaining.as_secs().max(1) + 60, ..self.env.cfg.limits };
         let mut child = exec::spawn(argv, cwd, env, limits, self.uid).map_err(|e| format!("could not start {}: {e}", argv[0]))?;
@@ -1004,7 +1126,8 @@ impl Runner<'_> {
                 } else if Instant::now() >= deadline {
                     exec::kill_group(&mut child, self.env.cfg.kill_grace);
                     exited = Some((Proc::TimedOut, Instant::now()));
-                } else if self.cancelled() {
+                } else if !cancel_seen && self.cancelled() {
+                    self.until(deadline);
                     exec::kill_group(&mut child, self.env.cfg.kill_grace);
                     exited = Some((Proc::Cancelled, Instant::now()));
                 }
@@ -1543,7 +1666,6 @@ impl Runner<'_> {
     fn checkout(&mut self, action: &str, with: &Value) -> Result<(), String> {
         self.line(&format!("##[group]Run {action} (githost builtin)"));
         let w = |k: &str| with.get(k).filter(|v| !v.is_null());
-        let repo = self.env.repo.clone();
         let rel = w("path").map(expr::to_string).unwrap_or_default();
         if rel.split('/').any(|p| p == "..") {
             self.line("##[endgroup]");
@@ -1568,7 +1690,9 @@ impl Runner<'_> {
             // A different depth (0 = all history): fetch it for this job.
             let dir = self.root.join("objects");
             self.line(&format!("Fetching {} with fetch-depth {depth}", self.env.sha));
-            crate::git::fetch(&self.env.gw.git_base(&repo), self.env.gw.secret(), &[self.env.sha], depth, &dir)
+            self.env
+                .store
+                .at_depth(&self.env.sha, depth, &dir)
                 .and_then(|s| s.checkout(&self.env.sha, &dest, self.env.branch.as_deref()))
                 .map_err(|e| e.to_string())
         };
@@ -1651,6 +1775,14 @@ fn git_identity_env(actor: &str, server_url: &str) -> Vec<(String, String)> {
         ("GIT_COMMITTER_NAME".into(), actor.into()),
         ("GIT_COMMITTER_EMAIL".into(), email),
     ]
+}
+
+/// The machine a job really got: its system, processor and CPUs.
+fn machine() -> String {
+    let release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+    let system = release.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).map_or(runner_os(), |n| n.trim_matches('"'));
+    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
+    format!("{system}, {}, {cpus} {}", runner_arch(), if cpus == 1 { "CPU" } else { "CPUs" })
 }
 
 #[cfg(test)]

@@ -13,6 +13,7 @@ import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import { HttpError } from "@githost/lib/http-error";
 import * as InboxClient from "@githost/repo/inbox";
 import * as TenantClient from "@githost/repo/tenant";
+import { signInRequired } from "../route-guard.ts";
 import { signService } from "../sign.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
 import * as SignInD1 from "../signin/signin-d1.ts";
@@ -117,8 +118,7 @@ function isPersonOwner(access: Account.ContextAccess): boolean {
  * that settles nearer never pays for it.
  */
 async function isOrgOwner(access: Account.ContextAccess): Promise<boolean> {
-  const { context } = access;
-  const { entity } = context;
+  const { entity } = access.context;
   const principal = principalOf(access);
   if (
     entity.type !== "Bot" ||
@@ -127,19 +127,32 @@ async function isOrgOwner(access: Account.ContextAccess): Promise<boolean> {
     principal.id === entity.ownerId
   )
     return false;
+  return (await orgStandingOf(access, entity.ownerId, principal.id)).owner;
+}
+
+/** What `id` is in the organization `orgId` now: its Tenant says (1 call). */
+async function orgStandingOf(
+  access: Account.ContextAccess,
+  orgId: number,
+  id: number,
+): Promise<{ readonly owner: boolean; readonly member: boolean }> {
+  const { context } = access;
   const token = await signService({
     keys: context.env.SERVICE_KEYS,
     purpose: "members",
     aud: ["repo"],
-    acting: { for: principal.id },
+    acting: { for: id },
     rid: access.rid,
   });
   const which = await TenantClient.membersWhich(
     { TenantDomain: context.env.TenantDomain, token },
-    { tenantId: entity.ownerId },
-    { ids: [principal.id] },
+    { tenantId: orgId },
+    { ids: [id] },
   );
-  return which.owners.includes(principal.id);
+  return {
+    owner: which.owners.includes(id),
+    member: which.members.includes(id),
+  };
 }
 
 /**
@@ -154,8 +167,7 @@ async function isChainMember(
   access: Account.ContextAccess,
   chain: readonly number[],
 ): Promise<boolean> {
-  const { context } = access;
-  const { entity } = context;
+  const { entity } = access.context;
   const principal = principalOf(access);
   if (
     entity.type !== "Bot" ||
@@ -165,19 +177,7 @@ async function isChainMember(
     return false;
   if (principal.kind === "agent" || principal.id === entity.ownerId)
     return true;
-  const token = await signService({
-    keys: context.env.SERVICE_KEYS,
-    purpose: "members",
-    aud: ["repo"],
-    acting: { for: principal.id },
-    rid: access.rid,
-  });
-  const which = await TenantClient.membersWhich(
-    { TenantDomain: context.env.TenantDomain, token },
-    { tenantId: entity.ownerId },
-    { ids: [principal.id] },
-  );
-  return which.members.includes(principal.id);
+  return (await orgStandingOf(access, entity.ownerId, principal.id)).member;
 }
 
 /**
@@ -259,12 +259,9 @@ function requireSignedIn(access: Account.ContextAccess): void {
     principal.kind !== "user" ||
     principal.credential.kind !== "signed-in"
   )
-    throw new HttpError({
-      status: 403,
-      type: "sign-in-required",
-      message:
-        "A personal token is made by its person, signed in: go to Settings → Tokens. A token can't make another",
-    });
+    throw signInRequired(
+      "A personal token is made by its person, signed in: go to Settings → Tokens.",
+    );
 }
 
 /**
@@ -683,6 +680,7 @@ export {
   endAccount,
   endAccountIn,
   isOrgOwner,
+  orgStandingOf,
   isPersonOwner,
   isRecord,
   isSelf,

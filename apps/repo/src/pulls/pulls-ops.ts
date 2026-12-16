@@ -426,7 +426,13 @@ function insertOpened(
     createdAt: now,
   });
   IssuesSql.insertMentions(sql, number, mentions);
-  IssuesXref.outgoing(context, { number, title, isPull: true }, body, now);
+  IssuesXref.outgoing(
+    context,
+    acting.actor,
+    { number, title, isPull: true },
+    body,
+    now,
+  );
   PullsSql.insert(sql, {
     number,
     head,
@@ -531,7 +537,10 @@ function reaches(refs: readonly (readonly string[])[], base: string): boolean {
   return refs.every((list) => matchesAny("refs/heads/" + base, list));
 }
 
-/** Whether a verdict by `acting` is inside the branches they're held to; never when that's unknown. */
+/**
+ * Whether `acting` may act on branch `base`, by the branches they're held to: a verdict there, or a
+ * push whose auto-merge lands there. Never when that's unknown.
+ */
 function mayJudge(acting: Issues.Acting, base: string): boolean {
   return acting.act.credential.refs.every((list) =>
     matchesAny("refs/heads/" + base, list),

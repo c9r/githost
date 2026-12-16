@@ -398,22 +398,19 @@ async function routeCi(
       const author = CiDispatchOps.forkAuthorOf(sql, repoId, {
         dispatchId: id,
       });
-      const hold = author !== null && !(await writesHere(access, author));
-      const { made, registered } = CiDispatchOps.registerRun(
+      const forkWaits = author !== null && !(await writesHere(access, author));
+      const { made, trusted, registered } = CiDispatchOps.registerRun(
         access,
         { dispatchId: id },
         reg,
-        hold,
+        forkWaits,
         now,
       );
       // Its secrets, opened for its runner alone: none for a fork's pull or a run that waits.
-      const untrusted = CiDispatchOps.untrusted(
-        CiDispatchSql.select(sql, { dispatchId: id })?.body,
-      );
       const secrets =
-        registered.cancelled === true
-          ? {}
-          : await CiSecretsOps.secretsForRun(access.context, untrusted);
+        trusted && registered.cancelled !== true
+          ? await CiSecretsOps.secretsForRun(access.context)
+          : {};
       return json(
         Object.keys(secrets).length === 0
           ? registered
@@ -1232,7 +1229,9 @@ async function routeCi(
           status: 403,
           type: "forbidden",
           message:
-            "your writes are limited to some paths, so someone who can write the whole repository approves this run",
+            answer.subject.kind === "job"
+              ? "a workflow's GITHUB_TOKEN can't approve a run: someone who can write the whole repository does"
+              : "your writes are limited to some paths, so someone who can write the whole repository approves this run",
         });
       const acting = actingOf(access, answer);
       return json(

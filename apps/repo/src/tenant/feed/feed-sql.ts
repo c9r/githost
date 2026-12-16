@@ -3,7 +3,8 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/feed/0001-feed.sql";
 import migration0002 from "../../../migrations/feed/0002-window.sql";
 import migration0003 from "../../../migrations/feed/0003-subject.sql";
-import migration0004 from "../../../migrations/feed/0004-words.sql";
+import migration0004 from "../../../migrations/feed/0004-replaced.sql";
+import migration0005 from "../../../migrations/feed/0005-words.sql";
 import type { Migration } from "@githost/lib/migrate";
 import { POSTED_SQL, type Excerpt } from "../../events/excerpt.ts";
 import type * as Ingest from "../ingest/ingest.ts";
@@ -13,7 +14,8 @@ const feedMigrations: readonly Migration[] = [
   { aspect: "feed", version: 1, name: "feed", sql: migration0001 },
   { aspect: "feed", version: 2, name: "window", sql: migration0002 },
   { aspect: "feed", version: 3, name: "subject", sql: migration0003 },
-  { aspect: "feed", version: 4, name: "words", sql: migration0004 },
+  { aspect: "feed", version: 4, name: "replaced", sql: migration0004 },
+  { aspect: "feed", version: 5, name: "words", sql: migration0005 },
 ];
 
 function insertEvent(sql: SqlStorage, e: Ingest.FeedEvent): number {
@@ -53,8 +55,45 @@ function rewordEvent(
   );
 }
 
+/** Every tag of a repository at once, as feed_replaced names them. */
+const ALL_TAGS = "refs/tags/";
+
+/** `ref` (or ALL_TAGS) of `repoId` was taken back as of feed row `seq`. */
+function markReplaced(
+  sql: SqlStorage,
+  repoId: number,
+  ref: string,
+  seq: number,
+): void {
+  sql
+    .exec(
+      "INSERT INTO feed_replaced (repo_id, ref, seq) VALUES (?, ?, ?) " +
+        "ON CONFLICT (repo_id, ref) DO UPDATE SET seq = excluded.seq RETURNING seq",
+      repoId,
+      ref,
+      seq,
+    )
+    .toArray();
+}
+
+/** The feed row `ref` of `repoId` was last taken back at, or 0: one seek. */
+function selectReplaced(sql: SqlStorage, repoId: number, ref: string): number {
+  return (
+    sql
+      .exec<{ readonly seq: number }>(
+        "SELECT seq FROM feed_replaced WHERE repo_id = ? AND ref = ?",
+        repoId,
+        ref,
+      )
+      .toArray()[0]?.seq ?? 0
+  );
+}
+
 /** A removed repository's events go with it. */
 function removeRepoEvents(sql: SqlStorage, repoId: number): number {
+  sql
+    .exec("DELETE FROM feed_replaced WHERE repo_id = ? RETURNING seq", repoId)
+    .toArray();
   return sql
     .exec("DELETE FROM feed_events WHERE repo_id = ? RETURNING seq", repoId)
     .toArray().length;
@@ -272,6 +311,15 @@ function pruneEvents(sql: SqlStorage, cutoff: number, limit: number): number {
     throughAt = r.at;
   }
   if (through === 0) return 0;
+  // A mark at or before the window's new low has no event left to speak of.
+  sql
+    .exec(
+      "DELETE FROM feed_replaced WHERE (repo_id, ref) IN " +
+        "(SELECT repo_id, ref FROM feed_replaced WHERE seq <= ? ORDER BY seq LIMIT ?) RETURNING seq",
+      through,
+      limit,
+    )
+    .toArray();
   const gone = sql
     .exec("DELETE FROM feed_events WHERE seq <= ? RETURNING seq", through)
     .toArray().length;
@@ -294,7 +342,10 @@ function anyEvents(sql: SqlStorage): boolean {
 
 export type { EventRow, SharedRepoRow };
 export {
+  ALL_TAGS,
   feedMigrations as migrations,
+  markReplaced,
+  selectReplaced,
   grantedRepos,
   sharedRepos,
   anyEvents,

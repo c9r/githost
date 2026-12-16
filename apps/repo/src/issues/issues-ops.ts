@@ -28,6 +28,7 @@ import * as RecordEvent from "../events/record.ts";
 import type * as Events from "../events/events.ts";
 import { HttpError } from "@githost/lib/http-error";
 import { rank, type Role } from "../repo/actions.ts";
+import type { Answer as CanAnswer } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesSql from "./issues-sql.ts";
@@ -172,6 +173,7 @@ function emit(
       teamMentions,
     },
     now,
+    acting?.role ?? null,
   );
 }
 
@@ -518,6 +520,18 @@ interface IssueOpen {
   readonly teamMentions?: readonly Repo.AccountId[] | undefined;
 }
 
+/** What any new issue needs, in a file or here: issues turned on, a title, and text within bounds. */
+function checkOpen(
+  context: Repo.Context,
+  create: Issues.Create,
+): { readonly title: string; readonly body: string } {
+  const title = checkTitle(create.title);
+  const body = checkBody(create.body ?? "");
+  if (!context.entity.settings.hasIssues)
+    forbidden("issues are turned off for this repository");
+  return { title, body };
+}
+
 /**
  * POST /issues. Labels, assignees and a milestone are set only for a caller with triage; others'
  * are dropped silently, as GitHub does.
@@ -530,10 +544,7 @@ function openIssue(
 ): Issues.Val {
   const { context } = access;
   const { create } = open;
-  const title = checkTitle(create.title);
-  const body = checkBody(create.body ?? "");
-  if (!context.entity.settings.hasIssues)
-    forbidden("issues are turned off for this repository");
+  const { title, body } = checkOpen(context, create);
   return context.storage.transactionSync(() => {
     const number = IssuesSql.allocateNumber(context.sql, "issue", null, now);
     IssuesSql.insert(context.sql, {
@@ -548,7 +559,13 @@ function openIssue(
       createdAt: now,
     });
     IssuesSql.insertMentions(context.sql, number, open.mentions);
-    IssuesXref.outgoing(context, { number, title, isPull: false }, body, now);
+    IssuesXref.outgoing(
+      context,
+      acting,
+      { number, title, isPull: false },
+      body,
+      now,
+    );
     emit(
       access,
       acting,
@@ -652,6 +669,7 @@ function promoteItem(
       { number: row.number, patch: { body }, mentions: [] },
       now,
     );
+    // The edit's own reference already says it, unless the body names more than one text records.
     IssuesXref.received(
       context,
       child.number,
@@ -662,6 +680,7 @@ function promoteItem(
         isPull: false,
       },
       now,
+      { actor: acting.actor, act: ActsSql.put(context.sql, acting.act) },
     );
     return { number: child.number, path: null, commit: null };
   });
@@ -769,6 +788,7 @@ function applyIssueEdit(
       named = IssuesSql.insertMentions(context.sql, row.number, edit.mentions);
       IssuesXref.outgoing(
         context,
+        acting,
         {
           number: row.number,
           title: title ?? row.title,
@@ -953,6 +973,8 @@ interface CommentPost {
   readonly mentions: readonly Repo.AccountId[];
   /** How mentioned agents hear it, as asked: judged here (issues-reach.ts). */
   readonly reach?: Issues.ReachChoices;
+  /** Every agent it tells hears it at its next pause, and none wakes for it: a hook's. */
+  readonly waits?: boolean;
   /** The members of the teams the comment mentions (NotifyTeams.expand). */
   readonly teamMentions?: readonly Repo.AccountId[] | undefined;
 }
@@ -991,6 +1013,7 @@ function commentOn(
     IssuesSql.insertMentions(context.sql, post.number, post.mentions);
     IssuesXref.outgoing(
       context,
+      acting,
       { number: row.number, title: row.title, isPull: row.isPull !== 0 },
       body,
       now,
@@ -1006,7 +1029,12 @@ function commentOn(
         issue: post.number,
         isPull: row.isPull !== 0,
         // How each mentioned agent hears it, for notify: {"<account id>": "now" | "send"}.
-        ...(told === undefined ? {} : { reach: told }),
+        // One "send" for everyone when it waits, whomever it mentions.
+        ...(post.waits === true
+          ? { reach: "send" }
+          : told === undefined
+            ? {}
+            : { reach: told }),
       },
       now,
       post.mentions,
@@ -1067,6 +1095,7 @@ function editComment(
       if (issue !== undefined)
         IssuesXref.outgoing(
           context,
+          acting,
           {
             number: issue.number,
             title: issue.title,
@@ -1921,6 +1950,78 @@ function viewerOf(
   };
 }
 
+/**
+ * `items` for a caller whose token or grant doesn't read `withheld` here (can()'s answer): an issue
+ * or pull request of that kind that mentioned this one keeps its number, which the caller can count
+ * to anyway, and nothing of what it says or how it stands. One in another repository is the front's
+ * to judge.
+ */
+function withhold(
+  access: Repo.ContextAccess,
+  withheld: CanAnswer["withheld"],
+  items: readonly Issues.EventVal[],
+): Issues.EventVal[] {
+  const here = access.context.entity.repoId;
+  return items.map((e) => {
+    const { source } = e;
+    if (
+      source === null ||
+      source.repoId !== here ||
+      source.isPull === null ||
+      !withheld.includes(source.isPull ? "pulls" : "issues")
+    )
+      return e;
+    return {
+      ...e,
+      source: {
+        repoId: here,
+        number: source.number,
+        title: null,
+        isPull: null,
+        state: null,
+        draft: null,
+        mergedAt: null,
+      },
+    };
+  });
+}
+
+/** withhold(), over a timeline's items. */
+function withholdItems(
+  access: Repo.ContextAccess,
+  withheld: CanAnswer["withheld"],
+  items: readonly Issues.TimelineItem[],
+): Issues.TimelineItem[] {
+  return items.map((item) =>
+    item.kind === "event"
+      ? {
+          kind: "event",
+          event: withhold(access, withheld, [item.event])[0] ?? item.event,
+        }
+      : item,
+  );
+}
+
+/** withhold(), over the timeline window of an issue's or a pull request's page. */
+function withholdPage<T extends { readonly timeline: Issues.TimelineWindow }>(
+  access: Repo.ContextAccess,
+  withheld: CanAnswer["withheld"],
+  page: T,
+): T {
+  const keep = (items: readonly Issues.TimelineItem[]) =>
+    withholdItems(access, withheld, items);
+  const { head, middle, tail } = page.timeline;
+  return {
+    ...page,
+    timeline: {
+      ...page.timeline,
+      head: keep(head),
+      middle: middle === null ? null : { ...middle, items: keep(middle.items) },
+      tail: keep(tail),
+    },
+  };
+}
+
 /** The window's slice a page asks for: after a cursor, at an offset (the older form), or none. */
 function sliceOf(params: Issues.PageParams): IssuesSql.SliceFrom | undefined {
   const after =
@@ -2004,6 +2105,7 @@ export type {
   StateChange,
 };
 export {
+  checkOpen,
   mayReachNow,
   openIssue,
   editIssue,
@@ -2030,6 +2132,9 @@ export {
   sweep,
   viewerOf,
   readIssuePage,
+  withhold,
+  withholdItems,
+  withholdPage,
   readLists,
   mayReadHistory,
   mustIssue,

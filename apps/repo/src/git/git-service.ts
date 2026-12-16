@@ -263,7 +263,9 @@ async function postReceive(
       scopes: s.scopes,
       hooksRule: s.hooksRule,
       admin: s.admin,
+      choosesDefault: s.choosesDefault,
       countsAs: s.countsAs,
+      refs: s.refs,
       outcome:
         engineAnswer === STALLED
           ? { kind: "stalled", error: PUSH_STALLED }
