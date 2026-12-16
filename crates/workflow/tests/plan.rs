@@ -245,6 +245,21 @@ fn a_run_past_the_most_jobs_says_so() {
 }
 
 #[test]
+fn a_run_without_its_id_yet_says_where_it_goes() {
+    let file = "on: push\nconcurrency: \"${{ github.head_ref || github.run_id }}\"\njobs:\n  j:\n    name: \"${{ toJSON(github.run_number) }} at ${{ github.server_url }}\"\n    runs-on: ubuntu-latest\n    strategy: {matrix: {id: [\"${{ github.run_id }}\"], again: [\"${{ github.run_attempt > 1 }}\"]}}\n    steps: [{run: x}]\n";
+    let mut e = push();
+    e["serverUrl"] = json!("https://git.example");
+    e["runAttempt"] = json!(2);
+    let out = start_with(&[(PATH, file)], e, json!({}));
+    // As Repo does: in the answer's text, once the run has them.
+    let r: Value = serde_json::from_str(&json!(out.runs[0]).to_string().replace(plan::RUN_ID, "71").replace(plan::RUN_NUMBER, "8")).unwrap();
+    assert_eq!(r["concurrency"]["group"], "71");
+    assert_eq!((&r["jobs"][0]["name"], &r["jobs"][0]["key"]), (&json!("\"8\" at https://git.example"), &json!("j (71, true)")));
+    assert_eq!((&r["github"]["run_id"], &r["github"]["run_number"], &r["github"]["run_attempt"]), (&json!("71"), &json!("8"), &json!("2")));
+    assert_eq!(r["github"]["api_url"], "https://git.example/api/v3");
+}
+
+#[test]
 fn types_a_dispatchs_inputs() {
     let file = "on:\n  workflow_dispatch:\n    inputs:\n      a: {required: true}\n      b: {type: boolean, default: true}\n      c: {type: choice, options: [x, y], default: x}\n      n: {type: number}\njobs: {j: {runs-on: ubuntu-latest, steps: [{run: x}]}}\n";
     let of = |inputs: Value| {

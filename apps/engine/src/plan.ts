@@ -40,6 +40,10 @@ interface PlanEvent {
   /** GitHub's webhook body, for an event repo judged itself: laid over `github.event`. */
   readonly payload?: JsonObject | undefined;
   readonly vars?: { readonly [name: string]: string } | undefined;
+  /** Which attempt this is: absent, the first. */
+  readonly runAttempt?: number | undefined;
+  /** Where people reach githost: github.server_url, and the API's addresses under it. */
+  readonly serverUrl?: string | undefined;
 }
 
 /** POST /plan/start: which of a commit's workflows an event starts, each with its jobs. */
