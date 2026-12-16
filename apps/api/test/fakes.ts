@@ -4,7 +4,22 @@
 // what was sent. Every fake callee opens the claim it was sent with lib's committed test keys and
 // refuses one its real route wouldn't take, so the claims api signs are the ones production carries.
 import { env } from "cloudflare:workers";
+import type * as Account from "@githost/auth/account";
+import type * as Agents from "@githost/auth/agents";
+import type * as Caps from "@githost/auth/caps";
+import {
+  CAP_NAMES,
+  DEFAULTS as CAP_DEFAULTS,
+  isCapName,
+} from "@githost/auth/caps";
 import type { Verified } from "@githost/auth/credential";
+import type * as Plan from "@githost/auth/plan";
+import type * as Service from "@githost/auth/service";
+import { CREDENTIAL_FIXTURES } from "@githost/auth/fixtures/credential";
+import { SESSION_FIXTURES } from "@githost/auth/fixtures/session";
+import type * as Credential from "@githost/auth/credential";
+import type { PitrAnswer } from "@githost/lib/pitr";
+import type * as Rate from "@githost/lib/ratelimit";
 import type { State as RateState } from "@githost/lib/ratelimit";
 import type { D1Like } from "@githost/directory/read";
 import {
@@ -466,6 +481,21 @@ function resourceOf(body: unknown): RateState["resource"] {
   return r === "graphql" || r === "web" ? r : "core";
 }
 
+/** PUT /rate's caps, as auth sets them: each a number or null, the whole null to clear. */
+function rateCaps(caps: unknown): Rate.Caps | null {
+  if (typeof caps !== "object" || caps === null) return null;
+  const cap = (name: string): number | null => {
+    const v = field(caps, name);
+    return typeof v === "number" ? v : null;
+  };
+  return {
+    core: cap("core"),
+    graphql: cap("graphql"),
+    writesPerMinute: cap("writesPerMinute"),
+    writesPerHour: cap("writesPerHour"),
+  };
+}
+
 /** An account's buckets after a charge: 4,999 of 5,000 left, or refused as `refused` says. */
 function rateState(
   refused: RateState["refused"],
@@ -547,7 +577,7 @@ async function fakeAcceptanceAgent(s: Sent): Promise<Answer> {
       name,
       accountId: 2 ** 40 + 7,
       token: newToken("a", 2 ** 40 + 7),
-    },
+    } satisfies Service.AcceptanceAgent,
   };
 }
 
@@ -581,10 +611,10 @@ async function fakeSignInLinks(s: Sent): Promise<Answer> {
     return {
       status: 201,
       body: {
-        login,
+        login: String(login),
         url: "http://localhost:7800/signin/link?code=c0de",
         expiresAt: "2026-12-15T00:00:00.000Z",
-      },
+      } satisfies Service.SignInLink,
     };
   }
   if (s.path === "/service/signin/links/nobody")
@@ -621,7 +651,7 @@ async function fakeSignInSettings(s: Sent): Promise<Answer> {
           },
         ],
         providers: [],
-      },
+      } satisfies Service.SignInSettings,
     };
   if (s.path === "/service/signin/invites") {
     const restored = field(s.body, "restored");
@@ -663,13 +693,15 @@ async function fakeIdentityRestore(s: Sent): Promise<Answer> {
       },
     };
   const again = subject === "again";
+  const provider = field(s.body, "provider");
   return {
     status: again ? 200 : 201,
     body: {
-      provider: field(s.body, "provider"),
-      subject,
+      provider:
+        provider === "google" || provider === "oidc" ? provider : "github",
+      subject: String(subject),
       status: again ? "already" : "linked",
-    },
+    } satisfies Service.IdentityRestored,
   };
 }
 
@@ -711,7 +743,7 @@ async function fakeAuth(
             lastUsedAt: 2,
           },
         ],
-      },
+      } satisfies Service.IdentityList,
     };
   if (s.method === "GET" && s.path === "/service/signin/info") {
     const opened = await claimsOr(s, "auth", {
@@ -747,7 +779,10 @@ async function fakeAuth(
       };
     return {
       status: 201,
-      body: { accountId: MADE_ACCOUNT_ID, login: field(s.body, "login") },
+      body: {
+        accountId: MADE_ACCOUNT_ID,
+        login: String(field(s.body, "login")),
+      } satisfies Service.AccountCreated,
     };
   }
   return { status: 404, body: { message: "Not Found" } };
@@ -761,13 +796,17 @@ const SIGN_IN_INFO = {
   claimOpen: false,
   plans: null,
   billing: false,
-};
+} satisfies Service.SignInInfo;
 
 /** The account auth's fake makes. */
 const MADE_ACCOUNT_ID = 701;
 
 /** An agent as the Account fake knows it: `name` under `owner`. */
-const agentKey = (owner: string, ownerId: number, name: string) => ({
+const agentKey = (
+  owner: string,
+  ownerId: number,
+  name: string,
+): Agents.Key => ({
   accountId: 2 ** 40 + 77,
   ownerId,
   name,
@@ -803,7 +842,7 @@ function fakePitr(s: Sent): Answer | undefined {
     body: {
       bookmark: typeof at === "number" ? "at-" + String(at) : "b",
       undo: "undo-b",
-    },
+    } satisfies PitrAnswer,
   };
 }
 
@@ -811,47 +850,44 @@ function fakePitr(s: Sent): Answer | undefined {
 function fakeAdminAccount(s: Sent): Answer | undefined {
   const id = Number(s.name.replace(/^\D+/, ""));
   const agent = id === SCOUT_ID;
+  const account: Account.Val = agent
+    ? {
+        accountId: id,
+        login: "mona/scout",
+        type: "Bot",
+        ownerId: 101,
+        name: "Scout",
+        bio: "",
+        siteAdmin: false,
+        createdAt: 5,
+        revokedAt: null,
+        retiredAt: null,
+      }
+    : {
+        accountId: 101,
+        login: "mona",
+        type: "User",
+        ownerId: null,
+        name: "Mona",
+        bio: "octo",
+        siteAdmin: true,
+        createdAt: 1,
+        revokedAt: null,
+        retiredAt: null,
+      };
   // GET /whoami: the account as GET / gives it, and an agent's current session (s-1).
-  if (s.method === "GET" && s.path === "/whoami") {
-    const account = fakeAdminAccount({ ...s, path: "/" });
+  if (s.method === "GET" && s.path === "/whoami")
     return {
       status: 200,
       body: {
-        account: account?.body,
-        session: agent ? { id: "s-1" } : null,
+        account,
+        session: agent ? { ...SESSION_FIXTURES.start.answer, id: "s-1" } : null,
         budget: null,
-      },
+        grant: null,
+      } satisfies Account.WhoAmI,
     };
-  }
   if (s.method === "GET" && s.path === "/")
-    return {
-      status: 200,
-      body: agent
-        ? {
-            accountId: id,
-            login: "mona/scout",
-            type: "Bot",
-            ownerId: 101,
-            name: "Scout",
-            bio: "",
-            siteAdmin: false,
-            createdAt: 5,
-            revokedAt: null,
-            retiredAt: null,
-          }
-        : {
-            accountId: 101,
-            login: "mona",
-            type: "User",
-            ownerId: null,
-            name: "Mona",
-            bio: "octo",
-            siteAdmin: true,
-            createdAt: 1,
-            revokedAt: null,
-            retiredAt: null,
-          },
-    };
+    return { status: 200, body: account satisfies Account.View };
   if (s.method === "GET" && s.path === "/rate")
     return {
       status: 200,
@@ -862,20 +898,23 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
           writesPerMinute: null,
           writesPerHour: null,
         },
-        state: {},
-      },
+        state: rateState(null),
+      } satisfies Rate.View,
     };
   if (s.method === "PUT" && s.path === "/rate")
-    return { status: 200, body: { caps: field(s.body, "caps"), state: {} } };
+    return {
+      status: 200,
+      body: { caps: rateCaps(field(s.body, "caps")), state: rateState(null) },
+    };
   if (s.method === "GET" && s.path === "/caps")
     return { status: 200, body: capsView({}) };
   if (s.method === "PUT" && s.path === "/caps") {
     const caps = field(s.body, "caps");
-    const set: Record<string, number | null> = {};
+    const set: Partial<Record<Caps.Name, number | null>> = {};
     const given: [string, unknown][] =
       typeof caps === "object" && caps !== null ? Object.entries(caps) : [];
     for (const [k, v] of given)
-      if (typeof v === "number" || v === null) set[k] = v;
+      if (isCapName(k) && (typeof v === "number" || v === null)) set[k] = v;
     const reason = field(s.body, "reason");
     return {
       status: 200,
@@ -893,7 +932,7 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
         retired: null,
         cascade: null,
         stopped: null,
-      },
+      } satisfies Agents.Tree,
     };
   if (s.method === "GET" && s.path === "/grant")
     return {
@@ -908,7 +947,15 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
           makesRepos: false,
         },
         version: 3,
-      },
+        covers: {
+          scopes: { contents: "write" },
+          repos: [501, 777],
+          refs: null,
+          paths: null,
+          expiresAt: null,
+          makesRepos: false,
+        },
+      } satisfies Agents.GrantAnswer,
     };
   if (s.method === "GET" && s.path === "/plan/usage")
     return {
@@ -932,7 +979,7 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
           reason: "bought",
           changedAt: 0,
         },
-      },
+      } satisfies Plan.Usage,
     };
   if (s.method === "PUT" && s.path === "/plan")
     return { status: 200, body: { plan: field(s.body, "plan") } };
@@ -941,36 +988,38 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
 
 /** auth's GET /caps answer, the caps in `set` changed by the world's administrator. */
 function capsView(
-  set: Readonly<Record<string, number | null>>,
+  set: Partial<Readonly<Record<Caps.Name, number | null>>>,
   reason: string | null = null,
-) {
-  const defaults: Readonly<Record<string, number>> = {
-    organizations: 10,
-    agents: 500,
-    tokens: 500,
-    runners: 100,
-    repositories: 1_000,
-    requests: 100_000,
-  };
-  const changes = Object.entries(set).map(([name, cap]) => ({
-    name,
-    cap,
-    byId: 103,
-    byLogin: "ada",
-    reason,
-    at: Date.UTC(2026, 11, 15),
-  }));
+): Caps.View {
+  const changes: Caps.Change[] = CAP_NAMES.flatMap((name) => {
+    const cap = set[name];
+    return cap === undefined
+      ? []
+      : [
+          {
+            name,
+            cap,
+            byId: 103,
+            byLogin: "ada",
+            reason,
+            at: Date.UTC(2026, 11, 15),
+          },
+        ];
+  });
+  const entry = (name: Caps.Name): Caps.Entry => ({
+    cap: set[name] ?? CAP_DEFAULTS[name],
+    default: CAP_DEFAULTS[name],
+    changed: changes.find((c) => c.name === name) ?? null,
+  });
   return {
-    caps: Object.fromEntries(
-      Object.entries(defaults).map(([name, d]) => [
-        name,
-        {
-          cap: set[name] ?? d,
-          default: d,
-          changed: changes.find((c) => c.name === name) ?? null,
-        },
-      ]),
-    ),
+    caps: {
+      organizations: entry("organizations"),
+      agents: entry("agents"),
+      tokens: entry("tokens"),
+      runners: entry("runners"),
+      repositories: entry("repositories"),
+      requests: entry("requests"),
+    },
     changes,
   };
 }
@@ -1004,9 +1053,9 @@ function fakeAccount(s: Sent): Answer {
   if (pitr !== undefined) return pitr;
   const admin = fakeAdminAccount(s);
   if (admin !== undefined) return admin;
-  const token = {
+  const token: Credential.TokenCreated = {
     token: "ghp_agentnew",
-    view: { expiresAt: 2_000_000_000_000 },
+    view: { ...TOKEN_VIEW, expiresAt: 2_000_000_000_000 },
   };
   if (s.method === "POST" && s.path === "/agents")
     return {
@@ -1015,7 +1064,7 @@ function fakeAccount(s: Sent): Answer {
         agent: agentKey("owner", 0, String(field(s.body, "name"))),
         chain: [101],
         token,
-      },
+      } satisfies Agents.Created,
     };
   // The owner's agents, a page by name: scout, made by its owner (an agent asks by creator).
   if (s.method === "GET" && s.path.startsWith("/agents?"))
@@ -1029,14 +1078,14 @@ function fakeAccount(s: Sent): Answer {
             createdAt: Date.UTC(2026, 11, 1),
             creatorId: 101,
             creatorLeft: false,
-            session: { state: "none", since: null },
+            session: { state: "none", since: null, session: null },
             usage: null,
             budget: null,
           },
         ],
         next: null,
         total: 1,
-      },
+      } satisfies Agents.Page,
     };
   const m = /^\/agents\/([^/]+)$/.exec(s.path);
   if (s.method === "GET" && m?.[1] !== undefined)
@@ -1048,11 +1097,15 @@ function fakeAccount(s: Sent): Answer {
       body: {
         accountId: 101,
         login: "mona",
-        name: field(s.body, "name") ?? "",
-        bio: field(s.body, "bio") ?? "",
+        type: "User",
+        ownerId: null,
+        name: String(field(s.body, "name") ?? ""),
+        bio: String(field(s.body, "bio") ?? ""),
         siteAdmin: field(s.body, "siteAdmin") === true,
         createdAt: 0,
-      },
+        revokedAt: null,
+        retiredAt: null,
+      } satisfies Account.Val,
     };
   if (s.method === "POST" && s.path === "/tokens/full")
     return {
@@ -1060,15 +1113,15 @@ function fakeAccount(s: Sent): Answer {
       body: {
         token: "ghp_impersonated1",
         view: {
+          ...TOKEN_VIEW,
           accountId: 0,
           tokenId: "t1",
-          kind: "p",
           name: String(field(s.body, "name")),
           full: true,
           createdAt: 1_700_000_000_000,
           expiresAt: 1_707_776_000_000,
         },
-      },
+      } satisfies Credential.TokenCreated,
     };
   if (s.method === "POST" && s.path === "/tokens")
     return {
@@ -1076,14 +1129,14 @@ function fakeAccount(s: Sent): Answer {
       body: {
         token: "ghp_impersonated1",
         view: {
+          ...TOKEN_VIEW,
           accountId: 0,
           tokenId: "t1",
-          kind: "pat",
           name: String(field(s.body, "name")),
           full: true,
           createdAt: 1_700_000_000_000,
         },
-      },
+      } satisfies Credential.TokenCreated,
     };
   // A restored agent's grant, set once by a site administrator: agent 2^40+2 has one set already.
   if (s.method === "PUT" && s.path === "/grant") {
@@ -1095,7 +1148,10 @@ function fakeAccount(s: Sent): Answer {
           message: "This agent's grant is set; its owner changes it",
         },
       };
-    return { status: 200, body: { version: 1, grant: field(s.body, "grant") } };
+    return {
+      status: 200,
+      body: { version: 1, grant: grantOf(field(s.body, "grant")) },
+    };
   }
   // A site administrator's agent rebuilt from a backup, at its owner (S(api, admin) in tests'
   // claims): `taken` is a name held; the report says what the body asked.
@@ -1114,26 +1170,72 @@ function fakeAccount(s: Sent): Answer {
         token: field(s.body, "token") === true ? token : null,
         report: {
           creator: field(s.body, "creator") === null ? "none" : "ok",
-          grant: grant === null ? "none" : grant,
+          grant: grant === "pending" || grant === "empty" ? grant : "none",
         },
-      },
+      } satisfies Agents.Rebuilt,
     };
   }
   if (s.method === "POST" && s.path === "/revoke")
-    return { status: 200, body: { started: true } };
+    return {
+      status: 200,
+      body: {
+        accountId: Number(s.name.replace(/^\D+/, "")),
+        revokedAt: 1_700_000_000_000,
+      } satisfies Agents.Revoked,
+    };
   if (s.method === "POST" && s.path === "/retire")
     return { status: 204, body: null };
   if (s.method === "POST" && s.path === "/tokens/replace")
     return {
       status: 201,
-      body: { agent: agentKey("acceptance", 1, "w"), token },
+      body: {
+        agent: agentKey("acceptance", 1, "w"),
+        token,
+      } satisfies Agents.Replaced,
     };
   if (s.method === "POST" && s.path === "/restore")
     return {
       status: 200,
-      body: { agent: agentKey("acceptance", 1, "w"), token },
+      body: {
+        agent: agentKey("acceptance", 1, "w"),
+        token,
+      } satisfies Agents.Restored,
     };
   return NOT_FOUND;
+}
+
+/** A fine-grained token's view, as auth's contract fixture gives it; each answer changes what it shows. */
+const TOKEN_VIEW: Credential.View =
+  CREDENTIAL_FIXTURES.makeAFineGrainedToken.answer.view;
+
+/** PUT /grant's grant, as auth stores it: null is none; anything else is read field by field. */
+function grantOf(v: unknown): Agents.Grant | null {
+  if (typeof v !== "object" || v === null) return null;
+  const list = <T>(x: unknown, each: (e: unknown) => e is T): T[] | null =>
+    Array.isArray(x) && x.every(each) ? x : null;
+  const isNumber = (e: unknown): e is number => typeof e === "number";
+  const isString = (e: unknown): e is string => typeof e === "string";
+  const scopes = field(v, "scopes");
+  const expiresAt = field(v, "expiresAt");
+  return {
+    scopes:
+      typeof scopes === "object" && scopes !== null
+        ? Object.fromEntries(
+            Object.entries(scopes).filter(
+              (e): e is [string, "read" | "write"] =>
+                e[1] === "read" || e[1] === "write",
+            ),
+          )
+        : {},
+    repos:
+      field(v, "repos") === "all"
+        ? "all"
+        : (list(field(v, "repos"), isNumber) ?? []),
+    refs: list(field(v, "refs"), isString),
+    paths: list(field(v, "paths"), isString),
+    expiresAt: typeof expiresAt === "number" ? expiresAt : null,
+    makesRepos: field(v, "makesRepos") === true,
+  };
 }
 
 /** What a fake answers for a route it doesn't have. */
