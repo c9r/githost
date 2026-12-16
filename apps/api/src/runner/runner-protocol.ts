@@ -325,10 +325,10 @@ async function view(call: ProtocolCall, who: Verified): Promise<Response> {
   ]);
   const owner = named.accounts.get(v.runner.ownerId);
   const { agentId } = v.runner;
-  const standing =
+  const ends =
     agentId === null
       ? undefined
-      : await SessionClient.getStanding(
+      : await SessionClient.getEnds(
           { AccountDomain: call.env.AccountDomain, token: who.seal },
           { accountId: agentId },
         );
@@ -347,13 +347,14 @@ async function view(call: ProtocolCall, who: Verified): Promise<Response> {
     })),
     open_jobs: v.openJobs,
     // A container's one agent, for the engine, which ends the container (its container-life.ts).
-    ...(standing === undefined
+    ...(ends === undefined
       ? {}
       : {
-          standing: {
-            revoked_at: standing.revokedAt,
-            retired_at: standing.retiredAt,
-            spent_at: standing.spentAt,
+          ends: {
+            revoked_at: ends.revokedAt,
+            retired_at: ends.retiredAt,
+            stopped_at: ends.stoppedAt,
+            spent_at: ends.spentAt,
           },
         }),
   });

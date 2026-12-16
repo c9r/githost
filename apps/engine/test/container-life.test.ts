@@ -38,7 +38,7 @@ class World {
   /** The end reports' bodies. */
   reports: unknown[] = [];
   work = { open_jobs: 0, sessions: [] as { state: string }[] };
-  standing: Record<string, number> = {};
+  ends: Record<string, number> = {};
   spend: unknown = { may: true, ownerId: OF.ownerId, box };
   /** Paths githost doesn't answer. */
   away = new Set<string>();
@@ -102,7 +102,7 @@ class World {
               pathname === "/api/runner/claude"
                 ? this.spend
                 : pathname === "/api/runner"
-                  ? { ...this.work, standing: this.standing }
+                  ? { ...this.work, ends: this.ends }
                   : {},
             ),
           );
@@ -281,7 +281,7 @@ void describe("an agent's container", () => {
     const w = new World();
     await working(w);
     await w.tick();
-    w.standing = { spent_at: w.now };
+    w.ends = { spent_at: w.now };
     for (let i = 1; i < checks(Life.SPENT_MS); i++) await w.tick();
     assert.deepEqual(w.signals, []);
     await w.tick();
@@ -294,9 +294,9 @@ void describe("an agent's container", () => {
   void it("lets one go on whose agent's budget was added to in time", async () => {
     const w = new World();
     await working(w);
-    w.standing = { spent_at: w.now };
+    w.ends = { spent_at: w.now };
     for (let i = 1; i < checks(Life.SPENT_MS); i++) await w.tick();
-    w.standing = {};
+    w.ends = {};
     for (let i = 0; i < 5; i++) await w.tick();
     assert.deepEqual(w.signals, []);
   });
@@ -304,28 +304,30 @@ void describe("an agent's container", () => {
   void it("ends a revoked agent's at the next check, whether or not it answers", async () => {
     const w = new World();
     await working(w);
-    w.standing = { revoked_at: w.now };
+    w.ends = { revoked_at: w.now };
     await w.tick();
     assert.deepEqual([w.signals, w.destroyed], [[15], 0]);
     for (let i = 0; i < Life.REVOKED_STOP_CHECKS; i++) await w.tick();
     assert.equal(w.destroyed, 1);
   });
 
-  void it("gives a retired agent's time to keep its work, counted from its start if that's later", async () => {
-    const w = new World();
-    w.standing = { retired_at: 1, spent_at: 1 };
-    await working(w);
-    for (let i = 1; i < checks(Life.RETIRED_MS); i++) await w.tick();
-    assert.deepEqual(w.signals, []);
-    await w.tick();
-    assert.deepEqual(w.signals, [15]);
+  void it("gives a retired or stopped agent's time to finish, counted from its start if that's later", async () => {
+    for (const name of ["retired_at", "stopped_at"]) {
+      const w = new World();
+      w.ends = { [name]: 1, spent_at: 1 };
+      await working(w);
+      for (let i = 1; i < checks(Life.FINISH_MS); i++) await w.tick();
+      assert.deepEqual(w.signals, [], name);
+      await w.tick();
+      assert.deepEqual(w.signals, [15], name);
+    }
   });
 
   void it("doesn't have one woken that ended when its agent shouldn't be running", async () => {
-    for (const name of ["spent_at", "revoked_at", "retired_at"]) {
+    for (const name of ["spent_at", "revoked_at", "retired_at", "stopped_at"]) {
       const w = new World();
       await working(w);
-      w.standing = { [name]: w.now };
+      w.ends = { [name]: w.now };
       w.exit(new Error("exited with code 137"));
       await settle();
       assert.deepEqual(w.reports, [{ sessions: [], folders: [] }], name);

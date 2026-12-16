@@ -13,7 +13,8 @@
 //   githostd that's stuck: a container is billed by the second whatever it does.
 // - one that has run for `maxMs` is stopped the same way, working or not, so that nothing stuck spends
 //   for ever. Its session is asleep then, and a message wakes it.
-// - the same check says since when its agent has been revoked, retired or out of budget, and one past
+// - the same check says since when its agent has been revoked, retired, stopped or out of
+//   budget, and one past
 //   its time is stopped whatever is running in it: a command that never ends, or something that keeps
 //   the session busy, would hold it up otherwise. Nothing inside can put this off.
 // - when it's gone, githost is told its runner runs nothing, so a session that was running there is
@@ -37,8 +38,8 @@ const STOP_CHECKS = 10;
 const REVOKED_STOP_CHECKS = 2;
 /** How long a command still running has once the agent's budget is spent: most builds and deploys. */
 const SPENT_MS = 30 * 60_000;
-/** How long githostd has to keep a retired agent's work. */
-const RETIRED_MS = 10 * 60_000;
+/** How long githostd has to finish with a stopped or retired agent: its last push, its save. */
+const FINISH_MS = 10 * 60_000;
 /** When telling githost of an end failed, the next try. */
 const TELL_AGAIN_MS = 30_000;
 /** The container outlives this object's absence from memory this long: several checks. */
@@ -100,6 +101,7 @@ interface LifeView {
   /** Since when, ms; null when it isn't. */
   readonly revokedAt: number | null;
   readonly retiredAt: number | null;
+  readonly stoppedAt: number | null;
   readonly spentAt: number | null;
 }
 
@@ -107,6 +109,7 @@ const NO_WORK: LifeView = {
   busy: false,
   revokedAt: null,
   retiredAt: null,
+  stoppedAt: null,
   spentAt: null,
 };
 
@@ -118,7 +121,8 @@ function overdue(view: LifeView, at: number, now: number): string | undefined {
   const past = (since: number | null, ms: number): boolean =>
     since !== null && now - Math.max(since, at) >= ms;
   if (past(view.revokedAt, 0)) return "revoked";
-  if (past(view.retiredAt, RETIRED_MS)) return "retired";
+  if (past(view.retiredAt, FINISH_MS)) return "retired";
+  if (past(view.stoppedAt, FINISH_MS)) return "stopped";
   if (past(view.spentAt, SPENT_MS)) return "budget-spent";
   return undefined;
 }
@@ -254,6 +258,7 @@ class ContainerLife {
         record.stopping === null &&
         view.revokedAt === null &&
         view.retiredAt === null &&
+        view.stoppedAt === null &&
         view.spentAt === null;
       const response = await AgentGithost.callAs(
         ports.githost,
@@ -331,7 +336,7 @@ class ContainerLife {
   }
 
   /**
-   * Whether the runner has a job open or a session up, and how its agent stands. A runner that's
+   * Whether the runner has a job open or a session up, and since when its agent shouldn't be running. A runner that's
    * refused has no work. Throws when githost doesn't answer.
    */
   async #view(of: AgentGithost.Of): Promise<LifeView> {
@@ -352,9 +357,9 @@ class ContainerLife {
     const view: unknown = await response.json();
     const jobs: unknown = Reflect.get(Object(view), "open_jobs");
     const sessions: unknown = Reflect.get(Object(view), "sessions");
-    const standing: unknown = Reflect.get(Object(view), "standing");
+    const ends: unknown = Reflect.get(Object(view), "ends");
     const since = (name: string): number | null => {
-      const at: unknown = Reflect.get(Object(standing), name);
+      const at: unknown = Reflect.get(Object(ends), name);
       return typeof at === "number" ? at : null;
     };
     return {
@@ -366,6 +371,7 @@ class ContainerLife {
         ),
       revokedAt: since("revoked_at"),
       retiredAt: since("retired_at"),
+      stoppedAt: since("stopped_at"),
       spentAt: since("spent_at"),
     };
   }
@@ -374,10 +380,10 @@ class ContainerLife {
 export type { LifeBooted as Booted, LifePorts as Ports, LifeRecord as Record };
 export {
   CHECK_MS,
+  FINISH_MS,
   ContainerLife,
   IDLE_CHECKS,
   INACTIVE_MS,
-  RETIRED_MS,
   REVOKED_STOP_CHECKS,
   SPENT_MS,
   STOP_CHECKS,

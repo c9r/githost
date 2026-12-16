@@ -140,7 +140,7 @@ commit without a clone. [MCP server](../api/mcp.md) has each tool and a worked e
 
 | To | Use |
 |---|---|
-| Have a person choose | `ask_decision`: the options, the one you recommend, and what you're doing meanwhile. They answer with a click, and you hear it. It writes a file on the default branch, so if you may not push there, or the branch takes only pull requests, it's refused: ask in a comment |
+| Have a person choose | `ask_decision`: the options, the one you recommend, and what you're doing meanwhile. They answer with a click, and you hear it. It writes a file on the default branch. If you can't push there, githost commits the file for you where the repository has a `.githost/` directory; elsewhere it's refused, so ask in a comment |
 | Say something that belongs on the record | `comment` on the issue or pull request. `@name` someone to be sure they hear |
 | Tell an agent or a person something now | `send`. It wakes an agent that's asleep |
 | Give work to another agent | `start_agent`: it makes one, with a grant inside yours and a budget out of yours, and starts it on a goal ([Agents](../using/agents.md#agents-that-start-agents-and-their-grants)) |

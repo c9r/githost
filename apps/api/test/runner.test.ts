@@ -353,13 +353,16 @@ describe("the runner protocol's calls", () => {
     });
   });
 
-  it("says how a container's agent stands, asked at the agent with the runner's seal", async () => {
-    const standing = { revokedAt: null, retiredAt: null, spentAt: 5 };
+  it("says since when a container's agent shouldn't be running, asked at the agent with the runner's seal", async () => {
+    const ends = {
+      revokedAt: null,
+      retiredAt: null,
+      stoppedAt: 4,
+      spentAt: 5,
+    };
     const w = fakeWorld({
       account: account((s) =>
-        s.path === "/session/standing"
-          ? { status: 200, body: standing }
-          : undefined,
+        s.path === "/session/ends" ? { status: 200, body: ends } : undefined,
       ),
       runnerQueue: () => ({
         status: 200,
@@ -380,12 +383,12 @@ describe("the runner protocol's calls", () => {
     });
     const r = await call(w, "GET", "/api/runner", { auth: AUTH });
     expect(r.body).toMatchObject({
-      standing: { revoked_at: null, retired_at: null, spent_at: 5 },
+      ends: { revoked_at: null, retired_at: null, stopped_at: 4, spent_at: 5 },
     });
     expect(past(w.sent).at(-1)).toEqual([
       "account",
       "GET",
-      "/session/standing",
+      "/session/ends",
       "Bearer " + SEAL,
     ]);
   });

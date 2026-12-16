@@ -32,6 +32,7 @@ import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { CodeActions } from "@githost/engine/contract";
+import { JOB_USER } from "@githost/github-shapes/users";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -47,6 +48,7 @@ import type * as Refs from "../refs/refs.ts";
 import { isRefName, ZERO_OID } from "../refs/refs.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
+import { authorOf } from "../repo/acting.ts";
 import type { Answer as CanAnswer } from "../repo/can.ts";
 import { REQUEST_GRANT_MS } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -270,14 +272,15 @@ async function commitFiles(
     );
     if (!paths.ok) fail(403, "forbidden", paths.reason);
   }
+  // A CI job's token commits as github-actions[bot], the author that is no account (acting.ts).
+  const actor = authorOf(answer);
   const id = answer.subject.accountId;
-  if (id === null)
-    fail(403, "forbidden", "a commit needs an account to make it");
-  const actor: Repo.Actor = { accountId: id, ownerId: answer.subject.ownerId };
   const login =
-    answer.subject.login ??
-    (await context.ports.directory.logins([id])).get(id) ??
-    fail(403, "forbidden", "a commit needs an account with a login");
+    id === null
+      ? JOB_USER.login
+      : (answer.subject.login ??
+        (await context.ports.directory.logins([id])).get(id) ??
+        fail(403, "forbidden", "a commit needs an account with a login"));
 
   const repo = context.entity;
   const bytes = req.edits.reduce((n, e) => n + (e.content?.length ?? 0), 0);
@@ -338,7 +341,12 @@ async function commitFiles(
           );
       }
       const now = Date.now();
-      const who = identityOf(login, id, context.env.PUBLIC_ORIGIN, now);
+      const who = identityOf(
+        login,
+        id ?? JOB_USER.id,
+        context.env.PUBLIC_ORIGIN,
+        now,
+      );
       const built = committer.files(
         {
           parent,
@@ -440,15 +448,17 @@ async function commitFiles(
         }
         const write: Refs.Write = {
           by: actor,
-          kind: actor.ownerId === null ? "user" : "agent",
+          kind: id !== null && actor.ownerId === null ? "user" : "agent",
           reason: "push",
           session: null,
           chain: answer.subject.chain,
           countsAs: answer.countsAs,
+          refs: answer.refs,
           choosesDefault: RefsOps.mayChoose(answer),
           login,
           // Its edits are inside the caller's paths, and its parent is or was a tip.
           accepted: true,
+          app: answer.subject.app,
           ...(req.hook === undefined ? {} : { hook: req.hook }),
           ...(req.as === undefined ? {} : { as: req.as }),
           ...(req.role === undefined ? {} : { role: req.role }),

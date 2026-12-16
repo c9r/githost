@@ -47,6 +47,7 @@ import * as RunnerSql from "../runner/runner-sql.ts";
 import * as SessionDomain from "../session/session-domain.ts";
 import * as SessionOps from "../session/session-ops.ts";
 import * as SessionSql from "../session/session-sql.ts";
+import * as StopSql from "../stop/stop-sql.ts";
 import * as TranscriptDomain from "../transcript/transcript-domain.ts";
 import * as TranscriptSql from "../transcript/transcript-sql.ts";
 import * as TreeDomain from "../tree/tree-domain.ts";
@@ -75,6 +76,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...RunnerSql.migrations,
   ...ConnectorSql.migrations,
   ...SessionSql.migrations,
+  ...StopSql.migrations,
   ...TranscriptSql.migrations,
   ...TreeSql.migrations,
   ...PlanSql.migrations,
@@ -336,6 +338,10 @@ class AccountDomain extends DurableObject<Env> {
         return await SessionDomain.postSession(access, request);
       case "DELETE /session":
         return await SessionDomain.deleteSession(access);
+      case "PUT /stop":
+        return await SessionDomain.putStop(access);
+      case "DELETE /stop":
+        return await SessionDomain.deleteStop(access);
       case "PUT /session/goal":
         return await SessionDomain.putGoal(access, request);
       case "PUT /session/role":
@@ -354,8 +360,8 @@ class AccountDomain extends DurableObject<Env> {
         return SessionDomain.getList(access, url);
       case "GET /session/token":
         return await SessionDomain.getToken(access, url);
-      case "GET /session/standing":
-        return SessionDomain.getStanding(access);
+      case "GET /session/ends":
+        return SessionDomain.getEnds(access);
       case "POST /session/moved":
         return await SessionDomain.postMoved(access, request);
       case "POST /session/wake-check":

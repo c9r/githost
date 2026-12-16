@@ -45,7 +45,7 @@ const INSTRUCTIONS = [
 
 /** For a person's own connection: the model reads it, and acts as them. Only tools it has. */
 const CONNECTOR_INSTRUCTIONS =
-  "On githost, this person and their agents work from the same repositories: plans, status, issues, decisions and code. This connection acts as them, and sees what they can see. `program_status` says where a repository stands, what's asked of them and which decisions are open; `project` and `board` show part of it. `repos` lists their repositories, named `owner/name`. Every answer links to its page on githost: give them the link when there's something to read or do there.";
+  "On githost, this person and their agents work from the same repositories: plans, status, issues, decisions and code. This connection acts as them, and sees what they can see. `program_status` says where a repository stands, what's asked of them and which decisions are open; `project` and `board` show part of it. `record` reads its files, history and changes, and `search` finds words in its files. `decision` shows one decision; when it asks this person and they've told you their choice, `decide` records it as their own commit. Never choose for them. `repos` lists their repositories, named `owner/name`. Every answer links to its page on githost: give them the link when there's something to read or do there.";
 
 /** Added when their client draws views, for the tools it then has. */
 const VIEW_INSTRUCTIONS =

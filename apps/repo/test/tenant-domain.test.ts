@@ -226,8 +226,17 @@ function grantEvent(
   accountId: number,
   version: number,
   grant: Reach.AgentGrant | null,
+  stopped: Reach.AgentStop | null = null,
 ): Ingest.StreamEvent {
-  return { type: "account/grant", seq, at: 0, accountId, version, grant };
+  return {
+    type: "account/grant",
+    seq,
+    at: 0,
+    accountId,
+    version,
+    grant,
+    stopped,
+  };
 }
 
 function created(
@@ -1294,7 +1303,53 @@ describe("agents' grants", () => {
       accountId: A.agent,
       version: 7,
       grant: narrower,
+      stopped: null,
     });
+  });
+
+  it("keeps an agent's stop with its grant until it's started again; one it can't read refuses the agent", async () => {
+    const t = tenantName("person");
+    const stopped = { at: 5, by: "mona" };
+    const stream = { kind: "account" as const, id: A.agent };
+    await deliver(t, stream, [grantEvent(3, A.agent, 7, null, stopped)]);
+    const held = { accountId: A.agent, grant: null };
+    expect(await grants(t, A.agent)).toEqual({ ...held, version: 7, stopped });
+    await deliver(t, stream, [grantEvent(4, A.agent, 8, null)]);
+    expect(await grants(t, A.agent)).toEqual({
+      ...held,
+      version: 8,
+      stopped: null,
+    });
+    const raw = (event: object): Promise<unknown> =>
+      ok(t, "POST", "/replication/deliver", auth("replication"), {
+        stream,
+        events: [event],
+      });
+    // Recorded before agents could be stopped, and delivered since: it wasn't.
+    expect(
+      await raw({ ...grantEvent(5, A.agent, 9, null), stopped: undefined }),
+    ).toEqual({ acked: 5, refused: [] });
+    expect(await grants(t, A.agent)).toEqual({
+      ...held,
+      version: 9,
+      stopped: null,
+    });
+    expect(
+      await raw({
+        ...grantEvent(6, A.agent, 10, null),
+        stopped: { at: "now" },
+      }),
+    ).toEqual({ acked: 6, refused: [6] });
+    expect(
+      (
+        await call(
+          t,
+          "GET",
+          "/reach/grants/" + String(A.agent),
+          repoSvc("authorize"),
+        )
+      ).status,
+    ).toBe(404);
   });
 
   it("answers 404 for an account that isn't an agent homed there", async () => {
@@ -1382,6 +1437,7 @@ describe("agents' grants", () => {
       accountId: A.agent,
       version: seq + 10,
       grant: AGENT_GRANT,
+      stopped: null,
     });
   });
 
@@ -7309,7 +7365,7 @@ describe("roles given on agents: write", () => {
       sub: {
         ...principal(who),
         token: { id: "t-enroll", ...LIMITS, agentsOrg: A.org, ...change },
-        credential: { kind: "token", id: "t-enroll" },
+        credential: { kind: "token", id: "t-enroll", expiresAt: null },
       },
     });
   }
@@ -7358,6 +7414,18 @@ describe("roles given on agents: write", () => {
     for (const role of ["read", "write", "maintain"] as const)
       expect(await give(seal, A.orgAgent, role), role).toBeLessThan(300);
     expect(await give(seal, A.orgAgent, "admin")).toBe(403);
+  });
+
+  it("reach an agent that may make agents: the token has that for its organization", async () => {
+    await granted({ ...LIMITS, scopes: { ...LIMITS.scopes, agents: "write" } });
+    const seal = await managing("person");
+    expect(await give(seal, A.orgAgent, "write")).toBeLessThan(300);
+  });
+
+  it("reach an agent that goes on after the token ends", async () => {
+    const seal = await managing("person", { expiresAt: Date.now() + 60_000 });
+    await granted({ ...LIMITS, expiresAt: null });
+    expect(await give(seal, A.orgAgent, "write")).toBeLessThan(300);
   });
 
   it("never reach an agent with no grant, a wider one, or a revoked agent's empty one", async () => {

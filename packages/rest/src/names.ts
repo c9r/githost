@@ -3,6 +3,7 @@
 // name it, and a repository's clone URL. Also rest's own refusals.
 
 import {
+  JOB_ID,
   MAX_LOOKUP,
   accountByLogin,
   accountsByIdsQuery,
@@ -16,7 +17,7 @@ import {
   type DirectoryRepo,
   type WriteNames,
 } from "@githost/directory/read";
-import type { Account } from "@githost/github-shapes/users";
+import { JOB_USER, type Account } from "@githost/github-shapes/users";
 import { candidates } from "./bodies.ts";
 import { HttpError } from "@githost/lib/http-error";
 import { invalid } from "./body.ts";
@@ -26,15 +27,41 @@ import type { Deps, Viewer } from "./deps.ts";
 export const notFound = (): HttpError =>
   new HttpError({ status: 404, type: "not-found", message: "Not Found" });
 
-/** The caller, or 401 `unauthenticated` for an anonymous one (GitHub's "Requires authentication"). */
+const unauthenticated = (): HttpError =>
+  new HttpError({
+    status: 401,
+    type: "unauthenticated",
+    message: "Requires authentication",
+  });
+
+/** GitHub's 403 for a workflow's GITHUB_TOKEN where an account is needed. */
+export const jobRefused = (): HttpError =>
+  new HttpError({
+    status: 403,
+    type: "forbidden",
+    message: "Resource not accessible by integration",
+  });
+
+/**
+ * The account asking, or 401 `unauthenticated` for an anonymous caller (GitHub's "Requires
+ * authentication"). 403 for a CI job's token: it's no account, so it has none of an account's own
+ * things and takes no part that needs one.
+ */
 export function signedIn(deps: Deps): Viewer {
-  if (deps.viewer === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
-  return deps.viewer;
+  if (deps.viewer !== undefined) return deps.viewer;
+  throw signInRefusal(deps);
+}
+
+/** What signedIn refuses a caller that is no account with. */
+export const signInRefusal = (deps: Deps): HttpError =>
+  deps.job === true ? jobRefused() : unauthenticated();
+
+/**
+ * 401 for an anonymous caller, for a write to one repository, whose Repo decides who may: an
+ * account, or a CI job's token within its workflow's `permissions`.
+ */
+export function credentialed(deps: Deps): void {
+  if (deps.viewer === undefined && deps.job !== true) throw unauthenticated();
 }
 
 /**
@@ -88,9 +115,13 @@ export async function namesOf(
   accountIds: readonly number[],
 ): Promise<Names> {
   const repoSet = [...new Set(repoIds)];
-  const accountSet = [...new Set(accountIds)];
+  const asked = new Set(accountIds);
+  const accounts = new Map<number, Account>(
+    asked.delete(JOB_ID) ? [[JOB_ID, JOB_USER]] : [],
+  );
+  const accountSet = [...asked];
   if (repoSet.length === 0 && accountSet.length === 0)
-    return { repos: new Map(), accounts: new Map(), retired: new Set() };
+    return { repos: new Map(), accounts, retired: new Set() };
   const rows = await batch(deps.directory, [
     ...chunks(repoSet).map(reposByIdsQuery),
     ...chunks(accountSet.filter((id) => !isAgentId(id))).map(
@@ -99,7 +130,6 @@ export async function namesOf(
     ...chunks(accountSet.filter(isAgentId)).map(agentsByIdsQuery),
   ]);
   const repos = new Map<number, DirectoryRepo>();
-  const accounts = new Map<number, Account>();
   const retired = new Set<number>();
   // The kinds share one batch of chunks, so each row tells its kind by its columns: only
   // accounts have a login, and of the others only repositories their owner's login version.
@@ -329,6 +359,21 @@ function mentionIds(
     if (id !== undefined) ids.add(id);
   }
   return [...ids];
+}
+
+/**
+ * Who `texts` @mention, for a write whose repository is already read (GraphQL's). 1 call, or none
+ * when no text names anyone.
+ */
+export async function mentionsOf(
+  deps: Deps,
+  owner: string,
+  name: string,
+  texts: readonly (string | undefined)[],
+): Promise<MentionsIn> {
+  const asked = mentionCandidates(texts, owner + "/" + name, MAX_LOOKUP);
+  if (asked.length === 0) return () => ({});
+  return (await repoAndMentions(deps, owner, name, texts)).mentionsIn;
 }
 
 /**

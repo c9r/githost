@@ -19,9 +19,25 @@ async function postSession(
   );
 }
 
-/** DELETE /session: stop it. */
+/** DELETE /session: stop the agent, by its session. */
 async function deleteSession(access: Account.ContextAccess): Promise<Response> {
-  await SessionOps.stopSession(access, Date.now());
+  await SessionOps.stopAgent(access, { now: Date.now(), sessionOnly: true });
+  return new Response(null, { status: 204 });
+}
+
+/** PUT /stop: stop the agent, with a session or without one. */
+async function putStop(access: Account.ContextAccess): Promise<Response> {
+  return AccountOps.json(
+    await SessionOps.stopAgent(access, {
+      now: Date.now(),
+      sessionOnly: false,
+    }),
+  );
+}
+
+/** DELETE /stop: lift its stop, starting no session. */
+async function deleteStop(access: Account.ContextAccess): Promise<Response> {
+  await SessionOps.liftStop(access, Date.now());
   return new Response(null, { status: 204 });
 }
 
@@ -104,9 +120,9 @@ async function getToken(
   );
 }
 
-/** GET /session/standing. */
-function getStanding(access: Account.ContextAccess): Response {
-  return AccountOps.json(SessionOps.standingOf(access));
+/** GET /session/ends. */
+function getEnds(access: Account.ContextAccess): Response {
+  return AccountOps.json(SessionOps.endsOf(access));
 }
 
 /** POST /session/moved: the githost-session-moved message, as its consumer passes it on. */
@@ -159,10 +175,11 @@ async function putListed(
 export {
   getById,
   deleteSession,
+  deleteStop,
   getList,
   getReach,
   getSession,
-  getStanding,
+  getEnds,
   getToken,
   postHeard,
   postMoved,
@@ -173,4 +190,5 @@ export {
   putGoal,
   putListed,
   putRole,
+  putStop,
 };

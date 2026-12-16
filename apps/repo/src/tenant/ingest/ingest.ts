@@ -96,6 +96,8 @@ interface AccountGrantEvent extends StreamEventBase {
    * left with the older, wider grant (fail closed).
    */
   readonly grant: Reach.AgentGrant | null | "unreadable";
+  /** The agent's stop, while one stands (auth's src/stop/). One off its shape makes the grant unreadable. */
+  readonly stopped: Reach.AgentStop | null;
 }
 
 /**
