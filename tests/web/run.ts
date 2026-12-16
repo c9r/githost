@@ -30,7 +30,7 @@ import { fileURLToPath } from "node:url";
 import { startFakeRunner } from "../api/fake-runner.ts";
 import { UNTHROTTLED } from "../api/unthrottle.ts";
 import { servePort } from "../port.ts";
-import { budgetRecorder } from "./budget.ts";
+import { budgetRecorder, HEADER } from "./budget.ts";
 import { listenPushService } from "../push/service.ts";
 import {
   claimFirstAdminSession,
@@ -216,6 +216,8 @@ interface Page {
   status: number;
   location: string | null;
   setCookie: string | null;
+  /** How many calls the page made (tests/web/budget.ts). */
+  calls: number;
   html: string;
 }
 
@@ -255,6 +257,7 @@ function browser(session = "") {
         status: res.status,
         location: res.headers.get("location"),
         setCookie: res.headers.get("set-cookie"),
+        calls: Number(res.headers.get(HEADER)),
         html: await res.text(),
       };
     },
@@ -275,6 +278,7 @@ function browser(session = "") {
         status: res.status,
         location: res.headers.get("location"),
         setCookie: res.headers.get("set-cookie"),
+        calls: Number(res.headers.get(HEADER)),
         html: await res.text(),
       };
     },
@@ -5807,6 +5811,63 @@ try {
           `${p}, signed out, shows what an agent is assuming`,
         );
       }
+      // The most a pull request's page ever asks for, all at once: more checks than a page holds, a body
+      // that mentions someone, an issue here and another repository, and a sentence just sent from it.
+      // Production stops a page at 20 calls (lib/budget.ts), so one more here is a broken page there.
+      const heavy = await api<{ head: { sha: string } }>(
+        "PATCH",
+        `/api/v3/repos/acceptance/stand/pulls/${pr.number}`,
+        {
+          ...as(guide),
+          body: {
+            body: `Closes issues/ferry.md. @ada asked in #${pr.number}; see /acceptance/atlas/issues/999999.`,
+          },
+        },
+      );
+      for (let i = 0; i < 101; i++)
+        await api("POST", "/api/v3/repos/acceptance/stand/check-runs", {
+          ...as(builder),
+          body: {
+            name: `pier ${i}`,
+            head_sha: heavy.head.sha,
+            status: "completed",
+            conclusion: "success",
+          },
+        });
+      await says(guide, "Adding Sunday's ferries.", [
+        "Sundays keep the weekday times.",
+      ]);
+      const full = await until(
+        () => b.get(pull),
+        (x) => x.html.includes("Sundays keep the weekday times."),
+        "guide's second guess above the merge",
+      );
+      const second = boxOf(
+        full.html.slice(full.html.indexOf("Sundays keep the weekday times.")),
+      );
+      expect(
+        second !== null && second.back.startsWith(`${pull}?told=`),
+        `the box under guide's second guess: ${JSON.stringify(second)}`,
+      );
+      const sundays = "Sundays start an hour later.";
+      await b.post(second?.action ?? "", {
+        said: sundays,
+        back: second?.back ?? "",
+      });
+      const most = await b.get(second?.back ?? "");
+      expect(
+        most.status === 200 && most.html.includes('id="told"'),
+        `the fullest page: ${most.status}`,
+      );
+      // 19 when the answer's mark got there first: then it's shown without a read of its own.
+      expect(
+        most.calls === 20 || most.calls === 19,
+        `the fullest page makes 20 calls, or 19 once the answer is marked: ${most.calls}`,
+      );
+      expect(
+        most.calls === 19 || most.html.includes(sundays),
+        "her words, just sent, on the fullest page",
+      );
       await api(
         "PUT",
         `/api/v3/repos/acceptance/stand/pulls/${pr.number}/merge`,
