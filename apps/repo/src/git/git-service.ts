@@ -166,7 +166,12 @@ async function postFetch(
   if (lines !== null && isWait(first))
     return answer([
       line({ stream: first.wait.stream }),
-      waited(lines, (c) => engine.service.concat(service, c)),
+      waited(
+        lines,
+        (c) => engine.service.concat(service, c),
+        (e) =>
+          engine.domain.uploadPack({ EngineDomain: env.EngineDomain }, e, rest),
+      ),
     ]);
   if (!isPlan(first)) throw new Error("repo's fetch answer has no plan");
   const plan = first;
@@ -227,13 +232,16 @@ function isPlan(v: unknown): v is FetchPlan {
 
 /**
  * After a wait's negotiation: the progress lines as they come, then the cover's pack with its
- * length, or the error. A plan after a wait always streams (never the engine's, never another
- * negotiation); anything else is said as an error. A failure mid-pack aborts the answer, which git
- * tells the client on band 3.
+ * length, or the engine's pack for this clone when no cover could serve it, or the error. The
+ * engine's own protocol lines are dropped: they're a full clone's negotiation, which went first. A
+ * failure mid-pack aborts the answer, which git tells the client on band 3.
  */
 function waited(
   lines: Lines,
   concat: (c: ConcatRequest) => Promise<ReadableStream<Uint8Array>>,
+  build: (
+    e: Extract<FetchPlan, { engine: unknown }>["engine"],
+  ) => ReturnType<EnginePort["domain"]["uploadPack"]>,
 ): ReadableStream<Uint8Array> {
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   // Held until the pack is piped: a failure before then aborts through it (the writable itself
@@ -252,6 +260,24 @@ function waited(
       if (isPlan(next) && "error" in next) {
         await w.write(line({ error: next.error }));
         await w.close();
+        return;
+      }
+      if (isPlan(next) && "engine" in next) {
+        const built = await build(next.engine);
+        if (built.kind !== "stream") {
+          await w.write(
+            line({
+              error:
+                "githost: the engine answered this clone whole, after its negotiation; try again",
+            }),
+          );
+          await w.close();
+          return;
+        }
+        await w.write(packLine(undefined));
+        w.releaseLock();
+        writer = null;
+        await built.pack.pipeTo(writable);
         return;
       }
       if (!isPlan(next) || !("stream" in next) || next.concat === null)
