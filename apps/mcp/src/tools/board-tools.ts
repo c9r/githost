@@ -54,7 +54,7 @@ const board: Tool = {
   name: "board",
   title: "A board",
   description:
-    "A project's board: its issue files (and those of the projects below it) in columns by state, ranked, at most 50 cards a column with each column's full count. The columns are the issue folder's schema's state values (see schema); issues with no state or one the schema doesn't list are counted in `outside`. Move a card by committing its file's front matter with commit_files.",
+    "A project's board: its issue files (and those of the projects below it) in columns by state, at most 50 cards a column: ranked ones by rank, then the rest newest first. A column holding more says `more` (how many aren't listed) and `rest` (the table with all of them). `updating` is true while the board hasn't read the latest push yet: a file just pushed with git may not be on it until that's false (seconds, usually). The columns are the issue folder's schema's state values (see schema); issues with no state or one the schema doesn't list are counted in `outside`. Move a card by committing its file's front matter with commit_files.",
   inputSchema: object({ repo: S.repo, path: PROJECT }, ["repo"]),
   annotations: { title: "A board", ...READ },
   purpose: COLLAB_PURPOSE,
@@ -71,12 +71,28 @@ const board: Tool = {
     const read = await ctx.call("repo", (token) =>
       RecordClient.readBoard(collab(ctx, token), repoId, { project }),
     );
+    const page =
+      repoPage(ctx, names) +
+      "/board" +
+      (project === "" ? "" : "/" + segments(project));
     return toolResult(false, {
       ...read,
-      page:
-        repoPage(ctx, names) +
-        "/board" +
-        (project === "" ? "" : "/" + segments(project)),
+      // Nothing missing silently: a column past its page says how many more, and where they are.
+      columns: read.columns.map((c) => {
+        const more = c.count - c.cards.length;
+        return more > 0
+          ? {
+              ...c,
+              more,
+              rest:
+                page +
+                "?layout=table" +
+                (c.value === null ? "" : "#" + encodeURIComponent(c.value)),
+            }
+          : c;
+      }),
+      updating: read.pending,
+      page,
     });
   },
 };

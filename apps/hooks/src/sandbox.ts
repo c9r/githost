@@ -60,6 +60,7 @@ export function sandboxRuntime(events: readonly string[]): Runtime {
     content: boolean;
     partial: boolean;
     from: "anyone" | null;
+    start: string | null;
     fn: HookFn;
     onError: CatchFn | null;
   }
@@ -72,6 +73,8 @@ export function sandboxRuntime(events: readonly string[]): Runtime {
     recipients: 50,
     notices: 5,
     comments: 3,
+    starts: 1,
+    startChars: 4000,
     commentChars: 8192,
     textChars: 500,
     keyChars: 100,
@@ -114,9 +117,11 @@ export function sandboxRuntime(events: readonly string[]): Runtime {
       if (typeof event !== "string" || !events.includes(event))
         throw new Error(noSuch(event));
       const keys =
-        event === "push" || event === "pre-receive"
+        event === "pre-receive"
           ? ["ref", "paths", "content", "partial", "name"]
-          : ["from", "name"];
+          : event === "push"
+            ? ["ref", "paths", "content", "partial", "start", "name"]
+            : ["from", "start", "name"];
       const fn = b === undefined ? a : b;
       const m = (b === undefined ? {} : (a ?? {})) as Record<string, unknown>;
       if (typeof fn !== "function")
@@ -133,6 +138,14 @@ export function sandboxRuntime(events: readonly string[]): Runtime {
       if (m.from !== undefined && m.from !== "anyone")
         throw new Error(
           'from: "anyone", or left out for only people who can write here',
+        );
+      if (
+        m.start !== undefined &&
+        (typeof m.start !== "string" ||
+          !/^[A-Za-z0-9][\w.-]{0,98}\/[A-Za-z0-9][\w.-]{0,98}$/.test(m.start))
+      )
+        throw new Error(
+          "start is one agent's whole login, its owner's name first: \"ines/fixer\"",
         );
       const given =
         typeof m.name === "string" && m.name !== ""
@@ -151,6 +164,7 @@ export function sandboxRuntime(events: readonly string[]): Runtime {
         content: m.content === true,
         partial: m.partial === true,
         from: m.from === "anyone" ? "anyone" : null,
+        start: m.start ?? null,
         fn: fn as HookFn,
         onError: null,
       };
@@ -273,6 +287,7 @@ export function sandboxRuntime(events: readonly string[]): Runtime {
       const effects: Effect[] = [];
       let notices = 0;
       let comments = 0;
+      let starts = 0;
       const text = (v: unknown, what: string, max: number): string => {
         if (typeof v !== "string" || v === "")
           throw new Error(`${what} is a non-empty string`);
@@ -327,6 +342,29 @@ export function sandboxRuntime(events: readonly string[]): Runtime {
             body: text(body, "$.comment: the body", CAPS.commentChars),
           });
         },
+        /** Start the agent the matcher names: `$.start({goal?: <issue number>, message})`. */
+        start(ask: unknown) {
+          if (h.start === null)
+            throw new Error(
+              `$.start: name the agent in the matcher: on(${JSON.stringify(h.event)}, { start: "owner/agent" }, …)`,
+            );
+          if (++starts > CAPS.starts)
+            throw new Error("$.start: one start a reaction");
+          if (typeof ask !== "object" || ask === null)
+            throw new Error("$.start({goal?, message}): message is a string");
+          const o = ask as { goal?: unknown; message?: unknown };
+          const { goal } = o;
+          if (
+            goal !== undefined &&
+            (typeof goal !== "number" || !Number.isInteger(goal) || goal < 1)
+          )
+            throw new Error("$.start: goal is an issue's number");
+          effects.push({
+            kind: "start",
+            goal: goal ?? null,
+            message: text(o.message, "$.start: the message", CAPS.startChars),
+          });
+        },
       };
       const e = freeze(seen);
       const t = Date.now();
@@ -346,6 +384,7 @@ export function sandboxRuntime(events: readonly string[]): Runtime {
         effects.length = 0;
         notices = 0;
         comments = 0;
+        starts = 0;
         let outcome: Outcome = "threw";
         let said: string | null = `threw: ${message(err)}`;
         if (h.onError !== null)
@@ -383,6 +422,7 @@ export function sandboxRuntime(events: readonly string[]): Runtime {
             partial: e.partial,
             catches: e.onError !== null,
             from: e.from,
+            ...(e.start === null ? {} : { start: e.start }),
           })),
         };
       } catch (e) {

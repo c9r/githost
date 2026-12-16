@@ -163,6 +163,17 @@ async function ends(): Promise<string> {
 }
 const said = (s: State, text: RegExp): boolean =>
   s.answers.some((a) => text.test(a.text ?? ""));
+/** The conversation as the last answer named it: a wake or resume may go on in a copy, under a new id. */
+const latest = (): string => {
+  const acks = Object.entries(state().acks) as [
+    string,
+    { native_id?: string },
+  ][];
+  const named = acks
+    .sort(([a], [b]) => Number(a.slice(1)) - Number(b.slice(1)))
+    .flatMap(([, a]) => (a.native_id === undefined ? [] : [a.native_id]));
+  return named.at(-1) ?? "";
+};
 const step = (t: string): void => console.log(`ok  ${t}`);
 
 try {
@@ -273,11 +284,9 @@ try {
   boot();
   await until("stopped", (x) => x.acks.j3?.ok === true);
   await ends();
-  const native = (state().acks.j1 as unknown as { native_id: string })
-    .native_id;
   job("j4", "resume", "s2", {
     resumes: "s1",
-    native_id: native,
+    native_id: latest(),
     message: "RECALL",
   });
   boot();
@@ -294,7 +303,7 @@ try {
   await ends();
   job("j6", "resume", "s3", {
     resumes: "s2",
-    native_id: native,
+    native_id: latest(),
     message: "REMEMBER the red key\nRUN echo half > work.txt && sleep 600",
   });
   boot();
@@ -334,7 +343,7 @@ try {
   await ends();
   job("j9", "resume", "s4", {
     resumes: "s3",
-    native_id: native,
+    native_id: latest(),
     message: "RECALL",
   });
   boot();
@@ -352,7 +361,7 @@ try {
   await ends();
   job("j11", "resume", "s5", {
     resumes: "s4",
-    native_id: native,
+    native_id: latest(),
     // Told again, it finds the work done: the conversation may be saved without the command in it.
     message: "RUN test -e late.txt || { echo late > late.txt && sleep 600; }",
   });
@@ -391,7 +400,7 @@ try {
   await ends();
   job("j14", "resume", "s6", {
     resumes: "s5",
-    native_id: native,
+    native_id: latest(),
     message: "RUN sleep 8 && echo unseen",
   });
   const commands = state().answers.filter(

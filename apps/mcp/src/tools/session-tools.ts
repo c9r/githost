@@ -8,7 +8,8 @@ import * as AccountClient from "@githost/auth/account-client";
 import type * as Account from "@githost/auth/account";
 import type * as Budget from "@githost/auth/budget";
 import type * as Session from "@githost/auth/session";
-import { namedByIds, type Named } from "@githost/directory/read";
+import { namedByIds, reposByIds, type Named } from "@githost/directory/read";
+import { permissionsOfToken, type Principal } from "@githost/lib/claims";
 import * as IssuesClient from "@githost/repo/issues-client";
 import { HttpError } from "@githost/lib/http-error";
 import {
@@ -115,17 +116,47 @@ async function goalIssue(
   }
 }
 
+/**
+ * What the credential this call came on may do: `full` for a session or a full-access token, which
+ * reach what the account does (an agent's within its grant, which whoami doesn't read); a
+ * fine-grained token's permissions (metadata read always), repositories by name ("all", or those it
+ * names that still exist), refs and paths (null: any), and when it ends. Over REST the same
+ * permissions come back on every answer, as `X-Githost-Token-Permissions` (docs/api/auth.md).
+ */
+async function credentialView(
+  ctx: ToolContext,
+  principal: Principal,
+): Promise<Record<string, unknown>> {
+  const token = principal.token;
+  if (token === null) return { kind: "full" };
+  const permissions = Object.fromEntries(permissionsOfToken(token));
+  const repos =
+    token.repos === "all" ? null : await reposByIds(ctx.directory, token.repos);
+  return {
+    kind: "fine-grained",
+    permissions,
+    repositories:
+      repos === null
+        ? "all"
+        : [...repos.values()].map((r) => r.owner + "/" + r.name),
+    refs: token.refs,
+    paths: token.paths,
+    expires_at: token.expiresAt === null ? null : iso(token.expiresAt),
+  };
+}
+
 const whoami: Tool = {
   name: "whoami",
   title: "Who you are",
   description:
-    "Who you are and what you're for: your login, git identity, owner, and chain (who made you, and who made them); and, in a session a runner started, who started it, their first words to you (your brief), your goal with its title and state, and your budget. Read from the record each time, so it's current after a goal changes.",
+    "Who you are and what you're for: your login, git identity, owner, and chain (who made you, and who made them); what the credential you're using may do (full, or a fine-grained token's permissions, repositories, refs, paths and end); and, in a session a runner started, who started it, their first words to you (your brief), your goal with its title and state, and your budget. Read from the record each time, so it's current after a goal changes.",
   inputSchema: object({}, []),
   annotations: { title: "Who you are", ...READ },
   purpose: "profile",
   otherPurposes: [COLLAB_PURPOSE],
-  // The Account's whoami, the names, and a goal issue's repository and issue.
-  bound: 4,
+  // The Account's whoami, the names, a fine-grained token's repositories, and a goal issue's
+  // repository and issue.
+  bound: 5,
   write: false,
   async handler(_a, ctx) {
     const me = await ctx.call("auth", (token) =>
@@ -151,6 +182,7 @@ const whoami: Tool = {
             chain: chain.map((id) => loginOf(named, id)),
           }
         : {}),
+      credential: await credentialView(ctx, ctx.principal),
       ...(budget === null ? {} : { budget: budgetView(budget) }),
     };
     if (session === null) return toolResult(false, { ...who, session: null });

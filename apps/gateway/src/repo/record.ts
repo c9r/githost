@@ -26,6 +26,7 @@ import {
 import { repoIdentity } from "../events/emit";
 import { configuredOrigin, type Env } from "../env";
 import { emailLogin } from "../pulls/people";
+import { projectTitle } from "../projects/routes";
 import {
   effectiveSchema,
   type IssueSchema,
@@ -71,6 +72,8 @@ export type Plan = { path: string; heading: string };
 export type Project = {
   path: string;
   name: string;
+  /** The name it was started with, when its status heading is what its folder is named for; else null. */
+  title: string | null;
   parent: string | null;
   /** Its status file (the first `status:` name it has), or null. */
   status_path: string | null;
@@ -270,8 +273,10 @@ type RawBranch = Omit<NonNullable<Project["branch"]>, "last"> & {
 type RawDoc = Omit<StatusDoc, "last"> & { last: RawCommit | null };
 type RawProject = Omit<
   Project,
-  "last" | "authors" | "branch" | "below" | "parent"
+  "last" | "authors" | "branch" | "below" | "parent" | "title"
 > & {
+  /** Its status file's first line, when that's a level-one heading. */
+  heading: string | null;
   parent: string | null;
   last: RawCommit | null;
   authors: RawAuthor[];
@@ -759,6 +764,7 @@ function shape(raw: RawRecord, who: (a: RawAuthor) => Who): Shaped {
     projects: raw.projects.map((p) => ({
       path: p.path,
       name: p.name,
+      title: projectTitle(p.name, p.heading),
       // Stored parents: null for the root only, "" for a top project (whether or not the root is one).
       parent: p.path === "" ? null : (p.parent ?? ""),
       status_path: p.status_path,

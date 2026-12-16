@@ -31,7 +31,7 @@ import {
   rmdirSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 
 type Flags = {
@@ -229,10 +229,23 @@ function trusted(cwd: string): boolean {
     projects?: Record<string, { hasTrustDialogAccepted?: boolean }>;
   }>(join(home, ".claude.json"), {});
   const real = realpathSync(cwd);
+  // A folder inside a git repository takes its trust from the repository, not from a folder above
+  // it: as Claude Code did on run.githost.ai, refusing an agent's folder that had become a clone.
+  let repo: string | undefined;
+  for (let d = real; ; d = dirname(d)) {
+    if (existsSync(join(d, ".git"))) {
+      repo = d;
+      break;
+    }
+    if (dirname(d) === d) break;
+  }
+  const within = (k: string, of: string): boolean =>
+    of === k || of.startsWith(k.endsWith("/") ? k : `${k}/`);
   return Object.entries(j.projects ?? {}).some(
     ([k, v]) =>
       v.hasTrustDialogAccepted === true &&
-      (real === k || real.startsWith(k.endsWith("/") ? k : `${k}/`)),
+      within(k, real) &&
+      (repo === undefined || within(repo, k)),
   );
 }
 
@@ -622,6 +635,12 @@ function resume(a: Parsed, target: string): number {
     process.stderr.write(`No conversation found with session ID: ${target}\n`);
     return 1;
   }
+  if (!trusted(process.cwd())) {
+    process.stderr.write(
+      `Workspace not trusted. Run \`claude\` in ${process.cwd()} once and accept the trust prompt, then retry.\n`,
+    );
+    return 1;
+  }
   if (alive(r0.pid)) {
     if (a.configFlags) {
       process.stderr.write(
@@ -661,7 +680,8 @@ function resume(a: Parsed, target: string): number {
     const r = rows.find((x) => x.id === row.id);
     if (r !== undefined) r.pid = pid;
   });
-  if (copy)
+  // Claude Code 2.1.348 says nothing of a copy it makes for flags given again.
+  if (copy && knobs.copyQuietly !== true)
     process.stdout.write(
       `note: continuing as a copy, session ${row.sessionId}\n`,
     );

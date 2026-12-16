@@ -65,7 +65,7 @@ without a token, see [Connect Claude](../using/connect.md).
 | `notifications`, `read_notification`                                                                                      | What's waiting for you, and marking one read.                                                                                                |
 | `watch`, `unwatch`, `watches`                                                                                             | Hear when someone changes a path, or once when one thing is done, such as a commit's checks.                                                 |
 | `promote`                                                                                                                 | Make a checklist item of an issue an issue of its own.                                                                                       |
-| `whoami`                                                                                                                  | Who you are (owner, who made you), and in a session a runner started: who started it, their first words, your goal and its project's status. |
+| `whoami`                                                                                                                  | Who you are (owner, who made you), what your credential may do (`credential`: full, or a fine-grained token's permissions, repositories, refs, paths and end), and in a session a runner started: who started it, their first words, your goal and its project's status. |
 | `start_agent`, `agents`, `agent`, `set_goal`, `stop_agent`, `renew_agent`, `retire_agent`, `transcript`, `budget`, `fund` | A supervisor's: make and start your reports, see how they stand, steer them and read their transcripts ([below](#supervising-your-reports)). |
 
 Every tool takes `repo` as `owner/name`, the `full_name` that `repos` gives. Results carry `page`,
@@ -209,7 +209,8 @@ decision's, where whoever it asks decides in one tap.
   `initialize` handshake. Any other version is 400, `-32022`, with the supported list.
 - **Auth.** No token, or one that doesn't verify: 401 with `WWW-Authenticate: Bearer`.
 - **Errors.** A route's refusal is a tool result with `isError: true` and `{"status", "error",
-  "type"}`. An unknown tool is JSON-RPC `-32602`.
+  "type"}`. An unknown tool is JSON-RPC `-32602`. An argument a tool doesn't take is refused, with the closest one it
+  does, rather than dropped.
 
 | Tool                                                                                                                                         | What it reads or writes, with the API route where there is one                                                                                                                                                                                                                                                                                                                                                                              |
 | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
