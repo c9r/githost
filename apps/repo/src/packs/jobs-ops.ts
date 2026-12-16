@@ -34,6 +34,7 @@ import * as RepoSql from "../repo/repo-sql.ts";
 import * as PacksSql from "./packs-sql.ts";
 import * as OrphansOps from "./orphans-ops.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
+import * as CoverOps from "./cover-ops.ts";
 import * as SearchOps from "../search/search-ops.ts";
 import * as MirrorOps from "../mirror/mirror-ops.ts";
 import {
@@ -199,7 +200,8 @@ function recordReport(
   const { sql } = context;
   return context.storage.transactionSync(() => {
     const job = PacksSql.selectJob(sql, jobId);
-    if (job === undefined) return undefined;
+    // A clone's cover runs beside the pack jobs, with a table of its own.
+    if (job === undefined) return CoverOps.recordReport(sql, jobId, report);
     if (job.kind !== report.kind)
       throw new HttpError({
         status: 422,
