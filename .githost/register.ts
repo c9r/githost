@@ -2,6 +2,10 @@
 // register and no server or secret (docs/using/mods.md). Only main's copy counts, and anyone who may
 // push to main may change it. The program's workflows that belong to the record are in
 // githost/program's .githost/register.ts; this file keeps to what happens to githost's code.
+//
+// It runs in githost's mod sandbox, which hands it untyped `on`, `$` and `e` (mods.md has their
+// shapes), so the repository's type-aware lint has nothing to check it against.
+/* oxlint-disable */
 
 /** People told by name, each with their own branches and paths; everyone past them shares one notice. */
 const NAMED = 4;
