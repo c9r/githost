@@ -45,10 +45,10 @@ pub fn handle(cfg: &Cfg, repo: &str, action: &str, body: &[u8]) -> Out {
             "highlight" => highlight(cfg, &g, o)?,
             "diff" => diff(cfg, &g, o)?,
             "rawdiff" => super::rawdiff::rawdiff(&g, o)?,
-            "merge" => merge(cfg, repo, g, o, None)?,
+            "merge" => refused_for_tokens(merge(cfg, repo, g, o, None))?,
             "mergeability" => mergeability(g, o, None)?,
             "hunks" => hunks(&g, o)?,
-            "suggest" => suggest(cfg, repo, g, o)?,
+            "suggest" => refused_for_tokens(suggest(cfg, repo, g, o))?,
             "tags" => Out::Json(200, super::tags::tags(&g, o)?),
             "dirs" => super::mirror::dirs(&g, o)?,
             "tree-delta" => super::mirror::tree_delta(&g, o)?,
@@ -776,6 +776,18 @@ pub(crate) fn store_objects(cfg: &Cfg, repo: &str, o: &Value, objects: &[githost
     store(cfg, repo, o, |file| Ok(file.write_all(&pack)?))
 }
 
+/// A merge or a make refused because what it made holds githost's own tokens (store): a 422 that names what
+/// was found and where (leaked.rs Found, never a token's text), with nothing stored.
+pub(crate) fn refused_for_tokens(made: Res<Out>) -> Res<Out> {
+    match made {
+        Err(e) => match e.downcast::<super::leaked::TokensFound>() {
+            Ok(t) => Ok(Out::Json(422, json!({"error": t.to_string(), "tokens": t.found, "tokensMore": t.more}))),
+            Err(e) => Err(e),
+        },
+        ok => ok,
+    }
+}
+
 fn store(cfg: &Cfg, repo: &str, o: &Value, write: impl FnOnce(&mut dyn std::io::Write) -> Res<()>) -> Res<Value> {
     let key = o.get("key").and_then(Value::as_str).ok_or("key required")?;
     if !super::valid_key(key, repo) {
@@ -784,6 +796,7 @@ fn store(cfg: &Cfg, repo: &str, o: &Value, write: impl FnOnce(&mut dyn std::io::
     let tmp = cfg.data.join("tmp");
     std::fs::create_dir_all(&tmp)?;
     let path = tmp.join(format!("new-{}.pack", key.replace('/', "_")));
+    // Removed on every way out, a refusal's included: what was refused may hold a token.
     let _cleanup = super::RemoveOnDrop(path.clone());
     {
         let mut file = std::io::BufWriter::new(std::fs::File::create(&path)?);
