@@ -118,8 +118,12 @@ function outgoing(
 ): void {
   const own = { ...source, repoId: context.entity.repoId };
   for (const n of ownRefsOf(text)) received(context, n, own, now, by);
-  if (context.entity.visibility !== "public") return;
-  const refs = crossRefsOf(text);
+  // Not public: only a name that may be this repository's own is looked up, and nothing is sent.
+  const self = context.entity.name.toLowerCase();
+  const refs = crossRefsOf(text).filter(
+    (r) =>
+      context.entity.visibility === "public" || r.name.toLowerCase() === self,
+  );
   if (refs.length === 0) return;
   const message: XrefOutMessage = {
     type: "issues/xref-out",
@@ -144,7 +148,6 @@ async function outStep(
   message: XrefOutMessage,
   now: number,
 ): Promise<void> {
-  if (context.entity.visibility !== "public") return;
   const ids = await context.ports.crossRefs.repoIds(
     message.refs.map((r) => ({ owner: r.owner, name: r.name })),
   );
@@ -161,6 +164,8 @@ async function outStep(
         });
         continue;
       }
+      // A repository that isn't public tells no other.
+      if (context.entity.visibility !== "public") continue;
       const send: XrefSendMessage = {
         type: "issues/xref-send",
         target,

@@ -205,6 +205,7 @@ function owner(): CanAnswer {
       chain: [],
     },
     pushes: true,
+    withheld: [],
     bypass: null,
     refs: [],
     paths: pathGate([], "admin", (ref) => ref === "refs/heads/main", false),

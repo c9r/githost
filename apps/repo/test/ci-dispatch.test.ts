@@ -1454,6 +1454,7 @@ const ownerAnswer: CanAnswer = {
     chain: [],
   },
   pushes: true,
+  withheld: [],
   bypass: null,
   refs: [],
   paths: pathGate([], "admin", () => false, false),

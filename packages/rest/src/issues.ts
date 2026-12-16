@@ -715,7 +715,8 @@ function eventIds(e: Issues.EventVal): number[] {
 }
 
 /**
- * What mentioned an issue, in its own repository, as GitHub's `source` names it: as it is now. One
+ * What mentioned an issue, in its own repository, as GitHub's `source` names it: as it is now. Its
+ * title and state are null where the caller's token doesn't read its kind (the Repo withholds them). One
  * in another repository isn't here: whether the caller reads that repository isn't known.
  */
 function sourceShape(s: Shaping, source: Issues.Source) {

@@ -231,7 +231,9 @@ edited) or in a comment on its conversation adds a `cross-referenced` event to i
 `n`, once per referring issue:
 `{"event": "cross-referenced", "actor", "source": {"type": "issue", "issue": {…}}}`. The source's
 `issue` is `{"number", "title", "state", "url", "html_url", "pull_request"?: {"url", "merged_at"}}`
-as it is now, so a reader can tell the referring pull request has since merged or closed. It notifies
+as it is now, so a reader can tell the referring pull request has since merged or closed. In a private
+repository, `title` and `state` are null and `pull_request` is left out for a token that can't read
+the source: `pull_requests` for a pull request, `issues` for an issue. A reference notifies
 nobody, as on GitHub: name someone to have them look. Code spans and fenced blocks don't count.
 References to another repository's issues are recorded there only when this repository is public, a
 moment after the write, and have no `actor`. The API leaves `source` out of those; the issue's page

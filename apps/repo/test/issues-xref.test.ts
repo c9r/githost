@@ -230,7 +230,7 @@ describe("cross-references: within the repository", () => {
   });
 
   it("records who mentioned an issue and where, once per source, from a private repository too", async () => {
-    const fake = fakePort({ "acme/self": 1001 });
+    const fake = fakePort({ "acme/self": 1001, "acme/api": 900 });
     const refs = await withCollab(async (plain) => {
       const access = withPorts(plain, fake.port, "private");
       const open = (title: string, body: string) =>
@@ -249,17 +249,28 @@ describe("cross-references: within the repository", () => {
         T0,
       );
       const full = open("In full", "");
-      // Its own name in full, once resolved: the same event, crediting who wrote it.
+      // Its own name in full, once resolved: the same event, crediting who wrote it, and nothing
+      // for a repository that isn't this one.
       await IssuesXref.outStep(
-        withPorts(plain, fake.port).context,
+        access.context,
         {
           type: "issues/xref-out",
           by: owner.actor,
-          refs: [{ owner: "acme", name: "self", number: target }],
+          act: ActsSql.put(access.context.sql, owner.act),
+          refs: [
+            { owner: "acme", name: "self", number: target },
+            { owner: "acme", name: "api", number: 7 },
+          ],
           source: { number: full, title: "In full", isPull: false },
         },
         T0,
       );
+      expect(payloads(access, "issues/xref-send")).toEqual([]);
+      const own = access.context.entity.name;
+      open("Own name", `See octo/${own}#1 and acme/api#7`);
+      expect(payloads(access, "issues/xref-out")).toMatchObject([
+        { refs: [{ owner: "octo", name: own, number: 1 }] },
+      ]);
       const { context } = access;
       return IssuesSql.selectEvents(
         context.sql,
