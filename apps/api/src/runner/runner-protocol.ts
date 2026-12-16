@@ -13,7 +13,8 @@
 //        → {bytes, final}; 409 {have} when offset isn't where it ends; 409 {final: true} once closed
 //   POST /api/runner/claude                  → may this container's agent call Claude, and with what key
 //   POST /api/runner/claude/used {agent, call, at, usage} → what one of its calls used: its spend
-//   POST /api/runner/ended {cut?}            → {}: this container is gone
+//   POST /api/runner/ended {cut?, ran_start?, ran_from?, ran_to?} → {}: this container is gone, and the rest of its run (ms)
+//   POST /api/runner/ran {ran_start, ran_from, ran_to} → {}: a running container's minutes so far
 //
 // A container githost runs an agent in has no credential. The engine Worker stands between it and here
 // (apps/engine/src/agent-egress.ts) and signs a claim for each call it passes on, naming the agent, with
@@ -222,6 +223,20 @@ function fieldsOf(v: unknown): Record<string, unknown> {
   return out;
 }
 
+/**
+ * The repository a kept entry's work went to, `owner/name`, from the URL the runner pushed to
+ * (`https://<host>/<owner>/<name>.git`): githostd sends it, and the session's record links the branch
+ * there. RunnerQueue checks the name's shape.
+ */
+function repositoryOf(url: string | undefined): string | undefined {
+  if (url === undefined || !URL.canParse(url)) return undefined;
+  const path = new URL(url).pathname
+    .replace(/^\/+/, "")
+    .replace(/\.git\/?$/, "")
+    .replace(/\/+$/, "");
+  return path.includes("/") ? path : undefined;
+}
+
 /** A job's answer, checked as main checked it: only what the protocol names crosses into storage. */
 function resultOf(b: Record<string, unknown>): RunnerQueue.JobResult {
   if (typeof b["ok"] !== "boolean")
@@ -231,6 +246,7 @@ function resultOf(b: Record<string, unknown>): RunnerQueue.JobResult {
         const o = fieldsOf(k);
         const repo = str(o["repo"], 300);
         if (repo === undefined) return [];
+        const repository = repositoryOf(str(o["url"], 500));
         const ref = str(o["ref"], 300);
         const sha = str(o["sha"], 64);
         const r = o["result"];
@@ -246,6 +262,7 @@ function resultOf(b: Record<string, unknown>): RunnerQueue.JobResult {
         return [
           {
             repo,
+            ...(repository !== undefined ? { repository } : {}),
             ...(ref !== undefined && sha !== undefined ? { ref, sha } : {}),
             ...(result !== undefined ? { result } : {}),
             ...(notes.length > 0 ? { notes } : {}),
@@ -519,10 +536,38 @@ async function report(call: ProtocolCall, who: Verified): Promise<Response> {
 /** POST /api/runner/ended: the engine's word that a container is gone, on its claim and nothing else. */
 async function ended(call: ProtocolCall, who: Verified): Promise<Response> {
   const b = await bodyOf(call.request);
+  const ran = ranOf(b);
   await RunnerQueueClient.ended(
     queueAccess(call, who),
     { runnerId: who.runnerId },
-    { cut: str(b["cut"], 500) },
+    { cut: str(b["cut"], 500), ...(ran === undefined ? {} : { ran }) },
+  );
+  return answer({});
+}
+
+/** When a container ran, for its minutes: passed on as said, and checked where they're charged. */
+function ranOf(
+  b: Record<string, unknown>,
+): { start: number; from: number; to: number } | undefined {
+  const from = b["ran_from"];
+  const to = b["ran_to"];
+  const start = b["ran_start"] ?? from;
+  return typeof start === "number" &&
+    typeof from === "number" &&
+    typeof to === "number"
+    ? { start, from, to }
+    : undefined;
+}
+
+/** POST /api/runner/ran: a running container's minutes so far, on the engine's claim alone. */
+async function ran(call: ProtocolCall, who: Verified): Promise<Response> {
+  const r = ranOf(await bodyOf(call.request));
+  if (r === undefined)
+    throw refuse(400, "ran_start, ran_from and ran_to: times in ms");
+  await RunnerQueueClient.ran(
+    queueAccess(call, who),
+    { runnerId: who.runnerId },
+    r,
   );
   return answer({});
 }
@@ -646,10 +691,12 @@ async function dispatch(
   )
     return await claudeUsed(call);
   const isEnded = parts.length === 1 && parts[0] === "ended" && m === "POST";
-  if (isEnded && containerOf(call, credentialOf(call)) === undefined)
+  const isRan = parts.length === 1 && parts[0] === "ran" && m === "POST";
+  if ((isEnded || isRan) && containerOf(call, credentialOf(call)) === undefined)
     throw refuse(404, "Not Found");
   const who = await verify(call);
   if (isEnded) return await ended(call, who);
+  if (isRan) return await ran(call, who);
   const [p0, p1, p2] = parts;
   if (parts.length === 0) {
     if (m === "GET") return await view(call, who);

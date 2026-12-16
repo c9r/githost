@@ -31,6 +31,8 @@ const lendsNothing = (error: unknown): error is HttpError =>
 async function readWorkflows<T>(
   context: Repo.Context,
   body: Dispatch.Body,
+  /** More of the read's parameters, beside the commit. */
+  more: Readonly<Record<string, unknown>> = {},
 ): Promise<EngineAnswer<T>> {
   let refused: HttpError | undefined;
   let grant: Awaited<ReturnType<typeof codeGrant>>;
@@ -42,6 +44,7 @@ async function readWorkflows<T>(
     grant = await codeGrant(context, null);
   }
   const answer = await context.ports.engine.code<T>(grant, "workflows", {
+    ...more,
     commit: body.sha,
   });
   if (refused !== undefined && !answer.ok && answer.status === 404)
@@ -66,12 +69,10 @@ async function holds(
   );
 }
 
-/** The dispatch a CI fetch acts for: its runner's own claims, or a job's token's run's attempt. */
+/** The dispatch a CI fetch acts for: a job's token's run's attempt's. */
 function dispatchOf(access: Repo.ContextAccess): Dispatch.Val | undefined {
   const { sql } = access.context;
   const c = decidingClaims(access.claims);
-  if (c?.kind === "dispatch")
-    return CiDispatchSql.select(sql, { dispatchId: c.dispatch });
   if (c?.kind === "job")
     return CiDispatchSql.selectRegistering(sql, c.run, c.attempt);
   return undefined;

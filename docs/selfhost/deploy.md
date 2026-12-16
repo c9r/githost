@@ -20,6 +20,8 @@ cost, and plans and billing.
 - **Node 24.15 or later.**
 - **pnpm 12.29.0**, through corepack, which reads the version from `package.json`. Node 24 has
   corepack; from Node 25 it doesn't, so install it first with `npm install --global corepack`.
+  Any pnpm 12.29.0 already on your `PATH` does as well, in place of corepack, which helps where
+  npm's global folder isn't yours to write (Homebrew's, say).
 - **Rust, stable, with the `wasm32-unknown-unknown` target.** Install it with
   [rustup](https://rustup.rs), then `rustup target add wasm32-unknown-unknown`. `cargo` has to be on
   your `PATH` before `pnpm install`, which runs `cargo fetch`. The deploy builds two WebAssembly
@@ -30,7 +32,10 @@ cost, and plans and billing.
   deploy builds three images (the git engine, the workflow runner, and agents' containers) and pushes
   them to your account's Cloudflare registry. It builds an image only when the registry doesn't
   have it yet for the source it's made from, so the first deploy builds all three and later ones
-  only what changed. Their base images come from Docker Hub; no other registry or token is needed.
+  only what changed. The images are the account's, not the instance's: every instance in the
+  account shares one repository for each, `githost-<key>`, tagged by a hash of its sources, so a
+  second instance at the same commit builds nothing. Their base images come from Docker Hub; no other
+  registry or token is needed.
 - **A Cloudflare account on the Workers Paid plan** (Containers need it), with R2 enabled (the R2
   page in the dashboard, once).
 - **A domain that's a zone on that account**, active on Cloudflare's nameservers. The instance
@@ -87,6 +92,10 @@ cost, and plans and billing.
    The folder is `$XDG_CONFIG_HOME/githost/secrets` when `XDG_CONFIG_HOME` is set, or the one
    `--secrets-dir` names. It can't be inside the checkout.
 
+   An OpenID Connect provider also needs its issuer, which isn't a secret: set `signin.oidc.issuer`
+   (and `signin.oidc.name` for the button) in `githost.config.jsonc`, as
+   [Sign-in](signin.md) says.
+
 5. **Check everything with a plan.** Choose the hostname and a prefix for the instance's resource
    and Worker names (lowercase letters, digits and dashes, starting with a letter):
 
@@ -97,8 +106,10 @@ cost, and plans and billing.
    It reads the account (the zone holding the host, then each database, bucket, namespace, queue and
    image), says what a deploy would create, writes the instance file it would deploy with
    (`.cloudflare/selfhost-system-plan/<host>/instance.json`, with placeholder ids for what doesn't
-   exist yet), builds the WebAssembly modules and then every Worker for production, and ends with
-   "Plan complete". If an image isn't in the registry yet and this machine couldn't build it (Docker
+   exist yet), and builds the WebAssembly modules and then every Worker for production. On an
+   instance that's already deployed, it then checks that Cloudflare will accept each Worker's upload
+   over what's live ([upgrading.md](upgrading.md#durable-object-classes)). It ends with "Plan
+   complete". If an image isn't in the registry yet and this machine couldn't build it (Docker
    not running, no buildx, or uncommitted changes to what it's made from), the plan fails after the
    builds and says why. The first run takes some minutes, most of it the WebAssembly build.
 
@@ -112,8 +123,14 @@ cost, and plans and billing.
    images, which can take a long time, longest under emulation. Then it keeps the instance's keys
    and its own values in the secrets folder (`githost-system.prod.env`; keep a copy: a new key
    can't open what the old one sealed), applies the D1 migrations, deploys the Workers leaves first,
-   and checks that every Worker serves this commit. A new hostname's certificate can take some
-   minutes to be issued.
+   and checks that every Worker serves this commit. The migrations print `Using fallback value in
+   non-interactive context: yes` for each database; that's `cf` answering its own question, and
+   harmless. If a run is cut off partway, run it again: it finds what the first made and carries on.
+
+   A new hostname's certificate can take some minutes to be issued. Until it is, that hostname
+   fails the TLS handshake (`sslv3 alert handshake failure`, or the browser's equivalent) rather
+   than answering with an error page; `<host>` itself may answer while `api.`, `www.` and `mcp.`
+   still fail. Wait and try again.
 
 7. **Claim the administrator account.** The deploy ends with a one-time link,
    `https://<host>/join/claim?code=…`. Open it and sign in with the provider from step 4: that
@@ -124,33 +141,57 @@ cost, and plans and billing.
    with an address at your domains, or anyone. Add or change providers as [Sign-in](signin.md) says,
    and rerun step 6 to apply them.
 
+To see it work, make a repository (**New repository**, [Repositories](../using/repositories.md)),
+make a token at **Settings → Tokens** ([Access](../using/access.md); a token is git's password), and
+push to it and clone it back.
+
 Rerunning step 6 deploys the checkout as it is, with the keys it kept. It assumes nothing about what
 the instance ran before: [Upgrading](upgrading.md) says what that means for storage.
 
 ### What isn't there yet
 
-- **No one outside githost has deployed an instance this way yet.** The plan has been run against
-  githost's own account, whose registry already has the images. A first deploy into an account that
-  has none of them, building them with Docker, hasn't been walked from a fresh machine.
-- **Stripe's secrets.** `pnpm selfhost` gives `auth` only the secrets it makes and the sign-in
-  providers'. It has no way to set `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`
-  ([Billing with Stripe](#billing-with-stripe-optional)).
-- **Removing an instance.** A new prefix is a new instance. What an older prefix holds stays in the
-  account until you delete it.
+- **Removing an instance** has no command. A new prefix is a new instance, and what an older prefix
+  holds stays in the account until you delete it ([below](#removing-an-instance)).
+
+## Removing an instance
+
+githost has no command that removes an instance yet; you delete what it made, in the dashboard or
+with `cf`. Everything an instance made is named with its prefix, so take care to delete only names
+that start with `<prefix>-`, never another instance's in the same account:
+
+- **The Workers**, `<prefix>-web`, `-api` and the rest. Deleting a Worker deletes its custom
+  domains and their DNS records, so `<host>`, `www.`, `api.` and `mcp.<host>` go with them.
+- **The container applications** of its Workers (the git engine, the workflow runner and agents').
+- **The queues**, `<prefix>-events` and the rest, with `<prefix>-dead`.
+- **The D1 databases**, `<prefix>-directory`, `<prefix>-facts` and `<prefix>-signin`.
+- **The KV namespaces.**
+- **The R2 buckets**, `<prefix>-packs`, `<prefix>-transcripts` and `<prefix>-folders`. A bucket
+  must be empty before it can be deleted, so empty each first.
+- **The R2 API token**, `<prefix>-packs-s3`, under the account's API tokens.
+
+Then delete the instance's secrets folder files (`githost-system.<env>.env` holds its keys) once you
+no longer need what they open.
+
+The container images stay: they're the account's, shared by every instance in it
+([What you need](#what-you-need)). When no instance uses a tag any more, delete it by its exact tag:
+
+```sh
+pnpm exec cf containers images delete githost-<key>:<tag> --force
+```
 
 ## `pnpm selfhost`'s flags
 
-| Flag | What |
-| --- | --- |
-| `--host <hostname>` | Required. The instance's hostname, in a zone on the account. |
-| `--prefix <name>` | Required. Names its Workers (`<prefix>-web`, …) and resources (`<prefix>-packs`, …). |
-| `--env prod` | `prod` (the default) or `staging`: which files in the secrets folder it reads and keeps, `githost-auth.<env>.env` and `githost-system.<env>.env`. |
-| `--plan` | Read, build and say; create and upload nothing. |
-| `--secrets-dir <dir>` | The secrets folder, outside the checkout. Default `~/.config/githost/secrets`. |
-| `--config <file>` | The settings file. Default `githost.config.jsonc` at the checkout's root (gitignored; optional). |
-| `--namespace <n>` | The first of five rate limiters' namespace ids, `n` to `n+4`. Default 3001. Two instances in one account need different ones. |
-| `--rotate-key <ring>` | Takes the next step of a signing key's rotation ([below](#rotating-a-signing-key)). |
-| `--acceptance` | Also makes `ACCEPTANCE_TOKEN`, which githost's own acceptance tests use. |
+| Flag                  | What                                                                                                                                                                                                         |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--host <hostname>`   | Required. The instance's hostname, in a zone on the account.                                                                                                                                                 |
+| `--prefix <name>`     | Required. Names its Workers (`<prefix>-web`, …) and resources (`<prefix>-packs`, …).                                                                                                                         |
+| `--env prod`          | `prod` (the default) or `staging`: which files in the secrets folder it reads and keeps, `githost-auth.<env>.env` (sign-in providers, and Stripe's secrets if billing is on) and `githost-system.<env>.env`. |
+| `--plan`              | Read, build and say; create and upload nothing.                                                                                                                                                              |
+| `--secrets-dir <dir>` | The secrets folder, outside the checkout. Default `~/.config/githost/secrets`.                                                                                                                               |
+| `--config <file>`     | The settings file. Default `githost.config.jsonc` at the checkout's root (gitignored; optional).                                                                                                             |
+| `--namespace <n>`     | The first of five rate limiters' namespace ids, `n` to `n+4`. Default 3001. Two instances in one account need different ones.                                                                                |
+| `--rotate-key <ring>` | Takes the next step of a signing key's rotation ([below](#rotating-a-signing-key)).                                                                                                                          |
+| `--acceptance`        | Also makes `ACCEPTANCE_TOKEN`, which githost's own acceptance tests use.                                                                                                                                     |
 
 `githost.config.jsonc` holds the settings that aren't secrets: `signin` ([Sign-in](signin.md)),
 `vars` (Worker settings by name, such as `PLANS`; each goes to the Workers that declare it), and
@@ -159,19 +200,20 @@ the instance ran before: [Upgrading](upgrading.md) says what that means for stor
 ## What runs
 
 Eight Workers, `<prefix>-web`, `-api`, `-mcp`, `-git`, `-auth`, `-repo`, `-hooks` and `-engine`.
-`web` answers at `<host>` and `www.<host>`, `api` at `api.<host>`, and `mcp` at `mcp.<host>`.
+`web` answers at `<host>` and `www.<host>`, `api` at `api.<host>`, and `mcp` at `<host>/mcp`.
+`mcp.<host>` sends whoever comes there on to `<host>/mcp`.
 [ARCHITECTURE.md](../../ARCHITECTURE.md#the-eight-workers) says what each does and who may call whom.
 Beside them:
 
-| What | Where it's kept |
-| --- | --- |
-| Accounts, repositories, organizations, inboxes, sessions | Durable Objects with SQLite, one for each account, repository, and so on |
-| The directory of names, public facts, and sign-in | Three D1 databases: `<prefix>-directory`, `<prefix>-facts`, `<prefix>-signin` |
-| Git packs, archives, release assets, workflow logs and artifacts | The R2 bucket `<prefix>-packs` |
-| Session transcripts | The R2 bucket `<prefix>-transcripts` |
-| Rendered pages and code reads that never change | KV |
-| Work between Workers | Queues, with one dead-letter queue, `<prefix>-dead` |
-| The git engine, and what runs workflows | Containers |
+| What                                                             | Where it's kept                                                               |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Accounts, repositories, organizations, inboxes, sessions         | Durable Objects with SQLite, one for each account, repository, and so on      |
+| The directory of names, public facts, and sign-in                | Three D1 databases: `<prefix>-directory`, `<prefix>-facts`, `<prefix>-signin` |
+| Git packs, archives, release assets, workflow logs and artifacts | The R2 bucket `<prefix>-packs`                                                |
+| Session transcripts                                              | The R2 bucket `<prefix>-transcripts`                                          |
+| Rendered pages and code reads that never change                  | KV                                                                            |
+| Work between Workers                                             | Queues, with one dead-letter queue, `<prefix>-dead`                           |
+| The git engine, and what runs workflows                          | Containers                                                                    |
 
 ## Containers
 
@@ -179,13 +221,13 @@ Beside them:
 needs it and sleeps after two idle minutes (`ENGINE_IDLE_MS`). Streamed clones don't need it. Its
 disk is a cache: it refills from R2. Its size follows the repository's:
 
-| Instance | The repository has at most |
-| --- | --- |
-| `basic` | 2 million objects and 1.6 GB of packs |
-| `standard-1` | 12 million and 3.5 GB |
+| Instance     | The repository has at most                                                         |
+| ------------ | ---------------------------------------------------------------------------------- |
+| `basic`      | 2 million objects and 1.6 GB of packs                                              |
+| `standard-1` | 12 million and 3.5 GB                                                              |
 | `standard-2` | 18 million and 6.5 GB; also an empty repository, or one whose size isn't known yet |
-| `standard-3` | 24 million and 10 GB |
-| `standard-4` | anything larger, though past about 15 GB of packs its disk can run out |
+| `standard-3` | 24 million and 10 GB                                                               |
+| `standard-4` | anything larger, though past about 15 GB of packs its disk can run out             |
 
 A push that outgrows its engine is refused with "push again", and the retry starts the larger size.
 `ENGINE_CLASS_OBJECTS` and `ENGINE_CLASS_BYTES` change the limits.
@@ -254,7 +296,7 @@ rate-limiting rule for `/api/v3/*` and `/api/graphql` requests without an `Autho
 
 ## Push hooks run in the Worker Loader
 
-A repository's [push hooks](../using/hooks.md) run in a Dynamic Worker, with no network, no keys and
+A repository's [push hooks](../using/mods.md) run in a Dynamic Worker, with no network, no keys and
 50 ms of CPU for each call. Dynamic Workers need the Workers Paid plan and bill only when used
 ([pricing](https://developers.cloudflare.com/dynamic-workers/pricing/)): requests and CPU at Workers
 rates, and $0.002 for each distinct Dynamic Worker a day, past 1,000 a month. One is a repository's
@@ -328,6 +370,11 @@ organization's, has one plan: the `default` until it's changed.
 A site administrator sets an account's plan with
 `PUT /api/v3/admin/accounts/<login>/plan {"plan": "paid"}`.
 
+**How much runs at once** is separate from plans: 20 workflow jobs and 20 agents' sessions for each
+account. A site administrator changes either with
+`PUT /api/v3/admin/accounts/<login>/places {"jobs": 100, "sessions": 100}`
+([Billing in the API](../api/billing.md)).
+
 ## Billing with Stripe (optional)
 
 Three things together turn billing on, all in the `auth` Worker, with your own Stripe account:
@@ -340,8 +387,21 @@ Three things together turn billing on, all in the `auth` Worker, with your own S
 Without all three, the pages show no billing and Stripe's webhook answers 404. Plans and their limits
 work without Stripe.
 
-`pnpm selfhost` doesn't set the two secrets yet: it gives `auth` only the secrets it makes and the
-sign-in providers'. Setting them another way hasn't been tried on an instance it deploys.
+`pnpm selfhost` sets the two secrets from the same file as the sign-in providers',
+`githost-auth.<env>.env` in the secrets folder, since `auth` is the Worker that reads both:
+
+```sh
+cat >> ~/.config/githost/secrets/githost-auth.prod.env <<'END'
+STRIPE_SECRET_KEY=rk_live_…
+STRIPE_WEBHOOK_SECRET=whsec_…
+END
+```
+
+Then rerun the deploy. It says `billing: Stripe's secrets` in its Secrets step, or `billing: off`
+when the file has neither, and never prints a value. One without the other stops the run before
+anything is created. Removing them from the file later doesn't remove them from `auth`: a deploy only
+sets secrets. Delete them in Cloudflare's dashboard (or with `cf`) to turn billing off again. This
+hasn't been walked against a live Stripe account on an instance `pnpm selfhost` deployed.
 
 ### What it does
 

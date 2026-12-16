@@ -18,6 +18,7 @@ import * as Audit from "@githost/lib/audit";
 import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
+import * as CiRunsSql from "../ci/ci-runs-sql.ts";
 import * as CiSecretsOps from "../ci/ci-secrets-ops.ts";
 import { json, openedOf } from "../issues/issues-http.ts";
 import { can } from "../repo/can.ts";
@@ -64,6 +65,36 @@ async function plainValue(
   );
 }
 
+/** The record with each job's run beside it: read here, from the repository's own CI, at no call. */
+function withRuns(
+  context: Repo.Context,
+  answer: Keys.UsedAnswer,
+): Keys.RunsUsedAnswer {
+  const { sql, entity } = context;
+  const runs = new Map<number, Keys.UsedRun | null>();
+  const runOf = (jobId: number): Keys.UsedRun | null => {
+    if (!runs.has(jobId)) {
+      const check = CiRunsSql.selectJob(sql, entity.repoId, jobId);
+      const run =
+        check?.runId == null
+          ? undefined
+          : CiRunsSql.selectRun(sql, entity.repoId, check.runId);
+      runs.set(
+        jobId,
+        run === undefined ? null : { id: run.runId, number: run.runNumber },
+      );
+    }
+    return runs.get(jobId) ?? null;
+  };
+  return {
+    uses: answer.uses.map((u) => ({
+      ...u,
+      run: u.by.kind === "job" ? runOf(u.by.id) : null,
+    })),
+    after: answer.after,
+  };
+}
+
 async function routeKeys(
   access: Repo.ContextAccess,
   routing: Routing<Env>,
@@ -75,6 +106,8 @@ async function routeKeys(
     url.pathname,
   );
   requireAccepted(route, openedOf(access));
+  if (route.method === "POST" && route.path === "/keys/asks")
+    return await askFor(access, request);
   const { subject } = await can(access, "secrets:write");
   if (subject.accountId === null)
     throw new HttpError({
@@ -110,9 +143,31 @@ async function routeKeys(
     }
     case "GET /keys/:number(\\d+)":
       return json(await KeysClient.view(keys, home, ref));
+    case "GET /keys/asks":
+      return json(await KeysClient.asks(keys, home));
+    case "PUT /keys/asks/:id(\\d+)": {
+      requireChosen(access);
+      const body = await readObject(request);
+      const answered = KeysParse.readAnswer({
+        ...body,
+        value: (await plainValue(access.context, body)) ?? null,
+      });
+      return json(
+        await KeysClient.answer(keys, home, Number(params["id"]), {
+          ...answered,
+          ...by,
+        }),
+      );
+    }
+    case "DELETE /keys/asks/:id(\\d+)":
+      await KeysClient.decline(keys, home, Number(params["id"]));
+      return new Response(null, { status: 204 });
     case "GET /keys/:number(\\d+)/uses":
       return json(
-        await KeysClient.used(keys, home, ref, url.searchParams.get("after")),
+        withRuns(
+          access.context,
+          await KeysClient.used(keys, home, ref, url.searchParams.get("after")),
+        ),
       );
     case "PUT /keys/:number(\\d+)": {
       requireChosen(access);
@@ -126,6 +181,16 @@ async function routeKeys(
     }
     case "DELETE /keys/:number(\\d+)":
       await KeysClient.remove(keys, home, ref, by);
+      return new Response(null, { status: 204 });
+    case "PUT /keys/:number(\\d+)/workflows": {
+      requireChosen(access);
+      const body = KeysParse.readWorkflows(await readObject(request));
+      return json(
+        await KeysClient.giveWorkflows(keys, home, ref, { ...body, ...by }),
+      );
+    }
+    case "DELETE /keys/:number(\\d+)/workflows":
+      await KeysClient.takeWorkflows(keys, home, ref, by);
       return new Response(null, { status: 204 });
     case "PUT /keys/:number(\\d+)/users/:agentId(\\d+)": {
       requireChosen(access);
@@ -150,6 +215,51 @@ async function routeKeys(
   }
 }
 
+/**
+ * POST /keys/asks: an agent with a role here asks for a key it lacks. Only an agent: a person saves one. It needs
+ * no secrets:write, since asking gives it nothing; a person's answer does.
+ */
+async function askFor(
+  access: Repo.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const { subject, inside } = await can(access, "contents:read");
+  if (
+    !inside ||
+    subject.kind !== "agent" ||
+    subject.accountId === null ||
+    subject.ownerId === null
+  )
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message:
+        "An agent with a role in this repository asks for a key; a person saves one",
+    });
+  const { env, entity } = access.context;
+  const body = KeysParse.readAsk(await readObject(request));
+  const keys: KeysClient.Access = {
+    KeysDomain: env.KeysDomain,
+    token: await mintRepoSeal(env.SERVICE_KEYS, {
+      sub: { kind: "service", purpose: "keys", for: subject.accountId },
+      rid: crypto.randomUUID(),
+    }),
+  };
+  return json(
+    await KeysClient.ask(
+      keys,
+      { repoId: entity.repoId },
+      {
+        ...body,
+        ownerId: subject.ownerId,
+        tenantId: entity.tenantId,
+        generation: entity.generation,
+      },
+    ),
+    201,
+  );
+}
+
 const notFound = (): HttpError =>
   new HttpError({ status: 404, type: "not-found", message: "Not Found" });
 
@@ -170,22 +280,33 @@ async function byName(
   );
   const ref = listed === undefined ? undefined : { number: listed.number };
   const users = route.path.endsWith("/users/:agentId(\\d+)");
+  const workflows = route.path.endsWith("/workflows");
   switch (route.method) {
     case "GET":
       if (ref === undefined) throw notFound();
       if (route.path.endsWith("/uses"))
         return json(
-          await KeysClient.used(
-            keys,
-            home,
-            ref,
-            new URL(request.url).searchParams.get("after"),
+          withRuns(
+            context,
+            await KeysClient.used(
+              keys,
+              home,
+              ref,
+              new URL(request.url).searchParams.get("after"),
+            ),
           ),
         );
       return json(await KeysClient.view(keys, home, ref));
     case "PUT": {
       requireChosen(access);
       const body = await readObject(request);
+      if (workflows) {
+        if (ref === undefined) throw notFound();
+        const given = KeysParse.readWorkflows(body);
+        return json(
+          await KeysClient.giveWorkflows(keys, home, ref, { ...given, ...by }),
+        );
+      }
       if (users) {
         if (ref === undefined) throw notFound();
         const given = KeysParse.readGive(body);
@@ -216,7 +337,8 @@ async function byName(
     }
     case "DELETE":
       if (ref === undefined) throw notFound();
-      if (users) await KeysClient.takeAway(keys, home, ref, agentId, by);
+      if (workflows) await KeysClient.takeWorkflows(keys, home, ref, by);
+      else if (users) await KeysClient.takeAway(keys, home, ref, agentId, by);
       else await KeysClient.remove(keys, home, ref, by);
       return new Response(null, { status: 204 });
     default:

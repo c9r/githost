@@ -130,12 +130,37 @@ address. These routes do by name what the repository's Keys page does, so a prog
 - `PUT …/keys/:name/agents/:login`, `{until?}`: lets an agent use the key, until a time (in ms) or until
   you take it away.
 - `DELETE …/keys/:name/agents/:login`: takes that use away. The agent's next request with the key fails.
+- `PUT …/keys/:name/workflows`, `{until?}`: lets the repository's workflows use the key. A job of any run
+  githost trusts with the repository's secrets gets a stand-in for it: a run on a commit pushed here by someone
+  who may write, on any branch, but never a pull request from a fork, nor a run that waited for approval. A
+  key nobody gave to workflows reaches no job, whatever its workflow names; one given only to an agent stays
+  that agent's. A saved key can be given to workflows in the same write with `workflows: true`. Answering an
+  agent's ask never gives it. The key shows it as `workflows: {givenBy, givenAt, until, lastUsedAt}`, or null.
+- `DELETE …/keys/:name/workflows`: takes it away from workflows. A running job's next request with it fails,
+  and no job starts with it.
 - `GET …/keys/:name/uses?after=`: who used the key and when, latest first, 100 rows a page. Each row covers
-  one hour for one agent or CI job (`by`), one host and one call: the place's name for the call, or only the
+  one hour for one agent or CI job (`by`, with a job's `run: {id, number}`), one host and one call: the place's name for the call, or only the
   method. The path is never kept, since a path can carry a credential of its own. It counts what was `sent`
   and what was `refused`, with the last refusal's reason. Refused tries are in it too, including those by an
   agent nobody gave the key to. Rows are kept 90 days, and they go when the
   key is removed. The key itself, and each agent on it, also say when they were last used (`lastUsedAt`).
+
+An agent that needs a key it hasn't been given asks for it:
+
+- `POST …/keys/asks`, `{name, where, why}`: any agent with a role in the repository can ask. An agent has one
+  open ask per name, and asking again replaces it. An agent may have 3 asks waiting in a repository, and a
+  repository at most 20.
+- `GET …/keys/asks`: the asks waiting, for anyone with `secrets: write`.
+- `PUT …/keys/asks/:id`, `{value?, where?, until?}`: gives the agent what it asked for. With `value` (or
+  `encrypted_value` and `key_id`), the key is saved at `where` and the agent is given it in the same write.
+  `where` is required with a value. The ask's own place is only the agent's suggestion, and the person giving
+  their key says where it goes. If a key with that name is already saved, leave `value` out, and it's given as it
+  is. Either way the ask goes. If the value looks like a key for a service githost knows, going by how it
+  begins, and none of `where`'s hosts are that service's, the answer is 422 `looks-elsewhere`, saying whose it
+  looks like and where it would go. Send it again with `sure: true` if that's what you mean.
+- `DELETE …/keys/asks/:id`: declines the ask.
+
+When the repository changes hands, its asks end along with every use.
 
 Every route needs `secrets: write` on the repository. Saving, changing and giving a key also need a person
 who chose to do it: signed in to githost, or using a token they made while signed in, whether that token
@@ -153,7 +178,7 @@ remove it for good sooner (`DELETE …/archived-refs?archive=`): [Kept tips](arc
 
 ### Branch protection (GitHub's shapes; under `/api/repos/:repo` and `/api/v3/repos/:owner/:name`)
 
-- `GET|PUT|DELETE …/branches/{branch}/protection` (maintainers and admins). `{branch}` may be
+- `GET|PUT|DELETE …/branches/{branch}/protection` (admins, or a token with `administration: write`, as on GitHub; maintain can't). `{branch}` may be
   a branch or a pattern (`release/*`, URL-encoded or not). GET returns the rule written for
   that exact pattern, else the one that applies to the branch, else `404 Branch not protected`.
   PUT takes GitHub's body: `required_pull_request_reviews` (`required_approving_review_count`
@@ -180,9 +205,17 @@ remove it for good sooner (`DELETE …/archived-refs?archive=`): [Kept tips](arc
   `refs/heads/<pattern>`, with the rule objects above (the list leaves out `conditions` and
   `rules`, as GitHub's does). Its id is stable for the pattern. `bypass_actors` (for those who
   may change the rule) lists the bypass teams and, where admins aren't enforced, the admin role;
-  bypass users aren't ruleset actors on GitHub, so they stay in the `pull_request` rule. Rulesets
-  are read-only here: a rule is written through `PUT …/branches/{branch}/protection`, which takes
-  the same settings, `merge_queue` included.
+  bypass users aren't ruleset actors on GitHub, so they stay in the `pull_request` rule.
+- `POST …/rulesets`, `PUT …/rulesets/{id}` and `DELETE …/rulesets/{id}` (admins, as on GitHub)
+  write the same rule the branch rule page and classic protection do: one mechanism, two views.
+  Rules: `merge_queue`, `pull_request`, `required_status_checks`, `non_fast_forward`, `deletion`,
+  `update` and `required_linear_history`, on one `ref_name` include (`~DEFAULT_BRANCH`, `~ALL`, a
+  name or a pattern). A ruleset on a pattern that's already protected adds its rules to that
+  pattern's rule, so a workflow that requires a queue on the default branch keeps its checks. PUT
+  changes what it names, `rules` replaced whole, and a new include moves the rule. What the rule
+  can't hold is `422`, never dropped: more than one include, exclusions, `evaluate` or `disabled`,
+  a `push` target, or a bypass actor other than a repository role or the organization's admins.
+  The ruleset's `name` reads back as its pattern. Each write is in the repository's audit log.
 - **A required check's source** is GitHub's `app_id` on `checks` (`integration_id` in the
   `required_status_checks` rule of `GET …/rules/branches/{branch}`). `15368`, GitHub Actions'
   id, means githost's runner: only the check run githost's runner made for a workflow job of

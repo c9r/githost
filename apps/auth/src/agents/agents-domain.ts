@@ -78,12 +78,16 @@ async function postAcceptanceAgents(
   );
 }
 
-/** GET /agents: a page of the owner's agents. */
+/** GET /agents: a page of the owner's agents, or with ?tree, of a tree of them. */
 async function getAgents(
   access: Account.ContextAccess,
   url: URL,
 ): Promise<Response> {
-  return AccountOps.json(await AgentsOps.listAgents(access, url.searchParams));
+  return AccountOps.json(
+    url.searchParams.has("tree")
+      ? await AgentsOps.listTree(access, url.searchParams)
+      : await AgentsOps.listAgents(access, url.searchParams),
+  );
 }
 
 /** GET /agents/:name: the live agent with that name. */

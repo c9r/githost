@@ -280,7 +280,7 @@ async function commitFiles(
         status: 403,
         type: "forbidden",
         message: paths.reason,
-        code: "path_limit",
+        code: paths.code ?? "path_limit",
       });
   }
   // A CI job's token commits as github-actions[bot], the author that is no account (acting.ts).

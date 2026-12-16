@@ -17,13 +17,13 @@ A connection is for you, as a user.
 
 ## Add githost to the app
 
-Give the app githost's MCP address. githost's MCP server has a host of its own: `https://mcp.githost.ai/mcp` on githost.ai, and
-`https://mcp.<its host>/mcp` on a githost you install. One running on your own computer serves it at
-`/mcp` on its own address, such as `http://127.0.0.1:8787/mcp`.
+Give the app githost's MCP address. It's `/mcp` on githost's own address: `https://githost.ai/mcp` on githost.ai,
+`https://<its host>/mcp` on a githost you install, and `http://127.0.0.1:8787/mcp` on one running on
+your own computer. **Settings › Connections** shows it, with a button to copy it.
 
 
 - **In Claude**, add a custom connector with that address.
-- **In Claude Code**, `claude mcp add --transport http githost https://mcp.githost.ai/mcp`.
+- **In Claude Code**, `claude mcp add --transport http githost https://githost.ai/mcp`.
 - **In any other MCP client**, add a remote (HTTP) server with that address.
 
 The app finds out by itself that githost wants you to sign in, and sends you to githost to approve

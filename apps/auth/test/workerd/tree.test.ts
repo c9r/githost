@@ -255,6 +255,7 @@ describe("revoking and restoring an agent", () => {
       refs: null,
       paths: null,
       expiresAt: null,
+      makesRepos: false,
     });
     expect(
       (await call(agentStub(id), "person", "POST", "/restore")).status,

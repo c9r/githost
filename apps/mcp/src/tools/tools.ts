@@ -36,6 +36,7 @@ import {
   agents,
   budget,
   fund,
+  setBudget,
   renewAgent,
   retireAgent,
   setGoal,
@@ -43,7 +44,7 @@ import {
   stopAgent,
   transcript,
 } from "./supervisor-tools.ts";
-import { removeStatus, status, statuses } from "./status-tools.ts";
+import { removeStatus, status, statusSince, statuses } from "./status-tools.ts";
 import type { Tool } from "./tool.ts";
 import {
   compare,
@@ -122,6 +123,7 @@ const AGENT_TOOLS: readonly Tool[] = [
   session,
   whoami,
   reportUsage,
+  statusSince,
 ];
 
 /** A supervisor's tools, in the gateway's SUPERVISOR_TOOLS order (supervise.ts). */
@@ -137,6 +139,7 @@ const SUPERVISOR_TOOLS: readonly Tool[] = [
   transcript,
   budget,
   fund,
+  setBudget,
 ];
 
 /** What a person's own connection sees, in the gateway's CONNECTOR_TOOLS order. */

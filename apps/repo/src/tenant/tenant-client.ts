@@ -24,6 +24,7 @@ import type * as Reviews from "./reviews/reviews.ts";
 import type * as Status from "./status/status.ts";
 import type * as Tenant from "./tenant.ts";
 import { objectName } from "./tenant.ts";
+import type * as Places from "./places/places.ts";
 import type * as Usage from "./usage/usage.ts";
 import type * as Stops from "./stops/stops.ts";
 import type * as Views from "./views/views.ts";
@@ -828,6 +829,16 @@ async function statusesAroundAgent(
   ).json<Status.Around>();
 }
 
+/** `GET /statuses/since` (mcp, for the agent acting), at its home: its last status and what it did since. */
+async function statusSinceOfAgent(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<Status.Since> {
+  return (
+    await callTenant(access, ref, "GET", "/statuses/since")
+  ).json<Status.Since>();
+}
+
 /** `GET /statuses/beside` (as `GET /statuses/around`): what its maker's agents said, newest first. */
 async function statusesBesideAgent(
   access: Tenant.DomainAccess,
@@ -945,6 +956,16 @@ async function settleTenantUsage(
   await callTenant(access, ref, "POST", "/usage/settle", body);
 }
 
+/** `POST /usage/minutes/admit` (repo `admit`): may an agent's container start. */
+async function admitTenantMinutes(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<Usage.CiAdmitAnswer> {
+  return (
+    await callTenant(access, ref, "POST", "/usage/minutes/admit", {})
+  ).json<Usage.CiAdmitAnswer>();
+}
+
 /** `POST /usage/ci/admit` (repo `admit`). */
 async function admitTenantCi(
   access: Tenant.DomainAccess,
@@ -954,6 +975,36 @@ async function admitTenantCi(
   return (
     await callTenant(access, ref, "POST", "/usage/ci/admit", body)
   ).json<Usage.CiAdmitAnswer>();
+}
+
+/** `POST /places` (repo `places`): what a holder has running and wants to start; which may. */
+async function askTenantPlaces(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Places.Ask,
+): Promise<Places.Answer> {
+  return (
+    await callTenant(access, ref, "POST", "/places", body)
+  ).json<Places.Answer>();
+}
+
+/** `PUT /places` (api `places`): the operator's number for a kind. */
+async function setTenantPlaces(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Places.Set,
+): Promise<Places.State> {
+  return (
+    await callTenant(access, ref, "PUT", "/places", body)
+  ).json<Places.State>();
+}
+
+/** `GET /places`: jobs and sessions at once, taken and waiting. */
+async function getTenantPlaces(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<Places.State> {
+  return (await callTenant(access, ref, "GET", "/places")).json<Places.State>();
 }
 
 /** `POST /usage/ci/charge` (repo `usage`). Once per charge key per period. */
@@ -1331,6 +1382,10 @@ export {
   deleteTenantTeamGrantBySlug as deleteTeamGrantBySlug,
   acceptTenantInvitation as acceptInvitation,
   admitTenantCi as admitCi,
+  admitTenantMinutes as admitMinutes,
+  askTenantPlaces as askPlaces,
+  getTenantPlaces as places,
+  setTenantPlaces as setPlaces,
   chargeTenantCi as chargeCi,
   createTenant as create,
   createTenantInvitation as createInvitation,
@@ -1391,6 +1446,7 @@ export {
   removeTenantStatusFrom as removeStatusFrom,
   markTenantStatusAnswered as markStatusAnswered,
   latestTenantStatuses as latestStatuses,
+  statusSinceOfAgent as statusSince,
   statusesAroundAgent as statusesAround,
   statusesBesideAgent as statusesBeside,
   tenantReposByName as reposByName,

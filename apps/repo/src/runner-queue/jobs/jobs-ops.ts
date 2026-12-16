@@ -63,7 +63,10 @@ function enqueue(
   const starts = spec.kind === "start" || spec.kind === "resume";
   if (opens) {
     // Refused here, not by the runner, so whoever asks hears it now and a renewed session goes on.
-    if (spec.agent.budget && r.budgets === false)
+    // Not for githost's own container: its next one boots from githost's image, plugin and all, and
+    // the engine counts its spend at the door whatever runs inside. What the last one reported (an
+    // older image, say) says nothing about the next, and nobody could act on the refusal.
+    if (spec.agent.budget && r.budgets === false && r.agentId === null)
       return refuse(
         "no-plugin",
         "This runner can't keep a budget: it has no githost plugin",

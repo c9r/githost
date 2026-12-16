@@ -591,6 +591,15 @@ const TENANT_ROUTES: readonly Route[] = [
   {
     aspect: "usage",
     method: "POST",
+    path: "/usage/minutes/admit",
+    accepts: [service(["repo"], "admit")],
+    subrequests: 0,
+    summary:
+      "May an agent's container start: 403 over-limit past the period's minutes, which it shares with CI. One running is never stopped.",
+  },
+  {
+    aspect: "usage",
+    method: "POST",
     path: "/usage/ci/charge",
     accepts: [service(["repo"], "usage")],
     subrequests: 0,
@@ -613,6 +622,34 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "Limits, counters and warnings: for Account's billing, Repo's view (its administrators' plan warnings), or the owner (an org's owners).",
+  },
+  // places
+  {
+    aspect: "places",
+    method: "POST",
+    path: "/places",
+    accepts: [service(["repo"], "places")],
+    subrequests: 0,
+    summary:
+      "What a holder (a repository for its CI jobs, or an agent's session) has running and wants to start, {kind, holder, holds, wants}: renews, gives back and takes places in one call. {granted, places, taken, until}. What isn't granted waits its turn, and is told when a place is free.",
+  },
+  {
+    aspect: "places",
+    method: "PUT",
+    path: "/places",
+    accepts: [service(["api"], "places")],
+    subrequests: 0,
+    summary:
+      "The operator's number of jobs or sessions at once for this payer, {kind, places}; null goes back to the default, 20. What runs goes on. The state, as GET.",
+  },
+  {
+    aspect: "places",
+    method: "GET",
+    path: "/places",
+    accepts: [service(["api", "repo"], "places"), principal],
+    subrequests: 0,
+    summary:
+      "Jobs and sessions at once: {job, session}, each {places, taken, waiting}. For the owner (an org's owners), or a front showing why something waits.",
   },
   // feed
   {
@@ -799,6 +836,15 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "The agent acting: the newest thing it said, who made it, the agents that account made beside it and the ones it made, each with the newest thing it said or null (at most 40 a group, and a count that stops at 1,000). 404 for anyone but an agent homed here. Statuses may name repositories the agent can't read: the front leaves those out.",
+  },
+  {
+    aspect: "status",
+    method: "GET",
+    path: "/statuses/since",
+    accepts: [service(["mcp"], "status")],
+    subrequests: 0,
+    summary:
+      "The agent acting: the newest thing it said, or null, and what it did since wherever it acted, newest first (at most 20, and whether there's more). For githost's plugin, which asks whether the status still holds. 404 for anyone but an agent homed here.",
   },
   {
     aspect: "status",

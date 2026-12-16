@@ -31,7 +31,7 @@ impl super::Runner<'_> {
             return;
         }
         if self.caches.is_none() {
-            match Caches::start(self.env.gw.clone(), &self.env.repo, self.job_id) {
+            match Caches::start(self.env.gw.clone()) {
                 Ok(c) => {
                     self.log.masker.add(&c.secret);
                     self.caches = Some(c);
@@ -56,9 +56,7 @@ pub(super) struct Caches {
 }
 
 struct Service {
-    gw: Arc<dyn Gateway>,
-    repo: String,
-    job_id: u64,
+    gw: Arc<Gateway>,
     secret: String,
     /// The size of each entry a lookup found, for its download.
     found: Mutex<HashMap<u64, u64>>,
@@ -94,14 +92,14 @@ struct Reserve {
 
 impl Caches {
     /// Start answering, to the job's own containers too: the machine is the job's alone.
-    pub(super) fn start(gw: Arc<dyn Gateway>, repo: &str, job_id: u64) -> Result<Caches, String> {
+    pub(super) fn start(gw: Arc<Gateway>) -> Result<Caches, String> {
         let server = tiny_http::Server::http("0.0.0.0:0").map_err(|e| e.to_string())?;
         let server = Arc::new(server);
         let port = server.server_addr().to_ip().ok_or("no port")?.port();
         let mut random = [0u8; 32];
         std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut random)).map_err(|e| e.to_string())?;
         let secret: String = random.iter().map(|b| format!("{b:02x}")).collect();
-        let service = Arc::new(Service { gw, repo: repo.into(), job_id, secret: secret.clone(), found: Mutex::default(), uploads: Mutex::default() });
+        let service = Arc::new(Service { gw, secret: secret.clone(), found: Mutex::default(), uploads: Mutex::default() });
         let s = server.clone();
         let listener = std::thread::spawn(move || {
             for req in s.incoming_requests() {
@@ -168,7 +166,7 @@ impl Service {
     fn lookup(&self, req: &tiny_http::Request, query: &str) -> Result<Reply, Reply> {
         let param = |name: &str| query.split('&').find_map(|p| p.strip_prefix(name)?.strip_prefix('=')).map(decoded).unwrap_or_default();
         let keys: Vec<String> = param("keys").split(',').filter(|k| !k.is_empty()).map(String::from).collect();
-        let hit = self.gw.cache_lookup(&self.repo, self.job_id, &keys, &param("version")).map_err(|e| refuse(400, e))?;
+        let hit = self.gw.cache_lookup(&keys, &param("version")).map_err(|e| refuse(400, e))?;
         let Some(h) = hit else { return Ok(tiny_http::Response::empty(204).boxed()) };
         self.found.lock().unwrap().insert(h.id, h.size);
         // Where the caller reached this is where it can fetch from.
@@ -179,7 +177,7 @@ impl Service {
 
     fn archive(&self, id: u64) -> Result<Reply, Reply> {
         let size = self.found.lock().unwrap().get(&id).copied().ok_or_else(|| refuse(404, "not found"))?;
-        let from = self.gw.cache_read(&self.repo, self.job_id, id).map_err(|e| refuse(400, e))?;
+        let from = self.gw.cache_read(id).map_err(|e| refuse(400, e))?;
         // The length is said even for a large one, since the library checks it got all of it.
         Ok(tiny_http::Response::new(200.into(), vec![], from, Some(size as usize), None).with_chunked_threshold(usize::MAX).boxed())
     }
@@ -187,7 +185,7 @@ impl Service {
     fn reserve(&self, body: &[u8]) -> Result<Reply, Reply> {
         let r: Reserve = serde_json::from_slice(body).map_err(|e| refuse(400, e))?;
         let size = r.cache_size.filter(|s| *s > 0).ok_or_else(|| refuse(400, "cacheSize is required: githost has to know an entry's size before it comes"))?;
-        let c = self.gw.cache_reserve(&self.repo, self.job_id, &r.key, &r.version, size).map_err(|e| refuse(409, e))?;
+        let c = self.gw.cache_reserve(&r.key, &r.version, size).map_err(|e| refuse(409, e))?;
         // githost's own part size, since it takes only as many parts as that makes.
         let up = Upload { id: c.cache_id, upload_id: c.upload_id, size, part_size: c.part_size.max(1), state: Mutex::default() };
         self.uploads.lock().unwrap().insert(c.cache_id, Arc::new(up));
@@ -202,7 +200,7 @@ impl Service {
         let up = self.upload(id)?;
         let range = req.headers().iter().find(|h| h.field.equiv("content-range")).map(|h| h.value.to_string()).unwrap_or_default();
         let (start, end) = range_of(&range).filter(|(_, end)| *end < up.size).ok_or_else(|| refuse(400, format!("Content-Range {range:?} isn't part of an entry of {} bytes", up.size)))?;
-        let put = |n: u32, bytes: &[u8]| self.gw.cache_part(&self.repo, self.job_id, up.id, &up.upload_id, n, bytes).map_err(|e| e.to_string());
+        let put = |n: u32, bytes: &[u8]| self.gw.cache_part(up.id, &up.upload_id, n, bytes).map_err(|e| e.to_string());
         up.take(start, end, req.as_reader(), &put).map_err(|e| {
             // Not a status the library tries again after: part of the piece is gone.
             up.state.lock().unwrap().failed = true;
@@ -215,9 +213,9 @@ impl Service {
         let up = self.upload(id)?;
         self.uploads.lock().unwrap().remove(&id);
         let size = serde_json::from_slice::<Value>(body).ok().and_then(|v| v["size"].as_u64());
-        let done = up.finish(size).and_then(|parts| self.gw.cache_complete(&self.repo, self.job_id, id, &up.upload_id, &parts).map_err(|e| e.to_string()));
+        let done = up.finish(size).and_then(|parts| self.gw.cache_complete(id, &up.upload_id, &parts).map_err(|e| e.to_string()));
         if let Err(e) = done {
-            self.gw.cache_abort(&self.repo, self.job_id, id, &up.upload_id).ok();
+            self.gw.cache_abort(id, &up.upload_id).ok();
             return Err(refuse(400, e));
         }
         Ok(tiny_http::Response::empty(204).boxed())
@@ -226,10 +224,13 @@ impl Service {
     /// Give up what no one finished, so its key is free for the next run.
     fn abandon(&self) {
         for (id, up) in std::mem::take(&mut *self.uploads.lock().unwrap()) {
-            self.gw.cache_abort(&self.repo, self.job_id, id, &up.upload_id).ok();
+            self.gw.cache_abort(id, &up.upload_id).ok();
         }
     }
 }
+
+/// Sends one part of an upload: its number and its bytes.
+type PutPart<'a> = dyn Fn(u32, &[u8]) -> Result<UploadedPart, String> + 'a;
 
 impl Upload {
     fn part_len(&self, n: u32) -> usize {
@@ -237,7 +238,7 @@ impl Upload {
     }
 
     /// Take the bytes `start..=end`, and send on each part they complete.
-    fn take(&self, start: u64, end: u64, from: &mut dyn Read, put: &dyn Fn(u32, &[u8]) -> Result<UploadedPart, String>) -> Result<(), String> {
+    fn take(&self, start: u64, end: u64, from: &mut dyn Read, put: &PutPart) -> Result<(), String> {
         let mut buf = vec![0u8; READ.min((end - start + 1) as usize)];
         let mut at = start;
         while at <= end {

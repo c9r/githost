@@ -2,6 +2,7 @@
 // who made whom. An owned agent has no directory row: its name is UNIQUE among the owner's live
 // agents, and its id comes from a block the owner takes from the directory (design/directory.md).
 
+import { tokenMakesRepos } from "@githost/lib/grant";
 import { utf8Length } from "@githost/lib/bytes";
 import {
   MAX_GRANT_PATHS,
@@ -37,6 +38,12 @@ interface AgentsGrant {
   readonly paths: readonly string[] | null;
   /** When the grant ends; verify refuses an agent whose grant has (401 `grant-expired`). */
   readonly expiresAt: number | null;
+  /**
+   * May it make repositories under its owner, where its chain may, and reach each it makes besides
+   * `repos` (the home records them). Left out of a body: true only with every repository and
+   * administration: write, as such a grant always could.
+   */
+  readonly makesRepos: boolean;
 }
 
 /**
@@ -123,6 +130,7 @@ const EMPTY_GRANT: AgentsGrant = {
   refs: null,
   paths: null,
   expiresAt: null,
+  makesRepos: false,
 };
 
 /** Whether `grant` is EMPTY_GRANT's: no access, as a restore leaves it until it's set once. */
@@ -147,6 +155,24 @@ interface AgentsListed {
   readonly session: Session.Compact;
   readonly usage: Session.Listed | null;
   readonly budget: Budget.State | null;
+}
+
+/**
+ * An agent in a tree (GET /agents?tree=1): how far below its root, how many it made, and what its
+ * live session is on (`owner/name#12`, `owner/name:path`; null for nothing). The goal names a
+ * repository the viewer may not read: whoever shows it drops those first (mcp's agents does).
+ */
+interface AgentsInTree extends AgentsListed {
+  readonly depth: number;
+  readonly children: number;
+  readonly goal: string | null;
+}
+
+/** GET /agents?tree=1: a page of a tree, depth first by name. */
+interface AgentsTreePage {
+  readonly agents: readonly AgentsInTree[];
+  /** The cursor to pass as `after` for the next page; null: the last. */
+  readonly next: string | null;
 }
 
 /** GET /agents?after=&limit=&creator=: a page by name. */
@@ -249,10 +275,7 @@ interface TreeChildBody {
   readonly childId: number;
   /** The creator's personal token that made it, recorded with it; null: none did (or it moved). */
   readonly tokenId: string | null;
-  /** One moving up from the agent that made it, which retired: that agent, and what it allotted it. */
-  readonly moved?:
-    | { readonly from: number; readonly allotted: number }
-    | undefined;
+        readonly from: number;
   /** The creator's grant version the child's grant was checked against (TreeMaking); absent: none was. */
   readonly grantVersion?: number | undefined;
   /** It moved here and now answers to this account, which tells it its grant; nothing else is recorded. */
@@ -421,6 +444,7 @@ function readGrant(value: unknown): AgentsGrant | string {
   const refs: unknown = Reflect.get(value, "refs");
   const paths: unknown = Reflect.get(value, "paths");
   const expiresAt: unknown = Reflect.get(value, "expiresAt");
+  const makesRepos: unknown = Reflect.get(value, "makesRepos");
   const levels = readScopes(scopes, "grant.scopes", GRANT_NAMES);
   if (typeof levels === "string") return levels;
   if (levels["agents"] === "read")
@@ -451,12 +475,18 @@ function readGrant(value: unknown): AgentsGrant | string {
     (typeof expiresAt !== "number" || !Number.isSafeInteger(expiresAt))
   )
     return "grant.expiresAt: null or a time in ms";
+  if (makesRepos !== undefined && typeof makesRepos !== "boolean")
+    return "grant.makesRepos: true or false, or left out";
   return {
     scopes: levels,
     repos: repositories,
     refs: refList,
     paths: pathList,
     expiresAt,
+    // Left out, it's what such a grant could always do: make them with every repository and
+    // administration: write (a stored grant from before it was a choice says so too).
+    makesRepos:
+      makesRepos ?? tokenMakesRepos({ repos: repositories, scopes: levels }),
   };
 }
 
@@ -490,6 +520,8 @@ export type {
   AgentsRebuilt as Rebuilt,
   AgentsListed as Listed,
   AgentsPage as Page,
+  AgentsInTree as InTree,
+  AgentsTreePage as TreePage,
   TreeRetireBody as RetireBody,
   TreeCreatorBody as CreatorBody,
   TreeAdopted as Adopted,
