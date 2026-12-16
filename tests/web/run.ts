@@ -5824,9 +5824,10 @@ try {
           },
         },
       );
+      // Two accounts take turns: 101 writes from one would pass its secondary limit, 80 a minute.
       for (let i = 0; i < 101; i++)
         await api("POST", "/api/v3/repos/acceptance/stand/check-runs", {
-          ...as(builder),
+          ...as(i % 2 === 0 ? builder : guide),
           body: {
             name: `pier ${i}`,
             head_sha: heavy.head.sha,
