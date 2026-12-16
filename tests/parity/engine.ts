@@ -193,7 +193,7 @@ const ADMIN: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/repo.ts:8562",
     check: "Reclaim's state lists at most RECLAIM_STATE_LIST packs.",
-    system: "apps/repo/src/packs/reclaim-ops.ts:812",
+    system: "apps/repo/src/packs/reclaim-ops.ts:834",
     anchor:
       "const listed = PacksSql.selectReclaimPacks(sql, RECLAIM_STATE_LIST);",
     status: "same",
@@ -924,7 +924,7 @@ const ENGINE: readonly Row[] = [
     "validation",
     "repo.ts:3636",
     "A root that moved during a rewrite is re-collected, never swapped.",
-    "apps/repo/src/packs/reclaim-ops.ts:738",
+    "apps/repo/src/packs/reclaim-ops.ts:760",
     "same",
     "",
   ),
