@@ -1,0 +1,109 @@
+// `node --test tests/backup/client.test.ts`: backup.ts's client against a local server that misbehaves
+// as try.githost.ai did in the restore drill (projects/selfhost/notebooks/restore-plan.md in the
+// program repository): an upload answered 429, and an upload that never answered, which hung a whole
+// restore for 40 minutes before the client had a limit.
+import assert from "node:assert/strict";
+import {
+  createServer,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
+import type { AddressInfo } from "node:net";
+import { test } from "node:test";
+import { answerWithin, client } from "../../scripts/backup.ts";
+
+/** A server that answers the nth request to it with `answer(n, body)`, and what each request carried. */
+async function serve(
+  answer: (n: number, body: Buffer, res: ServerResponse) => void,
+): Promise<{
+  base: string;
+  seen: { method: string; body: Buffer }[];
+  close: () => Promise<void>;
+}> {
+  const seen: { method: string; body: Buffer }[] = [];
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    const parts: Buffer[] = [];
+    req.on("data", (c: Buffer) => parts.push(c));
+    req.on("end", () => {
+      const body = Buffer.concat(parts);
+      seen.push({ method: req.method ?? "", body });
+      answer(seen.length, body, res);
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address() as AddressInfo;
+  return {
+    base: `http://127.0.0.1:${port}`,
+    seen,
+    close: () =>
+      new Promise<void>((r) => {
+        server.closeAllConnections();
+        server.close(() => r());
+      }),
+  };
+}
+
+test("an upload answered 429 is sent again, whole, and succeeds", async () => {
+  const s = await serve((n, _body, res) => {
+    if (n === 1) res.writeHead(429, { "retry-after": "0" }).end("busy");
+    else res.writeHead(200).end("{}");
+  });
+  try {
+    const body = Buffer.from("pack bytes");
+    const r = await client(s.base, "t").req("PUT", "/restore/x/object?path=p", {
+      raw: body,
+    });
+    assert.equal(r.status, 200);
+    assert.equal(s.seen.length, 2);
+    assert.deepEqual(
+      s.seen.map((x) => x.body.toString()),
+      ["pack bytes", "pack bytes"],
+    );
+  } finally {
+    await s.close();
+  }
+});
+
+test("an upload that never answers is given up on in time and sent again", async () => {
+  const s = await serve((n, _body, res) => {
+    if (n === 1) return; // never answers
+    res.writeHead(200).end("{}");
+  });
+  try {
+    const t0 = Date.now();
+    const r = await client(s.base, "t", () => 200).req(
+      "PUT",
+      "/restore/x/object?path=p",
+      {
+        raw: Buffer.from("x"),
+      },
+    );
+    assert.equal(r.status, 200);
+    assert.equal(s.seen.length, 2);
+    assert.ok(
+      Date.now() - t0 < 10_000,
+      "retried within the limit and backoff, not hung",
+    );
+  } finally {
+    await s.close();
+  }
+});
+
+test("a POST that never answers isn't sent twice: it fails", async () => {
+  const s = await serve(() => undefined);
+  try {
+    await assert.rejects(
+      client(s.base, "t", () => 200).req("POST", "/api/admin/repos", {
+        body: {},
+      }),
+    );
+    assert.equal(s.seen.length, 1);
+  } finally {
+    await s.close();
+  }
+});
+
+test("the limit grows with the body: a minute, plus 64 KiB a second", () => {
+  assert.equal(answerWithin(0), 60_000);
+  assert.equal(answerWithin(64 << 20), 60_000 + 1024 * 1000);
+});

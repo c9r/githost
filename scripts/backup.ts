@@ -146,7 +146,21 @@ const die: (s: string) => never = (s) => {
   process.exit(1);
 };
 
-export function client(base: string, token: string): Client {
+/**
+ * How long a request may go without an answer (its status and headers): a minute, plus its body's
+ * time at 64 KiB/s. Without a limit, one stalled upload hangs a restore for good and nothing says so.
+ */
+export const answerWithin = (bytes: number): number =>
+  60_000 + Math.ceil(bytes / 65_536) * 1000;
+
+/** Methods that do the same thing when sent twice, so a request that never answered can be sent again. */
+const SAFE_AGAIN = new Set(["GET", "HEAD", "PUT", "DELETE"]);
+
+export function client(
+  base: string,
+  token: string,
+  within: (bytes: number) => number = answerWithin,
+): Client {
   base = base.replace(/\/+$/, "");
   async function req(
     method: string,
@@ -154,22 +168,41 @@ export function client(base: string, token: string): Client {
     { body, raw, headers = {}, ok = [200, 201, 204] }: ReqOptions = {},
   ): Promise<Response> {
     for (let attempt = 0; ; attempt++) {
-      const r = await fetch(base + path, {
-        method,
-        headers: {
-          authorization: `Bearer ${token}`,
-          ...(body !== undefined ? { "content-type": "application/json" } : {}),
-          ...headers,
-        },
-        body: raw ?? (body === undefined ? null : JSON.stringify(body)),
-        ...(raw !== undefined ? { duplex: "half" } : {}),
-      });
-      // Busy (503, 429): wait as told and try again, a few times.
-      if (
-        (r.status === 503 || r.status === 429) &&
-        attempt < 5 &&
-        raw === undefined
-      ) {
+      const limit = within(raw?.length ?? 0);
+      const stop = new AbortController();
+      const timer = setTimeout(() => stop.abort(), limit);
+      let r: Response;
+      try {
+        r = await fetch(base + path, {
+          method,
+          headers: {
+            authorization: `Bearer ${token}`,
+            ...(body !== undefined
+              ? { "content-type": "application/json" }
+              : {}),
+            ...headers,
+          },
+          body: raw ?? (body === undefined ? null : JSON.stringify(body)),
+          ...(raw !== undefined ? { duplex: "half" } : {}),
+          signal: stop.signal,
+        });
+      } catch (error) {
+        // No answer in time, or the connection failed: again, a few times, where sending twice is safe.
+        if (SAFE_AGAIN.has(method) && attempt < 5) {
+          log(
+            `${method} ${path}: ${stop.signal.aborted ? `no answer in ${limit / 1000} s` : String(error)}; trying again`,
+          );
+          await new Promise((d) => setTimeout(d, 1000 * 2 ** attempt));
+          continue;
+        }
+        throw error;
+      } finally {
+        // The answer came: reading its body isn't limited here.
+        clearTimeout(timer);
+      }
+      // Busy (503, 429): wait as told and try again, a few times. A raw body is a Buffer, so an
+      // upload can be sent again as it is.
+      if ((r.status === 503 || r.status === 429) && attempt < 5) {
         await r.arrayBuffer();
         await new Promise((d) =>
           setTimeout(
