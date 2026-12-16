@@ -276,17 +276,22 @@ class RunnerQueueDomain extends DurableObject<Env> {
       }
       case "POST /report": {
         const report = Parse.parseReport(await readObject(request));
-        const out = storage.transactionSync(() => {
-          // Before the reconcile, which would put them to sleep as if they'd finished.
-          const cut =
-            report.cut === undefined
-              ? []
-              : CutOps.cutOff(context, report.cut, now);
-          const { answer, moved } = SessionsOps.reconcile(context, report, now);
-          return { answer, moved: [...cut, ...moved] };
-        });
+        const out = storage.transactionSync(() =>
+          SessionsOps.reconcile(context, report, now),
+        );
         if (out.moved.length > 0) this.ready(context);
         return json(out.answer);
+      }
+      case "POST /ended": {
+        const { cut } = Parse.parseEnded(await readObject(request));
+        const moved = storage.transactionSync(() => [
+          // Before the reconcile, which would put them to sleep as if they'd finished.
+          ...(cut === undefined ? [] : CutOps.cutOff(context, cut, now)),
+          ...SessionsOps.reconcile(context, { sessions: [], folders: [] }, now)
+            .moved,
+        ]);
+        if (moved.length > 0) this.ready(context);
+        return noContent();
       }
       default:
         return notFound();

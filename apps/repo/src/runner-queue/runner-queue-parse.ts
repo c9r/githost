@@ -22,6 +22,7 @@ import {
   type JobResult,
   type JobSpec,
   type KeptWork,
+  type EndedBody,
   type Report,
   type StateBody,
 } from "./runner-queue.ts";
@@ -320,14 +321,19 @@ function parseReport(body: Json): Report {
       return { agent: f.agent, bytes: f.bytes };
     }),
     disk_free: isCount(body.disk_free) ? body.disk_free : undefined,
-    cut: cutStr(body, "cut", MAX_WHY),
   };
+}
+
+/** `POST /ended`. */
+function parseEnded(body: Json): EndedBody {
+  return { cut: cutStr(body, "cut", MAX_WHY) };
 }
 
 export {
   keptOf,
   parseCapacity,
   parseDef,
+  parseEnded,
   parseEnqueue,
   parseReport,
   parseResult,

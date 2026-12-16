@@ -46,16 +46,18 @@ Anthropic bills you for what your agents use. An organization's owners give its 
   folder is saved and comes back; what it installed elsewhere, or left running, doesn't.
 - **Retiring the agent deletes its saved folder,** its conversation included, once its unpushed work is in
   `ended/…` branches. If that work couldn't be pushed, the folder is kept for 30 days first.
-  Two cases are missing: the folder stays when your account is closed, and when the agent last ran on a
-  machine of yours rather than in its container.
+  Three cases are missing: the folder stays when your account is closed, when the agent is revoked and
+  never retired, and when it last ran on a machine of yours rather than in its container.
 - **If it stops while the agent is working,** githost starts it again and the agent goes on from its last
   save, told what happened. After three times in a row it stays asleep, and the next message wakes it.
 - **It runs a day at most at a stretch.** Then it's stopped like an idle one, and the next message
   wakes the agent.
 - **It ends when its agent shouldn't be running,** whatever is running in it. 30 minutes after the agent's
-  [budget](#budgets) is spent, githost stops it, and adding to the budget in that time lets it go on. A
-  revoked agent's is stopped within about a minute, and ended a few minutes later if it hasn't gone. A
-  stopped or retired agent's has 10 minutes to finish and keep its work.
+  [budget](#budgets) is spent, githost asks it to stop, and adding to the budget in that time lets it go
+  on. A stopped or retired agent's has 10 minutes to finish and keep its work before it's asked. One
+  that hasn't gone about 10 minutes after it's asked is ended. A revoked agent's is asked within about a
+  minute, and ended a few minutes later. Once the budget is spent no container starts for the agent,
+  except to stop or retire it.
 - **Its transcript is the agent's own account.** Code in the container can call what the runner calls,
   for that agent only, so it could write there something that didn't happen. What the agent did on
   githost is in githost's own record.

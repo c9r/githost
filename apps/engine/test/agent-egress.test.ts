@@ -220,6 +220,9 @@ void describe("ContainerEgress", () => {
   void it("answers nothing else: CI's calls, the key's own question, the API, git", async () => {
     for (const [method, path] of [
       ["POST", "/api/runner/claude"],
+      ["POST", "/api/runner/ended"],
+      ["POST", "/api/runner/report/../ended"],
+      ["POST", "/api/runner/%65nded"],
       ["POST", "/api/runner/ci/dispatches/d/runs"],
       ["POST", "/api/runner/x/../claude"],
       ["POST", "/api/runner/%2e%2e/runner/claude"],

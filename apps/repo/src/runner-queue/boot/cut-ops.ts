@@ -1,5 +1,5 @@
-// A session cut off: its container ended while it was running, and not because githost asked (the
-// report's `cut`, from the engine's container-life.ts). Nobody else will wake it, since nothing new
+// A session cut off: its container ended while it was running, and not because githost asked (`cut`
+// in POST /ended, from the engine's container-life.ts and never from inside the container). Nobody else will wake it, since nothing new
 // waits for it and its person sees an agent asleep. So the queue wakes it, saying how it stopped, and
 // the runner tells the agent to check its work before it goes on.
 //

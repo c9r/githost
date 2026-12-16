@@ -223,7 +223,14 @@ interface Report {
     readonly bytes: number;
   }[];
   readonly disk_free?: number | undefined;
-  /** The container ended and nobody asked it to: how. What was running was cut off. */
+}
+
+/**
+ * `POST /ended`: the container is gone, from the engine alone. Apart from the report, which code in the
+ * container can send: a `cut` starts the container again.
+ */
+interface EndedBody {
+  /** Nobody asked it to end: how it did. What was running was cut off. */
   readonly cut?: string | undefined;
 }
 
@@ -290,6 +297,7 @@ export type {
   AckAnswer,
   StateBody,
   SessionAgentAnswer,
+  EndedBody,
   Report,
   ReportAnswer,
   ViewAnswer,
