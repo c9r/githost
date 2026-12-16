@@ -55,6 +55,8 @@ export interface ReleaseRow {
 export interface ReleasesPage {
   readonly items: readonly ReleaseRow[];
   readonly next: string | null;
+  /** The latest release's id (GitHub's "Latest"), on this page or not; null for none. */
+  readonly latest: number | null;
 }
 
 /** The download route of an asset: GitHub's browser_download_url, on web. */
@@ -132,7 +134,11 @@ export async function readReleases(
       limit: RELEASES_LISTED,
     }),
   );
-  return { items: await named(s, found, page.items), next: page.next };
+  return {
+    items: await named(s, found, page.items),
+    next: page.next,
+    latest: page.latest,
+  };
 }
 
 /** The tag's commit as the release page names it. */

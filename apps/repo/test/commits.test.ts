@@ -564,8 +564,12 @@ describe("POST /commits", () => {
       };
     });
     expect(out.log).toEqual(["octo", "octo", "octo"]);
-    // The notes set off the `push` hook and a run, as the first commit did its run; the issue, neither.
-    expect(out.pushers).toEqual([[OWNER, "writer"]]);
+    // The notes set off the `push` hook and a run, as the first commit did its run. The issue sets off
+    // the hook alone, as the act of someone who can't push.
+    expect(out.pushers).toEqual([
+      [OWNER, "writer"],
+      [OWNER, "stranger"],
+    ]);
     expect(out.runs).toBe(2);
     expect(out.marks).toEqual([
       ["octo", null, null, "admin"],
@@ -987,6 +991,16 @@ describe("POST /record/projects", () => {
     expect(RecordProjects.projectSlug("x".repeat(59) + " y")).toBe(
       "x".repeat(59),
     );
+  });
+
+  it("titles a project with its status heading only when its folder is named for that heading", () => {
+    expect(RecordProjects.titleOf("coast-path", "Coast path")).toBe(
+      "Coast path",
+    );
+    // The program's own status files: a heading that isn't the folder's name is no title.
+    expect(RecordProjects.titleOf("design", "Design: status")).toBe(null);
+    expect(RecordProjects.titleOf("design", "design")).toBe(null);
+    expect(RecordProjects.titleOf("coast-path", null)).toBe(null);
   });
 
   it("refuses an empty repository, then commits <parent>/<slug>/STATUS.md on the default branch's tip", async () => {

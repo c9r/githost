@@ -1,6 +1,6 @@
 // The pack aspect's tables (migrations/packs): packs, pack_garbage, receives, pack_work, pack_jobs,
-// and reclaim's pack_live and pack_job_roots. Every write here runs inside the caller's transactionSync (a commit, an expiry, a
-// swap), never on its own.
+// reclaim's pack_live and pack_job_roots. Every write here runs inside the caller's transactionSync (a
+// commit, an expiry, a swap), never on its own.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Job } from "@githost/engine/contract";
 import type { Migration } from "@githost/lib/migrate";
@@ -1114,6 +1114,14 @@ function selectWork(sql: SqlStorage, name: string): number | undefined {
 /** A removal's state as its row has it (migrations/packs/0008). */
 type RemovalRowState = "looking" | "shown" | "refused" | "failed";
 
+/**
+ * A commit being removed for good, while the rounds let go of what holds it: a root for reclaim, so it
+ * stays stored until nothing else holds it (removal-ops.ts release).
+ */
+const REMOVAL_ROOTS: readonly string[] = [
+  "SELECT id AS k, commit_oid AS oid FROM commit_removals WHERE state IN ('confirmed', 'clearing') AND commit_oid IS NOT NULL",
+];
+
 /** A removal of a commit for good, as its row has it. */
 interface RemovalVal {
   readonly id: number;
@@ -1281,6 +1289,7 @@ export {
   copyRootsPage,
   countJobRoots,
   selectRootMoved,
+  REMOVAL_ROOTS,
   selectRootsPage,
   nameStray,
   reachStray,

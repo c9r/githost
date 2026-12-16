@@ -78,13 +78,22 @@ const ROOTS_PAGE = 4_096;
  * made through the API that no ref has reached yet. Run inside packs' SQL
  * (PacksSql.copyRootsPage, selectRootMoved), so no list of them is held, however many.
  */
-const ROOT_QUERIES: readonly string[] = [
+const STAYING_QUERIES: readonly string[] = [
   ...RefsSql.ROOTS,
   ...PullsSql.ROOTS,
   ...MergeQueueSql.ROOTS,
   ...DecisionsSql.ROOTS,
   ...ReleasesSql.ROOTS,
   ...ObjectsSql.ROOTS,
+];
+
+/**
+ * Every root: those that stay, and a commit being removed for good while the removal's rounds let go of
+ * what holds it (PacksSql.REMOVAL_ROOTS; removal-ops.ts). The rounds' jobs take STAYING_QUERIES.
+ */
+const ROOT_QUERIES: readonly string[] = [
+  ...STAYING_QUERIES,
+  ...PacksSql.REMOVAL_ROOTS,
 ];
 
 /** Rows a page of the copy into pack_job_roots reads: what a request may wait behind. */
@@ -657,6 +666,7 @@ export {
   reclaim,
   ROOT_LINE,
   ROOT_QUERIES,
+  STAYING_QUERIES,
   refused,
   rootsBody,
   swapRewrite,

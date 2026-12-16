@@ -581,6 +581,12 @@ export type Report = (
   turns: Turn[],
 ) => Promise<Budget | null | undefined>;
 
+/**
+ * Keeps a session's turns that githost hasn't counted where the next session finds them: none (`[]`)
+ * once they're counted. A session that dies while githost is away would otherwise lose them.
+ */
+export type Keep = (session: string, turns: readonly Turn[]) => Promise<void>;
+
 /** The budget in report_usage's answer. */
 export function parseBudget(x: unknown): Budget | null | undefined {
   if (!isObj(x) || !("budget" in x)) return undefined;
@@ -689,6 +695,9 @@ export class Meter {
   /** The live session's id; null without one (nothing to report to), undefined while unknown. */
   private readonly sessionId: () => string | null | undefined;
   private readonly now: () => Date;
+  private readonly keep: Keep;
+  /** The session whose turns are kept on disk now, until they're counted. */
+  private kept: string | undefined;
 
   constructor(
     report: Report,
@@ -696,7 +705,9 @@ export class Meter {
     now: () => Date = () => new Date(),
     heard: (budget: Budget | null | undefined, units: number) => void = () =>
       undefined,
+    keep: Keep = async () => undefined,
   ) {
+    this.keep = keep;
     this.report = report;
     this.heard = heard;
     this.sessionId = sessionId;
@@ -802,8 +813,16 @@ export class Meter {
       this.pending = this.pending.filter((t) => !turns.includes(t));
       this.heard(budget, unitsOf(turns.flatMap((t) => t.usage)));
     } catch {
-      // Kept for the next report; githost counts each turn once.
+      // Kept for the next report, and on disk for the next session; githost counts each turn once.
+      this.kept = session;
+      await this.keep(session, this.pending.filter(used)).catch(
+        () => undefined,
+      );
       return;
+    }
+    if (this.kept === session && !this.pending.some(used)) {
+      this.kept = undefined;
+      await this.keep(session, []).catch(() => undefined);
     }
     // A turn that closed while this report was out goes now, not a turn later.
     if (this.pending.length > 0) await this.sendAll();
@@ -831,13 +850,16 @@ const UNSEEN = 4;
 /** Helpers let go before anything at all has been priced. */
 const UNPRICED_HELPERS = 3;
 
+/** Dollars to the millionth, as githost counts them. */
+const micros = (n: number): number => Math.round(n * 1e6) / 1e6;
+
 const dollars = (n: number): string => "$" + Math.max(0, n).toFixed(2);
 
 /** What a refused request answers in the model's place. */
 export const UNKNOWN =
   "githost hasn't said what this agent may still spend, so nothing was sent to the model. The session and its files stay as they are. It goes on once githost answers.";
 export const SPENT =
-  "This agent's budget is spent, so nothing more was sent to the model. The session and its files stay as they are, and it goes on from here when its budget is raised.";
+  "This agent's budget is spent, or what's left wouldn't cover another step, so nothing more was sent to the model. The session and its files stay as they are, and it goes on from here when its budget is raised.";
 export const HELPER_STOPPED =
   "Stopped before finishing: the agent's budget is nearly spent, and what's left is kept for the main conversation to save its work. Whatever was already written to files is still there.";
 
@@ -854,7 +876,8 @@ export function renderLow(b: Budget, left: number): string {
  * Keeps a session inside its budget while a turn runs. Every model request asks first, helpers'
  * and workflows' too, and one that may not go is answered here, so it costs nothing.
  *
- * - The main conversation goes while there's anything left. A request is let go or not on what
+ * - The main conversation goes while what's left covers one more request at the dearest it has
+ *   made, so it stops just under the number rather than over it. A request is let go or not on what
  *   githost last said, less what's been used since.
  * - A helper goes only while what's left covers it, every helper's request still out, and what's
  *   kept for the main conversation to save its work. So a crowd that starts together can't all get
@@ -865,7 +888,7 @@ export function renderLow(b: Budget, left: number): string {
  * plugin goes on: githost never had its budget to keep.
  *
  * A request's cost isn't known until it's answered. It's guessed at the dearest seen so far in its
- * kind of loop, so the number can be passed by how far the last requests outran that guess.
+ * kind of loop, so the number can be passed only by how far the last request outran that guess.
  */
 export class Purse {
   /** As githost last said: undefined before it has, null for no budget. */
@@ -896,12 +919,14 @@ export class Purse {
     sessionId: () => string | null | undefined,
     say: (text: string) => void,
     now: () => number = () => Date.now(),
+    keep: Keep = async () => undefined,
   ) {
     this.meter = new Meter(
       report,
       sessionId,
       () => new Date(now()),
       (budget, units) => this.hear(budget, units),
+      keep,
     );
     this.say = say;
     this.now = now;
@@ -927,8 +952,7 @@ export class Purse {
    * a dollar, as githost counts: what rounding leaves over isn't money to spend.
    */
   private left(b: Budget): number {
-    const left = b.headroom - this.unreported();
-    return Math.round(left * 1e6) / 1e6;
+    return micros(b.headroom - this.unreported());
   }
 
   /** Dollars used and not yet counted by githost. */
@@ -992,7 +1016,9 @@ export class Purse {
       const kept = this.kept(b);
       if (left > kept) this.said = false;
       if (!helper) {
-        if (left <= 0) return SPENT;
+        // Not one that would likely pass the number: a request's cost is known only once it's
+        // answered, so stopping at nothing left would go over by up to one (7% of a $0.40 budget).
+        if (left <= 0 || left < micros(this.guess("main"))) return SPENT;
         if (left <= kept && !this.said) {
           this.said = true;
           this.say(renderLow(b, left));
@@ -1289,6 +1315,15 @@ export interface Host {
     sleep(ms: number): Promise<unknown>;
   };
   ui: { log(text: string): unknown };
+  store: Store;
+}
+
+/** The plugin's own store, kept between sessions (Claude Code's `$.store`). */
+export interface Store {
+  get(key: string): Promise<unknown>;
+  set(key: string, value: unknown): Promise<unknown>;
+  delete(key: string): Promise<unknown>;
+  keys(): Promise<string[]>;
 }
 
 export type Next = (e: unknown) => Promise<unknown>;
@@ -1356,6 +1391,72 @@ export const reporter =
   async (session: string, turns: Turn[]): Promise<Budget | null | undefined> =>
     parseBudget(await callWithin($, ANSWER_MS, USAGE, { session, turns }));
 
+/** Where a session's uncounted turns wait on disk: shared by the sessions on this computer. */
+const UNSENT = "unsent/";
+/** Kept this long at most: what githost never takes in a week, it won't. */
+const UNSENT_DAYS = 7;
+
+interface Unsent {
+  at: string;
+  turns: Turn[];
+}
+
+/** How the meter keeps turns on disk: in the plugin's store, by session. */
+export const keeper =
+  ($: Pick<Host, "store">, now: () => Date = () => new Date()): Keep =>
+  async (session, turns) => {
+    if (turns.length === 0) await $.store.delete(UNSENT + session);
+    else
+      await $.store.set(UNSENT + session, {
+        at: now().toISOString(),
+        turns: [...turns],
+      } satisfies Unsent);
+  };
+
+/**
+ * At a session's start: send what earlier sessions on this computer kept and githost never counted.
+ * Another agent's are refused and left for its own next session; each set is deleted once sent, or
+ * after a week. Stops at the first that can't reach githost.
+ */
+export async function resend(
+  store: Pick<Store, "get" | "keys" | "delete">,
+  report: Report,
+  current: string | null | undefined,
+  now: () => Date = () => new Date(),
+): Promise<number> {
+  let sent = 0;
+  for (const key of await store.keys()) {
+    if (!key.startsWith(UNSENT)) continue;
+    const session = key.slice(UNSENT.length);
+    if (session === current) continue;
+    const value: unknown = await store.get(key);
+    const at =
+      isObj(value) && typeof value.at === "string" ? Date.parse(value.at) : NaN;
+    const turns: Turn[] =
+      isObj(value) && Array.isArray(value.turns) ? (value.turns as Turn[]) : [];
+    if (
+      !(now().getTime() - at < UNSENT_DAYS * 86_400_000) ||
+      turns.length === 0
+    ) {
+      await store.delete(key);
+      continue;
+    }
+    try {
+      for (let rest = turns; rest.length > 0;) {
+        const batch = batchOf(rest);
+        await report(session, batch);
+        rest = rest.slice(batch.length);
+      }
+    } catch (error) {
+      if (error instanceof Refused) continue;
+      return sent;
+    }
+    await store.delete(key);
+    sent++;
+  }
+  return sent;
+}
+
 let courier: Courier | undefined;
 let purse: Purse | undefined;
 
@@ -1387,10 +1488,23 @@ export function register(on: On): void {
         (text) =>
           void $.prompt.submit({ text, wait: false }).catch(() => undefined),
         () => Date.now(),
+        keeper($),
       );
       // The goal before the first request, and a woken session's new goal
       // before anything that waited; the loop starts after.
       await c.begin().catch(() => false);
+      // Then, in the background, what an earlier session couldn't report.
+      // Claude Code loads a hooks module only where $ is spelled $.noun.event(...) at each call:
+      // the store's calls are made here, never `$.store` handed on.
+      void resend(
+        {
+          get: (key) => $.store.get(key),
+          keys: () => $.store.keys(),
+          delete: (key) => $.store.delete(key),
+        },
+        reporter($),
+        c.session?.id,
+      ).catch(() => 0);
       $.clock.every(TICK_MS, () => {
         // Held until githost answers: ask here, as the long-poll may itself still be waiting.
         if (purse?.waiting === true)

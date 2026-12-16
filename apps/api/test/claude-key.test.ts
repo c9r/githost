@@ -1,6 +1,7 @@
 // The Claude key over REST (src/rest/claude-key-ops.ts), which never answers it, and the engine's calls
 // for an agent's container (src/runner/runner-protocol.ts): its claim and the owner it names reach
 // auth's container routes at that owner, and nothing it isn't for.
+import * as Credential from "@githost/auth/credential";
 import { describe, expect, it } from "vitest";
 import { fakeWorld, type Answer, type Sent } from "./fakes.ts";
 import { call } from "./http.ts";
@@ -16,8 +17,15 @@ function account(s: Sent): Answer | undefined {
       ? { status: 204, body: null }
       : {
           status: 200,
-          body: { key: { addedBy: 101, addedAt: 1000 }, containers: true },
+          body: {
+            key: { kind: "token", addedBy: 101, addedAt: 1000 },
+            containers: true,
+          },
         };
+  if (s.path === "/usage/claude")
+    return s.authorization === CLAIM
+      ? { status: 200, body: { reports: 1, budget: null } }
+      : { status: 401, body: { type: "claims-invalid", message: "No" } };
   if (s.path !== "/runner/container" && s.path !== "/claude/spend")
     return undefined;
   if (s.authorization !== CLAIM)
@@ -33,7 +41,9 @@ const world = () =>
     runnerQueue: (s) =>
       s.path === "/report"
         ? { status: 200, body: { stop: [], unknown: [] } }
-        : undefined,
+        : s.path === "/ended"
+          ? { status: 204, body: null }
+          : undefined,
   });
 
 const toAccount = (sent: readonly Sent[]) =>
@@ -52,7 +62,11 @@ describe("a Claude key over REST", () => {
       const seen = await call(w, "GET", path, { auth });
       for (const r of [given, seen]) {
         expect(r.body).toEqual({
-          key: { added_by: "mona", added_at: "1970-01-01T00:00:01Z" },
+          key: {
+            kind: "token",
+            added_by: "mona",
+            added_at: "1970-01-01T00:00:01Z",
+          },
           containers: true,
         });
       }
@@ -115,6 +129,59 @@ describe("the engine's call for a container", () => {
       expect((await call(w, "POST", "/api/runner/claude", sent)).status).toBe(
         404,
       );
+  });
+
+  it("takes what a container's call to Claude used to its agent, on its claim alone", async () => {
+    const w = world();
+    const headers = { "x-githost-owner": String(OWNER) };
+    const used = {
+      call: "c1",
+      at: 5,
+      usage: { model: "claude-opus-5-5", input: 1, output: 2 },
+    };
+    const path = "/api/runner/claude/used";
+    const r = await call(w, "POST", path, {
+      auth: CLAIM,
+      headers,
+      body: { agent: 77, ...used },
+    });
+    expect(r.status).toBe(200);
+    expect(w.sent.map((s) => [s.to, s.name, s.path, s.authorization])).toEqual([
+      ["account", "a77", "/usage/claude", CLAIM],
+    ]);
+    expect(w.sent.at(-1)?.body).toEqual(used);
+    const n = w.sent.length;
+    for (const sent of [
+      { auth: "Bearer " + w.accounts.person.token, headers, body: used },
+      { auth: CLAIM, body: { agent: 77, ...used } },
+    ])
+      expect((await call(w, "POST", path, sent)).status).toBe(404);
+    expect(
+      (await call(w, "POST", path, { auth: CLAIM, headers, body: used }))
+        .status,
+    ).toBe(400);
+    expect(w.sent.slice(n)).toEqual([]);
+  });
+
+  it("says a container ended on its claim alone, and nobody's report says so", async () => {
+    const w = world();
+    const headers = { "x-githost-owner": String(OWNER) };
+    const body = { cut: "it stopped" };
+    const path = "/api/runner/ended";
+    const r = await call(w, "POST", path, { auth: CLAIM, headers, body });
+    expect(r.status).toBe(200);
+    expect(w.sent.at(-1)).toMatchObject({ path: "/ended", body });
+    const n = w.sent.length;
+    for (const auth of [
+      "Bearer " + w.accounts.person.token,
+      "Bearer " + Credential.mint("n", OWNER),
+    ])
+      expect(
+        (await call(w, "POST", path, { auth, headers, body })).status,
+      ).toBe(404);
+    expect(w.sent.slice(n)).toEqual([]);
+    await call(w, "POST", "/api/runner/report", { auth: CLAIM, headers, body });
+    expect(JSON.stringify(w.sent.at(-1)?.body)).not.toContain("it stopped");
   });
 
   it("is refused and charged like any bad credential", async () => {

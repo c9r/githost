@@ -227,6 +227,10 @@ async function runnerRoutes(
     ...record(JSON.parse(at.env.RUNNER)),
     ...(at.name === "a1" ? { id: "r2", name: "rack" } : {}),
   };
+  // Where agents run asks for the Claude key beside the runners: none given yet, and this
+  // instance runs containers, so the page offers to take one.
+  if (method === "GET" && path === "/claude-key")
+    return json(JSON.stringify({ key: null, containers: true, tokens: false }));
   if (method === "GET" && path === "/runners")
     return json(JSON.stringify({ runners: [mine] }));
   if (method === "POST" && path === "/runners") {
@@ -516,6 +520,10 @@ const endingAt = (now: number) => {
     one(2 ** 40 + 2, "acceptance/scout"),
     one(2 ** 40 + 1, "ada/builder-1"),
     one(2 ** 40 + 13, "elsewhere/bot"),
+    // More that start ticked than show before the rest fold away.
+    ...[1, 2, 3, 4, 5].map((n) =>
+      one(2 ** 40 + 20 + n, "ada/worker-" + String(n)),
+    ),
   ];
 };
 

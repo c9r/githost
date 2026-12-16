@@ -34,7 +34,7 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
         {teams.map((t) => (
           <li class="box-row">
             <span class="box-row-main"><strong>{t.name}</strong>{t.description && <span class="box-row-meta"> {t.description}</span>}</span>
-            <span class="box-row-side">{t.members !== null && plural(t.members, "member")}{t.repos !== null && <>, {plural(t.repos, "repository", "repositories")}</>}</span>
+            <span class="box-row-side ot-counts">{t.members !== null && plural(t.members, "member")}{t.repos !== null && <>, {plural(t.repos, "repository", "repositories")}</>}</span>
           </li>
         ))}
       </ul>
@@ -43,3 +43,7 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
   <Pagination label="Team pages" previous={links.previous} following={links.next} />
   </div>
 </ProfileLayout>
+<style>
+  /* How many members and repositories this team has: facts about it, in ink, named by their nouns (box-row-side is gray). */
+  .box-row-side.ot-counts { color: var(--fg-default); font-size: var(--text-sm); }
+</style>

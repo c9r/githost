@@ -49,6 +49,12 @@ interface DispatchWire {
   readonly workflows?: readonly string[] | undefined;
   /** That event's own part of `github.event`: GitHub's webhook body, or `{schedule}`. */
   readonly payload?: { readonly [key: string]: unknown } | undefined;
+  /**
+   * A pull dispatch's `github.event`: GitHub's pull_request body, made when it's sent (ci-dispatch-ops
+   * pullBodyOf). Apart from `payload` because a runner that doesn't know it must still judge the
+   * workflows' `types`: one that reads `payload` would take them as judged and start them all.
+   */
+  readonly pullPayload?: { readonly [key: string]: unknown } | undefined;
   readonly mergeGroup?:
     | { readonly baseRef: string; readonly baseSha: string }
     | undefined;
@@ -69,8 +75,8 @@ interface DispatchDef extends DispatchRef {
   readonly actorId: Repo.AccountId | null;
   /** That actor's owner, for an agent. */
   readonly actorOwnerId: Repo.AccountId | null;
-  /** Whose act its runs are, for register.ts's hooks. A fork's is a stranger's, whoever started it. */
-  readonly standing: Events.Standing;
+  /** The act that asked for it (acts.ts): its runs are for whoever did it, and for what set that off. */
+  readonly act: Acts.Id;
 }
 
 type DispatchState = "pending" | "sent" | "refused" | "failed" | "cancelled";
@@ -91,7 +97,7 @@ type DispatchRow = {
   readonly body: string;
   readonly actorId: number | null;
   readonly actorOwnerId: number | null;
-  readonly standing: Events.Standing;
+  readonly act: number;
   readonly state: DispatchState;
   readonly tries: number;
   readonly nextAt: number | null;

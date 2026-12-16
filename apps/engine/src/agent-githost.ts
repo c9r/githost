@@ -7,6 +7,7 @@
 import { CLAIMS_MS } from "@githost/lib/claims";
 import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
 import { openBox } from "@githost/lib/sealed-box";
+import type * as ClaudeUsage from "./claude-usage.ts";
 
 /** Whose container it is. From repo's seal and row at boot, never from anything the container says. */
 interface AgentOf {
@@ -92,13 +93,46 @@ async function callAs(
   );
 }
 
+/**
+ * What one call to Claude used, as Claude's answer said, told to the agent's record: the agent's
+ * spend (claude-usage.ts). One call. Throws when githost doesn't take it.
+ */
+async function used(
+  githost: AgentGithost,
+  of: AgentOf,
+  call: string,
+  at: number,
+  usage: ClaudeUsage.Used,
+): Promise<void> {
+  const response = await callAs(
+    githost,
+    of,
+    "POST",
+    "/api/runner/claude/used",
+    {
+      agent: of.agentId,
+      call,
+      at,
+      usage,
+    },
+  );
+  await response.body?.cancel();
+  if (!response.ok)
+    throw new Error("githost answered " + String(response.status));
+}
+
 /** What a key's box is bound to: as auth's claude.ts boxContext. */
 const boxContext = (ownerId: number): string =>
   "claude-key a" + String(ownerId);
 
 const ANTHROPIC = "https://api.anthropic.com";
 /** A key or token nobody could take for a real one. */
-const MADE_UP = /^(?:sk-ant-)?stand-in-/;
+const MADE_UP = /^(?:sk-ant-(?:oat01-)?)?stand-in-/;
+/**
+ * A Claude subscription's token (`claude setup-token`), which only a site administrator may give
+ * (auth's claude.ts): Claude Code takes it as CLAUDE_CODE_OAUTH_TOKEN, and Anthropic as a bearer.
+ */
+const SUBSCRIPTION_TOKEN = /^sk-ant-o[ar]t/;
 
 /**
  * `spend`, unless it would send a real key somewhere that isn't Anthropic: a test instance's CLAUDE_API
@@ -176,7 +210,11 @@ async function spendOf(
         message:
           "githost can't open the Claude key it was given: give it again",
       }
-    : onlyToAnthropic(githost, { may: true, kind: "key", key });
+    : onlyToAnthropic(githost, {
+        may: true,
+        kind: SUBSCRIPTION_TOKEN.test(key) ? "token" : "key",
+        key,
+      });
 }
 
 /**
@@ -219,4 +257,4 @@ async function keyRefused(
 }
 
 export type { AgentGithost as Githost, AgentOf as Of, AgentSpend as Spend };
-export { boxContext, callAs, claimOf, keyRefused, spendOf };
+export { boxContext, callAs, claimOf, keyRefused, spendOf, used };

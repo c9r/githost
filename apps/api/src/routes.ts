@@ -311,6 +311,24 @@ const ADMIN_ROUTES: readonly Route[] = [
   {
     aspect: "admin",
     method: "GET",
+    path: "/api/v3/admin/accounts/:login/caps",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "The caps on what the account makes, whatever its plan (docs/using/limits.md): each one's limit, default and the change that set it, and the latest changes. The caller, auth's site-admin check (1), the directory (1), the Account's GET /caps on the caller's seal (1). 404 for anyone not a site administrator.",
+  },
+  {
+    aspect: "admin",
+    method: "PUT",
+    path: "/api/v3/admin/accounts/:login/caps",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{organizations?, agents?, tokens?, runners?, repositories?, reason?}, each a whole number up to its ceiling or null for the default: the caller, the site-admin check (1), the directory (1), the Account's PUT /caps on the caller's seal (1), which takes only a session the administrator signed in to (403 sign-in-required for a token) and keeps each change with who made it. Answers as GET. 404 for anyone not a site administrator; 422 a cap unknown or out of range, or an agent's.",
+  },
+  {
+    aspect: "admin",
+    method: "GET",
     path: "/api/v3/admin/accounts/:login/plan",
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
@@ -832,7 +850,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "The repository with the caller's permissions, ETag from its version (304 for If-None-Match); 301 to /repositories/:id for an old name: rest getRepo (≤2).",
+      "The repository with the caller's permissions, 301 to /repositories/:id for an old name: rest getRepo (≤2).",
   },
   {
     aspect: "rest",
@@ -859,7 +877,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "The repository by id (where a moved repository's 301 points), ETag as by name: rest getRepoById (≤2).",
+      "The repository by id (where a moved repository's 301 points), rest getRepoById (≤2).",
   },
   {
     aspect: "rest",
@@ -1317,7 +1335,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{branch}: bring a fork's branch up to its parent's (GitHub's Sync fork): {message, merge_type: none|fast-forward|merge, base_branch: parent-owner:branch}. rest mergeUpstream (≤3). 409 when the two conflict, 422 not a fork or no such branch upstream, 404 no such branch here.",
+      "{branch}: bring a fork's branch up to its parent's (GitHub's Sync fork): {message, merge_type: none|fast-forward|merge, base_branch: parent-owner:branch}; a branch the fork lacks is created. rest mergeUpstream (≤3). 409 on conflicts, 422 not a fork or no such branch upstream.",
   },
   {
     aspect: "rest",
@@ -1668,6 +1686,15 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "A job's whole log as text/plain, piped with its Content-Length and never buffered (GitHub redirects to a download; the bytes come at once): directory repoByName (1), RepoService GET /ci/:repoId/jobs/:jobId/log (1), whose Repo decides who reads it (actions:read). 404 no repository, job or log; 410 expired.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/actions/jobs/:job_id/rerun",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Re-run one job of a run's latest attempt, and the jobs that need it, as a new attempt (actions:write): the repository (1), the Repo's job rerun, which dispatches it (1) (rest rerunJob). 201 {}.",
   },
   {
     aspect: "rest",
@@ -2560,9 +2587,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/commits/:ref",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 4,
+    subrequests: CALLER_CALLS + 5,
     summary:
-      "?page=&per_page=: the commit at a branch, tag or sha as GitHub's, with its stats and files (the engine's first 300; total_files and files_truncated say when there are more, patch_too_large where a text file has no patch) and ours: pushed_by and provenance, its chain named: the Repo's code read on the caller's code claim, which decides who may read (1), the authors' accounts (2), the chain's names (1) (rest getCommit). 422 for an unknown ref.",
+      "?page=&per_page=: the commit at a branch, tag or sha as GitHub's, with its stats and files (the first 300, or pages of at most 100 up to 3,000, with Link; total_files and files_truncated say when there are more, patch_too_large where a text file has no patch) and ours: pushed_by and provenance, its chain named: the Repo's code read on the caller's code claim, which decides who may read (1), the authors' accounts (2), the chain's names (1), a large commit's page or sums (1) (rest getCommit). 422 for an unknown ref.",
   },
   {
     aspect: "rest",
@@ -2821,9 +2848,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/search/issues",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 5,
+    subrequests: CALLER_CALLS + 7,
     summary:
-      "GitHub's issue search over what the caller reads, as web's search reads it (repo's merged reviews, narrowed by GitHub's qualifiers: is:, author:, assignee:, label:, dates and more), newest update first or by created, updated or comments; at most one repo:, GitHub's 422 (404 to a stranger) for one the caller can't read. Pages past the first 100 results are refused. The names (1), the repository (1), the reviews (1), their authors and repositories (2) (rest searchIssues).",
+      "GitHub's issue search over what the caller reads, as web's search reads it (repo's merged reviews, narrowed by GitHub's qualifiers: is:, author:, assignee:, label:, dates and more), newest update first or by created, updated or comments; at most two repositories (five repo: names), GitHub's 422 (404 to a stranger) for one the caller can't read, and 422 naming any qualifier it can't apply. Pages past the first 100 results are refused. The names (1), each named repository's access (1) and reviews (1), their authors and repositories (2) (rest searchIssues).",
   },
   {
     aspect: "rest",
@@ -2832,7 +2859,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "GitHub's repository search: every public repository and the caller's own, by BM25 with the exact name first, or sort=updated by the latest push; in:, user:, org: and pushed:. Pages past the first 100 results are refused. The search (1) and its owners (1) (rest searchRepositories).",
+      "GitHub's repository search: every public repository and the caller's own, by BM25 with the exact name first, or sort=updated by the latest push; in:, user:, org: and pushed:, and 422 naming any other qualifier. Pages past the first 100 results are refused. The search (1) and its owners (1) (rest searchRepositories).",
   },
   {
     aspect: "rest",
@@ -2850,7 +2877,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 1,
     summary:
-      "An import started: RepoService /imports on S(api, imports) (1). 201 {id, partSize, direct}; 401 anonymous; 403 no write.",
+      "{size}: an import of that many bytes started, reserved against the owner's storage from now until it goes: RepoService /imports on S(api, imports) (1). 201 {id, size, partSize, parts, direct}; 401 anonymous; 403 no write or past the storage limit; 422 no size.",
   },
   {
     aspect: "rest",
@@ -2859,7 +2886,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 1,
     summary:
-      "A part's presigned PUT straight to R2, when the host has R2's S3 credentials: RepoService (1). 404 without them.",
+      "A part's presigned PUT straight to R2, its exact length signed, when the host has R2's S3 credentials: RepoService (1). {partNumber, method, bytes, url, expires}; 404 without them; 400 past the import's parts.",
   },
   {
     aspect: "rest",
@@ -2868,7 +2895,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 1,
     summary:
-      "A part (≤ 64 MiB, its Content-Length required), streamed to RepoService and on to R2 (1). 411 without a length.",
+      "A part, its Content-Length exactly what the import's size makes it (partSize, the last what's left), streamed to RepoService and on to R2 (1). 411 without a length; 400 another length.",
   },
   {
     aspect: "rest",
@@ -2886,7 +2913,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 1,
     summary:
-      "An import started: RepoService /imports on S(api, imports) (1). 201 {id, partSize, direct}; 401 anonymous; 403 no write. (an acceptance repository's flat name)",
+      "{size}: an import of that many bytes started, reserved against the owner's storage from now until it goes: RepoService /imports on S(api, imports) (1). 201 {id, size, partSize, parts, direct}; 401 anonymous; 403 no write or past the storage limit; 422 no size. (an acceptance repository's flat name)",
   },
   {
     aspect: "rest",
@@ -2895,7 +2922,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 1,
     summary:
-      "A part's presigned PUT straight to R2, when the host has R2's S3 credentials: RepoService (1). 404 without them. (an acceptance repository's flat name)",
+      "A part's presigned PUT straight to R2, its exact length signed, when the host has R2's S3 credentials: RepoService (1). {partNumber, method, bytes, url, expires}; 404 without them; 400 past the import's parts. (an acceptance repository's flat name)",
   },
   {
     aspect: "rest",
@@ -2904,7 +2931,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 1,
     summary:
-      "A part (≤ 64 MiB, its Content-Length required), streamed to RepoService and on to R2 (1). 411 without a length. (an acceptance repository's flat name)",
+      "A part, its Content-Length exactly what the import's size makes it (partSize, the last what's left), streamed to RepoService and on to R2 (1). 411 without a length; 400 another length. (an acceptance repository's flat name)",
   },
   {
     aspect: "rest",
@@ -3353,6 +3380,60 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/repos/:owner/:repo/keys/:name",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "One key by its name (secrets:write): Repo's Keys.View, never its value: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/repos/:owner/:repo/keys/:name",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Save a key, or change the one of that name: {value, or encrypted_value and key_id sealed to actions/secrets/public-key as gh seals one; where: {hosts, headers, calls?} (a new key's, or another); about?}. Secrets:write, from a person signed in or on a token they made signed in, never an agent's. 201 Keys.View when new, else 200; 422 for a value that doesn't open, and a new host or header takes the value again: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/repos/:owner/:repo/keys/:name",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Remove a key, and every agent's use of it (secrets:write). 204: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:owner/:repo/keys/:name/uses",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Who used a key and when (secrets:write): {uses: [{by: {kind: agent|job, id}, hour, host, call, sent, refused, lastAt, lastSentAt, why}], after}, an hour a row (call: the place's name, or the method; never the path), latest first, 100 a page (?after= from the last); kept 90 days: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/repos/:owner/:repo/keys/:name/agents/:login",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Let the agent :login use a key: {until?} (ms; null until it's taken away). Secrets:write, from a person as for a save. Keys.View; 422 no-agent: directory repoByName (1) and the agent (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/repos/:owner/:repo/keys/:name/agents/:login",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Take the agent :login's use of a key away (secrets:write); its next request with it is refused. 204: directory repoByName (1) and the agent (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/repos/:owner/:repo/record",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 3,
@@ -3365,8 +3446,7 @@ const REST_ROUTES: readonly Route[] = [
     path: "/api/v3/repos/:owner/:repo/issues/:number",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 3,
-    summary:
-      "An issue as the caller sees it: rest getIssue (≤3). ETag and 304.",
+    summary: "An issue as the caller sees it: rest getIssue (≤3).",
   },
   {
     aspect: "rest",
@@ -4223,10 +4303,10 @@ const RUNNER_ROUTES: readonly Route[] = [
     aspect: "runner",
     method: "POST",
     path: "/api/runner/keys/use",
-    accepts: [service(["engine"], "key")],
+    accepts: [service(["engine"], "key"), service(["engine"], "job-key")],
     subrequests: 1,
     summary:
-      "May each of the requests an agent's container is about to make carry its saved key now: {uses: [{key, host, method, path, headers}]}, at most 32 and all of one repository's keys, to its keys object (1; its own 1). {answers: [{may: true, box, where} or {may: false, message}]}, in order.",
+      "May each of the requests an agent's container is about to make carry its saved key now: {uses: [{key, host, method, path, headers}]}, at most 32 and all of one repository's keys, to its keys object (1; its own 1). {answers: [{may: true, box, where} or {may: false, message}]}, in order. A CI job's container asks on the engine's job-key claim, with {job, uses}.",
   },
   {
     aspect: "runner",
@@ -4434,9 +4514,9 @@ const RUNNER_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/runner",
     accepts: [raw],
-    subrequests: 3,
+    subrequests: 4,
     summary:
-      "The runner as githost has it: verify (1), its RunnerQueue's view (1), its owner's and agents' names from the directory (1).",
+      "The runner as githost has it: verify (1), its RunnerQueue's view (1), its owner's and agents' names from the directory (1), and for a container since when its agent shouldn't run, from the agent's Account (1).",
   },
   {
     aspect: "runner",
@@ -4446,6 +4526,15 @@ const RUNNER_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "The engine asking whether a container's agent may call Claude now, on its claim for that container alone: auth's POST /claude/spend at the owner (1), which answers the owner's key sealed to the engine, or why not.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/claude/used",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "The engine's count of what one call of a container's agent to Claude used, read from Claude's answer, on its claim for that container alone: auth's POST /usage/claude at the agent (1), its spend (or the limiter, 1, for a claim that doesn't verify).",
   },
   {
     aspect: "runner",
@@ -4482,6 +4571,15 @@ const RUNNER_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "The runner's reconcile, 413 past 200 sessions or 500 folders before any call: verify (1), the queue's report (1).",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/ended",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "An agent's container is gone, on the engine's claim alone (404 for a runner's credential): verify (1), the queue's ended (1).",
   },
   {
     aspect: "runner",

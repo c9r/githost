@@ -9,6 +9,7 @@
 // Activity's acts 3 (4 for a refused cursor) or a later Repositories page 3 (4 for a refused key),
 // and the overview's tokens 1 (auth lists them to the person and an administrator): 9 at most.
 // A POST 2 (agentAct). Signed out: pages/-/profile.
+import { endDay } from "@githost/lib/end-day";
 import { HttpError } from "@githost/lib/http-error";
 import { longer } from "../../lib/account/ending";
 import Blankslate from "../../components/Blankslate.astro";
@@ -26,11 +27,14 @@ import SessionCard from "../../components/sessions/SessionCard.astro";
 import SessionItem from "../../components/sessions/SessionItem.astro";
 import { tally } from "../../lib/feed";
 import { agentPath, loginParam, profilePath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
-import { usd, usdExact, goalWords, goalInput, parseGoal, type Goal } from "../../lib/sessions";
+import { usd, usdExact, usdRow, goalWords, goalInput, parseGoal, type Goal } from "../../lib/sessions";
 import { PROFILE_TABS, type ProfileTabKey } from "../../lib/nav";
 import { flash, load } from "../../lib/page";
 import { atLeast, exactly, withParam, type Tally } from "../../lib/paging";
 import { expiresSoon } from "../../lib/tokens";
+import { ON_GITHOST, START_ON_COOKIE, claudeKeyState, startPost, type StartOutcome } from "../../lib/account/start";
+import { readOrg } from "../../lib/account/orgs";
+import StartForm from "../../components/sessions/StartForm.astro";
 import { accountTokens, actorActivity, agentAct, agentProfile, personCutOff, personRead, personRepoRows, type AgentProfile, type ProfileTab } from "../../lib/account/profile";
 
 const name = loginParam(Astro.params.name);
@@ -49,14 +53,12 @@ const here = served ?? agentPath(name);
 /** This page at a tab (`?tab=`, none for the overview). */
 const tabPath = (t?: ProfileTabKey) => (t !== undefined && t !== "overview" ? `${here}?tab=${t}` : here);
 
-/** A day tokens end on, as auth's notice says it. */
-const endDay = (at: number) => new Date(at).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
-
 const confirm = Astro.url.searchParams.get("confirm");
 // Sessions (docs/api/runners.md): start, change the goal, renew, stop and wake; fund it ("Budgets");
 // revoke it. auth decides who may (its person, its chain, an administrator; never the agent on
 // itself); its refusal comes back as a flash. A person's profile takes one: an administrator signs
 // them out everywhere (auth refuses anyone else).
+let startRefused: StartOutcome | null = null;
 if (Astro.request.method === "POST") {
   if (!isAgent) {
     const form = await Astro.request.formData();
@@ -85,16 +87,25 @@ if (Astro.request.method === "POST") {
       return backTo({ fund: "1", failed: `That didn't work: ${e.message}.` });
     }
   }
-  if (action === "start" || action === "goal" || action === "renew" || action === "stop" || action === "wake") {
+  // Start (components/sessions/StartForm.astro): a refusal renders the form again below, with what
+  // was typed but the key.
+  if (action === "start") {
+    const leftRaw = field("left");
+    const left = leftRaw === "" ? null : Number(leftRaw);
+    const r = await startPost(s, { agent: name, left: left !== null && Number.isFinite(left) ? left : null }, form);
+    if (r.started) {
+      Astro.cookies.set(START_ON_COOKIE, r.where, { path: "/", maxAge: 60 * 60 * 24 * 365, sameSite: "lax", secure: Astro.url.protocol === "https:", httpOnly: true });
+      return Astro.redirect(`${sessionPath(name, r.session ?? "")}?${new URLSearchParams({ done: r.where === ON_GITHOST ? `Started. ${name} starts on githost in a minute or so.` : `Started. ${name} starts when its computer next takes work.` })}`, 303);
+    }
+    startRefused = r;
+    Astro.response.status = r.status;
+  }
+  if (action === "goal" || action === "renew" || action === "stop" || action === "wake") {
     const back = (q: Record<string, string>) => Astro.redirect(sessionsPath(name, q), 303);
     const goal = parseGoal(field("goal"));
     const message = field("message") || null;
-    if (goal === undefined) return back({ ...(action === "start" ? { start: "1" } : action === "goal" ? { goal: "1" } : { confirm: action }), failed: "A goal is an issue, as owner/repo#12, or an issue file, as owner/repo/path/to/issue.md." });
+    if (goal === undefined) return back({ ...(action === "goal" ? { goal: "1" } : { confirm: action }), failed: "A goal is an issue, as owner/repo#12, or an issue file, as owner/repo/path/to/issue.md." });
     try {
-      if (action === "start") {
-        const r = await agentAct(s, name, { kind: "start", runner: field("runner") || null, goal, message });
-        return Astro.redirect(`${sessionPath(name, r.session ?? "")}?${new URLSearchParams({ done: `Started. ${name} starts when ${field("runner-name") || "the runner"} next takes work.` })}`, 303);
-      }
       if (action === "goal") {
         await agentAct(s, name, { kind: "goal", goal, message });
         return back({ done: goal === null ? `${name}'s goal is cleared.` : `${name}'s goal is set. A running session reads it at its next turn; an asleep one is woken to it.` });
@@ -125,7 +136,7 @@ if (Astro.request.method === "POST") {
       return Astro.redirect(`${here}?${new URLSearchParams({ failed: `That didn't work: ${e.message}.` })}`, 303);
     }
   }
-  try {
+  if (startRefused === null) try {
     if (action !== "revoke") throw new HttpError({ status: 400, type: "invalid", message: "not something this page does" });
     await agentAct(s, name, { kind: "revoke" });
     return Astro.redirect(`${here}?${new URLSearchParams({ done: `${name} is revoked. Nothing it holds works any more; its history stays.` })}`, 303);
@@ -161,8 +172,8 @@ const isSelf = s.viewerId === (a?.agent.id ?? person?.id);
 const feed = a?.feed ?? person?.feed ?? null;
 const events = feed?.events ?? [];
 const tokens = a?.tokens ?? person?.tokens ?? null;
-// Sessions: shown to whoever auth shows them (its person, its chain, an administrator, itself);
-// the agent itself reads its own but doesn't act on them.
+// Sessions: shown to whoever auth shows them (its person, its chain, an owner of its organization,
+// itself), who may also fund it; the agent itself reads its own but doesn't act on them.
 const sess = a?.sessions ?? null;
 const sessions = sess?.sessions ?? [];
 const compact = sess?.compact ?? { state: "none" as const, since: null, session: null };
@@ -185,7 +196,16 @@ const sessionLabel = (id: string) => {
 };
 const fundForm = tab === "sessions" && canFund && limited && Astro.url.searchParams.get("fund") !== null;
 const LEDGER: Record<string, string> = { set: "Budget set", spend: "Spent", allot: "Given to", release: "Released by", fund: "Funded", return: "Returned to its creator", returned: "Returned by" };
-const sessionForm = tab === "sessions" && canAct ? (Astro.url.searchParams.get("start") !== null ? "start" : Astro.url.searchParams.get("goal") !== null && live !== undefined ? "goal" : null) : null;
+// A revoked agent starts nothing, whatever the address asks.
+const sessionForm = tab === "sessions" && canAct && a?.revoked !== true ? (startRefused !== null || Astro.url.searchParams.get("start") !== null ? "start" : Astro.url.searchParams.get("goal") !== null && live !== undefined ? "goal" : null) : null;
+// The start form (StartForm): its owner's Claude key, read only when it's open (1), and for an
+// organization's agent with no key, whether the viewer is an owner who may give one.
+const startOwner = a === null ? null : { id: a.agent.ownerId, login: a.agent.owner, org: a.agent.ownerType === "Organization", mine: a.agent.ownerType !== "Organization" && a.agent.owner === me.name };
+const startClaude = sessionForm === "start" && startOwner !== null ? await claudeKeyState(s, startOwner.id) : null;
+const signedIn = me.kind === "user" && me.signedIn === true;
+const mayGiveKey = startOwner === null || !signedIn || startClaude === null || !startClaude.containers || startClaude.has ? false : startOwner.org ? (await readOrg(s, startOwner.login))?.viewerRole === "owner" : startOwner.mine;
+const startLeft = budget !== null && budget.budget !== null ? Math.max(0, budget.headroom ?? 0) : null;
+const startShown = startRefused !== null && !startRefused.started ? startRefused : null;
 const goalText = (g: Goal | null | undefined) => goalInput(g ?? null);
 const counts = new Map<string, { words: [string, string]; n: number }>();
 for (const e of events) {
@@ -247,7 +267,7 @@ const who = short;
     {a?.creator && a.creator !== agentPerson && <><dt>Made by</dt><dd><a href={profilePath(a.creator)}>{a.creator}</a></dd></>}
     {a && a.chain.some((l) => l !== agentPerson) && <><dt>Limited to</dt><dd>what {a.chain.map((l, i) => <>{i > 0 && ", "}<a href={profilePath(l)}>{l}</a></>)} can do</dd></>}
   </Fragment>
-  {(sess !== null || revoked) && <SessionCard slot="aside" agent={name} compact={compact} live={live} runner={live ? runnerName(live.runner) : null} usage={sess?.usage ?? null} budget={budget} canAct={canAct} canFund={canFund} revoked={revoked ? { restore: restoreAt } : null} />}
+  {(sess !== null || revoked) && <SessionCard slot="aside" agent={name} compact={compact} live={live} runner={live ? runnerName(live.runner) : null} usage={sess?.usage ?? null} budget={budget} canAct={canAct} starting={sessionForm === "start"} canFund={canFund} revoked={revoked ? { restore: restoreAt } : null} />}
   {a?.stopped && (
     <Flash variant="attention" title="Stopped." class="profile-flash">
       Its creator left {a.stopped.org}, so {who} can do nothing there. An owner of {a.stopped.org} can adopt it to bring it back.
@@ -255,7 +275,7 @@ const who = short;
   )}
   {a !== null && a.pausedSince !== null && (
     <Flash variant="attention" title="Paused." class="profile-flash">
-      Its token ended on {endDay(a.pausedSince)}. Its work is where it was, on the computer it runs on.
+      Its token ended on {endDay(a.pausedSince)}. Its work is where it was{sessions.length === 0 && ", on the computer it runs on"}.
       {mayCarry && <> {carriedBy} Give it a new token instead if somebody else may have the old one.</>}
       {mayCarry && (
         <Fragment slot="actions">
@@ -420,36 +440,8 @@ const who = short;
         </Confirm>
       )}
 
-      {sessionForm === "start" && (
-        <form method="post" action={sessionsPath(name)} class="set-sheet" aria-labelledby="start-h">
-          <div class="set-body stack">
-            <h3 id="start-h" class="sess-form-h">Start a session</h3>
-            {runners.length === 0 ? (
-              <p class="muted">{owner === me?.name ? <>You have no runners yet. <a href="/settings/runners?new=1">Register one</a> on the machine that should run {name}.</> : <>No runner of {owner ?? "its owner"}'s is readable here.</>}</p>
-            ) : (
-              <div class="field">
-                <label for="start-runner">Runner</label>
-                <select id="start-runner" name="runner" required>
-                  {runners.map((r, i) => <option value={r.id} selected={i === 0}>{r.name} · up to {r.capacity} at once</option>)}
-                </select>
-              </div>
-            )}
-            <div class="field">
-              <label for="start-goal">Goal <span class="muted">(optional)</span></label>
-              <input id="start-goal" name="goal" type="text" class="mono" autocomplete="off" spellcheck="false" placeholder="owner/repo#12" aria-describedby="start-goal-hint" />
-              <span class="hint" id="start-goal-hint">An issue, <code>owner/repo#12</code>, or an issue file, <code>owner/repo/path/to/issue.md</code>.</span>
-            </div>
-            <div class="field">
-              <label for="start-message">First words <span class="muted">(optional)</span></label>
-              <textarea id="start-message" name="message" rows="3" maxlength="10000" aria-describedby="start-message-hint"></textarea>
-              <span class="hint" id="start-message-hint">What the session hears first.</span>
-            </div>
-          </div>
-          <div class="set-foot">
-            <Button href={sessionsPath(name)}>Cancel</Button>
-            <Button type="submit" variant="primary" name="action" value="start" disabled={runners.length === 0}>Start session</Button>
-          </div>
-        </form>
+      {sessionForm === "start" && startOwner !== null && (
+        <StartForm agent={name} short={short} owner={startOwner} runners={runners} claude={startClaude} mayGiveKey={mayGiveKey} left={startLeft} remembered={Astro.cookies.get(START_ON_COOKIE)?.value ?? null} values={startShown?.values ?? null} refused={startShown?.refused ?? null} action={sessionsPath(name)} cancel={sessionsPath(name)} />
       )}
       {sessionForm === "goal" && live && (
         <form method="post" action={sessionsPath(name)} class="set-sheet" aria-labelledby="goal-h">
@@ -507,10 +499,10 @@ const who = short;
         </form>
       )}
       <dl class="summary panel ledger-sum">
-        <div><dt>Budget</dt><dd>{usdExact(budget.budget)}</dd></div>
-        <div><dt>Spent</dt><dd>{usdExact(budget.spent)}<span class="muted">as reported</span></dd></div>
-        {budget.allotted > 0 && <div><dt>Given to its agents</dt><dd>{usdExact(budget.allotted)}</dd></div>}
-        <div><dt>Left</dt><dd>{usdExact(Math.max(0, budget.headroom ?? 0))}{over > 0 && <span class="out-ink">· {usdExact(over)} over</span>}{budget.exhausted && <span class="out-ink">· out since {budget.exhaustedAt !== null ? <Time at={budget.exhaustedAt} /> : "its last turn"}</span>}</dd></div>
+        <div><dt>Budget</dt><dd>{usd(budget.budget)}</dd></div>
+        <div><dt>Spent</dt><dd>{usd(budget.spent)}<span class="muted">as reported</span></dd></div>
+        {budget.allotted > 0 && <div><dt>Given to its agents</dt><dd>{usd(budget.allotted)}</dd></div>}
+        <div><dt>Left</dt><dd>{usd(Math.max(0, budget.headroom ?? 0))}{over > 0 && <span class="out-ink">· {usd(over)} over</span>}{budget.exhausted && <span class="out-ink">· out since {budget.exhaustedAt !== null ? <Time at={budget.exhaustedAt} /> : "its last turn"}</span>}</dd></div>
         {budget.unpriced.length > 0 && <div><dt>Priced at the dearest model</dt><dd>{budget.unpriced.join(", ")}</dd></div>}
       </dl>
       {ledger.length > 0 && (
@@ -522,7 +514,7 @@ const who = short;
                 {e.kind === "spend" && e.session !== null && <> in <a href={sessionPath(name, e.session)}>{sessionLabel(e.session)}</a></>}
                 {e.by !== null && e.kind !== "spend" && <span class="muted"> by {e.by}</span>}
               </span>
-              <span class={`ledger-amt${e.kind === "spend" || e.kind === "allot" || e.kind === "return" ? " out" : ""}`}>{e.kind === "spend" || e.kind === "allot" || e.kind === "return" ? "−" : "+"}{usdExact(e.amount)}</span>
+              <span class={`ledger-amt${e.kind === "spend" || e.kind === "allot" || e.kind === "return" ? " out" : ""}`} title={usdExact(e.amount)}>{e.kind === "spend" || e.kind === "allot" || e.kind === "return" ? "−" : "+"}{usdRow(e.amount)}</span>
               <span class="ledger-when muted"><Time at={e.at} /></span>
             </li>
           ))}

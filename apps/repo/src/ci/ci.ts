@@ -39,6 +39,10 @@ interface WorkflowVal extends WorkflowRef {
   readonly path: string;
   readonly name: string;
   readonly state: WorkflowState;
+  /** Whether anything its `on:` asks for on the default branch starts it. */
+  readonly canStart: boolean;
+  /** What it asks for there that starts nothing here: `release`, `pull_request: labeled`. */
+  readonly unsupportedEvents: readonly string[];
   readonly createdAt: Repo.Millis;
   readonly updatedAt: Repo.Millis;
 }
@@ -144,6 +148,8 @@ interface CheckVal extends CheckRef, Repo.Versioned {
   readonly logParts: number;
   /** When a stored log expires (the retention rule), else null. Its bytes are read under a grant. */
   readonly logExpiresAt: Repo.Millis | null;
+  /** When its annotations expired with the log; null while they haven't, or when it has none. */
+  readonly annotationsExpiredAt: Repo.Millis | null;
   readonly workflowName: string | null;
   readonly runEvent: string | null;
   readonly summaryBytes: number | null;

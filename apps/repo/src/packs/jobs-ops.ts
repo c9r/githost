@@ -238,6 +238,10 @@ function swap(context: Repo.Context, message: SwapMessage): void {
         for (const x of result.value.extras)
           PacksSql.insertGarbage(sql, x.key, "job refused", now);
       refuse(context, job.jobId, "the repository is being deleted", now);
+    } else if (result.kind === "cover") {
+      // A cover is never one of pack_jobs' (cover-ops.ts keeps its own): what it stored goes.
+      PacksSql.insertGarbage(sql, result.value.key, "not a pack job's", now);
+      refuse(context, job.jobId, "a cover's report for a pack job", now);
     } else if (result.kind === "check" || result.kind === "reaches")
       // Read-only: its answer stays on the row (pack_jobs.result) for whoever asked.
       PacksSql.endJob(sql, job.jobId, "swapped", null);
@@ -564,7 +568,7 @@ function parseResult(v: unknown): JobResult {
     }
     default:
       return bad(
-        "result.kind must be repack, scan, rewrite, index, check or reaches",
+        "result.kind must be repack, scan, rewrite, index, check, reaches or removed",
       );
   }
 }

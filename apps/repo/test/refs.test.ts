@@ -10,14 +10,14 @@ import type {
 import { describe, expect, it } from "vitest";
 import { RESTORE_WINDOW_MS } from "@githost/lib/versions";
 import { MIGRATED } from "../src/protection/protection.ts";
-import * as PacksSql from "../src/packs/packs-sql.ts";
-import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as Rules from "./fixtures/rules.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import type * as Refs from "../src/refs/refs.ts";
 import { keptName, ZERO_OID } from "../src/refs/refs.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import type { HooksService } from "@githost/hooks/client";
+import * as PacksSql from "../src/packs/packs-sql.ts";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import { engineHooks, type EngineCall } from "./fixtures/engine-fake.ts";
 import { TEST_KEYS } from "./keys.ts";
@@ -674,7 +674,7 @@ describe("refs", () => {
     );
   });
 
-  it("removes a kept tip for good, named whole, or every one, by the repository's administrator, with reclaim due now", async () => {
+  it("removes a kept tip for good, named whole, or every one, by the repository's administrator, a root until what only it reached is listed", async () => {
     const stub = await fresh("refs-kept-remove", "public");
     await runInDurableObject(
       stub,
@@ -706,7 +706,6 @@ describe("refs", () => {
         method: "DELETE",
         headers: by,
       });
-    /** When reclaim is next due, and the tips its scan would keep. */
     const reclaim = (): Promise<{ due: number | undefined; kept: string[] }> =>
       runInDurableObject(
         stub,
@@ -1034,13 +1033,7 @@ describe("refs", () => {
           ["refs/heads/guarded", C],
         ] as const)
           RefsSql.apply(sql, [{ name, old: ZERO_OID, new: oid }], by, 1, true);
-        ProtectionSql.put(
-          sql,
-          "guarded",
-          { ...MIGRATED, reviews: null },
-          11,
-          1,
-        );
+        Rules.put(sql, "guarded", { ...MIGRATED, reviews: null }, 11, 1);
       },
     );
     const remove = async (
@@ -1260,7 +1253,7 @@ describe("refs", () => {
       (_instance: RepoDomain, state: DurableObjectState) => {
         const sql = state.storage.sql;
         const by = pushBy(7, 11);
-        ProtectionSql.put(sql, "main", { ...MIGRATED, reviews: null }, 11, 1);
+        Rules.put(sql, "main", { ...MIGRATED, reviews: null }, 11, 1);
         RefsSql.apply(
           sql,
           [{ name: "refs/heads/main", old: ZERO_OID, new: A }],

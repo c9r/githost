@@ -1,6 +1,6 @@
 // The keys routes' bodies, checked: people's at Repo's edge, and again in the object they're passed to. A
 // refusal never repeats a key's value.
-import type * as Audit from "@githost/lib/audit";
+import * as Audit from "@githost/lib/audit";
 import { HttpError } from "@githost/lib/http-error";
 import * as KeyPlace from "@githost/lib/key-place";
 import { refusedName } from "@githost/lib/key-names";
@@ -67,6 +67,15 @@ const parseOwner = (body: Body): Keys.Owner => ({
     isInt(body.generation) && body.generation >= 0
       ? body.generation
       : contract("generation must be a count"),
+});
+
+const parseMoved = (body: Body): Keys.MovedBody => ({
+  ...parseOwner(body),
+  cause: Audit.parseCause(body.cause),
+});
+
+const parsePurge = (body: Body): Keys.PurgeBody => ({
+  cause: Audit.parseCause(body.cause),
 });
 
 /** What every write from Repo carries: only its claim reaches these routes, so who is as it said. */
@@ -164,11 +173,38 @@ function parseUse(body: Body): Keys.UseBody {
   return { uses: uses.map(useOf) };
 }
 
+/** POST /use from a job's container: the job's id beside the uses. */
+function parseJobUse(body: Body): Keys.JobUseBody {
+  const { job } = body;
+  if (!isInt(job) || job < 1) return contract("job must be a job's id");
+  return { job, ...parseUse(body) };
+}
+
+const namesOf = (v: unknown, field: string): readonly string[] =>
+  Array.isArray(v) && v.length <= 1000 && v.every(isStr)
+    ? v
+    : contract(field + " must be a list of names");
+
+/** PUT /jobs/:jobId, from Repo. */
+function parseJob(body: Body): Keys.JobBody {
+  const { names, secrets, endsAt } = body;
+  if (!isInt(endsAt) || endsAt < 0) return contract("endsAt must be a time");
+  return {
+    names: names === null ? null : namesOf(names, "names"),
+    secrets: namesOf(secrets, "secrets"),
+    endsAt,
+  };
+}
+
 export type { Changed, Given, Saved };
 export {
   parseChange,
   parseGive,
+  parseJob,
+  parseJobUse,
+  parseMoved,
   parseOwner,
+  parsePurge,
   parseSave,
   parseUse,
   parseWrite,

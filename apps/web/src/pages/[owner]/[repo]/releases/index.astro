@@ -23,9 +23,7 @@ const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
 const data = await load(Astro, () => readReleases(Astro.locals.services, found, before));
 if (data instanceof Response) return data;
-const { items, next } = data;
-// The latest: the newest published, non-prerelease release (GitHub's "Latest"), if it's on the first page.
-const latest = before === null ? items.find((r) => !r.draft && !r.prerelease)?.id : undefined;
+const { items, next, latest } = data;
 ---
 <Layout title={`Releases · ${name}`} repo={{ name, tab: "code", code: "releases", detail: found.detail, openPulls: found.openPulls }}>
   <PageHeader title="Releases" named><Fragment slot="description">Newest first · <a href={tagsPath(name)}>Tags</a></Fragment></PageHeader>

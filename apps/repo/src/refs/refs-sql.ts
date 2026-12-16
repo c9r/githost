@@ -326,8 +326,8 @@ function applyRefCommands(
       );
     const { seq } = sql
       .exec<{ seq: number }>(
-        "INSERT INTO ref_log (ref, old, new, agent_id, agent_owner_id, kind, reason, session, chain, login, at, replaced) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq",
+        "INSERT INTO ref_log (ref, old, new, agent_id, agent_owner_id, act, reason, session, at, replaced) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq",
         c.name,
         c.old,
         c.new,
@@ -510,6 +510,53 @@ function selectAcceptanceLog(
       limit,
     )
     .toArray();
+}
+
+/** The act that last put `oid` at the tip of `ref`, as its log says; undefined when none did. */
+function selectPushAct(
+  sql: SqlStorage,
+  ref: string,
+  oid: string,
+): Acts.Val | undefined {
+  const row = sql
+    .exec<{ act: number }>(
+      "SELECT act FROM ref_log WHERE new = ? AND ref = ? ORDER BY seq DESC LIMIT 1",
+      oid,
+      ref,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : ActsSql.select(sql, row.act);
+}
+
+/** The act that last moved `ref`, as its log says; nobody's when no account did, or it never moved. */
+function lastMover(sql: SqlStorage, ref: string): Acts.Val {
+  const row = sql
+    .exec<{ act: number }>(
+      "SELECT act FROM ref_log WHERE ref = ? ORDER BY seq DESC LIMIT 1",
+      ref,
+    )
+    .toArray()[0];
+  return ActsSql.select(sql, row?.act ?? Acts.NOBODY);
+}
+
+/**
+ * When `ref` first moved on from `from`, as its log says; from null, or a tip it never had: when it
+ * last moved. Null: it never did.
+ */
+function movedFromAt(
+  sql: SqlStorage,
+  ref: string,
+  from: Repo.Oid | null,
+): number | null {
+  return sql
+    .exec<{ at: number | null }>(
+      "SELECT coalesce(" +
+        "(SELECT at FROM ref_log WHERE ref = ?1 AND seq > (SELECT max(seq) FROM ref_log WHERE ref = ?1 AND new = ?2) ORDER BY seq LIMIT 1), " +
+        "(SELECT at FROM ref_log WHERE ref = ?1 ORDER BY seq DESC LIMIT 1)) AS at",
+      ref,
+      from,
+    )
+    .one().at;
 }
 
 /** The log's last seq now, 0 for none. */
@@ -715,9 +762,17 @@ function askExpireKept(
   return sql.exec<{ n: number }>("SELECT count(*) AS n FROM kept_tips").one().n;
 }
 
-/** Forget one kept tip now. The expiry pass, if armed for it, finds it gone. */
-function deleteKept(sql: SqlStorage, seq: number): void {
-  sql.exec("DELETE FROM kept_tips WHERE seq = ? RETURNING seq", seq).toArray();
+/** How many tips are kept. */
+function countKept(sql: SqlStorage): number {
+  return sql.exec<{ n: number }>("SELECT count(*) AS n FROM kept_tips").one().n;
+}
+
+/** Remove kept tip `seq` for good; the expiry pass, if armed for it, finds it gone. → whether it was there. */
+function deleteKept(sql: SqlStorage, seq: number): boolean {
+  return (
+    sql.exec("DELETE FROM kept_tips WHERE seq = ? RETURNING seq", seq).toArray()
+      .length > 0
+  );
 }
 
 /** Record a removal of kept tips before they expired: who, when and which ref, never the ids. */
@@ -833,6 +888,7 @@ export {
   ROOTS,
   REF_ROOTS,
   KEPT_ROOTS,
+  countKept,
   refsMigrations as migrations,
   selectRef as select,
   selectHead,
@@ -860,6 +916,8 @@ export {
   selectRefLog as selectLog,
   selectAcceptanceLog,
   lastLogSeq,
+  lastMover,
+  movedFromAt,
   selectKept,
   selectKeptMany,
   selectKeptDeleted,

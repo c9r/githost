@@ -633,6 +633,60 @@ describe("pick", () => {
       },
     ]);
   });
+  it("takes githost's own container when it's asked for by name, or says why there's none", async () => {
+    await world();
+    const a = await register("person", "person", "a");
+    await standing(a.id, 1000, 0);
+    // A computer with room is there, and the start still asks for the container.
+    expect((await pickBy(ACCOUNTS.person, "githost")).body).toEqual({
+      picked: false,
+      why: "no-container",
+      because: "no-key",
+      owner: "mona",
+      ownerType: "User",
+    });
+  });
+
+  it("takes a start from an agent whose own session runs on the computer, for helpers beside it", async () => {
+    await world();
+    const a = await register("person", "person", "a");
+    const b = await register("person", "person", "b");
+    await standing(a.id, 1000, 0);
+    await standing(b.id, 1000, 0);
+    // The owner's lead, say, running on a and not on either list, starts a helper.
+    const lead = 9_100_001;
+    const place = (runnerId: string) =>
+      inAccount("person", (context) => {
+        RunnerSql.place(context.sql, {
+          accountId: ACCOUNTS.person,
+          agentId: lead,
+          runnerId,
+          since: Date.now(),
+        });
+      });
+    await place(a.id);
+    expect((await pickBy(lead, a.id)).body).toMatchObject({
+      picked: true,
+      id: a.id,
+    });
+    // None named goes beside it, though b has as much room; b itself isn't its to start on.
+    expect((await pickBy(lead, null)).body).toMatchObject({ id: a.id });
+    expect((await pickBy(lead, b.id)).body).toMatchObject({
+      why: "not-allowed",
+      name: "b",
+    });
+    // The same owner's agent anywhere else, its own container say, is refused as anyone is.
+    await place("container-of-the-lead");
+    expect((await pickBy(lead, a.id)).body).toMatchObject({
+      picked: false,
+      why: "not-allowed",
+      name: "a",
+      owner: "mona",
+    });
+    expect((await pickBy(lead, null)).body).toMatchObject({
+      why: "not-allowed",
+    });
+  });
 
   it("lets only the person change their computer's list, and not for whoever registered it", async () => {
     await world();

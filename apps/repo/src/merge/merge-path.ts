@@ -28,6 +28,7 @@ import * as ForksOps from "../forks/forks-ops.ts";
 import { storageKey } from "../git/git-fetch.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as JobsOps from "../packs/jobs-ops.ts";
+import * as AuditBypass from "../audit/audit-bypass.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
@@ -167,16 +168,29 @@ function blocked(
   as: MergeAs,
   number: number,
 ): Merge.Refused | null {
+  return judged(access, as, number).refused;
+}
+
+/** The gate's answer for the merger: refused, or what of the rule they skip (bypass). */
+function judged(
+  access: Repo.ContextAccess,
+  as: MergeAs,
+  number: number,
+): { refused: Merge.Refused | null; skipped: string[] } {
   const g = MergeOps.gate(
     access,
     { acting: as.acting, bypass: as.bypass },
     number,
   );
-  return g.blockers.length === 0
-    ? null
-    : refused(405, "not-mergeable", "protected branch", {
-        blockers: g.blockers,
-      });
+  return {
+    refused:
+      g.blockers.length === 0
+        ? null
+        : refused(405, "not-mergeable", "protected branch", {
+            blockers: g.blockers,
+          }),
+    skipped: [...new Set(g.bypassed.map((b) => b.rule))],
+  };
 }
 
 /** A path-limited merger's check of the change's paths: one dry run, or none when not needed. */
@@ -526,8 +540,8 @@ function apply(
     const tip = RefsSql.select(sql, fullRef(pre.baseRef))?.oid ?? null;
     if (tip !== pre.tip)
       return end(refused(409, "conflict", BASE_MOVED), "base moved");
-    const gate = blocked(access, as, number);
-    if (gate !== null) return end(gate, "gate refused");
+    const gate = judged(access, as, number);
+    if (gate.refused !== null) return end(gate.refused, "gate refused");
     // The decision may have been taken back or reopened while the engine merged (rev-authority's
     // A-492): merge/auto checked it before, and this is the check that holds.
     if (as.auto === true && !DecisionsOps.autoMergeHolds(access, number))
@@ -647,6 +661,22 @@ function apply(
       method: req.method,
     };
     PullsOps.recordMerged(access, as.acting, number, merged);
+    // Merged past what the rule would hold it for: in the audit log with the merge.
+    AuditBypass.recordSkips(
+      access,
+      gate.skipped.length === 0
+        ? []
+        : [
+            {
+              ref: fullRef(pre.baseRef),
+              old: tip ?? ZERO_OID,
+              new: made.oid,
+              skipped: gate.skipped,
+              pull: number,
+            },
+          ],
+      now,
+    );
     MergeOps.merged(access, number);
     // delete_branch_on_merge: this repository's head only; a fork's isn't ours to delete.
     if (!pre.fork) {

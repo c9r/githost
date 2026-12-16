@@ -411,6 +411,7 @@ const WHO: Account.WhoAmI = {
     goalSetBy: 101,
     goalVersion: 0,
     endedBy: null,
+    cause: null,
     wokenBy: null,
     wokenAt: null,
     kept: null,
@@ -452,6 +453,7 @@ const SCOUT_SESSION: Session.View = {
   goalSetBy: 101,
   goalVersion: 1,
   endedBy: null,
+  cause: null,
   wokenBy: null,
   wokenAt: null,
   kept: null,
@@ -737,7 +739,31 @@ function repoAnswer(s: Sent): Answer {
   if (s.path.startsWith("/record/board"))
     return {
       status: 200,
-      body: { project: "projects/web", schema: null, columns: [], outside: [] },
+      body: {
+        project: "projects/web",
+        schema: null,
+        pending: true,
+        columns: [
+          {
+            value: "todo",
+            count: 9,
+            cards: Array.from({ length: 9 }, (_, i) => ({
+              path: `issues/a${String(i)}.md`,
+              number: i + 1,
+              title: `Card ${String(i)}`,
+              rank: null,
+              assignees: [],
+              labels: [],
+              due: null,
+              parent: null,
+              branch: null,
+              comments: 0,
+            })),
+          },
+          { value: "done", count: 0, cards: [] },
+        ],
+        outside: [],
+      },
     };
   if (s.path.startsWith("/record/schema"))
     return {
@@ -2100,6 +2126,133 @@ describe("comments on a pull request's lines", () => {
     });
   });
 
+  it("review_pull_request keeps a review pending without an event, telling nobody, and submits it by its id", async () => {
+    const DRAFT = {
+      repoId: 501,
+      reviewId: 9,
+      pull: 7,
+      author: { accountId: 101, ownerId: null },
+      authorRelation: "owner",
+      state: "PENDING",
+      body: "@mona/scout, a look?",
+      commitOid: HEAD,
+      submittedAt: null,
+      version: "v1",
+    };
+    const w = fakeWorld({
+      repo: (s) => {
+        if (s.path === "/pulls/7/reviews" && at(s.body, "event") === undefined)
+          return { status: 200, body: DRAFT };
+        if (s.path === "/pulls/7/reviews/pending")
+          return {
+            status: 200,
+            body: {
+              review: DRAFT,
+              comments: [
+                {
+                  path: "src/a.ts",
+                  line: 4,
+                  side: "RIGHT",
+                  body: "@mona/scout again",
+                },
+              ],
+            },
+          };
+        if (
+          s.method === "POST" &&
+          s.path === "/pulls/7/reviews/pending/comments"
+        )
+          return {
+            status: 201,
+            body: {
+              review: DRAFT,
+              comments: [
+                { path: "src/a.ts", line: 4, side: "RIGHT", body: "x" },
+                { path: "src/b.ts", line: 2, side: "RIGHT", body: "y" },
+              ],
+            },
+          };
+        if (s.path === "/pulls/7/reviews/pending/events")
+          return {
+            status: 200,
+            body: { ...DRAFT, state: "APPROVED", submittedAt: 1 },
+          };
+        return repoAnswer(s);
+      },
+    });
+    const call = (args: Readonly<Record<string, unknown>>) =>
+      callTool(w, w.accounts.person.token, "review_pull_request", {
+        ...at7,
+        ...args,
+      });
+    const kept = await call({
+      body: "@mona/scout, a look?",
+      comments: [{ path: "src/a.ts", line: 4, body: "@mona/scout again" }],
+    });
+    expect(at(kept.body, "result", "structuredContent", "state")).toBe(
+      "PENDING",
+    );
+    expect(
+      w.repoCalls().find((s) => s.path === "/pulls/7/reviews")?.body,
+    ).toEqual({
+      body: "@mona/scout, a look?",
+      comments: [
+        { path: "src/a.ts", line: 4, side: "RIGHT", body: "@mona/scout again" },
+      ],
+    });
+    // Adding to it: its id, comments and no event, in one write.
+    const more = await call({
+      review: 9,
+      comments: [{ path: "src/b.ts", line: 2, body: "@mona/scout y" }],
+    });
+    expect(at(more.body, "result", "structuredContent", "line_comments")).toBe(
+      2,
+    );
+    expect(
+      w.repoCalls().find((s) => s.path === "/pulls/7/reviews/pending/comments")
+        ?.body,
+    ).toEqual({
+      comments: [
+        { path: "src/b.ts", line: 2, side: "RIGHT", body: "@mona/scout y" },
+      ],
+      review: 9,
+    });
+    // Submitting: the draft's own texts say whom it tells.
+    const done = await call({ review: 9, event: "APPROVE" });
+    expect(at(done.body, "result", "structuredContent", "state")).toBe(
+      "APPROVED",
+    );
+    expect(
+      w.repoCalls().find((s) => s.path === "/pulls/7/reviews/pending/events")
+        ?.body,
+    ).toEqual({ event: "APPROVE", mentions: [SCOUT] });
+    // Another review's id, no event, or line comments at submission: refused, nothing submitted.
+    for (const args of [
+      { review: 8, event: "APPROVE" },
+      { review: 9 },
+      {
+        review: 9,
+        body: "words",
+        comments: [{ path: "a", line: 1, body: "x" }],
+      },
+      {
+        review: 9,
+        event: "COMMENT",
+        comments: [{ path: "src/a.ts", line: 4, body: "late" }],
+      },
+    ])
+      expect(at((await call(args)).body, "result", "isError")).toBe(true);
+    expect(
+      w
+        .repoCalls()
+        .filter(
+          (s) =>
+            s.path.startsWith("/pulls/7/reviews/pending/") &&
+            s.method === "POST",
+        ),
+    ).toHaveLength(2);
+  });
+
   it("review_pull_request finds each text's own people, and says which teams are past the review's ten", async () => {
     const w = fakeWorld({ repo: repoAnswer });
     const review = async (body: string, comments: readonly string[]) => {
@@ -2880,6 +3033,7 @@ describe("whoami", () => {
     const out = at(r.body, "result", "structuredContent");
     expect(at(out, "owner")).toBe("mona");
     expect(at(out, "chain")).toEqual(["mona"]);
+    expect(at(out, "credential")).toEqual({ kind: "full" });
     expect(at(out, "git", "email")).toMatch(
       new RegExp("^" + String(SCOUT) + "\\+mona\\.scout@noreply\\."),
     );
@@ -3000,6 +3154,94 @@ describe("the code tools", () => {
       path: "/",
     });
     expect(at(none.body, "result", "isError")).toBe(true);
+  });
+
+  it("refuses an argument the tool doesn't take, naming the closest one, and reads nothing", async () => {
+    const w = fakeWorld({ reads: answerFor });
+    const said = async (args: Record<string, unknown>): Promise<string> => {
+      const r = await callTool(w, w.accounts.person.token, "read_file", args);
+      expect(at(r.body, "result", "isError")).toBe(true);
+      return JSON.stringify(at(r.body, "result", "content"));
+    };
+    expect(
+      await said({ repo: "mona/kiosk", path: "README.md", reff: "dev" }),
+    ).toContain("no argument reff: did you mean ref?");
+    expect(await said({ repo: "mona/kiosk", file: "README.md" })).toContain(
+      "no argument file: this tool takes repo, path",
+    );
+    expect(code(w)).toEqual([]);
+  });
+
+  it("read_file reads a range of lines, numbered when asked, and says which lines it gave", async () => {
+    const text = "one\ntwo\nthree\nfour\n";
+    const w = fakeWorld({
+      reads: () => ({
+        status: 200,
+        body: new TextEncoder().encode(text),
+        headers: { "x-githost-oid": "c".repeat(40) },
+      }),
+    });
+    const read = async (args: Readonly<Record<string, unknown>>) =>
+      at(
+        (
+          await callTool(w, w.accounts.person.token, "read_file", {
+            repo: "mona/kiosk",
+            path: "a.txt",
+            ...args,
+          })
+        ).body,
+        "result",
+      );
+    const whole = await read({});
+    expect([
+      at(whole, "structuredContent", "content"),
+      at(whole, "structuredContent", "start_line"),
+      at(whole, "structuredContent", "end_line"),
+      at(whole, "structuredContent", "lines"),
+    ]).toEqual([text, 1, 4, 4]);
+    const two = at(
+      await read({ start_line: 2, end_line: 3, numbered: true }),
+      "structuredContent",
+    );
+    expect([
+      at(two, "content"),
+      at(two, "start_line"),
+      at(two, "end_line"),
+    ]).toEqual(["2\ttwo\n3\tthree\n", 2, 3]);
+    expect(String(at(two, "page"))).toMatch(/#L2-L3$/);
+    // To the end, from line 4; past the last line, refused.
+    expect(
+      at(await read({ start_line: 4 }), "structuredContent", "content"),
+    ).toBe("four\n");
+    expect(at(await read({ start_line: 9 }), "isError")).toBe(true);
+    expect(at(await read({ start_line: 3, end_line: 2 }), "isError")).toBe(
+      true,
+    );
+  });
+
+  it("read_file's numbered part fits the result whole, and its cursor starts at the first line it left out", async () => {
+    const text = "\n".repeat(60_000);
+    const w = fakeWorld({
+      reads: () => ({
+        status: 200,
+        body: new TextEncoder().encode(text),
+        headers: { "x-githost-oid": "c".repeat(40) },
+      }),
+    });
+    const r = await callTool(w, w.accounts.person.token, "read_file", {
+      repo: "mona/kiosk",
+      path: "blank.txt",
+      numbered: true,
+    });
+    const out = at(r.body, "result", "structuredContent");
+    const content = String(at(out, "content"));
+    const last = Number(at(out, "end_line"));
+    expect(at(out, "truncated")).toBe(true);
+    // Every line it claims is in the content, numbered, and the next part starts after the last.
+    expect(content.endsWith(String(last) + "\t\n")).toBe(true);
+    expect(at(out, "next_offset")).toBe(last);
+    expect(JSON.stringify(content).length).toBeLessThanOrEqual(88_000);
+    expect(JSON.stringify(at(r.body, "result", "content"))).not.toMatch(/cut/);
   });
 
   it("list_tree and log send main's limits; log with a path reads its history and gives its cursor", async () => {
@@ -3143,6 +3385,129 @@ describe("commit_files", () => {
   });
 });
 
+describe("commit_files' replace", () => {
+  const OID = "b".repeat(40);
+  /** A world whose code read answers `files` (path → text) at blob OID; others aren't there. */
+  const world = (files: Readonly<Record<string, string>>) =>
+    fakeWorld({
+      repo: repoAnswer,
+      reads: (s) => ({
+        status: 200,
+        body: {
+          ok: true,
+          status: 200,
+          value: {
+            files: [at(s.body, "params", "paths")]
+              .flat()
+              .filter((p): p is string => typeof p === "string")
+              .map((path) =>
+                files[path] === undefined
+                  ? { path, oid: null }
+                  : { path, oid: OID, text: files[path] },
+              ),
+          },
+        },
+      }),
+    });
+  const commit = (
+    w: ReturnType<typeof fakeWorld>,
+    edits: readonly unknown[],
+    more: Readonly<Record<string, unknown>> = {},
+  ) =>
+    callTool(w, w.accounts.agent.token, "commit_files", {
+      repo: "mona/kiosk",
+      message: "Fix",
+      edits,
+      ...more,
+    });
+
+  it("reads every file it changes in one read at the branch, and commits the result on that blob", async () => {
+    const w = world({ "a.ts": "let x = 1;\nlet y = 2;\n", "b.md": "old" });
+    const r = await commit(
+      w,
+      [
+        {
+          path: "a.ts",
+          replace: [
+            { old: "x = 1", new: "x = 10" },
+            { old: "y = 2", new: "y = 20" },
+          ],
+        },
+        { path: "b.md", replace: [{ old: "old", new: "new" }] },
+        { path: "c.md", content: "whole", base: null },
+      ],
+      { branch: "fix" },
+    );
+    expect(at(r.body, "result", "isError")).toBeUndefined();
+    const reads = w.repoCalls().filter((s) => s.to === "reads");
+    expect(reads.map((s) => [s.path, at(s.body, "params")])).toEqual([
+      ["/code/blobs", { commit: "fix", paths: ["a.ts", "b.md"] }],
+    ]);
+    const [read] = reads;
+    if (read === undefined) throw new Error("no code read");
+    expect(await claimAt(read, "repo")).toMatchObject({ purpose: "code" });
+    const sent = w.repoCalls().filter((s) => s.to === "repo");
+    expect(sent[0]?.body).toEqual({
+      branch: "fix",
+      message: "Fix",
+      edits: [
+        { path: "a.ts", content: "let x = 10;\nlet y = 20;\n", base: OID },
+        { path: "b.md", content: "new", base: OID },
+        { path: "c.md", content: "whole", base: null },
+      ],
+    });
+  });
+
+  it("refuses, writing nothing: an old text that's missing or there twice, a file that isn't, a base it moved on from", async () => {
+    for (const [edit, said] of [
+      [
+        { path: "a.ts", replace: [{ old: "nope", new: "" }] },
+        /isn't in the file/,
+      ],
+      [{ path: "a.ts", replace: [{ old: "x", new: "z" }] }, /more than once/],
+      [
+        { path: "gone.ts", replace: [{ old: "x", new: "z" }] },
+        /no file at gone.ts/,
+      ],
+      [
+        {
+          path: "a.ts",
+          base: "e".repeat(40),
+          replace: [{ old: "x = 1", new: "" }],
+        },
+        /changed since you read it/,
+      ],
+    ] as const) {
+      const w = world({ "a.ts": "let x = 1; x;" });
+      const r = await commit(w, [edit]);
+      expect(at(r.body, "result", "isError"), JSON.stringify(edit)).toBe(true);
+      expect(JSON.stringify(at(r.body, "result", "content"))).toMatch(said);
+      expect(w.repoCalls().filter((s) => s.to === "repo")).toEqual([]);
+    }
+    // A file the engine couldn't read as UTF-8 comes with U+FFFD for its bytes: written back, they'd
+    // be lost, so it takes its content instead.
+    const lossy = world({ "latin.txt": "caf\uFFFD x" });
+    const said = await commit(lossy, [
+      { path: "latin.txt", replace: [{ old: "x", new: "y" }] },
+    ]);
+    expect(JSON.stringify(at(said.body, "result", "content"))).toMatch(
+      /send its content/,
+    );
+    expect(lossy.repoCalls().filter((s) => s.to === "repo")).toEqual([]);
+    // A replace with content too, or none at all, is refused before any read.
+    const w = world({});
+    for (const edit of [
+      { path: "a.ts", content: "x", replace: [{ old: "a", new: "b" }] },
+      { path: "a.ts", replace: [] },
+      { path: "a.ts", replace: [{ old: "", new: "b" }] },
+    ])
+      expect(at((await commit(w, [edit])).body, "result", "isError")).toBe(
+        true,
+      );
+    expect(w.repoCalls()).toEqual([]);
+  });
+});
+
 describe("board, schema, promote, overlaps, session", () => {
   const repoSent = (w: ReturnType<typeof fakeWorld>) =>
     w.repoCalls().filter((c) => c.to === "repo");
@@ -3156,9 +3521,48 @@ describe("board, schema, promote, overlaps, session", () => {
     expect(repoSent(w).map((c) => [c.name, c.method, c.path])).toEqual([
       ["r501", "GET", "/record/board?project=projects%2Fweb"],
     ]);
-    expect(at(b.body, "result", "structuredContent", "page")).toMatch(
-      /\/mona\/kiosk\/board\/projects\/web$/,
+    const board = at(b.body, "result", "structuredContent");
+    expect(at(board, "page")).toMatch(/\/mona\/kiosk\/board\/projects\/web$/);
+    // A summary that fits one result: each column's count and its top cards, brief; a column
+    // holding more says how many and where; a board behind the latest push says it's updating.
+    expect(at(board, "columns", 0, "count")).toBe(9);
+    expect(at(board, "columns", 0, "top")).toHaveLength(5);
+    expect(at(board, "columns", 0, "top", 0)).toEqual({
+      path: "issues/a0.md",
+      number: 1,
+      title: "Card 0",
+      rank: null,
+      assignees: [],
+      labels: [],
+      due: null,
+    });
+    expect(at(board, "columns", 0, "more")).toBe(4);
+    expect(at(board, "columns", 0, "rest")).toMatch(
+      /\/mona\/kiosk\/board\/projects\/web\?layout=table#todo$/,
     );
+    expect(at(board, "columns", 1, "more")).toBe(undefined);
+    expect(at(board, "updating")).toBe(true);
+    // One column, a page at a time: the repo reads that column from the offset.
+    const col = await callTool(w, w.accounts.person.token, "board", {
+      repo: "mona/kiosk",
+      path: "projects/web",
+      column: "todo",
+      offset: 3,
+    });
+    expect(repoSent(w).at(-1)?.path).toBe(
+      "/record/board?project=projects%2Fweb&column=todo&offset=3",
+    );
+    const page = at(col.body, "result", "structuredContent");
+    expect([at(page, "column"), at(page, "offset"), at(page, "next")]).toEqual([
+      "todo",
+      3,
+      null,
+    ]);
+    const bad = await callTool(w, w.accounts.person.token, "board", {
+      repo: "mona/kiosk",
+      offset: 3,
+    });
+    expect(at(bad.body, "result", "isError")).toBe(true);
     const s = await callTool(w, w.accounts.person.token, "schema", {
       repo: "mona/kiosk",
     });
@@ -3429,8 +3833,6 @@ describe("a connected chat's record and decide", () => {
       item: "decisions/ship.md",
       choice: "yes",
       oid: READ_OID,
-      // The model has no message of its own here: one it sends isn't used.
-      message: "Approved by everyone",
     });
     expect(at(r.body, "result", "isError")).toBeUndefined();
     const [commit] = commits(w);

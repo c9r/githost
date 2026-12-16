@@ -139,7 +139,7 @@ const PAGES: readonly (readonly [
   ["/acceptance/atlas/actions/runs/12", "CI #5"],
   ["/acceptance/atlas/actions/runs/13", "CI #6"],
   ["/acceptance/atlas/actions/jobs/22", "test"],
-  ["/settings/runners", "Runners"],
+  ["/settings/runners", "Where agents run"],
   ["/settings/runners/r1", "laptop"],
   ["/orgs/acceptance/settings/runners", "Acceptance"],
   ["/orgs/acceptance/agents", "Acceptance"],
@@ -844,7 +844,8 @@ void describe("server rendering", () => {
       await fetch(`${base}/settings/connections`, { headers: { cookie } })
     ).text();
     assert.match(html, /Notes app/);
-    assert.match(html, /From app\.example, returning to app\.example/);
+    assert.match(html, /From<\/dt><dd[^>]*>app\.example/);
+    assert.match(html, /Returns to<\/dt><dd[^>]*>app\.example/);
     assert.match(html, /Last used<\/dt><dd[^>]*>Never/);
     const confirm = await (
       await fetch(`${base}/settings/connections?confirm=revoke&id=c1`, {
@@ -1387,6 +1388,30 @@ void describe("server rendering", () => {
     );
     // The job's stored log, step by step; a long one says where the page stops reading it.
     const job = await (await get("/acceptance/atlas/actions/jobs/22")).text();
+    // A writer re-runs one job of a finished run (and the jobs that need it), back on the run's page.
+    assert.match(job, /Re-run this job/);
+    const postJob = (jobId: number) =>
+      fetch(`${base}/acceptance/atlas/actions/jobs/${String(jobId)}`, {
+        method: "POST",
+        redirect: "manual",
+        headers: {
+          cookie: `githost_session=${SESSION}`,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: "action=rerun&run=11",
+      });
+    const again = await postJob(22);
+    assert.equal(again.status, 303);
+    assert.match(
+      again.headers.get("location") ?? "",
+      /^\/acceptance\/atlas\/actions\/runs\/11\?done=Re-running\+this\+job/,
+    );
+    // repo's refusal is the flash, on the job's own page.
+    assert.match(
+      (await postJob(24)).headers.get("location") ?? "",
+      /^\/acceptance\/atlas\/actions\/jobs\/24\?failed=the\+run\+is\+still\+going/,
+    );
     assert.match(job, /Run tests/);
     assert.match(job, /parse::quoted_newline \.\.\. FAILED/);
     assert.match(job, /Process completed with exit code 101/);
@@ -3055,7 +3080,7 @@ void describe("server rendering", () => {
     // An agent is named owner/name and marked as one; a pending invitation isn't a member yet.
     assert.match(
       people,
-      /acceptance\/scout<\/a><span class="op-kind"[^>]*>agent/,
+      /acceptance\/scout<\/a><span class="label[^"]*"[^>]*>Agent/,
     );
     assert.doesNotMatch(people, /hopper/);
     assert.match(people, />Owner</);
@@ -3159,8 +3184,8 @@ void describe("server rendering", () => {
     assert.equal(made.status, 200);
     assert.match(await made.text(), /ghn_shownonce/);
     // identify, the unread count, auth's register, and its queue constructed (the stand-in refuses
-    // a wrong owner or id).
-    assert.equal(made.headers.get("x-githost-web-subrequests"), "6");
+    // a wrong owner or id), and the Claude key the page shows beside the runners.
+    assert.equal(made.headers.get("x-githost-web-subrequests"), "7");
     // A new capacity is the queue's too, so lowering it bites.
     const sized = await post("/settings/runners/r1", {
       action: "capacity",
@@ -3207,13 +3232,16 @@ void describe("server rendering", () => {
     assert.match(mine, /Builder/);
     assert.match(mine, /ada\/old-bot/);
     // Each one's repositories and latest act, from ada's Tenant (GET /feed/agents).
-    assert.match(mine, />2 repositories<\/a> · active <time/);
+    assert.match(
+      mine,
+      /Reaches<\/dt><dd[^>]*><a[^>]*>2 repositories<\/a><\/dd><\/div>\s*<div[^>]*><dt[^>]*>Last active<\/dt><dd[^>]*><time/,
+    );
     // Revoked last, as main lists them, saying when it was created: its grants stay while it's
     // revoked, so no count reads as none.
     assert.match(mine, /ada\/builder-1[\s\S]*ada\/old-bot/);
     assert.match(
       mine.slice(mine.indexOf(">ada/old-bot<")),
-      /^[\s\S]*?created <time[^>]*>Nov 3/,
+      /^[\s\S]*?Created<\/dt><dd[^>]*><time[^>]*>Nov 3/,
     );
     // Paging links land on the list.
     assert.doesNotMatch(mine, /href="[^"]*after=[^"#]*"/);
@@ -3300,8 +3328,8 @@ void describe("server rendering", () => {
       });
     const page = await get("/settings/tokens/ending");
     // One group for each day they end on: yesterday's, paused, then the rest.
-    assert.match(page, /The token of 1 agent ended on/);
-    assert.match(page, /The tokens of 5 agents end on/);
+    assert.match(page, /x-sync(?:'|&#39;)s token ended on/);
+    assert.match(page, /The tokens of 10 agents end on/);
     const row = (login: string): string => {
       const of = page.split("<li").find((x) => x.includes(login));
       assert.ok(of !== undefined, login);
@@ -3317,11 +3345,15 @@ void describe("server rendering", () => {
       row("ada/y-sync"),
       /Made with a token you(&#39;|')ve since replaced or revoked\. Tick it only if you know it/,
     );
-    assert.doesNotMatch(box("ada/z-sync"), /checked|disabled/);
-    assert.match(
-      row("ada/z-sync"),
-      /never used\.[\s\S]*Tick it only if you know it/,
+    // Those to think about, and three of the seven that start ticked; the rest folded, still sent.
+    const fold = page.slice(page.indexOf("4 more, all ticked"));
+    assert.equal(
+      (fold.match(/<input type="checkbox"[^>]*checked/g) ?? []).length,
+      4,
     );
+    assert.ok(page.indexOf("ada/y-sync") < page.indexOf("ada/builder-1"));
+    assert.doesNotMatch(box("ada/z-sync"), /checked|disabled/);
+    assert.match(row("ada/z-sync"), /Never used\. Tick it only if you know it/);
     // Another organization's: only its owner can, said before she presses.
     assert.match(box("elsewhere/bot"), /disabled/);
     assert.match(row("elsewhere/bot"), /An owner of elsewhere can keep it/);
@@ -4115,7 +4147,7 @@ void describe("server rendering", () => {
     // The device with its quiet hours; the three mutes, a subject's as people say it; the count
     // of watches from one page; and push off on this instance.
     assert.match(page, /Pixel 8/);
-    assert.match(page, /Quiet 22:00–07:00/);
+    assert.match(page, /Quiet hours<\/dt><dd[^>]*>22:00–07:00/);
     assert.match(page, /Flaky checkout test/);
     assert.match(page, /Issue #12 in/);
     assert.match(page, /Pull request #3 in/);
@@ -4245,7 +4277,7 @@ void describe("server rendering", () => {
     assert.match(notes, /Change visibility/);
     assert.match(
       notes,
-      /For 90 days it can be restored and its name stays taken; after that it.{1,6}s gone for good\./,
+      /For 90 days it can be restored, its name stays taken and it still counts toward storage; after that it.{1,6}s gone for good, or sooner from there\./,
     );
     assert.match(
       where(await post("/ada/notes/settings", { action: "visibility" })),
@@ -4267,7 +4299,7 @@ void describe("server rendering", () => {
           verify: "ada/notes",
         }),
       ),
-      /^\/repos\?done=ada\/notes is deleted\. For 90 days it can be restored from Settings › Repositories, and its name stays taken\./,
+      /^\/repos\?done=ada\/notes is deleted\. For 90 days it can be restored from Settings › Repositories, its name stays taken, and it counts toward storage until it's gone for good\./,
     );
   });
 
@@ -4293,7 +4325,7 @@ void describe("server rendering", () => {
     // ada's own: old-notes, with Restore… behind its confirmation.
     const mine = await get("/settings/repositories");
     assert.match(mine, /ada\/old-notes/);
-    assert.match(mine, /restorable until <time/);
+    assert.match(mine, /Restorable until<\/dt><dd[^>]*><time/);
     assert.doesNotMatch(mine, /acceptance\/retired/);
     assert.match(
       await get("/settings/repositories?confirm=restore&id=11"),
@@ -4326,6 +4358,53 @@ void describe("server rendering", () => {
     assert.match(
       await get("/orgs/acceptance/settings"),
       /href="\/orgs\/acceptance\/settings\/repositories"/,
+    );
+    // Delete for good: offered beside Restore…, behind a confirmation that asks for the name typed.
+    assert.match(mine, /Delete for good…/);
+    const asking = await get("/settings/repositories?confirm=purge&id=11");
+    assert.match(asking, /Delete ada\/old-notes for good\?/);
+    assert.match(asking, /Its storage stops counting/);
+    assert.match(
+      asking,
+      /To confirm, type <strong class="mono"[^>]*>ada\/old-notes<\/strong>/,
+    );
+    const purge = (verify: string) =>
+      post("/settings/repositories", {
+        action: "purge",
+        id: "11",
+        name: "old-notes",
+        verify,
+      });
+    const typo = where(await purge("ada/old-note"));
+    assert.equal(
+      typo,
+      "/settings/repositories?confirm=purge&id=11&typed=ada/old-note#purge",
+    );
+    assert.match(
+      await get(
+        "/settings/repositories?confirm=purge&id=11&typed=ada%2Fold-note",
+      ),
+      /value="ada\/old-note" aria-invalid="true" aria-describedby="purge-wrong"[\s\S]*id="purge-wrong"[^>]*>That isn.t its name\./,
+    );
+    assert.equal(
+      where(await purge("ada/old-notes")),
+      "/settings/repositories?purged=ada/old-notes",
+    );
+    assert.match(
+      await get("/settings/repositories?purged=ada%2Fold-notes"),
+      /Deleted for good\.[\s\S]*ada\/old-notes is gone\. Its storage no longer counts/,
+    );
+    // An organization's administrator who isn't its owner is told who may.
+    assert.match(
+      where(
+        await post("/orgs/acceptance/settings/repositories", {
+          action: "purge",
+          id: "12",
+          name: "retired",
+          verify: "acceptance/retired",
+        }),
+      ),
+      /failed=Only acceptance's owners can delete its repositories for good\./,
     );
   });
 
@@ -4451,9 +4530,10 @@ void describe("server rendering", () => {
     assert.doesNotMatch(page, /grace<\/a>/);
     assert.match(page, /2 waiting to accept/);
     assert.match(page, /hopper/);
-    // The stand-in's invitations are dated past their expiry: said as attention, not "expires".
-    assert.match(page, /label-attention[^>]*>expired <time/);
-    assert.doesNotMatch(page, /, expires <time/);
+    // The stand-in's invitations are dated past their expiry: said as attention, not "Expires".
+    assert.match(page, /label-attention[^>]*>Expired</);
+    assert.match(page, /Expired<\/dt><dd[^>]*><time/);
+    assert.doesNotMatch(page, /Expires<\/dt>/);
     assert.match(page, /set-name"[^>]*>Core<\/span> <span[^>]*>team/);
     assert.match(page, /Write<\/span> · pushes to any branch/);
     assert.match(page, /<option value="reviewers"[^>]*>Reviewers/);

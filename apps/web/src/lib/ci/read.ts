@@ -66,7 +66,13 @@ function userOf(who: People, id: number): CiUser {
 
 /** A workflow as the Actions nav lists it. */
 export function workflowOf(w: Ci.WorkflowVal): CiWorkflow {
-  return { id: w.workflowId, name: w.name, path: w.path };
+  return {
+    id: w.workflowId,
+    name: w.name,
+    path: w.path,
+    can_start: w.canStart,
+    unsupported_events: w.unsupportedEvents,
+  };
 }
 
 /** repo's run as the pages draw it. */
@@ -774,8 +780,24 @@ export async function controlRun(
     return;
   }
   await onRepo(s, "repo ci rerun", (a) =>
-    CiClient.rerun(a, repoId, runId, {
+    CiClient.rerun(a, repoId, {
       kind: control === "rerun" ? "all" : "failed",
+      runId,
     }),
+  );
+}
+
+/**
+ * Re-run one job of a run's latest attempt, and the jobs that need it, from the job's page: one
+ * call. A refusal comes back as repo's HttpError, as controlRun's (404 for a job of an earlier
+ * attempt).
+ */
+export async function rerunJob(
+  s: Services,
+  repoId: number,
+  jobId: number,
+): Promise<void> {
+  await onRepo(s, "repo ci rerun", (a) =>
+    CiClient.rerun(a, repoId, { kind: "job", jobId }),
   );
 }

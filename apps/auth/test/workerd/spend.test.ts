@@ -12,6 +12,7 @@ import {
 import { describe, expect, inject, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import { AccountDomain } from "../../src/account/account-domain.ts";
+import * as AccountSql from "../../src/account/account-sql.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
 import * as BudgetOps from "../../src/budget/budget-ops.ts";
 import * as BudgetMoneyOps from "../../src/budget/budget-money-ops.ts";
@@ -21,7 +22,9 @@ import * as Ledger from "../../src/budget/ledger.ts";
 import * as LedgerSql from "../../src/budget/ledger-sql.ts";
 import type { Env } from "../../src/cloudflare.ts";
 import type { Caller } from "../../src/route-guard.ts";
-import { ACCOUNT_ROUTES } from "../../src/routes.ts";
+import { ACCOUNT_ROUTES, maxSubrequests } from "../../src/routes.ts";
+import * as AccountActor from "../../src/account/account-actor.ts";
+import { maxCost } from "@githost/lib/queue-ops";
 import type * as Session from "../../src/session/session.ts";
 import * as SessionOps from "../../src/session/session-ops.ts";
 import * as SessionSql from "../../src/session/session-sql.ts";
@@ -531,6 +534,191 @@ describe("usage", () => {
   });
 });
 
+describe("the engine's count, for an agent in githost's container", () => {
+  /** The engine's claim for `agentId`'s container. */
+  const container = (agentId: number = ACCOUNTS.agent): Promise<string> =>
+    serviceSeal("engine", "container", { for: agentId });
+
+  /** One call to claude-opus-5-5 that wrote `output` tokens, as the engine read Claude's answer. */
+  const used = (id: string, output: number, at = 5) => ({
+    call: id,
+    at,
+    usage: {
+      model: "claude-opus-5-5",
+      input: 0,
+      output,
+      cacheCreation: 0,
+      cacheRead: 0,
+      cacheCreation1h: 0,
+    },
+  });
+
+  const door = async (body: unknown, as?: string) =>
+    await call(
+      ACCOUNTS.agent,
+      as ?? (await container()),
+      "POST",
+      "/usage/claude",
+      body,
+    );
+
+  /** The agent's session runs in githost's container. */
+  const metered = async (): Promise<void> => {
+    await inAgent(ACCOUNTS.agent, (context) => {
+      context.sql
+        .exec("UPDATE Session SET metered = 1 WHERE id = 's1' RETURNING id")
+        .toArray();
+    });
+  };
+
+  const spentNow = async (): Promise<number> =>
+    (await stateOf(ACCOUNTS.agent)).spent;
+
+  it("is the spend, each call once; the plugin's report then says only what the session is doing", async () => {
+    await world();
+    await funded(1e6);
+    await metered();
+    expect((await door(used("c1", 10))).status).toBe(200);
+    expect(await spentNow()).toBe(200);
+    // Told twice, counted once.
+    expect((await door(used("c1", 10))).status).toBe(200);
+    expect(await spentNow()).toBe(200);
+    // One Claude refused used nothing.
+    expect((await door({ call: "c0", at: 6, usage: null })).status).toBe(200);
+
+    // The plugin says the turn cost far more, and is idle now: only the second is taken.
+    const plugin = await report([{ ...turn("t1", 50, 1000), state: "idle" }]);
+    expect(plugin.status).toBe(200);
+    expect(plugin.body).toMatchObject({ budget: { spent: 200 } });
+    expect(await spentNow()).toBe(200);
+    const doing = await inAgent(
+      ACCOUNTS.agent,
+      (context) =>
+        SessionSql.select(context.sql, { accountId: ACCOUNTS.agent, id: "s1" })
+          ?.doing,
+    );
+    expect(doing).toMatchObject({ activity: "idle", activityAt: 50 });
+
+    await door(used("c2", 5, 60));
+    expect(await spentNow()).toBe(300);
+  });
+
+  it("keeps what a call cost until the budget that let it go can be told", async () => {
+    const MID = 1_099_511_700_003;
+    await world();
+    await funded(1e6);
+    await child(MID, ACCOUNTS.agent);
+    await inAgent(MID, (context) => {
+      SessionSql.insert(
+        context.sql,
+        {
+          accountId: MID,
+          id: "s1",
+          runner: "r1",
+          runnerOwnerId: ACCOUNTS.person,
+          startedBy: ACCOUNTS.person,
+          goal: null,
+          message: null,
+          renews: null,
+          resumes: null,
+          metered: true,
+        },
+        Date.now(),
+      );
+    });
+    const above = env.AccountDomain.getByName(
+      Account.objectName({ accountId: ACCOUNTS.agent }),
+    );
+    // The budget above answers 503, as an object that isn't set up does.
+    const from = await runInDurableObject(above, (_i, state) =>
+      state.storage.sql
+        .exec<{ since: number; budgetId: number }>(
+          "DELETE FROM SpendsFrom RETURNING since, budgetId",
+        )
+        .toArray(),
+    );
+    const cost = await call(
+      MID,
+      await container(MID),
+      "POST",
+      "/usage/claude",
+      { ...used("c1", 10), budgetId: ACCOUNTS.agent },
+    );
+    expect(cost.status).toBe(200);
+    expect(await spentNow()).toBe(0);
+    await runInDurableObject(above, (_i, state) => {
+      for (const { since, budgetId } of from)
+        state.storage.sql.exec(
+          "INSERT INTO SpendsFrom (accountId, since, budgetId) VALUES (?, ?, ?)",
+          ACCOUNTS.agent,
+          since,
+          budgetId,
+        );
+    });
+    await runs(MID, "budget/spend");
+    expect(await spentNow()).toBe(200);
+    expect(await ledgerOf(ACCOUNTS.agent)).toMatchObject([
+      { kind: "spend", amount: 200, other: MID, output: 10 },
+      { kind: "set" },
+    ]);
+  });
+
+  it("spends the budget out, and says so, as a report would", async () => {
+    await world();
+    await funded(100);
+    await metered();
+    expect((await door(used("c1", 10))).status).toBe(200);
+    expect((await stateOf(ACCOUNTS.agent)).exhaustedAt).toEqual(anyNumber);
+    expect(await deliveries(ACCOUNTS.person)).toHaveLength(1);
+  });
+
+  it("is taken on the engine's claim for this agent's own container alone", async () => {
+    await world();
+    await metered();
+    expect((await door(used("c1", 1), await seal("agent"))).status).toBe(403);
+    expect(
+      (await door(used("c1", 1), await container(ACCOUNTS.agent + 1))).status,
+    ).toBe(404);
+    expect((await door({ ...used("c1", 1), call: "" })).status).toBe(422);
+    expect(await spentNow()).toBe(0);
+  });
+
+  it("keeps what a call cost until its budget is set up", async () => {
+    await world();
+    await funded(1e6);
+    const { since } = await inAgent(ACCOUNTS.agent, (context) =>
+      context.sql
+        .exec<{ since: number }>("DELETE FROM SpendsFrom RETURNING since")
+        .one(),
+    );
+    // Nor is it known yet that this is the session whose calls the engine counts.
+    expect((await door(used("c1", 10))).status).toBe(200);
+    expect(await spentNow()).toBe(0);
+    await runs(ACCOUNTS.agent, "budget/spend").catch(() => undefined);
+    await inAgent(ACCOUNTS.agent, (context) => {
+      context.sql.exec(
+        "INSERT INTO SpendsFrom (accountId, since, budgetId) VALUES (?, ?, ?)",
+        ACCOUNTS.agent,
+        since,
+        ACCOUNTS.agent,
+      );
+    });
+    await runs(ACCOUNTS.agent, "budget/spend");
+    expect(await spentNow()).toBe(200);
+  });
+
+  it("has no session to count on for an agent not in githost's container", async () => {
+    await world();
+    const r = await door(used("c1", 1));
+    expect(r.status).toBe(404);
+    expect(r.body).toMatchObject({ type: "no-session" });
+    // And the plugin's report is its spend, as ever.
+    await funded(1e6);
+    await report([turn("t1", 1, 10)]);
+    expect(await spentNow()).toBe(200);
+  });
+});
+
 describe("a budget running low", () => {
   const LOW = 1_099_511_700_001;
   const LOWER = 1_099_511_700_002;
@@ -688,6 +876,303 @@ describe("a budget running low", () => {
         String(LOW) +
         " has $2.00 left, about 5 minutes at its pace. No agent above it can cover it. Add to its budget to keep it going",
     ]);
+  });
+});
+
+describe("an Account's alarm", () => {
+  it("has enough calls for its costliest message, which would otherwise never run", () => {
+    expect(maxCost(AccountActor.policies)).toBeLessThanOrEqual(
+      maxSubrequests(),
+    );
+  });
+});
+
+describe("a team spending one budget", () => {
+  const MID = 1_099_511_700_003;
+  const LEAF = 1_099_511_700_004;
+
+  /** `id` spends `dollars`, from the budget above when it has none of its own; how that one stands. */
+  const spends = async (
+    id: number,
+    dollars: number,
+  ): Promise<Budget.Standing> => await spendMicros(id, dollars * 1e6);
+
+  it("spends from the nearest budget above, made before it was set or not, and counts each dollar once", async () => {
+    await world();
+    await child(MID, ACCOUNTS.agent);
+    await child(LEAF, MID, [ACCOUNTS.agent]);
+    // Spent while nothing above had a limit: counted, against none.
+    expect((await spends(LEAF, 2)).state).toMatchObject({
+      budget: null,
+      spent: 2e6,
+    });
+    await funded(10e6);
+    // Two below the budget, with none between: the agent's budget takes it, all $10 of it still there.
+    const held = await spends(LEAF, 3);
+    expect(held).toMatchObject({
+      budgetId: ACCOUNTS.agent,
+      state: { budget: 12e6, spent: 5e6, exhaustedAt: null },
+      used: { microUsd: 5e6 },
+      spentAt: null,
+    });
+    // Its maker's too, into the same budget, which says who spent it.
+    await spends(MID, 1);
+    const ledger = await ledgerOf(ACCOUNTS.agent);
+    expect(ledger.slice(0, 2).map((e) => [e.kind, e.amount, e.other])).toEqual(
+      expect.arrayContaining([
+        ["spend", 1e6, MID],
+        ["spend", 5e6, LEAF],
+      ]),
+    );
+    // Nothing of it is kept at the agents that spent it.
+    expect(await ledgerOf(MID)).toEqual([]);
+    expect(await ledgerOf(LEAF)).toEqual([]);
+    // Past the budget, the answer is spent, so the plugin stops the session.
+    expect((await spends(LEAF, 7)).spentAt).toEqual(expect.any(Number));
+  });
+
+  it("takes it at the nearest one that has a budget, once that one has its own", async () => {
+    await world();
+    await funded(100e6);
+    await child(MID, ACCOUNTS.agent);
+    await child(LEAF, MID, [ACCOUNTS.agent]);
+    await spends(LEAF, 2);
+    await given(MID, 10);
+    // The budget it spent from hears so, and sends it there.
+    await runs(MID, "budget/land");
+    expect(await spends(LEAF, 1)).toMatchObject({
+      budgetId: MID,
+      state: { budget: 10e6, spent: 1e6 },
+    });
+    expect(await stateOf(ACCOUNTS.agent)).toMatchObject({
+      spent: 2e6,
+      allotted: 0,
+    });
+  });
+
+  it("learns of its own share from the budget above, whichever it hears from first", async () => {
+    await world();
+    await funded(100e6);
+    await child(MID, ACCOUNTS.agent);
+    await spends(MID, 2);
+    // Written out above, and not landed yet: the giver stopped between the two.
+    await inAgent(ACCOUNTS.agent, (context) => {
+      context.storage.transactionSync(() =>
+        LedgerSql.append(
+          context,
+          Ledger.moneyEntry({
+            id: "fund:share",
+            kind: "open",
+            at: Date.now(),
+            microUsd: -5e6,
+            agentId: MID,
+            otherId: MID,
+            byId: ACCOUNTS.agent,
+          }),
+        ),
+      );
+    });
+    expect(await spends(MID, 1)).toMatchObject({
+      budgetId: MID,
+      state: { budget: 5e6, spent: 1e6 },
+    });
+    expect(await stateOf(ACCOUNTS.agent)).toMatchObject({
+      spent: 2e6,
+      allotted: 5e6,
+    });
+    // Landing after that changes nothing.
+    const land = await call(
+      MID,
+      await serviceSeal("auth", "budget", { for: ACCOUNTS.agent }),
+      "POST",
+      "/budget/land",
+      {
+        entry: Ledger.moneyEntry({
+          id: "fund:share",
+          kind: "open",
+          at: Date.now(),
+          microUsd: 5e6,
+          agentId: MID,
+          otherId: ACCOUNTS.agent,
+          byId: ACCOUNTS.agent,
+        }),
+      },
+    );
+    expect(land.body).toMatchObject({ replayed: true });
+    expect(await stateOf(MID)).toMatchObject({ budget: 5e6, spent: 1e6 });
+  });
+
+  it("writes a call's cost to the budget that let it go, though it has its own since", async () => {
+    await world();
+    await funded(100e6);
+    await child(MID, ACCOUNTS.agent);
+    await spends(MID, 1);
+    await given(MID, 10);
+    await inAgent(MID, async (context) => {
+      await BudgetSpendOps.spend(
+        context,
+        "test",
+        [
+          {
+            ...Ledger.moneyEntry({
+              id: "call:late",
+              kind: "open",
+              at: Date.now(),
+              microUsd: -2e6,
+              agentId: MID,
+            }),
+            kind: "spend",
+            model: "claude-opus-5-5",
+          },
+        ],
+        ACCOUNTS.agent,
+      );
+    });
+    expect(await stateOf(ACCOUNTS.agent)).toMatchObject({ spent: 3e6 });
+    expect(await stateOf(MID)).toMatchObject({ spent: 0 });
+  });
+
+  it("goes on from the budget above when the one it spent from retires, which takes back what was left", async () => {
+    await world();
+    await funded(20e6);
+    await child(MID, ACCOUNTS.agent);
+    await child(LEAF, MID, [ACCOUNTS.agent]);
+    const share = await call(
+      ACCOUNTS.agent,
+      await seal("agent"),
+      "PUT",
+      "/budget/children/" + String(MID),
+      { amount: 10e6 },
+    );
+    expect(share.status).toBe(200);
+    expect(await spends(LEAF, 1)).toMatchObject({
+      budgetId: MID,
+      state: { budget: 10e6 },
+    });
+    await retires(MID);
+    expect(await stateOf(ACCOUNTS.agent)).toMatchObject({
+      budget: 20e6,
+      spent: 1e6,
+      allotted: 0,
+    });
+    expect(await spends(LEAF, 2)).toMatchObject({
+      budgetId: ACCOUNTS.agent,
+      state: { budget: 20e6, spent: 3e6 },
+    });
+  });
+
+  it("stops, and never goes on unbounded, moved up to a person from under a limit", async () => {
+    await world();
+    await funded(10e6);
+    await child(MID, ACCOUNTS.agent);
+    await spends(MID, 1);
+    const limited = await inAgent(MID, (context) =>
+      BudgetMoneyOps.limitedNow(context, "test"),
+    );
+    expect(limited).toBe(true);
+    await inAgent(MID, (context) => {
+      context.storage.transactionSync(() => {
+        BudgetMoneyOps.moveTo(
+          context,
+          { creatorId: ACCOUNTS.person, retired: false, limited },
+          Date.now(),
+        );
+      });
+    });
+    const after = await spends(MID, 1);
+    expect(after.budgetId).toBe(MID);
+    expect(after.spentAt).toEqual(expect.any(Number));
+    // Given a budget of its own, it goes on from that.
+    const fund = await call(MID, await seal("person"), "POST", "/budget/fund", {
+      amount: 5e6,
+    });
+    expect(fund.body).toMatchObject({ resumed: true });
+    expect((await spends(MID, 1)).spentAt).toBeNull();
+    expect(String((await titles(MID)).at(-1))).toMatch(/^Budget: funded/);
+  });
+
+  /** The agents that spend from `id`'s budget hear of a raise. */
+  const raises = (id: number): Promise<void> => runs(id, "budget/raised");
+  const titles = async (id: number): Promise<unknown[]> =>
+    (await deliveries(id)).map((d) => field(d, "subject", "title"));
+
+  it("a raise wakes the agents below that the spent budget stopped", async () => {
+    await world();
+    await funded(10e6);
+    await child(MID, ACCOUNTS.agent);
+    await child(LEAF, MID, [ACCOUNTS.agent]);
+    expect((await spends(LEAF, 11)).spentAt).toEqual(expect.any(Number));
+    await funded(5e6);
+    await raises(ACCOUNTS.agent);
+    expect(await titles(LEAF)).toEqual([
+      "Budget: the budget you spend from was raised, $4.00 to spend between you and the rest of your team",
+    ]);
+    // Its maker never spent from it, so it hears nothing.
+    expect(await titles(MID)).toEqual([]);
+  });
+
+  it("hears a raise only from the budget it spends from", async () => {
+    await world();
+    await funded(10e6);
+    await child(MID, ACCOUNTS.agent);
+    await child(LEAF, MID, [ACCOUNTS.agent]);
+    await spends(LEAF, 11);
+    const raise = async (as: number, budgetId: number): Promise<number> =>
+      (
+        await call(
+          LEAF,
+          await serviceSeal("auth", "budget", { for: as }),
+          "POST",
+          "/budget/above",
+          { budgetId, left: 100e6 },
+        )
+      ).status;
+    expect(await raise(MID, ACCOUNTS.agent)).toBe(403);
+    // Its own word, but not the budget it spends from: nothing changes.
+    expect(await raise(MID, MID)).toBe(204);
+    expect(await titles(LEAF)).toEqual([]);
+  });
+
+  it("takes only auth's own word for an agent below, and only for that agent", async () => {
+    await world();
+    await funded(10e6);
+    const asked = async (as: string, agentId: number): Promise<number> =>
+      (
+        await call(ACCOUNTS.agent, as, "POST", "/budget/below/spend", {
+          agentId,
+          chain: [ACCOUNTS.agent, ACCOUNTS.person],
+          letGo: false,
+          entries: [
+            {
+              ...Ledger.moneyEntry({
+                id: "call:once",
+                kind: "open",
+                at: Date.now(),
+                microUsd: -1e6,
+                agentId,
+              }),
+              kind: "spend",
+              model: "claude-opus-5-5",
+            },
+          ],
+        })
+      ).status;
+    expect(await asked(await seal("person"), LEAF)).toBe(403);
+    expect(
+      await asked(await serviceSeal("auth", "budget", { for: MID }), LEAF),
+    ).toBe(403);
+    // auth's word for that agent, for something else: refused.
+    expect(
+      await asked(await serviceSeal("auth", "session", { for: LEAF }), LEAF),
+    ).toBe(403);
+    expect(
+      await asked(await serviceSeal("auth", "budget", { for: LEAF }), LEAF),
+    ).toBe(200);
+    // Sent again, as a retry would: counted once.
+    expect(
+      await asked(await serviceSeal("auth", "budget", { for: LEAF }), LEAF),
+    ).toBe(200);
+    expect((await stateOf(ACCOUNTS.agent)).spent).toBe(1e6);
   });
 });
 
@@ -1262,6 +1747,35 @@ describe("each route's calls, within its row", () => {
     );
     expect(calls).toEqual(["i" + String(ACCOUNTS.person)]);
     expect(calls.length).toBeLessThanOrEqual(ceiling("POST /session/usage"));
+  });
+
+  it("POST /session and /session/wake: the one budget an agent spends from, however far above, and the way to it once", async () => {
+    await world();
+    await funded(100e6);
+    // Seven agents above it, the furthest (the world's agent) the only one with a budget.
+    const ids = [1, 2, 3, 4, 5, 6, 7].map((i) => 1_099_511_710_000 + i);
+    let above: number[] = [];
+    let maker = ACCOUNTS.agent;
+    for (const id of ids) {
+      await child(id, maker, above);
+      above = [maker, ...above];
+      maker = id;
+    }
+    const asks = async (): Promise<string[]> =>
+      await counted(maker, await callerOf(await seal("person")), (access) =>
+        BudgetSpendOps.standing(access.context, "test").catch(() => undefined),
+      );
+    // Made without saying whose budget, each spends from its maker's. A question is passed on six times at
+    // most, and the next goes on from there.
+    expect(await asks()).toEqual(
+      ids
+        .slice(0, -1)
+        .reverse()
+        .map((id) => "a" + String(id)),
+    );
+    // Beside what each route asks with a budget of its own (session.test.ts).
+    expect(calls.length).toBe(ceiling("POST /session") - 9);
+    expect(calls.length).toBe(ceiling("POST /session/wake") - 3);
   });
 
   it("POST /session/usage: never on a fine-grained token, though it's the agent's own", async () => {

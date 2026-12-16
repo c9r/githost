@@ -2560,7 +2560,7 @@ fn count(
 /// already had: on githost/program, whose main is merges of project branches, a fetch a few
 /// commits behind on every branch got 750-900 MB of history it held. Per path, as git's own
 /// walk and gix's: an object the client has elsewhere (a moved file) may still be sent.
-fn new_objects(db: &gix::odb::Handle, commits: &[ObjectId]) -> Res<Vec<ObjectId>> {
+fn new_objects(db: &impl gix::objs::Find, commits: &[ObjectId]) -> Res<Vec<ObjectId>> {
     use gix::objs::FindExt;
     let (mut buf, mut pbuf) = (Vec::new(), Vec::new());
     let mut seen: HashSet<ObjectId> = HashSet::new();
@@ -2604,7 +2604,7 @@ fn new_objects(db: &gix::odb::Handle, commits: &[ObjectId]) -> Res<Vec<ObjectId>
 
 /// The trees and blobs `new` holds that `old` doesn't hold at the same path (`new` itself
 /// included when it differs), into `out`. Submodule entries (commits) are never objects here.
-fn tree_additions(db: &gix::odb::Handle, old: Option<ObjectId>, new: ObjectId, out: &mut HashSet<ObjectId>) -> Res<()> {
+fn tree_additions(db: &impl gix::objs::Find, old: Option<ObjectId>, new: ObjectId, out: &mut HashSet<ObjectId>) -> Res<()> {
     use gix::objs::FindExt;
     if old == Some(new) {
         return Ok(());
@@ -2816,7 +2816,7 @@ pub(crate) struct Written {
 /// 330 MiB of heap single-threaded and over 600 MiB on ten threads, and the process keeps its
 /// high-water mark, so thirty agents fetching at once held 7.2 GB.
 fn write_counts(
-    db: &gix::odb::Handle,
+    db: &impl gix_pack::Find,
     mut counts: Vec<gix_pack::data::output::Count>,
     out: &mut dyn Write,
     written: &mut Written,
@@ -3980,13 +3980,14 @@ mod drop_merged_tests {
         let a = git(&["pack-objects", "-q", "objects/pack/pack"], &format!("{x}\n"));
         std::fs::remove_dir_all(dir.join(format!("objects/{}", &x[..2]))).unwrap();
         let pack = dir.join("objects/pack");
-        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
-        for e in ["idx", "pack"] {
-            std::fs::File::open(pack.join(format!("pack-{a}.{e}"))).unwrap().set_modified(long_ago).unwrap();
-        }
+        // gix opens indices largest first (load_index.rs), ties in directory order: so the other
+        // pack holds two objects, and its index is read first wherever this runs.
         let y = git(&["hash-object", "-w", "--stdin"], "another pack's object\n");
-        git(&["pack-objects", "-q", "objects/pack/pack"], &format!("{y}\n"));
-        std::fs::remove_dir_all(dir.join(format!("objects/{}", &y[..2]))).unwrap();
+        let z = git(&["hash-object", "-w", "--stdin"], "and one more, so its index is the larger\n");
+        git(&["pack-objects", "-q", "objects/pack/pack"], &format!("{y}\n{z}\n"));
+        for o in [&y, &z] {
+            std::fs::remove_dir_all(dir.join(format!("objects/{}", &o[..2]))).ok();
+        }
         let odb = gix::odb::at(dir.join("objects"), gix::hash::Kind::Sha1).unwrap();
         let mut buf = Vec::new();
         odb.find_blob(&gix::ObjectId::from_hex(y.as_bytes()).unwrap(), &mut buf).unwrap();

@@ -21,7 +21,7 @@ import type * as Reach from "../src/tenant/reach/reach.ts";
 import { expectFixtureAnswer } from "./domain-replay.ts";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as CiSql from "../src/ci/ci-sql.ts";
-import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as Rules from "./fixtures/rules.ts";
 import * as Protection from "../src/protection/protection.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
@@ -164,6 +164,7 @@ function fakes(
           acked: b.events.at(-1)?.seq ?? 0,
           refused: [],
         }),
+        audit: () => Promise.resolve(),
         unlist: async (_t, repoId) => {
           calls.push(`unlist ${String(repoId)}`);
         },
@@ -196,6 +197,7 @@ function fakes(
           calls.push(`ended ${ids.join(",")}`);
           return new Set(ids.filter((id) => ended.has(id)));
         },
+        siteAdmins: () => Promise.resolve({ owner: null, ids: [] }),
         takenNames: async () => new Set<string>(),
         ids: async () => new Map<string, number>(),
         rename: () => Promise.resolve("renamed" as const),
@@ -289,6 +291,11 @@ async function call(
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
+
+/** Run the object's alarms: what's due, and what that queues. One for later stays set, so not until none is. */
+async function drained(stub: DurableObjectStub<RepoDomain>): Promise<void> {
+  for (let i = 0; i < 10 && (await runDurableObjectAlarm(stub)); i++);
+}
 
 describe("issues over HTTP", () => {
   it("opens, reads a page anonymously, keeps literals out of :number, and refuses a stranger's edit", async () => {
@@ -434,7 +441,7 @@ describe("team mentions over HTTP", () => {
       "expandTeams core,nobody",
       "expandTeams core",
     ]);
-    while (await runDurableObjectAlarm(stub));
+    await drained(stub);
     // Each Inbox's stream drains on its own, so the order across them is the alarm's.
     expect([...f.told].sort()).toEqual(
       [
@@ -643,7 +650,7 @@ describe("team mentions over HTTP", () => {
       mentionedTeams: ["core"],
     });
     expect(opened.status).toBe(201);
-    while (await runDurableObjectAlarm(agents.stub));
+    await drained(agents.stub);
     expect(f.calls.filter((c) => c.startsWith("expandTeams"))).toEqual([]);
   });
 });
@@ -974,7 +981,7 @@ describe("an API client's reads over HTTP", () => {
     await runInDurableObject(stub, (instance: RepoDomain) => {
       const context = instance.context;
       if (context === undefined) throw new Error("no context");
-      ProtectionSql.put(
+      Rules.put(
         context.sql,
         "main",
         {
@@ -1263,7 +1270,7 @@ describe("merge over HTTP", () => {
     await runInDurableObject(stub, (instance: RepoDomain) => {
       const context = instance.context;
       if (context === undefined) throw new Error("no context");
-      ProtectionSql.put(
+      Rules.put(
         context.sql,
         "main",
         {
@@ -2112,7 +2119,7 @@ describe("a pull's new base", () => {
     await push("feature/one", ZERO, S);
     await push("feature/two", ZERO, B);
     await sql((db) => {
-      ProtectionSql.put(
+      Rules.put(
         db,
         "main",
         {

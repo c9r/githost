@@ -9,6 +9,7 @@ import * as NotifyRecord from "../notify/notify-record.ts";
 import * as PushHooksOps from "../pushhooks/pushhooks-ops.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
+import * as RetentionOps from "../retention/retention-ops.ts";
 import * as WatchesOnceArm from "../watches/watches-once-arm.ts";
 import * as WebhooksOps from "../webhooks/webhooks-ops.ts";
 import * as EventsSql from "./events-sql.ts";
@@ -37,6 +38,7 @@ function recordEvent(
   CiDefaultOps.recorded(context, repo, { ...event, seq }, now, by);
   // Webhooks: a fan-out queued when an active hook subscribes to what it is on GitHub.
   WebhooksOps.recorded(context, seq, event, now);
+  RetentionOps.written(context, now);
   // register.ts's hooks: a reaction queued for each of GitHub's events it is that one reacts to.
   PushHooksOps.recorded(context.sql, seq, event, by, now);
   // Watches that answer once: whoever waits on what this finished is told (watches/done).

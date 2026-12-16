@@ -7,7 +7,7 @@
 //
 // Interleaving: each await here (a seal, the Tenant) lets other requests in. What was read before one is
 // read again after it, and the write or the answer follows in the same synchronous stretch.
-import * as Audit from "@githost/lib/audit";
+import type * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
 import { HttpError } from "@githost/lib/http-error";
 import * as KeyPlace from "@githost/lib/key-place";
@@ -31,33 +31,42 @@ const notFound = (): HttpError =>
 const idOf = (context: Keys.Context, number: number): string =>
   KeyPlace.formatKeyId({ scope: Keys.keysName(context.ref), number });
 
-const userView = (user: Keys.UserVal): Keys.UserView => ({
-  agentId: user.agentId,
-  ownerId: user.ownerId,
-  fromId: user.fromId === 0 ? null : user.fromId,
-  givenBy: user.givenBy,
-  givenAt: user.givenAt,
-  until: user.until,
-  mayPassOn: user.mayPassOn,
-});
+const userView =
+  (lastSent: ReadonlyMap<number, number>) =>
+  (user: Keys.UserVal): Keys.UserView => ({
+    agentId: user.agentId,
+    ownerId: user.ownerId,
+    fromId: user.fromId === 0 ? null : user.fromId,
+    givenBy: user.givenBy,
+    givenAt: user.givenAt,
+    until: user.until,
+    mayPassOn: user.mayPassOn,
+    lastUsedAt: lastSent.get(user.agentId) ?? null,
+  });
 
 const viewOf = (
   context: Keys.Context,
   key: Keys.Val,
   users: readonly Keys.UserVal[],
-): Keys.View => ({
-  id: idOf(context, key.number),
-  number: key.number,
-  name: key.name,
-  about: key.about,
-  where: key.place,
-  version: key.version,
-  savedBy: key.savedBy,
-  savedAt: key.savedAt,
-  changedBy: key.changedBy,
-  changedAt: key.changedAt,
-  users: users.map(userView),
-});
+): Keys.View => {
+  const lastSent = KeysSql.selectLastSent(context.sql, key.number);
+  return {
+    id: idOf(context, key.number),
+    number: key.number,
+    name: key.name,
+    about: key.about,
+    where: key.place,
+    version: key.version,
+    savedBy: key.savedBy,
+    savedAt: key.savedAt,
+    changedBy: key.changedBy,
+    changedAt: key.changedAt,
+    lastUsedAt:
+      KeysSql.selectKeysLastSent(context.sql, key.number).get(key.number) ??
+      null,
+    users: users.map(userView(lastSent)),
+  };
+};
 
 /** Who the call is for: the person or agent Repo let manage keys, or the agent the engine names. */
 function actingFor(access: Keys.ContextAccess): number {
@@ -71,32 +80,54 @@ function actingFor(access: Keys.ContextAccess): number {
   return claims.acting.id;
 }
 
+/** The act a transfer's or a purge's entries belong to: the one Repo says did it, or nobody named here. */
+function causedBy(
+  cause: Audit.Cause | null,
+  now: number,
+  why: "repository-transferred" | "repository-purged",
+  homes: readonly number[],
+): AuditSql.ActParams {
+  return {
+    actor: {
+      by: cause?.by ?? null,
+      through: cause?.through ?? null,
+      login: null,
+    },
+    now,
+    ...(cause === null ? {} : { act: cause.act, admin: cause.admin }),
+    from: { act: null, why },
+    homes,
+  };
+}
+
 /**
  * Whose the repository is, as Repo just said it. When it has changed hands since, every use here ends:
  * whoever has it now chose none of the agents given its keys, and that holds if it comes back too.
- * False when Repo said it before a transfer this object has already heard of.
+ * False when Repo said it before a transfer this object has already heard of. `cause`: the transfer's
+ * act, when Repo says it; a write that gets here first can't.
  */
 function settled(
   context: Keys.Context,
   owner: Keys.Owner,
   now: number,
+  cause: Audit.Cause | null,
 ): boolean {
   const { sql, storage } = context;
   const held = KeysSql.selectOwner(sql);
   if (held !== undefined && owner.generation <= held.generation)
     return owner.generation === held.generation;
-  // An act of its own, by nobody named here: the transfer's entry says who. Both owners get a copy.
+  // Both owners get a copy of what the transfer ended.
   if (held !== undefined)
     AuditSql.act(
       storage,
-      {
-        actor: Audit.NOBODY,
-        now,
-        from: { act: null, why: "repository-transferred" },
-        homes: [held.tenantId, owner.tenantId],
-      },
+      causedBy(cause, now, "repository-transferred", [
+        held.tenantId,
+        owner.tenantId,
+      ]),
       () => {
         KeysSql.deleteUsers(sql);
+        // A job started under the last owner was given what that owner chose.
+        KeysSql.deleteJobs(sql);
       },
     );
   KeysSql.putOwner(sql, owner, Keys.keysName(context.ref));
@@ -105,7 +136,7 @@ function settled(
 
 /** Before any write: one sent before the repository changed hands is the last owner's, so it's refused. */
 function settle(context: Keys.Context, owner: Keys.Owner, now: number): void {
-  if (!settled(context, owner, now))
+  if (!settled(context, owner, now, null))
     throw refusal(
       409,
       "repo-moved",
@@ -144,13 +175,40 @@ function write<T>(
 /** PUT /owner, from Repo at each transfer. One that has no keys has nothing to end. */
 function moved(
   access: Keys.ContextAccess,
-  owner: Keys.Owner,
+  body: Keys.MovedBody,
   now: number,
 ): void {
   const { context } = access;
   context.storage.transactionSync(() => {
     if (KeysSql.selectOwner(context.sql) !== undefined)
-      settled(context, owner, now);
+      settled(context, body, now, body.cause);
+  });
+}
+
+/**
+ * DELETE /, from Repo's purge: every key and use goes, each with its entry, and those entries' copies go to
+ * the owner's Tenant before the object empties. False: some haven't arrived yet, so Repo asks again. Said
+ * again, it removes nothing more and writes no entry.
+ */
+function purged(
+  access: Keys.ContextAccess,
+  body: Keys.PurgeBody,
+  now: number,
+): boolean {
+  const { context } = access;
+  const { sql, storage } = context;
+  return storage.transactionSync(() => {
+    const owner = KeysSql.selectOwner(sql);
+    if (owner === undefined) return true;
+    AuditSql.act(
+      storage,
+      causedBy(body.cause, now, "repository-purged", [owner.tenantId]),
+      () => {
+        KeysSql.deleteKeys(sql);
+        KeysSql.deleteJobs(sql);
+      },
+    );
+    return AuditSql.drained(sql);
   });
 }
 
@@ -201,6 +259,7 @@ async function seal(
 function list(access: Keys.ContextAccess): Keys.Answer {
   const { context } = access;
   const users = KeysSql.selectFirstUsers(context.sql, Keys.LISTED_USERS);
+  const lastSent = KeysSql.selectKeysLastSent(context.sql);
   return {
     canSave: canSeal(context.env.KEYS_PUBLIC_KEYS),
     keys: KeysSql.selectKeys(context.sql).map((key) => {
@@ -211,7 +270,10 @@ function list(access: Keys.ContextAccess): Keys.Answer {
         name: key.name,
         about: key.about,
         where: key.place,
-        users: first.map(userView),
+        version: key.version,
+        lastUsedAt: lastSent.get(key.number) ?? null,
+        // The list says when the key was last used, not each agent: the key's own page does.
+        users: first.map(userView(new Map())),
         userCount: first[0]?.count ?? 0,
       };
     }),
@@ -584,6 +646,103 @@ function misplaced(
  */
 async function use(
   access: Keys.ContextAccess,
+  body: Keys.UseBody,
+): Promise<Keys.UseAnswer> {
+  const answer = await answerUses(access, body);
+  record(
+    access.context,
+    { kind: "agent", id: actingFor(access) },
+    body.uses,
+    answer,
+    Date.now(),
+  );
+  return answer;
+}
+
+/**
+ * Why a use was refused, as the record keeps it: never the path asked for, which can carry a credential of its
+ * own (key-place.ts, KeyCall), and every holder of secrets:write reads the record. The agent was told the
+ * whole of it; the record says only which part of the request the key's place didn't take.
+ */
+function recordedWhy(key: Keys.Val, asked: Keys.Use, message: string): string {
+  const verdict = KeyPlace.judge(key.place, asked);
+  if (verdict.may || message !== misplaced(key, asked, verdict.why))
+    return message;
+  return verdict.why === "method" || verdict.why === "path"
+    ? key.name + " isn't for this call"
+    : message;
+}
+
+/**
+ * Write each answer in the record of use, sent or refused, for a key that's here: one about a key that
+ * isn't says nothing anybody could read. Its row is the hour's, by who, host and call.
+ */
+function record(
+  context: Keys.Context,
+  by: Keys.UsedBy,
+  uses: readonly Keys.Use[],
+  { answers }: Keys.UseAnswer,
+  now: number,
+): void {
+  const { sql, storage } = context;
+  const records: Keys.UseRecord[] = [];
+  uses.forEach((asked, i) => {
+    const answer = answers[i];
+    const id = KeyPlace.parseKeyId(asked.key);
+    if (
+      answer === undefined ||
+      id === undefined ||
+      id.scope !== Keys.keysName(context.ref)
+    )
+      return;
+    const key = KeysSql.selectKey(sql, { number: id.number });
+    if (key === undefined) return;
+    // The place's name for the call when one took it, else only the method: never the path.
+    const verdict = answer.may ? KeyPlace.judge(key.place, asked) : undefined;
+    records.push({
+      number: id.number,
+      by,
+      host: asked.host,
+      call: (verdict?.may === true ? verdict.call : null) ?? asked.method,
+      why: answer.may ? null : recordedWhy(key, asked, answer.message),
+    });
+  });
+  if (records.length > 0)
+    storage.transactionSync(() => {
+      KeysSql.recordUses(sql, records, now, now - Keys.KEEP_USED_MS);
+    });
+}
+
+/** GET /keys/:number/uses?after=: the record of one key, latest first, a page at a time. */
+function used(
+  access: Keys.ContextAccess,
+  ref: Keys.Ref,
+  after: string | null,
+): Keys.UsedAnswer {
+  const { sql } = access.context;
+  if (KeysSql.selectKey(sql, ref) === undefined) throw notFound();
+  const parts = after === null ? null : /^(\d{1,16})\.(\d{1,16})$/.exec(after);
+  if (parts === null && after !== null)
+    throw invalid("after: a page's end, as the last page gave it");
+  const rows = KeysSql.selectUsed(
+    sql,
+    ref,
+    parts === null ? null : { at: Number(parts[1]), row: Number(parts[2]) },
+    Keys.USED_PAGE + 1,
+  );
+  const page = rows.slice(0, Keys.USED_PAGE);
+  const end = page.at(-1)?.cursor;
+  return {
+    uses: page.map((r) => r.used),
+    after:
+      rows.length > Keys.USED_PAGE && end !== undefined
+        ? String(end.at) + "." + String(end.row)
+        : null,
+  };
+}
+
+async function answerUses(
+  access: Keys.ContextAccess,
   { uses }: Keys.UseBody,
 ): Promise<Keys.UseAnswer> {
   const { context } = access;
@@ -644,13 +803,116 @@ async function use(
   };
 }
 
+/** A key as a container's stand-in for it needs it: never its value. */
+const heldOf = (context: Keys.Context, key: Keys.Val): Keys.Held => ({
+  key: idOf(context, key.number),
+  name: key.name,
+  shape: key.shape,
+  hosts: key.place.hosts,
+});
+
+/**
+ * PUT /jobs/:jobId, as Repo's ci/pump starts a job of a trusted plan: the saved keys its workflow names,
+ * less those a workflow secret of the same name already gives it, which win and are answered as
+ * `shadowed`. Written whether or not any is named, so a repeat is the same. Not an entry in the audit log:
+ * it follows from who may push the workflow, which is recorded there, and the run records the job.
+ */
+function startJob(
+  access: Keys.ContextAccess,
+  jobId: number,
+  body: Keys.JobBody,
+  now: number,
+): Keys.JobAnswer {
+  const { context } = access;
+  const { sql } = context;
+  const secrets = new Set(body.secrets);
+  const named = (name: string): boolean =>
+    body.names === null || body.names.includes(name);
+  const saved = KeysSql.selectKeys(sql).filter((key) => named(key.name));
+  const keys = saved
+    .filter((key) => !secrets.has(key.name))
+    .slice(0, Keys.MAX_HELD);
+  context.storage.transactionSync(() => {
+    KeysSql.putJob(
+      sql,
+      jobId,
+      body.endsAt,
+      keys.map((key) => key.number),
+      now,
+    );
+  });
+  return {
+    keys: keys.map((key) => heldOf(context, key)),
+    shadowed: saved
+      .filter((key) => secrets.has(key.name))
+      .map((key) => key.name),
+  };
+}
+
+/** DELETE /jobs/:jobId: the job is over or stopped, and its next use fails. */
+function endJob(access: Keys.ContextAccess, jobId: number): void {
+  const { context } = access;
+  context.storage.transactionSync(() => {
+    KeysSql.deleteJob(context.sql, jobId);
+  });
+}
+
+/**
+ * POST /use for a CI job's container: each use alone, judged by the job's row as it is now (still there,
+ * not past its end, naming the key) and by where the key may go. No Tenant is asked: Repo decided the job
+ * may have them when it started it.
+ */
+function jobUse(
+  access: Keys.ContextAccess,
+  body: Keys.JobUseBody,
+  now: number,
+): Keys.UseAnswer {
+  const answer = answerJobUses(access, body, now);
+  record(access.context, { kind: "job", id: body.job }, body.uses, answer, now);
+  return answer;
+}
+
+function answerJobUses(
+  access: Keys.ContextAccess,
+  { job, uses }: Keys.JobUseBody,
+  now: number,
+): Keys.UseAnswer {
+  const { context } = access;
+  const { sql } = context;
+  const mine = KeysSql.selectJobKeys(sql, job, now);
+  const none = refused("this job may not use this key, or has ended");
+  return {
+    answers: uses.map((asked) => {
+      const id = KeyPlace.parseKeyId(asked.key);
+      if (
+        id === undefined ||
+        id.scope !== Keys.keysName(context.ref) ||
+        !mine.has(id.number)
+      )
+        return none;
+      const key = KeysSql.selectKey(sql, { number: id.number });
+      if (key === undefined) return none;
+      const { hosts, headers } = key.place;
+      const verdict = KeyPlace.judge(key.place, asked);
+      return verdict.may
+        ? { may: true, box: key.box, where: { hosts, headers } }
+        : refused(misplaced(key, asked, verdict.why));
+    }),
+  };
+}
+
 export {
+  used,
   change,
+  endJob,
+  jobUse,
+  startJob,
   give,
   givenTo,
   held,
   list,
   moved,
+  purged,
   remove,
   save,
   takeAway,

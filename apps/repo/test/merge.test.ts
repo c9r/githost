@@ -21,7 +21,7 @@ import { NONE_ADDED } from "../src/replication/replication-translate.ts";
 import { JOB_ID } from "@githost/directory/read";
 import type * as Reviews from "../src/tenant/reviews/reviews.ts";
 import * as PullsChecks from "../src/pulls/pulls-checks.ts";
-import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as Rules from "./fixtures/rules.ts";
 import * as Protection from "../src/protection/protection.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
@@ -247,6 +247,14 @@ describe("merge: the gate", () => {
       expect(gate(OWNER, null, [own]).approvals).toEqual([]);
     });
 
+    it("says an approval by an agent acting for the author doesn't count", () => {
+      const own = by(SIBLING, [LEAD, OWNER], null);
+      expect(hint(gate(OWNER, null, [own, approved(WORKER, OWNER)]))).toBe(
+        "main is protected: it needs 1 more approving review of head bbbbbbbb from someone with write access" +
+          ". 2 approvals are by agents acting for the author, which don't count",
+      );
+    });
+
     it("counts approvals that count as one once", () => {
       const g = gate(OTHER, null, [sibling, by(WORKER, [LEAD, OWNER], lead)], {
         protection: rule({ count: 2 }),
@@ -314,6 +322,11 @@ describe("merge: the gate", () => {
       ).toContain(
         "other than the people the workflow run that opened it acts for",
       );
+      // They're named there, not as agents acting for the author (rev-git).
+      expect(
+        g.blockers.find((b) => b.rule === "required_pull_request_reviews")
+          ?.hint,
+      ).not.toContain("acting for the author");
       expect(
         evaluate({
           ...base,
@@ -1073,7 +1086,7 @@ describe("merge: auto-merge", () => {
   it("reads required checks from ci: absent is pending; a passing check run or status passes it, as on main", async () => {
     const out = await withCollab((access) => {
       const n = openPull(access);
-      ProtectionSql.put(
+      Rules.put(
         access.context.sql,
         "main",
         {
@@ -1206,7 +1219,7 @@ describe("merge: auto-merge", () => {
       const n = openPull(access);
       const { sql } = access.context;
       const repoId = access.context.entity.repoId;
-      ProtectionSql.put(
+      Rules.put(
         sql,
         "main",
         {

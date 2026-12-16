@@ -29,6 +29,13 @@ const LARGEST = 3;
 /** Before Account's first `account/plan`, nothing is refused (self-host's default, with plans off). */
 const NO_LIMITS: Usage.Limits = { unlimited: true, plan: "none" };
 
+/**
+ * The most repositories one account may own on this instance, whatever its plan, until a site
+ * administrator raises it for that account (docs/using/limits.md). A deleted one stops counting
+ * when it's deleted, and counts again if it's restored.
+ */
+const MAX_REPOSITORIES = 1_000;
+
 const USES: readonly Usage.Use[] = [
   "push",
   "release-asset",
@@ -263,6 +270,16 @@ function storageNotice(limits: Usage.Limits, used: number): string | undefined {
   );
 }
 
+/** Apply Account's `account/caps`: the account's repository cap, from this transaction on. */
+function setRepositoryCap(sql: SqlStorage, repositories: number): number {
+  return UsageSql.upsertRepositoryCap(sql, repositories);
+}
+
+/** The account's repository cap on this instance: an administrator's, or the default. */
+function repositoryCap(sql: SqlStorage): number {
+  return UsageSql.selectRepositoryCap(sql) ?? MAX_REPOSITORIES;
+}
+
 // ---- reserve and settle ----
 
 function checkReserve(body: Usage.ReserveBody): void {
@@ -289,6 +306,21 @@ function reserve(
   UsageSql.deleteExpiredReservations(sql, now, PRUNE_PAGE);
   const limits = limitsOf(sql);
   const before = metersOf(sql, now);
+  // The instance's own cap holds whatever the plan says, plans off included.
+  if (body.repo === true) {
+    const count = before.repoCount + before.reservedRepos;
+    const cap = repositoryCap(sql);
+    if (count >= cap)
+      throw new HttpError({
+        status: 422,
+        type: "too_many_repositories",
+        message:
+          "This account owns " +
+          String(count) +
+          " repositories, as many as one account may on this githost. Delete one you no longer " +
+          "need, or ask a site administrator to raise the limit for this account.",
+      });
+  }
   if (!limits.unlimited) {
     if (body.repo === true) {
       const count = before.repoCount + before.reservedRepos;
@@ -576,7 +608,10 @@ function prune(sql: SqlStorage, now: number): void {
 
 export type { LargestRepo, CiNotice, CiChargeResult, StorageCrossing };
 export {
+  MAX_REPOSITORIES,
   USES,
+  repositoryCap,
+  setRepositoryCap,
   RESERVATION_TTL_MS,
   KEEP_MS,
   periodOf,

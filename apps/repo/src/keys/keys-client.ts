@@ -1,5 +1,6 @@
 // The keys Domain's typed client (backend-client): one function a route, each one subrequest. Repo's calls
 // take its own `keys` claim for whoever it let in; `use` takes the engine's `key` claim for the agent.
+import type * as Audit from "@githost/lib/audit";
 import {
   type DomainResponse,
   type DomainStub,
@@ -42,13 +43,38 @@ async function moved(
   access: KeysAccess,
   home: Keys.Home,
   owner: Keys.Owner,
+  cause: Audit.Cause | null,
 ): Promise<void> {
-  await call(access, home, "PUT", "/owner", owner);
+  await call(access, home, "PUT", "/owner", { ...owner, cause });
+}
+
+/** As a trusted plan's job starts: what it may use, by the names its workflow uses. */
+const startJob = async (
+  access: KeysAccess,
+  home: Keys.Home,
+  jobId: number,
+  body: Keys.JobBody,
+): Promise<Keys.JobAnswer> =>
+  (
+    await call(access, home, "PUT", "/jobs/" + String(jobId), body)
+  ).json<Keys.JobAnswer>();
+
+/** As the job ends or is stopped: its next use fails. */
+async function endJob(
+  access: KeysAccess,
+  home: Keys.Home,
+  jobId: number,
+): Promise<void> {
+  await call(access, home, "DELETE", "/jobs/" + String(jobId));
 }
 
 /** At the repository's purge: every key, for good. */
-async function forget(access: KeysAccess, home: Keys.Home): Promise<void> {
-  await call(access, home, "DELETE", "/");
+async function forget(
+  access: KeysAccess,
+  home: Keys.Home,
+  cause: Audit.Cause | null,
+): Promise<void> {
+  await call(access, home, "DELETE", "/", { cause });
 }
 
 const keyPath = (ref: Keys.Ref): string => "/keys/" + String(ref.number);
@@ -65,6 +91,24 @@ const view = async (
   ref: Keys.Ref,
 ): Promise<Keys.View> =>
   (await call(access, home, "GET", keyPath(ref))).json<Keys.View>();
+
+/** GET /keys/:number/uses?after=: the record of use, a page. */
+const used = async (
+  access: KeysAccess,
+  home: Keys.Home,
+  ref: Keys.Ref,
+  after: string | null,
+): Promise<Keys.UsedAnswer> =>
+  (
+    await call(
+      access,
+      home,
+      "GET",
+      keyPath(ref) +
+        "/uses" +
+        (after === null ? "" : "?after=" + encodeURIComponent(after)),
+    )
+  ).json<Keys.UsedAnswer>();
 
 const save = async (
   access: KeysAccess,
@@ -149,6 +193,7 @@ const use = async (
 export type { KeysAccess as Access };
 export {
   change,
+  endJob,
   forget,
   give,
   givenTo,
@@ -157,7 +202,9 @@ export {
   moved,
   remove,
   save,
+  startJob,
   takeAway,
   use,
+  used,
   view,
 };

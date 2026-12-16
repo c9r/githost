@@ -66,6 +66,7 @@ import * as ObjectsSql from "../objects/objects-sql.ts";
 import { readPrefixes, storageKey } from "./git-fetch.ts";
 import {
   pathRefusal,
+  skippedRules,
   updateRefusal,
   type PushFacts,
 } from "./git-push-checks.ts";
@@ -151,13 +152,20 @@ function pushWindowMs(declared: number | null): number {
 }
 const HEADS = "refs/heads/";
 
-/** The Tenant's role, asked once per request however many refs can() checks. */
+/**
+ * The Tenant's role, and for a job the grant of the agent that set its run going, each asked once per
+ * request however many refs can() checks.
+ */
 function roleOnce(access: Repo.ContextAccess): Repo.ContextAccess {
   const ports = access.context.ports;
   let asked: ReturnType<typeof ports.tenant.role> | undefined;
+  // One caller's, so always the same agent's.
+  let granted: ReturnType<typeof ports.tenant.grant> | undefined;
   const tenant: typeof ports.tenant = {
     ...ports.tenant,
     role: (tenantId, q) => (asked ??= ports.tenant.role(tenantId, q)),
+    grant: (homeId, accountId) =>
+      (granted ??= ports.tenant.grant(homeId, accountId)),
   };
   return {
     ...access,
@@ -338,25 +346,38 @@ async function openReceive(
   const key = `${prefix}/${String(now)}-${crypto.randomUUID()}.pack`;
   const windowMs = pushWindowMs(req.declared);
   const exp = now + windowMs;
-  const packs = context.storage.transactionSync(() => {
     const listed = PacksSql.select(context.sql);
-    PacksSql.insertReceive(context.sql, {
-      id,
-      packKey: key,
-      reservation: held.reservationId,
-      exp,
-      sealHash: access.sealHash ?? null,
-      startedAt: now,
-      reserved,
-      listed: listed.map((p) => p.key),
+  const recorded = (): PacksSql.Val[] =>
+    context.storage.transactionSync(() => {
+      // Not the hidden packs (clone-carries.md, step 2): what a push builds on is then always in a
+      // pack a clone is given, so no push makes a ref reach into a hidden one.
+      const listed = PacksSql.select(context.sql).filter((p) => !p.hidden);
+      PacksSql.insertReceive(context.sql, {
+        id,
+        packKey: key,
+        reservation: held.reservationId,
+        exp,
+        sealHash: access.sealHash ?? null,
+        startedAt: now,
+        reserved,
+        listed: listed.map((p) => p.key),
+        uploadId: upload?.uploadId ?? null,
+      });
+      QueueSql.enqueue<PacksActor.ReceiveExpireMessage>(
+        context.sql,
+        { type: "packs/receive-expire", id },
+        { priority: Queue.PRIORITY_BACKGROUND, scheduled: exp },
+      );
+      return listed;
     });
-    QueueSql.enqueue<PacksActor.ReceiveExpireMessage>(
-      context.sql,
-      { type: "packs/receive-expire", id },
-      { priority: Queue.PRIORITY_BACKGROUND, scheduled: exp },
-    );
-    return listed;
-  });
+  let packs: PacksSql.Val[];
+  try {
+    packs = recorded();
+  } catch (error) {
+    // Never owned: ended here.
+    await upload?.abort().catch(() => undefined);
+    throw error;
+  }
   const keys = packs.map((p) => p.key);
   const live = new Set(keys);
   const scope: GrantScope = {
@@ -405,6 +426,7 @@ async function openReceive(
         head: headOid === undefined ? null : { ref: headRef, oid: headOid },
         hooks: PushHooksJudge.specOf(hooks.registration),
         pathGrant: engineScopes(paths.scopes),
+        removed,
       },
       refused,
       bypass,
@@ -619,6 +641,7 @@ function applyReceive(
           peeled: facts.tips.get(c.new)?.peeled ?? null,
           forced: facts.protect.get(c.ref)?.forced,
           ...(bypass.has(c.ref) ? { reason: "bypass" as const } : {}),
+          skipped: skippedRules(c, facts, rules, bypass.has(c.ref), req.admin),
           changed: changed.get(c.ref) ?? null,
         });
     }
@@ -825,6 +848,14 @@ function applyReceive(
     }
     // Other work on the paths this push changed, for the pusher now (local SQL, ≤ 5 lines).
     const told = OverlapOps.pushLines(context, applied, actor);
+    const ignored =
+      o.sessionsIgnored === 0
+        ? []
+        : [
+            "provenance: sessions_ignored=" +
+              String(o.sessionsIgnored) +
+              " (Agent-Session trailers that aren't valid session URLs)",
+          ];
     const links = [...keptLinks(applied, now), ...proposed.links];
     return {
       unpack: "ok",
@@ -840,6 +871,7 @@ function applyReceive(
       ...(hookLines.length +
         told.lines.length +
         fanout.lines.length +
+        ignored.length +
         gone.length ===
       0
         ? {}
@@ -848,6 +880,7 @@ function applyReceive(
               ...gone.map(() => "warning: deleting a non-existent ref"),
               ...hookLines,
               ...fanout.lines,
+              ...ignored,
               ...told.lines,
             ],
           }),

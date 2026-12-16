@@ -23,7 +23,9 @@ import { MAX_CONFLICT_PATHS } from "../src/merge/merge.ts";
 import * as MergeOps from "../src/merge/merge-ops.ts";
 import * as MergePath from "../src/merge/merge-path.ts";
 import type * as Merge from "../src/merge/merge.ts";
-import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as AuditSql from "@githost/lib/audit-sql";
+import type { Claims } from "@githost/lib/claims";
+import * as Rules from "./fixtures/rules.ts";
 import * as Protection from "../src/protection/protection.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
@@ -780,7 +782,7 @@ describe("MergePath", () => {
     });
     expect(moved.feature).toBe("d".repeat(40));
     const protectedHead = await run(true, (access) => {
-      ProtectionSql.put(
+      Rules.put(
         access.context.sql,
         "feature",
         { ...Protection.MIGRATED, reviews: null },
@@ -832,7 +834,7 @@ describe("MergePath", () => {
     const out = await withCollab(async (base) => {
       const w = world(base, () => merged());
       const n = openPull(w.access);
-      ProtectionSql.put(
+      Rules.put(
         w.access.context.sql,
         "main",
         {
@@ -855,6 +857,73 @@ describe("MergePath", () => {
     );
     expect(out.calls).toEqual(["mergeability"]);
     expect(out.tenant).toEqual([]);
+  });
+
+  it("writes a merge past the rule in the audit log with it, and nothing for one the rule lets through", async () => {
+    const skips = (access: Repo.ContextAccess) =>
+      AuditSql.selectAfter(access.context.sql, 0, 50)
+        .map((e) => e.entry)
+        .filter((e) => e.what === "bypass");
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => merged());
+      const n = openPull(w.access);
+      // Admins not held to it: the owner's merge skips the required check.
+      Rules.put(
+        w.access.context.sql,
+        "main",
+        {
+          ...Protection.MIGRATED,
+          enforceAdmins: false,
+          reviews: null,
+          checks: { strict: false, contexts: ["ci/test"], runner: [] },
+        },
+        OWNER,
+        T0,
+      );
+      // can() lets an admin bypass a rule that doesn't enforce admins; the caller is who skipped it.
+      const caller: Claims = {
+        kind: "user",
+        id: OWNER,
+        login: "octo",
+        owner: null,
+        chain: [],
+        token: null,
+        grantVersion: null,
+        credential: { kind: "signed-in" },
+        session: null,
+      };
+      const done = await MergePath.merge(
+        { ...w.access, claims: caller },
+        { ...asOwner, bypass: true },
+        n,
+        { method: "merge" },
+      );
+      return { done, skips: skips(w.access) };
+    });
+    expect(out.done).toMatchObject({ ok: true, oid: C });
+    expect(
+      out.skips.map((e) => [e.by?.id, e.who, e.on, e.before, e.after]),
+    ).toEqual([
+      [
+        OWNER,
+        null,
+        { kind: "repository", id: 1001 },
+        { ref: "refs/heads/main", oid: A },
+        {
+          ref: "refs/heads/main",
+          oid: C,
+          skipped: ["required_status_checks"],
+          pull: 1,
+        },
+      ],
+    ]);
+    const plain = await withCollab(async (base) => {
+      const w = world(base, () => merged());
+      const n = openPull(w.access);
+      await MergePath.merge(w.access, asOwner, n, { method: "merge" });
+      return skips(w.access);
+    });
+    expect(plain).toEqual([]);
   });
 
   it("a base moved during the engine's merge is a 409: nothing moves, the pack is garbage, the reservation released", async () => {
@@ -1087,7 +1156,7 @@ describe("MergePath", () => {
           },
         },
       };
-      ProtectionSql.put(
+      Rules.put(
         context.sql,
         "main",
         {

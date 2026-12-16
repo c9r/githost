@@ -38,10 +38,10 @@ storage [counts](billing.md#plan-and-usage-plans-a-githost-extension). Then it's
 | Route | Who, and what it does |
 |---|---|
 | `GET /api/v3/user/deleted-repos`, `GET /api/v3/orgs/:org/deleted-repos` | You; an organization's owners. Newest deletion first: `{id, name, full_name, created_at, deleted_at, restorable_until}`. Not a fine-grained token |
-| `POST /api/v3/deleted-repos/:id/restore` | Repository administrators. `{id, name, full_name}`. 409 for the few seconds a delete takes to settle, 403 with `plan_limit` when the plan has no room for another repository |
-| `DELETE /api/v3/deleted-repos/:id` | Its owner, or an owner of its organization, **signed in**: 403 for an agent and for any token. 202, and nothing brings it back |
+| `POST /api/v3/deleted-repos/:id/restore` | Its owner, or an owner of its organization (for an agent's repository, the agent's owner). A collaborator, even an administrator, can't, as on GitHub. `{id, name, full_name}`. 409 for the few seconds a delete takes to settle, 403 with `plan_limit` when the plan has no room for another repository |
+| `DELETE /api/v3/deleted-repos/:id` | Its owner, or an owner of its organization (for an agent's repository, the agent's owner), **signed in**: 403 for an agent and for any token. 202, and nothing brings it back |
 
-Settings › Repositories restores them. No page deletes one for good yet.
+Settings › Repositories, yours or an organization's, restores them and deletes them for good: Delete for good… asks for the name typed, and only its owner, or an owner of its organization, signed in, may.
 
 They go by `id`, from the list, because a deleted repository answers to no name. After it's deleted for
 good, its storage stops counting and its name is free within moments.
@@ -83,13 +83,16 @@ A repository's history can arrive as an import: a git bundle (v2 or v3) or a pac
 uploaded in parts, then checked and applied like a push. The ref
 updates go through the same rules, compare-and-swap and ref log as a push, credited to the caller.
 [Imports](../using/repositories.md#imports) shows it end to end with `curl`.
-- `POST …/imports` → `201 {id, partSize, direct}`. `partSize` is 64 MiB. `direct` is true when
-  parts can go straight to storage.
-- `GET …/imports/:id/parts/:n`, when `direct` → `{partNumber, method, url, expires}`: `PUT` the
-  part's bytes to `url`, with no credentials, before `expires` (an hour). The response's `ETag`
-  header is the part's `etag`. Without `direct`, `404`.
+- `POST …/imports` `{size}` → `201 {id, size, partSize, parts, direct}`. `size` is the upload's
+  bytes, and counts against the owner's storage from now until the import is applied or goes: past
+  the storage limit, `403`. `partSize` is 64 MiB, and the upload is `parts` parts: each exactly
+  `partSize`, the last what's left. `direct` is true when parts can go straight to storage.
+- `GET …/imports/:id/parts/:n`, when `direct` → `{partNumber, method, bytes, url, expires}`: `PUT`
+  the part's `bytes` bytes to `url`, with no credentials, before `expires` (an hour). The URL is
+  signed for that length, and storage refuses any other. The response's `ETag` header is the part's
+  `etag`. Without `direct`, `404`.
 - `PUT …/imports/:id/parts/:n` with the bytes → `{partNumber, etag}`, through githost. This
-  always works. `n` is 1 to 10,000; every part but the last is exactly `partSize`.
+  always works. `n` is 1 to `parts`, and a part of another length is `400`.
 - `POST …/imports/:id/complete` `{parts: [{partNumber, etag}], updates?: [{ref, old?, new}]}` →
   `{results: [{ref, old, new, error}]}`: `200` when every update applied, `409` when any was
   refused (each refusal says why: a pattern your grant doesn't cover, a protected branch, a stale
@@ -99,8 +102,39 @@ updates go through the same rules, compare-and-swap and ref log as a push, credi
   `422 import rejected: …`, and nothing is kept.
 
 Each request makes a fixed number of subrequests, whatever the size; completing makes about 7.
-An upload never completed is aborted a day after its start, and an applied import's object is
-deleted ([Deploying](../selfhost/deploy.md)).
+An upload never completed is aborted a day after its start, and its size stops counting then. An
+applied import's object is deleted ([Deploying](../selfhost/deploy.md)).
+
+### Keys: `/api/repos/:owner/:repo/keys/:name`
+A key is a credential for a service outside githost: a Cloudflare token or a package registry's, say.
+You save it with the address it may go to, and you let agents use it. An agent never holds the key
+itself. Its container holds a stand-in, and githost puts the real key in each request bound for that
+address. These routes do by name what the repository's Keys page does, so a program can do it too.
+
+- `GET …/keys/:name`: the key. It never shows the value.
+- `PUT …/keys/:name`: saves the key, or changes the one with that name. The body is
+  `{value, where: {hosts, headers, calls?}, about?}`. Instead of `value`, you can send `encrypted_value` and
+  `key_id`, sealed to `GET /api/v3/repos/:owner/:repo/actions/secrets/public-key` the way `gh secret set`
+  seals a secret. The answer is 201 for a new key and 200 for a change. A value that doesn't open with that key
+  is a 422 and isn't kept. To send a key to a new host or header, include the value again.
+- `DELETE …/keys/:name`: removes the key, and with it every agent's use.
+- `PUT …/keys/:name/agents/:login`, `{until?}`: lets an agent use the key, until a time (in ms) or until
+  you take it away.
+- `DELETE …/keys/:name/agents/:login`: takes that use away. The agent's next request with the key fails.
+- `GET …/keys/:name/uses?after=`: who used the key and when, latest first, 100 rows a page. Each row covers
+  one hour for one agent or CI job (`by`), one host and one call: the place's name for the call, or only the
+  method. The path is never kept, since a path can carry a credential of its own. It counts what was `sent`
+  and what was `refused`, with the last refusal's reason. Refused tries are in it too, including those by an
+  agent nobody gave the key to. Rows are kept 90 days, and they go when the
+  key is removed. The key itself, and each agent on it, also say when they were last used (`lastUsedAt`).
+
+Every route needs `secrets: write` on the repository. Saving, changing and giving a key also need a person
+who chose to do it: signed in to githost, or using a token they made while signed in, whether that token
+names `secrets: write` or has full access. A person chose to make a token that may set secrets, and answers
+for where they put it. Tokens that only carry authority someone delegated can't do these three things: an
+agent's token, one made for you by someone else, or a connected app's. Nobody who delegates work to an
+agent has chosen to let it hand their keys to others or send them somewhere new. Taking a use away needs
+only `secrets: write`, since it only makes things safer.
 
 ### Kept tips (`…/archived-refs`)
 Every tip a force push or a deletion replaces is kept for 90 days, hidden from git and the ref
@@ -113,7 +147,7 @@ remove it for good sooner (`DELETE …/archived-refs?archive=`): [Kept tips](arc
   that exact pattern, else the one that applies to the branch, else `404 Branch not protected`.
   PUT takes GitHub's body: `required_pull_request_reviews` (`required_approving_review_count`
   0–6, `dismiss_stale_reviews`, `require_last_push_approval`, `require_code_owner_reviews`,
-  `bypass_pull_request_allowances.users|teams`),
+  `bypass_pull_request_allowances.users|teams`, and ours, `require_merger_approval`),
   `required_status_checks` (`strict`, `contexts` and/or `checks: [{context, app_id}]`),
   `enforce_admins`, `required_linear_history`, `allow_force_pushes`, `allow_deletions`,
   `lock_branch`, `required_conversation_resolution`. An absent field means null or false.

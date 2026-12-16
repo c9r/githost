@@ -19,7 +19,7 @@ const status = (n: number) => (e: unknown) =>
 void describe("commits", () => {
   void it("gives a commit at a branch as GitHub's, its author named, its chain named, its files capped and said so", async () => {
     const { deps, counts } = world(mona);
-    const c = await getCommit(deps, "mona", "kiosk", "main", {
+    const { body: c, paging } = await getCommit(deps, "mona", "kiosk", "main", {
       page: null,
       perPage: null,
     });
@@ -70,25 +70,41 @@ void describe("commits", () => {
     assert.equal(files.length, MAX_FILES);
     assert.equal(c["total_files"], 302);
     assert.equal(c["files_truncated"], true);
+    // Its sums are every file's, and the pages go on from the 300 listed.
+    assert.deepEqual(c["stats"], { additions: 302, deletions: 1, total: 303 });
+    assert.deepEqual(paging, { page: 3, perPage: 100, listed: 302 });
     // The engine made no patch for the first file: it says so rather than leaving it out silently.
     assert.equal(fileAt(files, 0)["patch_too_large"], true);
     assert.equal("patch" in fileAt(files, 0), false);
     assert.equal(fileAt(files, 1)["patch"], "@@ -1 +1,2 @@\n x\n+y");
-    // The code read, mona's account by login, the chain's names: no agent author, so no owners read.
-    within(counts, BOUNDS.getCommit, 3);
-    assert.equal(counts.code, 1);
+    // The code read and the sums', mona's account by login, the chain's names: no agent author, so
+    // no owners read.
+    within(counts, BOUNDS.getCommit, 4);
+    assert.equal(counts.code, 2);
   });
 
-  void it("pages the listed files, and refuses an unknown ref as GitHub does", async () => {
-    const { deps } = world(mona);
-    const c = await getCommit(deps, "mona", "kiosk", HEAD, {
-      page: 3,
+  void it("pages a commit's files past the first 300, up to 3,000, and refuses an unknown ref as GitHub does", async () => {
+    const { deps, counts } = world(mona);
+    const { body, paging, beyond } = await getCommit(
+      deps,
+      "mona",
+      "kiosk",
+      HEAD,
+      { page: 4, perPage: 100 },
+    );
+    const files = body["files"];
+    assert.ok(Array.isArray(files));
+    assert.equal(files.length, 2);
+    assert.equal(fileAt(files, 0)["filename"], "src/f300.ts");
+    assert.equal(body["files_truncated"], false);
+    assert.equal(beyond, false);
+    assert.deepEqual(paging, { page: 4, perPage: 100, listed: 302 });
+    within(counts, BOUNDS.getCommit, 4);
+    const past = await getCommit(deps, "mona", "kiosk", HEAD, {
+      page: 31,
       perPage: 100,
     });
-    const files = c["files"];
-    assert.ok(Array.isArray(files));
-    assert.equal(files.length, 100);
-    assert.equal(fileAt(files, 0)["filename"], "src/f200.ts");
+    assert.deepEqual(past.body["files"], []);
     await assert.rejects(
       getCommit(deps, "mona", "kiosk", "nowhere", {
         page: null,
