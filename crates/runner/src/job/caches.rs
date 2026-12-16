@@ -229,13 +229,16 @@ impl Service {
     }
 }
 
+/// Sends one part of an upload: its number and its bytes.
+type PutPart<'a> = dyn Fn(u32, &[u8]) -> Result<UploadedPart, String> + 'a;
+
 impl Upload {
     fn part_len(&self, n: u32) -> usize {
         (self.size - u64::from(n - 1) * self.part_size).min(self.part_size) as usize
     }
 
     /// Take the bytes `start..=end`, and send on each part they complete.
-    fn take(&self, start: u64, end: u64, from: &mut dyn Read, put: &dyn Fn(u32, &[u8]) -> Result<UploadedPart, String>) -> Result<(), String> {
+    fn take(&self, start: u64, end: u64, from: &mut dyn Read, put: &PutPart) -> Result<(), String> {
         let mut buf = vec![0u8; READ.min((end - start + 1) as usize)];
         let mut at = start;
         while at <= end {

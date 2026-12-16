@@ -46,6 +46,7 @@ import {
 import {
   JOB_SCOPE,
   pathGate,
+  workflowsScope,
   type PathGate,
   type PathScope,
 } from "./path-gate.ts";
@@ -690,6 +691,24 @@ function pathScopes(f: CanFacts): PathScope[] {
     out.push({ source: "this token", paths: f.token.paths });
   if (f.grant !== null && f.grant.paths !== null)
     out.push({ source: `${me}'s agent grant`, paths: f.grant.paths });
+  // Workflows and hooks run with the repository's secrets: a narrowed credential changes them only
+  // with workflows: write, as GitHub's fine-grained tokens do.
+  if (f.token !== null && f.token.scopes["workflows"] !== "write")
+    out.push(
+      workflowsScope(
+        "this token",
+        "create a token with workflows: write",
+        "token_limit",
+      ),
+    );
+  if (f.grant !== null && f.grant.scopes["workflows"] !== "write")
+    out.push(
+      workflowsScope(
+        `${me}'s agent grant`,
+        "the agent's creator can give its grant workflows: write",
+        "agent_grant",
+      ),
+    );
   if (f.jobPerms !== null) out.push(JOB_SCOPE);
   if (f.arranged !== null) out.push(...Acts.pathScopesOf(f.arranged));
   return out;

@@ -14,7 +14,7 @@ import { agentEgress } from "./agent-egress.ts";
 import * as AgentKeys from "./agent-keys.ts";
 import type * as AgentGithost from "./agent-githost.ts";
 import type { EngineEnv } from "./cloudflare.ts";
-import { type KeyDoorProps, githostOf } from "./container-domain.ts";
+import { githostOf } from "./container-domain.ts";
 import { egress } from "./egress.ts";
 import { engineSecrets } from "./engine-domain.ts";
 import {
@@ -115,20 +115,20 @@ export class ContainerEgress extends WorkerEntrypoint<
 const PLAN = { iss: ["repo"], purpose: "ci.plan" } as const;
 
 /**
- * An agent's Container's HTTPS calls to one host its saved keys go to (key-egress.ts): a stand-in becomes
- * the key if githost says so now, and the key is starred out of the answer. Registered by ContainerDomain
- * for each such host as the Container starts; the props are its, never anything the Container says.
+ * An agent's or a CI job's Container's HTTPS calls to one host its saved keys go to (key-egress.ts): a
+ * stand-in becomes the key if githost says so now, and the key is starred out of the answer. Registered by
+ * ContainerDomain or JobDomain for each such host as the Container starts; the props are theirs, never
+ * anything the Container says.
  */
 export class KeyDoor extends WorkerEntrypoint<
   EngineEnv,
-  Partial<KeyDoorProps>
+  Partial<AgentKeys.KeyDoorProps>
 > {
   override async fetch(req: Request): Promise<Response> {
-    const { of, who, host, standIns } = this.ctx.props;
+    const { caller, host, standIns } = this.ctx.props;
     const opens = this.env.KEYS_PRIVATE_KEYS;
     if (
-      of === undefined ||
-      who === undefined ||
+      caller === undefined ||
       host === undefined ||
       standIns === undefined ||
       opens === undefined
@@ -138,11 +138,11 @@ export class KeyDoor extends WorkerEntrypoint<
     }
     const githost = githostOf(this.env);
     return await keyEgress(req, {
-      who,
+      who: AgentKeys.whoOf(caller),
       host,
       standIns,
       opens,
-      ask: (question) => AgentKeys.askUse(githost, of, question),
+      ask: (question) => AgentKeys.askUse(githost, caller, question),
       send: egressSend,
       sized: (bytes) => new FixedLengthStream(bytes),
     });

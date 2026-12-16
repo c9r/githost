@@ -905,6 +905,7 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
           refs: null,
           paths: null,
           expiresAt: null,
+          makesRepos: false,
         },
         version: 3,
       },

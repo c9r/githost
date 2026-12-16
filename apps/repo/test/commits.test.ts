@@ -20,7 +20,11 @@ import * as RecordProjects from "../src/record/record-projects.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import type { Answer as CanAnswer } from "../src/repo/can.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
-import { pathGate, type PathScope } from "../src/repo/path-gate.ts";
+import {
+  pathGate,
+  workflowsScope,
+  type PathScope,
+} from "../src/repo/path-gate.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import type { HooksService } from "@githost/hooks/client";
 import * as AuditSql from "@githost/lib/audit-sql";
@@ -985,6 +989,43 @@ describe("POST /commits", () => {
     expect(out.outside.message).toMatch(/src\/x\.ts/);
     expect(out.dotdot.status).toBe(422);
     expect(out.twice.status).toBe(422);
+    expect(out.calls).toEqual([]);
+    expect(out.tenant).toEqual([]);
+  });
+
+  it("refuses a token without workflows: write each path that runs with secrets, before anything is called, naming what it takes", async () => {
+    const lacking = workflowsScope(
+      "this token",
+      "create a token with workflows: write",
+      "token_limit",
+    );
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const told: (readonly [number, unknown, unknown])[] = [];
+      for (const path of [
+        ".github/workflows/x.yml",
+        ".githost/workflows/x.yml",
+        ".githost/register.ts",
+      ])
+        try {
+          await CommitsOps.commitFiles(w.access, owner([lacking]), {
+            branch: "main",
+            expect: null,
+            message: "x\n",
+            edits: [edit("src/a.ts", "a\n"), edit(path, "x\n")],
+          });
+          told.push([200, null, null]);
+        } catch (error) {
+          if (!(error instanceof HttpError)) throw error;
+          told.push([error.status, error.code, error.accepted]);
+        }
+      return { told, calls: w.calls, tenant: w.tenant };
+    });
+    expect(out.told).toEqual([
+      [403, "token_limit", "workflows=write"],
+      [403, "token_limit", "workflows=write"],
+      [403, "token_limit", "workflows=write"],
+    ]);
     expect(out.calls).toEqual([]);
     expect(out.tenant).toEqual([]);
   });
