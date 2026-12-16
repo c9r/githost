@@ -1,6 +1,9 @@
 // The issues aspect's tables (migrations/issues). Only this module writes them. Every cursor is
 // read (`.one()` / `.toArray()`), so no RETURNING is left unread to break the next transaction.
 // Tables hold no repo_id: the Domain is the repository, so reads fill `repoId` from the caller.
+import * as ActsSql from "../acts/acts-sql.ts";
+import * as Acts from "../acts/acts.ts";
+import { errorText } from "@githost/lib/http-error";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/issues/0001-issues.sql";
@@ -582,15 +585,24 @@ function updateIssue(sql: SqlStorage, update: IssueUpdate): void {
   }
   columns.push("updated_at = MAX(updated_at, ?)", "version = version + 1");
   values.push(update.updatedAt);
-  sql
-    .exec(
-      "UPDATE issues SET " +
-        columns.join(", ") +
-        " WHERE number = ? RETURNING number",
-      ...values,
-      update.number,
-    )
-    .toArray();
+  try {
+    sql
+      .exec(
+        "UPDATE issues SET " +
+          columns.join(", ") +
+          " WHERE number = ? RETURNING number",
+        ...values,
+        update.number,
+      )
+      .toArray();
+  } catch (error) {
+    // Said with the row and what was set: #349 on r24 (2026-12-16) threw here with no message, and
+    // nothing said which write or why.
+    throw new Error(
+      `issue #${String(update.number)}: its update (${columns.join(", ")}) failed: ${errorText(error)}`,
+      { cause: error },
+    );
+  }
 }
 
 /** The issue row alone (no labels, assignees or reactions): what ops decide from. */

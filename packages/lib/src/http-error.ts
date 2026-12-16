@@ -318,6 +318,39 @@ async function fromHttpErrorResponse(
   });
 }
 
+/**
+ * Whatever was thrown, as one line a log keeps whole: its kind, its message and its causes. Logging
+ * the value itself let Workers Logs keep only the stack, which says where but never what (#349's
+ * row on r24, 2026-12-16: five 500s and a hand-back loop nobody could read the cause of).
+ */
+function errorText(e: unknown, depth = 0): string {
+  if (!(e instanceof Error)) {
+    let text: string;
+    try {
+      // An object's own fields as JSON; anything else (undefined, a function, a symbol) as itself.
+      text =
+        typeof e === "object" && e !== null ? JSON.stringify(e) : String(e);
+    } catch {
+      text = String(e);
+    }
+    return `(a ${e === null ? "null" : typeof e}, not an Error) ${text}`;
+  }
+  const kind =
+    e.constructor.name === e.name ? e.name : `${e.constructor.name} ${e.name}`;
+  const status =
+    e instanceof HttpError
+      ? ` ${String(e.status)}${e.type === undefined ? "" : ` ${e.type}`}`
+      : "";
+  const message = e.message === "" ? "(no message)" : e.message;
+  const cause: unknown = e.cause;
+  return (
+    `${kind}${status}: ${message}` +
+    (cause === undefined || depth >= 3
+      ? ""
+      : `; cause: ${errorText(cause, depth + 1)}`)
+  );
+}
+
 export type {
   FieldError,
   HttpErrorInit,
@@ -331,6 +364,7 @@ export {
   ACCEPTED_HEADER,
   HttpError,
   acceptedPermissions,
+  errorText,
   fromHttpErrorResponse,
   isPlanLimit,
 };
