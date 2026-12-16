@@ -34,6 +34,7 @@ import * as ForksSql from "../forks/forks-sql.ts";
 import { routeExport } from "../export/export-http.ts";
 import { routeRestore } from "../export/restore-http.ts";
 import * as ExportSql from "../export/export-sql.ts";
+import * as ExportOps from "../export/export-ops.ts";
 import { routeImports } from "../imports/imports-http.ts";
 import * as ImportsSql from "../imports/imports-sql.ts";
 import { routeOverlap } from "../overlap/overlap-http.ts";
@@ -309,6 +310,11 @@ class RepoDomain extends DurableObject<Env> {
     // Never constructed (or wiped): nothing to read, and nothing written (lib/migrate.ts hasTable).
     if (!hasTable(this.ctx.storage.sql, "repo")) return undefined;
     applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+    // Once a wake, after a deploy's migrations: a snapshot they outlived would fail every write.
+    if (this.context === undefined)
+      this.ctx.storage.transactionSync(() => {
+        ExportOps.dropOutdated(this.ctx.storage.sql);
+      });
     const entity = RepoSql.select(this.ctx.storage.sql);
     if (entity === undefined) return undefined;
     if (this.context !== undefined) {

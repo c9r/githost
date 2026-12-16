@@ -333,6 +333,53 @@ describe("RepoService /export", () => {
     ).toEqual([]);
   });
 
+  it("a snapshot an upgrade outlived is dropped at the next wake, so a migration that adds a column never fails the repository's writes", async () => {
+    const r = await repository("private");
+    const m = await body<Manifest>(await call(r.name, "POST", ""), 201);
+    // A deploy's migration under the open snapshot (githost.ai, 2026-12-16: repo/0003 on
+    // githost/program): the saved table is a column short, so the trigger fails every UPDATE.
+    const failed = await sql(r.repoId, (s) => {
+      s.exec("ALTER TABLE repo ADD COLUMN later INTEGER");
+      s.exec(
+        "INSERT INTO _migrations (aspect, version, name, at) VALUES ('later', 1, 'later', 0)",
+      );
+      try {
+        s.exec("UPDATE repo SET pushed_at = 1");
+        return false;
+      } catch {
+        return true;
+      }
+    });
+    expect(failed).toBe(true);
+    // The next wake: the Domain's context built afresh, after its migrations.
+    await runInDurableObject(domain(r.repoId), (instance: RepoDomain) => {
+      instance.context = undefined;
+      instance.initContext();
+    });
+    expect(
+      await sql(r.repoId, (s) => {
+        s.exec("UPDATE repo SET pushed_at = 2");
+        return {
+          pushed: s.exec<{ p: number }>("SELECT pushed_at AS p FROM repo").one()
+            .p,
+          left: s
+            .exec(
+              "SELECT name FROM sqlite_master WHERE name LIKE '\\_x\\_%' ESCAPE '\\'",
+            )
+            .toArray(),
+        };
+      }),
+    ).toEqual({ pushed: 2, left: [] });
+    expect((await call(r.name, "GET", "/" + m.id)).status).toBe(404);
+    // A snapshot under the current migrations is kept by a wake.
+    const kept = await body<Manifest>(await call(r.name, "POST", ""), 201);
+    await runInDurableObject(domain(r.repoId), (instance: RepoDomain) => {
+      instance.context = undefined;
+      instance.initContext();
+    });
+    expect((await call(r.name, "GET", "/" + kept.id)).status).toBe(200);
+  });
+
   it("lists and serves its objects by path, and no path outside them (B-4, B-5)", async () => {
     const r = await repository("private");
     const key = "r" + String(r.repoId);

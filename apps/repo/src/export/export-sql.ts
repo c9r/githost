@@ -311,6 +311,35 @@ function sameMigrations(sql: SqlStorage, m: Manifest): boolean {
   return [...appliedMigrations(sql)].sort().join() === m.migrations.join();
 }
 
+/**
+ * Drop a snapshot an upgrade outlived, and say whether one was dropped. Its triggers copy each
+ * changed row with `SELECT rowid, *` into tables shaped at its moment, so once a migration adds a
+ * column every UPDATE of that table throws (githost.ai, 2026-12-16: repo/0003 and issues/0016
+ * under a snapshot left every push to githost/program failing). The snapshot is lost the moment
+ * the migrations change (`page` answers 409), so nothing is kept by leaving it. Triggers with no
+ * export row are a snapshot whose row is gone: dropped too.
+ */
+function dropOutdated(sql: SqlStorage): boolean {
+  const triggers = sql
+    .exec<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name LIKE '\\_x\\_%' ESCAPE '\\'",
+    )
+    .one().n;
+  const open = sql
+    .exec<{ manifest: string }>("SELECT manifest FROM exports")
+    .toArray();
+  if (open.length === 0 && triggers === 0) return false;
+  const current =
+    open.length > 0 &&
+    open.every((row) => {
+      const manifest: unknown = JSON.parse(row.manifest);
+      return isManifest(manifest) && sameMigrations(sql, manifest);
+    });
+  if (current) return false;
+  drop(sql);
+  return true;
+}
+
 /** A value as JSON: a blob as {"$base64"}. */
 function encode(v: SqlStorageValue | undefined): unknown {
   if (v instanceof ArrayBuffer) {
@@ -386,6 +415,7 @@ export {
   exportMigrations as migrations,
   PINNED,
   drop,
+  dropOutdated,
   insertExport as insert,
   sameMigrations,
   selectExport as select,

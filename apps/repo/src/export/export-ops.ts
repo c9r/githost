@@ -181,4 +181,14 @@ function expire(context: Repo.Context, id: string): void {
   });
 }
 
-export { admin, drop, expire, manifest, page, start };
+/**
+ * After the Domain's migrations, at each wake: a snapshot taken under other migrations is dropped
+ * (ExportSql.dropOutdated), so an upgrade never leaves its triggers failing the repository's writes.
+ */
+function dropOutdated(sql: SqlStorage): void {
+  if (!ExportSql.dropOutdated(sql)) return;
+  CollectOps.rearm(sql, Date.now());
+  console.warn("export: a snapshot taken before an upgrade was dropped");
+}
+
+export { admin, drop, dropOutdated, expire, manifest, page, start };
