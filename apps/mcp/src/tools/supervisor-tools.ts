@@ -14,12 +14,18 @@ import {
   agentSizesSaid,
   isAgentSize,
 } from "@githost/lib/agent-size";
+import {
+  AGENT_IMAGES,
+  agentImagesSaid,
+  isAgentImage,
+} from "@githost/lib/agent-image";
 import type * as Budget from "@githost/auth/budget";
 import * as AgentsClient from "@githost/auth/agents-client";
 import * as BudgetClient from "@githost/auth/budget-client";
 import * as Session from "@githost/auth/session";
 import * as SessionClient from "@githost/auth/session-client";
 import {
+  accountsByLogins,
   agentsByLogins,
   namedByIds,
   type Named,
@@ -41,6 +47,19 @@ import {
   type ToolContext,
   type ToolResult,
 } from "./tool.ts";
+
+/** Dollars as set or given: to the cent, or as much finer as they were ($0.097, never "$0.10"). */
+const asSet = (usd: number): string => {
+  const micros = Math.max(0, Math.round(usd * 1e6));
+  return micros % 10_000 === 0
+    ? "$" + (micros / 1e6).toFixed(2)
+    : "$" + (micros / 1e6).toFixed(6).replace(/0+$/, "");
+};
+
+/** What's left, rounded down to the cent: the words never claim more than is there. */
+const down = (usd: number): string =>
+  "$" +
+  (Math.floor(Math.max(0, Math.round(usd * 1e6)) / 10_000) / 100).toFixed(2);
 
 const WRITE_ONCE = {
   readOnlyHint: false,
@@ -163,6 +182,8 @@ const micro = (usd: number): number => Math.round(usd * 1_000_000);
 interface Report {
   readonly id: number;
   readonly login: string;
+  /** Its owner: the person or organization whose Account holds it. */
+  readonly owner: number;
 }
 
 /** The owner whose agents the caller names by bare name: its own, or an agent's person owner. */
@@ -190,10 +211,61 @@ async function reportOf(
       { error: "no agent " + login },
       "no agent " + login + " you can see",
     );
-  return { id: found.id, login: found.login };
+  return { id: found.id, login: found.login, owner: found.ownerId };
 }
 
 const isReport = (r: Report | ToolResult): r is Report => "id" in r;
+
+/** An organization's agents, asked for by its login. */
+const ORG = {
+  type: "string",
+  description:
+    "An organization's login: its agents, from the top, if you're a member of it. Without it, the agents of your own account.",
+} as const;
+
+/** `org`, found in the directory (1 read): the organization's id, or the refusal. */
+async function orgOf(
+  ctx: ToolContext,
+  given: string,
+): Promise<number | ToolResult> {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,98}$/.test(given))
+    return badArguments("org is an organization's login");
+  const found = (await accountsByLogins(ctx.directory, [given])).get(
+    given.toLowerCase(),
+  );
+  if (found?.type !== "Organization")
+    return badArguments("no organization " + given + " you can see");
+  return found.id;
+}
+
+/**
+ * Where a tree is read, and below whom: `under` (an agent: its owner's tree, below it), else `org`
+ * (the organization's, from the top), else the caller's own (a person's from the top, an agent's
+ * below itself, at its owner). At most 1 directory read: with both, `under` alone says where.
+ */
+async function treeOf(
+  ctx: ToolContext,
+  org: string | undefined,
+  under: string | undefined,
+): Promise<
+  { readonly home: number; readonly under: number | null } | ToolResult
+> {
+  if (under !== undefined) {
+    const login =
+      org === undefined || under.includes("/") ? under : org + "/" + under;
+    const report = await reportOf(ctx, { agent: login });
+    if (!isReport(report)) return report;
+    return { home: report.owner, under: report.id };
+  }
+  if (org !== undefined) {
+    const id = await orgOf(ctx, org);
+    return typeof id === "number" ? { home: id, under: null } : id;
+  }
+  const p = ctx.principal;
+  return p.kind === "agent" && p.owner !== null
+    ? { home: p.owner, under: p.id }
+    : { home: p.id, under: null };
+}
 
 /** The goal argument: undefined when absent, null to clear, or the message why it isn't one. */
 function goalOf(a: ToolArgs): Session.Goal | null | undefined | string {
@@ -346,7 +418,7 @@ async function makeAgent(ctx: ToolContext, making: Making): Promise<Report> {
           "agents",
         ),
     );
-    return { id: made.agent.accountId, login: made.agent.login };
+    return { id: made.agent.accountId, login: made.agent.login, owner };
   } catch (error) {
     if (
       error instanceof HttpError &&
@@ -370,9 +442,10 @@ const agents: Tool = {
   name: "agents",
   title: "Your reports",
   description:
-    "The agents below you, nested: those you made (a person: from the top, all of yours), those they made, and so on, depth first by name. Each with its `depth` below where you asked, `creator`, `children` (how many it made: past `depth`, ask again with `under` it), its session's `state` (`starting`, `running`, `asleep`, `unheard`: running, but its deliveries go untaken; `stopping`, or `none`) and since when, and what it's `on`. `under` starts at another agent below you; `depth` 1 to 8 (default 4). A page of 50; `next` continues.",
+    "The agents below you, nested: those you made (a person: from the top, all of yours; `org`: an organization's, if you're a member), those they made, and so on, depth first by name. Each with its `depth` below where you asked, `creator`, `children` (how many it made: past `depth`, ask again with `under` it), its session's `state` (`starting`, `running`, `asleep`, `unheard`: running, but its deliveries go untaken; `stopping`, or `none`) and since when, and what it's `on`. `under` starts at another agent below you; `depth` 1 to 8 (default 4). A page of 50; `next` continues.",
   inputSchema: object(
     {
+      org: ORG,
       under: {
         type: "string",
         description:
@@ -394,7 +467,7 @@ const agents: Tool = {
   annotations: { title: "Your reports", ...READ },
   purpose: "agents",
   otherPurposes: ["reads"],
-  // The directory read for `under`, the tree, its creators' names, which goals' repositories the
+  // The directory read for `under` or `org`, the tree, its creators' names, which goals' repositories the
   // caller reads.
   bound: 4,
   write: false,
@@ -402,20 +475,13 @@ const agents: Tool = {
     const after = str(a, "after") ?? null;
     const depth = int(a, "depth", 1, AGENTS_DEPTH_MAX);
     if (typeof depth === "string") return badArguments(depth);
-    const p = ctx.principal;
-    // A person sees all of theirs from the top; an agent, what's below it, at its person owner.
-    const owner = p.kind === "agent" && p.owner !== null ? p.owner : p.id;
-    let under: number | null = p.kind === "agent" ? p.id : null;
-    if (a.under !== undefined) {
-      const report = await reportOf(ctx, { agent: a.under });
-      if (!isReport(report)) return report;
-      under = report.id;
-    }
+    const tree = await treeOf(ctx, str(a, "org"), str(a, "under"));
+    if (!("home" in tree)) return tree;
     const page = await ctx.call("auth", (token) =>
       AgentsClient.agentTree(
         at(ctx, token),
-        { accountId: owner },
-        { under, depth: depth ?? null, after, limit: AGENTS_PAGE },
+        { accountId: tree.home },
+        { under: tree.under, depth: depth ?? null, after, limit: AGENTS_PAGE },
       ),
     );
     const named = await namedByIds(
@@ -553,6 +619,13 @@ const startAgent: Tool = {
           agentSizesSaid() +
           ". Left out, it keeps the size it has; a new agent gets the smallest. Ask for more only for work that needs it, such as building a large project.",
       },
+      image: {
+        enum: AGENT_IMAGES,
+        description:
+          "In githost's own container, what it runs from this start on: " +
+          agentImagesSaid() +
+          ". Left out, it keeps the image it has; a new agent gets the standard one. Ask for web only for an agent that judges pages in WebKit.",
+      },
     },
     ["agent"],
   ),
@@ -577,6 +650,9 @@ const startAgent: Tool = {
     const size = a.size;
     if (size !== undefined && !isAgentSize(size))
       return badArguments("size is one of " + agentSizesSaid());
+    const image = a.image;
+    if (image !== undefined && !isAgentImage(image))
+      return badArguments("image is one of " + agentImagesSaid());
     const making = makingOf(a, ctx);
     if (typeof making === "string") return badArguments(making);
     const report =
@@ -598,6 +674,7 @@ const startAgent: Tool = {
             fresh: false,
             resume: a.fresh !== true,
             ...(size === undefined ? {} : { size }),
+            ...(image === undefined ? {} : { image }),
           },
         ),
       );
@@ -1006,7 +1083,7 @@ const fund: Tool = {
       "Funded " +
         report.login +
         (typeof headroom === "number"
-          ? ": $" + headroom.toFixed(2) + " to spend"
+          ? ": " + down(headroom) + " to spend"
           : "") +
         (funded.resumed ? "; it goes on." : "."),
     );
@@ -1071,11 +1148,7 @@ const setBudget: Tool = {
       return toolResult(
         false,
         { agent: report.login, set: true, ...view, resumed: funded.resumed },
-        "Set " +
-          report.login +
-          "'s budget to $" +
-          (amount / 1e6).toFixed(2) +
-          ".",
+        "Set " + report.login + "'s budget to " + asSet(amount / 1e6) + ".",
       );
     }
     const answer = await ctx.call("auth", (token) =>
@@ -1095,8 +1168,8 @@ const setBudget: Tool = {
         true,
         { agent: report.login, set: false, ...view },
         report.login +
-          "'s budget changed since you read it, so nothing was set. It's $" +
-          now.toFixed(2) +
+          "'s budget changed since you read it, so nothing was set. It's " +
+          asSet(now) +
           " now: set it again from that.",
       );
     const headroom = view.headroom_usd;
@@ -1112,16 +1185,16 @@ const setBudget: Tool = {
       },
       "Set " +
         report.login +
-        "'s budget to $" +
-        now.toFixed(2) +
+        "'s budget to " +
+        asSet(now) +
         (answer.floor
           ? ", what it had already spent and handed on, so it stops until it's raised"
           : typeof headroom === "number"
-            ? ": $" + headroom.toFixed(2) + " left"
+            ? ": " + down(headroom) + " left"
             : "") +
         (answer.back > 0
-          ? "; $" +
-            (answer.back / 1e6).toFixed(2) +
+          ? "; " +
+            asSet(answer.back / 1e6) +
             " goes back to the agent that made it"
           : "") +
         (answer.resumed ? "; it goes on." : "."),
@@ -1130,6 +1203,8 @@ const setBudget: Tool = {
 };
 
 export {
+  ORG,
+  treeOf,
   agent,
   agents,
   budget,

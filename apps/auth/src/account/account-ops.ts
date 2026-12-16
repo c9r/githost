@@ -653,11 +653,13 @@ function recordEnd(context: Account.Context, next: Account.Val): Account.Val {
     revokedAt: v.revokedAt,
     retiredAt: v.retiredAt,
   });
-  const self = { kind: "account" as const, id: was.accountId };
+  // An agent's end is an "agent" entry on it, with the rest of its life; a person's is the account's.
+  const id = was.accountId;
+  const agent = was.type === "Bot";
   AuditSql.entry(context.sql, {
-    what: "account",
-    who: self,
-    on: self,
+    what: agent ? "agent" : "account",
+    who: { kind: "account", id },
+    on: { kind: agent ? "agent" : "account", id },
     before: ends(was),
     after: ends(next),
   });

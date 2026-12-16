@@ -1726,6 +1726,8 @@ function applyIssues(
                 .map(([id, c]) => [String(id), NotifyState.payloadOf(c)]),
             ),
             look: t.look,
+            // A new comment: notify tells who commented before, a page at a time (notify-record.ts).
+            commented: t.comments > 0,
           },
         },
         now,

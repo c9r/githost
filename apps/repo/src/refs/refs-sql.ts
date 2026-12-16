@@ -772,21 +772,30 @@ function selectLogSeq(sql: SqlStorage): number {
 }
 
 /**
- * Whether a ref has moved away from a commit since ref_log's `seq`: a deletion or a forced update
- * (`replaced`), or a merge queue ref moved or deleted, which never keeps its tip. What a clone's
+ * The first ref to move away from a commit since ref_log's `seq`, and how: a deletion or a forced
+ * update (`replaced`), or a merge queue ref moved or deleted, which never keeps its tip. What a clone's
  * cover holds (packs/cover-ops.ts) may be unreachable then. A range of the primary key.
  */
-function movedAwaySince(sql: SqlStorage, seq: number): boolean {
-  return (
-    sql
-      .exec(
-        "SELECT 1 FROM ref_log WHERE seq > ? AND (replaced = 1 OR (ref LIKE ? AND old != ?)) LIMIT 1",
-        seq,
-        QUEUE_REFS + "%",
-        ZERO_OID,
-      )
-      .toArray().length > 0
-  );
+function movedAwaySince(
+  sql: SqlStorage,
+  seq: number,
+): { readonly ref: string; readonly how: string } | undefined {
+  const row = sql
+    .exec<{ ref: string; new: string; replaced: number }>(
+      "SELECT ref, new, replaced FROM ref_log WHERE seq > ? AND (replaced = 1 OR (ref LIKE ? AND old != ?)) ORDER BY seq LIMIT 1",
+      seq,
+      QUEUE_REFS + "%",
+      ZERO_OID,
+    )
+    .toArray()[0];
+  if (row === undefined) return undefined;
+  const how =
+    row.new === ZERO_OID
+      ? "deleted"
+      : row.replaced === 1
+        ? "forced"
+        : "moved (a queue ref)";
+  return { ref: row.ref, how };
 }
 
 /** The branches and tags at any of `oids` (a JSON array, at most a few hundred), or peeled to one: one scan. */

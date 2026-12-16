@@ -1,6 +1,6 @@
 ---
 title: Keys
-description: Let agents and workflows use a service's key without ever holding it, take that use away, and see who used it.
+description: Let agents and workflows use a service's key without ever holding it, take that use away, see who used it, and keep your own words out of public pushes.
 order: 75
 ---
 
@@ -27,10 +27,11 @@ Actions page's **Secrets and variables**. The same is in the API, as
 - **What it's for,** so whoever finds it here later knows.
 - **The key.** Once it's saved, nobody can read it back here, you included. A form that comes
   back with a problem never has the key in it: paste it again.
-- **Where it goes:** the service's host. A pasted URL stands for its host; a port, a path or a
+- **Address:** the service's host. A pasted URL stands for its host; a port, a path or a
   wildcard is refused.
-- **How the service takes it:** `Authorization: Bearer` (what most services take), basic sign-in
-  (as the user name or the password), or another header, with the key and nothing else in it.
+- **How it's sent:** `Authorization: Bearer`, what most services take, unless you open it and
+  choose basic sign-in (as the user name or the password) or another header, with the key and
+  nothing else in it.
 - **What it may be used for there:** only the requests you list, one on a line as a method and a
   path, or any request. With a list, githost stops any other request that uses the key and says
   why, and whoever uses it never has the key. With **Any request**, whoever uses it can do
@@ -44,7 +45,8 @@ away doesn't.
 
 ## Let an agent use it
 
-On the key's page, under **Who may use it**, choose an agent and, if you like, a date its use ends.
+On the key's page, under **Who may use it**, **Let an agent use it** asks which agent and, if you
+like, a date its use ends.
 The agent must have access to the repository first; the page links to
 [giving it access](access.md). The agent finds the stand-in in its environment by the key's name
 from its next start, and a [server in its `.mcp.json`](../api/runners.md) can name it as

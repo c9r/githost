@@ -328,7 +328,11 @@ pub fn remember(home: &Path, cfg: &Config, token: &str) -> Res<Memory> {
     ];
     skip.extend(processes.clone());
     let store = crate::memory::Http::new(&format!("{}/disk", c.gateway), token);
-    let mut memory = Memory::new(&person, skip, Box::new(store)).lean_clones(cfg.host());
+    // Clones are kept whole (objects and all): a restore from the saved folder takes a minute or
+    // two, where one fetched again from githost waits on githost building a pack for it, which took
+    // up to 14 minutes for githost/program (clones.rs). Clones saved without their objects before
+    // this are still woken (wake_clones).
+    let mut memory = Memory::new(&person, skip, Box::new(store));
     let from = std::time::Instant::now();
     let found = memory
         .restore()
@@ -429,6 +433,24 @@ fn failed_turn(conversation: &Path) -> Option<String> {
         .as_str()
         .unwrap_or("an error");
     Some(text.chars().take(200).collect())
+}
+
+/// How githost's plugin answers in the model's place once the agent's budget is spent
+/// (plugins/githost/hooks/register.ts, SPENT): the turn ends with it.
+const BUDGET_SPENT: &str = "This agent's budget is spent";
+
+/// Whether the conversation's last turn ended because the agent's budget is spent. Nothing more goes
+/// to the model until it's raised, so the session is idle however Claude Code lists it.
+fn held_at_budget(conversation: &Path) -> bool {
+    last_records(conversation)
+        .into_iter()
+        .find(is_said)
+        .is_some_and(|v| {
+            v["type"] == "assistant"
+                && v["message"]["content"][0]["text"]
+                    .as_str()
+                    .is_some_and(|t| t.starts_with(BUDGET_SPENT))
+        })
 }
 
 /// Whether Claude has answered in the conversation since `at`, be it with an error.
@@ -601,8 +623,21 @@ impl Runner {
         let why = self.session(session).and_then(|s| {
             let failed = self.transcript_path(&s).and_then(|p| failed_turn(&p));
             match (failed, self.unheard(&s)) {
+                // Failed for good: said, and githost doesn't wake it again (it would fail again).
                 (Some(e), _) => Some(format!("its last turn failed: {e}")),
-                (None, Some(_)) => Some("it never answered what it was last told".into()),
+                // Not a failure: whatever cut it short (it was stopped before its first turn, say),
+                // what it's sent next wakes it. Said here only, so githost's Inbox hears it's asleep;
+                // its backoff bounds the wakes if it goes on not answering.
+                (None, Some(_)) => {
+                    let w = format!(
+                        "session {session} of {} went to sleep without answering what it was last told",
+                        s.agent.login
+                    );
+                    record(&self.home, json!({ "warning": w }));
+                    // With the runner's next report, where a session that keeps not answering shows.
+                    self.warnings.lock().unwrap().push(w);
+                    None
+                }
                 (None, None) => None,
             }
         });
@@ -1216,9 +1251,12 @@ impl Runner {
         })();
         match r {
             Ok(native) => {
+                // Its MCP has until the wake check from now, when Claude Code was launched: a long
+                // clone before it isn't the plugin failing to come.
                 self.with_state(|st| {
                     if let Some(x) = st.sessions.get_mut(&session) {
                         x.native = native.clone();
+                        x.launched_at = Some(now());
                     }
                 });
                 Ok(json!({ "ok": true, "native_id": native.session_id, "workdir": workdir }))
@@ -1286,24 +1324,44 @@ impl Runner {
         } else {
             self.git_as(s)
         };
+        // One wake at a time (a stop can come while a start is waking them), and each clone's fetch
+        // alongside the others': a wake waits on the slowest, not on all of them in turn.
+        static WAKING: Mutex<()> = Mutex::new(());
+        let _one = WAKING.lock().unwrap_or_else(|e| e.into_inner());
+        let woken: Vec<(PathBuf, Res<Vec<String>>, Duration)> = std::thread::scope(|scope| {
+            let env = &env;
+            let all: Vec<_> = waiting
+                .into_iter()
+                .map(|g| {
+                    scope.spawn(move || {
+                        let began = Instant::now();
+                        let r = crate::clones::wake(&g, env, crate::clones::FETCH_LIMIT);
+                        (g, r, began.elapsed())
+                    })
+                })
+                .collect();
+            all.into_iter().filter_map(|h| h.join().ok()).collect()
+        });
         let mut note = String::new();
-        for g in waiting {
-            let began = Instant::now();
-            let r = crate::clones::wake(&g, &env);
+        for (g, r, took) in woken {
             let repo = g.parent().unwrap_or(&g).display().to_string();
             eprintln!(
                 "githostd: {repo}: {} ({} ms)",
                 match &r {
-                    Ok(()) => "its objects are back".to_string(),
+                    Ok(said) if said.is_empty() => "its objects are back".to_string(),
+                    Ok(said) => format!("its objects are back, without: {}", said.join("; ")),
                     Err(e) => format!("its objects couldn't be put back: {e}"),
                 },
-                began.elapsed().as_millis()
+                took.as_millis()
             );
             record(
                 &self.home,
                 match r {
-                    Ok(()) => {
-                        json!({ "session": s.session, "woke": repo, "ms": began.elapsed().as_millis() as u64 })
+                    Ok(said) => {
+                        if !said.is_empty() {
+                            note += &crate::clones::lost(&g, &said);
+                        }
+                        json!({ "session": s.session, "woke": repo, "ms": took.as_millis() as u64, "lost": said })
                     }
                     Err(e) => {
                         note += &crate::clones::still_waiting(&g, &e);
@@ -1339,14 +1397,11 @@ impl Runner {
             let args: Vec<String> = vec![
                 "clone".into(),
                 "-q".into(),
-                // Fifty commits of every branch, not the whole history: a fresh container clones
-                // each repository at every start, and a record grows without end (githost.ai's
-                // was 300 MB). `git fetch --deepen`/`--unshallow` brings more. Measured on
-                // run.githost.ai: branches, checkout, push and deepen all work; a blob filter
-                // didn't (its pack left out a commit).
-                "--depth".into(),
-                "50".into(),
-                "--no-single-branch".into(),
+                // The whole history, not a shallow one: githost streams a whole clone from the
+                // packs it stores, and builds a new pack in its engine for anything shallow. Of
+                // githost/program (2026-12-16, 50 branches): whole 145 s, 50 commits of every
+                // branch 261 s, 50 of one branch 23 to 41 s, each of those last two costing the
+                // engine a delta search at every start.
                 r.url.clone(),
                 dest.display().to_string(),
             ];
@@ -1474,6 +1529,7 @@ impl Runner {
                     }
                     if let Some(x) = st.sessions.get_mut(&session) {
                         x.native = native.clone();
+                        x.launched_at = Some(now());
                     }
                 });
                 Ok(
@@ -1725,6 +1781,12 @@ impl Runner {
                     now: now(),
                     limits: ended::Limits::default(),
                 };
+                // A clone still without its objects (the container came up for this stop, with no
+                // session to wake them) has nothing to push until they're back.
+                let waiting = self.wake_clones(&s);
+                if !waiting.is_empty() {
+                    eprintln!("githostd: ending {session}:{waiting}");
+                }
                 for repo in ended::find_repos(&s.workdir) {
                     let k = ended::keep(&s.workdir, &repo, &ctx, &self.git_http);
                     all_kept &= k.result == "kept" || k.result == "nothing";
@@ -1903,7 +1965,16 @@ impl Runner {
                     && self.cfg.idle_sleep_secs > 0
                     && !beginning
                     && row
-                        .map(|r| r.may_sleep(self.quiet_for(&s), self.cfg.idle_sleep_secs as i64))
+                        .map(|r| {
+                            let quiet = self.quiet_for(&s);
+                            let after = self.cfg.idle_sleep_secs as i64;
+                            // Held at its budget: Claude Code can still list it as working, which
+                            // would keep it up (and its container's minutes going) WAITING_SECS.
+                            r.may_sleep(quiet, after)
+                                || (r.status.as_deref() != Some("busy")
+                                    && quiet >= after
+                                    && self.transcript_path(&s).is_some_and(|p| held_at_budget(&p)))
+                        })
                         .unwrap_or(false)
                 {
                     match self.claude.stop(&s.native, &env) {
@@ -2676,6 +2747,13 @@ mod tests {
         std::fs::write(&p, [said, failed, said, answered, after].join("\n")).unwrap();
         assert_eq!(failed_turn(&p), None);
         assert_eq!(failed_turn(Path::new("/nowhere")), None);
+        // Held at its budget: the plugin's answer in the model's place ends the turn.
+        let spent = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"This agent's budget is spent, or what's left wouldn't cover another step, so nothing more was sent to the model."}]}}"#;
+        std::fs::write(&p, [said, spent, after].join("\n")).unwrap();
+        assert!(held_at_budget(&p));
+        std::fs::write(&p, [said, spent, said, answered, after].join("\n")).unwrap();
+        assert!(!held_at_budget(&p));
+        assert!(!held_at_budget(Path::new("/nowhere")));
         // Answered before it was told, and after.
         let at = |t: &str| format!(r#"{{"type":"assistant","timestamp":"{t}","message":{{}}}}"#);
         std::fs::write(&p, at("2026-12-16T01:08:42.886Z")).unwrap();

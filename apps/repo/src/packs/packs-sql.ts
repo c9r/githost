@@ -18,6 +18,7 @@ import migration0007 from "../../migrations/packs/0007-stray.sql";
 import migration0008 from "../../migrations/packs/0008-hidden.sql";
 import migration0009 from "../../migrations/packs/0009-commit-removals.sql";
 import migration0010 from "../../migrations/packs/0010-covers.sql";
+import migration0011 from "../../migrations/packs/0011-reach.sql";
 import type { ReclaimPack } from "./packs.ts";
 import type { PackLive } from "./plan.ts";
 
@@ -37,6 +38,7 @@ const packsMigrations: readonly Migration[] = [
   { aspect: "packs", version: 8, name: "hidden", sql: migration0008 },
   { aspect: "packs", version: 9, name: "commit-removals", sql: migration0009 },
   { aspect: "packs", version: 10, name: "covers", sql: migration0010 },
+  { aspect: "packs", version: 11, name: "reach", sql: migration0011 },
 ];
 
 /** A pack's cut: the commits it starts from and the tips it reaches (the stream plan's). */
@@ -101,6 +103,11 @@ interface PackDef {
   readonly stray?: readonly string[] | undefined;
   /** A rewrite's pack of what only kept roots reach (PackVal). */
   readonly hidden?: boolean;
+  /**
+   * Only the reachable set in force vouches for what it holds, whatever its seq (selectReadable): a
+   * merge of what that set judged unreachable with what was listed since.
+   */
+  readonly judged?: boolean;
 }
 
 /** A push between start and commit. */
@@ -200,7 +207,7 @@ function insertPack(
   const cut = duplicates === 0 ? pack.cut : null;
   const stray = [...new Set(pack.stray)];
   sql.exec(
-    "INSERT INTO packs (key, objects, bytes, duplicates, agent, at, bottom, heads, merged, stray, hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO packs (key, objects, bytes, duplicates, agent, at, bottom, heads, merged, stray, hidden, judged) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     pack.key,
     pack.objects,
     pack.bytes,
@@ -216,6 +223,7 @@ function insertPack(
         ? UNKNOWN_TIP
         : stray.join(","),
     pack.hidden === true ? 1 : 0,
+    pack.judged === true ? 1 : 0,
   );
 }
 
@@ -635,6 +643,14 @@ interface PackJobDef {
   readonly startedAt: number;
   /** When a job still running is refused (packs/swap, scheduled at it). */
   readonly deadline: number;
+  /** A scan's reachable set: its key, and the highest seq listed as its roots' copy began. */
+  readonly reach?: Reach | null;
+}
+
+/** A reachable set (pack_reach): its key, and the highest seq listed before its roots were copied. */
+interface Reach {
+  readonly key: string;
+  readonly seq: number;
 }
 
 /** A Container job, as its swap reads it. */
@@ -653,9 +669,85 @@ type PackJobRow = {
   readonly output_key: string | null;
   readonly started_at: number;
   readonly deadline: number;
+  readonly reach_key: string | null;
+  readonly reach_seq: number | null;
   readonly result: string | null;
   readonly last_error: string | null;
 };
+
+/** The highest seq listed, 0 with none: what a scan's set will have judged (Reach). */
+function selectMaxSeq(sql: SqlStorage): number {
+  const [row] = sql
+    .exec<{ seq: number | null }>("SELECT MAX(seq) AS seq FROM packs")
+    .toArray();
+  return row?.seq ?? 0;
+}
+
+/** The reachable set in force, if a scan has stored one. */
+function selectReach(sql: SqlStorage): Reach | undefined {
+  const [row] = sql
+    .exec<{ key: string; seq: number }>(
+      "SELECT key, seq FROM pack_reach WHERE id = 1",
+    )
+    .toArray();
+  return row;
+}
+
+function setReach(sql: SqlStorage, reach: Reach, now: number): void {
+  sql.exec(
+    "INSERT INTO pack_reach (id, key, seq, at) VALUES (1, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET key = excluded.key, seq = excluded.seq, at = excluded.at",
+    reach.key,
+    reach.seq,
+    now,
+  );
+}
+
+/**
+ * What a read by id is checked against (engine.ts Readable, less its ids): the set in force, and the
+ * packs whose every object may be read: those listed since it that hold no tip a ref refused or a
+ * move may have let go (stray) and that it doesn't judge alone. Before any set, every pack that isn't
+ * stray. Bounded by the packs listed, never by history.
+ */
+function selectReadable(sql: SqlStorage): {
+  reach: string | null;
+  fresh: string[];
+} {
+  const reach = selectReach(sql);
+  const fresh = sql
+    .exec<{ key: string }>(
+      "SELECT key FROM packs WHERE stray IS NULL AND (?1 IS NULL OR (judged = 0 AND seq > ?1)) ORDER BY seq",
+      reach?.seq ?? null,
+    )
+    .toArray()
+    .map((r) => r.key);
+  return { reach: reach?.key ?? null, fresh };
+}
+
+/**
+ * Whether a merge of `inputs` is one only the set in force may vouch for (PackDef's judged): one of
+ * them already is, or one listed before the set's roots were copied held what the scan found
+ * unreachable, or wasn't scanned. And whether another was listed since, whose objects a read by id
+ * then waits on the next scan for.
+ */
+function selectMergeJudged(
+  sql: SqlStorage,
+  inputs: readonly string[],
+): { judged: boolean; fresh: boolean } {
+  const reach = selectReach(sql);
+  if (reach === undefined) return { judged: false, fresh: false };
+  const [row] = sql
+    .exec<{ judged: number; fresh: number }>(
+      `SELECT
+        COALESCE(MAX(p.judged = 1 OR (p.seq <= ?2 AND (l.key IS NULL OR l.unreachable > 0))), 0) AS judged,
+        COALESCE(MAX(p.judged = 0 AND p.seq > ?2), 0) AS fresh
+      FROM packs p LEFT JOIN pack_live l ON l.key = p.key
+      WHERE p.key IN (SELECT value FROM json_each(?1))`,
+      JSON.stringify(inputs),
+      reach.seq,
+    )
+    .toArray();
+  return { judged: row?.judged === 1, fresh: row?.fresh === 1 };
+}
 
 /** Drop a live pack (a job's input, at its swap), and its scan row. */
 function deletePack(sql: SqlStorage, key: string): void {
@@ -665,20 +757,22 @@ function deletePack(sql: SqlStorage, key: string): void {
 
 function insertJob(sql: SqlStorage, job: PackJobDef): void {
   sql.exec(
-    "INSERT INTO pack_jobs (job_id, kind, state, inputs, output_key, started_at, deadline) VALUES (?, ?, 'running', ?, ?, ?, ?)",
+    "INSERT INTO pack_jobs (job_id, kind, state, inputs, output_key, started_at, deadline, reach_key, reach_seq) VALUES (?, ?, 'running', ?, ?, ?, ?, ?, ?)",
     job.jobId,
     job.kind,
     JSON.stringify(job.inputs),
     job.outputKey,
     job.startedAt,
     job.deadline,
+    job.reach?.key ?? null,
+    job.reach?.seq ?? null,
   );
 }
 
 function selectJob(sql: SqlStorage, jobId: string): PackJobVal | undefined {
   const [row] = sql
     .exec<PackJobRow>(
-      "SELECT job_id, kind, state, inputs, output_key, started_at, deadline, result, last_error FROM pack_jobs WHERE job_id = ?",
+      "SELECT job_id, kind, state, inputs, output_key, started_at, deadline, reach_key, reach_seq, result, last_error FROM pack_jobs WHERE job_id = ?",
       jobId,
     )
     .toArray();
@@ -695,6 +789,10 @@ function selectJob(sql: SqlStorage, jobId: string): PackJobVal | undefined {
     outputKey: row.output_key,
     startedAt: row.started_at,
     deadline: row.deadline,
+    reach:
+      row.reach_key === null || row.reach_seq === null
+        ? null
+        : { key: row.reach_key, seq: row.reach_seq },
     result: row.result,
     lastError: row.last_error,
   };
@@ -972,6 +1070,30 @@ function isRoot(
     (q) =>
       sql.exec(`SELECT 1 FROM (${q}) r WHERE r.oid = ? LIMIT 1`, oid).toArray()
         .length > 0,
+  );
+}
+
+/**
+ * Which of `oids` a root query's rows are at: one statement for all of them, each query read once
+ * (a fetch's wants can be every ref, or thousands of blobs).
+ */
+function selectRootsAmong(
+  sql: SqlStorage,
+  queries: readonly string[],
+  oids: readonly string[],
+): Set<string> {
+  if (oids.length === 0 || queries.length === 0) return new Set();
+  const among = queries
+    .map((q) => `j.value IN (SELECT r.oid FROM (${q}) r)`)
+    .join(" OR ");
+  return new Set(
+    sql
+      .exec<{ oid: string }>(
+        `SELECT DISTINCT j.value AS oid FROM json_each(?) j WHERE ${among}`,
+        JSON.stringify(oids),
+      )
+      .toArray()
+      .map((r) => r.oid),
   );
 }
 
@@ -1404,6 +1526,7 @@ function setRemovalState(
 }
 
 export type {
+  Reach,
   RemovalVal as Removal,
   RemovalRowState as RemovalState,
   CollectVal as Collect,
@@ -1418,6 +1541,7 @@ export type {
 };
 export {
   isRoot,
+  selectRootsAmong,
   COLLECT_GRACE_MS,
   REPACKED,
   selectRepacked,
@@ -1449,6 +1573,11 @@ export {
   selectPurgeCursor,
   setPurgeCursor,
   deletePack,
+  selectMaxSeq,
+  selectReach,
+  setReach,
+  selectReadable,
+  selectMergeJudged,
   insertJob,
   insertRemoval,
   selectRemoval,

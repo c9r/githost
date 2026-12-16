@@ -7,6 +7,7 @@
 // snake_case included, because crates/runner speaks it and changing it is runner-server's call.
 // githost's own side (the row, enqueue, the session view, the moves) is keyed by account ids.
 
+import type { AgentImage } from "@githost/lib/agent-image";
 import type { AgentSize } from "@githost/lib/agent-size";
 import type { DomainStub } from "@githost/lib/domain-fetch";
 
@@ -46,6 +47,8 @@ interface RunnerQueueVal extends RunnerQueueDef {
   readonly budgets: boolean | null;
   /** A container's size, as the last start that chose one asked; null for the engine's default. */
   readonly size: AgentSize | null;
+  /** A container's image, as the last start that chose one asked; null for the engine's default. */
+  readonly image: AgentImage | null;
 }
 
 function runnerQueueObjectName(ref: RunnerQueueRef): string {
@@ -135,7 +138,7 @@ interface EnqueueBody {
   readonly ownerId: number;
   /**
    * For a `container` runner, which nobody registers: what its queue is made from when this is its
-   * first job. It's the agent's alone. Once the queue exists only its `size` is taken, and only from auth.
+   * first job. It's the agent's alone. Once the queue exists only its `size` and `image` are taken, and only from auth.
    */
   readonly container?: ContainerDef | undefined;
 }
@@ -146,6 +149,8 @@ interface ContainerDef extends RunnerQueueRef {
   readonly name: string;
   /** The size its start asked for, kept from then on; absent keeps what it has. */
   readonly size?: AgentSize | undefined;
+  /** The image its start asked for, kept from then on; absent keeps what it has. */
+  readonly image?: AgentImage | undefined;
 }
 
 type EnqueueRefusal =
