@@ -10,6 +10,7 @@ import { excerptIn } from "../../events/excerpt.ts";
 import { mintRepoSeal } from "../../repo/mint.ts";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as MadeOps from "../reach/made-ops.ts";
+import * as MadeRepos from "../reach/made-repos.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
 import type * as Feed from "../feed/feed.ts";
 import type * as Ingest from "../ingest/ingest.ts";
@@ -406,6 +407,8 @@ function repoGone<T>(
     grantChanged(context, repoId, g.accountId, null, now);
     return g.accountId;
   });
+  // What its makers reached as theirs, they reach no longer once it's gone from here.
+  MadeRepos.left(context, repoId);
   const removed = remove();
   for (const id of grantees) standingChanged(context, id, now);
   return removed;

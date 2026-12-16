@@ -342,7 +342,7 @@ impl Gateway {
         let url = self.at(&format!("artifacts/{id}/zip"));
         self.retry("downloading the artifact", || {
             let resp = self.agent.get(&url).header("authorization", &self.bearer()).call()?;
-            let mut f = std::fs::File::create(dest).map_err(|e| ureq::Error::Io(e))?;
+            let mut f = std::fs::File::create(dest).map_err(ureq::Error::Io)?;
             let n = std::io::copy(&mut resp.into_body().into_reader(), &mut f).map_err(ureq::Error::Io)?;
             Ok(n)
         })

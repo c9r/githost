@@ -3578,7 +3578,14 @@ describe("record: issue files by number", () => {
           who,
           RecordHttp.routeRecord,
         );
-      expect((await ask(user(RAE, "rae"))).status).toBe(403);
+      // Refused, saying what to do instead: consent to githost's files is the owner's.
+      expect(await ask(user(RAE, "rae"))).toMatchObject({
+        status: 403,
+        json: {
+          message:
+            "This repository doesn't keep decisions yet. Open an issue with your question, or ask an admin to let githost keep decisions here.",
+        },
+      });
       // One who can push names the file.
       expect(await ask(undefined)).toMatchObject({
         status: 201,

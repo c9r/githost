@@ -137,12 +137,12 @@ export const FEATURES: readonly Section[] = [
     ["Require checks to pass before a merge", "using/access", "front"],
   ]),
   section("Set rules that hold", [
-    ["Refuse a push that breaks your rules", "using/hooks", "front"],
+    ["Refuse a push that breaks your rules", "using/mods", "front"],
     ["Protect a branch", "using/access"],
-    ["Write a rule as a file in the repository", "using/hooks", "front"],
+    ["Write a rule as a file in the repository", "using/mods", "front"],
     [
       "Have something happen when a push lands or an issue changes",
-      "using/hooks",
+      "using/mods",
     ],
   ]),
   section("Use the tools you have", [

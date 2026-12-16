@@ -85,3 +85,5 @@ via-client	/docs/using/connect /docs/api/mcp
 stale decision view	/docs/using/connect /docs/using/troubleshooting
 not_yours	/docs/using/troubleshooting /docs/using/connect
 pnpm selfhost	/docs/selfhost /docs/selfhost/deploy
+mod	/docs/using/mods
+start an agent when an issue is labeled	/docs/using/mods

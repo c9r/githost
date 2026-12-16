@@ -13,7 +13,7 @@
 //        → {bytes, final}; 409 {have} when offset isn't where it ends; 409 {final: true} once closed
 //   POST /api/runner/claude                  → may this container's agent call Claude, and with what key
 //   POST /api/runner/claude/used {agent, call, at, usage} → what one of its calls used: its spend
-//   POST /api/runner/ended {cut?}            → {}: this container is gone
+//   POST /api/runner/ended {cut?, ran_from?, ran_to?} → {}: this container is gone, and when it ran (ms)
 //
 // A container githost runs an agent in has no credential. The engine Worker stands between it and here
 // (apps/engine/src/agent-egress.ts) and signs a claim for each call it passes on, naming the agent, with
@@ -519,10 +519,17 @@ async function report(call: ProtocolCall, who: Verified): Promise<Response> {
 /** POST /api/runner/ended: the engine's word that a container is gone, on its claim and nothing else. */
 async function ended(call: ProtocolCall, who: Verified): Promise<Response> {
   const b = await bodyOf(call.request);
+  const from = b["ran_from"];
+  const to = b["ran_to"];
+  // When it ran, for its minutes: passed on as said, and checked where they're charged.
+  const ran =
+    typeof from === "number" && typeof to === "number"
+      ? { from, to }
+      : undefined;
   await RunnerQueueClient.ended(
     queueAccess(call, who),
     { runnerId: who.runnerId },
-    { cut: str(b["cut"], 500) },
+    { cut: str(b["cut"], 500), ...(ran === undefined ? {} : { ran }) },
   );
   return answer({});
 }
