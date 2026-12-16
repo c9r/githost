@@ -98,6 +98,20 @@ import { removeInstance, type Removal } from "./selfhost/remove.ts";
 import { imageTag, registry, root } from "./selfhost/images.ts";
 import { INSTANCE_ENV, type Instance } from "./selfhost/instance.ts";
 import { takeCheckout } from "./selfhost/one-at-a-time.ts";
+import {
+  ageOf,
+  BACKUP_BUCKET,
+  indexKey,
+  localBackupProblems,
+  recentBackup,
+} from "./selfhost/backup-check.ts";
+import { verifyExport } from "./backup.ts";
+import {
+  BROWSER_CHECK,
+  SCRIPTED_AGENT,
+  browserCheckChange,
+  scriptedRefusal,
+} from "./selfhost/scripted.ts";
 import { zoneOf, type Zone } from "./selfhost/zone.ts";
 import {
   defaultSecretsDir,
@@ -124,6 +138,7 @@ const { values: flags } = parseArgs({
     "rotate-key": { type: "string", multiple: true, default: [] },
     remove: { type: "boolean", default: false },
     confirm: { type: "string" },
+    backup: { type: "string" },
   },
 });
 
@@ -312,6 +327,40 @@ cf.setAccount(accountId);
 say(
   `  the account holding ${zoneName}; instance ${host}, prefix ${prefix}${plan ? " (plan: nothing is created or uploaded)" : ""}`,
 );
+
+// Scripted clients (scripts/selfhost/scripted.ts): the zone's Browser Integrity Check refuses some of
+// them before githost sees the request, so it's turned off, every deploy, so nothing undoes it.
+{
+  const setting = await mustJson<{ value?: unknown }>([
+    "zones",
+    "settings",
+    "get",
+    BROWSER_CHECK,
+    "--zone",
+    zone.id,
+  ]);
+  const change = browserCheckChange(setting.value);
+  if (change === null) say(`  ${zoneName}'s Browser Integrity Check: off`);
+  else if (plan)
+    say(
+      `  would turn off ${zoneName}'s Browser Integrity Check (it refuses scripted clients)`,
+    );
+  else {
+    await must([
+      "zones",
+      "settings",
+      "edit",
+      BROWSER_CHECK,
+      "--zone",
+      zone.id,
+      "--body",
+      JSON.stringify({ value: change }),
+    ]);
+    say(
+      `  turned off ${zoneName}'s Browser Integrity Check (it refused scripted clients)`,
+    );
+  }
+}
 
 const created: string[] = [];
 const create = async (
@@ -944,6 +993,77 @@ if (refused.length > 0) {
   say(
     `  every upload goes through: ${liveShapes.size} of ${order.length} Workers live, no Durable Object class dropped while bound`,
   );
+step("A recent backup");
+// A deploy's way back is a whole, verified backup no more than a day old, on any commit; without one
+// it goes on and warns, here and at the end
+// (scripts/selfhost/backup-check.ts). The way back is to redeploy the commit the backup was taken on
+// and restore it. It's either a local one (`--backup <dir>`, what `pnpm backup backup <dir>` writes,
+// checked file by file here) or one listed in `githost-backups/<host>/index.json`. Only an instance
+// with no Worker live yet has nothing to lose.
+let noBackup: string | undefined;
+let backupNote: string | undefined;
+if (liveShapes.size === 0)
+  say(`  no Worker of ${host} is live yet: nothing to back up`);
+else {
+  const now = Date.now();
+  let missing: string | undefined;
+  const local = flags.backup;
+  if (local !== undefined) {
+    const dir = resolve(local);
+    let summary: unknown;
+    try {
+      summary = JSON.parse(readFileSync(join(dir, "backup.json"), "utf8"));
+    } catch {
+      summary = undefined;
+    }
+    const problems =
+      summary === undefined
+        ? [`there's no backup.json in ${dir}`]
+        : localBackupProblems(summary, host, now);
+    if (problems.length === 0) {
+      const sum = summary as { at: string; done: string[]; version?: string };
+      const broken: string[] = [];
+      for (const name of sum.done)
+        for (const p of await verifyExport(join(dir, ...name.split("/"))))
+          broken.push(`${name}: ${p}`);
+      problems.push(...broken);
+      if (broken.length === 0) {
+        backupNote = `${dir}, taken ${ageOf({ at: sum.at }, now)} ago (${sum.at})${sum.version !== undefined ? ` on ${sum.version}` : ", on a version it doesn't record"}, ${sum.done.length} repositories, verified now`;
+        say(`  the way back: ${backupNote}`);
+      }
+    }
+    if (problems.length > 0)
+      missing = `the backup in ${dir} won't do: ${problems.slice(0, 5).join("; ")}${problems.length > 5 ? ` (and ${problems.length - 5} more)` : ""}`;
+  } else {
+    const r = await run([
+      "r2",
+      "objects",
+      "get",
+      indexKey(host),
+      "--bucket-name",
+      BACKUP_BUCKET,
+    ]);
+    let index: unknown;
+    try {
+      index = r.code === 0 ? JSON.parse(r.stdout) : undefined;
+    } catch {
+      index = undefined;
+    }
+    const backup = recentBackup(index, now);
+    if (backup !== undefined) {
+      backupNote = `${BACKUP_BUCKET}/${host}/${backup.dir}, taken ${ageOf(backup, now)} ago (${backup.at}) on ${backup.sha}, ${backup.repositories} repositories`;
+      say(`  the way back: ${backupNote}`);
+    } else
+      missing = `no backup named (--backup <dir>), and no verified one from the last 24 hours in ${BACKUP_BUCKET}/${indexKey(host)}`;
+  }
+  if (missing !== undefined) {
+    noBackup = missing;
+    say(
+      `  !! WARNING: no recent verified backup: ${missing}.\n  !! A bad deploy would have no way back. To take one, with an administrator's token:\n    GITHOST_URL=https://${host} GITHOST_TOKEN=<admin token> pnpm backup backup ./backups`,
+    );
+  }
+}
+
 if (plan) {
   if (planStops.length > 0)
     fail(
@@ -1076,7 +1196,34 @@ say(
   "  (for some minutes, the earlier code may still answer some requests beside it)",
 );
 
+step("Scripted clients");
+{
+  // A request shaped as Python's urllib sends it, which the zone's Browser Integrity Check refused.
+  const url = `https://${host}/api/instance`;
+  const r = await fetch(url, {
+    headers: { "user-agent": SCRIPTED_AGENT },
+    signal: AbortSignal.timeout(20_000),
+  }).catch(() => undefined);
+  if (r === undefined)
+    say(
+      `  ${url} didn't answer yet (a new hostname takes minutes); not checked`,
+    );
+  else {
+    const refused = scriptedRefusal(r.status, await r.text());
+    if (refused !== null) fail(`${url} as ${SCRIPTED_AGENT}: ${refused}`);
+    say(`  ${url} as ${SCRIPTED_AGENT}: ${r.status}`);
+  }
+}
+
 step("Done");
+if (backupNote !== undefined)
+  say(
+    `  the way back: redeploy the backup's commit and restore onto it: ${backupNote}`,
+  );
+if (noBackup !== undefined)
+  say(
+    `  !! deployed WITHOUT a recent verified backup: ${noBackup}\n  !! take one now: until then a bad deploy has no way back`,
+  );
 say(`  created: ${created.length > 0 ? created.join(", ") : "nothing new"}`);
 say(`  https://${host} (api.${host}, mcp.${host})`);
 // Once someone has claimed the instance, the page says so (410) and the link does nothing. A page that

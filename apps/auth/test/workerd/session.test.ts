@@ -856,7 +856,7 @@ describe("starting", () => {
       role: { role: "lead", program: "mona/program" },
     });
     await move(moveOf(first, 1, "running"));
-    // A renew needs a live session past starting, on its own runner.
+    // A renew needs a live session, on its own runner.
     const renew = await start({ fresh: true, goal: null });
     expect(renew.status).toBe(201);
     const second = text(renew.body, "id");
@@ -927,6 +927,68 @@ describe("starting", () => {
     expect((await jobs()).at(-1)).toMatchObject({
       spec: { kind: "resume", resumes: second, native_id: "n-" + second },
     });
+  });
+
+  it("renews a session still starting, whose runner never answered, though a plain start over it is busy", async () => {
+    await world();
+    const first = await started();
+    expect((await start()).status).toBe(409);
+    const renew = await start({ fresh: true, goal: null });
+    expect(renew.status, JSON.stringify(renew.body)).toBe(201);
+    const second = text(renew.body, "id");
+    expect(renew.body).toMatchObject({
+      renews: first,
+      state: "starting",
+      goal: { repo: "mona/site", number: 7 },
+    });
+    const list = await call(
+      AGENT,
+      await seal("person"),
+      "GET",
+      "/session/list",
+      null,
+    );
+    expect(field(list.body, "sessions")).toMatchObject([
+      { id: second, state: "starting" },
+      { id: first, state: "stopping", endedBy: ACCOUNTS.person },
+    ]);
+    expect(await jobs()).toMatchObject([
+      { spec: { kind: "start", session: first } },
+      { spec: { kind: "fresh", session: second, ends: first } },
+    ]);
+    // The new one is live and starting: a plain start over it is still busy.
+    expect((await start()).status).toBe(409);
+  });
+
+  it("an undo of a renew of a session that never started puts it back starting, and a refused renew leaves it so", async () => {
+    await world();
+    const first = await started();
+    await nextEnqueue({ refuse: "busy" });
+    expect((await start({ fresh: true, goal: null })).status).not.toBe(201);
+    expect(await newest()).toMatchObject({ id: first, state: "starting" });
+    const second = text((await start({ fresh: true, goal: null })).body, "id");
+    expect(
+      (
+        await call(
+          AGENT,
+          await serviceSeal("auth", "session", { for: AGENT }),
+          "POST",
+          "/session/undo",
+          { session: second, why: "the queue didn't answer" },
+        )
+      ).status,
+    ).toBe(204);
+    const list = await call(
+      AGENT,
+      await seal("person"),
+      "GET",
+      "/session/list",
+      null,
+    );
+    expect(field(list.body, "sessions")).toMatchObject([
+      { id: second, state: "ended" },
+      { id: first, state: "starting" },
+    ]);
   });
 
   it("an undo of a renew's start puts the renewed session back, asleep; twice changes nothing", async () => {
@@ -1064,6 +1126,8 @@ describe("an agent revoked or retired while its session runs", () => {
     (await told("account/grant")).at(-1);
   const stopJob = (id: string, by: string): unknown =>
     having({ spec: having({ kind: "stop", session: id, by }) });
+  const retireJob = (id: string, by: string): unknown =>
+    having({ spec: having({ kind: "retire", session: id, by }) });
 
   it("revoked, is stopped on its runner, and its token is done at once", async () => {
     const { id, held } = await running();
@@ -1142,7 +1206,7 @@ describe("an agent revoked or retired while its session runs", () => {
     ]);
   });
 
-  it("retired, is stopped on its runner, and until then its token may only save its work", async () => {
+  it("retired, is retired on its runner, and until then its token may only save its work", async () => {
     const { id, held } = await running();
     const own = await rawToken("agent", "personal", "agent");
     const before = await grantTold();
@@ -1171,7 +1235,9 @@ describe("an agent revoked or retired while its session runs", () => {
       stopped: by,
     });
     await runDurableObjectAlarm(stubOf("agent"));
-    expect(await jobs()).toContainEqual(stopJob(id, "mona"));
+    // A retire, which ends it as a stop does and then reclaims its folder there once its work is kept.
+    expect(await jobs()).toContainEqual(retireJob(id, "mona"));
+    expect(await jobs()).not.toContainEqual(stopJob(id, "mona"));
     // The stop is what keeps it to saving its work, so nobody lifts it.
     const lift = await call(
       AGENT,
@@ -1206,6 +1272,43 @@ describe("an agent revoked or retired while its session runs", () => {
     );
     expect(revoked.status, JSON.stringify(revoked.body)).toBeLessThan(300);
     expect(await told("account/revoked")).toMatchObject([{ accountId: AGENT }]);
+  });
+
+  it("retired after its session ended, its runner is told to reclaim its folder, and again after a failure", async () => {
+    const { id } = await running();
+    await move(moveOf(id, 2, "ended", { why: "stopped" }));
+    const before = (await jobs()).length;
+    await nextEnqueue("down");
+    const answer = await call(
+      AGENT,
+      await seal("person"),
+      "POST",
+      "/retire",
+      {},
+    );
+    expect(answer.status, JSON.stringify(answer.body)).toBeLessThan(300);
+    await runDurableObjectAlarm(stubOf("agent"));
+    // Its runner's queue was down: asked, and not taken.
+    expect((await jobs()).slice(before)).toEqual([retireJob(id, "mona")]);
+    // Tried again with backoff: brought forward, it reaches the runner.
+    await inAccount(AGENT, (c) =>
+      c.sql
+        .exec(
+          "UPDATE actor_queue SET scheduled = 0 WHERE type = 'session/retire' RETURNING messageId",
+        )
+        .toArray(),
+    );
+    await runDurableObjectAlarm(stubOf("agent"));
+    expect((await jobs()).slice(before)).toEqual([
+      retireJob(id, "mona"),
+      retireJob(id, "mona"),
+    ]);
+    // A revoke after it asks nothing more of the runner.
+    expect(
+      (await call(AGENT, await seal("person"), "POST", "/revoke", {})).status,
+    ).toBeLessThan(300);
+    await runDurableObjectAlarm(stubOf("agent"));
+    expect((await jobs()).slice(before)).toHaveLength(2);
   });
 
   it("retired, ends when its runner hasn't stopped it in an hour, and its home hears", async () => {
@@ -1372,7 +1475,9 @@ describe("a renewal that fails while its agent is stopped or ended", () => {
             AccountSql.update(c.sql, { accountId: AGENT, retiredAt: now });
           SessionOps.stopEnded(c, by, now);
           if (way === "stopped")
-            acted(c, () => StopOps.putStop(c, { ...by, rank: "person" }, now));
+            acted(c, () =>
+              StopOps.putStop(c, { ...by, rank: "person" }, "", now),
+            );
           if (way === "retired") StopOps.putRetired(c, by, now);
         };
         const queue = c.env.RunnerQueueDomain;
@@ -1396,8 +1501,13 @@ describe("a renewal that fails while its agent is stopped or ended", () => {
         });
         await SessionOps.tellStop(c, { session: id, by: "mona" });
       });
+      // A retired agent's is a retire, which ends it as a stop does and then reclaims its folder.
       expect((await jobs()).at(-1), way).toMatchObject({
-        spec: { kind: "stop", session: id, by: "mona" },
+        spec: {
+          kind: way === "retired" ? "retire" : "stop",
+          session: id,
+          by: "mona",
+        },
       });
     }
   });
@@ -1491,12 +1601,12 @@ describe("a stopped agent", () => {
     expect(stop.status).toBe(200);
     const by = { by: "mona", at: anyNumber };
     expect(stop.body).toEqual({
-      stopped: by,
+      stopped: { ...by, why: "" },
       session: { id, state: "stopping" },
     });
     expect(await sealedStop(own)).toEqual(by);
     expect(await toldHome()).toEqual(by);
-    expect(await stoppedIn()).toEqual({ reason: "stopped", ...by });
+    expect(await stoppedIn()).toEqual({ reason: "stopped", ...by, why: "" });
     const held = text(
       (
         await call(
@@ -1552,7 +1662,7 @@ describe("a stopped agent", () => {
         login: "hubot",
         rank: "owner",
       };
-      acted(c, () => StopOps.putStop(c, admin, Date.now() + 1));
+      acted(c, () => StopOps.putStop(c, admin, "", Date.now() + 1));
       expect(() => StopOps.requireSameStop(c, before)).toThrow(
         /hubot stopped it while it was starting/,
       );
@@ -1594,7 +1704,7 @@ describe("a stopped agent", () => {
     await inAccount(AGENT, (c) => {
       for (const [by, may] of rows)
         for (const who of [near, far, person, other, owner]) {
-          const mark: Stop.Mark = { at: 1, by };
+          const mark: Stop.Mark = { at: 1, by, why: "" };
           const lift = (): void => {
             StopOps.requireMayLift(c, who, mark);
           };
@@ -1603,12 +1713,12 @@ describe("a stopped agent", () => {
           else expect(lift, name).toThrow(/can start it again/);
         }
       // A stop by someone above takes over; one by anyone else leaves it as it was.
-      expect(acted(c, () => StopOps.putStop(c, far, 1))).toBe(true);
-      expect(acted(c, () => StopOps.putStop(c, near, 2))).toBe(false);
-      expect(acted(c, () => StopOps.putStop(c, person, 3))).toBe(true);
-      expect(acted(c, () => StopOps.putStop(c, other, 4))).toBe(false);
-      expect(acted(c, () => StopOps.putStop(c, far, 5))).toBe(false);
-      expect(acted(c, () => StopOps.putStop(c, owner, 6))).toBe(true);
+      expect(acted(c, () => StopOps.putStop(c, far, "", 1))).toBe(true);
+      expect(acted(c, () => StopOps.putStop(c, near, "", 2))).toBe(false);
+      expect(acted(c, () => StopOps.putStop(c, person, "", 3))).toBe(true);
+      expect(acted(c, () => StopOps.putStop(c, other, "", 4))).toBe(false);
+      expect(acted(c, () => StopOps.putStop(c, far, "", 5))).toBe(false);
+      expect(acted(c, () => StopOps.putStop(c, owner, "", 6))).toBe(true);
       expect(StopOps.factOf(c)).toEqual({ at: 6, by: "olga" });
     });
   });
@@ -3548,7 +3658,7 @@ describe("each route's calls, within its row", () => {
       ],
       [
         "POST /session/wake",
-        (a) => SessionOps.wakeSession(a),
+        (a) => SessionOps.wakeSession(a, Date.now()),
         [home, self, runner],
       ],
       [
@@ -3557,6 +3667,7 @@ describe("each route's calls, within its row", () => {
           await SessionOps.stopAgent(a, {
             now: Date.now(),
             sessionOnly: true,
+            why: "",
           });
         },
         [home, self, home, runner],
@@ -3572,13 +3683,18 @@ describe("each route's calls, within its row", () => {
           await SessionOps.stopAgent(a, {
             now: Date.now(),
             sessionOnly: false,
+            why: "",
           });
         },
         [home, self, home, runner],
       ],
     ];
     const stop = await counted(admin, async (a) => {
-      await SessionOps.stopAgent(a, { now: Date.now(), sessionOnly: false });
+      await SessionOps.stopAgent(a, {
+        now: Date.now(),
+        sessionOnly: false,
+        why: "",
+      });
     });
     // No session yet, so no runner to tell.
     expect(stop).toEqual([home, self, home]);

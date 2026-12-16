@@ -17,6 +17,7 @@ import { readable } from "@githost/repo/reads";
 import * as TenantClient from "@githost/repo/tenant";
 import type { Timeline } from "@githost/repo/tenant";
 import { answeredOf, iso, loginOf } from "./collab-kit.ts";
+import { ORG, treeOf } from "./supervisor-tools.ts";
 import {
   READ,
   badArguments,
@@ -103,11 +104,12 @@ async function whoseOf(
   if (one !== undefined) {
     if (
       under !== undefined ||
+      a.org !== undefined ||
       a.depth !== undefined ||
       a.agents_after !== undefined
     )
       return badArguments(
-        "agent reads one agent's: without under, depth or agents_after",
+        "agent reads one agent's: without org, under, depth or agents_after",
       );
     const found = await agentOf(ctx, "agent", one);
     if (isRefusal(found)) return found;
@@ -115,16 +117,9 @@ async function whoseOf(
   }
   const depth = int(a, "depth", 1, DEPTH_MAX);
   if (typeof depth === "string") return badArguments(depth);
-  const p = ctx.principal;
-  // A person reads all of theirs from the top; an agent, what's below it, at its person owner.
-  let home = p.kind === "agent" && p.owner !== null ? p.owner : p.id;
-  let below: number | null = p.kind === "agent" ? p.id : null;
-  if (under !== undefined) {
-    const found = await agentOf(ctx, "under", under);
-    if (isRefusal(found)) return found;
-    home = found.home;
-    below = found.id;
-  }
+  const where = await treeOf(ctx, str(a, "org"), under);
+  if (!("home" in where)) return where;
+  const { home } = where;
   const tree = await ctx.call(
     "auth",
     (token) =>
@@ -132,7 +127,7 @@ async function whoseOf(
         { AccountDomain: ctx.bindings.AccountDomain, token },
         { accountId: home },
         {
-          under: below,
+          under: where.under,
           // Null is auth's default, TREE_DEPTH (agents-ops.ts), which the description says: 4.
           depth: depth ?? null,
           after: str(a, "agents_after") ?? null,
@@ -156,9 +151,10 @@ const timeline: Tool = {
   name: "timeline",
   title: "What your agents said and did",
   description:
-    "What the agents below you said they were on (statuses), were told and told others (messages, whole), pushed, and what was done to them (acts: made, its grant or goal set, stopped, funded, moved to another creator, each with `what`, `by`, `why`, `before` and `after`), one list newest first: those you made and those below them, to `depth` (a person: all of yours, from the top). Read it to follow your agents' work, or to see why one did what it did. `agent` reads one agent's alone; `under` starts below another agent below you. `kinds` narrows it. `next` continues, as `before`. A tree of more than 100 agents is read 100 at a time, in `agents`' order: `more_agents` is the next 100's `agents_after`. Pushes to repositories you can't read are left out.",
+    "What the agents below you said they were on (statuses), were told and told others (messages, whole), pushed, and what was done to them (acts: made, its grant or goal set, stopped, funded, moved to another creator, each with `what`, `by`, `why`, `before` and `after`), one list newest first: those you made and those below them, to `depth` (a person: all of yours, from the top; `org`: an organization's, if you're one of its owners; a member who isn't sees its agents in `agents` but none of their events here). Read it to follow your agents' work, or to see why one did what it did. `agent` reads one agent's alone; `under` starts below another agent below you. `kinds` narrows it. `next` continues, as `before`. A tree of more than 100 agents is read 100 at a time, in `agents`' order: `more_agents` is the next 100's `agents_after`. Pushes to repositories you can't read are left out.",
   inputSchema: object(
     {
+      org: ORG,
       agent: {
         type: "string",
         description: "One agent's login (owner/name, or its name alone).",

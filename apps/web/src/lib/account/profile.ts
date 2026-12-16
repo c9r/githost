@@ -443,7 +443,7 @@ function compactOf(live: Session.Detail | undefined): Compact {
   return { state: live.state, since: live.since, session: live.id };
 }
 
-function ledgerOf(e: Budget.Entry, who: (id: number) => string): LedgerEntry {
+function ledgerOf(e: Budget.Line, who: (id: number) => string): LedgerEntry {
   const usd = (n: number) => n / 1_000_000;
   return {
     id: String(e.id),
@@ -460,6 +460,14 @@ function ledgerOf(e: Budget.Entry, who: (id: number) => string): LedgerEntry {
     budget: e.budget === null ? null : usd(e.budget),
     spent: usd(e.spent),
     allotted: usd(e.allotted),
+    before:
+      e.before === null
+        ? null
+        : {
+            budget: e.before.budget === null ? null : usd(e.before.budget),
+            spent: usd(e.before.spent),
+            allotted: usd(e.before.allotted),
+          },
   };
 }
 
@@ -580,82 +588,78 @@ export async function agentProfile(
     made,
     left,
   ] = await Promise.all([
-      onAccount(s, "auth account", (a) => AccountClient.getAccount(a, ref)),
-      onAccount(s, "auth tree", (a) => AgentsClient.getTree(a, ref)),
-      unlessRefused(
-        onAccount(s, "auth sessions", (a) =>
-          SessionClient.listSessions(a, ref, {
-            before: null,
-            limit: SESSIONS_LISTED,
-          }),
-        ),
-      ),
-      unlessRefused(
-        onAccount(s, "auth budget", (a) =>
-          BudgetClient.getBudget(a, ref, {
-            before: null,
-            limit: tab === "sessions" ? LEDGER_LISTED : 1,
-          }),
-        ),
-      ),
-      // Its Credentials card is the overview's; auth lists its tokens to whoever may manage them.
-      tab === "overview"
-        ? unlessRefused(
-            onAccount(s, "auth tokens", (a) =>
-              CredentialClient.listTokens(a, ref),
-            ),
-          )
-        : Promise.resolve(null),
-      listRunners(s, { id: agent.ownerId, login: agent.owner }).catch(
-        (e: unknown): Runner[] => {
-          // Another owner's runners aren't the viewer's to list: the page names a runner by id.
-          if (e instanceof HttpError && e.status < 500) return [];
-          throw e;
-        },
-      ),
-      unlessRefused(
-        s.withSeal(async (on) => {
-          s.budget.spend("tenant agent repos");
-          const access = await tenantAccess(s, on);
-          const ask = (after: string | null) =>
-            Tenant.agentRepos(access, home, {
-              accountId: agent.id,
-              after,
-              limit: AGENT_REPOS_PAGE,
-            });
-          const after = tab === "repositories" ? at : null;
-          return after === null
-            ? ask(null)
-            : unlessBadCursor(ask(after), () => ask(null));
+    onAccount(s, "auth account", (a) => AccountClient.getAccount(a, ref)),
+    onAccount(s, "auth tree", (a) => AgentsClient.getTree(a, ref)),
+    unlessRefused(
+      onAccount(s, "auth sessions", (a) =>
+        SessionClient.listSessions(a, ref, {
+          before: null,
+          limit: SESSIONS_LISTED,
         }),
       ),
-      wantsFeed ? feedOf(feedAt) : Promise.resolve(null),
-      tab === "overview" && revoking
-        ? unlessRefused(
-            onAccount(s, "auth agents it made", (a) =>
-              AgentsClient.listAgents(
-                a,
-                { accountId: agent.ownerId },
-                // As many as a stopped agent's page asks about, so it asks once.
-                { after: null, limit: HALT_MADE, creator: agent.id },
-              ),
+    ),
+    unlessRefused(
+      onAccount(s, "auth budget", (a) =>
+        BudgetClient.getBudget(a, ref, {
+          before: null,
+          limit: tab === "sessions" ? LEDGER_LISTED : 1,
+        }),
+      ),
+    ),
+    // Its Credentials card is the overview's; auth lists its tokens to whoever may manage them.
+    tab === "overview"
+      ? unlessRefused(
+          onAccount(s, "auth tokens", (a) =>
+            CredentialClient.listTokens(a, ref),
+          ),
+        )
+      : Promise.resolve(null),
+    listRunners(s, { id: agent.ownerId, login: agent.owner }).catch(
+      (e: unknown): Runner[] => {
+        // Another owner's runners aren't the viewer's to list: the page names a runner by id.
+        if (e instanceof HttpError && e.status < 500) return [];
+        throw e;
+      },
+    ),
+    unlessRefused(
+      s.withSeal(async (on) => {
+        s.budget.spend("tenant agent repos");
+        const access = await tenantAccess(s, on);
+        const ask = (after: string | null) =>
+          Tenant.agentRepos(access, home, {
+            accountId: agent.id,
+            after,
+            limit: AGENT_REPOS_PAGE,
+          });
+        const after = tab === "repositories" ? at : null;
+        return after === null
+          ? ask(null)
+          : unlessBadCursor(ask(after), () => ask(null));
+      }),
+    ),
+    wantsFeed ? feedOf(feedAt) : Promise.resolve(null),
+    tab === "overview" && revoking
+      ? unlessRefused(
+          onAccount(s, "auth agents it made", (a) =>
+            AgentsClient.listAgents(
+              a,
+              { accountId: agent.ownerId },
+              // As many as a stopped agent's page asks about, so it asks once.
+              { after: null, limit: HALT_MADE, creator: agent.id },
             ),
-          )
-        : Promise.resolve(null),
-      // What a stop put down: its home answers 404 unless it's stopped, so the overview asks.
-      tab === "overview"
-        ? unlessRefused(
-            s.withSeal(async (on) => {
-              s.budget.spend("tenant stop left");
-              return Tenant.stopLeft(
-                await tenantAccess(s, on),
-                home,
-                agent.id,
-              );
-            }),
-          )
-        : Promise.resolve(null),
-    ]);
+          ),
+        )
+      : Promise.resolve(null),
+    // What a stop put down: its home answers 404 unless it's stopped, so the overview asks.
+    tab === "overview"
+      ? unlessRefused(
+          s.withSeal(async (on) => {
+            s.budget.spend("tenant stop left");
+            return Tenant.stopLeft(await tenantAccess(s, on), home, agent.id);
+          }),
+        )
+      : Promise.resolve(null),
+  ]);
   const chain = [...tree.chain];
   const kept =
     feedRead === null
@@ -760,8 +764,7 @@ export async function agentProfile(
     siteAdmin: account.siteAdmin,
     creator: tree.creatorId === null ? null : loginOf(tree.creatorId),
     chain: chain.map(loginOf),
-    stopped:
-      creatorLeft === null ? null : { org: loginOf(creatorLeft.orgId) },
+    stopped: creatorLeft === null ? null : { org: loginOf(creatorLeft.orgId) },
     halt:
       halted === null
         ? null
@@ -988,7 +991,7 @@ export async function agentAct(
       return none;
     case "stop": {
       const r = await onAccount(s, "auth stop agent", (a) =>
-        SessionClient.stopAgent(a, ref),
+        SessionClient.stopAgent(a, ref, { why: null }),
       );
       return { resumed: false, session: r.session?.id ?? null };
     }

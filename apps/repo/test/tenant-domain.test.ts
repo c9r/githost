@@ -28,6 +28,7 @@ import { ZERO_OID } from "../src/refs/refs.ts";
 import * as Feed from "../src/tenant/feed/feed.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
 import * as ReachSql from "../src/tenant/reach/reach-sql.ts";
+import MAKER_ONLY from "../migrations/reach/0019-maker-only.sql";
 import * as Reach from "../src/tenant/reach/reach.ts";
 import type * as Reviews from "../src/tenant/reviews/reviews.ts";
 import type * as Usage from "../src/tenant/usage/usage.ts";
@@ -7667,6 +7668,35 @@ describe("the feed and reviews, as a reader sees them", () => {
     });
   });
 
+  it("answers one repository's invitations to whoever can't read it as if it weren't there", async () => {
+    const t = tenantName("org");
+    const of = "/reach/invitations?kind=repo&repoId=" + String(REPOS.orgRepo);
+    const missing =
+      "/reach/invitations?kind=repo&repoId=" + String(REPOS.orgRepo + 999);
+    // The stranger's own org invitation doesn't make the private repository theirs to see.
+    for (const path of [of, missing]) {
+      const r = await call(t, "GET", path, as("stranger"));
+      expect(r.status).toBe(404);
+      await r.text();
+    }
+    // A member reads it by the org's base role: an empty list, not an absence.
+    expect(await ok(t, "GET", of, as("member"))).toEqual({
+      invitations: [],
+      more: false,
+      omitted: false,
+    });
+    // Invited to it, the stranger sees their own invitation.
+    await ok(t, "POST", "/reach/invitations", as("person"), {
+      kind: "repo",
+      repoId: REPOS.orgRepo,
+      inviteeId: A.stranger,
+      role: "read",
+    });
+    expect(await ok(t, "GET", of, as("stranger"))).toMatchObject({
+      invitations: [{ inviteeId: A.stranger, answerable: true }],
+    });
+  });
+
   it("changes a repository's reach only within the caller's chain, token and grant", async () => {
     const t = tenantName("org");
     const sealed = async (
@@ -9479,6 +9509,59 @@ describe("a person's agent in their organization, on its own seal", () => {
   });
 });
 
+describe("a person's agent that retires", () => {
+  const mine = 2 ** 41 + BLOCK_SIZE;
+  const member = (id: number) => "/reach/members/" + String(id);
+  beforeEach(buildWorld);
+  /** What each Tenant has queued for the other, delivered. */
+  const drain = async (...names: readonly string[]): Promise<void> => {
+    for (const name of names)
+      for (let i = 0; i < 6; i++)
+        if (!(await runDurableObjectAlarm(env.TenantDomain.getByName(name))))
+          break;
+  };
+
+  it("a person's agent leaves the organization's members when it retires, told only by its own home", async () => {
+    const org = tenantName("org");
+    const home = tenantName("person");
+    const isMember = async () =>
+      field(
+        await ok(org, "POST", "/reach/members/which", repoSvc("members"), {
+          ids: [mine],
+        }),
+        "members",
+      );
+    await ownedBy(mine, A.person);
+    await deliver(home, { kind: "account", id: mine }, [
+      {
+        type: "account/created",
+        seq: 1,
+        at: 0,
+        accountId: mine,
+        login: "mine",
+        kind: "Bot",
+        ownerId: A.person,
+        name: "mine",
+      },
+      grantEvent(2, mine, 0, null),
+    ]);
+    await ok(org, "PUT", member(mine), as("person"), { role: "member" });
+    await drain(org, home);
+    // Another Tenant can't say so.
+    await ok(org, "POST", "/views/receive", repoSvc("views"), {
+      from: A.stranger,
+      first: 1,
+      items: [{ kind: "retired", accountId: mine }],
+    });
+    expect(await isMember()).toEqual([mine]);
+    await deliver(home, { kind: "account", id: mine }, [
+      { type: "account/retired", seq: 3, at: 0, accountId: mine },
+    ]);
+    await drain(home, org);
+    expect(await isMember()).toEqual([]);
+  });
+});
+
 describe("roles given on agents: write", () => {
   beforeEach(buildWorld);
 
@@ -10683,6 +10766,189 @@ describe("the record of who was given access", () => {
       by: { kind: "agent", id: A.orgAgent, owner: A.org, chain: above },
       from: { act: null, why: "repository-made" },
     });
+  });
+
+  /** Two of the organization's agents, `lead` and the `maker` it started, each with a grant here. */
+  const lead = A.orgAgent + 70;
+  const maker = A.orgAgent + 71;
+  const ADMIN_GRANT: Reach.AgentGrant = {
+    scopes: { administration: "write", contents: "write" },
+    repos: [REPOS.orgRepo],
+    refs: null,
+    paths: null,
+    expiresAt: null,
+    makesRepos: true,
+  };
+  const withAgents = (): Promise<void> =>
+    runInDurableObject(
+      env.TenantDomain.getByName(t()),
+      (_: TenantDomain, state: DurableObjectState) => {
+        const { sql } = state.storage;
+        for (const [id, grant] of [
+          [lead, ADMIN_GRANT],
+          [maker, { ...ADMIN_GRANT, repos: [] }],
+        ] satisfies [number, Reach.AgentGrant][]) {
+          DirectorySql.putAccount(sql, {
+            accountId: id,
+            login: "octo-org/a" + String(id),
+            kind: "Bot",
+            name: "a" + String(id),
+            ownerId: A.org,
+          });
+          ReachSql.putGrant(sql, id, {
+            version: 1,
+            limits: JSON.stringify(grant),
+            given: null,
+            stopped: null,
+            stoppedBy: null,
+            resumedAt: null,
+            endedAt: null,
+          });
+        }
+      },
+    );
+  const makeRepo = (repoId: number, person: number) =>
+    deliver(t(), { kind: "repo", id: repoId }, [
+      {
+        type: "repo/created",
+        seq: 1,
+        at: 0,
+        repoId,
+        name: "made-" + String(repoId),
+        ownerId: A.org,
+        visibility: "private",
+      },
+      {
+        type: "repo/made",
+        seq: 2,
+        at: 0,
+        repoId,
+        makers: [maker, lead, person],
+        cause: null,
+      },
+    ]);
+  const rankOf = (repoId: number, accounts: readonly number[]) =>
+    runInDurableObject(
+      env.TenantDomain.getByName(t()),
+      (_: TenantDomain, state: DurableObjectState) =>
+        ReachSql.chainRankOn(state.storage.sql, repoId, accounts, {
+          public: false,
+          direct: true,
+        }),
+    );
+  const ADMIN = ReachSql.rankOf("admin");
+
+  it("gives the agent that made a repository its role there, and the agents above it none", async () => {
+    await withAgents();
+    const repoId = REPOS.orgRepo + 901;
+    const given = await added(() => makeRepo(repoId, A.person));
+    // The maker alone, never its lead.
+    expect(short(given)).toEqual([
+      ["role", "account", maker, "repository", repoId, null, whole("admin")],
+    ]);
+    // The lead's grant names another repository, and administration: it has nothing here.
+    expect(await rankOf(repoId, [lead, A.person])).toBe(0);
+    // The maker keeps what it made, though the agent above it reaches none of it.
+    expect(await rankOf(repoId, [maker, lead, A.person])).toBe(ADMIN);
+    // Nowhere else: its own grant names no other repository.
+    expect(await rankOf(REPOS.orgRepo, [maker, lead, A.person])).toBe(0);
+  });
+
+  it("takes what an agent made away once the person at its chain's root leaves", async () => {
+    await withAgents();
+    const repoId = REPOS.orgRepo + 902;
+    await runInDurableObject(
+      env.TenantDomain.getByName(t()),
+      (_: TenantDomain, state: DurableObjectState) => {
+        AuditSql.act(
+          state.storage,
+          { actor: Audit.NOBODY, now: Date.now() },
+          () => ReachSql.putMember(state.storage.sql, A.member, "owner"),
+        );
+      },
+    );
+    await makeRepo(repoId, A.member);
+    expect(await rankOf(repoId, [maker, lead, A.member])).toBe(ADMIN);
+    await ok(t(), "DELETE", "/reach/members/" + String(A.member), as("member"));
+    expect(await rankOf(repoId, [maker, lead, A.member])).toBe(0);
+  });
+
+  it("removes what a making gave the agents above its maker, and keeps a role given since", async () => {
+    await withAgents();
+    const repoId = REPOS.orgRepo + 903;
+    const other = REPOS.orgRepo + 904;
+    // As made() was: the lead given admin and a made row with its maker, in the making's act.
+    await runInDurableObject(
+      env.TenantDomain.getByName(t()),
+      (_: TenantDomain, state: DurableObjectState) => {
+        const { sql } = state.storage;
+        for (const id of [repoId, other]) {
+          sql.exec(
+            "INSERT INTO repos (repo_id, owner_id, name, visibility) VALUES (?, ?, ?, 'private')",
+            id,
+            A.org,
+            "old-" + String(id),
+          );
+          AuditSql.act(
+            state.storage,
+            {
+              actor: {
+                by: { kind: "agent", id: maker, owner: A.org, chain: [lead] },
+                through: null,
+                login: null,
+              },
+              now: Date.now(),
+              from: { act: null, why: "repository-made" },
+            },
+            () => {
+              for (const who of [maker, lead])
+                ReachSql.putAccess(sql, id, who, {
+                  role: "admin",
+                  refs: null,
+                  paths: null,
+                });
+              ReachSql.insertMadeRepo(sql, [maker, lead], id);
+            },
+          );
+        }
+        // On `other`, someone gave the lead its role since, for reasons of their own.
+        AuditSql.act(
+          state.storage,
+          { actor: Audit.NOBODY, now: Date.now() },
+          () =>
+            ReachSql.putAccess(sql, other, lead, {
+              role: "write",
+              refs: null,
+              paths: null,
+            }),
+        );
+        sql.exec(MAKER_ONLY);
+        const roles = sql
+          .exec<{ repoId: number; accountId: number; role: string }>(
+            "SELECT repo_id AS repoId, account_id AS accountId, role FROM access WHERE repo_id IN (?, ?) ORDER BY repo_id, account_id",
+            repoId,
+            other,
+          )
+          .toArray();
+        expect(roles).toEqual([
+          { repoId, accountId: maker, role: "admin" },
+          { repoId: other, accountId: lead, role: "write" },
+          { repoId: other, accountId: maker, role: "admin" },
+        ]);
+        expect(ReachSql.selectMadeRepos(sql, lead)).toEqual([]);
+        expect(ReachSql.selectMadeRepos(sql, maker)).toEqual([repoId, other]);
+        const gone = AuditSql.selectAfter(sql, 0, 1000)
+          .map((r) => r.entry)
+          .filter((e) => e.from?.why === "chain-roles-removed");
+        // One role taken back, two made rows, all in one act nobody did by hand.
+        expect(gone.map((e) => [e.what, e.who?.id, e.on.id, e.by])).toEqual([
+          ["role", lead, repoId, null],
+          ["grant", lead, repoId, null],
+          ["grant", lead, other, null],
+        ]);
+        expect(new Set(gone.map((e) => e.act)).size).toBe(1);
+      },
+    );
   });
 
   it("says who shut an agent out again in a restore", async () => {

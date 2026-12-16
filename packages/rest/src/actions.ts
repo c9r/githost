@@ -9,6 +9,7 @@
 
 import {
   accountByLogin,
+  agentsByLogins,
   repoByName,
   type DirectoryRepo,
 } from "@githost/directory/read";
@@ -216,7 +217,14 @@ export async function listRuns(
   const d = await repoNamed(deps, owner, name);
   let actorId: number | undefined;
   if (f.actor !== undefined) {
-    const account = await accountByLogin(deps.directory, f.actor);
+    // An agent's login is owner/name and lives with the agents; a person's or an org's, with the
+    // accounts. A retired agent's runs are still its own.
+    const login = f.actor.toLowerCase();
+    const account = login.includes("/")
+      ? (await agentsByLogins(deps.directory, [login], "retired-too")).get(
+          login,
+        )
+      : await accountByLogin(deps.directory, login);
     // No such account started no runs.
     if (account === undefined)
       return { body: { total_count: 0, workflow_runs: [] }, next: null };

@@ -3027,7 +3027,7 @@ export class RepoDomain {
         path,
         project: "csv",
         kind,
-        number: kind === "issue" ? 12 : null,
+        number: kind === "issue" ? (roadmap ? 21 : 12) : null,
         id: kind === "comment" ? 1 : null,
         issue: kind === "comment" ? "issues/csv/quoting.md" : null,
         title,
@@ -3540,6 +3540,15 @@ export class RepoDomain {
     }
     // An issue's page read: issue 5 with one comment and a label event; a pull's number says isPull.
     const paged = /^\/issues\/(\d+)\/page$/.exec(url.pathname)?.[1];
+    // An issue file's number (the record's above): the page read names its file, and the page shows it.
+    const filed =
+      paged === "12"
+        ? "issues/csv/quoting.md"
+        : paged === "21"
+          ? "issues/roadmap.md"
+          : null;
+    if (filed !== null)
+      return json({ issue: { number: Number(paged), file: { path: filed } } });
     if (paged !== undefined) {
       const it =
         issues.find((i) => i.number === Number(paged)) ??

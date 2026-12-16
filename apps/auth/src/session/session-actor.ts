@@ -4,7 +4,8 @@
 // stays set until the owner has the generation told (session-ops.ts tellListed). And telling the
 // agent's own Inbox that its goal or role was set anew (session/line), after the request that set
 // it, so the request's calls stay its own. And the stop of a revoked or retired agent's session, to its
-// runner (session/stop).
+// runner (session/stop), and a retired agent's folder reclaimed there when no session was open to stop
+// (session/retire).
 import type * as Queue from "@githost/lib/queue";
 import type * as Account from "../account/account.ts";
 import type * as Session from "./session.ts";
@@ -34,10 +35,22 @@ interface SessionStopMessage {
   readonly attempt?: number | undefined;
 }
 
+/**
+ * Tell the runner of a retired agent's newest session, ended already, that the agent is retired, so
+ * it reclaims the agent's folder there once its work is kept; `attempt`: failures before it.
+ */
+interface SessionRetireMessage {
+  readonly type: "session/retire";
+  readonly session: string;
+  readonly by?: string | undefined;
+  readonly attempt?: number | undefined;
+}
+
 type SessionMessage =
   | SessionListedMessage
   | SessionLineMessage
-  | SessionStopMessage;
+  | SessionStopMessage
+  | SessionRetireMessage;
 
 const sessionPolicies: Queue.Policies<SessionMessage> = {
   "session/listed": {
@@ -53,6 +66,11 @@ const sessionPolicies: Queue.Policies<SessionMessage> = {
   "session/stop": {
     kind: "must-not-be-lost",
     why: "Queued with the revoke or retire: nothing else tells the runner, so if this is lost the session goes on working and spending on its computer, cut off from githost. The receiver never throws: a failed send queues its own successor with backoff until the session has ended.",
+    cost: 1,
+  },
+  "session/retire": {
+    kind: "must-not-be-lost",
+    why: "Queued with the retire of an agent with no open session: nothing else tells its runner, so if this is lost the agent's folder stays on its computer for good. The receiver never throws: a send that may pass later queues its own successor with backoff; one refused for good (the runner removed, say) is logged and let go.",
     cost: 1,
   },
 };
@@ -72,6 +90,8 @@ async function receiveSessionMessage(
       );
     case "session/stop":
       return await SessionOps.tellStop(access.context, message);
+    case "session/retire":
+      return await SessionOps.tellRetire(access.context, message);
   }
 }
 
@@ -80,5 +100,6 @@ export type {
   SessionListedMessage as ListedMessage,
   SessionLineMessage as LineMessage,
   SessionStopMessage as StopMessage,
+  SessionRetireMessage as RetireMessage,
 };
 export { sessionPolicies as policies, receiveSessionMessage as receive };

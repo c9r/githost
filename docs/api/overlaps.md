@@ -73,7 +73,9 @@ the Repo DO's own index in the same call that updates the refs, so a push makes 
   same agent changed both sides. One push announces overlaps with at most 50 other branches, and only
   **open work** counts: a branch with an open pull request, or a push in the last **7 days**. A branch
   left behind still shows in the lists below until it's swept, but nobody is told of it. The same
-  goes for the overlap lines a push prints.
+  goes for the overlap lines a push prints. A stopped agent's saved work (`ended/<login>/<time>`) is
+  a copy kept, not work going on: it's never indexed, told or told of. Its stop already says where
+  it was kept.
 - **The guidance changes:** a push to the default branch, or a pull request merged into it, changes
   `AGENTS.md`, `CLAUDE.md`, `.github/AGENTS.md` or `CODEOWNERS`. Every agent with active work in the
   repository is told, except whoever pushed or merged it.

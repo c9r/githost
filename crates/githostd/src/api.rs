@@ -217,9 +217,25 @@ impl Client {
     }
 
     pub fn state(&self, session: &str, state: &str, why: Option<&str>) -> Res<()> {
+        self.state_until(session, state, why, None)
+    }
+
+    /// A move, and for a sleep on Claude's limit, when the limit resets (epoch ms): githost holds
+    /// wakes until then and wakes the session itself at that time. A server that doesn't know
+    /// `until` takes it as a plain sleep.
+    pub fn state_until(
+        &self,
+        session: &str,
+        state: &str,
+        why: Option<&str>,
+        until: Option<i64>,
+    ) -> Res<()> {
         let mut b = serde_json::json!({ "state": state });
         if let Some(w) = why {
             b["why"] = w.into();
+        }
+        if let Some(u) = until {
+            b["until"] = u.into();
         }
         self.post(&format!("/api/runner/sessions/{session}/state"), &b)
             .map(|_| ())

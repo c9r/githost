@@ -351,7 +351,7 @@ function receiveOf(body: Json): Views.ReceiveBody {
   const items = body.items.map(
     (v: unknown): Views.Item =>
       ViewsOps.parseItem(v) ??
-      contract("an item is a source, an unsource, an invited or an uninvited"),
+      contract("an item isn't one a Tenant's outbox sends"),
   );
   return { from: body.from, first: body.first, items };
 }

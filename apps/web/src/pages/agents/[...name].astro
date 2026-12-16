@@ -28,7 +28,7 @@ import SessionItem from "../../components/sessions/SessionItem.astro";
 import StopPanel from "../../components/sessions/StopPanel.astro";
 import { tally } from "../../lib/feed";
 import { agentPath, loginParam, profilePath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
-import { usd, usdExact, usdRow, goalWords, goalInput, parseGoal, type Goal } from "../../lib/sessions";
+import { usd, usdDown, usdExact, usdRow, goalWords, goalInput, parseGoal, ledgerChange, type Goal } from "../../lib/sessions";
 import { PROFILE_TABS, type ProfileTabKey } from "../../lib/nav";
 import { flash, load } from "../../lib/page";
 import { atLeast, exactly, withParam, type Tally } from "../../lib/paging";
@@ -545,25 +545,35 @@ const haltRunner = live === undefined ? null : (() => {
         </form>
       )}
       <dl class="summary panel ledger-sum">
-        <div><dt>Budget</dt><dd>{usd(budget.budget)}</dd></div>
-        <div><dt>Spent</dt><dd>{usd(budget.spent)}<span class="muted">as reported</span></dd></div>
+        <div><dt>Budget</dt><dd>{usdExact(budget.budget)}</dd></div>
+        <div><dt>Spent</dt><dd>{usdDown(budget.spent)}</dd></div>
         {budget.allotted > 0 && <div><dt>Given to its agents</dt><dd>{usd(budget.allotted)}</dd></div>}
-        <div><dt>Left</dt><dd>{usd(Math.max(0, budget.headroom ?? 0))}{over > 0 && <span class="out-ink">· {usd(over)} over</span>}{budget.exhausted && <span class="out-ink">· out since {budget.exhaustedAt !== null ? <Time at={budget.exhaustedAt} /> : "its last turn"}</span>}</dd></div>
+        <div><dt>Left</dt><dd>{usdDown(Math.max(0, budget.headroom ?? 0))}{over > 0 && <span class="out-ink">· {usd(over)} over</span>}{budget.exhausted && <span class="out-ink">· out since {budget.exhaustedAt !== null ? <Time at={budget.exhaustedAt} /> : "its last turn"}</span>}</dd></div>
         {budget.unpriced.length > 0 && <div><dt>Priced at the dearest model</dt><dd>{budget.unpriced.join(", ")}</dd></div>}
       </dl>
       {ledger.length > 0 && (
         <ul class="sheet sheet-rows ledger" aria-label="Budget changes, newest first">
-          {ledger.map((e) => (
-            <li class="item-row ledger-row">
-              <span class="ledger-what ink-links">
-                {LEDGER[e.kind]}{(e.kind === "allot" || e.kind === "release" || e.kind === "returned") && e.agent !== null && <> <a href={agentPath(e.agent)}>{e.agent}</a></>}
-                {e.kind === "spend" && e.session !== null && <> in <a href={sessionPath(name, e.session)}>{sessionLabel(e.session)}</a></>}
-                {e.by !== null && e.kind !== "spend" && <span class="muted"> by {e.by}</span>}
-              </span>
-              <span class={`ledger-amt${e.kind === "spend" || e.kind === "allot" || e.kind === "return" ? " out" : ""}`} title={usdExact(e.amount)}>{e.kind === "spend" || e.kind === "allot" || e.kind === "return" ? "−" : "+"}{usdRow(e.amount)}</span>
-              <span class="ledger-when muted"><Time at={e.at} /></span>
-            </li>
-          ))}
+          {ledger.map((e) => {
+            const change = ledgerChange(e);
+            const set = change.set;
+            // A set's column is how much it moved the budget; a set with nothing known to move from shows none.
+            const out = set !== null ? set.delta !== null && set.delta < 0 : e.kind === "spend" || e.kind === "allot" || e.kind === "return";
+            const amount = set !== null ? (set.delta === null ? null : Math.abs(set.delta)) : e.amount;
+            return (
+              <li class="item-row ledger-row">
+                <span class="ledger-what ink-links">
+                  {set !== null ? <>{set.verb} {set.to}</> : LEDGER[e.kind]}{(e.kind === "allot" || e.kind === "release" || e.kind === "returned") && e.agent !== null && <> <a href={agentPath(e.agent)}>{e.agent}</a></>}
+                  {e.kind === "spend" && e.agent !== null && <> by <a href={agentPath(e.agent)}>{e.agent}</a></>}
+                  {e.kind === "spend" && e.session !== null && <> in <a href={sessionPath(e.agent ?? name, e.session)}>{sessionLabel(e.session)}</a></>}
+                  {e.tokens !== null && <span class="muted"> · {usageWords([e.tokens])}</span>}
+                  {e.by !== null && e.kind !== "spend" && <span class="muted"> by {e.by}</span>}
+                  {change.spent !== null && <span class="muted"> · it spent {usdExact(change.spent)} of what it was given</span>}
+                </span>
+                <span class={`ledger-amt${out ? " out" : ""}`} title={amount === null ? undefined : usdExact(amount)}>{amount === null ? "" : <>{out ? "−" : "+"}{usdRow(amount)}</>}</span>
+                <span class="ledger-when muted"><Time at={e.at} /></span>
+              </li>
+            );
+          })}
         </ul>
       )}
     </section>
