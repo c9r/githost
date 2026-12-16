@@ -93,9 +93,10 @@ interface Pull extends Issue {
   merged: boolean;
   draft: boolean;
   author_association: string;
-  mergeable: boolean;
+  /** Null until githost has checked, a moment after the open. */
+  mergeable: boolean | null;
   commits: number;
-  changed_files: number;
+  changed_files: number | null;
   additions: number;
   waiting_on: Waiting;
   source: string;

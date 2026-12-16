@@ -216,7 +216,7 @@ interface ForYou {
 interface Record_ {
   pending: boolean;
   issues: { for_you: PageCard[] } | null;
-  built_from: string;
+  built_from: string | null;
   branches_total: number;
   ref: string;
   config: {
@@ -324,7 +324,7 @@ export async function run(t: Helpers) {
     const who = tokenOf(auth);
     const args = { repo, ...(project === undefined ? {} : { path: project }) };
     const top = await mcpTool<McpBoard>(t, who, "board", args);
-    if (top.isError || top.structured === undefined)
+    if (top.isError || (top.structured as McpBoard | undefined) === undefined)
       return { status: 404, json: null as never };
     const card = (c: McpCard, value: string | null): Card => ({
       path: c.path ?? `#${c.number}`,
@@ -384,7 +384,9 @@ export async function run(t: Helpers) {
     from?: number,
     auth?: string,
   ): Promise<{ status: number; json: Conversation }> => {
-    const found = (await readBoard(full, undefined, auth)).json?.columns
+    const found = (
+      (await readBoard(full, undefined, auth)).json as Board | null
+    )?.columns
       .flatMap((c) => c.cards)
       .find((k) => k.path === p);
     if (found?.number == null) return { status: 404, json: null as never };
@@ -2299,7 +2301,9 @@ export async function run(t: Helpers) {
       );
       const board = await poll(
         () => readBoard(`acceptance/${P}`, undefined, bearer(sync)),
-        (b) => b.json?.columns.some((c) => c.cards.length > 0) === true,
+        (b) =>
+          (b.json as Board | null)?.columns.some((c) => c.cards.length > 0) ===
+          true,
         "the issue on the board",
       );
       eq(

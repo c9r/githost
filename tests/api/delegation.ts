@@ -234,7 +234,7 @@ export async function run(t: Helpers) {
       ).json;
       const r = await act(lee, d.id, { action: "delegate", to: "asker" });
       eq(
-        [r.status, r.json.holder?.login],
+        [r.status, (r.json as { holder?: Login }).holder?.login],
         [200, bot2.name],
         `asker: ${r.text}`,
       );
@@ -246,7 +246,7 @@ export async function run(t: Helpers) {
       ).json;
       const r3 = await act(lee, d3.id, { action: "delegate", to: "@asker" });
       eq(
-        [r3.status, r3.json.holder?.login],
+        [r3.status, (r3.json as { holder?: Login }).holder?.login],
         [200, bot2.name],
         `@asker: ${r3.text}`,
       );

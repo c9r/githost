@@ -10,7 +10,8 @@ interface Repo {
   full_name: string;
   fork: boolean;
   default_branch: string;
-  parent: { full_name: string };
+  /** Absent from the fork request's 202 (a gap, asserted in the forks check). */
+  parent?: { full_name: string };
 }
 interface ForkPayload {
   action?: string;

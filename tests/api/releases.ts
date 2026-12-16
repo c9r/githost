@@ -119,7 +119,9 @@ export async function run(t: Helpers) {
       const r = await call<Tag[]>("GET", `${V}/tags`, as(rita));
       eq(r.status, 200, "status");
       eq(
-        r.json.map((x) => [x.name, x.commit.sha]).sort(),
+        r.json
+          .map((x) => [x.name, x.commit.sha])
+          .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
         [
           ["v0.1", c1],
           ["v0.2", c1],
@@ -807,9 +809,12 @@ export async function run(t: Helpers) {
       const names = t.json.map((x) => x.name);
       expect(
         names.includes("v-bare"),
-        `a pushed tag without a release: ${names}`,
+        `a pushed tag without a release: ${JSON.stringify(names)}`,
       );
-      expect(names.includes("v3.0"), `a published release's tag: ${names}`);
+      expect(
+        names.includes("v3.0"),
+        `a published release's tag: ${JSON.stringify(names)}`,
+      );
       expect(!names.includes("v4.0-draft"), "a draft's tag doesn't exist yet");
       eq((await call("GET", `${V}/tags`, as(olga))).status, 404, "outsider");
     },
