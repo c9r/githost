@@ -967,7 +967,6 @@ class InboxDomain extends DurableObject<Env> {
         const after = offsetCursor(url);
         const page = InvolvedSql.openWork(
           sql,
-          context.entity.accountId,
           after,
           limit,
         );

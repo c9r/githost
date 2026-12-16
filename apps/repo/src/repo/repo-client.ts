@@ -81,6 +81,20 @@ async function transferRepo(
 }
 
 /**
+ * `POST /hand-back` (S(auth, retire)): a retired agent's work in this repository goes to its creator,
+ * a bounded visit; again while `more`. One subrequest.
+ */
+async function handBackRepo(
+  access: CollabAccess,
+  repoId: number,
+  body: AgentWork.HandBackBody,
+): Promise<AgentWork.HandBackAnswer> {
+  return (
+    await callRepo(access, repoId, "POST", "/hand-back", body)
+  ).json<AgentWork.HandBackAnswer>();
+}
+
+/**
  * `POST /pitr` (S(api, admin)): the repository's next session starts at the moment asked. 422 when
  * the storage refuses it. One subrequest.
  */
@@ -110,8 +124,7 @@ async function forgetRoles(
   await callRepo(access, repoId, "POST", "/roles/forget");
 }
 
-/** `GET /agent-work/:agentId` (S(repo, agent-work)): the merges it set to happen by themselves there, and its unfinished runs. */
-async function agentWorkOf(
+async function stopAgent(
   access: CollabAccess,
   repoId: number,
   agentId: number,
@@ -128,6 +141,7 @@ export {
   pitrRepo as pitr,
   restartRepo as restart,
   transferRepo as transfer,
+  handBackRepo as handBack,
   editRepo as edit,
   deleteRepo as remove,
   restoreRepo as restore,

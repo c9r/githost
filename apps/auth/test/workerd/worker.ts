@@ -233,6 +233,34 @@ class FakeRepoDomainBase extends DurableObject<Env> {
         kit: (await this.ctx.storage.get<unknown>("kit")) ?? null,
       });
     }
+    // An Inbox's open work, from what a test stored (`openWork`: {repoId, key}), paged by ?limit=,
+    // the cursor an index.
+    if (request.method === "GET" && url.pathname === "/open-work") {
+      const all =
+        (await this.ctx.storage.get<{ repoId: number; key: string }[]>(
+          "openWork",
+        )) ?? [];
+      const from = Number(url.searchParams.get("cursor") ?? "0");
+      const limit = Number(url.searchParams.get("limit") ?? "100");
+      const page = all.slice(from, from + limit);
+      return Response.json({
+        items: page.map((i) => ({
+          ...i,
+          kind: "issue",
+          title: "Item " + i.key,
+          authorId: null,
+          updatedAt: 1,
+        })),
+        next: from + limit < all.length ? String(from + limit) : null,
+      });
+    }
+    // A retired agent's work handed back here: one item each visit, more while a test's count
+    // (`work`) lasts.
+    if (request.method === "POST" && url.pathname === "/hand-back") {
+      const left = (await this.ctx.storage.get<number>("work")) ?? 1;
+      await this.ctx.storage.put("work", Math.max(left - 1, 0));
+      return Response.json({ handed: left > 0 ? 1 : 0, more: left > 1 });
+    }
     // A repository's transfer: the row, as Repo answers it (the fake keeps no row).
     if (request.method === "POST" && url.pathname === "/transfer")
       return Response.json(sent.body);

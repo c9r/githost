@@ -393,6 +393,15 @@ class RepoDomain extends DurableObject<Env> {
           AgentWorkOps.held(access, Parse.numberParam(params, "agentId")),
         );
       }
+      case "hand-back": {
+        requireAccepted(
+          matchRoute(REPO_ROUTES, routing.request.method, routing.url.pathname)
+            .route,
+          opened,
+        );
+        const body = Messages.parseHandBack(await readJson(routing.request));
+        return json(await AgentWorkOps.handBack(access, body, Date.now()));
+      }
       case "transfer":
         return this.routeTransfer(access, next, opened);
       case "events":

@@ -53,12 +53,24 @@ const RECHAIN_PAGE = 8;
 /** Repositories handed back per tree/step, after the Tenant's page (1). */
 const HAND_PAGE = 7;
 /**
+ * Open items read per tree/step from a retired agent's Inbox (1), then one Repo visit per repository
+ * among them: at most this many.
+ */
+const WORK_PAGE = 7;
+/**
  * What one tree/step may call: the listing and a retired agent's Inbox (2) and one page of work, whichever runs: a revoke's
- * children (CASCADE_PAGE), a retirement's return and children (1 + 3 × MOVE_PAGE) or its repositories (1 + HAND_PAGE),
- * or children told a new chain or a narrower grant (RECHAIN_PAGE).
+ * children (CASCADE_PAGE), a retirement's return and children (1 + 3 × MOVE_PAGE), its repositories (1 + HAND_PAGE)
+ * or its work (1 + WORK_PAGE), or children told a new chain or a narrower grant (RECHAIN_PAGE).
  */
 const STEP_COST =
-  2 + Math.max(CASCADE_PAGE, 1 + 3 * MOVE_PAGE, 1 + HAND_PAGE, RECHAIN_PAGE);
+  2 +
+  Math.max(
+    CASCADE_PAGE,
+    1 + 3 * MOVE_PAGE,
+    1 + HAND_PAGE,
+    1 + WORK_PAGE,
+    RECHAIN_PAGE,
+  );
 /** A failed step tries again after this, doubling up to the cap. */
 const RETRY_BASE_MS = 2_000;
 const RETRY_CAP_MS = 5 * 60_000;
@@ -1016,7 +1028,70 @@ async function handPage(
 }
 
 /**
- * One page of a retirement's hand-back: children first, then repositories. True after a failure.
+ * Hand one page of this agent's work to its creator (1 + up to WORK_PAGE): its Inbox's open work
+ * names the repositories, and each Repo hands back all of the agent's work there, a bounded visit
+ * that names the agent on each event; what's handed isn't found again, so a repeat hands only what's
+ * left. The cursor moves past the page only when every repository on it is done (none says more,
+ * or it refused for good); undefined after a failure, so the page is read again. Its creator is `to`:
+ * an agent shares this agent's owner, and the timeline names a person by itself. A person's role in
+ * each repository reaches the agent's (the chain caps it), and so does an agent creator's.
+ */
+async function workPage(
+  context: Account.Context,
+  tree: AgentsSql.Tree,
+  ownerId: number,
+  cursor: string | null,
+  rid: string,
+): Promise<
+  | { readonly done: boolean; readonly next: string | null; readonly handed: number }
+  | undefined
+> {
+  const { env, entity } = context;
+  try {
+    const page = await InboxClient.openWork(
+      {
+        InboxDomain: env.InboxDomain,
+        token: await claimFor(context, "involved", "repo", entity.accountId, rid),
+      },
+      { accountId: entity.accountId },
+      { cursor, limit: WORK_PAGE },
+    );
+    const repoIds = [...new Set(page.items.map((i) => i.repoId))];
+    const token = await claimFor(context, "retire", "repo", entity.accountId, rid);
+    // The chain runs creator first up to the person at its root: longer than one, the creator is an agent.
+    const to = {
+      accountId: tree.creatorId,
+      ownerId: tree.chain.length > 1 ? ownerId : null,
+    };
+    const visits = await Promise.all(
+      repoIds.map(async (repoId) => {
+        try {
+          const answer = await RepoClient.handBack(
+            { RepoDomain: env.RepoDomain, token },
+            repoId,
+            { agentId: entity.accountId, ownerId, to },
+          );
+          return { done: !answer.more, handed: answer.handed };
+        } catch (error) {
+          console.error("tree/step: handing back work in", repoId, error);
+          return { done: isFinal(error), handed: 0 };
+        }
+      }),
+    );
+    return {
+      done: visits.every((v) => v.done),
+      next: page.next,
+      handed: visits.reduce((n, v) => n + v.handed, 0),
+    };
+  } catch (error) {
+    console.error("tree/step: reading open work of", entity.accountId, error);
+    return undefined;
+  }
+}
+
+/**
+ * One page of a retirement's hand-back: children first, then repositories, then its work. True after
+ * a failure.
  */
 async function retirePage(
   context: Account.Context,
@@ -1060,6 +1135,26 @@ async function retirePage(
     );
     if (page === undefined) return true;
     TreeSql.advanceRetireRepos(sql, page);
+    return false;
+  }
+  if (state.workPending) {
+    const tree = AgentsSql.selectTree(sql, entity.accountId);
+    // Nobody above it: its work stays where it is.
+    if (tree === undefined) {
+      TreeSql.advanceRetireWork(sql, { done: true, next: null, handed: 0 });
+      return false;
+    }
+    const page = await workPage(
+      context,
+      tree,
+      entity.ownerId,
+      state.workAfter,
+      rid,
+    );
+    if (page === undefined) return true;
+    TreeSql.advanceRetireWork(sql, page);
+    // A repository that has more takes this page again, at once.
+    return false;
   }
   return false;
 }
@@ -1242,7 +1337,7 @@ async function step(context: Account.Context): Promise<void> {
   } else if (!failed && state.narrowAfter !== null)
     // Before a retirement's page: its children keep no more than it held when they move up.
     failed = await narrowPage(context, state.narrowAfter, state.narrowGen, rid);
-  else if (!failed && state.retirePhase !== null)
+  else if (!failed && (state.retirePhase !== null || state.workPending))
     failed = await retirePage(context, rid);
   else if (!failed && state.rechainAfter !== null)
     failed = await rechainPage(
@@ -1258,6 +1353,7 @@ async function step(context: Account.Context): Promise<void> {
       next.listedDirty ||
       next.cascadeAt !== null ||
       next.retirePhase !== null ||
+      next.workPending ||
       next.rechainAfter !== null ||
       next.narrowAfter !== null;
     const attempt = failed ? next.attempt + 1 : 0;

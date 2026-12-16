@@ -296,14 +296,19 @@ function setLabels(
   IssuesSql.update(sql, { number: row.number, updatedAt: now });
 }
 
-/** Set an issue's assignees, with a version and a timeline event per change. */
+/**
+ * Set an issue's assignees, with a version and a timeline event per change. `handedFrom`: a retired
+ * agent's work, handed back (agent-work's handBack), which each event names.
+ */
 function setAssignees(
   access: Repo.ContextAccess,
   acting: Issues.Acting | null,
   row: IssuesSql.IssueRow,
   want: readonly Repo.AccountId[],
   now: number,
+  handedFrom: Issues.HandedFrom | null = null,
 ): void {
+  const from = handedFrom === null ? {} : { handedFrom };
   const { sql } = access.context;
   const unique = [...new Set(want)];
   if (unique.length > Issues.MAX_ASSIGNEES)
@@ -328,7 +333,7 @@ function setAssignees(
       access,
       acting,
       row,
-      { event: "unassigned", assignee: a },
+      { event: "unassigned", assignee: a, ...from },
       row.isPull !== 0 ? "pulls.unassigned" : "issues.unassigned",
       now,
     );
@@ -339,7 +344,7 @@ function setAssignees(
       access,
       acting,
       row,
-      { event: "assigned", assignee: a },
+      { event: "assigned", assignee: a, ...from },
       row.isPull !== 0 ? "pulls.assigned" : "issues.assigned",
       now,
     );
@@ -2210,6 +2215,7 @@ export type {
   StateChange,
 };
 export {
+  setAssignees,
   placeOnBoard,
   checkOpen,
   mayReachNow,

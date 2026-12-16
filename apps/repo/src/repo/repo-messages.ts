@@ -450,14 +450,22 @@ function parseTransfer(body: unknown): Repo.Transfer {
 /** POST /hand-back's body. */
 function parseHandBack(body: unknown): AgentWork.HandBackBody {
   if (!isRecord(body)) return contract("Body must be an object");
+  const to = body["to"];
+  if (!isRecord(to)) return contract("to must be {accountId, ownerId}");
+  const toOwner = to["ownerId"];
   return {
     agentId: int(body["agentId"], "agentId"),
     ownerId: int(body["ownerId"], "ownerId"),
+    to: {
+      accountId: int(to["accountId"], "to.accountId"),
+      ownerId: toOwner === null ? null : int(toOwner, "to.ownerId"),
+    },
   };
 }
 
 export type { RepoDomainMessage as Message };
 export {
+  parseHandBack,
   isLentPacks,
   receiveRepoDomainMessage as receive,
   repoDomainPolicies as policies,

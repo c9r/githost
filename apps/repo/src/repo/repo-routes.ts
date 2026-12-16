@@ -66,6 +66,15 @@ const REPO_ROUTES: readonly Route[] = [
   },
   {
     aspect: "repo",
+    method: "POST",
+    path: "/hand-back",
+    accepts: [service(["auth"], "retire")],
+    subrequests: 0,
+    summary:
+      "auth's retire saga, for a retired agent ({agentId, ownerId, to: {accountId, ownerId}}): its assignments, review requests and its open pull requests go to `to`, its creator, at most 25 of each, each event naming the agent (handedFrom). {handed, more}: visit again while more.",
+  },
+  {
+    aspect: "repo",
     method: "GET",
     path: "/",
     accepts: [anonymous, principal, job, COLLAB],
