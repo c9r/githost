@@ -62,6 +62,12 @@ export function answerPath(
   return `${project}decisions/${words === "" ? "" : `${words}-`}${name}-${ref.status}-${ref.n}.md`;
 }
 
+/** A decision file's text that's only the line `answerFile` writes: a page that says it needn't twice. */
+export const saysOnlyWhoAssumed = (body: string): boolean =>
+  /^(?:# [^\n]*\n+)?\S+ was assuming this on \d{4}-\d{2}-\d{2}\.$/.test(
+    body.trim(),
+  );
+
 /** The file: the belief as the agent wrote it, and what `by` says to it, as they wrote that. */
 export function answerFile(
   ref: BeliefRef,

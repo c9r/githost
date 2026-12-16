@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { frontOf, frontValue } from "@githost/lib/front-matter";
 import {
   answerFile,
+  saysOnlyWhoAssumed,
   answerPath,
   assumptionPath,
   beliefKey,
@@ -52,6 +53,10 @@ test("the sentence reads back as it was written, whatever it starts with", () =>
     "- no",
   ]) {
     const file = answerFile(ref, BELIEF, 0, "ines", said);
+    // The page that says who assumed it leaves that line out, and nothing anyone added to it.
+    const body = file.split("---\n").at(-1) ?? "";
+    assert.equal(saysOnlyWhoAssumed(body), true);
+    assert.equal(saysOnlyWhoAssumed(body + "\nAnd the app does too.\n"), false);
     const lines = frontOf(file)?.lines ?? [];
     assert.equal(frontValue(lines, "decided"), said);
     assert.equal(frontValue(lines, "assumed_by"), "Ines/Wren");

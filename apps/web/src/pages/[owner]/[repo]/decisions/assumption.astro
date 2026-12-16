@@ -148,7 +148,7 @@ const keptSaid = typeof kept?.content === "string" ? frontValue(frontOf(kept.con
           <form method="post" action={here} class="stack-sm">
             <label for="as-box">What do you know about this?</label>
             <textarea id="as-box" name="said" rows="3" required maxlength={SAID_MAX} aria-describedby="as-hint">{last}</textarea>
-            <span id="as-hint" class="hint">A sentence is enough, and so is “that's right”. {gone ? <>{agent} is retired, so it won't hear this; it's here for whoever works on this next.</> : <>{agent} gets it as you wrote it, under your name, and so does everyone it passes it on to.</>} It's kept in <code>{path}</code>{repo.visibility === "public" && <>, and this repository is public, so anyone can read it and what {agent} was assuming</>}.</span>
+            <p id="as-hint" class="hint">A sentence is enough, and so is “that's right”. {gone ? <>{agent} is retired, so it won't hear this; it's here for whoever works on this next.</> : <>{agent} gets it as you wrote it, under your name, and so does everyone it passes it on to.</>} It's kept in {name}{repo.visibility === "public" && <>, which is public, so anyone can read it and what {agent} was assuming</>}.</p>
             {widens ? (
               <>
                 <p class="as-line"><strong>Only the people {agent} answers to can read this assumption now.</strong> Sending puts it, with your answer, where {repo.visibility === "public" ? "anyone can read it" : <>everyone who can read {name} can read it</>}.</p>
@@ -167,5 +167,6 @@ const keptSaid = typeof kept?.content === "string" ? frontValue(frontOf(kept.con
   .as :global(h1) { overflow-wrap: anywhere; }
   .as textarea { width: 100%; }
   .as-said { margin: 0 0 var(--space-2); padding-inline-start: var(--space-3); border-inline-start: 2px solid var(--border-default); overflow-wrap: anywhere; }
+  .hint { margin-block-end: 0; }
   .as-line { margin: 0; }
 </style>
