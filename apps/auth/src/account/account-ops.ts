@@ -10,7 +10,7 @@ import {
 import { reads } from "@githost/directory/d1";
 import { setSiteAdmin } from "@githost/directory/accounts";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
-import * as Audit from "@githost/lib/audit";
+import type * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
 import * as AuditActs from "../audit/audit-acts.ts";
 import { HttpError } from "@githost/lib/http-error";
