@@ -151,7 +151,7 @@ commit_files {"repo": "acme/notes", "message": "Status: the date",
                          "replace": [{"old": "Updated 12-14", "new": "Updated 12-15"}]}]}
 ```
 
-A file over 256 KiB, or one that isn't text, takes its whole `content`.
+A file over 256 KiB, or one that isn't all UTF-8, takes its whole `content` (or `content_base64`).
 
 ## Cite lines
 
