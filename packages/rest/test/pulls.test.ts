@@ -209,6 +209,14 @@ void describe("pulls: list, read, edit, merge", () => {
       [["required_pull_request_reviews", "approval required", "pull"]],
     );
     within(counts, BOUNDS.getPull, 5);
+    const rendered = await getPull(deps, "mona", "kiosk", 5, true);
+    assert.equal(
+      rendered.body_html,
+      rendered.body === null || rendered.body === ""
+        ? ""
+        : `<p>${rendered.body}</p>`,
+    );
+    assert.equal("body_html" in p, false);
     const e = await editPull(deps, "mona", "kiosk", 5, { body: "Shorter." });
     assert.equal(e.body, "Shorter.");
     await editPull(deps, "mona", "kiosk", 5, { base: "next" });

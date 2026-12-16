@@ -124,6 +124,12 @@ function notModified(request: Request, etag: string): boolean {
     .some((t) => t === "*" || t === etag);
 }
 
+/** GitHub's media types that add each Markdown body rendered as HTML, `body_html`. */
+const wantsBodyHtml = (request: Request): boolean =>
+  /application\/vnd\.github(\.v3)?\.(html|full)\+json/.test(
+    request.headers.get("accept") ?? "",
+  );
+
 /** A cached representation still current: 304, no body. */
 function notModifiedResponse(etag: string): Response {
   return new Response(null, {
@@ -262,6 +268,7 @@ function tellingLeftOut(
 export {
   CACHE_HEADERS,
   tellingLeftOut,
+  wantsBodyHtml,
   MAX_BODY_BYTES,
   bodyTooLarge,
   boundedText,

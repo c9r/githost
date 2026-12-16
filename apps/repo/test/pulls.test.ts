@@ -793,6 +793,14 @@ describe("pulls: threads and merging", () => {
         { path: "", line: 9, body: "Because.", inReplyTo: root.commentId },
         T0 + 2,
       );
+      // Threads don't nest: a reply to the reply answers the thread's root.
+      const again = PullsOps.commentOnLine(
+        access,
+        owner,
+        n,
+        { path: "", line: 1, body: "Why, though?", inReplyTo: reply.commentId },
+        T0 + 3,
+      );
       const elsewhere = thrown(() =>
         PullsOps.commentOnLine(
           access,
@@ -802,8 +810,13 @@ describe("pulls: threads and merging", () => {
           T0 + 3,
         ),
       ).status;
-      return { reply, elsewhere };
+      return { reply, again, elsewhere };
     });
+    expect([out.reply.inReplyTo, out.again.inReplyTo]).toEqual([
+      out.reply.inReplyTo,
+      out.reply.inReplyTo,
+    ]);
+    expect(out.again.path).toBe("a.ts");
     expect([out.reply.path, out.reply.line, out.reply.side]).toEqual([
       "a.ts",
       1,
@@ -992,7 +1005,17 @@ describe("pulls: threads and merging", () => {
       const author = acting(AGENT, "read", OWNER);
       // Unlocked, its author resolves and reopens it.
       PullsOps.resolveThread(access, author, root.commentId, true, T0 + 2);
+      const asResolved = PullsSql.selectReviewComment(
+        access.context.sql,
+        root.repoId,
+        root.commentId,
+      )?.threadResolved;
       PullsOps.resolveThread(access, author, root.commentId, false, T0 + 2);
+      const asReopened = PullsSql.selectReviewComment(
+        access.context.sql,
+        root.repoId,
+        root.commentId,
+      )?.threadResolved;
       IssuesOps.lockIssue(
         access,
         owner,
@@ -1005,11 +1028,15 @@ describe("pulls: threads and merging", () => {
       ).status;
       PullsOps.resolveThread(access, owner, root.commentId, true, T0 + 5);
       return {
+        asResolved,
+        asReopened,
         locked,
         resolved: PullsSql.selectThreadRow(access.context.sql, root.commentId)
           ?.resolvedAt,
       };
     });
+    // Each comment reads whether its thread is resolved.
+    expect([out.asResolved, out.asReopened]).toEqual([true, false]);
     expect(out.locked).toBe(403);
     expect(out.resolved).toBe(T0 + 5);
   });
@@ -2122,6 +2149,7 @@ describe("pulls: linked pull requests on an issue page", () => {
         state: "open",
         draft: true,
         mergedAt: null,
+        closedAt: null,
       },
       {
         repoId: 2002,
@@ -2131,6 +2159,7 @@ describe("pulls: linked pull requests on an issue page", () => {
         state: null,
         draft: null,
         mergedAt: null,
+        closedAt: null,
       },
     ]);
   });

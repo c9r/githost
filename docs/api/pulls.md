@@ -148,6 +148,10 @@ repository (422 otherwise); at most 10.
 "closed_at", "created_at", "updated_at", "closed_by", "author_association", "reactions":
 {"total_count", "+1", "-1", "laugh", "confused", "heart", "hooray", "rocket", "eyes"}}`.
 
+Bodies are Markdown. `Accept: application/vnd.github.html+json` (or `full+json`) on this read, on
+the comments list and on `GET …/pulls/:number` adds each one rendered, as `body_html`, as the site
+renders it.
+
 #### `PATCH /api/v3/repos/:owner/:repo/issues/:number`
 
 `{"title"?, "body"?, "state"?, "state_reason"?, "labels"?, "assignees"?, "assignee"?,

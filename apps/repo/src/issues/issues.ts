@@ -486,6 +486,8 @@ interface IssueSource {
   readonly state: IssueState | null;
   readonly draft: boolean | null;
   readonly mergedAt: Repo.Millis | null;
+  /** When it was closed; null while open, or when it's another repository's. */
+  readonly closedAt: Repo.Millis | null;
 }
 
 interface IssueEventVal {

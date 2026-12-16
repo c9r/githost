@@ -1972,7 +1972,7 @@ const RELEASES: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/releases/routes.ts:450",
     check: "Release and asset ids must be positive integers, else 404.",
-    system: "apps/api/src/rest/releases-ops.ts:31",
+    system: "apps/api/src/rest/releases-ops.ts:32",
     anchor: "function idOf(segment: string): number {",
     status: "same",
     how: "[G-release-26] ",
