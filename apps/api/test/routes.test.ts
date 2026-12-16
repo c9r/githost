@@ -1830,13 +1830,13 @@ const ORG_V3: readonly (readonly [string, string, string, unknown, number])[] =
 const ORG_V3_KEYS = new Set(ORG_V3.map(([m, route]) => m + " " + route));
 
 /** GitHub's Projects REST (rest/projects-ops.ts): each route and a path for it. */
-const PROJECTS: readonly (readonly [string, string, string, unknown])[] = (
-  [
-    ["orgs", ":org", "acceptance"],
-    ["users", ":username", "mona"],
-  ] as const
-)
-  .flatMap(([kind, who, login]) => {
+const PROJECTS: readonly (readonly [string, string, string, unknown])[] = [
+  ...(
+    [
+      ["orgs", ":org", "acceptance"],
+      ["users", ":username", "mona"],
+    ] as const
+  ).flatMap(([kind, who, login]) => {
     const route = "/api/v3/" + kind + "/" + who + "/projectsV2";
     const path = "/api/v3/" + kind + "/" + login + "/projectsV2";
     return [
@@ -1881,21 +1881,20 @@ const PROJECTS: readonly (readonly [string, string, string, unknown])[] = (
         undefined,
       ],
     ] as const;
-  })
-  .concat([
-    [
-      "POST",
-      "/api/v3/orgs/:org/projectsV2/:project_number/drafts",
-      "/api/v3/orgs/acceptance/projectsV2/1/drafts",
-      { title: "T" },
-    ],
-    [
-      "POST",
-      "/api/v3/user/:user_id/projectsV2/:project_number/drafts",
-      "/api/v3/user/1/projectsV2/1/drafts",
-      { title: "T" },
-    ],
-  ]);
+  }),
+  [
+    "POST",
+    "/api/v3/orgs/:org/projectsV2/:project_number/drafts",
+    "/api/v3/orgs/acceptance/projectsV2/1/drafts",
+    { title: "T" },
+  ],
+  [
+    "POST",
+    "/api/v3/user/:user_id/projectsV2/:project_number/drafts",
+    "/api/v3/user/1/projectsV2/1/drafts",
+    { title: "T" },
+  ],
+];
 
 const projectsRoute = (path: string): boolean => path.includes("/projectsV2");
 

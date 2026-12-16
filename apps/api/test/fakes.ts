@@ -4829,6 +4829,10 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
         getByName: (name: string) =>
           fakeStub("keys", name, sent, (st) => options.keys?.(st) ?? NOT_FOUND),
       },
+      ProjectDomain: {
+        getByName: (name: string) =>
+          fakeStub("project", name, sent, () => NOT_FOUND),
+      },
       InboxDomain: {
         getByName: (name: string) =>
           fakeStub(

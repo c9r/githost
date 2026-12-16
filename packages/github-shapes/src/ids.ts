@@ -100,9 +100,7 @@ export function projectNodeId(
 }
 
 /** What a Project's node id names, or undefined for anything else. */
-export function parseProjectNodeId(
-  id: string,
-):
+export function parseProjectNodeId(id: string):
   | {
       readonly type: ProjectNodeType;
       readonly projectId: number;
