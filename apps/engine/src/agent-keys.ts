@@ -372,10 +372,10 @@ async function askUse(
         ? // The keys object answers only for a key of its own repository given to the mirror.
           { mirror: true, uses: [question] }
         : {
-          // Its id in its repository: the keys object asked is that repository's alone (the key's id says).
-          job: caller.jobId,
-          uses: [question],
-        },
+            // Its id in its repository: the keys object asked is that repository's alone (the key's id says).
+            job: caller.jobId,
+            uses: [question],
+          },
   );
   const answers: unknown = isRecord(answer) ? answer.answers : undefined;
   if (!Array.isArray(answers) || answers.length !== 1)
