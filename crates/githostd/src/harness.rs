@@ -286,11 +286,27 @@ impl Claude {
             .lines()
             .find(|x| x.contains("backgrounded"))
             .and_then(|x| x.split('·').nth(1))
+            // "b87ea46e (idle — send a prompt to start)" when it has nothing to do yet.
+            .and_then(|x| x.split_whitespace().next())
         {
-            next.id = s.trim().to_string();
+            next.id = s.to_string();
         }
-        // A session's short id begins its long one. Another means Claude Code took the conversation
-        // for open elsewhere and went on in a copy, without these flags, which nobody would watch.
+        // A session's short id begins its long one. Another is a copy of the conversation, which
+        // Claude Code 2.1.348 makes whenever a resume is given its flags again, saying nothing. With
+        // githost's flags it's the session from here on. Without them, it's one nobody would watch.
+        if !next.id.is_empty()
+            && !next.session_id.starts_with(&next.id)
+            && self.resume_repeats_flags
+        {
+            let rows = self.list(&l.env).unwrap_or_default();
+            if let Some(sid) = rows
+                .iter()
+                .find(|r| r.id.as_deref() == Some(next.id.as_str()))
+                .and_then(|r| r.session_id.clone())
+            {
+                next.session_id = sid;
+            }
+        }
         if !next.id.is_empty() && !next.session_id.starts_with(&next.id) {
             let _ = self.stop(&next, &l.env);
             return Err(format!(
