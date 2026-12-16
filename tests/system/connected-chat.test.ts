@@ -246,7 +246,7 @@ void describe("a connected chat on serve:system", () => {
     app?.close();
   });
 
-  void it("lists what a connection has, and none of the agents' writing", async () => {
+  void it("lists what a connection has, and of the writing tools only a person's own words and a restart", async () => {
     const tools = field(await rpc(chat, "tools/list", {}), "tools");
     ok(Array.isArray(tools));
     const names = tools.map((t: unknown) => field(t, "name"));
@@ -256,8 +256,11 @@ void describe("a connected chat on serve:system", () => {
         .filter(
           (t: unknown) => field(t, "annotations", "readOnlyHint") === false,
         )
-        .map((t: unknown) => field(t, "name")),
-      [],
+        .map((t: unknown) => field(t, "name"))
+        .sort((a: unknown, b: unknown) => String(a).localeCompare(String(b))),
+      // A person reaches their agents from Claude (program#379): a comment and a message are the
+      // person's own words, and start_agent only restarts (it takes no grant, so it makes none).
+      ["comment", "send", "start_agent"],
     );
   });
 
