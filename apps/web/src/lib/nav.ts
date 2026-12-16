@@ -311,6 +311,7 @@ export const TOP_LEVEL = [
   "connect",
   "docs",
   "join",
+  "login",
   "manifest.webmanifest",
   "notifications",
   "organizations",
@@ -508,7 +509,7 @@ export function repoSettingsNav(
       label: "Branches",
       icon: "git-branch",
       href: repoSettingsPath(repo, "branches"),
-      enabled: settings,
+      enabled: detail === undefined || viewerCan(detail, "rules:admin"),
     },
     {
       key: "actions",

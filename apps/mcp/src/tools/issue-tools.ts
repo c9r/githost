@@ -19,6 +19,7 @@ import * as IssuesClient from "@githost/repo/issues-client";
 import type * as Said from "@githost/repo/said";
 import * as SaidClient from "@githost/repo/said-client";
 import * as PullsClient from "@githost/repo/pulls-client";
+import * as RecordClient from "@githost/repo/record-client";
 import { mentionsAmong, reachAsked } from "@githost/rest/names";
 import {
   COLLAB_PURPOSE,
@@ -401,7 +402,7 @@ const openIssue: Tool = {
   name: "open_issue",
   title: "Open an issue",
   description:
-    "Opens an issue as you, with its assignees and labels (a new label name makes the label). Where the repository keeps its issues as files it's a file, committed as you when you can write to the default branch: `file` is its path, and its number works in every issue tool. @mentions in the body notify who they name.",
+    "Opens an issue as you, with its assignees and labels (a new label name makes the label). Where the repository keeps its issues as files it's a file, committed as you when you can write to the default branch: `file` is its path, and its number works in every issue tool. Elsewhere, and for someone with no role here, it's a numbered issue kept on githost; `kept` says which it made and why. @mentions in the body notify who they name.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -454,24 +455,47 @@ const openIssue: Tool = {
     );
     const url = pageOf(ctx, names, opened.number, false);
     const gone = retiredIn(names, body, full);
+    const kept = keptWords(opened);
     return toolResult(
       false,
       {
         number: opened.number,
         url,
         ...fileView(opened.file),
+        kept,
         ...gone.fields,
       },
-      "opened #" + String(opened.number) + gone.words,
+      "opened #" +
+        String(opened.number) +
+        (opened.file === undefined ? "" : " as " + opened.file.path) +
+        ": " +
+        kept +
+        gone.words,
     );
   },
 };
+
+/** Which kind an opened issue is and why, as the tool says it: the next one on the work finds it either way. */
+function keptWords(o: Issues.Opened): string {
+  switch (o.kept) {
+    case "file":
+      return "this repository keeps its issues as files, so it's committed there, and whoever works here next reads it, and what's said on it, in the repository";
+    case "no-files":
+      return "this repository keeps no issue files (no .githost/ folder), so it's a numbered issue, kept on githost: read it with issue, and find it with issues and board";
+    case "refused":
+      return (
+        "this repository keeps its issues as files, but this one couldn't be committed for you" +
+        (o.refused === null || o.refused === "" ? "" : " (" + o.refused + ")") +
+        ", so it's a numbered issue, kept on githost, as anyone's from outside is"
+      );
+  }
+}
 
 const updateIssue: Tool = {
   name: "update_issue",
   title: "Update an issue",
   description:
-    "Changes an issue as you: its title or body (its author, or triage and up), its state (close as completed or not_planned, or reopen), its labels or its assignees (each replaced whole). Pass only what changes.",
+    "Changes an issue as you: its title or body (its author, or triage and up), its state (close as completed or not_planned, or reopen), its labels or its assignees (each replaced whole), or where it stands on the repository's board (triage and up): `column`, one of the board's (see board; its closed column closes it, any other reopens it), and `rank`, its order there, lowest first. Any issue moves this way, a file or not. Pass only what changes.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -485,12 +509,20 @@ const updateIssue: Tool = {
       },
       labels: S.labels,
       assignees: S.logins("Who works on it, replacing who did"),
+      column: {
+        type: "string",
+        description: "The board column to move it to, one of board's",
+      },
+      rank: {
+        type: "number",
+        description: "Its order in its column, lowest first",
+      },
     },
     ["repo", "number"],
   ),
   annotations: { title: "Update an issue", ...EDIT },
   purpose: COLLAB_PURPOSE,
-  bound: 2,
+  bound: 3,
   write: true,
   tells: true,
   async handler(a, ctx) {
@@ -517,11 +549,18 @@ const updateIssue: Tool = {
       );
     const title = str(a, "title");
     const body = str(a, "markdown");
+    const column = str(a, "column");
+    const rankArg = a["rank"];
     if (
-      [title, body, state, reason, labels, assignees].every(
-        (x) => x === undefined,
-      )
+      rankArg !== undefined &&
+      (typeof rankArg !== "number" || !Number.isFinite(rankArg))
     )
+      return badArguments("rank must be a number");
+    const rank = rankArg;
+    const edits = [title, body, state, reason, labels, assignees].some(
+      (x) => x !== undefined,
+    );
+    if (!edits && column === undefined && rank === undefined)
       return badArguments("pass at least one thing to change");
     const full = r.owner + "/" + r.name;
     const names = await resolve(ctx, r.owner, r.name, [
@@ -532,24 +571,43 @@ const updateIssue: Tool = {
     const ids = idsOf(names, assignees ?? []);
     if (typeof ids === "string") return badArguments(ids);
     const repoId = names.repo.id;
-    const updated = await ctx.call("repo", (token) =>
-      IssuesClient.edit(collab(ctx, token), repoId, number, {
-        title,
-        body,
-        state,
-        stateReason: reason,
-        labels,
-        assignees: assignees === undefined ? undefined : ids,
-        ...mentionsAmong(names, body, full),
-      }),
-    );
+    const updated = edits
+      ? await ctx.call("repo", (token) =>
+          IssuesClient.edit(collab(ctx, token), repoId, number, {
+            title,
+            body,
+            state,
+            stateReason: reason,
+            labels,
+            assignees: assignees === undefined ? undefined : ids,
+            ...mentionsAmong(names, body, full),
+          }),
+        )
+      : null;
+    // Where it stands on the board: the record's move, by number, whichever kind the issue is.
+    if (column !== undefined || rank !== undefined)
+      await ctx.call("repo", (token) =>
+        RecordClient.moveCards(collab(ctx, token), repoId, {
+          said: column !== undefined ? `Moved to ${column}` : "Reordered",
+          cards: [
+            {
+              path: "#" + String(number),
+              ...(column === undefined ? {} : { column }),
+              ...(rank === undefined ? {} : { rank: String(rank) }),
+            },
+          ],
+        }),
+      );
     return toolResult(
       false,
       {
         number,
-        state: updated.state,
-        state_reason: updated.stateReason,
-        url: pageOf(ctx, names, number, updated.isPull),
+        ...(updated === null
+          ? {}
+          : { state: updated.state, state_reason: updated.stateReason }),
+        ...(column === undefined ? {} : { column }),
+        ...(rank === undefined ? {} : { rank }),
+        url: pageOf(ctx, names, number, updated?.isPull ?? false),
       },
       "updated #" + String(number),
     );

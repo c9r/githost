@@ -146,7 +146,7 @@ named **Invalid workflow file**, failed, whose log lists every error as
 | `jobs` | yes | |
 | `concurrency` | yes | See [Concurrency](#concurrency). `group` may use `github`, `inputs`. |
 | `permissions` | yes | The jobs' `GITHUB_TOKEN`; see [GITHUB_TOKEN](#github_token). |
-| `run-name` | accepted, ignored | |
+| `run-name` | yes | The run's title, from `github`, `inputs` and `vars`. Empty or failing, the run keeps its usual title, the head commit's subject. |
 | anything else | error | |
 
 ### Triggers
@@ -178,7 +178,14 @@ even by YAML 1.1 tools that make it `true`.
   [Schedules and issues](#schedules-and-issues).
 - **issues** and **issue_comment**: `types` (every one by default). `issue_comment` covers pull
   requests' conversations too, as on GitHub. `github.event` is the body GitHub's webhook has.
-- **Other GitHub events** (`release`, `workflow_run`, `pull_request_target`, `workflow_call`, ...)
+- **release**: `types` (every one by default): `created`, `published`, `released`,
+  `prereleased`, `edited`, `unpublished`, `deleted`. The run is at the commit the release's tag
+  names, with the workflow files of that commit, as on GitHub: `GITHUB_REF` is `refs/tags/<tag>`.
+  Publishing is `published` and then `released`, or `prereleased` for a prerelease, so a workflow
+  with no `types` runs once for each; name the one you want. A draft's `created`, `edited` and
+  `deleted` start nothing, and a release whose tag doesn't exist yet starts nothing.
+  `github.event` is the body GitHub's webhook has, assets included.
+- **Other GitHub events** (`workflow_run`, `pull_request_target`, `workflow_call`, ...)
   are accepted so existing files parse, and don't start anything yet. The workflow's page under **Actions** names the ones its file asks
   for, and says when they're all it asks for, so nothing starts it. An unknown event name is an error.
 
@@ -472,7 +479,8 @@ unless the step sets it itself or points `GH_HOST` elsewhere. A token given insi
   `deployments`, ...) grant nothing here; no job token can reach secrets, webhooks or
   administration.
 - It can't create or change a file in `.github/workflows/`, whatever `permissions:` gives it, as on
-  GitHub, nor `.githost/register.ts`, the hooks that judge pushes: not with a push, a commit through the API, or a merge. Merging a branch whose workflow
+  GitHub, nor `.githost/register.ts`, the hooks that judge pushes, nor `.githost/config`, which
+  switches the built-in rules (policy, as a ruleset is on GitHub, takes `administration`): not with a push, a commit through the API, or a merge. Merging a branch whose workflow
   changes are already on the default branch is fine, and so is a new tag or branch at any commit
   that was already a branch's tip here.
 - A pull request from a fork gets it **read-only**, whatever `permissions:` asks (see [Secrets](#secrets)).
@@ -681,6 +689,9 @@ within 6 hours fails, saying why.
   workflow is disabled.
 - **Cancel** ends at once the jobs that haven't started. One that's running has 5 minutes for its
   `always()` steps, as on GitHub, and then its container is stopped.
+- **When an agent's act started a run**, its jobs that haven't started yet ask whether that agent may
+  still act, as its writes do. If it was stopped or revoked since, they end `cancelled`
+  without any secrets, saying who stopped it. Someone who may write here re-runs them.
 - **Concurrency groups** ([above](#concurrency)) are kept by the repository. A run or a job that waits
   for its group starts when whoever holds it finishes; it has no container while it waits.
 - A job that nothing is heard from for 15 minutes fails with "The runner stopped answering". The

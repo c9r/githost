@@ -262,6 +262,21 @@ const CREDENTIAL_CASES: Readonly<Record<keyof typeof CredentialF, Case>> = {
     call: (sent) =>
       CALLS["POST /tokens/full"](CredentialF.aFullTokenMakesNoFullToken, sent),
   },
+  noSuchDeviceCode: {
+    f: CredentialF.noSuchDeviceCode,
+    call: (sent) =>
+      CALLS["POST /device/look"](CredentialF.noSuchDeviceCode, sent),
+  },
+  approveNoSuchDeviceCode: {
+    f: CredentialF.approveNoSuchDeviceCode,
+    call: (sent) =>
+      CALLS["POST /device/approve"](CredentialF.approveNoSuchDeviceCode, sent),
+  },
+  denyNoSuchDeviceCode: {
+    f: CredentialF.denyNoSuchDeviceCode,
+    call: (sent) =>
+      CALLS["POST /device/deny"](CredentialF.denyNoSuchDeviceCode, sent),
+  },
   theAgentsWhoseTokensEnd: {
     f: CredentialF.theAgentsWhoseTokensEnd,
     call: (sent) =>
@@ -627,6 +642,10 @@ const AGENTS_CASES: Readonly<Record<keyof typeof AgentsF, Case>> = {
   list: {
     f: AgentsF.list,
     call: (sent) => CALLS["GET /agents"](AgentsF.list, sent),
+  },
+  tree: {
+    f: AgentsF.tree,
+    call: (sent) => CALLS["GET /agents"](AgentsF.tree, sent),
   },
   retire: {
     f: AgentsF.retire,

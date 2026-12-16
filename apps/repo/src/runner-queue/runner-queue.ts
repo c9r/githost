@@ -7,6 +7,7 @@
 // snake_case included, because crates/runner speaks it and changing it is runner-server's call.
 // githost's own side (the row, enqueue, the session view, the moves) is keyed by account ids.
 
+import type { AgentSize } from "@githost/lib/agent-size";
 import type { DomainStub } from "@githost/lib/domain-fetch";
 
 /** The address of a RunnerQueue: its runner's id. */
@@ -43,6 +44,8 @@ interface RunnerQueueVal extends RunnerQueueDef {
   readonly diskFree: number | null;
   /** Whether it can keep a budget, as it last reported; null until it has. */
   readonly budgets: boolean | null;
+  /** A container's size, as the last start that chose one asked; null for the engine's default. */
+  readonly size: AgentSize | null;
 }
 
 function runnerQueueObjectName(ref: RunnerQueueRef): string {
@@ -75,11 +78,27 @@ interface JobAgent {
 /** One repository's work at a session's end, as the runner kept it (or couldn't). */
 interface KeptWork {
   readonly repo: string;
+  /** The repository on githost, `owner/name`: from the URL the runner pushed to. */
+  readonly repository?: string | undefined;
   readonly ref?: string | undefined;
   readonly sha?: string | undefined;
   readonly result?: "nothing" | "skipped" | "failed" | undefined;
   readonly notes?: readonly string[] | undefined;
 }
+
+/**
+ * What a role's program gives its agents beyond githost's own: `.githost/settings.json` (Claude Code
+ * settings) and `.githost/mcp.json`'s `mcpServers`, read with its guide at the same commit. The
+ * runner lays them under its own (crates/githostd/src/kit.rs). Never a secret: they're files in a
+ * repository.
+ */
+interface JobKit {
+  readonly settings?: { readonly [key: string]: unknown } | undefined;
+  readonly mcpServers?: { readonly [name: string]: unknown } | undefined;
+}
+
+/** A kit's most bytes, as JSON: a program's settings and servers are a few lines each. */
+const MAX_KIT = 32 * 1024;
 
 /** A job as the runner takes it (the runner's wire). */
 interface Job {
@@ -100,6 +119,8 @@ interface Job {
   readonly transcripts?: false | undefined;
   /** A wake's: how its container stopped in the middle of its work, in words (boot/cut-ops.ts). */
   readonly cut?: string | undefined;
+  /** A start's, renew's or resume's in a role whose program gives one. */
+  readonly kit?: JobKit | undefined;
   readonly lease_until: number;
 }
 
@@ -114,7 +135,7 @@ interface EnqueueBody {
   readonly ownerId: number;
   /**
    * For a `container` runner, which nobody registers: what its queue is made from when this is its
-   * first job. It's the agent's alone. Ignored once the queue exists, and taken only from auth.
+   * first job. It's the agent's alone. Once the queue exists only its `size` is taken, and only from auth.
    */
   readonly container?: ContainerDef | undefined;
 }
@@ -123,6 +144,8 @@ interface EnqueueBody {
 interface ContainerDef extends RunnerQueueRef {
   readonly ownerType: "User" | "Organization";
   readonly name: string;
+  /** The size its start asked for, kept from then on; absent keeps what it has. */
+  readonly size?: AgentSize | undefined;
 }
 
 type EnqueueRefusal =
@@ -242,7 +265,17 @@ interface EndedBody {
    * When the container started and ended, in ms: its minutes, charged once to its owner's minutes
    * (CI's), keyed by its start. Absent from an engine that doesn't say: nothing is charged.
    */
-  readonly ran?: { readonly from: number; readonly to: number } | undefined;
+  readonly ran?: Ran | undefined;
+}
+
+/**
+ * A stretch of a container's run, in ms: it started at `start`, and this charges `from` to `to`.
+ * Charged each hour while it runs (POST /ran) and the rest as it ends (POST /ended).
+ */
+interface Ran {
+  readonly start: number;
+  readonly from: number;
+  readonly to: number;
 }
 
 /** Most sessions and folders one report may carry (413 past it). */
@@ -293,6 +326,7 @@ export type {
   JobKind,
   Goal,
   JobAgent,
+  JobKit,
   KeptWork,
   Job,
   JobSpec,
@@ -309,6 +343,7 @@ export type {
   StateBody,
   SessionAgentAnswer,
   EndedBody,
+  Ran,
   Report,
   ReportAnswer,
   ViewAnswer,
@@ -318,6 +353,7 @@ export type {
 export {
   JOB_KINDS,
   MAX_CAPACITY,
+  MAX_KIT,
   REPORT_MAX_FOLDERS,
   REPORT_MAX_SESSIONS,
   RUNNER_KINDS,

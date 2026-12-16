@@ -104,7 +104,7 @@ const watch: Tool = {
         type: "integer",
         minimum: 1,
         description:
-          "Wait for this issue to close. Not for an issue kept as a file.",
+          "Wait for this issue to close, by its number. An issue kept as a file closes when its state: reaches its folder's closed value; you hear a few seconds after that commit.",
       },
       pull_request: {
         type: "integer",

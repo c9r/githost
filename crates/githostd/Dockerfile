@@ -1,13 +1,19 @@
 # An agent's container: githostd, Claude Code as Anthropic publishes it, githost's plugin, and what
-# people expect on a machine they develop on (gh included; not language toolchains, which an agent
-# installs into its home, kept across sleeps). githost starts one per agent (apps/engine). Built
-# from the repository root.
+# people expect on a machine they develop on: gh, Node with pnpm, Python, and Rust with the wasm
+# target. githost starts one per agent (apps/engine). Built from the repository root.
+#
+# Toolchains are in the image, not the home: the home is saved at every sleep and put back at every
+# wake, so a toolchain there would cost each of those; here it costs nothing after the image is pulled.
+# An agent can still add its own (rustup, cargo install, npm -g): it owns /usr/local/rustup and
+# /usr/local/cargo, and what it adds there lasts until the container sleeps.
 #
 # The container is the agent's and nobody else's, so it's the boundary: inside, the agent may do as it
 # likes, `sudo apt-get install` included. Nothing of lasting value is in here. The runner's
 # credential and the person's Claude key are added outside, by whatever answers GITHOST_GATEWAY.
 # What's under the agent's home is kept when the container sleeps; the rest is this image again.
-FROM rust:1.98-slim-trixie AS build
+FROM rust:1.98-slim-trixie AS rust
+
+FROM rust AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
@@ -27,11 +33,43 @@ RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
       > /etc/apt/sources.list.d/github-cli.list \
  && apt-get update && apt-get install -y --no-install-recommends gh \
  && rm -rf /var/lib/apt/lists/* && gh --version
+# Headless Chrome for web work, from Playwright at the workspace catalog's version, with the
+# libraries it needs; browsers.ts serves it on loopback, a browser per connection (githostd starts
+# it). Playwright's protocol changes between minor versions, so a session is told this one. WebKit
+# (another ~770 MB of libraries) waits on measuring what image size costs a cold start
+# (program projects/runner/notebooks/kit.md); added here, Playwright's server serves it as is.
+ARG PLAYWRIGHT=1.66.0
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/githost/browsers/ms-playwright \
+    GITHOSTD_BROWSERS=/opt/githost/browsers/browsers.ts \
+    GITHOST_BROWSER=ws://127.0.0.1:7700/chromium \
+    GITHOST_PLAYWRIGHT=ws://127.0.0.1:7701/ \
+    GITHOST_PLAYWRIGHT_VERSION=${PLAYWRIGHT}
+RUN mkdir -p /opt/githost/browsers && cd /opt/githost/browsers \
+ && npm install --no-save --no-audit --no-fund playwright-core@${PLAYWRIGHT} \
+ && node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium \
+ && rm -rf /var/lib/apt/lists/* && npm cache clean --force
+COPY crates/githostd/browsers/browsers.ts /opt/githost/browsers/browsers.ts
 # Pinned, so an image is one version of Claude Code; it never updates itself in here.
 RUN npm install -g @anthropic-ai/claude-code@2.1.348 && npm cache clean --force && claude --version
 # The agent is an ordinary user, as on a person's machine, who may become root.
 RUN userdel -r node && useradd -m -u 1000 -s /bin/bash agent \
  && echo 'agent ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/agent && chmod 0440 /etc/sudoers.d/agent
+# Rust as the official image lays it out (rustup's minimal profile at RUSTUP_HOME and CARGO_HOME), with what a Rust workspace's checks use: clippy, rustfmt, and the
+# wasm32 target Workers' Rust compiles to. The agent owns both, so rustup and cargo install need no sudo.
+ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/cargo/bin:$PATH
+COPY --from=rust --chown=agent:agent /usr/local/rustup /usr/local/rustup
+COPY --from=rust --chown=agent:agent /usr/local/cargo /usr/local/cargo
+USER agent
+RUN rustup component add clippy rustfmt && rustup target add wasm32-unknown-unknown \
+ && rm -rf /usr/local/rustup/downloads/* /usr/local/rustup/tmp/* && cargo --version
+USER root
+# A login shell (Claude Code snapshots one) has /etc/profile's PATH, which Debian sets afresh.
+RUN printf '%s\n' 'export RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo' \
+      'case ":$PATH:" in *:/usr/local/cargo/bin:*) ;; *) PATH=/usr/local/cargo/bin:$PATH ;; esac' \
+      > /etc/profile.d/rust.sh
+# pnpm, pinned as githost's package.json pins it, so a checkout installs without fetching a package
+# manager first.
+RUN npm install -g pnpm@12.29.0 && npm cache clean --force && pnpm --version
 COPY --from=build /src/target/release/githostd /usr/local/bin/githostd
 COPY plugins/githost /opt/githost/plugin
 # Trusts the certificate of githost's key door when the container has one (trust-intercept.sh).
@@ -39,5 +77,9 @@ COPY --chmod=0755 crates/githostd/trust-intercept.sh /usr/local/bin/githost-trus
 USER agent
 ENV HOME=/home/agent USER=agent LOGNAME=agent SHELL=/bin/bash LANG=C.UTF-8 GITHOSTD_PLUGIN_DIR=/opt/githost/plugin
 WORKDIR /home/agent
+# pnpm's store under ~/.cache, which githostd doesn't save: node_modules isn't saved either, so a wake
+# installs again whatever it does, and a store kept (most of a gigabyte for githost) would be put back
+# from R2 at every wake to save a download about as long (program projects/runner/notebooks/box.md).
+RUN pnpm config set --global store-dir /home/agent/.cache/pnpm/store
 # tini: githostd isn't written to be process 1, which must reap every orphan the agent leaves.
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/githost-trust-intercept", "/usr/local/bin/githostd", "container"]

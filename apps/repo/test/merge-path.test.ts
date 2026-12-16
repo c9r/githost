@@ -1141,6 +1141,7 @@ describe("MergePath", () => {
         refs: [],
         paths: [{ accountId: OTHER, login: "helper", patterns: ["docs/"] }],
         countsAs: null,
+        cappedBy: null,
         grantVersion: null,
         grant: null,
         teams: [],
@@ -1366,6 +1367,7 @@ describe("MergePath", () => {
                   refs: [],
                   paths: [],
                   countsAs: null,
+                  cappedBy: null,
                   // Its grant has changed since, whatever it says now.
                   grantVersion: 4,
                   grant: null,

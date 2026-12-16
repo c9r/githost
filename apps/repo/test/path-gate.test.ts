@@ -5,7 +5,7 @@ import {
   JOB_SCOPE,
   WORKFLOW_PATHS,
   pathGate,
-  workflowsScope,
+  heldScope,
 } from "../src/repo/path-gate.ts";
 
 describe("pathGate", () => {
@@ -30,18 +30,23 @@ describe("pathGate", () => {
 describe("pathGate: a CI job", () => {
   const CI = ".github/workflows/ci.yml";
 
-  it("may change anything but the workflows, in either folder, and the hooks", () => {
+  it("may change anything but the workflows, in either folder, the hooks and the config", () => {
     const gate = pathGate([JOB_SCOPE]);
     expect(gate.limited).toBe(true);
     expect(gate.check(["src/a.ts", ".github/dependabot.yml"], true)).toEqual({
       ok: true,
     });
-    for (const path of [CI, ".githost/workflows/ci.yml", HOOKS_PATH])
+    for (const path of [
+      CI,
+      ".githost/workflows/ci.yml",
+      HOOKS_PATH,
+      ".githost/config",
+    ])
       expect(gate.check(["src/a.ts", path], true)).toMatchObject({
         ok: false,
         path,
         reason:
-          "a workflow's GITHUB_TOKEN can't create or change .github/workflows/ or .githost/workflows/ or .githost/register.ts; this changes " +
+          "a workflow's GITHUB_TOKEN can't create or change .github/workflows/ or .githost/workflows/ or .githost/register.ts or .githost/config; this changes " +
           path,
       });
   });
@@ -50,23 +55,19 @@ describe("pathGate: a CI job", () => {
     expect(engineScopes([])).toBeNull();
     expect(engineScopes([JOB_SCOPE])).toEqual({
       s: [],
-      n: [...WORKFLOW_PATHS],
+      n: [...WORKFLOW_PATHS, ".githost/config"],
     });
     expect(
       engineScopes([{ source: "this token", paths: ["docs/"] }, JOB_SCOPE]),
     ).toEqual({
       s: [["docs/"]],
-      n: [...WORKFLOW_PATHS],
+      n: [...WORKFLOW_PATHS, ".githost/config"],
     });
   });
 });
 
 describe("pathGate: a credential without workflows: write", () => {
-  const token = workflowsScope(
-    "this token",
-    "create a token with workflows: write",
-    "token_limit",
-  );
+  const token = heldScope("workflows", "this token", "token");
 
   it("refuses each path that runs with secrets, naming the permission, who gives it, and GitHub's header", () => {
     const gate = pathGate([token]);
@@ -97,6 +98,51 @@ describe("pathGate: a credential without workflows: write", () => {
       accepted: "workflows=write",
       reason:
         "this change is larger than githost checks at once, so it can't tell whether it changes .github/workflows/ or .githost/workflows/ or .githost/register.ts, which this token may not (create a token with workflows: write, or make it smaller)",
+    });
+  });
+});
+
+describe("pathGate: a credential without administration: write", () => {
+  const token = heldScope("administration", "this token", "token");
+  const grant = heldScope("administration", "builder-7's agent grant", "grant");
+
+  it("refuses .githost/config, the repository's policy, and nothing else, naming who gives it", () => {
+    expect(
+      pathGate([token]).check([".githost/README.md", "src/a.ts"], true),
+    ).toEqual({
+      ok: true,
+    });
+    expect(pathGate([token]).check([".githost/config"], true)).toEqual({
+      ok: false,
+      status: 403,
+      path: ".githost/config",
+      source: "this token",
+      reason:
+        "this token lacks administration: write, which changing .githost/config takes (create a token with administration: write)",
+      code: "token_limit",
+      accepted: "administration=write",
+    });
+    expect(pathGate([grant]).check([".githost/config"], true)).toMatchObject({
+      ok: false,
+      code: "agent_grant",
+      accepted: "administration=write",
+      reason:
+        "builder-7's agent grant lacks administration: write, which changing .githost/config takes (the agent's creator can give its grant administration: write)",
+    });
+  });
+
+  it("names both permissions on a change too large to read whole", () => {
+    expect(
+      pathGate([heldScope("workflows", "this token", "token"), token]).check(
+        ["src/a.ts"],
+        false,
+      ),
+    ).toMatchObject({
+      ok: false,
+      code: "token_limit",
+      accepted: "workflows=write,administration=write",
+      reason:
+        "this change is larger than githost checks at once, so it can't tell whether it changes .github/workflows/ or .githost/workflows/ or .githost/register.ts or .githost/config, which this token may not (create a token with workflows: write; create a token with administration: write, or make it smaller)",
     });
   });
 });

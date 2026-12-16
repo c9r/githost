@@ -8021,7 +8021,8 @@ jobs:
 
       const plans = `/api/v3/repos/${org}/plans`;
       const seat = `${plans}/collaborators/${org}%2Fworker`;
-      is("before a role", await as(first, "GET", plans), 404);
+      // An org's agent holds its grant as its role in the org's repositories: it reads plans at once.
+      is("by its grant", await as(first, "GET", plans), 200);
       is("admin", await as(enroll, "PUT", seat, { permission: "admin" }), 403);
       is(
         "a role for a person",
@@ -8704,6 +8705,36 @@ jobs:
           tokens.html.includes("give=1"),
         `with a token: ${tokens.status}`,
       );
+      // An agent never saves or gives a key, even one that administers the repository: keeper
+      // administers atlas, and its token is refused at the key API, with nothing saved.
+      const asKeeper = {
+        authorization: `Bearer ${keeper.token}`,
+        "content-type": "application/json",
+      };
+      const keyByAgent = `${BASE}/api/repos/acceptance/atlas/keys/E2E_AGENT_KEY`;
+      const agentSave = await fetch(keyByAgent, {
+        method: "PUT",
+        headers: asKeeper,
+        body: JSON.stringify({
+          value: "made-up-" + randomBytes(12).toString("hex"),
+          where: {
+            hosts: ["api.example.com"],
+            headers: [{ header: "authorization", how: "bearer" }],
+            calls: null,
+          },
+        }),
+      });
+      const agentSaid = await agentSave.text();
+      expect(
+        agentSave.status === 403 && agentSaid.includes("sign-in-needed"),
+        `an agent saving a key: ${agentSave.status} ${agentSaid.slice(0, 200)}`,
+      );
+      const unsaved = await fetch(keyByAgent, { headers: asKeeper });
+      await unsaved.body?.cancel();
+      expect(
+        unsaved.status === 404,
+        `the key an agent tried to save: ${unsaved.status}`,
+      );
       const give = { action: "give", agent: "ada/ada-bot", until: "" };
       const gave = clean("a token's give", await token.post(page, give));
       expect(
@@ -8712,7 +8743,7 @@ jobs:
       );
       const one = await get(gave.location!);
       expect(
-        text(one.html).includes("From you") &&
+        text(one.html).includes("Given by you") &&
           one.html.includes(">ada/ada-bot<"),
         "the key's page doesn't say who may use it",
       );
@@ -8732,6 +8763,138 @@ jobs:
       expect(
         text((await get(list)).html).includes("Never used"),
         "the list doesn't say the key was never used",
+      );
+
+      // The repository's workflows are one of a key's users, never chosen for the person: unticked
+      // on the save page, first on the key's page and saying exactly how far it reaches, given and
+      // taken away through a confirmation.
+      const saveForm = await get(`${list}/new`);
+      expect(
+        saveForm.html.includes('name="workflows"') &&
+          !/name="workflows"[^>]*\bchecked\b/.test(saveForm.html),
+        "the save page doesn't offer workflows, or ticks them",
+      );
+      expect(
+        text(one.html).includes("Workflows in this repository") &&
+          text(one.html).includes("but not a fork’s pull request") &&
+          one.html.includes("confirm=workflows"),
+        "the key's page doesn't offer its workflows",
+      );
+      const wfAsk = `${page}?confirm=workflows`;
+      const wfAsking = await get(wfAsk);
+      expect(
+        wfAsking.status === 200 &&
+          text(wfAsking.html).includes(
+            "Let workflows in ada/e2e-new use TIDEWATER_KEY?",
+          ) &&
+          // What it means for people, counted exactly and linked to who they are.
+          /Anyone who can push to ada\/e2e-new can write a workflow that uses it: \d+ (person|people)( and \d+ agents?)? today\./.test(
+            text(wfAsking.html),
+          ) &&
+          wfAsking.html.includes('href="/ada/e2e-new/settings/access"'),
+        `confirming workflows: ${wfAsking.status}`,
+      );
+      await audited(wfAsk, wfAsking.html);
+      const wfGave = await post(page, {
+        action: "workflows",
+        was: "TIDEWATER_KEY",
+      });
+      expect(
+        wfGave.status === 303 &&
+          wfGave.location!.includes("did=gave-workflows"),
+        `giving workflows: ${wfGave.status} ${text(wfGave.html).slice(0, 300)}`,
+      );
+      const wfOne = await get(wfGave.location!);
+      expect(
+        text(wfOne.html).includes("Workflows in ada/e2e-new may use it") &&
+          wfOne.html.includes("confirm=take-workflows") &&
+          / Workflows\b/.test(text((await get(list)).html)),
+        "the key's page or the list doesn't say workflows may use it",
+      );
+      const wfTook = await post(page, {
+        action: "take-workflows",
+        was: "TIDEWATER_KEY",
+      });
+      expect(
+        wfTook.status === 303 &&
+          wfTook.location!.includes("did=took-workflows") &&
+          /You took it away/.test(text((await get(page)).html)),
+        `taking from workflows: ${wfTook.status}`,
+      );
+
+      // An agent asks for a key it lacks, at a host that isn't the service's own: the list shows the
+      // ask, and its page fills in the service's host and says so first, naming both; declining it is
+      // one press.
+      const asker = await principal(adaClaimed.session, {
+        kind: "agent",
+        name: "ada-asker",
+        ownerToken: ada.token,
+      });
+      await api(
+        "PUT",
+        `/api/v3/repos/ada/e2e-new/collaborators/${encodeURIComponent(asker.name)}`,
+        { auth: `Bearer ${adaClaimed.token}`, body: { permission: "push" } },
+      );
+      const asked = await api<{ id: number }>(
+        "POST",
+        "/api/repos/ada/e2e-new/keys/asks",
+        {
+          auth: `Bearer ${asker.token}`,
+          body: {
+            name: "CLOUDFLARE_API_TOKEN",
+            where: {
+              hosts: ["api.cloudflare.com.example.net"],
+              headers: [{ header: "authorization", how: "bearer" }],
+              calls: null,
+            },
+            why: "To purge the cache after a deploy.",
+          },
+        },
+      );
+      const withAsk = await get(list);
+      expect(
+        text(withAsk.html).includes("asks for CLOUDFLARE_API_TOKEN") &&
+          text(withAsk.html).includes("To purge the cache after a deploy.") &&
+          text(withAsk.html).includes("Not Cloudflare’s address"),
+        "the list doesn't show the ask, or that its host isn't Cloudflare's",
+      );
+      const askPage = `${list}/asks/${String(asked.id)}`;
+      const answering = await get(askPage);
+      expect(
+        answering.status === 200 &&
+          /asks to use it at api\.cloudflare\.com\.example\.net ?; this key is for api\.cloudflare\.com\b/.test(
+            text(answering.html),
+          ) &&
+          /id="key-hosts"[^>]*(value="api\.cloudflare\.com"|>api\.cloudflare\.com<)/.test(
+            answering.html,
+          ),
+        `the answer page doesn't fill in the service's host first: ${answering.status}`,
+      );
+      // It named no requests, so nothing is chosen for the person: neither "only these" nor "any".
+      expect(
+        !/name="use"[^>]*\bchecked\b/.test(answering.html),
+        "the answer page chose what the key may be used for",
+      );
+      const unchosen = await post(askPage, {
+        action: "answer",
+        key: "example-cloudflare-key-1",
+        hosts: "api.cloudflare.com",
+        how: "bearer",
+      });
+      expect(
+        unchosen.status === 422 &&
+          text(unchosen.html).includes(
+            "Choose what it may be used for there",
+          ) &&
+          !unchosen.html.includes("example-cloudflare-key-1"),
+        `answering without choosing: ${unchosen.status}`,
+      );
+      await audited(askPage, answering.html);
+      const declined = await post(askPage, { action: "decline" });
+      expect(
+        declined.status === 303 &&
+          (declined.location ?? "").includes("did=declined"),
+        `decline: ${declined.status}`,
       );
       await audited(page, one.html);
 
@@ -8805,9 +8968,13 @@ jobs:
       expect(id !== undefined, "no way to take it away");
       const took = await post(page, { action: "take", agent: id });
       expect(took.status === 303, `take away: ${took.status}`);
+      // Said as what happened, not as if nobody ever had it: whose use, who took it, when.
+      const tookPage = text((await get(page)).html);
       expect(
-        (await get(page)).html.includes("No agent may use it yet."),
-        "ada-bot still has it",
+        tookPage.includes(
+          "No agent may use it now. You took it away from ada/ada-bot",
+        ),
+        `ada-bot still has it, or the page doesn't say it was taken away: ${tookPage.slice(tookPage.indexOf("Who may use it"), tookPage.indexOf("Who may use it") + 400)}`,
       );
       const gone = await post(page, { action: "remove" });
       expect(
@@ -8890,7 +9057,7 @@ jobs:
           ?.split('id="teams-h"')[0] ?? "";
       const row = people.split("<li").find((l) => l.includes(">hale<")) ?? "";
       expect(
-        row.includes(">owner<") && row.includes("Make member"),
+        row.includes(">Owner<") && row.includes("Make member"),
         "hale isn't listed as an owner",
       );
       expect(
@@ -9006,12 +9173,12 @@ jobs:
         row((await b.get(page)).html).includes("Helper"),
         "ada-helper isn't listed",
       );
-      // What it reaches and when it was last active (GET /user/agents' repos_count and last_active_at).
+      // What it reaches and when it was last active (GET /user/agents' repos_count and last_active_at), as settings-ink's rows name them: Reaches, Last active.
       expect(
-        /0 repositories[\s\S]*no activity yet/.test(
+        /0 repositories[\s\S]*Last active<\/dt>\s*<dd[^>]*>Never</.test(
           row((await b.get(page)).html),
         ),
-        "ada-helper's row doesn't say 0 repositories, no activity yet",
+        "ada-helper's row doesn't say it reaches 0 repositories and was never active",
       );
       // Granted a repository and pushed to it: "1 repository · active … ago" (the push is its latest activity), linked to its repositories.
       const { url: hurl } = await api<{ url: string }>(
@@ -9056,11 +9223,13 @@ jobs:
       );
       const reach = await until(
         () => b.get(page),
-        (x) => /active <time/.test(row(x.html)),
+        (x) => /Last active<\/dt>\s*<dd[^>]*><time/.test(row(x.html)),
         "ada-helper's activity",
       );
       expect(
-        />1 repository<[\s\S]*active <time/.test(row(reach.html)),
+        />1 repository<[\s\S]*Last active<\/dt>\s*<dd[^>]*><time/.test(
+          row(reach.html),
+        ),
         `ada-helper's row doesn't say 1 repository, active: ${row(reach.html)
           .replace(/<[^>]+>/g, " ")
           .replace(/\s+/g, " ")
@@ -9875,7 +10044,10 @@ jobs:
         r.html.includes("Stopped.") && r.html.includes("Start it again"),
         `${home}: the stopped agent offers no Start it again`,
       );
-      v = await audit(`${home}?confirm=again`, (await b.get(`${home}?confirm=again`)).html);
+      v = await audit(
+        `${home}?confirm=again`,
+        (await b.get(`${home}?confirm=again`)).html,
+      );
       expect(v.length === 0, `${home}?confirm=again: ${v.join("\n    ")}`);
 
       const one = `${list}/${id}`;

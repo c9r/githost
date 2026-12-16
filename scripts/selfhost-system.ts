@@ -2,12 +2,12 @@
 // `pnpm selfhost`: provision and deploy the split system (config/workers.ts: eight Workers)
 // on the operator's Cloudflare account, as one instance under one hostname. The switch's deploy:
 // no compatibility with what an instance ran before (no version record, stops, contract check or
-// rollback floor). A new prefix is a new instance; what an older prefix holds is left for the
-// operator to delete.
+// rollback floor). A new prefix is a new instance; `--remove` takes one down whole.
 //
 //   node scripts/selfhost-system.ts --host githost.ai --prefix gh [--env prod] [--plan]
 //          [--config githost.config.jsonc] [--secrets-dir DIR] [--acceptance] [--namespace 3001]
 //          [--rotate-key RING]...
+//   node scripts/selfhost-system.ts --remove --host githost.ai --prefix gh [--confirm gh]
 //
 // In order:
 //   1. the account: the one holding the host's zone, through cf's `githost` profile
@@ -32,6 +32,8 @@
 // with placeholder ids for what doesn't exist yet, and creates, writes and uploads nothing. An
 // image the registry doesn't hold yet gets a placeholder too, and the plan fails, after building,
 // if this machine couldn't build it (no Docker, no buildx, uncommitted inputs).
+// --remove lists the instance's Workers and resources, and with --confirm <prefix> deletes them
+// (scripts/selfhost/remove.ts).
 // Secret values are never printed. Node built-ins and the repository's own modules only.
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -40,6 +42,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -75,7 +78,15 @@ import {
 import { loadConfig, validHost } from "./selfhost/config.ts";
 import { takenHosts, type DnsRecord } from "./selfhost/dns.ts";
 import { deployInOrder } from "./selfhost/deploy-in-order.ts";
+import {
+  builtShape,
+  readLive,
+  uploadProblems,
+  type BuiltConfig,
+  type Shape,
+} from "./selfhost/drops.ts";
 import { readServing, servingProblems } from "./selfhost/serving.ts";
+import { removeInstance, type Removal } from "./selfhost/remove.ts";
 import { imageTag, registry, root } from "./selfhost/images.ts";
 import { INSTANCE_ENV, type Instance } from "./selfhost/instance.ts";
 import { takeCheckout } from "./selfhost/one-at-a-time.ts";
@@ -103,6 +114,8 @@ const { values: flags } = parseArgs({
     acceptance: { type: "boolean", default: false },
     namespace: { type: "string", default: "3001" },
     "rotate-key": { type: "string", multiple: true, default: [] },
+    remove: { type: "boolean", default: false },
+    confirm: { type: "string" },
   },
 });
 
@@ -143,6 +156,66 @@ if (!validHost(host)) fail("--host <hostname> names the instance.");
 const prefix = flags.prefix ?? "";
 if (!/^[a-z][a-z0-9-]{0,20}$/.test(prefix))
   fail("--prefix <name>: lowercase letters, digits and dashes.");
+
+// --remove: the instance down whole (scripts/selfhost/remove.ts). It needs no secrets or settings,
+// only the account, which it finds as a deploy does, through the host's zone.
+if (flags.remove) {
+  const remove = flags.confirm === prefix;
+  if (flags.confirm !== undefined && !remove)
+    fail(
+      `--confirm names the prefix being removed: --confirm ${prefix}. It was ${flags.confirm}.`,
+    );
+  const cf = realCf();
+  const zone = await zoneOf(host, (name) =>
+    cf
+      .run(["zones", "list", "--name", name])
+      .then((r) =>
+        r.code === 0
+          ? jsonOf<Zone[]>(r, "cf zones list")
+          : fail(`cf zones list failed:\n${said(r)}`),
+      ),
+  );
+  if (zone === undefined)
+    fail(
+      `cf's profile (${authProfile()}) reaches no zone that holds ${host}, so it can't tell which account to remove ${prefix} from.`,
+    );
+  cf.setAccount(zone.account.id);
+  step(
+    remove
+      ? `Removing the instance with prefix ${prefix}`
+      : `What the instance with prefix ${prefix} has`,
+  );
+  let removal: Removal;
+  try {
+    removal = await removeInstance(prefix, remove, {
+      run: (args) => cf.run(args),
+      say,
+    });
+  } catch (e) {
+    fail((e as Error).message);
+  }
+  if (removal.others.length > 0)
+    say(
+      `  left in place, another instance's (its prefix starts with ${prefix}-):\n    ${removal.others.join("\n    ")}`,
+    );
+  if (!remove) {
+    say(
+      removal.left.length === 0
+        ? "\n  nothing to remove"
+        : `\n  nothing was removed. To delete all of it, every repository and account included, with no way back but a backup:\n    pnpm selfhost --remove --host ${host} --prefix ${prefix} --confirm ${prefix}`,
+    );
+    process.exit(0);
+  }
+  if (removal.left.length > 0)
+    fail(
+      `these are still there; run the same command again:\n  ${removal.left.join("\n  ")}`,
+    );
+  step("Removed");
+  say(
+    `  ${prefix}'s Workers, domains and resources are gone. The secrets folder's files for it are yours to delete once nothing needs what they open; the container images stay, shared by the account's instances.`,
+  );
+  process.exit(0);
+}
 const env = flags.env as SecretsEnv;
 if (!["prod", "staging"].includes(env)) fail("--env is prod or staging.");
 const plan = flags.plan;
@@ -834,6 +907,47 @@ for (const role of order) {
   if (r.code !== 0) fail(`cf build (${role}) failed:\n${said(r)}`);
   say(`  ${workerName(role)}: built`);
 }
+
+// Cloudflare checks each upload against what's live at that moment, and a refusal partway leaves the
+// instance on two releases. So walk the uploads first, from what's live (scripts/selfhost/drops.ts).
+step("Each upload against what's live");
+const liveShapes = new Map<string, Shape>();
+const plannedShapes = new Map<string, Shape>();
+for (const role of order) {
+  const name = workerName(role);
+  let now: Shape | undefined;
+  try {
+    now = await readLive(run, name);
+  } catch (e) {
+    fail(`couldn't read what ${name} serves: ${(e as Error).message}`);
+  }
+  if (now !== undefined) liveShapes.set(name, now);
+  const built = join(
+    roleDir(role),
+    ".cloudflare/output/v1/workers/default/worker.config.json",
+  );
+  if (!existsSync(built))
+    fail(`${name}'s build left no ${relative(root, built)} to check.`);
+  plannedShapes.set(
+    name,
+    builtShape(name, JSON.parse(readFileSync(built, "utf8")) as BuiltConfig),
+  );
+}
+const refused = uploadProblems(
+  order.map(workerName),
+  liveShapes,
+  plannedShapes,
+);
+if (refused.length > 0) {
+  if (plan) planStops.push(...refused);
+  else
+    fail(
+      `nothing was uploaded, but Cloudflare would refuse an upload partway:\n  ${refused.join("\n  ")}`,
+    );
+} else
+  say(
+    `  every upload goes through: ${liveShapes.size} of ${order.length} Workers live, no Durable Object class dropped while bound`,
+  );
 if (plan) {
   if (planStops.length > 0)
     fail(

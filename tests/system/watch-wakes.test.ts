@@ -207,6 +207,8 @@ void describe("an agent waits for one thing", () => {
       grant: {
         permissions: {
           contents: "write",
+          // It commits a workflow, which takes workflows: write as well.
+          workflows: "write",
           actions: "read",
           checks: "read",
           issues: "write",

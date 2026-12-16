@@ -1541,6 +1541,8 @@ class TenantDomain extends DurableObject<Env> {
       }
       case "GET /statuses/around":
         return json(StatusAroundOps.around(access));
+      case "GET /statuses/since":
+        return json(StatusAroundOps.since(access, Date.now()));
       case "GET /statuses/beside":
         return json(
           StatusAroundOps.beside(
@@ -1775,6 +1777,8 @@ class TenantDomain extends DurableObject<Env> {
         if (!isInt(body.repoId)) return contract("admit takes {repoId}");
         return json(UsageOps.ciAdmit(sql, { repoId: body.repoId }, now));
       }
+      case "POST /usage/minutes/admit":
+        return json(UsageOps.containerAdmit(sql, now));
       case "POST /usage/ci/charge": {
         const body = ciChargeOf(await readObject(request));
         // The 80% and 100% notices are recorded once a period (ci_notices); one crossed is queued

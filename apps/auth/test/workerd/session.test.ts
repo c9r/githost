@@ -1750,6 +1750,34 @@ describe("goal and role", () => {
     expect(await guideText()).toBeUndefined();
   });
 
+  it("a role's program kit rides its start's job, read again by a renew; none, and the job has none", async () => {
+    await world();
+    const kit = {
+      settings: { env: { PROGRAM_BROWSER: "ws://127.0.0.1:7700/chromium" } },
+      mcpServers: {
+        "cloudflare-docs": {
+          type: "http",
+          url: "https://docs.mcp.cloudflare.com/mcp",
+        },
+      },
+    };
+    const kitOfJob = (job: unknown): unknown =>
+      (job as { spec: { kit?: unknown } }).spec.kit;
+    await runInDurableObject(
+      env.RepoDomain.getByName("r" + String(PROGRAM)),
+      async (_instance, state) => state.storage.put("kit", kit),
+    );
+    const first = await started({ role: role("lead") });
+    expect(kitOfJob((await jobs()).at(-1))).toEqual(kit);
+    await move(moveOf(first, 1, "running"));
+    await runInDurableObject(
+      env.RepoDomain.getByName("r" + String(PROGRAM)),
+      async (_instance, state) => state.storage.delete("kit"),
+    );
+    expect((await start({ fresh: true, goal: null })).status).toBe(201);
+    expect(kitOfJob((await jobs()).at(-1))).toBeUndefined();
+  });
+
   it("a role set while a renew reads the old one is the one it keeps", async () => {
     await world();
     const first = await started({ role: role("lead") });
@@ -2122,12 +2150,15 @@ describe("moves", () => {
         why: "stopped",
         kept: [
           {
-            repo: "mona/site",
+            repo: ".",
+            repository: "mona/site",
             ref: "scout/wip",
             sha: "abc",
             result: null,
             notes: [],
           },
+          // From a RunnerQueue before the repository was carried.
+          { repo: "docs", ref: null, sha: null, result: "nothing", notes: [] },
         ],
       }),
     );
@@ -2136,10 +2167,19 @@ describe("moves", () => {
       endedWhy: "stopped",
       kept: [
         {
-          repo: "mona/site",
+          repo: ".",
+          repository: "mona/site",
           ref: "scout/wip",
           sha: "abc",
           result: null,
+          notes: [],
+        },
+        {
+          repo: "docs",
+          repository: null,
+          ref: null,
+          sha: null,
+          result: "nothing",
           notes: [],
         },
       ],

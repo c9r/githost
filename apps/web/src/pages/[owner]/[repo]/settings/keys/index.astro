@@ -3,12 +3,13 @@
 // Anyone who may manage the repository's secrets sees it (lib/can.ts "secrets:write").
 import Button from "../../../../../components/Button.astro";
 import Flash from "../../../../../components/Flash.astro";
+import Icon from "../../../../../components/Icon.astro";
 import PageHeader from "../../../../../components/PageHeader.astro";
 import Time from "../../../../../components/Time.astro";
 import Who from "../../../../../components/Who.astro";
 import KeysFrame from "../../../../../components/keys/KeysFrame.astro";
 import { viewerCan } from "../../../../../lib/can";
-import { repoParam, repoSettingsPath } from "../../../../../lib/format";
+import { agentPath, repoParam, repoSettingsPath } from "../../../../../lib/format";
 import { keysList } from "../../../../../lib/repo/keys";
 import { repoPage } from "../../../../../lib/repo/page";
 
@@ -19,7 +20,7 @@ const name = found.detail.name;
 const shut = !viewerCan(found.detail, "secrets:write");
 if (shut) Astro.response.status = 403;
 const here = repoSettingsPath(name, "keys");
-const { keys, workflowSecrets, canSave } = shut ? { keys: [], workflowSecrets: false, canSave: false } : await keysList(services, found);
+const { keys, workflowSecrets, canSave, asks } = shut ? { keys: [], workflowSecrets: false, canSave: false, asks: [] } : await keysList(services, found);
 const did = Astro.url.searchParams.get("did");
 // Only a key's own name is said back from the address, never other words.
 const which = /^[A-Z_][A-Z0-9_]{0,254}$/.exec(Astro.url.searchParams.get("key") ?? "")?.[0];
@@ -32,6 +33,28 @@ const which = /^[A-Z_][A-Z0-9_]{0,254}$/.exec(Astro.url.searchParams.get("key") 
     {!canSave && <Flash>This githost isn’t set up to keep keys yet. Whoever runs it can do that.</Flash>}
     {did === "removed" && <Flash variant="success" title="Removed." focus>{which ?? "The key"} is gone, and the next use of it fails.</Flash>}
     {did === "gone" && <Flash title={which === undefined ? "That key isn’t here any more." : `Someone removed ${which}.`} focus />}
+    {did === "answered" && <Flash variant="success" title="Done." focus>{which ?? "The key"} is the agent’s to use from its next request.</Flash>}
+    {did === "declined" && <Flash variant="success" title="Declined." focus>The agent hears that it won’t get {which ?? "the key"}.</Flash>}
+    {asks.length > 0 && (
+      <section class="set-sec" aria-labelledby="asks-h">
+        <h2 id="asks-h">Asked for</h2>
+        <p class="set-sub">Agents that need a key they don’t have. Nothing is sent until you answer.</p>
+        <div class="set-sheet">
+          <ul class="set-rows">
+            {asks.map((a) => (
+              <li class="set-row">
+                <div class="set-row-main key-row">
+                  <p class="key-ask-h">{a.agent === undefined ? "An agent that’s gone" : <a href={agentPath(a.agent)}>{a.agent}</a>} asks for <code>{a.name}</code></p>
+                  {a.why !== "" && <p class="key-about">“{a.why}”</p>}
+                  <p class="key-meta">For {a.place.hosts.map((h, i) => <>{i > 0 && ", "}<code>{h}</code></>)}{a.usual !== null && !a.usualHosts && <> <span class="key-ask-off"><Icon name="alert" />Not {a.usual.service}’s address</span></>} · <Time at={a.askedAt} /></p>
+                </div>
+                <div class="set-row-side"><Button size="sm" href={`${here}/asks/${String(a.id)}`} aria-label={`Answer ${a.agent ?? "the agent"}’s ask for ${a.name}`}>Answer…</Button></div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
+    )}
     <section class="set-sec" aria-label="Saved keys">
       <div class="set-sheet">
         {keys.length === 0 ? <p class="set-empty">No keys yet.</p> : (
@@ -42,8 +65,9 @@ const which = /^[A-Z_][A-Z0-9_]{0,254}$/.exec(Astro.url.searchParams.get("key") 
                   <p class="key-name"><a href={`${here}/${String(k.number)}`}>{k.name}</a></p>
                   {k.about !== "" && <p class="key-about">{k.about}</p>}
                   <p class="key-meta">{k.hosts.join(", ")} · {k.lastUsedAt === null ? <span class="key-unused">Never used</span> : <>Used <Time at={k.lastUsedAt} /></>}</p>
-                  {k.userCount === 0 ? <p class="key-meta">No agent may use it yet.</p> : (
-                    <ul class="key-who" aria-label={`Agents that may use ${k.name}`}>
+                  {k.userCount === 0 && !k.workflows ? <p class="key-meta">Nothing may use it yet.</p> : (
+                    <ul class="key-who" aria-label={`What may use ${k.name}`}>
+                      {k.workflows && <li><Icon name="play" /> Workflows</li>}
                       {k.users.map((u) => <li>{u.login === undefined ? "An agent that’s gone" : <Who name={u.login} kind="Bot" link={false} />}</li>)}
                       {k.userCount > k.users.length && <li>and {k.userCount - k.users.length} more</li>}
                     </ul>
@@ -60,5 +84,8 @@ const which = /^[A-Z_][A-Z0-9_]{0,254}$/.exec(Astro.url.searchParams.get("key") 
 </KeysFrame>
 <style>
   .key-unused { color: var(--fg-default); font-weight: 600; }
+  .key-ask-h { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+  .key-ask-off { margin-inline-start: 0.25em; color: var(--fg-attention); font-weight: 600; white-space: nowrap; }
+  .key-ask-off .octicon { margin-inline-end: 0.25em; vertical-align: -0.125em; }
   .key-row { gap: var(--space-1); }
 </style>

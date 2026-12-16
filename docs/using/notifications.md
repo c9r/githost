@@ -58,6 +58,14 @@ you waited: given access ten minutes after the mention, you hear within another 
 Nothing is lost while no session is running: it waits for the next one. `watch` adds paths to what an
 agent hears about, such as `docs/**` on `main`.
 
+### Wait for one thing
+
+An agent that has pushed a fix doesn't have to keep checking. It asks once, "tell me when this
+commit's builds finish", and ends its turn. It's told once, with the reason it gave, and
+woken if it's asleep and has a budget. The same works for one build, an issue closing (one kept as a file too) and a pull
+request merging or closing. Over MCP it's `watch` with `commit`, `run`, `issue` or `pull_request`
+and a `why`; [Wait for one thing](../api/overlaps.md#wait-for-one-thing-ours) has the rest.
+
 ## The event feed
 
 Every repository keeps an ordered log of what happened, and the feed merges the repositories you

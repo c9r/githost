@@ -13,6 +13,7 @@ import migration0007 from "../../migrations/issues/0007-open-pulls.sql";
 import migration0008 from "../../migrations/issues/0008-cross-references.sql";
 import migration0009 from "../../migrations/issues/0009-commit-references.sql";
 import migration0010 from "../../migrations/issues/0010-decision-notes.sql";
+import migration0011 from "../../migrations/issues/0011-board.sql";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesReach from "./issues-reach.ts";
@@ -53,6 +54,7 @@ const issuesMigrations: readonly Migration[] = [
     name: "decision-notes",
     sql: migration0010,
   },
+  { aspect: "issues", version: 11, name: "board", sql: migration0011 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -81,6 +83,9 @@ type IssueRow = {
   readonly mergedAt: number | null;
   readonly version: number;
   readonly comments: number;
+  /** Its column on the repository's board, where it was moved (migration 11); null for none. */
+  readonly boardState: string | null;
+  readonly boardRank: string | null;
 };
 
 const ISSUE_COLUMNS =
@@ -89,7 +94,7 @@ const ISSUE_COLUMNS =
   "i.state_reason AS stateReason, i.locked, i.lock_reason AS lockReason, i.milestone, " +
   "i.created_at AS createdAt, i.updated_at AS updatedAt, i.closed_at AS closedAt, " +
   "i.closed_by_id AS closedById, i.closed_by_owner_id AS closedByOwnerId, " +
-  "i.merged_at AS mergedAt, i.version, " +
+  "i.merged_at AS mergedAt, i.version, i.board_state AS boardState, i.board_rank AS boardRank, " +
   "(SELECT COUNT(*) FROM issue_comments c WHERE c.number = i.number AND c.deleted_at IS NULL) AS comments";
 
 type LabelRow = {
@@ -481,6 +486,10 @@ type IssueUpdate = IssueRowKey & {
   readonly closedAt?: Repo.Millis | null | undefined;
   readonly closedBy?: Repo.Actor | null | undefined;
   readonly mergedAt?: Repo.Millis | null | undefined;
+  /** Its column on the repository's board (null: none, where its state puts it); a close or reopen without one clears it. */
+  readonly boardState?: string | null | undefined;
+  /** Its order in that column. */
+  readonly boardRank?: string | null | undefined;
   readonly updatedAt: Repo.Millis;
 };
 
@@ -495,6 +504,19 @@ function updateIssue(sql: SqlStorage, update: IssueUpdate): void {
   if (update.body !== undefined) {
     columns.push("body = ?");
     values.push(update.body);
+  }
+  if (update.boardState !== undefined) {
+    columns.push("board_state = ?");
+    values.push(update.boardState);
+  } else if (update.state !== undefined) {
+    // A close or reopen takes the card out of the column it was moved to: it stands where its state
+    // puts it (an UPDATE reads the row as it was, so `state` here is the old one).
+    columns.push("board_state = CASE WHEN state = ? THEN board_state END");
+    values.push(update.state);
+  }
+  if (update.boardRank !== undefined) {
+    columns.push("board_rank = ?");
+    values.push(update.boardRank);
   }
   if (update.state !== undefined) {
     columns.push("state = ?");

@@ -27,6 +27,9 @@ import * as RecordCounts from "../src/record/record-counts.ts";
 import * as AnswersOps from "../src/answers/answers-ops.ts";
 import * as AnswersActor from "../src/answers/answers-actor.ts";
 import * as AnswersSql from "../src/answers/answers-sql.ts";
+import * as IssuesSql from "../src/issues/issues-sql.ts";
+import * as IssuesOps from "../src/issues/issues-ops.ts";
+import type * as Issues from "../src/issues/issues.ts";
 import * as RecordOps from "../src/record/record-ops.ts";
 import * as RecordSchema from "../src/record/record-schema.ts";
 import * as RecordSql from "../src/record/record-sql.ts";
@@ -1368,6 +1371,263 @@ describe("record: the board, similar issues, and decision files", () => {
     title: string,
     front: Record<string, string | string[]>,
   ) => issue(path, { title, front });
+
+  it("shows a repository's numbered issues as cards on the default columns, with no .githost folder, wherever they were moved", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const open = (
+        title: string,
+        minutes: number,
+        place?: [string, number],
+      ) => {
+        const n = IssuesSql.allocateNumber(sql, "issue", null, T0);
+        sql.exec(
+          "INSERT INTO issues (number, title, author_id, author_relation, created_at, updated_at, board_state, board_rank) VALUES (?, ?, 1, 'owner', ?, ?, ?, ?)",
+          n,
+          title,
+          T0 + minutes * 60_000,
+          T0 + minutes * 60_000,
+          place?.[0] ?? null,
+          place?.[1] ?? null,
+        );
+        return n;
+      };
+      const first = open("Reported first", 1);
+      const later = open("Reported later", 2);
+      const doing = open("Being done", 3, ["doing", 1]);
+      const shut = open("Fixed", 4, ["doing", 2]);
+      IssuesSql.update(sql, {
+        number: shut,
+        state: "closed",
+        updatedAt: T0 + 5 * 60_000,
+      });
+      const pull = IssuesSql.allocateNumber(sql, "pull", null, T0);
+      sql.exec(
+        "INSERT INTO issues (number, is_pull, title, author_id, author_relation, created_at, updated_at) VALUES (?, 1, 'A pull request', 1, 'owner', ?, ?)",
+        pull,
+        T0,
+        T0,
+      );
+      const lay = (b: Record_.Board) =>
+        b.columns.map((c) => [c.value, c.cards.map((k) => [k.path, k.number])]);
+      const board = RecordOps.board(access, "", null, T0);
+      const viewed = RecordOps.board(access, "", null, T0, {
+        q: "is:open",
+        me: undefined,
+      });
+      // A view's assignee: sees a numbered issue's assignees by the names the query wrote for them.
+      sql.exec(
+        "INSERT INTO issue_assignees (number, account_id, act) VALUES (?, 7, 0), (?, 8, 0)",
+        later,
+        doing,
+      );
+      const whose = (q: string, accounts: ReadonlyMap<number, string>) =>
+        lay(RecordOps.board(access, "", null, T0, { q, me: "ines", accounts }));
+      const assigned = {
+        mona: whose("assignee:mona", new Map([[7, "mona"]])),
+        mine: whose("assignee:@me", new Map([[8, "ines"]])),
+        notMona: whose("is:open -assignee:mona", new Map([[7, "mona"]])),
+        anyone: whose("has:assignee", new Map()),
+        nobody: whose("no:assignee", new Map()),
+      };
+      // The roadmap's list: a numbered issue has no dates, so it's among the undated open cards.
+      const listed = (q: string, undated: boolean) =>
+        RecordOps.list(access, "", T0, {
+          q,
+          me: undefined,
+          undated,
+          after: null,
+          writes: () => null,
+          accounts: new Map([[7, "mona"]]),
+        }).cards.map((c) => [c.path, c.number, c.movable, c.accounts]);
+      const list = {
+        dated: listed("", false),
+        undated: listed("", true),
+        mona: listed("assignee:mona", true),
+      };
+      // A reopen takes it out of the column it was moved to, as a close does: where its state puts it.
+      IssuesSql.update(sql, {
+        number: doing,
+        state: "closed",
+        updatedAt: T0 + 6 * 60_000,
+      });
+      IssuesSql.update(sql, {
+        number: doing,
+        state: "open",
+        updatedAt: T0 + 7 * 60_000,
+      });
+      return {
+        numbers: [first, later, doing, shut],
+        schema: board.schema?.states,
+        editable: board.columnsEditable,
+        board: lay(board),
+        viewed: lay(viewed),
+        assigned,
+        list,
+        reopened: lay(RecordOps.board(access, "", null, T0)),
+      };
+    });
+    const [first, later, doing, shut] = out.numbers;
+    const card = (n: number | undefined) => [`#${String(n)}`, n];
+    expect(out.schema).toEqual(["todo", "doing", "done"]);
+    expect(out.editable).toBe(false);
+    // Open ones with no place in the first column, newest first; the moved one where it was moved;
+    // the closed one in the closed column; never the pull request.
+    expect(out.board).toEqual([
+      ["todo", [card(later), card(first)]],
+      ["doing", [card(doing)]],
+      ["done", [card(shut)]],
+    ]);
+    expect(out.viewed).toEqual([
+      ["todo", [card(later), card(first)]],
+      ["doing", [card(doing)]],
+      ["done", []],
+    ]);
+    expect(out.assigned).toEqual({
+      mona: [
+        ["todo", [card(later)]],
+        ["doing", []],
+        ["done", []],
+      ],
+      mine: [
+        ["todo", []],
+        ["doing", [card(doing)]],
+        ["done", []],
+      ],
+      notMona: [
+        ["todo", [card(first)]],
+        ["doing", [card(doing)]],
+        ["done", []],
+      ],
+      anyone: [
+        ["todo", [card(later)]],
+        ["doing", [card(doing)]],
+        ["done", []],
+      ],
+      nobody: [
+        ["todo", [card(first)]],
+        ["doing", []],
+        ["done", [card(shut)]],
+      ],
+    });
+    expect(out.list).toEqual({
+      dated: [],
+      undated: [
+        [`#${String(first)}`, first, false, []],
+        [`#${String(later)}`, later, false, [7]],
+        [`#${String(doing)}`, doing, false, [8]],
+      ],
+      mona: [[`#${String(later)}`, later, false, [7]]],
+    });
+    expect(out.reopened).toEqual([
+      ["todo", [card(doing), card(later), card(first)]],
+      ["doing", []],
+      ["done", [card(shut)]],
+    ]);
+  });
+
+  it("moves a numbered issue on the board where it's kept, closing it in the closed column, with its move in its timeline", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const open = (title: string, minutes: number) => {
+        const n = IssuesSql.allocateNumber(sql, "issue", null, T0);
+        sql.exec(
+          "INSERT INTO issues (number, title, author_id, author_relation, created_at, updated_at) VALUES (?, ?, 1, 'owner', ?, ?)",
+          n,
+          title,
+          T0 + minutes * 60_000,
+          T0 + minutes * 60_000,
+        );
+        return n;
+      };
+      const acting = (role: "read" | "triage"): Issues.Acting =>
+        recorded({
+          actor: { accountId: 7, ownerId: null },
+          relation: "collaborator",
+          role,
+          act: actOf(7, null, { role }),
+        });
+      const columns = { closed: "done", first: "todo" };
+      const a = open("First", 1);
+      const b = open("Second", 2);
+      const refused = (() => {
+        try {
+          IssuesOps.placeOnBoard(
+            access,
+            acting("read"),
+            [{ number: a, column: "doing" }],
+            columns,
+            T0,
+          );
+          return null;
+        } catch (e) {
+          return e instanceof HttpError ? e.status : "other";
+        }
+      })();
+      IssuesOps.placeOnBoard(
+        access,
+        acting("triage"),
+        [
+          { number: a, column: "doing", rank: "2" },
+          { number: b, column: "done" },
+        ],
+        columns,
+        T0 + 10,
+      );
+      const lay = (x: Record_.Board) =>
+        x.columns.map((c) => [
+          c.value,
+          c.cards.map((k) => [k.number, k.rank, k.movable]),
+        ]);
+      const board = lay(
+        RecordOps.board(access, "", null, T0, null, () => null),
+      );
+      // A move into an assignee's lane: whom it's for, set as the issue's own assignees are.
+      IssuesOps.placeOnBoard(
+        access,
+        acting("triage"),
+        [{ number: a, assignees: [7, 8] }],
+        columns,
+        T0 + 20,
+      );
+      const lane = RecordOps.board(access, "", null, T0)
+        .columns.flatMap((c) => c.cards)
+        .find((k) => k.number === a)?.accounts;
+      return {
+        lane,
+        numbers: [a, b],
+        refused,
+        board,
+        states: [a, b].map((n) => IssuesSql.selectRow(sql, n)?.state),
+        events: sql
+          .exec<{ number: number; event: string; data: string }>(
+            "SELECT number, event, data FROM issue_events ORDER BY event_id",
+          )
+          .toArray()
+          .map((r) => {
+            const d = JSON.parse(r.data) as { from?: string; column?: string };
+            return [r.number, r.event, d.from ?? null, d.column ?? null];
+          }),
+      };
+    });
+    const [a, b] = out.numbers;
+    expect(out.refused).toBe(403);
+    expect(out.lane).toEqual([7, 8]);
+    expect(out.board).toEqual([
+      ["todo", []],
+      ["doing", [[a, "2", true]]],
+      ["done", [[b, null, true]]],
+    ]);
+    expect(out.states).toEqual(["open", "closed"]);
+    // Moved from where it stood (the first open column); the closed one says it closed, no more.
+    expect(out.events).toEqual([
+      [a, "moved_columns_in_project", "todo", "doing"],
+      [b, "closed", null, null],
+      // The lane move: each assignee, as the issue's own assignees say it.
+      [a, "assigned", null, null],
+      [a, "assigned", null, null],
+    ]);
+  });
 
   it("lists a column's unranked cards newest first after its ranked ones, so a card just made is on the first page", async () => {
     const at = (path: string, minutes: number | null, rank?: string) =>
@@ -3536,6 +3796,15 @@ describe("record: the board's and similar issues' reads stay bounded (plat-actor
       ).toBe(true);
       expect(p.filter((d) => /^SCAN record_files\b/.test(d))).toEqual([]);
     }
+    // A board's numbered issues: down issues_state, open and closed each, never every issue.
+    expect(
+      plans.cards.filter((d) => /^SCAN i\b|^SCAN issues\b/.test(d)),
+    ).toEqual([]);
+    expect(
+      plans.cards.filter((d) =>
+        /SEARCH i USING (COVERING )?INDEX issues_state \(state=\?\)/.test(d),
+      ),
+    ).toHaveLength(2);
     // In the index's order: no sort of every issue before the limit.
     expect(plans.recent.some((d) => d.includes("record_files_changed"))).toBe(
       true,
@@ -4468,6 +4737,8 @@ describe("record: what web's board reads of a card's family and the page (web-co
       });
       const answer: CodeRecordAnswer = {
         ...base,
+        // A repository that keeps issue files (a `.githost/` folder): its columns can be changed.
+        config: { ...base.config, tree: "f".repeat(40) },
         projects: [root, { ...root, path: "app", name: "app", parent: "" }],
         issues: index(A, [
           at(
@@ -4911,6 +5182,36 @@ describe("a role's guide (GET /record/guide)", () => {
       ].join("\n"),
     ).flatMap((l) => (l.path === undefined ? [] : [l.path]));
     expect(paths).toEqual(["a.md", "f.md", "g.md", "h.md"]);
+  });
+
+  it("reads a program's kit from .githost/settings.json and mcp.json, refusing one that isn't what Claude Code takes", () => {
+    expect(RecordGuide.kitOf(null, null)).toBeNull();
+    const servers = {
+      "cloudflare-docs": {
+        type: "http",
+        url: "https://docs.mcp.cloudflare.com/mcp",
+      },
+    };
+    expect(
+      RecordGuide.kitOf(
+        '{"env":{"A":"1"}}',
+        JSON.stringify({ mcpServers: servers }),
+      ),
+    ).toEqual({ settings: { env: { A: "1" } }, mcpServers: servers });
+    expect(RecordGuide.kitOf(null, "{}")).toEqual({ mcpServers: {} });
+    for (const [settings, mcp, says] of [
+      ["{", null, /settings\.json isn't JSON/],
+      ["[]", null, /settings\.json is a JSON object/],
+      [null, '{"mcpServers":[]}', /mcpServers is an object/],
+      [null, '{"mcpServers":{"githost":{}}}', /not githost/],
+      [null, '{"mcpServers":{"a b":{}}}', /server's name/],
+      [null, '{"mcpServers":{"a":"x"}}', /a is an object/],
+      ['{"x":"' + "y".repeat(40_000) + '"}', null, /at most 32 KB/],
+    ] as const)
+      expect(
+        () => RecordGuide.kitOf(settings, mcp),
+        String(settings) + String(mcp),
+      ).toThrow(says);
   });
 
   it("is cut on a line, never inside a character, with the note saying so", () => {

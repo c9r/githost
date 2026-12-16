@@ -75,6 +75,8 @@ interface Case {
   readonly refusedAs?:
     | ((code: string | undefined, accepted: string | undefined) => void)
     | undefined;
+  /** Told the refusal's words. */
+  readonly refusedSaying?: ((message: string) => void) | undefined;
 }
 
 const person = (id: number, token: ClaimsToken | null = null): Claims => ({
@@ -184,6 +186,7 @@ async function decideCounted(
         refs: [],
         paths: [],
         countsAs: null,
+        cappedBy: null,
         grantVersion: null,
         teams: [],
         ...c.reach,
@@ -319,6 +322,7 @@ async function decideCounted(
         } catch (error) {
           if (!(error instanceof HttpError)) throw error;
           c.refusedAs?.(error.code, error.accepted);
+          c.refusedSaying?.(error.message);
           return { ok: false, status: error.status, type: error.type ?? "" };
         }
       };
@@ -346,6 +350,22 @@ const refused = (status: number, type: string): Outcome => ({
   ok: false,
   status,
   type,
+});
+
+describe("can: branch rules are an admin's", () => {
+  it("refuses maintain branch protection and rulesets, as GitHub does, while it keeps the repository's settings", async () => {
+    const at = (role: "maintain" | "admin", action: Action) =>
+      decide({ action, claims: person(PERSON), reach: { role } });
+    expect([
+      await at("maintain", "rules:admin"),
+      await at("maintain", "settings:write"),
+      await at("admin", "rules:admin"),
+    ]).toEqual([
+      { ok: false, status: 403, type: "forbidden" },
+      { ok: true, role: "maintain", bypass: null },
+      { ok: true, role: "admin", bypass: null },
+    ]);
+  });
 });
 
 describe("can: which refusal it is", () => {
@@ -459,6 +479,14 @@ describe("can: workflows", () => {
     ".github/workflows/x.yml",
     ".githost/workflows/x.yml",
     ".githost/register.ts",
+    ".githost/config",
+  ];
+  /** What each path takes: GitHub's header value. */
+  const TAKES = [
+    "workflows=write",
+    "workflows=write",
+    "workflows=write",
+    "administration=write",
   ];
   /** What can()'s path gate answers for each path, as [ok, code, accepted]. */
   const gated = async (claims: Claims) => {
@@ -492,10 +520,10 @@ describe("can: workflows", () => {
     agentsOrg: null,
   });
 
-  it("holds a token or an agent grant with contents: write and without workflows: write off every workflow and the hooks", async () => {
+  it("holds a token or an agent grant with contents: write alone off every workflow, the hooks and the repository's config", async () => {
     const refusedAs = (code: string) => [
       true,
-      ...PATHS.map(() => [code, "workflows=write"]),
+      ...TAKES.map((accepted) => [code, accepted]),
     ];
     expect(await gated(person(PERSON, token({ contents: "write" })))).toEqual(
       refusedAs("token_limit"),
@@ -503,18 +531,27 @@ describe("can: workflows", () => {
     expect(await gated(agent(grant()))).toEqual(refusedAs("agent_grant"));
   });
 
-  it("lets them through with workflows: write, and a person's full credential or an unrestricted agent as before", async () => {
+  it("lets each through with its permission, and a person's full credential or an unrestricted agent as before", async () => {
     const free = [true, ...PATHS.map(() => "ok")];
+    const both: ClaimsToken["scopes"] = {
+      contents: "write",
+      workflows: "write",
+      administration: "write",
+    };
+    expect(await gated(person(PERSON, token(both)))).toEqual(free);
+    expect(await gated(agent(grant({ scopes: both })))).toEqual(free);
+    // Workflows without administration: the config alone is refused.
     expect(
       await gated(
         person(PERSON, token({ contents: "write", workflows: "write" })),
       ),
-    ).toEqual(free);
-    expect(
-      await gated(
-        agent(grant({ scopes: { contents: "write", workflows: "write" } })),
-      ),
-    ).toEqual(free);
+    ).toEqual([
+      true,
+      "ok",
+      "ok",
+      "ok",
+      ["token_limit", "administration=write"],
+    ]);
     expect(await gated(person(PERSON))).toEqual(free);
     expect(await gated(agent())).toEqual(free);
   });
@@ -1157,6 +1194,59 @@ describe("can: an agent's grant", () => {
   });
 });
 
+describe("can: an agent its chain caps", () => {
+  // product-head: one answer everywhere, and a refusal that names the cap.
+  const capped = async (
+    role: Reach.Role | null,
+    cappedBy: Reach.CappedBy,
+    repos: Reach.AgentGrant["repos"] = "all",
+  ): Promise<{ outcome: Outcome; said: string }> => {
+    let said = "";
+    const { outcome } = await decideCounted(
+      {
+        claims: agent(grant({ repos })),
+        action: "contents:write",
+        params: push("topic"),
+        reach: { role, inside: role !== null, grantVersion: 1, cappedBy },
+        refusedSaying: (message) => {
+          said = message;
+        },
+      },
+      "can",
+      "private",
+    );
+    return { outcome, said };
+  };
+
+  it("names who caps it when its role is too low", async () => {
+    const { outcome, said } = await capped("read", {
+      accountId: 9,
+      login: "githost/sh-sysdog",
+      role: "read",
+    });
+    expect(outcome).toEqual(refused(403, "forbidden"));
+    expect(said).toContain(
+      "needs the write role (you have read): builder-7 is capped by githost/sh-sysdog, who has only read here",
+    );
+  });
+
+  it("names who caps it to nothing where its grant names the repository, and hides it otherwise", async () => {
+    const sysdog = { accountId: 9, login: "githost/sh-sysdog", role: null };
+    // A grant of every repository would let it probe for private names its chain can't see.
+    expect((await capped(null, sysdog)).outcome).toEqual(
+      refused(404, "not-found"),
+    );
+    expect((await capped(null, sysdog, [2])).outcome).toEqual(
+      refused(404, "not-found"),
+    );
+    const { outcome, said } = await capped(null, sysdog, [1]);
+    expect(outcome).toEqual(refused(403, "forbidden"));
+    expect(said).toBe(
+      "builder-7 is capped by githost/sh-sysdog, who has no role here (whoever gives githost/sh-sysdog a role here unblocks it)",
+    );
+  });
+});
+
 describe("can: who may act at all", () => {
   // An agent a person made counts as itself in a required review (Reach.RoleAnswer.countsAs), role
   // or none: so one nobody gave a role must never give a review, or a person's own agent could
@@ -1223,6 +1313,7 @@ describe("can: path grants", () => {
           refs: [],
           paths,
           countsAs: null,
+          cappedBy: null,
           grantVersion: null,
           grant: null,
           teams: [],

@@ -24,6 +24,7 @@ export type RepoAction =
   | "actions:write"
   | "secrets:write"
   | "settings:write"
+  | "rules:admin"
   | "members:admin"
   /** Delete the repository (and, later, rename, transfer, change visibility). */
   | "administration:write";
@@ -42,6 +43,7 @@ const NEEDS: Record<RepoAction, Level> = {
   "actions:write": "push",
   "secrets:write": "push",
   "settings:write": "maintain",
+  "rules:admin": "admin",
   "members:admin": "admin",
   "administration:write": "admin",
 };

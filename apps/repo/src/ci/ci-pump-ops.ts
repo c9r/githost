@@ -7,7 +7,10 @@
 //   3. says which jobs hold a place and which want one, in one call to the payer's Tenant, which
 //      answers who may start. A job keeps its place until its container is stopped;
 //   4. starts the jobs that have a place, each handed what it's given as it's sent: its secrets are
-//      opened here and nowhere else, and never queued or stored.
+//      opened here and nowhere else, and never queued or stored; its keys' object is told which saved
+//      keys it may use, and answers their stand-ins, never a key. A stop ends those first.
+//      One an agent set going is asked about first, so stopping an agent keeps secrets from every job
+//      of its that hasn't started (ci-stop-ops.ts; one that's running ends at its next report).
 //
 // Two promises the engine's JobDomain relies on (apps/engine/src/job-domain.ts): a job that's over is
 // always stopped, whoever said it was over; and it's never sent again. Pumps run one at a time, so a
@@ -16,9 +19,12 @@
 // Nothing here throws, as in ci-step-ops.ts: a call that fails is made again later.
 import { capPerms } from "@githost/lib/claims";
 import type * as Plan from "@githost/engine/plan";
+import type * as Keys from "../keys/keys.ts";
 import type * as Jobs from "../repo/jobs-port.ts";
 import { mintJobClaims } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as KeysClient from "../keys/keys-client.ts";
+import * as KeysTold from "../keys/keys-told.ts";
 import * as CiJobsOps from "./ci-jobs-ops.ts";
 import type * as Plans from "./ci-plans.ts";
 import * as CiPlansSql from "./ci-plans-sql.ts";
@@ -30,8 +36,8 @@ import * as CiStopOps from "./ci-stop-ops.ts";
 /** Most starts a pump makes, and most stops and cancels together. */
 const STARTS = 4;
 const STOPS = 4;
-/** A pump's most calls: those, and the Tenant's. */
-const PUMP_COST = 1 + STARTS + STOPS;
+/** A pump's most calls: the Tenant's; a start's three (the agent's home, its keys, its container); a stop's two. */
+const PUMP_COST = 1 + 3 * STARTS + 2 * STOPS;
 /** The most jobs past a limit one pump ends. */
 const TROUBLES = 16;
 /** Most jobs of one repository that hold or ask for a place: what one ask may name (places-ops). */
@@ -59,10 +65,16 @@ const LOST: CiJobsOps.Failure = {
   title: "The runner stopped answering",
   why: "Nothing was heard from this job for 15 minutes, so it ended failed. Re-run it to try again.",
 };
-const never = (error: string | null): CiJobsOps.Failure => ({
+/** Nothing was asked for a machine yet when `sentAt` is null: it was never ready to have one. */
+const never = (
+  sentAt: number | null,
+  error: string | null,
+): CiJobsOps.Failure => ({
   title: "Not started",
   why:
-    "No machine could be started for this job in 6 hours" +
+    (sentAt === null
+      ? "githost couldn't get this job ready to start in 6 hours"
+      : "No machine could be started for this job in 6 hours") +
     (error === null ? "." : " (last: " + error + ")."),
 });
 const MUTE: CiJobsOps.Failure = {
@@ -136,14 +148,10 @@ function endTroubled(context: Repo.Context, now: number): void {
   };
   for (const { jobId, what } of CiPlansSql.selectTrouble(sql, at, TROUBLES)) {
     if (what === "silent") fail(context, jobId, LOST, now);
-    else if (what === "never")
-      fail(
-        context,
-        jobId,
-        never(CiPlansSql.selectJob(sql, jobId)?.error ?? null),
-        now,
-      );
-    else {
+    else if (what === "never") {
+      const job = CiPlansSql.selectJob(sql, jobId);
+      fail(context, jobId, never(job?.sentAt ?? null, job?.error ?? null), now);
+    } else {
       const found = CiStopOps.liveJob(context, jobId);
       if (found !== undefined)
         CiJobsOps.writeJob(
@@ -166,6 +174,20 @@ async function stop(
   now: number,
 ): Promise<void> {
   const { sql, ports, entity } = context;
+  // Its keys first, so its next use fails even while its container is still being stopped; but each by
+  // itself: keys that can't be ended never hold up the stop. Once the container is stopped nothing can use
+  // them, and their end time (STOPPED_MS) bounds them anyway.
+  const ended = await (async () =>
+    KeysClient.endJob(
+      await KeysTold.accessOf(context),
+      { repoId: entity.repoId },
+      job.jobId,
+    ))().then(
+    () => null,
+    (error: unknown) => error,
+  );
+  if (ended !== null)
+    console.error(`ci: keys of job ${String(job.jobId)}: ${messageOf(ended)}`);
   try {
     await ports.jobs.stop(entity.repoId, job.jobId);
   } catch (error) {
@@ -228,7 +250,28 @@ async function start(
   const { sql, storage, ports } = context;
   let sent: Jobs.Started;
   try {
-    const req = await jobFor(context, job);
+    // Throws when the agent's home can't say, and is asked again, so the job neither starts nor ends.
+    const why = await CiStopOps.cutOff(accessOf(context), job.jobId);
+    // Looked at again after that: what's over is never sent, nor ended twice.
+    if (CiPlansSql.selectJob(sql, job.jobId)?.phase !== "starting") return;
+    if (why !== undefined) {
+      storage.transactionSync(() => {
+        fail(
+          context,
+          job.jobId,
+          {
+            title: "Not started",
+            why:
+              why +
+              ", so this job was cancelled before it was given any secrets. Someone who may write here can re-run it.",
+            cancelled: true,
+          },
+          now,
+        );
+      });
+      return;
+    }
+    const req = await jobFor(context, job, now);
     // Ended while its secrets were opened: what's over is never sent.
     if (CiPlansSql.selectJob(sql, job.jobId)?.phase !== "starting") return;
     if (req === undefined) {
@@ -275,10 +318,14 @@ async function start(
   }
 }
 
-/** The job as its runner takes it, with the secrets it names and no others, and its own token. */
+/**
+ * The job as its runner takes it, with the secrets it names and no others, its own token, and the saved keys
+ * it may use until its container has surely stopped (STOPPED_MS), unless a stop ends them first.
+ */
 async function jobFor(
   context: Repo.Context,
   job: Plans.Job,
+  now: number,
 ): Promise<Jobs.Job | undefined> {
   const { sql, entity, env } = context;
   const plan = CiPlansSql.selectRun(sql, job.runId);
@@ -289,6 +336,19 @@ async function jobFor(
   const secrets = plan.trusted
     ? await CiSecretsOps.secretsFor(context, job.secrets)
     : {};
+  // A fork's run gets no key, as it gets no secret.
+  const keys: Keys.JobAnswer = plan.trusted
+    ? await KeysClient.startJob(
+        await KeysTold.accessOf(context),
+        { repoId: entity.repoId },
+        job.jobId,
+        {
+          names: job.secrets === "all" ? null : job.secrets,
+          secrets: Object.keys(secrets),
+          endsAt: now + STOPPED_MS,
+        },
+      )
+    : { keys: [], shadowed: [] };
   return {
     repoId: String(entity.repoId),
     jobId: job.jobId,
@@ -307,6 +367,9 @@ async function jobFor(
     vars: CiSecretsOps.varsOf(context),
     secrets,
     allSecrets: job.secrets === "all",
+    keys: keys.keys,
+    shadowed: keys.shadowed,
+    everyKey: plan.trusted && job.secrets === "all",
     githubToken: await mintJobClaims(env.SERVICE_KEYS, {
       repoId: entity.repoId,
       run: run.runId,

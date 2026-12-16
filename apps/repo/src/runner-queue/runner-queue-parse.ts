@@ -1,6 +1,7 @@
 // Request bodies into the RunnerQueue contract's types, checked without casts: a body that doesn't
 // fit is a 400 `contract`, and a report past its caps a 413. The runner's own wire (specs, results,
 // reports) is checked field by field, since crates/runner and githost's callers both send it.
+import { agentSizesSaid, isAgentSize } from "@githost/lib/agent-size";
 import { HttpError } from "@githost/lib/http-error";
 import {
   contract,
@@ -12,6 +13,7 @@ import {
 import {
   JOB_KINDS,
   MAX_CAPACITY,
+  MAX_KIT,
   REPORT_MAX_FOLDERS,
   REPORT_MAX_SESSIONS,
   type ContainerDef,
@@ -19,10 +21,12 @@ import {
   type EnqueueBody,
   type Goal,
   type JobKind,
+  type JobKit,
   type JobResult,
   type JobSpec,
   type KeptWork,
   type EndedBody,
+  type Ran,
   type Report,
   type StateBody,
 } from "./runner-queue.ts";
@@ -131,6 +135,21 @@ function reposOf(
   });
 }
 
+function kitOf(v: unknown): JobKit | undefined {
+  if (v === undefined) return undefined;
+  if (
+    !isObject(v) ||
+    (v.settings !== undefined && !isObject(v.settings)) ||
+    (v.mcpServers !== undefined && !isObject(v.mcpServers))
+  )
+    return contract(
+      "spec.kit must be {settings?, mcpServers?}, each an object",
+    );
+  if (new TextEncoder().encode(JSON.stringify(v)).length > MAX_KIT)
+    return contract("spec.kit must be at most " + String(MAX_KIT) + " bytes");
+  return { settings: v.settings, mcpServers: v.mcpServers };
+}
+
 function specOf(v: unknown): JobSpec {
   if (!isObject(v)) return contract("spec must be an object");
   if (!isJobKind(v.kind))
@@ -162,6 +181,7 @@ function specOf(v: unknown): JobSpec {
     by: optStr(v, "by"),
     transcripts: v.transcripts === false ? false : undefined,
     cut: optStr(v, "cut"),
+    kit: kitOf(v.kit),
   };
 }
 
@@ -175,7 +195,14 @@ function containerOf(v: unknown): ContainerDef | undefined {
     return contract("container.ownerType must be User or Organization");
   if (!isText(v.name) || v.name.trim() === "")
     return contract("container.name must be a string");
-  return { runnerId: v.runnerId, ownerType: v.ownerType, name: v.name };
+  if (v.size !== undefined && !isAgentSize(v.size))
+    return contract("container.size must be one of " + agentSizesSaid());
+  return {
+    runnerId: v.runnerId,
+    ownerType: v.ownerType,
+    name: v.name,
+    ...(v.size === undefined ? {} : { size: v.size }),
+  };
 }
 
 function parseEnqueue(body: Json): EnqueueBody {
@@ -191,6 +218,17 @@ function parseEnqueue(body: Json): EnqueueBody {
     ownerId: body.ownerId,
     container: containerOf(body.container),
   };
+}
+
+/**
+ * A repository's name as a kept entry carries it, `owner/name` (an agent's owner has a slash of its
+ * own): only a link on the session's record, so a shape check is enough.
+ */
+function isRepositoryName(v: string): boolean {
+  return (
+    /^[A-Za-z0-9][A-Za-z0-9._-]*(\/[A-Za-z0-9._-]+){1,2}$/.test(v) &&
+    !v.split("/").some((p) => p === "." || p === "..")
+  );
 }
 
 function keptOf(v: unknown): readonly KeptWork[] | undefined {
@@ -214,8 +252,12 @@ function keptOf(v: unknown): readonly KeptWork[] | undefined {
       (!Array.isArray(notes) || notes.length > 20 || !notes.every(isStr))
     )
       return contract("kept.notes must be at most 20 strings");
+    const repository = optStr(k, "repository", MAX_REPO);
     return {
       repo: k.repo,
+      ...(repository !== undefined && isRepositoryName(repository)
+        ? { repository }
+        : {}),
       ref: optStr(k, "ref", MAX_REPO),
       sha: optStr(k, "sha", MAX_SHA),
       result,
@@ -343,18 +385,30 @@ const MAX_RUN_MS = 25 * 60 * 60 * 1000;
 
 function parseEnded(body: Json): EndedBody {
   const cut = cutStr(body, "cut", MAX_WHY);
-  const { ran } = body;
-  if (ran === undefined) return { cut };
+  return body.ran === undefined ? { cut } : { cut, ran: parseRan(body.ran) };
+}
+
+/** A stretch of a container's run: `start` ≤ `from` ≤ `to`, all within a day and an hour. */
+function parseRan(ran: unknown): Ran {
   const from: unknown = Reflect.get(Object(ran), "from");
   const to: unknown = Reflect.get(Object(ran), "to");
-  if (!isCount(from) || !isCount(to) || to < from || to - from > MAX_RUN_MS)
+  const start: unknown = Reflect.get(Object(ran), "start") ?? from;
+  if (
+    !isCount(start) ||
+    !isCount(from) ||
+    !isCount(to) ||
+    from < start ||
+    to < from ||
+    to - start > MAX_RUN_MS
+  )
     return contract(
-      "ran must be {from, to}, times in ms at most a day and an hour apart",
+      "ran must be {start?, from, to}: times in ms, in that order, at most a day and an hour apart",
     );
-  return { cut, ran: { from, to } };
+  return { start, from, to };
 }
 
 export {
+  parseRan,
   keptOf,
   parseCapacity,
   parseDef,

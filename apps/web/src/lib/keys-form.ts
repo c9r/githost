@@ -55,7 +55,8 @@ export interface KeyTyped {
   readonly hosts: string;
   readonly how: KeyHow;
   readonly header: string;
-  readonly any: boolean;
+  /** Any request (true), only the named ones (false), or neither chosen yet (null). */
+  readonly any: boolean | null;
   readonly requests: string;
 }
 
@@ -107,6 +108,9 @@ export function headerText(h: KeyPlace.Header): string {
 const isHow = (v: string): v is KeyHow =>
   v === "bearer" || v === "basic" || v === "header" || v === "held";
 
+const useOf = (use: string): boolean | null =>
+  use === "any" ? true : use === "named" ? false : null;
+
 export function readTyped(form: FormData): KeyTyped {
   const how = formText(form, "how", "bearer");
   return {
@@ -115,7 +119,7 @@ export function readTyped(form: FormData): KeyTyped {
     hosts: formText(form, "hosts").trim(),
     how: isHow(how) ? how : "bearer",
     header: formText(form, "header").trim(),
-    any: formText(form, "use") === "any",
+    any: useOf(formText(form, "use")),
     requests: formText(form, "requests").trim(),
   };
 }
@@ -197,9 +201,15 @@ export function readWhere(
           ];
   if (typed.how === "header" && typed.header === "")
     problems.header = "Name the header, such as X-Api-Key.";
-  const requests = typed.any
-    ? { calls: null }
-    : readRequests(typed.requests, held?.calls ?? []);
+  const requests =
+    typed.any === null
+      ? {
+          problem:
+            "Choose what it may be used for there: only the requests you name, or any request.",
+        }
+      : typed.any
+        ? { calls: null }
+        : readRequests(typed.requests, held?.calls ?? []);
   if ("problem" in requests) problems.requests = requests.problem;
   if ("problem" in requests || Object.keys(problems).length > 0)
     return { problems };
