@@ -208,38 +208,68 @@ interface Asked {
  * transaction, no call.
  */
 function ask(context: Repo.Context, now: number): Asked | undefined {
+  return context.storage.transactionSync(() => askIn(context, now));
+}
+
+/** ask, in the caller's transaction. */
+function askIn(context: Repo.Context, now: number): Asked | undefined {
   const { sql, entity } = context;
-  return context.storage.transactionSync(() => {
-    if (entity.state !== "live") return undefined;
-    const packs = PacksSql.select(sql);
-    if (packs.length === 0) return undefined;
-    const base = baseServing(sql, now);
-    if (base === undefined) {
-      const jobId = askBase(context, packs, now);
-      if (jobId !== undefined) return { jobId, waits: false };
-    }
-    const building = live(sql, "rest", now);
-    if (building !== undefined && building.baseId === (base?.id ?? null))
-      return { jobId: building.jobId, waits: base !== undefined };
-    // Being built beside a base that no longer serves: its slot is the new one's.
-    if (building !== undefined)
-      fail(sql, building, "its base was dropped", now);
-    const heads = [
-      ...new Set(
-        GitSql.selectAdvertised(sql, entity.repoId, undefined, false).map(
-          (r) => r.oid,
-        ),
+  if (entity.state !== "live") return undefined;
+  const packs = PacksSql.select(sql);
+  if (packs.length === 0) return undefined;
+  const base = baseServing(sql, now);
+  if (base === undefined) {
+    const jobId = askBase(context, packs, now);
+    if (jobId !== undefined) return { jobId, waits: false };
+  }
+  const building = live(sql, "rest", now);
+  if (building !== undefined && building.baseId === (base?.id ?? null))
+    return { jobId: building.jobId, waits: base !== undefined };
+  // Being built beside a base that no longer serves: its slot is the new one's.
+  if (building !== undefined) fail(sql, building, "its base was dropped", now);
+  const heads = [
+    ...new Set(
+      GitSql.selectAdvertised(sql, entity.repoId, undefined, false).map(
+        (r) => r.oid,
       ),
-    ];
-    if (heads.length === 0) return undefined;
-    const jobId = insert(context, packs, now, heads, {
-      kind: "rest",
-      ref: null,
-      tip: null,
-      baseId: base?.id ?? null,
-    });
-    return { jobId, waits: base !== undefined };
+    ),
+  ];
+  if (heads.length === 0) return undefined;
+  const jobId = insert(context, packs, now, heads, {
+    kind: "rest",
+    ref: null,
+    tip: null,
+    baseId: base?.id ?? null,
   });
+  return { jobId, waits: base !== undefined };
+}
+
+/**
+ * Refs were written, in the write's transaction (RefsOps.applyRefs). A ready base or rest that a
+ * ref moved away from since it was built (a deletion, a forced update, a queue ref: what it holds
+ * may be no one's to clone) is dropped now, and the next asked for at once: the clone after a
+ * deletion finds it built or building, instead of paying for it. Only where one was dropped, so a
+ * repository nobody clones whole builds none. A fast-forward drops nothing: the packs it lists
+ * stream beside the rest (covered's `since`).
+ */
+function refsMoved(context: Repo.Context, now: number): void {
+  const { sql } = context;
+  const hadBase = CoverSql.selectCoverReady(sql, "base") !== undefined;
+  let dropped = hadBase && baseServing(sql, now) === undefined;
+  const rest = CoverSql.selectCoverReady(sql, "rest");
+  if (rest !== undefined) {
+    const moved = RefsSql.movedAwaySince(sql, rest.logSeq);
+    if (moved !== undefined) {
+      drop(
+        sql,
+        rest,
+        `a ref moved away from what it holds: ${moved.ref} ${moved.how}`,
+        now,
+      );
+      dropped = true;
+    }
+  }
+  if (dropped) askIn(context, now);
 }
 
 /**
@@ -487,6 +517,24 @@ function swap(context: Repo.Context, message: PacksCoverSwapMessage): void {
         return true;
       }
     }
+    // A ref moved away while the rest was built: it may hold what no ref reaches, so it never
+    // serves, and the next is asked for at once, of the refs as they are now. Converges once one
+    // build passes with no move away (a fast-forward isn't one): a rest holds only what lies beyond
+    // the base, so its build is short next to the time between deletions.
+    const away =
+      cover.kind === "rest"
+        ? RefsSql.movedAwaySince(sql, cover.logSeq)
+        : undefined;
+    if (away !== undefined) {
+      fail(
+        sql,
+        cover,
+        `a ref moved away while it was built: ${away.ref} ${away.how}`,
+        now,
+      );
+      askIn(context, now);
+      return true;
+    }
     const before = CoverSql.selectCoverReady(sql, cover.kind);
     if (before !== undefined)
       drop(sql, before, `a newer ${cover.kind} is ready`, now);
@@ -640,6 +688,7 @@ export {
   ended,
   failure,
   recordReport,
+  refsMoved,
   start,
   swap,
   wait,
