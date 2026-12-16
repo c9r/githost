@@ -11,6 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **Fix — a board column change outside your path grants is 403 at once:** `POST`, `PATCH` and `DELETE …/record/board/columns` judge the caller's path grants on the columns' file before anything about the record's state, so one who can't write there hears only that. It answered 409 "the record hasn't caught up" first while the index was behind.
 - **API — MCP `notifications` and `watches`:** they answer REST's names, as docs/api/v3.md gives them: a thread's `id` (a string), `updated_at`, `last_read_at` and `watch.id`, and a watch's `id`, `created_at`, `updated_at` and `last_rang_at`, each naming its repository as `repo` (`owner/name`). They passed the Inbox's own rows through (`threadId`, `updatedAt`, `watch.watchId`, `watchId`, `lastRangAt`, a repository by its number). A client reading the old names reads these now.
 - **Change — a saved key's `**` takes the path itself:** in a key's requests, a trailing `**` now matches zero or more parts of the path, as in every glob, so `GET /v1/deliveries/**` covers `/v1/deliveries` too. **Keys and givings already saved with `/x/**` now also reach `/x` itself**, one path more than before. A slash at the end is still a pattern's own (`/x/**` doesn't take `/x/`). Read your keys' requests if that one path matters. No action needed otherwise.
 - **API — MCP `pull_request`:** `waiting_on` names whose turn it is as `logins`, as REST's pulls do; it read `who`. A client reading `waiting_on.who` reads `waiting_on.logins` now.
