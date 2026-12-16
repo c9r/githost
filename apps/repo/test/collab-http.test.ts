@@ -1541,7 +1541,7 @@ describe("decisions over HTTP", () => {
     const subject = (opened.body as Pulls.Stored).issue.number;
     const ask = (askedOf: number) =>
       call(stub, OWNER, "POST", "/decisions", {
-        kind: "ask",
+        kind: "merge",
         subject,
         askedOf,
         question: "Ship it?",
@@ -1675,7 +1675,7 @@ describe("decisions over HTTP", () => {
     const subject = (opened.body as Pulls.Stored).issue.number;
     const ask = (askedOf: number) =>
       call(stub, OWNER, "POST", "/decisions", {
-        kind: "ask",
+        kind: "merge",
         subject,
         askedOf,
         question: "Ship it?",
@@ -1815,13 +1815,13 @@ describe("decisions over HTTP", () => {
     expect(anon.status).toBe(200);
     expect(anon.body).toMatchObject({ state: "approved", viewer: null });
     const asked = await call(stub, OWNER, "POST", "/decisions", {
-      kind: "ask",
+      kind: "merge",
       subject: n,
       askedOf: MEMBER,
       question: "Ship before the freeze?",
     });
     expect(asked.status).toBe(201);
-    expect(asked.body).toMatchObject({ kind: "ask", holder: MEMBER });
+    expect(asked.body).toMatchObject({ kind: "merge", holder: MEMBER });
   });
 });
 
