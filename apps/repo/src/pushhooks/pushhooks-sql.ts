@@ -5,7 +5,12 @@ import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
-import type { Registration, Run, RunCause } from "@githost/hooks/types";
+import type {
+  RegisteredHook,
+  Registration,
+  Run,
+  RunCause,
+} from "@githost/hooks/types";
 import migration0001 from "../../migrations/pushhooks/0001-pushhooks.sql";
 import migration0002 from "../../migrations/pushhooks/0002-pushed.sql";
 import migration0003 from "../../migrations/pushhooks/0003-landings.sql";
@@ -56,8 +61,16 @@ function selectRegistration(sql: SqlStorage): {
     registration: {
       tree: row.tree,
       bundle: row.bundle,
-      // Written only by writeRegistration from a checked Registration.
-      hooks: JSON.parse(row.hooks) as Registration["hooks"],
+      // Written only by writeRegistration from a checked Registration; one written before hooks
+      // could hear other work has no `work`, which is false.
+      hooks: (
+        JSON.parse(row.hooks) as (Omit<RegisteredHook, "work"> & {
+          readonly work?: boolean;
+        })[]
+      ).map((h) => ({
+        ...h,
+        work: h.work === true,
+      })),
       builtins: JSON.parse(row.builtins) as Registration["builtins"],
     },
     code: row.code,

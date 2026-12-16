@@ -302,6 +302,7 @@ describe("what a job's token writes", () => {
               paths: null,
               content: false,
               partial: false,
+              work: false,
               catches: false,
               from: "anyone" as const,
             })),
