@@ -2497,7 +2497,7 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/ci/store.ts:105",
     check: "At most 20 dispatches in flight per repository, the rest held.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:361",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:365",
     anchor:
       "CiDispatchSql.countInFlight(sql, now - UNREGISTERED_MS, MAX_IN_FLIGHT);",
     status: "same",
@@ -2710,7 +2710,7 @@ const CI: readonly Row[] = [
     kind: "reserve",
     main: "apps/gateway/src/ci/runner.ts:154",
     check: "Plan refusal of a dispatch before a runner starts (CI minutes)",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:407",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:411",
     anchor: "const admitted = await ports.tenant.admitCi(repo.tenantId, {",
     status: "same",
     how: "[G-ci-58] Metering details: fork B.",
@@ -3180,7 +3180,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/runner.ts:154",
     check:
       "before each dispatch send, the owner's admitCompute; a refusal ends the dispatch, not retried.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:407",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:411",
     anchor: "const admitted = await ports.tenant.admitCi(repo.tenantId, {",
     status: "same",
     how: "[G-ci-98] ",
@@ -3227,7 +3227,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:105",
     check:
       "at most MAX_INFLIGHT_DISPATCHES (20, or CI_MAX_INFLIGHT_DISPATCHES) dispatches in flight per repository; the rest wait.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:361",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:365",
     anchor:
       "CiDispatchSql.countInFlight(sql, now - UNREGISTERED_MS, MAX_IN_FLIGHT);",
     status: "same",
