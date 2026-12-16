@@ -19,6 +19,7 @@ import {
   packKey,
   packOfIndex,
   readEntries,
+  validReachKey,
   validRootsKey,
 } from "./packstore.ts";
 import { MAX_CONCAT } from "./routes.ts";
