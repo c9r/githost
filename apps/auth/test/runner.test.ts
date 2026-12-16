@@ -23,6 +23,7 @@ function load(
       kind: "local",
       capacity,
       hash: "00",
+      agentId: null,
       createdBy: 101,
       createdAt: 0,
       lastUsedAt: seenAgo === null ? null : NOW - seenAgo,
@@ -50,6 +51,7 @@ void describe("choose", () => {
       live: 2,
       seenAt: NOW - 5000,
       online: true,
+      container: null,
     });
   });
 
@@ -86,6 +88,7 @@ void describe("choose", () => {
       live: 0,
       seenAt: null,
       online: false,
+      container: null,
     });
   });
 
@@ -112,6 +115,7 @@ const row: Runner.Row = {
   kind: "local",
   capacity: 4,
   hash: "00",
+  agentId: null,
   createdBy: 101,
   createdAt: 5,
   lastUsedAt: null,

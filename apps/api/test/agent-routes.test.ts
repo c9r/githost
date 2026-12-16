@@ -5,7 +5,8 @@ import { agentAccount, messageInbox } from "./agent-fakes.ts";
 import { fakeWorld } from "./fakes.ts";
 import { call } from "./http.ts";
 
-const world = () => fakeWorld({ account: agentAccount, inbox: messageInbox });
+const world = (inbox = messageInbox) =>
+  fakeWorld({ account: agentAccount, inbox });
 
 describe("REST v3 an agent's budget", () => {
   it("reads it in main's shape, its ledger's people by login, Link to older rows", async () => {
@@ -76,6 +77,23 @@ describe("REST v3 messages", () => {
     const sent = w.sent.find((s) => s.path === "/messages");
     expect(sent?.name).toBe("i101");
     expect(sent?.body).toEqual({ text: "hello", repoId: null });
+  });
+
+  it("says who has one sent to a retired agent", async () => {
+    const w = world((s) =>
+      s.path === "/messages"
+        ? {
+            status: 201,
+            body: { messageId: "m-2", to: { id: 101, login: "mona" } },
+          }
+        : undefined,
+    );
+    const r = await call(w, "POST", "/api/v3/users/mona%2Fscout/messages", {
+      auth: "Bearer " + w.accounts.person.token,
+      body: { text: "hello" },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    expect(r.body).toMatchObject({ to: "mona", retired: "mona/scout" });
   });
 
   it("refuses empty or oversized text and an unknown recipient", async () => {

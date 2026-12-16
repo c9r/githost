@@ -90,6 +90,8 @@ export interface Line {
    * next pause. Undefined: no choice was made.
    */
   reach: "now" | "send" | undefined;
+  /** The retired agent it was meant for: this one is its nearest active ancestor. */
+  meantFor: string | undefined;
 }
 
 export interface Message {
@@ -98,6 +100,8 @@ export interface Message {
   kind: string;
   /** githost says the sender is the agent's own person, not another of its organization's owners. */
   yourPerson: boolean;
+  /** An agent someone else owns, who shares a repository with this one. */
+  otherOwner: boolean;
   text: string;
 }
 
@@ -156,6 +160,9 @@ function parseLine(x: unknown): Line | undefined {
     range,
     message: parseMessage(x),
     reach: x.reach === "now" || x.reach === "send" ? x.reach : undefined,
+    meantFor: isObj(x.retired_mention)
+      ? str(x.retired_mention, "login")
+      : undefined,
   };
 }
 
@@ -168,6 +175,7 @@ function parseMessage(x: Obj): Message | undefined {
     from,
     kind: str(x.from, "kind") ?? "",
     yourPerson: x.from.your_person === true,
+    otherOwner: x.from.other_owner === true,
     text,
   };
 }
@@ -274,7 +282,7 @@ const MAX_MESSAGE = 16_384;
  * for the plugin's words, githost's, or the person's. Indentation is kept; control characters
  * aren't.
  */
-export function renderMessage(m: Message): string {
+export function renderMessage(m: Message, meantFor = ""): string {
   const from = flat(m.from, 60);
   const kind = flat(m.kind, 20);
   const who =
@@ -283,7 +291,9 @@ export function renderMessage(m: Message): string {
         ? "your person"
         : "a person, not yours"
       : kind === "agent"
-        ? "agent"
+        ? m.otherOwner
+          ? "an agent of another owner"
+          : "agent"
         : kind === ""
           ? "sender unknown"
           : kind;
@@ -293,8 +303,13 @@ export function renderMessage(m: Message): string {
     .replace(/\r\n?/g, "\n")
     .split(/\n|\u2028|\u2029/)
     .map((line) => `  > ${unbroken(line)}`.trimEnd());
-  return [`- Message from ${from} (${who}):`, ...quoted].join("\n");
+  const to = meantFor === "" ? "" : ` ${forRetired(meantFor)}`;
+  return [`- Message from ${from} (${who})${to}:`, ...quoted].join("\n");
 }
+
+/** Why a line that names someone else is here. */
+const forRetired = (login: string): string =>
+  `(meant for ${flat(login, 80)}, now retired, so it comes to you)`;
 
 /** A line as written, its spacing kept, with control characters made spaces. */
 function unbroken(line: string): string {
@@ -310,7 +325,7 @@ function unbroken(line: string): string {
 const MAX_ANSWER = 900;
 
 export function renderLine(l: Line): string {
-  if (l.message !== undefined) return renderMessage(l.message);
+  if (l.message !== undefined) return renderMessage(l.message, l.meantFor);
   // A watch's answer carries the agent's own reason, which it may have forgotten: kept whole.
   const change = flat(l.change, l.reason === "watch_done" ? MAX_ANSWER : 120);
   const reason =
@@ -326,7 +341,8 @@ export function renderLine(l: Line): string {
     : change === ""
       ? reason
       : `${reason}; ${change}`;
-  return `- ${subjectRef(l.subject)}: ${said}. Read: ${readAt(l)}`;
+  const meant = l.meantFor === undefined ? "" : ` ${forRetired(l.meantFor)}`;
+  return `- ${subjectRef(l.subject)}: ${said}${meant}. Read: ${readAt(l)}`;
 }
 
 /**

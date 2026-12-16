@@ -100,7 +100,7 @@ and the resulting state over REST:
 - `gh issue create --label --assignee --milestone`,
   `gh issue edit` (title, body, `--add-label`/`--remove-label`, `--add-assignee`/`--remove-assignee`,
   `--milestone`/`--remove-milestone`), `gh issue comment --edit-last` / `--delete-last`;
-  `gh pr create --reviewer --label --assignee`, `gh pr edit` (title, body, an unchanged `--base`,
+  `gh pr create --reviewer --label --assignee`, `gh pr edit` (title, body, `--base`,
   reviewers, labels, assignees), `gh pr ready` and `--undo`, `gh pr reopen`, and
   `gh pr comment --edit-last`. A reviewer given as an agent's `owner/name` works, though gh sends it
   as a team slug.

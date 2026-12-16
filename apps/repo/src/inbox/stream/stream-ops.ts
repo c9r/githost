@@ -142,6 +142,21 @@ function apply(context: Ctx.Context, applied: Applied, now: number): void {
   }
 }
 
+/** The batch's deliveries not acked yet: what a retired agent's Inbox passes on before it acks them. */
+function unacked(
+  context: Ctx.Context,
+  batch: ParsedBatch,
+): readonly Inbox.Delivery[] {
+  const at = StreamSql.place(context.sql, batch.stream);
+  const acked =
+    at === undefined || batch.stream.epoch > at.epoch ? 0 : at.acked;
+  if (at !== undefined && batch.stream.epoch < at.epoch) return [];
+  if ((batch.events[0]?.seq ?? 0) > acked + 1) return [];
+  return batch.events.flatMap((e) =>
+    e.seq > acked && e.applied?.kind === "delivery" ? [e.applied.delivery] : [],
+  );
+}
+
 /**
  * `POST /replication/deliver`: apply the batch in one transaction. Events at or before the last
  * ack are acked again; a batch that starts past the next seq is answered `resendFrom`, and nothing
@@ -149,8 +164,7 @@ function apply(context: Ctx.Context, applied: Applied, now: number): void {
  * past, as the Tenant does. A newer
  * epoch starts over at seq 1; an older one is 410 `stream-superseded`.
  */
-function deliver(context: Ctx.Context, body: unknown): Stream.Answer {
-  const batch = parseBatch(body);
+function deliver(context: Ctx.Context, batch: ParsedBatch): Stream.Answer {
   const now = context.ports.now();
   return context.storage.transactionSync((): Stream.Answer => {
     const at = StreamSql.place(context.sql, batch.stream);
@@ -192,4 +206,4 @@ function deliver(context: Ctx.Context, body: unknown): Stream.Answer {
   });
 }
 
-export { deliver };
+export { deliver, parseBatch as parse, unacked };

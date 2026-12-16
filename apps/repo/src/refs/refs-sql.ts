@@ -115,11 +115,22 @@ const TOP = "\u{10FFFF}";
 function selectRefs(sql: SqlStorage, q: Refs.ListQuery): Refs.Val[] {
   return sql
     .exec<RefRow>(
-      "SELECT name, oid, peeled FROM refs WHERE name >= ? AND name > ? AND name < ? ORDER BY name LIMIT ?",
+      "SELECT name, oid, peeled FROM refs WHERE name >= ? AND name > ? AND name < ? ORDER BY name LIMIT ? OFFSET ?",
       q.prefix,
       q.after,
       q.prefix + TOP,
       q.limit,
+      q.skip ?? 0,
+    )
+    .toArray();
+}
+
+/** Which of `names` the repository has, by name: a seek each, however many refs there are. */
+function selectNamed(sql: SqlStorage, names: readonly string[]): Refs.Val[] {
+  return sql
+    .exec<RefRow>(
+      "SELECT name, oid, peeled FROM refs WHERE name IN (SELECT value FROM json_each(?)) ORDER BY name",
+      JSON.stringify(names),
     )
     .toArray();
 }
@@ -398,21 +409,24 @@ function selectRefLog(sql: SqlStorage, q: Refs.LogQuery): Repo.RefUpdate[] {
   const rows =
     "after" in q
       ? sql.exec<RefLogRow>(
-          `SELECT ${LOG_COLUMNS} FROM ${LOG_FROM} WHERE l.seq > ? ORDER BY l.seq LIMIT ?`,
+          `SELECT ${LOG_COLUMNS} FROM ${LOG_FROM} WHERE l.seq > ? ORDER BY l.seq LIMIT ? OFFSET ?`,
           q.after,
           q.limit,
+          q.skip ?? 0,
         )
       : q.ref === undefined
         ? sql.exec<RefLogRow>(
-            `SELECT ${LOG_COLUMNS} FROM ${LOG_FROM} WHERE l.seq < ? ORDER BY l.seq DESC LIMIT ?`,
+            `SELECT ${LOG_COLUMNS} FROM ${LOG_FROM} WHERE l.seq < ? ORDER BY l.seq DESC LIMIT ? OFFSET ?`,
             before,
             q.limit,
+            q.skip ?? 0,
           )
         : sql.exec<RefLogRow>(
-            `SELECT ${LOG_COLUMNS} FROM ${LOG_FROM} WHERE l.ref = ? AND l.seq < ? ORDER BY l.seq DESC LIMIT ?`,
+            `SELECT ${LOG_COLUMNS} FROM ${LOG_FROM} WHERE l.ref = ? AND l.seq < ? ORDER BY l.seq DESC LIMIT ? OFFSET ?`,
             q.ref,
             before,
             q.limit,
+            q.skip ?? 0,
           );
   const page = rows.toArray();
   const acts = ActsSql.selectMany(
@@ -559,15 +573,17 @@ function selectKeptMany(sql: SqlStorage, q: Refs.KeptQuery): Refs.KeptVal[] {
   const rows =
     q.ref === null
       ? sql.exec<KeptRow>(
-          `SELECT ${KEPT_COLUMNS} FROM ${KEPT_FROM} WHERE k.seq < ? ORDER BY k.seq DESC LIMIT ?`,
+          `SELECT ${KEPT_COLUMNS} FROM ${KEPT_FROM} WHERE k.seq < ? ORDER BY k.seq DESC LIMIT ? OFFSET ?`,
           before,
           q.limit,
+          q.skip ?? 0,
         )
       : sql.exec<KeptRow>(
-          `SELECT ${KEPT_COLUMNS} FROM ${KEPT_FROM} WHERE k.ref = ? AND k.seq < ? ORDER BY k.seq DESC LIMIT ?`,
+          `SELECT ${KEPT_COLUMNS} FROM ${KEPT_FROM} WHERE k.ref = ? AND k.seq < ? ORDER BY k.seq DESC LIMIT ? OFFSET ?`,
           q.ref,
           before,
           q.limit,
+          q.skip ?? 0,
         );
   return rows.toArray().map((r) => fromKeptRow(sql, r));
 }
@@ -584,6 +600,7 @@ function selectKeptDeleted(
   sql: SqlStorage,
   before: number | null,
   limit: number,
+  skip = 0,
 ): Refs.KeptDeletedPage {
   const rows = sql
     .exec<KeptRow & { readonly live: number }>(
@@ -595,6 +612,7 @@ function selectKeptDeleted(
     .toArray();
   const items: Refs.KeptVal[] = [];
   const seen = new Set<string>();
+  let passed = 0;
   let next: number | null = null;
   for (const r of rows) {
     if (items.length === limit) {
@@ -603,10 +621,13 @@ function selectKeptDeleted(
     }
     if (r.new === ZERO_OID && r.live === 0 && !seen.has(r.ref)) {
       seen.add(r.ref);
+      if (passed++ < skip) continue;
       items.push(fromKeptRow(sql, r));
     }
     next = rows.length === DELETED_SCAN ? r.seq : null;
   }
+  if (skip > 0 && items.length < limit && rows.length === DELETED_SCAN)
+    throw pastCounting();
   return { items, next };
 }
 
@@ -806,6 +827,7 @@ export {
   hasRefs,
   hasBranches,
   selectRefs as selectMany,
+  selectNamed,
   targetsWithPrefix,
   branchesAt,
   selectTargets,
