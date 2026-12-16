@@ -223,6 +223,20 @@ function fieldsOf(v: unknown): Record<string, unknown> {
   return out;
 }
 
+/**
+ * The repository a kept entry's work went to, `owner/name`, from the URL the runner pushed to
+ * (`https://<host>/<owner>/<name>.git`): githostd sends it, and the session's record links the branch
+ * there. RunnerQueue checks the name's shape.
+ */
+function repositoryOf(url: string | undefined): string | undefined {
+  if (url === undefined || !URL.canParse(url)) return undefined;
+  const path = new URL(url).pathname
+    .replace(/^\/+/, "")
+    .replace(/\.git\/?$/, "")
+    .replace(/\/+$/, "");
+  return path.includes("/") ? path : undefined;
+}
+
 /** A job's answer, checked as main checked it: only what the protocol names crosses into storage. */
 function resultOf(b: Record<string, unknown>): RunnerQueue.JobResult {
   if (typeof b["ok"] !== "boolean")
@@ -232,6 +246,7 @@ function resultOf(b: Record<string, unknown>): RunnerQueue.JobResult {
         const o = fieldsOf(k);
         const repo = str(o["repo"], 300);
         if (repo === undefined) return [];
+        const repository = repositoryOf(str(o["url"], 500));
         const ref = str(o["ref"], 300);
         const sha = str(o["sha"], 64);
         const r = o["result"];
@@ -247,6 +262,7 @@ function resultOf(b: Record<string, unknown>): RunnerQueue.JobResult {
         return [
           {
             repo,
+            ...(repository !== undefined ? { repository } : {}),
             ...(ref !== undefined && sha !== undefined ? { ref, sha } : {}),
             ...(result !== undefined ? { result } : {}),
             ...(notes.length > 0 ? { notes } : {}),
