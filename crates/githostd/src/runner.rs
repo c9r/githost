@@ -1331,7 +1331,7 @@ impl Runner {
                 .map(|g| {
                     scope.spawn(move || {
                         let began = Instant::now();
-                        let r = crate::clones::wake(&g, env);
+                        let r = crate::clones::wake(&g, env, crate::clones::FETCH_LIMIT);
                         (g, r, began.elapsed())
                     })
                 })

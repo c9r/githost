@@ -19,9 +19,10 @@
 
 use sha2::{Digest, Sha256};
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 type Res<T> = Result<T, String>;
 
@@ -75,6 +76,60 @@ fn git(
         ));
     }
     Ok(out.stdout)
+}
+
+/// How long a wake gives one clone's fetch before it's stopped and the clone left waiting. A whole
+/// fetch is streamed from githost's stored packs (githost's own clone took 12 s inside
+/// Cloudflare's network, githost/program 132 s from outside it), and a session waits for its clones
+/// before it starts, so no wake waits on one for long.
+pub const FETCH_LIMIT: Duration = Duration::from_secs(180);
+
+/// git, like [`git`], stopped once it has run for `limit`.
+fn git_within(git_dir: &Path, args: &[&str], env: &[(String, String)], limit: Duration) -> Res<()> {
+    let mut child = Command::new("git")
+        .arg("--git-dir")
+        .arg(git_dir)
+        .args(args)
+        .envs(env.iter().map(|(k, v)| (k, v)))
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("git: {e}"))?;
+    let mut stderr = child.stderr.take();
+    let said = std::thread::spawn(move || {
+        let mut b = String::new();
+        if let Some(e) = stderr.as_mut() {
+            let _ = e.read_to_string(&mut b);
+        }
+        b
+    });
+    let began = Instant::now();
+    let status = loop {
+        if let Some(st) = child.try_wait().map_err(|e| format!("git: {e}"))? {
+            break st;
+        }
+        if began.elapsed() >= limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!(
+                "git {} took longer than {} s, and was stopped",
+                args.first().copied().unwrap_or(""),
+                limit.as_secs()
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let said = said.join().unwrap_or_default();
+    if !status.success() {
+        return Err(format!(
+            "git {}: {}",
+            args.first().copied().unwrap_or(""),
+            said.trim()
+        ));
+    }
+    Ok(())
 }
 
 fn text(b: Vec<u8>) -> String {
@@ -193,13 +248,14 @@ pub fn waiting_in<'a>(root: &Path, known: impl Iterator<Item = &'a String>) -> V
         .collect()
 }
 
-/// Put a waiting clone's objects back: origin's history up to the commits the clone saw there,
-/// fetched by their ids with `env` (the session's credential); then the pack of what origin lacked.
+/// Put a waiting clone's objects back: origin's branches and tags, fetched with `env` (the
+/// session's credential), and any commit the clone saw there that they no longer reach, by its id,
+/// all within `limit`; then the pack of what origin lacked.
 /// Never shallow, even for a shallow clone (whose own `shallow` file still says where its history
 /// stops): githost streams a fetch with no depth and no haves from the packs it stores, and builds a
 /// pack for one with a depth (apps/repo's git-fetch.ts), which took 248 s on githost/program.
 /// Whole, or an error saying what's missing, and the clone left waiting.
-pub fn wake(git_dir: &Path, env: &[(String, String)]) -> Res<()> {
+pub fn wake(git_dir: &Path, env: &[(String, String)], limit: Duration) -> Res<()> {
     let at = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     let url = config(git_dir, "remote.origin.url");
     let waking = git_dir.join(WAKING);
@@ -228,13 +284,42 @@ pub fn wake(git_dir: &Path, env: &[(String, String)]) -> Res<()> {
         if seen.is_empty() {
             return Ok(());
         }
+        // Origin's branches and tags by name first: githost serves the tips it advertises from
+        // the packs it stores (its cover), and builds a pack in the engine for a want that's an older
+        // commit (apps/repo's git-fetch.ts, packs/cover-ops.ts).
+        let began = Instant::now();
+        git_within(
+            &waking,
+            &[
+                "fetch",
+                "-q",
+                "--no-tags",
+                "--no-write-fetch-head",
+                &url,
+                "+refs/heads/*:refs/heads/*",
+                "+refs/tags/*:refs/tags/*",
+            ],
+            env,
+            limit,
+        )
+        .map_err(|e| format!("fetching origin failed (out of reach, or too slow): {e}"))?;
+        // Then what the clone had seen there that origin's branches no longer reach (pushed over,
+        // or a branch deleted), by id, in what's left of the time.
+        let gone: Vec<&str> = seen
+            .iter()
+            .map(String::as_str)
+            .filter(|id| git(&waking, &["cat-file", "-e", id], &[], None).is_err())
+            .collect();
+        if gone.is_empty() {
+            return Ok(());
+        }
         let mut args = vec!["fetch", "-q", "--no-tags", "--no-write-fetch-head", &url];
-        args.extend(seen.iter().map(String::as_str));
-        git(&waking, &args, env, None).map(|_| ()).map_err(|e| {
+        args.extend(gone.iter().copied());
+        git_within(&waking, &args, env, limit.saturating_sub(began.elapsed())).map_err(|e| {
             format!(
-                "fetching the {} commit(s) it had seen at origin failed (one pushed over and \
-                 gone, or no way to reach origin): {e}",
-                seen.len()
+                "fetching {} commit(s) it had seen at origin, which origin's branches no longer \
+                 reach, failed (pushed over and gone, or too slow): {e}",
+                gone.len()
             )
         })
     })();
