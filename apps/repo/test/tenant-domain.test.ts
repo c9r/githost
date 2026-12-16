@@ -1304,8 +1304,11 @@ describe("agents' grants", () => {
       version: 7,
       grant: narrower,
       stopped: null,
+      resumedAt: null,
     });
   });
+
+  const ANY_NUMBER: unknown = expect.any(Number);
 
   it("keeps an agent's stop with its grant until it's started again; one it can't read refuses the agent", async () => {
     const t = tenantName("person");
@@ -1313,13 +1316,27 @@ describe("agents' grants", () => {
     const stream = { kind: "account" as const, id: A.agent };
     await deliver(t, stream, [grantEvent(3, A.agent, 7, null, stopped)]);
     const held = { accountId: A.agent, grant: null };
-    expect(await grants(t, A.agent)).toEqual({ ...held, version: 7, stopped });
-    await deliver(t, stream, [grantEvent(4, A.agent, 8, null)]);
     expect(await grants(t, A.agent)).toEqual({
+      ...held,
+      version: 7,
+      stopped,
+      resumedAt: null,
+    });
+    const before = Date.now();
+    await deliver(t, stream, [grantEvent(4, A.agent, 8, null)]);
+    const again: unknown = await grants(t, A.agent);
+    expect(again).toEqual({
       ...held,
       version: 8,
       stopped: null,
+      resumedAt: ANY_NUMBER,
     });
+    // When it began again, which stays as it is while the grant changes otherwise.
+    const resumedAt: unknown =
+      typeof again === "object" && again !== null
+        ? Reflect.get(again, "resumedAt")
+        : undefined;
+    expect(resumedAt).toBeGreaterThanOrEqual(before);
     const raw = (event: object): Promise<unknown> =>
       ok(t, "POST", "/replication/deliver", auth("replication"), {
         stream,
@@ -1333,6 +1350,7 @@ describe("agents' grants", () => {
       ...held,
       version: 9,
       stopped: null,
+      resumedAt,
     });
     expect(
       await raw({
@@ -1438,6 +1456,8 @@ describe("agents' grants", () => {
       version: seq + 10,
       grant: AGENT_GRANT,
       stopped: null,
+      // It could do nothing until this one arrived.
+      resumedAt: ANY_NUMBER,
     });
   });
 

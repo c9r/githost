@@ -123,6 +123,11 @@ interface GrantAnswer {
   readonly version: number;
   readonly grant: AgentGrant | null;
   readonly stopped: AgentStop | null;
+  /**
+   * When it last began again after a stop or a revocation, as its home heard it; null if never. What
+   * it set going before then stays off.
+   */
+  readonly resumedAt: number | null;
 }
 
 /** `GET /reach/key-standing`: may an agent use a repository's keys now (reach-keys-ops.ts). */

@@ -662,8 +662,9 @@ const TENANT_FIXTURES = {
       version: 3,
       grant: AGENT_GRANT,
       stopped: null,
+      resumedAt: null,
     },
-    match: ["accountId", "version", "grant", "stopped"],
+    match: ["accountId", "version", "grant", "stopped", "resumedAt"],
   } satisfies Fixture<null, Reach.GrantAnswer>,
   accountAsksWhichAccountsAreThe: {
     name: "Account asks which accounts are the org's members",

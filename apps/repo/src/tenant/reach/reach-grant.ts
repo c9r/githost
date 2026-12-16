@@ -102,6 +102,22 @@ function storedGrant(
 }
 
 /**
+ * May the agent do nothing but save its work: stopped, or with a grant that allows nothing, which is
+ * what its home is told while it's revoked or retired. One that doesn't read allows nothing either.
+ */
+function isCutOff(held: {
+  readonly grant: Reach.AgentGrant | null | undefined;
+  readonly stopped: Reach.AgentStop | null;
+}): boolean {
+  const { grant, stopped } = held;
+  return (
+    stopped !== null ||
+    grant === undefined ||
+    (grant !== null && grant.repos !== "all" && grant.repos.length === 0)
+  );
+}
+
+/**
  * 403 `no-grant`: the agent's home holds no grant for it. auth delivers every agent's grant at its
  * construction, so a missing one is refused, never read as unrestricted (fail closed). Every Domain
  * that acts for an agent refuses with this one error.
@@ -115,4 +131,4 @@ function noGrant(): never {
   });
 }
 
-export { grantOf, noGrant, stopOf, storedGrant };
+export { grantOf, isCutOff, noGrant, stopOf, storedGrant };

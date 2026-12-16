@@ -24,7 +24,7 @@ import * as TenantClient from "../tenant-client.ts";
 import * as TenantAuth from "../tenant-auth.ts";
 import type * as Tenant from "../tenant.ts";
 import * as ViewsOps from "../views/views-ops.ts";
-import { storedGrant } from "./reach-grant.ts";
+import { isCutOff, storedGrant } from "./reach-grant.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as MadeOps from "./made-ops.ts";
@@ -41,6 +41,8 @@ import {
   MAX_MENTION_TEAMS,
   MAX_TEAM_MENTION_MEMBERS,
   ROLES,
+  type AgentGrant,
+  type AgentStop,
   type BulkAccessBody,
   type GrantAnswer,
   type GrantChange,
@@ -211,7 +213,50 @@ function grantOf(context: Tenant.Context, accountId: number): GrantAnswer {
       "not-found",
       "No such agent here, or no grant for it yet",
     );
-  return { accountId, version: row.version, grant, stopped: row.stopped };
+  return {
+    accountId,
+    version: row.version,
+    grant,
+    stopped: row.stopped,
+    resumedAt: row.resumedAt,
+  };
+}
+
+/**
+ * An agent's grant, as its Account's stream delivered it: kept, with when the agent began again if
+ * this ends a stop or a revocation. An older version than the one held changes nothing.
+ */
+function putGrant(
+  context: Tenant.Context,
+  accountId: number,
+  next: {
+    readonly version: number;
+    readonly grant: AgentGrant | null | "unreadable";
+    readonly stopped: AgentStop | null;
+  },
+  now: number,
+): void {
+  const { sql } = context;
+  const { version, stopped } = next;
+  const old = ReachSql.selectGrant(sql, accountId);
+  // A grant that replaces one: the repositories here that hold the old one forget it.
+  if (old !== undefined && version > old.version)
+    ReachAskersOps.changed(context);
+  const began =
+    old !== undefined &&
+    isCutOff({ grant: storedGrant(old.limits), stopped: old.stopped }) &&
+    !isCutOff({
+      grant: next.grant === "unreadable" ? undefined : next.grant,
+      stopped,
+    });
+  ReachSql.putGrant(sql, accountId, {
+    version,
+    // An unreadable grant keeps its version with limits that read as no grant, so the agent is
+    // refused until a readable one arrives.
+    limits: next.grant === null ? null : JSON.stringify(next.grant),
+    stopped,
+    resumedAt: began ? now : (old?.resumedAt ?? null),
+  });
 }
 
 /** `POST /reach/members/which`: of ≤ MAX_WHICH ids, the members and the owners. 422 past it. */
@@ -2032,6 +2077,7 @@ async function accept(
 }
 
 export {
+  putGrant,
   answersFor,
   restoreMember,
   assignable,

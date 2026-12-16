@@ -504,30 +504,41 @@ function selectJob(
   return found?.kind === "job" ? found : undefined;
 }
 
+/** Whose a running job's attempt is, and since when: who it acts for (can()). */
+interface LiveJob {
+  readonly triggeringActor: Repo.Actor;
+  readonly startedAt: number;
+}
+
 /**
- * Is job `job` of run `run`, attempt `attempt` still running, for its GITHUB_TOKEN (can())? Its
- * run's current attempt, and neither it nor the run completed: a token dies with its job, as
- * GitHub's does (main's jobLive). One indexed read.
+ * Job `job` of run `run`, attempt `attempt` while it's still running, for its GITHUB_TOKEN (can()):
+ * its run's current attempt, and neither it nor the run completed, since a token dies with its job,
+ * as GitHub's does (main's jobLive). Who set the attempt going, and when. One indexed read.
  */
 function jobLive(
   sql: SqlStorage,
   run: number,
   job: number,
   attempt: number,
-): boolean {
-  return (
-    sql
-      .exec(
-        "SELECT 1 FROM ci_checks c JOIN ci_runs r ON r.run_id = c.run_id " +
-          "WHERE c.check_id = ? AND c.kind = 'job' AND c.run_id = ? AND c.attempt = ? " +
-          "AND r.attempt = ? AND c.status != 'completed' AND r.status != 'completed'",
-        job,
-        run,
-        attempt,
-        attempt,
-      )
-      .toArray().length > 0
-  );
+): LiveJob | undefined {
+  const row = sql
+    .exec<{ id: number; ownerId: number | null; startedAt: number }>(
+      "SELECT r.triggering_actor_id AS id, r.triggering_actor_owner_id AS ownerId, " +
+        "r.started_at AS startedAt FROM ci_checks c JOIN ci_runs r ON r.run_id = c.run_id " +
+        "WHERE c.check_id = ? AND c.kind = 'job' AND c.run_id = ? AND c.attempt = ? " +
+        "AND r.attempt = ? AND c.status != 'completed' AND r.status != 'completed'",
+      job,
+      run,
+      attempt,
+      attempt,
+    )
+    .toArray()[0];
+  return row === undefined
+    ? undefined
+    : {
+        triggeringActor: { accountId: row.id, ownerId: row.ownerId },
+        startedAt: row.startedAt,
+      };
 }
 
 /** What a runner's report sets on a job: its state, its steps, and when it started and ended. */
@@ -688,7 +699,14 @@ function requestCancel(sql: SqlStorage, runId: number, now: number): void {
   );
 }
 
-export type { WorkflowInsert, RunInsert, RunFilter, JobUpdate, JobState };
+export type {
+  LiveJob,
+  WorkflowInsert,
+  RunInsert,
+  RunFilter,
+  JobUpdate,
+  JobState,
+};
 /**
  * A job's log, stored: its size and when (not pruned, whatever an earlier upload's was), and the
  * job's version moved so readers see it.

@@ -13,8 +13,6 @@ import * as MadeOps from "../reach/made-ops.ts";
 import { grantOf, stopOf } from "../reach/reach-grant.ts";
 import * as ReachOps from "../reach/reach-ops.ts";
 import * as Reach from "../reach/reach.ts";
-import * as ReachAskersOps from "../reach/reach-askers-ops.ts";
-import * as ReachSql from "../reach/reach-sql.ts";
 import * as ReviewsSql from "../reviews/reviews-sql.ts";
 import * as RetentionOps from "../retention/retention-ops.ts";
 import * as TenantSql from "../tenant-sql.ts";
@@ -512,22 +510,10 @@ function applyEvent(
         e.chain === "unreadable" ? null : e.chain,
       );
       return e.chain !== "unreadable";
-    case "account/grant": {
-      // A grant that replaces one: the repositories here that hold the old one forget it.
-      const old = ReachSql.selectGrant(sql, e.accountId);
-      if (old !== undefined && e.version > old.version)
-        ReachAskersOps.changed(context);
-      // An unreadable grant keeps its version with limits that read as no grant, so the agent is
-      // refused until a readable one arrives; and it's logged as refused.
-      ReachSql.putGrant(
-        sql,
-        e.accountId,
-        e.version,
-        e.grant === null ? null : JSON.stringify(e.grant),
-        e.stopped,
-      );
+    case "account/grant":
+      ReachOps.putGrant(context, e.accountId, e, Date.now());
+      // An unreadable one is logged as refused.
       return e.grant !== "unreadable";
-    }
     case "repo/created":
       DirectorySql.putRepo(sql, {
         repoId: e.repoId,
