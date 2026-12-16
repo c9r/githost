@@ -881,6 +881,19 @@ impl Runner {
 
     fn launch(&self, s: &Session, prompt: String) -> Res<Launch> {
         let (settings, mcp) = self.files(s)?;
+        // Trusting the agents' root covers a folder only while it isn't a git repository: one that
+        // has become a clone takes its trust from itself, and `claude` refuses it ("Workspace not
+        // trusted"), as a resume did on run.githost.ai. So each launch trusts the folder itself.
+        if let Err(e) = std::fs::create_dir_all(&s.workdir)
+            .map_err(|e| e.to_string())
+            .and_then(|()| s.workdir.canonicalize().map_err(|e| e.to_string()))
+            .and_then(|dir| crate::trust::trust(&crate::trust::state_file(), &dir))
+        {
+            record(
+                &self.home,
+                json!({ "warning": format!("trusting {}: {e}", s.workdir.display()) }),
+            );
+        }
         Ok(Launch {
             workdir: s.workdir.clone(),
             prompt,
