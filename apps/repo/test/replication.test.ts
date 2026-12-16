@@ -134,6 +134,7 @@ async function withRepo<T>(
               }),
             teamIds: () => Promise.reject(new Error("unused")),
             expandTeams: () => Promise.reject(new Error("unused")),
+            owns: async () => false,
             deliver: async (to, body) => {
               sent.push({ kind: "tenant", to, body });
               return script.answer(body);

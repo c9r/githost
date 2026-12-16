@@ -760,7 +760,9 @@ function parseAgentCreateBody(body: unknown, now: number): Agents.CreateBody {
   if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
   const { name, displayName, budget, grant } = body;
   if (typeof name !== "string" || !validAgentName(name))
-    throw invalid("name: letters, digits, '.', '_' and '-', at most 39");
+    throw invalid(
+      "name: letters, digits and single hyphens, at most 39, starting and ending with a letter or digit",
+    );
   if (
     displayName !== null &&
     (typeof displayName !== "string" || displayName.length > Account.MAX_NAME)
@@ -1427,7 +1429,9 @@ function parseRestoreBody(body: unknown): Agents.RebuildBody {
   if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
   const { name, displayName, creator, grant, token } = body;
   if (typeof name !== "string" || !validAgentName(name))
-    throw invalid("name: letters, digits, '.', '_' and '-', at most 39");
+    throw invalid(
+      "name: letters, digits and single hyphens, at most 39, starting and ending with a letter or digit",
+    );
   if (
     displayName !== null &&
     (typeof displayName !== "string" || displayName.length > Account.MAX_NAME)

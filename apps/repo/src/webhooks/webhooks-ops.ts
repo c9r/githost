@@ -521,7 +521,7 @@ export {
   fanout,
   prepare,
   recordDelivery,
+  eventFacts,
   githubEvents,
   eventAt,
-  eventFacts,
 };

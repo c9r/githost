@@ -77,8 +77,9 @@ export async function listPushHooks(
             ? null
             : {
                 event: r.cause.event,
-                issue: { number: r.cause.subject.number },
-                by: named(r.cause.by?.login ?? null),
+                // What it was about: {type: "issue", id: "12"}, {type: "release", id: "v1.0"}.
+                subject: r.cause.subject,
+                by: { login: r.cause.by.login },
               },
         hook: r.hook,
         event: r.event,

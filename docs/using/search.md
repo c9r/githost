@@ -24,6 +24,10 @@ Use the search box on a repository's pages, and choose **Code**, **Commits**, **
   `assignee:`, `mentions:`, `review-requested:`, `involves:` and `in:comments`, with a login or
   `@me`.
 
+Code and commit searches take up to four more repositories you can read, each named with
+`repo:owner/name`, and `fork:only` keeps the forks among them. `org:` and `user:` aren't searched
+here yet: the page says when it leaves one out.
+
 The code index follows the default branch a few seconds after each push or merge. Other branches
 aren't searched: fetch them and `git grep`.
 
