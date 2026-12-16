@@ -61,6 +61,8 @@ type Row = {
 };
 type Knobs = {
   resumeCopy?: boolean;
+  /** With resumeCopy: no `note:` line, as Claude Code 2.1.348 makes a copy for flags given again. */
+  copyQuietly?: boolean;
   failStart?: boolean;
   skipMcp?: boolean;
   /** A resumed session writes nothing to its conversation: it has yet to begin a turn. */
@@ -552,7 +554,7 @@ async function session(id: string): Promise<void> {
         r.status = "idle";
       }
     });
-    const [last, ...lastArgs] = script.lastAct ?? [""];
+    const [last = "", ...lastArgs] = script.lastAct ?? [""];
     if (last !== "")
       process.on("SIGTERM", () => {
         const c = spawn(last, lastArgs, {
@@ -669,7 +671,8 @@ function resume(a: Parsed, target: string): number {
     // Launch flags carry over a resume by full id; flags given again replace them.
     r.flags = { ...r.flags, ...a.flags };
     // What it's told on coming back, if anything (a resume after a stop says why).
-    r.next = a.prompt;
+    if (a.prompt === undefined) delete r.next;
+    else r.next = a.prompt;
     r.runs += 1;
     r.state = "working";
     r.status = "busy";
