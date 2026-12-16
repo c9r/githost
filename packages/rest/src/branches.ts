@@ -5,11 +5,11 @@
 // it survives edits and a pattern protected again is the same ruleset.
 //
 // Every read: the directory's repoByName (1) and one Repo call (1). The Repo decides who reads
-// (contents:read) and, for one ruleset, whether its bypass_actors show (settings:write).
+// (contents:read) and, for one ruleset, whether its bypass_actors show (rules:admin).
 //
 // Writes (docs/api/repositories.md "Rulesets"): a ruleset is written as the rule of its one
 // pattern, the same rule the branch rule page and classic protection edit, so the Repo decides who
-// may (settings:write) and writes its audit entry. Creating one on a pattern that's protected
+// may (rules:admin) and writes its audit entry. Creating one on a pattern that's protected
 // already adds its rules to that pattern's: rulesets on one pattern are one ruleset here.
 
 import { repoByName, type DirectoryRepo } from "@githost/directory/read";

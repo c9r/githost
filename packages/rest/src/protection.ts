@@ -1,6 +1,6 @@
 // Branch protection (docs/api/repositories.md "Branch protection"): GitHub's classic rule on a
-// branch or pattern, held by the Repo object, which decides who may (`settings:write`, maintain or
-// administration). rest turns GitHub's body into Repo's rule (bypass logins into account ids, in
+// branch or pattern, held by the Repo object, which decides who may (`rules:admin`: admin, or a token
+// with administration:write, as on GitHub). rest turns GitHub's body into Repo's rule (bypass logins into account ids, in
 // the same directory batch as the repository) and shapes Repo's answer.
 //
 // GitHub's `restrictions` (who may push) has no equivalent here: a non-null one is refused. Ours:

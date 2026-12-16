@@ -2063,7 +2063,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "One ruleset whole; bypass_actors only for a caller who may change it (settings:write): directory repoByName (1), the Repo's GET /rules?actors=1 (contents:read) (1) (rest getRuleset). 404 for an id no pattern has.",
+      "One ruleset whole; bypass_actors only for a caller who may change it (rules:admin): directory repoByName (1), the Repo's GET /rules?actors=1 (contents:read) (1) (rest getRuleset). 404 for an id no pattern has.",
   },
   {
     aspect: "rest",
@@ -2072,7 +2072,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 4,
     summary:
-      "GitHub's repository ruleset, written as its one pattern's rule (the rule page's and classic protection's): directory repoByName (1), the Repo's GET /rules (1), the repository for ~DEFAULT_BRANCH (≤1), PUT /protection/:pattern (settings:write, audit-logged) (1) (rest createRuleset). A pattern protected already gains the ruleset's rules. 201 with the ruleset whole; 422 for more than one pattern, exclusions, enforcement other than active, or a rule type not kept here.",
+      "GitHub's repository ruleset, written as its one pattern's rule (the rule page's and classic protection's): directory repoByName (1), the Repo's GET /rules (1), the repository for ~DEFAULT_BRANCH (≤1), PUT /protection/:pattern (rules:admin, audit-logged) (1) (rest createRuleset). A pattern protected already gains the ruleset's rules. 201 with the ruleset whole; 422 for more than one pattern, exclusions, enforcement other than active, or a rule type not kept here.",
   },
   {
     aspect: "rest",
@@ -2090,7 +2090,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "A ruleset's pattern unprotected: directory repoByName (1), the Repo's GET /rules (1), DELETE /protection/:pattern (settings:write, audit-logged) (1) (rest deleteRuleset). 204; 404 for an id no pattern has.",
+      "A ruleset's pattern unprotected: directory repoByName (1), the Repo's GET /rules (1), DELETE /protection/:pattern (rules:admin, audit-logged) (1) (rest deleteRuleset). 204; 404 for an id no pattern has.",
   },
   {
     aspect: "rest",

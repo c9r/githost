@@ -34,7 +34,7 @@ const page = await repoPage(Astro, handle);
 if (page instanceof Response) return page;
 const repo = page.detail;
 const name = repo.name;
-if (!viewerCan(repo, "settings:write")) return Astro.rewrite("/404");
+if (!viewerCan(repo, "rules:admin")) return Astro.rewrite("/404");
 const here = rulePath(name, pattern);
 const withQ = (q: Record<string, string>) => `${here}?${new URLSearchParams(q)}`;
 
