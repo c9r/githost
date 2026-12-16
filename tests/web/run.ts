@@ -1123,10 +1123,7 @@ jobs:
       "/acceptance/atlas/settings/branches",
       ["Branch protection", "refs/heads/main"],
     ],
-    [
-      "/acceptance/atlas/settings/actions",
-      ["Secrets and variables", "Variables"],
-    ],
+    ["/acceptance/atlas/settings/actions", ["Secrets", "Variables"]],
     // ada is neither builder nor an owner of its home, so its repositories aren't listed to her (A-721).
     [
       "/agents/acceptance-agents/builder?tab=repositories",
