@@ -211,6 +211,8 @@ export const CEILINGS: Record<string, number> = {
   "join/claim.astro": 3,
   "join/refused.astro": 2,
   "orgs/[org]/settings/audit-log.astro": 8,
+  // The shell's 2, readOrg's 4 and the Tenant's list of types; a form, readOrg and one write.
+  "orgs/[org]/settings/issue-types.astro": 7,
   "orgs/[org]/settings/repositories.astro": 8,
   "settings/repositories.astro": 6,
   // Downloads, and deleted repositories to restore: the shell's 2, then what each file's header says.

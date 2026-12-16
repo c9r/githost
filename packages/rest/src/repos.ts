@@ -397,7 +397,7 @@ function editOf(b: Body): RepoEdit {
  * `PATCH /repos/:owner/:repo {name?, description?, homepage?, private?, visibility?,
  * default_branch?, and GitHub's settings: has_issues?, allow_auto_merge?, delete_branch_on_merge?, …}`: the Repo edits it on the caller's seal, holding members:admin, an existing
  * default branch, a fork's visibility and the acceptance org's privacy; the repository answered as
- * GitHub's. Calls: directory repoByName (1), the Repo's PATCH / (2), its GET / (1).
+ * GitHub's. Calls: directory repoByName (1), the Repo's PATCH / (1), its GET / (1).
  */
 export async function editRepo(
   deps: Deps,
