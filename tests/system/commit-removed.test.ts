@@ -34,6 +34,11 @@ const tmp = mkdtempSync(
 );
 const run = promisify(execFile);
 
+/** Each place `servedById` looks: the removed commit's file and tree by their own ids. */
+// Not raw: its ref names a commit, and a file's id there isn't a way to read the file (a blob id as
+// the ref answers 500 today, reported apart).
+const BY_ID = ["file by id", "tree by id", "git fetch by id"];
+
 /** Each place `served` looks. */
 const EVERYWHERE = [
   "commit",
@@ -64,6 +69,9 @@ void describe("a commit removed for good", () => {
   let bob = "";
   let first = "";
   let secret = "";
+  /** The secret's file in `secret`, and `secret`'s tree, by their own ids. */
+  let blob = "";
+  let tree = "";
   let later = "";
   let clean = "";
   let pullNumber = 0;
@@ -182,6 +190,30 @@ void describe("a commit removed for good", () => {
       if (res.status < 400 || text.includes(SECRET)) found.push(name);
     }
     if (await fetches(credential, sha)) found.push("git fetch");
+    return found;
+  }
+
+  /**
+   * Where the commit's file (`blob`) and tree are served by their own ids: anyone who saw an id once
+   * (a push's output, an old clone, a review comment) can ask for it so.
+   */
+  async function servedById(
+    credential: string | null,
+    blob: string,
+    tree: string,
+  ): Promise<readonly string[]> {
+    const at: readonly (readonly [string, string])[] = [
+      ["file by id", `${API}/git/blobs/${blob}`],
+      ["tree by id", `${API}/git/trees/${tree}`],
+    ];
+    const found: string[] = [];
+    for (const [name, path] of at) {
+      const res = await call(credential, "GET", path);
+      const text = await res.text();
+      ok(res.status < 500, `${name}: ${String(res.status)} ${text}`);
+      if (res.status < 400 || text.includes(SECRET)) found.push(name);
+    }
+    if (await fetches(credential, blob)) found.push("git fetch by id");
     return found;
   }
 
@@ -307,6 +339,11 @@ void describe("a commit removed for good", () => {
   void it("shows a branch that holds it as in the way, and changes nothing", async () => {
     for (const who of [null, ada])
       deepStrictEqual(await served(who, secret, "password.txt"), EVERYWHERE);
+    // The control for the reads by id after the removal: each answers while the commit is held.
+    blob = (await git(old, "rev-parse", secret + ":password.txt")).trim();
+    tree = (await git(old, "rev-parse", secret + "^{tree}")).trim();
+    for (const who of [null, ada])
+      deepStrictEqual(await servedById(who, blob, tree), BY_ID);
     strictEqual(
       (await call(null, "POST", removals, { commit: secret })).status,
       401,
@@ -382,6 +419,13 @@ void describe("a commit removed for good", () => {
           [],
           `${String(who)} ${sha}`,
         );
+    // Its file and tree by their own ids, once the scan after the removal is in force (at gone).
+    for (const who of [null, bob, ada])
+      deepStrictEqual(
+        await servedById(who, blob, tree),
+        [],
+        `${String(who)} by id`,
+      );
     for (const sha of [secret, later]) {
       const compare = await call(
         ada,

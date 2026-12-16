@@ -172,6 +172,7 @@ export function recordShape(
   // feedback isn't, so asked_by's and feedback's pushed_by are null.
   const decision = (x: Record_.Decision) => {
     const value = first(x.front["decided"])?.trim() ?? "";
+    const assumer = first(x.front["assumed_by"])?.replace(/^@/, "") ?? null;
     const decided = value === "" ? null : value;
     const by = x.decision.decided;
     return {
@@ -198,7 +199,10 @@ export function recordShape(
               app: by.app,
             },
       known: decided === null || x.decision.known,
-      asked_by: asker(x.added),
+      // An answer to something an agent was assuming: nobody asked, whoever wrote the file answered,
+      // and the agent that assumed hears it first, as an asker would.
+      assumed_by: assumer,
+      asked_by: assumer === null ? asker(x.added) : null,
       feedback: decided === null ? asker(x.decision.feedback) : null,
     };
   };

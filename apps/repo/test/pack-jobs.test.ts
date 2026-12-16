@@ -369,50 +369,32 @@ describe("pack jobs", () => {
     expect(await late.json()).toEqual({ job_id: id3, state: "refused" });
   });
 
-  it("holds a repack for a rewrite's whole life, and marks it again when a job ends", async () => {
+  it("repacks beside a rewrite under way, leaving its pack and the older ones alone", async () => {
     const started: JobRequest[] = [];
     const keys = await repository(9106, 9, started);
-    /** A reclaim job of `kind`, past its deadline: its swap refuses it, as a lost report's would. */
-    const ended = (c: Repo.Context, jobId: string): void => {
-      PacksSql.insertJob(c.sql, {
-        jobId,
-        kind: "scan",
-        inputs: [],
-        outputKey: null,
-        startedAt: 1,
-        deadline: 0,
-      });
-      JobsOps.swap(c, { type: "packs/swap", jobId });
-    };
+    const [first, second, pick] = keys;
+    if (first === undefined || second === undefined || pick === undefined)
+      throw new Error("packs");
     await inRepo(9106, async (c) => {
-      // A rewrite between its starts (a root moved, or its engine failed): no job runs, but its
-      // collect record stands, and a merge would make what it stored stale.
-      PacksSql.setCollect(c.sql, {
-        pick: keys[0] ?? "",
+      // A rewrite between its starts (a root moved, its engine failed, its deadline passed): no
+      // job runs, and its collect record stands until its swap or its drop.
+      const collect = {
+        pick,
         key: "r9106/1700000000999-out.pack",
         extras: [],
-        older: [],
-      });
+        older: [first, second],
+      };
+      PacksSql.setCollect(c.sql, collect);
+      PacksSql.markWork(c.sql, "repack", 1);
       await JobsOps.repack(c);
-      expect(started).toHaveLength(0);
-      expect(PacksSql.selectWork(c.sql, "repack")).toBeUndefined();
+      expect(started).toHaveLength(1);
+      const { merge } = repackOf(started[0]);
+      expect(merge.length).toBeGreaterThan(1);
+      expect(merge.every((k) => keys.slice(3).includes(k))).toBe(true);
 
-      // A reclaim job ends while the rewrite still stands: marked, and held again.
-      ended(c, "scan-1");
-      expect(PacksSql.selectWork(c.sql, "repack")).toBeDefined();
-      await JobsOps.repack(c);
-      expect(started).toHaveLength(0);
-
-      // The rewrite swapped or dropped, the next job's end marks it, and it starts.
-      PacksSql.setCollect(c.sql, undefined);
-      ended(c, "scan-2");
-      expect(PacksSql.selectWork(c.sql, "repack")).toBeDefined();
-      await JobsOps.repack(c);
+      // The record stands: what it stored is still good (ReclaimOps staleOf).
+      expect(PacksSql.selectCollect(c.sql)).toEqual(collect);
     });
-    expect(started).toHaveLength(1);
-    expect(repackOf(started[0]).merge.every((k) => keys.includes(k))).toBe(
-      true,
-    );
   });
 
   it("takes reports only under repo's pack-jobs claim, for jobs it started", async () => {

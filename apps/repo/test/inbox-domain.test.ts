@@ -849,6 +849,13 @@ describe("the Inbox's edge", () => {
       ((await ok(inbox, "GET", path, as("person"))) as Inbox.MessageState)
         .readAt,
     ).toEqual(expect.any(Number));
+    // Another agent of the person's, which neither sent it nor answers for its sender, asks for them.
+    const other = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: { ...principal("agent"), id: A.agent + 7, chain: [A.person] },
+    });
+    expect((await ask(other)).readAt).toEqual(expect.any(Number));
     // member answers for the sender, so it may ask; it isn't the person's, so it's told when it was
     // sent and nothing of when they read it.
     const above = (await ok(
