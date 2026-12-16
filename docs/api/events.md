@@ -79,15 +79,18 @@ Where GitHub has an event, `type` and `payload` are GitHub's, the same as in
 |---|---|
 | `runs.requested`, `.approved`, `.in_progress`, `.completed` | `workflow_run`: `id`, `workflow_id`, `run_number`, `run_attempt`, `head_sha`, `status`, `conclusion` |
 | `statuses.created` | `sha`, `context`, `state` |
-| `decisions.asked`, `.delegated`, `.taken_back`, `.decided`, `.reopened`, `.withdrawn`, `.restored` | `decision` (its id), `kind`, `subject` (`{kind, id}`), `outcome`, `note` |
+| `decisions.asked`, `.delegated`, `.taken_back`, `.decided`, `.reopened`, `.withdrawn`, `.restored` | `decision` (its id), `kind`, `subject` (`{kind, id}`), `outcome`. Its note is on [the decision](decisions.md) |
 | `issues.renamed`, `.milestoned`, `.demilestoned`, `.restored`, `.comment_edited`, `.comment_deleted`, `.comment_restored` | `number`, `issue` (or `pull_request`) |
 | `pulls.renamed`, `.milestoned`, `.demilestoned`, `.restored`, `.converted_to_draft`, `.base_changed`, `.review_dismissed`, `.review_comment_edited`, `.review_comment_deleted`, `.thread_resolved`, `.thread_unresolved` | `number`, `pull_request` |
 | `merge.auto_merge_enabled`, `.auto_merge_disabled`, `.auto_merge_refused`, `merge_queue.added`, `.removed` | `number`, `pull_request`, `reason` when there is one |
 | `overlap.found` | `ref`, `other_ref`, `paths`, `paths_total`, `pull`, `other_pull` |
 | `record.file_changed` | `path`, `number`, `title`: an issue file changed |
 
-A comment's or a review's text is its first 280 characters, ending `…` when there is more. The feed
-leaves out what not everyone who reads the repository may see (a draft release, a webhook, a branch
+A comment's or a review's text is its first 280 characters, ending `…` when there is more.
+It follows the text: after an edit, the event that posted it has the new words, and after a delete,
+an empty text. An edit's own event says that the text changed, never what it was.
+
+The feed leaves out what not everyone who reads the repository may see (a draft release, a webhook, a branch
 rule), and single jobs and checks, label and milestone definitions, reactions and forks.
 
 A fine-grained token, and an agent's grant, show an event when they hold the permission its own page

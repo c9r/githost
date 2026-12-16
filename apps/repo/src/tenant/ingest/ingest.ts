@@ -4,6 +4,7 @@
 // answers how far it has applied, or where to resend from when the batch doesn't follow on. The
 // sender's retention never prunes an event the Tenant hasn't acked.
 
+import type { Excerpt } from "../../events/excerpt.ts";
 import type * as Directory from "../directory/directory.ts";
 import type * as Reach from "../reach/reach.ts";
 import type * as Reviews from "../reviews/reviews.ts";
@@ -244,6 +245,20 @@ interface FeedSubject {
   readonly id: string;
 }
 
+/**
+ * A comment's or review's opening words as they stand, after an edit, a delete (then empty) or a
+ * restore: they replace those on the feed row that posted it, here and in its author's activity.
+ */
+interface FeedRewordedEvent extends StreamEventBase {
+  readonly type: "feed/reworded";
+  readonly repoId: number;
+  readonly subject: FeedSubject;
+  readonly authorId: number;
+  /** The authoring agent's home, where its activity is copied; null for a person. */
+  readonly authorHome: number | null;
+  readonly excerpt: Excerpt;
+}
+
 interface ReviewUpsertEvent extends StreamEventBase {
   readonly type: "review/upsert";
   readonly entry: Reviews.Entry;
@@ -276,6 +291,7 @@ type RepoEvent =
   | RepoRemovedEvent
   | RepoTagsReplacedEvent
   | FeedEvent
+  | FeedRewordedEvent
   | ReviewUpsertEvent
   | ReviewRemovedEvent;
 
@@ -324,6 +340,7 @@ export type {
   RepoRemovedEvent,
   RepoTagsReplacedEvent,
   FeedEvent,
+  FeedRewordedEvent,
   FeedSubject as Subject,
   ReviewUpsertEvent,
   ReviewRemovedEvent,
