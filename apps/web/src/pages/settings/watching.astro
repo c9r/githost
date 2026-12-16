@@ -122,13 +122,22 @@ const endable = (repo: string | null): boolean => repo !== null;
                           const href = repo !== null ? linkOf(repo, ref, g) : null;
                           return <>{k > 0 && ", "}{href !== null ? <a href={href} class="mono">{words(g)}</a> : <span class="mono">{repo !== null ? g : words(g)}</span>}</>;
                         })}</p>}
-                        <p class="set-row-d">
-                          {w.once !== null ? <>You're told once, or that it hasn't happened by <Time at={w.once.expiresAt} /> · {w.once.why}</> : <>{ref !== null ? <>On <span class="mono">{ref}</span></> : "On the default branch"} · {w.lastRangAt !== null ? <>Last notified <Time at={w.lastRangAt} /></> : "No notifications yet"}</>}
-                        </p>
+                        {w.once !== null ? <>
+                          <dl class="set-facts">
+                            <div><dt>Why</dt><dd>{w.once.why}</dd></div>
+                            <div><dt>Waits until</dt><dd><Time at={w.once.expiresAt} /></dd></div>
+                          </dl>
+                          <p class="set-row-d">You're told once: when it happens, or that it hasn't by then.</p>
+                        </> : (
+                          <dl class="set-facts">
+                            <div><dt>Branch</dt><dd>{ref !== null ? <span class="mono">{ref}</span> : "The default branch"}</dd></div>
+                            <div><dt>Last notified</dt><dd>{w.lastRangAt !== null ? <Time at={w.lastRangAt} /> : "Never"}</dd></div>
+                          </dl>
+                        )}
                       </div>
                     </div>
                     {!endable(repo) ? (
-                      <div class="set-row-side"><p class="set-row-d">Its repository was deleted</p></div>
+                      <div class="set-row-side"><p class="watch-gone">Its repository was deleted</p></div>
                     ) : (
                     <div class="set-row-side">
                       <form method="post" action={here}>
@@ -153,4 +162,6 @@ const endable = (repo: string | null): boolean => repo !== null;
 </SettingsLayout>
 <style>
   .watch-paths { overflow-wrap: anywhere; }
+  /* Why there's no Unwatch: a fact about this one, in ink. */
+  .watch-gone { margin: 0; font-size: var(--text-sm); }
 </style>

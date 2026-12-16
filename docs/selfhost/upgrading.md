@@ -1,12 +1,13 @@
 ---
 title: Upgrading
-description: "Upgrading an instance isn't ready yet. How githost's storage changes from one release to the next."
+description: "Upgrading an instance isn't supported yet. How githost's storage changes from one release to the next."
 order: 3
 ---
 
 # Upgrading
 
-**There's no way to upgrade an instance yet**, because [installing your own githost isn't ready yet](index.md).
+**There's no way to upgrade an instance yet.** Rerunning [`pnpm selfhost`](deploy.md) from a newer
+checkout deploys it, but nothing checks it against what the instance ran before.
 The steps will be here when there are.
 
 The rest of this page is for whoever changes githost's storage.

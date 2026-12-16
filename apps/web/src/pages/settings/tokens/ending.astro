@@ -85,7 +85,7 @@ const tokensFor = (login: string) => `${settingsPath("tokens")}?${new URLSearchP
                 {yours && a.refused !== null && <span class="ending-warn">It couldn't go on: {a.refused}. <a href={tokensFor(a.login)}>Its tokens</a></span>}
                 {a.until !== null && <span class="ending-warn">Being kept going until {endDay(a.until)}.</span>}
                 {!yours && a.until === null && <span class="ending-warn">An owner of {ownerOf(a.login)} can keep it going.</span>}
-                <span class="set-row-d">Made <Time at={a.madeAt} format="long" />{a.usedAt === null ? ", never used" : <>, used <Time at={a.usedAt} format="words" /></>}</span>
+                <span class="ending-made">Made <Time at={a.madeAt} format="long" />{a.usedAt === null ? " · never used" : <> · last used <Time at={a.usedAt} format="words" /></>}</span>
               </span>
             </label>
           </li>
@@ -164,6 +164,9 @@ const tokensFor = (login: string) => `${settingsPath("tokens")}?${new URLSearchP
   .ending-pick input { flex: none; }
   .ending-facts { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .ending-warn { font-size: var(--text-sm); color: var(--fg-default); }
+  /* When it was made and last used: facts about this agent, named in words and in ink (a dl can't sit
+     in the label that ticks it). */
+  .ending-made { font-size: var(--text-sm); }
   .ending-more { border-top: 1px solid var(--border-muted); }
   .ending-more > summary { display: flex; align-items: center; min-height: 2.75rem; padding: 0 var(--card-pad); font-size: var(--text-sm); font-weight: var(--fw-medium); cursor: pointer; }
   .ending-more > summary::before { content: "▸"; width: var(--space-4); color: var(--fg-muted); }

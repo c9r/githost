@@ -17,7 +17,7 @@ import Time from "../../../../../components/Time.astro";
 import Who from "../../../../../components/Who.astro";
 import Layout from "../../../../../layouts/Layout.astro";
 import type { CiJob } from "../../../../../lib/api";
-import { actionsPath, artifactPath, bytes, ciApiPath, ciState, ciWord, settledSteps, commitPath, duration, jobPath, ms, runPath, took as tookOf, DIDNT_START, repoParam } from "../../../../../lib/format";
+import { actionsPath, artifactPath, bytes, ciApiPath, ciState, ciWord, settledSteps, commitPath, jobPath, ms, runPath, took as tookOf, DIDNT_START, repoParam } from "../../../../../lib/format";
 import { viewerCan } from "../../../../../lib/can";
 import { flash, load } from "../../../../../lib/page";
 import Counter from "../../../../../components/Counter.astro";
@@ -27,6 +27,7 @@ import { controlRun, runPage, type RunControl } from "../../../../../lib/ci/read
 import { readRepo } from "../../../../../lib/repo/read";
 import { HttpError } from "@githost/lib/http-error";
 import { repoPage } from "../../../../../lib/repo/page";
+import { waitWord } from "../../../../../lib/ci";
 
 const name = repoParam(Astro.params);
 const id = Astro.params.id!;
@@ -117,6 +118,8 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
                 <form method="post" action={here}><input type="hidden" name="action" value="approve" /><Button type="submit" variant="primary" icon="check">Approve and run</Button></form>
               ) : live ? (
                 <form method="post" action={here}><input type="hidden" name="action" value="cancel" /><Button type="submit" variant="outline-danger" icon="stop" disabled={run.cancel_requested}>{run.cancel_requested ? "Canceling…" : "Cancel run"}</Button></form>
+              ) : run.rerun_closed !== null ? (
+                <p class="small muted">{run.rerun_closed}</p>
               ) : (
                 <>
                   {failed && <form method="post" action={here}><input type="hidden" name="action" value="rerun-failed" /><Button type="submit" icon="history">Re-run failed jobs</Button></form>}
@@ -151,13 +154,8 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
       {approved && <Flash variant="attention" title="Approved, and queued.">It starts as soon as a runner takes it.</Flash>}
       {run.rerun_waiting && !attempt && !approved && (
         run.rerun_waiting.state === "pending"
-          ? <Flash variant="attention" title="A re-run is queued.">It starts as soon as a runner takes it.</Flash>
+          ? <Flash variant="attention" title="A re-run is queued.">githost is reading its workflow.</Flash>
           : <Flash variant="danger" title={run.rerun_waiting.state === "refused" ? "The re-run was refused." : "The re-run couldn't be sent."}>{run.rerun_waiting.error ?? "githost gave no reason."}</Flash>
-      )}
-      {run.waiting_for_runner && (
-        <Flash variant="attention" title="No runner has picked this up yet.">
-          No runner has taken this run yet (tried {`${run.waiting_for_runner.tries} ${run.waiting_for_runner.tries === 1 ? "time" : "times"}`}{run.waiting_for_runner.last_error ? `; last answer: ${run.waiting_for_runner.last_error}` : ""}). githost keeps trying{run.waiting_for_runner.next_try_at ? `, next in ${duration(Math.max(0, Date.parse(run.waiting_for_runner.next_try_at) - Date.now())) || "a moment"}` : ""}; it runs as soon as one is up.
-        </Flash>
       )}
     </div>
     <section aria-labelledby="jobs-h" class="stack">
@@ -175,7 +173,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
                     <li class:list={["job-card", `jc-${lookOf(js, "run").v}`]}>
                       <span class="jc-state" title={ciWord(js)}><Icon name={lookOf(js, "run").icon} /><span class="sr-only">{ciWord(js)}:</span></span>
                       <a class="job-name" href={jobPath(name, j.id)}>{j.name}</a>
-                      <span class="small muted">{j.status === "queued" ? "queued" : j.conclusion === "skipped" ? "" : tookOf(j.started_at, j.completed_at, j.status === "completed", j.conclusion)}</span>
+                      <span class="small muted">{j.waits_for ? waitWord(j.waits_for) : j.status === "queued" ? "queued" : j.conclusion === "skipped" ? "" : tookOf(j.started_at, j.completed_at, j.status === "completed", j.conclusion)}</span>
                       {(() => {
                         // Where it failed: the first step that didn't succeed (the job's steps are on the response).
                         const at = js === "failure" || js === "timed_out" || js === "cancelled" ? settledSteps(j).find((x) => x.conclusion === "failure" || x.conclusion === "timed_out" || x.conclusion === "cancelled") : null;

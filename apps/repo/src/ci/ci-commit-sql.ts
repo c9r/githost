@@ -15,16 +15,8 @@ interface CommitBuilds {
   readonly by: Repo.Actor | null;
 }
 
-/**
- * A dispatch is undecided while it's pending, and while a runner that has it hasn't said what it
- * runs: a re-run not registered yet, or one whose workflow files couldn't be read here (`placed` 0).
- * Once they were read, its builds are in ci_runs already, as placeholders, or it has none. One whose
- * runner went silent has left ci_dispatch_watch: nothing more comes of it.
- */
-const UNDECIDED =
-  "(d.state = 'pending' OR (d.state = 'sent' AND (d.placed = 0 OR d.rerun_of IS NOT NULL) " +
-  "AND EXISTS (SELECT 1 FROM ci_dispatch_watch w WHERE w.dispatch_id = d.dispatch_id) " +
-  "AND NOT EXISTS (SELECT 1 FROM ci_registrations g WHERE g.dispatch_id = d.dispatch_id)))";
+/** A dispatch is undecided until it's planned: its runs, if it has any, are registered as it is. */
+const UNDECIDED = "(d.state = 'pending')";
 
 type LatestRow = {
   readonly runId: number;

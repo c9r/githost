@@ -61,6 +61,7 @@ import {
 } from "./transport.ts";
 import { leftOutNotice } from "@githost/rest/bodies";
 import { gitIdentity } from "@githost/lib/git-identity";
+import { noteCaller } from "../request-log.ts";
 
 /** The header a 2025 client sends its session id back in. */
 const SESSION_HEADER = "mcp-session-id";
@@ -547,6 +548,7 @@ async function postMcp(
   if (who.kind === "refused")
     return unauthorized(env, url, rpc.id, who.message);
   if (who.kind === "limited") return limited(rpc.id, who.retryAfter);
+  noteCaller(request, who.caller.principal, rpc.method);
   const base = {
     env,
     url,

@@ -35,21 +35,17 @@ pub struct Config {
     pub kill_grace: Duration,
     /// How often a running job reports (the gateway's watchdog wants ≤ 60 s).
     pub heartbeat: Duration,
-    /// How often a run or job waiting on its concurrency group asks again.
-    pub concurrency_poll: Duration,
 }
 
-/// What every job of one run shares.
+/// What a job runs with.
 pub struct RunEnv {
     pub cfg: Arc<Config>,
-    pub gw: Arc<dyn Gateway>,
+    pub gw: Arc<Gateway>,
     pub repo: String,
-    /// The dispatch's objects; jobs check out from its full tree (fetched by the first that asks).
+    /// Where checkout reads the commit from, once a step asks.
     pub store: Arc<crate::git::Objects>,
-    /// The job's GITHUB_TOKEN, where it came with the job (else the first report's answer has it).
+    /// The job's GITHUB_TOKEN.
     pub token: Option<String>,
-    /// The last report carries the job's outputs: what comes next is decided where reports go.
-    pub reports_outputs: bool,
     /// Whether `secrets` is everything the run may have, not only what the job's part of the file names.
     pub all_secrets: bool,
     pub sha: gix::ObjectId,
@@ -60,9 +56,8 @@ pub struct RunEnv {
     pub github: Value,
     pub inputs: Value,
     pub secrets: BTreeMap<String, String>,
-    /// The `vars` context (the repository's variables as of the dispatch; not masked).
+    /// The `vars` context (the repository's variables as its run began; not masked).
     pub vars: Value,
-    pub cancel: Arc<AtomicBool>,
 }
 
 /// One job to run: a workflow job, or one matrix combination of it.
@@ -73,45 +68,96 @@ pub struct Plan {
     pub job: usize,
     pub matrix: Map<String, Value>,
     pub strategy: Value,
-    /// Keys this job waits for.
-    pub needs: Vec<String>,
-    /// Why this job can't run at all (matrix error, invalid workflow): it fails with this.
-    pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Outcome {
-    /// success, failure, cancelled, skipped, timed_out (what the gateway gets).
-    pub conclusion: String,
-    /// What dependents see as needs.<id>.result (continue-on-error turns failure into success).
-    pub result: String,
-    pub outputs: Map<String, Value>,
-    /// Its `runs-on` asks for a machine githost doesn't have. That says nothing about the code, so it
-    /// cancels its matrix siblings only where the workflow writes `fail-fast: true`.
-    pub refused: bool,
+/// The job's reports, one at a time. While the runner is busy with work of its own (a large checkout, a
+/// cache to unpack) and sends none, the last is sent again: githost stops a job it doesn't hear from.
+/// Not past the job's own time, so that work which never ends doesn't keep its container.
+struct Reports {
+    gw: Arc<Gateway>,
+    cancel: Arc<AtomicBool>,
+    last: Arc<std::sync::Mutex<Last>>,
 }
 
-impl Outcome {
-    /// A job that ended without outputs, `result` the same as its conclusion.
-    pub fn of(conclusion: &str) -> Outcome {
-        Outcome { conclusion: conclusion.into(), result: conclusion.into(), outputs: Map::new(), refused: false }
+struct Last {
+    at: Instant,
+    /// What to say again; none before the first report, or once there's nothing more to say.
+    status: Option<JobStatus>,
+    /// How long the job may take, and once it's canceled, what's left of it.
+    until: Instant,
+    canceled: bool,
+    over: bool,
+}
+
+impl Reports {
+    fn start(gw: Arc<Gateway>, every: Duration, cancel: Arc<AtomicBool>) -> Reports {
+        let r = Reports { gw, cancel, last: Arc::new(std::sync::Mutex::new(Last { at: Instant::now(), status: None, until: Instant::now() + Duration::from_secs_f64(MAX_TIMEOUT_MINUTES * 60.0), canceled: false, over: false })) };
+        let (gw, cancel, last) = (r.gw.clone(), r.cancel.clone(), r.last.clone());
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(every / 4);
+                let mut l = last.lock().unwrap_or_else(|e| e.into_inner());
+                if l.over {
+                    return;
+                }
+                // A step that's running reports for itself, with what it has to say.
+                if !l.canceled && cancel.load(Ordering::Relaxed) {
+                    l.canceled = true;
+                    l.until = l.until.min(Instant::now() + CANCEL_GRACE);
+                }
+                if l.at.elapsed() < every * 2 || Instant::now() > l.until {
+                    continue;
+                }
+                if let Some(s) = &l.status {
+                    if gw.job_status(s).is_ok_and(|r| r.cancel) {
+                        cancel.store(true, Ordering::Relaxed);
+                    }
+                }
+                l.at = Instant::now();
+            }
+        });
+        r
+    }
+
+    fn until(&self, deadline: Instant) {
+        let mut l = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        l.until = l.until.min(deadline);
+    }
+
+    /// Since the last report.
+    fn quiet(&self) -> Duration {
+        self.last.lock().unwrap_or_else(|e| e.into_inner()).at.elapsed()
+    }
+
+    fn send(&self, s: &JobStatus) -> crate::gateway::Res<()> {
+        let mut l = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        l.over = s.status == "completed";
+        // What a report says once, it doesn't say again.
+        l.status = Some(JobStatus { annotations: Vec::new(), annotations_dropped: 0, outputs: None, ..s.clone() });
+        let r = self.gw.job_status(s);
+        l.at = Instant::now();
+        if r?.cancel {
+            self.cancel.store(true, Ordering::Relaxed);
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Reports {
+    fn drop(&mut self) {
+        self.last.lock().unwrap_or_else(|e| e.into_inner()).over = true;
     }
 }
 
 struct GwSink {
-    gw: Arc<dyn Gateway>,
-    repo: String,
+    gw: Arc<Gateway>,
     job_id: u64,
 }
 
 impl log::Sink for GwSink {
-    fn part(&mut self, seq: u32, bytes: &[u8]) -> bool {
-        match self.gw.log_part(&self.repo, self.job_id, seq, bytes) {
-            Ok(c) => c,
-            Err(e) => {
-                eprintln!("runner: job {}: {e}", self.job_id);
-                false
-            }
+    fn part(&mut self, seq: u32, bytes: &[u8]) {
+        if let Err(e) = self.gw.log_part(seq, bytes) {
+            eprintln!("runner: job {}: {e}", self.job_id);
         }
     }
 }
@@ -124,19 +170,17 @@ enum Proc {
 
 struct Runner<'a> {
     env: &'a RunEnv,
-    /// The job's GITHUB_TOKEN, from the gateway's first in_progress reply (masked).
-    token: Option<String>,
     plan: &'a Plan,
     job: &'a Job,
     job_id: u64,
     log: JobLog<GwSink>,
     steps: Vec<StepStatus>,
     started_at: String,
-    last_report: Instant,
+    reports: Reports,
     cancel: Arc<AtomicBool>,
     root: PathBuf,
     workspace: PathBuf,
-    /// The user this job's processes run as, where each job has its own (exec::Sandbox::job_users).
+    /// The user this job's processes run as, where that isn't the runner's own (exec::Sandbox::job_uid).
     uid: Option<u32>,
     /// Where setup actions keep tools (RUNNER_TOOL_CACHE).
     tools: PathBuf,
@@ -158,7 +202,7 @@ struct Runner<'a> {
     caches: Option<caches::Caches>,
     /// Images Docker actions have pulled or built here.
     images: std::collections::HashSet<String>,
-    /// The job's outputs, for its last report (reports_outputs).
+    /// The job's outputs, for its last report.
     outputs: Option<Map<String, Value>>,
     /// When what's left of a canceled job must be done: set as the cancel is first seen, which stops
     /// the step then running. Steps and post steps that ask to run anyway (always()) have until then.
@@ -233,18 +277,18 @@ pub fn now() -> String {
 
 /// Run one job to completion and report it. Never panics outward; failures become the job's
 /// conclusion and its log.
-pub fn run(env: &RunEnv, plan: &Plan, job_id: u64, needs: Value, cancel: Arc<AtomicBool>) -> Outcome {
+pub fn run(env: &RunEnv, plan: &Plan, job_id: u64, needs: Value, cancel: Arc<AtomicBool>) {
     let job = &env.workflow.jobs[plan.job];
     let mut masker = Masker::new();
     for v in env.secrets.values() {
         masker.add(v);
     }
-    // The dispatch's token never reaches a job, but if it ever showed in a log line, it's masked.
+    // The reports' credential isn't the job's, but if it ever showed in a log line, it's masked.
     masker.add(env.gw.secret());
     if let Some(t) = &env.token {
         masker.add(t);
     }
-    let sink = GwSink { gw: env.gw.clone(), repo: env.repo.clone(), job_id };
+    let sink = GwSink { gw: env.gw.clone(), job_id };
     // In a container of its own a job's paths are the same each time, as on GitHub's machines: what it
     // caches may hold them (a Python environment, a build's records).
     let own = matches!(env.cfg.sandbox.kind, exec::Kind::Own);
@@ -258,8 +302,7 @@ pub fn run(env: &RunEnv, plan: &Plan, job_id: u64, needs: Value, cancel: Arc<Ato
         log: JobLog::new(sink, masker),
         steps: Vec::new(),
         started_at: now(),
-        last_report: Instant::now(),
-        token: env.token.clone(),
+        reports: Reports::start(env.gw.clone(), env.cfg.heartbeat, cancel.clone()),
         cancel,
         workspace: root.join("workspace"),
         tools: if own { PathBuf::from(exec::TOOL_CACHE) } else { root.join("toolcache") },
@@ -288,9 +331,8 @@ pub fn run(env: &RunEnv, plan: &Plan, job_id: u64, needs: Value, cancel: Arc<Ato
         annotations_made: 0,
         annotations_dropped: 0,
     };
-    let out = r.run(needs);
+    r.run(needs);
     r.cleanup();
-    out
 }
 
 fn unique() -> String {
@@ -373,7 +415,7 @@ fn unescape_prop(s: &str) -> String {
 
 impl Runner<'_> {
     fn cancelled(&self) -> bool {
-        self.cancel.load(Ordering::Relaxed) || self.env.cancel.load(Ordering::Relaxed) || self.log.cancel_requested
+        self.cancel.load(Ordering::Relaxed)
     }
 
     /// How long what runs next has: until `deadline`, or once the job is canceled, until its grace ends.
@@ -395,17 +437,8 @@ impl Runner<'_> {
             annotations_dropped: std::mem::take(&mut self.annotations_dropped),
             outputs: self.outputs.take(),
         };
-        match self.env.gw.job_status(&self.env.repo, self.job_id, &s) {
-            Ok(r) => {
-                if r.cancel {
-                    self.cancel.store(true, Ordering::Relaxed);
-                }
-                // The job's GITHUB_TOKEN (the first one handed out): masked before anything can print it.
-                if let Some(t) = r.token.filter(|t| self.token.is_none() && !t.is_empty() && status != "completed") {
-                    self.log.masker.add(&t);
-                    self.token = Some(t);
-                }
-            }
+        match self.reports.send(&s) {
+            Ok(()) => {}
             Err(e) => {
                 eprintln!("runner: job {}: {e}", self.job_id);
                 // Not delivered: they go with the next report.
@@ -414,11 +447,10 @@ impl Runner<'_> {
                 self.annotations_dropped += annotations_dropped;
             }
         }
-        self.last_report = Instant::now();
     }
 
     fn heartbeat(&mut self) {
-        if self.last_report.elapsed() >= self.env.cfg.heartbeat {
+        if self.reports.quiet() >= self.env.cfg.heartbeat {
             self.report("in_progress", None);
         }
     }
@@ -448,7 +480,7 @@ impl Runner<'_> {
         s.set("job", Value::Object(job));
         s.set("runner", self.runner_ctx());
         let mut secrets: Map<String, Value> = self.env.secrets.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
-        if let Some(t) = &self.token {
+        if let Some(t) = &self.env.token {
             secrets.insert("GITHUB_TOKEN".into(), json!(t));
             if let Value::Object(g) = &mut github {
                 g.insert("token".into(), json!(t));
@@ -503,7 +535,7 @@ impl Runner<'_> {
         Ok(out)
     }
 
-    fn run(&mut self, needs: Value) -> Outcome {
+    fn run(&mut self, needs: Value) {
         let job = self.job;
         let wf = self.env.workflow.clone();
         // Initial step list.
@@ -528,9 +560,6 @@ impl Runner<'_> {
         if matches!(self.env.cfg.sandbox.kind, crate::exec::Kind::None(_)) {
             self.line("##[warning]This job is not isolated: the runner has no sandbox and was told to run jobs anyway (GITHOST_RUNNER_ALLOW_UNISOLATED=1).");
         }
-        if matches!(self.env.cfg.sandbox.kind, crate::exec::Kind::Container(_)) {
-            self.line(&format!("Isolation: this run's container is the boundary (no OS sandbox started in it); this job runs as user {}, apart from the runner and other jobs.", self.uid.unwrap_or_default()));
-        }
         if self.env.all_secrets {
             self.line("Secrets: this job was given every secret its run may have, because the workflow doesn't say by name which it uses (toJSON(secrets), or a name worked out as it runs).");
         }
@@ -539,27 +568,22 @@ impl Runner<'_> {
         }
         self.line("##[endgroup]");
 
-        let fail = |r: &mut Self, msg: &str| -> Outcome {
+        let fail = |r: &mut Self, msg: &str| {
             r.line(&format!("##[error]{msg}"));
+            let msg = r.log.masker.mask_str(msg);
+            r.annotations.push(Annotation::failure(&msg));
             for s in r.steps.iter_mut() {
                 s.status = "completed".into();
                 s.conclusion = Some("skipped".into());
             }
             r.finish("failure", Map::new())
         };
-        if let Some(e) = &self.plan.error {
-            return fail(self, e);
-        }
         if let Some(u) = &job.unsupported {
             return fail(self, u);
         }
-        match &runs_on {
-            Ok(v) => {
-                if let Some(m) = workflow::runs_on::refusal(v) {
-                    return Outcome { refused: true, ..fail(self, &format!("jobs.{}.runs-on: {m}", job.id)) };
-                }
-            }
-            Err(e) => return fail(self, &format!("jobs.{}.runs-on: {e}", job.id)),
+        // Whether githost has such a machine was the planner's to say, before the job came here.
+        if let Err(e) = &runs_on {
+            return fail(self, &format!("jobs.{}.runs-on: {e}", job.id));
         }
         if let Err(e) = self.setup_dirs() {
             return fail(self, &format!("could not create the job's workspace: {e}"));
@@ -594,6 +618,7 @@ impl Runner<'_> {
             None => Duration::from_secs(MAX_TIMEOUT_MINUTES as u64 * 60),
         };
         let deadline = Instant::now() + timeout;
+        self.reports.until(deadline);
         let mut timed_out = false;
         if let Err(e) = self.start_containers(&needs, deadline) {
             return fail(self, &e);
@@ -730,7 +755,7 @@ impl Runner<'_> {
         self.finish(conclusion, outputs)
     }
 
-    fn finish(&mut self, conclusion: &str, outputs: Map<String, Value>) -> Outcome {
+    fn finish(&mut self, conclusion: &str, outputs: Map<String, Value>) {
         for s in self.steps.iter_mut() {
             if s.status != "completed" {
                 s.status = "completed".into();
@@ -741,32 +766,14 @@ impl Runner<'_> {
         self.caches = None;
         self.stop_containers();
         self.line(&format!("Job finished: {conclusion}"));
-        let sink = GwSink { gw: self.env.gw.clone(), repo: self.env.repo.clone(), job_id: self.job_id };
+        let sink = GwSink { gw: self.env.gw.clone(), job_id: self.job_id };
         let log = std::mem::replace(&mut self.log, JobLog::new(sink, Masker::new()));
         let whole = log.finish();
-        if let Err(e) = self.env.gw.log_whole(&self.env.repo, self.job_id, &whole) {
+        if let Err(e) = self.env.gw.log_whole(&whole) {
             eprintln!("runner: job {}: {e}", self.job_id);
         }
-        if self.env.reports_outputs {
-            self.outputs = Some(outputs.clone());
-        }
+        self.outputs = Some(outputs);
         self.report("completed", Some(conclusion));
-        let continue_on_error = self
-            .job
-            .continue_on_error
-            .as_ref()
-            .and_then(|v| {
-                let s = self.scope(&Map::new(), &Value::Null, Status::default());
-                expr::eval_deep(v, &s).ok()
-            })
-            .is_some_and(|v| expr::truthy(&v));
-        let result = if conclusion == "timed_out" {
-            "failure"
-        } else {
-            conclusion
-        };
-        let result = if result == "failure" && continue_on_error { "success" } else { result };
-        Outcome { conclusion: conclusion.into(), result: result.into(), outputs, refused: false }
     }
 
     /// Make the job's directory, and from here on touch files only as the job's user (act_as):
@@ -776,14 +783,10 @@ impl Runner<'_> {
         std::fs::create_dir_all(&self.root)?;
         if let Some(uid) = self.uid {
             use std::os::unix::fs::PermissionsExt;
-            // Closed to other jobs; open to other users where there's no other job, so that what a job
-            // starts as another user (a database, say) can read what it's given.
-            let mode = if self.owns_container() { 0o755 } else { 0o700 };
-            std::fs::set_permissions(&self.root, std::fs::Permissions::from_mode(mode))?;
-            if self.owns_container() {
-                std::fs::remove_file(exec::RUNNER_HOME).ok();
-                std::os::unix::fs::symlink(self.root.join("home"), exec::RUNNER_HOME)?;
-            }
+            // Open to other users: what a job starts as one (a database, say) can read what it's given.
+            std::fs::set_permissions(&self.root, std::fs::Permissions::from_mode(0o755))?;
+            std::fs::remove_file(exec::RUNNER_HOME).ok();
+            std::os::unix::fs::symlink(self.root.join("home"), exec::RUNNER_HOME)?;
             exec::give(&self.root, uid, uid)?;
             exec::act_as(Some(uid))?;
         }
@@ -795,8 +798,8 @@ impl Runner<'_> {
         Ok(())
     }
 
-    /// The dispatch's objects with every file's contents, fetched by the first job that asks: the
-    /// runner's own files, so as itself, not as the job's user.
+    /// The commit with every file's contents, fetched by the first step that asks: the runner's own
+    /// files, so as itself, not as the job's user.
     fn objects(&self) -> Result<Arc<crate::git::Store>, String> {
         let act = |uid| exec::act_as(uid).map_err(|e| e.to_string());
         if self.uid.is_some() {
@@ -1289,7 +1292,7 @@ impl Runner<'_> {
             m.truncate(cut);
             m.push_str(SUMMARY_CUT);
         }
-        match self.env.gw.summary(&self.env.repo, self.job_id, m.as_bytes()) {
+        match self.env.gw.summary(m.as_bytes()) {
             Ok(()) => self.line(&format!("Job summary stored ({} bytes)", m.len())),
             Err(e) => self.line(&format!("##[warning]Could not store the job summary: {e}")),
         }
@@ -1378,15 +1381,14 @@ impl Runner<'_> {
 
     fn send_artifact(&mut self, name: &str, zip: &Path, size: u64, digest: &str, retention: Option<u32>, overwrite: bool) -> Result<ArtifactCreated, String> {
         let gw = self.env.gw.clone();
-        let repo = self.env.repo.clone();
         let req = ArtifactCreate { name: name.into(), size, digest: digest.into(), retention_days: retention, overwrite };
-        let created = gw.artifact_create(&repo, self.job_id, &req).map_err(|e| e.to_string())?;
-        let (job_id, id, up) = (self.job_id, created.artifact_id, created.upload_id.clone());
+        let created = gw.artifact_create(&req).map_err(|e| e.to_string())?;
+        let (id, up) = (created.artifact_id, created.upload_id.clone());
         let sent = self
-            .send_parts(zip, size, created.part_size, &|n, bytes| gw.artifact_part(&repo, job_id, id, &up, n, bytes).map_err(|e| e.to_string()))
-            .and_then(|parts| gw.artifact_complete(&repo, job_id, id, &up, &parts).map_err(|e| e.to_string()));
+            .send_parts(zip, size, created.part_size, &|n, bytes| gw.artifact_part(id, &up, n, bytes).map_err(|e| e.to_string()))
+            .and_then(|parts| gw.artifact_complete(id, &up, &parts).map_err(|e| e.to_string()));
         if let Err(e) = sent {
-            gw.artifact_abort(&repo, self.job_id, created.artifact_id, &created.upload_id).ok();
+            gw.artifact_abort(created.artifact_id, &created.upload_id).ok();
             return Err(format!("uploading artifact {name}: {e}"));
         }
         Ok(created)
@@ -1471,7 +1473,7 @@ impl Runner<'_> {
         let fail_on_miss = Self::with_bool(with, "fail-on-cache-miss", false);
         let lookup_only = Self::with_bool(with, "lookup-only", false);
         self.step_outputs.insert("cache-primary-key".into(), json!(key));
-        let hit = match self.env.gw.cache_lookup(&self.env.repo, self.job_id, &keys, &version) {
+        let hit = match self.env.gw.cache_lookup(&keys, &version) {
             Ok(h) => h,
             Err(e) => {
                 self.line(&format!("##[warning]Failed to restore: {e}"));
@@ -1498,7 +1500,7 @@ impl Runner<'_> {
                 let got = self
                     .env
                     .gw
-                    .cache_download(&self.env.repo, self.job_id, h.id, &zip)
+                    .cache_download(h.id, &zip)
                     .map_err(|e| e.to_string())
                     // Entries hold paths under the job's directory (the workspace, ~, RUNNER_TEMP): back there.
                     .and_then(|_| artifact::unzip(&zip, &self.root));
@@ -1549,15 +1551,13 @@ impl Runner<'_> {
         let r = (|| -> Result<u64, String> {
             let (size, _) = artifact::zip(&files, &zip, 6)?;
             let gw = self.env.gw.clone();
-            let repo = self.env.repo.clone();
-            let job_id = self.job_id;
-            let res = gw.cache_reserve(&repo, job_id, key, version, size).map_err(|e| e.to_string())?;
+            let res = gw.cache_reserve(key, version, size).map_err(|e| e.to_string())?;
             let (id, up) = (res.cache_id, res.upload_id.clone());
             let sent = self
-                .send_parts(&zip, size, res.part_size, &|n, bytes| gw.cache_part(&repo, job_id, id, &up, n, bytes).map_err(|e| e.to_string()))
-                .and_then(|parts| gw.cache_complete(&repo, job_id, id, &up, &parts).map_err(|e| e.to_string()));
+                .send_parts(&zip, size, res.part_size, &|n, bytes| gw.cache_part(id, &up, n, bytes).map_err(|e| e.to_string()))
+                .and_then(|parts| gw.cache_complete(id, &up, &parts).map_err(|e| e.to_string()));
             if let Err(e) = sent {
-                gw.cache_abort(&repo, job_id, id, &up).ok();
+                gw.cache_abort(id, &up).ok();
                 return Err(e);
             }
             self.line(&format!("Cache saved in {} ({} files, {size} B)", res.scope, files.len()));
@@ -1591,7 +1591,7 @@ impl Runner<'_> {
         if !dest.starts_with(&self.root) {
             return Err(format!("path {rel:?} is outside the job's directory"));
         }
-        let all = self.env.gw.artifacts(&self.env.repo, self.run_id()?).map_err(|e| e.to_string())?;
+        let all = self.env.gw.artifacts(self.run_id()?).map_err(|e| e.to_string())?;
         let chosen: Vec<ArtifactInfo> = match &name {
             Some(n) => match all.iter().find(|a| &a.name == n) {
                 Some(a) => vec![a.clone()],
@@ -1611,7 +1611,7 @@ impl Runner<'_> {
         for a in &chosen {
             let zip = self.root.join("tmp").join(format!("download-{}.zip", a.id));
             let t = Instant::now();
-            self.env.gw.artifact_download(&self.env.repo, a.id, &zip).map_err(|e| format!("downloading artifact {}: {e}", a.name))?;
+            self.env.gw.artifact_download(a.id, &zip).map_err(|e| format!("downloading artifact {}: {e}", a.name))?;
             if !a.digest.is_empty() {
                 let got = artifact::sha256_file(&zip)?;
                 if got != a.digest {
@@ -1639,7 +1639,7 @@ impl Runner<'_> {
         let this_ref = |r: &str| ["sha", "ref", "ref_name", "head_ref"].iter().any(|k| expr::to_string(&g[*k]) == r) || format!("refs/heads/{r}") == expr::to_string(&g["ref"]);
         s("repository").is_none_or(|r| r.eq_ignore_ascii_case(&self.env.repo))
             && s("ref").is_none_or(|r| this_ref(&r))
-            && s("token").is_none_or(|t| self.token.as_deref() == Some(t.as_str()))
+            && s("token").is_none_or(|t| self.env.token.as_deref() == Some(t.as_str()))
             && !["submodules", "lfs", "sparse-checkout", "filter", "ssh-key", "fetch-tags", "github-server-url"].iter().any(|k| on(k))
     }
 
@@ -1654,7 +1654,7 @@ impl Runner<'_> {
             std::fs::create_dir_all(tracking.parent().unwrap_or(git))?;
             std::fs::write(tracking, format!("{}\n", self.env.sha))?;
         }
-        if let Some(t) = self.token.clone().filter(|_| Self::with_bool(with, "persist-credentials", true)) {
+        if let Some(t) = self.env.token.clone().filter(|_| Self::with_bool(with, "persist-credentials", true)) {
             let basic = base64(format!("x-access-token:{t}").as_bytes());
             self.log.masker.add(&basic);
             c.push_str(&format!("[http \"{server}/\"]\n\textraheader = AUTHORIZATION: basic {basic}\n"));

@@ -4,6 +4,7 @@
 import Button from "../../../../../components/Button.astro";
 import Flash from "../../../../../components/Flash.astro";
 import PageHeader from "../../../../../components/PageHeader.astro";
+import Time from "../../../../../components/Time.astro";
 import Who from "../../../../../components/Who.astro";
 import KeysFrame from "../../../../../components/keys/KeysFrame.astro";
 import { viewerCan } from "../../../../../lib/can";
@@ -40,7 +41,7 @@ const which = /^[A-Z_][A-Z0-9_]{0,254}$/.exec(Astro.url.searchParams.get("key") 
                 <div class="set-row-main key-row">
                   <p class="key-name"><a href={`${here}/${String(k.number)}`}>{k.name}</a></p>
                   {k.about !== "" && <p class="key-about">{k.about}</p>}
-                  <p class="key-meta">{k.hosts.join(", ")}</p>
+                  <p class="key-meta">{k.hosts.join(", ")} · {k.lastUsedAt === null ? <span class="key-unused">Never used</span> : <>Used <Time at={k.lastUsedAt} /></>}</p>
                   {k.userCount === 0 ? <p class="key-meta">No agent may use it yet.</p> : (
                     <ul class="key-who" aria-label={`Agents that may use ${k.name}`}>
                       {k.users.map((u) => <li>{u.login === undefined ? "An agent that’s gone" : <Who name={u.login} kind="Bot" link={false} />}</li>)}
@@ -58,5 +59,6 @@ const which = /^[A-Z_][A-Z0-9_]{0,254}$/.exec(Astro.url.searchParams.get("key") 
   </div>
 </KeysFrame>
 <style>
+  .key-unused { color: var(--fg-default); font-weight: 600; }
   .key-row { gap: var(--space-1); }
 </style>

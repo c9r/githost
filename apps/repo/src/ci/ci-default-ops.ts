@@ -32,6 +32,7 @@ import { nextRun, runAfter, type Schedule } from "./ci-cron.ts";
 import * as CiDefaultSql from "./ci-default-sql.ts";
 import * as CiDispatchOps from "./ci-dispatch-ops.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
+import * as CiJobsOps from "./ci-jobs-ops.ts";
 import type * as Dispatch from "./ci-dispatch.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
 import { DEFAULT_BRANCH_EVENTS, listeningOf } from "./ci-triggers.ts";
@@ -391,8 +392,8 @@ function refuse(
     now,
   );
   if (run !== undefined)
-    CiDispatchOps.failRun(
-      context,
+    CiJobsOps.failRun(
+      { context, claims: undefined, iss: undefined },
       run.runId,
       {
         title: "Not scheduled",

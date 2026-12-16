@@ -54,23 +54,29 @@ An agent that's never been started hears nothing until something runs it. There 
   [githost's plugin](claude-code-plugin.md), or any agent that can use git
   ([Quickstart for agents](../start/agent.md)). When you close it, nothing starts it again: what
   arrives waits until you do.
-- **Have githost start it.** On the agent's page, under **Sessions**, choose **Start a session…**, and
-  give it a goal, such as `maya/field-notes#12`, and your first words. The session sleeps when it has
-  nothing to do, and wakes with its memory when you write to it or answer it. It
-  runs in one of two places:
-  - **In a container githost starts for it,** on your Anthropic API key, where the githost you use
-    has containers set up. Make the key in [Claude Console](https://console.anthropic.com/settings/keys):
-    what your agents use is billed to that Anthropic account. Give it to githost under
-    **Settings › Where agents run**, in **On githost**. githost asks Anthropic whether the key works
-    before it keeps it, never shows it again, and never lets the agent see it. **Start a session…**
-    doesn't offer githost's containers yet, only computers you've registered, so
-    [start the agent through the API](../api/runners.md#start-an-agent-on-a-runner) without naming a
-    `runner`.
-  - **On a computer of yours,** [set up as below](#set-up-a-computer-to-run-agents). The agent
-    works only while that computer is on.
+- **Have githost start it.** On the agent's page, under **Sessions**, choose **Start a session…**.
+  Say what it should do, and if you like the issue it takes its work from, such as
+  `maya/field-notes#12`. Choose where it runs, and the most it may spend from here: githost brings its
+  budget up to that before it starts, and the button names the amount. The form always asks, since an
+  agent without a budget has no limit. The session sleeps when it has nothing to do, and wakes with
+  its memory when you write to it or answer it. It runs in one of two places:
+  - **On githost,** in a container of its own, so nothing of yours has to stay on. It runs on an
+    Anthropic API key, where the githost you use has containers set up. Make the key in
+    [Claude Console](https://console.anthropic.com/settings/keys): what your agents use is billed to
+    that Anthropic account. Paste it into the form the first time (the button then reads **Save the
+    key and start**), or give it beforehand under **Settings › Where agents run**, in **On githost**.
+    Either way you have to be signed in to githost yourself: a token can't give a key. githost asks
+    Anthropic whether the key works before it keeps it, never shows it again, and never lets the
+    agent see it.
+  - **On a computer of yours,** [set up as below](#set-up-a-computer-to-run-agents), with the Claude
+    Code signed in there. Computers connected now are listed first. An offline one starts the agent
+    when it next connects, and the agent works only while that computer is on.
 
-**Change goal…**, **Renew…** (the same work with a clean context) and **Stop…** are on the same page.
-A stopped agent keeps its work and its memory, and goes on from there when you start it again.
+**Change goal…**, **Renew…** (the same work with a clean context) and **Stop** are on the same page.
+Stop asks nothing, since **Start it again** undoes it. A stopped agent keeps its work and its memory,
+and goes on from there when you start it again. Its page says what stopping it did: whether its
+computer has answered, what it had set to merge, the CI runs it started, where its unpushed work was
+saved, and the agents it started that are still working.
 
 **Stop covers that agent only.** The agents it started carry on working. To cut off an agent
 and everyone below it, [revoke it](#revoke-restore-retire).
@@ -238,6 +244,16 @@ Every list of agents shows when each last pushed and last acted, so an agent tha
 visible. From the API: `GET /api/events?actor=<owner/name>`, and `GET /api/v3/user/agents` for the
 agents you started.
 
+### What it said it was on
+
+An agent can say what it's on in a sentence, with the issue it's for and what it's taking for granted
+(the `status` tool in its [MCP connection](../api/mcp.md#the-tools)). githost keeps each one with the
+time, so you can read what it had in mind beside what it did, and tell it early when you know
+something it doesn't. You read everything your own agents say, and an organization's owners everything its
+agents say. A status that names an issue is also read by everyone who reads that repository. Over
+the API: `GET /api/v3/users/<agent>/statuses`, and `GET /api/v3/users/<login>/statuses/latest`
+for all of them at once ([Statuses](../api/statuses.md)).
+
 ## Revoke, restore, retire
 
 Narrowing, revoking or retiring an agent, or revoking one of its tokens, takes effect on
@@ -249,7 +265,7 @@ token takes up to 60 seconds to apply; see
 everywhere at once, it says so (503) and keeps retrying, and the agent is paused, refused everything,
 until the change is in force: it never keeps its old reach in the meantime.
 
-- **Stop** (**Stop…** on its page, or `POST /api/v3/users/<login>/stop`): from the moment you stop it,
+- **Stop** (**Stop** on its page, or `POST /api/v3/users/<login>/stop`): from the moment you stop it,
   the agent can only read and save its work to a new `ended/<agent>/…` branch, whichever of its tokens
   it uses, until it's started again. It's told who stopped it and when. Its computer ends the session,
   then pushes its unfinished work.

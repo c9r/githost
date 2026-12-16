@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// `pnpm selfhost:system`: provision and deploy the split system (config/workers.ts: eight Workers)
+// `pnpm selfhost`: provision and deploy the split system (config/workers.ts: eight Workers)
 // on the operator's Cloudflare account, as one instance under one hostname. The switch's deploy:
 // no compatibility with what an instance ran before (no version record, stops, contract check or
 // rollback floor). A new prefix is a new instance; what an older prefix holds is left for the
@@ -16,7 +16,8 @@
 //      the account's registry doesn't hold is built here with Docker and pushed)
 //   3. secrets: the key set (config/keys.ts) and the instance's own values, kept in the secrets
 //      folder before anything uploads them (githost-system.<env>.env); the sign-in providers from
-//      githost-auth.<env>.env; R2's S3 credentials, a bucket-scoped API token
+//      githost-auth.<env>.env, and Stripe's two secrets from the same file when it has them
+//      (billing stays off without); R2's S3 credentials, a bucket-scoped API token
 //   4. the instance file (scripts/selfhost/instance.ts `workers`): each Worker's name, resources
 //      resolved, vars and host (web: the host and www; api: api.<host>; mcp: mcp.<host>, which sends
 //      everything to <host>/mcp)
@@ -28,7 +29,9 @@
 // claims), one step per run, refusing a step whose wait isn't over. The key set keeps where it stands.
 //
 // --plan does every read and builds every Worker for the instance (`cf build --mode production`),
-// with placeholder ids for what doesn't exist yet, and creates, writes and uploads nothing.
+// with placeholder ids for what doesn't exist yet, and creates, writes and uploads nothing. An
+// image the registry doesn't hold yet gets a placeholder too, and the plan fails, after building,
+// if this machine couldn't build it (no Docker, no buildx, uncommitted inputs).
 // Secret values are never printed. Node built-ins and the repository's own modules only.
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -59,7 +62,7 @@ import {
 } from "../config/resources.ts";
 import { edgesIn, WORKERS, type Role } from "../config/workers.ts";
 import { buildWasm, lock } from "./build.ts";
-import { buildAndPush } from "./selfhost/build-image.ts";
+import { buildAndPush, buildProblem } from "./selfhost/build-image.ts";
 import {
   authProfile,
   isNotFound,
@@ -84,6 +87,7 @@ import {
   providerCredentials,
   readEnvFile,
   refreshReadme,
+  stripeCredentials,
   writeEnvFile,
   type SecretsEnv,
 } from "./selfhost/secrets.ts";
@@ -179,6 +183,10 @@ if (creds.on.length === 0)
   fail(
     `no sign-in provider: put one's client id and secret in ${authFile} (GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET, say; docs/selfhost/signin.md), then rerun.`,
   );
+// Stripe's secrets ride in the same file: auth declares them, and a half pair is refused here, before
+// anything is made, rather than deployed as billing that can never turn on.
+const stripe = stripeCredentials(authFile);
+if ("error" in stripe) fail(stripe.error);
 /** The providers' settings that aren't credentials, as auth's vars (githost.config.jsonc, `signin`). */
 const signinVars: Record<string, string> = {};
 if (cfg.signin?.github?.url !== undefined)
@@ -470,6 +478,8 @@ const reg = registry(`https://${REG}`, {
   auth: { basic: `${regCreds.username ?? "v1"}:${regCreds.password}` },
 });
 const images: Record<string, string> = {};
+/** What would stop the deploy this plan stands for, said once the plan has built everything. */
+const planStops: string[] = [];
 for (const w of WORKERS)
   for (const c of prod[w.role].containers) {
     const dockerfile = relative(root, resolve(roleDir(w.role), c.dockerfile));
@@ -481,6 +491,8 @@ for (const w of WORKERS)
       say(
         `  ${c.key} ${tag}: not in the registry: a deploy builds it here with Docker and pushes it`,
       );
+      const problem = buildProblem(dockerfile);
+      if (problem !== null) planStops.push(`${c.key}'s image: ${problem}`);
       continue;
     }
     if (m === null) {
@@ -560,6 +572,12 @@ for (const c of creds.on) {
 }
 say(
   `  sign-in: ${creds.on.map((c) => c.keys.id).join(", ")} (from ${envFileName("auth", env)})`,
+);
+// Given to every Worker that declares them (auth), as the providers' are; never kept in the
+// system file, since the operator's file is already their copy.
+Object.assign(own, stripe.values);
+say(
+  `  billing: ${Object.keys(stripe.values).length > 0 ? `Stripe's secrets (from ${envFileName("auth", env)})` : "off (no Stripe secrets)"}`,
 );
 
 // R2's S3 credentials for the packs bucket: a bucket-scoped API token, its id and the SHA-256 of
@@ -817,6 +835,10 @@ for (const role of order) {
   say(`  ${workerName(role)}: built`);
 }
 if (plan) {
+  if (planStops.length > 0)
+    fail(
+      `nothing was created or uploaded, but the deploy would stop:\n  ${planStops.join("\n  ")}`,
+    );
   step("Plan complete");
   say("  nothing was created or uploaded");
   process.exit(0);
