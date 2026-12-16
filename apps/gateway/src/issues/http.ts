@@ -411,8 +411,11 @@ export function authorUser(
     : u;
 }
 
+/** A time as ISO 8601; null when unknown. 0 is unknown too: an issue file whose commit the record hasn't found yet, never 1970. */
 export const iso = (ms: number | null | undefined): string | null =>
-  ms === null || ms === undefined ? null : new Date(ms).toISOString();
+  ms === null || ms === undefined || ms === 0
+    ? null
+    : new Date(ms).toISOString();
 
 /**
  * CollabCtx's assignable() and assignees() on the repository `stub`, for the caller `me` (null:

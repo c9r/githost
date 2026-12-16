@@ -55,6 +55,8 @@ const TOLD_REASONS: readonly Inbox.Reason[] = [
   "assign",
   "comment",
   "decision",
+  "answer",
+  "reply",
   "state_change",
   "goal_closed",
   "next",
@@ -347,6 +349,8 @@ function deliver(
     );
   for (const [accountId, reason] of recipients) {
     if (only !== null && reason !== only) continue;
+    // Told what it says another way (IssuesOps.CommentPost.heard).
+    if (accountId === event.payload.heard) continue;
     outbox.put(Notify.inboxDest(accountId), {
       type: "inbox/delivery",
       at: event.at,
