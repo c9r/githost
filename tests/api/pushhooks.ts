@@ -5,13 +5,7 @@
 // other folders may not; a broken
 // register.ts refuses the push that brings it; an admin's .githost/-only push gets past a broken
 // hook; `-o githost.hooks=skip` is an admin's; every run is on GET …/push-hooks.
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Helpers } from "./types.ts";
 
@@ -991,23 +985,8 @@ export async function pushHooks(t: Helpers) {
         notice.subject.url.endsWith(`/acceptance/${P}/commit/${head}`),
         `the notice links the push's commit: ${notice.subject.url}`,
       );
-      // The job's subrequests, from serve's log (a host this run started).
-      const log = join(tmp, "serve.log");
-      if (existsSync(log)) {
-        const costs = [
-          ...readFileSync(log, "utf8").matchAll(
-            /audit queue githost-pushed(?:-\d+)?(?:-preview)? (\S+) (\d+)/g,
-          ),
-        ].map((m) => Number(m[2]));
-        expect(
-          costs.length > 0,
-          "no githost-pushed invocations in serve's log",
-        );
-        expect(
-          costs.every((n) => n <= 4),
-          `a pushed job: ${Math.max(...costs)} subrequests, ceiling 4`,
-        );
-      }
+      // Retired: the pushed job's subrequest ceiling, read from the old gateway's queue audit lines in
+      // serve's log; the system logs none, and tests/system/subrequests.ts counts them.
     },
   );
 
@@ -1137,21 +1116,8 @@ export async function pushHooks(t: Helpers) {
         ],
         `one reaction each to the writer's push, none to the hook's own commit: ${JSON.stringify(runs)}`,
       );
-      // A job with comments on issue files: ≤ 4 + the pusher's authority 3 + a commit a branch
-      // (pushhooks/consumer.ts), from serve's log (a host this run started).
-      const log = join(tmp, "serve.log");
-      if (existsSync(log)) {
-        const costs = [
-          ...readFileSync(log, "utf8").matchAll(
-            /audit queue githost-pushed(?:-\d+)?(?:-preview)? (\S+) (\d+)/g,
-          ),
-        ].map((m) => Number(m[2]));
-        console.log(`  pushed jobs' subrequests, most: ${Math.max(...costs)}`);
-        expect(
-          costs.every((x) => x <= 13),
-          `a pushed job: ${Math.max(...costs)} subrequests, ceiling 13`,
-        );
-      }
+      // Retired: the job's subrequest ceiling (13), from the old gateway's queue audit lines;
+      // tests/system/subrequests.ts counts the system's.
     },
   );
 }
