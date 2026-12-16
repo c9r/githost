@@ -1108,13 +1108,6 @@ async function startByMod(
   return SessionSql.insertModStart(sql, entity.accountId, answer, Date.now());
 }
 
-/**
- * A mod's start, as whoever landed its register.ts, who must be able to start this agent by hand
- * (StopOps.standingsOf, 1; an agent with its grant's `agents: write`, ≤ 1): landing the file is what
- * makes its hooks theirs, whoever wrote it. A mod lifts no stop, and starts only an agent with a
- * budget and something left of it. The session hears the hook's words under a line saying what started it, and keeps
- * that (`cause`).
- */
 async function modStart(
   access: Account.ContextAccess,
   m: Inbound.ModStartMessage,

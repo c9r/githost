@@ -1221,18 +1221,44 @@ describe("MergePath", () => {
         enqueuer: { accountId: OWNER, ownerId: null },
         by: actOf(OWNER),
       };
-      const verdict = await MergePath.queuePrepareLand(w.access, ask);
+      // The enqueuer by name, as an ordinary merge names its merger.
+      const { ports } = w.access.context;
+      const access = {
+        ...w.access,
+        context: {
+          ...w.access.context,
+          ports: {
+            ...ports,
+            directory: {
+              ...ports.directory,
+              logins: (ids: readonly number[]) =>
+                Promise.resolve(new Map(ids.map((id) => [id, "queuer"]))),
+            },
+          },
+        },
+      };
+      const verdict = await MergePath.queuePrepareLand(access, ask);
       return {
         verdict: verdict.ok,
-        landed: MergePath.queueApplyLand(w.access, ask),
+        landed: MergePath.queueApplyLand(access, ask),
         tip: tipOf(w.access),
         pushed: pushedEvents(w.access),
+        logged: w.access.context.sql
+          .exec(
+            "SELECT l.agent_id, a.login, l.reason FROM ref_log l JOIN acts a ON a.id = l.act",
+          )
+          .toArray(),
       };
     });
     expect(out).toMatchObject({ verdict: true, landed: "ok", tip: C });
     expect(out.pushed).toMatchObject([
       { ref: "refs/heads/main", old: A, new: C, reason: "queue" },
     ]);
+    expect(out.logged).toContainEqual({
+      agent_id: OWNER,
+      login: "queuer",
+      reason: "queue",
+    });
   });
 
   it("a queue's landing registers the hooks its pull brought, as its enqueuer landed them, and building the group doesn't", async () => {
