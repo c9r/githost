@@ -583,7 +583,7 @@ const GIT: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/repo.ts:5247",
     check: 'Compare-and-swap on each ref\'s old value: "stale info".',
-    system: "apps/repo/src/refs/refs-sql.ts:271",
+    system: "apps/repo/src/refs/refs-sql.ts:281",
     anchor: "write: Refs.Write,",
     status: "same",
     how: "[G-git-49] ",
