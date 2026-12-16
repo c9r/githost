@@ -130,7 +130,8 @@ fn reaches_bench() {
         assert!(out.status.success(), "git {args:?}");
         (String::from_utf8(out.stdout).unwrap(), t.elapsed())
     };
-    let (newest, _) = git(&["rev-list", "--all", "-1"]);
+    // Not a merge, which may bring in no file: then the second walk ends at once.
+    let (newest, _) = git(&["rev-list", "--all", "--no-merges", "-1"]);
     let (objects, listed) = git(&["rev-list", "--all", "--objects", "--count"]);
     eprintln!("bench: {} roots; git lists {} objects in {listed:?}", roots.len(), objects.trim());
 
