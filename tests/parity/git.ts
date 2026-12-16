@@ -3422,7 +3422,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/auth/authorize.ts:143",
     check:
       "A token's tail must name a login an account could have, refused with no DO call.",
-    system: "apps/auth/src/credential/credential-ops.ts:72",
+    system: "apps/auth/src/credential/credential-ops.ts:76",
     anchor: "parsed.accountId !== context.entity.accountId ||",
     status: "same",
     how: "[G-rest-7] SYSTEM parses the accountId tail and checks it against the Account. Note: pre-phase-2 login-tailed tokens fail `verifiable` (TOKEN_VERSION), so old tokens -> 401 unless migrated (apps/auth/src/credential/credential.ts:41).",
@@ -3433,7 +3433,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/accounts/account.ts:1318",
     check: "Organization accounts hold no credential.",
-    system: "apps/auth/src/credential/credential-ops.ts:85",
+    system: "apps/auth/src/credential/credential-ops.ts:90",
     anchor: "entity.revokedAt !== null ||",
     status: "same",
     how: "[G-rest-8] ",
@@ -3457,7 +3457,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:1330",
     check:
       'Expired/revoked PAT refused, and a fine-grained token\'s expiry rechecked in can() -> 401 "token expired".',
-    system: "apps/auth/src/credential/credential-ops.ts:1304",
+    system: "apps/auth/src/credential/credential-ops.ts:1341",
     anchor: "Credential.isLive(token, now)",
     status: "same",
     how: "[G-rest-10] Same since api-parity-1 (6b6718728): each api request on a cached seal asks auth whether the token is still live (revoked, expired), so it is refused 401 on its next request.",
