@@ -23,7 +23,7 @@ statuses too.
 
 ### Workflow runs
 
-- `GET …/actions/runs?actor=&branch=&event=&status=&head_sha=` → `{"total_count", "workflow_runs": [run]}`, newest first. `status` takes a status (`queued`, `in_progress`, `completed`) or a conclusion (`success`, `failure`, `cancelled`, `skipped`, `timed_out`).
+- `GET …/actions/runs?actor=&branch=&event=&status=&head_sha=` → `{"total_count", "workflow_runs": [run]}`, newest first. `actor` takes a person's login or an agent's `owner/name`. `status` takes a status (`queued`, `in_progress`, `completed`) or a conclusion (`success`, `failure`, `cancelled`, `skipped`, `timed_out`).
 - `GET …/actions/workflows/:workflow_id/runs` the same, for one workflow (`:workflow_id` is the id or the file name, `ci.yml`).
 - `GET …/actions/runs/:run_id` → run: `id, name, head_branch, head_sha, path, run_number, run_attempt, event, status, conclusion, workflow_id, check_suite_id, actor, triggering_actor, created_at, updated_at, run_started_at, jobs_url, logs_url, cancel_url, rerun_url, previous_attempt_url, …`, plus ours: `cancel_requested`, `approved_by`, `approved_at`, and `no_secrets`: why the run has no secrets and a read-only token, as a sentence, or null when it has them ([Secrets](../using/ci.md#secrets)).
 - `POST …/actions/runs/:run_id/rerun` → 201. A new attempt of every job. Only completed runs (else 403). Re-runs are refused 30 days after the run was made (403), and while its workflow is disabled (422).

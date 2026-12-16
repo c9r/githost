@@ -31,6 +31,9 @@ pub const UNPUSHED: &str = "githost-unpushed.pack";
 /// In `.git`: the hash of the list of objects in [`UNPUSHED`], so an unchanged list isn't packed
 /// again; and, being saved, what marks a clone kept this way.
 pub const LISTED: &str = "githost-unpushed.list";
+/// In `.git`: the clone's own refs a wake took off, each with the commit it was at, because their
+/// history reached commits origin no longer has.
+pub const LOST: &str = "githost-lost-refs";
 /// In `.git`, during a wake: where origin's history is fetched.
 const WAKING: &str = "githost-waking";
 
@@ -248,14 +251,55 @@ pub fn waiting_in<'a>(root: &Path, known: impl Iterator<Item = &'a String>) -> V
         .collect()
 }
 
+/// Which of `ids` the repository at `git_dir` holds.
+fn held(git_dir: &Path, ids: &[&str], env: &[(String, String)]) -> Res<Vec<bool>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let out = text(git(
+        git_dir,
+        &["cat-file", "--batch-check=%(objectname)"],
+        env,
+        Some(format!("{}\n", ids.join("\n")).as_bytes()),
+    )?);
+    Ok(out.lines().map(|l| !l.ends_with(" missing")).collect())
+}
+
+/// Each ref of `prefixes` that isn't symbolic, with the object it names.
+fn refs_of(
+    git_dir: &Path,
+    prefixes: &[&str],
+    env: &[(String, String)],
+) -> Res<Vec<(String, String)>> {
+    let mut args = vec![
+        "for-each-ref",
+        "--format=%(refname) %(objectname) %(symref)",
+    ];
+    args.extend(prefixes);
+    Ok(text(git(git_dir, &args, env, None)?)
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.split(' ');
+            let (name, id, sym) = (f.next()?, f.next()?, f.next().unwrap_or(""));
+            sym.is_empty().then(|| (name.to_string(), id.to_string()))
+        })
+        .collect())
+}
+
 /// Put a waiting clone's objects back: origin's branches and tags, fetched with `env` (the
 /// session's credential), and any commit the clone saw there that they no longer reach, by its id,
 /// all within `limit`; then the pack of what origin lacked.
 /// Never shallow, even for a shallow clone (whose own `shallow` file still says where its history
 /// stops): githost streams a fetch with no depth and no haves from the packs it stores, and builds a
 /// pack for one with a depth (apps/repo's git-fetch.ts), which took 248 s on githost/program.
-/// Whole, or an error saying what's missing, and the clone left waiting.
-pub fn wake(git_dir: &Path, env: &[(String, String)], limit: Duration) -> Res<()> {
+///
+/// A commit origin no longer has at all (pushed over, then gone) doesn't hold the rest back: a
+/// remote-tracking ref at it moves to where origin's branch is now, or goes with the branch, as a
+/// fetch would; a branch of the clone's own whose history reaches it is taken off, its name and tip
+/// kept in [`LOST`], its own commits still in the repository. What's returned says so, for the
+/// agent: empty when nothing was lost. An error, and the clone left waiting, when origin can't be
+/// reached in time or the history still isn't whole.
+pub fn wake(git_dir: &Path, env: &[(String, String)], limit: Duration) -> Res<Vec<String>> {
     let at = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     let url = config(git_dir, "remote.origin.url");
     let waking = git_dir.join(WAKING);
@@ -273,20 +317,18 @@ pub fn wake(git_dir: &Path, env: &[(String, String)], limit: Duration) -> Res<()
             String::from_utf8_lossy(&init.stderr).trim()
         ));
     }
+    let in_waking = [(
+        "GIT_OBJECT_DIRECTORY".to_string(),
+        waking.join("objects").display().to_string(),
+    )];
     let r = (|| {
-        let seen = seen_at_origin(
-            git_dir,
-            &[(
-                "GIT_OBJECT_DIRECTORY".into(),
-                waking.join("objects").display().to_string(),
-            )],
-        )?;
+        let seen = seen_at_origin(git_dir, &in_waking)?;
         if seen.is_empty() {
-            return Ok(());
+            return Ok((Vec::new(), Vec::new()));
         }
         // Origin's branches and tags by name first: githost serves the tips it advertises from
-        // the packs it stores (its cover), and builds a pack in the engine for a want that's an older
-        // commit (apps/repo's git-fetch.ts, packs/cover-ops.ts).
+        // the packs it stores (its cover), and builds a pack in the engine for a want that's an
+        // older commit (apps/repo's git-fetch.ts, packs/cover-ops.ts).
         let began = Instant::now();
         git_within(
             &waking,
@@ -303,30 +345,44 @@ pub fn wake(git_dir: &Path, env: &[(String, String)], limit: Duration) -> Res<()
             limit,
         )
         .map_err(|e| format!("fetching origin failed (out of reach, or too slow): {e}"))?;
+        let branches = refs_of(&waking, &["refs/heads/"], &[])?;
         // Then what the clone had seen there that origin's branches no longer reach (pushed over,
-        // or a branch deleted), by id, in what's left of the time.
-        let gone: Vec<&str> = seen
+        // or a branch deleted), by id, in what's left of the time: together, or, when one of them
+        // is gone from origin altogether, each alone, skipping those.
+        let ids: Vec<&str> = seen.iter().map(String::as_str).collect();
+        let gone: Vec<&str> = ids
             .iter()
-            .map(String::as_str)
-            .filter(|id| git(&waking, &["cat-file", "-e", id], &[], None).is_err())
+            .zip(held(&waking, &ids, &[])?)
+            .filter_map(|(id, h)| (!h).then_some(*id))
             .collect();
-        if gone.is_empty() {
-            return Ok(());
+        let left = || limit.saturating_sub(began.elapsed());
+        let by_id = |ids: &[&str]| {
+            let mut args = vec!["fetch", "-q", "--no-tags", "--no-write-fetch-head", &url];
+            args.extend(ids);
+            git_within(&waking, &args, env, left())
+        };
+        let mut skipped = Vec::new();
+        if !gone.is_empty() && by_id(&gone).is_err() {
+            for id in &gone {
+                if let Err(e) = by_id(&[id]) {
+                    if left().is_zero() {
+                        return Err(format!(
+                            "fetching the commits it had seen at origin took too long: {e}"
+                        ));
+                    }
+                    skipped.push(id.to_string());
+                }
+            }
         }
-        let mut args = vec!["fetch", "-q", "--no-tags", "--no-write-fetch-head", &url];
-        args.extend(gone.iter().copied());
-        git_within(&waking, &args, env, limit.saturating_sub(began.elapsed())).map_err(|e| {
-            format!(
-                "fetching {} commit(s) it had seen at origin, which origin's branches no longer \
-                 reach, failed (pushed over and gone, or too slow): {e}",
-                gone.len()
-            )
-        })
+        Ok((skipped, branches))
     })();
-    if let Err(e) = r {
-        let _ = fs::remove_dir_all(&waking);
-        return Err(e);
-    }
+    let (skipped, branches) = match r {
+        Ok(x) => x,
+        Err(e) => {
+            let _ = fs::remove_dir_all(&waking);
+            return Err(e);
+        }
+    };
     // Origin's objects become the clone's, then what origin lacked joins them.
     let objects = git_dir.join("objects");
     let staged = git_dir.join("objects.waking");
@@ -334,6 +390,7 @@ pub fn wake(git_dir: &Path, env: &[(String, String)], limit: Duration) -> Res<()
     fs::rename(waking.join("objects"), &staged).map_err(|e| at(&staged, e))?;
     let _ = fs::remove_dir_all(&waking);
     let pack = git_dir.join(UNPUSHED);
+    let mut said = Vec::new();
     let whole = (|| {
         let bytes = fs::read(&pack).map_err(|e| at(&pack, e))?;
         // Indexed into the staged objects, so the clone has no `objects` (and is still waiting)
@@ -345,20 +402,113 @@ pub fn wake(git_dir: &Path, env: &[(String, String)], limit: Duration) -> Res<()
         if !bytes.is_empty() {
             git(git_dir, &["index-pack", "--stdin"], &env, Some(&bytes))?;
         }
-        git(
-            git_dir,
-            &["rev-list", "--objects", "--all", "--quiet"],
-            &env,
-            None,
-        )
-        .map_err(|e| format!("its history isn't whole: {e}"))?;
+        let all_whole = || {
+            git(
+                git_dir,
+                &["rev-list", "--objects", "--all", "--quiet"],
+                &env,
+                None,
+            )
+        };
+        if !skipped.is_empty() {
+            said.push(format!(
+                "origin no longer has {} commit(s) it had last shown it: {}",
+                skipped.len(),
+                skipped.join(", ")
+            ));
+            // Origin's own refs, as a fetch would leave them.
+            for (name, id) in refs_of(git_dir, &["refs/remotes/origin/"], &env)? {
+                if !skipped.contains(&id) {
+                    continue;
+                }
+                let branch = name.trim_start_matches("refs/remotes/origin/");
+                let now = branches
+                    .iter()
+                    .find(|(b, _)| b.trim_start_matches("refs/heads/") == branch);
+                match now {
+                    Some((_, to)) => {
+                        git(git_dir, &["update-ref", &name, to], &env, None)?;
+                        said.push(format!("origin/{branch} is now where origin's {branch} is"));
+                    }
+                    None => {
+                        git(git_dir, &["update-ref", "-d", &name], &env, None)?;
+                        said.push(format!("origin/{branch} is gone, as origin's {branch} is"));
+                    }
+                }
+            }
+        }
+        if all_whole().is_err() {
+            // The clone's own refs whose history reaches what's gone.
+            let mut lost = String::new();
+            for (name, id) in refs_of(git_dir, &[], &env)? {
+                if name.starts_with("refs/remotes/")
+                    || git(
+                        git_dir,
+                        &["rev-list", "--objects", "--quiet", &id],
+                        &env,
+                        None,
+                    )
+                    .is_ok()
+                {
+                    continue;
+                }
+                git(
+                    git_dir,
+                    &["update-ref", "-d", "--no-deref", &name],
+                    &env,
+                    None,
+                )?;
+                lost.push_str(&format!("{name} {id}\n"));
+                said.push(format!(
+                    "{name} reached history that's gone, so it's taken off. It was at {id}: that \
+                     commit and the ones before it that origin never had are still in the \
+                     repository, but their history breaks at a commit that's gone, so `git log`, \
+                     rebase and cherry-pick stop there. Rebuild them by hand from `git show` of \
+                     each, starting at {id}"
+                ));
+            }
+            if !lost.is_empty() {
+                let f = git_dir.join(LOST);
+                let before = fs::read_to_string(&f).unwrap_or_default();
+                fs::write(&f, before + &lost).map_err(|e| at(&f, e))?;
+            }
+        }
+        if !skipped.is_empty() {
+            // Reflog entries at what's gone, which git's checks count as broken; the rest stay.
+            git(
+                git_dir,
+                &[
+                    "reflog",
+                    "expire",
+                    "--stale-fix",
+                    "--expire=never",
+                    "--expire-unreachable=never",
+                    "--all",
+                ],
+                &env,
+                None,
+            )?;
+        }
+        all_whole().map_err(|e| format!("its history isn't whole: {e}"))?;
         Ok::<(), String>(())
     })();
     if let Err(e) = whole {
         let _ = fs::remove_dir_all(&staged);
         return Err(e);
     }
-    fs::rename(&staged, &objects).map_err(|e| at(&objects, e))
+    fs::rename(&staged, &objects).map_err(|e| at(&objects, e))?;
+    Ok(said)
+}
+
+/// For the agent: what a wake of the clone at `git_dir` couldn't bring back.
+pub fn lost(git_dir: &Path, said: &[String]) -> String {
+    let repo = git_dir.parent().unwrap_or(git_dir).display().to_string();
+    format!(
+        "\n\nYour clone {repo} is back, without what its origin no longer has: {}. What was taken \
+         off is listed in {}.",
+        said.join("; "),
+        git_dir.join(LOST).display()
+    )
 }
 
 /// For the agent: a clone still waiting for its objects after a wake tried, why, and where what
