@@ -325,9 +325,12 @@ own count, which it doesn't price or check.
 {"turns": [{"turn": "4f1c…", "state": "idle", "at": "2026-12-14T10:01:00Z",
             "usage": [{"model": "claude-opus-5-5", "requests": 2, "input_tokens": 1000,
                        "output_tokens": 50, "cache_creation_input_tokens": 300,
+                       "ephemeral_1h_input_tokens": 300,
                        "cache_read_input_tokens": 5000}]}]}
 ```
 
+- `ephemeral_1h_input_tokens` is the part of `cache_creation_input_tokens` written to the one-hour
+  cache, which costs 2× input where the five-minute one costs 1.25×. Left out, it's none.
 - Up to 20 turns a call, naming at most 8 models between them (subagents may use another model). A
   plugin that couldn't send keeps what was used for later calls, however long githost was away. A turn githost has seen for that session counts once, by its
   `turn` id: the newest 64 are kept, so a retry, or a resumed session's plugin sending again, adds
@@ -335,7 +338,7 @@ own count, which it doesn't price or check.
 - The session's `activity` is the `state` of its latest turn by `at`, with `activity_since`.
 - The sessions list shows each session's `reported_usage` (`turns`, `activity`, `activity_since`,
   `reported_at` and `models`, each with `requests` and the four token counts in the Messages API's
-  names), or null before its first report; its top `reported_usage` is the agent's sums by model
+  names, and the one-hour part), or null before its first report; its top `reported_usage` is the agent's sums by model
   across every session, kept when old sessions go. The owner's list of agents, and an agent's list
   of the agents it made, show each one's sums and activity as `reported_usage`.
 

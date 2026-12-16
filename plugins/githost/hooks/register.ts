@@ -519,6 +519,8 @@ export interface Usage {
   output_tokens: number;
   cache_read_input_tokens: number;
   cache_creation_input_tokens: number;
+  /** The part of `cache_creation_input_tokens` written to the one-hour cache, which costs more. */
+  ephemeral_1h_input_tokens: number;
 }
 
 /** A turn as githost's `report_usage` takes it. */
@@ -565,7 +567,7 @@ export function parseBudget(x: unknown): Budget | null | undefined {
 /**
  * Tokens as one number that moves with their cost, so a request's price can be guessed before
  * githost has priced it: an output token costs five input tokens on every model Anthropic lists, a
- * cache write 1.25, and a cache read at most a tenth. Dollars per unit come from githost's answers
+ * cache write 1.25, or 2 for an hour's, and a cache read at most a tenth. Dollars per unit come from githost's answers
  * (Purse), so the plugin keeps no price list.
  */
 export const unitsOf = (usage: readonly Usage[]): number =>
@@ -575,6 +577,7 @@ export const unitsOf = (usage: readonly Usage[]): number =>
       u.input_tokens +
       u.output_tokens * 5 +
       u.cache_creation_input_tokens * 1.25 +
+      u.ephemeral_1h_input_tokens * 0.75 +
       u.cache_read_input_tokens * 0.1,
     0,
   );
@@ -595,6 +598,8 @@ function addTo(sums: Map<string, Usage>, u: Usage): void {
       (was?.cache_read_input_tokens ?? 0) + u.cache_read_input_tokens,
     cache_creation_input_tokens:
       (was?.cache_creation_input_tokens ?? 0) + u.cache_creation_input_tokens,
+    ephemeral_1h_input_tokens:
+      (was?.ephemeral_1h_input_tokens ?? 0) + u.ephemeral_1h_input_tokens,
   });
 }
 
@@ -665,6 +670,8 @@ export class Meter {
       output_tokens: count(usage, "output_tokens"),
       cache_read_input_tokens: count(usage, "cache_read_input_tokens"),
       cache_creation_input_tokens: count(usage, "cache_creation_input_tokens"),
+      // Not said is taken as five minutes, the cheaper of the two.
+      ephemeral_1h_input_tokens: count(usage, "ephemeral_1h_input_tokens"),
     });
   }
 
