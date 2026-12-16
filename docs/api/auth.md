@@ -197,7 +197,7 @@ sign-ins under **Settings → Sign-in**. The API around them:
 
 ## Fine-grained tokens
 
-Narrow, expiring, revocable credentials (GitHub has no REST API for these; these paths are
+Narrow, expiring, revocable credentials (these paths are
 ours, under the GitHub-shaped `/api/v3`, with `{"message"}` errors). Listing and revoking them needs a
 session or a full-access token. **Making one for a person needs a session they signed in to**: any
 token, a session opened with a token and a connected app get `403`, pointing to **Settings ›

@@ -401,7 +401,9 @@ async function postReceive(
   const s = started.started;
   // The pack's upload, asked for only once it's read past MAX_DIRECT: "unknown" from a RepoDomain
   // before push-via-r2's stage (a deploy's minutes when objects still run the old code).
-  const stage = async (): Promise<{ readonly uploadId: string } | "unknown"> => {
+  const stage = async (): Promise<
+    { readonly uploadId: string } | "unknown"
+  > => {
     const res = await send("stage", { id: s.id });
     if (res.status === 404) {
       await res.body?.cancel();
@@ -415,7 +417,9 @@ async function postReceive(
   };
   const engineAnswer = await received(env, engine, s.engine, stage, rest);
   const verdict =
-    engineAnswer === STALLED ? null : await judgePush(hooks, s, engineAnswer);
+    engineAnswer === STALLED
+      ? null
+      : await judgePush(hooks, s, engineAnswer);
   const committed = await (
     await call("commit", {
       id: s.id,
@@ -468,7 +472,10 @@ export async function received(
   head: Started["engine"],
   stage: () => Promise<{ readonly uploadId: string } | "unknown">,
   pack: ReadableStream<Uint8Array>,
-): Promise<(ReceiveAnswer & { staged: boolean }) | typeof STALLED> {
+): Promise<
+  | (ReceiveAnswer & { staged: boolean })
+  | typeof STALLED
+> {
   // Held to progress, not to a total time (main's push-deadline.ts): each chunk re-arms the watch.
   // A client that stops sending ends the push, and no ref moves. What git declared isn't asked: at
   // githost.ai's edge a push comes with no length, so the pack itself says which way it goes.
