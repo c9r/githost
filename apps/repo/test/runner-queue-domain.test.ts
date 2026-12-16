@@ -43,6 +43,9 @@ interface Fakes {
   /** What the payer's Tenant says to a container's start: null, or why not. */
   minutesRefused: string | null;
   admits: number[];
+  /** Whether the payer's places are all taken; each ask, as it came. */
+  placesFull: boolean;
+  placeAsks: { holds: boolean; wants: boolean }[];
 }
 
 function fakes(): Fakes & { readonly ports: Ctx.Ports } {
@@ -58,6 +61,8 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
     charges: [],
     minutesRefused: null,
     admits: [],
+    placesFull: false,
+    placeAsks: [],
   };
   return {
     ...f,
@@ -75,6 +80,12 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
     },
     get booted() {
       return f.booted;
+    },
+    get placesFull() {
+      return f.placesFull;
+    },
+    set placesFull(v: boolean) {
+      f.placesFull = v;
     },
     get minutesRefused() {
       return f.minutesRefused;
@@ -102,6 +113,15 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
         f.reads.push("owners " + String(orgId));
         const owners = f.orgOwners.get(orgId) ?? [];
         return ids.filter((id) => owners.includes(id));
+      },
+      async askPlace(_tenantId, holder, ask) {
+        f.placeAsks.push(ask);
+        return {
+          granted: ask.wants && !f.placesFull ? [holder] : [],
+          places: 2,
+          taken: f.placesFull ? 2 : 1,
+          until: Date.now() + 15 * 60_000,
+        };
       },
       async admitMinutes(tenantId) {
         f.admits.push(tenantId);
@@ -1186,6 +1206,32 @@ describe("a container runner", () => {
     await ok(CN, "POST", "/jobs", session("session"), firstJob("c-2"));
     await later(0);
     expect(f.boots).toHaveLength(1);
+  });
+
+  it("waits for a place among its owner's agents running at once, renews it, and gives it back", async () => {
+    const f = await fresh(CN);
+    f.placesFull = true;
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await later(0);
+    expect(f.boots).toEqual([]);
+    // Waiting for a place is never given up on, however long: an hour, asking each minute.
+    for (let i = 0; i < 60; i++) await later(60_000);
+    expect(f.boots).toEqual([]);
+    expect(JSON.stringify(f.sent)).not.toContain("couldn't run it");
+    f.placesFull = false;
+    await later(60_000);
+    expect(f.boots).toHaveLength(1);
+    expect(f.placeAsks.at(-1)).toEqual({ holds: false, wants: true });
+    // Its reports renew it only as it nears its end; its end gives it back.
+    const asks = f.placeAsks.length;
+    await ok(CN, "POST", "/report", seal, {
+      sessions: [],
+      folders: [],
+      budgets: true,
+    });
+    expect(f.placeAsks).toHaveLength(asks);
+    await ok(CN, "POST", "/ended", seal, {});
+    expect(f.placeAsks.at(-1)).toEqual({ holds: false, wants: false });
   });
 
   it("is made by auth only, and never registered", async () => {
