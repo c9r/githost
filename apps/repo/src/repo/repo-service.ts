@@ -291,6 +291,14 @@ async function nameTaken(
     status: 422,
     type: "validation",
     message: "name already exists on this account",
+    errors: [
+      {
+        resource: "Repository",
+        field: "name",
+        code: "already_exists",
+        message: "name already exists on this account",
+      },
+    ],
   });
 }
 
