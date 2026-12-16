@@ -98,6 +98,14 @@ function sessionAccount(s: Sent): Answer | undefined {
         final: false,
       } satisfies Session.TranscriptPage,
     };
+  if (path === "/browser/code")
+    return {
+      status: 201,
+      body: {
+        code: "ghb_" + "c".repeat(43) + ".1.1099511628801",
+        expiresAt: Date.UTC(2026, 11, 16, 22, 1),
+      },
+    };
   if (path === "/session/usage")
     return {
       status: 200,

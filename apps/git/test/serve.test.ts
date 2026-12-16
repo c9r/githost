@@ -213,6 +213,24 @@ describe("routes and credentials", () => {
 });
 
 describe("who's asked for credentials", () => {
+  it("takes no cookie: a clone with only the page cookie (docs/api/runners.md) is a stranger's", async () => {
+    const { deps, asked } = world({
+      refs: () => ({ refused: "auth", message: "authentication required" }),
+    });
+    const res = await serveGit(
+      new Request(URL_REFS, {
+        headers: {
+          cookie:
+            "__Host-githost_session=ghw_" + "w".repeat(43) + ".1.1099511628801",
+        },
+      }),
+      deps,
+      "r",
+    );
+    expect(res.status).toBe(401);
+    expect(asked.claims).toEqual(["fetch:anonymous"]);
+  });
+
   it("a signed-out clone of a repository repo refuses for auth gets git's challenge", async () => {
     const { deps, asked } = world({
       refs: () => ({ refused: "auth", message: "authentication required" }),
