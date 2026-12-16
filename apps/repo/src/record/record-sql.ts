@@ -709,6 +709,24 @@ function deleteRenamesFrom(sql: SqlStorage, path: string): void {
     .toArray();
 }
 
+/** The issue files at `paths`, with what their schema reads their state from. One read. */
+function selectIssueTitles(
+  sql: SqlStorage,
+  paths: readonly string[],
+): {
+  readonly path: string;
+  readonly project: string;
+  readonly title: string;
+  readonly front: string;
+}[] {
+  return sql
+    .exec<{ path: string; project: string; title: string; front: string }>(
+      "SELECT path, project, title, front FROM record_files WHERE kind = 'issue' AND path IN (SELECT value FROM json_each(?))",
+      JSON.stringify(paths),
+    )
+    .toArray();
+}
+
 /** The issue files on the default branch holding `numbers`, by number: what "Closes #n" closes. */
 function selectNumberedIssues(
   sql: SqlStorage,
@@ -1357,6 +1375,7 @@ function pruneAssignedBy(sql: SqlStorage): void {
 
 export {
   selectIssueChanges,
+  selectIssueTitles,
   selectNumberedIssues,
   selectIssueProjects,
   selectNumbered,

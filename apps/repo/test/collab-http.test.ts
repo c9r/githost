@@ -25,6 +25,7 @@ import * as ProtectionSql from "../src/protection/protection-sql.ts";
 import * as Protection from "../src/protection/protection.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
+import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as MergeSql from "../src/merge/merge-sql.ts";
 import { MAX_REQUESTED } from "../src/pulls/pulls.ts";
 import { CI_FIXTURES } from "./fixtures/ci.ts";
@@ -1919,6 +1920,51 @@ describe("what agents said, over HTTP", () => {
     });
     expect(await put(home, null)).toBe(204);
     expect(await answered()).toEqual([]);
+  });
+
+  it("gives the titles of the issues named as they stand now, by number or path, and whether each is open", async () => {
+    const { stub } = await repo("private", fakes(new Map([[MEMBER, "read"]])));
+    const opened = await call(stub, OWNER, "POST", "/issues", {
+      title: "Warm the cache",
+    });
+    expect(opened.status).toBe(201);
+    const number: unknown = Reflect.get(Object(opened.body), "number");
+    const held = await runInDurableObject(
+      stub,
+      (_i: RepoDomain, state: DurableObjectState) => {
+        const { sql } = state.storage;
+        for (const path of ["issues/a.md", "issues/b.md"])
+          sql.exec(
+            "INSERT INTO record_files (path, project, kind, title, front, body, body_truncated, built_from) VALUES (?, '', 'issue', ?, '{}', '', 0, '')",
+            path,
+            "File " + path,
+          );
+        return IssuesSql.allocateNumber(sql, "file", "issues/b.md", 1);
+      },
+    );
+    const q = `/statuses/issues?number=${String(number)}&number=${String(held)}&number=999&path=issues/a.md&path=issues/none.md`;
+    expect(await call(stub, MEMBER, "GET", q)).toMatchObject({
+      status: 200,
+      body: {
+        issues: [
+          { issue: { number }, title: "Warm the cache", open: true },
+          { issue: { number: held }, title: "File issues/b.md", open: true },
+          { issue: { path: "issues/a.md" }, title: "File issues/a.md" },
+        ],
+      },
+    });
+    await call(stub, OWNER, "PATCH", `/issues/${String(number)}`, {
+      title: "Warm it at night",
+      state: "closed",
+    });
+    const one = `/statuses/issues?number=${String(number)}`;
+    expect((await call(stub, MEMBER, "GET", one)).body).toEqual({
+      issues: [{ issue: { number }, title: "Warm it at night", open: false }],
+    });
+    expect((await call(stub, OTHER, "GET", one)).status).toBe(404);
+    expect((await call(stub, MEMBER, "GET", "/statuses/issues")).status).toBe(
+      400,
+    );
   });
 
   it("is read only by those who read the repository, as they stand", async () => {
