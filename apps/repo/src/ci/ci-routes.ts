@@ -218,9 +218,9 @@ const CI_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/ci/dispatches/:id/workflows",
     accepts: runner,
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "The runner's read of a sent dispatch's workflow files at its commit (that dispatch's claims only): the engine's `workflows`, {files: [{path, content}], truncated}. The commit is the dispatch's own, never the caller's.",
+      "The runner's read of a sent dispatch's workflow files at its commit (that dispatch's claims only): the engine's `workflows`, {files: [{path, content}], truncated}, after a fork pull head's loan of its packs. The commit is the dispatch's own, never the caller's.",
   },
   {
     aspect: "ci",

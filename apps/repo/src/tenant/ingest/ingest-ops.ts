@@ -10,7 +10,7 @@ import * as FactsOps from "../facts/facts-ops.ts";
 import { ZERO_OID } from "../../refs/refs.ts";
 import * as FeedSql from "../feed/feed-sql.ts";
 import * as MadeOps from "../reach/made-ops.ts";
-import { grantOf, stopOf } from "../reach/reach-grant.ts";
+import { grantOf, isNoGrant, stopOf } from "../reach/reach-grant.ts";
 import * as ReachOps from "../reach/reach-ops.ts";
 import * as Reach from "../reach/reach.ts";
 import * as ReachAskersOps from "../reach/reach-askers-ops.ts";
@@ -491,6 +491,7 @@ function applyEvent(
       return true;
     case "account/deleted":
       DirectorySql.removeAccount(sql, e.accountId);
+      ReachSql.deleteAgentKeys(sql, e.accountId);
       MadeOps.gone(context, e.accountId);
       return true;
     case "account/plan":
@@ -502,6 +503,9 @@ function applyEvent(
       // Applied as a no-op until a listing shows it (plat-retire: never refused).
       return true;
     case "account/retired":
+      // It stays retired: no key reaches it again, so it holds nobody above it to the rule on replacing
+      // tokens. A revoked agent can be restored, and keeps its rows.
+      ReachSql.deleteAgentKeys(sql, e.accountId);
       // A repository's collaborators stop listing it as its maker's.
       MadeOps.gone(context, e.accountId);
       return true;
@@ -531,6 +535,10 @@ function applyEvent(
         e.version,
         e.grant === null ? null : JSON.stringify(e.grant),
         e.stopped,
+        // Revoked or retired: what it was given until now isn't its again if it's restored.
+        e.grant !== null && e.grant !== "unreadable" && isNoGrant(e.grant)
+          ? Date.now()
+          : null,
       );
       return e.grant !== "unreadable";
     }

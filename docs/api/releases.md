@@ -42,7 +42,8 @@ ours: `agent`, `user` or `admin`).
 - `DELETE …/releases/{id}` → 204. Deletes its assets; the tag stays.
 
 **Release**: `{url, html_url, assets_url, upload_url, tarball_url, zipball_url, id, node_id, tag_name, target_commitish, name, body, draft, prerelease, created_at, published_at, author, assets}`.
-`body_html` is missing: the notes come as Markdown, whatever `Accept` asks. `html_url` opens the release's page in
+The notes are Markdown; `Accept: application/vnd.github.html+json` (or `full+json`) on the reads adds
+them rendered, as `body_html`. `html_url` opens the release's page in
 the web UI (`/<owner>/<repo>/releases/tag/<tag>`); the list is at `/<owner>/<repo>/releases`, and
 tags at `/<owner>/<repo>/tags`.
 
@@ -86,9 +87,10 @@ at `/<owner>/<name>.git`.
   to the engine or R2.
 - `GET /api/v3/repos/{owner}/{repo}/forks` → the forks made from this repository that you can see, newest first.
 - `POST /api/v3/repos/{owner}/{fork}/merge-upstream` `{branch}` (write access to the branch) →
-  `{message, merge_type: "fast-forward" | "none", base_branch}`: fast-forwards the fork's branch
-  (or creates it) to the parent's. The objects come through the engine, never the client.
-  409 if the branch has diverged, 422 if the repository isn't a fork or the parent lacks the branch,
+  `{message, merge_type: "fast-forward" | "merge" | "none", base_branch}`: fast-forwards the fork's
+  branch (or creates it) to the parent's, or makes a merge commit of the two when the branch has
+  diverged. The objects come through the engine, never the client.
+  409 if the two conflict, 422 if the repository isn't a fork or the parent lacks the branch,
   404 if the parent is gone (a repository created later under its name is not the parent).
   11 subrequests: authorize() on the fork and on the parent, both states, one engine call.
 

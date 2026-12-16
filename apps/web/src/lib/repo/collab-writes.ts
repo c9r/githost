@@ -51,11 +51,16 @@ export async function mentionsOf(
 }> {
   const named = namedIn(full, texts);
   const logins = named.logins.slice(0, MAX_LOOKUP);
-  const ids =
-    logins.length === 0 ? [] : [...(await accountIds(s, logins)).values()];
+  const found =
+    logins.length === 0
+      ? new Map<string, number>()
+      : await accountIds(s, logins);
+  const asked = new Set([...found.keys()].map((l) => l.toLowerCase()));
+  const owner = full.slice(0, full.indexOf("/")).toLowerCase();
   return {
-    mentions: [...new Set(ids)],
-    mentionedTeams: named.teams,
+    mentions: [...new Set(found.values())],
+    // `@owner/name` found as the owner's agent names the agent, not a team.
+    mentionedTeams: named.teams.filter((t) => !asked.has(owner + "/" + t)),
   };
 }
 

@@ -82,6 +82,40 @@ async function removeRunner(
   );
 }
 
+/** `GET /runners/:id/allowed`: who may start agents on a computer. */
+async function listAllowed(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  id: string,
+): Promise<Runner.AllowedList> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/runners/" + segment(id) + "/allowed",
+    null,
+  );
+  return response.json<Runner.AllowedList>();
+}
+
+/** `PUT` or `DELETE /runners/:id/allowed/:accountId`: add to a computer's list, or take off it. */
+async function changeAllowed(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  id: string,
+  allowedId: number,
+  change: "added" | "removed",
+): Promise<Runner.AllowedList> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    change === "added" ? "PUT" : "DELETE",
+    "/runners/" + segment(id) + "/allowed/" + String(allowedId),
+    null,
+  );
+  return response.json<Runner.AllowedList>();
+}
+
 /** `POST /runner/verify`: a runner credential (`access.token`) to runner claims. */
 async function verifyRunner(
   access: Client.AccountAccess,
@@ -129,6 +163,8 @@ async function pickRunner(
 }
 
 export {
+  changeAllowed,
+  listAllowed,
   registerRunner,
   listRunners,
   getRunner,

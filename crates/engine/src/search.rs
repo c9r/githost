@@ -966,8 +966,8 @@ fn commits(cfg: &Cfg, r: CommitsReq) -> Res<Value> {
         if !crate::code::valid_repo(&x.repo) {
             return Err(format!("bad repository {}", x.repo).into());
         }
-        let _using = ensure_packs(cfg, &x.repo, &x.packs)?;
-        let g = crate::api::open(cfg, &x.repo)?;
+        let view = crate::View::of(cfg, &x.repo, &x.packs)?;
+        let g = crate::api::open(view.dir())?;
         let list = crate::api::commits(&g, &json!({"oids": x.oids}))?;
         out.insert(x.repo.clone(), list);
     }
