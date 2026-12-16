@@ -6,7 +6,8 @@
 # It uses no secret, and its token only reads. What it may run is decided by who may start it:
 # people who can push here.
 name: suites
-run-name: ${{ inputs.title || github.event.head_commit.message }}
+# Started by hand, the title it's given; on a push, the head commit's subject (an empty run-name keeps it).
+run-name: ${{ inputs.title }}
 
 on:
   push:
@@ -26,11 +27,14 @@ on:
 permissions:
   contents: read
 
-# On main, the newest push is what matters: it cancels the run of the one before, so a busy day
-# doesn't queue a run per landing. A run started by hand is never cancelled by another.
+# On main, one run at a time, and it finishes: a run takes longer than main stands still, so cancelling
+# it for the next push would leave none finished. The newest push waits, and replaces any older one
+# waiting. A run started by hand has a group of its own: by its run's id on GitHub; on githost, where
+# the id isn't known yet when the group is named, by its commit and title (away.ts and onhost.ts put
+# a time in every title).
 concurrency:
-  group: ${{ github.event_name == 'push' && format('suites-{0}', github.ref) || format('suites-{0}', github.run_id) }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'push' && format('suites-{0}', github.ref) || format('suites-{0}-{1}-{2}', github.run_id, inputs.sha, inputs.title) }}
+  cancel-in-progress: false
 
 jobs:
   suite:

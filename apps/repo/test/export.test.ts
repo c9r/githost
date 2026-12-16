@@ -651,6 +651,9 @@ describe("restore", () => {
       ),
     );
     expect(done.rows).toBeGreaterThan(0);
+    // A scan due at once: no reachable set came with it, so reads by id wait on the first one here.
+    const due = await sql(dst.repoId, (s) => PacksSql.selectWork(s, "reclaim"));
+    expect(due).toBeLessThanOrEqual(Date.now());
     // The bytes it stored, reserved at the payer before the rows went live.
     expect(reserved).toEqual([4]);
     expect(
