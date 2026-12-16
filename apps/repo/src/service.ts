@@ -19,6 +19,7 @@ import {
 import { routeCodeService } from "./code/code-service.ts";
 import { routeGitService } from "./git/git-service.ts";
 import { engineFromEnv, type EnginePort } from "./packs/engine-port.ts";
+import * as Dead from "./dead/dead-queue.ts";
 import * as PackJobs from "./packs/jobs-queue.ts";
 import * as HookDeliveries from "./webhooks/webhooks-queue.ts";
 import { routeReadsService } from "./reads/reads-service.ts";
@@ -174,7 +175,11 @@ async function handleRepoService(
 }
 
 /** The queues repo consumes, as the code names them; an instance's carry its prefix (queueNamed). */
-const CONSUMED = ["githost-pack-jobs", "githost-hook-deliveries"] as const;
+const CONSUMED = [
+  "githost-pack-jobs",
+  "githost-hook-deliveries",
+  "githost-dead",
+] as const;
 
 class RepoService extends WorkerEntrypoint<Env> {
   override async fetch(request: Request): Promise<Response> {
@@ -208,6 +213,8 @@ class RepoService extends WorkerEntrypoint<Env> {
         return await PackJobs.processBatch(this.env, batch);
       case "githost-hook-deliveries":
         return await HookDeliveries.processBatch(this.env, batch);
+      case "githost-dead":
+        return Dead.processBatch(batch);
       default:
         // Retried, so nothing is lost, and dead-lettered past the limit; returning would ack it.
         console.error("repo: no consumer for queue " + batch.queue);

@@ -374,7 +374,6 @@ describe("replication: recording", () => {
         act: actOf(OWNER),
         reason,
         session: null,
-        chain: [],
       });
       const queueRef = "refs/heads/gh-readonly-queue/main/pr-2-" + A;
       RefsOps.apply(
@@ -434,7 +433,6 @@ describe("replication: recording", () => {
         act: actOf(accountId),
         reason,
         session: null,
-        chain: [],
       });
       const move = (
         name: string,

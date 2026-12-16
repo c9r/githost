@@ -4096,6 +4096,31 @@ void describe("server rendering", () => {
       /label-attention[^>]*>no access<\/span> <a href="\/hopper"[^>]*>hopper<\/a> has none here/,
     );
     assert.doesNotMatch(page, /Limited to what/);
+    // An agent scout made acts with scout's role, and says so; another is shut out, to let back in.
+    assert.match(
+      page,
+      /Through <a href="[^"]*scout"[^>]*>acceptance\/scout<\/a>, which made it/,
+    );
+    assert.match(page, /aria-label="Shut out acceptance\/lookout"/);
+    assert.match(page, /aria-label="Let acceptance\/courier back in"/);
+    const shutting = await get(
+      "/acceptance/atlas/settings/access?confirm=remove&login=acceptance%2Flookout",
+    );
+    assert.match(shutting, /acceptance\/scout keeps its own/);
+    assert.match(
+      where(
+        await post({
+          action: "remove",
+          login: "acceptance/lookout",
+          maker: "acceptance/scout",
+        }),
+      ),
+      /done=acceptance\/lookout is shut out of this repository\./,
+    );
+    assert.match(
+      await get("/acceptance/atlas/settings/access?edit=acceptance%2Fcourier"),
+      /Let acceptance\/courier back in<\/h2>/,
+    );
     assert.doesNotMatch(page, /grace<\/a>/);
     assert.match(page, /2 waiting to accept/);
     assert.match(page, /hopper/);

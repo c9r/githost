@@ -23,6 +23,20 @@ describe("CiTriggers", () => {
     ).toBeNull();
   });
 
+  it("leaves to the runner what it can't judge: no readable on:, names that aren't text, a bad pattern", () => {
+    const main = push("refs/heads/main");
+    for (const file of [
+      "jobs: {}",
+      "on:\njobs: {}",
+      "on: 3",
+      "on:\n  push:\n    branches: [1.0]\n",
+      "on:\n  push:\n    branches: ['[z-a]']\n",
+      "on: [push",
+      "",
+    ])
+      expect(starts(file, main), file).toBe(true);
+  });
+
   it("applies a push's branches and tags as GitHub does: only one kind filters out the other", () => {
     const branches = "on:\n  push:\n    branches: [main, 'release/**']\n";
     expect(starts(branches, push("refs/heads/main"))).toBe(true);

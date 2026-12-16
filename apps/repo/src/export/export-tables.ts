@@ -21,6 +21,7 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   refs: {},
   ref_log: { agent_id: "account", agent_owner_id: "account" },
   kept_tips: {},
+  kept_removals: { account_id: "account", owner_id: "account" },
   commit_pushes: { agent_id: "account", owner_id: "account" },
 
   // Events: the repository's own log, read by GET /events. Nothing prunes it, so it's history, not an
@@ -390,6 +391,8 @@ const JSON_IDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   },
   pulls: {
     waiting_on: "{kind, accounts: array of account ids}",
+  },
+  pull_revisions: {
   },
   // ? teams holds team ids, which IdKind doesn't cover (teams are the owner org's, by slug on the target).
   reviews: {
