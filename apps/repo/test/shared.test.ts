@@ -70,4 +70,17 @@ describe("a shared question", () => {
     asked[2]?.answer("yes");
     expect(await third).toBe("yes");
   });
+
+  it("that never comes back holds nobody up for long, and its late answer goes to nobody", async () => {
+    const shared = new Shared<string>(50);
+    const { asked, ask } = asker();
+    const stuck = shared.get("a", ask);
+    const behind = shared.get("a", ask);
+    await expect(stuck).rejects.toMatchObject({ status: 503 });
+    await turn();
+    expect(asked.length).toBe(2);
+    asked[0]?.answer("too late");
+    asked[1]?.answer("now");
+    expect(await behind).toBe("now");
+  });
 });

@@ -153,7 +153,7 @@ async function agentKeyUses(
   };
 }
 
-/** Whether `reader` may manage the repository's secrets, as `secrets:write` asks; null: not ours to say. */
+/** Whether `reader`'s role lets them manage the repository's secrets; null: not ours to say. */
 function mayManage(
   context: Tenant.Context,
   reader: Principal,

@@ -1167,7 +1167,7 @@ describe("every key an agent has", () => {
     await ok(give(repoId, await save(repoId), agent));
     expect((await usesOf(agent, person(WRITER))).status).toBe(404);
     const narrow: Principal = {
-      ...person(OWNER, { kind: "token", id: "t1" }),
+      ...person(OWNER, { kind: "token", id: "t1", expiresAt: null }),
       token: {
         id: "t1",
         scopes: { secrets: "write" },
@@ -1224,6 +1224,41 @@ describe("what's written down", () => {
           .map((r) => r.home),
     );
 
+  it("never says someone other than the claim, and names a key by its whole id in an object from before the log", async () => {
+    const repoId = await makeRepo();
+    const agent = await makeAgent(repoId);
+    const key = await save(repoId);
+    await ok(give(repoId, key, agent));
+    const token = await testSeal({
+      iss: "repo",
+      key: TEST_KEYS.repoPrivate,
+      sub: { kind: "service", purpose: "keys", for: OWNER },
+    });
+    const path = "/keys/" + String(key.number);
+    const owner = { tenantId: OWNER, generation: 0 };
+    const remove = (by: number) =>
+      call(keysOf(repoId), token, "DELETE", path, {
+        ...owner,
+        actor: actorFor(by),
+      });
+    expect((await remove(WRITER)).status).toBe(400);
+    expect((await logOf(repoId)).length).toBe(2);
+    await runInDurableObject(
+      keysOf(repoId) as DurableObjectStub<KeysDomain>,
+      (_held: KeysDomain, state: DurableObjectState) => {
+        state.storage.sql.exec("UPDATE keys_home SET scope = ''");
+      },
+    );
+    await transfer(repoId, OWNER, WRITER, 1);
+    owner.tenantId = WRITER;
+    owner.generation = 1;
+    expect((await remove(OWNER)).status).toBe(204);
+    expect((await logOf(repoId)).at(-1)?.on).toEqual({
+      kind: "key",
+      id: key.id,
+    });
+  });
+
   it("every change to a key and to who may use it: by whom, through what, and the whole before and after", async () => {
     const repoId = await makeRepo();
     const [a, b] = [await makeAgent(repoId), await makeAgent(repoId)];
@@ -1254,7 +1289,11 @@ describe("what's written down", () => {
     );
     for (const agent of [a, b]) await ok(give(repoId, key, agent));
     // Taken away with a token, then the key itself goes, and with it the other's use.
-    const token = person(OWNER, { kind: "token", id: "tok-1" });
+    const token = person(OWNER, {
+      kind: "token",
+      id: "tok-1",
+      expiresAt: null,
+    });
     await ok(
       asPerson(
         repoId,

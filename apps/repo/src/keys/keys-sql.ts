@@ -80,7 +80,7 @@ function putOwner(sql: SqlStorage, owner: Keys.Owner, scope: string): void {
     .exec(
       "INSERT INTO keys_home (one, tenant_id, generation, next, scope) VALUES (1, ?, ?, 1, ?) " +
         "ON CONFLICT (one) DO UPDATE SET tenant_id = excluded.tenant_id, " +
-        "generation = excluded.generation RETURNING one",
+        "generation = excluded.generation, scope = excluded.scope RETURNING one",
       owner.tenantId,
       owner.generation,
       scope,

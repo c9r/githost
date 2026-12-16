@@ -117,13 +117,21 @@ function settle(context: Keys.Context, owner: Keys.Owner, now: number): void {
  * A person's or an agent's write, in one transaction with the entries that say what they changed: the
  * triggers write those, and refuse any change made outside one of these.
  */
-const write = <T>(
-  context: Keys.Context,
+function write<T>(
+  access: Keys.ContextAccess,
   body: Keys.Write,
   now: number,
   change: () => T,
-): T =>
-  context.storage.transactionSync(() => {
+): T {
+  const { context } = access;
+  // The claim says who as well, and that's who a row names: an entry never says someone else.
+  if (body.actor.by?.id !== actingFor(access))
+    throw new HttpError({
+      status: 400,
+      type: "contract",
+      message: "actor isn't who this claim acts for",
+    });
+  return context.storage.transactionSync(() => {
     settle(context, body, now);
     return AuditSql.act(
       context.storage,
@@ -131,6 +139,7 @@ const write = <T>(
       change,
     );
   });
+}
 
 /** PUT /owner, from Repo at each transfer. One that has no keys has nothing to end. */
 function moved(
@@ -246,7 +255,7 @@ async function save(
     return KeysSql.takeNumber(sql);
   });
   const box = await seal(context, number, body.where, body.value);
-  return write(context, body, now, () => {
+  return write(access, body, now, () => {
     judge();
     const key = KeysSql.insertKey(sql, {
       number,
@@ -308,7 +317,7 @@ async function change(
     body.value === null
       ? held.box
       : await seal(context, ref.number, place, body.value);
-  return write(context, body, now, () => {
+  return write(access, body, now, () => {
     const current = KeysSql.selectKey(sql, ref);
     if (current === undefined) throw notFound();
     if (current.version !== body.version) throw changedMeanwhile();
@@ -341,7 +350,7 @@ function remove(
   now: number,
 ): void {
   const { context } = access;
-  if (!write(context, body, now, () => KeysSql.deleteKey(context.sql, ref)))
+  if (!write(access, body, now, () => KeysSql.deleteKey(context.sql, ref)))
     throw notFound();
 }
 
@@ -432,7 +441,7 @@ async function give(
     agentId,
     context.ref.repoId,
   );
-  return write(context, body, now, () => {
+  return write(access, body, now, () => {
     const key = KeysSql.selectKey(sql, ref);
     if (key === undefined) throw notFound();
     const at = { number: ref.number, agentId, fromId: 0 };
@@ -466,7 +475,7 @@ function takeAway(
   now: number,
 ): void {
   const { context } = access;
-  const taken = write(context, body, now, () =>
+  const taken = write(access, body, now, () =>
     KeysSql.deleteUser(context.sql, { ...ref, agentId }),
   );
   if (!taken) throw notFound();

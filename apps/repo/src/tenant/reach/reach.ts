@@ -166,8 +166,9 @@ const KEY_REPOS = 8;
 interface AgentKeyRepo {
   readonly repoId: number;
   /**
-   * Whether the reader may take them away: null when the repository is another owner's, whose Tenant
-   * wasn't asked.
+   * Whether the reader's role there lets them take these away: a hint for a page, which the repository
+   * settles when they try (an agent's own grant may refuse it). Null when the repository is another
+   * owner's, whose Tenant wasn't asked.
    */
   readonly mayTakeAway: boolean | null;
   readonly keys: readonly Keys.Given[];
