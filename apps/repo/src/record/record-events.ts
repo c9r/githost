@@ -8,6 +8,11 @@
 // anyone can write. What history can't say (a subject it cut short, a state key that isn't `state`)
 // is the difference left between where it ends and the file as it is.
 //
+// A commit is one person's act: githost writes each issue, comment or edit made through it as a
+// commit of its own, and a commit's row (commit_pushes, keyed by oid) names the one push that brought
+// it. So several people's acts never share a commit's standing; where they can't be told apart (a
+// branch that moved in ways githost didn't see), it's the mover's, as no writer's (`oneOf`).
+//
 // Whose act it was decides what hooks hear it: the commit's row points at the act that pushed it, and
 // it's passed on as it is. A commit githost didn't see pushed (a fork's) is its pull request's
 // opener's, as foreign to them. It's a fact about then: what a hook may do about it is checked when it

@@ -184,7 +184,8 @@ export function register(on) {
 **Issue files are heard like any issue.** In a repository with a `.githost/` directory, as yours is
 once it has a `register.ts`, an issue opened by someone with a role there [is a file](../program/issues.md). Whatever changes it raises the same `issues` and `issue_comment` events: the page,
 the API, `gh`, MCP, a push or a merge. Each commit raises its own, so a push that opens an issue and
-comments on it is `issues.opened`, then `issue_comment.created`. `e.issue.number` is its number,
+comments on it is `issues.opened`, then `issue_comment.created`. An issue kept on a project's own branch is heard when that branch moves.
+`e.issue.number` is its number,
 and closing it in its front matter is `issues.closed`, however that line changed. A comment's file
 is its `e.comment`.
 

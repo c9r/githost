@@ -379,6 +379,52 @@ describe("issue files' events", () => {
     ]);
   });
 
+  it("are raised for an issue file on a project's own branch, as whoever brought it there", async () => {
+    const PROJECT = "refs/heads/project/web";
+    const diff = answer(
+      B,
+      [
+        issue({
+          branch: "project/web",
+          front: { state: "open", labels: ["bug"] },
+        }),
+      ],
+      {
+        cut: [],
+        entries: [
+          step(C1, {
+            created: true,
+            body: true,
+            changed: { labels: { old: null, new: ["bug"] } },
+          }),
+        ],
+      },
+    );
+    const pushed = await raised([], diff, (w) => {
+      w.pushed(ANN, [C1], PROJECT);
+    });
+    // Nobody githost saw pushed it: the project branch's mover, not main's, as no writer.
+    const unseen = await raised([], diff, (w) => {
+      w.access.context.storage.transactionSync(() =>
+        RefsOps.apply(
+          w.access,
+          [{ name: PROJECT, old: ZERO, new: C1 }],
+          write(ANN),
+          T0,
+          true,
+        ),
+      );
+    });
+    expect(pushed.events).toEqual([
+      ["issues.opened", ANN, "writer", null],
+      ["issues.labeled", ANN, "writer", "bug"],
+    ]);
+    expect(unseen.events.map((e) => [e[1], e[2]])).toEqual([
+      [ANN, "stranger"],
+      [ANN, "stranger"],
+    ]);
+  });
+
   it("follow a rebase to whoever pushed the original", async () => {
     const diff = answer(B, [issue()], {
       cut: [],
