@@ -8,6 +8,7 @@ const held: Limits = {
   refs: ["refs/heads/main"],
   paths: ["docs/"],
   expiresAt: 1_000,
+  makesRepos: false,
 };
 
 void describe("what a grant allows beyond another", () => {
@@ -32,6 +33,7 @@ void describe("what a grant allows beyond another", () => {
         refs: ["refs/heads/dev"],
         paths: ["src/"],
         expiresAt: 1_001,
+        makesRepos: true,
       }),
       [
         "issues: write",
@@ -40,6 +42,7 @@ void describe("what a grant allows beyond another", () => {
         "refs: refs/heads/dev",
         "paths: src/",
         "expiresAt: later",
+        "makesRepos: true",
       ],
     );
   });
@@ -61,6 +64,7 @@ void describe("what a grant allows beyond another", () => {
         refs: null,
         paths: null,
         expiresAt: null,
+        makesRepos: false,
       }),
       ["repos: all", "refs: every", "paths: every", "expiresAt: later"],
     );
@@ -76,6 +80,23 @@ void describe("what a grant allows beyond another", () => {
     );
   });
 
+  void it("lets a token give makesRepos only where it may make repositories itself, as GitHub's rule", () => {
+    const making = { ...held, makesRepos: true };
+    const token = { ...held, agentsOrg: null, expiresAt: null };
+    assert.deepEqual(excessOfToken(token, making), ["makesRepos: true"]);
+    assert.deepEqual(
+      excessOfToken(
+        {
+          ...token,
+          repos: "all",
+          scopes: { ...held.scopes, administration: "write" },
+        },
+        making,
+      ),
+      [],
+    );
+  });
+
   void it("is only permissions where nothing else is limited", () => {
     const open: Limits = {
       scopes: { contents: "read" },
@@ -83,6 +104,7 @@ void describe("what a grant allows beyond another", () => {
       refs: null,
       paths: null,
       expiresAt: null,
+      makesRepos: false,
     };
     assert.deepEqual(excessOf(open, held), ["contents: write", "issues: read"]);
   });
