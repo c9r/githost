@@ -53,39 +53,112 @@ interface CrossRef {
   readonly sentence: string;
 }
 
-/** The most characters of the sentence a cross-reference carries. */
-const MAX_SENTENCE = 300;
+/** The most characters of the words a cross-reference carries. */
+const MAX_SENTENCE = 400;
+
+/** A list item's start: `-`, `*`, `+`, `1.` or `1)`, after any indent. */
+const LIST_ITEM = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]/;
 
 /**
- * The sentence of `text` around the reference at `at` (to `end`): from the last sentence end or line
- * break before it to the next after it, on one line, cut around the reference to MAX_SENTENCE.
+ * Where the paragraph around `at` (to `end`) starts and ends in `text`: between blank lines, or in a
+ * list, the item that holds it (its wrapped lines too), since each item is its own thought.
  */
-function sentenceAt(text: string, at: number, end: number): string {
-  const before = text.slice(0, at);
+function paragraphAt(
+  text: string,
+  at: number,
+  end: number,
+): { readonly start: number; readonly stop: number } {
+  let start = 0;
+  let stop = text.length;
+  for (const blank of text.matchAll(/\r?\n[ \t]*\r?\n/g)) {
+    if (blank.index + blank[0].length <= at)
+      start = blank.index + blank[0].length;
+    else if (blank.index >= end) {
+      stop = blank.index;
+      break;
+    }
+  }
+  const lines = [start];
+  for (
+    let i = text.indexOf("\n", start);
+    i !== -1 && i < stop;
+    i = text.indexOf("\n", i + 1)
+  )
+    lines.push(i + 1);
+  const items = lines.filter((i) => LIST_ITEM.test(text.slice(i, stop)));
+  const mine = items.filter((i) => i <= at).at(-1);
+  const next = items.find((i) => i > at);
+  return { start: mine ?? start, stop: next === undefined ? stop : next - 1 };
+}
+
+/** Where the sentence holding `[from, to)` starts and ends, within `[lo, hi)`. */
+function sentenceBounds(
+  text: string,
+  from: number,
+  to: number,
+  lo: number,
+  hi: number,
+): { readonly start: number; readonly stop: number } {
+  const before = text.slice(lo, from);
   const start =
+    lo +
     Math.max(
       before.lastIndexOf("\n"),
       ...[". ", "! ", "? "].map((p) => {
         const i = before.lastIndexOf(p);
         return i === -1 ? -1 : i + 1;
       }),
-    ) + 1;
-  const after = text.slice(end);
+    ) +
+    1;
+  const after = text.slice(to, hi);
   const stops = ["\n", ". ", "! ", "? "]
     .map((p) => after.indexOf(p))
     .filter((i) => i !== -1);
-  const stop = stops.length === 0 ? text.length : end + Math.min(...stops) + 1;
-  const whole = text.slice(start, stop).replace(/\s+/g, " ").trim();
+  const stop = stops.length === 0 ? hi : to + Math.min(...stops) + 1;
+  return { start, stop };
+}
+
+const oneLine = (s: string): string => s.replace(/\s+/g, " ").trim();
+
+/**
+ * The words of `text` that name the reference at `at` (to `end`), on one line, so whoever reads the
+ * reference reads why: its paragraph (or list item) when that fits in MAX_SENTENCE, else the
+ * sentence before it with the one that names it, else that sentence alone, cut around the reference.
+ * People write "The same goes for #1." after the sentence that says what; the sentence alone drops it.
+ */
+function sentenceAt(
+  text: string,
+  /** `text` as prose() reads it, the same length: where its paragraphs and sentences end. */
+  plain: string,
+  at: number,
+  end: number,
+): string {
+  const para = paragraphAt(plain, at, end);
+  const whole = oneLine(text.slice(para.start, para.stop));
   if (whole.length <= MAX_SENTENCE) return whole;
+  const own = sentenceBounds(plain, at, end, para.start, para.stop);
+  if (own.start > para.start) {
+    const prev = sentenceBounds(
+      plain,
+      own.start - 1,
+      own.start - 1,
+      para.start,
+      own.start,
+    );
+    const two = oneLine(text.slice(prev.start, own.stop));
+    if (two.length <= MAX_SENTENCE) return two;
+  }
+  const sentence = oneLine(text.slice(own.start, own.stop));
+  if (sentence.length <= MAX_SENTENCE) return sentence;
   // Too long: the reference, with as much on each side as fits.
-  const ref = at - start;
+  const ref = oneLine(text.slice(own.start, at)).length;
   const from = Math.max(
     0,
-    Math.min(ref - MAX_SENTENCE / 2, whole.length - MAX_SENTENCE),
+    Math.min(ref - MAX_SENTENCE / 2, sentence.length - MAX_SENTENCE),
   );
   return (
     (from > 0 ? "…" : "") +
-    whole.slice(from, from + MAX_SENTENCE - 2).trim() +
+    sentence.slice(from, from + MAX_SENTENCE - 2).trim() +
     "…"
   );
 }
@@ -121,9 +194,16 @@ interface XrefSendMessage {
 
 type XrefMessage = XrefOutMessage | XrefSendMessage;
 
-/** Text outside code: fenced blocks and inline spans don't count, as GitHub doesn't link them. */
+/**
+ * Text outside code: fenced blocks and inline spans don't count, as GitHub doesn't link them. Each
+ * is blanked to as many characters, so a place in it is the same place in `text`, whose words are
+ * quoted; a fenced block blanks to a blank line, which ends the paragraph before it.
+ */
 function prose(text: string): string {
-  return text.replace(/```[\s\S]*?(```|$)/g, " ").replace(/`[^`\n]*`/g, " ");
+  const block = (code: string): string =>
+    code.length < 2 ? " " : "\n" + " ".repeat(code.length - 2) + "\n";
+  const span = (code: string): string => " ".repeat(code.length);
+  return text.replace(/```[\s\S]*?(```|$)/g, block).replace(/`[^`\n]*`/g, span);
 }
 
 /** The issues of this repository `text` names as `#n`, once each, in order, at most MAX_OWN_REFS. */
@@ -133,7 +213,7 @@ function ownRefsOf(text: string): OwnRef[] {
   for (const m of plain.matchAll(OWN_REF)) {
     const n = Number(m[1]);
     if (!out.has(n))
-      out.set(n, sentenceAt(plain, m.index, m.index + m[0].length));
+      out.set(n, sentenceAt(text, plain, m.index, m.index + m[0].length));
     if (out.size === MAX_OWN_REFS) break;
   }
   return [...out].map(([number, sentence]) => ({ number, sentence }));
@@ -156,7 +236,7 @@ function crossRefsOf(text: string): CrossRef[] {
       owner,
       name,
       number,
-      sentence: sentenceAt(plain, m.index, m.index + m[0].length),
+      sentence: sentenceAt(text, plain, m.index, m.index + m[0].length),
     });
     if (out.length === MAX_CROSS_REFS) break;
   }
