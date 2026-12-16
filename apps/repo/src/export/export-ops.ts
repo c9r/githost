@@ -24,7 +24,7 @@ import {
   API_ADMIN,
   API_EXPORT,
   EXPORT_FORMAT,
-  KEEP_MS,
+  HOLD_MS,
   PEOPLE,
   PEOPLE_PAGE,
   type Manifest,
@@ -100,7 +100,7 @@ async function start(access: Repo.ContextAccess): Promise<Manifest> {
       prefixes: PREFIXES,
       not_exported: NOT_EXPORTED,
     };
-    const until = now + KEEP_MS;
+    const until = now + HOLD_MS;
     ExportSql.insert(context.sql, m, tops, until);
     QueueSql.enqueue<ExportActor.Message>(
       context.sql,
@@ -117,7 +117,14 @@ async function manifest(
   id: string,
 ): Promise<Manifest> {
   await admin(access);
-  return (ExportSql.select(access.context.sql, id) ?? noSuchExport()).manifest;
+  const open = ExportSql.select(access.context.sql, id) ?? noSuchExport();
+  hold(access.context, id);
+  return open.manifest;
+}
+
+/** A read of the open export `id`: its client is there, so it's held HOLD_MS again. */
+function hold(context: Repo.Context, id: string): void {
+  ExportSql.hold(context.sql, id, Date.now() + HOLD_MS);
 }
 
 /** A page of `table` as it was at the snapshot's moment, after row `after` (B-3). */
@@ -130,6 +137,7 @@ async function page(
   await admin(access);
   const { context } = access;
   const open = ExportSql.select(context.sql, id) ?? noSuchExport();
+  hold(context, id);
   const t = open.manifest.tables.find((x) => x.name === table);
   if (t === undefined)
     throw new HttpError({
@@ -177,11 +185,21 @@ function end(context: Repo.Context): void {
   CollectOps.rearm(context.sql, Date.now());
 }
 
-/** export/expire: the snapshot `id` is dropped if it's still open and its time is up. */
+/**
+ * export/expire: the snapshot `id` is dropped if it's still open and unread for HOLD_MS; one read
+ * since is looked at again when its hold ends. One message is waiting for each open export.
+ */
 function expire(context: Repo.Context, id: string): void {
   context.storage.transactionSync(() => {
     const open = ExportSql.select(context.sql, id);
-    if (open !== undefined && open.until <= Date.now()) end(context);
+    if (open === undefined) return;
+    if (open.until <= Date.now()) end(context);
+    else
+      QueueSql.enqueue<ExportActor.Message>(
+        context.sql,
+        { type: "export/expire", id },
+        { priority: Queue.PRIORITY_BACKGROUND, scheduled: open.until },
+      );
   });
 }
 
@@ -209,4 +227,4 @@ function migrate(
   console.warn("export: a snapshot an upgrade outlived was dropped");
 }
 
-export { admin, drop, expire, manifest, migrate, page, start };
+export { admin, drop, expire, hold, manifest, migrate, page, start };

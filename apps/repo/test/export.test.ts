@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
 import * as ExportOps from "../src/export/export-ops.ts";
 import * as ExportSql from "../src/export/export-sql.ts";
 import { EXPORTED, NOT_EXPORTED } from "../src/export/export-tables.ts";
-import type { Manifest } from "../src/export/export.ts";
+import { HOLD_MS, type Manifest } from "../src/export/export.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import * as RestoreOps from "../src/export/restore-ops.ts";
 import { MIGRATIONS, type RepoDomain } from "../src/repo/repo-domain.ts";
@@ -408,6 +408,81 @@ describe("RepoService /export", () => {
           .toArray(),
       })),
     ).toEqual({ later: 1, left: [] });
+    expect((await call(r.name, "GET", "/" + m.id)).status).toBe(404);
+  });
+
+  it("holds a snapshot while its client reads, and drops it HOLD_MS after the last read: a dead client frees the repository", async () => {
+    const r = await repository("private");
+    const m = await body<Manifest>(await call(r.name, "POST", ""), 201);
+    const until = (): Promise<number | undefined> =>
+      sql(
+        r.repoId,
+        (s) =>
+          s
+            .exec<{ u: number }>(
+              "SELECT until AS u FROM exports WHERE export_id = ?",
+              m.id,
+            )
+            .toArray()
+            .at(0)?.u,
+      );
+    const expireNow = (): Promise<void> =>
+      runInDurableObject(domain(r.repoId), (instance: RepoDomain) => {
+        const context = instance.initContext();
+        if (context === undefined) throw new Error("no repository");
+        ExportOps.expire(context, m.id);
+      });
+    const waiting = (): Promise<number[]> =>
+      sql(r.repoId, (s) =>
+        s
+          .exec<{ at: number }>(
+            "SELECT scheduled AS at FROM actor_queue WHERE type = 'export/expire' ORDER BY scheduled",
+          )
+          .toArray()
+          .map((q) => q.at),
+      );
+    // A start holds it HOLD_MS, not a day, with one expire waiting at its end.
+    const started = (await until()) ?? 0;
+    expect(started - Date.now()).toBeLessThanOrEqual(HOLD_MS);
+    expect(started - Date.now()).toBeGreaterThan(HOLD_MS - 60_000);
+    expect(await waiting()).toEqual([started]);
+    // A read holds it again: the manifest (which every object read starts with), a page.
+    await sql(r.repoId, (s) =>
+      s.exec("UPDATE exports SET until = ? WHERE export_id = ?", 1, m.id),
+    );
+    expect((await call(r.name, "GET", "/" + m.id)).status).toBe(200);
+    const read = (await until()) ?? 0;
+    expect(read).toBeGreaterThan(Date.now() + HOLD_MS - 60_000);
+    await sql(r.repoId, (s) =>
+      s.exec("UPDATE exports SET until = ? WHERE export_id = ?", 1, m.id),
+    );
+    expect(
+      (await call(r.name, "GET", `/${m.id}/tables/refs?after=0`)).status,
+    ).toBe(200);
+    expect((await until()) ?? 0).toBeGreaterThan(Date.now() + HOLD_MS - 60_000);
+    // The expire at a hold that a read moved on keeps it, and looks again at the new end.
+    await sql(r.repoId, (s) => s.exec("DELETE FROM actor_queue"));
+    await expireNow();
+    const held = (await until()) ?? 0;
+    expect(await waiting()).toEqual([held]);
+    // Its client stops reading: past its hold, the expire drops it, and the repository's writes
+    // go on whatever a deploy did to its tables meanwhile.
+    await sql(r.repoId, (s) =>
+      s.exec("UPDATE exports SET until = ? WHERE export_id = ?", 1, m.id),
+    );
+    await expireNow();
+    expect(await until()).toBeUndefined();
+    expect(
+      await sql(r.repoId, (s) => {
+        s.exec("ALTER TABLE repo ADD COLUMN later INTEGER");
+        s.exec("UPDATE repo SET pushed_at = 3");
+        return s
+          .exec(
+            "SELECT name FROM sqlite_master WHERE name LIKE '\\_x\\_%' ESCAPE '\\'",
+          )
+          .toArray();
+      }),
+    ).toEqual([]);
     expect((await call(r.name, "GET", "/" + m.id)).status).toBe(404);
   });
 

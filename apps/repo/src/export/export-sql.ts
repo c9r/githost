@@ -258,6 +258,16 @@ function insertExport(
     sql.exec("INSERT OR IGNORE INTO export_pins (key) VALUES (?)", p.r2);
 }
 
+/** Hold the export `id` until `until`, if it's open and held for less. */
+function holdExport(sql: SqlStorage, id: string, until: number): void {
+  sql.exec(
+    "UPDATE exports SET until = ? WHERE export_id = ? AND until < ?",
+    until,
+    id,
+    until,
+  );
+}
+
 interface OpenExport {
   readonly manifest: Manifest;
   readonly tops: Readonly<Record<string, Top>>;
@@ -448,6 +458,7 @@ export {
   drop,
   dropBeforeMigrating,
   dropOutdated,
+  holdExport as hold,
   insertExport as insert,
   sameMigrations,
   selectExport as select,
