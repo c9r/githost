@@ -161,6 +161,7 @@ function scopes(v: unknown): PathScope[] {
   return list(v, "scopes", (s, at) => ({
     source: str(s.source, at + ".source"),
     paths: strings(s.paths, at + ".paths"),
+    ...(s.except === true ? { except: true } : {}),
   }));
 }
 

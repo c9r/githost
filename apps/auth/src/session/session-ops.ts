@@ -45,6 +45,9 @@ import * as CredentialOps from "../credential/credential-ops.ts";
 import * as RunnerClient from "../runner/runner-client.ts";
 import * as RunnerSql from "../runner/runner-sql.ts";
 import { signService } from "../sign.ts";
+import type * as Stop from "../stop/stop.ts";
+import * as StopOps from "../stop/stop-ops.ts";
+import * as StopSql from "../stop/stop-sql.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
 import * as TranscriptOps from "../transcript/transcript-ops.ts";
 import * as UsageSql from "../usage/usage-sql.ts";
@@ -463,7 +466,10 @@ interface SessionRenewed {
   readonly since: number;
 }
 
-/** Undo a start: the session ended, a renewed one as it was. Synchronous: one transaction. */
+/**
+ * Undo a start: the session ended, a renewed one as it was, and a stop it lifted back as it stood.
+ * Synchronous: one transaction.
+ */
 function undo(
   context: Account.Context,
   ref: Session.Ref,
@@ -475,6 +481,8 @@ function undo(
     SessionSql.move(context.sql, ref, "ended", now, { why });
     if (renewed !== null)
       SessionSql.revert(context.sql, renewed.ref, renewed.state, renewed.since);
+    if (StopSql.restoreMark(context.sql, ref.accountId, ref.id))
+      AgentsOps.bumpGrantVersion(context, now);
     recompact(context);
   });
 }
@@ -681,14 +689,20 @@ function writeGuide(
  * can). Recorded here as starting, then queued on the runner; a failed enqueue is undone. Named no
  * runner and resuming or renewing none, the owner picks one (1 call). A goal's repository says how
  * the transcript is kept (2 calls).
+ *
+ * A stopped agent is started by whoever may undo its stop (StopOps.requireMayLift), which lifts it
+ * for every token of its own; its home hears before its runner does (1). A stop that comes while
+ * this waits isn't undone by it.
  */
 async function startSession(
   access: Account.ContextAccess,
   body: Session.StartBody,
   now: number,
 ): Promise<Session.View> {
-  const by = await requireMayRun(access);
   const { context } = access;
+  const held = StopOps.markOf(context);
+  const by = await StopOps.standingOf(access);
+  if (held !== undefined) StopOps.requireMayLift(context, by, held);
   const asked = body.goal === null ? null : await keptDays(access, body.goal);
   let agent = requireRunnable(refreshAgent(context));
   const { sql } = context;
@@ -751,7 +765,8 @@ async function startSession(
     renewed === undefined
       ? null
       : { ref: renewed, state: renewed.state, since: renewed.since };
-  context.storage.transactionSync(() => {
+  const lifted = context.storage.transactionSync(() => {
+    StopOps.requireSameStop(context, held);
     if (renewed !== undefined)
       SessionSql.move(sql, renewed, "stopping", now, { by: by.id });
     SessionSql.insert(
@@ -773,8 +788,13 @@ async function startSession(
     // Sessions let go take their transcripts at the next retention pass.
     const pruned = SessionSql.prune(sql, accountId);
     if (pruned.ids.length > 0) TranscriptOps.scheduleAfterChange(context);
+    const lifted = StopSql.liftMark(sql, accountId, ref.id);
+    if (lifted) AgentsOps.bumpGrantVersion(context, now);
     recompact(context);
+    return lifted;
   });
+  // Not delivered, it's queued: the agent's requests wait (grant-pending) until its home has it.
+  if (lifted) await StreamOps.deliverNow(context, access.rid);
   const origin = context.env.PUBLIC_ORIGIN;
   const spec: RunnerQueue.JobSpec = {
     kind:
@@ -861,48 +881,101 @@ async function pickRunner(
 }
 
 /**
- * DELETE /session: have its session stop. Stopping keeps its tokens good until its runner answers
- * (an hour at most), so its work is pushed home; asked again past that hour, it's ended here. Its grant version goes up and reaches its home Tenant first (1), so
- * seals minted before the stop are refused; then the runner's stop job (1), queued again when it's
+ * PUT /stop: stop the agent, with a session or without one (DELETE /session is the same for one that
+ * has a session, 404 without). The stop is recorded (StopOps.putStop), so from its next request every
+ * token of the agent's own may read and save its work and nothing else, until it's started again
+ * (startSession) or its stop is lifted (liftStop).
+ *
+ * Its session is stopping, which keeps its runner's tokens good until the runner answers (an hour
+ * at most), so its work is pushed home; asked again past that hour, it's ended here. The grant
+ * version goes up and reaches the home Tenant first (1), so seals minted before the stop are
+ * refused; then the runner's stop job (1), queued again when it's
  * asked again, since the first may never have reached the runner. A runner with nothing
- * to stop ends it here; any other refusal is said, and the session stays stopping. A delivery that failed is queued, and said (503) after the job is queued.
+ * to stop ends it here; any other refusal is said, and the session stays stopping. A delivery that
+ * failed is queued, and said (503) after the job is queued.
  */
-async function stopSession(
+async function stopAgent(
   access: Account.ContextAccess,
-  now: number,
-): Promise<void> {
-  const by = await requireMayRun(access);
+  params: SessionStopParams,
+): Promise<Session.Stopped> {
+  const { now } = params;
+  const by = await StopOps.standingOf(access);
   const { context } = access;
   const agent = refreshAgent(context);
   const open = SessionSql.selectOpen(context.sql, agent.accountId);
-  if (open === undefined) throw noSession();
-  if (open.state === "stopping") {
-    // Past the hour (its tokens are done), it's ended here, as when the runner has nothing to stop.
-    if (now - open.since < Session.LAST_HOUR_MS)
-      return await queueStop(access, open, by);
-    context.storage.transactionSync(() => {
+  if (open === undefined && params.sessionOnly) throw noSession();
+  // Past the hour (its tokens are done), it's ended here, as when the runner has nothing to stop.
+  const overdue =
+    open !== undefined &&
+    open.state === "stopping" &&
+    now - open.since >= Session.LAST_HOUR_MS;
+  const changed = context.storage.transactionSync(() => {
+    const stopped = StopOps.putStop(context, by, now);
+    const stopping = open !== undefined && open.state !== "stopping";
+    if (stopping)
+      SessionSql.move(context.sql, open, "stopping", now, { by: by.id });
+    if (stopped || stopping) AgentsOps.bumpGrantVersion(context, now);
+    if (overdue) {
       SessionSql.move(context.sql, open, "ended", now, {
         why: "stopped; its runner didn't finish stopping within the hour",
       });
-      recompact(context);
       TranscriptOps.scheduleAfterChange(context);
-    });
-    return;
-  }
-  context.storage.transactionSync(() => {
-    SessionSql.move(context.sql, open, "stopping", now, { by: by.id });
-    AgentsOps.bumpGrantVersion(context, now);
+    }
     recompact(context);
+    return stopped || stopping;
   });
-  const delivered = await StreamOps.deliverNow(context, access.rid);
-  await queueStop(access, open, by);
-  if (delivered === "failed")
-    throw new HttpError({
-      status: 503,
-      type: "grant-undelivered",
-      message:
-        "The session is stopping. Its grant change is queued for its home; we're retrying",
-    });
+  const delivered = changed
+    ? await StreamOps.deliverNow(context, access.rid)
+    : "done";
+  if (open !== undefined && !overdue) await queueStop(access, open, by);
+  if (delivered === "failed") throw undelivered("The agent is stopped");
+  // Whose stop stands: this one, or one above it made before.
+  const stopped = StopOps.factOf(context) ?? { at: now, by: by.login };
+  const last =
+    open === undefined ? undefined : SessionSql.select(context.sql, open);
+  return {
+    stopped,
+    session: last === undefined ? null : { id: last.id, state: last.state },
+  };
+}
+
+/** PUT /stop and DELETE /session: whether a session is what's to stop (404 `no-session` without one). */
+interface SessionStopParams {
+  readonly now: number;
+  readonly sessionOnly: boolean;
+}
+
+const undelivered = (saved: string): HttpError =>
+  new HttpError({
+    status: 503,
+    type: "grant-undelivered",
+    message:
+      saved +
+      ". It can do nothing until this reaches its home, which is queued; we're retrying",
+  });
+
+/**
+ * DELETE /stop: let a stopped agent work again without starting a session, as one working outside
+ * githost on its own token does. Whoever may start it again may (StopOps.requireMayLift). Its home
+ * hears before this answers (1). Nothing when it isn't stopped.
+ */
+async function liftStop(
+  access: Account.ContextAccess,
+  now: number,
+): Promise<void> {
+  const { context } = access;
+  const held = StopOps.markOf(context);
+  const by = await StopOps.standingOf(access);
+  if (held === undefined) return;
+  StopOps.requireMayLift(context, by, held);
+  const lifted = context.storage.transactionSync(() => {
+    StopOps.requireSameStop(context, held);
+    const lifted = StopSql.liftMark(context.sql, context.entity.accountId, "");
+    if (lifted) AgentsOps.bumpGrantVersion(context, now);
+    return lifted;
+  });
+  if (lifted && (await StreamOps.deliverNow(context, access.rid)) === "failed")
+    throw undelivered("The stop is lifted");
 }
 
 /** A RunnerQueue's refusals of a stop that say there's nothing there to stop. */
@@ -918,7 +991,7 @@ const NOTHING_TO_STOP: ReadonlySet<string> = new Set([
 async function queueStop(
   access: Account.ContextAccess,
   open: Session.Val,
-  by: Principal,
+  by: Stop.Standing,
 ): Promise<void> {
   const { context } = access;
   const agent = refreshAgent(context);
@@ -1696,7 +1769,8 @@ export {
   setGoal,
   setRole,
   startSession,
-  stopSession,
+  liftStop,
+  stopAgent,
   tellLine,
   tellListed,
   undoStart,

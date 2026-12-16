@@ -258,7 +258,12 @@ function changeOf(v: unknown): Inbox.Change | undefined {
     }
     case "said":
       return isStr(v.hook) && isStr(v.text)
-        ? { kind: "said", hook: v.hook, text: v.text }
+        ? {
+            kind: "said",
+            hook: v.hook,
+            on: typeof v.on === "string" ? v.on : null,
+            text: v.text,
+          }
         : undefined;
     case "done": {
       const done = doneOf(v);

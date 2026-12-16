@@ -551,9 +551,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/session",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 6,
+    subrequests: 7,
     summary:
-      "Start the agent's session (mayRun: its person owner or its chain, or an administrator, whose own Account says so, 1): the owner's /runners/pick when no runner is named and none is resumed or renewed, then RunnerQueue's enqueue. A goal's repository says how its transcript is kept (the directory 1, the Repo's GET /record/transcripts 1; 503 when it doesn't answer). A refused enqueue is undone here.",
+      "Start the agent's session (its person owner, its chain, an owner of its organization, or an administrator: its organization's Tenant 1, their own Account 1). A stopped agent's is started by whoever may undo the stop (403 stopped), which lifts it and reaches its home Tenant (1): the owner's /runners/pick when no runner is named and none is resumed or renewed, then RunnerQueue's enqueue. A goal's repository says how its transcript is kept (the directory 1, the Repo's GET /record/transcripts 1; 503 when it doesn't answer). A refused enqueue is undone here.",
   },
   {
     aspect: "session",
@@ -561,8 +561,25 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     path: "/session",
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 4,
+    summary: "Stop the agent by its session (404 without one): as PUT /stop.",
+  },
+  {
+    aspect: "stop",
+    method: "PUT",
+    path: "/stop",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 4,
     summary:
-      "Stop it (mayRun, an administrator's check 1): RunnerQueue's stop job. Its grant version reaches its home Tenant (1) first, so the stop bites on the agent's next request.",
+      "Stop the agent, with a session or without one (its person owner, its chain, an owner of its organization, or an administrator: its organization's Tenant 1, their own Account 1). Until it's started again every token of its own may read and save its work, and nothing else. Its grant version and the stop reach its home Tenant (1) first, so it bites on the agent's next request; then RunnerQueue's stop job (1).",
+  },
+  {
+    aspect: "stop",
+    method: "DELETE",
+    path: "/stop",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 3,
+    summary:
+      "Lift the agent's stop without starting a session, for one working outside githost: whoever may start it again (403 stopped), as POST /session judges it (2). It reaches its home Tenant (1) before this answers.",
   },
   {
     aspect: "session",
@@ -697,6 +714,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 6,
     summary:
       "What one call to Claude used, as the engine read Claude's answer at its door, on its claim for this agent's container: the spend of an agent in githost's own container, on its newest such session, once per call, priced and written to the budget that let it go (`budgetId`, POST /claude/spend; or the one it spends from now), its own or one above it (POST /budget/below/spend, 1, and 1 for each it's passed on to). When that can't be reached, from the agent's queue until it has it.",
+  },
+  {
+    aspect: "usage",
+    method: "GET",
+    path: "/usage/days",
+    accepts: [principal, service(FRONTS, "usage")],
+    subrequests: 1,
+    summary:
+      "What the agent used and spent on each of the last `days` (UTC; 30 when none is asked, at most 92) it used anything, newest first: its tokens by model, and what they cost. From each budget it has spent from (GET /budget/used, at most 6). Who may read its budget may read this (2).",
   },
   {
     aspect: "transcript",
@@ -893,6 +919,7 @@ const NARROWING: readonly {
   { method: "POST", path: "/tokens/made-by" },
   { method: "POST", path: "/tokens/replace" },
   { method: "DELETE", path: "/session" },
+  { method: "PUT", path: "/stop" },
   { method: "POST", path: "/revoke" },
   { method: "POST", path: "/retire" },
 ];

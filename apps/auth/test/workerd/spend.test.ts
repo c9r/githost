@@ -312,6 +312,76 @@ describe("usage", () => {
     ]);
   });
 
+  it("keeps what it used and spent by day and model, its helpers' with its own", async () => {
+    await world();
+    await funded(10_000_000);
+    const now = Date.now();
+    const today = Ledger.dayOf(now);
+    // Earlier today, or just now at midnight; and one a day before that, which closes into its day.
+    const two = turn("day-2", now, 500);
+    const [used] = two.usage;
+    if (used === undefined) throw new Error("no usage");
+    await report([
+      {
+        ...two,
+        usage: [
+          { ...used, input: 10, cacheCreation: 20, cacheRead: 30 },
+          { ...used, output: 2_000 },
+        ],
+      },
+      // A clock that's years off counts today.
+      turn("day-3", 5, 100),
+    ]);
+    const yesterday = Ledger.dayOf(now - Ledger.DAY_MS);
+    await inAgent(ACCOUNTS.agent, (context) => {
+      context.storage.transactionSync(() =>
+        LedgerSql.append(context, {
+          ...Ledger.moneyEntry({
+            id: "day:one",
+            kind: "open",
+            at: now - Ledger.DAY_MS,
+            microUsd: -20_000,
+            agentId: ACCOUNTS.agent,
+          }),
+          kind: "spend",
+          model: "claude-opus-5-5",
+          output: 1_000,
+        }),
+      );
+    });
+    const answer = await call(
+      ACCOUNTS.agent,
+      await seal("person"),
+      "GET",
+      "/usage/days?days=2",
+      null,
+    );
+    expect(answer.status).toBe(200);
+    const model = "claude-opus-5-5";
+    expect(answer.body).toEqual({
+      days: [
+        {
+          day: today,
+          microUsd: 52_000 + 40 + 100 + 6,
+          models: [{ model, uncached: 30, cached: 30, output: 2_600 }],
+        },
+        {
+          day: yesterday,
+          microUsd: 20_000,
+          models: [{ model, uncached: 0, cached: 0, output: 1_000 }],
+        },
+      ],
+    });
+    const stranger = await call(
+      ACCOUNTS.agent,
+      await seal("stranger"),
+      "GET",
+      "/usage/days",
+      null,
+    );
+    expect(stranger.status).toBe(403);
+  });
+
   it("closes days gone by into one entry each, and nothing a page reads changes", async () => {
     await world();
     await funded(10_000_000);

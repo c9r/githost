@@ -2953,6 +2953,24 @@ const CASES: readonly Case[] = [
         { amount_usd: 1 },
       ],
       [
+        "GET",
+        "/api/v3/users/:agent/usage",
+        "/api/v3/users/mona/scout/usage",
+        undefined,
+      ],
+      [
+        "POST",
+        "/api/v3/users/:agent/stop",
+        "/api/v3/users/mona/scout/stop",
+        undefined,
+      ],
+      [
+        "DELETE",
+        "/api/v3/users/:agent/stop",
+        "/api/v3/users/mona/scout/stop",
+        undefined,
+      ],
+      [
         "POST",
         "/api/v3/users/:agent/adopt",
         "/api/v3/users/acceptance/w/adopt",
