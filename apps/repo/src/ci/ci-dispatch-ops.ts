@@ -13,8 +13,7 @@ import * as Queue from "@githost/lib/queue";
 import { HttpError } from "@githost/lib/http-error";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { isEnded } from "../refs/refs.ts";
-import { codeGrant } from "../code/code-ops.ts";
-import { headPull } from "./ci-checkout.ts";
+import { readWorkflows } from "./ci-checkout.ts";
 import * as DecisionsOps from "../decisions/decisions-ops.ts";
 import type * as Decisions from "../decisions/decisions.ts";
 import type * as Events from "../events/events.ts";
@@ -24,6 +23,7 @@ import * as Pulls from "../pulls/pulls.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import { canStill } from "../repo/can.ts";
 import { pathsAllowed } from "../repo/path-gate.ts";
+import type * as Refs from "../refs/refs.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
 import type * as Dispatch from "./ci-dispatch.ts";
@@ -293,22 +293,31 @@ function recordDispatch(
 ): void {
   // What a job's own token does starts no run, as on GitHub: a workflow can't set itself off.
   if (event.actor === null || event.actor.accountId === JOB_ID) return;
-  const body =
-    dispatchFor(event) ?? pullDispatchFor(context.sql, repoId, event);
-  if (body === undefined) return;
-  const made = CiDispatchSql.insert(
-    context.sql,
-    {
-      dispatchId: crypto.randomUUID(),
-      eventId: "e" + String(event.seq),
-      body,
-      actorId: event.actor.accountId,
-      actorOwnerId: event.actor.ownerId,
-      standing: body.pr?.fork === true ? "stranger" : standing,
-    },
-    now,
-    now,
-  );
+  const eventId = "e" + String(event.seq);
+  const one = dispatchFor(event) ?? pullDispatchFor(context.sql, repoId, event);
+  const asked =
+    one !== undefined
+      ? [{ eventId, body: one }]
+      : releaseDispatchesFor(context.sql, event).map((body) => ({
+          eventId: eventId + "." + (body.action ?? ""),
+          body,
+        }));
+  let made = false;
+  for (const { eventId: id, body } of asked)
+    made =
+      CiDispatchSql.insert(
+        context.sql,
+        {
+          dispatchId: crypto.randomUUID(),
+          eventId: id,
+          body,
+          actorId: event.actor.accountId,
+          actorOwnerId: event.actor.ownerId,
+          act: by.act,
+        },
+        now,
+        now,
+      ) || made;
   if (made) armDispatch(context.sql, now);
 }
 
@@ -513,11 +522,12 @@ async function planOne(
   const admitted = await ports.tenant.admitCi(tenantId, { repoId });
   const author = admitted.ok ? forkAuthorOf(sql, d) : null;
   const forkWaits = author !== null && !(await writesHere(access, author));
-  const found = await ports.engine.code<Dispatch.Workflows>(
-    await codeGrant(context, null, "code", headPull(d.body)),
-    "workflows",
-    { commit: d.body.sha, ...sinceOf(d.body) },
-  );
+  const asks = judgedBy(context, d.body);
+  const found = await readWorkflows<Dispatch.Workflows>(context, d.body, {
+    ...sinceOf(d.body),
+    // What a proposal changes is asked whether a file's filters want it or not.
+    ...(asks?.beyond === true ? { changes: true } : {}),
+  });
   // Refused, it's never silent: each run it would have started shows, failed, saying why. Their
   // workflows are read and planned as for one admitted, and again on the next try when they can't be.
   if (!found.ok && !admitted.ok)
@@ -748,13 +758,20 @@ function registerRun(
         triggeringActor: actor,
         status: "queued",
         pulls: d.body.pr === undefined ? [] : [d.body.pr.number],
-        standing: d.standing,
+        act: d.act,
+        noSecrets,
       },
       now,
     );
   } else {
     const attempt = last.attempt + 1;
-    CiRunsSql.startAttempt(sql, last.runId, attempt, actor, now);
+    CiRunsSql.startAttempt(
+      sql,
+      last.runId,
+      attempt,
+      { by: actor, act: d.act, noSecrets },
+      now,
+    );
     run = {
       ...last,
       noSecrets,
@@ -1102,7 +1119,7 @@ function changeOf(
  */
 function insertQueued(
   context: Repo.Context,
-  d: Pick<Dispatch.Def, "body" | "actorId" | "actorOwnerId" | "standing">,
+  d: Pick<Dispatch.Def, "body" | "actorId" | "actorOwnerId" | "act">,
   workflow: { readonly path: string; readonly name: string | null },
   now: number,
 ): Ci.RunVal | undefined {
@@ -1130,7 +1147,8 @@ function insertQueued(
       triggeringActor: actor,
       status: "queued",
       pulls: d.body.pr === undefined ? [] : [d.body.pr.number],
-      standing: d.standing,
+      act: d.act,
+      noSecrets: null,
     },
     now,
   );

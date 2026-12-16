@@ -21,7 +21,7 @@ import type {
 import {
   accountsByIds,
   namedByIds,
-  repoAndLogins,
+  reposAndLogins,
   reposByIds,
   type DirectoryRepo,
 } from "@githost/directory/read";
@@ -36,16 +36,25 @@ import { issueQuery, repoQuery } from "./search-query.ts";
 
 /** repo: qualifiers one search takes, at most (main's MAX_REPO_QUALIFIERS). */
 export const MAX_REPO_QUALIFIERS = 5;
+/**
+ * Repositories one issue search reads, at most: each costs its access and its reviews, and api's
+ * busiest route (GraphQL's) sets every request's ceiling. Code and commit search take
+ * MAX_REPO_QUALIFIERS.
+ */
+export const MAX_ISSUE_REPOS = 2;
 /** As GitHub: only the first 1,000 results of a search are available. */
 export const MAX_RESULTS = 1000;
 /** Results a page lists by default, and at most. */
 export const PER_PAGE = 30;
 export const MAX_PER_PAGE = 100;
-/** Subrequests at most: one code read a named repository. */
+/**
+ * Subrequests at most: one code read a named repository; an issue search's are its names, each
+ * named repository's access and its reviews, and who and where the results are.
+ */
 export const BOUNDS = {
   searchCode: MAX_REPO_QUALIFIERS,
   searchCommits: MAX_REPO_QUALIFIERS,
-  searchIssues: 5,
+  searchIssues: 1 + 2 * MAX_ISSUE_REPOS + 2,
   searchRepositories: 2,
   searchIndex: 1,
 } as const;
@@ -62,6 +71,19 @@ export interface CodeSearchQuery {
   readonly perPage: string | null;
   /** The caller asked for text matches (Accept: application/vnd.github.text-match+json). */
   readonly textMatch: boolean;
+}
+
+/**
+ * Refuses a query with qualifiers it can't apply, naming them: searching without one answers more
+ * than was asked for, and nothing in GitHub's answer could say so.
+ */
+function applied(ignored: readonly string[]): void {
+  if (ignored.length > 0)
+    invalid(
+      "Validation Failed: this search can't apply " +
+        ignored.join(", ") +
+        ': leave it out, or put it in "quotes" to search for the words',
+    );
 }
 
 /** A 422, as the port's other REST validation failures answer it: the reason in the message. */
@@ -589,10 +611,11 @@ const PEOPLE = [
 /**
  * GET /search/issues: issues and pull requests the caller reads, as web's search reads them (repo's
  * merged reviews, the query's qualifiers narrowing them), newest update first, or by `sort`'s
- * column over the window read. repo: names one repository (at most one, as repo's read takes it);
- * a signed-in caller naming one it can't read is GitHub's 422, a stranger's 404. A login the
- * directory doesn't know matches nothing. Calls: the names (1, when the query names any), the
- * repository's read (1, with repo:), the reviews (1), their authors and repositories (2).
+ * column over the window read. repo: names the repositories to look in, at most
+ * MAX_REPO_QUALIFIERS, each read to the page's end and merged; a signed-in caller naming one it
+ * can't read is GitHub's 422, a stranger's 404. A qualifier it can't apply is refused. A login the
+ * directory doesn't know matches nothing. Calls: the names (1, when the query names any), each
+ * repository's access (1, with repo:) and reviews (1), their authors and repositories (2).
  */
 export async function searchIssues(
   deps: Deps,
@@ -606,9 +629,15 @@ export async function searchIssues(
         ? query.sort
         : invalid("sort must be created, updated or comments");
   const q = issueQuery(query.q, { filter: "all", kind: null, state: "all" });
-  const repos = parse(query.q).repos;
-  if (new Set(repos).size > 1)
-    return invalid("Validation Failed: issue search takes one repo:");
+  const repos = [
+    ...new Set(parse(query.q).repos.map((r) => r?.toLowerCase() ?? null)),
+  ];
+  if (repos.length > MAX_REPO_QUALIFIERS)
+    return invalid(
+      "Validation Failed: a search takes at most " +
+        String(MAX_REPO_QUALIFIERS) +
+        " repo: qualifiers",
+    );
   const cannot = (): never => {
     if (deps.viewer === undefined)
       throw new HttpError({
@@ -618,31 +647,41 @@ export async function searchIssues(
       });
     return invalid("Validation Failed: " + CANNOT);
   };
-  const named = repos[0] === undefined ? undefined : repos[0];
-  if (named === null) return cannot();
+  const named = repos.map((r) => {
+    const [owner = "", name = ""] = (r ?? cannot()).split("/");
+    return { owner, name };
+  });
+  applied(q.ignored);
   const me = (l: string | null): boolean => l?.toLowerCase() === "@me";
   const logins = PEOPLE.map((k) => q[k]).filter(
     (l): l is string => l !== null && !me(l),
   );
   const none = { total_count: 0, incomplete_results: false, items: [] };
-  let found: Awaited<ReturnType<typeof repoAndLogins>> | undefined;
-  if (logins.length > 0 || named !== undefined) {
-    const [owner = "", name = ""] = (named ?? "/").split("/");
-    found = await repoAndLogins(deps.directory, owner, name, logins);
-  }
-  let repoId: number | null = null;
-  if (named !== undefined) {
-    const row = found?.repo;
-    if (row === undefined) return cannot();
-    // The Repo decides whether the caller reads it: its refusal is the search's.
-    try {
-      await deps.repo.get({ repoId: row.id });
-    } catch (error) {
-      if (error instanceof HttpError && error.status === 404) return cannot();
-      throw error;
-    }
-    repoId = row.id;
-  }
+  const found =
+    logins.length > 0 || named.length > 0
+      ? await reposAndLogins(deps.directory, named, logins)
+      : undefined;
+  // An old name and the new one are one repository.
+  const repoIds = [
+    ...new Set((found?.repos ?? []).map((r) => r?.id ?? cannot())),
+  ];
+  if (repoIds.length > MAX_ISSUE_REPOS)
+    return invalid(
+      "Validation Failed: an issue search reads at most " +
+        String(MAX_ISSUE_REPOS) +
+        " repositories",
+    );
+  // Each Repo decides whether the caller reads it: its refusal is the search's.
+  await Promise.all(
+    repoIds.map(async (repoId) => {
+      try {
+        await deps.repo.get({ repoId });
+      } catch (error) {
+        if (error instanceof HttpError && error.status === 404) return cannot();
+        throw error;
+      }
+    }),
+  );
   const idOf = (login: string | null): number | undefined | null =>
     login === null
       ? undefined
@@ -656,35 +695,43 @@ export async function searchIssues(
   if (Object.values(ids).some((v) => v === null)) return none;
   const id = (k: (typeof PEOPLE)[number]): number | undefined =>
     ids[k] ?? undefined;
-  const answer = await ReadsClient.reviews(deps.reads, {
-    filter: q.filter,
-    state: q.state,
-    kind: q.kind,
-    q: q.words,
-    repoId,
-    narrow: {
-      authorId: id("author"),
-      involvedId: id("assignee"),
-      noAssignee: q.noAssignee ? true : undefined,
-      requestedId: id("requested"),
-      mentionedId: id("mentions"),
-      commenterId: id("commenter"),
-      involvesId: id("involves"),
-      labels: q.labels.length > 0 ? q.labels : undefined,
-      noLabel: q.noLabel ? true : undefined,
-      merged: q.merged,
-      draft: q.draft,
-      comments: q.comments,
-      updated: q.updated,
-      created: q.created,
-      closed: q.closed,
-      mergedAt: q.mergedAt,
-      count: true,
-    },
-    cursor: null,
-    limit: page * per,
-  });
-  const read = answer.reviews;
+  const reviewsIn = (repoId: number | null) =>
+    ReadsClient.reviews(deps.reads, {
+      filter: q.filter,
+      state: q.state,
+      kind: q.kind,
+      q: q.words,
+      repoId,
+      narrow: {
+        authorId: id("author"),
+        involvedId: id("assignee"),
+        noAssignee: q.noAssignee ? true : undefined,
+        requestedId: id("requested"),
+        mentionedId: id("mentions"),
+        commenterId: id("commenter"),
+        involvesId: id("involves"),
+        labels: q.labels.length > 0 ? q.labels : undefined,
+        noLabel: q.noLabel ? true : undefined,
+        merged: q.merged,
+        draft: q.draft,
+        comments: q.comments,
+        updated: q.updated,
+        created: q.created,
+        closed: q.closed,
+        mergedAt: q.mergedAt,
+        count: true,
+      },
+      cursor: null,
+      limit: page * per,
+    });
+  const answers = await Promise.all(
+    repoIds.length === 0 ? [reviewsIn(null)] : repoIds.map(reviewsIn),
+  );
+  // Each read is its repository's newest, to the page's end: the newest of them all are among them.
+  const read = answers
+    .flatMap((a) => a.reviews)
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, page * per);
   const dir = order === "asc" ? 1 : -1;
   const keyOf = (e: (typeof read)[number]): number =>
     sort === "created"
@@ -697,7 +744,11 @@ export async function searchIssues(
       ? read
       : [...read].sort((a, b) => dir * (keyOf(a) - keyOf(b)));
   const listed = sorted.slice((page - 1) * per, page * per);
-  const total = answer.total?.count ?? read.length;
+  const total = answers.reduce(
+    (n, a) => n + (a.total?.count ?? a.reviews.length),
+    0,
+  );
+  const withheld = [...new Set(answers.flatMap((a) => a.withheld ?? []))];
   const [people, names] = await Promise.all([
     namedByIds(
       deps.directory,
@@ -712,13 +763,10 @@ export async function searchIssues(
     total_count: Math.min(total, MAX_RESULTS),
     // A sort other than the read's own orders only the window read: said so when more matched.
     incomplete_results:
-      answer.total?.capped === true ||
-      (answer.omitted ?? 0) > 0 ||
+      answers.some((a) => a.total?.capped === true || (a.omitted ?? 0) > 0) ||
       (sorted !== read && total > read.length),
     // githost's own: a search that finds nothing for want of a permission isn't taken for "none".
-    ...((answer.withheld ?? []).length === 0
-      ? {}
-      : { withheld: answer.withheld }),
+    ...(withheld.length === 0 ? {} : { withheld }),
     items: listed.flatMap((e) => {
       const r = names.get(e.repoId);
       if (r === undefined) return [];
@@ -811,6 +859,7 @@ export async function searchRepositories(
   )
     return invalid("sort must be stars, forks, help-wanted-issues or updated");
   const q = repoQuery(query.q);
+  applied(q.ignored);
   const updated = asked === "updated" || q.sort === "updated";
   const answer = await ReadsClient.search(deps.reads, {
     q: q.words,

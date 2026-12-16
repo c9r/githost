@@ -325,6 +325,19 @@ export const events = (): IssueEvent[] => [
   }),
   ev(6, rhea, "milestoned", { milestone: { number: 1, title: "v1.1" } }),
   ev(7, rhea, "closed", { state_reason: "not_planned" }),
+  {
+    ...ev(8, rhea, "auto_merge_disabled", {
+      stopped: { agent: builder, by: "rhea" },
+    }),
+    actor: null,
+  },
+  {
+    ...ev(9, rhea, "removed_from_merge_queue", {
+      reason: "MANUAL",
+      stopped: { agent: builder, by: null },
+    }),
+    actor: null,
+  },
 ];
 
 /** A repository's people (PeopleSheet): every source, an agent limited to its refs, a role from two sources. */

@@ -35,9 +35,10 @@ import {
 } from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
 import * as Queue from "@githost/lib/queue";
-import type * as Audit from "@githost/lib/audit";
+import * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
 import * as AuditActs from "./audit-acts.ts";
+import * as AuditCopies from "./audit-copies.ts";
 import * as QueueSql from "@githost/lib/queue-sql";
 import {
   actingAgent,
@@ -112,6 +113,7 @@ import * as UsageSql from "./usage/usage-sql.ts";
 import * as FactsOps from "./facts/facts-ops.ts";
 import * as AgentReachOps from "./views/agent-reach-ops.ts";
 import * as FactsSql from "./facts/facts-sql.ts";
+import * as StopsOps from "./stops/stops-ops.ts";
 import * as ViewsOps from "./views/views-ops.ts";
 import * as ViewsSql from "./views/views-sql.ts";
 import type * as Views from "./views/views.ts";
@@ -630,6 +632,9 @@ class TenantDomain extends DurableObject<Env> {
       }
       case "ingest":
         return json(IngestOps.deliver(context, await readObject(request)));
+      case "audit":
+        AuditCopies.keep(context, await readObject(request), Date.now());
+        return noContent();
       case "directory":
         return this.directory(access, key, url, params, request);
       case "reach": {
@@ -650,6 +655,8 @@ class TenantDomain extends DurableObject<Env> {
         return this.places(access, key, request);
       case "feed":
         return this.feed(access, key, url);
+      case "stops":
+        return json(StopsOps.left(access, param(params, "accountId")));
       case "views":
         return this.views(access, key, params, request);
       case "reviews":
@@ -692,7 +699,7 @@ class TenantDomain extends DurableObject<Env> {
     if (opened === undefined || context === undefined || c === undefined)
       return null;
     if (c.owner === null) return null;
-    const home = await TenantAuth.homeGrant(context, c.id, c.owner);
+    const home = await TenantAuth.homeGrant(context, c.id, c.owner, null);
     checkGrantVersion(opened.claims, home.version);
     return home.grant;
   }
@@ -760,7 +767,7 @@ class TenantDomain extends DurableObject<Env> {
             ReachSql.putMember(storage.sql, firstOwner, "owner");
             ReachSql.putBase(storage.sql, "read");
           },
-          by,
+          AuditActs.causeBy(by),
         );
       }
       return entity;
@@ -843,7 +850,11 @@ class TenantDomain extends DurableObject<Env> {
           ),
         );
       case "DELETE /directory/repos/:repoId":
-        DirectoryOps.unlist(context, param(params, "repoId"));
+        DirectoryOps.unlist(
+          context,
+          param(params, "repoId"),
+          Audit.parseCause((await readObject(request))["cause"]),
+        );
         return noContent();
       case "POST /directory/accounts/which":
         return json(
@@ -886,11 +897,20 @@ class TenantDomain extends DurableObject<Env> {
               homeId === null || homeId === ""
                 ? null
                 : requiredIntParam(url, "homeId"),
+            writes: url.searchParams.get("writes") === "1",
           }),
         );
       }
       case "GET /reach/grants/:accountId":
-        return json(ReachOps.grantOf(context, param(params, "accountId")));
+        return json(
+          ReachOps.grantOf(
+            context,
+            param(params, "accountId"),
+            url.searchParams.has("writes")
+              ? requiredIntParam(url, "writes")
+              : null,
+          ),
+        );
       case "GET /reach/key-standing":
         return json(await ReachKeysOps.keyStanding(context, keyQueryOf(url)));
       case "GET /reach/key-grant": {

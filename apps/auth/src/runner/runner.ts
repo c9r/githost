@@ -184,13 +184,19 @@ interface RunnerAllowedChange {
   readonly at: number;
 }
 
-/** Whether `by` may start agents on a computer: whoever registered it, or someone on its list. */
+/**
+ * Whether `by` may start agents on a computer: whoever registered it, someone on its list, or an agent
+ * of the owner's whose own session runs there (`beside`, its runner), starting helpers beside itself.
+ * Being chosen for a computer is the owner's choice, and its helpers live with it; an agent anywhere
+ * else, the owner's own in a container included, needs the list.
+ */
 function mayStartOn(
   runner: RunnerVal,
   by: number,
   listed: (runnerId: string) => boolean,
+  beside: string | undefined,
 ): boolean {
-  return runner.createdBy === by || listed(runner.id);
+  return runner.createdBy === by || listed(runner.id) || runner.id === beside;
 }
 
 /** POST /runners/pick. */

@@ -74,3 +74,14 @@ DROP TABLE ci_dispatch_watch;
 ALTER TABLE ci_dispatches DROP COLUMN placed;
 -- Being told to stop is the job's own (ci_job_plans.cancel_at).
 ALTER TABLE ci_concurrency DROP COLUMN cancel;
+-- Work in flight on the old path ends here, visibly: its runner's reports have nowhere to go now
+-- (a shared container's dispatch routes are gone, with the secrets they returned). Its runs fail and
+-- its jobs are cancelled; a re-run plans it again on this path. A dispatch not yet sent is planned.
+UPDATE ci_checks SET status = 'completed', conclusion = 'cancelled',
+  completed_at = CAST(strftime('%s', 'now') AS INTEGER) * 1000
+  WHERE kind = 'job' AND status <> 'completed';
+UPDATE ci_runs SET status = 'completed', conclusion = 'failure',
+  updated_at = CAST(strftime('%s', 'now') AS INTEGER) * 1000
+  WHERE status <> 'completed';
+UPDATE ci_dispatches SET state = 'failed', error = 'githost changed how CI jobs run; re-run it'
+  WHERE state = 'sent';

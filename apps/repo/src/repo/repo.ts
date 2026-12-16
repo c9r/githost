@@ -305,6 +305,9 @@ interface RepoCreateBody {
   readonly name: string;
   readonly visibility?: RepoVisibility | undefined;
   readonly description?: string | null | undefined;
+  readonly homepage?: string | null | undefined;
+  /** Settings that differ from the defaults. */
+  readonly settings?: Partial<RepoSettings> | undefined;
 }
 
 /** What RepoService's create answers: 201. */

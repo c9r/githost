@@ -13,6 +13,8 @@ import type {
 import { describe, expect, it } from "vitest";
 import { HttpError } from "@githost/lib/http-error";
 import { applyAspectMigrations } from "@githost/lib/migrate";
+import * as Audit from "@githost/lib/audit";
+import * as AuditSql from "@githost/lib/audit-sql";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as WebhooksSql from "../src/webhooks/webhooks-sql.ts";
 import * as CiSql from "../src/ci/ci-sql.ts";
@@ -81,6 +83,7 @@ async function withRepo<T>(
       applyAspectMigrations(state.storage, [
         ...ActsSql.migrations,
         ...QueueSql.migrations,
+        ...AuditSql.migrations,
         ...EventsSql.migrations,
         ...WebhooksSql.migrations,
         ...IssuesSql.migrations,
@@ -111,7 +114,7 @@ async function withRepo<T>(
           webhooks: NO_WEBHOOKS,
           forks: unusedForks,
           jobs: NO_JOBS,
-      planner: NO_PLANNER,
+          planner: NO_PLANNER,
           tenant: {
             role: () => Promise.reject(new Error("unused")),
             roles: () => Promise.reject(new Error("no roles batch here")),
@@ -121,6 +124,7 @@ async function withRepo<T>(
             places: () => Promise.reject(new Error("no places here")),
             admitCi: () => Promise.resolve({ ok: true as const }),
             settle: () => Promise.reject(new Error("unused")),
+            audit: () => Promise.resolve(),
             unlist: () => Promise.reject(new Error("unused")),
             usage: () =>
               Promise.resolve({
@@ -636,11 +640,14 @@ describe("replication: delivery", () => {
   it("ends the old payer's stream with removed and starts the new one's at seq 1 on a transfer", async () => {
     const out = await withRepo(async (access, sent) => {
       RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
-      access.context.sql.exec(
-        "UPDATE repo SET tenant_id = ?, owner_id = ?, generation = 1",
-        77,
-        77,
-      );
+      const { storage, sql } = access.context;
+      AuditSql.act(storage, { actor: Audit.NOBODY, now: T0 }, () => {
+        sql.exec(
+          "UPDATE repo SET tenant_id = ?, owner_id = ?, generation = 1",
+          77,
+          77,
+        );
+      });
       RecordEvent.event(
         access.context,
         {

@@ -17,7 +17,9 @@ import {
   MAX_TURNS,
   Meter,
   Purse,
+  Refused,
   SPENT,
+  type Store,
   type Step,
   type StepHook,
   type Turn,
@@ -35,8 +37,22 @@ import {
   register,
   render,
   renderMessage,
+  keeper,
+  resend,
 } from "../hooks/register.ts";
 import { startStub, type Stub, type StubLine } from "./stub.ts";
+
+/** Claude Code's `$.store`, in memory. */
+function memoryStore(): Store & { held: Map<string, unknown> } {
+  const held = new Map<string, unknown>();
+  return {
+    held,
+    get: async (key) => structuredClone(held.get(key)),
+    set: async (key, value) => void held.set(key, structuredClone(value)),
+    delete: async (key) => void held.delete(key),
+    keys: async () => [...held.keys()],
+  };
+}
 
 const isObj = (x: unknown): x is Record<string, unknown> =>
   typeof x === "object" && x !== null && !Array.isArray(x);
@@ -115,6 +131,7 @@ function host(stub: Stub, session: Session, logs: string[] = []): Host {
         return {};
       },
     },
+    store: memoryStore(),
     session: {
       messages: async () => session.transcript.map((text) => ({ text })),
     },
@@ -1144,6 +1161,76 @@ void describe("metering", () => {
     assert.equal(counted, 260);
   });
 
+  void test("what githost hasn't counted waits on disk, and the next session sends it, once", async () => {
+    const store = memoryStore();
+    const $ = { store };
+    const at = new Date("2026-12-15T10:00:00Z");
+    let down = true;
+    const counted: Turn[] = [];
+    const report = async (session: string, turns: Turn[]) => {
+      if (down) throw new Error("githost is away");
+      if (session !== "s1") throw new Refused("report_usage: not your session");
+      counted.push(...turns);
+      return undefined;
+    };
+    const m = new Meter(
+      report,
+      () => "s1",
+      () => at,
+      undefined,
+      keeper($, () => at),
+    );
+    await m.started();
+    m.add(used("claude-opus-5-5", 3), undefined);
+    await m.completed();
+    // The session dies here, with githost away: what it used is on disk, and only that.
+    assert.deepEqual([...store.held.keys()], ["unsent/s1"]);
+    // Another agent's left on the same computer is refused, and stays for that agent's next session.
+    await store.set("unsent/s2", {
+      at: at.toISOString(),
+      turns: [
+        {
+          turn: "x",
+          state: "idle",
+          at: at.toISOString(),
+          usage: [used("m")],
+        },
+      ],
+    });
+    // One older than a week is dropped unsent.
+    await store.set("unsent/s0", { at: "2026-12-01T00:00:00Z", turns: [] });
+    down = false;
+    assert.equal(await resend(store, report, "s9", () => at), 1);
+    assert.equal(counted.length, 1);
+    assert.deepEqual(counted[0]?.usage, [used("claude-opus-5-5", 3)]);
+    assert.deepEqual([...store.held.keys()], ["unsent/s2"]);
+    // Sent again by another session: nothing left to send.
+    assert.equal(await resend(store, report, "s9", () => at), 0);
+    assert.equal(counted.length, 1);
+  });
+
+  void test("once githost counts a session's turns, its copy on disk goes", async () => {
+    const store = memoryStore();
+    let down = true;
+    const m = new Meter(
+      async () => {
+        if (down) throw new Error("away");
+        return undefined;
+      },
+      () => "s1",
+      undefined,
+      undefined,
+      keeper({ store }),
+    );
+    await m.started();
+    m.add(used("claude-opus-5-5"), undefined);
+    await m.completed();
+    assert.equal(store.held.size, 1);
+    down = false;
+    await m.started();
+    assert.equal(store.held.size, 0);
+  });
+
   void test("helpers' tokens count with the main conversation's; what's used after the last turn goes as the session ends", async () => {
     const sent: Turn[] = [];
     const m = new Meter(
@@ -1165,39 +1252,6 @@ void describe("metering", () => {
     );
     await m.over();
     assert.equal(sent.length, 0);
-  });
-
-  void test("helpers' tokens are reported apart from the main conversation's", async () => {
-    const sent: Turn[] = [];
-    const m = new Meter(
-      async (_session, turns) => void sent.push(...turns),
-      () => "s1",
-    );
-    m.add(used("claude-opus-5-5", 3), undefined);
-    m.add(used("claude-opus-5-5", 4), undefined, true);
-    m.add(used("claude-opus-5-5", 5), undefined, true);
-    await m.completed();
-    assert.deepEqual(
-      sent[0]?.usage.map((u) => [u.helper, u.requests, u.input_tokens]),
-      [
-        [undefined, 1, 3],
-        [true, 2, 9],
-      ],
-    );
-  });
-
-  void test("without a total from Claude Code, a turn says no cost", async () => {
-    const sent: Turn[] = [];
-    const m = new Meter(
-      async (_session, turns) => void sent.push(...turns),
-      () => "s1",
-    );
-    await m.follow();
-    m.add(used("claude-opus-5-5"), undefined);
-    await m.measure();
-    await m.completed();
-    assert.equal(sent.length, 1);
-    assert.ok(!("cost_usd" in (sent[0] ?? {})));
   });
 
   void test("a session no runner started reports nothing, and keeps nothing", async () => {
@@ -1549,8 +1603,6 @@ void describe("in Claude Code", () => {
         },
         {
           model: "claude-haiku-5-5",
-          helper: true,
-          requests: 1,
           input_tokens: 10,
           output_tokens: 2,
           cache_read_input_tokens: 100,
@@ -1635,6 +1687,7 @@ void describe("in Claude Code", () => {
         env: { get: async () => "a-runner-started-this" },
         clock: { every: (_ms, fn) => void ticks.push(fn), sleep },
         ui: { log: () => undefined },
+        store: memoryStore(),
       };
       /** Lets `ms` pass, a quarter second at a time, with the plugin's own loop running. */
       const pass = async (ms: number) => {

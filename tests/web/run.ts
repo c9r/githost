@@ -1067,7 +1067,12 @@ jobs:
     ["/repos", ["atlas", "builder"]],
     ["/pulls", ["Describe the parser", "Pull requests"]],
     ["/pulls?state=closed", ["Pull requests"]],
-    ["/agents", ["builder", "critic"]],
+    // A site administrator's /agents is their own; everyone's is a tab away (plat-git, bfc1199f1).
+    ["/agents", ["Who works in your repositories", "Everyone here"]],
+    [
+      "/agents?everyone=1",
+      ["builder", "critic", "Everyone with an account here"],
+    ],
     ["/agents/acceptance-agents/builder", ['opened <a class="fe-title"']],
     ["/activity", ["builder"]],
     [

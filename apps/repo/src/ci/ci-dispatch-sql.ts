@@ -8,11 +8,14 @@ const MAX_ERROR = 500;
 
 const COLUMNS =
   "dispatch_id AS dispatchId, event_id AS eventId, body, actor_id AS actorId, " +
-  "actor_owner_id AS actorOwnerId, standing, state, tries, " +
+  "actor_owner_id AS actorOwnerId, act, state, tries, " +
   "next_at AS nextAt, sent_at AS sentAt, error, created_at AS createdAt";
 
 function fromDispatchRow(r: Dispatch.Row): Dispatch.Val {
-  return { ...r, body: JSON.parse(r.body) as Dispatch.Body };
+  return {
+    ...r,
+    body: JSON.parse(r.body) as Dispatch.Body,
+  };
 }
 
 /** Where the merge queue keeps its groups' refs: a dispatch there runs for a group. */
@@ -47,8 +50,9 @@ function insertDispatch(
 ): boolean {
   return (
     sql.exec(
-      "INSERT INTO ci_dispatches (dispatch_id, event_id, body, actor_id, actor_owner_id, standing, rerun_of, group_ref, " +
-        "state, tries, next_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?) ON CONFLICT (event_id) DO NOTHING",
+      "INSERT INTO ci_dispatches (dispatch_id, event_id, body, actor_id, actor_owner_id, act, rerun_of, group_ref, " +
+        "state, tries, next_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?) " +
+        "ON CONFLICT (event_id) DO NOTHING",
       d.dispatchId,
       d.eventId,
       JSON.stringify(d.body),

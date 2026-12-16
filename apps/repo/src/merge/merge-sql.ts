@@ -249,6 +249,27 @@ function selectAutoMergeAct(sql: SqlStorage, number: number): Acts.Val {
   return ActsSql.select(sql, row?.act ?? Acts.NOBODY);
 }
 
+/** The pulls whose auto-merge `accountId`, an agent, turned on. One row a pull with auto-merge on. */
+function selectArmedBy(sql: SqlStorage, accountId: number): number[] {
+  return sql
+    .exec<{ number: number }>(
+      "SELECT number FROM auto_merge WHERE enabled_by_id = ?",
+      accountId,
+    )
+    .toArray()
+    .map((r) => r.number);
+}
+
+/** When pull `number`'s auto-merge was turned on, or undefined while it's off. */
+function selectEnabledAt(sql: SqlStorage, number: number): number | undefined {
+  return sql
+    .exec<{ at: number }>(
+      "SELECT enabled_at AS at FROM auto_merge WHERE number = ?",
+      number,
+    )
+    .toArray()[0]?.at;
+}
+
 /** The merge decision that turned pull `number`'s auto-merge on, or null (on directly, or off). */
 function selectAutoMergeDecision(
   sql: SqlStorage,
@@ -443,6 +464,8 @@ export {
   selectCheck,
   putCheck,
   selectAutoMerge,
+  selectArmedBy,
+  selectEnabledAt,
   putAutoMerge,
   selectAutoMergeAct,
   deleteAutoMerge,

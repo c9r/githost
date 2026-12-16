@@ -33,7 +33,7 @@ import { portsFromEnv } from "../src/repo/ports.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import * as RepoSql from "../src/repo/repo-sql.ts";
-import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as Rules from "./fixtures/rules.ts";
 import * as Protection from "../src/protection/protection.ts";
 import type * as Tenant from "../src/repo/tenant-port.ts";
 import { handleRepoService } from "../src/service.ts";
@@ -73,6 +73,7 @@ const tenant: Tenant.Port = {
   admitCi: () => Promise.resolve({ ok: true as const }),
   settle: async () => {},
   deliver: async (_t, b) => ({ acked: b.events.at(-1)?.seq ?? 0, refused: [] }),
+  audit: () => Promise.resolve(),
   unlist: async () => {},
   usage: () =>
     Promise.resolve({
@@ -391,14 +392,14 @@ describe("forks", () => {
       };
       instance.context = undefined;
     });
-    const sync = async (): Promise<Response> =>
+    const sync = async (branch = "main"): Promise<Response> =>
       domain(forkId).fetch("https://repo/forks/merge-upstream", {
         method: "POST",
         headers: {
           authorization: "Bearer " + (await seal(user(OWNER, "upstreamer"))),
           "content-type": "application/json",
         },
-        body: JSON.stringify({ branch: "main" }),
+        body: JSON.stringify({ branch }),
       });
     const synced = await sync();
     expect(synced.status).toBe(200);
@@ -442,6 +443,41 @@ describe("forks", () => {
       pushed: [["refs/heads/main", ahead]],
     });
     expect(await borrows(parentId)).toContain(`${third}@${String(forkId)}`);
+
+    // A branch the parent made since the fork: the fork gets it at the parent's tip, with nothing
+    // to merge and its packs listed here already. One neither has is refused.
+    const branched = oid(0xa12);
+    await runInDurableObject(
+      domain(parentId),
+      (_: RepoDomain, state: DurableObjectState) => {
+        RefsSql.apply(
+          state.storage.sql,
+          [{ name: "refs/heads/newer", old: "0".repeat(40), new: branched }],
+          {
+            act: Acts.nobody,
+            reason: "push",
+            session: null,
+          },
+          Date.now(),
+          false,
+        );
+      },
+    );
+    const created = await sync("newer");
+    expect(created.status).toBe(200);
+    expect(await created.json()).toMatchObject({ mergeType: "fast-forward" });
+    expect(asked).toHaveLength(1);
+    expect(
+      await runInDurableObject(
+        domain(forkId),
+        (_: RepoDomain, state: DurableObjectState) =>
+          RefsSql.select(state.storage.sql, "refs/heads/newer")?.oid,
+      ),
+    ).toBe(branched);
+    expect(await (await sync("newer")).json<object>()).toMatchObject({
+      mergeType: "none",
+    });
+    expect((await sync("nowhere")).status).toBe(422);
 
     // Both moved: the fork's main has a commit of its own, the parent's another. The engine's
     // merge commit is the fork's main now, and its pack is the fork's own.
@@ -491,14 +527,14 @@ describe("forks", () => {
         domain(forkId),
         (_: RepoDomain, state: DurableObjectState) =>
           on
-            ? ProtectionSql.put(
+            ? Rules.put(
                 state.storage.sql,
                 "refs/heads/main",
                 { ...Protection.MIGRATED, reviews: null, linearHistory: true },
                 null,
                 Date.now(),
               )
-            : ProtectionSql.remove(state.storage.sql, "refs/heads/main"),
+            : Rules.remove(state.storage.sql, "refs/heads/main"),
       );
     await linearRule(true);
     const linear = await sync();
@@ -978,10 +1014,36 @@ describe("forks", () => {
           Date.now(),
           false,
         );
+        RefsSql.apply(
+          state.storage.sql,
+          [
+            { name: "refs/heads/newer", old: "0".repeat(40), new: oid(0xa22) },
+            {
+              name: "refs/heads/off-old",
+              old: "0".repeat(40),
+              new: oid(0xa23),
+            },
+            {
+              name: "refs/heads/off-tip",
+              old: "0".repeat(40),
+              new: oid(0xa24),
+            },
+          ],
+          {
+            act: Acts.nobody,
+            reason: "push",
+            session: null,
+          },
+          Date.now(),
+          false,
+        );
         addPack(state.storage.sql, later);
       },
     );
     const asked: unknown[] = [];
+    const adopted: unknown[] = [];
+    // The parent's packs, read as they stood, may no longer hold its tip: the engine says so.
+    let headMissing = false;
     await runInDurableObject(domain(forkId), (instance: RepoDomain) => {
       const ports = instance.portsOf();
       instance.ports = {
@@ -997,6 +1059,20 @@ describe("forks", () => {
         },
         engine: {
           ...ports.engine,
+          adopt: async ({ source, from, head, have, key }) => {
+            adopted.push({ source, from, head, have });
+            return {
+              key,
+              objects: headMissing ? 0 : 2,
+              bytes: headMissing ? 0 : 200,
+              duplicates: 0,
+              commits: headMissing ? [] : [...head],
+              fastForward: true,
+              forgotten: [],
+              tooLarge: false,
+              headMissing,
+            };
+          },
           code: async <T>(_g: unknown, action: string, params: unknown) => {
             const { carry, theirs } = params as Record<string, unknown>;
             asked.push({ action, carry, theirs });
@@ -1005,6 +1081,24 @@ describe("forks", () => {
               return {
                 ok: true as const,
                 value: { refs: [{ ref: "refs/heads/main", changes: [] }] } as T,
+              };
+            // A path-limited writer's new branch: what it changes, and where it leaves main.
+            if (action === "mergeability")
+              return {
+                ok: true as const,
+                value: {
+                  paths: { paths: ["src/a.ts"], truncated: false },
+                } as T,
+              };
+            if (action === "compare")
+              return {
+                ok: true as const,
+                value: {
+                  mergeBase:
+                    (params as { head: string }).head === oid(0xa23)
+                      ? oid(0xa20)
+                      : ahead,
+                } as T,
               };
             // The carrying fast-forward stores what the fork lacks in its own pack.
             return {
@@ -1050,6 +1144,85 @@ describe("forks", () => {
         RefsSql.select(state.storage.sql, "refs/heads/main")?.oid,
     );
     expect(main).toBe(ahead);
+
+    // A branch the fork lacks: what it reaches beyond the fork's main is stored here, and again
+    // none of the parent's packs is listed.
+    const created = await domain(forkId).fetch(
+      "https://repo/forks/merge-upstream",
+      {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + (await seal(who)),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ branch: "newer" }),
+      },
+    );
+    expect(created.status, await created.clone().text()).toBe(200);
+    expect(adopted).toEqual([
+      {
+        source: `r${String(parentId)}`,
+        from: [`r${String(parentId)}/p1.pack`, later],
+        head: [oid(0xa22)],
+        have: [ahead],
+      },
+    ]);
+    const withNewer = await seen(forkId);
+    expect(withNewer.packs).not.toContain(later);
+    expect(withNewer.packs).toHaveLength(after.packs.length + 1);
+    expect(withNewer.refs).toBe(after.refs + 1);
+
+    // Someone held to src/: a new branch counts from where it leaves main, as their push of it
+    // would, and only when that commit was accepted here. One that leaves main's history further
+    // back may bring what they couldn't change, unseen from there.
+    const limited: Principal = {
+      ...who,
+      token: {
+        id: "t-src",
+        scopes: { contents: "write" },
+        repos: "all",
+        refs: null,
+        paths: ["src/"],
+        expiresAt: null,
+        agentsOrg: null,
+      },
+    };
+    const syncAs = async (branch: string): Promise<Response> =>
+      domain(forkId).fetch("https://repo/forks/merge-upstream", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + (await seal(limited)),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ branch }),
+      });
+    const behind = await syncAs("off-old");
+    expect(behind.status, await behind.clone().text()).toBe(403);
+    expect(await behind.json<{ message: string }>()).toMatchObject({
+      message: expect.stringContaining("never a branch's tip here") as unknown,
+    });
+    headMissing = true;
+    const lost = await syncAs("off-tip");
+    expect(lost.status, await lost.clone().text()).toBe(409);
+    expect(
+      await runInDurableObject(
+        domain(forkId),
+        (_: RepoDomain, state: DurableObjectState) =>
+          RefsSql.select(state.storage.sql, "refs/heads/off-tip")?.oid,
+      ),
+    ).toBeUndefined();
+    headMissing = false;
+    const fromTip = await syncAs("off-tip");
+    expect(fromTip.status, await fromTip.clone().text()).toBe(200);
+    expect(
+      await runInDurableObject(
+        domain(forkId),
+        (_: RepoDomain, state: DurableObjectState) => ({
+          old: RefsSql.select(state.storage.sql, "refs/heads/off-old")?.oid,
+          tip: RefsSql.select(state.storage.sql, "refs/heads/off-tip")?.oid,
+        }),
+      ),
+    ).toEqual({ old: undefined, tip: oid(0xa24) });
   });
 
   it("takes the lender's counts only while it lists nothing the lender doesn't", async () => {
@@ -1593,7 +1766,7 @@ describe("forks", () => {
         const row = PullsSql.selectRow(sql, number);
         const migrated = Protection.MIGRATED.reviews;
         if (row === undefined || migrated === null) throw new Error("no pull");
-        ProtectionSql.put(
+        Rules.put(
           sql,
           "refs/heads/main",
           {
@@ -1624,7 +1797,7 @@ describe("forks", () => {
           number,
         );
         sql.exec("DELETE FROM reviews WHERE review_id = 9000");
-        ProtectionSql.remove(sql, "refs/heads/main");
+        Rules.remove(sql, "refs/heads/main");
         return approvals.length;
       });
     expect(await approvedBy(lead + 2, { accountId: lead, login: "lead" })).toBe(

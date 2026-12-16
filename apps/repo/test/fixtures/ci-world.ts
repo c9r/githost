@@ -240,6 +240,7 @@ async function world(): Promise<World> {
         teamIds: () => Promise.resolve([]),
         expandTeams: () => Promise.resolve({ members: [], next: null }),
         owns: () => Promise.resolve(false),
+        audit: () => Promise.resolve(),
       },
       directory: {
         ...unusedDirectory,

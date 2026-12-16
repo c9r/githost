@@ -1,6 +1,6 @@
 // The Tenant Domain's actor queue: every aspect's messages, dispatched by type (backend-actor):
-// places' word that one is free, reach's members' logins, retention's scheduled prune, usage's notices to auth, and views'
-// deliveries to homes.
+// places' word that one is free, reach's members' logins, retention's scheduled prune, usage's
+// notices to auth, and views' deliveries to homes.
 import type * as Queue from "@githost/lib/queue";
 import * as FactsActor from "./facts/facts-actor.ts";
 import * as PlacesActor from "./places/places-actor.ts";
