@@ -30,7 +30,7 @@ import type {
   Command as EngineCommand,
 } from "@githost/engine/contract";
 import { requireService } from "@githost/lib/claims";
-import { HttpError } from "@githost/lib/http-error";
+import { HttpError, type RefusalCode } from "@githost/lib/http-error";
 import { RESTORE_WINDOW_MS } from "@githost/lib/versions";
 import * as OverlapOps from "../overlap/overlap-ops.ts";
 import * as Queue from "@githost/lib/queue";
@@ -48,7 +48,7 @@ import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import { recordedSession } from "../provenance/session.ts";
 import { can, decidingClaims, subjectOf } from "../repo/can.ts";
 import { mintPacksGrant, REQUEST_GRANT_MS } from "../repo/mint.ts";
-import { engineScopes, type PathGate } from "../repo/path-gate.ts";
+import { engineScopes } from "../repo/path-gate.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "../refs/refs.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
@@ -169,7 +169,9 @@ function roleOnce(access: Repo.ContextAccess): Repo.ContextAccess {
 async function refCheck(
   access: Repo.ContextAccess,
   c: Command,
-): Promise<{ error: string } | { bypass: boolean }> {
+): Promise<
+  { error: string; code?: RefusalCode | undefined } | { bypass: boolean }
+> {
   try {
     const answer = await can(access, "contents:write", {
       ref: c.ref,
@@ -179,7 +181,7 @@ async function refCheck(
     return { bypass: answer.bypass !== null };
   } catch (error) {
     if (error instanceof HttpError && error.status < 500)
-      return { error: error.message };
+      return { error: error.message, code: error.code };
     throw error;
   }
 }
@@ -190,6 +192,7 @@ function refusedAll(
   refused: readonly RefReport[],
   rest: string,
   unpack = "ok",
+  code?: RefusalCode,
 ): Report {
   const own = new Map(refused.map((r) => [r.ref, r]));
   return {
@@ -198,7 +201,7 @@ function refusedAll(
       ...refused,
       ...commands
         .filter((c) => !own.has(c.ref))
-        .map((c) => ({ ref: c.ref, error: rest })),
+        .map((c) => ({ ref: c.ref, error: rest, code })),
     ],
   };
 }
@@ -225,6 +228,7 @@ async function startReceive(
           started.refs,
           STORAGE_LIMIT,
           overLimitWords(started.overLimit),
+          started.overLimit.limit?.code,
         ),
       }
     : started;
@@ -304,7 +308,7 @@ async function openReceive(
             ? { error: NOTHING_TO_DELETE }
             : await refCheck(once, c);
     seen.add(c.ref);
-    if ("error" in checked) refused.push({ ref: c.ref, error: checked.error });
+    if ("error" in checked) refused.push({ ref: c.ref, ...checked });
     else {
       allowed.push({ ref: c.ref, old: c.old, new: c.new });
       if (checked.bypass) bypass.push(c.ref);
@@ -383,7 +387,6 @@ async function openReceive(
     },
     {
       admin,
-      hooksGranted: paths.hooksGranted,
       skip: req.hooksOption === "skip",
     },
     now,
@@ -406,26 +409,12 @@ async function openReceive(
       refused,
       bypass,
       scopes: paths.scopes,
-      hooksRule: hooksRuled(paths, allowed),
       admin,
       act,
       choosesDefault,
       hooks,
     },
   };
-}
-
-/**
- * The refs of `commands` where the writer may not change the hooks: the default branch, for a
- * writer who isn't an admin and has no grant naming `.githost/` (path-gate.ts). A path-limited
- * writer is the engine's path grant check's instead.
- */
-function hooksRuled(
-  paths: PathGate,
-  commands: readonly EngineCommand[],
-): string[] {
-  if (paths.hooksGranted) return [];
-  return commands.filter((c) => paths.needed(c.ref)).map((c) => c.ref);
 }
 
 /**
@@ -584,7 +573,6 @@ function applyReceive(
       changed: new Map(o.changed.map((c) => [c.ref, c.changed])),
     };
     const changed = facts.changed;
-    const hooksRule = new Set(req.hooksRule);
     const rules = ProtectionSql.list(sql).map(Protection.summary);
     const refusals: RefReport[] = [];
     const going: Refs.Command[] = [];
@@ -611,18 +599,18 @@ function applyReceive(
         else refusals.push({ ref: c.ref, error: NOT_A_COMMIT });
         continue;
       }
-      const error = updateRefusal(
+      const own = updateRefusal(
         c,
         facts,
         rules,
         req.scopes,
         (oid) => RefsSql.wasTip(sql, oid),
         req.admin,
-        hooksRule.has(c.ref),
       );
       // githost's own policy first, then the hooks (main's order).
-      const refusal = error ?? hookRefused.get(c.ref) ?? null;
-      if (refusal !== null) refusals.push({ ref: c.ref, error: refusal });
+      const hook = hookRefused.get(c.ref);
+      const refusal = own ?? (hook === undefined ? null : { error: hook });
+      if (refusal !== null) refusals.push({ ref: c.ref, ...refusal });
       else
         going.push({
           name: c.ref,
@@ -662,9 +650,6 @@ function applyReceive(
       kind: subject.kind === "agent" ? "agent" : "user",
       reason: "push",
       session,
-      chain: subject.chain,
-      countsAs: req.countsAs,
-      refs: req.refs,
       // Not when a ref was refused: it may be the one that would have been chosen, and the engine
       // looked for the hooks there.
       choosesDefault:
@@ -771,6 +756,7 @@ function applyReceive(
             },
           },
           now,
+          { act },
         );
     if (applied.some((u) => fanout.quiet.has(u.name) && RefsSql.keeps(u)))
       ReplicationOps.recordTagsReplaced(context, context.entity, now);
@@ -1036,7 +1022,6 @@ function pushFanout(
 }
 
 export {
-  hooksRuled,
   openReceive,
   PUSH_AGAIN,
   pushFanout,

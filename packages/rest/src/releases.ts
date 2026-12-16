@@ -18,8 +18,13 @@ import {
   updateAsset as updateAssetAt,
   updateRelease as updateReleaseAt,
 } from "@githost/repo/releases-client";
+import type { CodeActions } from "@githost/engine/contract";
+import { codeClient } from "@githost/repo/code-client";
+import { linkFacts } from "@githost/repo/issues-client";
 import type * as Releases from "@githost/repo/releases";
+import { BOUNDS as BODIES, bodiesHtml } from "./bodies.ts";
 import { flag, invalid, text, type Body } from "./body.ts";
+import { answered } from "./code.ts";
 import type { Deps } from "./deps.ts";
 import { namesOf, notFound, credentialed, type Names } from "./names.ts";
 import {
@@ -32,8 +37,8 @@ import {
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
-  listReleases: 3,
-  getRelease: 3,
+  listReleases: 3 + BODIES.bodiesHtml,
+  getRelease: 3 + BODIES.bodiesHtml,
   createRelease: 3,
   updateRelease: 3,
   deleteRelease: 2,
@@ -93,6 +98,46 @@ const peopleOf = (r: Releases.Val): number[] => [
   ...r.assets.map((a) => a.uploader.accountId),
 ];
 
+/** A release, with its notes as HTML when they were asked for and one render could answer them. */
+type Release = ReturnType<typeof releaseShape> & {
+  readonly body_html?: string;
+};
+
+/**
+ * Releases shaped, with `html` each one's notes rendered too (`body_html`, GitHub's
+ * `Accept: …html+json`): at most 3 calls more for them all, and none when none has notes.
+ */
+async function withNotes(
+  deps: Deps,
+  d: DirectoryRepo,
+  releases: readonly Releases.Val[],
+  shaped: readonly ReturnType<typeof releaseShape>[],
+  html: boolean,
+): Promise<Release[]> {
+  if (!html) return [...shaped];
+  const full = d.owner + "/" + d.name;
+  const notes = await bodiesHtml(
+    {
+      directory: deps.directory,
+      linkFacts: (numbers) => linkFacts(deps.collab, d.id, numbers),
+      markdown: async (params) =>
+        answered<CodeActions["markdown"]["answer"]>(
+          await codeClient.read(await deps.code(), {
+            repo: { owner: d.owner, name: d.name },
+            action: "markdown",
+            params,
+          }),
+        ),
+    },
+    { full },
+    releases.map((r) => r.body),
+  );
+  return shaped.map((r, i) => {
+    const body_html = notes[i];
+    return body_html === undefined ? r : { ...r, body_html };
+  });
+}
+
 async function shapeOne(deps: Deps, d: DirectoryRepo, r: Releases.Val) {
   const names = await namesOf(deps, [], peopleOf(r));
   return releaseShape(shapingOf(deps, d, names), r);
@@ -106,14 +151,16 @@ function nullableText(b: Body, key: string): string | null | undefined {
 
 /**
  * `GET /repos/:owner/:repo/releases`: newest first (drafts only to writers), Link's next on the
- * id. Calls: the repository (1), the Repo's page (1), the people (1).
+ * id; with `html`, each one's notes as `body_html`. Calls: the repository (1), the Repo's page (1),
+ * the people (1), and the notes' (≤3) when asked.
  */
 export async function listReleases(
   deps: Deps,
   owner: string,
   name: string,
   q: PageQuery,
-): Promise<Page<ReturnType<typeof releaseShape>>> {
+  html = false,
+): Promise<Page<Release>> {
   const { limit, skip } = spanOf(q);
   const before = idKeyOf(q);
   const d = await repoNamed(deps, owner, name);
@@ -126,23 +173,32 @@ export async function listReleases(
   const s = shapingOf(deps, d, names);
   const next = page.next === null ? NaN : Number(page.next);
   return {
-    items: page.items.map((r) => releaseShape(s, r)),
+    items: await withNotes(
+      deps,
+      d,
+      page.items,
+      page.items.map((r) => releaseShape(s, r)),
+      html,
+    ),
     next: Number.isSafeInteger(next) ? cursorOf("id", next) : null,
   };
 }
 
 /**
  * `GET /repos/:owner/:repo/releases/:id`, `/releases/tags/:tag` and `/releases/latest`. Calls: the
- * repository (1), the Repo (1), the people (1).
+ * repository (1), the Repo (1), the people (1), and with `html` its notes' (≤3).
  */
 export async function getRelease(
   deps: Deps,
   owner: string,
   name: string,
   which: Which,
-) {
+  html = false,
+): Promise<Release> {
   const d = await repoNamed(deps, owner, name);
-  return await shapeOne(deps, d, await getReleaseAt(deps.collab, d.id, which));
+  const r = await getReleaseAt(deps.collab, d.id, which);
+  const shaped = await shapeOne(deps, d, r);
+  return (await withNotes(deps, d, [r], [shaped], html))[0] ?? shaped;
 }
 
 /**

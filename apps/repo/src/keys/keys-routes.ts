@@ -69,9 +69,9 @@ const KEYS_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/keys/:number(\\d+)/users/:agentId(\\d+)",
     accepts: [MANAGE],
-    subrequests: 1,
+    subrequests: 3,
     summary:
-      "Let an agent use the key: Keys.GiveBody. 422 agent-stopped or agent-no-access when the Tenant (1) says it couldn't.",
+      "Let an agent use the key: Keys.GiveBody. 422 agent-stopped, agent-ended or agent-no-access when the Tenant (1) says it couldn't. Its home notes the repository first (1).",
   },
   {
     aspect: "keys",
@@ -83,13 +83,31 @@ const KEYS_ROUTES: readonly Route[] = [
   },
   {
     aspect: "keys",
+    method: "GET",
+    path: "/agents/:agentId(\\d+)",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary:
+      "What one agent was given here and hasn't run out: Keys.Given[], at most one a key. Not whether it may use them now. For its home's list of all it has.",
+  },
+  {
+    aspect: "keys",
+    method: "GET",
+    path: "/held",
+    accepts: [service(["engine"], "key")],
+    subrequests: 1,
+    summary:
+      "The keys this agent may use now, for its container's stand-ins: Keys.HeldAnswer. Asks the Tenant (1).",
+  },
+  {
+    aspect: "keys",
     method: "POST",
     path: "/use",
     // The engine names the agent from how it started the container, never from what the container says.
     accepts: [service(["engine"], "key")],
     subrequests: 1,
     summary:
-      "May this agent's request carry this key now: Keys.UseBody to Keys.UseAnswer. Asks the Tenant (1).",
+      "May each of these requests of an agent's (at most 32) carry its key now: Keys.UseBody to Keys.UseAnswer, in order. Asks the Tenant once (1).",
   },
 ];
 

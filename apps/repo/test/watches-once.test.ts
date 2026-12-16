@@ -212,6 +212,8 @@ describe("a watch on one thing", () => {
           headBranch: "main",
           actor: { accountId: OTHER, ownerId: null },
           triggeringActor: { accountId: OTHER, ownerId: null },
+          act: Acts.NOBODY,
+          noSecrets: null,
           status: "in_progress",
           pulls: [],
         },

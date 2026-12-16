@@ -73,6 +73,7 @@ const run = (
   triggeringActor: person,
   status: "queued",
   pulls: [],
+  standing: "writer",
   ...over,
 });
 
@@ -248,6 +249,29 @@ describe("ci workflows, runs and jobs", () => {
     expect((await page("?status=failure")).total).toBe(0);
     expect((await page("?status=completed")).total).toBe(0);
     expect((await page("")).total).toBe(3);
+  });
+
+  it("is whoever asked for it again's, when a hook began it; a stranger's code stays a stranger's", async () => {
+    const stub = await fresh("ci-runs-standing");
+    const got = await seed(stub, (sql) => {
+      const { workflowId } = CiRunsSql.registerWorkflow(
+        sql,
+        1,
+        { path: ".githost/workflows/ci.yml", name: "CI" },
+        AT,
+      );
+      return (["mod", "stranger", "writer"] as const).map((standing) => {
+        const { runId } = CiRunsSql.insertRun(
+          sql,
+          1,
+          run(workflowId, { standing }),
+          AT,
+        );
+        CiRunsSql.startAttempt(sql, runId, 2, person, AT + 1);
+        return CiRunsSql.selectStanding(sql, runId);
+      });
+    });
+    expect(got).toEqual(["writer", "stranger", "writer"]);
   });
 
   it("a page filtered by two keys walks at most RUN_WINDOW runs, coming back short with a next", async () => {

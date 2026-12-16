@@ -94,6 +94,39 @@ describe("the 401 and the metadata", () => {
     );
     expect(other.status).toBe(404);
   });
+
+  it("sends a subdomain of its host, mcp.<host> before /mcp moved, to the same path there; another host isn't sent", async () => {
+    const w = fakeWorld();
+    const moved = await handleMcpRequest(
+      new Request("http://mcp.localhost:7800/mcp?x=1", {
+        method: "POST",
+        body: "{}",
+      }),
+      w.bindings,
+    );
+    expect([
+      moved.status,
+      moved.headers.get("location"),
+      moved.headers.get("x-content-type-options"),
+    ]).toEqual([308, "http://localhost:7800/mcp?x=1", "nosniff"]);
+    const meta = await handleMcpRequest(
+      new Request(
+        "http://mcp.localhost:7800/.well-known/oauth-protected-resource/mcp",
+      ),
+      w.bindings,
+    );
+    expect(meta.headers.get("location")).toBe(
+      "http://localhost:7800/.well-known/oauth-protected-resource/mcp",
+    );
+    const elsewhere = await handleMcpRequest(
+      new Request("http://evil.example/mcp", { method: "POST", body: "{}" }),
+      w.bindings,
+    );
+    expect(elsewhere.status).not.toBe(308);
+    // No answer of mcp's may be sniffed into a page on the web app's origin, an error's included.
+    expect(elsewhere.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(w.sent).toEqual([]);
+  });
 });
 
 describe("the seal cache", () => {
