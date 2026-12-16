@@ -211,6 +211,15 @@ const ADMIN_ROUTES: readonly Route[] = [
   },
   {
     aspect: "admin",
+    method: "POST",
+    path: "/api/admin/repos/:repo/reclaim",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Reclaim's next step due now and nothing else changed, for operators (a scan looks at every pack again, and a rewrite follows where one is due), after the caller and auth's site-admin (1): the directory's repository (1), repo's POST /packs/reclaim with S(api, reclaim-due) for the caller (1). 202 with reclaim's state; 404 for no such repository.",
+  },
+  {
+    aspect: "admin",
     method: "GET",
     path: "/api/admin/repos/:repo/check",
     accepts: [raw],

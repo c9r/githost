@@ -2448,6 +2448,9 @@ async function fakeRepo(
   // An administrator's read of reclaim's state: what repo's route answers.
   if (s.method === "GET" && s.path === "/packs/reclaim")
     return { status: 200, body: RECLAIM_STATE };
+  // An administrator's ask for reclaim's next scan: its state as it then stands.
+  if (s.method === "POST" && s.path === "/packs/reclaim")
+    return { status: 202, body: RECLAIM_STATE };
   // An administrator's connectivity check: started, then read by id (`done` has ended).
   if (s.method === "POST" && s.path === "/packs/check")
     return { status: 202, body: { id: "c-1", running: true } };
