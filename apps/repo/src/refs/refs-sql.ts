@@ -14,6 +14,8 @@ import migration0006 from "../../migrations/refs/0006-pull-session-counts.sql";
 import migration0007 from "../../migrations/refs/0007-ref-facts.sql";
 import migration0008 from "../../migrations/refs/0008-commit-push-ref.sql";
 import migration0009 from "../../migrations/refs/0009-kept-expiry-asked.sql";
+import migration0010 from "../../migrations/refs/0010-kept-removals.sql";
+import migration0011 from "../../migrations/refs/0011-ref-log-replaced.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -40,18 +42,10 @@ const refsMigrations: readonly Migration[] = [
     sql: migration0006,
   },
   { aspect: "refs", version: 7, name: "ref-facts", sql: migration0007 },
-  {
-    aspect: "refs",
-    version: 8,
-    name: "commit-push-ref",
-    sql: migration0008,
-  },
-  {
-    aspect: "refs",
-    version: 9,
-    name: "kept-expiry-asked",
-    sql: migration0009,
-  },
+  { aspect: "refs", version: 8, name: "commit-push-ref", sql: migration0008 },
+  { aspect: "refs", version: 9, name: "kept-expiry-asked", sql: migration0009 },
+  { aspect: "refs", version: 10, name: "kept-removals", sql: migration0010 },
+  { aspect: "refs", version: 11, name: "ref-log-replaced", sql: migration0011 },
 ];
 
 /** The merge queue's own branches: rebuilt as the queue moves, never anyone's work to restore. */
@@ -233,8 +227,8 @@ function applyRefCommands(
       );
     const { seq } = sql
       .exec<{ seq: number }>(
-        "INSERT INTO ref_log (ref, old, new, agent_id, agent_owner_id, kind, reason, session, chain, login, at) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq",
+        "INSERT INTO ref_log (ref, old, new, agent_id, agent_owner_id, kind, reason, session, chain, login, at, replaced) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq",
         c.name,
         c.old,
         c.new,
@@ -244,6 +238,7 @@ function applyRefCommands(
         c.reason ?? write.reason,
         write.session,
         now,
+        keeps(c) ? 1 : 0,
       )
       .one();
     if (keeps(c)) {
@@ -280,12 +275,14 @@ type RefLogRow = {
   readonly at: number;
   /** 1 when the tip this update replaced is still kept. */
   readonly kept: number;
+  /** 1 when it replaced its old tip, kept still or not. */
+  readonly replaced: number;
 };
 
 const LOG_COLUMNS =
   "l.seq AS seq, l.ref AS ref, l.old AS old, l.new AS new, l.agent_id AS agentId, " +
-  "l.agent_owner_id AS agentOwnerId, l.kind AS kind, l.reason AS reason, l.session AS session, " +
-  "l.chain AS chain, l.at AS at, k.seq IS NOT NULL AS kept";
+  "l.agent_owner_id AS agentOwnerId, l.act AS act, l.reason AS reason, l.session AS session, " +
+  "l.at AS at, k.seq IS NOT NULL AS kept, l.replaced AS replaced";
 
 /** The log joined to what it kept: one primary-key probe of kept_tips per row. */
 const LOG_FROM = "ref_log l LEFT JOIN kept_tips k ON k.seq = l.seq";
@@ -310,6 +307,7 @@ function fromRefLogRow(
     chain: act.chain,
     at: r.at,
     kept: r.kept !== 0,
+    replaced: r.replaced !== 0,
   };
 }
 
@@ -341,6 +339,46 @@ function selectRefLog(sql: SqlStorage, q: Refs.LogQuery): Repo.RefUpdate[] {
     page.map((r) => r.act),
   );
   return page.map((r) => fromRefLogRow(r, acts));
+}
+
+/** The seq of `ref`'s latest update that replaced its old tip, or 0 (ref_log_replaced). */
+function selectLastReplaced(sql: SqlStorage, ref: string): number {
+  return (
+    sql
+      .exec<{ seq: number }>(
+        "SELECT seq FROM ref_log WHERE ref = ? AND replaced = 1 ORDER BY seq DESC LIMIT 1",
+        ref,
+      )
+      .toArray()[0]?.seq ?? 0
+  );
+}
+
+/** Whether a ref points at `oid` now: any ref's target (refs_target), or `ref`'s own tag object. */
+function isTip(sql: SqlStorage, ref: string, oid: string): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM refs WHERE COALESCE(peeled, oid) = ? UNION ALL SELECT 1 FROM refs WHERE name = ? AND oid = ? LIMIT 1",
+        oid,
+        ref,
+        oid,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** What `ref` points at, or last pointed at when it's gone; null when it never existed. */
+function selectLastTip(sql: SqlStorage, ref: string): string | null {
+  const now = selectRef(sql, ref)?.oid;
+  if (now !== undefined) return now;
+  return (
+    sql
+      .exec<{ old: string }>(
+        "SELECT old FROM ref_log WHERE ref = ? ORDER BY seq DESC LIMIT 1",
+        ref,
+      )
+      .toArray()[0]?.old ?? null
+  );
 }
 
 /** One row of the acceptance log: who by name, as recorded, and the update. */
@@ -537,10 +575,25 @@ function expireKept(
 
 /**
  * An administrator's expiry: every kept tip kept at or before `before` goes on the next pass, now,
- * not when the window ends. Arms the pass at once (one refs/expire-kept now; a later one queued
- * meanwhile finds its due moved and does nothing). → how many kept tips there are now.
+ * not when the window ends, ahead of background work: someone is waiting. Arms the pass at once (one
+ * refs/expire-kept now; a later one queued meanwhile finds its due moved and does nothing). Recorded
+ * as `by`'s removal (null: a site administrator's) when there's any to take. → how many kept tips
+ * there are now.
  */
-function askExpireKept(sql: SqlStorage, before: number, now: number): number {
+function askExpireKept(
+  sql: SqlStorage,
+  before: number,
+  by: Repo.Actor | null,
+  now: number,
+): number {
+  const { n: tips } = sql
+    .exec<{ n: number }>(
+      "SELECT count(*) AS n FROM kept_tips WHERE at <= ?",
+      before,
+    )
+    .one();
+  if (tips > 0)
+    insertKeptRemoval(sql, { ref: null, replacedAt: null, tips, by, at: now });
   sql.exec(
     "INSERT INTO kept_expiry (id, due, asked) VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET due = excluded.due, asked = excluded.asked",
     now,
@@ -549,7 +602,7 @@ function askExpireKept(sql: SqlStorage, before: number, now: number): number {
   QueueSql.enqueue(
     sql,
     { type: "refs/expire-kept" },
-    { priority: Queue.PRIORITY_BACKGROUND, scheduled: now },
+    { priority: Queue.PRIORITY_FOREGROUND, scheduled: now },
   );
   return sql.exec<{ n: number }>("SELECT count(*) AS n FROM kept_tips").one().n;
 }
@@ -557,6 +610,65 @@ function askExpireKept(sql: SqlStorage, before: number, now: number): number {
 /** Forget one kept tip now. The expiry pass, if armed for it, finds it gone. */
 function deleteKept(sql: SqlStorage, seq: number): void {
   sql.exec("DELETE FROM kept_tips WHERE seq = ? RETURNING seq", seq).toArray();
+}
+
+/** Record a removal of kept tips before they expired: who, when and which ref, never the ids. */
+function insertKeptRemoval(
+  sql: SqlStorage,
+  r: {
+    readonly ref: string | null;
+    readonly replacedAt: number | null;
+    readonly tips: number;
+    readonly by: Repo.Actor | null;
+    readonly at: number;
+  },
+): void {
+  sql.exec(
+    "INSERT INTO kept_removals (ref, replaced_at, tips, account_id, owner_id, at) VALUES (?, ?, ?, ?, ?, ?)",
+    r.ref,
+    r.replacedAt,
+    r.tips,
+    r.by?.accountId ?? null,
+    r.by?.ownerId ?? null,
+    r.at,
+  );
+}
+
+type KeptRemovalRow = {
+  readonly id: number;
+  readonly ref: string | null;
+  readonly replacedAt: number | null;
+  readonly tips: number;
+  readonly accountId: number | null;
+  readonly ownerId: number | null;
+  readonly at: number;
+};
+
+/** A page of removals, newest first, below id `before`. */
+function selectKeptRemovals(
+  sql: SqlStorage,
+  before: number | null,
+  limit: number,
+): Refs.KeptRemoval[] {
+  return sql
+    .exec<KeptRemovalRow>(
+      "SELECT id, ref, replaced_at AS replacedAt, tips, account_id AS accountId, owner_id AS ownerId, at " +
+        "FROM kept_removals WHERE id < ? ORDER BY id DESC LIMIT ?",
+      before ?? Number.MAX_SAFE_INTEGER,
+      limit,
+    )
+    .toArray()
+    .map((r) => ({
+      id: r.id,
+      ref: r.ref,
+      replacedAt: r.replacedAt,
+      removed: r.tips,
+      by:
+        r.accountId === null
+          ? null
+          : { accountId: r.accountId, ownerId: r.ownerId },
+      at: r.at,
+    }));
 }
 
 /** When the expiry pass is next due, or undefined when it's disarmed. */
@@ -619,6 +731,12 @@ export {
   selectFacts,
   applyRefCommands as apply,
   deleteKept,
+  keeps,
+  insertKeptRemoval,
+  selectKeptRemovals,
+  selectLastReplaced,
+  isTip,
+  selectLastTip,
   selectRefLog as selectLog,
   selectAcceptanceLog,
   lastLogSeq,

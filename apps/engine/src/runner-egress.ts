@@ -8,14 +8,20 @@
 //   POST /<owner>/<name>/git-upload-pack          its checkout
 // Another dispatch's path is refused whatever token comes with it: a runner has no business there.
 //
-// One subrequest a request, both ways streamed; a redirect is handed back, never followed.
+// At most two subrequests a request: the call itself, both ways streamed (a redirect is handed back,
+// never followed), and, when it was one of the dispatch's own and githost accepted it, telling
+// RunnerDomain, which keeps the Container from being stopped as idle while a job runs (runner-start.ts
+// RUNNER_IDLE_MS). Nothing else counts. A job's code can call this address too: were a refused call or
+// a public repository's checkout enough, a process it left behind could keep its machine for ever.
+// githost refuses a dispatch's token 15 minutes after its last run ends, so its Container stops then.
 //
-// JobEgress is the same for a Container that has one job to itself. It knows which job from its props,
-// never from the job: a call home goes only to that job's own address,
+// JobEgress is the same for a Container that has one job to itself (job-domain.ts). It knows which job
+// from its props, never from the job: a call home goes only to that job's own address,
 //   /api/runner/ci/jobs/<its repository>/<its job>/…
 // rebuilt here from its parts, and carries a credential made here for this one call (a report claim,
 // good for a minute), in place of whatever the Container sent. So the job, root in there, never holds
-// what its reports are trusted by, and can't report for another.
+// what its reports are trusted by, and can't report for another. Once the job is over githost refuses
+// them all, so its Container is no longer heard and stops, were nothing else to stop it.
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 
@@ -81,12 +87,25 @@ function passedOn(
   });
 }
 
+/** Tell a Container's object that it was heard. It never costs the runner its answer: the next call says it again. */
+async function said(heard: Promise<void>): Promise<void> {
+  try {
+    await heard;
+  } catch (e) {
+    console.error(
+      `runner egress: ${e instanceof Error ? e.message : String(e)}`,
+    );
+  }
+}
+
 /** A runner Container's call out, for the dispatch it serves, sent to `gateway` by `send`. */
 async function runnerEgress(
   req: Request,
   to: {
     dispatch: string | undefined;
     gateway: string;
+    /** The runner of `dispatch` made a call of its own, and githost accepted it. */
+    heard: (dispatch: string) => Promise<void>;
     send: (req: Request) => Promise<Response>;
   },
 ): Promise<Response> {
@@ -96,9 +115,11 @@ async function runnerEgress(
       req,
       "gateway.internal takes only a CI runner's own calls, for its own run's reports and checkouts; call githost by its public address",
     );
-  return to.send(
+  const answer = await to.send(
     passedOn(req, { gateway: to.gateway, path: url.pathname + url.search }),
   );
+  if (answer.ok && CI.test(url.pathname)) await said(to.heard(to.dispatch));
+  return answer;
 }
 
 /** The job a Container has to itself. */
@@ -127,6 +148,8 @@ async function jobEgress(
     gateway: string;
     /** The job's report claims, for a minute. */
     mint: (job: EgressJob) => Promise<string>;
+    /** The job made a call of its own, and githost accepted it. */
+    heard: (job: EgressJob) => Promise<void>;
     send: (req: Request) => Promise<Response>;
   },
 ): Promise<Response> {
@@ -139,8 +162,8 @@ async function jobEgress(
       );
     const rest = ownCall(url.pathname, job);
     // No call of a job's has a query, so one that has isn't a job's.
-    if (rest !== undefined && url.search === "" && CI_METHODS.has(req.method))
-      return to.send(
+    if (rest !== undefined && url.search === "" && CI_METHODS.has(req.method)) {
+      const answer = await to.send(
         passedOn(req, {
           gateway: to.gateway,
           path:
@@ -152,6 +175,9 @@ async function jobEgress(
           authorization: "Bearer " + (await to.mint(job)),
         }),
       );
+      if (answer.ok) await said(to.heard(job));
+      return answer;
+    }
   }
   return refuse(
     req,

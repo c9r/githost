@@ -15,9 +15,9 @@ const COMMITS_ROUTES: readonly Route[] = [
     path: "/commits",
     // The fronts' writes (mcp's commit_files, the record's and the web's edits) on the caller's seal.
     accepts: [principal, job, service(FRONTS, "collab")],
-    subrequests: 9,
+    subrequests: 13,
     summary:
-      "File edits on a branch as one commit by the caller (commits-ops.ts): {branch? (default HEAD's branch), expect?, from?, message?, edits: [{path, content | contentBase64 | delete, base?, mode?}]}. 201 Commits.Committed; 409 a stale tip or a file changed since its base (named; type changed, or gone when none of them is there now), 404 no such branch, 422 the request, 403 path grants or the plan. can() 1, the Tenant's reserve 1, the directory's login ≤1, then per try (≤3) the engine's dirs 1 and putPack 1.",
+      "File edits on a branch as one commit by the caller (commits-ops.ts): {branch? (default HEAD's branch), expect?, from?, message?, edits: [{path, content | contentBase64 | delete, base?, mode?}]}. 201 Commits.Committed; 409 a stale tip or a file changed since its base (named; type changed, or gone when none of them is there now), 404 no such branch, 422 the request, 403 path grants or the plan. can() 1, the Tenant's reserve 1, the directory's login ≤1, then its tries' ≤10 (the engine's dirs 1, putPack 1, and the push hooks' ≤3 when one could match): three tries when the branch moves meanwhile, two with hooks, then 409.",
   },
 ];
 

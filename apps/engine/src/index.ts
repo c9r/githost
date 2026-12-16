@@ -26,6 +26,7 @@ import { logPutRoute, packsRoute, putRoute } from "./service.ts";
 import workflowWasm from "../build/workflow.wasm";
 
 export { EngineDomain } from "./engine-domain.ts";
+export { JobDomain } from "./job-domain.ts";
 export { RunnerDomain } from "./runner-domain.ts";
 
 /** What EngineDomain gives each Container start: the repository it serves. */
@@ -56,7 +57,7 @@ interface RunnerEgressProps {
   readonly dispatch?: string | undefined;
 }
 
-/** A runner Container's egress (runner-egress.ts): one call to the public origin per request. */
+/** A runner Container's egress (runner-egress.ts): per request, one call to the public origin, and one to say it was accepted. */
 export class RunnerEgress extends WorkerEntrypoint<
   EngineEnv,
   RunnerEgressProps
@@ -65,6 +66,9 @@ export class RunnerEgress extends WorkerEntrypoint<
     return runnerEgress(req, {
       dispatch: this.ctx.props.dispatch,
       gateway: this.env.RUNNER_GATEWAY,
+      heard: async (dispatch) => {
+        await this.env.RunnerDomain.getByName(dispatch).heard();
+      },
       send: (r) => fetch(r),
     });
   }
@@ -75,13 +79,18 @@ interface JobEgressProps {
   readonly job?: EgressJob | undefined;
 }
 
-/** The egress of a Container with one job to itself (runner-egress.ts): one call to the public origin per request. */
+/** The egress of a Container with one job to itself (runner-egress.ts): per request, one call to the public origin, and one to say it was accepted. */
 export class JobEgress extends WorkerEntrypoint<EngineEnv, JobEgressProps> {
   override fetch(req: Request): Promise<Response> {
     return jobEgress(req, {
       job: this.ctx.props.job,
       gateway: this.env.RUNNER_GATEWAY,
       mint: (job) => mintReportClaims(this.env.SERVICE_KEYS, job),
+      heard: async (job) => {
+        await this.env.JobDomain.getByName(
+          String(job.repoId) + "-" + String(job.jobId),
+        ).heard();
+      },
       send: (r) => fetch(r),
     });
   }

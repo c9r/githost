@@ -1,0 +1,335 @@
+// JobDomain: one CI job's Container, and that job's alone, named `<repoId>-<jobId>` (program
+// projects/platform/notebooks/what-runs.md). The job is root in there if it likes, so what it can
+// find in there is what it was given: its own files, its own secrets, its own token. What its reports
+// are trusted by isn't among them: JobEgress adds that to each call on its way out (runner-egress.ts).
+//
+//   POST /job      the job, whole (crates/runner one.rs JobReq, less its report token)
+//     202 {handed}   taken: its Container is starting, or (handed) its runner has it
+//     409            the job is over here, and never starts again
+//     422            its runner refused it for good: why
+//     503            this githost has no runner
+//   POST /cancel   the job may run its `always()` steps and then ends: its runner is told, if it has it
+//   POST /stop     the job is over: its Container is destroyed, whatever still runs in it
+//
+// A start is answered before it's made, so a slow one never holds up the repository's queue. The job,
+// its secrets in it, is held in memory until its runner has it, and is never stored: an object that
+// restarts meanwhile has lost it, and repo, hearing no report, sends it again. The runner takes the
+// same job twice as one, so nothing runs twice. A Container whose runner had the job is never started
+// again and never given another, a re-run of the same one included: that's another job.
+//
+// What ends it: repo's stop, when the job is over. Failing that, its runner not being heard for
+// RUNNER_IDLE_MS, since githost takes no call for a job that's over. Failing that, the alarm, at
+// JOB_LIMIT_MS.
+//
+// Where no Container runs (local development, tests), the native runner at RUNNER_URL stands in. It
+// calls githost itself, so it's given the job's report claims to call with.
+import type { Container, Fetcher } from "@cloudflare/workers-types";
+import { DurableObject } from "cloudflare:workers";
+import {
+  getAuthClaims,
+  importIssuerKeys,
+  requireService,
+} from "@githost/lib/claims";
+import { HttpError } from "@githost/lib/http-error";
+import { toHttpErrorResponse } from "@githost/lib/http-error-response";
+import type { EngineEnv } from "./cloudflare.ts";
+import {
+  readyOrRefused,
+  resumeContainer,
+  StartOnce,
+  type StartPlan,
+} from "./container-start.ts";
+import { mintReportClaims } from "./report-claims.ts";
+import { HEALTH_WAITS_MS } from "./routes.ts";
+import { type EgressJob, RUNNER_EGRESS_HOST } from "./runner-egress.ts";
+import {
+  JOB_LIMIT_MS,
+  RUNNER_IDLE_MS,
+  jobStart,
+  runnerSecret,
+} from "./runner-start.ts";
+
+/** Where the runner listens inside its Container (crates/runner's Dockerfile: --listen 0.0.0.0:8080). */
+const PORT = 8080;
+/** How long the runner may take to answer: it takes a job or a cancel at once, and works after. */
+const SEND_MS = 60_000;
+/** The runner's answers that mean never. 409: this Container has had its one job, and it wasn't this one. */
+const FINAL_STATUSES: ReadonlySet<number> = new Set([
+  400, 404, 405, 409, 413, 415, 422,
+]);
+/** How long an object remembers that its job is over, past any call still on its way to it. */
+const FORGET_MS = 60 * 60_000;
+/** What a Container's runner is given where its credential would be. */
+const PLACEHOLDER = "githost adds this job's credential to each call";
+
+/** repo's seal on a job (routes.ts JOB_ROUTES). */
+const JOB = { iss: ["repo"], purpose: "runner.job" } as const;
+
+/** Where the job stands here, in the object's storage: absent until its runner has it. */
+const STATE = "state";
+type State =
+  | { readonly kind: "handed" }
+  | { readonly kind: "refused"; readonly why: string }
+  | { readonly kind: "over" };
+
+const isFetcher = (v: unknown): v is Fetcher =>
+  (typeof v === "object" || typeof v === "function") &&
+  v !== null &&
+  typeof Reflect.get(v, "fetch") === "function";
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+const messageOf = (e: unknown): string =>
+  e instanceof Error ? e.message : String(e);
+
+export class JobDomain extends DurableObject<EngineEnv> {
+  private readonly starts = new StartOnce();
+  /** Whether a start is under way: a job sent again meanwhile is the same one. */
+  private starting = false;
+
+  constructor(ctx: JobDomain["ctx"], env: EngineEnv) {
+    super(ctx, env);
+    // Its image isn't compared: a job ends on the runner it started on.
+    void ctx.blockConcurrencyWhile(async () => {
+      await resumeContainer(ctx.container, RUNNER_IDLE_MS);
+    });
+  }
+
+  /** githost accepted a call of the job's, so it's working: this request is what keeps its Container. */
+  heard(): void {}
+
+  override async fetch(req: Request): Promise<Response> {
+    try {
+      return await this.route(req);
+    } catch (e) {
+      return toHttpErrorResponse(e);
+    }
+  }
+
+  private async route(req: Request): Promise<Response> {
+    const path = new URL(req.url).pathname;
+    if (path !== "/job" && path !== "/cancel" && path !== "/stop")
+      throw new HttpError({ status: 404, message: "Not found" });
+    if (req.method !== "POST")
+      throw new HttpError({ status: 405, message: "POST only" });
+    const keys = await importIssuerKeys(
+      this.env.PRINCIPAL_PUBLIC_KEYS,
+      this.env.SERVICE_PUBLIC_KEYS,
+    );
+    requireService(await getAuthClaims(req, { keys, self: "engine" }), JOB);
+    if (path === "/job") return await this.take(await req.json());
+    return path === "/cancel" ? await this.cancel() : await this.stop();
+  }
+
+  /** At the limit, whatever still runs is stopped; an hour after the end, nothing is kept. */
+  override async alarm(): Promise<void> {
+    if (this.state()?.kind === "over") {
+      await this.destroy();
+      await this.ctx.storage.deleteAll();
+    } else await this.stop();
+  }
+
+  /** The job this object is for: its own name says. */
+  private job(): EgressJob {
+    const m = /^([1-9]\d{0,15})-([1-9]\d{0,15})$/.exec(this.ctx.id.name ?? "");
+    if (m === null)
+      throw new HttpError({
+        status: 500,
+        message: "JobDomain is reached by <repoId>-<jobId> (getByName)",
+      });
+    return { repoId: Number(m[1]), jobId: Number(m[2]) };
+  }
+
+  private state(): State | undefined {
+    return this.ctx.storage.kv.get<State>(STATE);
+  }
+
+  private async take(body: unknown): Promise<Response> {
+    const job = this.job();
+    if (
+      !isRecord(body) ||
+      body["repoId"] !== String(job.repoId) ||
+      body["jobId"] !== job.jobId
+    )
+      throw new HttpError({
+        status: 400,
+        message: "A job {repoId, jobId, …}, this object's own",
+      });
+    const { ctx, env } = this;
+    const state = this.state();
+    switch (state?.kind) {
+      case "over":
+        return Response.json({ message: "The job is over" }, { status: 409 });
+      case "refused":
+        return Response.json({ message: state.why }, { status: 422 });
+      case "handed":
+        return Response.json({ handed: true }, { status: 202 });
+      case undefined:
+        break;
+    }
+    if (
+      env.RUNNER_SECRET === "" ||
+      (ctx.container === undefined && env.RUNNER_URL === "")
+    )
+      throw new HttpError({
+        status: 503,
+        type: "no-runner",
+        message: "No runner is configured (RUNNER_SECRET, RUNNER_URL)",
+      });
+    if (!this.starting) {
+      this.starting = true;
+      // Counted from when it was first asked for: a start that's made again buys no more time.
+      if ((await ctx.storage.getAlarm()) === null)
+        await ctx.storage.setAlarm(Date.now() + JOB_LIMIT_MS);
+      ctx.waitUntil(
+        this.handOver(body).finally(() => {
+          this.starting = false;
+        }),
+      );
+    }
+    return Response.json({ handed: false }, { status: 202 });
+  }
+
+  /** Start the Container and give its runner the job. What fails here is tried again when repo next asks. */
+  private async handOver(body: Record<string, unknown>): Promise<void> {
+    const { kv } = this.ctx.storage;
+    try {
+      await this.ready();
+      // Stopped while it started: it's given nothing.
+      if (this.state() === undefined) {
+        const res = await this.send("/job", {
+          ...body,
+          reportToken: await this.reportToken(),
+        });
+        if (res.ok) {
+          await res.body?.cancel();
+          if (this.state() === undefined) kv.put(STATE, { kind: "handed" });
+        } else {
+          const text = (await res.text()).slice(0, 200).trim();
+          const why =
+            "The runner answered " +
+            String(res.status) +
+            (text === "" ? "" : ": " + text);
+          if (!FINAL_STATUSES.has(res.status)) throw new Error(why);
+          if (this.state() === undefined)
+            kv.put(STATE, { kind: "refused", why });
+        }
+      }
+    } catch (e) {
+      console.error(`job ${this.ctx.id.name ?? ""}: ${messageOf(e)}`);
+    }
+    const state = this.state();
+    if (state?.kind === "over" || state?.kind === "refused")
+      await this.destroy();
+  }
+
+  /** The runner learns of a cancel from its next report's answer too: this is only sooner. */
+  private async cancel(): Promise<Response> {
+    const { container } = this.ctx;
+    const there = container === undefined || container.running;
+    if (this.state()?.kind !== "handed" || !there)
+      return Response.json({ told: false }, { status: 202 });
+    const { repoId, jobId } = this.job();
+    const res = await this.send("/cancel", { repoId: String(repoId), jobId });
+    await res.body?.cancel();
+    return Response.json({ told: res.ok }, { status: 202 });
+  }
+
+  private async stop(): Promise<Response> {
+    const { storage } = this.ctx;
+    const was = this.state();
+    storage.kv.put(STATE, { kind: "over" } satisfies State);
+    await storage.setAlarm(Date.now() + FORGET_MS);
+    if (this.ctx.container !== undefined) await this.destroy();
+    else if (was?.kind === "handed") {
+      // The native runner outlives its jobs: it can only be asked to end this one.
+      const { repoId, jobId } = this.job();
+      const res = await this.send("/cancel", { repoId: String(repoId), jobId });
+      await res.body?.cancel();
+    }
+    return Response.json({}, { status: 200 });
+  }
+
+  /** Nothing in it goes on: SIGKILL to all of it, whoever started it. */
+  private async destroy(): Promise<void> {
+    const { container } = this.ctx;
+    this.starts.forget();
+    if (container?.running === true) await container.destroy();
+  }
+
+  /** What the runner calls home with: in a Container nothing, the claims for the job outside one. */
+  private async reportToken(): Promise<string> {
+    return this.ctx.container === undefined
+      ? await mintReportClaims(this.env.SERVICE_KEYS, this.job(), JOB_LIMIT_MS)
+      : PLACEHOLDER;
+  }
+
+  /** The Container up and answering. The native runner is taken to be. */
+  private async ready(): Promise<void> {
+    const { container } = this.ctx;
+    if (container !== undefined)
+      await readyOrRefused(this.starts, container, this.plan(container));
+  }
+
+  /** One call to the runner, which is up. */
+  private async send(path: string, body: unknown): Promise<Response> {
+    const { container } = this.ctx;
+    const secret = this.env.RUNNER_SECRET;
+    const init = {
+      method: "POST",
+      headers: {
+        "x-githost-secret":
+          container === undefined
+            ? secret
+            : await runnerSecret(secret, this.door()),
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(SEND_MS),
+    };
+    return container === undefined
+      ? await fetch(this.env.RUNNER_URL.replace(/\/+$/, "") + path, init)
+      : await container.getTcpPort(PORT).fetch("http://runner" + path, init);
+  }
+
+  /** Whose door secret it is: no dispatch's id has a slash, so never one of theirs. */
+  private door(): string {
+    const { repoId, jobId } = this.job();
+    return `job/${String(repoId)}-${String(jobId)}`;
+  }
+
+  /** On the internet, as on GitHub; its calls home through JobEgress, which knows the job from here. */
+  private plan(container: Container): StartPlan<Fetcher> {
+    return {
+      name: "JobDomain",
+      out: {
+        host: RUNNER_EGRESS_HOST,
+        egress: () => {
+          const egress: unknown = Reflect.get(this.ctx.exports, "JobEgress");
+          const fetcher: unknown =
+            typeof egress === "function"
+              ? Reflect.apply(egress, undefined, [
+                  { props: { job: this.job() } },
+                ])
+              : egress;
+          if (!isFetcher(fetcher))
+            throw new Error("JobDomain: no JobEgress in ctx.exports");
+          return fetcher;
+        },
+      },
+      internet: true,
+      options: () =>
+        jobStart({
+          image: container.images["runner"],
+          secret: this.env.RUNNER_SECRET,
+          door: this.door(),
+          gateway: this.env.RUNNER_GATEWAY,
+        }),
+      idleMs: RUNNER_IDLE_MS,
+      healthy: async () =>
+        (await container.getTcpPort(PORT).fetch("http://runner/health")).ok,
+      waitsMs: HEALTH_WAITS_MS,
+    };
+  }
+}

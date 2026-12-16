@@ -27,6 +27,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { servePort } from "../port.ts";
+import { oldGateway } from "../../scripts/old-gateway.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const tmp = mkdtempSync(join(tmpdir(), "githost-engine-size-"));
@@ -49,7 +50,7 @@ const state = join(tmp, "state");
 
 async function serve(): Promise<ChildProcess> {
   const log = createWriteStream(join(tmp, "serve.log"));
-  const child = spawn("pnpm", ["acceptance:serve"], {
+  const child = spawn(process.execPath, oldGateway(), {
     cwd: root,
     env: {
       ...process.env,

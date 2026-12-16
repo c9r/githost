@@ -7,7 +7,9 @@ import * as ReviewsOps from "../reviews/reviews-ops.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as FactsOps from "../facts/facts-ops.ts";
+import { ZERO_OID } from "../../refs/refs.ts";
 import * as FeedSql from "../feed/feed-sql.ts";
+import * as MadeOps from "../reach/made-ops.ts";
 import { grantOf } from "../reach/reach-grant.ts";
 import * as ReachOps from "../reach/reach-ops.ts";
 import * as Reach from "../reach/reach.ts";
@@ -317,6 +319,7 @@ function parseEvent(v: unknown): StreamEvent | null {
     }
     case "repo/deleted":
     case "repo/removed":
+    case "repo/tags-replaced":
       return isInt(v.repoId)
         ? { ...base, type: v.type, repoId: v.repoId }
         : null;
@@ -429,6 +432,7 @@ function applyEvent(
     case "repo/label":
     case "repo/deleted":
     case "repo/removed":
+    case "repo/tags-replaced":
     case "feed/event":
     case "review/removed":
       if (stream.kind !== "repo" || stream.id !== e.repoId) return false;
@@ -455,6 +459,7 @@ function applyEvent(
       return true;
     case "account/deleted":
       DirectorySql.removeAccount(sql, e.accountId);
+      MadeOps.gone(context, e.accountId);
       return true;
     case "account/plan":
       // The payer's limits: only this Tenant's own account pays here.
@@ -462,13 +467,21 @@ function applyEvent(
       UsageOps.setLimits(sql, e.limits);
       return true;
     case "account/revoked":
+      // Applied as a no-op until a listing shows it (plat-retire: never refused).
+      return true;
     case "account/retired":
-      // Applied as no-ops until a listing shows them (plat-retire: never refused).
+      // A repository's collaborators stop listing it as its maker's.
+      MadeOps.gone(context, e.accountId);
       return true;
     case "account/chain":
       // An unreadable chain is kept as none: only the agent and the home's owners read its pages.
       DirectorySql.setChain(
         sql,
+        e.accountId,
+        e.chain === "unreadable" ? null : e.chain,
+      );
+      MadeOps.chained(
+        context,
         e.accountId,
         e.chain === "unreadable" ? null : e.chain,
       );
@@ -540,8 +553,27 @@ function applyEvent(
       ReviewsSql.removeRepoReviews(sql, e.repoId);
       TenantSql.bumpEpoch(sql);
       return true;
+    case "repo/tags-replaced":
+      FeedSql.markReplaced(
+        sql,
+        e.repoId,
+        FeedSql.ALL_TAGS,
+        FeedSql.selectHead(sql).seq,
+      );
+      // The feed's head doesn't move, so a page read before this mustn't answer for one after it.
+      TenantSql.bumpEpoch(sql);
+      return true;
     case "feed/event": {
       const seq = FeedSql.insertEvent(sql, e);
+      const { ref } = e.payload;
+      if (
+        e.kind === "refs.pushed" &&
+        typeof ref === "string" &&
+        e.payload["old"] !== ZERO_OID &&
+        // As the repository keeps a tip (RefsSql.keeps): `forced` unknown counts as forced.
+        (e.payload["forced"] !== false || e.payload["new"] === ZERO_OID)
+      )
+        FeedSql.markReplaced(sql, e.repoId, ref, seq);
       const now = Date.now();
       RetentionOps.written(context, now);
       // An agent's act: its home keeps a copy for its activity, wherever it acted.

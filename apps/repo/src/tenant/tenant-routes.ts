@@ -73,6 +73,7 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "directory",
     method: "POST",
     path: "/directory/repos/by-name",
+    whileStopped: true,
     accepts: [principal, service(["repo"], "resolve")],
     subrequests: 1,
     summary: "≤100 names to repositories, ranked for the principal.",
@@ -131,6 +132,7 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "POST",
     path: "/reach/members/which",
+    whileStopped: true,
     accepts: [
       service(["auth"], "members"),
       service(["repo"], "members"),
@@ -202,6 +204,7 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "POST",
     path: "/reach/roles",
+    whileStopped: true,
     accepts: [
       service(["repo"], "authorize"),
       // api's reach read, bounded by its viewer (reach-ops.ts rolesSeen): their own role on a
@@ -216,6 +219,7 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "POST",
     path: "/reach/teams/which",
+    whileStopped: true,
     accepts: [
       service(["repo", "auth"], "teams"),
       // api's org routes at main's paths, which name a team by slug: anyone inside, or a site
@@ -355,10 +359,19 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "GET",
     path: "/reach/repos/:repoId/teams",
-    accepts: [principal],
+    accepts: [principal, service(["api"], "admin")],
     subrequests: 1,
     summary:
-      "A page of the teams granted a repository, by team id (?after, ?limit ≤100), with their roles and next (a repository maintainer).",
+      "A page of the teams granted a repository, by team id (?after, ?limit ≤100), with their roles and next (a repository maintainer, or a site administrator's backup through api).",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
+    path: "/reach/repos/:repoId/grants",
+    accepts: [principal, service(["api"], "admin")],
+    subrequests: 1,
+    summary:
+      "A page of a repository's direct grants as written, by account id (?after, ?limit ≤100): {grants: [{accountId, role, refs, paths}], next}, for its export (a repository admin, or a site administrator's backup through api).",
   },
   {
     aspect: "reach",

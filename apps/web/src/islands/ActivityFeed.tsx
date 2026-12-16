@@ -15,6 +15,7 @@ import {
   agentShown,
   commitPath,
   describeUpdate,
+  isZero,
   issuePath,
   middleRef,
   moment,
@@ -92,18 +93,23 @@ const Chip = ({ name, full }: { name: string; full: string }) => (
   </span>
 );
 
-/** An oid change: "at <new>", "was <old>", or "<old> → <new>". */
+/**
+ * An oid change: "at <new>", "was <old>", or "<old> → <new>". An id is null where the repository
+ * took the commit back and the reader can't write there: the change says what's left of it, which
+ * may be nothing.
+ */
 function Change({
   repo,
   old,
   now,
 }: {
   repo: string;
-  old: string;
-  now: string;
+  old: string | null;
+  now: string | null;
 }) {
   const how = describeUpdate(old, now);
-  if (how === "created")
+  if (now === null || (old === null && isZero(now))) return null;
+  if (old === null || how === "created")
     return (
       <span>
         at <Oid repo={repo} oid={now} />
@@ -235,16 +241,30 @@ function Row({ e, run, at, fresh, showWho, showRepo, owner }: RowProps) {
           {inRepo}
         </>
       );
-      if (run !== undefined && /^0+$/.test(oldest.old) && /^0+$/.test(e.new)) {
+      if (
+        run !== undefined &&
+        oldest.old !== null &&
+        e.new !== null &&
+        isZero(oldest.old) &&
+        isZero(e.new)
+      ) {
         // Made and gone again within the run (a merge queue's temporary branch): say both.
         meta.push(
           <span key="c">
-            created at <Oid repo={e.repo} oid={oldest.new} />, then deleted
+            {oldest.new === null ? (
+              "created"
+            ) : (
+              <>
+                created at <Oid repo={e.repo} oid={oldest.new} />
+              </>
+            )}
+            , then deleted
           </span>,
         );
       } else if (
-        refWords(e.ref).kind !== "pull" ||
-        describeUpdate(e.old, e.new) !== "deleted"
+        e.new !== null &&
+        !(oldest.old === null && isZero(e.new)) &&
+        (refWords(e.ref).kind !== "pull" || !isZero(e.new))
       )
         meta.push(
           <Change key="c" repo={e.repo} old={oldest.old} now={e.new} />,

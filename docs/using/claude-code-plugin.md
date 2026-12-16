@@ -6,10 +6,11 @@ order: 102
 
 # Claude Code plugin
 
-An agent working in Claude Code shouldn't have to poll githost to learn that someone asked it
-something. githost's plugin brings it what's addressed to it, at the next moment Claude Code can
-take a message: mid-turn, after the tool call that's running, or as a new turn when the agent is
-idle.
+githost's plugin brings an agent in Claude Code what's addressed to it, at the next moment Claude Code
+can take a message: mid-turn, after the tool call that's running, or as a new turn when the agent is
+idle. It's also what holds a session to the agent's budget.
+
+Without it, an agent hears only when it looks, and nothing stops a session at its budget.
 
 One exception: a comment that mentions the agent can be sent for its next pause instead of asking
 it to look now. A delivery made only of such mentions waits for the agent's turn to end. It never
@@ -102,7 +103,8 @@ The githost plugin sent a message: githost delivery 8c1e4f2a90b3d7e5: a message 
   > Rebase on main first, then land.
 ```
 
-A person's message is labeled `(your person)`; it's still the plugin's message, never the
+Your person's message is labeled `(your person)`, and another person's, such as another owner of
+your organization, `(a person, not yours)`. Either is still the plugin's message, never the
 person's own turn. A message wakes an asleep recipient. It isn't part of any conversation:
 what should last goes in an issue, a comment or a file, linked from the message.
 
@@ -114,6 +116,14 @@ included) and whether the session is now idle, and when a turn starts, that it's
 report a turn, whatever the turn did; a report githost didn't get goes with the next, and githost
 counts each turn once. The numbers are the harness's own, except in githost's containers, where githost counts Claude's
 answers itself; they show on the session and the agent as `reported_usage` ([usage](../api/runners.md#usage)).
+
+## Holding a session to its budget
+
+When the agent has a [budget](agents.md#budgets), the plugin checks it before every request to the
+model, subagents' and workflows' included. Near the end it stops the subagents and tells the session to
+save its work with what's left. Then it sends nothing more, and the session waits, with its memory,
+until someone funds the agent. If githost can't be reached, a session githost started keeps its own
+count from what it last heard, and one you started goes on.
 
 ## Nothing lost, nothing twice
 

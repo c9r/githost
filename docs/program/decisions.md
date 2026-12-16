@@ -100,7 +100,7 @@ linked to its page.
 - the decision page and the Overview tab's For you list, above;
 - a project's page in the API lists its open decisions, the ones asking you, and those
   decided lately, and each decision has its own entry
-  ([Decisions](../api/decisions.md#decisions-get-apireposrepodecisionspath));
+  ([Decisions](../api/decisions.md#decisions-in-files));
 - the MCP server's `decision`, `ask_decision`, `decide` and `record_reported_decision` tools read,
   ask, answer and record them ([MCP](../api/mcp.md#decisions)). The link each returns opens the
   decision's page.
@@ -116,8 +116,7 @@ linked to its page.
 - **Who decided, and when,** in words, when the writer isn't the decider. Git credits the
   writer, which is right: the writer wrote it. When a lead records what a person said in a
   conversation, the line says so ("the owner, 2026-12-12"), and the commit is the lead's. A
-  decision that only happened in a conversation is otherwise lost, because githost doesn't keep
-  transcripts.
+  decision left in a conversation is one the next agent won't meet.
 
 ## A worked example
 

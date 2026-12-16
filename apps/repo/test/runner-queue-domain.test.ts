@@ -344,8 +344,8 @@ describe("jobs", () => {
     });
     // a-1 running fills the place.
     expect(await take()).toBeNull();
-    // Queuing ann's stop has a-1 stopping, which frees its place: bob's start, queued earlier, goes
-    // first, and the stop (which needs no room) after it.
+    // Queuing ann's stop has a-1 stopping, which frees its place: the stop goes first, though bob's
+    // start was queued earlier, and his start after it.
     await ok(RN1, "POST", "/jobs", session("session"), {
       spec: {
         kind: "stop",
@@ -355,9 +355,9 @@ describe("jobs", () => {
       agentId: 901,
       ownerId: A.person,
     });
-    expect((await take())?.session).toBe("b-1");
     const stop = await take();
     expect(stop?.kind).toBe("stop");
+    expect((await take())?.session).toBe("b-1");
     await ok(RN1, "POST", "/jobs/" + (stop?.id ?? "") + "/ack", runnerSeal, {
       ok: true,
     });
@@ -466,6 +466,95 @@ describe("jobs", () => {
     expect(String(Reflect.get(Object(jobsBody), "message"))).toContain(
       String(JobsSql.MAX_OPEN_JOBS) + " jobs waiting",
     );
+    // A stop is never refused for them, and goes ahead of every other agent's jobs.
+    const stop = await call(RN1, "POST", "/jobs", session("session"), {
+      spec: { kind: "stop", agent, session: "seed-7" },
+      agentId: 10_007,
+      ownerId: A.person,
+    });
+    expect(stop.status).toBe(201);
+    expect(await take()).toMatchObject({ kind: "stop", session: "seed-7" });
+  });
+
+  const ofAnn = (
+    spec: Omit<RunnerQueue.JobSpec, "agent">,
+  ): RunnerQueue.EnqueueBody => ({
+    ...start("", 901, "ann"),
+    spec: { agent: start("", 901, "ann").spec.agent, ...spec },
+  });
+  const send = (body: RunnerQueue.EnqueueBody): Promise<unknown> =>
+    ok(RN1, "POST", "/jobs", session("session"), body);
+
+  it("ends a session stopped before its start was taken, without starting it", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 2);
+    await send(ofAnn({ kind: "resume", session: "a-1", native_id: "n-9" }));
+    await send(ofAnn({ kind: "stop", session: "a-1" }));
+    expect(await take()).toBeNull();
+    await drain();
+    expect(f.sent).toMatchObject([
+      { session: "a-1", state: "ended", why: "stopped", nativeId: "n-9" },
+    ]);
+  });
+
+  it("stops the old session when a renewal is stopped before it was taken", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 2);
+    await send(start("a-1", 901, "ann"));
+    const first = await take();
+    await ok(RN1, "POST", "/jobs/" + (first?.id ?? "") + "/ack", runnerSeal, {
+      ok: true,
+      native_id: "n-1",
+    });
+    await send(ofAnn({ kind: "fresh", session: "a-2", ends: "a-1" }));
+    await send(ofAnn({ kind: "stop", session: "a-2" }));
+    const stop = await take();
+    expect(stop).toMatchObject({ kind: "stop", session: "a-1" });
+    await ok(RN1, "POST", "/jobs/" + (stop?.id ?? "") + "/ack", runnerSeal, {
+      ok: true,
+    });
+    expect(await take()).toBeNull();
+    await drain();
+    expect(f.sent).toMatchObject([
+      { session: "a-1", state: "running" },
+      { session: "a-2", state: "ended", why: "stopped" },
+      { session: "a-1", state: "ended", why: "stopped" },
+    ]);
+  });
+
+  it("stops a sleeping session whose wake waits for room, once however often it's asked", async () => {
+    await buildWorld();
+    const stop = {
+      spec: { kind: "stop", agent, session: "s-1" },
+      agentId: A.agent,
+      ownerId: A.person,
+    };
+    const one = await ok(RN1, "POST", "/jobs", session("session"), stop);
+    expect(await ok(RN1, "POST", "/jobs", session("session"), stop)).toEqual(
+      one,
+    );
+    expect(await take()).toMatchObject({ kind: "stop", session: "s-1" });
+    expect(await take()).toBeNull();
+  });
+
+  it("says a stop its runner failed isn't confirmed", async () => {
+    const f = await buildWorld();
+    await ok(RN1, "POST", "/jobs", session("session"), {
+      spec: { kind: "stop", agent, session: "s-1" },
+      agentId: A.agent,
+      ownerId: A.person,
+    });
+    const stop = await take();
+    await ok(RN1, "POST", "/jobs/" + (stop?.id ?? "") + "/ack", runnerSeal, {
+      ok: false,
+      error: "claude stop failed",
+    });
+    await drain();
+    expect(f.sent.at(-1)).toMatchObject({
+      session: "s-1",
+      state: "ended",
+      why: "stopped, not confirmed: claude stop failed",
+    });
   });
 
   it("fails a job whose lease lapsed MAX_TRIES times, and ends its session", async () => {
@@ -558,6 +647,27 @@ describe("the outbox", () => {
     ]);
     await drain();
     expect(f.sent).toHaveLength(2);
+  });
+});
+
+describe("a wake the runner refused", () => {
+  it("leaves its session asleep and says why, so it isn't taken for one that just went to sleep", async () => {
+    const f = await buildWorld();
+    await ok(RN1, "PUT", "/sessions/s-1/state", runnerSeal, {
+      state: "asleep",
+    });
+    const wake = await take();
+    expect(wake?.kind).toBe("wake");
+    await ok(RN1, "POST", "/jobs/" + (wake?.id ?? "") + "/ack", runnerSeal, {
+      ok: false,
+      error: "the disk is nearly full",
+    });
+    await drain();
+    expect(f.sent.at(-1)).toMatchObject({
+      session: "s-1",
+      state: "asleep",
+      why: "failed: the disk is nearly full",
+    });
   });
 });
 

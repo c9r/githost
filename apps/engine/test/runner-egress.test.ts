@@ -9,6 +9,7 @@ import { Miniflare } from "miniflare";
 import { importIssuerKeys, openClaims } from "@githost/lib/claims";
 import { makeKeys } from "../../../config/keys.ts";
 import { workerOptions } from "../../../scripts/workers.ts";
+import { jobEgress, runnerEgress } from "../src/runner-egress.ts";
 import { builtWorker } from "./built-worker.ts";
 
 const DIR = resolve(import.meta.dirname, "..");
@@ -233,6 +234,39 @@ void describe("RunnerEgress", () => {
     assert.equal(seen.length, 0, "nothing reached the origin");
   });
 
+  void it("tells the runner's object of its own calls that githost accepted, and of no other", async () => {
+    const heard: string[] = [];
+    const ask = (
+      path: string,
+      { works = true, status = 200, method = "GET" } = {},
+    ): Promise<Response> =>
+      runnerEgress(new Request(`http://gateway.internal${path}`, { method }), {
+        dispatch: MINE,
+        gateway: `http://${base}`,
+        heard: async (dispatch) => {
+          heard.push(dispatch);
+          if (!works) throw new Error("the object is restarting");
+          await Promise.resolve();
+        },
+        send: () => Promise.resolve(new Response("sent", { status })),
+      });
+    assert.equal(await (await ask(`${CI}/workflows`)).text(), "sent");
+    assert.deepEqual(heard, [MINE]);
+    assert.equal((await ask("/api/v3/user")).status, 403);
+    for (const status of [302, 401, 403, 404, 500])
+      assert.equal((await ask(`${CI}/x`, { status })).status, status);
+    const checkout = "/acme/widgets/git-upload-pack";
+    assert.equal((await ask(checkout, { method: "POST" })).status, 200);
+    // Any of these a process a job left behind can make without end.
+    assert.deepEqual(heard, [MINE], "a refused call or a checkout isn't work");
+    // Its failure never costs the runner its call.
+    assert.equal(
+      await (await ask(`${CI}/workflows`, { works: false })).text(),
+      "sent",
+    );
+    assert.equal(heard.length, 2);
+  });
+
   void it("hands a redirect back instead of following it", async () => {
     const r = await call("GET", `${CI}/artifacts/7/zip`);
     assert.equal(r.status, 302);
@@ -299,6 +333,42 @@ void describe("JobEgress", () => {
       assert.doesNotMatch(r.body, /v2\./, "the job never sees it");
     }
     assert.equal(made.size, 6, "one a call");
+  });
+
+  void it("says the job was heard when githost accepted a call of its own, and for nothing else", async () => {
+    const job = { repoId: 501, jobId: 12 };
+    const heard: unknown[] = [];
+    const ask = async (
+      path: string,
+      status: number,
+      works = true,
+    ): Promise<number> =>
+      (
+        await jobEgress(
+          new Request("http://gateway.internal" + path, { method: "POST" }),
+          {
+            job,
+            gateway: `http://${base}`,
+            mint: () => Promise.resolve("t"),
+            heard: (j) => {
+              heard.push(j);
+              return works
+                ? Promise.resolve()
+                : Promise.reject(new Error("the object is restarting"));
+            },
+            send: () => Promise.resolve(new Response("sent", { status })),
+          },
+        )
+      ).status;
+    assert.equal(await ask(OWN, 200), 200);
+    assert.deepEqual(heard, [job]);
+    // Once the job is over githost refuses its calls, and then nothing keeps its Container.
+    for (const status of [302, 401, 403, 500])
+      assert.equal(await ask(OWN, status), status);
+    assert.equal(await ask("/acme/widgets/git-upload-pack", 200), 200);
+    assert.equal(await ask("/api/v3/user", 200), 403);
+    assert.equal(heard.length, 1);
+    assert.equal(await ask(OWN, 200, false), 200);
   });
 
   void it("sends a checkout on with the token the job was given, and no claim", async () => {

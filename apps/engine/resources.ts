@@ -35,6 +35,14 @@ export const resources: ResourcesOf = (mode) => ({
             dockerfile: "../../crates/runner/Dockerfile",
             buildContext: "../..",
           },
+          {
+            // The same image: each job's own (job-domain.ts).
+            name: "githost-job",
+            className: "JobDomain",
+            key: "runner",
+            dockerfile: "../../crates/runner/Dockerfile",
+            buildContext: "../..",
+          },
         ]
       : [],
   // RUNNER_SECRET: the runner's door, and its Container's environment (runner-domain.ts).
