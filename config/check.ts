@@ -262,15 +262,15 @@ for (const c of CASES) {
       return b;
     };
 
-    void it("auth and mcp name one resource: mcp's origin, from one setting", () => {
+    void it("api, auth and mcp name one resource: mcp's origin, from one setting", () => {
       const origins = specs
-        .filter((s) => s.role === "auth" || s.role === "mcp")
+        .filter((s) => ["api", "auth", "mcp"].includes(s.role))
         .map((s) => get(s).env.MCP_ORIGIN?.value);
       deepStrictEqual(
         origins,
         c.mode === "production"
-          ? ["https://mcp.example.com", "https://mcp.example.com"]
-          : [LOCAL_ORIGIN, LOCAL_ORIGIN],
+          ? Array(3).fill("https://mcp.example.com")
+          : Array(3).fill(LOCAL_ORIGIN),
       );
     });
 

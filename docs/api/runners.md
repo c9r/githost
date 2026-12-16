@@ -237,7 +237,7 @@ against the caller's address, as an anonymous request does; past 60 a minute, th
 
 | Request                                                                   | Answer                                                                                                                                  |
 | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/runner`                                                         | The runner as githost has it: id, name, kind, capacity, owner, its sessions not ended, and `open_jobs`, how many jobs wait or are held. |
+| `GET /api/runner`                                                         | The runner as githost has it: id, name, kind, capacity, owner, its sessions not ended, `open_jobs`, how many jobs wait or are held, and `mcp_url`, where its sessions find githost's MCP: a host of its own, so never work it out from the API's. |
 | `POST /api/runner/jobs/take` `{"wait": s}`                                | `{"job": …}`, leased for two minutes, or `{"job": null}` after waiting up to `wait` seconds (≤ 50) for one.                             |
 | `POST /api/runner/jobs/<id>/ack` `{"ok", …}`                              | `{"job", "sessions"}`: the job done, and the sessions its answer moved. A repeated ack changes nothing.                                 |
 | `POST /api/runner/sessions/<id>/state` `{"state"}`                        | The session went to sleep (`asleep`) or is running again (`running`).                                                                   |
