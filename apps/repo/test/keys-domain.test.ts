@@ -12,6 +12,8 @@ import type * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
 import type { Principal } from "@githost/lib/claims";
 import * as KeyPlace from "@githost/lib/key-place";
+import { KNOWN_KEYS } from "@githost/lib/known-keys";
+import { STANDARD_NAMES } from "@githost/lib/secret-names";
 import { openBox } from "@githost/lib/sealed-box";
 import type * as Keys from "../src/keys/keys.ts";
 import type { KeysDomain } from "../src/keys/keys-domain.ts";
@@ -245,6 +247,8 @@ async function makeAgent(
 }
 
 const tenantsOf = new Map<number, number>();
+const namesOf = new Map<number, string>();
+const nameOf = (repoId: number): string => namesOf.get(repoId) ?? "";
 let names = 0;
 async function makeRepo(
   ownerId = OWNER,
@@ -268,7 +272,7 @@ async function makeRepo(
       },
       body: JSON.stringify({
         owner: { id: ownerId },
-        name: "keys-" + String(names++),
+        name: "keys-" + String(names),
         visibility,
       }),
     }),
@@ -278,6 +282,7 @@ async function makeRepo(
   if (res.status !== 201) throw new Error(JSON.stringify(made));
   const repoId = Number(Reflect.get(Object(made), "repoId"));
   tenantsOf.set(repoId, ownerId);
+  namesOf.set(repoId, "keys-" + String(names++));
   return repoId;
 }
 
@@ -447,6 +452,34 @@ beforeAll(async () => {
 });
 
 describe("a saved key", () => {
+  it("may be saved under the name and to the place githost suggests for each service it knows", async () => {
+    const repoId = await makeRepo();
+    // The model login's is the one it doesn't: that's a Codespaces secret (lib's secret-names.ts), and a
+    // key of that name would choose the Claude credential an agent runs on.
+    for (const known of KNOWN_KEYS)
+      expect(
+        await asPerson(repoId, "POST", "/keys", {
+          name: known.name,
+          value: known.prefixes[0] + "x".repeat(40),
+          where: known.where,
+        }),
+        known.name,
+      ).toMatchObject(
+        STANDARD_NAMES.has(known.name)
+          ? { status: 422, body: { type: "validation" } }
+          : { status: 201 },
+      );
+    // Never one a program reads for something else: it becomes a variable in the agent's container.
+    for (const name of ["LD_AUDIT", "pythonpath", "HTTPS_PROXY"])
+      expect(
+        await asPerson(repoId, "POST", "/keys", {
+          name,
+          value: VALUE,
+          where: WHERE,
+        }),
+      ).toMatchObject({ status: 422, body: { type: "validation" } });
+  });
+
   it("is never shown or kept in the clear, and opens only for where it was saved to go", async () => {
     const { repoId, agent, key } = await ready();
     const shown = JSON.stringify([
@@ -1145,8 +1178,18 @@ describe("every key an agent has", () => {
       status: 200,
       body: {
         repos: [
-          { repoId: here, mayTakeAway: true, keys: [given(mine)] },
-          { repoId: there, mayTakeAway: null, keys: [given(theirs)] },
+          {
+            repoId: here,
+            fullName: "p" + String(OWNER) + "/" + nameOf(here),
+            mayTakeAway: true,
+            keys: [given(mine)],
+          },
+          {
+            repoId: there,
+            fullName: "org/" + nameOf(there),
+            mayTakeAway: null,
+            keys: [given(theirs)],
+          },
         ],
         next: null,
       },
