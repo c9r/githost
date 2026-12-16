@@ -297,8 +297,8 @@ const grantChanged = (message: string): HttpError =>
  * PUT /grant: an agent's owner sets its grant, wider or narrower. Its person owner, or an owner of
  * its organization (its Tenant says, 1), on a full credential or the token that manages the
  * organization's agents: then the grant it has and the one it's given both fit inside the token, so
- * neither is null. On any token, an end the agent has stays or comes sooner. Never the agent itself, a session's token or a connector. When an agent made it,
- * the grant fits inside that agent's (1). `version` is the one the caller read, 409 once it's
+ * neither is null. On any token, an end the agent has stays or comes sooner. Never the agent itself,
+ * a session's token or a connector. When an agent made it, the grant fits inside that agent's (1). `version` is the one the caller read, 409 once it's
  * changed, so nobody's change is lost under another's. The agent is recorded under the caller's token
  * (their Account, 1) before its grant changes: what a token leaves behind is there to find.
  *
