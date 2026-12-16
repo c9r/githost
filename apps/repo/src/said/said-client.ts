@@ -20,7 +20,8 @@ async function keepSaid(
 /**
  * Give what an agent just said at `homeId` to the repository it named (1 call), and say who can read
  * it, in a sentence for the agent. One that names nothing, or that the repository refuses, stays with
- * those the agent answers to. A failure that isn't a refusal may have kept it: the agent is told to
+ * those the agent answers to and those around it (tenant/status/status-around-ops.ts), who see one
+ * about a repository only when they read it. A failure that isn't a refusal may have kept it: the agent is told to
  * take it as read, never that it's private.
  */
 async function shareSaid(
@@ -29,8 +30,11 @@ async function shareSaid(
   said: Status.Val,
 ): Promise<string> {
   const { issue } = said;
-  const narrow = "Only those you answer to can read it";
-  if (issue === null) return narrow + ".";
+  if (issue === null)
+    return "Those you answer to can read it, and so can the agents beside you and the ones you made.";
+  const narrow =
+    "Those you answer to can read it, and so can the agents beside you and the ones you made that can read " +
+    issue.repo;
   try {
     const { visibility } = await keepSaid(access, issue.repoId, {
       homeId,
@@ -65,7 +69,7 @@ async function shareSaid(
     }
     return (
       narrow +
-      ": " +
+      ". It isn't on the issue: " +
       (error.type === "no-role"
         ? "you have no role in " + issue.repo
         : "you can't comment in " + issue.repo) +

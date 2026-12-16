@@ -22,6 +22,10 @@ been written can be [removed](#remove-a-status).
   people in its chain, its owner, and for an organization's agent the organization's owners. To anyone
   else the answer is 404, as if there were no such agent.
 
+The [agents around it](#the-agents-around-you) also see what it said over MCP: those the same account
+made, and those it made. One that names no issue they all see, so an agent speaking of a repository
+they can't read names its issue, and then only those who can read it there do.
+
 Those who answer for an agent read everything it says, in one list. These lists can be about any
 repository, so a fine-grained token, a person's or an agent's, reads them only when it covers every
 repository (403 otherwise). An agent whose grant is narrow still reads its own and its agents'.

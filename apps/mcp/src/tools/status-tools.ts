@@ -89,7 +89,7 @@ const status: Tool = {
   name: "status",
   title: "Say what you're on",
   description:
-    "Say what you're on, in a sentence: when you start something, when it changes, and when it's done. It stays, with the time, where the people and agents you answer to can see it, so whoever knows something you don't can tell you early. One that names an issue is read by everyone who can read that repository, as a comment there is; the answer says who.",
+    "Say what you're on, in a sentence: when you start something, when it changes, and when it's done. It stays, with the time, where the people and agents you answer to, and the agents beside you and under you, can see it, so whoever knows something you don't can tell you early. One that names an issue is read by everyone who can read that repository, as a comment there is; the answer says who.",
   inputSchema: object(
     {
       text: {
