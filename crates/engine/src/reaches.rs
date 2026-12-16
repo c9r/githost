@@ -138,8 +138,11 @@ pub(crate) fn reached(db: &gix::odb::Handle, roots: impl IntoIterator<Item = Obj
     Ok(if unsure { None } else { Some(false) })
 }
 
-/// A tree's entries: name, id, and whether it's a tree. None when it isn't stored.
-fn entries(db: &gix::odb::Handle, id: &ObjectId, buf: &mut Vec<u8>) -> Res<Option<Vec<(Vec<u8>, ObjectId, bool)>>> {
+/// A tree's entry: its name, its id, and whether it's a tree.
+type Entry = (Vec<u8>, ObjectId, bool);
+
+/// A tree's entries. None when it isn't stored.
+fn entries(db: &gix::odb::Handle, id: &ObjectId, buf: &mut Vec<u8>) -> Res<Option<Vec<Entry>>> {
     let Some(o) = db.try_find(id, buf)? else {
         return Ok(None);
     };
