@@ -187,6 +187,7 @@ function recordRun(
   actor: Repo.Actor,
   now: number,
 ): void {
+  const standing = CiRunsSql.selectStanding(context.sql, run.runId);
   RecordEvent.event(
     context,
     {
@@ -203,6 +204,7 @@ function recordRun(
       },
     },
     now,
+    standing,
   );
 }
 
@@ -217,6 +219,7 @@ function recordQueued(
   now: number,
 ): void {
   const actor = run.triggeringActor;
+  const standing = CiRunsSql.selectStanding(context.sql, run.runId);
   const id = String(job.checkId);
   RecordEvent.event(
     context,
@@ -233,6 +236,7 @@ function recordQueued(
       },
     },
     now,
+    standing,
   );
   RecordEvent.event(
     context,
@@ -248,6 +252,7 @@ function recordQueued(
       },
     },
     now,
+    standing,
   );
 }
 
@@ -291,6 +296,7 @@ function writeJob(
     CiSql.appendAnnotations(sql, jobId, report.annotations);
   // Who asked for this attempt: the re-runner on a re-run, as GitHub's sender.
   const actor = run.triggeringActor;
+  const standing = CiRunsSql.selectStanding(sql, runId);
   if (after.status !== before.status) {
     RecordEvent.event(
       context,
@@ -307,6 +313,7 @@ function writeJob(
         },
       },
       now,
+      standing,
     );
     if (completed)
       RecordEvent.event(
@@ -323,6 +330,7 @@ function writeJob(
           },
         },
         now,
+        standing,
       );
   }
   if (
@@ -356,6 +364,7 @@ function writeJob(
           payload,
         },
         now,
+        standing,
       );
       // The attempt finished: its minutes are charged to the payer (queued here, sent after).
       if (state.status === "completed")
@@ -370,6 +379,7 @@ function writeJob(
             payload,
           },
           now,
+          standing,
         );
     }
   }

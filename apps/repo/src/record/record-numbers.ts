@@ -380,10 +380,7 @@ async function pusherOf(
   const direct = await ifAllowed(
     writer(access).then((a) => RecordWrites.writerOf(access.context, a, to)),
   );
-  return direct?.paths.check("refs/heads/" + direct.branch, [path], true).ok ===
-    true
-    ? direct
-    : null;
+  return direct?.paths.check([path], true).ok === true ? direct : null;
 }
 
 /**
@@ -452,10 +449,8 @@ async function askerOf(
 /** The one path githost may write for someone who can't push. */
 const onlyPath = (path: string): CanAnswer["paths"] => ({
   limited: false,
-  hooksGranted: false,
   scopes: [],
-  needed: () => false,
-  check: (_ref, changed) =>
+  check: (changed) =>
     changed.every((p) => p === path)
       ? { ok: true }
       : {

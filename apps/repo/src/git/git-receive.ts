@@ -48,7 +48,7 @@ import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import { recordedSession } from "../provenance/session.ts";
 import { can, decidingClaims, subjectOf } from "../repo/can.ts";
 import { mintPacksGrant, REQUEST_GRANT_MS } from "../repo/mint.ts";
-import { engineScopes, type PathGate } from "../repo/path-gate.ts";
+import { engineScopes } from "../repo/path-gate.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "../refs/refs.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
@@ -392,7 +392,6 @@ async function openReceive(
     },
     {
       admin,
-      hooksGranted: paths.hooksGranted,
       skip: req.hooksOption === "skip",
     },
     now,
@@ -415,26 +414,12 @@ async function openReceive(
       refused,
       bypass,
       scopes: paths.scopes,
-      hooksRule: hooksRuled(paths, allowed),
       admin,
       act,
       choosesDefault,
       hooks,
     },
   };
-}
-
-/**
- * The refs of `commands` where the writer may not change the hooks: the default branch, for a
- * writer who isn't an admin and has no grant naming `.githost/` (path-gate.ts). A path-limited
- * writer is the engine's path grant check's instead.
- */
-function hooksRuled(
-  paths: PathGate,
-  commands: readonly EngineCommand[],
-): string[] {
-  if (paths.hooksGranted) return [];
-  return commands.filter((c) => paths.needed(c.ref)).map((c) => c.ref);
 }
 
 /**
@@ -593,7 +578,6 @@ function applyReceive(
       changed: new Map(o.changed.map((c) => [c.ref, c.changed])),
     };
     const changed = facts.changed;
-    const hooksRule = new Set(req.hooksRule);
     const rules = ProtectionSql.list(sql).map(Protection.summary);
     const refusals: RefReport[] = [];
     const going: Refs.Command[] = [];
@@ -627,7 +611,6 @@ function applyReceive(
         req.scopes,
         (oid) => RefsSql.wasTip(sql, oid),
         req.admin,
-        hooksRule.has(c.ref),
       );
       // githost's own policy first, then the hooks (main's order).
       const refusal = error ?? hookRefused.get(c.ref) ?? null;
@@ -780,6 +763,7 @@ function applyReceive(
             },
           },
           now,
+          { act },
         );
     if (applied.some((u) => fanout.quiet.has(u.name) && RefsSql.keeps(u)))
       ReplicationOps.recordTagsReplaced(context, context.entity, now);
@@ -1045,7 +1029,6 @@ function pushFanout(
 }
 
 export {
-  hooksRuled,
   openReceive,
   PUSH_AGAIN,
   pushFanout,

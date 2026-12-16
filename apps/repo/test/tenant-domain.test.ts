@@ -1166,37 +1166,6 @@ describe("membership", () => {
     await owner.text();
   });
 
-  it("gives the hooks to a member whose own grant names .githost/, whatever else gives them write", async () => {
-    const role = async (): Promise<unknown> =>
-      ok(
-        t(),
-        "GET",
-        "/reach/role?repoId=" +
-          String(REPOS.orgRepo) +
-          "&accountId=" +
-          String(A.member) +
-          "&chain=",
-        repoSvc("authorize"),
-      );
-    await ok(t(), "PUT", "/reach/base", as("person"), { base: "write" });
-    const access =
-      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.member);
-    // The base role gives write everywhere; the grant only adds the hooks.
-    await ok(t(), "PUT", access, as("person"), {
-      role: "write",
-      paths: [".githost/"],
-    });
-    expect(await role()).toMatchObject({ role: "write", hooks: true });
-    // A grant naming another folder adds nothing to the hooks.
-    await ok(t(), "PUT", access, as("person"), {
-      role: "write",
-      paths: ["docs/"],
-    });
-    expect(await role()).toMatchObject({ role: "write", hooks: false });
-    await ok(t(), "DELETE", access, as("person"));
-    await ok(t(), "PUT", "/reach/base", as("person"), { base: null });
-  });
-
   it("refuses to invite an agent to the org, since only a person's seal could accept", async () => {
     const res = await call(t(), "POST", "/reach/invitations", as("person"), {
       kind: "org",

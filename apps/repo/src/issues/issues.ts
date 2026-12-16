@@ -79,6 +79,8 @@ interface IssueActingFacts {
   readonly role: Role | null;
   /** The caller's relation, kept on what they write. */
   readonly relation: IssueAuthorRelation;
+  /** A register.ts's hook did it, as this account: it sets no hook off. */
+  readonly mod?: boolean | undefined;
   /** An agent's chain as can() answered it, creator first, ending at a person; absent or [] for a person. */
   readonly chain?: readonly Repo.AccountId[] | undefined;
   /** can()'s `pushes`: false when a token, job or grant lacks contents:write; absent is unknown. */

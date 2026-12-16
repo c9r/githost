@@ -387,6 +387,9 @@ function emitFor(
       payload,
     },
     now,
+    {
+      act: by === null ? Acts.NOBODY : ActsSql.put(access.context.sql, by.act),
+    },
   );
 }
 

@@ -134,11 +134,9 @@ interface RefWrite {
    * author). Absent: it doesn't, so a write that forgets to say leaves the default as it was.
    */
   readonly choosesDefault?: boolean | undefined;
-  /** A `pushed` hook's own write, by its name (pushhooks-actor.ts): it sets off no `pushed` hook. */
-  readonly hook?: string | undefined;
   /**
    * What githost wrote, where it isn't a push: an issue or a comment. `push` hooks judge it as any
-   * commit; nothing that reacts to a push does (push workflows, `pushed` hooks).
+   * commit; nothing that reacts to a push does (push workflows, `push` hooks).
    */
   readonly as?: "issue" | undefined;
   /**

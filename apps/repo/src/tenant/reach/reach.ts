@@ -58,11 +58,6 @@ interface RoleAnswer {
   /** Folders and files narrowing writes; empty when no grant narrows them. */
   readonly paths: readonly GrantScope[];
   /**
-   * The principal's own grant names the hooks (`.githost/` or `.githost/register.ts`). Grants add:
-   * it holds whatever else gives the principal write, so it isn't one of `paths`' limits, which a
-   * grant is only where nothing else gives write.
-   */
-  readonly hooks: boolean;
   /**
    * Whom a required review counts the principal as, where that isn't itself: an agent an agent made,
    * holding no role here that somebody gave it, counts as the nearest agent above it that was given
