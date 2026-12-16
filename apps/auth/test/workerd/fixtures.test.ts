@@ -200,6 +200,7 @@ const turn = (
     {
       model: "claude-opus-5-5",
       cacheCreation: 0,
+      cacheCreation1h: 0,
       ...tokens,
     },
   ],

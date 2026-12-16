@@ -23,6 +23,7 @@ import * as IssuesXref from "../issues/issues-xref.ts";
 import { MENTIONS_MAX } from "../issues/issues-parse.ts";
 import * as IssuesReach from "../issues/issues-reach.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
+import { isAgentId } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { recorded } from "../repo/acting.ts";
 import { matchesAny } from "../repo/patterns.ts";
@@ -32,6 +33,7 @@ import * as PullsChecks from "./pulls-checks.ts";
 import * as PullsSql from "./pulls-sql.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
+import * as Reach from "../tenant/reach/reach.ts";
 
 /** Rows a sweep step purges per table: a bounded page. */
 const SWEEP_PAGE = 100;
@@ -423,7 +425,13 @@ function insertOpened(
     createdAt: now,
   });
   IssuesSql.insertMentions(sql, number, mentions);
-  IssuesXref.outgoing(context, { number, title, isPull: true }, body, now);
+  IssuesXref.outgoing(
+    context,
+    acting.actor,
+    { number, title, isPull: true },
+    body,
+    now,
+  );
   PullsSql.insert(sql, {
     number,
     head,
@@ -443,6 +451,7 @@ function insertOpened(
     head.oid,
     base.oid,
     acting.actor,
+    acting.countsAs,
     now,
   );
   IssuesOps.emit(
@@ -699,7 +708,7 @@ function moveHead(
       revision,
       move.head,
       move.base,
-      by?.actor ?? null,
+      move.act,
       now,
     );
     PullsSql.update(sql, {
@@ -1012,16 +1021,38 @@ function swapReviewer(
 
 // ---- reviews ----
 
+/** An account a required review counts as `countsAs`; null or absent, as itself. */
+interface Counted {
+  readonly accountId: Repo.AccountId;
+  readonly countsAs?: Reach.CountsAs | null | undefined;
+}
+
+/** A pull's author, as required reviews count it. */
+function authorOf(
+  sql: SqlStorage,
+  issue: IssuesSql.IssueRow,
+  row: PullsSql.PullRow,
+): Counted {
+  return {
+    accountId: issue.authorId,
+    countsAs: ActsSql.select(sql, row.act).roleFrom,
+  };
+}
+
 /**
  * The pull's author, or an agent acting for them: one the author owns, or whose chain holds the
  * author. None of them may approve or request changes, as main refused it (isAuthorish); the gate
- * doesn't count their approvals either (merge-gate.ts).
+ * doesn't count their approvals either (merge-gate.ts). An agent given a role of its own here isn't
+ * acting for the agent above it: it may review what that one wrote.
  */
-function authorish(acting: Issues.Acting, author: Repo.AccountId): boolean {
+function authorish(acting: Issues.Acting, author: Counted): boolean {
   return (
-    acting.actor.accountId === author ||
-    acting.actor.ownerId === author ||
-    (acting.chain ?? []).includes(author)
+    acting.actor.accountId === author.accountId ||
+    acting.actor.ownerId === author.accountId ||
+    (acting.act.chain.includes(author.accountId) &&
+      (!isAgentId(author.accountId) ||
+        Reach.countedAs(acting.actor.accountId, acting.act.roleFrom) ===
+          Reach.countedAs(author.accountId, author.countsAs)))
   );
 }
 
@@ -1029,6 +1060,13 @@ const OUTSIDE_VERDICT =
   "approving or requesting changes is limited to the branches you may push to, and this pull request's base isn't one";
 const OWN_VERDICT =
   "you can't approve or request changes on your own pull request, nor as an agent acting for its author";
+
+/** OWN_VERDICT, and why, for an agent made by the author that nobody gave a role of its own. */
+function ownVerdict(acting: Issues.Acting): string {
+  return acting.countsAs == null
+    ? OWN_VERDICT
+    : `${OWN_VERDICT}: your review counts as ${acting.countsAs.login}'s, until you're given a role of your own here`;
+}
 
 function stateOfVerdict(
   v: Pulls.ReviewVerdict,
@@ -1233,8 +1271,7 @@ function settleReview(
         : (PullsSql.selectRevisionOf(sql, row.number, commitOid) ?? 0),
     commitOid,
     teams,
-    chain: acting.chain ?? [],
-    refs: acting.refs,
+    act: acting.act,
     delegatedBy,
     at: now,
     reach: IssuesReach.storedReach(reach),
@@ -1350,8 +1387,8 @@ function submitReview(
       return pendingVal(access, acting, number, reviewId);
     }
     const state = stateOfVerdict(create.event);
-    if (state !== "COMMENTED" && authorish(acting, issue.authorId))
-      invalid(OWN_VERDICT);
+    if (state !== "COMMENTED" && authorish(acting, authorOf(issue, row)))
+      invalid(ownVerdict(acting));
     // The gate weighs at most MAX_VERDICTS reviewers: a new one past them comments instead, as
     // main refused it, rather than leave the pull blocked (merge-gate's verdictsCut).
     if (
@@ -1588,8 +1625,8 @@ function submitPending(
     const comments = PullsSql.selectPendingComments(sql, p.reviewId);
     if (state !== "COMMENTED" && !mayJudge(acting, row.baseRef))
       forbidden(OUTSIDE_VERDICT);
-    if (state !== "COMMENTED" && authorish(acting, issue.authorId))
-      invalid(OWN_VERDICT);
+    if (state !== "COMMENTED" && authorish(acting, authorOf(issue, row)))
+      invalid(ownVerdict(acting));
     // The gate weighs at most MAX_VERDICTS reviewers: a new one past them comments instead, as
     // main refused it, rather than leave the pull blocked (merge-gate's verdictsCut).
     if (
@@ -2005,6 +2042,7 @@ function threads(
   number: number,
   after: number,
   limit: number,
+  order: Pulls.PageOrder = "asc",
 ): Repo.Page<Pulls.ReviewThreadVal> {
   mustPullRow(access, number);
   return PullsSql.selectThreads(
@@ -2015,6 +2053,7 @@ function threads(
     limit,
     THREAD_COMMENTS,
     Pulls.MAX_THREAD_BYTES,
+    order,
   );
 }
 
@@ -2463,6 +2502,7 @@ function pullAllowances(
   sql: SqlStorage,
   acting: Issues.Acting | null,
   issue: IssuesSql.IssueRow,
+  row: PullsSql.PullRow,
   base: Issues.Viewer,
 ): Readonly<Record<Pulls.ViewerAction, Issues.Allowance>> {
   if (acting === null) {
@@ -2478,7 +2518,7 @@ function pullAllowances(
     issue.state !== "open"
       ? refused("This pull request is closed.", null)
       : base.can.comment;
-  const own = authorish(acting, issue.authorId);
+  const own = authorish(acting, authorOf(issue, row));
   const write = IssuesOps.atLeast(acting, "write");
   return {
     review,
@@ -2595,7 +2635,13 @@ function readPullPage(
     pull,
     viewer: {
       ...page.viewer,
-      pull: pullAllowances(acting, issueRow, page.viewer),
+      pull: pullAllowances(
+        access.context.sql,
+        acting,
+        issueRow,
+        mustPullRow(access, number),
+        page.viewer,
+      ),
     },
     timeline: page.timeline,
     reviews: windowReviews(access, number, page.timeline),

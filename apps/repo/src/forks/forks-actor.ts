@@ -50,8 +50,8 @@ const forksPolicies: Queue.Policies<ForksMessage> = {
   },
   "forks/follow": {
     kind: "must-not-be-lost",
-    why: "A head repository's push that pulls here follow: lost, they keep the old head (their diff, checks and mergeability) until the branch moves again. The head's answer of which authors still read it, ≤ 2 calls (MAX_TRACKING authors, 64 a call).",
-    cost: 2,
+    why: "A head repository's push that pulls here follow: lost, they keep the old head (their diff, checks and mergeability) until the branch moves again. The head's answer of which authors still read it, ≤ 2 calls (MAX_TRACKING authors, 64 a call), and the Tenant's of whom a required review counts the pusher as, 1.",
+    cost: 3,
   },
   "forks/head-gone": {
     kind: "must-not-be-lost",
