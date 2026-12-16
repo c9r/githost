@@ -91,7 +91,7 @@ describe("a session through mcp", () => {
       });
     const listed = await list(draws);
     expect(at(listed.body, "result", "resources", 0, "uri")).toBe(
-      "ui://githost/for-you",
+      "ui://githost/open",
     );
     expect(at(listed.body, "result", "resources", 0, "mimeType")).toBe(
       "text/html;profile=mcp-app",
@@ -102,7 +102,7 @@ describe("a session through mcp", () => {
       method: "resources/read",
       modern: false,
       sessionId: String(draws),
-      params: { uri: "ui://githost/for-you" },
+      params: { uri: "ui://githost/open" },
     });
     expect(String(at(read.body, "result", "contents", 0, "text"))).toMatch(
       /^<!doctype html>/,

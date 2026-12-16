@@ -59,7 +59,7 @@ import {
 import { commitFiles } from "./commit-tools.ts";
 import { board, promote, schema } from "./board-tools.ts";
 import { overlaps } from "./overlap-tool.ts";
-import { showForYou, showProject, viewMarkSeen } from "./view-tools.ts";
+import { showOpen, showProject, viewMarkSeen } from "./view-tools.ts";
 import { unwatch, watch } from "./watch-tools.ts";
 
 /** The agents' tools that are ported, in the gateway's AGENT_TOOLS order. */
@@ -138,7 +138,7 @@ const CONNECTOR_TOOLS: readonly Tool[] = [
 ];
 
 /** The views' tools: listed only to a person's connection whose client draws views. */
-const VIEW_TOOLS: readonly Tool[] = [showForYou, showProject, viewMarkSeen];
+const VIEW_TOOLS: readonly Tool[] = [showOpen, showProject, viewMarkSeen];
 
 /**
  * Every registered tool, once each: what the table's own test walks. `record` is two tools of one
