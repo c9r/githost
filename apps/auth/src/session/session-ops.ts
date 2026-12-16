@@ -1136,7 +1136,7 @@ const refusedByMod = (message: string): HttpError =>
   new HttpError({ status: 422, type: "mod-start", message });
 
 /**
- * A refusal of a mod's start in the words of the docs' list (docs/using/hooks.md, `$.start`), for the
+ * A refusal of a mod's start in the words of the docs' list (docs/using/mods.md, `$.start`), for the
  * hook's run, where it follows "didn't start <agent>: ": the start by hand's own words are said to
  * whoever asked, and some begin with a capital or tell them to stop or renew it.
  */
