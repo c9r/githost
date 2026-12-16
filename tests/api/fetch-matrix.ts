@@ -75,6 +75,9 @@ function sh(
           GIT_AUTHOR_EMAIL: "t@x",
           GIT_COMMITTER_NAME: "T",
           GIT_COMMITTER_EMAIL: "t@x",
+          // One time for every commit, so a client's own commits are the same on both sides.
+          GIT_AUTHOR_DATE: "1800000000 +0000",
+          GIT_COMMITTER_DATE: "1800000000 +0000",
           ...extra,
         },
       },
@@ -220,11 +223,42 @@ async function main(): Promise<void> {
     put(forkSrc, "fork.txt", "only the fork\n");
     await git(forkSrc, "add", "-A");
     await git(forkSrc, "commit", "-qm", "fork");
-    await git(forkSrc, "push", "-q", forkUrl, "HEAD:refs/heads/fork-only");
+    await git(forkSrc, "checkout", "-qb", "fork-only");
+    await git(forkSrc, "push", "-q", forkUrl, "fork-only");
     await git(forkSrc, "config", "uploadpack.allowFilter", "true");
 
+    // ---- a repository whose main was force-pushed back: its stored packs hold a commit nothing
+    // reaches, so a clone can't be the packs as they are, and the engine builds it ----
+    const rwName = await system.repo(alice, `rewritten-${R}`);
+    const rwUrl = system.remote(rwName, alice);
+    const rwSrc = join(tmp, "rewritten-src");
+    await git(tmp, "clone", "-q", src, rwSrc);
+    await git(rwSrc, "push", "-q", rwUrl, "main");
+    put(rwSrc, "dropped.txt", "a commit force-pushed away\n");
+    await git(rwSrc, "add", "-A");
+    await git(rwSrc, "commit", "-qm", "dropped");
+    await git(rwSrc, "push", "-q", rwUrl, "main");
+    await git(rwSrc, "reset", "-q", "--hard", "HEAD~1");
+    await git(rwSrc, "push", "-q", "--force", rwUrl, "main");
+    await git(rwSrc, "branch", "-q", "-D", "side");
+    await git(rwSrc, "tag", "-d", "v1", "v2", "light");
+    await git(rwSrc, "reflog", "expire", "--expire=now", "--all");
+    await git(rwSrc, "gc", "-q", "--prune=now");
+    await git(rwSrc, "config", "uploadpack.allowFilter", "true");
+
+    type Which = "repo" | "fork" | "rewritten";
+    const where: Record<Which, { url: string; src: string }> = {
+      repo: { url, src },
+      fork: { url: forkUrl, src: forkSrc },
+      rewritten: { url: rwUrl, src: rwSrc },
+    };
     type Case = (s: Side, dir: string, v: string) => Promise<void>;
-    const cases: [string, Case, "repo" | "fork"][] = [
+    const cases: [string, Case, Which][] = [
+      [
+        "clone after a force-push left a commit nothing reaches",
+        async (s, d) => s.run(tmp, "clone", "-q", "--no-checkout", s.url, d),
+        "rewritten",
+      ],
       [
         "clone",
         async (s, d) => s.run(tmp, "clone", "-q", "--no-checkout", s.url, d),
@@ -306,12 +340,9 @@ async function main(): Promise<void> {
 
     for (const temp of temps)
       for (const v of ["0", "2"]) {
-        const sides = (
-          which: "repo" | "fork",
-          served: string[],
-        ): [Side, Side] => {
+        const sides = (which: Which, served: string[]): [Side, Side] => {
           const ours: Side = {
-            url: which === "repo" ? url : forkUrl,
+            url: where[which].url,
             name: "githost",
             run: async (cwd, ...args) => {
               if (temp === "cold") await system.coldEngine();
@@ -334,7 +365,7 @@ async function main(): Promise<void> {
             },
           };
           const theirs: Side = {
-            url: `file://${which === "repo" ? src : forkSrc}`,
+            url: `file://${where[which].src}`,
             name: "git",
             run: async (cwd, ...args) => {
               await git(cwd, "-c", `protocol.version=${v}`, ...args);
@@ -357,52 +388,56 @@ async function main(): Promise<void> {
             await git(a, "fsck", "--connectivity-only", "--no-dangling");
           });
         }
-        const wave = `${temp} v${v} a wave of ${String(WAVE)} whole clones at once`;
-        if (only === undefined || wave.includes(only))
-          await check(wave, async (served) => {
-            const slug = wave.replace(/[^a-z0-9]+/gi, "-");
-            const b = join(tmp, `git-${slug}`);
-            await git(
-              tmp,
-              "-c",
-              `protocol.version=${v}`,
-              "clone",
-              "-q",
-              "--no-checkout",
-              `file://${src}`,
-              b,
-            );
-            const want = await holds(b);
-            if (temp === "cold") await system.coldEngine();
-            const dirs = Array.from({ length: WAVE }, (_, i) =>
-              join(tmp, `ours-${slug}-${String(i)}`),
-            );
-            const ran = await Promise.all(
-              dirs.map((d) =>
-                sh(
-                  [
-                    "-c",
-                    `protocol.version=${v}`,
-                    "clone",
-                    "-q",
-                    "--no-checkout",
-                    url,
-                    d,
-                  ],
-                  tmp,
-                  TRACE,
+        for (const which of ["repo", "rewritten"] as const) {
+          const wave = `${temp} v${v} a wave of ${String(WAVE)} whole clones at once${which === "rewritten" ? ", after a force-push" : ""}`;
+          if (only === undefined || wave.includes(only))
+            await check(wave, async (served) => {
+              const slug = wave.replace(/[^a-z0-9]+/gi, "-");
+              const b = join(tmp, `git-${slug}`);
+              await git(
+                tmp,
+                "-c",
+                `protocol.version=${v}`,
+                "clone",
+                "-q",
+                "--no-checkout",
+                `file://${where[which].src}`,
+                b,
+              );
+              const want = await holds(b);
+              if (temp === "cold") await system.coldEngine();
+              const dirs = Array.from({ length: WAVE }, (_, i) =>
+                join(tmp, `ours-${slug}-${String(i)}`),
+              );
+              const ran = await Promise.all(
+                dirs.map((d) =>
+                  sh(
+                    [
+                      "-c",
+                      `protocol.version=${v}`,
+                      "clone",
+                      "-q",
+                      "--no-checkout",
+                      where[which].url,
+                      d,
+                    ],
+                    tmp,
+                    TRACE,
+                  ),
                 ),
-              ),
-            );
-            for (const [i, r] of ran.entries()) {
-              served.push(...servedBy(r.stderr));
-              if (r.code !== 0)
-                throw new Error(`clone ${String(i)}: ${r.stderr.slice(-600)}`);
-              const got = await holds(dirs[i] ?? "");
-              if (got !== want)
-                throw new Error(`clone ${String(i)}: ${differ(got, want)}`);
-            }
-          });
+              );
+              for (const [i, r] of ran.entries()) {
+                served.push(...servedBy(r.stderr));
+                if (r.code !== 0)
+                  throw new Error(
+                    `clone ${String(i)}: ${r.stderr.slice(-600)}`,
+                  );
+                const got = await holds(dirs[i] ?? "");
+                if (got !== want)
+                  throw new Error(`clone ${String(i)}: ${differ(got, want)}`);
+              }
+            });
+        }
       }
   } finally {
     await system.stop();
