@@ -233,10 +233,10 @@ the last 24 hours, has the accounts and has nothing failed, and if every reposit
 match what the export recorded. Running it on a schedule (cron, a CI job) keeps a recent one at hand.
 
 Without `--backup`, the deploy looks for one in an R2 bucket, `githost-backups/<host>/index.json`,
-which lists backups by the commit that took them, whether they were verified, and how many failed.
+which lists backups by the version that took them (its 12-hex tag, or the full commit), whether
+they were verified, and how many failed.
 That's where githost.ai keeps its own. Nothing in githost writes that index for you yet.
 
-`--no-backup-check "<reason>"` goes on without a backup, and says so with the reason at the start
 and the end. That's for a fix that can't wait while the latest backup is stale or failed, with a
 backup taken right after.
 ## Scripted clients

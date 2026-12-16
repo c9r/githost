@@ -25,7 +25,7 @@ export interface BackupEntry {
 export const indexKey = (host: string): string => `${host}/index.json`;
 
 /**
- * The newest backup a deploy at `now` can stand on: verified, nothing failed, on a commit (40 hex),
+ * The newest backup a deploy at `now` can stand on: verified, nothing failed, on a commit (its 12-hex version tag, or more),
  * and taken no more than a day before `now`. Undefined when there's none.
  */
 export function recentBackup(
@@ -39,7 +39,7 @@ export function recentBackup(
     const e = Object(b) as Partial<BackupEntry>;
     if (
       typeof e.sha !== "string" ||
-      !/^[0-9a-f]{40}$/i.test(e.sha) ||
+      !/^[0-9a-f]{12,40}$/i.test(e.sha) ||
       e.verified !== true ||
       e.failed !== 0 ||
       typeof e.at !== "string"

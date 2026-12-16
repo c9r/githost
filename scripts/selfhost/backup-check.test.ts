@@ -45,11 +45,18 @@ void test("passes over one not verified, one with failures, a stale one and one 
       entry({ failed: 2 }),
       entry({ at: "2026-12-15T17:59:00Z" }),
       entry({ at: "2026-12-16T18:05:00Z" }),
-      entry({ sha: "85623690c3cd" }),
+      entry({ sha: "85623690c" }),
       entry({ at: "yesterday" }),
     ],
   };
   assert.equal(recentBackup(index, now), undefined);
+});
+
+void test("a backup on a 12-hex version tag counts", () => {
+  assert.equal(
+    recentBackup({ backups: [entry({ sha: "cc3b0b016b3c" })] }, now)?.dir,
+    "backups/x",
+  );
 });
 
 void test("a backup exactly a day old still counts", () => {

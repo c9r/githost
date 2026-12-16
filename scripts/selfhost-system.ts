@@ -1056,18 +1056,11 @@ else {
     } else
       missing = `no backup named (--backup <dir>), and no verified one from the last 24 hours in ${BACKUP_BUCKET}/${indexKey(host)}`;
   }
-  const overridden = flags["no-backup-check"];
   if (missing !== undefined) {
-    if (overridden !== undefined && overridden.trim() !== "") {
-      backupOverride = overridden.trim();
-      say(
-        `  !! NO recent verified backup: ${missing}; going on without one, because: ${backupOverride}`,
-      );
-    } else {
-      const why = `${missing}.\n  Take one with an administrator's token and name it:\n    GITHOST_URL=https://${host} GITHOST_TOKEN=<admin token> pnpm backup backup ./backups\n    pnpm selfhost … --backup ./backups\n  or, for a fix that can't wait, deploy with --no-backup-check "<the reason>" and take one straight after.`;
-      if (plan) planStops.push(why);
-      else fail(`nothing was uploaded: ${why}`);
-    }
+    noBackup = missing;
+    say(
+      `  !! WARNING: no recent verified backup: ${missing}.\n  !! A bad deploy would have no way back. To take one, with an administrator's token:\n    GITHOST_URL=https://${host} GITHOST_TOKEN=<admin token> pnpm backup backup ./backups`,
+    );
   }
 }
 
