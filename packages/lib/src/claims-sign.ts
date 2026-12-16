@@ -243,7 +243,7 @@ function subRefusal(sub: Sub): string | undefined {
         ? "a seal's queues are at most " + String(MAX_CLAIMS_QUEUES)
         : undefined;
     case "job":
-    case "dispatch":
+    case "report":
       return undefined;
     case "packs":
       return packsRefusal(sub);
@@ -292,7 +292,7 @@ function boundOf(sub: Sub): number {
     case "connector":
     case "runner":
     case "job":
-    case "dispatch":
+    case "report":
       return MAX_PRINCIPAL_SEAL_BYTES;
     case "packs":
       // A grant rides in a body: its route's body cap bounds it, and its caps keep it small.
