@@ -1400,6 +1400,7 @@ impl Runner {
             "fresh" => self.fresh(job),
             "stop" => self.stop(job),
             "retire" => self.retire(job),
+            "remove" => self.remove(job),
             k => Err(format!("this runner doesn't know job kind {k:?}")),
         };
         let v = match r {
@@ -2077,6 +2078,78 @@ impl Runner {
             &session,
             &format!("stopped by {}", job.by.as_deref().unwrap_or("githost")),
         )
+    }
+
+    /// Take a folder out of the agent's folder, on disk and from its saved memory, and say how much
+    /// that freed. For a disk that filled (keys-lead's: two clones of a rewritten repository's old
+    /// history, and its session couldn't `rm`). Done while its session runs: a session working in
+    /// that folder finds it gone, which whoever asked is told. githost refuses at its route a path
+    /// that's empty, absolute, has `..`, or is the folder itself; here it's checked again with links
+    /// resolved. A link is removed itself, never what it points at; a path that isn't there is done.
+    fn remove(&self, job: &Job) -> Res<serde_json::Value> {
+        let path = job
+            .path
+            .as_deref()
+            .filter(|p| !p.is_empty())
+            .ok_or("a remove job names the folder to remove (`path`, in the agent's folder)")?;
+        // As githost's route does: only plain names, and at least one.
+        use std::path::Component;
+        let parts = Path::new(path).components();
+        if parts
+            .clone()
+            .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
+            || !parts.into_iter().any(|c| matches!(c, Component::Normal(_)))
+        {
+            return Err(format!(
+                "{path} isn't a folder inside {}'s folder, so it isn't removed",
+                job.agent.login
+            ));
+        }
+        let folder = folder_for(&self.root(), &job.agent.login)?;
+        let target = folder.join(path);
+        let Ok(md) = std::fs::symlink_metadata(&target) else {
+            return Ok(json!({ "ok": true, "reclaimed": { "bytes": 0, "path": target } }));
+        };
+        // Where it really is: its parent with links resolved, and its own name.
+        let inside = folder
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", folder.display()))?;
+        let name = target
+            .file_name()
+            .ok_or_else(|| format!("{path} names the agent's folder itself"))?;
+        let parent = target
+            .parent()
+            .and_then(|p| p.canonicalize().ok())
+            .ok_or_else(|| format!("{path}: its folder can't be read"))?;
+        let real = parent.join(name);
+        if !parent.starts_with(&inside) || real == inside || name == "." || name == ".." {
+            return Err(format!(
+                "{path} isn't inside {}'s folder, so it isn't removed",
+                job.agent.login
+            ));
+        }
+        let bytes = if md.is_dir() {
+            disk::remove(&inside, &real)?
+        } else {
+            let n = md.len();
+            std::fs::remove_file(&real).map_err(|e| format!("removing {}: {e}", real.display()))?;
+            n
+        };
+        // From the saved memory too, or the next restore brings it back: the space is free now,
+        // so a save goes through even on a disk that was full.
+        let saved = self.save();
+        record(
+            &self.home,
+            json!({ "agent": job.agent.login, "removed": real, "bytes": bytes, "by": job.by, "saved": saved }),
+        );
+        let mut v =
+            json!({ "ok": true, "reclaimed": { "bytes": bytes, "path": real }, "saved": saved });
+        if !saved {
+            v["why"] = json!(
+                "removed, but not yet out of saved memory: the save failed now; the next save will drop it, and until then a restore would bring it back"
+            );
+        }
+        Ok(v)
     }
 
     // By login, not session: a retired agent's name is never given again (auth's retiredNameHeld).

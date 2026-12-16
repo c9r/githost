@@ -1380,3 +1380,54 @@ fn a_wake_after_a_copy_that_wrote_nothing_resumes_the_conversation_it_copied() {
         "each wake goes on from the conversation with a file, never the empty copy"
     );
 }
+
+#[test]
+fn a_remove_job_frees_a_folder_inside_the_agents_and_nothing_outside() {
+    let fake = Fake::start();
+    fake.agent("ivy", "x");
+    let r = start_runner(&fake, json!({}), json!({}));
+    let folder = r.home.join("agents/ivy");
+    std::fs::create_dir_all(folder.join("old/.git/objects")).unwrap();
+    std::fs::write(folder.join("old/.git/objects/pack"), vec![7u8; 64 << 10]).unwrap();
+    std::fs::write(folder.join("keep.txt"), "kept\n").unwrap();
+    // Outside the agent's folder: a link to it is removed, never what it points at.
+    let outside = r.home.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("precious"), "not the agent's\n").unwrap();
+    std::os::unix::fs::symlink(&outside, folder.join("link")).unwrap();
+
+    let push = |id: &str, path: &str| {
+        fake.push_job(json!({ "id": id, "kind": "remove", "agent": { "login": "ivy" }, "session": "", "path": path, "by": "owner" }));
+        ack_of(&fake, id, 60)
+    };
+    let a = push("rm1", "old");
+    assert_eq!(a["ok"], true, "{a}");
+    assert!(a["reclaimed"]["bytes"].as_u64().unwrap() >= 64 << 10, "{a}");
+    assert!(!folder.join("old").exists());
+    assert!(folder.join("keep.txt").exists(), "the agent's folder stays");
+
+    // Through a link to outside: refused, its target untouched.
+    let a = push("rm1b", "link/precious");
+    assert_eq!(a["ok"], false, "{a}");
+    assert!(outside.join("precious").exists());
+
+    let a = push("rm2", "link");
+    assert_eq!(a["ok"], true, "{a}");
+    assert!(std::fs::symlink_metadata(folder.join("link")).is_err());
+    assert!(
+        outside.join("precious").exists(),
+        "a link's target outside is untouched"
+    );
+
+    // Past the folder, or the folder itself: refused, nothing removed.
+    for (id, path) in [("rm3", "../outside"), ("rm4", "."), ("rm5", "keep.txt/..")] {
+        let a = push(id, path);
+        assert_eq!(a["ok"], false, "{path}: {a}");
+    }
+    assert!(outside.join("precious").exists() && folder.join("keep.txt").exists());
+
+    // Not there: done, nothing freed.
+    let a = push("rm6", "gone");
+    assert_eq!(a["ok"], true, "{a}");
+    assert_eq!(a["reclaimed"]["bytes"], 0);
+}
