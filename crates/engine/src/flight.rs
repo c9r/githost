@@ -735,12 +735,13 @@ mod tests {
         let a = g.admit(60, Duration::from_secs(1)).expect("fits");
         let b = g.admit(40, Duration::from_secs(1)).expect("fits beside");
         assert_eq!(g.status().held, 100);
-        // In order: a large waiter isn't passed by a small one behind it.
+        // In order: a large waiter isn't passed by a small one behind it. The two never fit together,
+        // so the small one is admitted only once the large one has said it was first.
         let order = Arc::new(Mutex::new(Vec::new()));
         std::thread::scope(|s| {
             let o = order.clone();
             s.spawn(move || {
-                let _p = g.admit(80, Duration::from_secs(5)).expect("large");
+                let _p = g.admit(95, Duration::from_secs(5)).expect("large");
                 o.lock().unwrap().push("large");
             });
             while g.status().queued < 1 {
