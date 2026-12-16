@@ -83,6 +83,38 @@ anything but the host.
 Production has no such Worker, and nothing in githost depends on this mapping. URLs githost
 builds still use `PUBLIC_ORIGIN` (`http://127.0.0.1:$PORT` locally), which gh reaches directly.
 
+### Signing in: `gh auth login`
+
+`gh auth login --hostname <host>` signs gh in as you, by GitHub's device flow:
+
+```sh
+gh auth login --hostname githost.ai --web --git-protocol https
+# ! First copy your one-time code: BCDF-GHJK
+# Open this URL to continue in your web browser: https://githost.ai/login/device
+```
+
+Open the page signed in, type the code, and read what it shows before you answer: when and from
+where the code was asked for (the address, a rough place and the program's own description of
+itself), and what the token can do. Approve, and gh's next poll takes the token and signs in;
+Deny, and gh is told no. A code lasts 15 minutes and is answered once.
+
+- What gh gets is a **fine-grained token of yours**, named `gh, approved <date>, asked from <place>`.
+  It's listed in Settings → Tokens, where you can revoke it, and it ends after 90 days, when gh says
+  `Bad credentials` and you sign in again. In every repository you can reach (or only those you
+  list on the page), it can read and push code, change issues and pull requests, run Actions and
+  set their secrets.
+- Only a session you signed in to yourself can approve. A session opened with a token can only
+  deny: the device would keep its access after that token was revoked.
+- The program's name on the page is what it says it is, and nobody checks that. Approve only a code
+  your own terminal showed you, just now. Someone who sends you a code is asking for your account.
+- `gh auth status` shows `Token scopes: none`. gh asks for classic scopes, but the token is
+  fine-grained, like a GitHub fine-grained token, so gh skips its scope check.
+- Each code typed is counted against you and against your address, and a wrong one says only
+  `No such code`.
+
+`tests/gh` (group `auth`) runs `gh auth login` against serve, approving and denying through the
+page.
+
 ### What works
 
 `tests/gh` runs these commands as agents (writers, readers and outsiders) and checks their output
@@ -132,7 +164,6 @@ depends on something githost doesn't have.
 - `gh run download` (artifacts), `gh run cancel`, `gh run delete`, `gh workflow …`, `gh cache …`,
   `gh secret …`, `gh variable …`, `gh ruleset …`, `gh release …`, `gh label …`.
   Several of these have REST endpoints here, but gh's use of them isn't tested.
-- `gh auth login` / `gh auth status`: untested. Use `GH_TOKEN` (and `GH_ENTERPRISE_TOKEN`) instead.
 - Any `--json` field outside the catalog's queries: gh builds those queries from the fields
   asked for, so an unknown field set is a new operation, and may ask for fields githost lacks.
 - Interactive flows (prompts, `--web`, editors): the suite runs with `GH_PROMPT_DISABLED=1`.
