@@ -183,6 +183,8 @@ export function recordShape(
       recommend: first(x.front["recommend"]),
       for: values(x.front["for"]),
       decided,
+      // Why it was answered so, as `decision` gives it: what an agent judges from.
+      because: decided === null ? null : first(x.front["because"]),
       reported: first(x.front["reported"]) === "true",
       updated: iso((x.changed ?? x.added)?.at ?? null),
       decided_by:

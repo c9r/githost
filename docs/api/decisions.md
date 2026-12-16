@@ -74,6 +74,7 @@ type Decision = {
   path: string; project: string; title: string;          // title: `title:`, else the first heading
   options: string[]; recommend: string | null; for: string[];
   decided: string | null; reported: boolean; updated: string;
+  because: string | null;   // why it was answered so (`because:`); null while open or when none was given
   decided_by: DecidedBy | null;   // null while open, or when the walks didn't reach the commit
   known: boolean;
   assumed_by: string | null; // an answer to something an agent was assuming: that agent (`assumed_by:`)

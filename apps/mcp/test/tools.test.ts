@@ -5629,6 +5629,41 @@ describe("a connected chat's record and decide", () => {
     });
   const READ_OID = "d".repeat(40);
 
+  it("record gives each decided decision its reason, `because`, as decision does", async () => {
+    const [open] = RECORD.decisions.open;
+    const answered = {
+      ...open,
+      path: "decisions/ship.md",
+      front: { for: "@mona", decided: "no", because: "Not on a Friday." },
+    };
+    const w = fakeWorld({
+      repo: (q) =>
+        q.path.startsWith("/record")
+          ? {
+              status: 200,
+              body: {
+                ...RECORD,
+                decisions: { ...RECORD.decisions, decided: [answered] },
+              },
+            }
+          : repoAnswer(q),
+    });
+    const r = await callTool(w, w.accounts.agent.token, "record", {
+      repo: "mona/kiosk",
+    });
+    expect(
+      at(r.body, "result", "structuredContent", "decisions", "decided", 0),
+    ).toMatchObject({
+      path: "decisions/ship.md",
+      decided: "no",
+      because: "Not on a Friday.",
+    });
+    // An open one has no reason yet.
+    expect(
+      at(r.body, "result", "structuredContent", "decisions", "open", 0, "because"),
+    ).toBeNull();
+  });
+
   it("record makes the agents' read of each kind, and no other", async () => {
     const reads: Readonly<Record<string, Tool["name"]>> = {
       file: "read_file",
