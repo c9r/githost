@@ -585,7 +585,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1318",
       check:
         "verify() refuses an organization's credentials and every credential of a revoked account, except a retired agent's stopping session token within its last hour.",
-      system: "apps/auth/src/credential/credential-ops.ts:78",
+      system: "apps/auth/src/credential/credential-ops.ts:82",
       anchor: "const entity = refreshEntity(context);",
       status: "same",
       how: "",

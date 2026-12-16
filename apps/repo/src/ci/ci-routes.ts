@@ -441,7 +441,7 @@ const CI_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 1,
     summary:
-      "The newest check run per name at a commit (checks:read): by name, or with `order=state` failing first, then pending, then passing, each by name. Paged by `cursor` and `limit` (at most 100).",
+      "The newest check run per name at a commit (checks:read): by name, or with `order=state` failing first, then pending, then passing, each by name. Paged by `cursor` and `limit` (at most 100). `name`: only that name's newest run (GitHub's check_name), total 0 or 1.",
   },
   {
     aspect: "ci",

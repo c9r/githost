@@ -11,6 +11,7 @@ import { HttpError } from "@githost/lib/http-error";
 import {
   enableWorkflow,
   getRetention,
+  liveLog,
   setRetention,
   workflowDispatch,
 } from "@githost/repo/ci-client";
@@ -79,6 +80,7 @@ async function getCheckRuns(
       status: p.get("status") ?? undefined,
       app_id: p.get("app_id") ?? undefined,
       filter: p.get("filter") ?? undefined,
+      sort: p.get("sort") ?? undefined,
     },
     pageQueryOf(call.url),
   );
@@ -203,6 +205,13 @@ async function postStatus(
   return json(await Ci.createCommitStatus(deps, owner, name, sha, body), 201);
 }
 
+/** A job's log as it's answered: plain text, never sniffed into anything that renders. */
+const LOG_HEADERS = {
+  "Content-Type": "text/plain; charset=utf-8",
+  "X-Content-Type-Options": "nosniff",
+  "Cache-Control": "private, no-store",
+} as const;
+
 /**
  * @route GET /api/v3/repos/:owner/:repo/actions/jobs/:job_id/logs
  *
@@ -210,6 +219,8 @@ async function postStatus(
  * buffered. GitHub answers a redirect to a download URL; here the bytes come at once, which every
  * client that follows the redirect reads the same. The directory's row (1), then RepoService (1),
  * whose Repo decides who reads it (actions:read): 404 no such repository, job or log, 410 expired.
+ * A job still running has no whole log yet: its first live page instead, from the Repo (1, whose
+ * engine read is its own), marked incomplete, with a Link on to the rest.
  */
 async function getJobLogs(
   call: RestCall,
@@ -231,19 +242,34 @@ async function getJobLogs(
       type: "not-found",
       message: "Not Found",
     });
-  const log = await downloadJobLog(
-    { RepoService: call.env.RepoService, token: deps.collab.token },
-    repo.id,
-    Number(jobId),
-  );
+  let log;
+  try {
+    log = await downloadJobLog(
+      { RepoService: call.env.RepoService, token: deps.collab.token },
+      repo.id,
+      Number(jobId),
+    );
+  } catch (error) {
+    if (!(error instanceof HttpError) || error.status !== 404) throw error;
+    // No whole log: a running job's first page, or (no such job) the Repo's 404 again.
+    const page = await liveLog(deps.collab, repo.id, Number(jobId), 0);
+    const more = new URL(call.url.pathname + "/live", deps.origin);
+    more.searchParams.set("after", String(page.next));
+    return new Response(page.text, {
+      status: 200,
+      headers: {
+        ...LOG_HEADERS,
+        "x-githost-log-complete": String(page.complete),
+        ...(page.complete ? {} : { Link: "<" + more.href + '>; rel="next"' }),
+      },
+    });
+  }
   return new Response(log.body, {
     status: 200,
     headers: {
-      "Content-Type": "text/plain; charset=utf-8",
+      ...LOG_HEADERS,
       "Content-Length": String(log.size),
-      // A log is the job's own output: never sniffed into anything that renders.
-      "X-Content-Type-Options": "nosniff",
-      "Cache-Control": "private, no-store",
+      "x-githost-log-complete": "true",
     },
   });
 }

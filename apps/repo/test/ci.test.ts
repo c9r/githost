@@ -318,6 +318,22 @@ describe("ci checks and statuses", () => {
     );
     expect(bad.status).toBe(400);
     await bad.text();
+    // One name: its newest run, or none.
+    const named = async (name: string) =>
+      (
+        await stub.fetch(
+          "https://repo/ci/commits/" +
+            HEAD +
+            "/checks?name=" +
+            encodeURIComponent(name),
+        )
+      ).json<Repo.Page<Ci.CheckVal> & { total: number }>();
+    const one = await named("d-test");
+    expect(one).toMatchObject({ total: 1, next: null });
+    expect(one.items.map((c) => [c.name, c.conclusion])).toEqual([
+      ["d-test", "failure"],
+    ]);
+    expect(await named("nope")).toEqual({ items: [], next: null, total: 0 });
   });
 
   it("lists every status posted at a commit, newest first, by cursor", async () => {
