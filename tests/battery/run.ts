@@ -1895,7 +1895,11 @@ async function importPhase(S: State, tmp: string) {
       const data = readFileSync(bundle);
       const t0 = performance.now();
       const api = `${BASE}/api/repos/${need(repo, "repo").name}/imports`;
-      const start = await fetch(api, { method: "POST", headers: auth });
+      const start = await fetch(api, {
+        method: "POST",
+        headers: { ...auth, "content-type": "application/json" },
+        body: JSON.stringify({ size: data.length }),
+      });
       if (start.status !== 201)
         throw new Error(
           `start: HTTP ${start.status} ${oneLine(await start.text())}`,
