@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import type { AccountDomain } from "../../src/account/account-domain.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
+import type * as Credential from "../../src/credential/credential.ts";
 import * as EndingOps from "../../src/credential/ending-ops.ts";
 import * as EndingSql from "../../src/credential/ending-sql.ts";
 import * as NoticeSql from "../../src/notice/notice-sql.ts";
@@ -963,6 +964,91 @@ describe("replacing an agent's token", () => {
     expect(
       (await call(unlimited.id, session, "POST", "/tokens/replace")).status,
     ).toBe(201);
+  });
+
+  it("takes an owner signed in once it, or an agent under it, has a saved key; a limited token is refused", async () => {
+    const { seal } = await makeToken("person");
+    const session = await signedIn("person");
+    const keyed = await makeAgent(session, "keyed");
+    const lead = await makeAgent(session, "lead");
+    const neither = await makeAgent(session, "neither");
+    const atHome = async (name: string, value: unknown): Promise<void> => {
+      await runInDurableObject(
+        env.TenantDomain.getByName("t" + String(ACCOUNTS.org)),
+        async (_instance, state) => {
+          await state.storage.put(name, value);
+        },
+      );
+    };
+    await atHome("keyed", { given: [keyed.id], above: [lead.id] });
+    for (const { id, token } of [keyed, lead]) {
+      expect(await call(id, seal, "POST", "/tokens/replace")).toMatchObject({
+        status: 403,
+        body: { type: "agent-has-keys" },
+      });
+      expect(await live(id, token)).toBe(true);
+    }
+    // Its home can't say: nothing is replaced.
+    await atHome("down", true);
+    expect(
+      (await call(neither.id, seal, "POST", "/tokens/replace")).status,
+    ).toBe(503);
+    expect(await live(neither.id, neither.token)).toBe(true);
+    expect(
+      (await call(neither.id, seal, "POST", "/tokens/replace")).status,
+    ).toBe(201);
+    for (const { id } of [keyed, lead, neither])
+      expect((await call(id, session, "POST", "/tokens/replace")).status).toBe(
+        201,
+      );
+  });
+
+  it("is listed with who made each token, and whether they made it with a token", async () => {
+    const { seal } = await makeToken("person");
+    const session = await signedIn("person");
+    const made = async (
+      id: number,
+    ): Promise<{ madeBy: number | null; madeWith: string | null }[]> => {
+      const answer = await call(id, session, "GET", "/tokens");
+      expect(answer.status).toBe(200);
+      const { tokens } = answer.body as Credential.TokenList;
+      return tokens
+        .filter((t) => t.revokedAt === null)
+        .map(({ madeBy, madeWith }) => ({ madeBy, madeWith }));
+    };
+    const byToken = { madeBy: ACCOUNTS.person, madeWith: "token" };
+    const signed = { madeBy: ACCOUNTS.person, madeWith: "signed-in" };
+    // A new agent's first token, by what its creator presented.
+    const one = await makeAgent(session, "one");
+    const two = await makeAgent(seal, "two");
+    expect(await made(one.id)).toEqual([signed]);
+    expect(await made(two.id)).toEqual([byToken]);
+    // Replaced, rotated, and restored.
+    expect((await call(one.id, seal, "POST", "/tokens/replace")).status).toBe(
+      201,
+    );
+    expect(await made(one.id)).toEqual([byToken]);
+    expect((await call(two.id, session, "POST", "/revoke")).status).toBe(200);
+    expect((await call(two.id, session, "POST", "/restore")).status).toBe(200);
+    expect(await made(two.id)).toEqual([signed]);
+    // One it made for itself, on the token it holds.
+    const three = await makeAgent(session, "three");
+    const own = await sealFor(three.id, three.token);
+    const { tokens } = (await call(three.id, session, "GET", "/tokens"))
+      .body as Credential.TokenList;
+    expect(
+      (
+        await call(
+          three.id,
+          own,
+          "POST",
+          "/tokens/" + String(tokens[0]?.tokenId) + "/rotate",
+        )
+      ).status,
+    ).toBe(201);
+    expect(await made(three.id)).toEqual([
+      { madeBy: three.id, madeWith: "token" },
+    ]);
   });
 
   it("never restores: a revoked or a retired agent is 409", async () => {

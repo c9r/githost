@@ -58,6 +58,8 @@ const fullToken: Credential.View = {
   lastUsedAt: null,
   revokedAt: null,
   createdAt: 0,
+  madeBy: ACCOUNTS.person,
+  madeWith: "signed-in",
 };
 
 const CREDENTIAL_FIXTURES = {
