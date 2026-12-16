@@ -33,7 +33,13 @@ import {
 import { HttpError } from "@githost/lib/http-error";
 import * as ReadsClient from "@githost/repo/reads";
 import * as TenantClient from "@githost/repo/tenant";
-import { parseGrant, withGrant, type GrantBody } from "@githost/rest/limits";
+import type * as Agents from "@githost/auth/agents";
+import {
+  idsOf,
+  parseGrant,
+  withGrant,
+  type GrantBody,
+} from "@githost/rest/limits";
 import { iso, loginOf } from "./collab-kit.ts";
 import { budgetView } from "./session-tools.ts";
 import {
@@ -922,6 +928,113 @@ const stopAgent: Tool = {
   },
 };
 
+/** set_grant's `change`: what to add to or take from the grant an agent has now. */
+interface GrantChange {
+  readonly addPermissions: Readonly<Record<string, "read" | "write">>;
+  readonly removePermissions: readonly string[];
+  readonly addRepositories: readonly string[];
+  readonly removeRepositories: readonly string[];
+  readonly makeRepositories: boolean | undefined;
+}
+
+const CHANGE_FIELDS = [
+  "add_permissions",
+  "remove_permissions",
+  "add_repositories",
+  "remove_repositories",
+  "make_repositories",
+];
+
+/** A list of strings, or [] when left out; a message for anything else. */
+function stringsOf(v: unknown, name: string): readonly string[] | string {
+  if (v === undefined) return [];
+  if (!Array.isArray(v) || !v.every((s): s is string => typeof s === "string"))
+    return "change." + name + " is a list of strings";
+  return v;
+}
+
+/** set_grant's `change`, or a message saying what's wrong with it. */
+function parseChange(v: unknown): GrantChange | string {
+  if (typeof v !== "object" || v === null || Array.isArray(v))
+    return "change is {add_permissions, remove_permissions, add_repositories, remove_repositories, make_repositories}";
+  const b: Record<string, unknown> = Object.fromEntries(Object.entries(v));
+  const unknownField = Object.keys(b).find((k) => !CHANGE_FIELDS.includes(k));
+  if (unknownField !== undefined)
+    return (
+      "change." +
+      unknownField +
+      " isn't a field here: " +
+      CHANGE_FIELDS.join(", ") +
+      " are"
+    );
+  const add: unknown = b["add_permissions"] ?? {};
+  if (typeof add !== "object" || add === null || Array.isArray(add))
+    return 'change.add_permissions is {"contents": "write", …}';
+  const addPermissions: Record<string, "read" | "write"> = {};
+  const levels: [string, unknown][] = Object.entries(add);
+  for (const [k, level] of levels) {
+    if (level !== "read" && level !== "write")
+      return "change.add_permissions." + k + " is read or write";
+    addPermissions[k] = level;
+  }
+  const removePermissions = stringsOf(
+    b["remove_permissions"],
+    "remove_permissions",
+  );
+  const addRepositories = stringsOf(b["add_repositories"], "add_repositories");
+  const removeRepositories = stringsOf(
+    b["remove_repositories"],
+    "remove_repositories",
+  );
+  if (typeof removePermissions === "string") return removePermissions;
+  if (typeof addRepositories === "string") return addRepositories;
+  if (typeof removeRepositories === "string") return removeRepositories;
+  const make = b["make_repositories"];
+  if (make !== undefined && typeof make !== "boolean")
+    return "change.make_repositories is true or false";
+  return {
+    addPermissions,
+    removePermissions,
+    addRepositories,
+    removeRepositories,
+    makeRepositories: make,
+  };
+}
+
+/**
+ * `change` applied to the grant held now (`held`, auth's, repositories by id), with the ids of the
+ * repositories it names: the grant to set at the version read, or a message why it can't be.
+ */
+function applyChange(
+  held: Agents.Grant | null,
+  change: GrantChange,
+  added: readonly number[],
+  removed: readonly number[],
+): Agents.Grant | string {
+  if (held === null)
+    return "it has no grant, so its reach is its roles': give a whole grant to limit it";
+  const scopes: Record<string, "read" | "write"> = { ...held.scopes };
+  for (const [k, level] of Object.entries(change.addPermissions))
+    if (scopes[k] !== "write") scopes[k] = level;
+  for (const k of change.removePermissions) delete scopes[k];
+  const had = held.repos;
+  if (had === "all" && removed.length > 0)
+    return "it reaches every repository: give a whole grant to name the ones it keeps";
+  const repos: readonly number[] | "all" =
+    had === "all"
+      ? "all"
+      : [
+          ...had.filter((id) => !removed.includes(id)),
+          ...added.filter((id) => !had.includes(id)),
+        ];
+  return {
+    ...held,
+    scopes,
+    repos,
+    makesRepos: change.makeRepositories ?? held.makesRepos,
+  };
+}
+
 const reassign: Tool = {
   name: "reassign",
   title: "Hand a report to another",
@@ -937,7 +1050,7 @@ const reassign: Tool = {
       to: {
         type: "string",
         description:
-          "The report it answers to from now on: its login, another you made. When the one you hand on has a budget, this one needs one of its own.",
+          "The report it answers to from now on: its login, another you made.",
       },
     },
     ["agent", "to"],
@@ -951,8 +1064,8 @@ const reassign: Tool = {
     const pair = await reportPairOf(ctx, a);
     if (!("length" in pair)) return pair;
     const [report, to] = pair;
-    // The caller's own Account decides: both its own agents, `to` live, the budget with somewhere to
-    // go. A repeat while it moves answers the same.
+    // The caller's own Account decides: both its own agents, `to` live.
+    // A repeat while it moves answers the same.
     await ctx.call("auth", (token) =>
       AgentsClient.reassignAgent(
         at(ctx, token),
@@ -976,7 +1089,7 @@ const setGrant: Tool = {
   name: "set_grant",
   title: "Set an agent's grant",
   description:
-    "Set what an agent may do, wider or narrower: the whole grant it has from now on. You may narrow any agent you can stop; you widen one below you, or with `agents: write` on its organization any of its agents not above you, only within your own grant. What it made keeps only what lies within its new grant. Give `version` from `agent` to be sure nobody changed it since you looked; left out, it's the one it has now.",
+    "Set what an agent may do, wider or narrower: the whole grant it has from now on (`grant`), or a change to the one it has (`change`: add or remove permissions and repositories, or `make_repositories`), applied to it as you read it now, so nothing else in it needs saying again. You may narrow any agent you can stop; you widen one below you, or with `agents: write` on its organization any of its agents not above you, only within your own grant. What it made keeps only what lies within its new grant. Give `version` from `agent` to be sure nobody changed it since you looked; left out, it's the one it has now.",
   inputSchema: object(
     {
       agent: AGENT,
@@ -985,6 +1098,11 @@ const setGrant: Tool = {
         description:
           'Its whole grant from now on: `{"permissions": {"contents": "write", …}, "repositories": ["owner/name", …] | "all", "refs"?, "paths"?, "expires_at"?, "make_repositories"?}`. Its budget is `fund`\'s and `set_budget`\'s.',
       },
+      change: {
+        type: "object",
+        description:
+          'In place of `grant`, a change to the one it has: `{"add_permissions": {"issues": "write"}, "remove_permissions": ["pull_requests"], "add_repositories": ["owner/name"], "remove_repositories": [...], "make_repositories": true}`, any of them. Applied to its grant as read just now, at that version: if it changes meanwhile, nothing is set and you\'re told to ask again.',
+      },
       version: {
         type: "integer",
         minimum: 0,
@@ -992,7 +1110,7 @@ const setGrant: Tool = {
           "The grant's version you read; refused once it has changed. Default: the one it has now.",
       },
     },
-    ["agent", "grant"],
+    ["agent"],
   ),
   annotations: { title: "Set an agent's grant", ...WRITE_ONCE },
   purpose: "agents",
@@ -1001,6 +1119,11 @@ const setGrant: Tool = {
   bound: 4,
   write: true,
   async handler(a, ctx) {
+    if ((a.grant === undefined) === (a.change === undefined))
+      return badArguments(
+        "give grant (the whole grant) or change (to the one it has), one of them",
+      );
+    if (a.change !== undefined) return await changeGrant(a, ctx);
     let asked: GrantBody | null;
     try {
       asked = parseGrant(a.grant, Date.now());
@@ -1067,6 +1190,98 @@ const setGrant: Tool = {
     );
   },
 };
+
+/**
+ * set_grant with `change`: its grant read now (1), the repositories the change names (1, when it
+ * names any), and the grant set at the version read (1), so a change made meanwhile is refused (409)
+ * and never overwritten.
+ */
+async function changeGrant(
+  a: Readonly<Record<string, unknown>>,
+  ctx: ToolContext,
+): Promise<ToolResult> {
+  const change = parseChange(a.change);
+  if (typeof change === "string") return badArguments(change);
+  const given = a.version;
+  if (
+    given !== undefined &&
+    (typeof given !== "number" || !Number.isInteger(given) || given < 0)
+  )
+    return badArguments("version is the grant's version you read");
+  const report = await reportOf(ctx, a);
+  if (!isReport(report)) return report;
+  const read = await ctx.call("auth", (token) =>
+    AgentsClient.getGrant(at(ctx, token), { accountId: report.id }),
+  );
+  if (given !== undefined && given !== read.version)
+    return badArguments(
+      "its grant changed since you read it (version " +
+        String(read.version) +
+        " now, not " +
+        String(given) +
+        "): read it again",
+    );
+  const names = [...change.addRepositories, ...change.removeRepositories];
+  const ids =
+    names.length === 0
+      ? []
+      : await idsOf(names, (asked) =>
+          ctx.call(
+            "repo",
+            (token) =>
+              ReadsClient.readable(
+                { RepoService: ctx.bindings.RepoService, token },
+                { names: asked },
+              ),
+            "reads",
+          ),
+        );
+  const next = applyChange(
+    read.grant,
+    change,
+    ids.slice(0, change.addRepositories.length),
+    ids.slice(change.addRepositories.length),
+  );
+  if (typeof next === "string") return badArguments(next);
+  let view: Agents.GrantView;
+  try {
+    view = await ctx.call("auth", (token) =>
+      AgentsClient.setGrant(
+        at(ctx, token),
+        { accountId: report.id },
+        { grant: next, version: read.version },
+      ),
+    );
+  } catch (error) {
+    // auth names repositories by id: the names the change gave go back in their place.
+    if (!(error instanceof HttpError) || error.status !== 403) throw error;
+    throw new HttpError({
+      status: error.status,
+      type: error.type,
+      message: error.message.replace(/\b(\d+)\b/g, (said, id: string) => {
+        const name = names[ids.indexOf(Number(id))];
+        return name === undefined ? said : name;
+      }),
+    });
+  }
+  return toolResult(
+    false,
+    {
+      agent: report.login,
+      version: view.version,
+      permissions: next.scopes,
+      repositories: next.repos === "all" ? "all" : next.repos.length,
+      make_repositories: next.makesRepos,
+    },
+    view.version === read.version
+      ? report.login + " already has that grant."
+      : "Changed " +
+          report.login +
+          "'s grant (version " +
+          String(view.version) +
+          "). What it made keeps only what lies within it.",
+  );
+}
 
 const retireAgent: Tool = {
   name: "retire_agent",
@@ -1514,6 +1729,8 @@ const setBudget: Tool = {
 };
 
 export {
+  applyChange,
+  parseChange,
   ORG,
   treeOf,
   agent,
