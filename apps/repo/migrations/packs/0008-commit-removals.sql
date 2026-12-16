@@ -8,7 +8,7 @@
 --   counting: nothing is in the way, and what confirming lets go of is being counted;
 --   ready: counted, waiting for an administrator to confirm;
 --   confirmed: an administrator agreed to let go of everything that holds it but is in no one's
---     way (`confirmed_by_*`), and rounds of a look at everything that stays let go of each holder
+--     way (`confirmed_by_*`: an account, always), and rounds of a look at everything that stays let go of each holder
 --     named (`rounds`, `let_go`) until nothing does;
 --   stopped: a round found something in the way after all (a branch pushed since, a pull reopened);
 --   removing: released, waiting for reclaim to drop it;
@@ -31,8 +31,7 @@ CREATE TABLE commit_removals (
       'failed'
     )
   ),
-  -- Null: a site administrator.
-  asked_by_id INTEGER,
+  asked_by_id INTEGER NOT NULL,
   asked_by_owner_id INTEGER,
   asked_at INTEGER NOT NULL,
   job_id TEXT,

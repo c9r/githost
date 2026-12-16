@@ -86,6 +86,16 @@ type RemovalState =
       readonly state: "removing";
       readonly commit: string;
       readonly letGo: number;
+    }
+  /**
+   * Gone: once reclaim settled, the engine found it in no listed
+   * pack. Copies a clone made earlier still holds are beyond this repository.
+   */
+  | {
+      readonly id: number;
+      readonly state: "gone";
+      readonly commit: string;
+      readonly letGo: number;
     };
 
 /** POST /refs/kept/removals's body: the commit to remove, by its full id. */

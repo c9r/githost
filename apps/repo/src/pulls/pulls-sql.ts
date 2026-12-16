@@ -2399,6 +2399,18 @@ function selectPullsAt(
     .toArray();
 }
 
+/** Whether a removal let go of pull `number`'s commits: it can't be reopened then. */
+function isLetGo(sql: SqlStorage, number: number): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM pulls WHERE number = ? AND let_go_at IS NOT NULL",
+        number,
+      )
+      .toArray().length > 0
+  );
+}
+
 /**
  * A removal lets go of closed or merged pull `number`'s commits, at `at`: it keeps none reachable
  * from now on, and the copies of its diff go, its review comments' and pending comments' hunks and
@@ -2479,6 +2491,7 @@ export {
   OPEN_ROOTS,
   selectPullsAt,
   letGo,
+  isLetGo,
   DONE_ROOTS,
   selectHeads,
   selectDrafts,

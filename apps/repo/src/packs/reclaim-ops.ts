@@ -148,7 +148,7 @@ async function copyPages(
   const asked = askedOf(sql);
   PacksSql.clearJobRoots(sql);
   for (const query of queries) {
-    let after: number | undefined = 0;
+    let after: number | undefined = Number.MIN_SAFE_INTEGER;
     while (after !== undefined) {
       after = PacksSql.copyRootsPage(sql, query, after, COPY_PAGE);
       if (after !== undefined) await scheduler.wait(0);
@@ -245,6 +245,11 @@ function askReclaim(sql: SqlStorage, now: number): void {
     { type: "packs/reclaim" },
     { priority: Queue.PRIORITY_FOREGROUND, scheduled: now },
   );
+}
+
+/** Whether no one waits for reclaim: what it was last asked for is settled (ASKED cleared). */
+function settled(sql: SqlStorage): boolean {
+  return PacksSql.selectWork(sql, ASKED) === undefined;
 }
 
 /** A reclaim step's priority, and that of a job's swap it may wait on: foreground while it's asked for. */
@@ -657,6 +662,7 @@ export {
   RECLAIM_RETRY_MS,
   afterJob,
   askReclaim,
+  settled,
   stepPriority,
   copyRoots,
   markReclaim,

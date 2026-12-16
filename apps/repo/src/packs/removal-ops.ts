@@ -16,10 +16,10 @@
 //    the removal holds it.
 //    counted. Then it's released: a root no more, and reclaim, asked for, drops it (removing).
 // 6. The check at the end, once that reclaim has settled: a `reaches` job with no roots. Reclaim rewrites any pack
+//    holding unreachable bytes, so the engine should find it in no listed pack: gone. Still stored
+//    means something kept it after all, and the removal fails saying so.
 // Each start is 2 calls, as reclaim's and the check's. A pack job under way when one comes: its end
 // sends it again (afterJob).
-//
-// The check at the end (gone) comes next.
 import type { HoldsResult, Job } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
@@ -65,7 +65,7 @@ const COMMIT = /^[0-9a-f]{40}$/;
 function ask(
   context: Repo.Context,
   commit: string,
-  by: Repo.Actor | null,
+  by: Repo.Actor,
   now: number,
 ): { readonly id: number; readonly state: "looking" } {
   if (!COMMIT.test(commit))
@@ -107,7 +107,11 @@ function send(sql: SqlStorage, id: number, now: number): void {
 /** After a pack job ends: a step that found it running goes now. In the caller's transaction. */
 function afterJob(sql: SqlStorage, now: number): void {
   const waiting = PacksSql.selectRemovalUnderWay(sql);
-  if (waiting !== undefined && waiting.jobId === null)
+  if (
+    waiting !== undefined &&
+    waiting.jobId === null &&
+    (waiting.state !== "removing" || endDue(sql, waiting))
+  )
     send(sql, waiting.id, now);
 }
 
@@ -116,8 +120,8 @@ function afterJob(sql: SqlStorage, now: number): void {
  * Read when a step starts, not at load: reclaim-ops imports this module, so its lists may not be
  * there yet when this one loads, and copyRoots would take every root in their place.
  */
-function stepOf(state: "looking" | "counting" | "confirmed"): {
-  readonly step: "look" | "count" | "round";
+function stepOf(state: "looking" | "counting" | "confirmed" | "removing"): {
+  readonly step: "look" | "count" | "round" | "end";
   readonly queries: readonly string[];
   readonly files: boolean;
 } {
@@ -132,7 +136,14 @@ function stepOf(state: "looking" | "counting" | "confirmed"): {
         queries: ReclaimOps.STAYING_QUERIES,
         files: false,
       };
+    case "removing":
+      return { step: "end", queries: [], files: false };
   }
+}
+
+/** Whether a removing removal's check at the end may start: reclaim, asked for at its release, has settled. */
+function endDue(sql: SqlStorage, removal: PacksSql.Removal): boolean {
+  return removal.state === "removing" && ReclaimOps.settled(sql);
 }
 
 /**
@@ -143,7 +154,7 @@ function stepOf(state: "looking" | "counting" | "confirmed"): {
 function confirm(
   context: Repo.Context,
   id: number,
-  by: Repo.Actor | null,
+  by: Repo.Actor,
   now: number,
 ): Removal.State {
   const { sql } = context;
@@ -198,9 +209,11 @@ async function look(
     if (
       removal.state !== "looking" &&
       removal.state !== "counting" &&
-      removal.state !== "confirmed"
+      removal.state !== "confirmed" &&
+      removal.state !== "removing"
     )
       return undefined;
+    if (removal.state === "removing" && !endDue(sql, removal)) return undefined;
     if (removal.commit === null) return undefined;
     if (context.entity.state !== "live") {
       PacksSql.setRemovalState(
@@ -315,7 +328,13 @@ function fail(
 /** What a step's job answered: undefined while it runs. */
 type Answer =
   | { readonly ok: true; readonly value: HoldsResult }
-  | { readonly ok: false; readonly state: "failed" | "refused"; readonly reason: string };
+  | {
+      readonly ok: false;
+      readonly state: "failed" | "refused";
+      readonly reason: string;
+      /** Refused because no listed pack has it: what the check at the end hopes for. */
+      readonly notStored?: true;
+    };
 
 /**
  * The answer on job `jobId`'s row. Only a commit found stored here can go on: an id that never
@@ -345,6 +364,7 @@ function answerOf(sql: SqlStorage, jobId: string | null): Answer | undefined {
     return {
       ok: false,
       state: "refused",
+      ...(answer.kind === null || !answer.stored ? { notStored: true } : {}),
       reason:
         answer.kind === null || !answer.stored
           ? "No commit with that id is stored in this repository"
@@ -417,10 +437,11 @@ function state(sql: SqlStorage, id: number): Removal.State | undefined {
         letGo: removal.letGo,
       };
     case "removing":
+    case "gone":
       if (removal.commit === null) return failed("no commit");
       return {
         id,
-        state: "removing",
+        state: removal.state,
         commit: removal.commit,
         letGo: removal.letGo,
       };
@@ -439,6 +460,17 @@ function swapped(sql: SqlStorage, jobId: string, now: number): void {
   if (removal === undefined || removal.jobId !== jobId) return;
   const answer = answerOf(sql, jobId);
   if (answer === undefined) return;
+  if (removal.state === "removing") {
+    if (!answer.ok && answer.notStored === true)
+      PacksSql.setRemovalState(sql, removal.id, "gone", null);
+    else
+      PacksSql.setRemovalState(
+        sql,
+        removal.id,
+        "failed",
+      );
+    return;
+  }
   if (!answer.ok) {
     // A commit the look found stored that a later step doesn't: gone meanwhile, by another way.
     const refused = answer.state === "refused" && removal.state === "looking";
@@ -465,8 +497,20 @@ function swapped(sql: SqlStorage, jobId: string, now: number): void {
     send(sql, removal.id, now);
     return;
   }
-  if (removal.state === "counting")
+  if (removal.state === "counting") {
+    // A root it may let go of whose history isn't all stored: the first round would stop for
+    // certain, so nobody is asked to confirm it (rev-engine).
+    if (answer.value.broken_total > 0) {
+      PacksSql.setRemovalState(
+        sql,
+        removal.id,
+        "stopped",
+        `${String(answer.value.broken_total)} kept tips, pulls or made objects that may hold it have history that isn't all stored, so whether they hold it can't be known: ${someOf(answer.value.broken, answer.value.broken_total)}`,
+      );
+      return;
+    }
     PacksSql.setRemovalState(sql, removal.id, "ready", null);
+  }
 }
 
 /** How many oids a stop's reason names. */
@@ -492,9 +536,15 @@ function round(
   if (removal.commit === null) return stop("no commit");
   if (answer.broken_total > 0)
     return stop(
-      `${String(answer.broken_total)} refs or pulls have history that isn't all stored, so whether they hold it can't be known: ${someOf(answer.broken, answer.broken_total)}`,
+      `${String(answer.broken_total)} roots have history that isn't all stored, so whether they hold it can't be known: ${someOf(answer.broken, answer.broken_total)}`,
     );
   if (answer.holding_total === 0) {
+    // A root that appeared during the round (a branch pushed) may hold it: look again first.
+    if (PacksSql.selectRootMoved(sql, ReclaimOps.STAYING_QUERIES)) {
+      PacksSql.setRemovalState(sql, removal.id, "confirmed", null);
+      send(sql, removal.id, now);
+      return;
+    }
     PacksSql.setRemovalState(sql, removal.id, "removing", null);
     return;
   }
@@ -559,10 +609,20 @@ function letGoOf(
   return n;
 }
 
-/** Who the answer says is acting; null for a site administrator, who has no account here. */
-function actorOf(answer: CanAnswer): Repo.Actor | null {
+/**
+ * Who the answer says is acting. Removing a commit can't be undone, so it's recorded with an
+ * account, always: a caller with none here (a service not acting for anyone) is refused, 403.
+ */
+function actorOf(answer: CanAnswer): Repo.Actor {
   const { accountId, ownerId } = answer.subject;
-  return accountId === null ? null : { accountId, ownerId };
+  if (accountId === null)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message:
+        "Removing a commit is recorded with who did it: act as an account, not a service",
+    });
+  return { accountId, ownerId };
 }
 
 /** An id in a path, as a removal's: a positive whole number, or 404. */

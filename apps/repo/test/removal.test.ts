@@ -554,6 +554,104 @@ describe("removing a commit for good: confirming", () => {
         "no root any more",
       ).toBe(false);
     });
+
+    // The check at the end waits for reclaim to settle.
+    const before = started.length;
+    await look(9406, id);
+    expect(started.length, "not before reclaim has settled").toBe(before);
+    await inRepo(9406, (c) => {
+      c.storage.transactionSync(() => {
+        RemovalOps.afterJob(c.sql, Date.now());
+      });
+      expect(unqueue(c), "not while reclaim is asked for").toBe(0);
+      c.sql.exec("DELETE FROM actor_queue WHERE type = 'packs/reclaim'");
+      c.storage.transactionSync(() => {
+        PacksSql.clearWork(c.sql, "reclaim-asked");
+        RemovalOps.afterJob(c.sql, Date.now());
+      });
+      expect(unqueue(c), "once reclaim has settled").toBe(1);
+    });
+    await look(9406, id);
+    const end = started.at(-1);
+    if (end?.job.kind !== "reaches" || end === second)
+      throw new Error("no check at the end");
+    expect([stored.get(end.job.rootsKey), end.job.files]).toEqual([[], false]);
+    await answer(9406, end, {
+      ok: true,
+      kind: "reaches",
+      value: { ...holds(commit, []), kind: null, stored: false },
+    });
+    await inRepo(9406, (c) => {
+      expect(RemovalOps.state(c.sql, id)).toEqual({
+        id,
+        state: "gone",
+        commit,
+        letGo: 3,
+      });
+      // Over: another can be asked.
+      expect(RemovalOps.ask(c, oid(8), ADMIN, Date.now()).state).toBe(
+        "looking",
+      );
+    });
+  });
+
+  it("looks again when a root appeared during the round, and stops a count that can't tell", async () => {
+    const started: JobRequest[] = [];
+    await repository(9409, started);
+    const commit = oid(9);
+    const id = await ready(9409, started, commit, []);
+    await inRepo(9409, (c) => {
+      RemovalOps.confirm(c, id, ADMIN2, Date.now());
+      unqueue(c);
+    });
+    await look(9409, id);
+    // A branch pushed while the round ran: its answer can't say the branch doesn't hold it.
+    await inRepo(9409, (c) => {
+      c.sql.exec(
+        "INSERT INTO refs (name, oid, peeled) VALUES ('refs/heads/new', ?, NULL)",
+        oid(7),
+      );
+    });
+    expect(
+      await answer(9409, started.at(-1), {
+        ok: true,
+        kind: "reaches",
+        value: holds(commit, []),
+      }),
+      "another round",
+    ).toBe(1);
+    await inRepo(9409, (c) => {
+      expect(RemovalOps.state(c.sql, id)).toMatchObject({
+        state: "confirmed",
+        rounds: 1,
+      });
+      expect(
+        PacksSql.isRoot(c.sql, ReclaimOps.ROOT_QUERIES, commit),
+        "still held for the removal",
+      ).toBe(true);
+    });
+
+    const unsure = await (async () => {
+      const started2: JobRequest[] = [];
+      await repository(9410, started2);
+      const other = await ask(9410, commit);
+      await look(9410, other);
+      await answer(9410, started2.at(-1), {
+        ok: true,
+        kind: "reaches",
+        value: holds(commit, []),
+      });
+      await look(9410, other);
+      await answer(9410, started2.at(-1), {
+        ok: true,
+        kind: "reaches",
+        value: { ...holds(commit, []), broken: [oid(2)], broken_total: 1 },
+      });
+      return inRepo(9410, (c) => RemovalOps.state(c.sql, other));
+    })();
+    expect(unsure).toMatchObject({ state: "stopped", letGo: 0 });
+    if (unsure?.state !== "stopped") throw new Error("not stopped");
+    expect(unsure.reason).toContain(oid(2));
   });
 
   it("stops at what's in the way since the look, keeping what it let go of", async () => {
@@ -680,5 +778,21 @@ describe("removing a commit for good: the Repo's routes", () => {
       },
     ]);
     expect((await at("", { headers: admin })).status, "no list").toBe(405);
+    // A service's own seal isn't taken here at all (the route accepts principals and collab seals);
+    // one acting for no one would be refused by actorOf, having nobody to record.
+    const service = await testSeal({
+      iss: "repo",
+      key: TEST_KEYS.repoPrivate,
+      sub: { kind: "service", purpose: "construct", anonymous: true },
+    });
+    expect(
+      (
+        await post(
+          "",
+          { authorization: "Bearer " + service, "content-type": "application/json" },
+          { commit: oid(8) },
+        )
+      ).status,
+    ).toBe(401);
   });
 });
