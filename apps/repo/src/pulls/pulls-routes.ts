@@ -118,7 +118,8 @@ const PULLS_ROUTES: readonly Route[] = [
     path: "/pulls/:number(\\d+)/reviews",
     accepts: read,
     subrequests: 1,
-    summary: "A page of submitted reviews, oldest first. Never a pending one.",
+    summary:
+      "A page of submitted reviews, oldest first, or newest first with ?order=desc. Never a pending one.",
   },
   {
     aspect: "pulls",
@@ -249,7 +250,7 @@ const PULLS_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 1,
     summary:
-      "A page of the pull's threads, each with its live comments (at most 100), resolution and whether it's outdated.",
+      "A page of the pull's threads, each with its live comments (at most 100), resolution and whether it's outdated; oldest first, or newest first with ?order=desc.",
   },
   {
     aspect: "pulls",

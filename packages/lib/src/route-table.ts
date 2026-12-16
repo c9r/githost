@@ -112,6 +112,24 @@ function maxSubrequests(
   );
 }
 
+/**
+ * The routes of one table that a request can't reach: an earlier one has the same method and the same
+ * path but for its parameters' names (`/grants/:accountId` before `/grants/:repoId`). Each as
+ * `<method> <earlier> hides <later>`. A parameter's pattern counts, since it can tell two apart.
+ */
+function hiddenRoutes(
+  routes: readonly Pick<Route, "method" | "path">[],
+): string[] {
+  const first = new Map<string, string>();
+  return routes.flatMap(({ method, path }) => {
+    const shape = method + " " + path.replace(/:[A-Za-z_]\w*/g, ":");
+    const earlier = first.get(shape);
+    if (earlier !== undefined) return [`${method} ${earlier} hides ${path}`];
+    first.set(shape, path);
+    return [];
+  });
+}
+
 export type {
   Route,
   RouteAccepts as Accepts,
@@ -122,6 +140,7 @@ export {
   FRONTS,
   anonymous,
   dispatch,
+  hiddenRoutes,
   job,
   maxSubrequests,
   packs,
