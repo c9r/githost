@@ -336,7 +336,7 @@ void describe("ContainerEgress", () => {
     for (const key of [
       "sk-ant-api03-abc",
       "sk-ant-oat01-stand-in-",
-      "stand-in",
+      "standin-token",
     ]) {
       spend = {
         status: 200,
