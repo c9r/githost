@@ -11,6 +11,8 @@
 // A POST 2 (agentAct). Signed out: pages/-/profile.
 import { endDay } from "@githost/lib/end-day";
 import { HttpError } from "@githost/lib/http-error";
+import NoteBox from "../../components/agents/NoteBox.astro";
+import * as Inbox from "../../lib/inbox/read";
 import { longer } from "../../lib/account/ending";
 import Blankslate from "../../components/Blankslate.astro";
 import Box from "../../components/Box.astro";
@@ -61,6 +63,8 @@ const confirm = Astro.url.searchParams.get("confirm");
 // itself); its refusal comes back as a flash. A person's profile takes one: an administrator signs
 // them out everywhere (auth refuses anyone else).
 let startRefused: StartOutcome | null = null;
+// A message to it (components/agents/NoteBox.astro) that wasn't sent: shown again with why.
+let noteRefused: { readonly text: string; readonly why: string } | null = null;
 if (Astro.request.method === "POST") {
   if (!isAgent) {
     const form = await Astro.request.formData();
@@ -76,6 +80,21 @@ if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
   const field = (k: string) => String(form.get(k) ?? "").trim();
   const action = field("action");
+  // A message from the viewer, into its running session or waking it (the Inbox decides who may).
+  if (action === "message") {
+    const text = String(form.get("text") ?? "");
+    const shortName = name.slice(name.indexOf("/") + 1);
+    if (text.trim() === "") noteRefused = { text, why: "Write a message first." };
+    else
+      try {
+        await Inbox.message(s, { login: name }, text);
+        return Astro.redirect(`${here}?${new URLSearchParams({ done: `Sent to ${shortName}.` })}#note-to-h`, 303);
+      } catch (e) {
+        if (!(e instanceof HttpError) || e.status >= 500) throw e;
+        noteRefused = { text, why: e.status === 404 ? `${shortName} can't be reached by you.` : e.message };
+      }
+    Astro.response.status = 422;
+  }
   if (action === "fund") {
     const raw = field("amount").replace(/^\$/, "");
     const amount = Number(raw);
@@ -160,7 +179,7 @@ if (Astro.request.method === "POST") {
       return Astro.redirect(`${here}?${new URLSearchParams({ failed: `That didn't work: ${e.message}.` })}`, 303);
     }
   }
-  if (startRefused === null) try {
+  if (startRefused === null && noteRefused === null) try {
     if (action !== "revoke") throw new HttpError({ status: 400, type: "invalid", message: "not something this page does" });
     await agentAct(s, name, { kind: "revoke" });
     return Astro.redirect(`${here}?${new URLSearchParams({ done: `${name} is revoked. Nothing it holds works any more; its history stays.` })}`, 303);
@@ -351,6 +370,12 @@ const haltRunner = live === undefined ? null : (() => {
 
   {tab === "overview" && (
     <div class="pf">
+      {a !== null && canAct && !revoked && (
+        <>
+          {noteRefused !== null && <Flash variant="danger" title="Not sent." focus>{noteRefused.why}</Flash>}
+          <NoteBox to={login} short={short} action={here} draft={noteRefused?.text ?? ""} />
+        </>
+      )}
       <section aria-labelledby="work-h" class="pf-sec">
         <div class="pf-head"><h2 id="work-h">Recent work</h2>{counts.size > 0 && <span class="pf-sub">in {who}'s latest {events.length === 1 ? "event" : `${events.length} events`}</span>}</div>
         {counts.size === 0 ? (

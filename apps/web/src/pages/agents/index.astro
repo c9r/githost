@@ -101,6 +101,12 @@ const onlyReady = work.ready.length > 0 && work.rest.length === 0 && work.next =
         ...(admin ? [{ label: "Everyone here", href: "/agents?everyone=1", current: everyone }] : []),
       ]} />
     )}
+    {!everyone && (
+      <ListState label="Which agents" items={[
+        { label: "All", href: org !== null ? `/agents?org=${encodeURIComponent(org.org)}` : "/agents", current: true },
+        { label: "Not running", href: org !== null ? `/agents/stopped?org=${encodeURIComponent(org.org)}` : "/agents/stopped" },
+      ]} />
+    )}
     {sameReach !== null && <p class="ag-foot">Each of these agents {/^In /.test(sameReach) ? "is in" + sameReach.slice(2) : sameReach.charAt(0).toLowerCase() + sameReach.slice(1)}.</p>}
     {work.ready.length > 0 && (
       <section aria-labelledby="ready-h" class="ag-sec">
