@@ -12,6 +12,7 @@ import { matchRoute } from "./route-guard.ts";
 import { PUBLIC_ROUTES, type Public } from "./routes.ts";
 import { sha256b64url } from "./signin/seal.ts";
 import * as BillingService from "./billing/billing-service.ts";
+import * as DevicePublic from "./device/device-public.ts";
 import * as OAuthPublic from "./oauth/oauth-public.ts";
 import * as SignInFlow from "./signin/signin-flow.ts";
 
@@ -63,8 +64,8 @@ async function route(request: Request, env: Env): Promise<Response> {
     url.pathname,
   );
   if (await shed(route, request, env))
-    // Stripe retries a refused delivery; a person is sent back to sign-in.
-    return route.path === "/billing/webhook"
+    // Stripe retries a refused delivery, and gh's device flow is a machine's: both are told to wait.
+    return route.path === "/billing/webhook" || route.path.startsWith("/login/")
       ? new Response(null, { status: 429, headers: { "Retry-After": "60" } })
       : SignInFlow.redirect("/signin?error=busy");
   const access: SignInFlow.FlowAccess = {
@@ -93,6 +94,10 @@ async function route(request: Request, env: Env): Promise<Response> {
       return await OAuthPublic.token(access, request);
     case "GET /.well-known/oauth-authorization-server":
       return OAuthPublic.metadata(env);
+    case "POST /login/device/code":
+      return await DevicePublic.code(access, request);
+    case "POST /login/oauth/access_token":
+      return await DevicePublic.token(access, request);
     case "POST /billing/webhook":
       return await BillingService.webhook(env, request, access.rid);
     default:
