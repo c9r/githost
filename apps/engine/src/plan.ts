@@ -44,6 +44,8 @@ interface PlanEvent {
   readonly runAttempt?: number | undefined;
   /** Where people reach githost: github.server_url, and the API's addresses under it. */
   readonly serverUrl?: string | undefined;
+  /** The repository's default branch: github.event.repository.default_branch. */
+  readonly defaultBranch?: string | undefined;
 }
 
 /** POST /plan/start: which of a commit's workflows an event starts, each with its jobs. */
