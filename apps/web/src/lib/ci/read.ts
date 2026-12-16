@@ -76,7 +76,6 @@ export function workflowOf(w: Ci.WorkflowVal): CiWorkflow {
   };
 }
 
-/** repo's run as the pages draw it. */
 /** Why nobody can re-run `r` now (the Repo would refuse it), in the page's words; null when it can be. */
 function rerunClosedOf(r: Ci.RunVal): string | null {
   const closed = rerunClosed(r, Date.now());
@@ -86,6 +85,7 @@ function rerunClosedOf(r: Ci.RunVal): string | null {
     : "Runs can be re-run for 30 days, and this one is older.";
 }
 
+/** repo's run as the pages draw it. */
 export function runOf(r: Ci.RunVal, who: People): CiRun {
   const approver =
     r.approved === null ? null : userOf(who, r.approved.by.accountId);
