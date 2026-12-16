@@ -56,6 +56,7 @@ import type { Answer as CanAnswer } from "../repo/can.ts";
 import { REQUEST_GRANT_MS } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
 import { Committer, type Row } from "./commit-wasm.ts";
+import * as Leaked from "../repo/leaked.ts";
 import * as Commits from "./commits.ts";
 import { overLimit } from "../repo/over-limit.ts";
 
@@ -92,6 +93,7 @@ type TryEnd =
 /** The entries, summed over every directory a commit rewrites, that one commit here may hold. */
 const MAX_DIR_ROWS = 20_000;
 
+  context: Repo.Context,
 function fail(status: number, type: string, message: string): never {
   throw new HttpError({ status, type, message });
 }
@@ -219,6 +221,48 @@ function parentAt(
   if (!based && req.expect !== tip)
     fail(409, "conflict", ref + " has moved to " + tip + "; read it again");
   return tip;
+}
+
+/**
+ * Whether the edits would change nothing on the tip whose `dirs` are in hand, every file already as
+ * asked though its base is stale: the commit built on the files as they are writes no row that
+ * isn't there already. Its tree and blobs then, or null. CPU only (the committer), no call.
+ */
+function alreadyThere(
+  req: Commits.Request,
+  tip: Repo.Oid,
+  conflicts: readonly Commits.Conflict[],
+  dirs: Record<string, Row[]>,
+  who: { name: string; email: string; time: number },
+): { tree: Repo.Oid; blobs: Record<string, Repo.Oid> } | null {
+  if (committer === undefined) return null;
+  const now = new Map(conflicts.map((c) => [c.path, c.blob]));
+  const rebuilt = committer.files(
+    {
+      parent: tip,
+      dirs,
+      edits: req.edits.map((e) => ({
+        path: e.path,
+        ...(e.mode !== undefined ? { mode: e.mode } : {}),
+        base: now.has(e.path) ? (now.get(e.path) ?? null) : (e.base ?? null),
+      })),
+      author: who,
+      committer: who,
+      message: req.message,
+    },
+    req.edits.map((e) => e.content),
+  );
+  if (!("out" in rebuilt) || rebuilt.out.removes.length > 0) return null;
+  const held = (dir: string, name: string, mode: number, oid: string) =>
+    (dirs[dir] ?? []).some(
+      (r) => r[0] === name && r[1] === mode && r[2] === oid,
+    );
+  if (!rebuilt.out.upserts.every(([d, n, m, o]) => held(d, n, m, o)))
+    return null;
+  return {
+    tree: rebuilt.out.tree,
+    blobs: Object.fromEntries(rebuilt.out.blobs),
+  };
 }
 
 /** A git identity: the login, and the host's noreply address with the account's id. */
@@ -386,6 +430,22 @@ async function commitFiles(
       // there now (a delete of a missing file is a 404 to GitHub's contents API), `changed` when
       // any has a blob other than its base.
       if ("conflicts" in built) {
+        // Every file is already as asked (a retry of a commit that was made, its answer lost): its
+        // tip is the answer, and nothing is written. Read from the dirs already in hand.
+        const there =
+          tip === null
+            ? null
+            : alreadyThere(req, tip, built.conflicts, dirs, who);
+        if (tip !== null && there !== null) {
+          release(context, receive, held.reservationId);
+          return {
+            commit: tip,
+            tree: there.tree,
+            old: tip,
+            blobs: there.blobs,
+            already: true,
+          };
+        }
         const named = built.conflicts.map((c) => c.path).join(", ");
         if (built.conflicts.every((c) => c.blob === null))
           fail(409, "gone", "no file there now: " + named);

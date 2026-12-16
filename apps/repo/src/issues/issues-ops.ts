@@ -2073,6 +2073,7 @@ function viewerOf(
         react: signIn,
       },
       reactions: [],
+      subscription: null,
     };
   }
   const triage = atLeast(acting, "triage");
@@ -2114,6 +2115,12 @@ function viewerOf(
       row.number,
       acting.actor.accountId,
     ),
+    subscription:
+      IssuesSql.selectSubscription(
+        access.context.sql,
+        row.number,
+        acting.actor.accountId,
+      ) ?? null,
   };
 }
 
