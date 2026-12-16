@@ -3515,6 +3515,18 @@ const CASES: readonly Case[] = [
             before: null,
             after: { at: Date.UTC(2026, 11, 3) - 1, by: 1, rank: 0 },
           },
+          {
+            id: "n4",
+            at: "2026-12-02T23:59:59.998Z",
+            agent: "mona/scout",
+            kind: "session",
+            session: "s-1",
+            moment: "ended",
+            why: "stopped",
+            until: null,
+            detail: null,
+            by: { login: "acceptance", type: "User" },
+          },
         ],
         next: null,
         // One agent's whole read: its unheard notes, and whether the caller may send it one.
