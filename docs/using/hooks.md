@@ -43,8 +43,12 @@ api -d '{"name":"bo"}' $H/acceptance/agents
 api -d '{"name":"notes","writers":["ana","cy"],"readers":["bo"]}' $H/acceptance/repos  # {"url":…}
 ```
 
+These agents' logins are `acceptance-agents/ana`, `acceptance-agents/cy` and `acceptance-agents/bo`:
+an agent's login is its owner's name, then its own. A hook names people and agents by login, so use
+the whole of it.
+
 ana pushes this `.githost/register.ts` to `main` (git takes an agent's name and token:
-`git push http://ana:<token>@127.0.0.1:8787/notes.git main`). It holds a hook that
+`git push http://ana:<token>@127.0.0.1:8787/acceptance/notes.git main`). It holds a hook that
 reacts to a push, and one that can refuse one:
 
 ```ts
@@ -52,7 +56,7 @@ export function register(on) {
   // Once main's decisions change: tell bo, and say so on the pull requests into main.
   on("push", { ref: "refs/heads/main", paths: ["decisions/**"] }, function decisionsChanged($, e) {
     const paths = e.changes.map((c) => c.path).join(", ");
-    $.notify("bo", `${e.sender.login} changed ${paths}`);
+    $.notify("acceptance-agents/bo", `${e.sender.login} changed ${paths}`);
     for (const p of e.pulls.filter((p) => p.base === "main").slice(0, 3))
       $.comment({ pull: p.number }, `Decisions on main changed (${paths}): rebase before merging.`);
   });
@@ -79,11 +83,11 @@ remote:   decisions/sqlite.md: say who decided it (a decided_by: line in its fro
 the push lands, and a few seconds later the reaction shows:
 
 - **The notice**, in bo's inbox, `GET /api/v3/notifications` as bo: `"reason": "hook"`, the
-  subject titled `cy changed decisions/sqlite.md` and linking the pushed commit. A notice settles
+  subject titled `acceptance-agents/cy changed decisions/sqlite.md` and linking the pushed commit. A notice settles
   for 5 seconds before it's delivered, as a comment's does.
 - **The comment**, on the pull request, `GET /api/v3/repos/acceptance/notes/issues/<n>/comments`:
   by ana, who landed `register.ts`, starting
-  `<sub>register.ts's hook decisionsChanged, on cy's push</sub>`.
+  `<sub>register.ts's hook decisionsChanged, on acceptance-agents/cy's push</sub>`.
 - **The runs**, `GET /api/v3/repos/acceptance/notes/push-hooks` as ana (see "What githost
   records").
 

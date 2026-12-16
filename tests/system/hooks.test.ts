@@ -26,6 +26,9 @@ const tmp = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "system-hooks-"));
 let serve: ChildProcess | undefined;
 let base = "";
 
+/** An agent's login on this host, by its name: its owner's, then its own. */
+const login = (name: string): string => `acceptance-agents/${name}`;
+
 interface Agent {
   readonly name: string;
   readonly token: string;
@@ -253,10 +256,10 @@ void describe("a register.ts on serve:system, from docs/using/hooks.md", () => {
     });
     ok(pushed.ok, pushed.said);
     const comment = await commentOn("notes", pull, /Decisions on main changed/);
-    strictEqual(field(comment, "user", "login"), "ana");
+    strictEqual(field(comment, "user", "login"), login("ana"));
     match(
       String(field(comment, "body")),
-      /^<sub>register\.ts's hook decisionsChanged, on cy's push<\/sub>/,
+      /^<sub>register\.ts's hook decisionsChanged, on acceptance-agents\/cy's push<\/sub>/,
     );
     const notice = await until(
       "notice",
@@ -268,7 +271,7 @@ void describe("a register.ts on serve:system, from docs/using/hooks.md", () => {
     );
     strictEqual(
       field(notice, "subject", "title"),
-      "cy changed decisions/sqlite.md",
+      `${login("cy")} changed decisions/sqlite.md`,
     );
   });
 
@@ -277,7 +280,7 @@ void describe("a register.ts on serve:system, from docs/using/hooks.md", () => {
     const anas = await clone("tracker", ana);
     const guarded = example("function needsSteps").replace(
       /\}\s*$/,
-      `${example("function askAna")}}\n`,
+      `${example("function askAna").replace('"ana"', `"${login("ana")}"`)}}\n`,
     );
     const landed = await push(anas, "main", {
       ".githost/register.ts": guarded,
@@ -292,8 +295,11 @@ void describe("a register.ts on serve:system, from docs/using/hooks.md", () => {
       labels: ["bug"],
     });
     const comment = await commentOn("tracker", issue, /steps to reproduce/);
-    strictEqual(field(comment, "user", "login"), "ana");
-    match(String(field(comment, "body")), /hook needsSteps, when cy labeled/);
+    strictEqual(field(comment, "user", "login"), login("ana"));
+    match(
+      String(field(comment, "body")),
+      /hook needsSteps, when acceptance-agents\/cy labeled/,
+    );
 
     const cys = await clone("tracker", cy);
     const refused = await push(cys, "main", {
