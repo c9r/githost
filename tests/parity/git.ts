@@ -4803,7 +4803,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:349",
     check:
       'PUT contents: content is required (422); sha is required when the file exists (422 "sha wasn\'t supplied"); a mismatched sha gives 409.',
-    system: "packages/rest/src/contents.ts:267",
+    system: "packages/rest/src/contents.ts:284",
     anchor: "throw base === null",
     status: "same",
     how: "POST /api/v3/repos/:o/:r/files and PUT and DELETE contents/*path are served by api (apps/api/src/rest/contents-ops.ts, @githost/rest/contents) and committed by the Repo object's POST /commits on the caller's seal. PUT: message and content required (422). The edit is based on sha (null: no file), so the Repo refuses a file that's there when sha is left out, answered 422 \"sha\" wasn't supplied, and another file than sha, answered 409 <path> does not match <sha>.",
@@ -4815,7 +4815,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:390",
     check:
       "DELETE contents: sha is required (422); the branch must have a tip (404); a missing file gives 404.",
-    system: "packages/rest/src/contents.ts:312",
+    system: "packages/rest/src/contents.ts:339",
     anchor: 'if (base === undefined || base === null) throw unsupplied("sha");',
     status: "same",
     how: "POST /api/v3/repos/:o/:r/files and PUT and DELETE contents/*path are served by api (apps/api/src/rest/contents-ops.ts, @githost/rest/contents) and committed by the Repo object's POST /commits on the caller's seal. DELETE: sha is required (422). A branch with no tip is the Repo's 404; a file that isn't there is the Repo's 409 gone (none of the files there), answered 404; another file than sha is 409.",
