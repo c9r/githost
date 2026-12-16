@@ -158,6 +158,18 @@ function must<T>(v: T | undefined, what: string): T {
   return v;
 }
 
+/**
+ * This process's environment without the git config passed on the command line
+ * (GIT_CONFIG_PARAMETERS, GIT_CONFIG_COUNT and its pairs). Git reads that config last, so a caller
+ * that sets `credential.helper=` there (githostd's runner does, to put its own helper first) empties
+ * every helper a test configures in its clone, and git, answered 401, has nobody to ask. Every git
+ * call here is to the loopback host, which needs nothing from the caller's config.
+ */
+const SH_ENV = Object.fromEntries(
+  Object.entries(process.env).filter(
+    ([k]) => !/^GIT_CONFIG_(PARAMETERS|COUNT|KEY_\d+|VALUE_\d+)$/.test(k),
+  ),
+);
 function sh(
   cmd: string,
   args: string[],
@@ -169,7 +181,7 @@ function sh(
       execFile(
         cmd,
         args,
-        { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...env } },
+        { cwd, env: { ...SH_ENV, GIT_TERMINAL_PROMPT: "0", ...env } },
         (err, stdout, stderr) =>
           resolve({ code: err !== null ? (err.code ?? 1) : 0, stdout, stderr }),
       ),
@@ -3631,6 +3643,24 @@ jobs:
         after.html.includes("No branches deleted in the last 90 days"),
         "nothing left deleted",
       );
+
+      // Remove a commit: asking only starts a look, so the repository is left as it was.
+      const removals = "/acceptance/keep/log/removals";
+      const form = await b.get(removals);
+      expect(
+        form.status === 200 && form.html.includes("First, change the secret"),
+        `the removal form: ${form.status}`,
+      );
+      await audit(removals, form.html);
+      const asked = await b.post(removals, { commit: tip.sha });
+      expect(
+        asked.status === 303 &&
+          (asked.location ?? "").startsWith(`${removals}/`),
+        `asking a removal: ${asked.status} ${asked.location}`,
+      );
+      const removal = await b.get(asked.location!);
+      expect(removal.status === 200, `the removal: ${removal.status}`);
+      await audit(asked.location!, removal.html);
     },
   );
 
