@@ -543,6 +543,47 @@ function insertCheck(
 }
 
 /**
+ * Check `check` is no longer its name's newest at its head: a re-run superseded the stand-in it was
+ * (`standIn`, the job key every stand-in has). The newest earlier one by its name is again, but never
+ * another stand-in whose run has moved on, which would say approval is still wanted.
+ */
+function withdrawLatest(
+  sql: SqlStorage,
+  check: Ci.CheckVal,
+  standIn: string,
+): void {
+  sql.exec(
+    "DELETE FROM ci_check_latest WHERE head_oid = ? AND name = ? AND check_id = ?",
+    ProvenanceSql.codeOf(sql, check.headOid),
+    check.name,
+    check.checkId,
+  );
+  const before = sql
+    .exec<{
+      checkId: number;
+      status: Ci.Status;
+      conclusion: Ci.Conclusion | null;
+    }>(
+      "SELECT c.check_id AS checkId, c.status, c.conclusion FROM ci_checks c LEFT JOIN ci_runs r ON r.run_id = c.run_id " +
+        "WHERE c.head_oid = ? AND c.name = ? AND c.check_id < ? " +
+        "AND NOT (c.job_key IS ? AND r.attempt > c.attempt) ORDER BY c.check_id DESC LIMIT 1",
+      check.headOid,
+      check.name,
+      check.checkId,
+      standIn,
+    )
+    .toArray()[0];
+  if (before !== undefined)
+    keepCheckLatest(
+      sql,
+      check.headOid,
+      check.name,
+      before.checkId,
+      checkRank(before.status, before.conclusion),
+    );
+}
+
+/**
  * Job `job`, which stood for a matrix, is the first of its jobs now: its key and its name, under
  * which it's the newest at its head.
  */
@@ -1618,6 +1659,7 @@ export {
   checkRank,
   insertCheck,
   renameJob,
+  withdrawLatest,
   selectCheck,
   setNeeds,
   updateCheck,

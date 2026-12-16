@@ -548,6 +548,19 @@ describe("runs of code that isn't the repository's own", () => {
     await drive(w);
     expect(await runNow(w)).toMatchObject({ runId, attempt: 2 });
     expect(await handed(w)).toEqual(READ_ONLY);
+    // The stand-in no longer stands for the commit: its newest checks are the run's jobs.
+    const newest = await withAccess(w, (a) =>
+      a.context.sql
+        .exec<{ name: string; attempt: number }>(
+          "SELECT c.name, c.attempt FROM ci_check_latest l JOIN ci_checks c ON c.check_id = l.check_id " +
+            "WHERE c.run_id = ? ORDER BY c.name",
+          runId,
+        )
+        .toArray(),
+    );
+    expect(newest.length).toBeGreaterThan(0);
+    expect(newest.every((c) => c.attempt === 2)).toBe(true);
+    expect(newest.map((c) => c.name)).not.toContain("Approval required");
   });
 
   it("lets only someone who can write the whole repository approve a held run", async () => {

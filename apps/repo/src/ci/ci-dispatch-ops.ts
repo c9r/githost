@@ -977,7 +977,19 @@ function registerRun(
         trusted,
         now,
       );
-  else
+  else {
+    // The approval it follows is over: its stand-in no longer stands for the commit's checks.
+    const standIn = CiRunsSql.selectJobs(
+      sql,
+      context.entity.repoId,
+      runId,
+      last.attempt,
+      0,
+      2,
+    );
+    if (awaitsApproval(last, standIn))
+      for (const check of standIn)
+        CiSql.withdrawLatest(sql, check, APPROVAL_JOB);
     insertRerunJobs(
       context,
       run,
@@ -987,6 +999,7 @@ function registerRun(
       trusted,
       now,
     );
+  }
   CiPlansSql.armStep(sql, runId, now);
   return true;
 }
