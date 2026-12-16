@@ -410,5 +410,8 @@ export {
   parseBody,
   remove,
   removeFrom,
+  requireAgent,
+  requireAll,
+  requireCreator,
   say,
 };

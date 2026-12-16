@@ -51,7 +51,10 @@ Set the whole JSON as `repo`'s secret `VAPID_KEYS`, and its `publicKey` as `VAPI
 `api` and `web`. The three must agree: a browser subscribed with one public key can't receive
 pushes signed with another pair's private key.
 
-`pnpm serve:system` makes a pair in its state directory on first start, or takes
+**Don't change the key** unless its private half leaked (`pnpm selfhost --rotate VAPID_KEYS`). Every device subscribed with the old public key stops receiving pushes
+and has to subscribe again from Settings › Notifications.
+
+`pnpm serve:system` makes a pair with its other keys in its state directory on first start, or takes
 `GITHOST_VAPID_KEYS`, and gives it to the three Workers the same way.
 
 ## What leaves the instance
