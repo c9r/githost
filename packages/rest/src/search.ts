@@ -685,6 +685,7 @@ export async function searchIssues(
     (n, a) => n + (a.total?.count ?? a.reviews.length),
     0,
   );
+  const withheld = [...new Set(answers.flatMap((a) => a.withheld ?? []))];
   const [people, names] = await Promise.all([
     namedByIds(
       deps.directory,
@@ -702,9 +703,7 @@ export async function searchIssues(
       answers.some((a) => a.total?.capped === true || (a.omitted ?? 0) > 0) ||
       (sorted !== read && total > read.length),
     // githost's own: a search that finds nothing for want of a permission isn't taken for "none".
-    ...((answer.withheld ?? []).length === 0
-      ? {}
-      : { withheld: answer.withheld }),
+    ...(withheld.length === 0 ? {} : { withheld }),
     items: listed.flatMap((e) => {
       const r = names.get(e.repoId);
       if (r === undefined) return [];

@@ -399,7 +399,7 @@ function land(
     PushHooksWrite.commitWrite(
       access,
       verdict,
-      { write, ref, old: ours, new: out.oid },
+      { act: write.act, ref, old, new: out.oid, pull: null },
       now,
     );
     if (out.method === "merge")
