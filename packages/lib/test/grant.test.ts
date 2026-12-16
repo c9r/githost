@@ -36,12 +36,12 @@ void describe("what a grant allows beyond another", () => {
         makesRepos: true,
       }),
       [
-        "issues: write",
-        "secrets: read",
+        "issues: write (yours: read)",
+        "secrets: read (yours: none)",
         "repos: 8",
-        "refs: refs/heads/dev",
-        "paths: src/",
-        "expiresAt: later",
+        "refs: refs/heads/dev (yours: refs/heads/main)",
+        "paths: src/ (yours: docs/)",
+        "expires_at: 1970-01-01T00:00:01.001Z (yours: 1970-01-01T00:00:01.000Z)",
         "makesRepos: true",
       ],
     );
@@ -52,7 +52,7 @@ void describe("what a grant allows beyond another", () => {
     assert.deepEqual(excessOf({ ...held, paths: ["src/"] }, inside), []);
     assert.deepEqual(
       excessOf({ ...held, paths: ["src"] }, { ...held, paths: ["src-old/"] }),
-      ["paths: src-old/"],
+      ["paths: src-old/ (yours: src)"],
     );
   });
 
@@ -66,7 +66,12 @@ void describe("what a grant allows beyond another", () => {
         expiresAt: null,
         makesRepos: false,
       }),
-      ["repos: all", "refs: every", "paths: every", "expiresAt: later"],
+      [
+        "repos: all",
+        "refs: every ref (yours: refs/heads/main)",
+        "paths: every path (yours: docs/)",
+        "expires_at: never (yours: 1970-01-01T00:00:01.000Z)",
+      ],
     );
   });
 
@@ -106,7 +111,10 @@ void describe("what a grant allows beyond another", () => {
       expiresAt: null,
       makesRepos: false,
     };
-    assert.deepEqual(excessOf(open, held), ["contents: write", "issues: read"]);
+    assert.deepEqual(excessOf(open, held), [
+      "contents: write (yours: read)",
+      "issues: read (yours: none)",
+    ]);
   });
 });
 
@@ -114,7 +122,7 @@ void describe("what a person's token may give", () => {
   const leads = { ...held, scopes: { agents: "write" } } as const;
   void it("includes agents: write only when it manages an organization's agents", () => {
     assert.deepEqual(excessOfToken({ ...held, agentsOrg: null }, leads), [
-      "agents: write",
+      "agents: write (yours: none)",
     ]);
     assert.deepEqual(excessOfToken({ ...held, agentsOrg: 5 }, leads), []);
   });

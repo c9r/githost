@@ -21,6 +21,8 @@ import { ALARM_BUDGETS } from "../routes.ts";
 import type { Env } from "../cloudflare.ts";
 import { routeCi } from "../ci/ci-http.ts";
 import { routeKeys } from "../keys/keys-http.ts";
+import { routeMirror } from "../mirror/mirror-http.ts";
+import * as MirrorSql from "../mirror/mirror-sql.ts";
 import { routeProtection } from "../protection/protection-http.ts";
 import { routePushHooks } from "../pushhooks/pushhooks-http.ts";
 import { routeReleases } from "../releases/releases-http.ts";
@@ -141,6 +143,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...PushHooksSql.migrations,
   ...ObjectsSql.migrations,
   ...RetentionSql.migrations,
+  ...MirrorSql.migrations,
 ];
 
 /** A contributing aspect's routes: the rest of the path after its segment. */
@@ -183,6 +186,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   code: routeCode,
   ci: routeCi,
   keys: routeKeys,
+  mirror: routeMirror,
   packs: routePacks,
   protection: routeProtection,
   rules: routeProtection,

@@ -11,11 +11,14 @@
 //! no program can set it back. A file written while it's read is saved as it was read, and the next
 //! save takes it again.
 //!
+//! A clone of a repository on githost is kept without the history githost holds (clones.rs).
+//!
 //! Restoring never guesses: no manifest is a new agent, and anything else wrong is an error. Starting
 //! fresh over a memory that couldn't be read would replace it at the next save.
 
 use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io::{Read, Write};
@@ -36,6 +39,43 @@ pub trait Store: Send + Sync {
     fn get(&self, name: &str) -> Res<Option<Vec<u8>>>;
     fn put(&self, name: &str, bytes: &[u8]) -> Res<()>;
     fn delete(&self, name: &str) -> Res<()>;
+    /// `get`, with the version the store holds it at, where it says.
+    fn get_tagged(&self, name: &str) -> Res<Option<(Vec<u8>, Option<String>)>> {
+        Ok(self.get(name)?.map(|b| (b, None)))
+    }
+    /// `put`, only while the object is still as `expect` says: what a manifest is written with.
+    fn put_if(&self, name: &str, bytes: &[u8], _expect: &Expect) -> Res<Put> {
+        self.put(name, bytes).map(|()| Put::Stored(None))
+    }
+}
+
+/// What a conditional write expects to find.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Expect {
+    /// Nothing known: write whatever is there.
+    Any,
+    /// Nothing there yet.
+    Absent,
+    /// The version last read or written here.
+    At(String),
+}
+
+/// How a conditional write went.
+#[derive(Debug, PartialEq)]
+pub enum Put {
+    /// Written, at this version where the store says.
+    Stored(Option<String>),
+    /// Someone else wrote it since: not written.
+    Lost,
+}
+
+/// The header an object's SHA-256 travels in, hex: with a write, which R2 refuses if the bytes it gets
+/// aren't these, and with a read of an object written so, which is checked here. Bytes damaged on
+/// the way in or out are never kept, nor put back.
+const SHA256: &str = "x-githost-sha256";
+
+fn sha256(b: &[u8]) -> String {
+    crate::util::hex(&Sha256::digest(b))
 }
 
 /// `<url>/<name>` over HTTP: what githost serves a container at gateway.internal/disk.
@@ -74,6 +114,10 @@ impl Http {
 
 impl Store for Http {
     fn get(&self, name: &str) -> Res<Option<Vec<u8>>> {
+        Ok(self.get_tagged(name)?.map(|(b, _)| b))
+    }
+
+    fn get_tagged(&self, name: &str) -> Res<Option<(Vec<u8>, Option<String>)>> {
         self.tries(&format!("reading {name}"), || {
             let mut r = self
                 .http
@@ -84,11 +128,15 @@ impl Store for Http {
             match r.status().as_u16() {
                 404 => Ok(None),
                 200 => {
-                    let said = r
-                        .headers()
-                        .get("content-length")
-                        .and_then(|v| v.to_str().ok())
-                        .and_then(|v| v.parse::<usize>().ok());
+                    let header = |k: &str| {
+                        r.headers()
+                            .get(k)
+                            .and_then(|v| v.to_str().ok())
+                            .map(str::to_string)
+                    };
+                    let said = header("content-length").and_then(|v| v.parse::<usize>().ok());
+                    let hashed = header(SHA256);
+                    let tag = header("etag");
                     let mut b = Vec::new();
                     r.body_mut()
                         .as_reader()
@@ -96,9 +144,10 @@ impl Store for Http {
                         .map_err(|e| e.to_string())?;
                     // A body cut short can end without an error: read it again rather than
                     // hand on part of a pack.
-                    match said {
-                        Some(n) if n != b.len() => Err(format!("{} of {n} bytes", b.len())),
-                        _ => Ok(Some(b)),
+                    match (said, hashed) {
+                        (Some(n), _) if n != b.len() => Err(format!("{} of {n} bytes", b.len())),
+                        (_, Some(h)) if h != sha256(&b) => Err("damaged on the way".into()),
+                        _ => Ok(Some((b, tag))),
                     }
                 }
                 s => Err(format!("answered {s}")),
@@ -107,15 +156,31 @@ impl Store for Http {
     }
 
     fn put(&self, name: &str, bytes: &[u8]) -> Res<()> {
+        self.put_if(name, bytes, &Expect::Any).map(|_| ())
+    }
+
+    fn put_if(&self, name: &str, bytes: &[u8], expect: &Expect) -> Res<Put> {
+        let hash = sha256(bytes);
         self.tries(&format!("writing {name}"), || {
-            let r = self
+            let mut q = self
                 .http
                 .put(format!("{}/{name}", self.url))
                 .header("Authorization", format!("Bearer {}", self.token))
-                .send(bytes)
-                .map_err(|e| e.to_string())?;
+                .header(SHA256, &hash);
+            match expect {
+                Expect::Any => {}
+                Expect::Absent => q = q.header("If-None-Match", "*"),
+                Expect::At(tag) => q = q.header("If-Match", tag),
+            }
+            let r = q.send(bytes).map_err(|e| e.to_string())?;
             match r.status().as_u16() {
-                200..=299 => Ok(()),
+                200..=299 => Ok(Put::Stored(
+                    r.headers()
+                        .get("etag")
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_string),
+                )),
+                412 => Ok(Put::Lost),
                 s => Err(format!("answered {s}")),
             }
         })
@@ -187,6 +252,13 @@ pub struct Memory {
     skip: Vec<PathBuf>,
     store: Box<dyn Store>,
     last: Manifest,
+    /// The saved manifest's version as this githostd last read or wrote it. Its next manifest is
+    /// written only over that one, so two githostds saving one agent (an old container still
+    /// draining as a new one wakes) can't both win, and the one that loses deletes nothing.
+    tag: Expect,
+    /// githost's address (with its trailing slash): a clone of a repository there is kept without
+    /// its objects, which githost holds (clones.rs). None: every clone is kept whole.
+    lean_from: Option<String>,
 }
 
 fn ctime(m: &fs::Metadata) -> i64 {
@@ -217,14 +289,14 @@ const READS: usize = 3;
 
 /// `name` from the store, decompressed; read again while what comes back doesn't decompress. None:
 /// there's no such object.
-fn read_unpacked(store: &dyn Store, name: &str) -> Res<Option<Vec<u8>>> {
+fn read_unpacked(store: &dyn Store, name: &str) -> Res<Option<(Vec<u8>, Option<String>)>> {
     let mut last = String::new();
     for _ in 0..READS {
-        let Some(raw) = store.get(name)? else {
+        let Some((raw, tag)) = store.get_tagged(name)? else {
             return Ok(None);
         };
         match decompress(&raw) {
-            Ok(b) => return Ok(Some(b)),
+            Ok(b) => return Ok(Some((b, tag))),
             Err(e) => last = e,
         }
     }
@@ -337,14 +409,29 @@ impl Memory {
             skip,
             store,
             last: Manifest::default(),
+            tag: Expect::Any,
+            lean_from: None,
         }
+    }
+
+    /// Clones of repositories at `from` (githost's address) kept without their objects.
+    pub fn lean_clones(mut self, from: &str) -> Memory {
+        self.lean_from = Some(format!("{}/", from.trim_end_matches('/')));
+        self
+    }
+
+    /// The clones restored without their objects that no wake has put back yet, by their `.git`.
+    pub fn waiting_clones(&self) -> Vec<PathBuf> {
+        crate::clones::waiting_in(&self.root, self.last.entries.keys())
     }
 
     /// Put the saved memory back. False: there is none, so the agent is new here.
     pub fn restore(&mut self) -> Res<bool> {
-        let Some(raw) = read_unpacked(self.store.as_ref(), MANIFEST)? else {
+        let Some((raw, tag)) = read_unpacked(self.store.as_ref(), MANIFEST)? else {
+            self.tag = Expect::Absent;
             return Ok(false);
         };
+        self.tag = tag.map_or(Expect::Any, Expect::At);
         let mut m: Manifest = serde_json::from_slice(&raw)
             .map_err(|e| format!("the saved memory's manifest: {e}"))?;
         if m.version != VERSION {
@@ -389,7 +476,7 @@ impl Memory {
             }
         }
         for (pack, files) in wants {
-            let bytes = read_unpacked(self.store.as_ref(), pack)?
+            let (bytes, _) = read_unpacked(self.store.as_ref(), pack)?
                 .ok_or_else(|| format!("the saved memory's {pack} is missing"))?;
             for (p, off, part) in files {
                 let b = bytes
@@ -437,11 +524,13 @@ impl Memory {
     fn walk(&self) -> BTreeMap<String, fs::Metadata> {
         let mut out = BTreeMap::new();
         let mut dirs = vec![self.root.clone()];
+        // The objects of clones kept without them, and what a wake fills them from.
+        let mut lean: Vec<PathBuf> = Vec::new();
         while let Some(d) = dirs.pop() {
             let Ok(list) = fs::read_dir(&d) else { continue };
             for e in list.flatten() {
                 let p = e.path();
-                if self.skip.contains(&p) {
+                if self.skip.contains(&p) || lean.contains(&p) {
                     continue;
                 }
                 // It may be gone by now: the agent is working.
@@ -454,6 +543,20 @@ impl Memory {
                 }
                 if t.is_dir() && made_again(&p) {
                     continue;
+                }
+                if t.is_dir()
+                    && let Some(from) = &self.lean_from
+                    && crate::clones::kept_lean(&p, from)
+                {
+                    // Its pack of what githost lacks is made before its folder is read. If it
+                    // can't be, the one there is kept: the clone is waiting for a wake, or git
+                    // couldn't read it now.
+                    if let Err(e) = crate::clones::pack_unpushed(&p) {
+                        eprintln!("githostd: {}: kept as last saved: {e}", p.display());
+                    }
+                    for n in ["objects", "objects.waking", "githost-waking"] {
+                        lean.push(p.join(n));
+                    }
                 }
                 if t.is_dir() {
                     dirs.push(p.clone());
@@ -576,7 +679,21 @@ impl Memory {
             }
         }
         let z = compress(&serde_json::to_vec(&next).map_err(|e| e.to_string())?)?;
-        self.store.put(MANIFEST, &z)?;
+        self.tag = match self.store.put_if(MANIFEST, &z, &self.tag)? {
+            Put::Stored(tag) => tag.map_or(Expect::Any, Expect::At),
+            // A write that landed but whose answer was lost looks the same on its retry: it's ours
+            // when what's there is what we wrote.
+            Put::Lost => match self.store.get_tagged(MANIFEST)? {
+                Some((there, tag)) if there == z => tag.map_or(Expect::Any, Expect::At),
+                _ => {
+                    return Err(
+                        "another githostd saved this agent's memory since this one read it: \
+                         not saved, and nothing deleted"
+                            .into(),
+                    );
+                }
+            },
+        };
         saved.sent += z.len();
         // The new manifest stands: what only the old one used can go. One left behind is only
         // storage.
@@ -602,6 +719,10 @@ mod tests {
         dies: Arc<Mutex<bool>>,
         /// Reads still to come back cut short: a body that ends early without an error.
         short: Arc<Mutex<usize>>,
+        /// Each object's version, as R2's etag: bumped at each write.
+        versions: Arc<Mutex<BTreeMap<String, u64>>>,
+        /// The next conditional write lands, but its answer is lost: its retry is refused.
+        answer_lost: Arc<Mutex<bool>>,
     }
 
     impl Store for Fake {
@@ -628,7 +749,31 @@ mod tests {
         }
         fn delete(&self, name: &str) -> Res<()> {
             self.objects.lock().unwrap().remove(name);
+            self.versions.lock().unwrap().remove(name);
             Ok(())
+        }
+        fn get_tagged(&self, name: &str) -> Res<Option<(Vec<u8>, Option<String>)>> {
+            let tag = self.versions.lock().unwrap().get(name).map(u64::to_string);
+            Ok(self.get(name)?.map(|b| (b, tag)))
+        }
+        fn put_if(&self, name: &str, bytes: &[u8], expect: &Expect) -> Res<Put> {
+            let now = self.versions.lock().unwrap().get(name).copied();
+            let holds = match expect {
+                Expect::Any => true,
+                Expect::Absent => now.is_none(),
+                Expect::At(t) => now.map(|v| v.to_string()).as_ref() == Some(t),
+            };
+            if !holds {
+                return Ok(Put::Lost);
+            }
+            self.put(name, bytes)?;
+            let mut versions = self.versions.lock().unwrap();
+            let v = versions.entry(name.into()).or_insert(0);
+            *v += 1;
+            if std::mem::take(&mut *self.answer_lost.lock().unwrap()) {
+                return Ok(Put::Lost);
+            }
+            Ok(Put::Stored(Some(v.to_string())))
         }
     }
 
@@ -643,6 +788,50 @@ mod tests {
 
     fn mem(root: &Path, store: &Fake) -> Memory {
         Memory::new(root, vec![root.join("cache")], Box::new(store.clone()))
+    }
+
+    #[test]
+    fn of_two_githostds_saving_one_agent_the_later_loses_and_deletes_nothing() {
+        let (a, b, c, store) = (dir("a"), dir("b"), dir("c"), Fake::default());
+        fs::write(a.join("notes"), b"one").unwrap();
+        let mut old = mem(&a, &store);
+        assert!(!old.restore().unwrap());
+        old.save().unwrap();
+        // A new container wakes from that save while the old one still drains.
+        let mut new = mem(&b, &store);
+        assert!(new.restore().unwrap());
+        fs::write(b.join("notes"), b"two, from the new container").unwrap();
+        new.save().unwrap();
+        fs::write(a.join("notes"), b"three, from the old one").unwrap();
+        let e = old.save().unwrap_err();
+        assert!(e.contains("another githostd"), "{e}");
+        // The new container's save stands, whole: the old one deleted none of its packs.
+        assert!(mem(&c, &store).restore().unwrap());
+        assert_eq!(
+            fs::read(c.join("notes")).unwrap(),
+            b"two, from the new container"
+        );
+        // And the new one goes on saving over its own.
+        fs::write(b.join("notes"), b"four").unwrap();
+        new.save().unwrap();
+    }
+
+    #[test]
+    fn a_save_whose_answer_was_lost_finds_its_own_manifest_and_goes_on() {
+        let (a, b, store) = (dir("a"), dir("b"), Fake::default());
+        fs::write(a.join("notes"), b"one").unwrap();
+        let mut m = mem(&a, &store);
+        assert!(!m.restore().unwrap());
+        m.save().unwrap();
+        // The write lands, and the answer to it is lost: its retry is refused as someone else's.
+        *store.answer_lost.lock().unwrap() = true;
+        fs::write(a.join("notes"), b"two").unwrap();
+        m.save().unwrap();
+        // It knew the manifest for its own, so the next save writes over it.
+        fs::write(a.join("notes"), b"three").unwrap();
+        m.save().unwrap();
+        assert!(mem(&b, &store).restore().unwrap());
+        assert_eq!(fs::read(b.join("notes")).unwrap(), b"three");
     }
 
     #[test]
@@ -864,5 +1053,198 @@ mod tests {
         assert!(mem(&a, &store).restore().is_err());
         assert!(under(&a, "../out").is_err() && under(&a, "/etc/x").is_err());
         let _ = fs::remove_dir_all(a);
+    }
+
+    /// git in `dir`, as a test's author, failing the test when it fails. Its output.
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let o = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "init.defaultBranch=main",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        String::from_utf8(o.stdout).unwrap()
+    }
+
+    /// An origin with two commits at `base/origin.git`, and a clone of it in `home/work` with work
+    /// origin hasn't got: a commit, a staged file and an untracked one.
+    fn clone_with_work(base: &Path, home: &Path) -> PathBuf {
+        clone_with_work_at(base, home, &[])
+    }
+
+    fn clone_with_work_at(base: &Path, home: &Path, how: &[&str]) -> PathBuf {
+        let seed = base.join("seed");
+        fs::create_dir_all(&seed).unwrap();
+        git(&seed, &["init", "-q"]);
+        for n in ["one", "two"] {
+            fs::write(seed.join(n), n).unwrap();
+            git(&seed, &["add", n]);
+            git(&seed, &["commit", "-qm", n]);
+        }
+        git(base, &["clone", "-q", "--bare", "seed", "origin.git"]);
+        fs::create_dir_all(home).unwrap();
+        let url = format!("file://{}/origin.git", base.display());
+        let mut args = vec!["clone", "-q"];
+        args.extend(how);
+        args.extend([url.as_str(), "work"]);
+        git(home, &args);
+        let work = home.join("work");
+        fs::write(work.join("mine"), "unpushed").unwrap();
+        git(&work, &["add", "mine"]);
+        git(&work, &["commit", "-qm", "mine"]);
+        fs::write(work.join("staged"), "staged").unwrap();
+        git(&work, &["add", "staged"]);
+        fs::write(work.join("loose"), "untracked").unwrap();
+        work
+    }
+
+    fn lean(root: &Path, base: &Path, store: &Fake) -> Memory {
+        Memory::new(root, vec![], Box::new(store.clone()))
+            .lean_clones(&format!("file://{}", base.display()))
+    }
+
+    #[test]
+    fn a_clone_of_githosts_is_kept_without_what_githost_holds_and_comes_back_whole() {
+        let base = dir("lean");
+        let store = Fake::default();
+        clone_with_work(&base, &base.join("home"));
+        lean(&base.join("home"), &base, &store).save().unwrap();
+        let raw = decompress(store.objects.lock().unwrap().get(MANIFEST).unwrap()).unwrap();
+        let m: Manifest = serde_json::from_slice(&raw).unwrap();
+        assert!(!m.entries.keys().any(|k| k.contains(".git/objects")));
+        assert!(m.entries.contains_key("work/.git/githost-unpushed.pack"));
+
+        let home = base.join("home2");
+        let mut back = lean(&home, &base, &store);
+        assert!(back.restore().unwrap());
+        let g = home.join("work/.git");
+        assert_eq!(back.waiting_clones(), vec![g.clone()]);
+        crate::clones::wake(&g, &[]).unwrap();
+        assert!(back.waiting_clones().is_empty());
+        let work = home.join("work");
+        assert_eq!(git(&work, &["log", "--format=%s"]), "mine\ntwo\none\n");
+        assert_eq!(
+            git(&work, &["status", "--porcelain"]),
+            "A  staged\n?? loose\n"
+        );
+        assert_eq!(
+            git(&work, &["rev-list", "--count", "origin/main..main"]),
+            "1\n"
+        );
+        git(&work, &["fsck", "--no-progress"]);
+        // Nothing changed since: the next save sends no pack of its own again.
+        let s = back.save().unwrap();
+        assert!(s.sent < 4096, "{s:?}");
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_shallow_clone_comes_back_as_deep_with_what_origin_lacks_on_top() {
+        let base = dir("lean-shallow");
+        let store = Fake::default();
+        let work = clone_with_work_at(
+            &base,
+            &base.join("home"),
+            &["--depth", "1", "--no-single-branch"],
+        );
+        assert!(work.join(".git/shallow").is_file());
+        lean(&base.join("home"), &base, &store).save().unwrap();
+        let raw = decompress(store.objects.lock().unwrap().get(MANIFEST).unwrap()).unwrap();
+        let m: Manifest = serde_json::from_slice(&raw).unwrap();
+        assert!(!m.entries.keys().any(|k| k.contains(".git/objects")));
+        assert!(m.entries.contains_key("work/.git/shallow"));
+
+        let home = base.join("home2");
+        let mut back = lean(&home, &base, &store);
+        back.restore().unwrap();
+        let g = home.join("work/.git");
+        crate::clones::wake(&g, &[]).unwrap();
+        let work = home.join("work");
+        assert_eq!(git(&work, &["log", "--format=%s"]), "mine\ntwo\n");
+        assert_eq!(
+            git(&work, &["rev-parse", "--is-shallow-repository"]),
+            "true\n"
+        );
+        // Fetched only as deep as it was: origin's first commit never came.
+        let first = git(&base.join("origin.git"), &["rev-parse", "main~1"]);
+        let had = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&work)
+            .args(["cat-file", "-e", first.trim()])
+            .status()
+            .unwrap();
+        assert!(!had.success());
+        assert_eq!(
+            git(&work, &["status", "--porcelain"]),
+            "A  staged\n?? loose\n"
+        );
+        git(&work, &["fsck", "--no-progress"]);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_clone_origin_lost_history_of_stays_waiting_and_its_saved_work_is_kept() {
+        let base = dir("lean-lost");
+        let store = Fake::default();
+        clone_with_work(&base, &base.join("home"));
+        lean(&base.join("home"), &base, &store).save().unwrap();
+        // Origin forgets its last commit, which the clone had seen there.
+        let origin = base.join("origin.git");
+        git(&origin, &["update-ref", "refs/heads/main", "main~1"]);
+        git(&origin, &["reflog", "expire", "--expire=now", "--all"]);
+        git(&origin, &["gc", "-q", "--prune=now"]);
+
+        let home = base.join("home2");
+        let mut back = lean(&home, &base, &store);
+        back.restore().unwrap();
+        let g = home.join("work/.git");
+        let e = crate::clones::wake(&g, &[]).unwrap_err();
+        assert!(e.contains("fetching the 1 commit(s)"), "{e}");
+        let note = crate::clones::still_waiting(&g, &e);
+        assert!(note.contains(&home.join("work").display().to_string()) && note.contains(&e));
+        assert!(note.contains(&g.join(crate::clones::UNPUSHED).display().to_string()));
+        assert_eq!(back.waiting_clones(), vec![g.clone()]);
+        let pack = fs::read(g.join(crate::clones::UNPUSHED)).unwrap();
+        back.save().unwrap();
+        let mut again = lean(&base.join("home3"), &base, &store);
+        again.restore().unwrap();
+        assert_eq!(
+            fs::read(base.join("home3/work/.git").join(crate::clones::UNPUSHED)).unwrap(),
+            pack
+        );
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_clone_of_somewhere_else_is_kept_whole() {
+        let base = dir("whole");
+        let store = Fake::default();
+        clone_with_work(&base, &base.join("home"));
+        Memory::new(&base.join("home"), vec![], Box::new(store.clone()))
+            .lean_clones("https://githost.example")
+            .save()
+            .unwrap();
+        let raw = decompress(store.objects.lock().unwrap().get(MANIFEST).unwrap()).unwrap();
+        let m: Manifest = serde_json::from_slice(&raw).unwrap();
+        assert!(
+            m.entries
+                .keys()
+                .any(|k| k.starts_with("work/.git/objects/"))
+        );
+        assert!(!m.entries.contains_key("work/.git/githost-unpushed.pack"));
+        let _ = fs::remove_dir_all(base);
     }
 }
