@@ -4208,8 +4208,8 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:3087",
       check:
         "The Account DO's org methods (members, teams, teamsNamed, teamMembers, teamRepos, recordTeamRepo, and every change via change()/changeAt(): setBaseRole, setMember(s), removeMember, createTeam, deleteTeam, add/removeTeamMember) throw unless the account is an Organization, so member/team/base-role routes (/api/orgs/:org/..., /api/v3/orgs/:org/...) cannot write org state onto a person's account.",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:465",
-      anchor: "MAX_TEAM_MENTION_MEMBERS + 1,",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:484",
+      anchor: 'refuse(404, "not-found", "Only an organization has members");',
       status: "same",
       how: "",
       owner: "plat-git",
