@@ -270,7 +270,6 @@ export {
   isResult,
   iso,
   loginOf,
-  mentionIds,
   mentionLogins,
   retiredIn,
   pageOf,

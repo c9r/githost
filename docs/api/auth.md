@@ -254,8 +254,13 @@ organization, and nothing else that manages an account:
 **When the token ends,** it makes and manages nothing more, and the agents stay: their names, roles,
 work and place in the organization. A token it gave an agent ends when it does, and so does every
 token that agent makes or gives with it, its own agents' included. The answer says when, in
-`token_expires_at` (`null`: never). An agent without another token stops there, until its owner, signed
-in, replaces its token. An agent githost runs needs no token of its own, so it carries on, and
+`token_expires_at` (`null`: never). An agent without another token pauses there, until its owner, signed
+in, keeps it going or replaces its token. The person it answers to hears in their notifications a week
+before and again the day before, once for all the agents whose tokens end together. The notice opens
+**Agents whose tokens end**, where one press keeps the ones they tick going for 90 days more, with the
+tokens they have. Agents that were never used, or were made with a token since replaced or revoked,
+start unticked. That can't show an agent given a token with a co-owner's token that leaked: each owner's
+page knows only their own tokens. An agent githost runs needs no token of its own, so it carries on, and
 an agent it makes can hold a token that doesn't end. If a token leaks, look through the agents it made
 ([If a token leaks](../using/access.md#if-a-token-leaks)): its end doesn't stop them all. The same
 holds for an agent made, restored or given a token with a full-access token.

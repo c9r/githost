@@ -38,7 +38,7 @@ import {
   MAX_WHICH,
   MAX_OWNING_ORGS_ASKED,
   MAX_MENTION_TEAMS,
-  MAX_TEAM_MENTION_MEMBERS,
+  MAX_TEAM_MENTION_PAGE,
   ROLES,
   type BulkAccessBody,
   type GrantAnswer,
@@ -431,15 +431,16 @@ function teamsWhich(
 }
 
 /**
- * `POST /reach/teams/expand`: ≤ MAX_MENTION_TEAMS slugs to each team's members as they stand now,
+ * `POST /reach/teams/expand`: whom ≤ MAX_MENTION_TEAMS teams hold between them, as they stand now,
  * read live from team_members (never a copy, so a member who just joined is there), for a writer
- * who is the org's member (none for anyone else). An unknown
- * slug is left out; a team past MAX_TEAM_MENTION_MEMBERS answers its first ones, truncated.
+ * who is the org's member (none for anyone else). Ascending from `after`, so each page reads at
+ * most one page of each team, however big they are. An unknown slug is left out.
  */
 function expandTeams(
   context: Tenant.Context,
   slugs: readonly string[],
   actorId: number,
+  after: number,
 ): TeamsExpandAnswer {
   if (slugs.length > MAX_MENTION_TEAMS)
     refuse(
@@ -449,22 +450,22 @@ function expandTeams(
     );
   // Only the org's member reaches its teams by a mention (main's readersOf).
   if (ReachSql.selectMember(context.sql, actorId) === undefined)
-    return { teams: [] };
-  return {
-    teams: ReachSql.teamsBySlugs(context.sql, slugs).map((t) => {
-      const members = ReachSql.listTeamMembers(
+    return { members: [], next: null };
+  const found = new Set(
+    ReachSql.teamsBySlugs(context.sql, slugs).flatMap((t) =>
+      ReachSql.listTeamMembers(
         context.sql,
         t.teamId,
-        0,
-        MAX_TEAM_MENTION_MEMBERS + 1,
-      );
-      return {
-        slug: t.slug,
-        teamId: t.teamId,
-        members: members.slice(0, MAX_TEAM_MENTION_MEMBERS),
-        truncated: members.length > MAX_TEAM_MENTION_MEMBERS,
-      };
-    }),
+        after,
+        MAX_TEAM_MENTION_PAGE + 1,
+      ),
+    ),
+  );
+  const all = [...found].sort((a, b) => a - b);
+  const members = all.slice(0, MAX_TEAM_MENTION_PAGE);
+  return {
+    members,
+    next: all.length > members.length ? (members.at(-1) ?? null) : null,
   };
 }
 

@@ -306,6 +306,12 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "CI work in flight: a dispatch's queued runs before a runner takes it",
   ci_dispatch_watch:
     "CI work in flight: when each sent dispatch's runner was last heard from",
+  ci_listeners:
+    "derived: read again from the default branch's workflows at the next push or issue",
+  ci_schedules:
+    "CI work in flight: a restore must not start runs; read again at the next push or issue",
+  ci_default_state:
+    "derived: what the two tables above were read at, and the queued schedule's mark",
   ci_job_rates:
     "CI work in flight: what running jobs' tokens have used of the API this hour",
   ci_concurrency:
