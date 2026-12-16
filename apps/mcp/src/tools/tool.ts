@@ -377,6 +377,7 @@ export {
   MAX_TEXT,
   READ,
   badArguments,
+  isObject,
   named,
   failed,
   fitResult,

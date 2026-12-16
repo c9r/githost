@@ -2379,6 +2379,7 @@ async function fakeTenant(
         body: {
           ...said,
           dropped: [{ status: 3, n: 1, belief: "Nobody calls it." }],
+          notDropped: [{ status: 2, n: 1 }],
         },
       };
     return {
