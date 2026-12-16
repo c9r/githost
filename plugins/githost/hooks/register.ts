@@ -720,6 +720,8 @@ export interface Budget {
   budget: number;
   spent: number;
   headroom: number;
+  /** Who last lowered it, and when (ms), when someone has. */
+  lowered?: { by: string; at: number };
 }
 
 /** Sends turns; resolves to the budget as it stands: null for none, undefined when not said. */
@@ -760,7 +762,11 @@ export function parseBudget(x: unknown): Budget | null | undefined {
     typeof headroom !== "number"
   )
     return undefined;
-  return { budget, spent, headroom };
+  const by = b.lowered_by;
+  const at = typeof b.lowered_at === "string" ? Date.parse(b.lowered_at) : NaN;
+  return typeof by === "string" && Number.isFinite(at)
+    ? { budget, spent, headroom, lowered: { by, at } }
+    : { budget, spent, headroom };
 }
 
 /**
@@ -1049,10 +1055,28 @@ export const SPENT =
 export const HELPER_STOPPED =
   "Stopped before finishing: the agent's budget is spent. Whatever was already written to files is still there.";
 
+/**
+ * What a refused request answers when the budget is spent: SPENT, then who lowered it when that's
+ * why, which the transcript keeps for whoever reads it (the model hears nothing more). SPENT comes
+ * first, since githostd knows a held session by its first words.
+ */
+export function renderSpent(b: Budget, now = Date.now()): string {
+  if (b.lowered === undefined || now - b.lowered.at >= LOWERED_RECENT_MS)
+    return SPENT;
+  return `${SPENT} ${b.lowered.by} lowered its budget to ${asSet(b.budget)}.`;
+}
+
+/** A lowering this recent is named in the warning as the reason it's near the end. */
+const LOWERED_RECENT_MS = 600_000;
+
 /** Said once as the end nears, while there's still enough left to act on it. */
-export function renderLow(b: Budget, left: number): string {
+export function renderLow(b: Budget, left: number, now = Date.now()): string {
+  const by =
+    b.lowered !== undefined && now - b.lowered.at < LOWERED_RECENT_MS
+      ? `${b.lowered.by} lowered your budget to ${asSet(b.budget)}. `
+      : "";
   return [
-    `githost budget: about ${down(left)} of your ${asSet(b.budget)} is left, a few more steps.`,
+    `githost budget: ${by}${by === "" ? "about" : "About"} ${down(left)} of your ${asSet(b.budget)} is left, a few more steps.`,
     "Save your work now: commit and push what you have, finished or not, say where it stands where the next person will look, and end your turn.",
     "When it's spent, nothing more is sent to the model until someone above you raises it. Your session and files are kept.",
   ].join("\n");
@@ -1188,7 +1212,7 @@ export class Purse {
     const b = this.budget;
     if (b === null || b === undefined) return undefined;
     const left = this.left(b);
-    if (left <= 0) return helper ? HELPER_STOPPED : SPENT;
+    if (left <= 0) return helper ? HELPER_STOPPED : renderSpent(b, this.now());
     const low = this.low(b);
     if (left > low) this.said = false;
     else if (!helper && !this.said) {
