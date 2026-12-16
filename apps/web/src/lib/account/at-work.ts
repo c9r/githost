@@ -4,9 +4,10 @@
 // however many agents there are; the rest are in the order they last spoke.
 //
 // Bounds, in subrequests, beside people-index.ts's: the newest words, the decisions asked and the
-// pull requests open (3), the people and the repositories those and the latest events name (2), and the
-// words of the newest answers, or of the one just sent (2, only when there are any) and the
-// titles of the issues named newest (3). At most 10, however many agents. The caller reads the events (1).
+// pull requests open (3), the viewer's own agents' words in an organization (1), the people and the
+// repositories those and the latest events name (2), the words of the newest answers, or of the one
+// just sent (2, only when there are any) and the titles of the issues named newest (3). At most 11,
+// however many agents. The caller reads the events (1).
 import * as Tenant from "@githost/repo/tenant";
 import type { GitEvent, Principal } from "../api";
 import { eventIds, eventRows, type MergedEvent } from "../events/read";
@@ -126,9 +127,13 @@ export async function agentsAtWork(
     readonly told: BeliefRef | null;
   },
 ): Promise<AtWork> {
-  const [people, words, asked, reviews, acts] = await Promise.all([
+  const [people, words, mineSaid, asked, reviews, acts] = await Promise.all([
     index,
     newestWords(s, owner, after),
+    // In an organization, what the viewer's own agents said is at their home, not its.
+    s.viewerId === null || s.viewerId === owner.id || after !== null
+      ? null
+      : newestWords(s, { id: s.viewerId, login: "" }, null),
     decisionsAsked(s),
     readReviews(s, {
       filter: "all",
@@ -150,7 +155,12 @@ export async function agentsAtWork(
   const listed = new Map(
     [...(people.agents?.rows ?? []), ...people.others].map((p) => [p.name, p]),
   );
-  const spoken = words?.agents ?? [];
+  const listedHere = new Set(people.others.flatMap((p) => p.accountId ?? []));
+  const ofOwner = words?.agents ?? [];
+  const spoken = [
+    ...ofOwner,
+    ...(mineSaid?.agents ?? []).filter((a) => listedHere.has(a.agentId)),
+  ];
   const [{ who, revoked }, repos] = await Promise.all([
     peopleAndNames(
       s,
@@ -296,14 +306,18 @@ export async function agentsAtWork(
           rowOf(listed.get(name) ?? { name, kind: "agent", createdAt: null }),
         )
       : [];
+  // Whoever spoke last first; those with nothing to read here after them, by name as they came.
+  const others = [...people.others].sort(
+    (a, b) => (saidBy.get(b.name)?.at ?? 0) - (saidBy.get(a.name)?.at ?? 0),
+  );
   const apart = new Set(ready.map((r) => r.agent.name));
   const page =
     words === null
       ? (people.agents?.rows ?? [])
-      : spoken.map((a) => found(a.agentId));
+      : ofOwner.map((a) => found(a.agentId));
   return {
     ready,
-    rest: [...page, ...(after === null ? people.others : [])]
+    rest: [...page, ...(after === null ? others : [])]
       .filter((p) => !apart.has(p.name))
       // Revoked last, the rest in the order they came (a stable sort).
       .sort((a, b) => Number(a.revoked === true) - Number(b.revoked === true))
