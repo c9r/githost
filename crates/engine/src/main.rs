@@ -105,6 +105,40 @@ struct Cfg {
     /// process-wide lock here made every fetch, push and repack wait behind one rewrite's
     /// minutes-long fill.
     fill: Arc<Fills>,
+    /// How long this request waits for the gate, or for another request's fill: WAIT_CAP
+    /// (flight.rs), or a reader's last choice's `x-githost-wait-until`.
+    wait: std::time::Duration,
+}
+
+/// Whether this process is a reader (`--reader`, program design/engine-reads.md): it serves
+/// upload-pack, its flights, forget and health, and nothing else, whatever it's asked.
+static READER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+fn reader() -> bool {
+    READER.get().copied().unwrap_or(false)
+}
+
+/// The longest a last choice queues, whatever its `x-githost-wait-until` says: a grant's life is
+/// minutes, so this bounds only a wrong clock.
+const LAST_CHOICE_MAX: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// A request's wait (`Cfg::wait`): a reader's last choice (`x-githost-last-choice: 1`) queues
+/// until `x-githost-wait-until` (Unix seconds), RepoService having no reader after it; any other
+/// waits WAIT_CAP.
+fn wait_of(reader: bool, last_choice: bool, wait_until: Option<&str>, now: std::time::SystemTime) -> std::time::Duration {
+    let until = wait_until.and_then(|v| v.parse::<u64>().ok());
+    match (reader && last_choice, until) {
+        (true, Some(t)) => {
+            let now = now.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+            std::time::Duration::from_secs(t).saturating_sub(now).clamp(flight::WAIT_CAP, LAST_CHOICE_MAX)
+        }
+        _ => flight::WAIT_CAP,
+    }
+}
+
+/// Whether a reader serves `parts` (the URL's path, split): the reads and what they need.
+fn reader_serves(parts: &[&str]) -> bool {
+    matches!(parts, ["repos", _, "upload-pack" | "forget"] | ["repos", _, "flight", _])
 }
 
 /// The fill locks by marker path (an entry no fill holds is dropped as others are added), and what
@@ -227,7 +261,12 @@ fn main() {
         return;
     }
     let mut args = std::env::args().skip(1);
+    let mut is_reader = false;
     while let Some(a) = args.next() {
+        if a == "--reader" {
+            is_reader = true;
+            continue;
+        }
         let v = args.next().unwrap_or_default();
         match a.as_str() {
             "--listen" => listen = v,
@@ -240,15 +279,16 @@ fn main() {
     // the secret itself: one the gateway's calls carry, and the image proxy's, which signs URLs.
     let inbound = std::env::var("GITHOST_ENGINE_SECRET").expect("GITHOST_ENGINE_SECRET");
     let proxy = std::env::var("GITHOST_PROXY_KEY").expect("GITHOST_PROXY_KEY");
+    READER.set(is_reader).ok();
     std::fs::create_dir_all(&data).expect("data dir");
     sweep_tmp(&data);
     flight::init(&data);
     flight::builds();
     markdown::init_proxy(&proxy).expect("GITHOST_PROXY_KEY: 64 hex digits");
-    let cfg = Cfg { data, gateway, inbound, egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+    let cfg = Cfg { data, gateway, inbound, egress: String::new(), grants: Arc::default(), fill: Arc::default(), wait: crate::flight::WAIT_CAP };
     highlight::warm();
     let server = tiny_http::Server::http(&listen).expect("listen");
-    println!("engine listening on {}", server.server_addr().to_ip().expect("ip address"));
+    println!("engine listening on {}{}", server.server_addr().to_ip().expect("ip address"), if is_reader { " as a reader" } else { "" });
     std::io::stdout().flush().ok();
     for req in server.incoming_requests() {
         let cfg = cfg.clone();
@@ -344,6 +384,21 @@ fn socket_fds() -> Vec<libc::c_int> {
 /// refused after its pack header, say). The body is bounded upstream (the gateway's request cap).
 fn drain(req: &mut tiny_http::Request) {
     std::io::copy(&mut req.as_reader(), &mut std::io::sink()).ok();
+}
+
+/// A reader's 503 `reader-busy`, answered before the request's body is read: tiny_http reads what's
+/// left of a body of known length once the answer is out. A try that can be turned away has a
+/// second choice, so RepoService held its body as bytes, of known length (git-service.ts `build`);
+/// a chunked one is drained first, as `answer` does, since what's left of it would be read as the
+/// connection's next request.
+fn reader_busy(mut req: tiny_http::Request) {
+    if req.body_length().is_none() {
+        drain(&mut req);
+    }
+    let h = |k: &str, v: &str| tiny_http::Header::from_bytes(k, v).unwrap();
+    let body = serde_json::json!({"type": "reader-busy", "error": "this reader is full; try another"}).to_string();
+    let res = tiny_http::Response::from_data(body).with_status_code(503).with_header(h("content-type", "application/json")).with_header(h("retry-after", "30"));
+    req.respond(res).ok();
 }
 
 /// Answer a request, its body read to the end first. tiny_http drains a body of known length that
@@ -512,6 +567,20 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
         return respond_json(req, 200, &v);
     }
     let parts: Vec<&str> = url.trim_start_matches('/').split('/').collect();
+    if reader() {
+        if !reader_serves(&parts) {
+            drain(&mut req);
+            return respond_json(req, 404, &serde_json::json!({"error": "a reader serves upload-pack only"}));
+        }
+        // Full, a try with a second choice is turned away before its request is read, so RepoService
+        // can send that request to its next reader whole (engine-reader.ts).
+        let last_choice = header(&req, "x-githost-last-choice") == Some("1");
+        if parts.get(2) == Some(&"upload-pack") && !last_choice && flight::builds().full() {
+            return reader_busy(req);
+        }
+    }
+    let wait = wait_of(reader(), header(&req, "x-githost-last-choice") == Some("1"), header(&req, "x-githost-wait-until"), std::time::SystemTime::now());
+    let cfg = &Cfg { wait, ..cfg.clone() };
     if let ["repos", repo, "search", op] = parts.as_slice()
         && valid_repo(repo) {
             let (repo, op) = (repo.to_string(), op.to_string());
@@ -1805,7 +1874,7 @@ pub(crate) fn ensure_packs_counted(cfg: &Cfg, repo: &str, keys: &[String], fille
     // One deadline for the whole fill, the gate's cap (flight.rs): waiting on another request's
     // fill of a key counts against it as much as waiting for the gate, so a third request on one
     // cold key is answered busy in time, not after two others' caps.
-    let until = std::time::Instant::now() + flight::WAIT_CAP;
+    let until = std::time::Instant::now() + cfg.wait;
     for one in ranged::each(&missing, FILLS, |k| fill_one(cfg, repo, k, until)) {
         let one = one?;
         filled.waited += one.waited;
@@ -2333,7 +2402,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
         // Indexing holds memory by the pack's objects: the pushes' own gate (flight.rs), so forty
         // pushes at once wait their turn, and none waits behind a clone's build.
         let objects = header.get(8..12).and_then(|n| n.try_into().ok()).map_or(0, |n| u64::from(u32::from_be_bytes(n)));
-        let permit = flight::pushes().admit(flight::index_weight(objects), flight::WAIT_CAP)?;
+        let permit = flight::pushes().admit(flight::index_weight(objects), cfg.wait)?;
         // Indexed straight from the request: indexing keeps up with the upload, so the pack is
         // written once and hashed once, while it arrives.
         let stage = staging(cfg, repo, &r.key);
@@ -3992,6 +4061,7 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
         key: whole.then(|| flight::key(repo, &view_packs(&pack_dir), &spec.wants, &spec.tags)),
         weight: if spec.common.is_empty() { flight::build_weight(flight::objects_in(&pack_dir)) } else { flight::FETCH_WEIGHT },
         bytes: flight::pack_bytes(&pack_dir),
+        cap: cfg.wait,
     };
     // Followed from R2 (program clone-via-r2.md): the parts are planned from the estimate, and a
     // pack past what they hold is refused now, in git's words, rather than cut at the 40th part.
@@ -4297,7 +4367,7 @@ mod drop_merged_tests {
     #[test]
     fn a_stalled_reader_releases_its_thread_and_the_retires_it_held() {
         let data = std::env::temp_dir().join(format!("stalled-{}", std::process::id()));
-        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default(), wait: crate::flight::WAIT_CAP };
         let (r, k) = ("r", |n: &str| format!("r/{n}.pack"));
         put(&cfg, r, &k("old"), "abab");
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
@@ -4359,7 +4429,7 @@ mod drop_merged_tests {
     #[test]
     fn a_want_that_isnt_stored_is_refused_before_the_answer_starts() {
         let data = std::env::temp_dir().join(format!("not-our-ref-{}", std::process::id()));
-        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default(), wait: crate::flight::WAIT_CAP };
         let want = "1".repeat(40);
         let pkt = |s: &str| format!("{:04x}{s}", s.len() + 4);
         let body = pkt(&format!("want {want} side-band-64k ofs-delta\n")) + "0000" + &pkt("done\n");
@@ -4393,7 +4463,7 @@ mod drop_merged_tests {
     #[test]
     fn a_read_sees_the_packs_it_lists_and_nothing_else_on_the_disk() {
         let data = std::env::temp_dir().join(format!("view-{}", std::process::id()));
-        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default(), wait: crate::flight::WAIT_CAP };
         let (r, k) = ("r", |n: &str| format!("r/{n}.pack"));
         let id = |text: &str| gix::objs::compute_hash(gix::hash::Kind::Sha1, Kind::Blob, text.as_bytes()).unwrap();
         let first = put_real(&cfg, r, &k("first"), "removed\n");
@@ -4444,7 +4514,7 @@ mod drop_merged_tests {
     #[test]
     fn first_use_sweeps_an_earlier_process_leftovers_only() {
         let data = std::env::temp_dir().join(format!("leftovers-{}", std::process::id()));
-        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default(), wait: crate::flight::WAIT_CAP };
         let (r, k) = ("r", |n: &str| format!("r/{n}.pack"));
         put(&cfg, r, &k("live"), "aaaa");
         put(&cfg, r, &k("gone"), "bbbb");
@@ -4485,7 +4555,7 @@ mod drop_merged_tests {
     #[test]
     fn the_sweep_spares_what_a_live_request_holds() {
         let data = std::env::temp_dir().join(format!("leftovers-live-{}", std::process::id()));
-        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default(), wait: crate::flight::WAIT_CAP };
         let (r, k) = ("r", |n: &str| format!("r/{n}.pack"));
         let first = Using::new(&cfg, r);
         put(&cfg, r, &k("held"), "ffff");
@@ -4543,7 +4613,7 @@ mod drop_merged_tests {
     #[test]
     fn a_forget_never_waits_on_a_fill_and_fills_of_other_keys_never_wait() {
         let data = std::env::temp_dir().join(format!("fill-locks-{}", std::process::id()));
-        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default(), wait: crate::flight::WAIT_CAP };
         let (r, k) = ("r", |n: &str| format!("r/{n}.pack"));
         put(&cfg, r, &k("kept"), "aaaa");
         put(&cfg, r, &k("old"), "bbbb");
@@ -4562,13 +4632,40 @@ mod drop_merged_tests {
         std::fs::remove_dir_all(data).ok();
     }
 
+    /// A reader's last choice queues until its `x-githost-wait-until`, within bounds; any other
+    /// request, or a writer's, waits the cap (program design/engine-reads.md).
+    #[test]
+    fn a_readers_last_choice_waits_until_it_is_told() {
+        let now = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        let at = |s: u64| Some(format!("{}", 1_000_000 + s));
+        let long = std::time::Duration::from_secs(600);
+        assert_eq!(wait_of(true, true, at(600).as_deref(), now), long);
+        assert_eq!(wait_of(true, false, at(600).as_deref(), now), flight::WAIT_CAP);
+        assert_eq!(wait_of(false, true, at(600).as_deref(), now), flight::WAIT_CAP, "a writer has no second choice to spill to: the cap");
+        assert_eq!(wait_of(true, true, None, now), flight::WAIT_CAP);
+        assert_eq!(wait_of(true, true, Some("soon"), now), flight::WAIT_CAP);
+        assert_eq!(wait_of(true, true, Some("5"), now), flight::WAIT_CAP, "a time past waits the cap, not nothing");
+        assert_eq!(wait_of(true, true, at(86_400).as_deref(), now), LAST_CHOICE_MAX);
+    }
+
+    #[test]
+    fn a_reader_serves_reads_alone() {
+        let serves = |url: &str| reader_serves(&url.trim_start_matches('/').split('/').collect::<Vec<_>>());
+        assert!(serves("/repos/r1/upload-pack"));
+        assert!(serves("/repos/r1/forget"));
+        assert!(serves(&format!("/repos/r1/flight/{}?follow&from=0", "a".repeat(64))));
+        for url in ["/repos/r1/receive-pack", "/repos/r1/repack", "/repos/r1/search/index", "/engine/code/merge", "/repos/r1/warm", "/repos/r1/import"] {
+            assert!(!serves(url), "{url}");
+        }
+    }
+
     /// Waiting on another request's fill of a key counts against the request's cap (flight.rs
     /// WAIT_CAP, 5 s in tests): past it the request is busy, never left waiting on a fill that may
     /// itself wait a cap for the gate.
     #[test]
     fn a_wait_on_another_fill_is_busy_past_the_cap() {
         let data = std::env::temp_dir().join(format!("fill-cap-{}", unique_id()));
-        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default(), wait: crate::flight::WAIT_CAP };
         let key = "r/cold.pack".to_owned();
         let filling = fill_lock(&cfg, "r", &key);
         let _held = filling.lock().unwrap();
@@ -4582,7 +4679,7 @@ mod drop_merged_tests {
     #[test]
     fn drops_merged_packs_but_not_kept_or_output() {
         let data = std::env::temp_dir().join(format!("drop-merged-{}", std::process::id()));
-        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default(), wait: crate::flight::WAIT_CAP };
         let (r, k) = ("r", |n: &str| format!("r/{n}.pack"));
         put(&cfg, r, &k("kept"), "aaaa");
         put(&cfg, r, &k("m1"), "bbbb");
@@ -4615,7 +4712,7 @@ mod drop_merged_tests {
     #[test]
     fn merged_packs_outlive_the_requests_using_them() {
         let data = std::env::temp_dir().join(format!("drop-in-use-{}", std::process::id()));
-        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default(), wait: crate::flight::WAIT_CAP };
         let (r, k) = ("r", |n: &str| format!("r/{n}.pack"));
         put(&cfg, r, &k("kept"), "aaaa");
         put(&cfg, r, &k("m1"), "bbbb");
@@ -4724,7 +4821,7 @@ mod drop_merged_tests {
     fn a_pack_another_key_names_keeps_its_files_when_one_key_goes() {
         let data = std::env::temp_dir().join(format!("shared-name-{}", std::process::id()));
         std::fs::remove_dir_all(&data).ok();
-        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default(), wait: crate::flight::WAIT_CAP };
         let (r, k) = ("r", |n: &str| format!("r/{n}.pack"));
         let file = |name: &str, ext: &str| objects_dir(&cfg, r).join("pack").join(format!("pack-{name}.{ext}"));
         put(&cfg, r, &k("kept"), "kkkk");
@@ -4758,7 +4855,7 @@ mod drop_merged_tests {
     fn a_marker_whose_files_are_gone_is_filled_again() {
         let data = std::env::temp_dir().join(format!("stale-marker-{}", std::process::id()));
         std::fs::remove_dir_all(&data).ok();
-        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default(), wait: crate::flight::WAIT_CAP };
         let (r, key) = ("r", "r/1700000000000-p.pack".to_owned());
         let name = put_real(&cfg, r, &key, "the pushed object\n");
         let pack = objects_dir(&cfg, r).join("pack");
@@ -4782,7 +4879,7 @@ mod drop_merged_tests {
     fn a_receive_reads_the_indexes_of_packs_merged_since_it_began() {
         let data = std::env::temp_dir().join(format!("listed-in-use-{}", std::process::id()));
         std::fs::remove_dir_all(&data).ok();
-        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default(), wait: crate::flight::WAIT_CAP };
         let (r, k) = ("r", |n: &str| format!("r/{n}.pack"));
         put_real(&cfg, r, &k("kept"), "kept\n");
         let m1 = put_real(&cfg, r, &k("m1"), "merged\n");
@@ -4816,7 +4913,7 @@ mod staging_tests {
     fn live_list_adopts_staged_pack_without_fetching() {
         let data = std::env::temp_dir().join(format!("adopt-{}", std::process::id()));
         // No gateway: a fetch from R2 would fail, so success means the staged pack was adopted.
-        let cfg = Cfg { data: data.clone(), gateway: "http://127.0.0.1:1".into(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let cfg = Cfg { data: data.clone(), gateway: "http://127.0.0.1:1".into(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default(), wait: crate::flight::WAIT_CAP };
         let (r, key) = ("r", "r/1-a.pack".to_string());
         let st = stage(&cfg, r, &key, "abcd");
         let _using = ensure_packs(&cfg, r, std::slice::from_ref(&key)).unwrap();
@@ -4829,7 +4926,7 @@ mod staging_tests {
     #[test]
     fn sweep_drops_only_old_stages() {
         let data = std::env::temp_dir().join(format!("sweep-{}", std::process::id()));
-        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default(), wait: crate::flight::WAIT_CAP };
         let r = "r";
         let old = stage(&cfg, r, "r/1-old.pack", "aaaa");
         let new = stage(&cfg, r, "r/2-new.pack", "bbbb");
@@ -4895,7 +4992,7 @@ pub(crate) mod upload_tests {
     }
 
     pub(crate) fn cfg(gateway: &str) -> Cfg {
-        Cfg { data: std::env::temp_dir(), gateway: gateway.to_owned(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() }
+        Cfg { data: std::env::temp_dir(), gateway: gateway.to_owned(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default(), wait: crate::flight::WAIT_CAP }
     }
 
     /// (method, path, body length) of each request so far.
@@ -5250,7 +5347,7 @@ mod keepalive_tests {
             }
         });
         let data = std::env::temp_dir().join(format!("empty-push-{}", std::process::id()));
-        let cfg = Cfg { data, gateway, inbound: "s".into(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let cfg = Cfg { data, gateway, inbound: "s".into(), egress: String::new(), grants: Arc::default(), fill: Arc::default(), wait: crate::flight::WAIT_CAP };
         let addr = serve(cfg);
         let mut c = TcpStream::connect(addr).unwrap();
         c.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
@@ -5273,7 +5370,7 @@ mod keepalive_tests {
     #[test]
     fn busy_counts_the_requests_being_served_until_they_are_answered() {
         let data = std::env::temp_dir().join(format!("busy-{}", std::process::id()));
-        let cfg = Cfg { data, gateway: String::new(), inbound: "s".into(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let cfg = Cfg { data, gateway: String::new(), inbound: "s".into(), egress: String::new(), grants: Arc::default(), fill: Arc::default(), wait: crate::flight::WAIT_CAP };
         let addr = serve(cfg);
         let busy = || {
             let mut c = TcpStream::connect(addr).unwrap();
@@ -5306,7 +5403,7 @@ mod keepalive_tests {
     #[test]
     fn a_chunked_body_answered_early_leaves_the_connection_clean_for_the_next_request() {
         let data = std::env::temp_dir().join(format!("keepalive-{}", std::process::id()));
-        let cfg = Cfg { data, gateway: String::new(), inbound: "s".into(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let cfg = Cfg { data, gateway: String::new(), inbound: "s".into(), egress: String::new(), grants: Arc::default(), fill: Arc::default(), wait: crate::flight::WAIT_CAP };
         let addr = serve(cfg);
         let mut c = TcpStream::connect(addr).unwrap();
         c.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();

@@ -94,6 +94,14 @@ fn gateway_keeping(packs: HashMap<String, Vec<u8>>, stored: Stored) -> String {
                     return;
                 }
                 let key = req.url().strip_prefix("/internal/packs/").unwrap_or("").to_owned();
+                // A slow pack: its first bytes, then a pause, then the rest; its fill holds a permit
+                // all the while.
+                if let ("GET", Some(p), true) = (req.method().as_str(), packs.get(&key), key.contains("slow")) {
+                    let len = p.len();
+                    let slow = Slow { data: p.clone(), at: 0, paused: false };
+                    req.respond(tiny_http::Response::new(200.into(), Vec::new(), slow, Some(len), None)).ok();
+                    return;
+                }
                 let answer = match (req.method().as_str(), packs.get(&key)) {
                     ("GET", Some(p)) => tiny_http::Response::from_data(p.clone()),
                     ("GET", None) => tiny_http::Response::from_data(Vec::new()).with_status_code(404),
@@ -104,6 +112,30 @@ fn gateway_keeping(packs: HashMap<String, Vec<u8>>, stored: Stored) -> String {
         }
     });
     url
+}
+
+/// How long a slow pack pauses after its first bytes.
+const PAUSE: Duration = Duration::from_secs(3);
+
+/// A slow pack's body: 64 KiB, a pause, the rest.
+struct Slow {
+    data: Vec<u8>,
+    at: usize,
+    paused: bool,
+}
+
+impl Read for Slow {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.at >= 64 << 10 && !self.paused {
+            std::thread::sleep(PAUSE);
+            self.paused = true;
+        }
+        let end = if self.paused { self.data.len() } else { (64 << 10).min(self.data.len()) };
+        let n = buf.len().min(end - self.at);
+        buf[..n].copy_from_slice(&self.data[self.at..self.at + n]);
+        self.at += n;
+        Ok(n)
+    }
 }
 
 struct Engine {
@@ -119,7 +151,13 @@ impl Drop for Engine {
 }
 
 fn engine(data: &Path, gateway: &str, memory: u64) -> Engine {
+    engine_as(data, gateway, memory, &[])
+}
+
+/// The engine, with `flags` (`--reader`) after its arguments.
+fn engine_as(data: &Path, gateway: &str, memory: u64, flags: &[&str]) -> Engine {
     let mut child = Command::new(env!("CARGO_BIN_EXE_githost-engine"))
+        .args(flags)
         .args(["--listen", "127.0.0.1:0", "--data"])
         .arg(data)
         .args(["--gateway", gateway])
@@ -131,7 +169,7 @@ fn engine(data: &Path, gateway: &str, memory: u64) -> Engine {
         .expect("engine");
     let mut line = String::new();
     BufReader::new(child.stdout.take().expect("stdout")).read_line(&mut line).expect("listening line");
-    let addr = line.trim().strip_prefix("engine listening on ").expect("listening line").to_owned();
+    let addr = line.trim().strip_prefix("engine listening on ").expect("listening line").trim_end_matches(" as a reader").to_owned();
     Engine { child, url: format!("http://{addr}") }
 }
 
@@ -148,18 +186,25 @@ fn pkt(s: &str) -> String {
 
 /// A full clone of `tip` (v0, side-band-64k): the response's bytes after the protocol lines, the pack.
 fn clone(url: &str, packs: &str, tip: &str) -> Vec<u8> {
-    let body = pkt(&format!("want {tip} multi_ack_detailed side-band-64k ofs-delta\n")) + "0000" + &pkt("done\n");
-    let mut res = ureq::post(format!("{url}/repos/r1/upload-pack"))
-        .header("x-githost-secret", SECRET)
-        .header("x-githost-packs", packs)
-        .send(body.as_bytes())
-        .expect("upload-pack");
-    let head: usize = res.headers().get("x-githost-pack-stream").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()).expect("clone: not streamed");
-    let mut all = Vec::new();
-    res.body_mut().with_config().limit(u64::MAX).reader().read_to_end(&mut all).expect("body");
-    let pack = all.split_off(head);
+    let (head, mut all) = ask(url, "r1", packs, tip, &[]);
+    let pack = all.split_off(head.expect("clone: not streamed"));
     assert!(pack.starts_with(b"PACK"), "clone: no pack after the protocol lines");
     pack
+}
+
+/// An upload-pack for `tip` from `repo` with `packs` and `headers`: where its pack starts, if it
+/// has one, and the whole answer.
+fn ask(url: &str, repo: &str, packs: &str, tip: &str, headers: &[(&str, &str)]) -> (Option<usize>, Vec<u8>) {
+    let body = pkt(&format!("want {tip} multi_ack_detailed side-band-64k ofs-delta\n")) + "0000" + &pkt("done\n");
+    let mut req = ureq::post(format!("{url}/repos/{repo}/upload-pack")).header("x-githost-secret", SECRET).header("x-githost-packs", packs);
+    for (k, v) in headers {
+        req = req.header(*k, *v);
+    }
+    let mut res = req.send(body.as_bytes()).expect("upload-pack");
+    let head = res.headers().get("x-githost-pack-stream").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
+    let mut all = Vec::new();
+    res.body_mut().with_config().limit(u64::MAX).reader().read_to_end(&mut all).expect("body");
+    (head, all)
 }
 
 fn tmp() -> PathBuf {
@@ -304,5 +349,90 @@ fn a_followed_clone_is_answered_at_once_and_its_pack_is_in_r2() {
     // An unknown flight is said so.
     let e = ureq::get(format!("{}/repos/r1/flight/{}?follow&from=0", engine.url, "0".repeat(64))).header("x-githost-secret", SECRET).call();
     assert!(matches!(e, Err(ureq::Error::StatusCode(404))), "{e:?}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A reader (`--reader`, program design/engine-reads.md) serves reads alone. It builds from the
+/// packs a request lists and no others, whatever else it holds (I3). Full, it turns a try with a
+/// second choice away before reading it, as `reader-busy`, while a last choice queues for room.
+#[test]
+fn a_reader_serves_what_it_is_granted_and_turns_tries_away_when_full() {
+    let dir = tmp().join("reader");
+    let src = dir.join("src");
+    std::fs::create_dir_all(&src).expect("src");
+    git(&src, &["init", "-q", "-b", "main"]);
+    let mut seed = 0x5851_f42d_4c95_7f2d_u64;
+    for i in 0..64 {
+        std::fs::write(src.join(format!("{i:04}.bin")), random(&mut seed, BLOB)).expect("write");
+    }
+    git(&src, &["add", "-A"]);
+    git(&src, &["commit", "-q", "-m", "a"]);
+    let a = text(git(&src, &["rev-parse", "HEAD"]));
+    std::fs::write(src.join("later.bin"), random(&mut seed, BLOB)).expect("write");
+    git(&src, &["add", "-A"]);
+    git(&src, &["commit", "-q", "-m", "b"]);
+    let b = text(git(&src, &["rev-parse", "HEAD"]));
+    let k = git_in(&src, &["pack-objects", "--revs", "--stdout", "-q"], format!("{a}\n").as_bytes());
+    let l = git_in(&src, &["pack-objects", "--revs", "--stdout", "-q"], format!("{b}\n^{a}\n").as_bytes());
+    let url = gateway(HashMap::from([
+        ("r1/0-k.pack".to_owned(), k.clone()),
+        ("r1/1-l.pack".to_owned(), l),
+        ("r2/0-slow.pack".to_owned(), k),
+    ]));
+    // 100 MiB: builds may hold 50 MiB, so one fill (32 MiB and more) leaves no room for a fetch.
+    let engine = engine_as(&dir.join("data"), &url, 100 * MIB, &["--reader"]);
+
+    // I3: with both packs in its cache, a grant listing K alone is served from K, and a want only L
+    // holds is not ours.
+    let both = clone(&engine.url, "r1/0-k.pack,r1/1-l.pack", &b);
+    assert!(both.starts_with(b"PACK"));
+    let (head, from_k) = ask(&engine.url, "r1", "r1/0-k.pack", &a, &[]);
+    assert!(from_k[head.expect("a pack from K")..].starts_with(b"PACK"));
+    let (head, refused) = ask(&engine.url, "r1", "r1/0-k.pack", &b, &[]);
+    let said = String::from_utf8_lossy(&refused);
+    assert!(head.is_none() && said.contains("not our ref"), "{said}");
+
+    // Nothing but reads: a push is not found.
+    let push = ureq::post(format!("{}/repos/r1/receive-pack", engine.url)).header("x-githost-secret", SECRET).send(&b"0000"[..]);
+    assert!(matches!(push, Err(ureq::Error::StatusCode(404))), "{push:?}");
+
+    // Full: a slow fill holds the gate.
+    let filling = {
+        let (url, a) = (engine.url.clone(), a.clone());
+        std::thread::spawn(move || ask(&url, "r2", "r2/0-slow.pack", &a, &[]))
+    };
+    let t = std::time::Instant::now();
+    while load(&engine.url)["builds"]["holders"].as_u64() != Some(1) {
+        assert!(t.elapsed() < PAUSE, "the slow fill never held the gate");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // A try with a second choice: 503 reader-busy, answered with its body still unsent.
+    let addr = engine.url.trim_start_matches("http://");
+    let mut socket = std::net::TcpStream::connect(addr).expect("connect");
+    write!(socket, "POST /repos/r1/upload-pack HTTP/1.1\r\nHost: {addr}\r\nx-githost-secret: {SECRET}\r\nx-githost-packs: r1/0-k.pack\r\nContent-Length: 100000\r\nConnection: close\r\n\r\n0032want").expect("head");
+    socket.set_read_timeout(Some(Duration::from_secs(10))).expect("timeout");
+    let mut answer = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = match socket.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) => panic!("reading the answer: {e} after {:?}", String::from_utf8_lossy(&answer)),
+        };
+        answer.extend_from_slice(&buf[..n]);
+        if answer.windows(13).any(|w| w == b"reader-busy\"}") {
+            break;
+        }
+    }
+    let answer = String::from_utf8_lossy(&answer);
+    assert!(answer.starts_with("HTTP/1.1 503") && answer.contains(r#""type":"reader-busy""#), "{answer}");
+    // A last choice queues for room instead, and is served once the fill is done.
+    let until = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("now") + Duration::from_secs(60)).as_secs().to_string();
+    let (head, last) = ask(&engine.url, "r1", "r1/0-k.pack", &a, &[("x-githost-last-choice", "1"), ("x-githost-wait-until", &until)]);
+    assert!(last[head.expect("the last choice's pack")..].starts_with(b"PACK"));
+    let (head, slow) = filling.join().expect("fill");
+    assert!(slow[head.expect("the slow fill's pack")..].starts_with(b"PACK"));
+    let l = load(&engine.url);
+    assert_eq!(l["builds"]["held"], 0, "{l}");
     std::fs::remove_dir_all(&dir).ok();
 }

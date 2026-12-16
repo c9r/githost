@@ -1617,6 +1617,7 @@ mod tests {
             egress: String::new(),
             grants: std::sync::Arc::default(),
             fill: std::sync::Arc::default(),
+            wait: crate::flight::WAIT_CAP,
         };
         let status = |body: Value| match handle(&cfg, "merge", &serde_json::to_vec(&body).unwrap(), None) {
             Out::Json(s, _) => s,
@@ -1657,6 +1658,7 @@ mod tests {
             egress: String::new(),
             grants: std::sync::Arc::default(),
             fill: std::sync::Arc::default(),
+            wait: crate::flight::WAIT_CAP,
         };
         // An empty repository and no params: each action may refuse its input, but none may be
         // unknown.
@@ -2127,7 +2129,7 @@ mod tests {
         let (status, v) = json(api::log_capped(&g, &deep, std::time::Duration::ZERO, 1000).unwrap());
         assert_eq!((status, v["cap"].as_str()), (422, Some("time")));
         // Compare: merge base and counts as before; past the cap, a 422.
-        let cfg = Cfg { data: r.dir.join("data"), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Default::default(), fill: Default::default() };
+        let cfg = Cfg { data: r.dir.join("data"), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Default::default(), fill: Default::default(), wait: crate::flight::WAIT_CAP };
         let o = json!({"base": main.to_string(), "head": side.to_string(), "files": false});
         let (status, v) = json(compare_capped(&cfg, &g, &o, long, 1000).unwrap());
         assert_eq!(status, 200);

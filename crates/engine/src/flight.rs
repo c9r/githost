@@ -257,6 +257,14 @@ impl Gate {
         }
     }
 
+    /// Whether the least a request weighs ([`FETCH_WEIGHT`]) would wait now: someone is already
+    /// waiting, or it wouldn't fit beside what's held. A reader's pre-check, before a request is
+    /// read and its weight known (main.rs): a try that would wait goes to another reader instead.
+    pub(crate) fn full(&self) -> bool {
+        let s = lock(&self.state);
+        !s.queue.is_empty() || (s.holders > 0 && (!self.fits(&s, FETCH_WEIGHT) || self.pressed()))
+    }
+
     fn fits(&self, s: &GateState, weight: u64) -> bool {
         self.budget == 0 || s.held + weight <= self.budget
     }
@@ -459,6 +467,8 @@ pub(crate) struct Plan {
     pub(crate) weight: u64,
     /// The pack's estimated bytes: its packs'.
     pub(crate) bytes: u64,
+    /// The longest it waits for the gate: [`WAIT_CAP`], or a reader's last choice's longer wait.
+    pub(crate) cap: Duration,
 }
 
 /// A whole clone's flight key: the repository, the packs it's built from (forks' grants and all),
@@ -508,12 +518,12 @@ impl std::fmt::Debug for Start {
 }
 
 /// Admit a pack request: join the flight already building its pack, or lead a new one, or build
-/// alone; each waiting at most [`WAIT_CAP`] for the gate.
+/// alone; each waiting at most its plan's cap for the gate.
 pub(crate) fn begin(plan: Plan) -> Result<Start, Busy> {
     let alone = plan.r2 && plan.key.is_none();
     let key = match (plan.key, plan.r2) {
         (Some(k), false) => k,
-        (None, false) => return builds().admit(plan.weight, WAIT_CAP).map(Start::Alone),
+        (None, false) => return builds().admit(plan.weight, plan.cap).map(Start::Alone),
         // R2 flights are apart from local ones: a local reader tails the file, which an R2 flight
         // drops once its parts are stored.
         (Some(k), true) => format!("{k}\nr2"),
@@ -530,7 +540,7 @@ pub(crate) fn begin(plan: Plan) -> Result<Start, Busy> {
             drop(s);
             drop(map);
             f.joined.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            return follow(flight);
+            return follow(flight, plan.cap);
         }
         drop(s);
         map.remove(&key);
@@ -550,7 +560,7 @@ pub(crate) fn begin(plan: Plan) -> Result<Start, Busy> {
         if plan.r2 {
             return Err(Busy("disk", Duration::ZERO));
         }
-        return builds().admit(plan.weight, WAIT_CAP).map(Start::Alone);
+        return builds().admit(plan.weight, plan.cap).map(Start::Alone);
     }
     // At most one finished flight a repository: an older one nobody reads goes.
     let repo = key.split('\n').next().unwrap_or("").to_owned();
@@ -561,14 +571,14 @@ pub(crate) fn begin(plan: Plan) -> Result<Start, Busy> {
         if plan.r2 {
             return Err(Busy("disk", Duration::ZERO));
         }
-        return builds().admit(plan.weight, WAIT_CAP).map(Start::Alone);
+        return builds().admit(plan.weight, plan.cap).map(Start::Alone);
     }
     let hash = sha256_hex(&key);
     let flight = Arc::new(Flight { repo, hash, r2: plan.r2, alone, path, bytes: plan.bytes, state: Mutex::new(FlightState { readers: 1, ..FlightState::default() }), grew: Condvar::new() });
     map.insert(key.clone(), flight.clone());
     drop(map);
     f.led.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    match builds().admit(plan.weight, WAIT_CAP) {
+    match builds().admit(plan.weight, plan.cap) {
         Ok(p) => {
             lock(&flight.state).started = true;
             flight.grew.notify_all();
@@ -592,12 +602,12 @@ pub(crate) fn begin(plan: Plan) -> Result<Start, Busy> {
 }
 
 /// Wait for the joined flight to be admitted (its leader waits in the gate), or turned away.
-fn follow(flight: Arc<Flight>) -> Result<Start, Busy> {
+fn follow(flight: Arc<Flight>, cap: Duration) -> Result<Start, Busy> {
     let t = Instant::now();
     let mut s = lock(&flight.state);
     while !s.started && s.done.is_none() {
-        // The leader's own wait is capped at WAIT_CAP; this one too, with room for it to answer.
-        if t.elapsed() >= WAIT_CAP + Duration::from_secs(5) {
+        // The leader's own wait is capped; this one too, with room for it to answer.
+        if t.elapsed() >= cap + Duration::from_secs(5) {
             break;
         }
         s = flight.grew.wait_timeout(s, Duration::from_secs(1)).unwrap_or_else(|e| e.into_inner()).0;
@@ -1131,7 +1141,7 @@ mod tests {
     #[test]
     fn identical_clones_share_one_build_and_a_dropped_reader_stops_only_itself() {
         let key = format!("flight-test-{}\npacks\nwants\n", crate::unique_id());
-        let plan = || Plan { repo: "r".into(), r2: false, key: Some(key.clone()), weight: 1, bytes: 0 };
+        let plan = || Plan { repo: "r".into(), r2: false, key: Some(key.clone()), weight: 1, bytes: 0, cap: WAIT_CAP };
         let builds_run = std::sync::atomic::AtomicUsize::new(0);
         let pack: Vec<u8> = (0..200_000u32).flat_map(|i| i.to_le_bytes()).collect();
         let lead = begin(plan()).unwrap();
@@ -1223,8 +1233,28 @@ mod tests {
         String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
     }
 
+    /// Full is what a reader's pre-check reads: someone waiting, or no room for the least request
+    /// beside what's held. Empty, even an oversized request goes in alone.
+    #[test]
+    fn a_gate_is_full_when_the_least_request_would_wait() {
+        let g: &'static Gate = Box::leak(Box::new(Gate::new("t", 2 * FETCH_WEIGHT, 0)));
+        assert!(!g.full());
+        let a = g.admit(FETCH_WEIGHT, Duration::ZERO).expect("a");
+        assert!(!g.full(), "room for one more");
+        let b = g.admit(FETCH_WEIGHT / 2, Duration::ZERO).expect("b");
+        assert!(g.full(), "half a fetch's room left");
+        drop(b);
+        let big = std::thread::spawn(move || g.admit(2 * FETCH_WEIGHT, Duration::from_secs(5)).map(|p| p.waited));
+        while g.status().queued == 0 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(g.full(), "someone waits: the next would wait behind it");
+        drop(a);
+        big.join().expect("join").expect("admitted once a went");
+    }
+
     fn r2_plan(repo: &str, key: Option<String>, bytes: u64) -> Plan {
-        Plan { repo: repo.into(), r2: true, key, weight: 1, bytes }
+        Plan { repo: repo.into(), r2: true, key, weight: 1, bytes, cap: WAIT_CAP }
     }
 
     #[test]
