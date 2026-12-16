@@ -389,6 +389,7 @@ function fakeEngine(
     calls,
     engine: {
       domain: {
+        follow: async () => "unknown" as const,
         uploadPack: unused,
         code: unused,
         importPack: unused,
@@ -402,6 +403,7 @@ function fakeEngine(
       },
       service: { concat: unused },
       reader: {
+        follow: async () => "unknown" as const,
         uploadPack: () => Promise.reject(new Error("not a reader call")),
       },
     },
@@ -4125,6 +4127,7 @@ function importEngine(answer: (req: ImportRequest) => ImportResult): {
     calls,
     engine: {
       domain: {
+        follow: async () => "unknown" as const,
         uploadPack: unused,
         code: unused,
         receivePack: unused,
@@ -4135,6 +4138,7 @@ function importEngine(answer: (req: ImportRequest) => ImportResult): {
       },
       service: { concat: unused },
       reader: {
+        follow: async () => "unknown" as const,
         uploadPack: () => Promise.reject(new Error("not a reader call")),
       },
     },

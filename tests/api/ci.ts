@@ -1820,8 +1820,16 @@ export async function ciChecks(t: Helpers) {
       2,
       "a suite for the agent",
     );
-    // Last, so what's above is checked whatever these answer: ours, sort=state, and GitHub's
-    // ?check_name= filter.
+    // check_name isn't kept yet and says so: 422 (docs/api/ci.md:76).
+    await api(
+      "GET",
+      `/commits/${c1}/check-runs?check_name=review-bot`,
+      rita,
+      undefined,
+      422,
+    );
+    // Last, so what's above is checked whatever it answers: ours, sort=state (docs/contributing/ui.md:799;
+    // gap #10).
     eq(
       byState.map(rank),
       byState.map(rank).toSorted((a, b) => a - b),
@@ -1834,27 +1842,13 @@ export async function ciChecks(t: Helpers) {
       true,
       "the newest success after an older failure",
     );
+    // An unknown sort is refused, which the system answers only once it keeps sort at all (#10).
     await api(
       "GET",
       `/commits/${c1}/check-runs?sort=newest`,
       rita,
       undefined,
       422,
-    );
-
-    const all = (
-      await api<CheckRuns>(
-        "GET",
-        `/commits/${c1}/check-runs?check_name=review-bot`,
-        rita,
-        undefined,
-        200,
-      )
-    ).json;
-    eq(
-      all.check_runs.map((x) => x.id),
-      [c.id],
-      "by name",
     );
   });
 
@@ -3880,12 +3874,17 @@ export async function ciChecks(t: Helpers) {
       await git(cw, "push", "-q", remote(C, alice), "main");
       const get = async <T>(p: string) =>
         (await call<T>("GET", VC + p, { auth: bearer(rita) })).json;
-      const runsOf = async (file: string) =>
-        (
-          await call<Runs>("GET", `${VC}/actions/workflows/${file}/runs`, {
-            auth: bearer(rita),
-          })
-        ).json.workflow_runs;
+      const runsOf = async (file: string) => {
+        const r = await call<Runs>(
+          "GET",
+          `${VC}/actions/workflows/${file}/runs`,
+          { auth: bearer(rita) },
+        );
+        // A workflow file that has never run isn't a workflow yet: 404 until its first dispatch.
+        if (r.status === 404) return [];
+        eq(r.status, 200, `${file}'s runs: ${JSON.stringify(r.json)}`);
+        return r.json.workflow_runs;
+      };
       /** Dispatch `file` with `inputs`: its run, once listed. */
       const dispatch = async (
         file: string,
@@ -4135,12 +4134,16 @@ export async function ciChecks(t: Helpers) {
       await git(tw, "commit", "-qm", "t");
       await git(tw, "push", "-q", remote(T, alice), "main");
       const VT = `/api/v3/repos/acceptance/${T}`;
-      const runsOf = async (file: string) =>
-        (
-          await call<Runs>("GET", `${VT}/actions/workflows/${file}/runs`, {
-            auth: bearer(rita),
-          })
-        ).json.workflow_runs;
+      const runsOf = async (file: string) => {
+        const r = await call<Runs>(
+          "GET",
+          `${VT}/actions/workflows/${file}/runs`,
+          { auth: bearer(rita) },
+        );
+        if (r.status === 404) return [];
+        eq(r.status, 200, `${file}'s runs: ${JSON.stringify(r.json)}`);
+        return r.json.workflow_runs;
+      };
       for (const file of ["bad1.yml", "bad2.yml"]) {
         eq(
           (
