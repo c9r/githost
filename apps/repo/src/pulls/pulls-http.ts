@@ -15,6 +15,7 @@ import {
   openedOf,
   readBody,
   writer,
+  writerOrJob,
 } from "../issues/issues-http.ts";
 import * as Parse from "../issues/issues-parse.ts";
 import * as IssuesOps from "../issues/issues-ops.ts";
@@ -94,6 +95,8 @@ async function reviewer(
   number: number,
   event: Pulls.ReviewVerdict | undefined,
 ): Promise<Issues.Acting> {
+  // A CI job comments, and never approves or asks for changes: its own change would pass its own gate.
+  if (event === "COMMENT") return writerOrJob(access, "pulls:review");
   if (event !== "APPROVE" && event !== "REQUEST_CHANGES")
     return writer(access, "pulls:review");
   const ref = "refs/heads/" + PullsOps.mustPull(access, number).base.ref;
@@ -248,7 +251,7 @@ async function routePulls(
     }
     case "POST /pulls": {
       const parsed = PullsParse.parsePullOpen(await readBody(request));
-      const acting = await writer(access, "pulls:write");
+      const acting = await writerOrJob(access, "pulls:write");
       // A head in another repository must be in this one's fork network, readable by the author,
       // and its branch there must exist at the oid given (main's check): the head says so (1).
       const asked = parsed.create.head;
@@ -338,7 +341,7 @@ async function routePulls(
       const { patch, mentions } = PullsParse.parsePullPatch(
         await readBody(request),
       );
-      const acting = await writer(access, "pulls:write");
+      const acting = await writerOrJob(access, "pulls:write");
       const edited = tx(() => {
         const before = PullsSql.selectRow(sql, number())?.baseRef;
         const e = PullsOps.editPull(
@@ -348,6 +351,10 @@ async function routePulls(
             number: number(),
             patch,
             mentions,
+            keepApprovals:
+              patch.base !== undefined &&
+              MergeOps.ruleFor(sql, patch.base.ref)?.rule.reviews
+                ?.dismissStale !== true,
           },
           now,
         );
@@ -376,7 +383,7 @@ async function routePulls(
       const { accounts, teams } = PullsParse.parseReviewers(
         await readBody(request),
       );
-      const acting = await writer(access, "pulls:write");
+      const acting = await writerOrJob(access, "pulls:write");
       const mode = route.method === "POST" ? "add" : "remove";
       if (mode === "add") await mustAssign(access, "reviewers", accounts);
       return json(
@@ -554,8 +561,16 @@ async function routePulls(
       );
     }
     case "GET /pulls/:number(\\d+)/reviews/:reviewId(\\d+)/comments": {
-      await allows(access, "pulls:read");
+      const answer = await can(access, "pulls:read");
       PullsOps.mustPull(access, number());
+      // The caller's own pending review: its drafts, at most MAX_REVIEW_COMMENTS, in one page.
+      const drafts = PullsOps.draftsOf(
+        access,
+        readerOf(access, answer),
+        number(),
+        reviewId(),
+      );
+      if (drafts !== undefined) return json({ items: drafts, next: null });
       return json(
         PullsSql.selectReviewCommentsOf(
           sql,
@@ -613,7 +628,7 @@ async function routePulls(
     }
     case "POST /pulls/:number(\\d+)/comments": {
       const asked = PullsParse.parseLineComment(await readBody(request));
-      const acting = await writer(access, "pulls:write");
+      const acting = await writerOrJob(access, "pulls:write");
       const [comment = asked] = await withHunks(
         access,
         number(),
@@ -656,21 +671,22 @@ async function routePulls(
       );
     }
     case "GET /pulls/comments/:commentId(\\d+)": {
-      await allows(access, "pulls:read");
+      const answer = await can(access, "pulls:read");
       return json(
         PullsSql.selectReviewComment(sql, repoId, commentId()) ??
+          PullsOps.draft(access, readerOf(access, answer), commentId()) ??
           notFound("comment not found"),
       );
     }
     case "PATCH /pulls/comments/:commentId(\\d+)": {
       const { body } = Parse.parseText(await readBody(request));
-      const acting = await writer(access, "pulls:write");
+      const acting = await writerOrJob(access, "pulls:write");
       return json(
         PullsOps.editLineComment(access, acting, commentId(), body, now),
       );
     }
     case "DELETE /pulls/comments/:commentId(\\d+)": {
-      const acting = await writer(access, "pulls:write");
+      const acting = await writerOrJob(access, "pulls:write");
       PullsOps.deleteLineComment(access, acting, commentId(), now);
       return noContent();
     }

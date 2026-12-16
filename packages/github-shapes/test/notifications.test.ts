@@ -228,6 +228,39 @@ void describe("the summary", () => {
       s("comment", [{ kind: "comments", count: 1 }], ["ana"], "ana"),
       "You commented · 1 new comment",
     );
+    // A decision a connected app answered: to the person it answered as, then to whoever asked,
+    // who hears the same way when it's taken back.
+    assert.equal(
+      s("decision", [
+        { kind: "answered", to: "hold" },
+        { kind: "state", to: "decided" },
+        { kind: "through", app: "Claude (claude.ai)" },
+      ]),
+      "Recorded as your answer: hold · through Claude (claude.ai)",
+    );
+    assert.equal(
+      s("state_change", [
+        { kind: "state", to: "decided" },
+        { kind: "through", app: "Claude (claude.ai)" },
+      ]),
+      "You asked · decided, through Claude (claude.ai)",
+    );
+    assert.equal(
+      s("state_change", [{ kind: "state", to: "open" }, { kind: "feedback" }]),
+      "You asked · reopened, new feedback",
+    );
+    assert.equal(
+      s("comment", [{ kind: "feedback" }]),
+      "You asked · new feedback",
+    );
+    assert.equal(
+      s("comment", [{ kind: "feedback" }]),
+      "You asked · new feedback",
+    );
+    assert.equal(
+      s("state_change", [{ kind: "state", to: "closed" }]),
+      "You closed or reopened it · closed",
+    );
     assert.equal(
       s("watch", [
         {

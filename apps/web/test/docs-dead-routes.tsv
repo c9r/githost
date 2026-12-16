@@ -1,7 +1,0 @@
-docs/api/pulls.md	DELETE /api/v3/repos/:owner/:repo/pulls/:number/auto-merge
-docs/api/pulls.md	DELETE /api/v3/repos/:owner/:repo/pulls/comments/:id
-docs/api/pulls.md	GET /api/v3/repos/:owner/:repo/pulls/:number/threads
-docs/api/pulls.md	PATCH /api/v3/repos/:owner/:repo/pulls/comments/:id
-docs/api/pulls.md	POST /api/v3/repos/:owner/:repo/pulls/:number/suggestions
-docs/api/pulls.md	PUT /api/v3/repos/:owner/:repo/pulls/:number/auto-merge
-docs/api/pulls.md	PUT /api/v3/repos/:owner/:repo/pulls/:number/reviews/:id/dismissals

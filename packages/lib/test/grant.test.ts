@@ -67,7 +67,7 @@ void describe("what a grant allows beyond another", () => {
   });
 
   void it("holds a grant to a token whenever either ends, and to everything else it lists", () => {
-    const token = { ...held, expiresAt: 1 };
+    const token = { ...held, agentsOrg: null, expiresAt: 1 };
     assert.deepEqual(excessOfToken(token, held), []);
     assert.deepEqual(excessOfToken(token, { ...held, expiresAt: null }), []);
     assert.deepEqual(
@@ -85,5 +85,15 @@ void describe("what a grant allows beyond another", () => {
       expiresAt: null,
     };
     assert.deepEqual(excessOf(open, held), ["contents: write", "issues: read"]);
+  });
+});
+
+void describe("what a person's token may give", () => {
+  const leads = { ...held, scopes: { agents: "write" } } as const;
+  void it("includes agents: write only when it manages an organization's agents", () => {
+    assert.deepEqual(excessOfToken({ ...held, agentsOrg: null }, leads), [
+      "agents: write",
+    ]);
+    assert.deepEqual(excessOfToken({ ...held, agentsOrg: 5 }, leads), []);
   });
 });

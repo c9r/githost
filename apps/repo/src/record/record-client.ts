@@ -32,6 +32,17 @@ async function readTranscripts(
   ).json<Record_.Transcripts>();
 }
 
+/** `GET /record/guide`: a role's guide (auth's, on the starter's seal). */
+async function readGuide(
+  access: CollabAccess,
+  repoId: number,
+  role: string,
+): Promise<Record_.Guide> {
+  return (
+    await callRepo(access, repoId, "GET", "/record/guide" + query({ role }))
+  ).json<Record_.Guide>();
+}
+
 /** `GET /record/projects`: the projects at and below `under`, a page after `after`. */
 async function listProjects(
   access: CollabAccess,
@@ -397,10 +408,10 @@ async function moveCards(
   access: CollabAccess,
   repoId: number,
   input: Record_.CardMoves,
-): Promise<Record_.Written> {
+): Promise<Record_.Moved> {
   return (
     await callRepo(access, repoId, "PATCH", "/record/cards", input)
-  ).json<Record_.Written>();
+  ).json<Record_.Moved>();
 }
 
 /** `DELETE /record/file`: a comment file, `base` the blob read. */
@@ -424,6 +435,7 @@ export type { WireReach };
 export {
   readRecord,
   readTranscripts,
+  readGuide,
   listProjects,
   createProject,
   listRecordFiles,
