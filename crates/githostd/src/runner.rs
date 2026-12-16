@@ -164,6 +164,34 @@ fn at_capacity(capacity: usize) -> String {
 
 /// The longest a repository's clone may take before the start fails.
 const CLONE_TIMEOUT: Duration = Duration::from_secs(900);
+/// How many times a start tries a clone that failed in a way that may pass, and how long it waits
+/// before each try again (that times the try).
+const CLONE_TRIES: u32 = 3;
+const CLONE_BACKOFF: Duration = Duration::from_secs(10);
+
+/// Whether a failed clone may go through if tried again: githost said so, or the connection broke
+/// or timed out on the way. Refusals (not found, no access) won't.
+fn clone_may_pass(err: &str) -> bool {
+    let e = err.to_ascii_lowercase();
+    !(e.contains("not found")
+        || e.contains(" 403")
+        || e.contains(" 401")
+        || e.contains("authentication"))
+        && [
+            "try again",
+            "early eof",
+            "index-pack",
+            "rpc failed",
+            "timed out",
+            "connection",
+            " 500",
+            " 502",
+            " 503",
+            " 504",
+        ]
+        .iter()
+        .any(|w| e.contains(w))
+}
 
 /// How long a session may take to begin on what it was launched with before it's put to sleep.
 const BEGIN_SECS: i64 = 600;
@@ -1464,10 +1492,26 @@ impl Runner {
                 json!({ "session": s.session, "cloning": r.url }),
             );
             let began = Instant::now();
-            let (code, _, err) = crate::harness::run("git", &args, None, &env, CLONE_TIMEOUT)
-                .map_err(|e| format!("cloning {}: {e}", r.url))?;
-            if code != 0 {
-                return Err(format!("cloning {}: {}", r.url, err.trim()));
+            // A clone githost refused for now ("try again": a busy repository's pack not ready;
+            // githost.ai, 2026-12-16) is tried again, a few times, before the start fails.
+            let mut tried = 0;
+            loop {
+                tried += 1;
+                let (code, _, err) = crate::harness::run("git", &args, None, &env, CLONE_TIMEOUT)
+                    .map_err(|e| format!("cloning {}: {e}", r.url))?;
+                if code == 0 {
+                    break;
+                }
+                let err = err.trim().to_string();
+                if tried >= CLONE_TRIES || !clone_may_pass(&err) {
+                    return Err(format!("cloning {}: {err}", r.url));
+                }
+                record(
+                    &self.home,
+                    json!({ "session": s.session, "clone_failed": r.url, "try": tried, "why": err }),
+                );
+                let _ = std::fs::remove_dir_all(&dest);
+                std::thread::sleep(CLONE_BACKOFF * tried);
             }
             record(
                 &self.home,
@@ -2703,6 +2747,21 @@ mod tests {
         let memory = Memory::new(&root, vec![], Box::new(store));
         let r = Runner::new(root.join("home"), Config::default(), "t", Some(memory));
         (r, manifests)
+    }
+
+    #[test]
+    fn a_clone_githost_refused_for_now_is_tried_again_and_a_refusal_isnt() {
+        let busy = "remote: githost: this repository changed faster than a pack for its clones was built; try again\n\nfatal: early EOF\nfatal: fetch-pack: invalid index-pack output";
+        assert!(clone_may_pass(busy));
+        assert!(clone_may_pass(
+            "error: RPC failed; HTTP 502 curl 22 The requested URL returned error: 502"
+        ));
+        assert!(!clone_may_pass(
+            "remote: Repository not found.\nfatal: repository 'https://githost.ai/x/y.git/' not found"
+        ));
+        assert!(!clone_may_pass(
+            "fatal: unable to access 'https://githost.ai/x/y.git/': The requested URL returned error: 403"
+        ));
     }
 
     #[test]
