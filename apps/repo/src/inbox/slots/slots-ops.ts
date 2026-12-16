@@ -104,9 +104,11 @@ const ASK_CEILING_MS = 10_000;
 const SETTLE_TURN = 50;
 /** A failed readability check waits this long, doubling per attempt, up to the ceiling. */
 const RETRY_MS = 30_000;
-/** How long a line addressed to someone who can't read it yet is kept for them, and how many are. */
+/** How long a line addressed to someone who can't read it yet is kept for them, and how many are: in all,
+ * and from one repository, so a stranger's own can't take the places of the rest. */
 const HOLD_MS = 7 * 86_400_000;
 const MAX_HELD = 200;
+const MAX_HELD_REPO = 20;
 
 function kindOf(reason: string): SettleKind {
   if (
@@ -782,6 +784,12 @@ function heldUntil(r: SlotsSql.DueRow, t: number): number | null {
     : null;
 }
 
+/** Whether one more line may be held. */
+function hasRoom(sql: Ctx.Context["sql"], key: string): boolean {
+  const held = SlotsSql.countHeld(sql, key);
+  return held.all < MAX_HELD && held.here < MAX_HELD_REPO;
+}
+
 const pairKey = (repoId: number, accountId: number): string =>
   String(repoId) + ":" + String(accountId);
 
@@ -924,8 +932,7 @@ async function settle(
           !roles.has(pairKey(repo.repoId, self))
         ) {
           const again = heldUntil(r, t);
-          if (again === null || SlotsSql.countDue(sql, MAX_HELD) >= MAX_HELD)
-            SlotsSql.drop(sql, r.key);
+          if (again === null || !hasRoom(sql, r.key)) SlotsSql.drop(sql, r.key);
           else SlotsSql.hold(sql, r.key, again);
           continue;
         }

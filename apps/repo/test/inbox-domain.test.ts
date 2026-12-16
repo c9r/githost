@@ -1558,7 +1558,7 @@ describe("threads: settling, counts and reads", () => {
     ]);
   });
 
-  it("gives up after a week on what someone never comes to read, and keeps no more than its bound", async () => {
+  it("gives up after a week on what someone never comes to read, and keeps only so many from one repository", async () => {
     const name = await fresh("agent");
     const secret: Inbox.RepoRef = {
       ...personRepo,
@@ -1586,18 +1586,31 @@ describe("threads: settling, counts and reads", () => {
     }
     expect(await count()).toBe(0);
     expect(asked).toBeLessThan(10);
-    for (let n = 0; n < 230; n++)
+    // A stranger's own repository fills its places and no one else's.
+    const other: Inbox.RepoRef = { ...secret, repoId: 779 };
+    fake.readable.set(779, false);
+    for (let n = 0; n < 30; n++)
       await deliver(
         name,
         delivery(100 + n, {
           event: "m" + String(n),
-          repo: secret,
+          repo: other,
           reason: "mention",
         }),
       );
     await settle(name);
-    await settle(name, 60_000);
-    expect(await count()).toBeLessThan(201);
+    expect(await count()).toBe(20);
+    await deliver(
+      name,
+      delivery(1, { event: "w2", repo: secret, reason: "assign" }),
+    );
+    await settle(name);
+    expect(await count()).toBe(21);
+    fake.readable.set(778, true);
+    await settle(name);
+    expect((await threadsOf(name, "agent")).threads).toMatchObject([
+      { reason: "assign" },
+    ]);
   });
 
   it("delivers an account notice at once, as its own thread", async () => {
