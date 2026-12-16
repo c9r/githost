@@ -852,6 +852,8 @@ describe("RepoService /code", () => {
           kind: "tree",
           recursive: true,
           api: "https://h/api",
+          // A tree by its id: checked. A ref's commit isn't.
+          readable: { reach: null, fresh: expect.any(Array), ids: ["d".repeat(40)] },
         },
       ],
       [
@@ -1037,8 +1039,17 @@ describe("RepoService /code", () => {
       params: { oid: "7".repeat(40), encoding: "base64" },
     });
     expect(out).toMatchObject({ ok: true, oid: "7".repeat(40), ref: null });
+    // Named by its id, so checked: no scan yet, so every listed pack is what it's checked against.
     expect(streamed.map((c) => [c.action, c.params])).toEqual([
-      ["object", { oid: "7".repeat(40), kind: "blob", encoding: "base64" }],
+      [
+        "object",
+        {
+          oid: "7".repeat(40),
+          kind: "blob",
+          encoding: "base64",
+          readable: { reach: null, fresh: expect.any(Array), ids: ["7".repeat(40)] },
+        },
+      ],
     ]);
     expect(
       await codeClient.stream(a, {

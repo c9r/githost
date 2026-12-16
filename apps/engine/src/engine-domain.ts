@@ -74,6 +74,7 @@ import {
   readWhole,
   sliced,
   validPackKey,
+  validReachKey,
   validRootsKey,
 } from "./packstore.ts";
 import { type Verified, verifyGranted } from "./grants.ts";
@@ -279,8 +280,22 @@ function jobOf(raw: unknown, v: Verified): Job {
         return bad("A repack merges live packs");
       return { kind, merge, key: newKey() };
     }
-    case "scan":
-      return { kind, rootsKey: rootsKey(), ...split() };
+    case "scan": {
+      const reach = get("reach");
+      if (
+        reach !== undefined &&
+        (typeof reach !== "string" ||
+          !validReachKey(reach) ||
+          !reach.startsWith(`${v.claim.repo}/`))
+      )
+        return bad("A scan's reach is a set of this repository");
+      return {
+        kind,
+        rootsKey: rootsKey(),
+        ...split(),
+        ...(reach === undefined ? {} : { reach }),
+      };
+    }
     case "check":
       return { kind, rootsKey: rootsKey() };
     case "reaches": {
@@ -911,6 +926,9 @@ export class EngineDomain extends DurableObject<EngineEnv> {
                 body: {
                   packs: v.scope.keys,
                   ...(job.kind === "scan" ? splitBody(job) : {}),
+                  ...(job.kind === "scan" && job.reach !== undefined
+                    ? { reach: job.reach }
+                    : {}),
                 },
                 rootsKey: job.rootsKey,
               }
@@ -1399,7 +1417,10 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     });
     if (h.deepenNot.length > 0)
       headers.set("x-githost-deepen-not", h.deepenNot.join(","));
-    const body = joined([nativeHead(v.scope.keys, egress.grants)], rest);
+    const body = joined(
+      [nativeHead(v.scope.keys, egress.grants, h.readable)],
+      rest,
+    );
     return this.forward(v, "/upload-pack", headers, body);
   }
 

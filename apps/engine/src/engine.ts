@@ -263,12 +263,26 @@ export interface PathsOutside {
 }
 
 /** POST /upload-pack: framed; the head is this, the body the client's upload-pack request. */
+/**
+ * What a read by id is checked against (crates/engine/src/readable.rs): the ids a caller named that
+ * repo couldn't vouch for itself, which the engine answers as never pushed unless the last scan's
+ * reachable set (`reach`) or a pack listed since it (`fresh`) holds them. In a code call's params, and
+ * a fetch's head.
+ */
+export interface Readable {
+  reach: string | null;
+  fresh: string[];
+  ids: string[];
+}
+
 export interface UploadPackHead extends Granted {
   /** `<tag oid>:<peeled oid>` for include-tag. */
   tags: string[];
   /** deepen-not's resolved commits. */
   deepenNot: string[];
   protocol: 0 | 2;
+  /** The wants repo couldn't vouch for, checked before any is served (main.rs upload_pack). */
+  readable?: Readable;
 }
 
 /**
@@ -1428,7 +1442,15 @@ export type Job =
    * roots). EngineDomain streams it into the engine's body, so no Worker or Durable Object holds the
    * list, however many roots a repository has.
    */
-  | ({ kind: "scan"; rootsKey: string } & Split)
+  | ({
+      kind: "scan";
+      rootsKey: string;
+      /**
+       * Key for the reachable set the engine stores (`<repo>/<id>.reach`, packstore.ts
+       * validReachKey): what a read by id may be given (readable.rs). Absent: not stored.
+       */
+      reach?: string;
+    } & Split)
   /**
    * Copy `pack`'s live entries into a new pack under `key`; what roots that moved since the
    * engine's record of this job reach that only `pack` holds goes into a pack under `extra`
@@ -1621,6 +1643,8 @@ export interface ScanResult {
   missing: number;
   /** Whether it was asked for `hidden` (an engine before it never says). */
   split?: boolean;
+  /** The key its reachable set was stored under: the job's `reach`; absent from an engine before it. */
+  reach?: string;
 }
 /** `objects: 0`: nothing of the pack is live, nothing stored. */
 export interface RewriteResult extends RepackResult {

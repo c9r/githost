@@ -419,6 +419,34 @@ describe("RepoService POST /git/fetch", () => {
     ).toEqual([]);
   });
 
+  it("has the engine check a want no ref, kept tip or pull request is at, rather than stream packs for it", async () => {
+    const OTHER = "9".repeat(40);
+    for (const haves of [[], [BASE]]) {
+      const { engine, calls } = fakeEngine();
+      await postFetch(
+        await gitClaim(true),
+        fetchHead("widgets", { wants: [MAIN, OTHER], haves }),
+        engine,
+      );
+      expect(calls.concat, "no stored pack streams for it").toEqual([]);
+      const [call] = calls.uploadPack;
+      // Only the id nothing here is at goes to the engine's check: MAIN is a branch's.
+      expect(call?.head.readable).toEqual({
+        reach: null,
+        fresh: expect.any(Array),
+        ids: [OTHER],
+      });
+    }
+    // A want that is: nothing to check, and streamed as before.
+    const { engine, calls } = fakeEngine();
+    await postFetch(
+      await gitClaim(true),
+      fetchHead("widgets", { wants: [MAIN] }),
+      engine,
+    );
+    expect(calls.uploadPack).toEqual([]);
+  });
+
   it("passes the engine's whole answer through, bytes unframed", async () => {
     const { engine, calls } = fakeEngine("whole");
     const got = await postFetch(
