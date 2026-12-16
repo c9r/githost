@@ -71,7 +71,7 @@ export function recentPushes(
     const forViewer = !mine && l.on_behalf_of?.login === viewer;
     if (!mine && !forViewer) continue;
     const branch = refName(l.ref);
-    if (l.new === null || isZero(l.new) || tips.get(l.ref) !== l.new) continue;
+    if (isZero(l.new) || tips.get(l.ref) !== l.new) continue;
     if (
       defaultBranch !== null &&
       defaultBranch !== undefined &&
