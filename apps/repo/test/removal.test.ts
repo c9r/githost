@@ -218,6 +218,8 @@ describe("removing a commit for good: the look", () => {
         state: "shown",
         commit,
         look: look1,
+        // Named, so a person knows what to clear.
+        inTheWay: [{ kind: "ref", ref: "refs/heads/main", oid: oid(1) }],
       });
       // Shown, so another can be asked.
       expect(RemovalOps.ask(c, oid(8), ADMIN, Date.now()).state).toBe(
@@ -397,6 +399,7 @@ describe("removing a commit for good: the count", () => {
         state: "shown",
         commit: oid(9),
         look: unsure,
+        inTheWay: [],
       });
       expect(RemovalOps.state(c.sql, gone)).toEqual({
         id: gone,
@@ -573,8 +576,9 @@ describe("removing a commit for good: confirming", () => {
       const now = RemovalOps.state(c.sql, id);
       expect(now).toMatchObject({ state: "stopped", letGo: 0 });
       if (now?.state !== "stopped") throw new Error("not stopped");
-      expect(now.reason).toContain(oid(1));
-      expect(now.reason).not.toContain(oid(2));
+      expect(now.reason).toBe(
+        "In the way since the look: refs/heads/main. Clear it and ask again.",
+      );
       expect(
         c.sql.exec("SELECT seq FROM kept_tips").toArray(),
         "nothing is let go of in a round that stops",
@@ -584,5 +588,97 @@ describe("removing a commit for good: confirming", () => {
         "looking",
       );
     });
+  });
+});
+
+describe("removing a commit for good: the Repo's routes", () => {
+  /** Account `id` signed in; 11 owns every repository `repository` makes. */
+  async function signedIn(id: number): Promise<Record<string, string>> {
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: {
+        kind: "user",
+        id,
+        login: "u" + String(id),
+        owner: null,
+        chain: [],
+        token: null,
+        grantVersion: null,
+        credential: { kind: "signed-in" },
+        session: null,
+      },
+    });
+    return {
+      authorization: "Bearer " + seal,
+      "content-type": "application/json",
+    };
+  }
+
+  it("asks, reads and confirms for the repository's administrator only", async () => {
+    const started: JobRequest[] = [];
+    await repository(9408, started);
+    const admin = await signedIn(11);
+    const other = await signedIn(12);
+    const at = (path: string, init: RequestInit = {}): Promise<Response> =>
+      stub(9408).fetch("https://repo/refs/kept/removals" + path, init);
+    const post = (
+      path: string,
+      headers: Record<string, string>,
+      body?: unknown,
+    ): Promise<Response> =>
+      at(path, {
+        method: "POST",
+        headers,
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    const commit = oid(9);
+
+    expect((await post("", {}, { commit })).status).toBe(401);
+    expect((await post("", other, { commit })).status).toBe(404);
+    expect((await post("", admin, { commit: "main" })).status).toBe(400);
+    expect((await post("", admin, {})).status).toBe(400);
+    const asked = await post("", admin, { commit });
+    const { id } = (await asked.json()) as { id: number };
+    expect(asked.status).toBe(202);
+    await inRepo(9408, (c) => unqueue(c));
+    expect(
+      await (await at("/" + String(id), { headers: admin })).json(),
+    ).toEqual({ id, state: "looking" });
+    expect((await at("/" + String(id), { headers: other })).status).toBe(404);
+    expect((await at("/999", { headers: admin })).status).toBe(404);
+    expect((await at("/x1", { headers: admin })).status).toBe(404);
+    const early = await post(`/${String(id)}/confirm`, admin);
+    expect([early.status, await early.text()]).toEqual([
+      409,
+      expect.stringContaining("looking, not ready"),
+    ]);
+
+    await look(9408, id);
+    await answer(9408, started.at(-1), {
+      ok: true,
+      kind: "reaches",
+      value: holds(commit, []),
+    });
+    await look(9408, id);
+    await answer(9408, started.at(-1), {
+      ok: true,
+      kind: "reaches",
+      value: holds(commit, [oid(2)]),
+    });
+    expect((await post(`/${String(id)}/confirm`, other)).status).toBe(404);
+    const confirmed = await post(`/${String(id)}/confirm`, admin);
+    expect([confirmed.status, await confirmed.json()]).toEqual([
+      202,
+      {
+        id,
+        state: "confirmed",
+        commit,
+        confirmedBy: { accountId: 11, ownerId: null },
+        rounds: 0,
+        letGo: 0,
+      },
+    ]);
+    expect((await at("", { headers: admin })).status, "no list").toBe(405);
   });
 });

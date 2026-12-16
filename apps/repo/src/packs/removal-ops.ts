@@ -26,12 +26,15 @@ import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { grantFor, storageKey } from "../git/git-fetch.ts";
+import { can } from "../repo/can.ts";
+import type { Answer as CanAnswer } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as ObjectsSql from "../objects/objects-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import * as StoredSql from "../stored/stored-sql.ts";
 import * as Holders from "./holders.ts";
+import type * as Removal from "./removal.ts";
 import { JOB_DEADLINE_MS, type SwapMessage } from "./jobs.ts";
 import * as JobsOps from "./jobs-ops.ts";
 import * as PacksSql from "./packs-sql.ts";
@@ -54,62 +57,6 @@ const MAX_ROUNDS = 20;
 /** A commit's id as a removal takes it: 40 lowercase hex digits, as git names it. */
 const COMMIT = /^[0-9a-f]{40}$/;
 
-/** What a removal answers while it's looked into, and once it has been. */
-type RemovalState =
-  | { readonly id: number; readonly state: "looking" }
-  | { readonly id: number; readonly state: "failed"; readonly error: string }
-  /** The id isn't a commit stored in this repository: a tag, a tree, a file, or nothing. */
-  | { readonly id: number; readonly state: "refused"; readonly reason: string }
-  /** Something is in the way, or a root the look couldn't tell about. Nothing has changed. */
-  | {
-      readonly id: number;
-      readonly state: "shown";
-      readonly commit: string;
-      readonly look: HoldsResult;
-    }
-  /** Nothing is in the way; what confirming lets go of is being counted. */
-  | {
-      readonly id: number;
-      readonly state: "counting";
-      readonly commit: string;
-      readonly look: HoldsResult;
-    }
-  /**
-   * Counted: `count.holding_total` kept tips, done pulls and made objects reach it, those named in
-   * `count.holding` as `letsGo`. Waiting for an administrator to confirm.
-   */
-  | {
-      readonly id: number;
-      readonly state: "ready";
-      readonly commit: string;
-      readonly look: HoldsResult;
-      readonly count: HoldsResult;
-      readonly letsGo: readonly Holders.Holder[];
-    }
-  /** Confirmed: rounds are letting go of what holds it. */
-  | {
-      readonly id: number;
-      readonly state: "confirmed";
-      readonly commit: string;
-      readonly confirmedBy: Repo.Actor | null;
-      readonly rounds: number;
-      readonly letGo: number;
-    }
-  /** A round found something in the way after all; what it let go of before stays let go. */
-  | {
-      readonly id: number;
-      readonly state: "stopped";
-      readonly commit: string;
-      readonly reason: string;
-      readonly letGo: number;
-    }
-  | {
-      readonly id: number;
-      readonly state: "removing";
-      readonly commit: string;
-      readonly letGo: number;
-    };
-
 /**
  * A removal of `commit`, asked by `by`: recorded looking, and its look sent ahead of background
  * work. 400 for an id that isn't one; 409 while another removal is under way, or the repository is
@@ -118,7 +65,7 @@ type RemovalState =
 function ask(
   context: Repo.Context,
   commit: string,
-  by: Repo.Actor,
+  by: Repo.Actor | null,
   now: number,
 ): { readonly id: number; readonly state: "looking" } {
   if (!COMMIT.test(commit))
@@ -196,9 +143,9 @@ function stepOf(state: "looking" | "counting" | "confirmed"): {
 function confirm(
   context: Repo.Context,
   id: number,
-  by: Repo.Actor,
+  by: Repo.Actor | null,
   now: number,
-): RemovalState {
+): Removal.State {
   const { sql } = context;
   return context.storage.transactionSync(() => {
     const removal = PacksSql.selectRemoval(sql, id);
@@ -411,10 +358,10 @@ const clear = (look: HoldsResult): boolean =>
   look.holding_total === 0 && look.broken_total === 0;
 
 /** A removal's state, or undefined for an id that isn't one. Reads, no call. */
-function state(sql: SqlStorage, id: number): RemovalState | undefined {
+function state(sql: SqlStorage, id: number): Removal.State | undefined {
   const removal = PacksSql.selectRemoval(sql, id);
   if (removal === undefined) return undefined;
-  const failed = (error: string): RemovalState => ({ id, state: "failed", error });
+  const failed = (error: string): Removal.State => ({ id, state: "failed", error });
   switch (removal.state) {
     case "looking":
       return { id, state: "looking" };
@@ -429,8 +376,16 @@ function state(sql: SqlStorage, id: number): RemovalState | undefined {
       if (look?.ok !== true || removal.commit === null)
         return failed("the look's answer is gone");
       const { commit } = removal;
-      if (removal.state !== "ready")
-        return { id, state: removal.state, commit, look: look.value };
+      if (removal.state === "shown")
+        return {
+          id,
+          state: "shown",
+          commit,
+          look: look.value,
+          inTheWay: Holders.inTheWay(sql, look.value.holding),
+        };
+      if (removal.state === "counting")
+        return { id, state: "counting", commit, look: look.value };
       const count = answerOf(sql, removal.countJobId);
       if (count?.ok !== true) return failed("the count's answer is gone");
       return {
@@ -546,7 +501,7 @@ function round(
   const blocking = Holders.inTheWay(sql, answer.holding);
   if (blocking.length > 0)
     return stop(
-      `In the way since the look, at ${someOf(blocking, blocking.length)}: a branch or tag pushed, a pull reopened, or a decision, draft release or merge queue entry. Clear it and ask again.`,
+      `In the way since the look: ${someOf(blocking.map(Holders.nameOf), blocking.length)}. Clear it and ask again.`,
     );
   if (removal.rounds >= MAX_ROUNDS)
     return stop(
@@ -566,7 +521,7 @@ function round(
 function letGoOf(
   sql: SqlStorage,
   by: Repo.Actor | null,
-  holders: readonly Holders.Holder[],
+  holders: readonly Removal.Holder[],
   now: number,
 ): number {
   let n = 0;
@@ -604,5 +559,82 @@ function letGoOf(
   return n;
 }
 
-export type { PacksRemovalMessage as RemovalMessage, RemovalState };
-export { afterJob, ask, confirm, look, state, swapped };
+/** Who the answer says is acting; null for a site administrator, who has no account here. */
+function actorOf(answer: CanAnswer): Repo.Actor | null {
+  const { accountId, ownerId } = answer.subject;
+  return accountId === null ? null : { accountId, ownerId };
+}
+
+/** An id in a path, as a removal's: a positive whole number, or 404. */
+function idOf(text: string): number {
+  const id = Number(text);
+  if (!/^[1-9][0-9]{0,15}$/.test(text) || !Number.isSafeInteger(id))
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "No such removal",
+    });
+  return id;
+}
+
+/**
+ * POST /refs/kept/removals, by an administrator of the repository (members:admin): a removal of
+ * `body.commit` asked for, looking (ask). 400 for a body without a full commit id.
+ */
+async function askAt(
+  access: Repo.ContextAccess,
+  body: unknown,
+  now: number,
+): Promise<Removal.State> {
+  const by = actorOf(await can(access, "members:admin"));
+  const commit =
+    typeof body === "object" && body !== null && "commit" in body
+      ? body.commit
+      : undefined;
+  if (typeof commit !== "string")
+    throw new HttpError({
+      status: 400,
+      type: "contract",
+      message: "commit is required: the full id of the commit to remove",
+    });
+  return ask(access.context, commit, by, now);
+}
+
+/** GET /refs/kept/removals/:id, by an administrator: the removal's state, or 404. */
+async function stateAt(
+  access: Repo.ContextAccess,
+  idText: string,
+): Promise<Removal.State> {
+  await can(access, "members:admin");
+  const found = state(access.context.sql, idOf(idText));
+  if (found === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "No such removal",
+    });
+  return found;
+}
+
+/** POST /refs/kept/removals/:id/confirm, by an administrator: confirm, recorded with who. */
+async function confirmAt(
+  access: Repo.ContextAccess,
+  idText: string,
+  now: number,
+): Promise<Removal.State> {
+  const by = actorOf(await can(access, "members:admin"));
+  return confirm(access.context, idOf(idText), by, now);
+}
+
+export type { PacksRemovalMessage as RemovalMessage };
+export {
+  afterJob,
+  ask,
+  askAt,
+  confirm,
+  confirmAt,
+  look,
+  state,
+  stateAt,
+  swapped,
+};

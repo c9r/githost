@@ -1141,14 +1141,15 @@ interface RemovalVal {
   /** Null once the removal has ended. */
   readonly commit: string | null;
   readonly state: RemovalRowState;
-  readonly askedBy: Repo.Actor;
+  /** Null: a site administrator. */
+  readonly askedBy: Repo.Actor | null;
   readonly askedAt: number;
   /** The step's job running now; null between steps. */
   readonly jobId: string | null;
   /** The look's job and the count's, whose answers stay on their rows. */
   readonly lookJobId: string | null;
   readonly countJobId: string | null;
-  /** Who confirmed it and when; null until someone has. */
+  /** Who confirmed it (null: a site administrator) and when; confirmedAt null until confirmed. */
   readonly confirmedBy: Repo.Actor | null;
   readonly confirmedAt: number | null;
   /** The rounds run since confirming, and how many holders they let go of. */
@@ -1161,7 +1162,7 @@ type RemovalRow = {
   readonly id: number;
   readonly commit_oid: string | null;
   readonly state: RemovalRowState;
-  readonly asked_by_id: number;
+  readonly asked_by_id: number | null;
   readonly asked_by_owner_id: number | null;
   readonly asked_at: number;
   readonly job_id: string | null;
@@ -1182,7 +1183,10 @@ const removalOf = (r: RemovalRow): RemovalVal => ({
   id: r.id,
   commit: r.commit_oid,
   state: r.state,
-  askedBy: { accountId: r.asked_by_id, ownerId: r.asked_by_owner_id },
+  askedBy:
+    r.asked_by_id === null
+      ? null
+      : { accountId: r.asked_by_id, ownerId: r.asked_by_owner_id },
   askedAt: r.asked_at,
   jobId: r.job_id,
   lookJobId: r.look_job_id,
@@ -1201,15 +1205,15 @@ const removalOf = (r: RemovalRow): RemovalVal => ({
 function insertRemoval(
   sql: SqlStorage,
   commit: string,
-  by: Repo.Actor,
+  by: Repo.Actor | null,
   at: number,
 ): number {
   const [row] = sql
     .exec<{ id: number }>(
       "INSERT INTO commit_removals (commit_oid, state, asked_by_id, asked_by_owner_id, asked_at) VALUES (?, 'looking', ?, ?, ?) RETURNING id",
       commit,
-      by.accountId,
-      by.ownerId,
+      by?.accountId ?? null,
+      by?.ownerId ?? null,
       at,
     )
     .toArray();
@@ -1264,14 +1268,14 @@ function setRemovalJob(
 function confirmRemoval(
   sql: SqlStorage,
   id: number,
-  by: Repo.Actor,
+  by: Repo.Actor | null,
   at: number,
 ): boolean {
   return (
     sql.exec(
       "UPDATE commit_removals SET state = 'confirmed', confirmed_by_id = ?, confirmed_by_owner_id = ?, confirmed_at = ? WHERE id = ? AND state = 'ready'",
-      by.accountId,
-      by.ownerId,
+      by?.accountId ?? null,
+      by?.ownerId ?? null,
       at,
       id,
     ).rowsWritten > 0

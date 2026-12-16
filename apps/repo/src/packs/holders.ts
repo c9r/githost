@@ -8,6 +8,7 @@ import * as ObjectsSql from "../objects/objects-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import * as ReleasesSql from "../releases/releases-sql.ts";
+import type { Blocker, Holder } from "./removal.ts";
 
 /**
  * What's in the way of a removal, since only a person decides what becomes of it: branches and tags,
@@ -32,19 +33,6 @@ const LETS_GO: readonly string[] = [
   ...ObjectsSql.ROOTS,
 ];
 
-/** One of LETS_GO's holders, as the page names it. */
-type Holder =
-  | {
-      readonly kind: "kept";
-      readonly seq: number;
-      readonly ref: string;
-      readonly oid: string;
-      /** When the ref moved off it. */
-      readonly at: number;
-    }
-  | { readonly kind: "pull"; readonly number: number; readonly oid: string }
-  | { readonly kind: "made"; readonly object: string; readonly oid: string };
-
 /**
  * What the roots `oids` are among LETS_GO (a `reaches` answer's `holding`, at most 500): each kept
  * tip, closed or merged pull and made object at one, by kind. A root that has gone since names
@@ -57,7 +45,7 @@ function named(sql: SqlStorage, oids: readonly string[]): Holder[] {
     ...RefsSql.selectKeptAt(sql, json).map(
       (k): Holder => ({ kind: "kept", ...k }),
     ),
-    ...PullsSql.selectDoneAt(sql, json).map(
+    ...PullsSql.selectPullsAt(sql, json, "done").map(
       (p): Holder => ({ kind: "pull", ...p }),
     ),
     ...ObjectsSql.selectMadeAt(sql, json).map(
@@ -66,24 +54,57 @@ function named(sql: SqlStorage, oids: readonly string[]): Holder[] {
   ];
 }
 
+/** The roots IN_THE_WAY's other aspects keep, by the kind the page names them. */
+const OTHERS: readonly (readonly [
+  "merge-queue" | "decision" | "release",
+  readonly string[],
+])[] = [
+  ["merge-queue", MergeQueueSql.ROOTS],
+  ["decision", DecisionsSql.ROOTS],
+  ["release", ReleasesSql.ROOTS],
+];
+
 /**
- * Which of the roots `oids` (a `reaches` answer's `holding`, at most 500) something in the way is
- * at: a branch pushed since the look, a pull reopened. One scan of each of IN_THE_WAY's tables.
+ * What of IN_THE_WAY is at the roots `oids` (a `reaches` answer's `holding`, at most 500): each
+ * branch and tag by name, each open pull by number, and a merge queue entry's, an open decision's
+ * or a draft release's by kind. One scan of each of IN_THE_WAY's tables.
  */
-function inTheWay(sql: SqlStorage, oids: readonly string[]): string[] {
+function inTheWay(sql: SqlStorage, oids: readonly string[]): Blocker[] {
   if (oids.length === 0) return [];
   const json = JSON.stringify(oids);
-  const found = new Set<string>();
-  for (const query of IN_THE_WAY)
-    for (const { oid } of sql
-      .exec<{ oid: string }>(
-        `SELECT DISTINCT oid FROM (${query}) WHERE oid IN (SELECT value FROM json_each(?))`,
-        json,
-      )
-      .toArray())
-      found.add(oid);
-  return oids.filter((oid) => found.has(oid));
+  const found: Blocker[] = [
+    ...RefsSql.selectRefsAt(sql, json).map(
+      (r): Blocker => ({ kind: "ref", ref: r.name, oid: r.oid }),
+    ),
+    ...PullsSql.selectPullsAt(sql, json, "open").map(
+      (p): Blocker => ({ kind: "pull", ...p }),
+    ),
+  ];
+  for (const [kind, queries] of OTHERS) {
+    const at = new Set<string>();
+    for (const query of queries)
+      for (const { oid } of sql
+        .exec<{ oid: string }>(
+          `SELECT DISTINCT oid FROM (${query}) WHERE oid IN (SELECT value FROM json_each(?))`,
+          json,
+        )
+        .toArray())
+        at.add(oid);
+    for (const oid of at) found.push({ kind, oid });
+  }
+  return found;
 }
 
-export type { Holder };
-export { IN_THE_WAY, LETS_GO, inTheWay, named };
+/** A blocker as a stop's reason names it. */
+const nameOf = (b: Blocker): string =>
+  b.kind === "ref"
+    ? b.ref
+    : b.kind === "pull"
+      ? `pull request #${String(b.number)}`
+      : b.kind === "merge-queue"
+        ? "a merge queue entry"
+        : b.kind === "decision"
+          ? "an open decision"
+          : "a draft release";
+
+export { IN_THE_WAY, LETS_GO, inTheWay, named, nameOf };

@@ -2382,16 +2382,18 @@ const OPEN_ROOTS: readonly string[] = rootsWhere(`(${OPEN})`);
 const DONE_ROOTS: readonly string[] = rootsWhere(`NOT (${OPEN})`);
 
 /**
- * The closed and merged pulls whose head, base or merge is one of `oids` (a JSON array, at most a
- * few hundred), by number, with the one it is: one scan.
+ * The pulls, open or done (closed or merged) as `which` says, whose head, base or merge is one of
+ * `oids` (a JSON array, at most a few hundred), by number, with the one it is. Those let go of
+ * already are left out: they hold nothing. One scan.
  */
-function selectDoneAt(
+function selectPullsAt(
   sql: SqlStorage,
   oids: string,
+  which: "open" | "done",
 ): { readonly number: number; readonly oid: string }[] {
   return sql
     .exec<{ number: number; oid: string }>(
-      `SELECT number, CASE WHEN head_oid IN (SELECT value FROM json_each(?1)) THEN head_oid WHEN base_oid IN (SELECT value FROM json_each(?1)) THEN base_oid ELSE merged_oid END AS oid FROM pulls WHERE let_go_at IS NULL AND NOT (${OPEN}) AND (head_oid IN (SELECT value FROM json_each(?1)) OR base_oid IN (SELECT value FROM json_each(?1)) OR merged_oid IN (SELECT value FROM json_each(?1))) ORDER BY number`,
+      `SELECT number, CASE WHEN head_oid IN (SELECT value FROM json_each(?1)) THEN head_oid WHEN base_oid IN (SELECT value FROM json_each(?1)) THEN base_oid ELSE merged_oid END AS oid FROM pulls WHERE let_go_at IS NULL AND ${which === "open" ? `(${OPEN})` : `NOT (${OPEN})`} AND (head_oid IN (SELECT value FROM json_each(?1)) OR base_oid IN (SELECT value FROM json_each(?1)) OR merged_oid IN (SELECT value FROM json_each(?1))) ORDER BY number`,
       oids,
     )
     .toArray();
@@ -2475,7 +2477,7 @@ export {
   countReviewComments,
   ROOTS,
   OPEN_ROOTS,
-  selectDoneAt,
+  selectPullsAt,
   letGo,
   DONE_ROOTS,
   selectHeads,

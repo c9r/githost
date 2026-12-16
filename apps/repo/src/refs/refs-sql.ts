@@ -762,6 +762,19 @@ function askExpireKept(
   return sql.exec<{ n: number }>("SELECT count(*) AS n FROM kept_tips").one().n;
 }
 
+/** The branches and tags at any of `oids` (a JSON array, at most a few hundred), or peeled to one: one scan. */
+function selectRefsAt(
+  sql: SqlStorage,
+  oids: string,
+): { readonly name: string; readonly oid: string }[] {
+  return sql
+    .exec<{ name: string; oid: string }>(
+      "SELECT name, CASE WHEN oid IN (SELECT value FROM json_each(?1)) THEN oid ELSE peeled END AS oid FROM refs WHERE oid IN (SELECT value FROM json_each(?1)) OR peeled IN (SELECT value FROM json_each(?1)) ORDER BY name",
+      oids,
+    )
+    .toArray();
+}
+
 /** The kept tips at any of `oids` (a JSON array, at most a few hundred), or peeled to one: one scan. */
 function selectKeptAt(
   sql: SqlStorage,
@@ -907,6 +920,7 @@ export {
   REF_ROOTS,
   KEPT_ROOTS,
   selectKeptAt,
+  selectRefsAt,
   countKept,
   refsMigrations as migrations,
   selectRef as select,

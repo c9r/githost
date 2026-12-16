@@ -60,6 +60,8 @@
     "./check-client": "./src/packs/check-client.ts",
     "./reclaim-client": "./src/packs/reclaim-client.ts",
     "./refs-client": "./src/refs/refs-client.ts",
+    "./removal": "./src/packs/removal.ts",
+    "./removal-client": "./src/packs/removal-client.ts",
     "./repo": "./src/repo/repo.ts",
     "./repo-client": "./src/repo/repo-client.ts",
     "./repo-service-client": "./src/repo/repo-service-client.ts",

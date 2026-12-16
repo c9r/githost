@@ -31,7 +31,8 @@ CREATE TABLE commit_removals (
       'failed'
     )
   ),
-  asked_by_id INTEGER NOT NULL,
+  -- Null: a site administrator.
+  asked_by_id INTEGER,
   asked_by_owner_id INTEGER,
   asked_at INTEGER NOT NULL,
   job_id TEXT,
