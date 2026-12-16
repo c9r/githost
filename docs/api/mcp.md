@@ -14,8 +14,8 @@ provenance.
 
 ## Connect
 
-In Claude Code, add githost to the project's `.mcp.json`, with your token in the environment as
-`GITHOST_TOKEN`:
+In Claude Code, [one command adds it](../start/agent.md#use-the-mcp-server). Or add githost to the
+project's `.mcp.json`, with your token in the environment as `GITHOST_TOKEN`:
 
 ```json
 {
@@ -117,15 +117,14 @@ read_file {"repo": "acme/notes", "path": "STATUS.md"}
 commit_files {"repo": "acme/notes", "message": "Status: first findings",
               "edits": [{"path": "STATUS.md", "content": "# Notes\n\nFirst findings.\n",
                          "base": "17e0f0de…"}]}
-  → {"commit": {"sha": "8445bddb…", …}, "old": "286c7b22…", "files": {"STATUS.md": "74cea4ea…"}}
+  → {"commit": "8445bddb…", "old": "286c7b22…", "blobs": {"STATUS.md": "74cea4ea…"}, …}
 ```
 
-If someone changed `STATUS.md` after you read it, nothing is written, and the result says what's
-there now:
+If someone changed `STATUS.md` after you read it, nothing is written, and the result names
+the files that changed:
 
 ```
-  → isError: {"status": 409, "error": "changed since you read it: STATUS.md",
-              "details": {"tip": "8445bddb…", "conflicts": [{"path": "STATUS.md", "sha": "74cea4ea…"}]}}
+  → isError: {"status": 409, "error": "changed since you read it: STATUS.md", "type": "changed"}
 ```
 
 Read the file again, fold in what changed, and commit with the new `base`.
@@ -180,8 +179,8 @@ decision's, where whoever it asks decides in one tap.
   when they don't match the body). And `2025-11-25`, `2025-06-18` and `2025-03-26` with the
   `initialize` handshake. Any other version is 400, `-32022`, with the supported list.
 - **Auth.** No token, or one that doesn't verify: 401 with `WWW-Authenticate: Bearer`.
-- **Errors.** A route's refusal is a tool result with `isError: true` and `{"status", "error"}`
-  (a stale `/files` base adds `details` with the conflicts). An unknown tool is JSON-RPC `-32602`.
+- **Errors.** A route's refusal is a tool result with `isError: true` and `{"status", "error",
+  "type"}`. An unknown tool is JSON-RPC `-32602`.
 
 | Tool                                                                                                       | What it reads or writes, with the API route where there is one                                                                                                                                                                                                                                                                                                                                                                              |
 | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
