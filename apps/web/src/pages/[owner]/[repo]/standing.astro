@@ -22,7 +22,7 @@ import { boardPath, issueFilePath } from "../../../lib/record";
 import { repoPage } from "../../../lib/repo/page";
 import { readStanding } from "../../../lib/standing/read";
 import { runOf } from "../../../lib/standing/run";
-import { orderWords, type NamedIssue } from "../../../lib/standing/standing";
+import { awayGroups, orderWords, type NamedIssue } from "../../../lib/standing/standing";
 import { toldIn } from "../../../lib/standing/told";
 
 const name = repoParam(Astro.params);
@@ -30,7 +30,7 @@ const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
 const data = await load(Astro, () => readStanding(Astro.locals.services, found, name.split("/")[0] ?? "", toldIn(Astro.url)));
 if (data instanceof Response) return data;
-const { first, tied, rows, also, quiet, revoked, assuming, assumingYours, words, putBy, putByViewer, unranked, pulls, who, named, mayRead, closedCard, answerTo, under } = data;
+const { first, tied, rows, also, quiet, revoked, away, assuming, assumingYours, words, putBy, putByViewer, unranked, pulls, who, named, mayRead, closedCard, answerTo, under } = data;
 
 /** Cards always listed; past them, only the ones an agent is on. */
 const LISTED = 5;
@@ -47,6 +47,9 @@ const names = (ids: readonly number[]) => [...new Set(ids.map((id) => { const u 
 const guesses = assuming.map((a) => { const u = who(a.agentId); return { ...a, ...under(a), called: agentShown(u.login, u.agent_owner?.login) }; });
 const folded = guesses.slice(OPEN);
 
+/** The viewer's own agents counted nowhere else here, by where they say they are; a few, then the Agents page. */
+const AWAY = 8;
+const elsewhere = awayGroups(away.slice(0, AWAY).map((a) => ({ name: agentShown(who(a.agentId).login, who(a.agentId).agent_owner?.login), repo: a.repo })));
 /** How much of the board is in order, whenever some open card isn't. */
 const inOrder = orderWords(rows.length, rows.length + unranked);
 const by = putBy === null || putBy.who === null ? null : putByViewer ? "You" : putBy.who.login;
@@ -194,6 +197,9 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
       </section>
     )}
 
+    {elsewhere.length > 0 && (
+      <p class="st-more ink-links">Your other agents aren't on this board: {elsewhere.map((g, i) => <>{i > 0 && "; "}{g.names.map((n, j) => <>{j > 0 && (j === g.names.length - 1 ? " and " : ", ")}{n}</>)}{g.repo === null ? (g.names.length === 1 ? ", which hasn't named an issue" : ", which haven't named an issue") : <>, in {g.repo}</>}</>)}{away.length > AWAY && <>, and {away.length - AWAY} more</>}.</p>
+    )}
     <p class="st-more ink-links"><a href="/agents">Agents</a>, and what each one is doing.</p>
   </div>
 </Layout>

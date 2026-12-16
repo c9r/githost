@@ -284,6 +284,12 @@ export async function readStanding(
     ),
     answerTo: (g) => under(g).answer,
     unranked: open.length - standing.rows.length,
+    // Only the viewer's own: a teammate's agent at work elsewhere is theirs to keep track of.
+    away: standing.away.filter((a) =>
+      said.agents.some(
+        (x) => x.agentId === a.agentId && x.ownerId === s.viewerId,
+      ),
+    ),
     pending: board?.pending ?? false,
     pulls: ready,
     who,
