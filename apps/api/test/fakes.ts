@@ -346,6 +346,20 @@ async function keyUseSeal(
   });
 }
 
+/** The engine's claim for a CI job's container, which names no agent. */
+async function jobKeySeal(): Promise<string> {
+  const key = await importSigningKey(testServiceKeys("engine"), {
+    iss: "engine",
+    ring: "service",
+  });
+  return await signClaims(key, {
+    sub: { kind: "service", purpose: "job-key", anonymous: true },
+    aud: ["api", "repo"],
+    exp: Date.now() + 60_000,
+    rid: "test-" + String(++sealsSigned),
+  });
+}
+
 async function sealFor(
   principal: Principal,
   aud: readonly IssuerName[],
@@ -4010,6 +4024,7 @@ export {
   dispatchSeal,
   fakeWorld,
   field,
+  jobKeySeal,
   keyUseSeal,
   newToken,
   update,

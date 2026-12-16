@@ -2,7 +2,7 @@
 // object its id names, on the engine's own claim, and refused before any call for anyone else. What the
 // object answers is repo's (apps/repo/test/keys-domain.test.ts).
 import { describe, expect, it } from "vitest";
-import { dispatchSeal, fakeWorld, keyUseSeal } from "./fakes.ts";
+import { dispatchSeal, fakeWorld, jobKeySeal, keyUseSeal } from "./fakes.ts";
 import { call } from "./http.ts";
 
 const PATH = "/api/runner/keys/use";
@@ -83,6 +83,29 @@ describe("the engine's question about a key", () => {
       }),
     ).toBe(413);
     expect(await status(engine, undefined, "GET")).toBe(405);
+    expect(w.sent).toEqual([]);
+  });
+});
+
+describe("a CI job's question about a key", () => {
+  it("goes to the key's repository's object whole, job and all, on the engine's job claim", async () => {
+    const answer = { answers: [{ may: false, message: "no" }] };
+    const w = fakeWorld({ keys: () => ({ status: 200, body: answer }) });
+    const seal = await jobKeySeal();
+    const body = { job: 12, uses: [USE] };
+    const r = await call(w, "POST", PATH, { auth: "Bearer " + seal, body });
+    expect(r.body).toEqual(answer);
+    expect(
+      w.sent.map((s) => [s.name, s.path, s.authorization, s.body]),
+    ).toEqual([["r501", "/use", "Bearer " + seal, body]]);
+  });
+
+  it("can't list an agent's keys", async () => {
+    const w = fakeWorld({});
+    const auth = "Bearer " + (await jobKeySeal());
+    expect(
+      (await call(w, "GET", "/api/runner/keys?repo=501", { auth })).status,
+    ).toBe(403);
     expect(w.sent).toEqual([]);
   });
 });
