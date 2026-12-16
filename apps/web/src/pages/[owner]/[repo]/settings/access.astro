@@ -5,7 +5,7 @@
 // and remove; removal goes through Confirm. On the owner's Tenant with the viewer's seal
 // (lib/repo/access.ts). The repository's teams are its admins' to read for now (gap repo-people):
 // a maintainer sees the rest.
-import { accountPath, profilePath, repoParam, repoSettingsPath } from "../../../../lib/format";
+import { accountPath, repoParam, repoSettingsPath } from "../../../../lib/format";
 import Button from "../../../../components/Button.astro";
 import Label from "../../../../components/Label.astro";
 import InvitedRow from "../../../../components/InvitedRow.astro";
@@ -67,7 +67,8 @@ if (Astro.request.method === "POST" && manage) {
       return Astro.redirect(withQ({ done: `${login}'s invitation is canceled.` }), 303);
     } else if (action === "remove") {
       await removeAccess(services, found, login);
-      return Astro.redirect(withQ({ done: `${login} no longer has direct access.` }), 303);
+      const shut = form.get("maker") !== null;
+      return Astro.redirect(withQ({ done: shut ? `${login} is shut out of this repository.` : `${login} no longer has direct access.` }), 303);
     } else if (action === "add-team") {
       const team = String(form.get("team") ?? "");
       await grantTeam(services, found, team, permission);
@@ -99,7 +100,12 @@ const links = keyLinks(Astro.url, at, view.next);
 const directCount = at.after === null && view.next === null ? exactly(collaborators.length) : atLeast(collaborators.length + (view.next === null ? 0 : 1));
 
 const q = Astro.url.searchParams;
-const editing = manage ? collaborators.find((c) => c.login === (formError && failed === "change" ? typed.login : q.get("edit"))) : undefined;
+const editLogin = formError && failed === "change" ? typed.login : q.get("edit");
+// One shut out is let back in with a role, so it opens the same form.
+const readmit = view.shutOut.find((a) => a.login === editLogin);
+const editing = !manage
+  ? undefined
+  : (collaborators.find((c) => c.login === editLogin) ?? (readmit && { login: readmit.login, permission: "push" as Permission, refPatterns: null, paths: null }));
 const adding = manage && !editing && (q.get("add") === "1" || (formError !== null && failed === "add"));
 const removing = manage && q.get("confirm") === "remove" ? collaborators.find((c) => c.login === q.get("login")) : undefined;
 const canceling = manage && q.get("confirm") === "cancel-invite" ? invites.find((i) => String(i.id) === q.get("id")) : undefined;
@@ -118,10 +124,11 @@ const writes = (p: Permission) => order[p] <= order.push;
 
     {formFor !== undefined && (
       <section class="set-sec" aria-labelledby="grant-h" id="grant">
-        <h2 id="grant-h">{editing ? `Change ${editing.login}'s access` : "Add users or agents"}</h2>
+        <h2 id="grant-h">{readmit ? `Let ${readmit.login} back in` : editing ? `Change ${editing.login}'s access` : "Add users or agents"}</h2>
         <form method="post" action={here} class="set-sheet">
           <div class="set-body">
             {formError && <Flash variant="danger" title="Couldn't save." focus>{formError}</Flash>}
+            {readmit && <p class="set-row-d">Whatever role you give it, it can do no more here than <a href={accountPath(readmit.maker, "Bot")}>{readmit.maker}</a>, which made it.</p>}
             {editing ? (
               <input type="hidden" name="login" value={editing.login} />
             ) : (
@@ -162,7 +169,7 @@ const writes = (p: Permission) => order[p] <= order.push;
     <section aria-labelledby="direct-h" class="set-sec">
       <div class="set-head">
         <h2 id="direct-h">Users and agents</h2>
-        <p class="set-count"><Count n={directCount} why="Counted to this page: the rest are on the pages after it" /> with direct access</p>
+        <p class="set-count"><Count n={directCount} why="Counted to this page: the rest are on the pages after it" /> with direct access{collaborators.some((c) => c.maker !== null) && " or through the agent that made them"}</p>
       </div>
       <div class="set-sheet">
         {collaborators.length === 0 ? (
@@ -178,7 +185,7 @@ const writes = (p: Permission) => order[p] <= order.push;
                       <p class="set-row-h"><a href={accountPath(c.login, c.type)} class="set-name">{c.login}</a> <span class="set-kind">{c.type === "Bot" ? "agent" : "user"}</span></p>
                       {/* A cap that leaves nothing leads: the grant below it doesn't hold. */}
                       {c.limitedBy?.permission === null && (
-                        <p class="set-row-d"><Label variant="attention" size="sm">no access</Label> <a href={profilePath(c.limitedBy.login)}>{c.limitedBy.login}</a> has none here, and an agent can do no more than its owner.</p>
+                        <p class="set-row-d"><Label variant="attention" size="sm">no access</Label> <a href={accountPath(c.limitedBy.login, c.limitedBy.type)}>{c.limitedBy.login}</a> has none here, and an agent can do no more than whoever it works for.</p>
                       )}
                       <p class="set-row-d">
                         <span class="ac-perm">{permissionLabel(c.permission)}</span>
@@ -188,9 +195,12 @@ const writes = (p: Permission) => order[p] <= order.push;
                         ) : writes(c.permission) ? "pushes to any branch" : PERMISSIONS.find((p) => p.key === c.permission)?.hint}
                         {c.paths?.length && writes(c.permission) ? <>, changing only {c.paths.map((p, i) => <>{i > 0 && ", "}<code>{p}</code></>)}</> : null}
                       </p>
+                      {c.maker !== null && (
+                        <p class="set-row-d">Through <a href={accountPath(c.maker, "Bot")}>{c.maker}</a>, which made it: its role here follows that agent's.</p>
+                      )}
                       {c.limitedBy && c.limitedBy.permission !== null && (
                         <p class="set-row-d ac-limited">
-                          Limited to what <a href={profilePath(c.limitedBy.login)}>{c.limitedBy.login}</a> can do: {permissionLabel(c.limitedBy.permission)} here.
+                          Limited to what <a href={accountPath(c.limitedBy.login, c.limitedBy.type)}>{c.limitedBy.login}</a> can do: {permissionLabel(c.limitedBy.permission)} here.
                         </p>
                       )}
                     </div>
@@ -198,11 +208,18 @@ const writes = (p: Permission) => order[p] <= order.push;
                   {manage && removing !== c && (
                     <div class="set-row-side">
                       <Button size="sm" href={`${withQ({ edit: c.login })}#grant`} aria-label={`Change ${c.login}'s access`}>Change…</Button>
-                      <Button size="sm" href={`${withQ({ confirm: "remove", login: c.login })}#remove`} aria-label={`Remove ${c.login}`}>Remove…</Button>
+                      <Button size="sm" href={`${withQ({ confirm: "remove", login: c.login })}#remove`} aria-label={c.maker === null ? `Remove ${c.login}` : `Shut out ${c.login}`}>{c.maker === null ? "Remove…" : "Shut out…"}</Button>
                     </div>
                   )}
                 </div>
-                {removing === c && (
+                {removing === c && c.maker !== null && (
+                  <Confirm id="remove" title={`Shut out ${c.login}?`} action={back} value="remove" confirm="Yes, shut it out" cancel={back}>
+                    {c.login} and any agent it made lose access here at once: git and the API alike. {c.maker} keeps its own. What a public repository shows everyone stays.
+                    <input slot="fields" type="hidden" name="login" value={c.login} />
+                    <input slot="fields" type="hidden" name="maker" value={c.maker} />
+                  </Confirm>
+                )}
+                {removing === c && c.maker === null && (
                   <Confirm id="remove" title={`Remove ${c.login}?`} action={back} value="remove" confirm="Yes, remove access" cancel={back}>
                     {c.login} loses direct access at once: git and the API alike. Access through a team, the organization or a public repository stays.
                     <input slot="fields" type="hidden" name="login" value={c.login} />
@@ -215,6 +232,33 @@ const writes = (p: Permission) => order[p] <= order.push;
       </div>
         <Pagination label="Pages of users and agents" previous={links.previous} following={links.next} />
     </section>
+
+    {view.shutOut.length > 0 && (
+      <section aria-labelledby="shut-h" class="set-sec">
+        <div class="set-head">
+          <h2 id="shut-h">Shut out</h2>
+          <p class="set-count">{view.shutOut.length === 1 ? "1 agent kept out, whatever its maker can do here" : `${view.shutOut.length} agents kept out, whatever their makers can do here`}</p>
+        </div>
+        <div class="set-sheet">
+          <ul class="set-rows" aria-labelledby="shut-h">
+            {view.shutOut.map((a) => (
+              <li>
+                <div class="set-row">
+                  <div class="set-who">
+                    <IdentityMark name={a.login} kind="Bot" size={32} />
+                    <div class="set-row-main">
+                      <p class="set-row-h"><a href={accountPath(a.login, "Bot")} class="set-name">{a.login}</a> <span class="set-kind">agent</span></p>
+                      <p class="set-row-d">Made by <a href={accountPath(a.maker, "Bot")}>{a.maker}</a>, which keeps its access.</p>
+                    </div>
+                  </div>
+                  {manage && <div class="set-row-side"><Button size="sm" href={`${withQ({ edit: a.login })}#grant`} aria-label={`Let ${a.login} back in`}>Let back in…</Button></div>}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
+    )}
 
     {invites.length > 0 && (
       <section aria-labelledby="invited-h" class="set-sec">

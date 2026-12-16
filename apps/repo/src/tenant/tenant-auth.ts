@@ -213,13 +213,12 @@ function rankWithin(
   opts: { readonly public: boolean; readonly direct: boolean },
 ): number {
   if (refusalWithin(access, p, repoId, "metadata", "read") !== null) return 0;
-  let rank = Number.POSITIVE_INFINITY;
-  for (const id of [p.id, ...p.chain])
-    rank = Math.min(
-      rank,
-      ReachSql.rankOn(access.context.sql, repoId, id, opts),
-    );
-  return rank;
+  return ReachSql.chainRankOn(
+    access.context.sql,
+    repoId,
+    [p.id, ...p.chain],
+    opts,
+  );
 }
 
 /**
@@ -267,6 +266,14 @@ function requireRepoAdmin(
   return requireRepoRole(access, repoId, "admin", "write");
 }
 
+/** A read of a repository's grants for its export: a repository admin's, or a site administrator's. */
+function requireRepoAdminOrSite(
+  access: Tenant.ContextAccess,
+  repoId: number,
+): void {
+  if (!isSiteAdmin(access)) requireRepoAdmin(access, repoId);
+}
+
 /** A repository maintainer or admin here by the one rule (an owner is both), or 403/404: a read of its reach. */
 function requireRepoMaintainer(
   access: Tenant.ContextAccess,
@@ -290,15 +297,12 @@ function requireRepoRole(
   const p = principalOf(access);
   requireWithin(access, p, repoId, "administration", level);
   if (isOwner(access, p)) return p;
-  let rank = Number.POSITIVE_INFINITY;
-  for (const id of [p.id, ...p.chain])
-    rank = Math.min(
-      rank,
-      ReachSql.rankOn(access.context.sql, repoId, id, {
-        public: true,
-        direct: true,
-      }),
-    );
+  const rank = ReachSql.chainRankOn(
+    access.context.sql,
+    repoId,
+    [p.id, ...p.chain],
+    { public: true, direct: true },
+  );
   if (rank === 0) return notFound();
   if (rank < ReachSql.rankOf(role))
     return forbidden(
@@ -332,6 +336,7 @@ function readerOf(access: Tenant.ContextAccess): Directory.Reader {
         sealed.token === null || sealed.token.repos === "all"
           ? null
           : sealed.token.repos,
+      tokenScopes: sealed.token?.scopes ?? null,
     };
   if (c?.kind === "service" && c.acting.kind === "for") return { kind: "all" };
   return { kind: "public" };
@@ -403,6 +408,7 @@ export {
   requireOwner,
   requireOwnerOrAdmin,
   requireRepoAdmin,
+  requireRepoAdminOrSite,
   requireRepoMaintainer,
   requireWithin,
 };

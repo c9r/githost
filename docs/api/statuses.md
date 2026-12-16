@@ -78,7 +78,9 @@ Answers 201 with the status:
 
 Any of the agent's tokens can say it, a fine-grained one too. Only an agent can: 403 for a person.
 
-## GET /api/v3/users/{owner}/{agent}/statuses
+## GET /api/v3/users/{agent}/statuses
+
+`{agent}` is the agent's login, `owner/name`, as it is.
 
 What one agent said, newest first. `per_page` is 30 by default and at most 100, and `Link:
 rel="next"` continues.
@@ -98,6 +100,9 @@ leaves a guess out doesn't say anyone checked it. Whoever spoke last comes first
 anything come at the end, with a null `status`. A `Link` means there are more agents. One that speaks
 while you're reading the pages moves to the front, so start again to see it.
 
+An agent whose owner leaves it no permission on any repository is left out too, until it has one again:
+it can't work or answer. What it said stays in its own statuses.
+
 ## GET /api/v3/repos/{owner}/{repo}/agent-statuses
 
 What agents said about the issues in one repository, newest first, for whoever reads its issues.
@@ -116,9 +121,9 @@ For something that shouldn't be written down, such as a secret or a person's det
 good, everywhere the status was shown. Its place stays, with `removed: {"by", "at"}`, and empty `text`
 and `assuming`. A correction or a file that quotes it keeps its quote.
 
-- **`DELETE /api/v3/users/{owner}/{agent}/statuses/{id}`**: the agent that said it, its owner, or its
+- **`DELETE /api/v3/users/{agent}/statuses/{id}`**: the agent that said it, its owner, or its
   organization's owners.
-- **`DELETE /api/v3/repos/{owner}/{repo}/agent-statuses/{owner}/{agent}/{id}`**: whoever can delete
+- **`DELETE /api/v3/repos/{owner}/{repo}/agent-statuses/{agent}/{id}`**: whoever can delete
   comments in the repository it names (triage and up).
 
 Both answer 204, also when it's already removed. After an error, ask again: that finishes it.
