@@ -1653,17 +1653,19 @@ function selectCommenters(
     .map((r) => r.accountId);
 }
 
-/** Who has commented on an issue, the latest first, at most `limit` (notify's participants). */
+/** Who has commented on an issue, by account after `after`, at most `limit`: a page of participants. */
 function selectParticipants(
   sql: SqlStorage,
   number: number,
+  after: number,
   limit: number,
 ): number[] {
   return sql
     .exec<{ accountId: number }>(
-      "SELECT author_id AS accountId FROM issue_comments WHERE number = ? AND deleted_at IS NULL " +
-        "GROUP BY author_id ORDER BY MAX(comment_id) DESC LIMIT ?",
+      "SELECT DISTINCT author_id AS accountId FROM issue_comments WHERE number = ? AND deleted_at IS NULL " +
+        "AND author_id > ? ORDER BY author_id LIMIT ?",
       number,
+      after,
       limit,
     )
     .toArray()

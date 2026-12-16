@@ -13,7 +13,7 @@ interface RecipientsInput {
   readonly authorId: number;
   readonly assignees: readonly number[];
   readonly mentions: readonly number[];
-  /** Who commented on it before, the latest first (Notify.MAX_PARTICIPANTS at most). */
+  /** A page of who commented on it before (Notify.PARTICIPANT_PAGE at most). */
   readonly participants: readonly number[];
   /** The members of the teams it mentions: told only where nothing else tells them. */
   readonly teamMentions: readonly number[];
@@ -101,6 +101,12 @@ function notifies(type: Events.Type, told: number): boolean {
   );
 }
 
+/** Who took part hears what's said and done next: not an edit, an assignment or a push. */
+function heardByParticipants(type: Events.Type): boolean {
+  const reason = AUTHOR_REASON[type];
+  return reason === "comment" || reason === "state_change";
+}
+
 function recipientsOf(input: RecipientsInput): Notify.Recipients {
   const authorReason = AUTHOR_REASON[input.type];
   const out = new Map<number, Inbox.Reason>();
@@ -120,8 +126,7 @@ function recipientsOf(input: RecipientsInput): Notify.Recipients {
     out.set(input.authorId, authorReason);
     for (const a of input.assignees) out.set(a, "assign");
     for (const m of input.mentions) out.set(m, "mention");
-    // Who took part hears what's said and done next; not an edit, an assignment or a push.
-    if (authorReason === "comment" || authorReason === "state_change")
+    if (heardByParticipants(input.type))
       for (const p of input.participants)
         if (!out.has(p)) out.set(p, "comment");
   }
@@ -134,4 +139,4 @@ function recipientsOf(input: RecipientsInput): Notify.Recipients {
 }
 
 export type { RecipientsInput as Input };
-export { notifies, recipientsOf as recipients };
+export { heardByParticipants, notifies, recipientsOf as recipients };

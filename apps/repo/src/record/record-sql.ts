@@ -1185,19 +1185,21 @@ function selectComments(
 }
 
 /**
- * Who wrote `issue`'s comment files, as each file's first commit says (added_by, JSON), the latest
- * first, at most `limit` of them: notify's participants on an issue file.
+ * Who wrote `issue`'s comment files, as each file's first commit says (added_by, JSON), in that
+ * text's order after `after`, at most `limit`: a page of notify's participants on an issue file.
  */
 function selectCommentAuthors(
   sql: SqlStorage,
   issue: string,
+  after: string,
   limit: number,
 ): string[] {
   return sql
     .exec<{ by: string }>(
-      "SELECT added_by AS by FROM record_files WHERE issue = ? AND kind = 'comment' AND added_by IS NOT NULL " +
-        "GROUP BY added_by ORDER BY MAX(added_at) DESC LIMIT ?",
+      "SELECT DISTINCT added_by AS by FROM record_files WHERE issue = ? AND kind = 'comment' " +
+        "AND added_by IS NOT NULL AND added_by > ? ORDER BY added_by LIMIT ?",
       issue,
+      after,
       limit,
     )
     .toArray()

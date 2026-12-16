@@ -73,9 +73,9 @@ export type {
   Recipients,
 };
 /**
- * The most of an item's earlier commenters one event tells, the latest first: as on GitHub, who took
- * part hears what follows, and a long thread's count stays the cap, not its length.
+ * How many of an item's earlier commenters one write tells. As on GitHub, everyone who took part
+ * hears what follows: the first page with the event, each later one a notify/participant-page.
  */
-const MAX_PARTICIPANTS = 25;
+const PARTICIPANT_PAGE = 25;
 
-export { MAX_PARTICIPANTS, inboxDest };
+export { PARTICIPANT_PAGE, inboxDest };

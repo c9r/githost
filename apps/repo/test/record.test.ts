@@ -1375,14 +1375,22 @@ describe("record: whom a diff tells", () => {
         { accountId: 13, reason: "comment" },
         { accountId: 7, reason: "comment" },
       ],
-      // Erin's: the same, and Carol, who commented before, as on GitHub.
+      // Erin's: the same. Carol, who commented before, is told by notify (below), not by the tells.
       [
         { accountId: 13, reason: "comment" },
         { accountId: 7, reason: "comment" },
-        { accountId: 12, reason: "comment" },
       ],
     ]);
-    expect(out.delivered.length).toBe(10);
+    // Carol hears Erin's comment, as on GitHub; Erin doesn't hear her own.
+    expect(out.delivered.at(-1)).toEqual([
+      expect.stringContaining("12"),
+      "comment",
+      "File",
+      "issues/wrap.md",
+    ]);
+    expect(
+      out.delivered.filter((d) => String(d[0]).endsWith(":14")).length,
+    ).toBe(0);
     expect(out.delivered[0]).toEqual([
       expect.stringContaining("90"),
       "mention",
