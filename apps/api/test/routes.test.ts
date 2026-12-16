@@ -1474,6 +1474,11 @@ const PRINCIPAL_CALLS: readonly (readonly [string, string, unknown])[] = [
     undefined,
   ],
   ["/api/v3/users/:agent/retire", "/api/v3/users/acceptance/w/retire", {}],
+  [
+    "/api/v3/users/:agent/reassign",
+    "/api/v3/users/acceptance/w/reassign",
+    { to: "acceptance/v" },
+  ],
 ];
 
 /** Each REST route, and a path that reaches it. */

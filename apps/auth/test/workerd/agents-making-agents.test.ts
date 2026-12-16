@@ -954,6 +954,52 @@ describe("handing an agent on", () => {
       { to },
     );
 
+  it("lets a person hand one of the agents they made to another of theirs, each keeping its own budget", async () => {
+    await world();
+    const seal = await principalSeal("person", "session");
+    const make = async (name: string, budget: number) =>
+      madeOf(
+        await send(
+          ACCOUNTS.person,
+          seal,
+          "POST",
+          "/agents",
+          body(name, GRANT, budget),
+        ),
+      );
+    const lead = await make("lead", 5_000_000);
+    const moved = await make("moved", 2_000_000);
+    const handed = await send(
+      ACCOUNTS.person,
+      seal,
+      "POST",
+      "/tree/children/" + String(moved.id) + "/reassign",
+      { to: lead.id },
+    );
+    expect(handed).toEqual({
+      status: 202,
+      body: { agent: moved.id, to: lead.id },
+    });
+    // The move is the person's to run: their object's queue, then the agents'.
+    await settle([{ ...lead, id: ACCOUNTS.person }, lead, moved]);
+    expect(await treeOf(moved.id)).toEqual({
+      creatorId: lead.id,
+      chain: [lead.id, ACCOUNTS.person],
+    });
+    expect(await childrenOf(lead.id)).toEqual([moved.id]);
+    // The moved agent's budget is its own still, and the lead's too.
+    expect(await budgetOf(moved.id)).toEqual({
+      budget: 2_000_000,
+      spent: 0,
+      allotted: 0,
+    });
+    expect(await budgetOf(lead.id)).toEqual({
+      budget: 5_000_000,
+      spent: 0,
+      allotted: 0,
+    });
+  });
+
   it("moves a report under another, its budget with it, nobody's having more or less left", async () => {
     await world();
     const lead = madeOf(

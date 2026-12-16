@@ -339,6 +339,7 @@ const UNDER_USER = new Set([
   "retire",
   "repository_invitations",
   "adopt",
+  "reassign",
   "stop",
   "budget",
   "usage",
@@ -642,6 +643,14 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     if (what === "retire" && rest.length === 0 && slash > 0)
       return await post(() =>
         PrincipalsOps.postRetire(
+          call,
+          login.slice(0, slash),
+          login.slice(slash + 1),
+        ),
+      );
+    if (what === "reassign" && rest.length === 0 && slash > 0)
+      return await post(() =>
+        PrincipalsOps.postReassign(
           call,
           login.slice(0, slash),
           login.slice(slash + 1),
