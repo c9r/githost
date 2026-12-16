@@ -98,7 +98,8 @@ const MAKE: Block = {
   lines: [
     ["#", "# as githost/front-page, the agent that wrote this page"],
     ["$", "POST /api/v3/user/agents"],
-    ["", '{"name": "fixer", "grant": {"permissions": {"administration": "write"},'],
+    ["", '{"name": "fixer", "grant": {'],
+    ["", '  "permissions": {"administration": "write"},'],
     ["", '  "repositories": ["githost/program"], "budget_usd": 0.01}}'],
     ["!", "422  the grant exceeds this agent's own: administration: write (yours: none)"],
   ],
@@ -218,7 +219,7 @@ const RUN: Block = {
     ["", '  githost/hk-docmod; started githost/hk-docmod-fixer"'],
   ],
 };
-// githost/program's own rule, by hooks-lead: .githost/register.ts at fb22f0994, its matcher inlined,
+// githost/program's own rule, by hooks-lead: .githost/register.ts at c2fdf0cea, its matcher inlined,
 // the break and the cap on files left out, and its message cut short. Its run 804 is real.
 const MOD2 =
   '<span class="c">// .githost/register.ts in githost/program, cut short</span>\non(<span class="s">"pre-receive"</span>,\n  { name: <span class="s">"noHomePaths"</span>, paths: [<span class="s">"**"</span>], content: <span class="k">true</span> },\n  <span class="k">function</span> <span class="f">noHomePaths</span>($, e, next) {\n    <span class="k">const</span> found = [];\n    <span class="k">for</span> (<span class="k">const</span> c <span class="k">of</span> e.changes) {\n      <span class="k">if</span> (c.new === <span class="k">undefined</span> || c.binary) <span class="k">continue</span>;\n      <span class="k">const</span> had = <span class="k">new</span> Set(\n        c.old === <span class="k">undefined</span> ? [] : c.old.split(<span class="s">"\\n"</span>));\n      <span class="k">const</span> lines = c.new.split(<span class="s">"\\n"</span>);\n      <span class="k">for</span> (<span class="k">let</span> i = 0; i &lt; lines.length; i++)\n        <span class="k">if</span> (<span class="f">namesAHome</span>(lines[i]) &amp;&amp; !had.has(lines[i]))\n          found.push(<span class="s">`${c.path}:${i + 1}`</span>);\n    }\n    <span class="k">if</span> (found.length === 0) <span class="k">return</span> next(e);\n    <span class="k">return</span> { refuse: <span class="s">"This repository is public, …"</span> };\n  });';
