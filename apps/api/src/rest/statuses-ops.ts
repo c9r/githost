@@ -435,7 +435,15 @@ async function deleteRepoStatus(
   return noContent();
 }
 
+export type { Found, SignedIn };
 export {
+  fail,
+  find,
+  linkTo,
+  loginsOf,
+  signedIn,
+  statusOut,
+  tenant,
   deleteRepoStatus,
   deleteStatus,
   getAgentsStatuses,

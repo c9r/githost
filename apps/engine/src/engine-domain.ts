@@ -1319,7 +1319,10 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         encodeURIComponent(JSON.stringify(h.pathGrant)),
       );
     const body = joined(
-      [nativeHead(v.scope.keys, egress.grants), commandList(h.commands)],
+      [
+        nativeHead(v.scope.keys, egress.grants),
+        commandList(h.commands),
+      ],
       rest,
     );
     return this.forward(v, "/receive-pack", headers, body);

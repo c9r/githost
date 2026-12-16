@@ -62,6 +62,7 @@ import * as GitPropose from "./git-propose.ts";
 import { isRefName, ZERO_OID } from "../refs/refs.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
+import * as Leaked from "../repo/leaked.ts";
 import * as ObjectsSql from "../objects/objects-sql.ts";
 import { readPrefixes, storageKey } from "./git-fetch.ts";
 import {
@@ -435,7 +436,6 @@ async function openReceive(
         head: headOid === undefined ? null : { ref: headRef, oid: headOid },
         hooks: PushHooksJudge.specOf(hooks.registration),
         pathGrant: engineScopes(paths.scopes),
-        removed,
       },
       refused,
       bypass,
@@ -881,7 +881,7 @@ function applyReceive(
       PacksActor.enqueueSettle(context, receive, 0);
     }
     // Other work on the paths this push changed, for the pusher now (local SQL, ≤ 5 lines).
-    const told = OverlapOps.pushLines(context, applied, actor);
+    const told = OverlapOps.pushLines(context, applied, actor, now);
     const ignored =
       o.sessionsIgnored === 0
         ? []

@@ -511,6 +511,7 @@ const statusSince: Tool = {
           kind: e.kind,
           ...(e.subject?.kind === "ref" ? { ref: id } : {}),
           ...(n === null || e.subject?.kind === "ref" ? {} : { number: n }),
+          ...(n !== null && e.subject?.kind === "pull" ? { pull: true } : {}),
           ...(e.title === null ? {} : { title: e.title }),
           ...(e.head === null ? {} : { head: e.head.slice(0, SHORT) }),
         },
