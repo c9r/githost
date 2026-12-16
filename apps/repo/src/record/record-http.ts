@@ -533,7 +533,7 @@ function heldOn(context: Repo.Context): RecordBoard.Writes {
         RefsSql.select(context.sql, "refs/heads/" + branch) === undefined
           ? `Its branch, ${branch}, is gone.`
           : RecordWrites.isLocked(context, branch)
-            ? `${branch} is locked, so nothing on it changes.`
+            ? `${branch} is locked.`
             : null;
       judged.set(branch, held);
     }
@@ -554,7 +554,7 @@ function pushesTo(
       if (error instanceof HttpError) return false;
       throw error;
     }
-    return answer.paths.check(ref, [path], true).ok;
+    return answer.paths.check([path], true).ok;
   };
 }
 

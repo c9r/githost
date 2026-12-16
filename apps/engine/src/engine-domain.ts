@@ -28,6 +28,7 @@ import {
 import { JOB_DEADLINE_MS, SEARCH_MAX_SEGMENTS } from "./engine.ts";
 import type {
   CheckResult,
+  ReachesResult,
   IndexResult,
   Job,
   JobAccepted,
@@ -230,6 +231,15 @@ function jobOf(raw: unknown, v: Verified): Job {
     case "scan":
     case "check":
       return { kind, rootsKey: rootsKey() };
+    case "reaches": {
+      const commit = get("commit");
+      const files = get("files");
+      if (typeof commit !== "string" || !OID.test(commit))
+        return bad("The job's commit isn't an object id");
+      if (typeof files !== "boolean")
+        return bad("The job doesn't say whether to look for copies of files");
+      return { kind, rootsKey: rootsKey(), commit, files };
+    }
     case "rewrite": {
       const pack = get("pack");
       if (typeof pack !== "string" || !live.has(pack))
@@ -313,7 +323,7 @@ async function withRoots(
 
 /** The engine's answer as the report's: its JSON, which repo reads by kind (engine.ts). */
 function jobResult(kind: Job["kind"], value: unknown): PackJobReport["result"] {
-  // The engine's own JSON for each job (main.rs repack, reclaim.rs scan, rewrite and check), as typed.
+  // The engine's own JSON for each job (main.rs repack, reclaim.rs scan, rewrite and check, reaches.rs), as typed.
   switch (kind) {
     case "repack":
       return { ok: true, kind, value: value as RepackResult };
@@ -329,6 +339,8 @@ function jobResult(kind: Job["kind"], value: unknown): PackJobReport["result"] {
         ? { ok: false, error: "the engine's check answer isn't one" }
         : { ok: true, kind, value: checked };
     }
+    case "reaches":
+      return { ok: true, kind, value: value as ReachesResult };
   }
 }
 
@@ -830,16 +842,25 @@ export class EngineDomain extends DurableObject<EngineEnv> {
             }
           : job.kind === "scan" || job.kind === "check"
             ? { body: { packs: v.scope.keys }, rootsKey: job.rootsKey }
-            : {
-                body: {
-                  packs: v.scope.keys,
-                  pack: job.pack,
-                  key: job.key,
-                  extra: job.extra,
-                  wait: true,
-                },
-                rootsKey: job.rootsKey,
-              };
+            : job.kind === "reaches"
+              ? {
+                  body: {
+                    packs: v.scope.keys,
+                    commit: job.commit,
+                    files: job.files,
+                  },
+                  rootsKey: job.rootsKey,
+                }
+              : {
+                  body: {
+                    packs: v.scope.keys,
+                    pack: job.pack,
+                    key: job.key,
+                    extra: job.extra,
+                    wait: true,
+                  },
+                  rootsKey: job.rootsKey,
+                };
     const kv = this.ctx.storage.kv;
     // A start repeated (repo's lost answer): the job runs once, and is answered the same.
     if (kv.get<JobRecord>(jobKey(jobId)) === undefined) {

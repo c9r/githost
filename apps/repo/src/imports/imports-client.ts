@@ -37,13 +37,18 @@ async function call(
   return res;
 }
 
-/** `POST /imports/:owner/:name`: an import started (contents:write). */
+/** `POST /imports/:owner/:name` {size}: an import of `size` bytes started (contents:write). */
 async function start(
   access: ImportsAccess,
   owner: string,
   name: string,
+  size: number,
 ): Promise<ImportStarted> {
-  const res = await call(access, base(owner, name), { method: "POST" });
+  const res = await call(access, base(owner, name), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ size }),
+  });
   return await res.json<ImportStarted>();
 }
 

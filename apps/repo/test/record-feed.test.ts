@@ -1,5 +1,5 @@
 // The record's decision feed over real DO SQL: each open decision as a card on the outbox to the
-// Inbox of each account its `for:` names (no one when it names nobody), told again only when the
+// Inbox of each account its `for:` names (when it names nobody, the owner if that's not an organization), told again only when the
 // card changes (not its time), withdrawn when it's decided, deleted or stops naming them, and a
 // step at most FEED_PATHS paths, the rest left for the next.
 import { describe, expect, it } from "vitest";
@@ -11,7 +11,10 @@ const A = "a".repeat(40);
 const DIRECTORY: Record<string, number> = { carol: 12, erin: 14 };
 
 /** The context with a directory that knows DIRECTORY's logins. */
-function withDirectory(access: Repo.ContextAccess): Repo.ContextAccess {
+function withDirectory(
+  access: Repo.ContextAccess,
+  organization = true,
+): Repo.ContextAccess {
   const { context } = access;
   return {
     ...access,
@@ -23,7 +26,7 @@ function withDirectory(access: Repo.ContextAccess): Repo.ContextAccess {
           ...context.ports.directory,
           codeOwners: (_owner: number, names: readonly string[]) =>
             Promise.resolve({
-              owner: { login: "acme", organization: true },
+              owner: { login: "acme", organization },
               ids: new Map(
                 names.flatMap((n) => {
                   const id = DIRECTORY[n];
@@ -97,7 +100,7 @@ async function feed(
 }
 
 describe("record: the decision feed", () => {
-  it("feeds each account `for:` names, no one when it names nobody, and no decided one", async () => {
+  it("feeds each account `for:` names, no one for one naming nobody in an organization's repository, and no decided one", async () => {
     const out = await withCollab(async (plain) => {
       const access = withDirectory(plain);
       decision(access, "a/d/width.md", { for: ["@Carol", "erin", "nobody"] });
@@ -116,6 +119,18 @@ describe("record: the decision feed", () => {
       ["inbox:14", "a/d/width.md", true, "Width"],
     ]);
     expect(out.pending).toBe(0);
+  });
+
+  it("feeds a decision that names nobody to the owner when that's a person, as its project page asks them", async () => {
+    const out = await withCollab(async (plain) => {
+      const access = withDirectory(plain, false);
+      decision(access, "a/d/open.md", {}, "Open");
+      await feed(access, ["a/d/open.md"]);
+      return { told: told(access), owner: access.context.entity.ownerId };
+    });
+    expect(out.told).toEqual([
+      ["inbox:" + String(out.owner), "a/d/open.md", true, "Open"],
+    ]);
   });
 
   it("tells a changed card again, not a new time alone, and withdraws it from whom it stops asking", async () => {

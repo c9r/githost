@@ -71,12 +71,40 @@ async function routeMcpService(routing: McpRouting): Promise<Response> {
   }
 }
 
-/** One request to mcp's host, `env` its bindings: what the entrypoint runs, and what tests call. */
+/**
+ * Where a request to one of the instance's subdomains (mcp.<host>, the address before /mcp moved to
+ * the instance's own host) is answered: the same path there, a 308 so a POST stays a POST. undefined
+ * for the address itself, for a local serve with no MCP_ORIGIN, and for any other host, which the
+ * transport refuses as before.
+ */
+function movedTo(env: Bindings, url: URL): string | undefined {
+  const origin = env.MCP_ORIGIN.trim().replace(/\/+$/, "");
+  if (origin === "") return undefined;
+  const own = new URL(origin);
+  if (url.host === own.host || !url.hostname.endsWith("." + own.hostname))
+    return undefined;
+  return own.origin + url.pathname + url.search;
+}
+
+/**
+ * One request to mcp's host, `env` its bindings: what the entrypoint runs, and what tests call. mcp
+ * shares the web app's origin and its session cookie, so no answer may be read as a page: each is
+ * JSON or an event stream (an app's HTML view travels inside JSON-RPC), and each says nosniff.
+ */
 async function handleMcpRequest(
   request: Request,
   env: Bindings,
 ): Promise<Response> {
+  const answer = await answerMcp(request, env);
+  const out = new Response(answer.body, answer);
+  out.headers.set("x-content-type-options", "nosniff");
+  return out;
+}
+
+async function answerMcp(request: Request, env: Bindings): Promise<Response> {
   const url = new URL(request.url);
+  const moved = movedTo(env, url);
+  if (moved !== undefined) return Response.redirect(moved, 308);
   try {
     // Every answer a tool reads from another Domain is capped at 8 MiB (bounded.ts).
     return await routeMcpService({

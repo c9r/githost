@@ -21,7 +21,7 @@ interface GroupAsk {
 
 /**
  * The engine merged it (`oid`, its pack stored), or it conflicts, or a push hook refused it (judged
- * as the enqueuer, non-admin: `.githost/` changes never go through the queue), or the engine
+ * as the enqueuer, never as an admin), or the engine
  * failed (counted as an attempt). A transient failure may also throw: the queue retries the step.
  */
 type GroupAnswer =

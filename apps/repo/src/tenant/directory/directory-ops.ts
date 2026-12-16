@@ -2,11 +2,13 @@
 // rule, a public repository counting as read), or all of them for Account and Repo; and the
 // accounts it holds, for display.
 import { HttpError } from "@githost/lib/http-error";
+import { pastCounting } from "@githost/lib/page-skip";
 import * as ReachSql from "../reach/reach-sql.ts";
 import * as TenantSql from "../tenant-sql.ts";
 import * as ViewsOps from "../views/views-ops.ts";
 import type * as Tenant from "../tenant.ts";
 import * as DirectoryCursor from "./directory-cursor.ts";
+import * as AuditActs from "../audit-acts.ts";
 import * as DirectorySql from "./directory-sql.ts";
 import type * as Directory from "./directory.ts";
 import { MAX_LIST_REPOS, MAX_SEARCH_COUNT } from "./directory.ts";
@@ -235,6 +237,8 @@ async function listRepos(
         );
   let last: DirectorySql.ListedRow | undefined;
   let scanned = 0;
+  const skip = q.skip ?? 0;
+  let passed = 0;
   while (repos.length < q.limit && scanned < MAX_SCAN) {
     const rows = DirectorySql.repoPage(context.sql, {
       ownerId: q.ownerId,
@@ -249,8 +253,10 @@ async function listRepos(
     for (const r of rows) {
       last = r;
       scanned++;
-      if (listable(r, granted, open))
-        repos.push(entryWithin(reader, r, granted));
+      if (listable(r, granted, open)) {
+        if (passed < skip) passed++;
+        else repos.push(entryWithin(reader, r, granted));
+      }
       if (repos.length === q.limit) break;
     }
     if (last === undefined) return { repos, next: null, count };
@@ -262,6 +268,7 @@ async function listRepos(
     };
   }
   if (last === undefined) return { repos, next: null, count };
+  if (skip > 0 && repos.length < q.limit) throw pastCounting();
   const next = cursorOf(q.sort, direction, last);
   return {
     repos,
@@ -494,7 +501,7 @@ const countOf = (n: number): Directory.SearchTotal =>
 
 /** `DELETE /directory/repos/:repoId` (Repo's delete saga): the repository and its grants go. */
 function unlist(context: Tenant.Context, repoId: number): void {
-  context.storage.transactionSync(() => {
+  AuditActs.following(context, Date.now(), "repository-purged", () => {
     const removed = ViewsOps.repoGone(
       context,
       repoId,
