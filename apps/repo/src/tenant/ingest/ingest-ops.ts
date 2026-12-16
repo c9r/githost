@@ -525,7 +525,11 @@ function applyEvent(
       // For good: the lists of agents at work leave it out, and so do the organization's members and
       // teams.
       DirectorySql.retireAccount(sql, e.accountId, e.at);
-      if (ReachSql.removeMember(sql, e.accountId) !== undefined)
+      if (
+        AuditActs.following(context, e.at, "agent-retired", () =>
+          ReachSql.removeMember(sql, e.accountId),
+        ) !== undefined
+      )
         ReachAskersOps.changed(context);
       // It stays retired: no key reaches it again, so it holds nobody above it to the rule on replacing
       // tokens. A revoked agent can be restored, and keeps its rows.

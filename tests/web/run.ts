@@ -1069,7 +1069,7 @@ try {
     ["/pulls?state=closed", ["Pull requests"]],
     ["/agents", [">Agents</h1>", "Everyone here"]],
     // Every agent on the instance, for its administrator.
-    ["/agents?all=1", ["builder", "critic"]],
+    ["/agents?everyone=1", ["builder", "critic"]],
     ["/agents/acceptance-agents/builder", ['opened <a class="fe-title"']],
     ["/activity", ["builder"]],
     [
@@ -7285,7 +7285,7 @@ try {
       const list = await b.get("/agents");
       expect(
         /ada-keys[\s\S]{0,400}>Revoked</.test(list.html),
-        "agents page doesn't show revoked",
+        `agents page doesn't show revoked: ${list.html.slice(list.html.indexOf("ada-keys") - 200, list.html.indexOf("ada-keys") + 1200)}`,
       );
       const res = await fetch(BASE + "/settings/agents", {
         method: "POST",
@@ -8868,7 +8868,7 @@ try {
         revoked.includes(">Revoked<") &&
           revoked.includes("until it's restored") &&
           revoked.includes("confirm=restore"),
-        "not shown as revoked, with why and Restore",
+        `not shown as revoked, with why and Restore: ${revoked.slice(0, 1500)}`,
       );
       const mint = await b.post("/settings/tokens?for=ada%2Fada-helper", {
         action: "create",

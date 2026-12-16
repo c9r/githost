@@ -556,7 +556,7 @@ async function putAgentMember(
       "not-yours",
       "An organization takes its own agents and yours as members, not another person's",
     );
-  return writeAgentMember(context, accountId, home, now);
+  return writeAgentMember(access, accountId, home, now);
 }
 
 /** 422 for an agent as an owner: only a person owns an organization. */
@@ -584,22 +584,32 @@ function agentOwner(
 
 /** An agent's member row written, and its home told, in one transaction; a member already is as it was. */
 function writeAgentMember(
-  context: Tenant.Context,
+  access: Tenant.ContextAccess,
   accountId: number,
   learned: number | null,
   now: number,
+  why?: Audit.Why,
 ): { readonly member: Member; readonly home: number | null } {
-  return context.storage.transactionSync(() => {
-    const member: Member = { accountId, role: "member", state: "active" };
-    if (ReachSql.selectMember(context.sql, accountId) !== undefined)
-      return { member, home: null };
-    if (learned !== null)
-      ReachSql.putAgentHome(context.sql, accountId, learned);
-    ReachSql.putMember(context.sql, accountId, "member");
-    ReachAskersOps.changed(context);
-    ReachLoginsOps.joined(context, now);
-    return { member, home: ViewsOps.standingChanged(context, accountId, now) };
-  });
+  const { context } = access;
+  return AuditActs.byCaller(
+    access,
+    now,
+    () => {
+      const member: Member = { accountId, role: "member", state: "active" };
+      if (ReachSql.selectMember(context.sql, accountId) !== undefined)
+        return { member, home: null };
+      if (learned !== null)
+        ReachSql.putAgentHome(context.sql, accountId, learned);
+      ReachSql.putMember(context.sql, accountId, "member");
+      ReachAskersOps.changed(context);
+      ReachLoginsOps.joined(context, now);
+      return {
+        member,
+        home: ViewsOps.standingChanged(context, accountId, now),
+      };
+    },
+    why,
+  );
 }
 
 /**
@@ -705,7 +715,7 @@ async function restoreMember(
         "not-a-member",
         "The agent's owner isn't a member here: restore them first",
       );
-    return writeAgentMember(context, accountId, learned, now);
+    return writeAgentMember(access, accountId, learned, now, "restored");
   }
   const known = DirectorySql.selectAccount(context.sql, accountId);
   if (known !== undefined && known.kind !== "User")

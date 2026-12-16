@@ -38,6 +38,8 @@ type AuditWhy =
   | "key-deleted"
   /** An agent whose maker was shut out, and is gone. */
   | "maker-shut-out"
+  /** A retired agent, leaving an organization's members. */
+  | "agent-retired"
   | "revoked-above";
 
 /**
