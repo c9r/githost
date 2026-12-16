@@ -478,7 +478,7 @@ const fixtures: Record<string, FixtureCase> = {
         }),
       ),
     ),
-    expect: refused("claims-invalid", 503),
+    expect: refused("claims-invalid"),
   },
   "refused-user-grant-version": {
     description: "A user's seal with a grantVersion: only an agent's has one",
@@ -489,7 +489,7 @@ const fixtures: Record<string, FixtureCase> = {
         payload(principal, { ...session, grantVersion: 2 }),
       ),
     ),
-    expect: refused("claims-invalid", 503),
+    expect: refused("claims-invalid"),
   },
   "no-claims": {
     description: "No Authorization: a caller with no claims",
@@ -545,7 +545,7 @@ const fixtures: Record<string, FixtureCase> = {
     headers: bearer(
       await sign(principal, payload(principal, session, { aud: ["r7"] })),
     ),
-    expect: refused("claims-invalid", 503),
+    expect: refused("claims-invalid"),
   },
   "refused-principal-from-service-ring": {
     description:
@@ -597,7 +597,7 @@ const fixtures: Record<string, FixtureCase> = {
         }),
       ),
     ),
-    expect: refused("claims-invalid", 503),
+    expect: refused("claims-invalid"),
   },
   "refused-service-inner-expired": {
     description: "A fresh service claim on a principal seal past its exp",

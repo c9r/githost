@@ -7,7 +7,7 @@
   },
   "expect": {
     "outcome": "refused",
-    "status": 503,
+    "status": 401,
     "type": "claims-invalid"
   }
 }

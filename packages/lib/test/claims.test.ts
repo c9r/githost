@@ -574,7 +574,7 @@ void describe("the claims seal", () => {
       await refusalOf(
         open(await signRaw(auth, payloadOf(auth, user, { aud: ["r7"] }))),
       ),
-      unknownShape,
+      invalid,
     );
     // A pack grant goes to the engine and nowhere else.
     const repo = await serviceKey("repo");
@@ -593,7 +593,7 @@ void describe("the claims seal", () => {
             "repo",
           ),
         ),
-        unknownShape,
+        invalid,
       );
     }
   });
@@ -686,6 +686,14 @@ void describe("which ring and issuer may state which claims", () => {
       await refusalOf(open(await sign(unlisted, user))),
       unlistedKey,
     );
+    // A key dropped after a rotation: the seals it made are expired by then, and say so.
+    const dropped = await sign(unlisted, user);
+    at(T0 + CLAIMS_MS + CLAIMS_SKEW_MS + 1);
+    assert.deepEqual(await refusalOf(open(dropped)), {
+      status: 401,
+      type: "claims-expired",
+    });
+    at(T0);
     // An issuer whose service ring this Worker doesn't list verifies nothing.
     const few = await importIssuerKeys(
       TEST_PRINCIPAL_PUBLIC_KEYS,
@@ -859,7 +867,8 @@ void describe("service claims nest the principal", () => {
     for (const sub of subs) {
       assert.deepEqual(
         await refusalOf(open(await signRaw(git, payloadOf(git, sub)))),
-        unknownShape,
+        // A key no shape takes could be a later release's: a changeover's 503, not a 401.
+        "from" in sub ? unknownShape : invalid,
         JSON.stringify(sub),
       );
     }
@@ -1174,7 +1183,7 @@ void describe("a job's claims ride in on", () => {
         await refusalOf(
           open(await signRaw(repo, payloadOf(repo, sub, { exp: T0 + 60_000 }))),
         ),
-        unknownShape,
+        invalid,
       );
   });
 
@@ -1272,6 +1281,7 @@ void describe("a principal seal carries no authority", () => {
       ])
         assert.deepEqual(
           await refusalOf(open(await signRaw(auth, payloadOf(auth, sub)))),
+          // Refused either way; as a key no shape here takes, it's a changeover's 503.
           unknownShape,
           JSON.stringify(extra),
         );
@@ -1320,7 +1330,7 @@ void describe("a principal seal carries no authority", () => {
     ])
       assert.deepEqual(
         await refusalOf(open(await signRaw(auth, payloadOf(auth, sub)))),
-        unknownShape,
+        invalid,
       );
   });
 });
@@ -1364,7 +1374,7 @@ void describe("an agent's grant version", () => {
     for (const sub of refusedAtOpen)
       assert.deepEqual(
         await refusalOf(open(await signRaw(auth, payloadOf(auth, sub)))),
-        unknownShape,
+        invalid,
         JSON.stringify(sub),
       );
     for (const sub of [
@@ -1385,7 +1395,7 @@ void describe("an agent's grant version", () => {
     ]) {
       assert.deepEqual(
         await refusalOf(open(await signRaw(auth, payloadOf(auth, sub)))),
-        unknownShape,
+        invalid,
         JSON.stringify(sub),
       );
       assert.deepEqual(await refusalOf(sign(auth, sub)), badClaims);
@@ -1486,7 +1496,8 @@ void describe("pack grants", () => {
             "engine",
           ),
         ),
-        unknownShape,
+        // `read` is no key of a pack grant's: a changeover's 503.
+        "read" in sub ? unknownShape : invalid,
         JSON.stringify(sub),
       );
     for (const sub of [
@@ -1516,7 +1527,7 @@ void describe("caps", () => {
       assert.deepEqual(await refusalOf(sign(auth, sub)), badClaims);
       assert.deepEqual(
         await refusalOf(open(await signRaw(auth, payloadOf(auth, sub)))),
-        unknownShape,
+        invalid,
       );
     }
     const atCaps = { ...longChain, chain: longChain.chain.slice(1) };
@@ -1552,7 +1563,8 @@ void describe("caps", () => {
       assert.deepEqual(await refusalOf(sign(auth, sub)), badClaims);
       assert.deepEqual(
         await refusalOf(open(await signRaw(auth, payloadOf(auth, sub)))),
-        unknownShape,
+        // A scope no release here knows is a later one's: 503. Past a cap is refused.
+        "everything" in token.scopes ? unknownShape : invalid,
       );
     }
   });
@@ -1780,6 +1792,15 @@ void describe("refusals", () => {
       ),
       version,
     );
+    // Once past its expiry, a seal of another version is expired: its holder renews it rather than
+    // retry a seal no Worker will open.
+    const v3 = await signRaw(auth, { ...payloadOf(auth, user), v: 3 });
+    at(T0 + CLAIMS_MS + CLAIMS_SKEW_MS + 1);
+    for (const old of ["v1" + seal.slice(2), "v3" + seal.slice(2), v3])
+      assert.deepEqual(await refusalOf(open(old)), {
+        status: 401,
+        type: "claims-expired",
+      });
   });
 
   void it("is no claims with no Authorization, and refuses a raw token or another scheme", async () => {
