@@ -40,6 +40,9 @@ interface Fakes {
   orgOwners: Map<number, readonly number[]>;
   /** Minutes charged: the payer, and the charge. */
   charges: { tenantId: number; body: unknown }[];
+  /** What the payer's Tenant says to a container's start: null, or why not. */
+  minutesRefused: string | null;
+  admits: number[];
 }
 
 function fakes(): Fakes & { readonly ports: Ctx.Ports } {
@@ -53,6 +56,8 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
     failSends: false,
     orgOwners: new Map(),
     charges: [],
+    minutesRefused: null,
+    admits: [],
   };
   return {
     ...f,
@@ -70,6 +75,12 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
     },
     get booted() {
       return f.booted;
+    },
+    get minutesRefused() {
+      return f.minutesRefused;
+    },
+    set minutesRefused(v: string | null) {
+      f.minutesRefused = v;
     },
     set booted(v: Ctx.Booted) {
       f.booted = v;
@@ -91,6 +102,10 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
         f.reads.push("owners " + String(orgId));
         const owners = f.orgOwners.get(orgId) ?? [];
         return ids.filter((id) => owners.includes(id));
+      },
+      async admitMinutes(tenantId) {
+        f.admits.push(tenantId);
+        return f.minutesRefused;
       },
       async chargeMinutes(tenantId, body) {
         if (f.failSends) throw new Error("tenant unavailable");
@@ -1118,6 +1133,24 @@ describe("a container runner", () => {
     });
     expect(wrong.status).toBe(400);
     await wrong.body?.cancel();
+  });
+
+  it("isn't booted to start a session once its owner's minutes are spent, and says why; a stop is", async () => {
+    const f = await fresh(CN);
+    f.minutesRefused = "ann has used 2,100 minutes in December";
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await later(0);
+    expect(f.admits).toEqual([A.person]);
+    expect(f.boots).toEqual([]);
+    const sent = JSON.stringify(f.sent);
+    expect(sent).toContain(
+      "githost couldn't run it: ann has used 2,100 minutes",
+    );
+    // With minutes again, a start boots it.
+    f.minutesRefused = null;
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-2"));
+    await later(0);
+    expect(f.boots).toHaveLength(1);
   });
 
   it("is made by auth only, and never registered", async () => {

@@ -946,6 +946,16 @@ async function settleTenantUsage(
   await callTenant(access, ref, "POST", "/usage/settle", body);
 }
 
+/** `POST /usage/minutes/admit` (repo `admit`): may an agent's container start. */
+async function admitTenantMinutes(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<Usage.CiAdmitAnswer> {
+  return (
+    await callTenant(access, ref, "POST", "/usage/minutes/admit", {})
+  ).json<Usage.CiAdmitAnswer>();
+}
+
 /** `POST /usage/ci/admit` (repo `admit`). */
 async function admitTenantCi(
   access: Tenant.DomainAccess,
@@ -1362,6 +1372,7 @@ export {
   deleteTenantTeamGrantBySlug as deleteTeamGrantBySlug,
   acceptTenantInvitation as acceptInvitation,
   admitTenantCi as admitCi,
+  admitTenantMinutes as admitMinutes,
   askTenantPlaces as askPlaces,
   getTenantPlaces as places,
   setTenantPlaces as setPlaces,
