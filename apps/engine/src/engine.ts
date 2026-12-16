@@ -99,8 +99,8 @@ export interface ReceiveHead extends Granted, Sizing {
   head: { ref: string; oid: string } | null;
   /** The repository's push-hook matchers, when it has a registration; null: none. */
   hooks: HookSpec | null;
-  /** A path-limited writer's scopes (pathgrant.rs Spec: `{s: paths[][]}`), for one only. */
-  pathGrant: { s: string[][] } | null;
+  /** A path-limited writer's scopes (pathgrant.rs Spec: `{s: paths[][], n: paths[]}`), for one only. */
+  pathGrant: { s: string[][]; n?: string[] } | null;
 }
 
 /** Push hooks' matchers (pushhooks.rs Spec): at most the registration's caps, checked at registration. */
@@ -290,8 +290,7 @@ export type UploadPackResult =
 
 /**
  * POST /code/:action: a read the Container answers from the repository's packs. The actions and
- * their parameters are today's (crates/engine/src/code.rs and api.rs, ARCHITECTURE.md "Engine: code
- * reads"), copied as they are; the body is the grant and the action's own JSON object.
+ * their parameters are today's (crates/engine/src/code.rs and api.rs), copied as they are; the body is the grant and the action's own JSON object.
  */
 export type CodeAction =
   | "tree"
@@ -1532,7 +1531,7 @@ export interface ImportRequest extends Granted, Sizing {
   /** The default branch and its tip: what new branches compare against; null: unborn. */
   head: { ref: string; oid: string } | null;
   /** A path-limited writer's scopes (pathgrant.rs Spec: `{s: paths[][]}`), for one only. */
-  pathGrant: { s: string[][] } | null;
+  pathGrant: { s: string[][]; n?: string[] } | null;
 }
 /** A bundle's own refs, which are the updates when none are asked. */
 export interface ImportedRef {

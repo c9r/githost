@@ -140,6 +140,8 @@ interface RepoView {
   readonly visitor?: true;
   /** The default branch has `.githost/config` as the record's last pass read it (the Record tab). */
   readonly record: boolean;
+  /** A new issue here is a file, for a caller who may commit (RecordOps.keepsIssueFiles). */
+  readonly issueFiles: boolean;
   /**
    * The payer's limits, counters and warnings, for an administrator; null for anyone else, or
    * when the payer's Tenant didn't answer (the view doesn't fail for it).
@@ -182,9 +184,13 @@ type RepoRefReason =
 interface RepoRefUpdate {
   readonly seq: number;
   readonly ref: string;
-  /** The zero id for a created ref, and for a deleted one, `new` is the zero id. */
-  readonly old: Oid;
-  readonly new: Oid;
+  /**
+   * The zero id for a created ref, and for a deleted one, `new` is the zero id. Either is null when a
+   * later deletion or forced update (or this one) took it back and the reader can't write here:
+   * rewriting is how people remove something, and the log isn't to point at it.
+   */
+  readonly old: Oid | null;
+  readonly new: Oid | null;
   /** null for an update made for no one (a scheduled job's). */
   readonly by: RepoActor | null;
   /** Whether a person or an agent made it. */
@@ -197,6 +203,8 @@ interface RepoRefUpdate {
   readonly at: Millis;
   /** Whether the tip this update replaced is still kept (GET /refs/kept): what to offer to restore. */
   readonly kept: boolean;
+  /** Whether it replaced its old tip (a deletion or a forced update), kept still or not. */
+  readonly replaced: boolean;
 }
 
 /**

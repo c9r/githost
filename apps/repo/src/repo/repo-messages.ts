@@ -220,6 +220,8 @@ interface RepoConstruct {
   readonly act: Acts.Def;
   /** The agents that made it, whom the payer's Tenant makes its admins (creator.ts); none for a person. */
   readonly makers: readonly number[];
+  /** The site administrator who made it to restore a backup into (creator.ts); null otherwise. */
+  readonly restorer: number | null;
 }
 
 const OID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
@@ -247,7 +249,7 @@ function parseForkInit(v: unknown): Forks.Init {
     return contract("fork.refs must be at most 1001 {name, oid, peeled}");
   if (!isLentPacks(packs))
     return contract(
-      "fork.packs must be at most 1000 {key, objects, bytes, duplicates}",
+      "fork.packs must be at most 1000 {key, objects, bytes, duplicates, stray}",
     );
   if (after !== null && typeof after !== "string")
     return contract("fork.after must be a ref name or null");
@@ -259,7 +261,7 @@ function parseForkInit(v: unknown): Forks.Init {
   };
 }
 
-/** At most MAX_LENT_PACKS {key, objects, bytes, duplicates}, each key under some repository's prefix. */
+/** At most MAX_LENT_PACKS {key, objects, bytes, duplicates, stray}, each key under some repository's prefix. */
 function isLentPacks(v: unknown): v is Forks.Pack[] {
   return (
     Array.isArray(v) &&
@@ -271,7 +273,8 @@ function isLentPacks(v: unknown): v is Forks.Pack[] {
         ownerOf(p["key"]) !== undefined &&
         Number.isSafeInteger(p["objects"]) &&
         Number.isSafeInteger(p["bytes"]) &&
-        Number.isSafeInteger(p["duplicates"]),
+        Number.isSafeInteger(p["duplicates"]) &&
+        typeof p["stray"] === "boolean",
     )
   );
 }
@@ -297,6 +300,8 @@ function parseConstruct(body: unknown): RepoConstruct {
     fork: body["fork"] === undefined ? null : parseForkInit(body["fork"]),
     act: parseAct(body["act"]),
     makers: body["makers"] === undefined ? [] : parseMakers(body["makers"]),
+    restorer:
+      body["restorer"] === undefined ? null : int(body["restorer"], "restorer"),
   };
 }
 

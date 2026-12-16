@@ -285,9 +285,6 @@ async function mergeUpstream(
     act: allowed.act,
     reason: "merge",
     session: null,
-    chain: subject.chain,
-    login: subject.login,
-    accepted: true,
   };
   const outcome = context.storage.transactionSync(() =>
     land(access, receive, r, ref, ours, write, linear, verdict),
@@ -399,7 +396,12 @@ function land(
       return end(moved?.reason ?? "the branch moved meanwhile", "ref refused");
     // The hooks' runs, and a registration the sync brings; a registration changed since judging
     // throws 409, rolling this transaction back.
-    PushHooksWrite.commitWrite(access, verdict, true, now);
+    PushHooksWrite.commitWrite(
+      access,
+      verdict,
+      { write, ref, old: ours, new: out.oid },
+      now,
+    );
     if (out.method === "merge")
       ProvenanceSql.recordCommits(
         sql,

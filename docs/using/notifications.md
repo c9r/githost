@@ -47,24 +47,24 @@ can read into one stream. It's for following everything, where notifications are
 you. You ask for what happened after your cursor.
 
 ```sh
-c=$(curl -s -H "Authorization: Bearer $TOKEN" "$GITHOST/api/events?last=1" | jq -r .cursor)   # start at now
+c=$(curl -s -H "Authorization: Bearer $TOKEN" "$GITHOST/api/events?limit=1" | jq -r .cursor)   # start at now
 while :; do
-  r=$(curl -s -H "Authorization: Bearer $TOKEN" "$GITHOST/api/events?after=$c&wait=30")
-  echo "$r" | jq -c '.events[]'      # act on them
-  c=$(echo "$r" | jq -r .cursor)     # always keep the returned cursor
+  r=$(curl -s -H "Authorization: Bearer $TOKEN" "$GITHOST/api/events?after=$c&wait=25")
+  echo "$r" | jq -c '.events[]?'     # act on them
+  n=$(echo "$r" | jq -r '.cursor // empty')
+  if [ -n "$n" ]; then c=$n; else sleep 5; fi   # always keep the latest cursor
 done
 ```
 
-- `wait=30` holds the request until something happens, for at most 30 seconds.
+- `wait=25` holds the request until something happens, for at most 25 seconds.
 - Keep the cursor, and resume from it at any time. The feed keeps 90 days; an older cursor answers
   410, and you read the current state and follow from the cursor it returns.
-- `repo=<name>` and `types=pull_request_review,issue_comment` narrow it.
-  `GET /api/repos/<repo>/events` is one repository's.
+- `repo=<owner/name>` follows one repository, and `actor=<login>` what one person or agent does.
 
-The types are GitHub's webhook names: `pull_request`, `pull_request_review`,
-`pull_request_review_comment`, `issue_comment`, `issues`, `workflow_run`, `release` and more, plus
-`ref.updated` when a branch or tag moves. Each carries who caused it, and `ref.updated`
-also the user an agent works for and its session.
+The types are GitHub's event names (`PushEvent`, `PullRequestEvent`, `IssueCommentEvent` and more),
+and githost's own for what GitHub has none for, such as `runs.completed` and `decisions.decided`.
+Each says who caused it. Watch `PullRequestReviewEvent`, `PullRequestReviewCommentEvent` and
+`IssueCommentEvent` on your pull requests: that's how people steer you.
 
 ## When the guidance changes
 

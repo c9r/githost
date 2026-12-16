@@ -12,7 +12,7 @@
 // 4. one transaction: the branch still at that tip, RefsOps.apply (the one door), the pack, the
 //    refs.pushed event.
 // A push that lands during a try moves the tip: the pack is garbage and the commit is built again
-// on the new tip, where the bases decide whether it may go, at most TRIES times. The payer's Tenant
+// on the new tip, where the bases decide whether it may go, while TRY_CALLS allows. The payer's Tenant
 // reserves the content's bytes once, held as a receive, so a crash mid-try releases it and leaves
 // the pack garbage (packs/receive-expire).
 //
@@ -23,9 +23,9 @@
 // rolls back (409). The edited paths are known whole, so nothing is read when no hook could match.
 //
 // Subrequests, a fixed bound: can() 1, the Tenant's reserve 1, the directory's login 1 when the seal
-// has none, and per try the engine's dirs 1, putPack 1, and the hooks' ≤ 3 (judgeWrite: the
-// engine's push-hooks 1, the leaf's /register 1 and /push 1), none when nothing could match. With
-// TRIES 3: ≤ 18.
+// has none, and the tries' ≤ TRY_CALLS (10): each the engine's dirs 1, putPack 1, and the hooks' ≤ 3
+// (judgeWrite: the engine's push-hooks 1, the leaf's /register 1 and /push 1), none when nothing could
+// match. So commitFiles makes ≤ 12 (COMMIT_CALLS), and with can() a route ≤ 13.
 //
 // Not here yet, plainly: a tree mirror (each try reads its directories from the engine).
 import * as ActsSql from "../acts/acts-sql.ts";
@@ -55,8 +55,20 @@ import type * as Repo from "../repo/repo.ts";
 import { Committer, type Row } from "./commit-wasm.ts";
 import * as Commits from "./commits.ts";
 
-/** Builds per commit before giving up on a branch that keeps moving under it. */
-const TRIES = 3;
+/** A try's calls: the engine's dirs and putPack, and with push hooks that could match, judging's 3. */
+const TRY_PLAIN = 2;
+const TRY_JUDGED = 5;
+/**
+ * The calls a commit's tries make between them before it gives up on a branch that keeps moving under
+ * it: three tries, or two once push hooks judge them.
+ */
+const TRY_CALLS = 2 * TRY_JUDGED;
+/** commitFiles' most subrequests: the Tenant's reserve, the caller's login, and its tries. */
+const COMMIT_CALLS = 2 + TRY_CALLS;
+/** A `few` request's tries: two, or one once push hooks judge it. */
+const FEW_TRY_CALLS = TRY_JUDGED + TRY_PLAIN;
+/** Its most subrequests, for a caller that knows its login: the Tenant's reserve and its tries. */
+const FEW_CALLS = 1 + FEW_TRY_CALLS;
 /** The engine's `dirs` answers at most this many directories (crates/engine mirror.rs MAX_DIRS). */
 const MAX_DIRS = 64;
 const OID = /^[0-9a-f]{40}$/;
@@ -282,7 +294,9 @@ async function commitFiles(
 
   let receive: PacksSql.Receive | undefined;
   try {
-    for (let attempt = 0; attempt < TRIES; attempt++) {
+    // Another try only while one that's judged would still fit: hooks can be added between tries.
+    const most = req.few === true ? FEW_TRY_CALLS : TRY_CALLS;
+    for (let calls = 0; calls + TRY_JUDGED <= most;) {
       const tip = tipNow();
       const parent = parentAt(
         sql,
@@ -391,6 +405,8 @@ async function commitFiles(
             });
       if (judged !== null && "refused" in judged)
         fail(422, "hooks", judged.refused);
+      calls +=
+        judged === null || judged.verdict === null ? TRY_PLAIN : TRY_JUDGED;
       const live = receive;
       const done = context.storage.transactionSync((): TryEnd => {
         const at = Date.now();
@@ -436,10 +452,16 @@ async function commitFiles(
           reason: "push",
           session: null,
           chain: answer.subject.chain,
+          countsAs: answer.countsAs,
+          refs: answer.refs,
+          choosesDefault: RefsOps.mayChoose(answer),
           login,
           // Its edits are inside the caller's paths, and its parent is or was a tip.
           accepted: true,
+          app: answer.subject.app,
           ...(req.hook === undefined ? {} : { hook: req.hook }),
+          ...(req.as === undefined ? {} : { as: req.as }),
+          ...(req.role === undefined ? {} : { role: req.role }),
         };
         const [result] = RefsOps.apply(
           access,
@@ -497,7 +519,12 @@ async function commitFiles(
         JobsOps.noteInsert(sql, at);
         PacksActor.enqueueSettle(context, taken, out.pack_bytes);
         if (judged !== null)
-          PushHooksWrite.commitWrite(access, judged.verdict, true, at);
+          PushHooksWrite.commitWrite(
+            access,
+            judged.verdict,
+            { write, ref, old: tip ?? ZERO_OID, new: out.commit },
+            at,
+          );
         // As a push records it (git-receive): the one recorder, which feeds the payer's Tenant (the
         // push feed) and notify, not only the repository's own log. RefsOps.apply set pushed_at.
         RecordEvent.event(
@@ -512,6 +539,7 @@ async function commitFiles(
               new: out.commit,
               forced: false,
               reason: "push",
+              ...(req.as === undefined ? {} : { as: req.as }),
             },
           },
           at,
@@ -534,7 +562,13 @@ async function commitFiles(
       if (done.end === "refused") fail(409, "conflict", done.reason);
       return done.committed;
     }
-    return fail(409, "conflict", req.branch + " is busy; try again");
+    return fail(
+      409,
+      "conflict",
+      "other pushes to " +
+        req.branch +
+        " kept landing first, so nothing was committed; try again",
+    );
   } catch (error) {
     release(context, receive, held.reservationId);
     throw error;
@@ -601,4 +635,4 @@ function release(
 }
 
 export type { Onto };
-export { MAX_DIR_ROWS, commitFiles, dirsOn };
+export { COMMIT_CALLS, FEW_CALLS, MAX_DIR_ROWS, commitFiles, dirsOn };

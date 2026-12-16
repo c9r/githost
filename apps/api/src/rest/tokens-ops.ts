@@ -6,6 +6,7 @@
 //                                            paths?, expires_at?}; a person's only from a session they signed in to
 //   DELETE /api/v3/user/tokens/:id           revoke it; the next request's verify sees it
 //   GET    /api/v3/user/tokens/:id/agents    the agents it made, issued a token for or changed the grant of, revoked or not
+//   GET    /api/v3/user/tokens/:id/runners   the runners it registered, removed since or not
 //   …      /api/v3/users/:login/tokens[/:id] the same for another account: an agent by its owner,
 //                                            its chain, or an owner of the org that owns it
 //
@@ -18,7 +19,7 @@
 //
 // Subrequests, past the caller's (CALLER_CALLS): the account by login (1, none for the caller's
 // own); then list 3 (auth's list, the repositories' and the organizations' names), create 3 (the
-// repositories, the organization, auth's create), revoke 1, its agents 2 (auth's page, their names).
+// repositories, the organization, auth's create), revoke 1, its agents or runners 2 (auth's page, the names).
 import type * as Credential from "@githost/auth/credential";
 import * as CredentialClient from "@githost/auth/credential-client";
 import {
@@ -61,8 +62,6 @@ type Holder =
 interface Resolved {
   readonly caller: RestCaller & { readonly seal: string };
   readonly accountId: number;
-  /** The account is an agent: its token may never expire. */
-  readonly agent: boolean;
 }
 
 async function resolve(
@@ -80,11 +79,7 @@ async function resolve(
     });
   const signed = { ...caller, seal };
   if (holder.kind === "self")
-    return {
-      caller: signed,
-      accountId: caller.principal.id,
-      agent: caller.principal.kind === "agent",
-    };
+    return { caller: signed, accountId: caller.principal.id };
   const directory = reads(call.env.directory);
   const id = holder.login.includes("/")
     ? [...(await agentsByLogins(directory, [holder.login])).values()][0]?.id
@@ -92,7 +87,7 @@ async function resolve(
         a === undefined || a.type === "Organization" ? undefined : a.id,
       );
   if (id === undefined) throw fail(404, "Not Found");
-  return { caller: signed, accountId: id, agent: holder.login.includes("/") };
+  return { caller: signed, accountId: id };
 }
 
 const access = (call: RestCall, r: Resolved) => ({
@@ -237,7 +232,7 @@ async function create(call: RestCall, holder: Holder): Promise<Response> {
       agentsOrg: org?.id ?? null,
       expires:
         expiresAt === undefined
-          ? { kind: r.agent ? "never" : "default" }
+          ? { kind: "default" }
           : expiresAt === null
             ? { kind: "never" }
             : { kind: "at", at: expiresAt },
@@ -329,5 +324,33 @@ async function getTokenAgents(call: RestCall, id: string): Promise<Response> {
   });
 }
 
+/**
+ * @route GET /api/v3/user/tokens/:token_id/runners
+ * The runners the caller's token registered, for them or an organization, by id, `?after=&limit=`
+ * (100 at most), removed since or not: each still answers to whoever holds its credential.
+ */
+async function getTokenRunners(call: RestCall, id: string): Promise<Response> {
+  const limit = countOf(call, "limit");
+  const r = await resolve(call, { kind: "self" }, false);
+  const page = await CredentialClient.listTokenRunners(
+    access(call, r),
+    { accountId: r.accountId },
+    id,
+    { after: new URL(call.request.url).searchParams.get("after"), limit },
+  );
+  const owners = await accountsByIds(reads(call.env.directory), [
+    ...new Set(page.runners.map((x) => x.ownerId)),
+  ]);
+  return json({
+    runners: page.runners.map((x) => ({
+      id: x.runnerId,
+      name: x.name,
+      owner: owners.get(x.ownerId)?.login ?? null,
+      at: iso(x.at),
+    })),
+    next: page.next,
+  });
+}
+
 export type { Holder };
-export { getTokenAgents, tokensRoute };
+export { getTokenAgents, getTokenRunners, tokensRoute };

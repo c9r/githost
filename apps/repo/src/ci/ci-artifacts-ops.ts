@@ -53,15 +53,15 @@ function artifactKey(repoId: number, artifactId: number): string {
   return "ci/" + storageKey(repoId) + "/artifacts/" + String(artifactId);
 }
 
-/** ci/expire-artifacts: retire the artifacts past their expiry, queued for each one's. */
+/** ci/expire-artifacts: retire the artifacts past their expiry. One waits, for the next to expire. */
 interface ExpireArtifactsMessage {
   readonly type: "ci/expire-artifacts";
 }
 
-/** Queue ci/expire-artifacts at `at`, in the caller's transaction. */
+/** Have ci/expire-artifacts run by `at`, in the caller's transaction. */
 function enqueueExpiry(context: Repo.Context, at: number): void {
   const message: ExpireArtifactsMessage = { type: "ci/expire-artifacts" };
-  QueueSql.enqueue(context.sql, message, {
+  QueueSql.ensure(context.sql, message, {
     priority: Queue.PRIORITY_BACKGROUND,
     scheduled: at,
   });
@@ -486,6 +486,20 @@ function summaryPut(
   });
 }
 
+/**
+ * GET /ci/jobs/:id/summary: where a job's step summary is, for RepoService's one R2 get, and its
+ * size; 404 for no such job, or one that wrote none.
+ */
+function summaryPlan(
+  access: Repo.ContextAccess,
+  jobId: number,
+): { readonly key: string; readonly size: number } {
+  const { sql, entity } = access.context;
+  const size = ArtifactsSql.selectSummary(sql, jobId);
+  if (size === undefined) return notFound();
+  return { key: summaryKey(entity.repoId, jobId), size };
+}
+
 /** A row with its run's head, as the API shows it. */
 function shown(
   context: Repo.Context,
@@ -622,9 +636,11 @@ function expireArtifacts(context: Repo.Context, now: number): boolean {
       due.map((a) => artifactKey(a.repoId, a.artifactId)),
       now,
     );
-    // A full batch: there may be more due, so the next step runs at once.
-    if (due.length === EXPIRE_BATCH) enqueueExpiry(context, now);
-    return due.length === EXPIRE_BATCH;
+    // A full batch: there may be more due, so the next step runs at once. Else when the next expires.
+    const full = due.length === EXPIRE_BATCH;
+    const next = full ? now : ArtifactsSql.selectNextExpiry(context.sql);
+    if (next !== null) enqueueExpiry(context, next);
+    return full;
   });
 }
 
@@ -643,6 +659,7 @@ export {
   receiveExpiry,
   MAX_SUMMARY,
   summaryKey,
+  summaryPlan,
   summaryPut,
   ARTIFACT_PART,
   MAX_ARTIFACT,

@@ -107,6 +107,15 @@ const CI_SERVICE_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "GET",
+    path: "/ci/:repoId(\\d+)/jobs/:jobId(\\d+)/summary",
+    accepts: read,
+    subrequests: 2,
+    summary:
+      "A job's step summary, markdown (actions:read): the Repo's plan (1; 404 when it wrote none), then R2's get (1), with its Content-Length, at most MAX_SUMMARY (1 MiB).",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
     path: "/ci/:repoId(\\d+)/runs/:runId(\\d+)/logs",
     accepts: read,
     subrequests: 4,
@@ -628,6 +637,15 @@ const CI_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "GET",
+    path: "/ci/jobs/:id(\\d+)/summary",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "Where a job's step summary is, for RepoService's download (actions:read through allows()): {key, size}. 404 while it wrote none.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
     path: "/ci/jobs/:id(\\d+)/log/plan",
     accepts: read,
     subrequests: 1,
@@ -656,6 +674,7 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "POST",
     path: "/ci/runs/:id(\\d+)/logs/claim",
+    whileStopped: true,
     accepts: read,
     subrequests: 1,
     summary:
@@ -665,6 +684,7 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "POST",
     path: "/ci/runs/:id(\\d+)/attempts/:attempt(\\d+)/logs/claim",
+    whileStopped: true,
     accepts: read,
     subrequests: 1,
     summary: "As /ci/runs/:id/logs/claim, for one attempt.",
@@ -673,6 +693,7 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "POST",
     path: "/ci/runs/:id(\\d+)/attempts/:attempt(\\d+)/logs/built",
+    whileStopped: true,
     accepts: read,
     subrequests: 1,
     summary:
@@ -682,6 +703,7 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "POST",
     path: "/ci/runs/:id(\\d+)/attempts/:attempt(\\d+)/logs/release",
+    whileStopped: true,
     accepts: read,
     subrequests: 1,
     summary:
@@ -852,10 +874,10 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "GET",
     path: "/ci/variables",
-    accepts: read,
+    accepts: write,
     subrequests: 1,
     summary:
-      "The repository's configuration variables (actions:read): ?limit (at most MAX_PAGE) and ?offset, by name. Ci.Variables {totalCount, variables}.",
+      "The repository's configuration variables (variables:read, and a role here): ?limit (at most MAX_PAGE) and ?offset, by name. Ci.Variables {totalCount, variables}.",
   },
   {
     aspect: "ci",
@@ -864,16 +886,16 @@ const CI_ROUTES: readonly Route[] = [
     accepts: write,
     subrequests: 1,
     summary:
-      "Create a variable (actions:write): {name, value}. 201; 409 when it exists; 422 for a name GitHub refuses, a value past 48 KB, past 500 variables or 256 KB in all.",
+      "Create a variable (variables:write): {name, value}. 201; 409 when it exists; 422 for a name GitHub refuses, a value past 48 KB, past 500 variables or 256 KB in all.",
   },
   {
     aspect: "ci",
     method: "GET",
     path: "/ci/variables/:name",
-    accepts: read,
+    accepts: write,
     subrequests: 1,
     summary:
-      "One variable (actions:read): Ci.VariableVal; 404 when there's none.",
+      "One variable (variables:read, and a role here): Ci.VariableVal; 404 when there's none.",
   },
   {
     aspect: "ci",
@@ -882,7 +904,7 @@ const CI_ROUTES: readonly Route[] = [
     accepts: write,
     subrequests: 1,
     summary:
-      "Update a variable (actions:write): {name?, value?}, a name renaming it. 204; 404 when there's none; 409 onto another; 422 as a create's.",
+      "Update a variable (variables:write): {name?, value?}, a name renaming it. 204; 404 when there's none; 409 onto another; 422 as a create's.",
   },
   {
     aspect: "ci",
@@ -890,7 +912,7 @@ const CI_ROUTES: readonly Route[] = [
     path: "/ci/variables/:name",
     accepts: write,
     subrequests: 1,
-    summary: "Delete a variable (actions:write). 204; 404 when there's none.",
+    summary: "Delete a variable (variables:write). 204; 404 when there's none.",
   },
   {
     aspect: "ci",
@@ -935,7 +957,7 @@ const CI_ROUTES: readonly Route[] = [
     accepts: write,
     subrequests: 1,
     summary:
-      "Approve a run that waits for approval, a fork's whose author can't write here (actions:write, not limited to some paths; never the pull's author or its own agents): its approval recorded, its run_approval decisions settled, and its next attempt dispatched as a re-run. 201 {runId, attempt, dispatchId}; 403 when it has no pending approval or the approver is the author's side.",
+      "Approve a run that waits for approval, a fork's whose author can't write here (actions:write, not limited to some paths; never the change's author or their own agents): its approval recorded, its run_approval decisions settled, and its next attempt dispatched as a re-run. 201 {runId, attempt, dispatchId}; 403 when it has no pending approval or the approver is the author's side.",
   },
   {
     aspect: "ci",

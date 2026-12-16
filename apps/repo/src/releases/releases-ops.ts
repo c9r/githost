@@ -289,8 +289,6 @@ function settleTag(
     act: answer.act,
     reason: "release",
     session: null,
-    chain: subject.chain,
-    login: subject.login,
   };
   const [result] = RefsOps.apply(
     access,

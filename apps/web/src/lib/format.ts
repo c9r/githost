@@ -139,12 +139,13 @@ export const plural = (n: number, one: string, many = `${one}s`) =>
 export const counted = (n: number, one: string, many = `${one}s`) =>
   `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 
+/** What a ref update did; an id is null where it was taken back and the reader can't write. */
 export function describeUpdate(
-  old: string,
-  neu: string,
+  old: string | null,
+  neu: string | null,
 ): "created" | "deleted" | "updated" {
-  if (isZero(old)) return "created";
-  if (isZero(neu)) return "deleted";
+  if (old !== null && isZero(old)) return "created";
+  if (neu !== null && isZero(neu)) return "deleted";
   return "updated";
 }
 
@@ -311,13 +312,14 @@ export const refLogPath = (
     confirm?: string;
     archive?: string;
     done?: string;
+    failed?: string;
   } = {},
 ) => {
   const p = new URLSearchParams();
   if (ref !== null && ref !== undefined && ref !== "") p.set("ref", ref);
   if (q.before !== undefined && q.before !== 0)
     p.set("before", String(q.before));
-  for (const k of ["confirm", "archive", "done"] as const) {
+  for (const k of ["confirm", "archive", "done", "failed"] as const) {
     const v = q[k];
     if (v !== undefined && v !== "") p.set(k, v);
   }
@@ -381,6 +383,12 @@ export const runPath = (repo: string, id: string | number, attempt?: number) =>
 /** The GitHub-shaped API of a repository (`/api/v3/repos/<owner>/<name>`); flat names are acceptance's. */
 export const ciApiPath = (repo: string) =>
   `/api/v3/repos/${repo.includes("/") ? repoSeg(repo) : `acceptance/${seg(repo)}`}`;
+/** An artifact's ZIP, from its run's page (GitHub's URL). */
+export const artifactPath = (
+  repo: string,
+  run: string | number,
+  id: string | number,
+) => `${runPath(repo, run)}/artifacts/${seg(String(id))}`;
 /** A job and its log. Target: `/<owner>/<repo>/actions/runs/<run>/job/<id>`. */
 export const jobPath = (repo: string, id: string | number) =>
   `${repoActionsPath(repo)}/jobs/${seg(String(id))}`;
@@ -511,7 +519,7 @@ export const ms = (at: string | null | undefined): number | null =>
 /** Target: `/<owner>/<repo>/settings[/access|branches]`. */
 export const repoSettingsPath = (
   repo: string,
-  section?: "access" | "branches",
+  section?: "access" | "branches" | "actions",
 ) => `${repoPath(repo)}/settings${section !== undefined ? `/${section}` : ""}`;
 /** Target: `/<owner>/<repo>/tree/<ref>/<path>`. */
 /** The branches page: every branch, its tip and protection. */

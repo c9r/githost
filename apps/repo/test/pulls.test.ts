@@ -6,6 +6,7 @@ import type {
   CodeActions,
   Granted,
 } from "@githost/engine/contract";
+import { HttpError } from "@githost/lib/http-error";
 import { describe, expect, it } from "vitest";
 import migration0006 from "../migrations/pulls/0006-verdicts.sql";
 import migration0007 from "../migrations/pulls/0007-thread-count.sql";
@@ -342,6 +343,48 @@ describe("pulls: reviews", () => {
     ]);
   });
 
+  it("takes a verdict on the maker's pull request only from an agent given a role of its own, and keeps whom each counts as", async () => {
+    const LEAD = 2 ** 40 + 1;
+    const lead = { accountId: LEAD, login: "ines/lead" };
+    const worker = (id: number, roleFrom: typeof lead | null): Issues.Acting =>
+      withAct(acting(id, "write", OWNER), { chain: [LEAD, OWNER], roleFrom });
+    const out = await withCollab((access) => {
+      const n = PullsOps.openPull(
+        access,
+        acting(LEAD, "write", OWNER),
+        {
+          create: {
+            title: "Wrap the header",
+            head: { ref: "feature", oid: B, repoId: 1001 },
+            base: { ref: "main", oid: A, repoId: 1001 },
+          },
+          mentions: [],
+        },
+        T0,
+      ).number;
+      const approve = (by: Issues.Acting) =>
+        PullsOps.submitReview(access, by, n, { event: "APPROVE" }, T0 + 1);
+      const allowed = (by: Issues.Acting) =>
+        PullsOps.readPullPage(access, by, n, {}).viewer.pull.approve.allowed;
+      const unassigned = worker(LEAD + 1, lead);
+      const reviewer = worker(LEAD + 2, null);
+      return {
+        allowed: [allowed(unassigned), allowed(reviewer)],
+        refused: thrown(() => approve(unassigned)),
+        state: approve(reviewer).state,
+        kept: PullsSql.selectVerdicts(access.context.sql, n).map((v) => [
+          v.authorId,
+          v.countsAs,
+        ]),
+      };
+    });
+    expect(out.allowed).toEqual([false, true]);
+    expect(out.refused.status).toBe(422);
+    expect(out.refused.message).toContain("your review counts as ines/lead's");
+    expect(out.state).toBe("APPROVED");
+    expect(out.kept).toEqual([[LEAD + 2, null]]);
+  });
+
   it("decides on approval, waits on a merger, and dismisses the approval when the head moves", async () => {
     const out = await withCollab((access) => {
       const n = open(access).number;
@@ -547,6 +590,103 @@ describe("pulls: reviews", () => {
 });
 
 describe("pulls: a pending review's draft comments", () => {
+  it("reads, edits and deletes a draft by the id it keeps, and the review's body, for its author alone", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      const review = PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        {
+          comments: [
+            { path: "a.ts", line: 3, body: "Hmm." },
+            { path: "b.ts", line: 7, body: "Typo." },
+          ],
+        },
+        T0 + 1,
+      ).reviewId;
+      const drafts = PullsOps.draftsOf(access, owner, n, review) ?? [];
+      const [first = 0, second = 0] = drafts.map((c) => c.commentId);
+      const others = {
+        review: PullsOps.draftsOf(access, reader, n, review),
+        comment: PullsOps.draft(access, reader, first),
+        signedOut: PullsOps.draft(access, null, first),
+        edit: thrown(() =>
+          PullsOps.editLineComment(access, reader, first, "Mine?", T0 + 2),
+        ).status,
+        remove: thrown(() =>
+          PullsOps.deleteLineComment(access, reader, first, T0 + 2),
+        ).status,
+        body: thrown(() =>
+          PullsOps.editReview(access, reader, n, review, "Mine?", T0 + 2),
+        ).status,
+      };
+      const edited = PullsOps.editLineComment(
+        access,
+        owner,
+        first,
+        "Hmm, why?",
+        T0 + 2,
+      );
+      PullsOps.deleteLineComment(access, owner, second, T0 + 3);
+      const body = PullsOps.editReview(
+        access,
+        owner,
+        n,
+        review,
+        "Two things.",
+        T0 + 4,
+      );
+      const sent = PullsOps.submitPending(
+        access,
+        owner,
+        n,
+        "COMMENT",
+        undefined,
+        T0 + 5,
+      );
+      const lines = PullsSql.selectReviewComments(
+        access.context.sql,
+        1001,
+        n,
+        0,
+        10,
+      ).items.map((c) => [c.commentId, c.body]);
+      const after = PullsOps.draft(access, owner, first);
+      return {
+        review,
+        drafts,
+        first,
+        others,
+        edited,
+        body,
+        sent,
+        lines,
+        after,
+      };
+    });
+    expect(out.drafts.map((c) => [c.path, c.line, c.reviewId])).toEqual([
+      ["a.ts", 3, out.review],
+      ["b.ts", 7, out.review],
+    ]);
+    expect(out.others).toEqual({
+      review: undefined,
+      comment: undefined,
+      signedOut: undefined,
+      edit: 404,
+      remove: 404,
+      body: 404,
+    });
+    expect(out.edited.body).toBe("Hmm, why?");
+    expect([out.body.state, out.body.body]).toEqual(["PENDING", "Two things."]);
+    expect([out.sent.reviewId, out.sent.body]).toEqual([
+      out.review,
+      "Two things.",
+    ]);
+    expect(out.lines).toEqual([[out.first, "Hmm, why?"]]);
+    expect(out.after).toBeUndefined();
+  });
+
   it("edits and removes a draft by its id, the author's alone, and submits what's left", async () => {
     const out = await withCollab((access) => {
       const n = open(access).number;
@@ -1270,7 +1410,7 @@ describe("pulls: a line comment's diff hunk", () => {
       const asked: Engine.Params[] = [];
       const access = withEngine(plain, asked, () => [
         { diffHunk: "@@ -1 +1,2 @@\n a\n+b", position: 2 },
-        null,
+        { diffHunk: "@@ -99 +99 @@\n-c", position: 1 },
       ]);
       const comments = await withHunks(
         access,
@@ -1291,7 +1431,35 @@ describe("pulls: a line comment's diff hunk", () => {
         ],
       },
     ]);
-    expect(out.hunks).toEqual(["@@ -1 +1,2 @@\n a\n+b", undefined, undefined]);
+    expect(out.hunks).toEqual([
+      "@@ -1 +1,2 @@\n a\n+b",
+      undefined,
+      "@@ -99 +99 @@\n-c",
+    ]);
+  });
+
+  it("refuses a line the diff doesn't have, naming it", async () => {
+    const refused = await withCollab((plain) => {
+      const n = open(plain).number;
+      const access = withEngine(plain, [], () => [
+        { diffHunk: "@@", position: 1 },
+        null,
+      ]);
+      return withHunks(
+        access,
+        n,
+        [line(), line({ path: "b.ts", line: 99, side: "LEFT" })],
+        null,
+      ).then(
+        () => null,
+        (e: unknown) =>
+          e instanceof HttpError ? [e.status, e.message] : [String(e)],
+      );
+    });
+    expect(refused).toEqual([
+      422,
+      "b.ts line 99 of the old side isn't in this pull request's diff: comment on a line the diff shows",
+    ]);
   });
 
   it("is left out when the engine fails or the head moves meanwhile, and the comment still stands", async () => {
@@ -1551,7 +1719,7 @@ describe("pulls: what a closed, merged or draft pull keeps", () => {
             owner: OWNER,
             chain: [OWNER],
             token: null,
-            credential: { kind: "token", id: "t-agent" },
+            credential: { kind: "token", id: "t-agent", expiresAt: null },
             grantVersion: 7,
             session: null,
           },
@@ -1855,7 +2023,8 @@ describe("pulls: reach on reviews and line comments", () => {
       const excerpts = (type: string) =>
         sql
           .exec<{ payload: string }>(
-            "SELECT payload FROM repo_events WHERE type = ? ORDER BY seq",
+            "SELECT json_extract(event, '$.payload') AS payload FROM replication_out " +
+              "WHERE json_extract(event, '$.kind') = ? ORDER BY seq",
             type,
           )
           .toArray()

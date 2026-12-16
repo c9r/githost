@@ -75,9 +75,6 @@ function actingOf(
     act: answer.act,
     role: answer.role,
     relation: relationOf(access, answer),
-    chain: answer.subject.chain,
-    pushes: answer.pushes,
-    refs: answer.refs,
   };
 }
 
@@ -118,6 +115,7 @@ function actingWithJob(
     pushes: answer.pushes,
     // A job approves nothing, so it gives no verdict.
     refs: null,
+    countsAs: null,
   };
 }
 
@@ -149,7 +147,8 @@ function pusherOf(
         ? "owner"
         : "collaborator",
     chain: write.chain,
-    refs: null,
+    countsAs: write.countsAs,
+    refs: write.refs ?? null,
   };
 }
 

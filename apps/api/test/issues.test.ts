@@ -294,8 +294,26 @@ describe("REST v3 issues: the rest of GitHub's surface (A-417)", () => {
     expect(items.map((i) => field(i, "event"))).toEqual([
       "commented",
       "labeled",
+      "cross-referenced",
+      "cross-referenced",
+      "closed",
     ]);
     expect(field(items[0], "actor")).toEqual(field(items[0], "user"));
+    // What mentioned it here, as it is now; one in another repository isn't described.
+    const source = field(field(items[2], "source"), "issue");
+    expect([
+      field(source, "number"),
+      field(source, "title"),
+      field(source, "state"),
+      String(field(source, "html_url")).endsWith("/pull/4"),
+      field(field(source, "pull_request"), "merged_at"),
+    ]).toEqual([4, "Fix it", "closed", true, "2023-11-14T22:13:20Z"]);
+    expect(field(items[3], "source")).toBeUndefined();
+    // The pull request whose merge closed it.
+    expect([
+      field(items[4], "commit_id"),
+      field(field(items[4], "pull_request"), "number"),
+    ]).toEqual(["c".repeat(40), 4]);
   });
 
   it("reads, edits and deletes labels and milestones; an unknown label is 404 and PATCH makes none", async () => {

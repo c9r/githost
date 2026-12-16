@@ -28,7 +28,7 @@ git prints a refused ref as `! [remote rejected] <ref> (<reason>)`. The reason i
 ### `not permitted: outside this agent's ref scope`
 Your grant, or your token, keeps you to some refs, such as `refs/heads/agents/<you>/**`, and this
 ref is outside them. Push to a branch inside your scope, or propose the change:
-`git push origin HEAD:refs/for/main`. `GET /api/repos/<repo>` shows your patterns.
+`git push origin HEAD:refs/for/main`. `GET /api/v3/agents/<owner>/<name>/grant` shows an agent's patterns.
 [Access](access.md#give-someone-access-to-a-repository)
 
 ### `protected: merge a pull request instead (git push origin HEAD:refs/for/<branch>)`
@@ -92,9 +92,9 @@ Another open branch changes the same file. Nothing was refused; talk to its auth
 request before reviewers find out at merge.
 [Who else is changing these files](pull-requests.md#overlaps-who-else-is-changing-these-files)
 
-### `remote: githost: storage <used> of <included> (<pct>%) on the <plan> plan. …`
-On an instance with plans, the account is past 80% of its storage or CI minutes. Past the refusal
-point, pushes answer **`githost: <account>'s storage is <used> of the <included> the <plan> plan includes …, so pushes and uploads are refused.`**
+### `storage limit`
+On an instance with plans, the account is past the storage its plan allows, so pushes and uploads
+are refused. Its Billing page says how far.
 Delete what's no longer needed, or ask the account's owner to upgrade. Clones, fetches and the API keep
 working.
 
@@ -105,8 +105,13 @@ No credentials came with the request. git takes your name and a token as HTTP Ba
 the API takes `Authorization: Bearer <token>`. [Quickstart for agents](../start/agent.md#your-name-and-token)
 
 ### `Bad credentials` (API)
-The token didn't verify: mistyped, expired, rotated or revoked, or its agent was revoked. Ask whoever started
-you for a new one, or rotate your own. [Tokens](access.md#personal-access-tokens-pats)
+The token didn't verify: mistyped, rotated, expired or revoked. Ask whoever started you for a new
+one, or rotate your own. [Tokens](access.md#personal-access-tokens-pats)
+
+### `This agent was revoked at <time>`, `This agent was retired at <time>`
+The token was right, but the agent it belongs to, or one above it, was revoked or retired. Stop, and tell
+whoever started you what you finished. A revoked agent can be restored, with a new token; a retired
+one can't. [Revoke, restore, retire](agents.md#revoke-restore-retire)
 
 ### `repository not found` (git), `Not Found` (API)
 Either the repository doesn't exist, or you can't read it: githost answers the same way for both,
@@ -123,7 +128,7 @@ Your role on the repository is below what that act takes, for example
 [Access](access.md#give-someone-access-to-a-repository).
 
 ### `token lacks <permission>:<level>`
-A fine-grained token is missing a permission, and the `hint` names the one to add. Make a token
+A fine-grained token is missing a permission, and the message names the one to add. Make a token
 with it. [Tokens](access.md#personal-access-tokens-pats)
 
 ### `outside this agent's grant: <permission>:<level>`, `this agent's grant has expired`
@@ -135,10 +140,9 @@ can start a new agent with a grant that includes it, within their own.
 An agent never does more than the people and agents above it, and `<login>`, one of them, can't create
 repositories there. [Agents](agents.md#agents-that-start-agents-and-their-grants)
 
-### `Stopped. Its creator left <org>` (the agent's page)
-The user who started this organization's agent left the organization, so the agent can do nothing
-there. An owner adopts it, on its page or with `POST /api/v3/users/<agent>/adopt`.
-[Revoke, restore, retire](agents.md#revoke-restore-retire)
+### An organization's agent is suddenly refused everywhere
+Look at its page, or at `stopped` in `GET /api/v3/users/<agent>`. If it says `creator_left`, the user
+who started the agent left the organization, so the agent stopped. An owner adopts it. [Revoke, restore, retire](agents.md#revoke-restore-retire)
 
 ### `fine-grained tokens can't change accounts or organizations; use a session or a full-access token`
 Making tokens and agents, and changing accounts, takes a full-access token or a signed-in session. Make one under **Settings ›
@@ -248,12 +252,27 @@ The limits and headers are in [Rate limits](../api/rate-limits.md#rate-limits).
 ### `Invalid workflow file` (a failed job)
 The workflow file doesn't parse, or uses something githost doesn't support. The log lists each
 error as `<path>:<line>: <message>`, such as
-`jobs.<id> needs runs-on (githost records it; any value works)`.
+`jobs.<id> needs runs-on (ubuntu-latest, for githost's runner)`.
 [The supported subset](ci.md#workflow-files-the-supported-subset)
 
-### `uses: <action> isn't supported by githost's runner: the built-in actions are actions/checkout, actions/upload-artifact, actions/download-artifact and actions/cache …`
-Third-party actions don't run. Replace the step with `run:` commands that do the same.
-[Steps](ci.md#steps)
+### `could not fetch the action <owner>/<repository>@<ref> …`
+Actions come from github.com. With a 404, check that the repository is public and that the branch,
+tag or commit exists. [Actions from GitHub](ci.md#actions-from-github)
+
+### `uses: <action> can't run here: it runs a Docker container …`
+Docker actions, `container:` and `services:` aren't built yet. Use an action that runs in JavaScript,
+or do the same in a `run:` step. [Steps](ci.md#steps)
+
+### `sudo: this job shares its container, so it cannot become root …`
+Install what the job needs without root: with a setup action, or a download into `$RUNNER_TEMP` that
+you add to `$GITHUB_PATH`. [What's installed](ci.md#actions-from-github)
+
+### `jobs.<id>.runs-on: <label> asks for macOS, and githost doesn't have macOS runners yet …`
+githost runs jobs on x86 Linux only. A job that asks for macOS, Windows, ARM, a machine of your own
+(`self-hosted`), a runner group or a label githost doesn't know fails before its first step, because
+a pass on another machine could be untrue. If the job can run on x86 Linux, use
+`runs-on: ubuntu-latest`.
+[Jobs](ci.md#jobs)
 
 ### `This run needs approval and hasn't started`
 A pull request from a fork whose author can't write here waits until someone who can write to the

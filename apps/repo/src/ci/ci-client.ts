@@ -1162,6 +1162,22 @@ async function runnerArtifacts(
   }>();
 }
 
+/** `GET /ci/jobs/:id/summary`: where a job's step summary is. */
+async function summaryPlan(
+  access: CollabAccess,
+  repoId: number,
+  jobId: number,
+): Promise<{ readonly key: string; readonly size: number }> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/ci/jobs/" + String(jobId) + "/summary",
+    )
+  ).json<{ readonly key: string; readonly size: number }>();
+}
+
 /** `GET /ci/dispatches/:id/artifacts/:artifactId/zip`: where the runner's artifact is. */
 async function runnerArtifactZip(
   access: CollabAccess,
@@ -1219,6 +1235,7 @@ export {
   artifactUpload,
   artifactUploadStarted,
   artifactZip,
+  summaryPlan,
   completeArtifact,
   deleteArtifact,
   getArtifact,

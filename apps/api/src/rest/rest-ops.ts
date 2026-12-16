@@ -107,12 +107,12 @@ interface RestCaller {
   readonly now: number;
 }
 
-/** GitHub's 401 for a credential refused or one that can't be read. */
-function badCredentials(): HttpError {
+/** GitHub's 401 for a credential refused or one that can't be read; `message` when there's more to say. */
+function badCredentials(message = "Bad credentials"): HttpError {
   return new HttpError({
     status: 401,
     type: "bad_credentials",
-    message: "Bad credentials",
+    message,
   });
 }
 
@@ -138,7 +138,7 @@ async function callerOf(call: RestCall, asked: Meter): Promise<RestCaller> {
   if (isSeal(credential))
     return await jobCaller(call, credential, meter, { ip, rid, now });
   const who = await authenticate(env, credential, { ip, rid, meter, now });
-  if (who.kind === "refused") throw badCredentials();
+  if (who.kind === "refused") throw badCredentials(who.message);
   if (who.kind === "limited") throw limited(who.retryAfter);
   if (who.kind === "over")
     refuseRate(request, { kind: "account", id: who.principal?.id }, who.rate);

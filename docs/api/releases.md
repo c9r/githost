@@ -48,15 +48,7 @@ ours: `agent`, `user` or `admin`).
 - `DELETE …/releases/{id}` → 204. Deletes its assets; the tag stays.
 
 **Release**: `{url, html_url, assets_url, upload_url, tarball_url, zipball_url, id, node_id, tag_name, target_commitish, name, body, draft, prerelease, created_at, published_at, author, assets}`.
-With `Accept: application/vnd.github.html+json` (or `full+json`), as on GitHub, each release
-also has `body_html`: the notes rendered by the engine's markdown, as READMEs are (CommonMark
-with GitHub's extensions, sanitized; at most 128 KiB of each body). One engine call per response,
-whatever the page size; none when no release has notes. As on GitHub, `body_html` autolinks
-`#n` (to the issue or pull request here, when it exists), `owner/repo#n` (to that issue, not
-looked up), commit ids of 7–40 hex digits (to the commit, when one exists here) and `@login` (to
-the account, when it exists), outside code and links; links are root-relative. The lookups are
-one call each for the whole response (Repo, directory; the engine resolves commit ids in its render call): at most 7
-subrequests. `html_url` opens the release's page in
+`body_html` is missing: the notes come as Markdown, whatever `Accept` asks. `html_url` opens the release's page in
 the web UI (`/<owner>/<repo>/releases/tag/<tag>`); the list is at `/<owner>/<repo>/releases`, and
 tags at `/<owner>/<repo>/tags`.
 
@@ -65,8 +57,9 @@ Bytes live in R2 (`assets/r<repo id>/<release>/<asset>`: renames move nothing); 
 
 - `POST …/releases/{id}/assets?name=&label=` with the bytes as the body (`Content-Type` is kept;
   `Content-Length` required, from 1 byte to 2 GiB) → 201 asset. This is `upload_url`.
-  Names outside `[A-Za-z0-9._+@~-]` have those characters replaced by `.`; a name already
-  uploaded on the release is 422 `already_exists`. At most 1000 assets per release.
+  A name is 1 to 255 characters, without slashes or control characters (422), and is kept as given;
+  GitHub replaces characters it doesn't like. A name already uploaded on the release is 422
+  `already_exists`. At most 1000 assets per release.
 - One request carries the whole asset, so a host behind Cloudflare also refuses one over its zone's own
   request limit (100 MB on Cloudflare's Free and Pro plans). Uploading an asset in parts is missing.
 - `GET …/releases/{id}/assets` → the release's assets.
@@ -75,7 +68,7 @@ Bytes live in R2 (`assets/r<repo id>/<release>/<asset>`: renames move nothing); 
 - `GET /{owner}/{repo}/releases/download/{tag}/{name}` (`browser_download_url`): the bytes, with
   any credential above (browsers: the session cookie). Downloads count in `download_count`.
 - `PATCH …/releases/assets/{asset}` `{name?, label?}`, `DELETE …/releases/assets/{asset}` → 204.
-  A `label` is at most 1,000 characters: a longer one is refused with `422` (`field: "label"`), on upload too.
+  A `label` is at most 255 characters: a longer one is refused with `422` (`field: "label"`), on upload too.
 
 **Asset**: `{url, browser_download_url, id, node_id, name, label, state, content_type, size, download_count, created_at, updated_at, uploader}`.
 
@@ -97,8 +90,7 @@ at `/<owner>/<name>.git`.
   only the default branch), logged in its ref log as made by you (reason `fork`), and the parent's
   visibility (acceptance repositories are always private). At most 10 subrequests, none of them
   to the engine or R2.
-- `GET /api/v3/repos/{owner}/{repo}/forks` → the forks made from this repository, newest first
-  (`forked_by` is ours).
+- `GET /api/v3/repos/{owner}/{repo}/forks` → the forks made from this repository that you can see, newest first.
 - `POST /api/v3/repos/{owner}/{fork}/merge-upstream` `{branch}` (write access to the branch) →
   `{message, merge_type: "fast-forward" | "merge" | "none", base_branch}`: brings the fork's branch
   up to the parent's, creating it if the fork doesn't have it. A branch that has diverged gets a
@@ -107,8 +99,8 @@ at `/<owner>/<name>.git`.
   409 if the two conflict (nothing changes), 422 if the repository isn't a fork or the parent lacks
   the branch, 403 if you can't read the parent.
 
-**Consistency.** Cross-repository views (`/api/events`, `/api/repos/:repo/events`, activity,
-`/api/repos`, `/api/pulls`) read one Tenant (the org's or user's index), which Cloudflare
+**Consistency.** Cross-repository views (`/api/events`, activity,
+`/api/v3/user/repos`) read one Tenant (the org's or user's index), which Cloudflare
 Queues feed after a write returns (Repo DO outbox → `events` → router → `index`); a repository
 of another org that you hold a role on reaches your own Tenant one step later. Losing a role
 hides that repository from you in the same request. They are eventually consistent: a

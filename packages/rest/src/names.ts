@@ -92,6 +92,8 @@ export interface Names {
   readonly repos: ReadonlyMap<number, DirectoryRepo>;
   /** People and orgs, and owned agents as Bots named `owner/name` with their owner. */
   readonly accounts: ReadonlyMap<number, Account>;
+  /** Of the agents named, the retired ones: history still names them. */
+  readonly retired: ReadonlySet<number>;
 }
 
 /** `xs` in lists of at most MAX_LOOKUP, as each directory lookup takes them. */
@@ -119,7 +121,7 @@ export async function namesOf(
   );
   const accountSet = [...asked];
   if (repoSet.length === 0 && accountSet.length === 0)
-    return { repos: new Map(), accounts };
+    return { repos: new Map(), accounts, retired: new Set() };
   const rows = await batch(deps.directory, [
     ...chunks(repoSet).map(reposByIdsQuery),
     ...chunks(accountSet.filter((id) => !isAgentId(id))).map(
@@ -128,6 +130,7 @@ export async function namesOf(
     ...chunks(accountSet.filter(isAgentId)).map(agentsByIdsQuery),
   ]);
   const repos = new Map<number, DirectoryRepo>();
+  const retired = new Set<number>();
   // The kinds share one batch of chunks, so each row tells its kind by its columns: only
   // accounts have a login, and of the others only repositories their owner's login version.
   for (const r of rows.flat()) {
@@ -144,15 +147,17 @@ export async function namesOf(
         ownerLoginV: r.login_v,
         redirected: false,
       });
-    else
+    else {
       accounts.set(r.id, {
         id: r.id,
         login: r.owner + "/" + r.name,
         type: "Bot",
         owner: { login: r.owner, type: r.owner_type },
       });
+      if (r.retired_at !== null) retired.add(r.id);
+    }
   }
-  return { repos, accounts };
+  return { repos, accounts, retired };
 }
 
 /** The directory account a login names (an old login follows its rename), or 404. 1 call. */
@@ -354,6 +359,21 @@ function mentionIds(
     if (id !== undefined) ids.add(id);
   }
   return [...ids];
+}
+
+/**
+ * Who `texts` @mention, for a write whose repository is already read (GraphQL's). 1 call, or none
+ * when no text names anyone.
+ */
+export async function mentionsOf(
+  deps: Deps,
+  owner: string,
+  name: string,
+  texts: readonly (string | undefined)[],
+): Promise<MentionsIn> {
+  const asked = mentionCandidates(texts, owner + "/" + name, MAX_LOOKUP);
+  if (asked.length === 0) return () => ({});
+  return (await repoAndMentions(deps, owner, name, texts)).mentionsIn;
 }
 
 /**

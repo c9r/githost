@@ -11,6 +11,7 @@ const CODE_SERVICE_ROUTES: readonly Route[] = [
     aspect: "code",
     method: "POST",
     path: "/code/:action",
+    whileStopped: true,
     accepts: CODE,
     subrequests: 5,
     summary:
@@ -24,6 +25,7 @@ const CODE_OBJECT_ROUTES: readonly Route[] = [
     aspect: "code",
     method: "POST",
     path: "/code/:action",
+    whileStopped: true,
     accepts: CODE,
     subrequests: 5,
     summary:

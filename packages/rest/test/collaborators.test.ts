@@ -196,7 +196,23 @@ void describe("the collaborators list", () => {
       second.items.map((c) => c.limited_by),
       [undefined, { login: "mona", role_name: "write" }],
     );
-    assert.equal(second.next, null);
+    // An agent helper made acts with its role and names it; a retired one isn't listed.
+    assert.ok(second.next !== null);
+    const third = await listCollaborators(deps, "mona", "kiosk", {
+      limit: 2,
+      cursor: second.next,
+    });
+    assert.deepEqual(
+      third.items.map((c) => [c.role_name, c.sources, c.limited_by]),
+      [
+        [
+          "write",
+          [{ kind: "maker", maker: "mona/helper", role_name: "write" }],
+          null,
+        ],
+      ],
+    );
+    assert.equal(third.next, null);
     // The Tenant says when the list is trimmed; rest passes it on.
     const trimmed = await listCollaborators(deps, "mona", "kiosk", {
       affiliation: "direct",
