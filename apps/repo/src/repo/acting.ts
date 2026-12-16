@@ -148,7 +148,7 @@ function pusherOf(
         : "collaborator",
     chain: write.chain,
     countsAs: write.countsAs,
-    refs: null,
+    refs: write.refs ?? null,
   };
 }
 

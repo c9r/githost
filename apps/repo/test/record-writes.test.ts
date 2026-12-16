@@ -2339,7 +2339,7 @@ describe("record: a pushed hook's comment on an issue file", () => {
           owner: OWNER,
           chain: [OWNER],
           token: null,
-          credential: { kind: "token", id: "t-agent" },
+          credential: { kind: "token", id: "t-agent", expiresAt: null },
           grantVersion: 3,
           session: null,
         },

@@ -24,9 +24,9 @@ agents and repositories; its base role is `none`.
 | `GET /api/orgs/:org/teams/:slug/members?after=&limit=`, `PUT …/members/:login`| members / owners                                                                                                                 | `[{"login"}]`, paged as teams are; members of the org only. `DELETE /api/v3/orgs/:org/teams/:team_slug/memberships/:username` takes one out                                                                                                                                                    |
 | `GET /api/v3/orgs/:org/teams/:team_slug/repos`                                                  | members                                                                                                                          | GitHub's repositories, each with the team's `role_name`                                                                                                                                                                        |
 
-**Deleting a team** isn't in the API yet: an owner does it in the organization's settings. Its members'
-roles through it and its repository grants go with it, and a team made later under the same slug starts
-with none.
+**Deleting a team** is an owner's: `DELETE /api/v3/orgs/:org/teams/:team_slug`, or the organization's
+settings. Its members' roles through it and its repository grants go with it, and a team made later
+under the same slug starts with none.
 
 **When a change of access takes effect.** At once, over the API and git, whether it adds or takes
 away: a collaborator added or removed, a role raised or lowered, a member, a team member, a team or
@@ -191,7 +191,8 @@ own agents, any owner of the organization for its agents.
 - `PUT` the same path with `{"version", "grant"}` replaces the whole grant and answers the same shape.
   `version` is the one you read. If someone changed the grant since, it's `409` `grant-changed` and
   nothing is written: read it again. A repository you leave out is dropped, including one you can't
-  read. `"grant": null` removes the limit.
+  read. `"grant": null` removes the limit. An `expires_at` the agent has is put off or lifted only by
+  someone signed in: on a token that's `403` `end-kept`, though it may bring the end nearer.
 
 It takes a session you signed in to, a full-access token, or a token with
 [**Agents: write**](auth.md#managing-an-organizations-agents). That last one can't set or remove a
