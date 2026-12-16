@@ -19,6 +19,8 @@ import { nested } from "../../../../lib/nest";
 import Layout from "../../../../layouts/Layout.astro";
 import DecisionChoice from "../../../../components/record/DecisionChoice.astro";
 import Breadcrumbs from "../../../../components/Breadcrumbs.astro";
+import Belief from "../../../../components/standing/Belief.astro";
+import Guess from "../../../../components/standing/Guess.astro";
 import PageHeader from "../../../../components/PageHeader.astro";
 import Button from "../../../../components/Button.astro";
 import Flash from "../../../../components/Flash.astro";
@@ -47,6 +49,16 @@ import { BECAUSE_MAX, becauseOf, frontOf, frontValue, withDecided, withFeedback,
 const UNLISTED = Symbol("unlisted");
 const decidedText = (r: ReturnType<typeof withDecided>) =>
   "text" in r ? r.text : r.refused === "not an option" ? UNLISTED : undefined;
+/** The answer a decision file gives, and its reason; each undefined where it gives none. */
+const answerIn = (text: string) => {
+  const lines = frontOf(text)?.lines ?? [];
+  const one = (key: string) => {
+    const v = frontValue(lines, key);
+    const value = (typeof v === "string" ? v : v?.[0])?.trim();
+    return value === "" ? undefined : value;
+  };
+  return { decided: one("decided"), because: one("because") };
+};
 import { consequence, decisionHtml, decisionText } from "../../../../lib/record-text/decision-text";
 
 const name = repoParam(Astro.params);
@@ -93,7 +105,6 @@ if (Astro.request.method === "POST") {
   const to = String(form.get("to") ?? "").trim().replace(/^@/, "");
   const why = becauseOf(String(form.get("because") ?? ""));
   lastWhy = why ?? "";
-  const was = d.decided ?? "";
   const base = String(form.get("base") ?? "");
   if (!d.viewer.can_decide) error = "You can't decide this one.";
   else if (!ACTS.includes(raw)) error = "That isn't something this page does.";
@@ -107,13 +118,20 @@ if (Astro.request.method === "POST") {
     else if (!/^[0-9a-f]{40,64}$/.test(base)) error = "That form is from an older page. Reload to see the decision as it is.";
     else {
       try {
-        const blob = await code.blob(name, { ref: branch, path });
+        const from = String(form.get("before") ?? "");
+        // Undo puts back what the file said before their commit: that version of it is read, not the form.
+        const [blob, prior] = await Promise.all([
+          code.blob(name, { ref: branch, path }),
+          act === "undo" && /^[0-9a-f]{40,64}$/.test(from) ? code.blob(name, { ref: from, path }) : null,
+        ]);
+        const back = typeof prior?.content === "string" ? answerIn(prior.content) : undefined;
         const text = blob.content;
         const next =
           blob.oid !== base ? null
           : text === null ? undefined
           : act === "feedback" ? withFeedback(text, note)
           : act === "hand" ? withFor(text, [to])
+          : act === "undo" ? (back === undefined ? null : decidedText(withDecided(text, back.decided, false, back.because)))
           : decidedText(withDecided(text, answer === "" ? undefined : answer, false, why));
         if (next === null) error = CHANGED;
         else if (next === undefined) error = `${path} has no front matter, so it isn't a decision file.`;
@@ -122,14 +140,15 @@ if (Astro.request.method === "POST") {
           const message =
             act === "feedback" ? `Feedback: ${d.title}`
             : act === "hand" ? `Handed to ${to}: ${d.title}`
-            : act === "undo" ? (answer === "" ? `Reopened: ${d.title}` : `Decided: ${answer} (undo)`)
+            : act === "undo" ? (back?.decided === undefined ? `Reopened: ${d.title}` : `Decided: ${back.decided} (undo)`)
             : d.assumed_by !== null ? `Answered: ${d.title.length > 60 ? `${d.title.slice(0, 59).trimEnd()}…` : d.title}`
             : `Decided: ${answer}`;
           const done = await onRepo(s, "repo commit", (a) => CommitsClient.commitFiles(a, found.repoId, { branch, message, edits: [{ path, content: next, base }] }));
           // The page that comes back is drawn from this commit, not the index, which catches up within
           // moments: what was decided (or reopened), and the blob its forms act on next.
           const at = done.blobs[path] ?? "";
-          const q = act === "decide" ? { decided: answer, was, ...(d.because !== null ? { was_because: d.because } : {}) } : act === "undo" ? { undone: "1", now: answer } : act === "feedback" ? { sent: "feedback" } : { handed: to };
+          // Never anyone's words: an address ends up in logs and histories. The commit has them.
+          const q = act === "decide" ? { decided: "1", ...(done.old === null ? {} : { before: done.old }) } : act === "undo" ? { undone: "1" } : act === "feedback" ? { sent: "feedback" } : { handed: to };
           return Astro.redirect(`${here}?${new URLSearchParams({ ...q, ...(at !== "" ? { at } : {}) })}`, 303);
         }
       } catch (e) {
@@ -142,31 +161,26 @@ if (Astro.request.method === "POST") {
 }
 
 const params = Astro.url.searchParams;
-// Just decided here: what was chosen, and what it was before (Undo puts that back; "" reopens).
-const justDecided = params.get("decided") ?? undefined;
-const before = params.get("was") ?? "";
-const beforeWhy = params.get("was_because") ?? "";
 const undone = params.get("undone") === "1";
-// What Undo put back ("" reopened it).
-const now = params.get("now") ?? "";
 const sent = params.get("sent") === "feedback";
 const handed = params.get("handed") ?? undefined;
 // The index catches up with the commit within moments; until then the page says what this person
 // just committed: the choice, what Undo put back, or that it's someone else's to decide now.
 const canDecide = d.viewer.can_decide && handed === undefined;
-const decided =
-  justDecided !== undefined && d.viewer.can_decide ? justDecided
-  : undone && d.viewer.can_decide ? (now !== "" ? now : undefined)
-  : (d.decided ?? undefined);
 // The blob every form acts on: the one just committed here, else the one the page was drawn from.
 const at = params.get("at") ?? "";
 const base = /^[0-9a-f]{40,64}$/.test(at) ? at : d.oid;
+// What they just wrote or put back, read from the file their commit made (the index may not have it
+// yet), so the page never says someone's words from its own address.
+const just = (params.get("decided") === "1" || undone) && d.viewer.can_decide && !error;
+const saved = just && base !== d.oid ? await code.blob(name, { ref: branch, path }).catch(() => null) : null;
+const given = saved?.oid === base && typeof saved.content === "string" ? answerIn(saved.content) : { decided: d.decided ?? undefined, because: d.because ?? undefined };
+const decided = given.decided;
 const open = decided === undefined;
-// What they just wrote, read back from the file their commit made (the index may not have it yet), so
-// the page never says someone's words from its own address.
-const saved = justDecided !== undefined && !error && base !== d.oid ? await code.blob(name, { ref: branch, path }).catch(() => null) : null;
-const savedWhy = saved?.oid === base && typeof saved.content === "string" ? frontValue(frontOf(saved.content)?.lines ?? [], "because") : undefined;
-const said = typeof savedWhy === "string" && savedWhy !== "" ? savedWhy : base === d.oid ? d.because : null;
+const justDecided = just && !undone ? decided : undefined;
+const said = given.because ?? null;
+// The commit Undo takes the earlier answer from.
+const before = params.get("before") ?? "";
 // Whoever asked, when it isn't the viewer: who hears the answer first.
 const asker = d.assumed_by !== null ? d.assumed_by : d.asked_by?.login !== null && d.asked_by?.login !== Astro.locals.me?.name ? d.asked_by?.login : undefined;
 // The agent whose assumption this answers; null for a question someone asked.
@@ -206,28 +220,33 @@ const crumbs = [
   <article class="decision stack-lg" aria-labelledby="decision-h">
     <header class="stack">
       <Breadcrumbs items={crumbs} />
+      {/* An answer to an assumption leads with what the person said, and the guess follows; still open, it's the guess. */}
+      {belief !== null && (decided === undefined ? <Guess agent={belief} text={d.title} id="decision-h" /> : (
+        <>
+          <PageHeader title={decided} id="decision-h" />
+          <p class="dc-guess"><Who name={belief} kind="agent" saidFor={Astro.locals.me?.name} size={16} /> was assuming: <Belief text={d.title} /></p>
+        </>
+      ))}
       {/* The system's page top: the title first, its state and who it's for on the line under it, as on a pull request. */}
-      <PageHeader title={d.title} id="decision-h">
+      {belief === null && <PageHeader title={d.title} id="decision-h">
         <span slot="description" class="dc-state">
-        {open ? <Label variant="attention">Open</Label> : <Label variant="done">{belief !== null ? "Answered" : "Decided"}</Label>}
-        {belief !== null ? <span class="muted small"><Who name={belief} kind="agent" saidFor={Astro.locals.me?.name} size={16} /> was assuming this</span> : <span class="muted small">{asked ? <>For {asked.map((l, i) => <>{i > 0 && (i === asked.length - 1 ? " and " : ", ")}<Who name={l} size={16} /></>)}</> : "For the repository's administrators"}{d.asked_by !== null && <> · from <Who name={d.asked_by.login ?? d.asked_by.name} link={d.asked_by.login !== null} size={16} /></>}{d.updated !== null && <> · updated <Time at={Date.parse(d.updated)} /></>}{open && d.feedback !== null && <> · feedback from <Who name={d.feedback.login ?? d.feedback.name} link={d.feedback.login !== null} size={16} /> <Time at={Date.parse(d.feedback.at)} /></>}</span>}
+        {open ? <Label variant="attention">Open</Label> : <Label variant="done">Decided</Label>}
+        <span class="muted small">{asked ? <>For {asked.map((l, i) => <>{i > 0 && (i === asked.length - 1 ? " and " : ", ")}<Who name={l} size={16} /></>)}</> : "For the repository's administrators"}{d.asked_by !== null && <> · from <Who name={d.asked_by.login ?? d.asked_by.name} link={d.asked_by.login !== null} size={16} /></>}{d.updated !== null && <> · updated <Time at={Date.parse(d.updated)} /></>}{open && d.feedback !== null && <> · feedback from <Who name={d.feedback.login ?? d.feedback.name} link={d.feedback.login !== null} size={16} /> <Time at={Date.parse(d.feedback.at)} /></>}</span>
         </span>
-      </PageHeader>
+      </PageHeader>}
     </header>
     {parts !== null && parts.intro.trim() !== "" && <div class="dc-context markdown" set:html={nested(parts.intro)} />}
 
     {error !== undefined && <Flash variant="danger" title="Not decided." focus>{error}</Flash>}
     {justDecided !== undefined && !error && (
       <Flash variant="success" title={belief !== null ? "Sent." : `Decided: ${justDecided}.`} focus>
-        {belief !== null && <blockquote class="dc-because">{justDecided}</blockquote>}
         {said !== null && <blockquote class="dc-because">{said}</blockquote>}
         <form method="post" action={here} class="dc-undo">
           <input type="hidden" name="action" value="undo" />
-          <input type="hidden" name="answer" value={before} />
-          {beforeWhy !== "" && <input type="hidden" name="because" value={beforeWhy} />}
+          <input type="hidden" name="before" value={before} />
           <input type="hidden" name="base" value={base} />
           <span>Committed as you.{asker !== undefined && <> {asker} is being told now, and asked to find whose work it touches and pass it on.</>}</span>
-          <Button type="submit" size="sm" icon="history">Undo</Button>
+          {before !== "" && <Button type="submit" size="sm" icon="history">Undo</Button>}
         </form>
       </Flash>
     )}
@@ -237,7 +256,7 @@ const crumbs = [
 
     {!open && justDecided === undefined && !undone && (
       <section class="dc-answer sheet padded" aria-label="The answer">
-        {belief !== null ? <blockquote class="dc-because dc-said">{decided}</blockquote> : <p class="dc-answer-h"><Icon name="check" class="dc-ok" /> <strong>{decided}</strong></p>}
+        {belief === null && <p class="dc-answer-h"><Icon name="check" class="dc-ok" /> <strong>{decided}</strong></p>}
         {d.because !== null && <blockquote class="dc-because">{d.because}</blockquote>}
         <p class="small muted">
           {by && decider !== undefined ? (
@@ -367,7 +386,7 @@ const crumbs = [
 <style>
   /* The page takes the column like every page (ui.md, "Widths"); the words and the options hold the
      reading measure, so an option's one-line meaning sits near its answer, as the prose does. */
-  .decision > header, .dc-context, .dc-list, .dc-choices, .dc-doc > .markdown { max-inline-size: var(--measure); }
+  .decision > header, .dc-context, .dc-answer, .dc-list, .dc-choices, .dc-doc > .markdown { max-inline-size: var(--measure); }
   /* The measure counts in the prose's size (ch is the element's own), so the options end where the
      prose does; each option sets its own type. */
   .dc-choices { font-size: var(--text-doc); }
@@ -382,10 +401,10 @@ const crumbs = [
   .dc-choices { display: flex; flex-direction: column; gap: var(--space-2); }
   .dc-list { margin: 0; padding-left: var(--space-4); }
   .dc-list .chosen { font-weight: var(--fw-semibold); }
-  .dc-context + .dc-answer { margin-block-start: var(--space-5); }
+  header + .dc-answer, .dc-context + .dc-answer { margin-block-start: var(--space-5); }
   .dc-answer-h { margin: 0 0 var(--space-1); font-size: var(--text-lg); }
   .dc-because { margin: 0 0 var(--space-2); padding-inline-start: var(--space-3); border-inline-start: 2px solid var(--border-default); max-inline-size: var(--measure); overflow-wrap: anywhere; }
-  .dc-said { font-size: var(--text-lg); }
+  .dc-guess { margin: 0; max-inline-size: var(--measure); overflow-wrap: anywhere; }
   .dc-why { font-size: var(--text-base); margin-block-end: var(--space-2); }
   .dc-why textarea { width: 100%; }
   .dc-undo { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-3); }

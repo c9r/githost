@@ -2,6 +2,8 @@
 // line says. The page is acted on without checking, so each case here is one it must not get wrong.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import type { Answered } from "../src/lib/standing/answered.ts";
+import { assumedFor, elsewhereNamed } from "../src/lib/standing/assumed.ts";
 import { inRankOrder } from "../src/lib/board-order.ts";
 import {
   countWords,
@@ -41,9 +43,12 @@ const agent = (
     issue?: NamedIssue;
     ago?: number;
     assuming?: string[];
+    answered?: Answered[];
   } | null,
   actedAt: number | null = NOW - MIN,
+  earlier: AgentNow["earlier"] = null,
 ): AgentNow => ({
+  earlier,
   agentId,
   ownerId: 9,
   actedAt,
@@ -51,24 +56,29 @@ const agent = (
     said === null
       ? null
       : {
-          id: `s${agentId}`,
+          id: agentId,
           at: NOW - (said.ago ?? MIN),
           text: `agent ${agentId}`,
           issue: said.issue ?? null,
           assuming: said.assuming ?? [],
+          answered: said.answered ?? [],
         },
 });
 const stand = (
   open: BoardCard[],
   agents: AgentNow[],
   firstAt: number | null = null,
+  revoked: readonly number[] = [],
+  told?: Parameters<typeof standingOf>[0]["told"],
 ) =>
   standingOf({
+    ...(told === undefined ? {} : { told }),
     repoId: HERE,
     open,
     agents,
     firstAt,
     isAgent: (name, id) => name === `a${id}`,
+    isRevoked: (id) => revoked.includes(id),
     now: NOW,
   });
 
@@ -76,7 +86,7 @@ const move = card("move", { rank: "1", column: "doing" });
 const docs = card("docs", { rank: "2" });
 const loose = card("loose");
 
-test("one order across the columns: by number, then path; a card without a number isn't in it", () => {
+void test("one order across the columns: by number, then path; a card without a number isn't in it", () => {
   const cards = [
     card("c", { rank: "10" }),
     loose,
@@ -90,7 +100,7 @@ test("one order across the columns: by number, then path; a card without a numbe
   );
 });
 
-test("the groups add up, and only an agent that names other work is counted on it", () => {
+void test("the groups add up, and only an agent that names other work is counted on it", () => {
   const { count } = stand(
     [move, docs, loose],
     [
@@ -111,7 +121,7 @@ test("the groups add up, and only an agent that names other work is counted on i
   });
 });
 
-test("a status from before the first card was put first says nothing about it, unless it names it", () => {
+void test("a status from before the first card was put first says nothing about it, unless it names it", () => {
   const { count } = stand(
     [move, docs],
     [
@@ -123,12 +133,12 @@ test("a status from before the first card was put first says nothing about it, u
     NOW - 60 * MIN,
   );
   assert.equal(count?.onFirst, 1);
-  assert.equal(count?.silent, 2);
-  assert.equal(count?.other, 1);
-  assert.equal(count?.unnamed, 0);
+  assert.equal(count.silent, 2);
+  assert.equal(count.other, 1);
+  assert.equal(count.unnamed, 0);
 });
 
-test("work on a piece of the first card is work on it, even when pieces name each other", () => {
+void test("work on a piece of the first card is work on it, even when pieces name each other", () => {
   const piece = card("piece", { parent: { path: "move" } });
   const deep = card("deep", { parent: { path: "piece" } });
   const x = card("x", { parent: { path: "y" } });
@@ -148,7 +158,7 @@ test("work on a piece of the first card is work on it, even when pieces name eac
   );
 });
 
-test("who is counted here: a status here, a card here, or something done here lately", () => {
+void test("who is counted here: a status here, a card here, or something done here lately", () => {
   const mine = card("mine", { rank: "3", assignees: ["a3"] });
   const s = stand(
     [move, mine],
@@ -168,7 +178,7 @@ test("who is counted here: a status here, a card here, or something done here la
     s.also.map((o) => o.agentId),
     [3],
   );
-  assert.equal(s.count?.otherOnBoard, false);
+  assert.equal(s.count.otherOnBoard, false);
   assert.deepEqual(
     s.quiet.map((a) => a.agentId),
     [5],
@@ -177,7 +187,32 @@ test("who is counted here: a status here, a card here, or something done here la
   assert.deepEqual(s.rows[1]?.assigned, ["a3"]);
 });
 
-test("a number names a card here, and the same number elsewhere doesn't", () => {
+void test("a revoked agent isn't counted or heard, and the open cards it still holds are named", () => {
+  const held = card("held", { rank: "3", assignees: ["a1"] });
+  const s = stand(
+    [move, held],
+    [
+      agent(1, { issue: at("move"), assuming: ["still true"] }),
+      agent(2, { issue: at("move") }),
+      agent(3, null, NOW),
+    ],
+    null,
+    [1, 3],
+  );
+  assert.equal(s.count?.total, 1);
+  assert.deepEqual(
+    s.rows[0]?.on.map((o) => o.agentId),
+    [2],
+  );
+  assert.deepEqual([s.assuming.length, s.quiet.length], [0, 0]);
+  // a3 holds nothing, so there's nothing to say about it.
+  assert.deepEqual(
+    s.revoked.map((r) => [r.agentId, r.cards.map((c) => c.path)]),
+    [[1, ["held"]]],
+  );
+});
+
+void test("a number names a card here, and the same number elsewhere doesn't", () => {
   const n = card("n", { rank: "1", number: 7 });
   const s = stand(
     [n],
@@ -187,10 +222,10 @@ test("a number names a card here, and the same number elsewhere doesn't", () => 
     ],
   );
   assert.equal(s.count?.onFirst, 1);
-  assert.equal(s.count?.total, 1);
+  assert.equal(s.count.total, 1);
 });
 
-test("assumptions come in their card's order, then newest, each addressed by its place", () => {
+void test("assumptions come in their card's order, then newest, each addressed by its place", () => {
   const s = stand(
     [move, docs],
     [
@@ -212,14 +247,78 @@ test("assumptions come in their card's order, then newest, each addressed by its
   );
 });
 
-test("with no ranked card nothing was put first, so nothing is counted against it", () => {
+void test("a guess the newest status leaves out is still shown, from the status that made it", () => {
+  const earlier = {
+    id: 7,
+    at: NOW - 60 * MIN,
+    text: "before",
+    issue: at("move"),
+    assuming: ["nobody calls v1"],
+    answered: [],
+  };
+  const s = stand(
+    [move, docs],
+    [
+      agent(1, { issue: at("move") }, NOW, earlier),
+      agent(2, { issue: at("docs"), assuming: ["d"] }, NOW, earlier),
+    ],
+  );
+  assert.deepEqual(
+    s.assuming.map((a) => [a.agentId, a.said.id, a.text]),
+    [
+      [1, 7, "nobody calls v1"],
+      [2, 2, "d"],
+    ],
+  );
+});
+
+void test("a guess someone answered comes after the open ones, with the newest answer to it", () => {
+  const mark = (n: number, when: number): Answered => ({
+    n,
+    belief: { status: 1, n },
+    at: when,
+    repoId: HERE,
+    byId: 9,
+  });
+  const agents = [
+    agent(1, {
+      issue: at("move"),
+      assuming: ["settled", "open"],
+      answered: [mark(1, 10), mark(1, 20)],
+    }),
+    agent(2, { issue: at("docs"), assuming: ["d"] }),
+  ];
+  const s = stand([move, docs], agents);
+  assert.deepEqual(
+    s.assuming.map((a) => [a.text, a.answered?.at ?? null]),
+    [
+      ["open", null],
+      ["d", null],
+      ["settled", 20],
+    ],
+  );
+  // Just after the viewer answers it, it keeps the place it had.
+  const back = stand(
+    [move, docs],
+    agents,
+    null,
+    [],
+    (agentId, status, index) => agentId === 1 && status === 1 && index === 0,
+  );
+  assert.deepEqual(
+    back.assuming.map((a) => a.text),
+    ["settled", "open", "d"],
+  );
+});
+
+void test("with no ranked card nothing was put first, so nothing is counted against it", () => {
   const s = stand([loose], [agent(1, { issue: at("loose") })]);
   assert.equal(s.first, null);
   assert.equal(s.count, null);
   assert.equal(s.also[0]?.card?.path, "loose");
 });
 
-test("the first line's words", () => {
+void test("the first line's words", () => {
   const c = (x: Partial<Count>): Count => ({
     total: 0,
     onFirst: 0,
@@ -243,7 +342,7 @@ test("the first line's words", () => {
   // Nobody has said so, which isn't the same as nobody being on it.
   assert.equal(
     say({ total: 12, other: 1, otherOnBoard: false, silent: 11 }, true),
-    "Nobody has said they're on it yet. Of at least 12 agents, one is on other work and there's no word yet from 11.",
+    "Nobody has said they're on it yet. Of at least 12 agents, 1 is on other work and there's no word yet from 11.",
   );
   assert.equal(
     say({ total: 3, onFirst: 2, silent: 1 }, false, true),
@@ -255,7 +354,7 @@ test("the first line's words", () => {
   assert.equal(say({ total: 1, onFirst: 1 }), "The one agent here is on it.");
 });
 
-test("who put a card first: the newest commit that set its rank, else who filed it, else nobody", () => {
+void test("who put a card first: the newest commit that set its rank, else who filed it, else nobody", () => {
   const by = (
     accountId: number,
     when: number,
@@ -278,7 +377,7 @@ test("who put a card first: the newest commit that set its rank, else who filed 
   assert.equal(putFirst("1", [by(2, 20, "4"), filed]), null);
 });
 
-test("two projects' own first cards are a tie, not somebody's choice; the root's order comes before both", () => {
+void test("two projects' own first cards are a tie, not somebody's choice; the root's order comes before both", () => {
   const maps = card("projects/maps/a", { rank: "1", project: "projects/maps" });
   const pay = card("projects/pay/b", { rank: "1", project: "projects/pay" });
   const root = card("z", { rank: "1" });
@@ -292,4 +391,117 @@ test("two projects' own first cards are a tie, not somebody's choice; the root's
   const s = stand([pay, maps, root], []);
   assert.equal(s.first?.path, "z");
   assert.deepEqual(s.tied, []);
+});
+
+void test("a pull request shows what its author assumed opening it, and said about it since, and no more", () => {
+  let id = 0;
+  const said = (
+    when: number,
+    issue: NamedIssue | null,
+    ...assuming: string[]
+  ) => ({ id: ++id, at: when, text: "", issue, assuming, answered: [] });
+  const pull = {
+    repoId: HERE,
+    number: 7,
+    repo: "ada/maps",
+    text: "Add it",
+    openedAt: 100,
+  };
+  const job = at("job");
+  const statuses = [
+    said(140, at("other"), "about other work"),
+    said(130, { repoId: HERE, repo: "ada/maps", number: 7 }, "about the pull"),
+    said(120, null, "about nobody knows what"),
+    said(110, job, "found since", "nobody outside calls it"),
+    said(90, job, "nobody outside calls it"),
+    said(80, job, "first thought"),
+    said(70, at("before"), "the last piece of work"),
+  ];
+  const brief = (a: ReturnType<typeof assumedFor>) =>
+    a.map((x) => [x.text, x.at, x.status, x.n, x.answered]);
+  // Each with the status it's in and its place there, which is what answering it names.
+  assert.deepEqual(brief(assumedFor(statuses, pull)), [
+    ["about the pull", 130, 2, 1, null],
+    ["found since", 110, 4, 1, null],
+    ["nobody outside calls it", 110, 4, 2, null],
+    ["first thought", 80, 6, 1, null],
+  ]);
+  // Merged since: only what it was merged on.
+  assert.deepEqual(
+    assumedFor(statuses, { ...pull, mergedAt: 115 }).map((a) => a.at),
+    [110, 110, 80],
+  );
+  // Named no issue as it opened: only that one status, whatever came before.
+  assert.deepEqual(
+    brief(assumedFor([said(90, null, "a"), said(80, job, "b")], pull)),
+    [["a", 90, 8, 1, null]],
+  );
+  // Everything it said came later, about nothing tied to this: nothing is claimed.
+  assert.deepEqual(assumedFor([said(120, null, "late")], pull), []);
+});
+
+void test("an issue the pull request closes or links decides which statuses are about it", () => {
+  const pull = { repoId: HERE, number: 7, repo: "ada/maps", openedAt: 100 };
+  const board = { repoId: 99, repo: "ada/board", path: "web/issues/job.md" };
+  const said = [
+    {
+      id: 4,
+      at: 120,
+      text: "",
+      issue: board,
+      assuming: ["since"],
+      answered: [],
+    },
+    {
+      id: 3,
+      at: 90,
+      text: "",
+      issue: at("other"),
+      assuming: ["other work"],
+      answered: [],
+    },
+    {
+      id: 2,
+      at: 80,
+      text: "",
+      issue: board,
+      assuming: ["before"],
+      answered: [],
+    },
+    {
+      id: 1,
+      at: 70,
+      text: "",
+      issue: { repoId: HERE, repo: "ada/maps", number: 3 },
+      assuming: ["three"],
+      answered: [],
+    },
+  ];
+  const shown = (text: string) =>
+    assumedFor(said, { ...pull, text }).map((a) => a.text);
+  for (const text of [
+    "For [the job](https://x.test/ada/board/blob/main/web/issues/job.md).",
+    "See https://x.test/Ada/Board/issues/web/issues/job.md",
+    "Closes ada/board:web/issues/job.md.",
+  ])
+    assert.deepEqual(shown(text), ["since", "before"], text);
+  for (const text of ["Fixes #3", "fixes: ada/maps#3", "/ada/maps/issues/3"])
+    assert.deepEqual(shown(text), ["three"], text);
+  // Where a teammate's agent is read: the other repository its pull request names, never its own.
+  const other = "For /ada/board/blob/main/web/issues/job.md, fixes #3";
+  assert.equal(elsewhereNamed(other, "ada/maps"), "ada/board");
+  assert.equal(elsewhereNamed(other, "Ada/Board"), null);
+  // A number that's only mentioned says nothing about what it's for.
+  assert.deepEqual(shown("Follows #3"), ["other work"]);
+  // It named no issue, so it isn't known to be about other work.
+  assert.deepEqual(
+    assumedFor(
+      [{ id: 1, at: 90, text: "", issue: null, assuming: ["a"], answered: [] }],
+      {
+        ...pull,
+        text: "Fixes #3",
+      },
+    ).map((a) => a.text),
+    ["a"],
+  );
 });
