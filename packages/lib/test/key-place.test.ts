@@ -223,7 +223,8 @@ void test("a place that isn't one is refused in words", () => {
     "a",
     "",
     "/a//b",
-    "/a/",
+    "/a//",
+    "//",
     "/**/a",
     "/a*",
     "/a/../b",
@@ -253,6 +254,36 @@ void test("a key's id names who has it", () => {
     "r1.-1",
   ])
     assert.equal(KeyPlace.parseKeyId(text), undefined, text);
+});
+
+void test("a slash at a path's end is its own, and no wildcard takes it", () => {
+  const takes = (pattern: string, path: string): boolean => {
+    const place = KeyPlace.readPlace({
+      ...GIVEN,
+      calls: [{ name: "x", method: "GET", path: pattern }],
+    });
+    if (typeof place === "string") throw new Error(place);
+    const { hosts, headers } = place;
+    return KeyPlace.judge(place, {
+      host: hosts[0] ?? "",
+      method: "GET",
+      path,
+      headers: headers.slice(0, 1),
+    }).may;
+  };
+  assert.deepEqual(
+    [
+      ["/a/", "/a/"],
+      ["/*/", "/a/"],
+      ["/a/", "/a"],
+      ["/a", "/a/"],
+      ["/a/*", "/a/"],
+      ["/a/**", "/a/b/"],
+      ["/a/", "/a//"],
+      ["/a/", "/a%2f"],
+    ].map(([pattern = "", path = ""]) => takes(pattern, path)),
+    [true, true, false, false, false, false, false, false],
+  );
 });
 
 void test("a box is bound to the key, its hosts and its headers, in any order", () => {
