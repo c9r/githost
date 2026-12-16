@@ -2654,23 +2654,54 @@ describe("the watch tools", () => {
       expires_at: "1970-01-01T00:00:00.000Z",
       waits_for: "2 builds of the commit to finish",
     });
-    const done = await callTool(w, w.accounts.agent.token, "watch", {
+  });
+
+  it("watch on an issue subscribes to it, and unwatch unsubscribes, each one Repo call", async () => {
+    const w = fakeWorld({
+      repo: (s) =>
+        s.path === "/issues/7/subscription" && s.method === "PUT"
+          ? {
+              status: 200,
+              body: {
+                number: 7,
+                subscribed: at(s.body, "subscribed") === true,
+                reason: "manual",
+                at: 1,
+              },
+            }
+          : repoAnswer(s),
+    });
+    const on = await callTool(w, w.accounts.agent.token, "watch", {
       repo: "mona/kiosk",
-      id: "fix",
       issue: 7,
-      why: "then merge #7",
     });
-    expect(at(done.body, "result", "structuredContent")).toEqual({
-      id: "fix",
-      issue: 7,
-      done: "closed as completed",
+    expect(at(on.body, "result", "structuredContent")).toEqual({
+      repo: "mona/kiosk",
+      number: 7,
+      subscribed: true,
     });
+    const off = await callTool(w, w.accounts.agent.token, "unwatch", {
+      repo: "mona/kiosk",
+      pull_request: 7,
+    });
+    expect(at(off.body, "result", "structuredContent", "subscribed")).toBe(
+      false,
+    );
+    expect(
+      w
+        .repoCalls()
+        .filter((s) => s.to === "repo")
+        .map((s) => [s.method, s.path, s.body]),
+    ).toEqual([
+      ["PUT", "/issues/7/subscription", { subscribed: true }],
+      ["PUT", "/issues/7/subscription", { subscribed: false }],
+    ]);
   });
 
   it("refuses to wait without a why, on two things, or on a short sha, before any call", async () => {
     const w = fakeWorld({ repo: repoAnswer });
     for (const args of [
-      { issue: 7 },
+      { run: 1 },
       { issue: 7, run: 1, why: "x" },
       { commit: "abc1234", why: "x" },
       { issue: 7, paths: ["docs/**"], why: "x" },

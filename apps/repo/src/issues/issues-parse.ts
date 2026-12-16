@@ -463,7 +463,24 @@ function parseLinkNumbers(url: URL): number[] {
 }
 
 export type { Body };
+
+/** PUT …/subscription's body: {subscribed: boolean}. */
+function parseSubscribed(body: unknown): boolean {
+  const on: unknown =
+    typeof body === "object" && body !== null
+      ? Reflect.get(body, "subscribed")
+      : undefined;
+  if (typeof on !== "boolean")
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "subscribed is true or false",
+    });
+  return on;
+}
+
 export {
+  parseSubscribed,
   MAX_TEXT,
   MAX_PATH,
   MAX_NAME,

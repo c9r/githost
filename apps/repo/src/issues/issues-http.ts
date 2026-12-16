@@ -305,7 +305,14 @@ async function routeFile(
     }
     case "POST /issues/:number(\\d+)/cross-references":
     case "GET /issues/:number(\\d+)/lists":
+    case "GET /subscriptions":
       return undefined;
+    case "GET /issues/:number(\\d+)/subscription":
+    case "PUT /issues/:number(\\d+)/subscription":
+      return RecordNumbers.notOfAFile(
+        f,
+        "an issue file has no subscriptions yet",
+      );
     default:
       return RecordNumbers.notOfAFile(
         f,
@@ -337,6 +344,22 @@ function lastOf(url: URL): number | undefined {
       message: "last must be between 1 and " + String(MAX_PAGE),
     });
   return last;
+}
+
+/** The account a subscription is the caller's own: a person's or an agent's, never a job's. */
+async function subscriber(
+  access: Repo.ContextAccess,
+  action: Action,
+): Promise<number> {
+  const answer = await can(access, action);
+  const id = answer.subject.accountId;
+  if (id === null)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "only an account subscribes",
+    });
+  return id;
 }
 
 /** Every route of ISSUES_ROUTES: the row, the caller, one op. */
@@ -522,6 +545,45 @@ async function routeIssues(
           message: "issue " + String(number()) + " not found",
         });
       return noContent();
+    }
+    case "GET /issues/:number(\\d+)/subscription": {
+      const who = await subscriber(
+        access,
+        issueAction("issues:read", "pulls:read"),
+      );
+      IssuesOps.mustIssue(access, number());
+      const found = IssuesSql.selectSubscription(sql, number(), who);
+      if (found === undefined)
+        throw new HttpError({
+          status: 404,
+          type: "not-found",
+          message: "not subscribed to " + String(number()),
+        });
+      return json(found);
+    }
+    case "PUT /issues/:number(\\d+)/subscription": {
+      const on = Parse.parseSubscribed(await readBody(request));
+      const who = await subscriber(
+        access,
+        issueAction("issues:read", "pulls:read"),
+      );
+      IssuesOps.mustIssue(access, number());
+      access.context.storage.transactionSync(() => {
+        IssuesSql.watchIssue(sql, number(), who, on, now);
+      });
+      const kept = IssuesSql.selectSubscription(sql, number(), who);
+      return json(kept);
+    }
+    case "GET /subscriptions": {
+      const who = await subscriber(access, "issues:read");
+      const limit = Math.min(Parse.queryLimit(url, DEFAULT_LIMIT), MAX_PAGE);
+      const after = Parse.queryInt(url, "after") ?? 0;
+      const page = IssuesSql.selectSubscribedBy(sql, who, after, limit);
+      const last = page.at(-1);
+      return json({
+        subscriptions: page,
+        next: page.length === limit && last !== undefined ? last.number : null,
+      });
     }
     case "PUT /issues/:number(\\d+)/lock": {
       const lock = Parse.parseLock(await readBody(request));
