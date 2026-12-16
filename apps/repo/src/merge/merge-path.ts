@@ -482,12 +482,13 @@ async function engineMerge(
       },
     },
   );
-  if (!r.ok)
+  if (!r.ok) {
     return refused(
       r.status === 422 || r.status === 409 ? r.status : 503,
       "unavailable",
       r.message,
     );
+  }
   const out = r.value;
   if (out.method === "up-to-date" || out.method === "fast-forward")
     return {
@@ -828,7 +829,10 @@ async function queueGroup(
         message: r.message,
       });
     }
-    return end({ ok: false, failed: r.message }, "merge refused");
+    return end(
+      { ok: false, failed: r.message },
+      "merge refused",
+    );
   }
   const out = r.value;
   if (out.method === "up-to-date" || out.method === "fast-forward")
