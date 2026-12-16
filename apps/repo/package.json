@@ -19,6 +19,7 @@
     "./issues-client": "./src/issues/issues-client.ts",
     "./keys": "./src/keys/keys.ts",
     "./keys-client": "./src/keys/keys-client.ts",
+    "./keys-repo-client": "./src/keys/keys-repo-client.ts",
     "./merge": "./src/merge/merge.ts",
     "./merge-client": "./src/merge/merge-client.ts",
     "./merge-queue": "./src/merge-queue/merge-queue.ts",

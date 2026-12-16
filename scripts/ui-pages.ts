@@ -296,6 +296,16 @@ export function shots(s: Seed): Shot[] {
       path: "/acceptance/atlas/settings/access?add=1",
     },
     {
+      id: "repo-settings-keys",
+      title: "Repository settings: Keys, with none saved",
+      path: "/acceptance/atlas/settings/keys",
+    },
+    {
+      id: "repo-settings-keys-new",
+      title: "Repository settings: saving a key",
+      path: "/acceptance/atlas/settings/keys/new",
+    },
+    {
       id: "repo-settings-branches",
       title: "Repository settings: Branches",
       path: "/acceptance/atlas/settings/branches",
