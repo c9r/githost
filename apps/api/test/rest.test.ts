@@ -1,6 +1,6 @@
 // REST v3 through api: the caller, the seal on the Domain call, and what only api adds (paging
 // parameters, Link, ETag and 304, 301). What each read answers is @githost/rest's, tested there.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   notModified,
   pageQueryOf,
@@ -393,6 +393,41 @@ describe("rate limits", () => {
         .map((s) => s.path)
         .slice(0, 2),
     ).toEqual(["/rate/charge", "/service/credentials/verify"]);
+  });
+
+  it("logs one line a request: who made it, and its owner, never its credential", async () => {
+    const w = fakeWorld();
+    const lines: string[] = [];
+    const log = vi.spyOn(console, "log").mockImplementation((line: unknown) => {
+      lines.push(String(line));
+    });
+    try {
+      await call(w, "GET", PIN + "?per_page=5", {
+        auth: "Bearer " + w.accounts.agent.token,
+      });
+      await call(w, "GET", PIN);
+    } finally {
+      log.mockRestore();
+    }
+    const parsed: unknown[] = lines.map((l): unknown => JSON.parse(l));
+    expect(parsed).toEqual([
+      expect.objectContaining({
+        front: "api",
+        method: "GET",
+        path: PIN,
+        status: 200,
+        caller: "account",
+        login: "mona/scout",
+        owner: 101,
+        resource: "core",
+      }),
+      expect.objectContaining({
+        caller: "anonymous",
+        login: null,
+        owner: null,
+      }),
+    ]);
+    expect(lines.join("\n")).not.toContain(w.accounts.agent.token);
   });
 
   it("refuses past the primary limit 403, the owner's shared one 403 and the secondary 429, in GitHub's words", async () => {

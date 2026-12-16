@@ -19,7 +19,13 @@ const DOCS_SECONDARY =
 
 /** Who was charged: an account (by id, for GitHub's message), a CI job by its token, or an address. */
 type Charged =
-  | { readonly kind: "account"; readonly id: number | undefined }
+  | {
+      readonly kind: "account";
+      readonly id: number | undefined;
+      // Who it is, for the request's log line (requestLine); unknown when refused before a seal.
+      readonly login: string | undefined;
+      readonly owner: number | null | undefined;
+    }
   | { readonly kind: "job" }
   | { readonly kind: "anonymous" };
 
@@ -55,6 +61,36 @@ function recordLate(request: Request, late: LateCharge): void {
 /** Record what `request` was charged, for its headers. */
 function recordRate(request: Request, who: Charged, rate: RateState): void {
   charges.set(request, { who, rate });
+}
+
+/**
+ * The request's log line: who made it (never a credential), what it asked and how it was answered,
+ * and what it was charged. One per request, so an hour's requests can be summed by caller or by
+ * owner (the owner's shared bucket is sized from them). The path goes without its query.
+ */
+function requestLine(
+  request: Request,
+  status: number,
+): Record<string, string | number | null> {
+  const charge = charges.get(request);
+  const who = charge?.who;
+  const rate = charge?.rate;
+  return {
+    front: "api",
+    method: request.method,
+    path: new URL(request.url).pathname,
+    status,
+    caller: who?.kind ?? "unauthenticated",
+    id: who?.kind === "account" ? (who.id ?? null) : null,
+    login: who?.kind === "account" ? (who.login ?? null) : null,
+    owner: who?.kind === "account" ? (who.owner ?? null) : null,
+    resource: rate?.resource ?? null,
+    used:
+      rate === undefined
+        ? null
+        : rate[rate.resource === "web" ? "core" : rate.resource].used,
+    refused: rate?.refused ?? null,
+  };
 }
 
 /** The state recorded for `request`, if it was charged. */
@@ -237,5 +273,6 @@ export {
   recordRate,
   refuseRate,
   refusedResponse,
+  requestLine,
   settleRate,
 };

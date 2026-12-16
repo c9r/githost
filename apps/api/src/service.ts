@@ -62,6 +62,7 @@ import {
   RateRefused,
   rateOf,
   refusedResponse,
+  requestLine,
   settleRate,
 } from "./rest/rate-http.ts";
 import { answerStranger } from "./rest/strangers.ts";
@@ -2365,6 +2366,8 @@ async function handleApiRequest(
   const out = new Response(answer.body, answer);
   out.headers.set("X-Content-Type-Options", "nosniff");
   stampCredential(read, out.headers);
+  // Charged as `read`, the request the routes saw.
+  console.log(JSON.stringify(requestLine(read, out.status)));
   return out;
 }
 
