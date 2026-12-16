@@ -34,7 +34,9 @@ function byCaller<T>(
   return AuditSql.act(
     context.storage,
     {
-      actor: Audit.actorOf(caller.kind === "claims" ? caller.opened : undefined),
+      actor: Audit.actorOf(
+        caller.kind === "claims" ? caller.opened : undefined,
+      ),
       admin: act.admin,
       now,
       from: act.why === null ? undefined : { act: null, why: act.why },

@@ -46,7 +46,9 @@ type AuditWhy =
   /** An agent stopped because the budget it draws on ran out; `act` is whatever spent the last of it. */
   | "budget-spent"
   /** An agent's reports passed up to its creator, because it was stopped; `act` is the stop's. */
-  | "supervisor-stopped";
+  | "supervisor-stopped"
+  /** An agent's start undone (its runner refused it): the stop it lifted stands again. */
+  | "start-undone";
 
 /**
  * What an act followed from, when nobody did it directly: the act, where it's known, and a short
