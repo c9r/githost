@@ -9292,21 +9292,39 @@ try {
         (await b.get(`${tab}&start=1`)).html.includes("web box"),
         "the Start form doesn't offer the runner",
       );
+      // A refusal is said beside its field, with what was written kept.
       const bad = await b.post(tab, {
         action: "start",
-        runner: id,
+        where: id,
         goal: "not a goal",
-        message: "",
+        message: "Read the index first.",
+        amount: "20",
       });
       expect(
-        bad.status === 303 && (bad.location ?? "").includes("failed="),
+        bad.status === 422 &&
+          bad.html.includes("An issue is owner/repo#12") &&
+          bad.html.includes("Read the index first.") &&
+          bad.html.includes('value="not a goal"'),
         `a bad goal: ${bad.status} ${bad.location}`,
+      );
+      const noAmount = await b.post(tab, {
+        action: "start",
+        where: id,
+        goal: "",
+        message: "Read the index first.",
+        amount: "lots",
+      });
+      expect(
+        noAmount.status === 422 &&
+          noAmount.html.includes("a number of dollars above zero"),
+        `no amount: ${noAmount.status}`,
       );
       const started = await b.post(tab, {
         action: "start",
-        runner: id,
+        where: id,
         goal: "",
         message: "Read the index first.",
+        amount: "20",
       });
       const page = started.location?.split("?")[0] ?? "";
       expect(

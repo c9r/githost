@@ -1,0 +1,186 @@
+---
+/**
+ * Start an agent (program design picture start-agent.html): what it should do, where it runs, and the
+ * most it may spend, in that order. Where: githost's containers on its owner's Claude key, first, or a
+ * computer of the owner's, an online one before an offline one, which says so; the viewer's last
+ * choice is remembered. With no key yet, whoever may give one is asked for it right here ("Save the key
+ * and start"), and anyone else is told whose it is to give. The spend is always asked for, because an
+ * agent with no budget runs unlimited, and the button names it. After a refusal, everything typed but
+ * the key comes back. The POST is lib/account/start.ts startPost.
+ *
+ * @example <StartForm agent="ines/builder-7" action="/agents/ines/builder-7?tab=sessions" … />
+ */
+import Button from "../Button.astro";
+import KeyPaste from "../keys/KeyPaste.astro";
+import { online, type Runner } from "../../lib/sessions";
+import { amountWords, centsUp, dollars, ON_GITHOST, type ClaudeKeyState, type StartRefusal, type StartValues } from "../../lib/account/start";
+
+interface Props {
+  /** The agent's full name, owner/name. */
+  agent: string;
+  /** Its short name, for sentences. */
+  short: string;
+  /** Whose it is: "your" for the viewer's own, else the owner's login. */
+  owner: { login: string; org: boolean; mine: boolean };
+  /** The owner's computers, as the page read them. */
+  runners: readonly Runner[];
+  /** The owner's Claude key; null where it can't be read here. */
+  claude: ClaudeKeyState | null;
+  /** Whether the viewer may give the owner a key: the person themselves, or an org's owner, signed in. */
+  mayGiveKey: boolean;
+  /** What's left of a budget of its own, in dollars; null with none. */
+  left: number | null;
+  /** Where the viewer last started an agent: "githost" or a computer's id. */
+  remembered: string | null;
+  values: StartValues | null;
+  refused: StartRefusal | null;
+  action: string;
+  cancel: string;
+}
+const { agent, short, owner, runners, claude, mayGiveKey, left, remembered, values, refused, action, cancel } = Astro.props;
+const now = Date.now();
+const computers = runners
+  .filter((r) => r.kind !== "container")
+  .map((r) => ({ r, on: online(r, now) }))
+  .sort((x, y) => Number(y.on) - Number(x.on));
+const containers = claude?.containers === true;
+const hasKey = containers && claude?.has === true;
+// githost is a choice when there's a key, or the viewer may give one here.
+const githost = containers && (hasKey || mayGiveKey);
+const asksKey = githost && !hasKey;
+// Nobody's asked to type a key who can't give it: they're told whose it is.
+const keyWhose = owner.mine ? "You have" : `${owner.login} has`;
+const noKeyNote = containers && !hasKey && !mayGiveKey;
+const choices: { value: string; label: string; detail: string; on: boolean }[] = [
+  ...(githost ? [{ value: ON_GITHOST, label: "On githost", detail: hasKey ? `With ${owner.mine ? "your" : `${owner.login}’s`} Claude key. Nothing to keep running.` : "With a Claude API key, pasted below. Nothing to keep running.", on: true }] : []),
+  ...computers.map(({ r, on }) => ({ value: r.id, label: `On ${r.name}`, detail: on ? `With the Claude Code signed in there. Connected now, up to ${r.capacity} at once.` : `Offline. It starts when ${r.name} next connects.`, on })),
+];
+const valid = (v: string | null | undefined) => v !== null && v !== undefined && choices.some((c) => c.value === v);
+// What was sent, else the last choice, else githost, else an online computer, else the first.
+const chosen = valid(values?.where) ? values!.where : valid(remembered) ? remembered! : (choices.find((c) => c.value === ON_GITHOST) ?? choices.find((c) => c.on) ?? choices[0])?.value ?? null;
+const canStart = choices.length > 0;
+const startingAt = left !== null && left > 0 ? centsUp(left) : 20;
+const amountShown = values?.amount ?? String(startingAt);
+const amountNow = Number.isFinite(dollars(amountShown)) ? dollars(amountShown) : startingAt;
+const keyFirst = asksKey && chosen === ON_GITHOST;
+const label = (n: number, withKey: boolean) => `${withKey ? "Save the key and start" : "Start"}, up to ${amountWords(n)}`;
+const keyPage = owner.org ? `/orgs/${encodeURIComponent(owner.login)}/settings/runners#claude` : "/settings/runners#claude";
+const computersPage = owner.org ? `/orgs/${encodeURIComponent(owner.login)}/settings/runners?new=1` : "/settings/runners?new=1";
+const spendHint = chosen === ON_GITHOST || (choices.length === 1 && githost)
+  ? `At Anthropic’s prices, billed to ${owner.mine ? "your" : `${owner.login}’s`} key. It stops there with its work saved, and you can give it more.`
+  : "At Anthropic’s prices, as its sessions report them. It stops there with its work saved, and you can give it more.";
+const at = (k: StartRefusal["at"]) => (refused !== null && refused.at === k ? refused.why : undefined);
+---
+<form method="post" action={action} class="set-sheet sf" aria-labelledby="start-h" data-start-form>
+  {left !== null && <input type="hidden" name="left" value={String(left)} />}
+  <div class="set-body stack">
+    <h3 id="start-h" class="sess-form-h">Start {short}</h3>
+    {refused !== null && refused.at === "form" && <p class="sf-said" role="status" data-focus-on-load tabindex="-1">{refused.why}</p>}
+    <div class="field">
+      <label for="start-message">What should it do?</label>
+      <textarea id="start-message" name="message" rows="3" maxlength="10000" aria-describedby="start-message-hint">{values?.what ?? ""}</textarea>
+      <span class="hint" id="start-message-hint">It starts on this.</span>
+    </div>
+    <details class="sf-goal" open={values !== null && values.goal !== ""}>
+      <summary>It can also take its work from an issue</summary>
+      <div class="field">
+        <label for="start-goal">Issue <span class="muted">(optional)</span></label>
+        <input id="start-goal" name="goal" type="text" class="mono" value={values?.goal ?? ""} autocomplete="off" spellcheck="false" placeholder="owner/repo#12" aria-describedby={at("goal") !== undefined ? "start-goal-why start-goal-hint" : "start-goal-hint"} aria-invalid={at("goal") !== undefined ? "true" : undefined} />
+        {at("goal") !== undefined && <span class="sf-why" id="start-goal-why">{at("goal")}</span>}
+        <span class="hint" id="start-goal-hint">An issue, <code>owner/repo#12</code>, or an issue file, <code>owner/repo/path/to/issue.md</code>.</span>
+      </div>
+    </details>
+
+    {choices.length > 1 ? (
+      <fieldset class="sf-where">
+        <legend>Where it runs</legend>
+        {choices.map((c) => (
+          <label class="sf-choice">
+            <input type="radio" name="where" value={c.value} checked={c.value === chosen} />
+            <span><strong>{c.label}</strong><span class="sf-detail">{c.detail}</span></span>
+          </label>
+        ))}
+      </fieldset>
+    ) : chosen !== null && <input type="hidden" name="where" value={chosen} />}
+
+    {asksKey && (
+      <div class="sf-key stack-sm" data-sf-key>
+        {choices.length <= 1 && <p class="sf-plain">It runs on githost, with {owner.mine ? "your" : `${owner.login}’s`} Claude API key. Anthropic bills {owner.mine ? "you" : owner.login} for what it uses.</p>}
+        <input type="hidden" name="asked" value="1" />
+        <KeyPaste id="start-key" label="Claude API key" why={at("key")} required={choices.length <= 1} focus={at("key") !== undefined}>
+          <Fragment slot="hint"><a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener noreferrer">Make a key at Anthropic</a>; it opens beside this page. It’s kept for {owner.mine ? "your" : `${owner.login}’s`} agents on githost and never shown again, to you or to them. <a href={keyPage}>Where it’s used, and how to take it back</a></Fragment>
+        </KeyPaste>
+      </div>
+    )}
+    {noKeyNote && (
+      <p class="sf-plain">{keyWhose} no Claude key yet, so {owner.mine ? "your" : "its"} agents can’t run on githost. {owner.org ? <a href={`/orgs/${encodeURIComponent(owner.login)}/people`}>Ask {owner.login}’s owners</a> : <>Sign in yourself to give one; a token isn’t enough.</>}</p>
+    )}
+    {!canStart && !noKeyNote && (
+      <p class="sf-plain">{owner.mine ? <>You have no computer connected yet. <a href={computersPage}>Connect one</a> to run {short}.</> : <>No computer of {owner.login}’s is readable here.</>}</p>
+    )}
+
+    {canStart && (
+      <div class="field">
+        <label for="start-amount">The most it may spend</label>
+        <div class="sf-amount">
+          <span aria-hidden="true">$</span>
+          <input id="start-amount" name="amount" type="text" inputmode="decimal" class="mono" value={amountShown.replace(/^\$/, "")} autocomplete="off" required aria-describedby={at("amount") !== undefined ? "start-amount-why start-amount-hint" : "start-amount-hint"} aria-invalid={at("amount") !== undefined ? "true" : undefined} {...(at("amount") !== undefined ? { "data-focus-on-load": "" } : {})} />
+        </div>
+        {at("amount") !== undefined && <span class="sf-why" id="start-amount-why">{at("amount")}</span>}
+        <span class="hint" id="start-amount-hint">{spendHint}{left !== null && left > 0 ? ` It has ${amountWords(centsUp(left))} of its budget left.` : ""}</span>
+      </div>
+    )}
+  </div>
+  <div class="set-foot sf-foot">
+    {choices.length <= 1 && (githost || !containers) && canStart && (
+      <span class="sf-on">{githost ? <>On githost, with {owner.mine ? "your" : `${owner.login}’s`} Claude key. </> : null}{githost && <a href={computersPage}>Run it on your own computer instead</a>}</span>
+    )}
+    {noKeyNote && <span class="sf-on">What you wrote is kept.{owner.mine ? <> <a href={computersPage}>Run it on your own computer instead</a></> : null}</span>}
+    <Button href={cancel}>Cancel</Button>
+    <Button type="submit" variant="primary" name="action" value="start" disabled={!canStart} data-sf-go>{canStart ? label(amountNow, keyFirst) : "Start"}</Button>
+  </div>
+</form>
+
+<script>
+  // The button names the amount and whether the key is saved first, as the fields change.
+  const words = (n: number) => (Number.isInteger(n) ? `$${n}` : `$${n.toFixed(2)}`);
+  for (const form of document.querySelectorAll<HTMLFormElement>("form[data-start-form]")) {
+    const go = form.querySelector<HTMLButtonElement>("[data-sf-go]");
+    const amount = form.querySelector<HTMLInputElement>("#start-amount");
+    const key = form.querySelector<HTMLElement>("[data-sf-key]");
+    if (go === null || amount === null) continue;
+    const update = () => {
+      const t = amount.value.trim().replace(/^\$/, "");
+      const n = /^\d+(\.\d{1,2})?$/.test(t) ? Number(t) : null;
+      const where = form.querySelector<HTMLInputElement>("input[name=where]:checked")?.value ?? form.querySelector<HTMLInputElement>("input[name=where]")?.value ?? "githost";
+      const withKey = key !== null && where === "githost";
+      if (key !== null) key.hidden = where !== "githost";
+      const head = withKey ? "Save the key and start" : "Start";
+      go.textContent = n === null || n <= 0 ? head : `${head}, up to ${words(n)}`;
+    };
+    amount.addEventListener("input", update);
+    for (const r of form.querySelectorAll<HTMLInputElement>("input[name=where]")) r.addEventListener("change", update);
+    update();
+  }
+</script>
+
+<style>
+  .sf-said { margin: 0; padding: var(--space-3); border-radius: var(--radius-container); background: var(--bg-attention-subtle); color: var(--fg-default); }
+  .sf-said:focus { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .sf-why { color: var(--fg-danger); font-size: var(--text-sm); }
+  .sf-plain { margin: 0; }
+  .sf-goal > summary { cursor: pointer; color: var(--fg-muted); font-size: var(--text-sm); }
+  .sf-goal[open] > summary { margin-bottom: var(--space-2); }
+  .sf-where { border: 0; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+  .sf-where > legend { padding: 0; margin-bottom: var(--space-2); font-weight: 600; }
+  .sf-choice { display: flex; gap: var(--space-3); align-items: flex-start; padding: var(--space-3); border: 1px solid var(--border-default); border-radius: var(--radius-container); cursor: pointer; }
+  .sf-choice:has(input:checked) { border-color: var(--border-current); }
+  .sf-choice > input { margin-top: 0.2em; }
+  .sf-choice > span { display: grid; gap: var(--space-1); }
+  .sf-detail { color: var(--fg-muted); font-size: var(--text-sm); }
+  .sf-amount { display: flex; align-items: center; gap: var(--space-1); max-width: 12rem; }
+  .sf-amount > input { flex: 1; min-width: 0; }
+  .sf-foot { flex-wrap: wrap; }
+  .sf-on { margin-right: auto; color: var(--fg-muted); font-size: var(--text-sm); }
+  .sf-key[hidden] { display: none; }
+</style>
