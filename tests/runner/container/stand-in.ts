@@ -8,6 +8,8 @@
 //   REMEMBER <note>  noted
 //   RECALL           every note in the conversation it was sent
 //   anything else    "ok"
+// Each may be quoted ("  > RUN …"), as githost delivers a message to an agent that's running.
+// and a line SPEND <n> in it makes each answer of that turn report n output tokens, to reach a budget.
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 type Block = { type: string; text?: string; content?: unknown };
@@ -43,19 +45,34 @@ function answer(body: Body): Answer {
     return {
       text: '{"state":"done","detail":"answered","tempo":"idle","output":{}}',
     };
-  const run = /^RUN (.+)$/m.exec(said)?.[1];
+  const run = /^(?: *> )?RUN (.+)$/m.exec(said)?.[1];
   if (run !== undefined && body.tools?.some((t) => t.name === "Bash") === true)
     return { command: run };
-  if (/^RECALL$/m.test(said)) {
+  if (/^(?: *> )?RECALL$/m.test(said)) {
     const notes = body.messages
       .filter((m) => m.role === "user")
-      .flatMap((m) => [...textOf(m).matchAll(/^REMEMBER (.+)$/gm)])
+      .flatMap((m) => [...textOf(m).matchAll(/^(?: *> )?REMEMBER (.+)$/gm)])
       .map((m) => m[1]);
     return {
       text: `I remember: ${notes.length > 0 ? notes.join("; ") : "nothing"}`,
     };
   }
-  return { text: /^REMEMBER /m.test(said) ? "Noted." : "ok" };
+  return { text: /^(?: *> )?REMEMBER /m.test(said) ? "Noted." : "ok" };
+}
+
+/** The output tokens to report: what the person's latest message says to spend. */
+function spend(body: Body): number {
+  const asked = body.messages
+    .filter(
+      (m) =>
+        m.role === "user" && !blocks(m).some((b) => b.type === "tool_result"),
+    )
+    .at(-1);
+  return Number(
+    /^(?: *> )?SPEND (\d+)$/m.exec(
+      asked === undefined ? "" : textOf(asked),
+    )?.[1] ?? 5,
+  );
 }
 
 const answers: (Answer & {
@@ -108,7 +125,7 @@ async function handle(
       }
     : { type: "text", text: a.text };
   const stop_reason = tool ? "tool_use" : "end_turn";
-  const usage = { input_tokens: 10, output_tokens: 5 };
+  const usage = { input_tokens: 10, output_tokens: spend(body) };
   const base = {
     id: `msg_standin_${String(n)}`,
     type: "message",
@@ -148,7 +165,7 @@ async function handle(
   send("content_block_stop", { index: 0 });
   send("message_delta", {
     delta: { stop_reason, stop_sequence: null },
-    usage: { output_tokens: 5 },
+    usage: { output_tokens: usage.output_tokens },
   });
   send("message_stop", {});
   res.end();

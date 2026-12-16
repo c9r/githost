@@ -451,7 +451,7 @@ export function userSettingsNav(
     },
     {
       key: "runners",
-      label: "Runners",
+      label: "Where agents run",
       icon: "device-desktop",
       href: settingsPath("runners"),
       enabled: true,
