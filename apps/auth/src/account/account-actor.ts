@@ -2,6 +2,7 @@
 // policies, and the receiver that dispatches by type prefix to the owning aspect.
 import type * as Queue from "@githost/lib/queue";
 import * as AgentsActor from "../agents/agents-actor.ts";
+import * as AuditActor from "../audit/audit-actor.ts";
 import * as BillingActor from "../billing/billing-actor.ts";
 import * as BudgetActor from "../budget/budget-actor.ts";
 import * as NoticeActor from "../notice/notice-actor.ts";
@@ -14,6 +15,7 @@ import type * as Account from "./account.ts";
 
 type AccountMessage =
   | AgentsActor.Message
+  | AuditActor.Message
   | BillingActor.Message
   | BudgetActor.Message
   | NoticeActor.Message
@@ -25,6 +27,7 @@ type AccountMessage =
 
 const accountPolicies: Queue.Policies<AccountMessage> = {
   ...AgentsActor.policies,
+  ...AuditActor.policies,
   ...BillingActor.policies,
   ...BudgetActor.policies,
   ...NoticeActor.policies,
@@ -42,6 +45,8 @@ async function receiveAccountMessage(
   switch (message.type) {
     case "agents/member-left":
       return await AgentsActor.receive(access, message);
+    case "audit/deliver":
+      return await AuditActor.receive(access, message);
     case "billing/stripe":
       return await BillingActor.receive(access, message);
     case "budget/close":

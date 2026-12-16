@@ -38,6 +38,8 @@ import {
   render,
   renderMessage,
   keeper,
+  asSet,
+  down,
   journaler,
   type Uncounted,
   resend,
@@ -1164,6 +1166,16 @@ void describe("the goal", () => {
       await s.close();
     }
   });
+});
+
+void test("money in words: a budget as it was set, what's left rounded down", () => {
+  assert.equal(asSet(0.097), "$0.097");
+  assert.equal(asSet(0.1), "$0.10");
+  assert.equal(asSet(12), "$12.00");
+  assert.equal(asSet(0.123456), "$0.123456");
+  assert.equal(down(0.0999), "$0.09");
+  assert.equal(down(0.1), "$0.10");
+  assert.equal(down(-1), "$0.00");
 });
 
 void describe("metering", () => {
