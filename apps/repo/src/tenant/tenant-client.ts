@@ -18,6 +18,7 @@ import type * as Audit from "@githost/lib/audit";
 import type * as Directory from "./directory/directory.ts";
 import type * as Feed from "./feed/feed.ts";
 import type * as Ingest from "./ingest/ingest.ts";
+import type * as IssueTypes from "./issue-types/issue-types.ts";
 import type * as Reach from "./reach/reach.ts";
 import * as DirectoryNarrow from "./directory/directory-narrow.ts";
 import * as ReviewsNarrow from "./reviews/reviews-narrow.ts";
@@ -771,6 +772,7 @@ async function tenantAgentTimeline(
           agentIds: "agentIds" in q ? q.agentIds.join(",") : null,
           with: q.with,
           kinds: q.kinds.length === 0 ? null : q.kinds.join(","),
+          told: q.steering ? "steering" : null,
           before: q.before,
           limit: q.limit,
         }),
@@ -1296,6 +1298,62 @@ async function putTenantViewSource(
   await callTenant(access, ref, "PUT", "/views/sources/" + seg(sourceId), body);
 }
 
+/** `GET /issue-types`: the organization's issue types, oldest first; [] for a person. */
+async function listIssueTypes(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<IssueTypes.Val[]> {
+  return (await callTenant(access, ref, "GET", "/issue-types")).json<
+    IssueTypes.Val[]
+  >();
+}
+
+/** `POST /issue-types` (an org owner): the Tenant picks the id. */
+async function createIssueType(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: IssueTypes.Save,
+): Promise<IssueTypes.Val> {
+  return (
+    await callTenant(access, ref, "POST", "/issue-types", issueTypeBody(body))
+  ).json<IssueTypes.Val>();
+}
+
+/** `PUT /issue-types/:typeId` (an org owner): replaced whole. */
+async function putIssueType(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  typeId: number,
+  body: IssueTypes.Save,
+): Promise<IssueTypes.Val> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "PUT",
+      "/issue-types/" + seg(typeId),
+      issueTypeBody(body),
+    )
+  ).json<IssueTypes.Val>();
+}
+
+/** `DELETE /issue-types/:typeId` (an org owner). */
+async function deleteIssueType(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  typeId: number,
+): Promise<void> {
+  await callTenant(access, ref, "DELETE", "/issue-types/" + seg(typeId));
+}
+
+/** An issue type's wire body: GitHub's names. */
+const issueTypeBody = (b: IssueTypes.Save) => ({
+  name: b.name,
+  is_enabled: b.isEnabled,
+  description: b.description,
+  color: b.color,
+});
+
 /** `POST /reach/teams` (an org owner): the Tenant picks the id. */
 async function createTenantTeam(
   access: Tenant.DomainAccess,
@@ -1458,6 +1516,10 @@ async function listTenantShutOut(
 }
 
 export {
+  listIssueTypes as issueTypes,
+  createIssueType,
+  putIssueType,
+  deleteIssueType,
   listTenantGrants as grants,
   listTenantShutOut as shutOut,
   createTenantTeam as createTeam,

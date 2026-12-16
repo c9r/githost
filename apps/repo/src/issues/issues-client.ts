@@ -76,6 +76,7 @@ async function listIssues(
       author: q.author ?? null,
       mentioned: q.mentioned ?? null,
       milestone: q.milestone ?? null,
+      type: q.type ?? null,
       since: q.since ?? null,
       sort: q.sort ?? null,
       direction: q.direction ?? null,

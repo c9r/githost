@@ -35,6 +35,12 @@ function nullableStr(v: unknown, field: string): string | null | undefined {
   return v === null ? null : optStr(v, field);
 }
 
+/** An issue type by name or id, null for none; undefined when absent. */
+function typeRefOf(v: unknown): Issues.TypeRef | null | undefined {
+  if (typeof v === "number") return id(v, "type");
+  return nullableStr(v, "type");
+}
+
 /** Main's caps on collab strings (gateway issues/http.ts str): past one, 422 before anything is stored. */
 const MAX_TEXT = 65_536;
 const MAX_PATH = 4096;
@@ -263,6 +269,7 @@ function parseIssueOpen(body: unknown): {
       labels: optStrs(b["labels"], "labels"),
       assignees: optIds(b["assignees"], "assignees"),
       milestone: milestone === null ? null : optId(milestone, "milestone"),
+      type: typeRefOf(b["type"]),
     },
     mentions: mentionIds(b["mentions"], "mentions") ?? [],
     teams: teamSlugs(b),
@@ -288,6 +295,7 @@ function parseIssuePatch(body: unknown): {
       labels: optStrs(b["labels"], "labels"),
       assignees: optIds(b["assignees"], "assignees"),
       milestone: milestone === null ? null : optId(milestone, "milestone"),
+      type: typeRefOf(b["type"]),
     },
     mentions: mentionIds(b["mentions"], "mentions") ?? [],
     teams: teamSlugs(b),
@@ -485,6 +493,7 @@ function parseIssueQuery(url: URL): Issues.Query {
         : milestone === "none" || milestone === "any"
           ? milestone
           : id(Number(milestone), "milestone"),
+    type: q.get("type") ?? undefined,
     since: queryInt(url, "since"),
     sort: queryOneOf(url, "sort", ["created", "updated", "comments"]),
     direction: queryOneOf(url, "direction", ["asc", "desc"]),
