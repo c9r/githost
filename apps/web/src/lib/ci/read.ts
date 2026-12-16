@@ -21,6 +21,7 @@ import {
   type DispatchInput,
 } from "@githost/repo/ci-triggers";
 import * as CiClient from "@githost/repo/ci-client";
+import { rerunClosed } from "@githost/repo/ci-rerun";
 import { downloadJobSummary } from "@githost/repo/ci-service-client";
 import type {
   CheckAnnotation,
@@ -75,6 +76,15 @@ export function workflowOf(w: Ci.WorkflowVal): CiWorkflow {
   };
 }
 
+/** Why nobody can re-run `r` now (the Repo would refuse it), in the page's words; null when it can be. */
+function rerunClosedOf(r: Ci.RunVal): string | null {
+  const closed = rerunClosed(r, Date.now());
+  if (closed === null) return null;
+  return closed.why === "workflow"
+    ? "Its workflow is disabled: enable it to re-run this run."
+    : "Runs can be re-run for 30 days, and this one is older.";
+}
+
 /** repo's run as the pages draw it. */
 export function runOf(r: Ci.RunVal, who: People): CiRun {
   const approver =
@@ -101,6 +111,8 @@ export function runOf(r: Ci.RunVal, who: People): CiRun {
     cancel_requested: r.cancelRequested,
     approved_by: approver === null ? null : { login: approver.login },
     approved_at: r.approved === null ? null : iso(r.approved.at),
+    no_secrets: r.noSecrets,
+    rerun_closed: rerunClosedOf(r),
     // A finished run's re-run, not yet with a runner: queued, or refused (over CI minutes).
     rerun_waiting:
       r.dispatch !== null &&

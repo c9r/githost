@@ -1120,9 +1120,9 @@ function authorOf(
 
 /**
  * The pull's author, or an agent acting for them: one the author owns, or whose chain holds the
- * author. None of them may approve or request changes, as main refused it (isAuthorish); the gate
- * doesn't count their approvals either (merge-gate.ts). An agent given a role of its own here isn't
- * acting for the agent above it: it may review what that one wrote.
+ * author. Each may resolve the pull's threads as the author may; the gate doesn't count their
+ * approvals (merge-gate.ts). An agent given a role of its own here isn't acting for the agent above
+ * it: its approval of what that one wrote counts.
  */
 function authorish(acting: Issues.Acting, author: Counted): boolean {
   return (
@@ -1138,14 +1138,15 @@ function authorish(acting: Issues.Acting, author: Counted): boolean {
 const OUTSIDE_VERDICT =
   "approving or requesting changes is limited to the branches you may push to, and this pull request's base isn't one";
 const OWN_VERDICT =
-  "you can't approve or request changes on your own pull request, nor as an agent acting for its author";
+  "you can't approve or request changes on your own pull request";
 
-/** OWN_VERDICT, and why, for an agent made by the author that nobody gave a role of its own. */
-function ownVerdict(acting: Issues.Acting): string {
-  return acting.countsAs == null
-    ? OWN_VERDICT
-    : `${OWN_VERDICT}: your review counts as ${acting.countsAs.login}'s, until you're given a role of your own here`;
-}
+/**
+ * Whether `acting` wrote the pull: the one verdict refused, as GitHub refuses it. Anyone else's,
+ * an agent acting for the author included, is recorded as theirs; the gate decides whether it
+ * counts toward a required approval, and says why when it doesn't (merge-gate.ts).
+ */
+const isAuthor = (acting: Issues.Acting, author: Counted): boolean =>
+  acting.actor.accountId === author.accountId;
 
 function stateOfVerdict(
   v: Pulls.ReviewVerdict,
@@ -1474,8 +1475,8 @@ function submitReview(
       return pendingVal(access, acting, number, reviewId);
     }
     const state = stateOfVerdict(create.event);
-    if (state !== "COMMENTED" && authorish(acting, authorOf(issue, row)))
-      invalid(ownVerdict(acting));
+    if (state !== "COMMENTED" && isAuthor(acting, authorOf(sql, issue, row)))
+      invalid(OWN_VERDICT);
     // The gate weighs at most MAX_VERDICTS reviewers: a new one past them comments instead, as
     // main refused it, rather than leave the pull blocked (merge-gate's verdictsCut).
     if (
@@ -1740,8 +1741,8 @@ function submitPending(
     const comments = PullsSql.selectPendingComments(sql, p.reviewId);
     if (state !== "COMMENTED" && !mayJudge(acting, row.baseRef))
       forbidden(OUTSIDE_VERDICT);
-    if (state !== "COMMENTED" && authorish(acting, authorOf(issue, row)))
-      invalid(ownVerdict(acting));
+    if (state !== "COMMENTED" && isAuthor(acting, authorOf(sql, issue, row)))
+      invalid(OWN_VERDICT);
     // The gate weighs at most MAX_VERDICTS reviewers: a new one past them comments instead, as
     // main refused it, rather than leave the pull blocked (merge-gate's verdictsCut).
     if (
@@ -2706,14 +2707,15 @@ function pullAllowances(
     issue.state !== "open"
       ? refused("This pull request is closed.", null)
       : base.can.comment;
-  const own = authorish(acting, authorOf(issue, row));
+  const author = authorOf(sql, issue, row);
+  const own = authorish(acting, author);
   const write = IssuesOps.atLeast(acting, "write");
   return {
     review,
     // A verdict (approve or request changes) is pulls:review's, which asks write (actions.ts).
     approve: !review.allowed
       ? review
-      : own
+      : isAuthor(acting, author)
         ? refused("You can't approve your own pull request.", null)
         : !write
           ? refused(

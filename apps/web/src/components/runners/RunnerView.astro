@@ -29,10 +29,10 @@ const live = r.sessions.filter((s) => s.state !== "ended");
 ---
 <div class="stack-lg">
   <dl class="summary panel rv-sum ink-links">
-    <div><dt>Status</dt><dd><StateLabel kind="runner" state={on ? "online" : "offline"} size="sm" /> {(r.seenAt ?? r.lastUsedAt) !== null ? <span class="muted">reported <Time at={(r.seenAt ?? r.lastUsedAt)!} /></span> : <span class="muted">never reported</span>}</dd></div>
+    <div><dt>Status</dt><dd><StateLabel kind="runner" state={on ? "online" : "offline"} size="sm" /> {(r.seenAt ?? r.lastUsedAt) !== null ? <span>reported <Time at={(r.seenAt ?? r.lastUsedAt)!} /></span> : <span>never reported</span>}</dd></div>
     <div><dt>Running</dt><dd>{r.sessions.filter((s) => s.state === "running").length} of {r.capacity}</dd></div>
     <div><dt>Live sessions</dt><dd>{live.length}</dd></div>
-    <div><dt>Free disk</dt><dd>{r.diskFree !== null ? bytesWords(r.diskFree) : <span class="muted">not reported</span>}</dd></div>
+    <div><dt>Free disk</dt><dd>{r.diskFree !== null ? bytesWords(r.diskFree) : "Not reported"}</dd></div>
     <div><dt>Kind</dt><dd>{r.kind}</dd></div>
     {r.createdAt !== null && <div><dt>Registered</dt><dd><Time at={r.createdAt} />{r.createdBy && <> by {r.createdBy}</>}</dd></div>}
   </dl>
@@ -63,7 +63,7 @@ const live = r.sessions.filter((s) => s.state !== "ended");
             <li><div class="rv-row">
               <Who name={s.agent} kind="agent" link />
               <StateLabel kind="session" state={s.state} size="sm" />
-              {s.since !== null && <span class="muted rv-small">since <Time at={s.since} /></span>}
+              {s.since !== null && <span class="rv-small">since <Time at={s.since} /></span>}
               <a class="rv-small rv-open" href={sessionPath(s.agent, s.id)}>Open session</a>
             </div></li>
           ))}
@@ -81,7 +81,7 @@ const live = r.sessions.filter((s) => s.state !== "ended");
             <li><div class="rv-row">
               <Who name={f.agent} kind="agent" link />
               <span class="rv-size">{bytesWords(f.bytes)}</span>
-              {f.at !== null && <span class="muted rv-small rv-reported">reported <Time at={f.at} /></span>}
+              {f.at !== null && <span class="rv-small rv-reported">reported <Time at={f.at} /></span>}
             </div></li>
           ))}
         </ul>
@@ -100,8 +100,8 @@ const live = r.sessions.filter((s) => s.state !== "ended");
             <li><div class="rv-row">
               <span class="rv-kind">{JOB[j.kind] ?? j.kind}</span>
               <Who name={j.agent} kind="agent" link />
-              <span class="rv-small muted">{j.error ? <><span class="rv-failed">failed</span>: {j.error}</> : (JOB_STATE[j.state] ?? j.state)}{j.tries > 1 ? `, ${j.tries} tries` : ""}</span>
-              {j.createdAt !== null && <span class="muted rv-small rv-when"><Time at={j.createdAt} /></span>}
+              <span class="rv-small">{j.error ? <><span class="rv-failed">failed</span>: {j.error}</> : (JOB_STATE[j.state] ?? j.state)}{j.tries > 1 ? `, ${j.tries} tries` : ""}</span>
+              {j.createdAt !== null && <span class="rv-small rv-when"><Time at={j.createdAt} /></span>}
             </div></li>
           ))}
         </ul>

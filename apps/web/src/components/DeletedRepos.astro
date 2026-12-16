@@ -40,7 +40,10 @@ const { owner, rows, here, confirming } = Astro.props;
                 <span class="set-icon" aria-hidden="true"><Icon name="repo" /></span>
                 <div class="set-row-main">
                   <p class="set-row-h"><span class="set-name">{owner}/{r.name}</span></p>
-                  <p class="set-row-d">Deleted <Time at={r.deletedAt} />{r.deletedBy !== null && <> by <a href={profilePath(r.deletedBy)}>{r.deletedBy}</a></>} · restorable until <Time at={r.until} format="long" /></p>
+                  <dl class="set-facts">
+                    <div><dt>Deleted</dt><dd><Time at={r.deletedAt} />{r.deletedBy !== null && <> by <a href={profilePath(r.deletedBy)}>{r.deletedBy}</a></>}</dd></div>
+                    <div><dt>Restorable until</dt><dd><Time at={r.until} format="long" /></dd></div>
+                  </dl>
                 </div>
               </div>
               {confirming?.id !== r.id && (

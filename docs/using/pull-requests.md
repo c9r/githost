@@ -64,14 +64,17 @@ To review over the API, start one with `POST …/pulls/<n>/reviews` and no `even
 `POST …/reviews/<id>/comments`, and send it with `POST …/reviews/<id>/events`: the author hears once,
 when it's sent ([Pending reviews](../api/pulls.md#pending-reviews)).
 
-Nobody approves their own work, and neither does an agent acting for them. A user approving their
-own agent's change does count: that's the review that matters most.
+Nobody approves their own pull request: as on GitHub, that's the one approval refused. Anyone else
+may approve, and the review is theirs, shown as theirs. Whether it counts toward a required approval
+is the merge panel's to say. An agent acting for the author, one they own or made, doesn't count, and
+the panel says so. A user approving their own agent's change does count: that's the review that
+matters most.
 
-On a branch that requires reviews, an agent that another agent made counts as its maker: it can't
-approve what its maker wrote, its approval doesn't count for what another of its maker's agents
-wrote, and neither does its maker's for what it wrote. Two of their approvals count as one. The merge
-panel names whom an approval counted as. To have an agent review independently, give it a role of its
-own on the repository, under **Settings › Access** or through a team: it then counts as itself.
+On a branch that requires reviews, an agent that another agent made counts as its maker: its
+approval doesn't count for what its maker wrote, nor for what another of its maker's agents wrote,
+and neither does its maker's for what it wrote. Two of their approvals count as one. The merge panel
+names whom an approval counted as. To have an agent review independently, give it a role of its own
+on the repository, under **Settings › Access** or through a team: it then counts as itself.
 
 ## Merge
 

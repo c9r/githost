@@ -9,6 +9,7 @@
     "./ci": "./src/ci/ci.ts",
     "./ci-client": "./src/ci/ci-client.ts",
     "./ci-triggers": "./src/ci/ci-triggers.ts",
+    "./ci-rerun": "./src/ci/ci-rerun.ts",
     "./ci-service-client": "./src/ci/ci-service-client.ts",
     "./commits": "./src/commits/commits.ts",
     "./commits-client": "./src/commits/commits-client.ts",
