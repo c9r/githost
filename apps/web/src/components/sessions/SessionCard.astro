@@ -12,9 +12,8 @@
 import Button from "../Button.astro";
 import StateLabel from "../StateLabel.astro";
 import Time from "../Time.astro";
-import { agentPath, issuePath, sessionPath, sessionsPath } from "../../lib/format";
-import { issueFilePath } from "../../lib/record";
-import { budgetWords, goalWords, usageWords, usd, type AgentSession, type Budget, type Compact, type Usage } from "../../lib/sessions";
+import { agentPath, sessionPath, sessionsPath } from "../../lib/format";
+import { budgetWords, goalHref, goalWords, usageWords, usd, type AgentSession, type Budget, type Compact, type Usage } from "../../lib/sessions";
 
 interface Props {
   agent: string;
@@ -56,7 +55,7 @@ const words = budget !== null ? budgetWords(budget) : { spent: "", rest: "", ove
   {!none && live && (
     <p class="sc-facts ink-links">
       On <a href={sessionPath(agent, live.id)}>{runner ?? "its runner"}</a>
-      {goal !== null && <>, working on <a href={"number" in goal ? issuePath(goal.repo, goal.number) : issueFilePath(goal.repo, goal.path)}>{goalWords(goal)}</a></>}
+      {goal !== null && <>, working on {goalHref(goal) !== null ? <a href={goalHref(goal)!}>{goalWords(goal)}</a> : <q>{goalWords(goal)}</q>}</>}
     </p>
   )}
   {none && revoked !== null && (

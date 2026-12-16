@@ -279,9 +279,10 @@ const ISSUES_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/issues/comments",
     accepts: read,
-    subrequests: 1,
+    // issues:read 1, and contents:read 1 for issue files' comments.
+    subrequests: 2,
     summary:
-      "A page of the repository's live comments on every issue and pull request, oldest first (cursor, limit): GitHub's repository comment list (issues:read).",
+      "A page of the repository's live comments on every issue and pull request, then on issue files for a caller who may read the contents, each in its id's order (cursor, limit, since: changed at or after, epoch ms): GitHub's repository comment list (issues:read).",
   },
   {
     aspect: "issues",

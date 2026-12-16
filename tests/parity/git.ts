@@ -558,7 +558,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:643",
     check:
       "`-o session=<url>` validated; an invalid one refuses the whole push before anything changes.",
-    system: "apps/repo/src/git/git-service.ts:452",
+    system: "apps/repo/src/git/git-service.ts:458",
     anchor: "const session = pushSession(head.options.pushOptions);",
     status: "same",
     how: "[G-git-47] ",
@@ -703,7 +703,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/push-deadline.ts:15",
     check:
       "The push's engine call is held to progress: 10 min with no body chunk taken and no answer ends it with git's report-status \"stalled\", before any ref moves.",
-    system: "apps/repo/src/git/git-service.ts:634",
+    system: "apps/repo/src/git/git-service.ts:640",
     anchor: "const answer = await watched(",
     status: "same",
     how: '[G-git-59] Same since receive-stall-1 (c4dea32f9): the engine call is watched for 10 minutes without a body chunk taken or an answer (ENGINE_STALL_MS), its body then cancelled, and the commit refuses every ref "stalled" in report-status before any ref moves (git-receive.ts). Since push-r2, a pack over 256 KiB is written to R2 under the same watch, and each engine call (up to 3) is watched in turn.',
@@ -1002,7 +1002,7 @@ const IMPORTS: readonly Row[] = [
     main: "crates/engine/src/main.rs:2555",
     check:
       "A bundle may name at most 5,000 refs: the engine checks and so does the gateway.",
-    system: "crates/engine/src/main.rs:3694",
+    system: "crates/engine/src/main.rs:3808",
     anchor: "if refs.len() == MAX_REF_UPDATES {",
     status: "same",
     how: "[G-import-19] I1 fixed.",
@@ -1014,7 +1014,7 @@ const IMPORTS: readonly Row[] = [
     kind: "size",
     main: "crates/engine/src/main.rs:2496",
     check: "Each bundle header line is at most 8 KiB.",
-    system: "crates/engine/src/main.rs:3590",
+    system: "crates/engine/src/main.rs:3704",
     anchor: "const MAX_BUNDLE_LINE: u64 = 8 << 10;",
     status: "same",
     how: "[G-import-20] I7 fixed.",
@@ -1026,7 +1026,7 @@ const IMPORTS: readonly Row[] = [
     kind: "authorization",
     main: "crates/engine/src/main.rs:2523",
     check: "The engine reads only an object under its own repo's prefix.",
-    system: "crates/engine/src/main.rs:3653",
+    system: "crates/engine/src/main.rs:3767",
     anchor:
       "if !r.object.strip_prefix(repo).is_some_and(|o| o.starts_with('/')) {",
     status: "same",
@@ -2485,7 +2485,7 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/repo.ts:750",
     check: "At most 20 refs of one push start runs.",
-    system: "apps/repo/src/git/git-receive.ts:1372",
+    system: "apps/repo/src/git/git-receive.ts:1392",
     anchor: "let left = MAX_PUSH_WORKFLOWS;",
     status: "same",
     how: "[G-ci-39] Same since push-fanout-2 (e9bae55b7): past a push's first 20 refs (the default branch apart) refs.pushed carries workflowsSkipped and ci-dispatch-ops dispatchFor starts no run for it.",
@@ -2976,7 +2976,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:84",
     check:
       "a job result's strings are capped (native_id 200, workdir 1000, error 2000, why 500, kept repo/ref 300, sha 64, notes 3×300, swept command 500); kept and swept are cut to 50.",
-    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:308",
+    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:313",
     anchor: 'error: cutStr(body, "error", MAX_ERROR),',
     status: "same",
     how: "[G-ci-81] main's per-field numbers: native_id 200, workdir 1000, repo/ref 300, sha 64, reclaimed path 1000, kept/swept 50; error 2000, why 500, notes 3×300 and command 500 are cut as main kept them. Ours refuses an identifier past its cap (400) where main dropped it: stricter, never storing more.",
@@ -2988,7 +2988,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:158",
     check:
       "report: ≤200 sessions and ≤500 folders (413); session id ≤64, agent ≤100; a folder's bytes ≥ 0.",
-    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:371",
+    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:376",
     anchor: "!upTo(MAX_SESSION)(s.session) ||",
     status: "same",
     how: "[G-ci-82] ≤200 sessions and ≤500 folders (413); session id ≤64 and agent ≤100, and a folder's bytes ≥ 0, else refused, as main; a session's why is cut to 500.",
@@ -3011,7 +3011,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runner-api.ts:264",
     check: "state is running or asleep, for a session on this runner.",
-    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:330",
+    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:335",
     anchor: "function parseState(body: Json): StateBody {",
     status: "same",
     how: "[G-ci-84] ",
@@ -3023,7 +3023,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:2294",
+    system: "apps/auth/src/session/session-ops.ts:2298",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -3152,8 +3152,9 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/reach-routes.ts:68",
     check:
       "an agent's goal (and its title) shows only when the goal is in this repository.",
-    system: "apps/api/src/rest/reach-ops.ts:78",
-    anchor: ": s.goal !== null && lc(s.goal.repo) !== lc(r.here)",
+    system: "apps/api/src/rest/reach-ops.ts:79",
+    anchor:
+      's.goal !== null && "repo" in s.goal && lc(s.goal.repo) !== lc(r.here)',
     status: "same",
     how: "[G-ci-96] ",
     owner: "plat-md",
@@ -4729,7 +4730,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:135",
     check:
       "Path grants on the edited paths, and on the default branch `.githost/register.ts` writable only by an admin or a grant naming it.",
-    system: "apps/repo/src/commits/commits-ops.ts:380",
+    system: "apps/repo/src/commits/commits-ops.ts:397",
     anchor: "answer.paths.check(",
     status: "different",
     how: "[G-rest-118] commitFiles checks the edited paths, known whole, against the caller's path grants, as main. The hooks are no admin's: By the owner's decision (2026-12-15) a register.ts is code in the repository, anyone's to change who may push to the branch: branch protection, path limits and the hooks already registered are what hold it.",
@@ -4741,7 +4742,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:144",
     check:
       "protectedPush on the commit: force or linear-history rule of the branch's protection.",
-    system: "apps/repo/src/commits/commits-ops.ts:655",
+    system: "apps/repo/src/commits/commits-ops.ts:672",
     anchor: "forced: false,",
     status: "same",
     how: "[G-rest-119] Same by construction: commitFiles builds one single-parent commit on the tip it applies over (the transaction refuses a moved tip), so it is never forced and has no merges: main's protectedPush could refuse neither. Lock and the pull-request requirement are can()'s (G-392).",
@@ -4753,7 +4754,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:176",
     check:
       "Push hooks judge the server-side commit; a change to the hooks registration (register.ts or builtins in .githost/config) by a non-admin without a .githost/ grant is refused.",
-    system: "apps/repo/src/commits/commits-ops.ts:561",
+    system: "apps/repo/src/commits/commits-ops.ts:578",
     anchor: ": await PushHooksWrite.judgeWrite(access, {",
     status: "different",
     how: "[G-rest-120] commitFiles, behind PUT/DELETE contents and POST /files, judges each commit as a push of it by the caller (PushHooksWrite.judgeWrite: registered hooks and builtins), a refusal a 422 with the hooks' lines and nothing moved; the runs and any registration land with the ref (commitWrite). A change to the registration isn't an admin's: By the owner's decision (2026-12-15) a register.ts is code in the repository, anyone's to change who may push to the branch: branch protection, path limits and the hooks already registered are what hold it.",
@@ -4825,7 +4826,7 @@ const REST: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/repo.ts:5431",
     check: "commitNow: ref must pass validRefName and be under refs/heads/.",
-    system: "apps/repo/src/commits/commits-ops.ts:186",
+    system: "apps/repo/src/commits/commits-ops.ts:203",
     anchor:
       'fail(422, "validation", "branch: " + req.branch + " isn\'t a branch name");',
     status: "same",
@@ -4837,7 +4838,7 @@ const REST: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/repo.ts:5437",
     check: "At most COMMIT_MAX_EDITS=100 files per server-side commit, 422.",
-    system: "apps/repo/src/commits/commits-ops.ts:188",
+    system: "apps/repo/src/commits/commits-ops.ts:205",
     anchor: "if (req.edits.length > Commits.MAX_EDITS)",
     status: "same",
     how: "The Repo's checkRequest: at most MAX_EDITS (100) files per commit, else 422.",
@@ -4848,7 +4849,7 @@ const REST: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/repo.ts:5443",
     check: "At most COMMIT_MAX_BYTES=1 MiB of content per commit, 413.",
-    system: "apps/repo/src/commits/commits-ops.ts:209",
+    system: "apps/repo/src/commits/commits-ops.ts:226",
     anchor: "if (bytes > Commits.MAX_BYTES)",
     status: "same",
     how: "The Repo's checkRequest: at most MAX_BYTES (1 MiB) of content per commit, else 413. api reads a files body of at most 2 MiB (Base64's third more, and the paths), refused 413 before it's held whole.",
@@ -4860,7 +4861,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:5472",
     check:
       "A new branch must not exist (422); without from, a missing branch is a 404 unless the repository is empty.",
-    system: "apps/repo/src/commits/commits-ops.ts:248",
+    system: "apps/repo/src/commits/commits-ops.ts:265",
     anchor: 'req.branch + " exists: commit to it, or name a new branch"',
     status: "same",
     how: "The Repo's parentAt: a new branch (from) that exists is 422; without from, a missing branch is 404 unless the repository is empty and expect is null.",
@@ -4872,7 +4873,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:5491",
     check:
       "Compare-and-swap: the tip must equal expect when any edit has no base, else 409.",
-    system: "apps/repo/src/commits/commits-ops.ts:282",
+    system: "apps/repo/src/commits/commits-ops.ts:299",
     anchor: "if (!based && req.expect !== tip)",
     status: "same",
     how: "The Repo's parentAt: when any edit has no base, the tip must be expect, else 409; with every base given the commit goes on the tip now and the bases are checked there.",
@@ -4884,7 +4885,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:5572",
     check:
       "Committer path rules: normalized (no empty, `.` or `..` segment, no leading or trailing /), no `.git` segment in any case, no NUL, no path given twice, file/dir clashes refused with 422.",
-    system: "apps/repo/src/commits/commits-ops.ts:198",
+    system: "apps/repo/src/commits/commits-ops.ts:215",
     anchor: "if (!validPath(e.path))",
     status: "same",
     how: "The Repo's checkRequest: no empty, . or .. segment, no .git segment in any case, no NUL, at most 4096 bytes, no path twice (422); the commit crate refuses a file/directory clash (422, commit.rs).",
@@ -4895,7 +4896,7 @@ const REST: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/repo.ts:5569",
     check: "Per-edit base conflict, 409 naming the files.",
-    system: "apps/repo/src/commits/commits-ops.ts:524",
+    system: "apps/repo/src/commits/commits-ops.ts:541",
     anchor: 'fail(409, "changed", "changed since you read it: " + named);',
     status: "same",
     how: "The commit crate checks each edit's base against the tip it commits on: 409 naming the files, nothing written. Typed changed, or gone when none of the files is there now, so a contents delete can answer 404.",

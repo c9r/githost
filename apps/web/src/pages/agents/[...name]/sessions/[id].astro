@@ -16,10 +16,9 @@ import Transcript from "../../../../islands/Transcript.tsx";
 import Layout from "../../../../layouts/Layout.astro";
 import { HttpError } from "@githost/lib/http-error";
 import { sessionPage, type SessionPage } from "../../../../lib/account/sessions";
-import { agentPath, agentsPath, blobPath, commitPath, loginParam, issuePath, repoPath, treePath, runnersPath, sessionPath, sessionsPath, span } from "../../../../lib/format";
+import { agentPath, agentsPath, blobPath, commitPath, loginParam, repoPath, treePath, runnersPath, sessionPath, sessionsPath, span } from "../../../../lib/format";
 import { flash } from "../../../../lib/page";
-import { issueFilePath } from "../../../../lib/record";
-import { endedWords, failedWhy, budgetWords, goalWords, keptWords, usageWords, shownState } from "../../../../lib/sessions";
+import { endedWords, failedWhy, budgetWords, goalHref, goalWords, keptWords, usageWords, shownState } from "../../../../lib/sessions";
 import { anchor, parse } from "../../../../lib/transcript";
 import { sessionActs } from "../../../../lib/acts";
 import Icon from "../../../../components/Icon.astro";
@@ -86,7 +85,7 @@ if (offset === 0) for (const [n, as] of anchor(parse(page.text).rows, acts)) for
 const latest = acts.at(-1);
 const asleep = state === "asleep";
 const title = s.goal !== null ? goalWords(s.goal) : (s.message?.split("\n")[0] ?? "Session");
-const goalHref = s.goal === null ? null : "number" in s.goal ? issuePath(s.goal.repo, s.goal.number) : issueFilePath(s.goal.repo, s.goal.path);
+const goalLink = s.goal === null ? null : goalHref(s.goal);
 const note = flash(Astro.url);
 const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString());
 ---
@@ -141,7 +140,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
           </ul></dd></div>
         )}
         <div><dt>Started</dt><dd><span><Time at={s.startedAt} /> by {s.startedBy}</span></dd></div>
-        <div><dt>Goal</dt><dd>{s.goal !== null && goalHref !== null ? <><a href={goalHref}>{goalWords(s.goal)}</a>{s.goalSetBy !== null && s.goalSetAt !== null && s.goalSetAt > s.startedAt + 1000 && <span class="muted"> · set by {s.goalSetBy} <Time at={s.goalSetAt} /></span>}</> : <span class="muted">none</span>}</dd></div>
+        <div><dt>Goal</dt><dd>{s.goal !== null ? <>{goalLink !== null ? <a href={goalLink}>{goalWords(s.goal)}</a> : <q>{goalWords(s.goal)}</q>}{"repo" in s.goal && s.goal.text !== undefined && <span>: <q>{s.goal.text}</q></span>}{s.goalSetBy !== null && s.goalSetAt !== null && s.goalSetAt > s.startedAt + 1000 && <span class="muted"> · set by {s.goalSetBy} <Time at={s.goalSetAt} /></span>}</> : <span class="muted">none</span>}</dd></div>
         {s.role !== null && <div><dt>Role</dt><dd><span>{s.role.role} <span class="muted">from</span> <a href={s.role.files[0] !== undefined ? blobPath(s.role.program, s.role.commit, s.role.files[0]) : treePath(s.role.program, s.role.commit)} title={`The guide as read at ${s.role.commit}`}>{s.role.program}@<span class="mono">{s.role.commit.slice(0, 7)}</span></a></span></dd></div>}
         <div><dt>Runner</dt><dd>{runner !== null ? <a href={runnersPath(owner === me?.name ? null : owner, s.runner)}>{runner}</a> : <span class="mono">{s.runner.slice(0, 8)}</span>}</dd></div>
         {older && <div><dt>Renewed from</dt><dd><a href={sessionPath(name, older.id)}>the session of <Time at={older.startedAt} /></a></dd></div>}
