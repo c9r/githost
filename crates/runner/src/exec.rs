@@ -9,7 +9,7 @@
 //!   the job directory writable, private /tmp, pid and network namespaces, die-with-parent.
 //! - Neither: the runner refuses jobs (fail closed), unless its operator said otherwise:
 //!   - GITHOST_RUNNER_ISOLATION=container (set in the Container image only): the container is the
-//!     boundary. One container per dispatch, no internet, and the runner (root) runs each job as
+//!     boundary. One container per dispatch, and the runner (root) runs each job as
 //!     a user of its own, so a job can't read the runner's memory, environment or files, or
 //!     another job's. Refused if the runner isn't root, since it couldn't drop jobs to their users.
 //!   - GITHOST_RUNNER_ALLOW_UNISOLATED=1: the process group, rlimits and the clean environment
@@ -81,6 +81,46 @@ pub fn give(root: &Path, uid: u32, gid: u32) -> io::Result<()> {
     Ok(())
 }
 
+/// From here on this thread opens, writes and follows links to files as `uid`, and no more: what
+/// the kernel refuses that user, it refuses the runner. None is the runner itself again. Threads
+/// it starts begin as it is; a program it starts gets the rights of its own user, so `spawn` says
+/// which. Only root can change it.
+#[cfg(target_os = "linux")]
+pub fn act_as(uid: Option<u32>) -> io::Result<()> {
+    let id = uid.unwrap_or(0);
+    unsafe {
+        libc::setfsgid(id as libc::gid_t);
+        libc::setfsuid(id as libc::uid_t);
+        // Neither reports a failure: asking for an impossible id changes nothing and says which holds.
+        if libc::setfsuid(libc::uid_t::MAX) as u32 != id || libc::setfsgid(libc::gid_t::MAX) as u32 != id {
+            return Err(io::Error::other(format!("this system doesn't let the runner use files as user {id}")));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn act_as(uid: Option<u32>) -> io::Result<()> {
+    match uid {
+        Some(_) => Err(io::Error::other("a user for each job needs Linux; don't run this runner as root")),
+        None => Ok(()),
+    }
+}
+
+/// A regular file's text (at most `max` bytes of it), or none: never waits on a pipe that a job
+/// put where the file belongs.
+pub fn read_regular(path: &Path, max: u64) -> Option<String> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path).ok()?;
+    if !f.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut b = Vec::new();
+    f.take(max).read_to_end(&mut b).ok()?;
+    Some(String::from_utf8_lossy(&b).into_owned())
+}
+
 #[derive(Debug, Clone)]
 pub struct Sandbox {
     pub kind: Kind,
@@ -133,7 +173,7 @@ impl Sandbox {
             ),
             Kind::Refused(why) => format!("none ({why}): this runner refuses jobs"),
             Kind::Container(why) => format!(
-                "the container ({why}; GITHOST_RUNNER_ISOLATION=container): one container per dispatch with no internet, each job as a user of its own, so it can't read the runner's memory, environment or files, or another job's; jobs of one dispatch share the container's network and /tmp"
+                "the container ({why}; GITHOST_RUNNER_ISOLATION=container): one container per dispatch, each job as a user of its own, so it can't read the runner's memory, environment or files, or another job's; jobs of one dispatch share the container's network and /tmp"
             ),
             Kind::SandboxExec => format!(
                 "macOS sandbox-exec: writes only inside the job directory{}, no reads of home directories or runner data, network {}",

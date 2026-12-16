@@ -184,7 +184,7 @@ async function make(
     }),
     env,
   );
-  const answer = Object(await res.json());
+  const answer = Object(await res.json()) as object;
   return {
     status: res.status,
     type: Reflect.get(answer, "type"),
@@ -198,7 +198,7 @@ async function roleOn(repoId: number, who: Principal): Promise<unknown> {
     "https://repo/",
     { headers: { Authorization: "Bearer " + (await sealOf(who)) } },
   );
-  const body = Object(await res.json());
+  const body = Object(await res.json()) as object;
   return res.status === 200 ? Reflect.get(body, "permission") : res.status;
 }
 

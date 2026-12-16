@@ -1276,8 +1276,12 @@ describe("record: the board, similar issues, and decision files", () => {
             { value: "blocked", count: 1 },
             { value: "doing", count: 1 },
             { value: "done", count: 1 },
-          ].toSorted(
-            (x, y) => y.count - x.count || (x.value < y.value ? -1 : 1),
+          ].toSorted((x, y) =>
+            x.count === y.count
+              ? x.value < y.value
+                ? -1
+                : 1
+              : y.count - x.count,
           ),
           values_complete: true,
         },

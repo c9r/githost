@@ -6253,7 +6253,7 @@ try {
       const made = await b.post(page, {
         action: "promote",
         item: "Write the copy",
-        base: base ?? "",
+        base,
       });
       const back = await b.get(made.location ?? page);
       expect(
@@ -7373,7 +7373,7 @@ try {
         const text = await r.text();
         const json: unknown =
           text.startsWith("{") || text.startsWith("[") ? JSON.parse(text) : {};
-        return { status: r.status, body: { ...Object(json) } };
+        return { status: r.status, body: { ...(Object(json) as object) } };
       };
       const is = (
         what: string,
@@ -7579,7 +7579,7 @@ try {
       const refused = await push("pushed with a grant that only reads");
       expect(
         refused.includes("403"),
-        `with a grant that only reads: ${refused || "it pushed"}`,
+        `with a grant that only reads: ${refused === "" ? "it pushed" : refused}`,
       );
       await regrant("its grant again", limits);
       await pushes("pushed once it writes again");
