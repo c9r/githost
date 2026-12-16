@@ -49,6 +49,7 @@ export default defineConfig({
           InboxDomain: { className: "InboxDomain", useSQLite: true },
           NetworkDomain: { className: "NetworkDomain", useSQLite: true },
           KeysDomain: { className: "KeysDomain", useSQLite: true },
+          ProjectDomain: { className: "ProjectDomain", useSQLite: true },
         },
         // The directory, which RepoService resolves names in (test/directory.ts applies its schema).
         // and the fact store the Tenant writes search facts to (test/facts-setup.ts applies its schema).

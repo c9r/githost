@@ -57,3 +57,28 @@ export async function drained(
   }
   return false;
 }
+
+/**
+ * How long a Container on an engine image a deploy replaced keeps serving while it's never idle,
+ * before it's drained as an outgrown one is (BUSY_WAITS_MS, new calls waiting).
+ */
+export const STALE_CEILING_MS = 15 * 60_000;
+
+/**
+ * What a call's start does with a Container running an engine image a deploy replaced, `since`
+ * this object saw it: stop it now when nothing runs on it (`quiet`: no call of this object's, no
+ * job, and the engine's own count of requests 0 or unknown), drain it (the memory restart's way,
+ * held for jobs) once STALE_CEILING_MS has passed, else leave it serving. The old image can serve
+ * on, so nothing forces the stop: a busy repository's calls keep going to it rather than wait
+ * while the streams the deploy's reset left on it run out, and a long one (a cold whole clone, for
+ * minutes) isn't cut at BUSY_WAITS_MS' minute.
+ */
+export function staleStop(
+  since: number,
+  now: number,
+  quiet: boolean,
+): "now" | "drain" | "serve" {
+  if (quiet) return "now";
+  if (now - since >= STALE_CEILING_MS) return "drain";
+  return "serve";
+}

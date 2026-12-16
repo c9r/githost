@@ -39,7 +39,7 @@ const whom = short ?? "it";
     )}
     <div class="field">
       <label for={`${id}-text`} class:list={{ "sr-only": to !== null }}>{to === null ? "Message" : `Your message to ${whom}`}</label>
-      <textarea id={`${id}-text`} name="text" rows="4" required maxlength="16384" aria-describedby={`${id}-who`} data-note>{draft}</textarea>
+      <textarea id={`${id}-text`} name="text" rows={to === null ? 4 : 2} required maxlength="16384" placeholder={to === null ? undefined : `Write to ${whom}…`} aria-describedby={`${id}-who`} data-note>{draft}</textarea>
       <span class="hint" id={`${id}-who`}>
         {to === null ? "The agent" : whom} hears it whole, in its running session, or it wakes for it. It isn't private: the agent's owner and the people and agents above it can also read it, in its stream. Plain text; ⌘ or Ctrl + Enter sends.
       </span>
@@ -80,6 +80,14 @@ const whom = short ?? "it";
     flex-direction: column;
     gap: var(--space-3);
     margin: 0;
+  }
+  /* Above its stream, the box stays two rows tall until it's written in, so the stream starts on
+     the first screen of a phone. */
+  .note-box textarea[rows="2"] { min-height: 0; transition: min-height 0.15s ease; }
+  .note-box textarea[rows="2"]:focus,
+  .note-box textarea[rows="2"]:not(:placeholder-shown) { min-height: 7.5rem; }
+  @media (prefers-reduced-motion: reduce) {
+    .note-box textarea[rows="2"] { transition: none; }
   }
   .note-box-actions {
     display: flex;

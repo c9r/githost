@@ -142,6 +142,25 @@ async function revokeTokensMadeBy(
   });
 }
 
+/**
+ * `POST /tokens/:tokenId/exported`: an export a backup token started (`repository`, null for the
+ * accounts), in its account's audit log (api's `S(api, instance-export)` acting for the account).
+ */
+async function recordTokenExport(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  tokenId: string,
+  repository: number | null,
+): Promise<void> {
+  await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/tokens/" + segment(tokenId) + "/exported",
+    { json: { repository } },
+  );
+}
+
 /** `POST /tokens/ending`: tell the person an agent answers to that its tokens end (auth `tree`). */
 async function tellEnding(
   access: Client.AccountAccess,
@@ -338,6 +357,7 @@ export {
   issueToken,
   createFullToken,
   revokeToken,
+  recordTokenExport,
   revokeTokensMadeBy,
   rotateToken,
   endCredentials,
