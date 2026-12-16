@@ -2450,7 +2450,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:1111",
     check:
       "Fork PR run held for approval unless its author writes here, author capped by its agent chain.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:572",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:652",
     anchor:
       "const forkWaits = author !== null && !(await writesHere(access, author));",
     status: "same",
@@ -2473,7 +2473,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/ci/trigger.ts:111",
     check: "Runs from a job's GITHUB_TOKEN start no workflows.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:300",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:380",
     anchor:
       "if (event.actor === null || event.actor.accountId === JOB_ID) return;",
     status: "same",
@@ -2707,7 +2707,7 @@ const CI: readonly Row[] = [
     kind: "reserve",
     main: "apps/gateway/src/ci/runner.ts:154",
     check: "Plan refusal of a dispatch before a runner starts (CI minutes)",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:570",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:650",
     anchor:
       "const admitted = await ports.tenant.admitCi(tenantId, { repoId });",
     status: "same",
@@ -3023,7 +3023,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:2019",
+    system: "apps/auth/src/session/session-ops.ts:2029",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -3178,7 +3178,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/runner.ts:154",
     check:
       "before each dispatch send, the owner's admitCompute; a refusal ends the dispatch, not retried.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:570",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:650",
     anchor:
       "const admitted = await ports.tenant.admitCi(tenantId, { repoId });",
     status: "same",
@@ -5142,7 +5142,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-pushhooks.ts:16",
     check:
       "push-hooks paging: per_page clamped 1..100; before must be a safe integer, else 422.",
-    system: "apps/repo/src/pushhooks/pushhooks-http.ts:17",
+    system: "apps/repo/src/pushhooks/pushhooks-http.ts:21",
     anchor: "function pageOf(",
     status: "same",
     how: "",

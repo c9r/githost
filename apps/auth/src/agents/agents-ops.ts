@@ -11,6 +11,7 @@ import {
 import { excessOf, excessOfToken, liesIn } from "@githost/lib/grant";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import type { SqlStorage } from "@cloudflare/workers-types";
+import * as AuditSql from "@githost/lib/audit-sql";
 import { HttpError } from "@githost/lib/http-error";
 import { skipParam } from "@githost/lib/page-skip";
 import { reads } from "@githost/directory/d1";
@@ -20,6 +21,7 @@ import * as TenantClient from "@githost/repo/tenant";
 import * as AccountClient from "../account/account-client.ts";
 import * as PlanOps from "../plan/plan-ops.ts";
 import * as AccountOps from "../account/account-ops.ts";
+import * as AuditActs from "../audit/audit-acts.ts";
 import * as Account from "../account/account.ts";
 import {
   ACCEPTANCE_AGENTS,
@@ -151,6 +153,7 @@ function constructGrant(
 ): void {
   const { sql, entity } = context;
   AgentsSql.upsertGrant(sql, entity.accountId, { version: 0, grant });
+  auditGrant(context, undefined, grant);
   StreamOps.record(
     context,
     {
@@ -526,11 +529,13 @@ async function writeGrant(
 ): Promise<Agents.GrantView> {
   const { context } = access;
   const { sql, entity } = context;
-  const view = context.storage.transactionSync(() => {
+  const view = AuditActs.byCaller(access, now, () => {
+    const was = AgentsSql.selectGrant(sql, entity.accountId)?.grant ?? null;
     const view = AgentsSql.upsertGrant(sql, entity.accountId, {
       version: version + 1,
       grant,
     });
+    auditGrant(context, was, view.grant);
     StreamOps.record(
       context,
       {
@@ -547,6 +552,27 @@ async function writeGrant(
   });
   await deliverGrantChange(access, "The grant is saved");
   return view;
+}
+
+/**
+ * A grant given or changed, in the agent's audit log under the act in force: the whole grant before
+ * and after (null: unrestricted). Nothing when it's the same.
+ */
+function auditGrant(
+  context: Account.Context,
+  before: Agents.Grant | null | undefined,
+  after: Agents.Grant | null,
+): void {
+  if (before !== undefined && JSON.stringify(before) === JSON.stringify(after))
+    return;
+  const agent = context.entity.accountId;
+  AuditSql.entry(context.sql, {
+    what: "grant",
+    who: { kind: "account", id: agent },
+    on: { kind: "agent", id: agent },
+    before: before === undefined ? null : { grant: before },
+    after: { grant: after },
+  });
 }
 
 /**

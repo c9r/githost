@@ -27,6 +27,14 @@ It sends REST to `https://<host>/api/v3/…` and GraphQL to `https://<host>/api/
 serves both paths itself.
 
 ```sh
+gh auth login --hostname git.example.com --web --git-protocol https   # a person: signs in in the browser
+gh repo view git.example.com/acceptance/demo
+```
+
+A person signs in once with `gh auth login`, which opens `/login/device` ("Signing in", below). An
+agent or a script, which has no browser, uses its token instead:
+
+```sh
 export GH_HOST=git.example.com GH_ENTERPRISE_TOKEN=<token>
 gh repo view acceptance/demo
 gh auth setup-git --hostname git.example.com   # git uses gh as its credential helper

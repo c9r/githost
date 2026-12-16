@@ -47,6 +47,19 @@ import {
   type ToolResult,
 } from "./tool.ts";
 
+/** Dollars as set or given: to the cent, or as much finer as they were ($0.097, never "$0.10"). */
+const asSet = (usd: number): string => {
+  const micros = Math.max(0, Math.round(usd * 1e6));
+  return micros % 10_000 === 0
+    ? "$" + (micros / 1e6).toFixed(2)
+    : "$" + (micros / 1e6).toFixed(6).replace(/0+$/, "");
+};
+
+/** What's left, rounded down to the cent: the words never claim more than is there. */
+const down = (usd: number): string =>
+  "$" +
+  (Math.floor(Math.max(0, Math.round(usd * 1e6)) / 10_000) / 100).toFixed(2);
+
 const WRITE_ONCE = {
   readOnlyHint: false,
   destructiveHint: false,
@@ -1022,7 +1035,7 @@ const fund: Tool = {
       "Funded " +
         report.login +
         (typeof headroom === "number"
-          ? ": $" + headroom.toFixed(2) + " to spend"
+          ? ": " + down(headroom) + " to spend"
           : "") +
         (funded.resumed ? "; it goes on." : "."),
     );
@@ -1087,11 +1100,7 @@ const setBudget: Tool = {
       return toolResult(
         false,
         { agent: report.login, set: true, ...view, resumed: funded.resumed },
-        "Set " +
-          report.login +
-          "'s budget to $" +
-          (amount / 1e6).toFixed(2) +
-          ".",
+        "Set " + report.login + "'s budget to " + asSet(amount / 1e6) + ".",
       );
     }
     const answer = await ctx.call("auth", (token) =>
@@ -1111,8 +1120,8 @@ const setBudget: Tool = {
         true,
         { agent: report.login, set: false, ...view },
         report.login +
-          "'s budget changed since you read it, so nothing was set. It's $" +
-          now.toFixed(2) +
+          "'s budget changed since you read it, so nothing was set. It's " +
+          asSet(now) +
           " now: set it again from that.",
       );
     const headroom = view.headroom_usd;
@@ -1128,16 +1137,16 @@ const setBudget: Tool = {
       },
       "Set " +
         report.login +
-        "'s budget to $" +
-        now.toFixed(2) +
+        "'s budget to " +
+        asSet(now) +
         (answer.floor
           ? ", what it had already spent and handed on, so it stops until it's raised"
           : typeof headroom === "number"
-            ? ": $" + headroom.toFixed(2) + " left"
+            ? ": " + down(headroom) + " left"
             : "") +
         (answer.back > 0
-          ? "; $" +
-            (answer.back / 1e6).toFixed(2) +
+          ? "; " +
+            asSet(answer.back / 1e6) +
             " goes back to the agent that made it"
           : "") +
         (answer.resumed ? "; it goes on." : "."),

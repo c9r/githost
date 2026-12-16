@@ -482,7 +482,26 @@ describe("a token with an end", () => {
     const entries = await runInDurableObject(stubOfId(id), (_instance, state) =>
       AuditSql.selectAfter(state.storage.sql, 0, 50).map((r) => r.entry),
     );
-    const revoke = entries.findLast((e) => e.what === "account");
+    const revoke = entries.findLast((e) => e.what === "agent");
+    // Made by the person, with its grant; the grant narrowed by them; then revoked.
+    expect(
+      entries
+        .filter((e) => e.what === "agent" || e.what === "grant")
+        .map((e) => [
+          e.what,
+          e.by?.id,
+          e.on.kind,
+          e.before === null,
+          e.what === "grant"
+            ? e.after?.["grant"] !== null
+            : (e.after?.["creator"] ?? null),
+        ]),
+    ).toEqual([
+      ["agent", ACCOUNTS.person, "agent", true, ACCOUNTS.person],
+      ["grant", ACCOUNTS.person, "agent", true, true],
+      ["grant", ACCOUNTS.person, "agent", false, true],
+      ["agent", ACCOUNTS.person, "agent", false, null],
+    ]);
     expect([
       revoke?.by?.id,
       revoke?.before?.["revokedAt"],
