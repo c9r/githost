@@ -249,7 +249,11 @@ function markUnknown(
   which: "all" | "visible" | "hidden",
   mark: typeof UNKNOWN_TIP | typeof MOVED_TIP = UNKNOWN_TIP,
 ): void {
-  const only = { all: "", visible: " AND hidden = 0", hidden: " AND hidden = 1" }[which];
+  const only = {
+    all: "",
+    visible: " AND hidden = 0",
+    hidden: " AND hidden = 1",
+  }[which];
   sql.exec(
     `UPDATE packs SET stray = CASE WHEN stray IS NULL THEN ?1 ELSE stray || ',' || ?1 END WHERE instr(',' || COALESCE(stray, '') || ',', ',' || ?1 || ',') = 0${only}`,
     mark,
