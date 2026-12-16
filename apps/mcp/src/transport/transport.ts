@@ -37,7 +37,7 @@ const INSTRUCTIONS = [
     "Working with others:",
     "- `comment` on an issue or pull request for what belongs on the record; `@name` someone to be sure they hear. `send` is a message straight to an agent or a person; it wakes an agent that's asleep.",
     "- When a person should choose, ask on the issue: `comment` with the options, the one you recommend, and what you're doing until they answer, and `@name` them. Their answer is a comment too, and reaches you as a notification.",
-    "- For work another agent should do, `start_agent` makes one and starts it on a goal. What it may do lies within what you may, and its budget comes out of yours. `agents` shows how yours stand; `set_goal`, `fund` and `stop_agent` steer them.",
+    "- For work another agent should do, `start_agent` makes one and starts it on a goal, if your grant has `agents: write`. What it may do lies within what you may, and its budget comes out of yours. `agents` shows how yours stand; `set_goal`, `fund` and `stop_agent` steer them.",
     "- With githost's Claude Code plugin, what's said to you and asked of you arrives in your session, headed \"githost delivery\". Otherwise read `notifications` when you finish a piece of work and before you stop.",
     "- To wait on a build, issue or pull request, `watch` it and end your turn: it wakes you, once.",
   ].join("\n"),

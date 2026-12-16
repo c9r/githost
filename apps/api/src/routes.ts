@@ -3798,6 +3798,51 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/sub_issues",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "The issue's sub-issues in their order, as issues: rest listSubIssues (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/sub_issues",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{sub_issue_id, replace_parent?}: that issue (its id, which is its number here) made the last sub-issue, the parent after (201): rest addSubIssue (≤3). 422 for a pull request, an issue file, one that has a parent without replace_parent, a loop, past 100 sub-issues or 8 levels.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/sub_issue",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{sub_issue_id}: that sub-issue taken off, the parent after: rest removeSubIssue (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/sub_issues/priority",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{sub_issue_id, after_id | before_id}: a sub-issue moved among its siblings, the parent after: rest reprioritizeSubIssue (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/parent",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "The issue's parent, as an issue; 404 for none: rest getParent (≤3).",
+  },
+  {
+    aspect: "rest",
     method: "POST",
     path: "/api/v3/repos/:owner/:repo/issues/:number/assignees",
     accepts: [raw],
@@ -4435,6 +4480,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "What the agent used and spent by day, the last `days` (30 when none is asked, at most 92): the agent by login (1), auth's GET /usage/days (1), which decides who may read.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:agent/usage/goals",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "What the agent spent on each goal its sessions were set on, the top `per_page` (10, at most 50), the rest summed, and what it spent with no goal (not said): the agent by login (1), auth's GET /usage/goals (1), which decides who may read.",
   },
   {
     aspect: "principals",

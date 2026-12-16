@@ -890,7 +890,7 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
         creatorId: 101,
         chain: [101],
         ownerId: 101,
-        retiredAt: null,
+        retired: null,
         cascade: null,
         stopped: null,
       },
@@ -3468,6 +3468,18 @@ function fakeIssues(s: Sent): Answer | undefined {
     return { status: 200, body: { ...issue, labels: [label] } };
   if (/^\/issues\/\d+\/assignees$/.test(s.path))
     return { status: 200, body: issue };
+  if (s.method === "GET" && /^\/issues\/\d+\/sub_issues(\?|$)/.test(s.path))
+    return {
+      status: 200,
+      body: { items: [{ ...issue, number: 2, parent: 1 }], next: null },
+    };
+  if (
+    /^\/issues\/\d+\/(sub_issues(\/priority)?|sub_issue|parent)$/.test(s.path)
+  )
+    return {
+      status: 200,
+      body: { ...issue, subIssues: { total: 1, completed: 0 } },
+    };
   if (/^\/issues\/\d+\/lock$/.test(s.path)) return { status: 204, body: null };
   if (s.method === "GET" && /^\/issues\/\d+\/events(\?|$)/.test(s.path))
     return { status: 200, body: { items: [event], next: null } };

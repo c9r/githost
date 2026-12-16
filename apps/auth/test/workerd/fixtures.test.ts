@@ -118,6 +118,7 @@ const PORTED = new Set([
   "POST /session/heard",
   "PUT /session/listed",
   "POST /session/usage",
+  "GET /usage/goals",
   "GET /usage/days",
   "GET /transcripts/:session",
   "PUT /transcripts/:session",
@@ -315,6 +316,45 @@ const SETUP: Readonly<Record<string, () => Promise<void>>> = {
       agentId: ACCOUNTS.agent + 1,
       byId: ACCOUNTS.agent,
     });
+  },
+  "an agent's person owner reads its spend by goal": async () => {
+    await agentsSession();
+    // Its own 100 with no goal; 625 on mona/notes#7; 200 on an issue file.
+    const reported = async (
+      goal: Session.Goal | null,
+      t: Session.Turn,
+    ): Promise<void> => {
+      await runInDurableObject(stubOf("agent"), (_instance, state) => {
+        state.storage.sql
+          .exec(
+            "UPDATE Session SET goal = ? WHERE id = 's1' RETURNING id",
+            goal === null ? null : JSON.stringify(goal),
+          )
+          .toArray();
+      });
+      const response = await stubOf("agent").fetch(
+        "https://auth/session/usage",
+        {
+          method: "POST",
+          headers: {
+            Authorization:
+              "Bearer " + (await principalSeal("agent", "session")),
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ session: "s1", turns: [t] }),
+        },
+      );
+      if (response.status !== 200) throw new Error(await response.text());
+    };
+    await reported(null, turn("a3", { input: 25, output: 0, cacheRead: 0 }));
+    await reported(
+      { repo: "mona/notes", number: 7 },
+      turn("a1", { input: 1, output: 31, cacheRead: 5 }),
+    );
+    await reported(
+      { repo: "mona/notes", path: "issues/plan.md" },
+      turn("a2", { input: 0, output: 10, cacheRead: 0 }),
+    );
   },
   "an agent's person owner reads one of its sessions": agentsSession,
   "a person lists their identities": monaOnGitHub,

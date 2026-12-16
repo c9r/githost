@@ -22,7 +22,7 @@ import { iso } from "@githost/github-shapes/time";
 import * as IssuesClient from "@githost/repo/issues-client";
 import type * as Issues from "@githost/repo/issues";
 import type { Deps } from "./deps.ts";
-import { invalid, oneOf, text, texts, type Body } from "./body.ts";
+import { count, flag, invalid, oneOf, text, texts, type Body } from "./body.ts";
 import {
   namesOf,
   notFound,
@@ -32,6 +32,7 @@ import {
 } from "./names.ts";
 import {
   cursorOf,
+  idKeyOf,
   keyOf,
   limitOf,
   spanOf,
@@ -60,6 +61,11 @@ export const BOUNDS = {
   setIssueLabels: 2,
   removeIssueLabel: 2,
   assignIssue: 3,
+  listSubIssues: 3,
+  getParent: 3,
+  addSubIssue: 3,
+  removeSubIssue: 3,
+  reprioritizeSubIssue: 3,
   lockIssue: 2,
   listEvents: 3,
   listTimeline: 3,
@@ -696,6 +702,134 @@ export async function assignIssue(
     mode,
   );
   return issueShape(await shaping(deps, repo, issueIds(issue)), issue);
+}
+
+// ---- sub-issues ----
+//
+// GitHub names a sub-issue by its `id`, which githost's issue shape gives as its number: so
+// `sub_issue_id`, `after_id` and `before_id` are numbers in this repository.
+
+/** A body's issue id: a positive whole number, required. */
+function issueIdOf(b: Body, key: string): number {
+  const n = count(b, key);
+  if (n === undefined) throw invalid(key + " is required");
+  return n;
+}
+
+/** The issue a write answers (the parent, as GitHub's sub-issue writes answer it), shaped. */
+async function shapedIssue(deps: Deps, repo: DirectoryRepo, issue: Issues.Val) {
+  return issueShape(await shaping(deps, repo, issueIds(issue)), issue);
+}
+
+/**
+ * `GET /repos/:owner/:repo/issues/:number/sub_issues`: its sub-issues in their order. A parent has at
+ * most 100, so a page number reaches them all. 3 calls.
+ */
+export async function listSubIssues(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  q: PageQuery,
+): Promise<Page<ReturnType<typeof issueShape>>> {
+  const span = spanOf({ ...q, cursor: undefined });
+  const skip = q.cursor === undefined ? span.skip : idKeyOf(q);
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  const page = await IssuesClient.listSubIssues(collab(deps), repo.id, number, {
+    limit: span.limit,
+    skip,
+  });
+  const s = await shaping(deps, repo, page.items.flatMap(issueIds));
+  return {
+    items: page.items.map((i) => issueShape(s, i)),
+    next: page.next === null ? null : cursorOf("id", skip + span.limit),
+  };
+}
+
+/** `GET /repos/:owner/:repo/issues/:number/parent`: its parent; 404 when it has none. 3 calls. */
+export async function getParent(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+) {
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  return shapedIssue(
+    deps,
+    repo,
+    await IssuesClient.getParent(collab(deps), repo.id, number),
+  );
+}
+
+/** `POST /repos/:owner/:repo/issues/:number/sub_issues {sub_issue_id, replace_parent?}`: the parent after. 3 calls. */
+export async function addSubIssue(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  b: Body,
+) {
+  const subIssue = issueIdOf(b, "sub_issue_id");
+  const replaceParent = flag(b, "replace_parent") ?? false;
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  return shapedIssue(
+    deps,
+    repo,
+    await IssuesClient.addSubIssue(collab(deps), repo.id, number, {
+      subIssue,
+      replaceParent,
+    }),
+  );
+}
+
+/** `DELETE /repos/:owner/:repo/issues/:number/sub_issue {sub_issue_id}`: the parent after. 3 calls. */
+export async function removeSubIssue(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  b: Body,
+) {
+  const subIssue = issueIdOf(b, "sub_issue_id");
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  return shapedIssue(
+    deps,
+    repo,
+    await IssuesClient.removeSubIssue(collab(deps), repo.id, number, subIssue),
+  );
+}
+
+/**
+ * `PATCH /repos/:owner/:repo/issues/:number/sub_issues/priority {sub_issue_id, after_id | before_id}`:
+ * the parent after. 3 calls.
+ */
+export async function reprioritizeSubIssue(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  b: Body,
+) {
+  const subIssue = issueIdOf(b, "sub_issue_id");
+  const after = count(b, "after_id");
+  const before = count(b, "before_id");
+  if ((after === undefined) === (before === undefined))
+    throw invalid("give one of after_id and before_id");
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  return shapedIssue(
+    deps,
+    repo,
+    await IssuesClient.moveSubIssue(collab(deps), repo.id, number, {
+      subIssue,
+      after,
+      before,
+    }),
+  );
 }
 
 const LOCK_REASONS = ["off-topic", "too heated", "resolved", "spam"] as const;
