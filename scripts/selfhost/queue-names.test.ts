@@ -8,8 +8,8 @@ import {
 } from "./queue-names.ts";
 
 const queues = new Map<string, QueueEntry>([
-  ["g-dead", { queue_id: "d1", queue_name: "g-dead" }],
-  ["g-wake", { queue_id: "w1", queue_name: "g-wake" }],
+  ["g-dead", { queue_id: "d1", queue_name: "g-dead", consumers: [] }],
+  ["g-wake", { queue_id: "w1", queue_name: "g-wake", consumers: [] }],
 ]);
 
 void describe("queueListAnswer", () => {
@@ -20,7 +20,10 @@ void describe("queueListAnswer", () => {
     ) as {
       result: QueueEntry[];
     };
-    assert.deepEqual(a.result, [{ queue_id: "w1", queue_name: "g-wake" }]);
+    assert.deepEqual(
+      a.result.map((q) => q.queue_id),
+      ["w1"],
+    );
   });
   void it("finds several names asked at once", () => {
     const a = queueListAnswer(

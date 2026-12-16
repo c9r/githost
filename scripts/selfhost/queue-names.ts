@@ -10,16 +10,23 @@ import type { AddressInfo } from "node:net";
 
 export const CLOUDFLARE_API = "https://api.cloudflare.com/client/v4";
 
-/** A queue as the list answers it, as far as `cf deploy` reads it. */
+/** One of a Worker's queue consumers, as Cloudflare lists them. */
+export interface Consumer {
+  type?: string;
+  script?: string;
+  consumer_id?: string;
+  queue_id?: string;
+  queue_name?: string;
+}
+
+/**
+ * A queue as the list answers it, as far as `cf deploy` reads it: its id, and its consumers, which
+ * decide whether a Worker's consumer is updated (PUT) or made (POST).
+ */
 export interface QueueEntry {
   queue_id: string;
   queue_name: string;
-}
-
-/** One of a Worker's queue consumers, as Cloudflare lists them. */
-interface Consumer {
-  queue_id?: string;
-  queue_name?: string;
+  consumers: Consumer[];
 }
 
 /** Every queue the Workers consume, by name, from their consumers. */
@@ -42,12 +49,16 @@ export async function consumedQueues(
     if (!r.ok)
       throw new Error(`${w}'s queue consumers: ${r.status} ${await r.text()}`);
     const body = (await r.json()) as { result?: Consumer[] | null };
-    for (const c of body.result ?? [])
-      if (c.queue_id !== undefined && c.queue_name !== undefined)
-        queues.set(c.queue_name, {
-          queue_id: c.queue_id,
-          queue_name: c.queue_name,
-        });
+    for (const c of body.result ?? []) {
+      if (c.queue_id === undefined || c.queue_name === undefined) continue;
+      const q = queues.get(c.queue_name) ?? {
+        queue_id: c.queue_id,
+        queue_name: c.queue_name,
+        consumers: [],
+      };
+      q.consumers.push(c);
+      queues.set(c.queue_name, q);
+    }
   }
   return queues;
 }
