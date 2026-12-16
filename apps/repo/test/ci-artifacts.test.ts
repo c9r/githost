@@ -315,6 +315,24 @@ describe("artifacts", () => {
       "ci/r" + String(w.repoId) + "/summaries/" + String(r.build),
     );
     expect(await stored?.text()).toBe("# done\n");
+    // Read back by whoever reads the repository's Actions: the job says it has one, and how long.
+    const owner = await personSeal();
+    const job = await w.stub.fetch("https://repo/ci/jobs/" + String(r.build), {
+      headers: { authorization: "Bearer " + owner },
+    });
+    expect(await job.json()).toMatchObject({ summaryBytes: 7 });
+    const read = await service(
+      w,
+      "GET",
+      "/jobs/" + String(r.build) + "/summary",
+      owner,
+    );
+    expect(read.status, await read.clone().text()).toBe(200);
+    expect(read.headers.get("content-type")).toContain("text/markdown");
+    expect(await read.text()).toBe("# done\n");
+    expect(
+      (await service(w, "GET", "/jobs/999999/summary", owner)).status,
+    ).toBe(404);
   });
 });
 

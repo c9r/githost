@@ -15,6 +15,8 @@
 //        runner's own run's only
 //   GET  /ci/:repoId/artifacts/:artifactId/zip                                      2: the Repo's plan,
 //        R2's get, streamed
+//   GET  /ci/:repoId/jobs/:jobId/summary                                            2: the Repo's plan,
+//        R2's get
 //   PUT  /ci/:repoId/dispatches/:id/jobs/:jobId/summary   (≤ MAX_SUMMARY)            2: the Repo's
 //        check and note, R2's put
 //
@@ -70,6 +72,11 @@ type ArtifactAt =
       readonly repoId: number;
       readonly of: RunnerOf;
       readonly runId: number;
+    }
+  | {
+      readonly kind: "read-summary";
+      readonly repoId: number;
+      readonly jobId: number;
     };
 
 const ID = "([1-9]\\d{0,15})";
@@ -83,6 +90,13 @@ function artifactAt(path: string): ArtifactAt | undefined {
       repoId: Number(zip[1]),
       artifactId: Number(zip[2]),
       of: null,
+    };
+  const read = new RegExp("^/" + ID + "/jobs/" + ID + "/summary$").exec(path);
+  if (read !== null)
+    return {
+      kind: "read-summary",
+      repoId: Number(read[1]),
+      jobId: Number(read[2]),
     };
   // A run's, for download-artifact: a dispatch's runs, or the running job's own.
   const run = new RegExp(
@@ -206,7 +220,7 @@ async function routeArtifactsService(
   if (at === undefined) return undefined;
   const { env, request } = routing;
   const method =
-    at.kind === "zip" || at.kind === "runs"
+    at.kind === "zip" || at.kind === "runs" || at.kind === "read-summary"
       ? "GET"
       : at.kind === "part" || at.kind === "summary"
         ? "PUT"
@@ -223,6 +237,20 @@ async function routeArtifactsService(
     return json(
       await CiClient.runnerArtifacts(access, at.repoId, at.of, at.runId),
     );
+
+  if (at.kind === "read-summary") {
+    const plan = await CiClient.summaryPlan(access, at.repoId, at.jobId);
+    const obj = await env.packs.get(plan.key);
+    // Noted before its bytes are put: for that moment, as if it wrote none yet.
+    if (obj === null) return notFound();
+    return new Response(obj.body, {
+      headers: {
+        "Content-Type": "text/markdown; charset=utf-8",
+        "Content-Length": String(obj.size),
+        "Cache-Control": "private, no-store",
+      },
+    });
+  }
 
   if (at.kind === "zip") {
     const plan =

@@ -7365,7 +7365,7 @@ describe("roles given on agents: write", () => {
       sub: {
         ...principal(who),
         token: { id: "t-enroll", ...LIMITS, agentsOrg: A.org, ...change },
-        credential: { kind: "token", id: "t-enroll" },
+        credential: { kind: "token", id: "t-enroll", expiresAt: null },
       },
     });
   }
@@ -7414,6 +7414,18 @@ describe("roles given on agents: write", () => {
     for (const role of ["read", "write", "maintain"] as const)
       expect(await give(seal, A.orgAgent, role), role).toBeLessThan(300);
     expect(await give(seal, A.orgAgent, "admin")).toBe(403);
+  });
+
+  it("reach an agent that may make agents: the token has that for its organization", async () => {
+    await granted({ ...LIMITS, scopes: { ...LIMITS.scopes, agents: "write" } });
+    const seal = await managing("person");
+    expect(await give(seal, A.orgAgent, "write")).toBeLessThan(300);
+  });
+
+  it("reach an agent that goes on after the token ends", async () => {
+    const seal = await managing("person", { expiresAt: Date.now() + 60_000 });
+    await granted({ ...LIMITS, expiresAt: null });
+    expect(await give(seal, A.orgAgent, "write")).toBeLessThan(300);
   });
 
   it("never reach an agent with no grant, a wider one, or a revoked agent's empty one", async () => {

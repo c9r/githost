@@ -193,7 +193,10 @@ async function postTokens(
   if (body.full && issued === undefined)
     throw CredentialOps.fullIsMadeInASession();
   return AccountOps.json(
-    await CredentialOps.createToken(access.context, body, now, madeBy),
+    await CredentialOps.createToken(access.context, body, now, {
+      id: madeBy,
+      end: CredentialOps.endGivenBy(access),
+    }),
     201,
   );
 }
@@ -398,7 +401,10 @@ async function postTokenRotate(
     access.context,
     tokenId,
     Date.now(),
-    AccountOps.principalOf(access)?.id ?? null,
+    {
+      id: AccountOps.principalOf(access)?.id ?? null,
+      end: CredentialOps.endGivenBy(access),
+    },
     AccountOps.isSelf(access) || (await AccountOps.isSiteAdmin(access)),
   );
   // The new token is shown either way: a 503 here would lose it, and the old one is already over.

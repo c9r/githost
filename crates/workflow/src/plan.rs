@@ -89,6 +89,15 @@ pub struct StartOut {
     /// A `paths:` filter needs the changed files: ask again with them. Nothing else is answered.
     pub needs_changed: bool,
     pub runs: Vec<Run>,
+    /// The workflows that don't start, by name, so one that only runs by hand can be listed.
+    pub others: Vec<Other>,
+}
+
+/// A workflow the event doesn't start.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct Other {
+    pub path: String,
+    pub name: String,
 }
 
 /// A workflow that starts.
@@ -240,11 +249,13 @@ pub fn start(i: &StartIn) -> StartOut {
             if !i.changed_read && filter::needs_paths(&wf.on, &i.event.event) {
                 // Whether its other filters already rule it out, the changed files can't change that.
                 if fires(&wf, &i.event, None) {
-                    return StartOut { needs_changed: true, runs: Vec::new() };
+                    return StartOut { needs_changed: true, ..Default::default() };
                 }
+                out.others.push(other(&wf));
                 continue;
             }
             if !fires(&wf, &i.event, i.changed.as_deref()) {
+                out.others.push(other(&wf));
                 continue;
             }
         }
@@ -254,6 +265,10 @@ pub fn start(i: &StartIn) -> StartOut {
         });
     }
     out
+}
+
+fn other(wf: &Workflow) -> Other {
+    Other { path: wf.path.clone(), name: wf.display_name() }
 }
 
 fn failed(path: &str, name: &str, error: String) -> Run {

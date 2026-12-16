@@ -436,6 +436,34 @@ describe("the runs a dispatch starts", () => {
     ]);
   });
 
+  it("lists every workflow a push to the default branch holds, one that only runs by hand too; another branch's adds none", async () => {
+    const w = await world();
+    const DEPLOY = ".github/workflows/deploy.yml";
+    w.files = [
+      workflow({ on: ["push"] }),
+      workflow({ on: ["workflow_dispatch"], name: "Deploy" }, DEPLOY),
+    ];
+    const listed = () =>
+      withAccess(w, (a) =>
+        a.context.sql
+          .exec<{ path: string; name: string }>(
+            "SELECT path, name FROM ci_workflows ORDER BY path",
+          )
+          .toArray(),
+      );
+    await pushed(w, "refs/heads/topic", ZERO, A);
+    await drive(w);
+    expect((await listed()).map((x) => x.path)).toEqual([CI]);
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await drive(w);
+    expect(await listed()).toEqual([
+      { path: CI, name: "CI" },
+      { path: DEPLOY, name: "Deploy" },
+    ]);
+    // Listed, not run.
+    expect(await allRuns(w)).toHaveLength(2);
+  });
+
   it("is none, and nothing shows, for a push that starts no workflow", async () => {
     for (const files of [[], [workflow({ on: ["pull_request"] })]]) {
       const w = await world();

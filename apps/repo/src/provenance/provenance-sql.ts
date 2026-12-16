@@ -45,8 +45,8 @@ function recordCommits(
   const by = Acts.actorOf(write.act);
   for (const oid of new Set(oids))
     sql.exec(
-      "INSERT INTO commit_pushes (oid, agent_id, login, seq, at, kind, owner_id, chain, session, session_via, ref, written_as, hook, role) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+      "INSERT INTO commit_pushes (oid, agent_id, login, seq, at, kind, owner_id, chain, session, session_via, ref, written_as, hook, role, app) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT (oid) DO UPDATE SET session = excluded.session, session_via = excluded.session_via " +
         "WHERE commit_pushes.session IS NULL AND excluded.session IS NOT NULL " +
         "AND commit_pushes.agent_id IS NOT NULL AND commit_pushes.agent_id = excluded.agent_id",
@@ -60,8 +60,6 @@ function recordCommits(
       write.session === null ? null : via,
       refOf(carried, oid),
       write.as ?? null,
-      write.hook ?? null,
-      write.role ?? null,
     );
 }
 
@@ -161,7 +159,7 @@ function selectCommitPushes(
     sql
       .exec<CommitPushRow>(
         "SELECT oid, agent_id AS agentId, login, kind, owner_id AS ownerId, chain, session, " +
-          'session_via AS sessionVia, origin, ref, written_as AS "as", hook, role, at, seq FROM commit_pushes ' +
+          'session_via AS sessionVia, origin, ref, written_as AS "as", hook, role, app, at, seq FROM commit_pushes ' +
           "WHERE oid IN (SELECT value FROM json_each(?))",
         JSON.stringify([...new Set(oids)]),
       )

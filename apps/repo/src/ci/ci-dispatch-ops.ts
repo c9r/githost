@@ -5,6 +5,9 @@
 // event starts, each with its jobs; those are the runs registered here, and each goes on by its own
 // steps from there (ci-step-ops.ts). A dispatch that can't be planned yet is tried again with
 // backoff, and fails at DISPATCH_HORIZON_MS. One that starts nothing ends, and nothing shows.
+import * as ActsSql from "../acts/acts-sql.ts";
+import * as Acts from "../acts/acts.ts";
+import { JOB_ID } from "@githost/directory/read";
 import { capPerms } from "@githost/lib/claims";
 import * as Queue from "@githost/lib/queue";
 import { HttpError } from "@githost/lib/http-error";
@@ -281,7 +284,8 @@ function recordDispatch(
   event: Events.Def & { readonly seq: number },
   now: number,
 ): void {
-  if (event.actor === null) return;
+  // What a job's own token does starts no run, as on GitHub: a workflow can't set itself off.
+  if (event.actor === null || event.actor.accountId === JOB_ID) return;
   const body =
     dispatchFor(event) ?? pullDispatchFor(context.sql, repoId, event);
   if (body === undefined) return;
@@ -511,6 +515,7 @@ async function planOne(
   const asked = files.filter((f) => named === undefined || f.path === named);
   const own = await ownFiles(context, asks, admitted.ok ? asked : [], changed);
   let runs: readonly Plan.Run[];
+  let others: Plan.Started["others"] = [];
   if (truncated) runs = [cantRun(WORKFLOWS_DIR, TOO_BIG)];
   else if (asked.length === 0) runs = [];
   else {
@@ -535,6 +540,13 @@ async function planOne(
       changedRead: true,
       changed,
     });
+    // A push to the default branch lists its other workflows too, as GitHub does, so one that only
+    // runs by hand can be found before it has.
+    if (
+      d.body.event === "push" &&
+      d.body.ref === "refs/heads/" + context.entity.defaultBranch
+    )
+      others = answer.ok?.others ?? [];
     runs = answer.ok?.runs ?? [
       cantRun(named ?? WORKFLOWS_DIR, answer.error ?? "It can't be planned"),
     ];
@@ -542,6 +554,7 @@ async function planOne(
   const sources = new Map(files.map((f) => [f.path, f.content]));
   const at = Math.max(now, Date.now());
   context.storage.transactionSync(() => {
+    for (const f of others) CiRunsSql.registerWorkflow(sql, repoId, f, at);
     // Cancelled while it was planned: a merge group that went.
     if (CiDispatchSql.select(sql, d)?.state !== "pending") return;
     if (groupIsGone(sql, d)) {
