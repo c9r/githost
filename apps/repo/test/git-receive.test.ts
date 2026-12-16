@@ -12,6 +12,7 @@ import { listPack } from "./fixtures/packs.ts";
 import { unusedForks } from "./fixtures/forks-port.ts";
 import { env } from "cloudflare:workers";
 import type * as Inbox from "../src/inbox/inbox.ts";
+import * as AuditSql from "@githost/lib/audit-sql";
 import { HttpError } from "@githost/lib/http-error";
 import type {
   DurableObjectState,
@@ -257,6 +258,8 @@ async function repository(
         },
       },
       inbox: {
+        refused: (accountId) => {
+        },
         deliver: async (_a, b) => ({
           acked: b.events.at(-1)?.seq ?? 0,
           refused: [],
@@ -2117,6 +2120,8 @@ describe("RepoService POST /git/receive", () => {
     });
   });
 
+      r.name,
+      r.name,
   it("commits a push whose packs a repack merged while the engine held it", async () => {
     const r = await repository("private");
     const old = `r${String(r.repoId)}/1-old.pack`;

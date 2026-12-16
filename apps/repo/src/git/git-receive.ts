@@ -468,6 +468,7 @@ async function commitReceive(
   requireService(opened(access), GIT_PUSH);
   const { context } = access;
   const o = req.outcome;
+  const sent = await leakedSent(access, o);
   const reserved = PacksSql.receiveReserved(context.sql, req.id);
   if (
     reserved === null ||
@@ -476,7 +477,7 @@ async function commitReceive(
     !o.stored ||
     o.bytes <= reserved
   )
-    return applyReceive(access, req);
+    return applyReceive(access, req, sent);
   const repo = context.entity;
   const more = await context.ports.tenant.reserve(repo.tenantId, {
     repoId: repo.repoId,
@@ -484,8 +485,8 @@ async function commitReceive(
     use: "push",
   });
   if (!more.ok)
-    return applyReceive(access, req, overLimitWords(more));
-  const report = applyReceive(access, req);
+    return applyReceive(access, req, sent, overLimitWords(more));
+  const report = applyReceive(access, req, sent);
   PacksActor.enqueueSettleOf(
     context.sql,
     "receive-more:" + req.id,
@@ -503,6 +504,8 @@ async function commitReceive(
 function applyReceive(
   access: Repo.ContextAccess,
   req: ReceiveCommit,
+  /** Whether the githost tokens it held went to be ended (leakedSent). */
+  sent: boolean,
   overLimit?: string,
 ): Report {
   const { context } = access;
