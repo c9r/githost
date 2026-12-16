@@ -831,7 +831,9 @@ export function notificationSummary(s: SummaryFacts, shown?: string): string {
     .filter(
       (c) =>
         c.kind === "through" ||
-        !s.change.items.some((x) => x.kind === "recorded"),
+        // An answer says that it's decided, or open again.
+        (!(c.kind === "state" && s.reason === "answer") &&
+          !s.change.items.some((x) => x.kind === "recorded")),
     )
     .map((c) => changeOf(c, s.reason))
     .filter((p): p is string => p !== undefined)

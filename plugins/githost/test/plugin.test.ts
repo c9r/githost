@@ -365,6 +365,38 @@ void describe("the message", () => {
     }
   });
 
+  void test("an answer a connected app recorded says through which", () => {
+    const d = parseDelivery({
+      delivery: {
+        id: "a",
+        lines: [
+          {
+            thread: "9",
+            reason: "answer",
+            subject: {
+              type: "decision",
+              repo: "acme/web",
+              path: "decisions/ship.md",
+              title: "Ship it?",
+              url: "https://g.example/acme/web/decisions/ship.md",
+            },
+            change: "answered hold by ana",
+            answers: [
+              { answer: "hold", by: "ana", through: "Claude (claude.ai)" },
+            ],
+            request: "",
+          },
+        ],
+        more: 0,
+      },
+    });
+    assert.ok(d !== null && d !== undefined);
+    assert.equal(
+      render(d).split("\n")[2],
+      "  ana, through Claude (claude.ai), answered: hold",
+    );
+  });
+
   void test("nothing a title says starts a line of its own", () => {
     const sly = issue(
       3,

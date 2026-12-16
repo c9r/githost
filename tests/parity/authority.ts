@@ -4798,8 +4798,8 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1540",
       check:
         "DELETE …/reactions/:reaction: only the reaction's own author (or a site admin) may remove it.",
-      system: "apps/repo/src/issues/issues-ops.ts:1148",
-      anchor: "acting.actor.accountId,",
+      system: "apps/repo/src/issues/issues-ops.ts:1237",
+      anchor: "const removed = IssuesSql.deleteReaction(",
       status: "different",
       how: "The system deletes by (subject, caller's account id, content), so a caller can only ever remove their own reaction; no site-admin override. As strong.",
       owner: "collab-port",

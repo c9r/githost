@@ -246,6 +246,21 @@ void describe("the summary", () => {
       "You asked · decided, through Claude (claude.ai)",
     );
     assert.equal(
+      s("answer", [
+        {
+          kind: "answered",
+          choice: "hold",
+          was: null,
+          words: null,
+          byId: 1,
+          belief: false,
+        },
+        { kind: "state", to: "decided" },
+        { kind: "through", app: "Claude (claude.ai)" },
+      ]),
+      "An answer for you · answered: hold, through Claude (claude.ai)",
+    );
+    assert.equal(
       s("state_change", [{ kind: "state", to: "open" }, { kind: "feedback" }]),
       "You asked · reopened, new feedback",
     );
