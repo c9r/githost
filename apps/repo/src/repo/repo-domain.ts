@@ -78,6 +78,7 @@ import {
   requireService,
   type OpenedClaims,
 } from "@githost/lib/claims";
+import { codeVersionOf } from "@githost/lib/code-version";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import {
@@ -349,6 +350,15 @@ class RepoDomain extends DurableObject<Env> {
     });
     const [segment, rest] = nextPathSegment(routing.path);
     if (segment === undefined) return this.routeRoot(routing, opened);
+    // Which code answers (serving.ts), whatever the repository's state and before it's read.
+    if (segment === "version" && isPathEnd(rest)) {
+      requireAccepted(
+        matchRoute(REPO_ROUTES, routing.request.method, routing.url.pathname)
+          .route,
+        opened,
+      );
+      return json(codeVersionOf(this.env.VERSION));
+    }
     if ((segment === "restore" || segment === "purge") && isPathEnd(rest))
       return this.routeDeleted(routing, opened, segment);
     // Point-in-time recovery (S(api, admin)): before the object reads its own state, which may be
@@ -396,6 +406,15 @@ class RepoDomain extends DurableObject<Env> {
         return json(
           AgentWorkOps.held(access, Parse.numberParam(params, "agentId")),
         );
+      }
+      case "hand-back": {
+        requireAccepted(
+          matchRoute(REPO_ROUTES, routing.request.method, routing.url.pathname)
+            .route,
+          opened,
+        );
+        const body = Messages.parseHandBack(await readJson(routing.request));
+        return json(await AgentWorkOps.handBack(access, body, Date.now()));
       }
       case "transfer":
         return this.routeTransfer(access, next, opened);

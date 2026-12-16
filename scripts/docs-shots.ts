@@ -12,9 +12,11 @@
 // the reader's theme, and fails on a shot that isn't here with both cuts. Shots no page names are
 // removed.
 //
-// The pages are seeded and read at a fixed SEED_NOW (ui-shots --docs), so the same commit draws the
-// same shots, and each shot's first screens are fingerprinted (tests/ui/settle.ts: text, boxes,
-// styles) into docs/shots/fingerprints.json, with the commit they were taken at.
+// The story is told back from the moment it's seeded, and the pages are read at the seed's end
+// (ui-shots --docs), so two seedings say the same relative times. Each shot's first screens are
+// fingerprinted (tests/ui/settle.ts: text, boxes, styles; times and commit ids left out) into
+// docs/shots/fingerprints.json, with the commit they were taken at. A date a page prints outside a
+// <time> still differs from day to day, and reads as a change.
 //
 // --stale: the maintainer's pass after UI landings, and a release step. It shoots every named
 // page, but writes only the shots whose fingerprints changed (and any missing), so the diff it
@@ -36,6 +38,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
+import { FEATURES } from "../apps/web/src/lib/features.ts";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { shots } from "./ui-pages.ts";
@@ -75,6 +78,13 @@ export function named(): Map<string, string[]> {
         out.set(m[1]!, [...(out.get(m[1]!) ?? []), relative(root, file)]);
     }
   }
+  // /features shows each area's real page as one of these shots, so they're named there too, and a
+  // docs edit that drops one doesn't take /features' picture with it.
+  for (const s of FEATURES)
+    out.set(s.shot.id, [
+      ...(out.get(s.shot.id) ?? []),
+      "apps/web/src/lib/features.ts",
+    ]);
   return out;
 }
 
@@ -126,7 +136,6 @@ interface Prints {
   taken: string;
   shots: Record<string, Record<string, string>>;
 }
-const SEED_NOW = "2026-12-01T12:00:00.000Z"; // tests/ui/run.ts's, so the docs show the gate's seed
 const VIEWS = ["light.1440", "dark.1440", "light.390", "dark.390"];
 
 const want = named();
@@ -187,7 +196,7 @@ try {
       work,
       ...pass,
     ],
-    { cwd: root, stdio: "inherit", env: { ...process.env, SEED_NOW } },
+    { cwd: root, stdio: "inherit" },
   );
   const taken = JSON.parse(
     readFileSync(join(work, "fingerprints.json"), "utf8"),
@@ -293,8 +302,7 @@ try {
             "--",
             "apps/web",
             "scripts/ui-pages.ts",
-            "scripts/seed-demo.ts",
-            "scripts/seed-ci.ts",
+            "scripts/seed-system.ts",
           )
             .split("\n")
             .filter((l) => l !== "");

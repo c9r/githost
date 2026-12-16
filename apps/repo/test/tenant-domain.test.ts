@@ -21,6 +21,7 @@ import { addAccount, applyDirectory } from "./directory.ts";
 import { POSTED_SQL } from "../src/events/excerpt.ts";
 import * as DirectoryCursor from "../src/tenant/directory/directory-cursor.ts";
 import * as StatusSql from "../src/tenant/status/status-sql.ts";
+import type * as Timeline from "../src/tenant/timeline/timeline.ts";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as DirectorySql from "../src/tenant/directory/directory-sql.ts";
 import { ZERO_OID } from "../src/refs/refs.ts";
@@ -5439,11 +5440,32 @@ describe("the feed and reviews, as a reader sees them", () => {
         subject: { kind: "issue", id: "9" },
         title: "Carriers drop on retry",
       }),
+      // A comment and a review are about the issue or pull request they're on, not their own ids.
+      event(5, 1.5, "issues.comment_created", {
+        subject: { kind: "issue-comment", id: "41" },
+        payload: { issue: 9, isPull: false },
+      }),
+      event(6, 1.2, "issues.comment_created", {
+        subject: { kind: "issue-comment", id: "42" },
+        payload: { issue: 3, isPull: true },
+      }),
+      event(7, 1, "pulls.review_submitted", {
+        subject: { kind: "review", id: "1" },
+        payload: { pull: 3, state: "APPROVED" },
+      }),
+      // githost noticed it, under the agent's name: not something the agent did.
+      event(8, 0.5, "overlap.found", {
+        subject: { kind: "ref", id: "refs/heads/carriers" },
+        payload: { ref: "refs/heads/carriers", otherRef: "refs/heads/queue" },
+      }),
     ]);
     const since = await ok(home, "GET", "/statuses/since", agent);
     expect(since).toMatchObject({
       own: { id: said, text: "Moving the carriers" },
       acted: [
+        { kind: "pulls.review_submitted", subject: { kind: "pull", id: "3" } },
+        { kind: "issues.comment_created", subject: { kind: "pull", id: "3" } },
+        { kind: "issues.comment_created", subject: { kind: "issue", id: "9" } },
         {
           kind: "issues.opened",
           repoId: REPOS.personRepo,
@@ -5471,6 +5493,361 @@ describe("the feed and reviews, as a reader sees them", () => {
     const bare = await call(home, "GET", "/statuses/since", as("agent"));
     expect(bare.status).toBeGreaterThanOrEqual(400);
     await bare.text();
+  });
+
+  it("keeps an agent's messages both ways and reads them with its statuses and pushes, newest first", async () => {
+    const home = tenantName("person");
+    await deliver(home, { kind: "account", id: A.agent }, [
+      {
+        type: "account/chain",
+        seq: 3,
+        at: 0,
+        accountId: A.agent,
+        chain: [A.person],
+      },
+    ]);
+    const now = Date.now();
+    const message = (
+      id: string,
+      minutesAgo: number,
+      direction: "sent" | "received",
+      text: string,
+    ): Timeline.Recorded => ({
+      id,
+      at: now - minutesAgo * 60_000,
+      accountId: A.agent,
+      direction,
+      fromId: direction === "sent" ? A.agent : A.person,
+      fromKind: direction === "sent" ? "agent" : "user",
+      toId: direction === "sent" ? A.person : A.agent,
+      toKind: direction === "sent" ? "user" : "agent",
+      text,
+      session: direction === "sent" ? "s-1" : null,
+    });
+    const recorded = await ok(
+      home,
+      "POST",
+      "/timeline/messages",
+      repoSvc("timeline"),
+      {
+        messages: [
+          message("m1", 30, "received", "Move the carriers first."),
+          message("m2", 10, "sent", "Done: carriers moved.\nNext, retries."),
+          // Not an agent homed here: left out.
+          {
+            ...message("m3", 5, "received", "Hello"),
+            accountId: A.orgAgent,
+            toId: A.orgAgent,
+          },
+        ],
+      },
+    );
+    expect(recorded).toEqual({ recorded: 2 });
+    // Recording again changes nothing.
+    expect(
+      await ok(home, "POST", "/timeline/messages", repoSvc("timeline"), {
+        messages: [message("m1", 30, "received", "Move the carriers first.")],
+      }),
+    ).toEqual({ recorded: 0 });
+    await ok(home, "POST", "/statuses", as("agent"), {
+      text: "Moving the carriers",
+      issue: null,
+      assuming: [],
+    });
+    await deliver(home, { kind: "repo", id: REPOS.personRepo }, [
+      {
+        type: "feed/event",
+        seq: 2,
+        at: now - 20 * 60_000,
+        repoId: REPOS.personRepo,
+        actorId: A.agent,
+        actorHome: A.person,
+        kind: "refs.pushed",
+        payload: {
+          ref: "refs/heads/carriers",
+          old: "0".repeat(40),
+          new: "a".repeat(40),
+        },
+        involved: [],
+        subject: { kind: "ref", id: "refs/heads/carriers" },
+        title: null,
+      },
+    ]);
+    const all = (await ok(
+      home,
+      "GET",
+      "/timeline?accountId=" + String(A.agent),
+      as("person"),
+    )) as Timeline.Page;
+    expect(all.events.map((e) => e.kind)).toEqual([
+      "status",
+      "message",
+      "push",
+      "message",
+    ]);
+    expect(all.events[1]).toMatchObject({
+      kind: "message",
+      direction: "sent",
+      text: "Done: carriers moved.\nNext, retries.",
+      session: "s-1",
+    });
+    expect(all.events[2]).toMatchObject({
+      kind: "push",
+      ref: "refs/heads/carriers",
+      before: null,
+      after: "a".repeat(40),
+    });
+    // Paged at any size, each event once and in order.
+    const seen: string[] = [];
+    let before: string | null = null;
+    do {
+      const page = (await ok(
+        home,
+        "GET",
+        "/timeline?accountId=" +
+          String(A.agent) +
+          "&limit=1" +
+          (before === null ? "" : "&before=" + before),
+        as("agent"),
+      )) as Timeline.Page;
+      seen.push(...page.events.map((e) => e.id));
+      before = page.next;
+    } while (before !== null);
+    expect(seen).toEqual(all.events.map((e) => e.id));
+    // A lead's agents together: the ones it made.
+    const made = (await ok(
+      home,
+      "GET",
+      "/timeline?creatorId=" + String(A.person) + "&kinds=message",
+      as("person"),
+    )) as Timeline.Page;
+    expect(made.events.map((e) => e.id)).toEqual(
+      all.events.filter((e) => e.kind === "message").map((e) => e.id),
+    );
+    const whole = (await ok(
+      home,
+      "GET",
+      "/timeline?accountId=" + String(A.agent),
+      as("person"),
+    )) as Timeline.Page;
+    // A set of agents, each read as one agent's; and every agent here, for the owners.
+    for (const q of ["agentIds=" + String(A.agent), "all=1"]) {
+      const set = (await ok(
+        home,
+        "GET",
+        "/timeline?" + q,
+        as("person"),
+      )) as Timeline.Page;
+      expect(set.events.map((e) => e.id)).toEqual(
+        whole.events.map((e) => e.id),
+      );
+    }
+    // A set reads those the caller reads and leaves out the rest: one not here yet, or not theirs.
+    const unknown = (await ok(
+      home,
+      "GET",
+      "/timeline?agentIds=" + String(A.agent) + ",987654",
+      as("person"),
+    )) as Timeline.Page;
+    expect(unknown.events.map((e) => e.id)).toEqual(
+      whole.events.map((e) => e.id),
+    );
+    const outsider = (await ok(
+      home,
+      "GET",
+      "/timeline?agentIds=" + String(A.agent),
+      as("member"),
+    )) as Timeline.Page;
+    expect(outsider.events).toEqual([]);
+    const notMine = await call(home, "GET", "/timeline?all=1", as("agent"));
+    expect(notMine.status).toBe(404);
+    await notMine.text();
+    // The other end reads their conversation alone.
+    const theirs = (await ok(
+      home,
+      "GET",
+      "/timeline?accountId=" + String(A.agent) + "&with=" + String(A.person),
+      as("person"),
+    )) as Timeline.Page;
+    expect(theirs.events.map((e) => e.kind)).toEqual(["message", "message"]);
+    // One who isn't the agent's supervisor reads only what they said to each other.
+    await ok(home, "POST", "/timeline/messages", repoSvc("timeline"), {
+      messages: [
+        {
+          ...message("m4", 1, "received", "Could you review #3?"),
+          fromId: A.member,
+        },
+      ],
+    });
+    const member = (await ok(
+      home,
+      "GET",
+      "/timeline?accountId=" + String(A.agent) + "&with=" + String(A.member),
+      as("member"),
+    )) as Timeline.Page;
+    expect(member.events).toMatchObject([
+      { kind: "message", text: "Could you review #3?" },
+    ]);
+    const wider = await call(
+      home,
+      "GET",
+      "/timeline?accountId=" + String(A.agent),
+      as("member"),
+    );
+    expect(wider.status).toBe(404);
+    await wider.text();
+    // Someone else reads nothing, not even naming themself as the other end.
+    for (const q of ["", "&with=" + String(A.stranger)]) {
+      const other = await call(
+        home,
+        "GET",
+        "/timeline?accountId=" + String(A.agent) + q,
+        as("stranger"),
+      );
+      expect(other.status).toBe(404);
+      await other.text();
+    }
+  });
+
+  it("reads what was done to an agent, from the audit log's copies, in its timeline", async () => {
+    const home = tenantName("person");
+    await deliver(home, { kind: "account", id: A.agent }, [
+      {
+        type: "account/chain",
+        seq: 3,
+        at: 0,
+        accountId: A.agent,
+        chain: [A.person],
+      },
+    ]);
+    const now = Date.now();
+    const entry = (
+      act: string,
+      minutesAgo: number,
+      what: string,
+      on: { kind: string; id: number },
+      before: Record<string, unknown> | null,
+      after: Record<string, unknown> | null,
+    ): string =>
+      JSON.stringify({
+        v: 1,
+        act,
+        at: now - minutesAgo * 60_000,
+        by: { kind: "user", id: A.person, owner: null, chain: [] },
+        admin: false,
+        through: { kind: "signed-in", id: null, session: null },
+        from: null,
+        what,
+        who: { kind: "account", id: on.id },
+        on,
+        before,
+        after,
+      });
+    await runInDurableObject(
+      env.TenantDomain.getByName(home),
+      (_instance: TenantDomain, state: DurableObjectState) => {
+        const copies = [
+          entry("act-goal", 15, "goal", { kind: "agent", id: A.agent }, null, {
+            session: "s-1",
+            version: 1,
+            set: true,
+          }),
+          entry("act-stop", 5, "stop", { kind: "agent", id: A.agent }, null, {
+            at: now - 5 * 60_000,
+            by: A.person,
+            rank: 0,
+          }),
+          // Another agent's, and the account's own reach: not this agent's acts.
+          entry(
+            "act-other",
+            4,
+            "stop",
+            { kind: "agent", id: A.orgAgent },
+            null,
+            {},
+          ),
+          entry(
+            "act-token",
+            3,
+            "token",
+            { kind: "account", id: A.agent },
+            null,
+            {},
+          ),
+        ];
+        copies.forEach((e, i) =>
+          AuditSql.insertCopy(
+            state.storage.sql,
+            "a" + String(A.agent),
+            { seq: i + 1, entry: e, names: [] },
+            now,
+          ),
+        );
+      },
+    );
+    await ok(home, "POST", "/statuses", as("agent"), {
+      text: "Stopped; saving my work",
+      issue: null,
+      assuming: [],
+    });
+    const all = (await ok(
+      home,
+      "GET",
+      "/timeline?accountId=" + String(A.agent),
+      as("person"),
+    )) as Timeline.Page;
+    expect(all.events.map((e) => e.kind)).toEqual(["status", "act", "act"]);
+    expect(all.events[1]).toMatchObject({
+      kind: "act",
+      agentId: A.agent,
+      act: "act-stop",
+      what: "stop",
+      by: { kind: "user", id: A.person },
+      admin: false,
+      session: null,
+      why: null,
+      before: null,
+      after: { by: A.person },
+    });
+    expect(all.events[2]).toMatchObject({
+      what: "goal",
+      after: { session: "s-1", version: 1 },
+    });
+    // Acts alone; and paged one at a time, each once and in order.
+    const acts = (await ok(
+      home,
+      "GET",
+      "/timeline?accountId=" + String(A.agent) + "&kinds=act",
+      as("agent"),
+    )) as Timeline.Page;
+    expect(acts.events.map((e) => e.id)).toEqual(
+      all.events.filter((e) => e.kind === "act").map((e) => e.id),
+    );
+    const seen: string[] = [];
+    let before: string | null = null;
+    do {
+      const page = (await ok(
+        home,
+        "GET",
+        "/timeline?accountId=" +
+          String(A.agent) +
+          "&limit=1" +
+          (before === null ? "" : "&before=" + before),
+        as("person"),
+      )) as Timeline.Page;
+      seen.push(...page.events.map((e) => e.id));
+      before = page.next;
+    } while (before !== null);
+    expect(seen).toEqual(all.events.map((e) => e.id));
+    // The other end of a conversation reads messages only, never acts.
+    const stranger = await call(
+      home,
+      "GET",
+      "/timeline?accountId=" + String(A.agent) + "&kinds=act",
+      as("stranger"),
+    );
+    expect(stranger.status).toBe(404);
+    await stranger.text();
   });
 
   it("leaves a retired agent out of the latest, and keeps what it said", async () => {
@@ -7258,6 +7635,35 @@ describe("the feed and reviews, as a reader sees them", () => {
       invitations: [],
       more: false,
       omitted: false,
+    });
+  });
+
+  it("answers one repository's invitations to whoever can't read it as if it weren't there", async () => {
+    const t = tenantName("org");
+    const of = "/reach/invitations?kind=repo&repoId=" + String(REPOS.orgRepo);
+    const missing =
+      "/reach/invitations?kind=repo&repoId=" + String(REPOS.orgRepo + 999);
+    // The stranger's own org invitation doesn't make the private repository theirs to see.
+    for (const path of [of, missing]) {
+      const r = await call(t, "GET", path, as("stranger"));
+      expect(r.status).toBe(404);
+      await r.text();
+    }
+    // A member reads it by the org's base role: an empty list, not an absence.
+    expect(await ok(t, "GET", of, as("member"))).toEqual({
+      invitations: [],
+      more: false,
+      omitted: false,
+    });
+    // Invited to it, the stranger sees their own invitation.
+    await ok(t, "POST", "/reach/invitations", as("person"), {
+      kind: "repo",
+      repoId: REPOS.orgRepo,
+      inviteeId: A.stranger,
+      role: "read",
+    });
+    expect(await ok(t, "GET", of, as("stranger"))).toMatchObject({
+      invitations: [{ inviteeId: A.stranger, answerable: true }],
     });
   });
 

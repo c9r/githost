@@ -537,10 +537,21 @@ void describe("ContainerEgress", () => {
       "/disk/../runner-a/manifest",
       "/disk/%2e%2e%2frunner-a%2fmanifest",
       "/disk/runner-a/manifest",
-      "/disk/",
       "/disk/..",
     ])
       assert.equal((await call("GET", path, {}, "Other")).status, 404, path);
+    // The list is of the agent's own names only, without its prefix.
+    assert.deepEqual(JSON.parse((await call("GET", "/disk/")).body), {
+      names: ["manifest"],
+      cursor: null,
+    });
+    assert.deepEqual(
+      JSON.parse((await call("GET", "/disk/", {}, "Other")).body),
+      {
+        names: [],
+        cursor: null,
+      },
+    );
     assert.equal((await call("DELETE", "/disk/manifest")).status, 204);
     assert.equal((await call("GET", "/disk/manifest")).status, 404);
   });

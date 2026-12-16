@@ -89,12 +89,14 @@ async function refusedOf(
 const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
   {
     repos: { limit: 30 },
+    create_repository: { name: "atlas", owner: "hubot" },
     status: {
       text: "Moving the carriers",
       issue: "mona/kiosk#7",
       assuming: ["One server runs it; I haven't checked."],
     },
     statuses: { agent: "mona/scout" },
+    timeline: {},
     remove_status: { id: 4, agent: "mona/scout", repo: "mona/kiosk" },
     record: { repo: "mona/kiosk" },
     project: { repo: "mona/kiosk", path: "web" },
@@ -914,9 +916,12 @@ function repoAnswer(s: Sent): Answer {
               rank: null,
               assignees: [],
               labels: [],
-              due: null,
+              due: i === 1 ? "2026-01-01" : null,
+              pastDue: i === 1,
               parent: null,
-              branch: null,
+              children: i === 1 ? { total: 2, closed: 0, late: 1 } : null,
+              branch: i === 1 ? "plan" : null,
+              diverged: i === 1,
               comments: 0,
             })),
           },
@@ -1158,7 +1163,11 @@ function repoAnswer(s: Sent): Answer {
           total: 1,
           head: [{ kind: "comment", comment: COMMENT }],
           headNext: null,
-          middle: null,
+          // As the Repo answers an offset into a timeline that fits whole: the slice lies between
+          // the head and the tail, so it's empty, and the items are the head's.
+          middle: s.path.includes("timeline_from=")
+            ? { from: 1, items: [], next: null }
+            : null,
           tailFrom: 1,
           tail: [],
         },
@@ -1279,6 +1288,15 @@ function tenantAnswer(s: Sent): Answer {
 }
 
 function answerFor(s: Sent): Answer {
+  if (s.method === "POST" && s.path === "/repos")
+    return {
+      status: 201,
+      body: {
+        repoId: 503,
+        name: String(at(s.body, "name")),
+        owner: { id: Number(at(s.body, "owner", "id")) },
+      },
+    };
   if (s.path === "/reads/readable")
     return {
       status: 200,
@@ -2280,7 +2298,7 @@ describe("the issue tools", () => {
     ]);
     // A later slice of the timeline reads it again, and marks nothing.
     const later = fakeWorld({ repo: repoAnswer });
-    await callTool(later, later.accounts.person.token, "issue", {
+    const past = await callTool(later, later.accounts.person.token, "issue", {
       repo: "mona/kiosk",
       number: 7,
       from: 20,
@@ -2290,6 +2308,23 @@ describe("the issue tools", () => {
       "repo",
       "directory",
     ]);
+    expect(at(past.body, "result", "structuredContent", "timeline")).toEqual({
+      total: 1,
+      from: 20,
+      items: [],
+    });
+    // An offset into a timeline short enough to come whole answers from that item on, not nothing.
+    const again = fakeWorld({ repo: repoAnswer });
+    const start = await callTool(again, again.accounts.person.token, "issue", {
+      repo: "mona/kiosk",
+      number: 7,
+      from: 0,
+    });
+    expect(at(start.body, "result", "structuredContent", "timeline")).toEqual({
+      total: 1,
+      from: 0,
+      items: [at(out, "timeline", "items", 0)],
+    });
   });
 
   it("issue answers an issue file's number: its file, its names as written, its File notification read", async () => {
@@ -3413,6 +3448,50 @@ describe("the supervisor tools", () => {
     ).toBe(true);
   });
 
+  it("agents and timeline read an organization's tree with `org`, from the top, at its Account", async () => {
+    const w = fakeWorld({ account: accountAnswer, reads: answerFor });
+    await callTool(w, w.accounts.person.token, "agents", { org: "acme" });
+    const tree = w
+      .repoCalls()
+      .find((c) => c.to === "account" && c.path.startsWith("/agents?"));
+    expect(tree?.path).toBe("/agents?tree=1&limit=50");
+    expect(tree?.name).toContain("103");
+    // A bare `under` with `org` is that organization's agent.
+    const u = fakeWorld({ account: accountAnswer });
+    const r = await callTool(u, u.accounts.person.token, "agents", {
+      org: "acme",
+      under: "scout",
+    });
+    expect(at(r.body, "result", "structuredContent", "error")).toContain(
+      "acme/scout",
+    );
+    const t = fakeWorld({
+      account: accountAnswer,
+      tenant: (s) =>
+        s.path.startsWith("/timeline?")
+          ? { status: 200, body: { events: [], next: null, retainedSince: 0 } }
+          : tenantAnswer(s),
+    });
+    await callTool(t, t.accounts.person.token, "timeline", { org: "acme" });
+    const calls = t.repoCalls();
+    expect(
+      calls.find((c) => c.to === "account" && c.path.startsWith("/agents?"))
+        ?.name,
+    ).toContain("103");
+    expect(calls.find((c) => c.path.startsWith("/timeline?"))?.name).toContain(
+      "103",
+    );
+    // A person's login, or one that isn't there, is no organization.
+    for (const org of ["hubot", "nobody"])
+      expect(
+        at(
+          (await callTool(t, t.accounts.person.token, "agents", { org })).body,
+          "result",
+          "isError",
+        ),
+      ).toBe(true);
+  });
+
   it("agents shows what an agent is on only where the caller reads its repository", async () => {
     const w = fakeWorld({
       // The goal is on mona/secret, which the caller doesn't read (answerFor finds mona/kiosk only).
@@ -3439,6 +3518,142 @@ describe("the supervisor tools", () => {
     expect(at(asked?.body, "names")).toEqual([
       { owner: "mona", name: "secret" },
     ]);
+  });
+
+  it("timeline reads the tree below the caller in one read at its home, leaving out pushes it can't read", async () => {
+    const events = {
+      events: [
+        {
+          id: "m3",
+          at: Date.UTC(2026, 11, 5),
+          agentId: SCOUT,
+          kind: "message",
+          direction: "received",
+          fromId: PERSON.id,
+          fromKind: "user",
+          toId: SCOUT,
+          toKind: "agent",
+          text: "Take the carriers next",
+          session: null,
+        },
+        { id: "s4", at: SAID.at, agentId: SCOUT, kind: "status", status: SAID },
+        {
+          id: "p1.2",
+          at: Date.UTC(2026, 11, 2),
+          agentId: SCOUT,
+          kind: "push",
+          repoId: 501,
+          ref: "refs/heads/carriers",
+          before: null,
+          after: "a".repeat(40),
+        },
+        {
+          id: "a9",
+          at: Date.UTC(2026, 11, 1, 12),
+          agentId: SCOUT,
+          kind: "act",
+          act: "x1",
+          what: "goal",
+          by: { kind: "user", id: PERSON.id, owner: null, chain: [] },
+          admin: false,
+          session: null,
+          why: null,
+          before: null,
+          after: { goal: "mona/kiosk#7" },
+        },
+        {
+          id: "z1",
+          at: Date.UTC(2026, 11, 1, 6),
+          agentId: SCOUT,
+          kind: "later",
+        },
+        {
+          id: "p1.1",
+          at: Date.UTC(2026, 11, 1),
+          agentId: SCOUT,
+          kind: "push",
+          repoId: 999,
+          ref: "refs/heads/hidden",
+          before: null,
+          after: "b".repeat(40),
+        },
+      ],
+      next: "1.1.1.1",
+      retainedSince: 0,
+    };
+    const w = fakeWorld({
+      account: accountAnswer,
+      reads: answerFor,
+      tenant: (s) =>
+        s.path.startsWith("/timeline?")
+          ? { status: 200, body: events }
+          : tenantAnswer(s),
+    });
+    const r = await callTool(w, w.accounts.person.token, "timeline", {});
+    expect(at(r.body, "result", "structuredContent")).toMatchObject({
+      events: [
+        {
+          agent: "mona/scout",
+          kind: "message",
+          from: { login: "mona", type: "User" },
+          to: { login: "mona/scout", type: "Bot" },
+          text: "Take the carriers next",
+        },
+        {
+          agent: "mona/scout",
+          kind: "status",
+          text: "Moving the carriers",
+          issue: "mona/kiosk#7",
+        },
+        { kind: "push", repo: "mona/kiosk", ref: "refs/heads/carriers" },
+        {
+          kind: "act",
+          what: "goal",
+          by: { login: "mona", type: "User" },
+          after: { goal: "mona/kiosk#7" },
+        },
+      ],
+      next: "1.1.1.1",
+    });
+    expect(JSON.stringify(r.body)).not.toContain("hidden");
+    const paths = w.repoCalls().map((c) => c.path);
+    expect(paths).toContain("/agents?tree=1&limit=100");
+    expect(paths).toContain(
+      "/timeline?agentIds=" + String(SCOUT) + "&limit=30",
+    );
+    // One agent's alone: no tree, the home's own one-agent read.
+    const one = fakeWorld({
+      account: accountAnswer,
+      tenant: (s) =>
+        s.path.startsWith("/timeline?")
+          ? { status: 200, body: { ...events, events: [] } }
+          : tenantAnswer(s),
+    });
+    await callTool(one, one.accounts.person.token, "timeline", {
+      agent: "scout",
+      kinds: ["message", "status"],
+      limit: 5,
+    });
+    const onePaths = one.repoCalls().map((c) => c.path);
+    expect(onePaths.some((p) => p.startsWith("/agents?"))).toBe(false);
+    expect(onePaths).toContain(
+      "/timeline?accountId=" +
+        String(SCOUT) +
+        "&kinds=message%2Cstatus&limit=5",
+    );
+    for (const bad of [
+      { agent: "scout", depth: 2 },
+      { kinds: ["acts"] },
+      { depth: 9 },
+    ])
+      expect(
+        at(
+          (await callTool(one, one.accounts.person.token, "timeline", bad))
+            .body,
+          "result",
+          "isError",
+        ),
+      ).toBe(true);
   });
 
   it("agent finds the report by name, reads its newest sessions and names who started them", async () => {
@@ -4662,6 +4877,67 @@ describe("commit_files' replace", () => {
   });
 });
 
+describe("create_repository", () => {
+  it("makes it under the caller's home, an agent's owner's, or a named account, and answers how to start", async () => {
+    const w = fakeWorld({ reads: answerFor });
+    const made = (token: string, args: Record<string, unknown>) =>
+      callTool(w, token, "create_repository", args);
+    const sentRepos = () =>
+      w.sent
+        .filter((c) => c.to === "reads" && c.path === "/repos")
+        .map((c) => c.body);
+    // A person's own, private unless asked: no directory read.
+    const mine = await made(w.accounts.person.token, { name: "atlas" });
+    const out = at(mine.body, "result", "structuredContent");
+    expect([at(out, "full_name"), at(out, "visibility")]).toEqual([
+      "mona/atlas",
+      "private",
+    ]);
+    expect(at(out, "clone_url")).toMatch(/\/mona\/atlas\.git$/);
+    expect(JSON.stringify(at(out, "first_steps"))).toContain("commit_files");
+    // An agent's goes to its owner, with the purpose REST's create carries.
+    await made(w.accounts.agent.token, {
+      name: "notes",
+      visibility: "public",
+      description: "Notes",
+    });
+    // A named account: found in the directory; who may make it there is the service's to judge.
+    const theirs = await made(w.accounts.person.token, {
+      name: "atlas",
+      owner: "hubot",
+    });
+    expect(at(theirs.body, "result", "structuredContent", "full_name")).toBe(
+      "hubot/atlas",
+    );
+    expect(sentRepos()).toEqual([
+      { owner: { id: 101 }, name: "atlas", visibility: "private" },
+      {
+        owner: { id: 101 },
+        name: "notes",
+        visibility: "public",
+        description: "Notes",
+      },
+      { owner: { id: 102 }, name: "atlas", visibility: "private" },
+    ]);
+    // Refused before any call: a bad name, a bad visibility, an owner nobody has.
+    for (const args of [
+      { name: "a b" },
+      { name: ".." },
+      { name: "x", visibility: "internal" },
+      { name: "x", owner: "nobody-here" },
+    ])
+      expect(
+        at(
+          (await made(w.accounts.person.token, args)).body,
+          "result",
+          "isError",
+        ),
+        JSON.stringify(args),
+      ).toBe(true);
+    expect(sentRepos()).toHaveLength(3);
+  });
+});
+
 describe("board, schema, promote, overlaps, session", () => {
   const repoSent = (w: ReturnType<typeof fakeWorld>) =>
     w.repoCalls().filter((c) => c.to === "repo");
@@ -4689,6 +4965,21 @@ describe("board, schema, promote, overlaps, session", () => {
       assignees: [],
       labels: [],
       due: null,
+    });
+    // What a card says beside its title: past due, its children with how many are late, and a
+    // version read from a branch that both sides changed.
+    expect(at(board, "columns", 0, "top", 1)).toEqual({
+      path: "issues/a1.md",
+      number: 2,
+      title: "Card 1",
+      rank: null,
+      assignees: [],
+      labels: [],
+      due: "2026-01-01",
+      past_due: true,
+      children: { total: 2, closed: 0, late: 1 },
+      branch: "plan",
+      diverged: true,
     });
     expect(at(board, "columns", 0, "more")).toBe(4);
     expect(at(board, "columns", 0, "rest")).toMatch(
@@ -4915,6 +5206,41 @@ describe("the decision tools", () => {
     ]).toEqual([["yes", "no"], "yes", null]);
     expect(at(out, "viewer")).toEqual({ can_decide: true, reason: null });
     expect(at(out, "asked_by", "login")).toBe("mona");
+  });
+
+  it("decision names no asker for an answer to an assumption, and the agent that assumed instead", async () => {
+    const c = decisionConversation("decisions/one-server-scout-4-1.md") as {
+      file: { front: object };
+    };
+    const w = fakeWorld({
+      repo: (q) =>
+        q.path.startsWith("/record/file?path=decisions")
+          ? {
+              status: 200,
+              body: {
+                ...c,
+                file: {
+                  ...c.file,
+                  front: {
+                    assumed_by: "mona/scout",
+                    status: "4.1",
+                    for: ["mona"],
+                    decided: "Two servers.",
+                  },
+                },
+              },
+            }
+          : repoAnswer(q),
+    });
+    const r = await callTool(w, w.accounts.person.token, "decision", {
+      repo: "mona/kiosk",
+      path: "decisions/one-server-scout-4-1.md",
+    });
+    const out = at(r.body, "result", "structuredContent");
+    expect([at(out, "asked_by"), at(out, "assumed_by")]).toEqual([
+      null,
+      "mona/scout",
+    ]);
   });
 
   it("decision lists who was told about work in the repositories you can read", async () => {

@@ -54,11 +54,51 @@ const CLAIM = envOr("ADMIN_CLAIM", randomBytes(32).toString("base64url"));
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const tmp = mkdtempSync(join(tmpdir(), "githost-web-"));
 // Removed on every exit path (success, failure, SIGINT, SIGTERM, SIGHUP); the path is printed so
-// cleanup goes by recorded path, never by glob.
+// cleanup goes by recorded path, never by glob. A failed run keeps its serve log first.
 console.log(`INFO temp dir ${tmp}`);
-process.on("exit", () =>
-  rmSync(tmp, { recursive: true, force: true, maxRetries: 3 }),
-);
+process.on("exit", (code) => {
+  if (code !== 0) keepServeLog();
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+});
+
+/**
+ * A failed run's serve log, kept where the temp dir's removal can't take it (WEB_SERVE_LOG, or
+ * .web-logs/ in the checkout), and the lines that explain a refused push printed here, so a CI log
+ * that can't be opened afterwards still says them. An intermittent failure is caught only by the
+ * run it happens in: the engine's `receive <repo>: missing object <id>: not among the pack's N
+ * objects, nor in M of K listed packs` decides whether the pack or its indexing lost the object.
+ */
+function keepServeLog(): void {
+  let text: string;
+  try {
+    text = readFileSync(join(tmp, "serve.log"), "utf8");
+  } catch {
+    return;
+  }
+  const kept = envOr(
+    "WEB_SERVE_LOG",
+    join(
+      root,
+      ".web-logs",
+      `serve-${new Date().toISOString().replace(/[:.]/g, "-")}.log`,
+    ),
+  );
+  try {
+    mkdirSync(dirname(kept), { recursive: true });
+    writeFileSync(kept, text);
+    console.log(`INFO serve log kept at ${kept}`);
+  } catch (e) {
+    console.log(
+      `INFO serve log not kept: ${e instanceof Error ? e.message : String(e)}`,
+    );
+  }
+  const telling = text
+    .split("\n")
+    .filter((l) => /missing object|panicked|Uncaught/.test(l))
+    .slice(-40);
+  if (telling.length > 0)
+    console.log(`INFO from the serve log:\n${telling.join("\n")}`);
+}
 const exits: [NodeJS.Signals, number][] = [
   ["SIGINT", 130],
   ["SIGTERM", 143],
@@ -105,6 +145,10 @@ async function check(name: string, fn: () => void | Promise<void>) {
     console.log(`FAIL ${name}: ${(e as Error).message}`);
   }
 }
+/** Whether a page shows `text`, in its markup or as read: a name set as code inside a sentence still reads as the sentence. */
+function shows(html: string, text: string): boolean {
+  return html.includes(text) || html.replace(/<[^>]+>/g, "").includes(text);
+}
 function expect(c: boolean, msg: string): asserts c {
   if (!c) throw new Error(msg);
 }
@@ -114,6 +158,18 @@ function must<T>(v: T | undefined, what: string): T {
   return v;
 }
 
+/**
+ * This process's environment without the git config passed on the command line
+ * (GIT_CONFIG_PARAMETERS, GIT_CONFIG_COUNT and its pairs). Git reads that config last, so a caller
+ * that sets `credential.helper=` there (githostd's runner does, to put its own helper first) empties
+ * every helper a test configures in its clone, and git, answered 401, has nobody to ask. Every git
+ * call here is to the loopback host, which needs nothing from the caller's config.
+ */
+const SH_ENV = Object.fromEntries(
+  Object.entries(process.env).filter(
+    ([k]) => !/^GIT_CONFIG_(PARAMETERS|COUNT|KEY_\d+|VALUE_\d+)$/.test(k),
+  ),
+);
 function sh(
   cmd: string,
   args: string[],
@@ -125,7 +181,7 @@ function sh(
       execFile(
         cmd,
         args,
-        { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...env } },
+        { cwd, env: { ...SH_ENV, GIT_TERMINAL_PROMPT: "0", ...env } },
         (err, stdout, stderr) =>
           resolve({ code: err !== null ? (err.code ?? 1) : 0, stdout, stderr }),
       ),
@@ -843,19 +899,17 @@ jobs:
     expect(/href="\/signin"/.test(r.html), "no sign-in link");
     // The test host enables no sign-in provider, so nobody can join: no "Get started".
     expect(!/Get started/.test(r.html), "offered joining without a provider");
-    // No PLANS configured: the header still opens /pricing, as "What you get", since there's no price.
+    // The header opens the whole list, /features; with no PLANS there's no price, so no /pricing link.
     expect(
-      /href="\/pricing"[^>]*>What you get</.test(r.html) &&
-        !/href="\/pricing"[^>]*>Pricing</.test(r.html),
-      "the header's /pricing link names a price without PLANS",
+      /href="\/features"/.test(r.html),
+      "the header doesn't open /features",
     );
-    // The page shows what githost does with what githost.ai printed (front-dev, 2026-12-16): no
-    // feature list here; the whole list, each line opening its docs, is /pricing's (checked below).
-    // Every printed block is a keyboard-scrollable region with a name.
     expect(
-      /<pre class="term" tabindex="0" aria-label="[^"]+"/.test(r.html),
-      "no printed output, or it can't take focus",
+      !/href="\/pricing"/.test(r.html),
+      "the header names a price without PLANS",
     );
+    // No feature list here: the whole list, each line opening its docs, is /features' (checked
+    // below), and the page links to it.
     const v = await audit("/", r.html);
     expect(v.length === 0, v.join("\n    "));
     const info = (await (await fetch(`${BASE}/api/instance`)).json()) as {
@@ -865,12 +919,20 @@ jobs:
   });
 
   await check(
-    "signed out, /pricing lists everything you get, each line opening its docs page",
+    "signed out, /features lists everything githost does, each line opening its docs page, and /pricing links to it",
     async () => {
-      const r = await b.get("/pricing");
+      const p = await b.get("/pricing");
+      expect(p.status === 200, `/pricing: got ${p.status} ${p.location ?? ""}`);
+      // No PLANS here: no price, and the way to the whole list.
+      expect(!/class="plan-list"/.test(p.html), "showed plans without PLANS");
+      expect(
+        /href="\/features"/.test(p.html),
+        "/pricing doesn't link to /features",
+      );
+      const pv = await audit("/pricing", p.html);
+      expect(pv.length === 0, pv.join("\n    "));
+      const r = await b.get("/features");
       expect(r.status === 200, `got ${r.status} ${r.location ?? ""}`);
-      // No PLANS here: no price, the list alone.
-      expect(!/class="plan-list"/.test(r.html), "showed plans without PLANS");
       // Every line is a link into the docs, but what nobody can do yet and has no page.
       const { FEATURES } = await import("../../apps/web/src/lib/features.ts");
       const lines = FEATURES.flatMap((s) => s.lines);
@@ -893,7 +955,18 @@ jobs:
         const d = await b.get(href);
         expect(d.status === 200, `${href}: ${d.status}`);
       }
-      const v = await audit("/pricing", r.html);
+      // Each area's picture is a docs shot that's there, in both themes.
+      for (const s of FEATURES)
+        for (const cut of ["light", "dark"]) {
+          const at = `/docs/shots/${s.shot.id}.${cut}.webp`;
+          expect(
+            r.html.includes(`/docs/shots/${s.shot.id}.`),
+            `no picture of ${s.shot.id}`,
+          );
+          const d = await fetch(`${BASE}${at}`);
+          expect(d.status === 200, `${at}: ${d.status}`);
+        }
+      const v = await audit("/features", r.html);
       expect(v.length === 0, v.join("\n    "));
     },
   );
@@ -1230,14 +1303,15 @@ jobs:
         "This pull request",
         "In the merge queue",
         "Remove from queue",
-        "View the main queue",
+        "View main's queue",
       ],
     ],
     [
       `/acceptance/mq/pull/${mqPulls[1]?.number ?? 0}`,
-      ["Ready for the merge queue", "Merge when ready"],
+      // Ready, so it joins the queue now: no auto-merge to wait on.
+      ["Ready for the merge queue", "Add to merge queue"],
     ],
-    ["/acceptance/mq/pulls", ["View the main queue"]],
+    ["/acceptance/mq/pulls", ["View main's queue"]],
     [
       "/acceptance/atlas/tags",
       [
@@ -1357,11 +1431,11 @@ jobs:
       const r = await until(
         () => b.get(path),
         // Only missing text can be the index catching up; any other status fails at once.
-        (x) => x.status !== 200 || texts.every((t) => x.html.includes(t)),
+        (x) => x.status !== 200 || texts.every((t) => shows(x.html, t)),
         path,
       ).catch(() => b.get(path));
       expect(r.status === 200, `status ${r.status} ${r.location ?? ""}`);
-      for (const t of texts) expect(r.html.includes(t), `missing "${t}"`);
+      for (const t of texts) expect(shows(r.html, t), `missing "${t}"`);
       expect(
         !new RegExp(`${String.fromCharCode(27)}|\\[1;31m`).test(r.html),
         "a terminal escape reached the page",
@@ -3575,11 +3649,29 @@ jobs:
         after.html.includes("No branches deleted in the last 90 days"),
         "nothing left deleted",
       );
+
+      // Remove a commit: asking only starts a look, so the repository is left as it was.
+      const removals = "/acceptance/keep/log/removals";
+      const form = await b.get(removals);
+      expect(
+        form.status === 200 && form.html.includes("First, change the secret"),
+        `the removal form: ${form.status}`,
+      );
+      await audit(removals, form.html);
+      const asked = await b.post(removals, { commit: tip.sha });
+      expect(
+        asked.status === 303 &&
+          (asked.location ?? "").startsWith(`${removals}/`),
+        `asking a removal: ${asked.status} ${asked.location}`,
+      );
+      const removal = await b.get(asked.location!);
+      expect(removal.status === 200, `the removal: ${removal.status}`);
+      await audit(asked.location!, removal.html);
     },
   );
 
   await check(
-    "merge queue: Merge when ready and Remove from queue through the PR page's forms; a reader is told why; the queue page empties as it lands; axe-clean",
+    "merge queue: Add to merge queue and Remove from queue through the PR page's forms; a reader is told why; the queue page empties as it lands; axe-clean",
     async () => {
       const [q1, q2] = mqPulls.map((p) => `/acceptance/mq/pull/${p.number}`);
       if (q1 === undefined || q2 === undefined)
@@ -3592,7 +3684,7 @@ jobs:
       );
       let page = await b.get(r.location!);
       expect(
-        page.html.includes("in line for main") &&
+        shows(page.html, "in line for main") &&
           page.html.includes("Remove from queue"),
         "queued state not shown",
       );
@@ -3637,8 +3729,8 @@ jobs:
       page = await b.get(q2);
       expect(
         page.html.includes("removed this from the merge queue") &&
-          page.html.includes("Merge when ready"),
-        "the removal isn't in the timeline, or Merge when ready isn't offered again",
+          page.html.includes("Add to merge queue"),
+        "the removal isn't in the timeline, or Add to merge queue isn't offered again",
       );
       const v2 = await audit(q2, page.html);
       expect(v2.length === 0, v2.join("\n    "));
@@ -7690,6 +7782,63 @@ jobs:
     },
   );
 
+  // gh's device flow (apps/auth's /login/device/code; tests/gh-device drives gh itself): the page a
+  // person approves on, each way it answers, audited, and at its worst case for the subrequest audit:
+  // an approve refused for a repository the viewer can't read, which reads it and shows the request again.
+  await check(
+    "login/device: a code shows who asks; a wrong code is said so; a refused approve shows the request again; axe-clean",
+    async () => {
+      const empty = await b.get("/login/device");
+      expect(empty.status === 200, `/login/device: ${empty.status}`);
+      const v = await audit("/login/device", empty.html);
+      expect(v.length === 0, `/login/device: ${v.join("\n    ")}`);
+      const wrong = await b.post("/login/device", {
+        action: "look",
+        code: "BCDF-GHJK",
+      });
+      expect(
+        wrong.status === 404 && wrong.html.includes("No such code"),
+        `/login/device, a wrong code: ${wrong.status}`,
+      );
+      const made = await fetch(BASE + "/login/device/code", {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          accept: "application/json",
+        },
+        body: new URLSearchParams({ client_id: "web-suite", scope: "repo" }),
+      });
+      const grant: unknown = await made.json();
+      const code =
+        typeof grant === "object" &&
+        grant !== null &&
+        "user_code" in grant &&
+        typeof grant.user_code === "string"
+          ? grant.user_code
+          : "";
+      expect(code !== "", `/login/device/code: ${made.status}`);
+      const look = await b.post("/login/device", { action: "look", code });
+      expect(
+        look.status === 200 && look.html.includes("web-suite"),
+        `/login/device, a code: ${look.status}`,
+      );
+      const w = await audit("/login/device", look.html);
+      expect(w.length === 0, `/login/device with a code: ${w.join("\n    ")}`);
+      const refused = await b.post("/login/device", {
+        action: "approve",
+        code,
+        repositories: "selected",
+        repos: "nobody/nothing",
+      });
+      expect(
+        refused.html.includes("nobody/nothing") &&
+          refused.html.includes("web-suite"),
+        `/login/device, an approve for a repository not read: ${refused.status}`,
+      );
+      await b.post("/login/device", { action: "deny", code });
+    },
+  );
+
   await check(
     "settings: create a token, see it once, use it, revoke it; profile and tokens axe-clean",
     async () => {
@@ -8906,6 +9055,22 @@ jobs:
       expect(
         (await browser().get(page)).location?.startsWith("/signin") === true,
         "a stranger isn't asked to sign in",
+      );
+
+      // Its mirror, with none yet: the form to set one up, offering its saved keys by name; an
+      // outsider is told it isn't theirs.
+      const mirrorAt = "/ada/e2e-new/settings/mirror";
+      const noMirror = await get(mirrorAt);
+      expect(
+        noMirror.status === 200 &&
+          noMirror.html.includes('name="remote"') &&
+          noMirror.html.includes('<option value="TIDEWATER_KEY"'),
+        `${mirrorAt}: ${noMirror.status}`,
+      );
+      await audited(mirrorAt, noMirror.html);
+      expect(
+        (await out.get(mirrorAt)).status === 403,
+        "an outsider at the mirror",
       );
 
       const version = (html: string) =>
@@ -10137,6 +10302,12 @@ jobs:
       await b.post("/seen", { at: "1" });
       await b.get("/settings/agents");
       await b.get("/-/front");
+      // Who started whom, at its worst case: a cursor auth refuses (read again from the top), and
+      // the part of the tree below one agent (its name read first).
+      await b.get("/agents/tree?after=stale");
+      await b.get(
+        `/agents/tree?${new URLSearchParams({ under: "ada/ada-bot", after: "stale" }).toString()}`,
+      );
       // The routes a page's links, forms and islands ask for, which no page visit does.
       const atlas = "/acceptance/atlas";
       const asked = async (path: string, status: number): Promise<void> => {

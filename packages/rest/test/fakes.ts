@@ -14,6 +14,7 @@ import { reads, type D1Like } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import type * as Refs from "@githost/repo/refs";
+import type * as Removal from "@githost/repo/removal";
 import type * as Repo from "@githost/repo/repo";
 import type {
   Answer as TenantAnswer,
@@ -36,6 +37,55 @@ import { codeHandler } from "./code-fake.ts";
 import type { Deps, Viewer } from "../src/deps.ts";
 
 export const ORIGIN = "https://githost.test";
+
+/** A ready removal, as the Repo answers GET /refs/kept/removals/4. */
+const REMOVAL_READY: Removal.State = {
+  id: 4,
+  state: "ready",
+  commit: "9".repeat(40),
+  look: {
+    commit: "9".repeat(40),
+    kind: "commit",
+    stored: true,
+    roots: 3,
+    holding: [],
+    holding_total: 0,
+    broken: [],
+    broken_total: 0,
+    files_total: 1,
+    files_checked: 1,
+    files_unread: 0,
+    copies_total: 1,
+    copies_unread: 0,
+    copies: [{ id: "b".repeat(40), path: "config/.env", root: "a".repeat(40) }],
+  },
+  count: {
+    commit: "9".repeat(40),
+    kind: "commit",
+    stored: true,
+    roots: 2,
+    holding: ["c".repeat(40), "d".repeat(40)],
+    holding_total: 2,
+    broken: [],
+    broken_total: 0,
+    files_total: 0,
+    files_checked: 0,
+    files_unread: 0,
+    copies_total: 0,
+    copies_unread: 0,
+    copies: [],
+  },
+  letsGo: [
+    {
+      kind: "kept",
+      seq: 41,
+      ref: "refs/heads/topic",
+      oid: "c".repeat(40),
+      at: Date.UTC(2026, 11, 14, 9, 30, 5),
+    },
+    { kind: "pull", number: 7, oid: "d".repeat(40) },
+  ],
+};
 
 const MIGRATIONS = join(
   import.meta.dirname,
@@ -1132,6 +1182,14 @@ function collabHandler(calls: CollabCall[]): Handler {
     if (url.pathname === "/" && method === "DELETE") return null;
     if (url.pathname === "/restore" && method === "POST") return repoFixture;
     if (url.pathname === "/purge" && method === "POST") return null;
+    // A commit through the API (auto_init's first one): what the Repo answers.
+    if (url.pathname === "/commits" && method === "POST")
+      return {
+        commit: "c".repeat(40),
+        tree: "e".repeat(40),
+        old: null,
+        blobs: {},
+      };
     // The caller's watches: one, `agents`, on the default branch; `none` isn't one.
     if (url.pathname === "/watches" && method === "GET")
       return { watches: [REPO_WATCH] };
@@ -1286,6 +1344,25 @@ function collabHandler(calls: CollabCall[]): Handler {
         ],
         next: url.searchParams.get("limit") === "2" ? "2" : null,
       } satisfies Repo.Page<Refs.KeptRemoval>;
+    if (method === "POST" && url.pathname === "/refs/kept/removals")
+      return { id: 4, state: "looking" } satisfies Removal.State;
+    if (method === "GET" && url.pathname === "/refs/kept/removals/4")
+      return REMOVAL_READY;
+    if (method === "POST" && url.pathname === "/refs/kept/removals/4/confirm")
+      return {
+        id: 4,
+        state: "confirmed",
+        commit: "9".repeat(40),
+        confirmedBy: { accountId: MONA, ownerId: null },
+        rounds: 0,
+        letGo: 0,
+      } satisfies Removal.State;
+    if (url.pathname.startsWith("/refs/kept/removals/"))
+      throw new HttpError({
+        status: 404,
+        type: "not-found",
+        message: "No such removal",
+      });
     if (method === "DELETE" && /^\/refs\/kept(\/\d+)?$/.test(url.pathname))
       return { removed: url.pathname === "/refs/kept" ? 3 : 1 };
     if (method === "POST" && /^\/refs\/kept\/\d+\/restore$/.test(url.pathname))

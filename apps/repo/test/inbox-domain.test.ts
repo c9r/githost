@@ -21,6 +21,8 @@ import * as ChainSql from "../src/inbox/chain/chain-sql.ts";
 import * as InboxClient from "../src/inbox/inbox-client.ts";
 import type { Role } from "../src/repo/actions.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
+import type * as Timeline from "../src/tenant/timeline/timeline.ts";
+import { HttpError } from "@githost/lib/http-error";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import type * as Repo from "../src/repo/repo.ts";
@@ -146,6 +148,10 @@ interface Fake {
   forwardFails: boolean;
   /** Outside calls made, by port. */
   calls: string[];
+  /** The timeline copies each home was sent (tenant.recordMessages). */
+  recorded: { homeId: number; body: Timeline.RecordBody }[];
+  /** recordMessages fails: as a home that's down (500) or refuses (404); null answers. */
+  recordFails: number | null;
 }
 
 const freshFake = (): Fake => ({
@@ -168,6 +174,8 @@ const freshFake = (): Fake => ({
   senders: new Map(),
   forwardFails: false,
   calls: [],
+  recorded: [],
+  recordFails: null,
 });
 
 let fake: Fake = freshFake();
@@ -252,6 +260,16 @@ const ports: Ctx.Ports = {
     async standing(orgId, personId) {
       fake.calls.push("standing");
       return fake.standing.get(String(orgId) + ":" + String(personId)) ?? null;
+    },
+    async recordMessages(homeId, body) {
+      if (fake.recordFails !== null)
+        throw new HttpError({
+          status: fake.recordFails,
+          type: "fake",
+          message: "the home answered " + String(fake.recordFails),
+        });
+      fake.recorded.push({ homeId, body });
+      return { recorded: body.messages.length };
     },
     async roles(_tenantId, body) {
       fake.calls.push("roles");
@@ -831,6 +849,13 @@ describe("the Inbox's edge", () => {
       ((await ok(inbox, "GET", path, as("person"))) as Inbox.MessageState)
         .readAt,
     ).toEqual(expect.any(Number));
+    // Another agent of the person's, which neither sent it nor answers for its sender, asks for them.
+    const other = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: { ...principal("agent"), id: A.agent + 7, chain: [A.person] },
+    });
+    expect((await ask(other)).readAt).toEqual(expect.any(Number));
     // member answers for the sender, so it may ask; it isn't the person's, so it's told when it was
     // sent and nothing of when they read it.
     const above = (await ok(
@@ -845,6 +870,91 @@ describe("the Inbox's edge", () => {
     const stranger = await call(inbox, "GET", path, as("stranger"));
     expect(stranger.status).toBe(404);
     await stranger.text();
+  });
+
+  it("keeps a message in the timeline of each agent at either end, at its home, once the home answers", async () => {
+    await addAccount(env.directory, { id: A.person, login: LOGINS.person });
+    await env.directory
+      .prepare(
+        "INSERT OR REPLACE INTO accounts (id, login, login_lc, type, created_at) VALUES (?, ?, ?, 'Organization', 1)",
+      )
+      .bind(A.org, LOGINS.org, LOGINS.org)
+      .run();
+    await env.directory
+      .prepare(
+        "INSERT OR REPLACE INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, 'octo-bot', 'octo-bot')",
+      )
+      .bind(A.orgAgent, A.org)
+      .run();
+    const bot = await fresh("orgAgent");
+    // Person's agent and the organization's work in one repository there.
+    fake.working.set(A.org, [[A.agent, A.orgAgent]]);
+    fake.recorded = [];
+    fake.recordFails = 500;
+    const sent = (await ok(bot, "POST", "/messages", as("agent"), {
+      text: "Rebased on main.\nReady for you.",
+      repoId: null,
+    })) as Inbox.MessageAnswer;
+    const waiting = async (): Promise<number> =>
+      runInDurableObject(
+        stubOf(bot),
+        (_d: InboxDomain, state: DurableObjectState) =>
+          state.storage.sql.exec("SELECT seq FROM timeline_out").toArray()
+            .length,
+      );
+    // One copy for each end's home: the sender's (person) and this one's (the organization).
+    expect(await waiting()).toBe(2);
+    // A home that doesn't answer leaves them.
+    await runQueue(bot);
+    expect(fake.recorded).toEqual([]);
+    expect(await waiting()).toBe(2);
+    fake.recordFails = null;
+    await settle(bot, 2 * 60_000);
+    expect(await waiting()).toBe(0);
+    const homes = fake.recorded.map((r) => r.homeId).sort((x, y) => x - y);
+    expect(homes).toEqual([A.person, A.org].sort((x, y) => x - y));
+    const base = {
+      id: sent.messageId,
+      fromId: A.agent,
+      fromKind: "agent",
+      toId: A.orgAgent,
+      toKind: "agent",
+      text: "Rebased on main.\nReady for you.",
+      session: null,
+    };
+    expect(
+      fake.recorded.find((r) => r.homeId === A.person)?.body.messages,
+    ).toMatchObject([{ ...base, accountId: A.agent, direction: "sent" }]);
+    expect(
+      fake.recorded.find((r) => r.homeId === A.org)?.body.messages,
+    ).toMatchObject([
+      { ...base, accountId: A.orgAgent, direction: "received" },
+    ]);
+    // A seal refused (a key rotation) is asked again: the copies wait.
+    fake.recorded = [];
+    fake.recordFails = 403;
+    await ok(bot, "POST", "/messages", as("agent"), {
+      text: "Once more.",
+      repoId: null,
+    });
+    await runQueue(bot);
+    expect(await waiting()).toBe(2);
+    fake.recordFails = null;
+    await settle(bot, 2 * 60_000);
+    expect(await waiting()).toBe(0);
+    expect(
+      fake.recorded.flatMap((r) => r.body.messages.map((m) => m.text)),
+    ).toEqual(["Once more.", "Once more."]);
+    // A home that refuses them (it's gone) has them dropped, and nothing else waits on it.
+    fake.recorded = [];
+    fake.recordFails = 404;
+    await ok(bot, "POST", "/messages", as("agent"), {
+      text: "And again.",
+      repoId: null,
+    });
+    await runQueue(bot);
+    expect(await waiting()).toBe(0);
+    fake.recordFails = null;
   });
 
   it("takes a message between an organization's agent and its owners, or whoever made it while they're a member", async () => {
@@ -3179,6 +3289,7 @@ describe("a retired agent", () => {
       login: LOGINS.person + "/other",
       owner: A.person,
       chain: [A.person],
+      session: null,
     });
     // Someone who could message the agent, and may not message its heir.
     fake.senders.set(A.stranger, {
@@ -3187,6 +3298,7 @@ describe("a retired agent", () => {
       login: LOGINS.stranger,
       owner: null,
       chain: [],
+      session: null,
     });
     await deliver(agent, message("a1", other, A.person));
     await deliver(agent, message("a2", A.stranger, null));
@@ -3903,6 +4015,85 @@ describe("what an agent's line says changed", () => {
       await settle(name, 3_000);
       expect(await hear(name)).toEqual([["budget", "budget"]]);
     }
+  });
+
+  /** auth's lineDelivery (apps/auth/src/session/session-ops.ts), field for field. */
+  const goalLine = (
+    session: string,
+    v: number,
+    now: string,
+    was: string,
+    actor: Inbox.ActorRef,
+  ): Inbox.Delivery => ({
+    repo: null,
+    reason: "goal",
+    involved: null,
+    actor,
+    retiredMentionId: null,
+    watch: null,
+    look: false,
+    admin: false,
+    at: 1_700_000_000_000 + v,
+    event: "goal:" + session + ":" + String(v),
+    subject: {
+      type: "Session",
+      id: session,
+      title: now === "" ? "Goal cleared" : "Goal: " + now,
+      url: "/agents/mona/mona-bot",
+    },
+    state: { v, now: { goal: now }, was: { goal: was } },
+  });
+  const byPerson: Inbox.ActorRef = {
+    accountId: A.person,
+    kind: "User",
+    ownerId: null,
+  };
+  const byAgent: Inbox.ActorRef = {
+    accountId: A.orgAgent,
+    kind: "Bot",
+    ownerId: A.person,
+  };
+  /** As auth sends it: its deliver token, acting for the agent. */
+  const fromAuth = (name: string, d: Inbox.Delivery): Promise<unknown> =>
+    ok(
+      name,
+      "POST",
+      "/deliver",
+      { kind: "service", iss: "auth", purpose: "deliver", for: "agent" },
+      d,
+    );
+
+  it("tells an agent its goal was set anew within seconds, by its person or an agent above it, as auth delivers it", async () => {
+    const name = await fresh("agent");
+    const steps = [
+      [goalLine("s1", 2, "", "ship it", byPerson), "goal cleared"],
+      [goalLine("s1", 3, "land it", "", byAgent), "goal: land it"],
+    ] as const;
+    for (const [d, said] of steps) {
+      await fromAuth(name, d);
+      await settle(name, 3_000);
+      expect(await hear(name)).toEqual([["goal", said]]);
+    }
+    const all = await threadsOf(name, "agent", "?all=true");
+    expect(all.threads.map((t) => t.reason)).toContain("goal");
+  });
+
+  it("tells an agent its goal was set anew in a later session, though an earlier one heard a goal at the same version", async () => {
+    const name = await fresh("agent");
+    await fromAuth(name, goalLine("s1", 1, "mona/site#7", "", byPerson));
+    await fromAuth(
+      name,
+      goalLine("s1", 2, "mona/site#8", "mona/site#7", byPerson),
+    );
+    await settle(name, 3_000);
+    expect(await hear(name)).toEqual([["goal", "goal: mona/site#8"]]);
+    // Its next session counts its goal's versions from the start again.
+    await fromAuth(name, goalLine("s2", 1, "", "mona/site#9", byPerson));
+    await settle(name, 3_000);
+    expect(await hear(name)).toEqual([["goal", "goal cleared"]]);
+    await fromAuth(name, goalLine("s2", 2, "mona/site#8", "", byAgent));
+    await settle(name, 3_000);
+    expect(await hear(name)).toEqual([["goal", "goal: mona/site#8"]]);
   });
 
   it("rings again for what came after an agent acknowledged, though it never opened the issue", async () => {

@@ -1251,6 +1251,13 @@ legend {
   padding-block: 0.125rem;
   margin-block: -0.125rem;
 }
+/* An agent with whom it works for ("migration-planner-… agent for ines"): its full name is who did it, so
+   where the line runs out the name wraps inside its place in the row instead of ending in an ellipsis,
+   and the row stays one row: the mark, the name's first line, its kind and "for …" on one baseline. */
+.who:has(> .who-for) > a {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 /* The kind after a name ("agent"): a quiet tag with its chip, lighter than the name it qualifies. */
 .who > .kind-label {
   align-items: center;

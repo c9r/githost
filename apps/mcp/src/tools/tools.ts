@@ -30,7 +30,8 @@ import {
   updatePullRequest,
 } from "./pull-tools.ts";
 import { programStatus, project, record, recordReads } from "./record-tool.ts";
-import { repos } from "./repos-tool.ts";
+import { createRepository, repos } from "./repos-tool.ts";
+import { timeline } from "./timeline-tool.ts";
 import { reportUsage, session, whoami } from "./session-tools.ts";
 import {
   agent,
@@ -89,6 +90,7 @@ const AGENT_TOOLS: readonly Tool[] = [
   editComment,
   deleteComment,
   repos,
+  createRepository,
   record,
   project,
   readFile,
@@ -136,6 +138,7 @@ const SUPERVISOR_TOOLS: readonly Tool[] = [
   agents,
   agent,
   statuses,
+  timeline,
   setGoal,
   stopAgent,
   renewAgent,

@@ -279,7 +279,7 @@ const ADMIN_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: 2,
     summary:
-      "{name, join, providers, claim, plans}, main's: the instance as a signed-out client sees it, no credential read: the client address's limit (1), then auth's GET /service/signin/info on a stranger's claim (1) (rest/instance-ops.ts).",
+      "{name, join, providers, claim, plans, version}, main's and the commit it was deployed from (VERSION's tag, no call): the instance as a signed-out client sees it, no credential read: the client address's limit (1), then auth's GET /service/signin/info on a stranger's claim (1) (rest/instance-ops.ts).",
   },
   {
     aspect: "admin",
@@ -288,7 +288,7 @@ const ADMIN_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: 2,
     summary:
-      "{name, join, providers, claim, plans}, main's: the instance as a signed-out client sees it, no credential read: the client address's limit (1), then auth's GET /service/signin/info on a stranger's claim (1) (rest/instance-ops.ts).",
+      "{name, join, providers, claim, plans, version}, main's and the commit it was deployed from (VERSION's tag, no call): the instance as a signed-out client sees it, no credential read: the client address's limit (1), then auth's GET /service/signin/info on a stranger's claim (1) (rest/instance-ops.ts).",
   },
   {
     aspect: "admin",
@@ -954,6 +954,33 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "POST",
+    path: "/api/v3/repos/:owner/:repo/archived-refs/removals",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{commit}: remove a commit for good, by the repository's administrator (the Repo decides): rest askRemoval (≤3). 202 the removal, looking; what's in the way is looked at next. 409 while another is under way.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/archived-refs/removals/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A removal's state, for the repository's administrator: what's in the way, named; what confirming lets go of, named; the rounds; or why it stopped: rest removalOf (≤3). 404 for no such removal.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/archived-refs/removals/:id/confirm",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Confirm a ready removal, by the repository's administrator, recorded with who: every kept tip, closed or merged pull and made object that holds the commit is let go of, then it's removed for good: rest confirmRemoval (≤3). 202; 409 unless ready.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
     path: "/api/v3/repos/:owner/:repo/archived-refs/restore",
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
@@ -965,18 +992,18 @@ const REST_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/api/v3/orgs/:org/repos",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 4,
+    subrequests: CALLER_CALLS + 5,
     summary:
-      "{name, private?, visibility?, description?}: a repository in the organization, made by repo's service on S(api, create) on the caller's seal; the org's Tenant lets only its owners create (main's rule), as it reserves the slot: rest createOrgRepo (≤4). 201 with Location; 403 for one it doesn't let; 404 no such org; 422 for a name taken.",
+      "{name, private?, visibility?, description?, auto_init?}: a repository in the organization, made by repo's service on S(api, create) on the caller's seal; the org's Tenant lets only its owners create (main's rule), as it reserves the slot: rest createOrgRepo (≤5; auto_init's first commit, with a README.md, 1). 201 with Location; 403 for one it doesn't let; 404 no such org; 422 for a name taken.",
   },
   {
     aspect: "rest",
     method: "POST",
     path: "/api/v3/user/repos",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 4,
     summary:
-      "{name, private?, visibility?, description?}: a repository under the caller's own account, made by repo's service on S(api, create) on the caller's seal: rest createUserRepo (≤3). 201 with Location; 422 for a name taken.",
+      "{name, private?, visibility?, description?, auto_init?}: a repository under the caller's own account, made by repo's service on S(api, create) on the caller's seal: rest createUserRepo (≤4; auto_init's first commit, with a README.md, 1). 201 with Location; 422 for a name taken.",
   },
   {
     aspect: "rest",
@@ -4048,6 +4075,24 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 3,
     summary:
       "What an agent said it was on, newest first, Link-paged by `before`: the login (1), its home Tenant's GET /statuses (1), the names (1). The Tenant decides who reads: the agent, its chain, its owner or its organization's owners; others 404.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:agent/timeline",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "What an agent said, was told and told others, and pushed, one list newest first ({events, next}; ?kinds=message,status,push&before=&per_page=, at most 100; ?with=<login> narrows to its messages with one account): the logins (1, 2 with `with`), its home Tenant's GET /timeline (1), the names (1), the pushes' repositories as the caller reads them (1, only with pushes). The Tenant decides who reads: the agent, its chain and its home's owners; the account in `with`, that conversation alone; others 404.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:login/timeline/agents",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "The timelines of the agents an account made at its home, together, newest first (at most 100 agents; ?kinds=&before=&per_page=): the login (1), the home Tenant's GET /timeline (1), the names (1), the pushes' repositories (1, only with pushes). For the account, whoever reads it, or the home's owners.",
   },
   {
     aspect: "principals",

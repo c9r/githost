@@ -7,6 +7,7 @@ import type { Migration } from "@githost/lib/migrate";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as ExportSql from "../export/export-sql.ts";
+import type * as Repo from "../repo/repo.ts";
 import migration0001 from "../../migrations/packs/0001-packs.sql";
 import migration0002 from "../../migrations/packs/0002-pack-jobs.sql";
 import migration0003 from "../../migrations/packs/0003-receive-seal.sql";
@@ -15,7 +16,9 @@ import migration0005 from "../../migrations/packs/0005-receive-reserved.sql";
 import migration0006 from "../../migrations/packs/0006-receive-listed.sql";
 import migration0007 from "../../migrations/packs/0007-stray.sql";
 import migration0008 from "../../migrations/packs/0008-hidden.sql";
-import type * as Repo from "../repo/repo.ts";
+import migration0009 from "../../migrations/packs/0009-commit-removals.sql";
+import migration0010 from "../../migrations/packs/0010-covers.sql";
+import migration0011 from "../../migrations/packs/0011-reach.sql";
 import type { ReclaimPack } from "./packs.ts";
 import type { PackLive } from "./plan.ts";
 
@@ -33,6 +36,9 @@ const packsMigrations: readonly Migration[] = [
   },
   { aspect: "packs", version: 7, name: "stray", sql: migration0007 },
   { aspect: "packs", version: 8, name: "hidden", sql: migration0008 },
+  { aspect: "packs", version: 9, name: "commit-removals", sql: migration0009 },
+  { aspect: "packs", version: 10, name: "covers", sql: migration0010 },
+  { aspect: "packs", version: 11, name: "reach", sql: migration0011 },
 ];
 
 /** A pack's cut: the commits it starts from and the tips it reaches (the stream plan's). */
@@ -97,6 +103,11 @@ interface PackDef {
   readonly stray?: readonly string[] | undefined;
   /** A rewrite's pack of what only kept roots reach (PackVal). */
   readonly hidden?: boolean;
+  /**
+   * Only the reachable set in force vouches for what it holds, whatever its seq (selectReadable): a
+   * merge of what that set judged unreachable with what was listed since.
+   */
+  readonly judged?: boolean;
 }
 
 /** A push between start and commit. */
@@ -196,7 +207,7 @@ function insertPack(
   const cut = duplicates === 0 ? pack.cut : null;
   const stray = [...new Set(pack.stray)];
   sql.exec(
-    "INSERT INTO packs (key, objects, bytes, duplicates, agent, at, bottom, heads, merged, stray, hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO packs (key, objects, bytes, duplicates, agent, at, bottom, heads, merged, stray, hidden, judged) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     pack.key,
     pack.objects,
     pack.bytes,
@@ -212,6 +223,7 @@ function insertPack(
         ? UNKNOWN_TIP
         : stray.join(","),
     pack.hidden === true ? 1 : 0,
+    pack.judged === true ? 1 : 0,
   );
 }
 
@@ -631,6 +643,14 @@ interface PackJobDef {
   readonly startedAt: number;
   /** When a job still running is refused (packs/swap, scheduled at it). */
   readonly deadline: number;
+  /** A scan's reachable set: its key, and the highest seq listed as its roots' copy began. */
+  readonly reach?: Reach | null;
+}
+
+/** A reachable set (pack_reach): its key, and the highest seq listed before its roots were copied. */
+interface Reach {
+  readonly key: string;
+  readonly seq: number;
 }
 
 /** A Container job, as its swap reads it. */
@@ -649,9 +669,85 @@ type PackJobRow = {
   readonly output_key: string | null;
   readonly started_at: number;
   readonly deadline: number;
+  readonly reach_key: string | null;
+  readonly reach_seq: number | null;
   readonly result: string | null;
   readonly last_error: string | null;
 };
+
+/** The highest seq listed, 0 with none: what a scan's set will have judged (Reach). */
+function selectMaxSeq(sql: SqlStorage): number {
+  const [row] = sql
+    .exec<{ seq: number | null }>("SELECT MAX(seq) AS seq FROM packs")
+    .toArray();
+  return row?.seq ?? 0;
+}
+
+/** The reachable set in force, if a scan has stored one. */
+function selectReach(sql: SqlStorage): Reach | undefined {
+  const [row] = sql
+    .exec<{ key: string; seq: number }>(
+      "SELECT key, seq FROM pack_reach WHERE id = 1",
+    )
+    .toArray();
+  return row;
+}
+
+function setReach(sql: SqlStorage, reach: Reach, now: number): void {
+  sql.exec(
+    "INSERT INTO pack_reach (id, key, seq, at) VALUES (1, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET key = excluded.key, seq = excluded.seq, at = excluded.at",
+    reach.key,
+    reach.seq,
+    now,
+  );
+}
+
+/**
+ * What a read by id is checked against (engine.ts Readable, less its ids): the set in force, and the
+ * packs whose every object may be read: those listed since it that hold no tip a ref refused or a
+ * move may have let go (stray) and that it doesn't judge alone. Before any set, every pack that isn't
+ * stray. Bounded by the packs listed, never by history.
+ */
+function selectReadable(sql: SqlStorage): {
+  reach: string | null;
+  fresh: string[];
+} {
+  const reach = selectReach(sql);
+  const fresh = sql
+    .exec<{ key: string }>(
+      "SELECT key FROM packs WHERE stray IS NULL AND (?1 IS NULL OR (judged = 0 AND seq > ?1)) ORDER BY seq",
+      reach?.seq ?? null,
+    )
+    .toArray()
+    .map((r) => r.key);
+  return { reach: reach?.key ?? null, fresh };
+}
+
+/**
+ * Whether a merge of `inputs` is one only the set in force may vouch for (PackDef's judged): one of
+ * them already is, or one listed before the set's roots were copied held what the scan found
+ * unreachable, or wasn't scanned. And whether another was listed since, whose objects a read by id
+ * then waits on the next scan for.
+ */
+function selectMergeJudged(
+  sql: SqlStorage,
+  inputs: readonly string[],
+): { judged: boolean; fresh: boolean } {
+  const reach = selectReach(sql);
+  if (reach === undefined) return { judged: false, fresh: false };
+  const [row] = sql
+    .exec<{ judged: number; fresh: number }>(
+      `SELECT
+        COALESCE(MAX(p.judged = 1 OR (p.seq <= ?2 AND (l.key IS NULL OR l.unreachable > 0))), 0) AS judged,
+        COALESCE(MAX(p.judged = 0 AND p.seq > ?2), 0) AS fresh
+      FROM packs p LEFT JOIN pack_live l ON l.key = p.key
+      WHERE p.key IN (SELECT value FROM json_each(?1))`,
+      JSON.stringify(inputs),
+      reach.seq,
+    )
+    .toArray();
+  return { judged: row?.judged === 1, fresh: row?.fresh === 1 };
+}
 
 /** Drop a live pack (a job's input, at its swap), and its scan row. */
 function deletePack(sql: SqlStorage, key: string): void {
@@ -661,20 +757,22 @@ function deletePack(sql: SqlStorage, key: string): void {
 
 function insertJob(sql: SqlStorage, job: PackJobDef): void {
   sql.exec(
-    "INSERT INTO pack_jobs (job_id, kind, state, inputs, output_key, started_at, deadline) VALUES (?, ?, 'running', ?, ?, ?, ?)",
+    "INSERT INTO pack_jobs (job_id, kind, state, inputs, output_key, started_at, deadline, reach_key, reach_seq) VALUES (?, ?, 'running', ?, ?, ?, ?, ?, ?)",
     job.jobId,
     job.kind,
     JSON.stringify(job.inputs),
     job.outputKey,
     job.startedAt,
     job.deadline,
+    job.reach?.key ?? null,
+    job.reach?.seq ?? null,
   );
 }
 
 function selectJob(sql: SqlStorage, jobId: string): PackJobVal | undefined {
   const [row] = sql
     .exec<PackJobRow>(
-      "SELECT job_id, kind, state, inputs, output_key, started_at, deadline, result, last_error FROM pack_jobs WHERE job_id = ?",
+      "SELECT job_id, kind, state, inputs, output_key, started_at, deadline, reach_key, reach_seq, result, last_error FROM pack_jobs WHERE job_id = ?",
       jobId,
     )
     .toArray();
@@ -691,6 +789,10 @@ function selectJob(sql: SqlStorage, jobId: string): PackJobVal | undefined {
     outputKey: row.output_key,
     startedAt: row.started_at,
     deadline: row.deadline,
+    reach:
+      row.reach_key === null || row.reach_seq === null
+        ? null
+        : { key: row.reach_key, seq: row.reach_seq },
     result: row.result,
     lastError: row.last_error,
   };
@@ -972,6 +1074,30 @@ function isRoot(
 }
 
 /**
+ * Which of `oids` a root query's rows are at: one statement for all of them, each query read once
+ * (a fetch's wants can be every ref, or thousands of blobs).
+ */
+function selectRootsAmong(
+  sql: SqlStorage,
+  queries: readonly string[],
+  oids: readonly string[],
+): Set<string> {
+  if (oids.length === 0 || queries.length === 0) return new Set();
+  const among = queries
+    .map((q) => `j.value IN (SELECT r.oid FROM (${q}) r)`)
+    .join(" OR ");
+  return new Set(
+    sql
+      .exec<{ oid: string }>(
+        `SELECT DISTINCT j.value AS oid FROM json_each(?) j WHERE ${among}`,
+        JSON.stringify(oids),
+      )
+      .toArray()
+      .map((r) => r.oid),
+  );
+}
+
+/**
  * A page of the job's roots after `after` (its last root, and whether that was visible), the
  * visible first, each part in order: what its roots object is written from.
  */
@@ -1176,7 +1302,233 @@ function selectWork(sql: SqlStorage, name: string): number | undefined {
   return row?.due_at ?? undefined;
 }
 
+/** A removal's state as its row has it (migrations/packs/0009). */
+type RemovalRowState =
+  | "looking"
+  | "shown"
+  | "counting"
+  | "ready"
+  | "confirmed"
+  | "stopped"
+  | "clearing"
+  | "removing"
+  | "gone"
+  | "refused"
+  | "failed";
+
+/** The states whose steps take the repository's pack job: at most one removal is in one. */
+const REMOVAL_UNDER_WAY =
+  "('looking', 'counting', 'confirmed', 'clearing', 'removing')";
+
+/**
+ * A commit being removed for good, while the rounds let go of what holds it: a root for reclaim, so it
+ * stays stored until nothing else holds it (removal-ops.ts release).
+ */
+const REMOVAL_ROOTS: readonly string[] = [
+  "SELECT id AS k, commit_oid AS oid FROM commit_removals WHERE state IN ('confirmed', 'clearing') AND commit_oid IS NOT NULL",
+];
+
+/** A removal of a commit for good, as its row has it. */
+interface RemovalVal {
+  readonly id: number;
+  /** The commit asked about, kept as the record of what was removed. */
+  readonly commit: string | null;
+  readonly state: RemovalRowState;
+  readonly askedBy: Repo.Actor;
+  readonly askedAt: number;
+  /** The step's job running now; null between steps. */
+  readonly jobId: string | null;
+  /** The look's job and the count's, whose answers stay on their rows. */
+  readonly lookJobId: string | null;
+  readonly countJobId: string | null;
+  /** Who confirmed it and when; null until confirmed. */
+  readonly confirmedBy: Repo.Actor | null;
+  readonly confirmedAt: number | null;
+  /** The rounds run since confirming, and how many holders they let go of. */
+  readonly rounds: number;
+  readonly letGo: number;
+  /** The clearing steps run, apart from the rounds: each clears the hunks of up to 500 commits. */
+  readonly clears: number;
+  /** Comments whose hunks it cleared, and those whose commit couldn't be read to tell. */
+  readonly commentsCleared: number;
+  readonly commentsUnchecked: number;
+  readonly error: string | null;
+}
+
+type RemovalRow = {
+  readonly id: number;
+  readonly commit_oid: string | null;
+  readonly state: RemovalRowState;
+  readonly asked_by_id: number;
+  readonly asked_by_owner_id: number | null;
+  readonly asked_at: number;
+  readonly job_id: string | null;
+  readonly look_job_id: string | null;
+  readonly count_job_id: string | null;
+  readonly confirmed_by_id: number | null;
+  readonly confirmed_by_owner_id: number | null;
+  readonly confirmed_at: number | null;
+  readonly rounds: number;
+  readonly clears: number;
+  readonly let_go: number;
+  readonly comments_cleared: number;
+  readonly comments_unchecked: number;
+  readonly error: string | null;
+};
+
+const REMOVAL_COLUMNS =
+  "id, commit_oid, state, asked_by_id, asked_by_owner_id, asked_at, job_id, look_job_id, count_job_id, confirmed_by_id, confirmed_by_owner_id, confirmed_at, rounds, clears, let_go, comments_cleared, comments_unchecked, error";
+
+const removalOf = (r: RemovalRow): RemovalVal => ({
+  id: r.id,
+  commit: r.commit_oid,
+  state: r.state,
+  askedBy: { accountId: r.asked_by_id, ownerId: r.asked_by_owner_id },
+  askedAt: r.asked_at,
+  jobId: r.job_id,
+  lookJobId: r.look_job_id,
+  countJobId: r.count_job_id,
+  confirmedBy:
+    r.confirmed_by_id === null
+      ? null
+      : { accountId: r.confirmed_by_id, ownerId: r.confirmed_by_owner_id },
+  confirmedAt: r.confirmed_at,
+  rounds: r.rounds,
+  clears: r.clears,
+  letGo: r.let_go,
+  commentsCleared: r.comments_cleared,
+  commentsUnchecked: r.comments_unchecked,
+  error: r.error,
+});
+
+/** A removal, looking, of `commit`, asked by `by` at `at`. → its id. */
+function insertRemoval(
+  sql: SqlStorage,
+  commit: string,
+  by: Repo.Actor,
+  at: number,
+): number {
+  const [row] = sql
+    .exec<{ id: number }>(
+      "INSERT INTO commit_removals (commit_oid, state, asked_by_id, asked_by_owner_id, asked_at) VALUES (?, 'looking', ?, ?, ?) RETURNING id",
+      commit,
+      by.accountId,
+      by.ownerId,
+      at,
+    )
+    .toArray();
+  if (row === undefined) throw new Error("no removal inserted");
+  return row.id;
+}
+
+function selectRemoval(sql: SqlStorage, id: number): RemovalVal | undefined {
+  const [row] = sql
+    .exec<RemovalRow>(
+      `SELECT ${REMOVAL_COLUMNS} FROM commit_removals WHERE id = ?`,
+      id,
+    )
+    .toArray();
+  return row === undefined ? undefined : removalOf(row);
+}
+
+/** The removal under way, if one is (at most one: commit_removals_under_way). */
+function selectRemovalUnderWay(sql: SqlStorage): RemovalVal | undefined {
+  const [row] = sql
+    .exec<RemovalRow>(
+      `SELECT ${REMOVAL_COLUMNS} FROM commit_removals WHERE state IN ${REMOVAL_UNDER_WAY}`,
+    )
+    .toArray();
+  return row === undefined ? undefined : removalOf(row);
+}
+
+/**
+ * The step `step` of removal `id` runs as the job `jobId`. The look's and the count's answers stay
+ * on their jobs' rows; a round's is read at its swap and counted.
+ */
+function setRemovalJob(
+  sql: SqlStorage,
+  id: number,
+  step: "look" | "count" | "round" | "clear" | "end",
+  jobId: string,
+): void {
+  const also =
+    step === "look"
+      ? ", look_job_id = ?1"
+      : step === "count"
+        ? ", count_job_id = ?1"
+        : step === "round"
+          ? ", rounds = rounds + 1"
+          : step === "clear"
+            ? ", clears = clears + 1"
+            : "";
+  sql.exec(
+    `UPDATE commit_removals SET job_id = ?1${also} WHERE id = ?2`,
+    jobId,
+    id,
+  );
+}
+
+/** Removal `id`, ready, confirmed by `by` at `at`. False if it isn't ready. */
+function confirmRemoval(
+  sql: SqlStorage,
+  id: number,
+  by: Repo.Actor,
+  at: number,
+): boolean {
+  return (
+    sql.exec(
+      "UPDATE commit_removals SET state = 'confirmed', confirmed_by_id = ?, confirmed_by_owner_id = ?, confirmed_at = ? WHERE id = ? AND state = 'ready'",
+      by.accountId,
+      by.ownerId,
+      at,
+      id,
+    ).rowsWritten > 0
+  );
+}
+
+/** Removal `id` cleared the hunks of `cleared` more comments; `unchecked` couldn't be told. */
+function addRemovalComments(
+  sql: SqlStorage,
+  id: number,
+  cleared: number,
+  unchecked: number,
+): void {
+  sql.exec(
+    "UPDATE commit_removals SET comments_cleared = comments_cleared + ?, comments_unchecked = ? WHERE id = ?",
+    cleared,
+    unchecked,
+    id,
+  );
+}
+
+/** A round of removal `id` let go of `n` more holders. */
+function addRemovalLetGo(sql: SqlStorage, id: number, n: number): void {
+  sql.exec(
+    "UPDATE commit_removals SET let_go = let_go + ? WHERE id = ?",
+    n,
+    id,
+  );
+}
+
+/** Removal `id` moves to `state`, between steps (no job running for it). */
+function setRemovalState(
+  sql: SqlStorage,
+  id: number,
+  state: RemovalRowState,
+  error: string | null,
+): void {
+  sql.exec(
+    "UPDATE commit_removals SET state = ?, error = ?, job_id = NULL WHERE id = ?",
+    state,
+    error,
+    id,
+  );
+}
+
 export type {
+  Reach,
+  RemovalVal as Removal,
+  RemovalRowState as RemovalState,
   CollectVal as Collect,
   PackJobDef as JobDef,
   PackJobState as JobState,
@@ -1189,6 +1541,7 @@ export type {
 };
 export {
   isRoot,
+  selectRootsAmong,
   COLLECT_GRACE_MS,
   REPACKED,
   selectRepacked,
@@ -1220,7 +1573,20 @@ export {
   selectPurgeCursor,
   setPurgeCursor,
   deletePack,
+  selectMaxSeq,
+  selectReach,
+  setReach,
+  selectReadable,
+  selectMergeJudged,
   insertJob,
+  insertRemoval,
+  selectRemoval,
+  selectRemovalUnderWay,
+  setRemovalJob,
+  confirmRemoval,
+  addRemovalLetGo,
+  addRemovalComments,
+  setRemovalState,
   selectJob,
   selectJobRunning,
   reportJob,

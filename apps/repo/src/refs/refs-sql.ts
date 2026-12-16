@@ -2,7 +2,6 @@
 // transactionSync that also lists the pack (or writes the merge), so a ref never names an object the
 // repository doesn't hold. All-or-nothing, as git's atomic push: one stale `old` refuses every
 // command, and nothing moves.
-import { pastCounting } from "@githost/lib/page-skip";
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -763,6 +762,73 @@ function askExpireKept(
   return sql.exec<{ n: number }>("SELECT count(*) AS n FROM kept_tips").one().n;
 }
 
+/** ref_log's last seq: 0 when nothing was ever logged. */
+function selectLogSeq(sql: SqlStorage): number {
+  return (
+    sql
+      .exec<{ seq: number | null }>("SELECT max(seq) AS seq FROM ref_log")
+      .one().seq ?? 0
+  );
+}
+
+/**
+ * The first ref to move away from a commit since ref_log's `seq`, and how: a deletion or a forced
+ * update (`replaced`), or a merge queue ref moved or deleted, which never keeps its tip. What a clone's
+ * cover holds (packs/cover-ops.ts) may be unreachable then. A range of the primary key.
+ */
+function movedAwaySince(
+  sql: SqlStorage,
+  seq: number,
+): { readonly ref: string; readonly how: string } | undefined {
+  const row = sql
+    .exec<{ ref: string; new: string; replaced: number }>(
+      "SELECT ref, new, replaced FROM ref_log WHERE seq > ? AND (replaced = 1 OR (ref LIKE ? AND old != ?)) ORDER BY seq LIMIT 1",
+      seq,
+      QUEUE_REFS + "%",
+      ZERO_OID,
+    )
+    .toArray()[0];
+  if (row === undefined) return undefined;
+  const how =
+    row.new === ZERO_OID
+      ? "deleted"
+      : row.replaced === 1
+        ? "forced"
+        : "moved (a queue ref)";
+  return { ref: row.ref, how };
+}
+
+/** The branches and tags at any of `oids` (a JSON array, at most a few hundred), or peeled to one: one scan. */
+function selectRefsAt(
+  sql: SqlStorage,
+  oids: string,
+): { readonly name: string; readonly oid: string }[] {
+  return sql
+    .exec<{ name: string; oid: string }>(
+      "SELECT name, CASE WHEN oid IN (SELECT value FROM json_each(?1)) THEN oid ELSE peeled END AS oid FROM refs WHERE oid IN (SELECT value FROM json_each(?1)) OR peeled IN (SELECT value FROM json_each(?1)) ORDER BY name",
+      oids,
+    )
+    .toArray();
+}
+
+/** The kept tips at any of `oids` (a JSON array, at most a few hundred), or peeled to one: one scan. */
+function selectKeptAt(
+  sql: SqlStorage,
+  oids: string,
+): {
+  readonly seq: number;
+  readonly ref: string;
+  readonly oid: string;
+  readonly at: number;
+}[] {
+  return sql
+    .exec<{ seq: number; ref: string; oid: string; at: number }>(
+      "SELECT seq, ref, at, CASE WHEN oid IN (SELECT value FROM json_each(?1)) THEN oid ELSE peeled END AS oid FROM kept_tips WHERE oid IN (SELECT value FROM json_each(?1)) OR peeled IN (SELECT value FROM json_each(?1)) ORDER BY seq",
+      oids,
+    )
+    .toArray();
+}
+
 /** How many tips are kept. */
 function countKept(sql: SqlStorage): number {
   return sql.exec<{ n: number }>("SELECT count(*) AS n FROM kept_tips").one().n;
@@ -867,11 +933,32 @@ export type {
   KeptRow,
   AcceptanceLogRow,
 };
+/**
+ * What the refs keep reachable (reclaim's roots, packs/reclaim-ops.ts): every ref and kept tip, and
+ * each one's peeled target. Kept tips count while they're kept, so a restore finds its objects.
+ * Each a SELECT of `oid`, and its row's `rowid` as `k` (what the copy pages by), that reclaim runs inside its own SQL (into pack_job_roots, and to check a
+ * moved root), so no list of them is ever held: one per column, as a DO's SQLite caps a compound
+ * SELECT's terms.
+ */
+const REF_ROOTS: readonly string[] = [
+  "SELECT rowid AS k, oid FROM refs",
+  "SELECT rowid AS k, peeled AS oid FROM refs WHERE peeled IS NOT NULL",
+];
+const KEPT_ROOTS: readonly string[] = [
+  "SELECT rowid AS k, oid FROM kept_tips",
+  "SELECT rowid AS k, peeled AS oid FROM kept_tips WHERE peeled IS NOT NULL",
+];
 const ROOTS: readonly string[] = [...REF_ROOTS, ...KEPT_ROOTS];
 
 export {
   iterateBranches,
+  selectLogSeq,
+  movedAwaySince,
   ROOTS,
+  REF_ROOTS,
+  KEPT_ROOTS,
+  selectKeptAt,
+  selectRefsAt,
   countKept,
   refsMigrations as migrations,
   selectRef as select,

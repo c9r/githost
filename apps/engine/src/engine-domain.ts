@@ -43,6 +43,7 @@ import type {
   PackJobReport,
   Purpose,
   ReceiveHead,
+  CoverResult,
   RepackResult,
   RewriteResult,
   Split,
@@ -75,6 +76,7 @@ import {
   readWhole,
   sliced,
   validPackKey,
+  validReachKey,
   validRootsKey,
 } from "./packstore.ts";
 import { type Verified, verifyGranted } from "./grants.ts";
@@ -281,8 +283,22 @@ function jobOf(raw: unknown, v: Verified): Job {
         return bad("A repack merges live packs");
       return { kind, merge, key: newKey() };
     }
-    case "scan":
-      return { kind, rootsKey: rootsKey(), ...split() };
+    case "scan": {
+      const reach = get("reach");
+      if (
+        reach !== undefined &&
+        (typeof reach !== "string" ||
+          !validReachKey(reach) ||
+          !reach.startsWith(`${v.claim.repo}/`))
+      )
+        return bad("A scan's reach is a set of this repository");
+      return {
+        kind,
+        rootsKey: rootsKey(),
+        ...split(),
+        ...(reach === undefined ? {} : { reach }),
+      };
+    }
     case "check":
       return { kind, rootsKey: rootsKey() };
     case "reaches": {
@@ -293,6 +309,12 @@ function jobOf(raw: unknown, v: Verified): Job {
       if (typeof files !== "boolean")
         return bad("The job doesn't say whether to look for copies of files");
       return { kind, rootsKey: rootsKey(), commit, files };
+    }
+    case "cover": {
+      const key = newKey();
+      if (!key.slice(v.claim.repo.length + 1).startsWith("cover-"))
+        return bad("A cover's key is named cover-");
+      return { kind, rootsKey: rootsKey(), key };
     }
     case "rewrite": {
       const pack = get("pack");
@@ -480,9 +502,26 @@ function jobResult(kind: Job["kind"], value: unknown): PackJobReport["result"] {
     }
     case "reaches":
       return { ok: true, kind, value: value as ReachesResult };
+    case "cover": {
+      const covered = coverResult(value);
+      return covered === undefined
+        ? { ok: false, error: "the engine's cover answer isn't one" }
+        : { ok: true, kind, value: covered };
+    }
     case "mirror":
       return { ok: true, kind, value: value as MirrorResult };
   }
+}
+
+/** A cover's answer as the engine gives it (cover.rs), or undefined. */
+function coverResult(value: unknown): CoverResult | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const key: unknown = Reflect.get(value, "key");
+  const objects: unknown = Reflect.get(value, "objects");
+  const bytes: unknown = Reflect.get(value, "bytes");
+  return typeof key === "string" && count(objects) && count(bytes)
+    ? { key, objects, bytes }
+    : undefined;
 }
 
 /** A check's answer as the engine gives it (reclaim.rs walk_missing), or undefined. */
@@ -986,6 +1025,9 @@ export class EngineDomain extends DurableObject<EngineEnv> {
                 body: {
                   packs: v.scope.keys,
                   ...(job.kind === "scan" ? splitBody(job) : {}),
+                  ...(job.kind === "scan" && job.reach !== undefined
+                    ? { reach: job.reach }
+                    : {}),
                 },
                 rootsKey: job.rootsKey,
               }
@@ -998,23 +1040,28 @@ export class EngineDomain extends DurableObject<EngineEnv> {
                   },
                   rootsKey: job.rootsKey,
                 }
-              : job.kind === "mirror"
+              : job.kind === "cover"
                 ? {
-                    body: { packs: v.scope.keys, refs: job.refs },
-                    mirror: job,
-                  }
-                : {
-                    body: {
-                      packs: v.scope.keys,
-                      pack: job.pack,
-                      key: job.key,
-                      extra: job.extra,
-                      ...(job.kept === undefined ? {} : { kept: job.kept }),
-                      ...splitBody(job),
-                      wait: true,
-                    },
+                    body: { packs: v.scope.keys, key: job.key },
                     rootsKey: job.rootsKey,
-                  };
+                  }
+                : job.kind === "mirror"
+                  ? {
+                      body: { packs: v.scope.keys, refs: job.refs },
+                      mirror: job,
+                    }
+                  : {
+                      body: {
+                        packs: v.scope.keys,
+                        pack: job.pack,
+                        key: job.key,
+                        extra: job.extra,
+                        ...(job.kept === undefined ? {} : { kept: job.kept }),
+                        ...splitBody(job),
+                        wait: true,
+                      },
+                      rootsKey: job.rootsKey,
+                    };
     const kv = this.ctx.storage.kv;
     // A start repeated (repo's lost answer): the job runs once, and is answered the same.
     if (kv.get<JobRecord>(jobKey(jobId)) === undefined) {
@@ -1556,7 +1603,10 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     });
     if (h.deepenNot.length > 0)
       headers.set("x-githost-deepen-not", h.deepenNot.join(","));
-    const body = joined([nativeHead(v.scope.keys, egress.grants)], rest);
+    const body = joined(
+      [nativeHead(v.scope.keys, egress.grants, h.readable)],
+      rest,
+    );
     return this.forward(v, "/upload-pack", headers, body);
   }
 

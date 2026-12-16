@@ -45,7 +45,7 @@ void test("shared machinery and unknown files reach every suite", () => {
 void test("a suite's own tests reach only it", () => {
   assert.deepEqual(sorted(reached(["tests/battery/run.ts"])), ["battery"]);
   assert.deepEqual(
-    sorted(reached(["tests/selfhost/run.ts", "scripts/selfhost/preflight.ts"])),
+    sorted(reached(["tests/selfhost/run.ts", "scripts/selfhost/dry-api.ts"])),
     ["selfhost"],
   );
 });

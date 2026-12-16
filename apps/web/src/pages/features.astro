@@ -1,0 +1,48 @@
+---
+/**
+ * /features: everything githost does today (lib/features.ts), each area with one sentence that makes
+ * a claim and its lines, each line opening the docs page that shows how. Public, the same for
+ * everyone, in the reader's theme, with the docs' header, as /pricing has. One call: auth's sign-in
+ * info, for the instance's name and whether joining is open.
+ *
+ * Its own page, not a section of the front page (brand-lead and design-head, 2026-12-16): the front
+ * page is one argument, each part proved with real output, and a catalogue at the point where a
+ * reader is deciding undoes that. Whoever wants the whole list is one link away, and here each area
+ * has room. "features" is a reserved login (apps/auth/src/account/names.ts).
+ */
+import Layout from "../layouts/Layout.astro";
+import Button from "../components/Button.astro";
+import FeatureList from "../components/FeatureList.astro";
+import type * as Service from "@githost/auth/service";
+import { noSignInInfo } from "../lib/signin";
+import { FEATURES, TODAY } from "../lib/features";
+
+const info: Service.SignInInfo = await Astro.locals.services.signInInfo().catch(() => noSignInInfo);
+const name = info.name.trim() || "githost";
+const canJoin = info.providers.length > 0 && info.join !== "invite";
+const priced = info.plans !== null && info.plans.length > 0;
+const SOON = FEATURES.reduce((n, s) => n + s.lines.filter((l) => l.soon).length, 0);
+---
+<Layout title="What githost does" description={`${TODAY} things you can do with ${name} today, in ${FEATURES.length} areas, each with the page that shows how.`} readerHeader="What githost does">
+  <article class="features" aria-labelledby="features-title">
+    <header class="ft-head">
+      <h1 id="features-title">What githost does today</h1>
+      <p class="ft-lede">{TODAY} things you can do, in {FEATURES.length} areas. Each line opens the page that shows how.{SOON > 0 && ` The ${SOON} marked Soon are coming, and nobody can do them yet.`}</p>
+    </header>
+
+    <FeatureList level={2} />
+
+    <div class="ft-cta">
+      {canJoin ? <Button variant="primary" size="lg" href="/signin?join=1">Get started</Button> : <Button variant="primary" size="lg" href="/signin">Sign in</Button>}
+      <a href={priced ? "/pricing" : "/docs"}>{priced ? "See the price" : "Read the docs"}</a>
+    </div>
+  </article>
+</Layout>
+<style>
+  .features { max-width: 76rem; margin: 0 auto; padding-bottom: clamp(3rem, 6vw, 5rem); }
+  .ft-head { padding: clamp(1.5rem, 5vw, 4rem) 0 clamp(2rem, 4vw, 3.5rem); }
+  .ft-head h1 { margin: 0; font-family: var(--font-display); font-size: clamp(2.5rem, 1.6rem + 3.6vw, 4.5rem); font-weight: 600; line-height: 1.02; letter-spacing: -0.035em; text-wrap: balance; }
+  .ft-lede { max-width: 44rem; margin: clamp(1rem, 2vw, 1.5rem) 0 0; font-size: clamp(1.125rem, 1rem + 0.5vw, 1.375rem); line-height: 1.5; color: var(--fg-default); text-wrap: pretty; }
+  .ft-cta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-5); padding-top: clamp(2rem, 4vw, 3rem); border-top: 1px solid var(--border-default); }
+  .ft-cta a:not(.btn) { color: var(--fg-default); font-weight: var(--fw-semibold); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.25em; }
+</style>

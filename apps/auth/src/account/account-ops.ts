@@ -10,8 +10,9 @@ import {
 import { reads } from "@githost/directory/d1";
 import { setSiteAdmin } from "@githost/directory/accounts";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
-import * as Audit from "@githost/lib/audit";
+import type * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
+import * as AuditActs from "../audit/audit-acts.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as InboxClient from "@githost/repo/inbox";
 import * as TenantClient from "@githost/repo/tenant";
@@ -95,31 +96,6 @@ function principalOf(access: Account.ContextAccess): Principal | undefined {
   )
     return named;
   return undefined;
-}
-
-/**
- * Who the audit log says acts: the seal's principal; for a raw credential (the account's own, which
- * the route checks before it acts), this account, signed in; nobody for anonymous work.
- */
-function actorOf(access: Account.ContextAccess): Audit.Actor {
-  const { caller, context } = access;
-  if (caller.kind === "claims") return Audit.actorOf(caller.opened);
-  if (caller.kind === "anonymous") return Audit.NOBODY;
-  return selfActor(context.entity);
-}
-
-/** The account itself, signed in: what it does with its own credential. */
-function selfActor(entity: Account.Val): Audit.Actor {
-  return {
-    by: {
-      kind: entity.type === "Bot" ? "agent" : "user",
-      id: entity.accountId,
-      owner: entity.type === "Bot" ? entity.ownerId : null,
-      chain: [],
-    },
-    through: { kind: "signed-in", id: null, session: null },
-    login: entity.login,
-  };
 }
 
 /** Is the caller this account itself? A connector acts for its owner, as that person. */
@@ -641,7 +617,7 @@ function endAccount(
   now: number,
   actor: Audit.Actor,
 ): Account.Val {
-  return AuditSql.act(context.storage, { actor, now }, () =>
+  return AuditActs.act(context, { actor, now }, () =>
     endAccountIn(context, end, now),
   );
 }
@@ -677,11 +653,13 @@ function recordEnd(context: Account.Context, next: Account.Val): Account.Val {
     revokedAt: v.revokedAt,
     retiredAt: v.retiredAt,
   });
-  const self = { kind: "account" as const, id: was.accountId };
+  // An agent's end is an "agent" entry on it, with the rest of its life; a person's is the account's.
+  const id = was.accountId;
+  const agent = was.type === "Bot";
   AuditSql.entry(context.sql, {
-    what: "account",
-    who: self,
-    on: self,
+    what: agent ? "agent" : "account",
+    who: { kind: "account", id },
+    on: { kind: agent ? "agent" : "account", id },
     before: ends(was),
     after: ends(next),
   });
@@ -756,9 +734,7 @@ async function putSiteAdmin(
 }
 
 export {
-  actorOf,
   recordEnd,
-  selfActor,
   isChainMember,
   requireFullCredential,
   requireNotSession,
