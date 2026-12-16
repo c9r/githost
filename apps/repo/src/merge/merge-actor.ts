@@ -88,16 +88,34 @@ async function enablerOf(
     );
   } catch (error) {
     if (!(error instanceof HttpError) || error.status >= 500) throw error;
+    await MergeArranged.settle(access, MergeQueuePath.domainPath, number);
+    if (MergeSql.selectAutoMerge(access.context.sql, number) === null)
+      return null;
+    const lost = enablerLost(error);
+    if (lost === null) {
+      // Passing: it stays on, and the next cause (a push, a review, a check) tries again.
+      console.info(
+        `merge/auto: pull ${String(number)} waits: its enabler is refused for now: ${error.message}`,
+      );
+      return null;
+    }
     // As GitHub does when whoever turned it on loses write: auto_merge_disabled, with why.
-    MergeOps.disableAutoMerge(
-      access,
-      null,
-      number,
-      "the enabler may no longer merge: " + error.message,
-      now,
-    );
+    MergeOps.disableAutoMerge(access, null, number, lost, now);
     return null;
   }
+}
+
+/**
+ * Why the enabler's refusal turns auto-merge off, or null for one that passes: a locked branch
+ * (an admin unlocks it), a rate refusal or any other 4xx that isn't about who they are. Off: their
+ * access gone (403, 404), or their grant ended since they turned it on (401).
+ */
+function enablerLost(error: HttpError): string | null {
+  if (error.status === 401) return "their grant ended: " + error.message;
+  if (error.status === 404) return "the enabler may no longer merge here";
+  if (error.status !== 403) return null;
+  if (error.message.startsWith(BRANCH_LOCKED)) return null;
+  return "the enabler may no longer merge: " + error.message;
 }
 
 /**
@@ -283,4 +301,8 @@ export type {
   MergeAutoMessage as AutoMessage,
   MergeSweepMessage as SweepMessage,
 };
-export { receiveMergeMessage as receive, mergePolicies as policies };
+export {
+  receiveMergeMessage as receive,
+  mergePolicies as policies,
+  enablerLost,
+};
