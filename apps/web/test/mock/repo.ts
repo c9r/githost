@@ -3925,10 +3925,26 @@ export class RepoDomain {
         const { commit } = (await request.json()) as { commit: string };
         return commit === oid(0xa1)
           ? json({ id: 3, state: "looking" }, 202)
-          : json({ type: "conflict", message: "another removal is under way in this repository" }, 409);
+          : json(
+              {
+                type: "conflict",
+                message: "another removal is under way in this repository",
+              },
+              409,
+            );
       }
       if (request.method === "POST" && rest === "/3/confirm")
-        return json({ id: 3, state: "confirmed", commit: oid(0xa1), confirmedBy: { accountId: 101, ownerId: null }, rounds: 0, letGo: 0 }, 202);
+        return json(
+          {
+            id: 3,
+            state: "confirmed",
+            commit: oid(0xa1),
+            confirmedBy: { accountId: 101, ownerId: null },
+            rounds: 0,
+            letGo: 0,
+          },
+          202,
+        );
       if (request.method === "GET" && rest === "/3")
         return json({
           id: 3,
@@ -3937,7 +3953,13 @@ export class RepoDomain {
           look: look([]),
           count: look([oid(0xa1), oid(0x9f)]),
           letsGo: [
-            { kind: "kept", seq: 40, ref: "refs/heads/old-idea", oid: oid(0xa1), at: Date.now() - 48 * 3_600_000 },
+            {
+              kind: "kept",
+              seq: 40,
+              ref: "refs/heads/old-idea",
+              oid: oid(0xa1),
+              at: Date.now() - 48 * 3_600_000,
+            },
             { kind: "pull", number: 1, oid: oid(0x9f) },
           ],
         });
@@ -3950,7 +3972,14 @@ export class RepoDomain {
           inTheWay: [{ kind: "ref", ref: "refs/heads/main", oid: oid(0xaa) }],
         });
       if (request.method === "GET" && rest === "/5")
-        return json({ id: 5, state: "gone", commit: oid(0xa1), letGo: 2, commentsCleared: 1, commentsUnchecked: 0 });
+        return json({
+          id: 5,
+          state: "gone",
+          commit: oid(0xa1),
+          letGo: 2,
+          commentsCleared: 1,
+          commentsUnchecked: 0,
+        });
       return json({ type: "not-found", message: "no such removal" }, 404);
     }
     // Its kept tips (refs-client listKept, listDeleted): ada deleted old-idea two days ago, and

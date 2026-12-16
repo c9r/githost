@@ -589,7 +589,10 @@ describe("removing a commit for good: confirming", () => {
       });
       // The let-go rounds don't use up the clearing steps, and they don't use up the rounds: at
       // the last step, what one answer can't name is counted, never passed over (rev-git).
-      c.sql.exec("UPDATE commit_removals SET clears = 199, rounds = 20 WHERE id = ?", id);
+      c.sql.exec(
+        "UPDATE commit_removals SET clears = 199, rounds = 20 WHERE id = ?",
+        id,
+      );
     });
     await look(9406, id);
     const last = started.at(-1);
@@ -813,7 +816,7 @@ describe("removing a commit for good: the Repo's routes", () => {
     expect((await post("", admin, { commit: "main" })).status).toBe(400);
     expect((await post("", admin, {})).status).toBe(400);
     const asked = await post("", admin, { commit });
-    const { id } = (await asked.json()) as { id: number };
+    const { id } = await asked.json<{ id: number }>();
     expect(asked.status).toBe(202);
     await inRepo(9408, (c) => unqueue(c));
     expect(
@@ -865,7 +868,10 @@ describe("removing a commit for good: the Repo's routes", () => {
       (
         await post(
           "",
-          { authorization: "Bearer " + service, "content-type": "application/json" },
+          {
+            authorization: "Bearer " + service,
+            "content-type": "application/json",
+          },
           { commit: oid(8) },
         )
       ).status,

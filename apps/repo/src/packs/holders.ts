@@ -42,15 +42,19 @@ function named(sql: SqlStorage, oids: readonly string[]): Holder[] {
   if (oids.length === 0) return [];
   const json = JSON.stringify(oids);
   return [
-    ...RefsSql.selectKeptAt(sql, json).map(
-      (k): Holder => ({ kind: "kept", ...k }),
-    ),
-    ...PullsSql.selectPullsAt(sql, json, "done").map(
-      (p): Holder => ({ kind: "pull", ...p }),
-    ),
-    ...ObjectsSql.selectMadeAt(sql, json).map(
-      (m): Holder => ({ kind: "made", object: m.kind, oid: m.oid }),
-    ),
+    ...RefsSql.selectKeptAt(sql, json).map((k): Holder => ({
+      kind: "kept",
+      ...k,
+    })),
+    ...PullsSql.selectPullsAt(sql, json, "done").map((p): Holder => ({
+      kind: "pull",
+      ...p,
+    })),
+    ...ObjectsSql.selectMadeAt(sql, json).map((m): Holder => ({
+      kind: "made",
+      object: m.kind,
+      oid: m.oid,
+    })),
   ];
 }
 
@@ -73,12 +77,15 @@ function inTheWay(sql: SqlStorage, oids: readonly string[]): Blocker[] {
   if (oids.length === 0) return [];
   const json = JSON.stringify(oids);
   const found: Blocker[] = [
-    ...RefsSql.selectRefsAt(sql, json).map(
-      (r): Blocker => ({ kind: "ref", ref: r.name, oid: r.oid }),
-    ),
-    ...PullsSql.selectPullsAt(sql, json, "open").map(
-      (p): Blocker => ({ kind: "pull", ...p }),
-    ),
+    ...RefsSql.selectRefsAt(sql, json).map((r): Blocker => ({
+      kind: "ref",
+      ref: r.name,
+      oid: r.oid,
+    })),
+    ...PullsSql.selectPullsAt(sql, json, "open").map((p): Blocker => ({
+      kind: "pull",
+      ...p,
+    })),
   ];
   for (const [kind, queries] of OTHERS) {
     const at = new Set<string>();

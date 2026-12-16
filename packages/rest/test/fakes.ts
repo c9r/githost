@@ -38,7 +38,6 @@ import type { Deps, Viewer } from "../src/deps.ts";
 
 export const ORIGIN = "https://githost.test";
 
-
 /** A ready removal, as the Repo answers GET /refs/kept/removals/4. */
 const REMOVAL_READY: Removal.State = {
   id: 4,

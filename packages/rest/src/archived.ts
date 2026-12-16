@@ -292,8 +292,7 @@ function wireRemoval(
     case "counting":
     case "ready": {
       const look = {
-        in_the_way:
-          r.state === "shown" ? r.inTheWay.map(wireBlocker) : [],
+        in_the_way: r.state === "shown" ? r.inTheWay.map(wireBlocker) : [],
         holding_total: r.look.holding_total,
         broken_total: r.look.broken_total,
         files_total: r.look.files_total,
@@ -343,7 +342,9 @@ function wireRemoval(
       };
     default: {
       const unknown: never = r;
-      throw new Error("a removal in no known state: " + JSON.stringify(unknown));
+      throw new Error(
+        "a removal in no known state: " + JSON.stringify(unknown),
+      );
     }
   }
 }

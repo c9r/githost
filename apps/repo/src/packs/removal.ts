@@ -109,9 +109,4 @@ interface RemovalAsk {
   readonly commit: string;
 }
 
-export type {
-  Blocker,
-  Holder,
-  RemovalAsk as Ask,
-  RemovalState as State,
-};
+export type { Blocker, Holder, RemovalAsk as Ask, RemovalState as State };

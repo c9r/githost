@@ -24,7 +24,9 @@ export function commitOf(typed: string): string | null {
 
 /** Ask for `commit`'s removal: looking. 400 for a malformed id, 409 while another is under way. */
 export const askRemoval = (s: Services, repoId: number, commit: string) =>
-  onRepo(s, "repo ask removal", (a) => RemovalClient.askRemoval(a, repoId, commit));
+  onRepo(s, "repo ask removal", (a) =>
+    RemovalClient.askRemoval(a, repoId, commit),
+  );
 
 /** Removal `id` as it stands; 404 for none. */
 export const readRemoval = (s: Services, repoId: number, id: number) =>
@@ -32,7 +34,9 @@ export const readRemoval = (s: Services, repoId: number, id: number) =>
 
 /** Confirm a ready removal; 409 unless it's ready. */
 export const confirmRemoval = (s: Services, repoId: number, id: number) =>
-  onRepo(s, "repo confirm removal", (a) => RemovalClient.confirmRemoval(a, repoId, id));
+  onRepo(s, "repo confirm removal", (a) =>
+    RemovalClient.confirmRemoval(a, repoId, id),
+  );
 
 /** A removal whose next step runs without anyone: the page says so and offers to look again. */
 export const underWay = (r: Removal.State): boolean =>

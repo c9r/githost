@@ -317,10 +317,9 @@ async function routeKept(
           message: "Body must be JSON",
         });
       });
-      return Response.json(
-        await RemovalOps.askAt(access, body, Date.now()),
-        { status: 202 },
-      );
+      return Response.json(await RemovalOps.askAt(access, body, Date.now()), {
+        status: 202,
+      });
     }
     if (isPathEnd(tail)) {
       if (method !== "GET") return notAllowed();
@@ -329,10 +328,9 @@ async function routeKept(
     const [action, end] = nextPathSegment(tail);
     if (action === "confirm" && isPathEnd(end)) {
       if (method !== "POST") return notAllowed();
-      return Response.json(
-        await RemovalOps.confirmAt(access, id, Date.now()),
-        { status: 202 },
-      );
+      return Response.json(await RemovalOps.confirmAt(access, id, Date.now()), {
+        status: 202,
+      });
     }
     return notFound();
   }

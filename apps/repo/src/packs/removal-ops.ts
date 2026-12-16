@@ -365,7 +365,11 @@ function answerOf(sql: SqlStorage, jobId: string | null): Answer | undefined {
   if (job === undefined || job.state === "running" || job.state === "reported")
     return undefined;
   if (job.state === "refused")
-    return { ok: false, state: "failed", reason: job.lastError ?? "The engine refused the job without saying why" };
+    return {
+      ok: false,
+      state: "failed",
+      reason: job.lastError ?? "The engine refused the job without saying why",
+    };
   let result: ReturnType<typeof JobsOps.parseResult>;
   try {
     result = JobsOps.parseResult(JSON.parse(job.result ?? "null"));
@@ -373,7 +377,8 @@ function answerOf(sql: SqlStorage, jobId: string | null): Answer | undefined {
     return {
       ok: false,
       state: "failed",
-      reason: "report: " + (error instanceof Error ? error.message : String(error)),
+      reason:
+        "report: " + (error instanceof Error ? error.message : String(error)),
     };
   }
   if (!result.ok) return { ok: false, state: "failed", reason: result.error };
@@ -401,14 +406,24 @@ const clear = (look: HoldsResult): boolean =>
 function state(sql: SqlStorage, id: number): Removal.State | undefined {
   const removal = PacksSql.selectRemoval(sql, id);
   if (removal === undefined) return undefined;
-  const failed = (error: string): Removal.State => ({ id, state: "failed", error });
+  const failed = (error: string): Removal.State => ({
+    id,
+    state: "failed",
+    error,
+  });
   switch (removal.state) {
     case "looking":
       return { id, state: "looking" };
     case "failed":
       return failed(removal.error ?? "It failed without a reason recorded");
     case "refused":
-      return { id, state: "refused", reason: removal.error ?? "No commit with that id is stored in this repository" };
+      return {
+        id,
+        state: "refused",
+        reason:
+          removal.error ??
+          "No commit with that id is stored in this repository",
+      };
     case "shown":
     case "counting":
     case "ready": {
@@ -469,7 +484,7 @@ function state(sql: SqlStorage, id: number): Removal.State | undefined {
         commentsUnchecked: removal.commentsUnchecked,
       };
     default:
-      return failed(`${removal.state}: not served yet`);
+      return failed("This removal is in a state that isn't served yet");
   }
 }
 
@@ -492,9 +507,7 @@ function swapped(context: Repo.Context, jobId: string, now: number): void {
         sql,
         removal.id,
         "failed",
-        answer.ok
-          ? stillStored(sql, context.entity.repoId)
-          : answer.reason,
+        answer.ok ? stillStored(sql, context.entity.repoId) : answer.reason,
       );
     return;
   }
@@ -562,7 +575,9 @@ const NAMED_IN_REASON = 5;
 
 const someOf = (oids: readonly string[], total: number): string =>
   oids.slice(0, NAMED_IN_REASON).join(", ") +
-  (total > NAMED_IN_REASON ? ` and ${String(total - NAMED_IN_REASON)} more` : "");
+  (total > NAMED_IN_REASON
+    ? ` and ${String(total - NAMED_IN_REASON)} more`
+    : "");
 
 /**
  * A round's answer, at its swap: nothing holds the commit, so it's released (removing); or what holds it is let go of and another round sent; or it stops, naming
@@ -577,7 +592,10 @@ function round(
   const stop = (reason: string): void => {
     PacksSql.setRemovalState(sql, removal.id, "stopped", reason);
   };
-  if (removal.commit === null) return stop("The removal lost track of its commit, so nothing more was done");
+  if (removal.commit === null)
+    return stop(
+      "The removal lost track of its commit, so nothing more was done",
+    );
   if (answer.broken_total > 0)
     return stop(
       `${String(answer.broken_total)} roots have history that isn't all stored, so whether they hold it can't be known: ${someOf(answer.broken, answer.broken_total)}`,
@@ -609,7 +627,12 @@ function round(
     return stop(
       `Still held after ${String(MAX_ROUNDS)} rounds, by ${String(answer.holding_total)} kept tips, pulls or made objects: something keeps coming back`,
     );
-  const n = letGoOf(sql, removal.confirmedBy, Holders.named(sql, answer.holding), now);
+  const n = letGoOf(
+    sql,
+    removal.confirmedBy,
+    Holders.named(sql, answer.holding),
+    now,
+  );
   PacksSql.addRemovalLetGo(sql, removal.id, n);
   PacksSql.setRemovalState(sql, removal.id, "confirmed", null);
   send(sql, removal.id, now);

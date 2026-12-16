@@ -1089,9 +1089,7 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       if (tail.length === 3 && id !== undefined)
         return await get(() => ReposOps.getRemoval(call, b, c, id));
       if (tail.length === 4 && id !== undefined && tail[3] === "confirm")
-        return await post(() =>
-          ReposOps.postRemovalConfirm(call, b, c, id),
-        );
+        return await post(() => ReposOps.postRemovalConfirm(call, b, c, id));
     }
     if (
       tail.length === 2 &&

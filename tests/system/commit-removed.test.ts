@@ -326,7 +326,11 @@ void describe("a commit removed for good", () => {
       ),
       new Set(["refs/heads/main", "refs/heads/topic"]),
     );
-    const confirm = await call(ada, "POST", `${removals}/${String(id)}/confirm`);
+    const confirm = await call(
+      ada,
+      "POST",
+      `${removals}/${String(id)}/confirm`,
+    );
     strictEqual(confirm.status, 409, "a shown removal can't be confirmed");
     deepStrictEqual(await served(null, secret, "password.txt"), EVERYWHERE);
   });
@@ -379,7 +383,11 @@ void describe("a commit removed for good", () => {
           `${String(who)} ${sha}`,
         );
     for (const sha of [secret, later]) {
-      const compare = await call(ada, "GET", `${API}/compare/${first}...${sha}`);
+      const compare = await call(
+        ada,
+        "GET",
+        `${API}/compare/${first}...${sha}`,
+      );
       const text = await compare.text();
       ok(compare.status >= 400 && compare.status < 500, `compare ${text}`);
       ok(!text.includes(SECRET), "compare");
@@ -392,9 +400,14 @@ void describe("a commit removed for good", () => {
     await git(clone, "fsck", "--strict");
 
     // The pull it let go of stays closed.
-    const reopen = await call(ada, "PATCH", `${API}/pulls/${String(pullNumber)}`, {
-      state: "open",
-    });
+    const reopen = await call(
+      ada,
+      "PATCH",
+      `${API}/pulls/${String(pullNumber)}`,
+      {
+        state: "open",
+      },
+    );
     strictEqual(reopen.status, 422, await reopen.text());
   });
 

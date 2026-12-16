@@ -169,7 +169,10 @@ async function copyPages(
   // gets those and no others, or refs would answer for what a removal lets go of.
   const whole = queries === ROOT_QUERIES || queries === STAYING_QUERIES;
   const passes = [
-    ...(whole ? visibleQueries(repoId) : []).map((query) => ({ query, visible: true })),
+    ...(whole ? visibleQueries(repoId) : []).map((query) => ({
+      query,
+      visible: true,
+    })),
     ...queries.map((query) => ({ query, visible: false })),
   ];
   for (const { query, visible } of passes) {
