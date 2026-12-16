@@ -496,14 +496,19 @@ async function fakeAcceptanceAgent(s: Sent): Promise<Answer> {
   };
 }
 
-/** auth's `/service/signin/links`: S(api, admin) acting `for` a site administrator. */
+/** auth's `/service/signin/links`: S(api, admin): a link is made `on` the administrator's seal, revoked `for` them. */
 async function fakeSignInLinks(s: Sent): Promise<Answer> {
   const opened = await claimsOr(s, "auth", { iss: ["api"], purpose: "admin" });
   if (isAnswer(opened)) return opened;
   const acting = opened.claims.kind === "service" ? opened.claims.acting : null;
-  if (acting?.kind !== "for")
-    return { status: 403, body: { message: "Forbidden" } };
-  if (!SITE_ADMINS.has(acting.id))
+  const by =
+    acting?.kind === "on" && s.method === "POST" && "id" in acting.claims
+      ? acting.claims.id
+      : acting?.kind === "for" && s.method !== "POST"
+        ? acting.id
+        : undefined;
+  if (by === undefined) return { status: 403, body: { message: "Forbidden" } };
+  if (!SITE_ADMINS.has(by))
     return {
       status: 403,
       body: { message: "Must be a site administrator" },
@@ -3152,6 +3157,41 @@ function fakeIssues(s: Sent): Answer | undefined {
         items: [
           { kind: "comment", comment },
           { kind: "event", event },
+          // Mentioned by a pull request here, then by an issue in another repository.
+          ...[501, 900].map((repoId, i) => ({
+            kind: "event",
+            event: {
+              ...event,
+              eventId: 8 + i,
+              data: {
+                event: "cross-referenced",
+                sourceRepoId: repoId,
+                sourceNumber: 4,
+              },
+              source: {
+                repoId,
+                number: 4,
+                title: "Fix it",
+                isPull: i === 0,
+                state: i === 0 ? "closed" : null,
+                draft: null,
+                mergedAt: i === 0 ? 1_700_000_000_000 : null,
+              },
+            },
+          })),
+          {
+            kind: "event",
+            event: {
+              ...event,
+              eventId: 10,
+              data: {
+                event: "closed",
+                stateReason: "completed",
+                commitOid: "c".repeat(40),
+                pull: 4,
+              },
+            },
+          },
         ],
         next: null,
       },

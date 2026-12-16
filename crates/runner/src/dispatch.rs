@@ -28,7 +28,7 @@ impl Slots {
     }
     /// Take a slot, calling `waiting` every `every` while none is free: a job waiting its turn
     /// still reports, or the gateway ends its run as one whose runner went quiet (10 minutes).
-    fn take_reporting(&self, every: Duration, mut waiting: impl FnMut()) {
+    pub(crate) fn take_reporting(&self, every: Duration, mut waiting: impl FnMut()) {
         let mut f = self.free.lock().unwrap();
         let mut last = Instant::now();
         while *f == 0 {
@@ -42,7 +42,7 @@ impl Slots {
         }
         *f -= 1;
     }
-    fn give(&self) {
+    pub(crate) fn give(&self) {
         *self.free.lock().unwrap() += 1;
         self.cv.notify_one();
     }
@@ -55,6 +55,8 @@ pub struct Shared {
     pub slots: Arc<Slots>,
     /// Cancel flags of runs in progress, by run id (shared by every dispatch's view).
     pub runs: Arc<Mutex<HashMap<u64, Arc<AtomicBool>>>>,
+    /// Cancel flags of jobs run one at a time (one.rs), by `<repoId>/<jobId>`.
+    pub jobs: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
     /// Runs cancelled before (or while) they registered.
     pub cancelled: Arc<Mutex<HashSet<u64>>>,
 }
@@ -86,7 +88,7 @@ fn oid(s: &str) -> Option<ObjectId> {
 /// registered get their jobs failed with the reason.
 pub fn handle(sh: &Arc<Shared>, d: Dispatch) {
     // Everything this dispatch asks of the gateway carries its own token, never another's.
-    let sh = &Arc::new(Shared { cfg: sh.cfg.clone(), gw: sh.gw.scoped(&d.token, &d.dispatch_id), slots: sh.slots.clone(), runs: sh.runs.clone(), cancelled: sh.cancelled.clone() });
+    let sh = &Arc::new(Shared { cfg: sh.cfg.clone(), gw: sh.gw.scoped(&d.token, &d.dispatch_id), slots: sh.slots.clone(), jobs: sh.jobs.clone(), runs: sh.runs.clone(), cancelled: sh.cancelled.clone() });
     if let Err(e) = handle_inner(sh, &d) {
         report_failed(sh, &d, None, &e.to_string());
     }
@@ -354,7 +356,7 @@ fn failed_run(sh: &Arc<Shared>, d: &Dispatch, path: &str, name: &str, job_name: 
         eprintln!("runner: {e}");
     }
     sh.gw.log_whole(&d.repo, job_id, text.as_bytes()).ok();
-    let st = crate::gateway::JobStatus { status: "completed".into(), conclusion: Some("failure".into()), started_at: Some(now.clone()), completed_at: Some(now), steps: vec![], annotations: vec![why], annotations_dropped: 0 };
+    let st = crate::gateway::JobStatus { status: "completed".into(), conclusion: Some("failure".into()), started_at: Some(now.clone()), completed_at: Some(now), steps: vec![], annotations: vec![why], annotations_dropped: 0, outputs: None };
     sh.gw.job_status(&d.repo, job_id, &st)?;
     Ok(())
 }
@@ -582,7 +584,10 @@ fn run_workflow(sh: &Arc<Shared>, d: &Dispatch, store: Arc<git::Snapshot>, sha: 
         cfg: sh.cfg.clone(),
         gw: sh.gw.clone(),
         repo: d.repo.clone(),
-        store,
+        store: store.objects.clone(),
+        token: None,
+        reports_outputs: false,
+        all_secrets: false,
         sha,
         branch,
         workflow: Arc::new(wf),
@@ -616,6 +621,15 @@ fn run_workflow(sh: &Arc<Shared>, d: &Dispatch, store: Arc<git::Snapshot>, sha: 
     Ok(())
 }
 
+/// Whether a matrix job's outcome cancels its siblings. `result` is the failure that counts:
+/// continue-on-error makes it a success, and then the siblings carry on, as on GitHub. A refused job
+/// counts only where the workflow writes `fail-fast`, since by default it would cancel, within
+/// seconds, every job that could have run.
+fn cancels_siblings(wf: &Workflow, p: &Plan, out: &Outcome) -> bool {
+    let Some(st) = &wf.jobs[p.job].strategy else { return false };
+    out.result == "failure" && p.strategy["fail-fast"].as_bool().unwrap_or(true) && (!out.refused || st.fail_fast.is_some())
+}
+
 /// Run plans in `needs` order. Jobs not `selected` (a partial re-run) count as succeeded with
 /// no outputs and aren't reported.
 pub fn schedule(sh: &Arc<Shared>, env: &Arc<RunEnv>, plans: &[Plan], ids: &BTreeMap<String, u64>, selected: &HashSet<String>) {
@@ -623,7 +637,7 @@ pub fn schedule(sh: &Arc<Shared>, env: &Arc<RunEnv>, plans: &[Plan], ids: &BTree
     let mut done: HashMap<String, Outcome> = HashMap::new();
     for p in plans {
         if !selected.contains(&p.key) {
-            done.insert(p.key.clone(), Outcome { conclusion: "success".into(), result: "success".into(), outputs: Map::new() });
+            done.insert(p.key.clone(), Outcome::of("success"));
         }
     }
     let mut running: HashMap<String, Arc<AtomicBool>> = HashMap::new();
@@ -639,19 +653,18 @@ pub fn schedule(sh: &Arc<Shared>, env: &Arc<RunEnv>, plans: &[Plan], ids: &BTree
                     continue;
                 }
                 let group = group_of(p);
-                let ff = p.strategy["fail-fast"].as_bool().unwrap_or(true) && wf.jobs[p.job].strategy.is_some();
-                let sibling_failed = ff && plans.iter().any(|q| group_of(q) == group && done.get(&q.key).is_some_and(|o| o.conclusion == "failure" || o.conclusion == "timed_out"));
+                let sibling_failed = plans.iter().any(|q| group_of(q) == group && done.get(&q.key).is_some_and(|o| cancels_siblings(&wf, q, o)));
                 if !p.needs.iter().all(|n| done.contains_key(n)) && !sibling_failed {
                     continue;
                 }
                 let Some(&job_id) = ids.get(&p.key) else {
-                    done.insert(p.key.clone(), Outcome { conclusion: "skipped".into(), result: "skipped".into(), outputs: Map::new() });
+                    done.insert(p.key.clone(), Outcome::of("skipped"));
                     progressed = true;
                     continue;
                 };
                 if sibling_failed || env.cancel.load(Ordering::Relaxed) {
                     complete_without_running(env, p, job_id, "cancelled");
-                    done.insert(p.key.clone(), Outcome { conclusion: "cancelled".into(), result: "cancelled".into(), outputs: Map::new() });
+                    done.insert(p.key.clone(), Outcome::of("cancelled"));
                     progressed = true;
                     continue;
                 }
@@ -677,7 +690,7 @@ pub fn schedule(sh: &Arc<Shared>, env: &Arc<RunEnv>, plans: &[Plan], ids: &BTree
                     Ok(true) => {}
                     Ok(false) => {
                         complete_without_running(env, p, job_id, "skipped");
-                        done.insert(p.key.clone(), Outcome { conclusion: "skipped".into(), result: "skipped".into(), outputs: Map::new() });
+                        done.insert(p.key.clone(), Outcome::of("skipped"));
                         progressed = true;
                         continue;
                     }
@@ -716,16 +729,11 @@ pub fn schedule(sh: &Arc<Shared>, env: &Arc<RunEnv>, plans: &[Plan], ids: &BTree
         let Ok((key, out)) = rx.recv() else { break };
         running.remove(&key);
         // Fail-fast: cancel running siblings.
-        if out.conclusion == "failure" || out.conclusion == "timed_out" {
-            if let Some(p) = plans.iter().find(|p| p.key == key) {
-                let ff = p.strategy["fail-fast"].as_bool().unwrap_or(true) && wf.jobs[p.job].strategy.is_some();
-                if ff {
-                    let g = group_of(p);
-                    for (k, flag) in &running {
-                        if plans.iter().any(|q| &q.key == k && group_of(q) == g) {
-                            flag.store(true, Ordering::Relaxed);
-                        }
-                    }
+        if let Some(p) = plans.iter().find(|p| p.key == key && cancels_siblings(&wf, p, &out)) {
+            let g = group_of(p);
+            for (k, flag) in &running {
+                if plans.iter().any(|q| &q.key == k && group_of(q) == g) {
+                    flag.store(true, Ordering::Relaxed);
                 }
             }
         }
@@ -775,21 +783,21 @@ fn start_in_group(
                 Ok("running") => {}
                 Ok(_) => {
                     // Replaced, or a deadlock with the run's own group: the gateway ended the job.
-                    tx.send((p.key.clone(), Outcome { conclusion: "cancelled".into(), result: "cancelled".into(), outputs: Map::new() })).ok();
+                    tx.send((p.key.clone(), Outcome::of("cancelled"))).ok();
                     return;
                 }
                 Err(e) => p.error = Some(format!("concurrency group {:?}: {e}", req.group)),
             }
         }
         sh.slots.take_reporting(sh.cfg.heartbeat, || {
-            let st = crate::gateway::JobStatus { status: "queued".into(), conclusion: None, started_at: None, completed_at: None, steps: vec![], annotations: vec![], annotations_dropped: 0 };
+            let st = crate::gateway::JobStatus { status: "queued".into(), conclusion: None, started_at: None, completed_at: None, steps: vec![], annotations: vec![], annotations_dropped: 0, outputs: None };
             if let Err(e) = env.gw.job_status(&env.repo, job_id, &st) {
                 eprintln!("runner: job {job_id}: {e}");
             }
         });
         let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job::run(&env, &p, job_id, needs, flag)));
         sh.slots.give();
-        let out = out.unwrap_or_else(|_| Outcome { conclusion: "failure".into(), result: "failure".into(), outputs: Map::new() });
+        let out = out.unwrap_or_else(|_| Outcome::of("failure"));
         tx.send((p.key.clone(), out)).ok();
     });
 }
@@ -809,7 +817,7 @@ fn complete_without_running(env: &RunEnv, p: &Plan, job_id: u64, conclusion: &st
             completed_at: None,
         })
         .collect();
-    let st = crate::gateway::JobStatus { status: "completed".into(), conclusion: Some(conclusion.into()), started_at: None, completed_at: Some(now), steps, annotations: vec![], annotations_dropped: 0 };
+    let st = crate::gateway::JobStatus { status: "completed".into(), conclusion: Some(conclusion.into()), started_at: None, completed_at: Some(now), steps, annotations: vec![], annotations_dropped: 0, outputs: None };
     if let Err(e) = env.gw.job_status(&env.repo, job_id, &st) {
         eprintln!("runner: job {job_id}: {e}");
     }

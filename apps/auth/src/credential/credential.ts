@@ -439,6 +439,28 @@ interface CredentialTokenAgentBody {
   readonly agentId: number;
 }
 
+/** A runner a token registered, and when. A type, so it is a row. */
+type CredentialTokenRunner = {
+  /** Whose runner it is: this person, or an organization. */
+  readonly ownerId: number;
+  readonly runnerId: string;
+  readonly name: string;
+  readonly at: number;
+};
+
+/** GET /tokens/:tokenId/runners: a page by runner id; `next` is the `after` of the next, null: last. */
+interface CredentialTokenRunners {
+  readonly runners: readonly CredentialTokenRunner[];
+  readonly next: string | null;
+}
+
+/** POST /tokens/:tokenId/runners: the runner the token is registering for an organization. */
+interface CredentialTokenRunnerBody {
+  readonly ownerId: number;
+  readonly runnerId: string;
+  readonly name: string;
+}
+
 /** POST /tokens' answer: the token's text, shown once, and the token. */
 interface CredentialTokenCreated {
   readonly token: string;
@@ -498,6 +520,9 @@ export type {
   CredentialTokenAgent as TokenAgent,
   CredentialTokenAgents as TokenAgents,
   CredentialTokenAgentBody as TokenAgentBody,
+  CredentialTokenRunner as TokenRunner,
+  CredentialTokenRunners as TokenRunners,
+  CredentialTokenRunnerBody as TokenRunnerBody,
   TokenExpiry as Expiry,
   CredentialTokenCreated as TokenCreated,
   CredentialTokenRotated as TokenRotated,
