@@ -771,7 +771,7 @@ describe("carrying an agent on", () => {
       })
     ).status;
 
-  it("takes one press for the whole list, and no token's", async () => {
+  it("takes one press for the whole list, past one that can't answer, and no token's", async () => {
     const at = Date.now() + 2 * DAY;
     const { seal } = await makeToken("person", { expires: { kind: "at", at } });
     const ids: number[] = [];
@@ -783,12 +783,33 @@ describe("carrying an agent on", () => {
     // Revoked since: nothing to carry on, so it leaves the list.
     const gone = ids.at(-1) ?? 0;
     expect((await call(gone, session, "POST", "/revoke")).status).toBe(200);
+    // The first can't answer for now: its tokens' table is out of reach. It's asked again later, after
+    // the rest, which take more than one step.
+    const broken = ids[0] ?? 0;
+    const rename = async (from: string, to: string): Promise<void> => {
+      await runInDurableObject(stubOfId(broken), (_instance, state) => {
+        state.storage.sql.exec("ALTER TABLE " + from + " RENAME TO " + to);
+      });
+    };
     const { token } = await fullToken();
     const full = await sealFor(ACCOUNTS.person, token);
+    await rename("Token", "TokenAway");
     expect(await press(full, ids, at + 90 * DAY)).toBe(403);
     expect(await press(session, ids, at + 90 * DAY)).toBe(202);
     for (let i = 0; i < 4; i++)
       await runDurableObjectAlarm(stubOfId(ACCOUNTS.person));
+    expect(await listed()).toMatchObject([
+      { agentId: broken, until: at + 90 * DAY, refused: null },
+    ]);
+    await rename("TokenAway", "Token");
+    await runInDurableObject(
+      stubOfId(ACCOUNTS.person),
+      async (instance: AccountDomain): Promise<void> => {
+        const context = instance.initContext();
+        if (context === undefined) throw new Error("no account");
+        await EndingOps.carryStep(context, 0);
+      },
+    );
     expect(await listed()).toEqual([]);
   });
 
