@@ -107,6 +107,7 @@ const turn = (id: string, at: number, output: number): Session.Turn => ({
       output,
       cacheCreation: 0,
       cacheRead: 0,
+      cacheCreation1h: 0,
     },
   ],
 });
@@ -302,16 +303,111 @@ describe("usage", () => {
     expect(await ledgerOf(ACCOUNTS.agent)).toMatchObject([
       { kind: "spend", amount: 300, session: "s1", output: 15 },
     ]);
-    expect(totals).toEqual([
-      {
-        model: "claude-opus-5-5",
-        requests: 2,
-        input: 0,
-        output: 15,
-        cacheCreation: 0,
-        cacheRead: 0,
-      },
+    const rows = await inAgent(ACCOUNTS.agent, (context) =>
+      context.sql.exec("SELECT id, microUsd FROM Ledger ORDER BY id").toArray(),
+    );
+    expect(rows).toEqual([
+      { id: "turn:s1:t1:claude-opus-5-5", microUsd: -200 },
+      { id: "turn:s1:t2:claude-opus-5-5", microUsd: -100 },
     ]);
+  });
+
+  it("closes days gone by into one entry each, and nothing a page reads changes", async () => {
+    await world();
+    await funded(10_000_000);
+    const now = Date.now();
+    const old = now - 4 * Ledger.DAY_MS;
+    const spend = (id: string, at: number, goal: string | null) =>
+      inAgent(ACCOUNTS.agent, (context) => {
+        context.storage.transactionSync(() =>
+          LedgerSql.append(context, {
+            ...Ledger.moneyEntry({
+              id,
+              kind: "open",
+              at,
+              microUsd: -20,
+              agentId: ACCOUNTS.agent,
+            }),
+            kind: "spend",
+            session: "s1",
+            goal,
+            model: "claude-opus-5-5",
+            output: 1,
+          }),
+        );
+      });
+    for (let i = 0; i < 5; i++) await spend("call:" + String(i), old + i, null);
+    await spend("call:goal", old + 9, "mona/notes#7");
+    await spend("call:new", now, null);
+    const read = async () => ({
+      ledger: await ledgerOf(ACCOUNTS.agent),
+      state: await stateOf(ACCOUNTS.agent),
+      days: (
+        await call(
+          ACCOUNTS.agent,
+          await seal("person"),
+          "GET",
+          "/usage/days",
+          null,
+        )
+      ).body,
+      goals: (
+        await call(
+          ACCOUNTS.agent,
+          await seal("person"),
+          "GET",
+          "/usage/goals",
+          null,
+        )
+      ).body,
+    });
+    const spends = () =>
+      inAgent(ACCOUNTS.agent, (context) =>
+        context.sql
+          .exec<{ id: string }>(
+            "SELECT id FROM Ledger WHERE kind = 'spend' ORDER BY id",
+          )
+          .toArray()
+          .map((r) => r.id),
+      );
+    const before = await read();
+    expect(await spends()).toHaveLength(7);
+    // The next spend finds them old, and queues the closing.
+    await inAgent(ACCOUNTS.agent, (context) =>
+      BudgetSpendOps.spend(
+        context,
+        "test",
+        [
+          {
+            ...Ledger.moneyEntry({
+              id: "call:none",
+              kind: "open",
+              at: now,
+              microUsd: 0,
+              agentId: ACCOUNTS.agent,
+            }),
+            kind: "spend",
+            session: "s1",
+            model: "claude-opus-5-5",
+          },
+        ],
+        null,
+      ),
+    );
+    await runs(ACCOUNTS.agent, "budget/close");
+    const after = await spends();
+    expect(after.filter((id) => id.startsWith("day:"))).toHaveLength(2);
+    expect(after).toContain("call:new");
+    expect(after).toHaveLength(4);
+    expect(await read()).toEqual(before);
+    // Again, with one more that came late for that day: it joins the day's.
+    await spend("call:late", old + 20, null);
+    await inAgent(ACCOUNTS.agent, (context) => {
+      BudgetSpendOps.receiveClose(context);
+      BudgetSpendOps.receiveClose(context);
+    });
+    expect(await spends()).toHaveLength(4);
+    expect((await stateOf(ACCOUNTS.agent)).spent).toBe(8 * 20);
   });
 
   it("keeps the session's activity at its latest turn by the turn's own time", async () => {
@@ -348,6 +444,7 @@ describe("usage", () => {
           output: 1,
           cacheCreation: 0,
           cacheRead: 0,
+          cacheCreation1h: 0,
         },
       ],
     }));
@@ -450,9 +547,23 @@ describe("budget", () => {
     expect(told).toHaveLength(1);
     expect(told[0]).toMatchObject({
       subject: { type: "Session" },
-      state: { now: { budget: "funded" }, was: { budget: "exhausted" } },
       actor: { accountId: ACCOUNTS.person, kind: "User" },
     });
+
+    // Spent and funded again: the agent last saw "funded", and its Inbox drops what's as it saw it.
+    await report([turn("t2", 1, 100)]);
+    await call(ACCOUNTS.agent, await seal("person"), "POST", "/budget/fund", {
+      amount: 5000,
+    });
+    const said = (await deliveries(ACCOUNTS.agent)).map((d) =>
+      ["state", "now", "budget"].reduce<unknown>(
+        (v, key) => Reflect.get(Object(v), key),
+        d,
+      ),
+    );
+    expect(said).toHaveLength(2);
+    expect(said[0]).toMatch(/^funded@/);
+    expect(said[1]).not.toBe(said[0]);
   });
 
   it("is funded from above it: never by itself or a stranger; by an administrator", async () => {
@@ -604,6 +715,30 @@ describe("budget", () => {
       allotted: 0,
       exhaustedAt: anyNumber,
     });
+  });
+
+  it("hands on at most what's left, all of it, and says how much that is", async () => {
+    await world();
+    await funded(1_000_000);
+    await spendMicros(ACCOUNTS.agent, 100_000);
+    const childId = ACCOUNTS.agent + 102;
+    await child(childId, ACCOUNTS.agent);
+    const give = async (amount: number) =>
+      (
+        await call(
+          ACCOUNTS.agent,
+          await seal("agent"),
+          "PUT",
+          "/budget/children/" + String(childId),
+          { amount },
+        )
+      ).body;
+    expect(await give(1_000_000)).toEqual({ allotted: false, short: 900_000 });
+    expect(await give(900_000)).toMatchObject({
+      allotted: true,
+      state: { budget: 1_000_000, allotted: 900_000, exhaustedAt: anyNumber },
+    });
+    expect(await give(1)).toEqual({ allotted: false, short: 0 });
   });
 
   it("with no budget of its own, hands on from the one it spends from", async () => {

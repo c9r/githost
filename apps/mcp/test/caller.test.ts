@@ -3,7 +3,12 @@
 // re-verified once and never more.
 import { describe, expect, it } from "vitest";
 import { handleMcpRequest } from "../src/service.ts";
-import { fakeWorld, newToken } from "./fakes.ts";
+import {
+  REVOKED_MESSAGE,
+  REVOKED_TOKEN,
+  fakeWorld,
+  newToken,
+} from "./fakes.ts";
 import { at, callTool, ORIGIN, rpc } from "./rpc.ts";
 
 const WWW_AUTHENTICATE =
@@ -56,6 +61,17 @@ describe("the 401 and the metadata", () => {
     expect(w.authCalls()).toHaveLength(1);
   });
 
+  it("tells a revoked agent's token so, as auth does", async () => {
+    const r = await rpc(fakeWorld(), {
+      token: REVOKED_TOKEN,
+      method: "tools/list",
+    });
+    expect([r.status, at(r.body, "error", "message")]).toEqual([
+      401,
+      REVOKED_MESSAGE,
+    ]);
+  });
+
   it("serves the protected resource's metadata at both paths, naming auth's server", async () => {
     const w = fakeWorld();
     for (const path of [
@@ -101,6 +117,20 @@ describe("the seal cache", () => {
     expect(w.anon.keys).toEqual(["verify:anon:203.0.113.7"]);
     expect(w.credentials.keys).toHaveLength(2);
     expect(w.credentials.keys[0]).toMatch(/^cred:seal:/);
+  });
+
+  it("verifies again, and goes on, when the agent's grant changed since its seal was cached", async () => {
+    const w = fakeWorld({ grantMoved: true });
+    const token = w.accounts.agent.token;
+    for (let i = 0; i < 2; i++)
+      expect((await rpc(w, { token, method: "tools/list" })).status).toBe(200);
+    expect(w.authCalls().map((s) => [s.to, s.path])).toEqual([
+      ["auth", "/service/credentials/verify"],
+      ["account", "/rate/charge"],
+      ["auth", "/service/credentials/verify"],
+    ]);
+    // It verified within the minute: its address isn't charged for it again.
+    expect(w.anon.keys).toHaveLength(1);
   });
 
   it("asks auth with S(mcp, verify), the credential in the body and the meter of a tool call", async () => {

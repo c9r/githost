@@ -144,6 +144,23 @@ async function listKept(
   ).json<Repo.Page<Refs.KeptVal>>();
 }
 
+/** `GET /refs/kept/removed`: who removed kept tips before they expired, newest first (writers). */
+async function listKeptRemovals(
+  access: CollabAccess,
+  repoId: number,
+  q: DeletedParams,
+): Promise<Repo.Page<Refs.KeptRemoval>> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/refs/kept/removed" +
+        query({ before: q.before ?? null, limit: q.limit }),
+    )
+  ).json<Repo.Page<Refs.KeptRemoval>>();
+}
+
 /**
  * `GET /refs/kept?deleted=1`: each deleted ref's latest kept tip, newest first, where the ref
  * hasn't been made again: the branches page's "Deleted branches".
@@ -200,6 +217,28 @@ async function deleteRef(
   return (
     await callRepo(access, repoId, "DELETE", "/refs" + query({ ref }))
   ).json<Refs.Deleted>();
+}
+
+/**
+ * `DELETE /refs/kept/:seq?name=`, or `DELETE /refs/kept` for every one: kept tips removed for good, by
+ * an administrator of the repository (403 otherwise); 404 for one that isn't kept, or whose whole
+ * name isn't `name`. Their bytes go when reclaim next rewrites the packs, which is due at once.
+ */
+async function removeKept(
+  access: CollabAccess,
+  repoId: number,
+  which: { readonly seq: number; readonly name: string } | "all",
+): Promise<Refs.KeptRemoved> {
+  return await (
+    await callRepo(
+      access,
+      repoId,
+      "DELETE",
+      which === "all"
+        ? "/refs/kept"
+        : "/refs/kept/" + String(which.seq) + query({ name: which.name }),
+    )
+  ).json<Refs.KeptRemoved>();
 }
 
 /** listKept's page: one ref's (`ref`), below seq `before` (a previous page's `next`), its size. */
@@ -281,9 +320,11 @@ export {
   expireKept,
   listDeleted,
   listKept,
+  listKeptRemovals,
   listRefs as list,
   logAfter,
   logBefore,
   refCounts as counts,
+  removeKept,
   restoreKept,
 };

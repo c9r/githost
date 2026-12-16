@@ -62,51 +62,47 @@ null `last`), never a slow one.
 isn't activity: a repository keeps private files there.
 
 **Who.** Authors are commit authors, never the pusher: on a mirror the pusher is the sync
-identity. An author is `{"login", "name", "email", "kind", "owner"}`. `login` is the account the
+identity. An author is `{"login", "name"}`. `login` is the account the
 email claims: this host's noreply addresses (`<id>+<login>@noreply.<host>`, the commit identity
 `GET /api/me` gives as `git`), or the older `<name>@agents.invalid` and `<login>@githost`, else
-null. `kind` is `"agent"`, `"user"` or `"unknown"`, and `owner` is the user or organization an agent acts for.
-The login is read from the commit's email, which anyone can write into a commit: like GitHub's
+null. The login is read from the commit's email, which anyone can write into a commit: like GitHub's
 author mapping, it is spoofable, for display only, and never used for access (provenance is the
 verified record of who pushed).
 Merge commits are left out of `last` and `authors` (the work is the merged commits'), but are
 activity, with `"merge": true`.
 
-## `GET /api/repos/:repo/projects[?under=<path>][&after=<path>]`
+## `GET /api/repos/:owner/:repo/projects[?under=<path>][&after=<path>]`
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
 most), whatever the repository's size. The projects at and below `under` (all of them without it,
 the root first), in path order, at most 100: `{projects: Project[], next: string | null, truncated,
 pending}`. Pass `next` as `after` for the next page. 404 when `under` names no project.
 
-## `GET /api/repos/:repo/projects?path=<path>`
+## `GET /api/repos/:owner/:repo/projects?path=<path>`
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
 most), whatever the repository's size. One project's page: `path` is its directory
 (`projects/platform`), and `path=` (empty) is the root's, which every repository has. Without
-`path` the route is the list above. 404 when `path` names no project. Its answer is the `ProjectPage` below. The status document comes rendered: `html` is its
-Markdown as a README is rendered (sanitized, relative links resolved at its branch), written at the
-push's pass, so reading it costs nothing more. A renderer fix renders it again at the next read.
+`path` the route is the list above. 404 when `path` names no project. Its answer is the `ProjectPage` below. The status
+document comes as Markdown.
 Every list in it is capped, so its size is bounded whatever the project: sub-projects 100 (`GET
 …/projects?under=` pages the rest), activity 30, notes 20, "For you" 50, decisions and issues by
 their own caps (below).
 
-## `POST /api/repos/:repo/projects`
+## `POST /api/repos/:owner/:repo/projects`
 Writers of the default branch. `{"name": "Web", "parent": "projects"}` makes a project: the folder
 `<parent>/<slug of name>/` with its status file (`STATUS.md`, or the first `status:` name), reading
 `# Web` and "Just started.", in one commit as the caller on the default branch. `parent` is any
 folder from the root (absent: the root). The answer is `201 {path, commit}`, and the project shows
 after the push's pass, a second or two later. 409 when the folder already holds that status file,
-403 without write or where a path grant doesn't reach the file, 422 on a protected default branch,
-or where `status: []` turns status files off. Subrequests: `authorize`, one Repo DO read, one commit.
+403 without write or where a path grant doesn't reach the file, 403 too where that branch takes changes only
+through pull requests, 422 where `status: []` turns status files off. Subrequests: `authorize`, one Repo DO read, one commit.
 
-## The old routes, until v0.9.0
-`GET /api/repos/:repo/record[?project=<path>]` answers the `Record` below (a `ProjectPage` with the
-root's branches), now for every repository; `GET …/projects?path=` and `GET …/branches` replace
-it. `record/board`, `record/schema` and `record/counts` are `…/board`, `…/issues/schema` and
-`…/issues/counts`, and `record/conversation?path=` is `…/conversations/file:<path>`. Each old route
-answers as before, at the same cost, until v0.9.0.
+## `GET /api/repos/:owner/:repo/record[?project=<path>][&brief=true]`
+Readers of the repository. The `Record` below: a `ProjectPage` with the root's branches. `project`
+asks for a project's page instead of the root's, and `brief=true` for the top of it
+([what `brief` keeps](mcp.md#protocol)). 404 when `project` names no project.
 
 ```ts
-type Who = { login: string | null; name: string; email: string; kind: "agent" | "user" | "unknown"; owner: string | null };
+type Who = { login: string | null; name: string };
 type Commit = { sha: string; subject: string; date: string /* ISO 8601, author date */; author: Who; merge?: true };
 type Project = {
   path: string; name: string;                     // "projects/platform", "platform"; the root: "", ""
@@ -129,7 +125,7 @@ type Record = {
   config_error: string | null;
   config_warnings: string[];
   pending: boolean;            // true while a pass is due and hasn't run (everything else is empty), and while a summary from before activity rows had `project` is computed again
-  computed_at: number | null;  // ms
+  computed_at: string | null;  // ISO 8601
   ref: string | null;          // the default branch, "refs/heads/main"
   built_from: string | null;   // the commit the views were computed at
   project: Project | null;     // the page's project: the root's (null when the root holds no status or plan file), or `project`'s
@@ -138,7 +134,6 @@ type Record = {
   projects_truncated: boolean; // detection stopped at 500 projects
   // The page's own documents: the root's, or the project's (its status from its branch when it has one):
   status: { path: string; branch: string; markdown: string | null /* ≤ 64 KiB at the root, 16 KiB in a project; null past 2 MiB for all projects */;
-            html?: string /* markdown, rendered at the push's pass; absent on a summary from before */;
             truncated: boolean; last: Commit | null;
             too_large?: number /* bytes, when the file is over 1 MiB: there, and too large to read (markdown null) */ } | null;
   plan: { path: string; heading: string } | null;            // its plan file and its first heading
@@ -153,7 +148,7 @@ type Record = {
   for_you: { path: string; branch: string; project: string | null; line: number; text: string;
              last: Commit | null }[];   // ≤ 50, the repository's administrators only (others: [])
   decisions: Decisions | null;   // the page's project and below; null where `decisions: []` turns them off (see "Decisions")
-  issues: { for_you: Card[]; for_you_more: boolean } | null;   // open issues assigned to this viewer, the page's project and below; null where `issues: []` turns them off (see the board)
+  issues: { for_you: AssignedIssue[]; for_you_more: boolean } | null;   // open issues assigned to this viewer, the page's project and below; null where `issues: []` turns them off (see the board)
 };
 ```
 

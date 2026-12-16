@@ -854,6 +854,7 @@ function legacyRepo(request: Request): Response {
       openPulls: 0,
       inside: true,
       record: false,
+      issueFiles: false,
       usage: null,
     });
   if (url.pathname === "/refs") {
@@ -902,6 +903,7 @@ function legacyRepo(request: Request): Response {
           branchesTruncated: false,
           projectActivity: [],
           activityMore: false,
+          workers: [],
           decisions: null,
           issues: null,
         });
@@ -1660,6 +1662,7 @@ function notesRepo(request: Request): Response {
       openPulls: 0,
       inside: true,
       record: false,
+      issueFiles: false,
       usage: null,
     });
   if (url.pathname === "/" && request.method === "PATCH") return json(row);
@@ -1708,6 +1711,7 @@ function emptyRepo(request: Request): Response {
       openPulls: 0,
       inside: true,
       record: false,
+      issueFiles: false,
       usage: null,
     });
   if (url.pathname === "/issues" || url.pathname === "/pulls")
@@ -2037,6 +2041,7 @@ const update = (
   chain: by === BUILDER ? [ADA] : [],
   at,
   kept,
+  replaced: kept,
 });
 
 /** How many of atlas's updates came before its newest six: past the ref log page's 50. */
@@ -2256,6 +2261,7 @@ export class RepoDomain {
         inside: true,
         // atlas keeps a record: its issue files join the Issues list.
         record: true,
+        issueFiles: true,
         usage: null,
       });
     // #4's merge box: it conflicts in two of 102 paths kept and counted.
@@ -2454,6 +2460,7 @@ export class RepoDomain {
         projects: [csvProject],
         next: null,
         truncated: false,
+        workers: [],
         pending: false,
       });
     // An issue file filed: its path from its title, under the project's issue folder. Each
@@ -2533,6 +2540,7 @@ export class RepoDomain {
         parent: null,
         children: null,
         movable: writes,
+        held: null,
         schema: null,
         ...extra,
       });
@@ -2732,6 +2740,7 @@ export class RepoDomain {
             ]
           : [],
         activityMore: false,
+        workers: [],
         decisions: null,
         issues: csv
           ? {
@@ -2766,6 +2775,20 @@ export class RepoDomain {
     // changed), a comment's removal and a checklist line promoted, each one commit.
     const written = (path: string) =>
       json({ path, commit: oid(0xe1), number: null }, 201);
+    // "Busy." is a comment that loses every race to the branch, as one can where push hooks judge it.
+    if (
+      request.method === "POST" &&
+      url.pathname === "/record/comments" &&
+      (await request.clone().text()).includes('"Busy."')
+    )
+      return json(
+        {
+          type: "conflict",
+          message:
+            "other pushes to main kept landing first, so nothing was committed; try again",
+        },
+        409,
+      );
     if (request.method === "POST" && url.pathname === "/record/comments")
       return written("issues/csv/quoting/2.md");
     // A commit of edits (CommitsClient.commitFiles): refused (409) unless each base is the card's blob.
@@ -2796,6 +2819,8 @@ export class RepoDomain {
             201,
           );
     }
+    if (request.method === "PATCH" && url.pathname === "/record/cards")
+      return written("issues/csv/quoting/escapes.md");
     if (request.method === "POST" && url.pathname === "/record/promote")
       return written("issues/csv/escapes.md");
     if (
@@ -3691,6 +3716,19 @@ export class RepoDomain {
         );
       return json({ ref: b.ref ?? kept.ref, oid: kept.old });
     }
+    // One removed for good, by its seq and whole name, as repo checks both.
+    const removed = /^\/refs\/kept\/(\d+)$/.exec(url.pathname);
+    if (request.method === "DELETE" && removed !== null) {
+      const name = url.searchParams.get("name");
+      return atlasLog().some(
+        (u) =>
+          u.kept &&
+          u.seq === Number(removed[1]) &&
+          name?.endsWith(`-${removed[1]}`) === true,
+      )
+        ? json({ removed: 1 }, 202)
+        : json({ type: "not-found", message: "not kept" }, 404);
+    }
     // Its kept tips (refs-client listKept, listDeleted): ada deleted old-idea two days ago, and
     // its tip is kept; with `ref`, that ref's kept tips. Newest first, one page.
     if (request.method === "GET" && url.pathname === "/refs/kept") {
@@ -3787,6 +3825,9 @@ const atlasRelease02 = {
 
 /** An agent of the acceptance org (directory id, past AGENT_IDS): acceptance/scout. */
 const SCOUT = 2 ** 40 + 2;
+/** Made by scout: lookout acts with its role on atlas, and courier is shut out of it. */
+const LOOKOUT = 2 ** 40 + 14;
+const COURIER = 2 ** 40 + 15;
 
 /** A Tenant's answers by its object's name: t1, the acceptance org; t101, ada's home. */
 const TENANTS: Record<
@@ -4016,13 +4057,23 @@ const TENANTS: Record<
                 // A stand-in's cap, to show the line: an owner with no role here (hopper).
                 limitedBy: { accountId: 103, role: null },
               },
+              {
+                accountId: LOOKOUT,
+                role: "write",
+                sources: [{ kind: "maker", maker: SCOUT, role: "write" }],
+                refs: null,
+                paths: null,
+              },
             ]
               .map((p) => ({ limitedBy: null, ...p }))
               .filter(
                 (p) =>
                   url.searchParams.get("affiliation") !== "direct" ||
-                  p.sources.some((x) => x.kind === "direct"),
+                  p.sources.some(
+                    (x) => x.kind === "direct" || x.kind === "maker",
+                  ),
               ),
+            shutOut: [{ accountId: COURIER, maker: SCOUT }],
             next: null,
             trimmed: false,
           });
@@ -4035,11 +4086,16 @@ const TENANTS: Record<
         next: null,
       });
     // A repository admin's direct grants and invitations; nothing is kept.
-    if (
-      (method === "PUT" || method === "DELETE") &&
-      /^\/reach\/access\/7\/\d+$/.test(url.pathname)
-    )
-      return new Response(null, { status: 204 });
+    if (/^\/reach\/access\/7\/\d+$/.test(url.pathname)) {
+      if (method === "DELETE") return new Response(null, { status: 204 });
+      // A PUT answers the grant as it now stands, with the limits it didn't name as they were.
+      if (method === "PUT")
+        return json({
+          refs: null,
+          paths: null,
+          ...(typeof body === "object" ? body : {}),
+        });
+    }
     if (method === "POST" && url.pathname === "/reach/invitations")
       return json({
         inviteId: 20,

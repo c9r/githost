@@ -5,11 +5,14 @@
 //   requests don't drain it, so agents behind one NAT or CI box still verify), then verified at auth's
 //   `POST /service/credentials/verify` with S(mcp, verify), and its seal cached until 10 s before
 //   its exp (lib's claims-cache), keyed by the credential's sha256;
+// - a cached seal auth's charge answers 401 `grant-stale` (its agent's grant changed since) is
+//   forgotten and the credential verified, before the call is made;
 // - on a Domain's 401 `grant-stale`, the cached seal is forgotten and the credential re-verified,
 //   once (reverify), and never more in a request.
 // The cache holds identity only. A revoked credential still works until its seal goes, within the
 // seal's 60 s, as system-design.md accepts.
 import type { Verified } from "@githost/auth/credential";
+import { endedAgentMessage } from "@githost/auth/credential";
 import { verifyCredential } from "@githost/auth/service-client";
 import {
   createCache,
@@ -55,7 +58,8 @@ interface CallerRequest {
   readonly now: number;
 }
 
-const REFUSED: CallerOutcome = { kind: "refused" };
+const BAD_CREDENTIALS = "bad credentials";
+const REFUSED: CallerOutcome = { kind: "refused", message: BAD_CREDENTIALS };
 
 /** `seal`'s principal, opened at mcp (its aud names mcp); undefined when it doesn't open as one. */
 async function principalOf(
@@ -113,7 +117,11 @@ async function verify(
     );
   } catch (error) {
     const status = statusOf(error);
-    if (status === 401) return REFUSED;
+    if (status === 401)
+      return {
+        kind: "refused",
+        message: endedAgentMessage(error) ?? BAD_CREDENTIALS,
+      };
     if (status === 429) return { kind: "limited", retryAfter: ANON_PERIOD_S };
     throw error;
   }
@@ -164,6 +172,12 @@ async function charge(
   );
 }
 
+/** A 401 that says the seal's grant version is older than the agent's grant, not that the credential is bad. */
+const isGrantStale = (error: unknown): boolean =>
+  error instanceof HttpError &&
+  error.status === 401 &&
+  error.type === "grant-stale";
+
 /**
  * Who presents `credential`: from the seal cache, charged to the credential's bucket; or, charged
  * to the address first, from auth. Each await is a limiter, auth or crypto: none touches state but
@@ -190,6 +204,10 @@ async function authenticate(
       } catch (error) {
         if (statusOf(error) !== 401) throw error;
         await forget(sealCache, credential);
+        // Its agent's grant changed since it was sealed, and the credential may well stand: auth
+        // says, with a fresh seal. It verified within the minute, so no charge to the address.
+        if (isGrantStale(error))
+          return await verify(env, credential, sealKey, req);
         return REFUSED;
       }
       if (rate !== null && rate.refused !== null)

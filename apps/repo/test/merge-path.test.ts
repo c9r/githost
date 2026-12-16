@@ -323,6 +323,7 @@ describe("MergePath", () => {
                 content: false,
                 partial: false,
                 catches: false,
+                from: null,
               },
             ],
             builtins: { "keep-comments": null },
@@ -885,6 +886,29 @@ describe("MergePath", () => {
     expect(out.settles).toEqual([0]);
   });
 
+  it("a pull given another base during the engine's merge is a 409, and neither branch moves", async () => {
+    const out = await withCollab(async (base) => {
+      let w: World | undefined;
+      w = world(base, () => {
+        // dev is at main's tip, so only the pull's base tells them apart.
+        w?.access.context.sql.exec(
+          "INSERT INTO refs (name, oid) VALUES ('refs/heads/dev', ?)",
+          A,
+        );
+        w?.access.context.sql.exec("UPDATE pulls SET base_ref = 'dev'");
+        return merged();
+      });
+      const n = openPull(w.access);
+      const r = await MergePath.merge(w.access, asOwner, n, {
+        method: "merge",
+      });
+      return { r, tip: tipOf(w.access), garbage: garbage(w.access) };
+    });
+    expect(out.r).toMatchObject({ ok: false, status: 409 });
+    expect(out.tip).toBe(A);
+    expect(out.garbage).toEqual(["base changed"]);
+  });
+
   it("keeps the first MAX_CONFLICT_PATHS conflicting paths of a check, and counts them all", async () => {
     const many = Array.from(
       { length: MAX_CONFLICT_PATHS + 50 },
@@ -1051,6 +1075,7 @@ describe("MergePath", () => {
         refs: [],
         paths: [{ accountId: OTHER, login: "helper", patterns: ["docs/"] }],
         hooks: false,
+        countsAs: null,
         grantVersion: null,
         grant: null,
         teams: [],
@@ -1191,6 +1216,7 @@ describe("MergePath", () => {
                   refs: [],
                   paths: [],
                   hooks: false,
+                  countsAs: null,
                   grantVersion: home,
                   grant: null,
                   teams: [],

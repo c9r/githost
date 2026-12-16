@@ -286,11 +286,20 @@ function modelOf(v: unknown): Session.ModelTokens | string {
   const output = count(v, "output_tokens");
   const cacheCreation = count(v, "cache_creation_input_tokens");
   const cacheRead = count(v, "cache_read_input_tokens");
+  const cacheCreation1h = count(v, "ephemeral_1h_input_tokens");
   if (typeof input === "string") return input;
   if (typeof output === "string") return output;
   if (typeof cacheCreation === "string") return cacheCreation;
   if (typeof cacheRead === "string") return cacheRead;
-  return { model, requests, input, output, cacheCreation, cacheRead };
+  if (typeof cacheCreation1h === "string") return cacheCreation1h;
+  return {
+    model,
+    input,
+    output,
+    cacheCreation,
+    cacheRead,
+    cacheCreation1h,
+  };
 }
 
 /** One turn of a report, checked as the gateway checked it. */
@@ -389,7 +398,7 @@ const reportUsage: Tool = {
       ? toolResult(
           false,
           data,
-          "Your budget is spent, so you're stopped at your next step. Your supervisor has been told. When it funds you, you go on from here, with your memory.",
+          "Your budget is used up, so githost's plugin sends nothing more to the model. Your supervisor has been told. When it funds you, you go on from here, with your memory.",
         )
       : toolResult(false, data);
   },

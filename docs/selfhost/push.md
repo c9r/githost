@@ -6,6 +6,9 @@ order: 8
 
 # Push notifications
 
+> [Installing your own githost isn't ready yet](index.md). The parts about `pnpm selfhost` describe the command before
+> it was rebuilt, so don't rely on them.
+
 githost sends people's notifications to their phones and browsers with Web Push. It needs one key
 pair per instance, its **VAPID key**, which identifies the instance to the browser vendors' push
 services. Without one, push is off: Settings › Notifications says so, and nothing is sent.
@@ -33,7 +36,7 @@ own origin).
 **Don't change the key** unless its private half leaked (`pnpm selfhost --rotate VAPID_KEYS`). Every device subscribed with the old public key stops receiving pushes
 and has to subscribe again from Settings › Notifications.
 
-`pnpm acceptance:serve` makes a key in its state directory on first start, or takes
+`pnpm serve:system` makes a key in its state directory on first start, or takes
 `GITHOST_VAPID_KEYS`.
 
 ## What leaves the instance

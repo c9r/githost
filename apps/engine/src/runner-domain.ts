@@ -5,10 +5,11 @@
 // dispatches.
 //
 // The runner's door takes RUNNER_SECRET as `x-githost-secret` on /dispatch and /cancel (agreed with
-// plat-md): the same secret its Container's environment holds. Its calls out go to RUNNER_GATEWAY's
-// /api/runner/ci/… on the internet, each under the dispatch's own token (repo's dispatch claims), so
-// this Worker binds nothing of the platform's and proxies none of it. Where no Container runs (local
-// development, tests), the native runner at RUNNER_URL stands in, as ENGINE_URL's engine does.
+// plat-md); a Container's is derived from it for its dispatch alone (runner-start.ts). The runner's
+// calls to githost go through RunnerEgress (runner-egress.ts) to RUNNER_GATEWAY's public origin, each
+// under the dispatch's own token (repo's dispatch claims), so this Worker binds nothing of the
+// platform's. Its jobs have the internet. Where no Container runs (local development, tests), the
+// native runner at RUNNER_URL stands in, as ENGINE_URL's engine does.
 //
 // Answers, as repo's runner port reads them (apps/repo/src/repo/ports.ts runnerPort): 202 when the
 // runner took the dispatch, 409 for one this object handed over already; a refusal the runner means
@@ -26,17 +27,16 @@ import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import type { EngineEnv } from "./cloudflare.ts";
 import {
   readyOrRefused,
+  resumeContainer,
   StartOnce,
   type StartPlan,
 } from "./container-start.ts";
 import { HEALTH_WAITS_MS } from "./routes.ts";
+import { RUNNER_EGRESS_HOST } from "./runner-egress.ts";
+import { RUNNER_IDLE_MS, runnerSecret, runnerStart } from "./runner-start.ts";
 
 /** Where the runner listens inside its Container (crates/runner's Dockerfile: --listen 0.0.0.0:8080). */
 const PORT = 8080;
-/** 1 vCPU, 6 GiB, 12 GB disk: a workspace, a toolchain cache, and the job's own processes (main's). */
-const INSTANCE = "standard-2";
-/** A runner with nothing to do sleeps after this (main's RUNNER_IDLE_MS default, at least 10 s). */
-const IDLE_MS = 5 * 60_000;
 /**
  * How long a call to the runner may take: it answers a dispatch at once (registers the run, works
  * after). One that accepts and never answers would hold this object's call; past it, repo tries the
@@ -53,11 +53,27 @@ const HANDED = "handed";
 /** repo's seal on a dispatch or a cancel (routes.ts RUNNER_ROUTES). */
 const DISPATCH = { iss: ["repo"], purpose: "runner.dispatch" } as const;
 
+const isFetcher = (v: unknown): v is Fetcher =>
+  (typeof v === "object" || typeof v === "function") &&
+  v !== null &&
+  typeof Reflect.get(v, "fetch") === "function";
+
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
 export class RunnerDomain extends DurableObject<EngineEnv> {
   private readonly starts = new StartOnce();
+
+  constructor(ctx: RunnerDomain["ctx"], env: EngineEnv) {
+    super(ctx, env);
+    // Its image isn't compared: a dispatch ends on the runner it started on.
+    void ctx.blockConcurrencyWhile(async () => {
+      await resumeContainer(ctx.container, RUNNER_IDLE_MS);
+    });
+  }
+
+  /** The runner made a call, so it's working: this request is what keeps its Container (RUNNER_IDLE_MS). */
+  heard(): void {}
 
   override async fetch(req: Request): Promise<Response> {
     try {
@@ -152,17 +168,20 @@ export class RunnerDomain extends DurableObject<EngineEnv> {
         status: 503,
         message: "No runner is configured (RUNNER_SECRET)",
       });
+    const c = this.ctx.container;
     const init = {
       method: "POST",
       headers: {
-        "x-githost-secret": this.env.RUNNER_SECRET,
+        "x-githost-secret":
+          c === undefined
+            ? this.env.RUNNER_SECRET
+            : await runnerSecret(this.env.RUNNER_SECRET, this.dispatchId()),
         "x-githost-dispatch": this.dispatchId(),
         "content-type": "application/json",
       },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(SEND_MS),
     };
-    const c = this.ctx.container;
     try {
       if (c !== undefined) {
         await readyOrRefused(this.starts, c, this.plan(c));
@@ -184,24 +203,34 @@ export class RunnerDomain extends DurableObject<EngineEnv> {
     }
   }
 
-  /** How this dispatch's runner starts: its calls out go to the internet, to RUNNER_GATEWAY. */
+  /** How this dispatch's runner starts: on the internet, its calls to githost through RunnerEgress. */
   private plan(c: Container): StartPlan<Fetcher> {
     return {
       name: "RunnerDomain",
-      out: "internet",
-      options: () => {
-        const image = c.images.runner;
-        return Promise.resolve({
-          ...(image !== undefined ? { image } : {}),
-          instance: INSTANCE,
-          enableInternet: true,
-          env: {
-            GITHOST_RUNNER_SECRET: this.env.RUNNER_SECRET,
-            GITHOST_GATEWAY: this.env.RUNNER_GATEWAY,
-          },
-        });
+      out: {
+        host: RUNNER_EGRESS_HOST,
+        // What its image calls githost by: RunnerEgress, with this dispatch in its props.
+        egress: () => {
+          const egress: unknown = Reflect.get(this.ctx.exports, "RunnerEgress");
+          const dispatch = this.ctx.id.name;
+          const fetcher: unknown =
+            typeof egress === "function"
+              ? Reflect.apply(egress, undefined, [{ props: { dispatch } }])
+              : egress;
+          if (!isFetcher(fetcher))
+            throw new Error("RunnerDomain: no RunnerEgress in ctx.exports");
+          return fetcher;
+        },
       },
-      idleMs: IDLE_MS,
+      internet: true,
+      options: () =>
+        runnerStart({
+          image: c.images.runner,
+          secret: this.env.RUNNER_SECRET,
+          dispatch: this.dispatchId(),
+          gateway: this.env.RUNNER_GATEWAY,
+        }),
+      idleMs: RUNNER_IDLE_MS,
       healthy: async () =>
         (await c.getTcpPort(PORT).fetch("http://runner/health")).ok,
       waitsMs: HEALTH_WAITS_MS,

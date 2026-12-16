@@ -50,21 +50,24 @@ export const MAX_UPLOAD_REQUEST = 16 * 1024 * 1024;
 const GIT_PATH =
   /^\/([^/]+?)\/([^/]+?)(?:\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/;
 
-/** What auth's verify answered for a credential: a seal, or a refusal (bad credential or rate). */
+/** What auth's verify answered for a credential: a seal, or a refusal (bad credential, its agent ended, or rate). */
 export type Verified =
   | { readonly seal: string; readonly exp: number }
   | { readonly refused: "credential" }
+  | { readonly refused: "ended"; readonly message: string }
   | { readonly refused: "rate"; readonly retryAfter: number };
 
 /**
  * What charging a request served on a cached seal answered (auth's POST /service/rate/charge):
- * charged, refused by the account's limits (with how long to wait), or the credential no longer
- * stands (revoked, expired, its account ended).
+ * charged, refused by the account's limits (with how long to wait), the credential no longer
+ * stands (revoked, expired, its account ended), or only the seal is old: its agent's grant changed
+ * since, and the credential may well stand.
  */
 export type Charged =
   | { readonly charged: true }
   | { readonly refused: "rate"; readonly retryAfter: number }
-  | { readonly refused: "credential" };
+  | { readonly refused: "credential" }
+  | { readonly refused: "grant-stale" };
 
 /** Everything git calls, given. */
 export interface GitDeps {
@@ -114,8 +117,9 @@ type Caller =
 
 const NO_CACHE = { "cache-control": "no-cache" } as const;
 
-export function challenge(): Response {
-  return new Response("authentication required\n", {
+/** git's 401; on a credential's refusal, git prints the body. */
+export function challenge(message = "authentication required"): Response {
+  return new Response(`${message}\n`, {
     status: 401,
     headers: { "www-authenticate": 'Basic realm="githost", charset="UTF-8"' },
   });
@@ -439,6 +443,7 @@ export async function serveGit(
     renderReceive(answer.rest, {
       max: push.max,
       quiet: push.quiet,
+      shallow: push.shallow,
       site:
         new URL(req.url).origin +
         "/" +
@@ -517,17 +522,20 @@ async function identify(
     if ("charged" in charged)
       return { kind: "credential", credential, seal: cached };
     if (charged.refused === "rate") return tooMany(charged.retryAfter);
-    // The credential no longer stands: its seal goes, and it's refused as a wrong one is.
     await deps.dropSeal(credential);
-    return challenge();
-  }
-  if (!(await deps.admitVerify(ip))) return tooMany(ANON_PERIOD_S);
+    // The credential no longer stands: it's refused as a wrong one is. A challenge has git forget
+    // the password it holds, so one that may still stand never gets it: an agent whose grant changed
+    // since its seal was cached goes on with a fresh seal, if auth gives one. It verified within the
+    // minute, so its address isn't charged again.
+    if (charged.refused === "credential") return challenge();
+  } else if (!(await deps.admitVerify(ip))) return tooMany(ANON_PERIOD_S);
   const v = await deps.verify(credential, rid);
   if ("seal" in v) {
     await deps.cacheSeal(credential, v.seal, v.exp);
     return { kind: "credential", credential, seal: v.seal };
   }
-  return v.refused === "rate" ? tooMany(v.retryAfter) : challenge();
+  if (v.refused === "rate") return tooMany(v.retryAfter);
+  return v.refused === "ended" ? challenge(v.message) : challenge();
 }
 
 function tooMany(

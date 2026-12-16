@@ -17,8 +17,12 @@
  * is being dragged; a refused drop swaps it at once, so the card visibly goes back, and its reason
  * shows above the board.
  *
+ * Rank is one order across the columns (lib/board-order.ts), so where a card is dropped matters.
+ * Over or between cards, it goes there. On a column but at no place in it (its head, the room below
+ * its cards), or beside by ← and →, it keeps its rank: the slot shows where that puts it.
+ *
  * Markup it reads: `[data-board]` (with `data-action`) holds `[data-lane]`s, which hold lists
- * `[data-column]`, which hold items `[data-path][data-movable]` with `data-title`, each with a link.
+ * `[data-column]`, which hold items `[data-path][data-movable]` with `data-title` and `data-rank`, each with a link.
  * A `[data-board-flash]` above the board holds the page's outcome.
  */
 ---
@@ -67,6 +71,8 @@
     dx: number;
     dy: number;
     keyboard: boolean;
+    /** In another column at no place of its own: it keeps its rank. */
+    keep: boolean;
   };
   let drag: Drag | null = null;
   let pending = 0;
@@ -78,7 +84,7 @@
   function lift(item: HTMLElement, keyboard: boolean, x = 0, y = 0) {
     const list = item.parentElement as HTMLElement;
     const r = item.getBoundingClientRect();
-    drag = { item, from: { list, next: item.nextElementSibling }, lane: laneOf(item), ghost: null, dx: x - r.left, dy: y - r.top, keyboard };
+    drag = { item, from: { list, next: item.nextElementSibling }, lane: laneOf(item), ghost: null, dx: x - r.left, dy: y - r.top, keyboard, keep: false };
     item.classList.add("is-lifted");
     document.documentElement.classList.add("board-dragging");
     if (!keyboard) {
@@ -157,7 +163,7 @@
 
   function drop() {
     if (drag === null) return;
-    const { item, from, keyboard } = drag;
+    const { item, from, keyboard, keep } = drag;
     const list = item.parentElement as HTMLElement;
     const prev = prevItem(item);
     const same = list === from.list && item.nextElementSibling === from.next;
@@ -170,13 +176,24 @@
     }
     const after = prev?.dataset.path ?? "";
     const into = list.dataset.column ?? "";
-    say(`“${item.dataset.title}” moved to ${where(item)}${prev !== null ? `, after “${prev.dataset.title}”` : ", at the top"}. Saving…`);
-    commit(board, item, into, after, keyboard);
+    say(`“${item.dataset.title}” moved to ${where(item)}${keep ? ", keeping its place in the board's order" : prev !== null ? `, after “${prev.dataset.title}”` : ", at the top"}. Saving…`);
+    commit(board, item, { into, after, drop: "1", ...(keep ? { keep: "1" } : {}) }, keyboard);
   }
 
   // ---- Where a lifted card goes.
 
-  /** Put the card where the pointer is: the list under it (in its own lane), before the first card whose middle is below. */
+  /** The card a kept rank puts this one before in `list`: by rank, then path, those without one last. */
+  function byRank(item: HTMLElement, list: Element): Element | null {
+    const rank = (e: HTMLElement) => (e.dataset.rank === undefined || e.dataset.rank === "" ? Infinity : Number(e.dataset.rank));
+    const mine = rank(item);
+    if (mine === Infinity) return null;
+    return items(list).find((i) => i !== item && (rank(i) > mine || (rank(i) === mine && (i.dataset.path ?? "") > (item.dataset.path ?? "")))) ?? null;
+  }
+
+  /**
+   * Put the card where the pointer is: in the list under it (in its own lane), before the first card
+   * whose middle is below. Over another column but none of its cards, where its own rank puts it.
+   */
   function moveTo(x: number, y: number) {
     if (drag === null) return;
     const hit = document.elementFromPoint(x, y);
@@ -188,8 +205,14 @@
     unfold(list);
     document.querySelectorAll(".is-over").forEach((e) => e !== col && e.classList.remove("is-over"));
     col?.classList.add("is-over");
+    // Over its own slot: it's where it's going.
+    if (drag.item.contains(hit)) return;
     const others = items(list).filter((i) => i !== drag!.item);
-    const before = others.find((i) => {
+    const all = items(list);
+    const top = all[0]?.getBoundingClientRect().top ?? Infinity;
+    const end = all.at(-1)?.getBoundingClientRect().bottom ?? -Infinity;
+    drag.keep = list !== drag.from.list && (others.length === 0 || y < top || y > end);
+    const before = drag.keep ? byRank(drag.item, list) : others.find((i) => {
       const r = i.getBoundingClientRect();
       return y < r.top + r.height / 2;
     }) ?? null;
@@ -207,6 +230,7 @@
     const at = lists.indexOf(list);
     const here = items(list);
     const i = here.indexOf(item);
+    if (key === "ArrowUp" || key === "ArrowDown") drag.keep = false;
     if (key === "ArrowUp") {
       if (i > 0) list.insertBefore(item, here[i - 1]!);
       else if (at > 0) lists[at - 1]!.insertBefore(item, tail(lists[at - 1]!));
@@ -219,8 +243,9 @@
       const to = lists[at + (key === "ArrowLeft" ? -1 : 1)];
       if (to === undefined) return say(key === "ArrowLeft" ? "This is the first column." : "This is the last column.");
       unfold(to);
-      const there = items(to);
-      to.insertBefore(item, there[Math.min(i, there.length)] ?? tail(to));
+      drag.keep = to !== drag.from.list;
+      const home = drag.from.next !== null && drag.from.next.parentElement === to ? drag.from.next : null;
+      to.insertBefore(item, (drag.keep ? byRank(item, to) : home) ?? tail(to));
     }
     refocus(item);
     item.scrollIntoView({ block: "nearest", inline: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
@@ -370,7 +395,7 @@
 
   // ---- Saving: one drop at a time, each with the page's latest carry.
 
-  function commit(board: HTMLElement, item: HTMLElement, into: string, after: string, keyboard: boolean) {
+  function commit(board: HTMLElement, item: HTMLElement, fields: Record<string, string>, keyboard: boolean) {
     item.classList.add("saving");
     const note = item.querySelector<HTMLElement>(".board-saving");
     if (note !== null) note.hidden = false;
@@ -382,14 +407,14 @@
         const action = document.querySelector<HTMLElement>("[data-board]")?.dataset.action ?? board.dataset.action ?? location.href;
         const res = await fetch(action, {
           method: "POST",
-          body: new URLSearchParams({ path, into, after, drop: "1" }),
+          body: new URLSearchParams({ ...fields, path }),
           credentials: "same-origin",
         });
         doc = new DOMParser().parseFromString(await res.text(), "text/html");
         // The page's address keeps the carry of recent moves, not the outcome: a reload shows no old flash.
         if (res.ok) {
           const u = new URL(res.url);
-          for (const k of ["moved", "said", "now"]) u.searchParams.delete(k);
+          for (const k of ["moved", "said", "now", "first", "uc", "ur"]) u.searchParams.delete(k);
           history.replaceState(history.state, "", u);
         }
       } catch {
@@ -397,6 +422,7 @@
       }
       pending--;
       const refused = doc?.querySelector("[data-board-flash] [data-kind]") ?? null;
+      const first = doc?.querySelector(".board-first-t")?.textContent?.trim(); // before the swap takes it
       if (doc === null || doc.querySelector("[data-board]") === null) {
         item.classList.remove("saving");
         if (note !== null) note.hidden = true;
@@ -416,10 +442,22 @@
       if (refused === null) {
         item.classList.remove("saving");
         if (note !== null) note.hidden = true;
-        say(`Saved “${item.dataset.title}” as a commit by you.`);
+        say(`Saved “${item.dataset.title}” as a commit by you.${first !== undefined ? ` ${first}. Undo is on the card.` : ""}`);
       }
     });
   }
+
+  // Undo on a card just put first: posted as a drop is, so the page stays where it was scrolled.
+  document.addEventListener("submit", (e) => {
+    const form = e.target instanceof HTMLFormElement && e.target.matches("[data-undo]") ? e.target : null;
+    const item = form?.closest<HTMLElement>(ITEM) ?? null;
+    const board = item !== null ? boardOf(item) : null;
+    if (form === null || item === null || board === null) return;
+    e.preventDefault();
+    const fields = Object.fromEntries([...new FormData(form)].map(([k, v]) => [k, String(v)]));
+    form.hidden = true;
+    commit(board, item, fields, true);
+  });
 
   /** The board, and the outcome above it, as the answer drew them; focus back on a card the keyboard moved. */
   function swap(doc: Document, focus: string | null) {

@@ -1,5 +1,6 @@
 // The engine Worker (config/workers.ts; program design/repo-packs.md): EngineDomain, which fronts
-// each repository's Container; RunnerDomain, each CI dispatch's runner Container; EngineEgress, the Container's only way out; and the default entry,
+// each repository's Container; RunnerDomain, each CI dispatch's runner Container; EngineEgress and
+// RunnerEgress, those Containers' only ways out; and the default entry,
 // EngineService, which repo calls for streams and storage. It binds nothing in the platform.
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { importIssuerKeys } from "@githost/lib/claims";
@@ -14,6 +15,7 @@ import {
   logPartsRoute,
   logRangeRoute,
 } from "./logs.ts";
+import { runnerEgress } from "./runner-egress.ts";
 import { logPutRoute, packsRoute, putRoute } from "./service.ts";
 
 export { EngineDomain } from "./engine-domain.ts";
@@ -38,6 +40,28 @@ export class EngineEgress extends WorkerEntrypoint<EngineEnv, EgressProps> {
           this.env.EngineDomain.getByName(repo).uploadEnded(uploadId),
       },
       now: Date.now(),
+    });
+  }
+}
+
+/** What RunnerDomain gives each Container start: the dispatch it serves. */
+interface RunnerEgressProps {
+  readonly dispatch?: string | undefined;
+}
+
+/** A runner Container's egress (runner-egress.ts): per request, one call to the public origin, and one to say it was accepted. */
+export class RunnerEgress extends WorkerEntrypoint<
+  EngineEnv,
+  RunnerEgressProps
+> {
+  override fetch(req: Request): Promise<Response> {
+    return runnerEgress(req, {
+      dispatch: this.ctx.props.dispatch,
+      gateway: this.env.RUNNER_GATEWAY,
+      heard: async (dispatch) => {
+        await this.env.RunnerDomain.getByName(dispatch).heard();
+      },
+      send: (r) => fetch(r),
     });
   }
 }

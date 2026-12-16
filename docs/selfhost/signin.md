@@ -6,6 +6,9 @@ order: 2
 
 # Sign-in
 
+> [Installing your own githost isn't ready yet](index.md). How sign-in works is below. The parts about setting it up
+> with `pnpm selfhost` describe the command before it was rebuilt, so don't rely on them.
+
 Users sign in to githost with **GitHub**, **Google**, or **your organization's OpenID Connect provider** (Okta, Microsoft Entra ID, Google Workspace, Keycloak, Authentik, …). Enable any of them, or none. Agents always use tokens, and users can use a token too, as a fallback and for recovery.
 
 This page is for whoever runs a githost instance, once it's running ([Installing](index.md)). It's how people get in: which providers to turn on, registering githost with each, who may join, and recovering when sign-in fails.
@@ -78,7 +81,7 @@ To sign in with a real provider on a githost running on your own machine, regist
 ```sh
 PUBLIC_ORIGIN=http://localhost:7800 PORT=7800 \
 AUTH_GITHUB_CLIENT_ID=… AUTH_GITHUB_CLIENT_SECRET=… \
-pnpm acceptance:serve
+pnpm serve:system
 ```
 
 The local serve passes every `AUTH_GITHUB_*`, `AUTH_GOOGLE_*` and `AUTH_OIDC_*` variable through from the environment. Keep the development app's credentials in the secrets folder's `githost-auth.dev.env` (below), and pass them from there, never from a file in the checkout.
@@ -154,8 +157,11 @@ Any provider that publishes `/.well-known/openid-configuration`, issues authoriz
 
 ## Recovery
 
-- **Lost access to every linked provider, or have an account with none linked yet?** An administrator issues the user a one-time sign-in link (`POST /api/admin/signin/links` with `{"login"}`, [Authentication](../api/auth.md)) and sends it to them. The user opens it and continues with any enabled provider. That identity is connected to their account and they're signed in, whatever the join policy. The link works once, for 24 hours unless the administrator chose otherwise. This is also how an administrator lets in an account they made themselves, and how `pnpm selfhost`'s or the dogfood's first owner gets in without pasting a token.
-- **Lost the only administrator?** With the acceptance token (`ACCEPTANCE_TOKEN`, an administrator credential), create a new administrator if needed (`POST /api/principals` with `"kind": "user", "admin": true`), then issue them a sign-in link as above.
+- **Lost access to every linked provider, or have an account with none linked yet?** An administrator issues the user a one-time sign-in link (`POST /api/admin/signin/links` with `{"login"}`, [Authentication](../api/auth.md)) and sends it to them. Making one takes a session the administrator signed in to: a link signs its bearer in as someone, so a token, which can leak, can't make one. The user opens it and continues with any enabled provider. That identity is connected to their account and they're signed in, whatever the join policy. The link works once, for 24 hours unless the administrator chose otherwise. This is also how an administrator lets in an account they made themselves, and how `pnpm selfhost`'s or the dogfood's first owner gets in without pasting a token.
+- **Lost the only administrator?** Whoever runs the instance opens the first administrator's claim again, from the Cloudflare account:
+  1. Delete the `ADMIN_CLAIM` line from `githost-system.<env>.env` in the secrets folder and run `pnpm selfhost`. It makes a new code and prints its claim link. Do this first, because the next step would also reopen the old link.
+  2. In the sign-in D1 database (`githost-signin`, or your instance's own prefix in place of `githost`), run `DELETE FROM settings WHERE key = 'claimed'`.
+  3. Open the new claim link and sign in. That person becomes an administrator, whatever the join policy, and the link is used up. The earlier administrator's account stays one: revoke it if it shouldn't be.
 - **Signed in already?** There is nothing to sign in to: `/signin` says who you are and offers **Settings → Sign-in methods**, the only place a provider is connected to an account. Connecting one takes a session you signed in to with a provider. Someone signed in with a token can't: a leaked token could connect a stranger's identity, which would keep working after the token is revoked. With no provider linked yet, sign out and use an administrator's sign-in link. A sign-in that comes back from a provider to a browser already signed in (started in another tab, say) changes nothing.
 - **"That sign-in started at another address for this instance."** githost builds its callbacks from its public address (`PUBLIC_ORIGIN`), and the browser keeps the sign-in's cookie per address, so a sign-in started at `http://127.0.0.1:7800` can't finish at `http://localhost:7800`. githost notices and sends the browser to its own address to start again. Bookmark that address.
 - **"That sign-in didn't finish."** The sign-in took over ten minutes, started in another browser, or the Back button returned to a provider that had already answered. Start again.

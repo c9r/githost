@@ -2,19 +2,23 @@
 // the transaction that records the event, and `ci/dispatch` hands what's due to the engine's Runner,
 // at most DISPATCH_BATCH a step. Each is admitted at the payer's Tenant first, so a payer over its CI
 // minutes is refused before a runner starts. A dispatch no runner takes is tried again with backoff,
-// and fails at DISPATCH_HORIZON_MS. The runner reads the workflow files at the commit and decides
-// which run: Repo never reads trees here.
+// and fails at DISPATCH_HORIZON_MS. The engine reads the workflow files at the commit: when none of
+// them starts on the event, the dispatch ends with no runner started. Otherwise the runner decides
+// which run, since it can tell more (changed paths, a file that's wrong).
 import { capPerms } from "@githost/lib/claims";
 import * as Queue from "@githost/lib/queue";
 import { HttpError } from "@githost/lib/http-error";
 import * as QueueSql from "@githost/lib/queue-sql";
+import { isEnded } from "../refs/refs.ts";
 import { codeGrant } from "../code/code-ops.ts";
 import * as DecisionsOps from "../decisions/decisions-ops.ts";
+import type * as Decisions from "../decisions/decisions.ts";
 import type * as Events from "../events/events.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as Pulls from "../pulls/pulls.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
+import type * as Refs from "../refs/refs.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
 import type * as Dispatch from "./ci-dispatch.ts";
@@ -26,9 +30,15 @@ import * as CiPlaceholderSql from "./ci-placeholder-sql.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
 import * as CiSql from "./ci-sql.ts";
 import * as CiTriggers from "./ci-triggers.ts";
+import * as WatchesOnceArm from "../watches/watches-once-arm.ts";
 
-/** Dispatches sent per step: each is a Tenant admission and a Runner call (2), with one logins read. */
-const DISPATCH_BATCH = 4;
+/**
+ * Dispatches sent per step: each is a Tenant admission, a read of its workflow files on its first
+ * admitted try, and a Runner call, with one logins read for them all (DISPATCH_COST).
+ */
+const DISPATCH_BATCH = 3;
+/** The most subrequests a ci/dispatch step makes. */
+const DISPATCH_COST = 1 + DISPATCH_BATCH * 3;
 /** A dispatch no runner has taken for this long fails. */
 const DISPATCH_HORIZON_MS = 6 * 3600_000;
 /**
@@ -234,6 +244,62 @@ async function ownFiles(
   };
 }
 
+/**
+ * Why a run of `path` gets no secrets and a read-only token, in a sentence for its page; null when it
+ * has the secrets and the token its workflow asks for. The one place this is settled, once for each
+ * registration.
+ *
+ * `run`: the run it starts again, if any. One that needed approval stays as it was approved, without
+ * secrets: its approver was told so.
+ */
+function noSecretsWhy(
+  body: Dispatch.Body,
+  path: string,
+  own: Own,
+  run: Pick<Ci.RunVal, "approved"> | undefined,
+): string | null {
+  if (body.pr?.fork === true)
+    return "Pull request #" + String(body.pr.number) + " comes from a fork";
+  if (run !== undefined && run.approved !== null)
+    return "This run needed approval to start";
+  if (own.paths.has(path)) return null;
+  return own.outside
+    ? "This proposal changes files whoever pushed it may not"
+    : "Its workflow file isn't the default branch's, and whoever pushed the commit may not change workflows";
+}
+
+/**
+ * Whether a run of `body` is the repository's own code, which may have its secrets and the token its
+ * workflow asks for; `why` not, a sentence. A fork's never is. The one place this is asked, once for
+ * each registration.
+ *
+ * `run`: the run it starts again, if any. One that needed approval stays as it was approved, without
+ * secrets.
+ */
+function trustOf(
+  body: Dispatch.Body,
+  run: Pick<Ci.RunVal, "approved"> | undefined,
+): { readonly ok: true } | { readonly ok: false; readonly why: string } {
+  if (body.pr?.fork === true)
+    return {
+      ok: false,
+      why:
+        "Pull request #" +
+        String(body.pr.number) +
+        " comes from a fork, and its author can't write to this repository.",
+    };
+  if (run !== undefined && run.approved !== null)
+    return { ok: false, why: "This run needed approval to start." };
+  return { ok: true };
+}
+
+/** A registration's answer: `made` now or before, and whether its jobs may have secrets (trustOf). */
+interface Registration {
+  readonly made: boolean;
+  readonly trusted: boolean;
+  readonly registered: Dispatch.Registered;
+}
+
 /** A fork's job permissions: whatever the workflow asks, read at most (as GitHub's). */
 function readOnly(
   perms: Dispatch.RegisterJob["perms"],
@@ -254,9 +320,14 @@ function dispatchFor(event: Events.Def): Dispatch.Body | undefined {
   if (!/^refs\/(heads|tags)\//.test(ref)) return undefined;
   // The queue's own refs start theirs where the group is built (groupBuilt), not by an event.
   if (CiDispatchSql.isGroupRef(ref)) return undefined;
+  // Saved work isn't a push to build: a stopped agent could change a workflow there, and the run
+  // would hold the repository's secrets (rev-authority).
+  if (isEnded(ref)) return undefined;
   if (!OID.test(after) || after === ZERO_OID) return undefined;
   // Past the push's first MAX_PUSH_WORKFLOWS refs (git-receive.ts pushFanout): an event, no run.
   if (p.workflowsSkipped === true) return undefined;
+  // An issue or a comment githost wrote as a commit (Refs.Write.as): not a push to run for.
+  if (p.as === "issue") return undefined;
   // A new ref has no `before`, as the runner reads it (github.event.before is then the zero oid).
   return typeof p.old === "string" && OID.test(p.old) && p.old !== ZERO_OID
     ? { event: "push", sha: after, ref, before: p.old }
@@ -340,6 +411,9 @@ function groupBuilt(
   armDispatch(sql, now);
 }
 
+/** Why a dispatch ended without a runner: nothing in it runs. */
+const NOTHING_STARTS = "None of the commit's workflows start on this event";
+
 /** Why a group's CI ended early. */
 const GROUP_GONE =
   "its merge queue group is gone: rebuilt, removed from the queue, or landed";
@@ -351,8 +425,9 @@ const GROUP_GONE =
  */
 function groupGone(sql: Repo.Context["sql"], ref: string, now: number): void {
   for (const d of CiDispatchSql.selectGroup(sql, ref)) {
-    for (const runId of CiPlaceholderSql.takeAll(sql, d))
-      CiPlaceholderSql.cancelRun(sql, runId, now);
+    const ended = CiPlaceholderSql.takeAll(sql, d);
+    for (const runId of ended) CiPlaceholderSql.cancelRun(sql, runId, now);
+    WatchesOnceArm.dispatchMoved(sql, d.body, ended);
     if (CiDispatchSql.cancelUnstarted(sql, d, GROUP_GONE)) continue;
     for (const runId of CiDispatchSql.selectOpenRuns(sql, d))
       CiRunsSql.requestCancel(sql, runId, now);
@@ -371,10 +446,10 @@ function groupIsGone(sql: Repo.Context["sql"], d: Dispatch.Val): boolean {
   );
 }
 
-/** Queue ci/dispatch for `due` unless one is queued for no later. */
+/** Queue ci/dispatch for `due`, in place of any waiting, unless one is queued for no later. */
 function armDispatch(sql: Repo.Context["sql"], due: number): void {
   if (CiDispatchSql.arm(sql, due))
-    QueueSql.enqueue(
+    QueueSql.replace(
       sql,
       { type: "ci/dispatch" },
       { priority: Queue.PRIORITY_BACKGROUND, scheduled: due },
@@ -388,6 +463,10 @@ function armDispatch(sql: Repo.Context["sql"], due: number): void {
  */
 async function sendDue(context: Repo.Context, now: number): Promise<void> {
   const { sql, ports } = context;
+  // Only the message the mark names goes on. Arming replaces the one waiting, but not one that threw
+  // and is held: that one ends here if a sooner step has run since.
+  const armed = CiDispatchSql.selectArmed(sql);
+  if (armed !== null && armed > now) return;
   const swept = sweep(context, now);
   const { due, room } = context.storage.transactionSync(() => {
     CiDispatchSql.disarm(sql);
@@ -458,7 +537,14 @@ async function sendDue(context: Repo.Context, now: number): Promise<void> {
         continue;
       }
       // Its runs show as queued from now, whether or not a runner takes it yet.
-      if (!CiPlaceholderSql.isPlaced(sql, d)) await placehold(context, d, now);
+      // None of its workflows start: it ends here, and no runner is started to find that out.
+      if (
+        !CiPlaceholderSql.isPlaced(sql, d) &&
+        (await placehold(context, d, now)) === "nothing"
+      ) {
+        CiDispatchSql.markEnded(sql, d, "cancelled", NOTHING_STARTS);
+        continue;
+      }
       // Cancelled while its workflows were read (a merge group that went): no runner starts.
       if (CiDispatchSql.select(sql, d)?.state !== "pending") continue;
       // Handed over before the call: the runner reads the dispatch (its workflows, its commit) as
@@ -500,20 +586,23 @@ async function sendDue(context: Repo.Context, now: number): Promise<void> {
     }
   }
   context.storage.transactionSync(() => {
+    // One refused, failed, or found to start nothing records no event: its watchers look again.
+    for (const d of due) WatchesOnceArm.dispatchMoved(sql, d.body);
+    const at: number[] = [];
     const next = CiDispatchSql.selectNextDue(sql);
     // At the cap (this step took the last room), look again in a while rather than at once.
     if (next !== null)
-      armDispatch(
-        sql,
+      at.push(
         Math.max(next, room > due.length ? now : now + IN_FLIGHT_WAIT_MS),
       );
     // And when the longest silent runner will have been silent too long (at once past a full batch).
     const seen = CiDispatchSql.selectFirstSeen(sql);
     if (seen !== null)
-      armDispatch(
-        sql,
+      at.push(
         swept ? now : Math.max(now, seen + CiDispatchSql.DISPATCH_GRACE_MS),
       );
+    // Once, for the sooner: armed for the later first, both would be queued.
+    if (at.length > 0) armDispatch(sql, Math.min(...at));
   });
 }
 
@@ -537,6 +626,8 @@ function sweep(context: Repo.Context, now: number): boolean {
       if (failOpen(context, d, { title: LOST_TITLE, why: LOST }, now) > 0)
         CiDispatchSql.markLost(sql, d, LOST);
       CiDispatchSql.unwatch(sql, d);
+      const body = CiDispatchSql.select(sql, d)?.body;
+      if (body !== undefined) WatchesOnceArm.dispatchMoved(sql, body);
     }
     return silent.length === SWEEP_BATCH;
   });
@@ -668,13 +759,17 @@ function triggerEventOf(body: Dispatch.Body): CiTriggers.TriggerEvent {
  * a re-run has its run already; any other event reads the commit's workflow files (one engine
  * call) and keeps those whose `on:` it passes (CiTriggers). Made once: when the engine can't read
  * them, the next try reads again.
+ *
+ * "nothing" when the files were all read and none of them starts: the dispatch needs no runner.
+ * "runner" otherwise, files that couldn't be read or judged included, since the runner says why.
  */
 async function placehold(
   context: Repo.Context,
   d: Dispatch.Val,
   now: number,
-): Promise<void> {
+): Promise<"runner" | "nothing"> {
   const { sql } = context;
+  let nothing = false;
   let found: { readonly path: string; readonly name: string | null }[];
   if (d.body.rerun !== undefined) found = [];
   else if (d.body.event === "workflow_dispatch")
@@ -695,10 +790,10 @@ async function placehold(
         "workflows",
         { commit: d.body.sha },
       );
-      if (!answer.ok) return;
+      if (!answer.ok) return "runner";
       files = answer.value;
     } catch {
-      return;
+      return "runner";
     }
     // Past the engine's caps the runner starts none, and says so: nothing to hold a place for.
     const e = triggerEventOf(d.body);
@@ -708,6 +803,7 @@ async function placehold(
           const t = CiTriggers.triggerOf(f.content, e);
           return t.starts ? [{ path: f.path, name: t.name }] : [];
         });
+    nothing = !files.truncated && found.length === 0;
   }
   context.storage.transactionSync(() => {
     const now2 = Math.max(now, Date.now());
@@ -719,6 +815,7 @@ async function placehold(
       }
     CiPlaceholderSql.markPlaced(sql, d);
   });
+  return nothing ? "nothing" : "runner";
 }
 
 /** A queued run, no jobs yet, of the dispatch's workflow: undefined for one made for no one. */
@@ -791,6 +888,7 @@ function fail(
       const failed = failOpen(context, ref, failure, now);
       CiDispatchSql.markLost(sql, ref, report.reason);
       CiDispatchSql.unwatch(sql, ref);
+      WatchesOnceArm.dispatchMoved(sql, d.body);
       return { failed };
     }
     const path = report.workflow;
@@ -844,6 +942,8 @@ function settle(
   return context.storage.transactionSync(() => {
     const gone = CiPlaceholderSql.takeOthers(sql, ref, keep);
     for (const runId of gone) CiPlaceholderSql.dropRun(sql, runId);
+    const body = CiDispatchSql.select(sql, ref)?.body;
+    if (body !== undefined) WatchesOnceArm.dispatchMoved(sql, body, gone);
     return { dropped: gone.length };
   });
 }
@@ -1010,17 +1110,18 @@ function registerRun(
   access: Repo.ContextAccess,
   ref: Dispatch.Ref,
   reg: Dispatch.RegisterBody,
-  hold: boolean,
+  own: Own,
+  forkWaits: boolean,
   now: number,
-): { readonly made: boolean; readonly registered: Dispatch.Registered } {
+): Registration {
   return access.context.storage.transactionSync(() => {
-    const r = registerInTransaction(access, ref, reg, hold, now);
+    const r = registerInTransaction(access, ref, reg, forkWaits, now);
     const g = reg.concurrency;
     if (g === undefined || r.registered.cancelled === true) return r;
     const concurrency = r.made
       ? CiConcurrencyOps.acquireForRun(access, r.registered.runId, g, now)
       : CiConcurrencyOps.registeredAgain(access, r.registered.runId, now);
-    return { made: r.made, registered: { ...r.registered, concurrency } };
+    return { ...r, registered: { ...r.registered, concurrency } };
   });
 }
 
@@ -1029,9 +1130,9 @@ function registerInTransaction(
   access: Repo.ContextAccess,
   ref: Dispatch.Ref,
   reg: Dispatch.RegisterBody,
-  hold: boolean,
+  forkWaits: boolean,
   now: number,
-): { readonly made: boolean; readonly registered: Dispatch.Registered } {
+): Registration {
   const { context } = access;
   const { sql } = context;
   const repoId = context.entity.repoId;
@@ -1064,6 +1165,7 @@ function registerInTransaction(
     const held = awaitsApproval(run, jobs);
     return {
       made: false,
+      trusted: trustOf(d.body, run).ok,
       registered: {
         runId: known,
         runNumber: run.runNumber,
@@ -1077,7 +1179,7 @@ function registerInTransaction(
   }
   const actor: Repo.Actor = { accountId: d.actorId, ownerId: d.actorOwnerId };
   if (d.body.rerun !== undefined)
-    return registerRerun(context, ref, d.body.rerun, reg, actor, now);
+    return registerRerun(context, ref, d.body, d.body.rerun, reg, actor, now);
   const headBranch = headBranchOf(d.body);
   const workflow = CiRunsSql.registerWorkflow(
     sql,
@@ -1111,9 +1213,10 @@ function registerInTransaction(
       },
       now,
     );
-  if (hold && d.body.pr !== undefined)
-    return holdRun(access, ref, reg.workflowPath, run, d.body.pr, now);
-  const fork = d.body.pr?.fork === true;
+  const trust = trustOf(d.body, undefined);
+  // A fork's waits unless its author writes here.
+  if (!trust.ok && forkWaits)
+    return holdRun(access, ref, reg.workflowPath, run, d.body, trust.why, now);
   CiJobsOps.recordRequested(context, run, now);
   const jobs = reg.jobs.map((j) => {
     const job = CiSql.insertCheck(
@@ -1138,7 +1241,7 @@ function registerInTransaction(
           attempt: 1,
           key: j.key,
           needs: j.needs,
-          perms: fork ? readOnly(j.perms) : j.perms,
+          perms: trust.ok ? j.perms : readOnly(j.perms),
         },
       },
       now,
@@ -1156,6 +1259,7 @@ function registerInTransaction(
   );
   return {
     made: true,
+    trusted: trust.ok,
     registered: {
       runId: run.runId,
       runNumber: run.runNumber,
@@ -1174,11 +1278,12 @@ function registerInTransaction(
 function registerRerun(
   context: Repo.Context,
   ref: Dispatch.Ref,
+  body: Dispatch.Body,
   rerun: Dispatch.Rerun,
   reg: Dispatch.RegisterBody,
   actor: Repo.Actor,
   now: number,
-): { readonly made: boolean; readonly registered: Dispatch.Registered } {
+): Registration {
   const { sql } = context;
   const repoId = context.entity.repoId;
   const run = CiRunsSql.selectRun(sql, repoId, rerun.runId);
@@ -1205,7 +1310,7 @@ function registerRerun(
     ),
   );
   const attempt = run.attempt + 1;
-  const fork = CiDispatchSql.select(sql, ref)?.body.pr?.fork === true;
+  const trusted = trustOf(body, run).ok;
   CiRunsSql.startAttempt(sql, run.runId, attempt, actor, now);
   const next: Ci.RunVal = {
     ...run,
@@ -1242,7 +1347,7 @@ function registerRerun(
           attempt,
           key: j.key,
           needs: j.needs,
-          perms: fork ? readOnly(j.perms) : j.perms,
+          perms: trusted ? j.perms : readOnly(j.perms),
         },
       },
       now,
@@ -1260,6 +1365,7 @@ function registerRerun(
   );
   return {
     made: true,
+    trusted,
     registered: {
       runId: run.runId,
       runNumber: run.runNumber,
@@ -1282,7 +1388,8 @@ function awaitsApproval(
 }
 
 /**
- * A fork's run whose author can't write here waits for a writer's approval: no jobs, nothing started.
+ * A run of a fork's pull whose author can't write here waits for a writer's approval: no jobs, nothing
+ * started.
  * One stand-in check ("Approval required", completed, action_required) shows it on the pull and the
  * run; the run reads completed and action_required; the owner is asked (a run_approval decision);
  * and the runner hears `cancelled`, so it starts nothing. Approving it (CiControlOps.approve) makes
@@ -1293,9 +1400,9 @@ function holdRun(
   ref: Dispatch.Ref,
   workflowPath: string,
   run: Ci.RunVal,
-  pr: Dispatch.Pull,
+  body: Dispatch.Body,
   now: number,
-): { readonly made: boolean; readonly registered: Dispatch.Registered } {
+): Registration {
   const { context } = access;
   const { sql } = context;
   const repoId = context.entity.repoId;
@@ -1315,11 +1422,13 @@ function holdRun(
       startedAt: now,
       completedAt: now,
       output: {
-        title: "This run is from a fork and hasn't started",
+        title: "This run needs approval and hasn't started",
         summary:
           "Pull request #" +
-          String(pr.number) +
-          " comes from a fork, and its author can't write to this repository, so its workflows run once someone with write access approves them: Approve on this run or the pull request, or POST /repos/{owner}/{repo}/actions/runs/" +
+          String(body.pr?.number) +
+          " comes from a fork, and its author can't write to this repository." +
+          " The run starts once someone who can write the whole repository approves it: Approve and run on its page or the pull request" +
+          ", or POST /repos/{owner}/{repo}/actions/runs/" +
           String(run.runId) +
           "/approve.",
         text: null,
@@ -1352,12 +1461,13 @@ function holdRun(
   DecisionsOps.askRunApproval(
     access,
     { id: run.runId, title: run.title ?? workflowPath },
-    pr.number,
+    changeOf(sql, body, run),
     context.entity.ownerId,
     now,
   );
   return {
     made: true,
+    trusted: false,
     registered: {
       runId: run.runId,
       runNumber: run.runNumber,
@@ -1365,6 +1475,30 @@ function holdRun(
       jobs: [],
       cancelled: true,
     },
+  };
+}
+
+/**
+ * What an approval of a held run is about: the ref, who asks for it, and whose change it is, who
+ * can't approve it. A pull's is its author's; a push's, whoever pushed the commit. A run started by
+ * hand has no author: starting it doesn't make the commit theirs, and a repository's only writer
+ * could otherwise never approve a run they started.
+ */
+function changeOf(
+  sql: Repo.Context["sql"],
+  { pr }: Dispatch.Body,
+  run: Pick<Ci.RunVal, "actor" | "runId">,
+): Decisions.RunChange {
+  const issue =
+    pr === undefined ? undefined : IssuesSql.selectRow(sql, pr.number);
+  const author =
+    issue === undefined
+      ? run.actor
+      : { accountId: issue.authorId, ownerId: issue.authorOwnerId };
+  return {
+    ref: body.ref,
+    askedBy: run.actor,
+    author: body.event === "workflow_dispatch" ? null : run.actor,
   };
 }
 
@@ -1387,7 +1521,9 @@ export {
   APPROVAL_JOB,
   awaitsApproval,
   forkAuthorOf,
+  changeOf,
   DISPATCH_BATCH,
+  DISPATCH_COST,
   DISPATCH_HORIZON_MS,
   MAX_IN_FLIGHT,
   retryDelay,

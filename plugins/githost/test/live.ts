@@ -50,8 +50,14 @@ export async function session(base: string, token: string) {
         return {};
       },
     },
-    session: { messages: async () => transcript.map((text) => ({ text })) },
-    clock: { every: () => undefined },
+    session: {
+      messages: async () => transcript.map((text) => ({ text })),
+    },
+    clock: {
+      every: () => undefined,
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    },
+    env: { get: async () => undefined },
     ui: { log: (t) => void logs.push(t) },
   };
   return { client, host, transcript, logs };

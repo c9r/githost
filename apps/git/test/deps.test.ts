@@ -226,6 +226,18 @@ describe("git's verify", () => {
     expect(await none.verify("ghp_y", "r5")).toEqual({ refused: "credential" });
   });
 
+  it("passes on what auth says to a token of an agent that ended", async () => {
+    const message = "This agent was revoked at 2026-12-15T22:40:04Z";
+    const deps = gitDeps(
+      env(fakeAuth([], 401, { type: "agent-revoked", message })),
+      NO_PACKS,
+    );
+    expect(await deps.verify("ghp_z", "r7")).toEqual({
+      refused: "ended",
+      message,
+    });
+  });
+
   it("refuses a seal it can't read an expiry from", async () => {
     const deps = gitDeps(
       env(fakeAuth([], 200, verified("not-a-seal", null))),
@@ -298,6 +310,19 @@ describe("git's charge of a cached seal", () => {
     expect(opened).toHaveLength(1);
     expect(opened[0]?.iss).toBe("git");
     expect(opened[0]?.claims.kind).toBe("service");
+  });
+});
+
+describe("a charge auth refuses", () => {
+  it("tells a seal older than its agent's grant from a credential that no longer stands", async () => {
+    const seal = await sealFor(Date.now() + 60_000, ["repo", "auth"]);
+    const answer = async (type: string) =>
+      await gitDeps(
+        env(fakeAuth([], 401, { type, message: "refused" })),
+        NO_PACKS,
+      ).chargeSeal("ghp_agent", seal, "r22");
+    expect(await answer("grant-stale")).toEqual({ refused: "grant-stale" });
+    expect(await answer("bad_credentials")).toEqual({ refused: "credential" });
   });
 });
 

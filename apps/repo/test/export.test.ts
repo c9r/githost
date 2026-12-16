@@ -280,7 +280,7 @@ describe("RepoService /export", () => {
     expect(refs.rows).toHaveLength(2);
     expect(refs.next).toBeNull();
     expect((await page("watches")).rows).toEqual([
-      [OWNER_ID, "w1", "main", "[]", 1, 1],
+      [OWNER_ID, "w1", "main", "[]", 1, 1, null, null, null],
     ]);
     // Who the rows name, with their logins: a restore resolves them first.
     expect(await page("people")).toEqual({
@@ -560,8 +560,23 @@ describe("restore", () => {
         )
       ).status,
     ).toBe(400);
+    // A site administrator's, so the log it leaves must name them: it replaces the repository's own.
     const done = await body<{ rows: number }>(
-      await restore(dst.name, "POST", `/${id}/commit`),
+      await handleRepoService(
+        new Request(`https://repo/restore/acme/${dst.name}/${id}/commit`, {
+          method: "POST",
+          headers: {
+            authorization:
+              "Bearer " +
+              (await testSeal({
+                iss: "api",
+                key: TEST_KEYS.apiPrivate,
+                sub: { kind: "service", purpose: "admin", for: OTHER_ID },
+              })),
+          },
+        }),
+        env,
+      ),
     );
     expect(done.rows).toBeGreaterThan(0);
     // The bytes it stored, reserved at the payer before the rows went live.
@@ -578,9 +593,9 @@ describe("restore", () => {
         .toArray(),
       edited: s
         .exec(
-          "SELECT COUNT(*) AS n FROM repo_events WHERE type = 'repo.edited'",
+          "SELECT actor_id, json_extract(payload, '$.restore') AS restore FROM repo_events WHERE type = 'repo.edited'",
         )
-        .one(),
+        .toArray(),
       staging: s
         .exec(
           "SELECT name FROM sqlite_master WHERE name LIKE '\\_r\\_%' ESCAPE '\\'",
@@ -600,7 +615,7 @@ describe("restore", () => {
           default_branch: "trunk",
         },
       ],
-      edited: { n: 1 },
+      edited: [{ actor_id: OTHER_ID, restore: 1 }],
       staging: [],
     });
     // The restore is done; a second commit, or one into a repository now not empty, is refused.
@@ -608,6 +623,73 @@ describe("restore", () => {
     expect((await restore(dst.name, "POST", "", { manifest: m })).status).toBe(
       409,
     );
+  });
+
+  it("takes rows before the ones they reference, and refuses one whose reference never comes", async () => {
+    const src = await repository("private");
+    await sql(src.repoId, (s) => {
+      s.exec(
+        "INSERT INTO releases (release_id, repo_id, tag, target, author_id, created_at) VALUES (5, ?, 'v1', 'main', ?, 1)",
+        src.repoId,
+        OWNER_ID,
+      );
+      s.exec(
+        "INSERT INTO release_assets (asset_id, repo_id, release_id, name, content_type, bytes, state, uploader_id, created_at, updated_at) VALUES (6, ?, 5, 'a.zip', 'application/zip', 1, 'uploaded', ?, 1, 1)",
+        src.repoId,
+        OWNER_ID,
+      );
+    });
+    const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
+    type Page = { columns: string[]; rows: unknown[][] };
+    const pages = new Map<string, Page>();
+    for (const { name } of m.tables)
+      pages.set(
+        name,
+        await body<Page>(
+          await call(src.name, "GET", `/${m.id}/tables/${name}`),
+        ),
+      );
+    const names = [...pages.keys()];
+    // The export lists the assets first, which is the order that failed.
+    expect(names.indexOf("release_assets")).toBeLessThan(
+      names.indexOf("releases"),
+    );
+
+    /** Restore every table but `without` into a new repository: the commit's answer, and its assets. */
+    const into = async (
+      without: string | null,
+    ): Promise<{ status: number; assets: unknown[] }> => {
+      const dst = await repository("private");
+      await payer(dst.repoId);
+      const { id } = await body<{ id: string }>(
+        await restore(dst.name, "POST", "", { manifest: m }),
+        201,
+      );
+      for (const [table, p] of pages)
+        if (table !== without && p.rows.length > 0)
+          await body(
+            await restore(dst.name, "POST", `/${id}/tables/${table}`, {
+              columns: p.columns,
+              rows: p.rows,
+            }),
+          );
+      const done = await restore(dst.name, "POST", `/${id}/commit`);
+      await done.body?.cancel();
+      return {
+        status: done.status,
+        assets: await sql(dst.repoId, (s) =>
+          s.exec("SELECT asset_id, release_id FROM release_assets").toArray(),
+        ),
+      };
+    };
+    expect(await into(null)).toEqual({
+      status: 200,
+      assets: [{ asset_id: 6, release_id: 5 }],
+    });
+    expect(await into("releases")).toEqual({
+      status: 409,
+      assets: [],
+    });
   });
 
   it("restores only on the githost version that wrote it: an older or a newer export is refused", async () => {
