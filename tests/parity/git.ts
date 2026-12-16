@@ -333,7 +333,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:724",
     check:
       'Ref name validity per ref (crates/wire); a bad one is refused alone as "funny refname".',
-    system: "apps/repo/src/refs/refs.ts:278",
+    system: "apps/repo/src/refs/refs.ts:283",
     anchor: "utf8.encode(name).length >= MAX_REF_BYTES",
     status: "same",
     how: '[G-git-27] Same since refname-bytes-1: repo\'s isRefName refuses a name of 1024 UTF-8 bytes or more, as crates/wire did, and a bad ref is refused alone as "funny refname" (git-receive.ts), the rest of the push applying.',
@@ -583,7 +583,7 @@ const GIT: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/repo.ts:5247",
     check: 'Compare-and-swap on each ref\'s old value: "stale info".',
-    system: "apps/repo/src/refs/refs-sql.ts:284",
+    system: "apps/repo/src/refs/refs-sql.ts:295",
     anchor: "write: Refs.Write,",
     status: "same",
     how: "[G-git-49] ",
@@ -619,7 +619,7 @@ const GIT: readonly Row[] = [
     kind: "size",
     main: "crates/engine/src/main.rs:1387",
     check: "At most 5,000 ref updates per push.",
-    system: "apps/repo/src/git/git-receive.ts:228",
+    system: "apps/repo/src/git/git-receive.ts:232",
     anchor: 'admin = answer.role === "admin";',
     status: "same",
     how: "[G-git-52] Known item, fixed (plat-d1, fa2a10e2f): refused whole, before any ref check or reservation.",
@@ -777,7 +777,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:5299",
     check:
       "Fan-out per push: tags get no events past 3 in one push, other refs past 5,000, and only the first 20 refs start workflows; the pusher is told.",
-    system: "apps/repo/src/git/git-receive.ts:697",
+    system: "apps/repo/src/git/git-receive.ts:704",
     anchor: "const fanout = pushFanout(",
     status: "same",
     how: "[G-git-65] Same since push-fanout-2 (e9bae55b7): a push of more than 3 tags records no events for its tags, refs past the first 20 (the default branch apart) get events marked workflowsSkipped that start no run, and the pusher is told; main's 5,000-ref event cap is met by the 5,000-update cap (MAX_REF_UPDATES).",
@@ -1051,7 +1051,7 @@ const IMPORTS: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/imports.ts:327",
     check: 'Ref name must be valid ("funny refname")',
-    system: "apps/repo/src/imports/imports-ops.ts:356",
+    system: "apps/repo/src/imports/imports-ops.ts:360",
     anchor:
       "u.old ?? sent.get(u.ref) ?? RefsSql.select(sql, u.ref)?.oid ?? ZERO_OID,",
     status: "same",
@@ -1249,7 +1249,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/routes.ts:115",
     check:
       "You can fork into your own account or an org you own; a site admin can fork anywhere.",
-    system: "apps/repo/src/tenant/tenant-domain.ts:1399",
+    system: "apps/repo/src/tenant/tenant-domain.ts:1416",
     anchor: 'case "GET /feed/agents":',
     status: "different",
     how: "[G-fork-5] Stricter: the Tenant's mayCreate has no site-administrator path, so a site admin can't fork into someone else's namespace (403) where main allowed it. No one gains access.",
@@ -2486,7 +2486,7 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/repo.ts:750",
     check: "At most 20 refs of one push start runs.",
-    system: "apps/repo/src/git/git-receive.ts:949",
+    system: "apps/repo/src/git/git-receive.ts:956",
     anchor: "let left = MAX_PUSH_WORKFLOWS;",
     status: "same",
     how: "[G-ci-39] Same since push-fanout-2 (e9bae55b7): past a push's first 20 refs (the default branch apart) refs.pushed carries workflowsSkipped and ci-dispatch-ops dispatchFor starts no run for it.",
@@ -4073,7 +4073,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-orgs.ts:625",
     check: "POST /orgs/:org/repos: org owners only (members 403, others 404)",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1496",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1537",
     anchor:
       "* at MAX_ASSIGNABLE_IDS kept or MAX_ASSIGNABLE_SCANNED ranked, with candidates left. The reader must",
     status: "same",
@@ -4085,7 +4085,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-accounts.ts:159",
     check: "Create in an org as site admin (standing = owner for siteAdmin)",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1493",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1534",
     anchor:
       "* `GET /reach/assignable`: who an issue or pull request here may be assigned to, as GitHub has it:",
     status: "different",
@@ -4256,7 +4256,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-repos.ts:391",
     check: 'GET collaborators: public-only reader 403 "Must have push access".',
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1029",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1070",
     anchor: "ViewsOps.standingChanged(context, accountId, now);",
     status: "same",
     how: "[G-rest-78] Ranked within token and grant.",
@@ -4268,7 +4268,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:397",
     check:
       "GET collaborators: outsider of owning org without write sees direct grants only; `affiliation=outside` 403; site admins exempt.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1109",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1150",
     anchor: "const PEOPLE_WINDOW = 1_000;",
     status: "different",
     how: "[G-rest-79] Stricter: site admins aren't exempt, so a site admin's GET ?affiliation=outside on an org repository they aren't in gets 403 where main answered 200.",
@@ -4291,7 +4291,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:409",
     check:
       "GET collaborators: offset paging cap (skip+per_page > 400, or 5000 for direct -> 422)",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1014",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1055",
     anchor: "home: number | null,",
     status: "different",
     how: "[G-rest-81] Moot and as strong: collaborators page by keyset cursor within a PEOPLE_WINDOW of 1,000, so there is no offset to cap.",
@@ -4494,7 +4494,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:522",
     check:
       "Legacy GET /api/repos/:name: grants listed only to callers inside the repo; teams only to org members/writers/site admins; first LISTED_GRANTS=500.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1161",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1202",
     anchor: "if (own === 0)",
     status: "different",
     how: "[G-rest-98] Stricter: GET /repos/:owner/:repo carries no grants or teams. Grants are listed only by GET /repos/:owner/:repo/collaborators, which refuses a reader with no role of their own (403 \"Must have push access\"), outsiders seeing direct grants only, paged at most 100 at a time rather than cut at 500; teams by GET …/teams, which only the repository's maintainers read (narrower than main's org members and writers). The legacy route itself is 404.",
@@ -4616,7 +4616,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1898",
     check:
       "Legacy POST /api/repos: name validRepoName 400; owner must be self, site admin, or org owner 403.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1555",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1596",
     anchor:
       'return ReachSql.selectMember(context.sql, accountId)?.role === "owner";',
     status: "different",
@@ -4937,7 +4937,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:318",
     check:
       "GET /repos/:o/:r/branches/*branch needs contents:read; a missing branch gives 404.",
-    system: "apps/repo/src/refs/refs-ops.ts:672",
+    system: "apps/repo/src/refs/refs-ops.ts:740",
     anchor: 'message: "Branch not found",',
     status: "same",
     how: "[G-rest-135] api's GET branches/*branch (slashes plain or encoded) reaches the Repo's GET /refs/branches?name=, behind contents:read (refs-domain.ts routeRefs); a missing branch is 404 Branch not found.",
@@ -4948,7 +4948,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/code/branches.ts:324",
     check: "DELETE /repos/:o/:r/git/refs/*ref needs contents:write.",
-    system: "apps/repo/src/refs/refs-ops.ts:478",
+    system: "apps/repo/src/refs/refs-ops.ts:546",
     anchor: 'await can(access, "contents:write", { ref, delete: true })',
     status: "same",
     how: "api's DELETE git/refs/*ref (rest deleteGitRef) reaches the Repo's DELETE /refs, which checks contents:write on the ref and protection's allow_deletions as a push of the deletion would, refuses the default branch, and keeps the tip (archived-refs/restore undoes it). A missing ref is 422 \"Reference does not exist\", as GitHub answers, only after the write check.",
@@ -4960,7 +4960,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:94",
     check:
       'deleteRef: ref must be heads/... or tags/..., and must exist, else 422 "Reference does not exist".',
-    system: "apps/repo/src/refs/refs-ops.ts:498",
+    system: "apps/repo/src/refs/refs-ops.ts:566",
     anchor: "isRefName(ref) && /^refs\\/(heads|tags)\\/./.test(ref)",
     status: "same",
     how: "[G-rest-137] The Repo's DELETE /refs (api's DELETE git/refs/*ref, rest deleteGitRef) takes only refs/heads/… and refs/tags/…; any other ref, or one that isn't there, is 422 \"Reference does not exist\", after the write check.",
@@ -4972,7 +4972,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:99",
     check:
       "deleteRef pushCheck with delete:true: ref scopes, lock, allow_deletions; a protected branch gives 422.",
-    system: "apps/repo/src/refs/refs-ops.ts:484",
+    system: "apps/repo/src/refs/refs-ops.ts:552",
     anchor: 'message: "Cannot delete this protected branch: " + error.message,',
     status: "same",
     how: '[G-rest-138] deleteRef checks can(contents:write, {ref, delete: true}): ref scopes, lock and allow_deletions as a push of the deletion. On a ref a rule covers, the role is asked first (403 for a reader), then a refusal by the rule is 422 "Cannot delete this protected branch" with the rule\'s reason, as main answered.',
@@ -4983,7 +4983,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/code/branches.ts:128",
     check: "Ref deletion through the API is judged by the push hooks.",
-    system: "apps/repo/src/refs/refs-ops.ts:514",
+    system: "apps/repo/src/refs/refs-ops.ts:582",
     anchor: "const hooks = await judged(access, {",
     status: "same",
     how: '[G-rest-139] deleteRef judges the deletion by the push hooks before its transaction (pushhooks-write.ts judgeWrite, paths [] as a deletion changes none), 422 with their refusal, and records their verdict in it (commitWrite). refs.test.ts "judges a deletion and a restore by the push hooks".',
@@ -5029,7 +5029,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/code/branches.ts:306",
     check: "POST archived-refs/restore needs contents:write.",
-    system: "apps/repo/src/refs/refs-ops.ts:165",
+    system: "apps/repo/src/refs/refs-ops.ts:233",
     anchor: 'await can(access, "contents:write");',
     status: "same",
     how: "[G-rest-143] Checked at the Repo. A non-writer learns nothing about whether a tip is kept.",
@@ -5052,7 +5052,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:234",
     check:
       "restore: archive must parse as a kept name and exactly equal a kept row's name, else 404.",
-    system: "apps/repo/src/refs/refs-ops.ts:279",
+    system: "apps/repo/src/refs/refs-ops.ts:347",
     anchor: "(restore.name === undefined || keptName(found) === restore.name)",
     status: "same",
     how: "[G-rest-145] rest restoreArchived sends the archive's whole name, and the Repo compares it with the kept row's own name (refs.ts keptName: ref, time and seq); any other name for that seq is 404, as main's. The default target is the kept row's ref.",
@@ -5076,7 +5076,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:248",
     check:
       "restore to a ref other than the kept one: the ref must not exist, else 422.",
-    system: "apps/repo/src/refs/refs-ops.ts:155",
+    system: "apps/repo/src/refs/refs-ops.ts:223",
     anchor: "throw new HttpError({",
     status: "same",
     how: "[G-rest-147] ",
@@ -5088,7 +5088,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:252",
     check:
       "restore pushCheck: contents:write on the target with old/create (ref scopes, lock, PR requirement)",
-    system: "apps/repo/src/refs/refs-ops.ts:294",
+    system: "apps/repo/src/refs/refs-ops.ts:362",
     anchor: 'const answer = await can(access, "contents:write", {',
     status: "same",
     how: "[G-rest-148] ",
@@ -5112,7 +5112,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:290",
     check:
       "restore is judged by the push hooks: a non-admin restoring the default branch to a tip whose .githost/ registration differs is refused.",
-    system: "apps/repo/src/refs/refs-ops.ts:321",
+    system: "apps/repo/src/refs/refs-ops.ts:389",
     anchor: "const hooks = await judged(access, {",
     status: "same",
     how: "[G-rest-150] restoreKept judges the kept tip as a push of it by the caller (admin and hooksGranted from can()), its paths read by the engine, so a non-admin's restore of the default branch to a tip whose .githost/ differs is refused (HOOKS_ADMIN_ONLY, with why under it); 422, and the verdict recorded in the restore's transaction (commitWrite).",
@@ -5124,7 +5124,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:292",
     check:
       "restore compare-and-swap: a ref that moved during the restore gives 409.",
-    system: "apps/repo/src/refs/refs-ops.ts:341",
+    system: "apps/repo/src/refs/refs-ops.ts:409",
     anchor: "if (now2 !== (current?.oid ?? ZERO_OID))",
     status: "same",
     how: "[G-rest-151] ",
@@ -6176,7 +6176,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:1791",
     check:
       "A repository's purge sweeps its imports' objects under tmp/imports/<key>/, so a half-uploaded import goes with the repository.",
-    system: "apps/repo/src/imports/imports-ops.ts:466",
+    system: "apps/repo/src/imports/imports-ops.ts:470",
     anchor: "async function purgeAll(context: Repo.Context): Promise<void> {",
     status: "same",
     how: "",

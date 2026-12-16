@@ -263,6 +263,7 @@ async function postReceive(
       scopes: s.scopes,
       hooksRule: s.hooksRule,
       admin: s.admin,
+      choosesDefault: s.choosesDefault,
       countsAs: s.countsAs,
       outcome:
         engineAnswer === STALLED

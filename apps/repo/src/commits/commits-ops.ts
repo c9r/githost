@@ -458,6 +458,7 @@ async function commitFiles(
           session: null,
           chain: answer.subject.chain,
           countsAs: answer.countsAs,
+          choosesDefault: RefsOps.mayChoose(answer),
           login,
           // Its edits are inside the caller's paths, and its parent is or was a tip.
           accepted: true,
