@@ -861,14 +861,26 @@ const MAX_WORKFLOWS: usize = 100;
 const MAX_WORKFLOW_BYTES: usize = 512 * 1024;
 const MAX_WORKFLOWS_BYTES: usize = 4 << 20;
 
-/// `{commit}` → `{files: [{path, content}], truncated}`: `.github/workflows/*.yml|*.yaml` at the
-/// commit (not subdirectories), sorted, as text. A file past MAX_WORKFLOW_BYTES, or past the total,
-/// is left out and `truncated` set. A commit without the directory has none.
+/// Changed paths an answer to `workflows` lists, at most: past it they're not known.
+const MAX_CHANGED_PATHS: usize = 20_000;
+
+/// `{commit, since?, fork_point?, changes?}` → `{files: [{path, content}], truncated, head, changed}`:
+/// `.github/workflows/*.yml|*.yaml` at the commit (not subdirectories), sorted, as text. A file past
+/// MAX_WORKFLOW_BYTES, or past the total, is left out and `truncated` set. A commit without the
+/// directory has none.
+///
+/// `head` is the commit as GitHub's `github.event.head_commit` has it. `changed` is what the event
+/// changed, for `paths:` filters, and is read only when some file says `paths` or `changes` asks: from `since`, or
+/// with `fork_point` from where the commit left `since` (a pull request's), or from the first
+/// parent without `since`. It's null when no file asks, and when it can't be known (`since` isn't
+/// stored, or the change is past a cap), which passes every filter, as on GitHub.
 fn workflows(g: &gix::Repository, o: &Value) -> Res<Value> {
     let id = api::oid(o, "commit")?;
-    let tree = g.find_object(id)?.peel_to_commit()?.tree()?;
+    let commit = g.find_object(id)?.peel_to_commit()?;
+    let tree = commit.tree()?;
     let mut files = Vec::new();
     let mut truncated = false;
+    let mut asks = o["changes"].as_bool() == Some(true);
     let entry = tree.lookup_entry_by_path(".github/workflows")?;
     if let Some(e) = entry.filter(|e| e.mode().is_tree()) {
         let dir = g.find_tree(e.object_id())?;
@@ -894,10 +906,39 @@ fn workflows(g: &gix::Repository, o: &Value) -> Res<Value> {
             }
             let b = g.find_object(oid)?;
             total += b.data.len();
+            asks = asks || memchr::memmem::find(&b.data, b"paths").is_some();
             files.push(json!({"path": format!(".github/workflows/{n}"), "content": String::from_utf8_lossy(&b.data)}));
         }
     }
-    Ok(json!({"files": files, "truncated": truncated}))
+    let changed = if asks { event_paths(g, &commit, o) } else { None };
+    Ok(json!({"files": files, "truncated": truncated, "head": head_commit(&commit)?, "changed": changed}))
+}
+
+/// A commit as GitHub's push event has it.
+fn head_commit(c: &gix::Commit<'_>) -> Res<Value> {
+    let d = c.decode()?;
+    let who = |s: gix::actor::SignatureRef<'_>| json!({"name": s.name.to_str_lossy(), "email": s.email.to_str_lossy()});
+    Ok(json!({
+        "id": c.id.to_string(),
+        "tree_id": d.tree().to_string(),
+        "message": d.message.to_str_lossy(),
+        "author": who(d.author()?),
+        "committer": who(d.committer()?),
+    }))
+}
+
+/// What `workflows` answers as `changed`.
+fn event_paths(g: &gix::Repository, c: &gix::Commit<'_>, o: &Value) -> Option<Vec<String>> {
+    let from = match o["since"].as_str() {
+        Some(s) => {
+            let since = ObjectId::from_hex(s.as_bytes()).ok()?;
+            g.find_commit(since).ok()?;
+            if o["fork_point"].as_bool() == Some(true) { merge_base(g, since, c.id).ok()? } else { Some(since) }
+        }
+        None => c.parent_ids().next().map(gix::Id::detach),
+    };
+    let paths = super::owners::paths_between(g, from, c.id, MAX_CHANGED_PATHS).ok()?;
+    (paths.len() <= MAX_CHANGED_PATHS).then_some(paths)
 }
 
 /// Most bytes of entries a git/trees answer holds before it says `truncated` (GitHub's: 7 MB).
@@ -1577,6 +1618,36 @@ mod tests {
         assert_eq!(rows["x.txt"], logged.trim());
         let logged_y = r.git(&["log", "-1", "--format=%H", "--", "y.txt"]);
         assert_eq!(rows["y.txt"], logged_y.trim());
+    }
+
+    #[test]
+    fn workflows_answer_the_head_commit_and_what_changed_when_a_file_asks() {
+        let r = crate::merge::tests::Repo::new("workflows-changed");
+        r.commit(".github/workflows/ci.yml", "on: push\n", "plain");
+        let g = r.open();
+        let plain = workflows(&g, &json!({"commit": r.head().to_string()})).unwrap();
+        assert_eq!(plain["files"][0]["path"], ".github/workflows/ci.yml");
+        assert_eq!(plain["head"]["message"].as_str().unwrap().trim(), "plain");
+        assert_eq!(plain["head"]["id"], r.head().to_string());
+        assert!(plain["changed"].is_null(), "no file says paths, so nothing is compared");
+
+        let base = r.commit(".github/workflows/ci.yml", "on: {push: {paths: [src/**]}}\n", "asks");
+        r.git(&["checkout", "-q", "-b", "side"]);
+        let first = r.commit("src-a.txt", "a", "a");
+        r.commit("src-b.txt", "b", "b");
+        let side = r.head().to_string();
+        r.git(&["checkout", "-q", "main"]);
+        let moved = r.commit("other.txt", "o", "main moves");
+        let g = r.open();
+        let ask = |o: Value| workflows(&g, &o).unwrap()["changed"].clone();
+        // A push: from where the branch was, or from the parent when it's new.
+        assert_eq!(ask(json!({"commit": side, "since": base.to_string()})), json!(["src-a.txt", "src-b.txt"]));
+        assert_eq!(ask(json!({"commit": side, "since": first.to_string()})), json!(["src-b.txt"]));
+        assert_eq!(ask(json!({"commit": side})), json!(["src-b.txt"]));
+        // A pull request: what it changes, not what its base did since.
+        assert_eq!(ask(json!({"commit": side, "since": moved.to_string(), "fork_point": true})), json!(["src-a.txt", "src-b.txt"]));
+        // A base that isn't here: not known.
+        assert!(ask(json!({"commit": side, "since": "1".repeat(40)})).is_null());
     }
 
     #[test]
