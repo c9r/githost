@@ -1472,8 +1472,36 @@ export type Job =
       base: string | null;
       segments: SearchSegment[];
       prefix: string;
+    }
+  /**
+   * The repository's mirror: githost's own push of `refs` to `remote` (crates/engine push.rs), with the
+   * saved key `key` (given to the mirror; its value never leaves the key door). Fast-forwards only: a
+   * mirror never forces.
+   */
+  | {
+      kind: "mirror";
+      repoId: number;
+      remote: MirrorRemote;
+      refs: [string, string][];
+      key: MirrorKey;
     };
 
+/** Where a mirror pushes: `https://<host>/<path>.git`. */
+export interface MirrorRemote {
+  host: string;
+  /** `owner/name`. */
+  path: string;
+}
+
+/** The saved key a mirror pushes with, as the keys object lists it for a stand-in. */
+export interface MirrorKey {
+  key: string;
+  name: string;
+  shape: { prefix: string; length: number; alphabet: string };
+  hosts: string[];
+}
+
+  digest: string;
 /** A code search index segment in R2 (search.rs SegRef): `search/<repo>/<name>.seg`. */
 export interface SearchSegment {
   key: string;
@@ -1893,6 +1921,7 @@ export interface PackJobReport {
     | { ok: true; kind: "index"; value: IndexResult }
     | { ok: true; kind: "check"; value: CheckResult }
     | { ok: true; kind: "reaches"; value: ReachesResult }
+    | { ok: true; kind: "mirror"; value: MirrorResult }
     | { ok: false; error: string };
 }
 
