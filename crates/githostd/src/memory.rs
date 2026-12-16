@@ -1152,7 +1152,7 @@ mod tests {
     }
 
     #[test]
-    fn a_shallow_clone_comes_back_as_deep_with_what_origin_lacks_on_top() {
+    fn a_shallow_clone_comes_back_shallow_with_what_origin_lacks_on_top() {
         let base = dir("lean-shallow");
         let store = Fake::default();
         let work = clone_with_work_at(
@@ -1178,15 +1178,10 @@ mod tests {
             git(&work, &["rev-parse", "--is-shallow-repository"]),
             "true\n"
         );
-        // Fetched only as deep as it was: origin's first commit never came.
+        // Fetched whole, never shallow (githost streams only that from its packs), and still as
+        // shallow as it was: its own shallow file says where its history stops.
         let first = git(&base.join("origin.git"), &["rev-parse", "main~1"]);
-        let had = std::process::Command::new("git")
-            .arg("-C")
-            .arg(&work)
-            .args(["cat-file", "-e", first.trim()])
-            .status()
-            .unwrap();
-        assert!(!had.success());
+        git(&work, &["cat-file", "-e", first.trim()]);
         assert_eq!(
             git(&work, &["status", "--porcelain"]),
             "A  staged\n?? loose\n"
