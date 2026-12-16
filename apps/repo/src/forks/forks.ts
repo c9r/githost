@@ -26,6 +26,8 @@ interface ForkPack {
   readonly objects: number;
   readonly bytes: number;
   readonly duplicates: number;
+  /** It may hold commits no ref of the lender's reaches (packs-sql.ts PackDef): nor then one of the borrower's. */
+  readonly stray: boolean;
 }
 
 /** The parent's `POST /forks/snapshot` body: the fork RepoService has claimed. */
