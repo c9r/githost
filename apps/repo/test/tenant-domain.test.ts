@@ -1320,19 +1320,26 @@ describe("agents' grants", () => {
       version: 8,
       stopped: null,
     });
-    const res = await call(
-      t,
-      "POST",
-      "/replication/deliver",
-      auth("replication"),
-      {
+    const raw = (event: object): Promise<unknown> =>
+      ok(t, "POST", "/replication/deliver", auth("replication"), {
         stream,
-        events: [
-          { ...grantEvent(5, A.agent, 9, null), stopped: { at: "now" } },
-        ],
-      },
-    );
-    expect(await res.json()).toEqual({ acked: 5, refused: [5] });
+        events: [event],
+      });
+    // Recorded before agents could be stopped, and delivered since: it wasn't.
+    expect(
+      await raw({ ...grantEvent(5, A.agent, 9, null), stopped: undefined }),
+    ).toEqual({ acked: 5, refused: [] });
+    expect(await grants(t, A.agent)).toEqual({
+      ...held,
+      version: 9,
+      stopped: null,
+    });
+    expect(
+      await raw({
+        ...grantEvent(6, A.agent, 10, null),
+        stopped: { at: "now" },
+      }),
+    ).toEqual({ acked: 6, refused: [6] });
     expect(
       (
         await call(
