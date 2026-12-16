@@ -9,7 +9,7 @@
 // overriding; `?project=` (and …/projects?path=) reads one project's page.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { must, type Helpers, type Principal } from "./types.ts";
+import { must, type Helpers } from "./types.ts";
 
 /** A commit as the record names it, and who wrote it (an agent mapped to the person it works for). */
 interface Author {
@@ -228,7 +228,7 @@ interface Record_ {
 }
 
 export async function run(t: Helpers) {
-  const { check, eq, ok, call, git, tmp, mk, bearer, remote, R: base } = t;
+  const { check, eq, git, tmp, mk, mkRepo, bearer, remote, R: base } = t;
   const expect: Helpers["expect"] = t.expect;
   const R = `rec-${base}`;
   const poll = async <T>(
@@ -249,22 +249,33 @@ export async function run(t: Helpers) {
     }
   };
   // The pusher (a mirror's sync identity), a person and the agent working for it (the commits'
-  // authors), a second agent named in a line, and an outsider.
+  // authors), a second agent named in a line, and an outsider. The repository's administrator is
+  // who the old suite's default token was: it reads the "for you" lines and sets columns.
   const sync = await mk("rec-sync");
-  const ana = await ok<Principal & { login?: string }>("POST", "/api/users", {
-    body: { login: `rec-ana-${base}` },
-  });
-  const { login: botLogin } = await ok<{ login: string }>(
+  const adm = await mk("rec-adm");
+  const ana = await mk("rec-ana", "user");
+  const { login: botLogin } = await t.ok<{ login: string }>(
     "POST",
     "/api/v3/user/agents",
-    { auth: bearer(ana), body: { login: `rec-bot-${base}` } },
+    { auth: bearer(ana), body: { name: `rec-bot-${base}` } },
   );
   const kim = await mk("rec-kim");
   const out = await mk("rec-out");
-  await ok("POST", "/api/repos", {
-    body: { name: R, writers: [sync.name], readers: [kim.name, ana.name] },
+  const full = await mkRepo(R, {
+    admins: [adm],
+    writers: [sync],
+    readers: [kim, ana.name],
   });
-  const path = `/api/repos/${R}/record`;
+  // Without an `auth`, a call here is the repository's administrator's.
+  const call: Helpers["call"] = (m, p, o = {}) =>
+    t.call(m, p, o.auth === undefined ? { ...o, auth: bearer(adm) } : o);
+  const ok: Helpers["ok"] = async (m, p, o) => {
+    const r = await call(m, p, o);
+    if (r.status >= 300) throw new Error(`${m} ${p} → ${r.status} ${r.text}`);
+    return r.json as never;
+  };
+  const API = `/api/repos/${full}`;
+  const path = `${API}/record`;
   const rec = (auth?: string) =>
     ok<Record_>("GET", path, auth !== undefined ? { auth } : undefined);
 
@@ -303,7 +314,7 @@ export async function run(t: Helpers) {
       );
       const root = await call<{ project: unknown; status: unknown }>(
         "GET",
-        `/api/repos/${R}/projects?path=`,
+        `${API}/projects?path=`,
       );
       eq(
         [root.status, root.json.project, root.json.status],
@@ -312,11 +323,11 @@ export async function run(t: Helpers) {
       );
       const list = await ok<{ projects: unknown[]; next: string | null }>(
         "GET",
-        `/api/repos/${R}/projects`,
+        `${API}/projects`,
       );
       eq([list.projects, list.next], [[], null], "no projects");
       eq(
-        (await call("GET", `/api/repos/${R}/projects/nope`)).status,
+        (await call("GET", `${API}/projects/nope`)).status,
         404,
         "no such project",
       );
@@ -408,7 +419,7 @@ export async function run(t: Helpers) {
         "two top projects (the nested one is beta's)",
       );
       eq(
-        (await ok<{ record: boolean }>("GET", `/api/repos/${R}`)).record,
+        (await ok<{ record: boolean }>("GET", `${API}`)).record,
         true,
         "GET repo: record",
       );
@@ -431,7 +442,7 @@ export async function run(t: Helpers) {
           name: "Bot",
           email: `${botLogin}@agents.invalid`,
           kind: "agent",
-          owner: ana.login ?? ana.name,
+          owner: ana.name,
         },
         "status author",
       );
@@ -662,7 +673,7 @@ export async function run(t: Helpers) {
         projects: { path: string; below: number }[];
         next: string | null;
         truncated: boolean;
-      }>("GET", `/api/repos/${R}/projects`);
+      }>("GET", `${API}/projects`);
       eq(
         list.projects.map((p) => [p.path, p.below]),
         [
@@ -676,7 +687,7 @@ export async function run(t: Helpers) {
       eq([list.next, list.truncated], [null, false], "one page");
       const under = await ok<{ projects: { path: string }[] }>(
         "GET",
-        `/api/repos/${R}/projects?under=projects/beta`,
+        `${API}/projects?under=projects/beta`,
       );
       eq(
         under.projects.map((p) => p.path),
@@ -685,7 +696,7 @@ export async function run(t: Helpers) {
       );
       const paged = await ok<{ projects: { path: string }[] }>(
         "GET",
-        `/api/repos/${R}/projects?after=projects/alpha`,
+        `${API}/projects?after=projects/alpha`,
       );
       eq(
         paged.projects[0]?.path,
@@ -698,7 +709,7 @@ export async function run(t: Helpers) {
       );
       const now = await ok<Record<string, unknown>>(
         "GET",
-        `/api/repos/${R}/projects?path=projects/beta`,
+        `${API}/projects?path=projects/beta`,
       );
       const {
         branches: _b,
@@ -710,7 +721,7 @@ export async function run(t: Helpers) {
       const root = await ok<{
         project: { path: string } | null;
         status: { path: string; html?: string } | null;
-      }>("GET", `/api/repos/${R}/projects?path=`);
+      }>("GET", `${API}/projects?path=`);
       eq(
         [root.project?.path, root.status?.path],
         ["", "STATUS.md"],
@@ -1208,7 +1219,7 @@ export async function run(t: Helpers) {
           children: { late: { id: string; due: string }[] };
         }>(
           "GET",
-          `/api/repos/${R}/conversations/${encodeURIComponent("file:issues/launch.md")}`,
+          `${API}/conversations/${encodeURIComponent("file:issues/launch.md")}`,
         )
       ).json;
       eq(
@@ -1374,7 +1385,7 @@ export async function run(t: Helpers) {
             () =>
               call(
                 "GET",
-                `/api/repos/${R}/conversations/${encodeURIComponent("file:projects/alpha/issues/col-c.md")}`,
+                `${API}/conversations/${encodeURIComponent("file:projects/alpha/issues/col-c.md")}`,
               ),
             (x) => x.status === 200,
             "alpha's issue indexed",
@@ -1787,7 +1798,7 @@ export async function run(t: Helpers) {
       const one = (p: string, auth?: string) =>
         call<DecisionPage>(
           "GET",
-          `/api/repos/${R}/decisions/${p}`,
+          `${API}/decisions/${p}`,
           auth !== undefined ? { auth } : undefined,
         );
       eq(
@@ -1802,7 +1813,7 @@ export async function run(t: Helpers) {
       );
       put(
         "decisions/ship.md",
-        `---\noptions: [friday, monday]\nrecommend: friday\nfor: ${ana.login ?? ana.name}\n---\n# Ship on Friday?\n\n## friday\nSooner.\n`,
+        `---\noptions: [friday, monday]\nrecommend: friday\nfor: ${ana.name}\n---\n# Ship on Friday?\n\n## friday\nSooner.\n`,
       );
       put(
         "projects/beta/decisions/name.md",
@@ -1932,7 +1943,7 @@ export async function run(t: Helpers) {
       await git(work, "pull", "-q", remote(R, sync), "main");
       put(
         "decisions/ship.md",
-        `---\noptions: [friday, monday]\nrecommend: friday\nfor: ${ana.login ?? ana.name}\ndecided: friday\nreported: true\n---\n# Ship on Friday?\n`,
+        `---\noptions: [friday, monday]\nrecommend: friday\nfor: ${ana.name}\ndecided: friday\nreported: true\n---\n# Ship on Friday?\n`,
       );
       const set = await commit("Record the owner's answer: friday", bot);
       put("STATUS.md", "# The program\n\nShipping Friday.\n");
@@ -2038,7 +2049,7 @@ export async function run(t: Helpers) {
       // A mirror: sync pushes every commit, but the authors are who asked and who answered.
       await git(work, "pull", "-q", remote(R, sync), "main");
       const mirrored = "projects/beta/decisions/mirror.md";
-      const anaLogin = ana.login ?? ana.name;
+      const anaLogin = ana.name;
       const anaAuthor = `Ana <${anaLogin}@agents.invalid>`;
       put(
         mirrored,
@@ -2199,9 +2210,7 @@ export async function run(t: Helpers) {
     "projects: any repository makes a project or an issue with no setup, one commit as the caller",
     async () => {
       const P = `${R}-plain`;
-      await ok("POST", "/api/repos", {
-        body: { name: P, writers: [sync.name], readers: [kim.name] },
-      });
+      await mkRepo(P, { writers: [sync], readers: [kim] });
       const plain = join(tmp, "record-plain");
       await git(tmp, "init", "-q", "-b", "main", plain);
       writeFileSync(join(plain, "README.md"), "code\n");
@@ -2210,7 +2219,7 @@ export async function run(t: Helpers) {
       await git(plain, "push", "-q", remote(P, sync), "main");
       const made = await call<{ path: string; commit: string }>(
         "POST",
-        `/api/repos/${P}/projects`,
+        `/api/repos/acceptance/${P}/projects`,
         { auth: bearer(sync), body: { name: "Web UI", parent: "projects" } },
       );
       eq(
@@ -2220,7 +2229,7 @@ export async function run(t: Helpers) {
       );
       eq(
         (
-          await call("POST", `/api/repos/${P}/projects`, {
+          await call("POST", `/api/repos/acceptance/${P}/projects`, {
             auth: bearer(sync),
             body: { name: "web ui", parent: "projects" },
           })
@@ -2230,7 +2239,7 @@ export async function run(t: Helpers) {
       );
       eq(
         (
-          await call("POST", `/api/repos/${P}/projects`, {
+          await call("POST", `/api/repos/acceptance/${P}/projects`, {
             auth: bearer(kim),
             body: { name: "Mine" },
           })
@@ -2240,7 +2249,7 @@ export async function run(t: Helpers) {
       );
       eq(
         (
-          await call("POST", `/api/repos/${P}/projects`, {
+          await call("POST", `/api/repos/acceptance/${P}/projects`, {
             auth: bearer(sync),
             body: { name: "x", parent: "../up" },
           })
@@ -2250,7 +2259,7 @@ export async function run(t: Helpers) {
       );
       const issue = await call<{ subject: string; commit: string | null }>(
         "POST",
-        `/api/repos/${P}/conversations`,
+        `/api/repos/acceptance/${P}/conversations`,
         { auth: bearer(sync), body: { title: "First bug" } },
       );
       eq(
@@ -2262,7 +2271,7 @@ export async function run(t: Helpers) {
         () =>
           ok<{
             projects: { path: string; status_line: string | null }[];
-          }>("GET", `/api/repos/${P}/projects?path=`),
+          }>("GET", `/api/repos/acceptance/${P}/projects?path=`),
         (v) => v.projects.length === 1,
         "the new project on the root's page",
       );
@@ -2272,7 +2281,7 @@ export async function run(t: Helpers) {
         "the project, after the pass",
       );
       const board = await poll(
-        () => ok<Board>("GET", `/api/repos/${P}/board`),
+        () => ok<Board>("GET", `/api/repos/acceptance/${P}/board`),
         (b) => b.columns.some((c) => c.cards.length > 0),
         "the issue on the board",
       );
