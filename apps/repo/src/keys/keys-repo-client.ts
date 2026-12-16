@@ -4,7 +4,10 @@ import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
 import type * as Keys from "./keys.ts";
 
 /** What a person sends: the same bodies, less whose the repository is, which Repo adds. */
-type Save = Omit<Keys.SaveBody, keyof Keys.Write>;
+/** `workflows` may be left out: then it isn't given to workflows. */
+type Save = Omit<Keys.SaveBody, keyof Keys.Write | "workflows"> & {
+  readonly workflows?: boolean;
+};
 type Change = Pick<Keys.ChangeBody, "version"> &
   Partial<Omit<Keys.ChangeBody, keyof Keys.Owner | "version">>;
 /** `admin` is Repo's to say, from its can(). */
