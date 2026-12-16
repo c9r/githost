@@ -73,7 +73,10 @@ function split(f: Feature): { head: string[]; tail: string[] } {
   ))}
 </div>
 <dialog class="fl-full" aria-label="Screenshot">
-  <form method="dialog"><button class="fl-close" aria-label="Close"><Icon name="x" size={20} /></button></form>
+  <div class="fl-bar">
+    <p class="fl-cap"></p>
+    <form method="dialog"><button class="fl-close" aria-label="Close"><Icon name="x" size={18} /></button></form>
+  </div>
   {/* On a phone, full size is the page as a phone shows it: the shot's 390 cut. */}
   <picture>
     <source data-cut="dark.390" media="(max-width: 47.99rem) and (prefers-color-scheme: dark)" />
@@ -88,6 +91,7 @@ function split(f: Feature): { head: string[]; tail: string[] } {
   if (full) {
     const sources = [...full.querySelectorAll<HTMLSourceElement>("source")];
     const img = full.querySelector("img");
+    const cap = full.querySelector(".fl-cap");
     for (const a of document.querySelectorAll<HTMLAnchorElement>("a.fl-shot")) {
       a.addEventListener("click", (e) => {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !img) return;
@@ -96,6 +100,7 @@ function split(f: Feature): { head: string[]; tail: string[] } {
         for (const source of sources) source.srcset = `/docs/shots/${id}.${source.dataset.cut ?? "light"}.webp`;
         img.src = `/docs/shots/${id}.light.webp`;
         img.alt = a.dataset.alt ?? "";
+        if (cap) cap.textContent = a.dataset.alt ?? "";
         full.showModal();
       });
     }
@@ -161,21 +166,39 @@ function split(f: Feature): { head: string[]; tail: string[] } {
     box-shadow: var(--shadow-overlay, var(--shadow-card));
     overflow: auto;
   }
-  .fl-full::backdrop { background: color-mix(in oklab, black 55%, transparent); }
+  .fl-full::backdrop { background: color-mix(in oklab, black 72%, transparent); }
   .fl-full img { display: block; width: 100%; height: auto; }
   @media (max-width: 47.99rem) { .fl-full { width: min(92vw, 390px); } }
-  .fl-full form { position: sticky; top: 0; height: 0; display: flex; justify-content: flex-end; }
-  .fl-close {
-    margin: 0.75rem;
-    display: inline-flex;
-    padding: 0.5rem;
-    border: 0;
-    border-radius: var(--radius-full);
+  /* What the picture shows, and Close, in a bar above it, so nothing sits on the page pictured. */
+  .fl-bar {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.5rem 0.5rem 0.5rem 1rem;
+    border-bottom: 1px solid var(--border-default);
     background: var(--bg-overlay);
-    box-shadow: var(--shadow-card);
+  }
+  .fl-cap { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); text-wrap: pretty; }
+  .fl-bar form { display: contents; }
+  .fl-close {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-control);
+    background: transparent;
     color: var(--fg-default);
     cursor: pointer;
   }
+  .fl-close:hover { background: var(--bg-hover); }
   .fl-close:focus-visible { outline: 2px solid var(--fg-accent); outline-offset: 2px; }
   .fl-lines { margin: 0; padding: 0; list-style: none; }
   .fl-lines li { border-bottom: 1px solid color-mix(in oklab, var(--border-default) 60%, transparent); text-wrap: pretty; }
