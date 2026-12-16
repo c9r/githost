@@ -22,7 +22,7 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/auth/authorize.ts:369",
     check:
       "An administrator is an account with siteAdmin; main doesn't narrow it by token, so a site administrator's fine-grained token is an administrator on admin GETs.",
-    system: "apps/api/src/admin/admin-ops.ts:135",
+    system: "apps/api/src/admin/admin-ops.ts:152",
     anchor: 'if (principal.kind !== "user" || principal.token !== null)',
     status: "different",
     how: "Stronger: only a person on a full credential is an administrator (agents, connectors and every fine-grained token get 403); auth's isSiteAdmin (apps/auth/src/account/account-ops.ts:182) says the same.",
@@ -47,7 +47,7 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1169",
     check:
       "A fine-grained token is refused on every /api write that isn't repository creation, the admin POSTs and PUTs included.",
-    system: "apps/api/src/admin/admin-ops.ts:135",
+    system: "apps/api/src/admin/admin-ops.ts:152",
     anchor: 'if (principal.kind !== "user" || principal.token !== null)',
     status: "different",
     how: "Stronger: every admin route the system serves refuses every fine-grained token, reads included.",
@@ -59,7 +59,7 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/index.ts:424",
     check:
       "Every /api request is metered, 1 per request, writes toward the secondary limit; 429 past it.",
-    system: "apps/api/src/admin/admin-ops.ts:93",
+    system: "apps/api/src/admin/admin-ops.ts:110",
     anchor: "? ADMIN_READ_METER",
     status: "same",
     how: "",
@@ -70,7 +70,7 @@ const ADMIN: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/api.ts:1163",
     check: "A cookie-authenticated write must be JSON and same-origin (CSRF).",
-    system: "apps/api/src/admin/admin-ops.ts:76",
+    system: "apps/api/src/admin/admin-ops.ts:93",
     anchor:
       'const credential = bearerOf(request.headers.get("authorization"));',
     status: "different",
@@ -109,7 +109,7 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1539",
     check:
       "The repository list is narrowed to a token's repositories (reader.repos).",
-    system: "apps/api/src/admin/admin-ops.ts:135",
+    system: "apps/api/src/admin/admin-ops.ts:152",
     anchor: 'if (principal.kind !== "user" || principal.token !== null)',
     status: "different",
     how: "Moot, as the row says: no token is an administrator here (403 before the list), so there's nothing to narrow.",
@@ -510,7 +510,7 @@ const ENGINE: readonly Row[] = [
     "authorization",
     "index.ts:433",
     "/internal/ answers 404 on the public route.",
-    "apps/engine/src/index.ts:180",
+    "apps/engine/src/index.ts:235",
     "same",
     "",
   ),
