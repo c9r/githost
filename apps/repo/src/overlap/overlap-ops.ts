@@ -118,7 +118,10 @@ function openWork(
   pushedAt: number,
   now: number,
 ): boolean {
-  return pushedAt >= now - Overlap.OPEN_MS || prOf(context, ref) !== null;
+  if (pushedAt >= now - Overlap.OPEN_MS) return true;
+  // A pull's own ref counts while its pull request is open (prOf names any refs/pull/<n>/head's).
+  const n = pullOfRef(ref);
+  return n !== undefined ? isOpen(context, n) : prOf(context, ref) !== null;
 }
 
 /** The base refs of `ref`'s open pull requests here. At most two indexed reads. */
