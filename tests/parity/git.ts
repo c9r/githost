@@ -4636,7 +4636,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1978",
     check:
       "Legacy POST /api/repos (H6): initial grants may name only agents the creator or owner owns (422 otherwise)",
-    system: "apps/repo/src/repo/repo-messages.ts:377",
+    system: "apps/repo/src/repo/repo-messages.ts:381",
     anchor: 'description: description(body["description"]) ?? null,',
     status: "different",
     how: "[G-rest-110] Creation takes no initial grants (parseCreate reads owner, name, visibility and description only, as A-288 found), so there's nothing to name an agent in; every grant goes through PUT …/collaborators/:username, where H6 holds for everyone. The legacy route itself is 404.",
