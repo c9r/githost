@@ -42,10 +42,12 @@
   align-items: baseline;
   column-gap: var(--space-inline);
 }
-/* A section's see-all link: muted at UI size, no underline; clay and underlined on hover. */
+/* A section's see-all link ("Read the plan", "Open the board"): an action beside a heading, so a
+   link in clay as a.link is, at UI size, underlined on hover. Muted, it read as grey text
+   (design-head trying the project page, 2026-12-15). */
 .see-all {
   font-size: var(--text-sm);
-  color: var(--fg-muted);
+  color: var(--fg-accent);
   text-decoration: none;
   min-height: 24px;
   display: inline-flex;

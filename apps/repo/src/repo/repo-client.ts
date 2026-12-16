@@ -2,6 +2,7 @@
 // caller passes the seal it acts with, or none for an anonymous read; whether the caller may read
 // the repository is the object's to decide (not-found for one who can't).
 import type { PitrAnswer, PitrTarget } from "@githost/lib/pitr";
+import type * as AgentWork from "../agent-work/agent-work.ts";
 import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
 import type * as Repo from "./repo.ts";
 
@@ -98,7 +99,18 @@ async function forgetRoles(
   await callRepo(access, repoId, "POST", "/roles/forget");
 }
 
+async function stopAgent(
+  access: CollabAccess,
+  repoId: number,
+  agentId: number,
+): Promise<AgentWork.Answer> {
+  return (
+    await callRepo(access, repoId, "GET", "/agent-work/" + String(agentId))
+  ).json<AgentWork.Answer>();
+}
+
 export {
+  agentWorkOf as agentWork,
   forgetRoles,
   getRepo as get,
   pitrRepo as pitr,

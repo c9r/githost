@@ -697,6 +697,64 @@ describe("issue files' events", () => {
     expect(rebuilt.events).toEqual([]);
   });
 
+  it("comment for a comment added in the push that moves its issue", async () => {
+    const to = "issues/done/wrap.md";
+    const got = await raised(
+      [issue(), comment("old")],
+      answer(
+        B,
+        [
+          { path: PATH, project: "", kind: "issue", deleted: true },
+          {
+            path: "issues/wrap/old.md",
+            project: "",
+            kind: "comment",
+            deleted: true,
+          },
+          issue({ path: to }),
+          comment("old", { path: "issues/done/wrap/old.md", issue: to }),
+          comment("new", { path: "issues/done/wrap/new.md", issue: to }),
+        ],
+        {
+          cut: [],
+          entries: [
+            step(C1, {
+              subject: to,
+              created: true,
+              body: true,
+              comments: ["issues/done/wrap/old.md", "issues/done/wrap/new.md"],
+            }),
+          ],
+        },
+      ),
+      (w) => {
+        w.pushed(ANN, [C1]);
+      },
+    );
+    expect(got.events).toEqual([
+      ["issues.comment_created", ANN, "writer", null],
+    ]);
+  });
+
+  it("are an edit when only the title changed", async () => {
+    const got = await raised(
+      [issue()],
+      answer(
+        B,
+        [issue({ title: "Wrap the header on phones", changed_by: commit(C2) })],
+        {
+          cut: [],
+          // A title in front matter is no history key: the commit says nothing changed that it reads.
+          entries: [step(C2)],
+        },
+      ),
+      (w) => {
+        w.pushed(ANN, [C2]);
+      },
+    );
+    expect(got.events).toEqual([["issues.edited", ANN, "writer", null]]);
+  });
+
   it("tell no one a second time, and name the file's title in the feed", async () => {
     const got = await raised(
       [],

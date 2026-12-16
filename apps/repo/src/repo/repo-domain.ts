@@ -84,6 +84,8 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import { portsFromEnv } from "./ports.ts";
 import * as RepoActor from "./repo-actor.ts";
+import * as Parse from "../issues/issues-parse.ts";
+import * as AgentWorkOps from "../agent-work/agent-work-ops.ts";
 import * as Messages from "./repo-messages.ts";
 import { REPO_ROUTES } from "./repo-routes.ts";
 import { can, forgetRoles } from "./can.ts";
@@ -370,6 +372,17 @@ class RepoDomain extends DurableObject<Env> {
         );
         forgetRoles(context);
         return new Response(null, { status: 204 });
+      case "agent-work": {
+        const { route, params } = matchRoute(
+          REPO_ROUTES,
+          routing.request.method,
+          routing.url.pathname,
+        );
+        requireAccepted(route, opened);
+        return json(
+          AgentWorkOps.held(access, Parse.numberParam(params, "agentId")),
+        );
+      }
       case "transfer":
         return this.routeTransfer(access, next, opened);
       case "events":

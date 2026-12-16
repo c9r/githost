@@ -103,5 +103,30 @@
     "width": 1440,
     "height": 900,
     "phone": true
+  },
+  "board": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  },
+  "project": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  },
+  "session-live": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  },
+  "session-out-of-budget": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  },
+  "settings-runner": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
   }
 }
