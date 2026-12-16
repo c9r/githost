@@ -41,8 +41,20 @@ type StreamLine = Extract<FetchLine, { stream: unknown }>;
 type FetchPlan =
   | Refused
   | { error: string }
-  | (StreamLine & { concat: ConcatRequest | null })
+  | (StreamLine & {
+      concat: ConcatRequest | null;
+      /** The concatenated pack's length (12 + Σ(size − 32) + 20), with `concat`. */
+      bytes?: number;
+    })
   | { engine: UploadPackHead };
+
+/**
+ * A full clone that waits for its cover (packs/cover-ops.ts): only to a caller that takes lines
+ * (git-routes.ts LINES). `stream` is its negotiation, sent before the wait; the job is the cover's.
+ */
+type FetchWait = {
+  wait: { jobId: string; stream: StreamLine["stream"] };
+};
 
 /** The request's claims, as requireService takes them. */
 function opened(access: Repo.ContextAccess): OpenedClaims | undefined {
@@ -216,6 +228,7 @@ function refusalOf(error: unknown, anonymous: boolean): Refused | undefined {
 
 export type {
   FetchPlan,
+  FetchWait,
   ReceiveCommit,
   ReceiveOutcome,
   PushChanged,

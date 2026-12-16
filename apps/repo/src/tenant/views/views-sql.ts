@@ -513,7 +513,7 @@ type ActedRow = {
 
 /**
  * The account's activity at or after `since`, before `before` (at, tenant, seq; null: the newest),
- * newest first, at most `limit`: one index.
+ * newest first, at most `limit`, without the kinds in `except`: one index.
  */
 function selectActed(
   sql: SqlStorage,
@@ -522,6 +522,7 @@ function selectActed(
   before: readonly [number, number, number] | null,
   kind: string | null,
   limit: number,
+  except: readonly string[] = [],
 ): ActedRow[] {
   return sql
     .exec<ActedRow>(
@@ -529,11 +530,15 @@ function selectActed(
         "subject_kind AS subjectKind, subject_id AS subjectId, title FROM actor_feed " +
         "WHERE account_id = ?" +
         (kind === null ? "" : " AND kind = ?") +
+        (except.length === 0
+          ? ""
+          : " AND kind NOT IN (SELECT value FROM json_each(?))") +
         " AND at >= ?" +
         (before === null ? "" : " AND (at, tenant_id, seq) < (?, ?, ?)") +
         " ORDER BY at DESC, tenant_id DESC, seq DESC LIMIT ?",
       accountId,
       ...(kind === null ? [] : [kind]),
+      ...(except.length === 0 ? [] : [JSON.stringify(except)]),
       since,
       ...(before ?? []),
       limit,

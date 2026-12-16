@@ -5,6 +5,7 @@
 // a webhook it tells a hook, by the same names, and an event added for one reaches both.
 //
 // `pushhooks/event`, one event: the body (names 1, engine ≤ 2), a push's changed paths (engine 1),
+// for a hook with `work: true` the other work's pushers' logins (directory 1, only when there's
 // work; the work itself is the overlap index's, local SQL), the leaf's /event (1). A draft release's
 // asks whether whoever landed the file may see it (1). Each hook's run is recorded once however often this runs, and what it
 // asked for is its own message (pushhooks-effects.ts), queued with it.
@@ -22,14 +23,18 @@ import { HOOKS_WALL_MS } from "@githost/hooks/contract";
 import {
   isHookEvent,
   PUSHED_PULLS,
+  PUSHED_WORK,
+  PUSHED_WORK_PATHS,
   type EngineChange,
   type PushedPull,
+  type PushedWorkList,
   type Registration,
   type Run,
 } from "@githost/hooks/types";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { grantWith } from "../code/code-ops.ts";
+import * as OverlapOps from "../overlap/overlap-ops.ts";
 import type * as Events from "../events/events.ts";
 import * as EventsSql from "../events/events-sql.ts";
 import { storageKey } from "../git/git-fetch.ts";
@@ -162,7 +167,7 @@ async function changesOf(
 ): Promise<Changed> {
   const reads = hooks.some((i) => {
     const h = reg.hooks[i];
-    return h !== undefined && (h.paths !== null || h.content);
+    return h !== undefined && (h.paths !== null || h.content || h.work);
   });
   if (!reads || moved.new === ZERO_OID) return { changes: [], cut: [] };
   const got = await context.ports.engine.code<HookChanges>(
@@ -179,6 +184,72 @@ async function changesOf(
     throw new Error(`githost couldn't read the push (${got.message})`);
   const r = got.value.refs?.find((x) => x.ref === moved.ref);
   return { changes: r?.changes ?? [], cut: r?.cut ?? [] };
+}
+
+/**
+ * `e.work` for each of `hooks` with `work: true`: the other work on the paths this push changed that
+ * the hook covers (program #360). One lookup in the overlap index over every such hook's paths
+ * (local SQL, OverlapOps.workOn), then each hook's own share of it; and one call for the logins of
+ * whoever pushed the work, made only when there is some. Undefined when no hook asks.
+ */
+async function workOf(
+  context: Repo.Context,
+  reg: Registration,
+  hooks: readonly number[],
+  moved: Moved,
+  changed: Changed,
+  actor: Repo.Actor,
+): Promise<Record<number, PushedWorkList> | undefined> {
+  const asking = hooks.filter((i) => reg.hooks[i]?.work === true);
+  if (asking.length === 0) return undefined;
+  const pathsOf = (i: number): Set<string> =>
+    new Set(
+      changed.changes
+        .filter((c) => c.m.includes(i))
+        .flatMap((c) => (c.from === undefined ? [c.path] : [c.path, c.from])),
+    );
+  const mine = new Map(asking.map((i) => [i, pathsOf(i)]));
+  const all = new Set([...mine.values()].flatMap((p) => [...p]));
+  const found =
+    all.size === 0
+      ? { groups: [], more: false }
+      : OverlapOps.workOn(
+          context,
+          moved.ref,
+          [...all],
+          actor,
+          PUSHED_WORK,
+          Date.now(),
+        );
+  const ids = [
+    ...new Set(
+      found.groups.flatMap((g) => (g.agentId === null ? [] : [g.agentId])),
+    ),
+  ];
+  const logins =
+    ids.length === 0
+      ? new Map<number, string>()
+      : await context.ports.directory.logins(ids);
+  const out: Record<number, PushedWorkList> = {};
+  for (const [i, paths] of mine) {
+    const work = found.groups.flatMap((g) => {
+      const shared = g.paths.filter((p) => paths.has(p));
+      if (shared.length === 0) return [];
+      return [
+        {
+          ref: g.ref,
+          branch: g.branch,
+          pull: g.pull,
+          by: g.agentId === null ? null : (logins.get(g.agentId) ?? null),
+          paths: shared.slice(0, PUSHED_WORK_PATHS),
+          more: Math.max(0, shared.length - PUSHED_WORK_PATHS),
+          pushed_at: new Date(g.pushedAt).toISOString(),
+        },
+      ];
+    });
+    out[i] = { work, truncated: found.more };
+  }
+  return out;
 }
 
 // ---- running them ----
@@ -201,11 +272,12 @@ async function react(
     readonly key: string;
     readonly payload: Record<string, unknown>;
     readonly changed: Changed | null;
+    readonly work: Record<number, PushedWorkList> | undefined;
   },
 ): Promise<CheckedReaction[]> {
   if (hooks.length === 0) return [];
   const names = hooks.map((i) => reg.hooks[i]?.name ?? `#${String(i)}`);
-  const { changed, ...rest } = input;
+  const { changed, work, ...rest } = input;
   const answer = await leafReact(
     context.ports.hooks ?? hooksService(context.env.HooksService),
     {
@@ -223,6 +295,7 @@ async function react(
               ),
               cut: [...changed.cut],
             }),
+        ...(work === undefined ? {} : { work }),
       },
     },
   );
@@ -357,6 +430,10 @@ async function receiveEvent(
               ? payload
               : { ...payload, pulls: pullsOf(context, moved.ref) },
           changed,
+          work:
+            moved === null || changed === null
+              ? undefined
+              : await workOf(context, reg, run, moved, changed, e.by),
         })),
       ];
     }
@@ -463,7 +540,8 @@ const eventPolicies: Queue.Policies<EventMessage> = {
   "pushhooks/event": {
     kind: "must-not-be-lost",
     why: "register.ts's hooks' reaction to one event, off the write that made it: the webhook's body for it, a push's changed paths, and the leaf's /event; then each hook's run, with what it asked for queued as its own message. Records a failure on the hook's runs and schedules its own retry; never throws.",
-    // A push: the body 3, its changed paths 1, the leaf 1. A draft release: names 1, the leaf 1, and
+    // A push: the body 3, its changed paths 1, the other work's pushers' logins 1 (a hook with
+    // `work: true`, when there's work), the leaf 1. A draft release: names 1, the leaf 1, and
     // whoever landed the file 1.
     cost: 6,
   },

@@ -844,20 +844,7 @@ for (const w of WORKERS) {
 if (problems.length > 0)
   fail(`this deploy would be missing:\n  ${problems.join("\n  ")}`);
 const instance: Instance = {
-  gateway: `${prefix}-gateway`,
-  web: workerName("web"),
   host,
-  vars: {},
-  withWeb: true,
-  resources: {
-    d1: [],
-    r2: [],
-    queues: { producers: [], consumers: [] },
-    containers: [],
-    services: [],
-    ratelimits: [],
-    secrets: [],
-  },
   workers,
 };
 const instanceDir = join(

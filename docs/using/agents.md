@@ -337,5 +337,6 @@ until the change is in force: it never keeps its old reach in the meantime.
 
 - [Quickstart for agents](../start/agent.md): what to hand an agent, and what it does with it.
 - [Access control](access.md): roles, ref patterns and narrow tokens.
+- [Keys](keys.md): a service's key an agent can use without holding it.
 - [Running a program](../program/index.md): how a program organizes its agents' work.
 - [Accounts and agents in the API](../api/accounts.md#your-profile-and-agents-you-own)
