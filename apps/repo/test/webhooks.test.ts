@@ -23,9 +23,12 @@ import { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
 import type * as Webhooks from "../src/webhooks/webhooks.ts";
 import {
+  ASKS_PER_HOUR,
   DELIVERY_KEEP_MS,
+  FAILING_FOR_MS,
   KEEP_DELIVERIES,
   MAX_HOOKS,
+  OFF_AFTER_FAILURES,
 } from "../src/webhooks/webhooks.ts";
 import {
   BACKOFF,
@@ -151,7 +154,6 @@ async function repository(): Promise<{
             epoch: 1,
             refs: [],
             paths: [],
-            hooks: false,
             countsAs: null,
             grantVersion: 0,
             grant: null,
@@ -973,6 +975,98 @@ describe("redelivery (G-511)", () => {
     expect(field(refused.body, "message")).toBe(
       "this delivery's payload was longer than the 65,536 characters stored, and its event is no longer kept",
     );
+  });
+});
+
+describe("what keeps a hook from sending at will", () => {
+  it("takes ASKS_PER_HOUR pings and redeliveries a hook an hour, its creation's ping among them, and refuses the next in words", async () => {
+    const { stub, calls } = await repository();
+    const id = await hookId(stub, { url: HOOK_URL, events: ["push"] });
+    await recordAndDrain(stub, PUSH);
+    const [m] = calls.sent.filter((x) => x.event === "push");
+    if (m === undefined) throw new Error("nothing sent");
+    await processBatch(env, batchOf([m]).batch, deliveryPorts(ok).ports);
+    const [d] = await deliveries(stub, id);
+    const hook = "/webhooks/" + String(id);
+    const redeliver =
+      hook + "/deliveries/" + String(num(field(d, "deliveryId"))) + "/attempts";
+    // The hook's creation pinged it once.
+    for (let n = 1; n < ASKS_PER_HOUR - 1; n++)
+      expect((await as(stub, OWNER, "POST", hook + "/pings")).status).toBe(204);
+    expect((await as(stub, OWNER, "POST", redeliver)).status).toBe(202);
+    calls.sent.length = 0;
+    for (const path of [hook + "/pings", redeliver]) {
+      const refused = await as(stub, OWNER, "POST", path);
+      expect(refused.status).toBe(429);
+      expect(field(refused.body, "message")).toBe(
+        "a webhook takes at most " +
+          String(ASKS_PER_HOUR) +
+          " pings and redeliveries an hour; this one has had them, so try again within the hour",
+      );
+    }
+    expect(calls.sent).toEqual([]);
+    // Another hook has its own hour; this one's comes round again.
+    const other = await hookId(stub, { url: HOOK_URL, events: ["push"] });
+    expect(
+      (await as(stub, OWNER, "POST", "/webhooks/" + String(other) + "/pings"))
+        .status,
+    ).toBe(204);
+    await inObject(stub, (_i: RepoDomain, state: DurableObjectState) => {
+      state.storage.sql.exec(
+        "UPDATE webhooks SET asks_from = asks_from - 3600000",
+      );
+    });
+    expect((await as(stub, OWNER, "POST", hook + "/pings")).status).toBe(204);
+  });
+
+  it("turns off a hook whose attempts fail OFF_AFTER_FAILURES times in a row over a day, saying why, until its admin turns it on", async () => {
+    const { stub } = await repository();
+    const id = await hookId(stub, { url: HOOK_URL, events: ["push"] });
+    const t0 = Date.now();
+    const result = (statusCode: number): Webhooks.DeliveryResult => ({
+      message: {
+        repoId: 0,
+        webhookId: id,
+        event: "push",
+        action: null,
+        eventSeq: null,
+        guid: "g",
+        redeliver: null,
+      },
+      attempt: 1,
+      statusCode,
+      status:
+        statusCode === 0 ? "failed to connect" : "HTTP " + String(statusCode),
+      durationMs: 1,
+      request: { headers: {}, payload: "{}" },
+      response: { headers: {}, payload: null },
+    });
+    const sent = (statusCode: number, at: number) =>
+      inObject(stub, (_i: RepoDomain, state: DurableObjectState) => {
+        WebhooksSql.insertDelivery(state.storage.sql, result(statusCode), at);
+      });
+    const read = async () =>
+      (await as(stub, OWNER, "GET", "/webhooks/" + String(id))).body;
+    // Many failures within a day: an outage, not a dead receiver. One success starts the count over.
+    for (let n = 0; n < OFF_AFTER_FAILURES + 10; n++) await sent(503, t0 + n);
+    expect(field(await read(), "active")).toBe(true);
+    await sent(200, t0 + FAILING_FOR_MS + 1);
+    for (let n = 0; n < OFF_AFTER_FAILURES - 1; n++)
+      await sent(0, t0 + FAILING_FOR_MS + 2);
+    await sent(0, t0 + FAILING_FOR_MS + 3);
+    // OFF_AFTER_FAILURES in a row, but not yet for a day.
+    expect(field(await read(), "active")).toBe(true);
+    // Still failing more than a day after the first of them: off.
+    await sent(0, t0 + 3 * FAILING_FOR_MS);
+    const off = await read();
+    expect(field(off, "active")).toBe(false);
+    expect(field(field(off, "lastResponse"), "message")).toBe(
+      WebhooksSql.OFF_MESSAGE,
+    );
+    // Turned on again, it starts over: one more failure doesn't turn it off.
+    await as(stub, OWNER, "PATCH", "/webhooks/" + String(id), { active: true });
+    await sent(0, t0 + 4 * FAILING_FOR_MS);
+    expect(field(await read(), "active")).toBe(true);
   });
 });
 

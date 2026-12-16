@@ -22,8 +22,6 @@ const BUILTIN = "keep-comments";
 const MODULE = "register.ts";
 /** githost itself, for its own refusals (who may change the hooks). */
 const HOST = "githost";
-/** The report-status reason of a change to the hooks by someone who may not make it. */
-const HOOKS_ADMIN_ONLY = "refused: only an admin can change the hooks";
 
 /** Runs kept per repository, newest first; older ones go in the transaction that adds new ones. */
 const RUNS_MAX = 10_000;
@@ -35,6 +33,11 @@ const RUNS_PER_PUSH = 21 * 64;
  * without end. An admin's ways out (removing register.ts, `-o githost.hooks=skip`) register nothing.
  */
 const REGISTERING_PER_DAY = 100;
+
+/** Notices and comments one hook may make about one event, or about one commit's builds, at most. */
+const EFFECTS_PER_CAUSE = 50;
+/** Those of every hook's that are commits (comments on issue files), at most. */
+const COMMITS_PER_CAUSE = 10;
 
 /** The day's registrations: how many, the limit, and when the count starts again (ms, 00:00 UTC). */
 interface Registering {
@@ -58,8 +61,6 @@ interface Start {
   readonly registering: Registering;
   /** The pusher is an admin. */
   readonly admin: boolean;
-  /** A grant naming .githost/ lets this pusher change the hooks (path-gate.ts hooksGranted). */
-  readonly hooksGranted: boolean;
   /** `-o githost.hooks=skip`, already allowed by start (an admin's, the only value). */
   readonly skip: boolean;
 }
@@ -139,7 +140,7 @@ interface Landed {
  */
 interface Listing {
   readonly registration: Registration | null;
-  /** Who answers for it: what its issue hooks act as. Null: not recorded. */
+  /** Who landed it: whom its hooks on events act as. Null: not recorded. */
   readonly landed: Landed | null;
   readonly registering: Registering;
   readonly runs: readonly RunRow[];
@@ -159,7 +160,8 @@ export type {
 };
 export {
   BUILTIN,
-  HOOKS_ADMIN_ONLY,
+  COMMITS_PER_CAUSE,
+  EFFECTS_PER_CAUSE,
   HOST,
   MAX_GLOBS,
   MAX_MATCHERS,

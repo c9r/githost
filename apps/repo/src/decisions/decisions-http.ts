@@ -5,6 +5,7 @@ import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
 import { json, mustReach, openedOf, readBody } from "../issues/issues-http.ts";
 import * as Parse from "../issues/issues-parse.ts";
+import * as NotifyTeams from "../notify/notify-teams.ts";
 import { actingOf, readerOf } from "../repo/acting.ts";
 import { can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -48,6 +49,8 @@ function parseAct(body: unknown): Decisions.ActInput {
           ? "asker"
           : Parse.id(to, "to"),
     note: Parse.nullableStr(b["note"], "note"),
+    mentions: Parse.mentionIds(b["mentions"], "mentions") ?? [],
+    mentionedTeams: Parse.teamSlugs(b),
   };
 }
 
@@ -149,12 +152,20 @@ async function routeDecisions(
         asks.ref === undefined ? {} : { ref: asks.ref },
       );
       // Handed on to an account: as an ask, someone who reads this repository, no organization.
-      if (typeof input.to === "number") {
+      if (input.action === "delegate" && typeof input.to === "number") {
         await mustReach(access, "to", [input.to], "people");
         await mustBeLive(access, "to", input.to);
       }
+      const acting = actingOf(access, answer);
+      const teamMentions = DecisionsOps.reviews(access, id(), input.action)
+        ? await NotifyTeams.expand(
+            access.context,
+            input.mentionedTeams ?? [],
+            acting.actor.accountId,
+          )
+        : NotifyTeams.NONE;
       return json(
-        DecisionsOps.act(access, actingOf(access, answer), id(), input, now),
+        DecisionsOps.act(access, acting, id(), input, now, teamMentions),
       );
     }
     case "GET /decisions/:id(\\d+)/versions": {

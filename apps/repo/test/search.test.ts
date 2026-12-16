@@ -462,6 +462,33 @@ describe("the search action", () => {
     });
   });
 
+  it("answers fork:only with nothing, and no engine call, where the repository isn't a fork", async () => {
+    const engine = await repository(9306);
+    await inRepo(9306, async (c) => {
+      SearchSql.swap(
+        c.sql,
+        null,
+        { indexed: oid(5), segments: [seg(9306, "a")], stats: {} },
+        Date.now(),
+      );
+      const params = { q: "parseCsv", fork: "only" };
+      for (const action of ["search", "searchCommits"] as const)
+        expect(await readAction(call(c), action, params)).toMatchObject({
+          ok: true,
+          value: { total_count: 0, incomplete_results: false, items: [] },
+        });
+      expect(engine.searched).toHaveLength(0);
+      const fork = { ...c, entity: { ...c.entity, parentId: 1 } };
+      expect(await readAction(call(fork), "search", params)).toMatchObject({
+        ok: true,
+        value: { total_count: 1 },
+      });
+      expect(
+        await readAction(call(c), "search", { q: "x", fork: "no" }),
+      ).toMatchObject({ ok: false, status: 422 });
+    });
+  });
+
   it("refuses what it can't search: no words, past the first 1,000, and what the engine can't read", async () => {
     await repository(9305);
     await inRepo(9305, async (c) => {

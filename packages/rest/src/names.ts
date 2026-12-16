@@ -18,7 +18,7 @@ import {
   type WriteNames,
 } from "@githost/directory/read";
 import { JOB_USER, type Account } from "@githost/github-shapes/users";
-import { candidates } from "./bodies.ts";
+import { candidates, loginsIn } from "./bodies.ts";
 import { HttpError } from "@githost/lib/http-error";
 import { invalid } from "./body.ts";
 import type { Deps, Viewer } from "./deps.ts";
@@ -230,7 +230,7 @@ export async function writeNames(
   readonly mentionsIn: MentionsIn;
 }> {
   const full = owner + "/" + name;
-  const asked = mentionCandidates(texts, full, MAX_LOOKUP - logins.length);
+  const asked = loginsIn(texts, full, MAX_LOOKUP - logins.length);
   const found = await repoAndLogins(deps.directory, owner, name, [
     ...logins,
     ...asked,
@@ -258,8 +258,8 @@ export async function writeNames(
 }
 
 /**
- * Who a text @mentions, as the `mentions` Repo's writes take (left out when it mentions no one),
- * and how those `asked` for are to hear it, as their `reach`: resolved from the write's one
+ * Who a text @mentions, as the `mentions` and `mentionedTeams` Repo's writes take (each left out when
+ * it mentions none; whether a team exists is Repo's to find), and how those `asked` for are to hear it, as their `reach`: resolved from the write's one
  * directory batch, so a login the batch had no room for mentions no one.
  */
 export type MentionsIn = (
@@ -267,6 +267,7 @@ export type MentionsIn = (
   asked?: ReachAsked,
 ) => {
   readonly mentions?: readonly number[];
+  readonly mentionedTeams?: readonly string[];
   readonly reach?: { readonly [accountId: string]: ReachChoice };
 };
 
@@ -277,18 +278,23 @@ export function mentionsAmong(
   full: string,
   asked?: ReachAsked,
 ): ReturnType<MentionsIn> {
+  if (text === undefined || text === "") return {};
   const owner = full.slice(0, full.indexOf("/"));
-  const ids = mentionIds(
-    found,
-    mentionCandidates([text], full, MAX_LOOKUP),
-    owner,
+  // `@owner/name` the directory found as the owner's agent, live or retired, names it, not a team.
+  const prefix = owner.toLowerCase() + "/";
+  const teams = candidates(text, full).teams.filter(
+    (slug) =>
+      !found.agents.has(prefix + slug) && !found.retired.has(prefix + slug),
   );
-  if (ids.length === 0) return {};
+  const told = teams.length === 0 ? {} : { mentionedTeams: teams };
+  const ids = mentionIds(found, loginsIn([text], full, MAX_LOOKUP), owner);
+  if (ids.length === 0) return told;
   const reach = new Map<string, ReachChoice>();
   for (const [login, choice] of asked ?? [])
     for (const id of mentionIds(found, [login], owner))
       if (ids.includes(id)) reach.set(String(id), choice);
   return {
+    ...told,
     mentions: ids,
     ...(reach.size === 0 ? {} : { reach: Object.fromEntries(reach) }),
   };
@@ -325,25 +331,10 @@ export function reachAsked(v: unknown): ReachAsked | undefined {
 }
 
 /**
- * The logins `texts` might mention, lowercased (bodies.ts candidates, as web and mcp link them),
- * at most `room` of them so the directory batch stays within MAX_LOOKUP.
- */
-function mentionCandidates(
-  texts: readonly (string | undefined)[],
-  full: string,
-  room: number,
-): readonly string[] {
-  const logins = new Set<string>();
-  for (const t of texts)
-    if (t !== undefined && t !== "")
-      for (const l of candidates(t, full).logins) logins.add(l.toLowerCase());
-  return [...logins].slice(0, Math.max(0, room));
-}
-
-/**
  * The ids `logins` mention: `owner/name` is that owned agent; a bare `@name` is the repository
- * owner's agent of that name when there is one, as the engine links it, else the person. Unknown
- * names mention no one.
+ * owner's agent of that name when there is one, as the engine links it, else the person. A
+ * retired agent is named where no one live is: its Inbox passes the mention on. Unknown names mention
+ * no one.
  */
 function mentionIds(
   found: WriteNames,
@@ -354,26 +345,15 @@ function mentionIds(
   const ids = new Set<number>();
   for (const key of logins) {
     const id = key.includes("/")
-      ? found.agents.get(key)?.id
-      : (found.agents.get(prefix + key)?.id ?? found.accounts.get(key)?.id);
+      ? (found.agents.get(key) ?? found.retired.get(key))?.id
+      : (
+          found.agents.get(prefix + key) ??
+          found.accounts.get(key) ??
+          found.retired.get(prefix + key)
+        )?.id;
     if (id !== undefined) ids.add(id);
   }
   return [...ids];
-}
-
-/**
- * Who `texts` @mention, for a write whose repository is already read (GraphQL's). 1 call, or none
- * when no text names anyone.
- */
-export async function mentionsOf(
-  deps: Deps,
-  owner: string,
-  name: string,
-  texts: readonly (string | undefined)[],
-): Promise<MentionsIn> {
-  const asked = mentionCandidates(texts, owner + "/" + name, MAX_LOOKUP);
-  if (asked.length === 0) return () => ({});
-  return (await repoAndMentions(deps, owner, name, texts)).mentionsIn;
 }
 
 /**
@@ -388,4 +368,21 @@ export async function repoAndMentions(
 ): Promise<{ readonly repo: DirectoryRepo; readonly mentionsIn: MentionsIn }> {
   const { repo, mentionsIn } = await writeNames(deps, owner, name, [], texts);
   return { repo, mentionsIn };
+}
+
+/**
+ * Who `texts` @mention in repository `owner/name`, for a write that has the repository already (the
+ * GraphQL API's, by node id): one directory batch, or no call when they mention no one.
+ */
+export async function mentionsOf(
+  deps: Deps,
+  owner: string,
+  name: string,
+  texts: readonly (string | undefined)[],
+): Promise<MentionsIn> {
+  const full = owner + "/" + name;
+  const logins = loginsIn(texts, full, MAX_LOOKUP);
+  if (logins.length === 0) return () => ({});
+  const found = await repoAndLogins(deps.directory, owner, name, logins);
+  return (text, asked) => mentionsAmong(found, text, full, asked);
 }

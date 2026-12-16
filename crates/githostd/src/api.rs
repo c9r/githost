@@ -16,6 +16,14 @@ pub struct Agent {
     pub name: String,
     #[serde(default)]
     pub email: String,
+    /// It has a budget, so it runs only where githost's plugin can keep it. Not said is taken as
+    /// having one.
+    #[serde(default = "yes")]
+    pub budget: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug)]
@@ -97,6 +105,10 @@ pub struct View {
     pub name: String,
     #[serde(default)]
     pub capacity: usize,
+    /// Where githost serves MCP: a host of its own in a deployed githost, so never worked out here
+    /// from githost's address.
+    #[serde(default)]
+    pub mcp_url: String,
     #[serde(default)]
     pub sessions: Vec<KnownSession>,
 }

@@ -29,6 +29,54 @@ import {
 import { at, callTool, rpc } from "./rpc.ts";
 import { matchRoute } from "../../repo/src/route-guard.ts";
 import { OBJECT_ROUTES, SERVICE_ROUTES } from "../../repo/src/routes.ts";
+import { ACCOUNT_ROUTES } from "../../auth/src/routes.ts";
+
+/** Each route table mcp calls, by the fakes' name for it, and who opens its claims. */
+const CALLED: Readonly<
+  Record<
+    string,
+    {
+      readonly opens: "repo" | "auth";
+      readonly routes: typeof SERVICE_ROUTES;
+    }
+  >
+> = {
+  repo: { opens: "repo", routes: OBJECT_ROUTES["RepoDomain"] ?? [] },
+  tenant: { opens: "repo", routes: OBJECT_ROUTES["TenantDomain"] ?? [] },
+  inbox: { opens: "repo", routes: OBJECT_ROUTES["InboxDomain"] ?? [] },
+  reads: { opens: "repo", routes: SERVICE_ROUTES },
+  account: { opens: "auth", routes: ACCOUNT_ROUTES },
+};
+
+/**
+ * Which of `calls` the route they reach would refuse for their claim's purpose, and the purposes
+ * checked: the fakes answer whatever the claim.
+ */
+async function refusedOf(
+  tool: string,
+  calls: readonly Sent[],
+): Promise<{ readonly refused: string[]; readonly checked: Set<string> }> {
+  const refused: string[] = [];
+  const checked = new Set<string>();
+  for (const c of calls) {
+    const called = CALLED[c.to];
+    if (called === undefined) continue;
+    const { purpose } = await claimAt(c, called.opens);
+    const [path = ""] = c.path.split("?");
+    const { route } = matchRoute(called.routes, c.method, path);
+    checked.add(c.to);
+    if (
+      !route.accepts.some(
+        (a) =>
+          a.kind === "service" &&
+          a.iss.includes("mcp") &&
+          a.purpose === purpose,
+      )
+    )
+      refused.push(`${tool}: ${route.method} ${route.path} as ${purpose}`);
+  }
+  return { refused, checked };
+}
 
 /** Arguments each registered tool can run with. */
 const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
@@ -358,6 +406,7 @@ const WHO: Account.WhoAmI = {
     endedAt: null,
     endedWhy: null,
     unheardAt: null,
+    wakeRefused: null,
     goalSetAt: Date.UTC(2026, 11, 3),
     goalSetBy: 101,
     goalVersion: 0,
@@ -398,6 +447,7 @@ const SCOUT_SESSION: Session.View = {
   endedAt: null,
   endedWhy: null,
   unheardAt: null,
+  wakeRefused: null,
   goalSetAt: Date.UTC(2026, 11, 3),
   goalSetBy: 101,
   goalVersion: 1,
@@ -1229,14 +1279,9 @@ describe("the tool table", () => {
     }
   });
 
-  it("calls only repo routes that accept mcp's claim for that purpose (the fakes answer whatever the claim)", async () => {
-    const tables: Readonly<Record<string, (typeof OBJECT_ROUTES)[string]>> = {
-      repo: OBJECT_ROUTES["RepoDomain"] ?? [],
-      inbox: OBJECT_ROUTES["InboxDomain"] ?? [],
-      reads: SERVICE_ROUTES,
-    };
+  it("calls only routes that accept mcp's claim for that purpose, repo's and auth's", async () => {
     const refused: string[] = [];
-    let checked = 0;
+    const checked = new Set<string>();
     for (const t of ALL_TOOLS.filter((x) => !VIEW_TOOLS.includes(x))) {
       const w = fakeWorld({
         inbox: answerFor,
@@ -1244,32 +1289,26 @@ describe("the tool table", () => {
         repo: repoAnswer,
         account: accountAnswer,
       });
-      const token = CONNECTOR_TOOLS.includes(t)
-        ? w.accounts.connector.token
-        : w.accounts.person.token;
-      await callTool(w, token, t.name, argsFor(t));
-      for (const c of w.repoCalls()) {
-        const table = tables[c.to];
-        if (table === undefined) continue;
-        const { purpose } = await claimAt(c, "repo");
-        const [path = ""] = c.path.split("?");
-        const { route } = matchRoute(table, c.method, path);
-        checked++;
-        if (
-          !route.accepts.some(
-            (a) =>
-              a.kind === "service" &&
-              a.iss.includes("mcp") &&
-              a.purpose === purpose,
-          )
-        )
-          refused.push(
-            `${t.name}: ${route.method} ${route.path} as ${purpose}`,
-          );
-      }
+      const { connector, person, agent } = w.accounts;
+      // Some tools call elsewhere for an agent than for a person.
+      for (const { token } of CONNECTOR_TOOLS.includes(t)
+        ? [connector]
+        : [person, agent])
+        await callTool(w, token, t.name, argsFor(t));
+      const r = await refusedOf(t.name, w.repoCalls());
+      // Each call's rate charge at the caller's Account, too.
+      const charges = w.authCalls().filter((c) => c.to === "account");
+      const charged = await refusedOf(t.name, charges);
+      refused.push(...r.refused, ...charged.refused);
+      for (const to of r.checked) checked.add(to);
     }
-    expect(checked).toBeGreaterThan(0);
     expect(refused).toEqual([]);
+    expect([...checked].toSorted()).toEqual([
+      "account",
+      "inbox",
+      "reads",
+      "repo",
+    ]);
   });
 
   it("lists only the registered tools a caller's kind sees", async () => {
@@ -1446,6 +1485,7 @@ describe("each tool", () => {
           from: "mona/scout",
           kind: "agent",
           yourPerson: false,
+          otherOwner: false,
           text: "Purge on delete, please.",
         },
       },
@@ -1606,12 +1646,33 @@ describe("the issue tools", () => {
     expect(at(r.body, "result", "structuredContent", "number")).toBe(8);
   });
 
+  it("a write naming more people than one text tells says who wasn't told", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const comment = (markdown: string) =>
+      callTool(w, w.accounts.person.token, "comment", {
+        repo: "mona/kiosk",
+        number: 7,
+        markdown,
+      });
+    const crowd = Array.from({ length: 22 }, (_, i) => "@p" + String(i + 1));
+    const r = await comment(crowd.join(" "));
+    expect(at(r.body, "result", "isError")).toBeUndefined();
+    expect(JSON.stringify(at(r.body, "result", "content"))).toContain(
+      "Not told: @p21, @p22.",
+    );
+    expect(JSON.stringify((await comment("@mona")).body)).not.toContain(
+      "Not told",
+    );
+  });
+
   it("comment and review_pull_request send whom the text mentions and how they hear it", async () => {
     const w = fakeWorld({ repo: repoAnswer });
+    // `@owner/name` is the owner's agent where it has one (scout), else a team, which the Repo looks for (core).
     const said = {
-      markdown: "@mona/scout, look",
+      markdown: "@mona/scout and @mona/core, look",
       reach: { "mona/scout": "now" },
     };
+    const teams = { mentionedTeams: ["core"] };
     await callTool(w, w.accounts.person.token, "comment", {
       repo: "mona/kiosk",
       number: 7,
@@ -1630,8 +1691,8 @@ describe("the issue tools", () => {
         .filter((s) => s.to === "repo")
         .map((s) => s.body),
     ).toMatchObject([
-      { mentions: [SCOUT], reach: { [String(SCOUT)]: "now" } },
-      { mentions: [SCOUT], reach: { [String(SCOUT)]: "now" } },
+      { mentions: [SCOUT], ...teams, reach: { [String(SCOUT)]: "now" } },
+      { mentions: [SCOUT], ...teams, reach: { [String(SCOUT)]: "now" } },
     ]);
     const bad = await callTool(w, w.accounts.person.token, "comment", {
       repo: "mona/kiosk",
@@ -2037,6 +2098,47 @@ describe("comments on a pull request's lines", () => {
         },
       ],
     });
+  });
+
+  it("review_pull_request finds each text's own people, and says which teams are past the review's ten", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const review = async (body: string, comments: readonly string[]) => {
+      const r = await callTool(
+        w,
+        w.accounts.person.token,
+        "review_pull_request",
+        {
+          ...at7,
+          event: "COMMENT",
+          body,
+          comments: comments.map((text, i) => ({
+            path: "src/a.ts",
+            line: i + 1,
+            body: text,
+          })),
+        },
+      );
+      expect(at(r.body, "result", "isError")).toBeUndefined();
+      return JSON.stringify(at(r.body, "result", "content"));
+    };
+    const crowd = (from: number, to: number, of = "@p") =>
+      Array.from({ length: to - from + 1 }, (_, i) => of + String(from + i));
+    // 20 in the summary, whose fence is never closed, and one more person in a comment.
+    const said = await review(crowd(1, 20).join(" ") + "\n```\nlog", [
+      "@mona/scout, look",
+    ]);
+    expect(said).not.toContain("Not told");
+    const sent = w.repoCalls().find((s) => s.path === "/pulls/7/reviews");
+    expect(sent?.body).toMatchObject({ comments: [{ mentions: [SCOUT] }] });
+    // Sixteen teams between two comments: each text is inside its own limit, the review isn't.
+    expect(
+      await review("Two things.", [
+        crowd(1, 8, "@mona/t").join(" "),
+        crowd(9, 16, "@mona/t").join(" "),
+      ]),
+    ).toContain(
+      "Not told: @mona/t11, @mona/t12, @mona/t13, @mona/t14, @mona/t15, @mona/t16.",
+    );
   });
 
   it("review_pull_request refuses one that isn't on a line, saying which, before anything is sent", async () => {
@@ -2739,6 +2841,20 @@ describe("send", () => {
         { to: "nobody", status: 404, error: "no such account" },
       ],
     });
+    // A retired agent's went to who stands in for it, and the answer says who.
+    const passed = fakeWorld({
+      inbox: () => ({
+        status: 201,
+        body: { messageId: "m-9", to: { id: 101, login: "mona" } },
+      }),
+    });
+    const on = await callTool(passed, passed.accounts.agent.token, "send", {
+      to: "mona/scout",
+      text: "hi",
+    });
+    expect(at(on.body, "result", "structuredContent", "sent")).toEqual([
+      { to: "mona", id: "m-9", retired: "mona/scout" },
+    ]);
     const many = await callTool(w, w.accounts.agent.token, "send", {
       to: ["a", "b", "c", "d", "e", "f"],
       text: "hi",
@@ -3435,6 +3551,9 @@ describe("the view tools", () => {
       at(tapped.body, "result", "structuredContent", "binding"),
     );
     expect(again).not.toBe(binding);
+    expect(
+      (await refusedOf("the decision view", w.repoCalls())).refused,
+    ).toEqual([]);
     // An option the view didn't show is refused before anything is read.
     const off = await callTool(
       w,
@@ -3579,6 +3698,9 @@ describe("the project view", () => {
       "not_yours",
     );
     expect(marks()).toHaveLength(2);
+    expect(
+      (await refusedOf("the project view", w.repoCalls())).refused,
+    ).toEqual([]);
   });
 });
 
@@ -3629,6 +3751,9 @@ describe("the For you view", () => {
     expect(
       String(at(arrayAt(at(commit?.body, "edits"))[0], "content")),
     ).toContain("decided: no");
+    expect(
+      (await refusedOf("the For you view", w.repoCalls())).refused,
+    ).toEqual([]);
   });
 });
 

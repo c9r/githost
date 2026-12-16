@@ -11,9 +11,9 @@
 // Interleaving
 // - await sendMoves: requests run meanwhile and may add moves and queue the next send. After it,
 //   only the rows read before the await are deleted (through their last seq).
+import type * as Inbound from "@githost/lib/inbound";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
-import type * as RunnerQueue from "../runner-queue.ts";
 import type * as Ctx from "../runner-queue-context.ts";
 import * as OutboxSql from "./outbox-sql.ts";
 
@@ -55,7 +55,8 @@ async function receiveSend(context: Ctx.Context): Promise<void> {
   const last = moves.at(-1);
   if (last === undefined) return;
   const runner = context.entity.runnerId;
-  const messages: RunnerQueue.SessionMovedMessage[] = moves.map((m) => ({
+  // auth's own type: one it doesn't accept is dropped there, and the session never moves.
+  const messages: Inbound.SessionMovedMessage[] = moves.map((m) => ({
     kind: "session/moved",
     agentId: m.agentId,
     session: m.session,
@@ -65,7 +66,14 @@ async function receiveSend(context: Ctx.Context): Promise<void> {
     why: m.why,
     nativeId: m.nativeId,
     workdir: m.workdir,
-    kept: m.kept,
+    kept:
+      m.kept?.map((k) => ({
+        repo: k.repo,
+        ref: k.ref ?? null,
+        sha: k.sha ?? null,
+        result: k.result ?? null,
+        notes: k.notes ?? [],
+      })) ?? null,
   }));
   try {
     await context.ports.sendMoves(messages);

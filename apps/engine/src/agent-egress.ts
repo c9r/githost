@@ -1,0 +1,235 @@
+// ContainerEgress for an agent's container (container-domain.ts): what answers it at
+// http://gateway.internal. The container is on the internet and calls githost's public address as
+// anyone does, with the agent's own token; here go only the calls that need something it mustn't hold
+// (program projects/runner/notebooks/hosted.md):
+//
+//   /api/runner/…      the runner protocol, with the engine's claim for this agent's container
+//   /claude/v1/…       Claude's API, with the Claude key its owner gave
+//   /disk/<name>       the agent's saved home folder, under its own prefix in R2
+//
+// Anyone in the container can call these: the agent's code can read all that githostd can. So they
+// answer whose container it is (the props, set by ContainerDomain at the start), never what a call
+// says, and do only what this one agent may. Whatever credential a call carries is dropped.
+//
+// Subrequests: the runner protocol 1, the disk 1 (R2), Claude 2 (may it, and the call).
+import type { R2Bucket } from "@cloudflare/workers-types";
+import { HttpError } from "@githost/lib/http-error";
+import * as AgentGithost from "./agent-githost.ts";
+import { GATEWAY_HOST } from "./agent-start.ts";
+import * as Door from "./door.ts";
+
+/** The runner protocol, without CI's part, and without `claude`, which is the engine's own question. */
+const RUNNER_CALLS: Door.Place["calls"] = [
+  ["GET", /^\/api\/runner$/],
+  ["POST", /^\/api\/runner\/jobs\/take$/],
+  ["POST", /^\/api\/runner\/jobs\/[A-Za-z0-9_-]+\/ack$/],
+  ["POST", /^\/api\/runner\/report$/],
+  ["POST", /^\/api\/runner\/sessions\/[A-Za-z0-9_-]+\/(?:state|token)$/],
+  ["PUT", /^\/api\/runner\/sessions\/[A-Za-z0-9_-]+\/transcript$/],
+];
+const RUNNER_HEADERS = [
+  "accept",
+  "content-length",
+  "content-type",
+  "user-agent",
+];
+
+/** What Claude Code calls, and nothing that makes or shows a key, a file or a batch. */
+const CLAUDE_CALLS: Door.Place["calls"] = [
+  ["POST", /^\/v1\/messages$/],
+  ["POST", /^\/v1\/messages\/count_tokens$/],
+  ["GET", /^\/v1\/models(?:\/[A-Za-z0-9._-]+)?$/],
+];
+const CLAUDE_HEADERS = [
+  "accept",
+  "anthropic-",
+  "content-length",
+  "content-type",
+  "user-agent",
+  "x-app",
+  "x-claude-code-",
+  "x-stainless-",
+];
+
+/** A saved object's name: one segment, so nothing in it climbs out of the prefix. */
+const DISK_NAME = /^\/disk\/([A-Za-z0-9][A-Za-z0-9._-]{0,199})$/;
+
+interface AgentEgress {
+  readonly of: AgentGithost.Of;
+  readonly githost: AgentGithost.Githost;
+  /** Agents' saved folders. */
+  readonly folders: R2Bucket;
+}
+
+/** Where an agent's saved folder is kept. */
+const diskPrefix = (of: AgentGithost.Of): string => of.runnerId + "/";
+
+const notServed = (): HttpError =>
+  new HttpError({
+    status: 404,
+    type: "agent-egress",
+    message:
+      "gateway.internal answers /api/runner, /claude and /disk; call githost by its public address",
+  });
+
+/** The runner protocol: githostd's calls, as this container's runner. */
+async function runner(
+  request: Request,
+  url: URL,
+  egress: AgentEgress,
+): Promise<Response> {
+  const place: Door.Place = {
+    origin: egress.githost.origin,
+    calls: RUNNER_CALLS,
+    headers: RUNNER_HEADERS,
+  };
+  if (!Door.allows(place, request.method, url.pathname)) throw notServed();
+  return await Door.passOn(
+    place,
+    request,
+    {
+      who: "agent " + String(egress.of.agentId),
+      path: url.pathname,
+      search: url.search,
+      add: await AgentGithost.claimOf(egress.githost, egress.of),
+      using: "container-claim",
+      hide: [],
+    },
+    egress.githost.send,
+  );
+}
+
+/** An error as Claude's API words one, so Claude Code shows its message. */
+function claudeError(status: number, type: string, message: string): Response {
+  return Response.json({ type: "error", error: { type, message } }, { status });
+}
+
+/** A call to Claude on the owner's key, once githost says this agent may. */
+async function claude(
+  request: Request,
+  url: URL,
+  egress: AgentEgress,
+): Promise<Response> {
+  const place: Door.Place = {
+    origin: egress.githost.claudeApi,
+    calls: CLAUDE_CALLS,
+    headers: CLAUDE_HEADERS,
+  };
+  const path = url.pathname.slice("/claude".length);
+  if (!Door.allows(place, request.method, path)) {
+    await request.body?.cancel();
+    return claudeError(
+      404,
+      "not_found_error",
+      "githost passes on messages, token counts and models, and not this call",
+    );
+  }
+  let spend: AgentGithost.Spend;
+  try {
+    spend = await AgentGithost.spendOf(egress.githost, egress.of);
+  } catch (error) {
+    console.error("agent-egress: may it spend", egress.of.agentId, error);
+    await request.body?.cancel();
+    // Claude Code tries again after a 503, and it's githost that's away, not the key.
+    return claudeError(
+      503,
+      "api_error",
+      "githost couldn't check this agent's Claude key. Try again shortly",
+    );
+  }
+  if (!spend.may) {
+    await request.body?.cancel();
+    return claudeError(403, "permission_error", spend.message);
+  }
+  return await Door.passOn(
+    place,
+    request,
+    {
+      who: "agent " + String(egress.of.agentId),
+      path,
+      search: url.search,
+      add:
+        spend.kind === "key"
+          ? { "x-api-key": spend.key }
+          : { authorization: "Bearer " + spend.key },
+      using: "claude-" + spend.kind,
+      hide: [spend.key],
+    },
+    egress.githost.send,
+  );
+}
+
+/** One object of the agent's saved folder: read, written whole, or deleted. One R2 call. */
+async function disk(
+  request: Request,
+  url: URL,
+  egress: AgentEgress,
+): Promise<Response> {
+  const name = DISK_NAME.exec(url.pathname)?.[1];
+  if (name === undefined) throw notServed();
+  const key = diskPrefix(egress.of) + name;
+  switch (request.method) {
+    case "GET": {
+      const found = await egress.folders.get(key);
+      if (found === null)
+        throw new HttpError({
+          status: 404,
+          type: "not-found",
+          message: "Nothing is saved by that name",
+        });
+      return new Response(found.body, {
+        headers: {
+          "content-length": String(found.size),
+          "content-type": "application/octet-stream",
+        },
+      });
+    }
+    case "PUT": {
+      // R2 takes a stream only with its length. An empty object has no body.
+      if (
+        request.body !== null &&
+        request.headers.get("content-length") === null
+      ) {
+        await request.body.cancel();
+        throw new HttpError({
+          status: 411,
+          type: "length-required",
+          message: "Say how long it is (Content-Length)",
+        });
+      }
+      await egress.folders.put(key, request.body);
+      return new Response(null, { status: 204 });
+    }
+    case "DELETE":
+      await egress.folders.delete(key);
+      return new Response(null, { status: 204 });
+    default:
+      throw new HttpError({
+        status: 405,
+        type: "method",
+        message: "GET, PUT or DELETE",
+      });
+  }
+}
+
+/** An agent's container's call to gateway.internal. */
+async function agentEgress(
+  request: Request,
+  egress: AgentEgress,
+): Promise<Response> {
+  const url = new URL(request.url);
+  try {
+    if (url.hostname !== GATEWAY_HOST) throw notServed();
+    if (url.pathname.startsWith("/claude/"))
+      return await claude(request, url, egress);
+    if (url.pathname.startsWith("/disk/"))
+      return await disk(request, url, egress);
+    return await runner(request, url, egress);
+  } catch (error) {
+    if (!request.bodyUsed) await request.body?.cancel();
+    throw error;
+  }
+}
+
+export type { AgentEgress as Egress };
+export { agentEgress, diskPrefix };
