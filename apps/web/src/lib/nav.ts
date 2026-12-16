@@ -315,6 +315,7 @@ export const TOP_LEVEL = [
   "notifications",
   "organizations",
   "orgs",
+  "pricing",
   "pulls",
   "r",
   "repos",

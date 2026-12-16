@@ -72,6 +72,7 @@ const tenant: Tenant.Port = {
   admitCi: () => Promise.resolve({ ok: true as const }),
   settle: async () => {},
   deliver: async (_t, b) => ({ acked: b.events.at(-1)?.seq ?? 0, refused: [] }),
+  audit: () => Promise.resolve(),
   unlist: async () => {},
   usage: () =>
     Promise.resolve({
@@ -1354,6 +1355,12 @@ describe("forks", () => {
     expect(await forks.release(net, 778, [owned])).toEqual([]);
     // The last borrow of an orphan: now no one holds it.
     expect(await forks.release(net, 779, [owned])).toEqual([owned]);
+    // Again, as after a delete that failed: the same answer, or the pack would stay for good.
+    expect(await forks.release(net, 779, [owned])).toEqual([owned]);
+    // And after a borrow taken back late.
+    await forks.borrow(net, 778, [owned]);
+    expect(await forks.release(net, 779, [owned])).toEqual([]);
+    expect(await forks.release(net, 778, [owned])).toEqual([owned]);
     // A borrow its owner never released stays the owner's to delete.
     await forks.borrow(net, 778, ["r777/c.pack"]);
     expect(await forks.release(net, 778, ["r777/c.pack"])).toEqual([]);

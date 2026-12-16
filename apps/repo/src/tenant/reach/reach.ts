@@ -119,6 +119,19 @@ interface GrantAnswer {
   readonly version: number;
   readonly grant: AgentGrant | null;
   readonly stopped: AgentStop | null;
+  /** Who stopped it last, by login, kept once it begins again; null when it was revoked or retired. */
+  readonly stoppedBy: string | null;
+  /**
+   * When it last began again after a stop or a revocation, as its home heard it; null if never. What
+   * it set going before then stays off.
+   */
+  readonly resumedAt: number | null;
+  /**
+   * When it was retired, as its home heard it, if it might still act until then; null otherwise.
+   * Retiring says its work is finished, so a run it set going before then goes on writing; a stop or
+   * a revocation cuts those off, and retiring the agent after doesn't change that. Revoking it after it was retired clears this.
+   */
+  readonly retiredAt: number | null;
 }
 
 /** `GET /reach/key-standing`: may an agent use a repository's keys now (reach-keys-ops.ts). */

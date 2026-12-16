@@ -7289,6 +7289,7 @@ try {
         "/settings/profile",
         "/settings/tokens",
         "/settings/tokens?new=1",
+        "/settings/tokens/ending",
       ]) {
         const r = await b.get(path);
         expect(r.status === 200, `${path}: ${r.status}`);
