@@ -38,6 +38,7 @@ import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as AccountSql from "../account/account-sql.ts";
 import { agentPage } from "../account/names.ts";
+import * as AgentsClient from "../agents/agents-client.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as Budget from "../budget/budget.ts";
@@ -1106,6 +1107,7 @@ async function modStart(
     );
   if (lander.rank === "agent")
     await AgentsOps.requireStartsAgents(access, lander, now);
+  if (m.picker !== undefined) await refuseOwnPick(access, m.picker);
   const mark = StopOps.markOf(context);
   if (mark !== undefined)
     throw refusedByMod(
@@ -1126,6 +1128,10 @@ async function modStart(
     subject: m.cause.subject,
     by: m.cause.by,
     brought: m.cause.brought,
+    ...(m.cause.fork === true ? { fork: true } : {}),
+    ...(m.picker === undefined
+      ? {}
+      : { picker: { accountId: m.picker.id, login: m.picker.login } }),
   };
   const body: Session.StartBody = {
     runner: null,
@@ -1138,6 +1144,52 @@ async function modStart(
   return await startAs(access, lander, body, undefined, cause, now);
 }
 
+/**
+ * A mod starts no agent that its own chain picked (program project/hooks notebooks/api-as-author.md
+ * §6): an assignment or review request made by the agent itself, by an agent above it, or by one it
+ * made (or one they made), so agents can't set each other off in a loop. Below it is the picker's own
+ * chain's to say (GET /tree there, 1); a person or an account with no tree has none.
+ */
+async function refuseOwnPick(
+  access: Account.ContextAccess,
+  picker: Inbound.ModStartPerson,
+): Promise<void> {
+  const { context } = access;
+  const { entity } = context;
+  const refuse = (): never => {
+    throw refusedByMod(
+      entity.login +
+        " was picked by " +
+        (picker.id === entity.accountId
+          ? "itself"
+          : picker.login + ", an agent in its own chain") +
+        ", and a mod doesn't start an agent its own chain picked",
+    );
+  };
+  if (picker.id === entity.accountId) refuse();
+  if (picker.kind !== "agent") return;
+  const above =
+    AgentsSql.selectTree(context.sql, entity.accountId)?.chain ?? [];
+  if (above.includes(picker.id)) refuse();
+  const token = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "mod-start",
+    aud: ["auth"],
+    acting: { for: entity.accountId },
+    rid: access.rid,
+  });
+  try {
+    const tree = await AgentsClient.getTree(
+      { AccountDomain: context.env.AccountDomain, token },
+      { accountId: picker.id },
+    );
+    if (tree.chain.includes(entity.accountId)) refuse();
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) return;
+    throw error;
+  }
+}
+
 /** The line githost writes above a mod's words: which hook started the session, and on what. */
 function modLine(c: Session.Cause): string {
   return (
@@ -1148,12 +1200,15 @@ function modLine(c: Session.Cause): string {
     " started you, on " +
     c.event +
     " (" +
-    c.subject.type +
-    " " +
-    c.subject.id +
+    (c.fork === true
+      ? "a fork's pull request " + c.subject.id
+      : c.subject.type + " " + c.subject.id) +
     ") by " +
     c.by.login +
     (c.brought ? ", who brought it by git" : "") +
+    (c.picker === undefined
+      ? ""
+      : ", and " + c.picker.login + " chose you there") +
     "."
   );
 }

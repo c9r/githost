@@ -44,6 +44,6 @@ A request that succeeds logs nothing, in the gateway or the engine, except an MC
 - A stylesheet or page reaches the web UI's suites: unit, web, ui and signin. It doesn't reach the git battery, the API suites or the engine's cargo tests.
 - The gateway reaches everything served. The engine and wire crates reach that, plus cargo. A suite's own tests reach that suite.
 - Prose (`README.md`, `CHANGELOG.md`) and CI files reach no suite.
-- The shared machinery (`package.json`, the lockfile, `scripts/build.ts`, `scripts/serve.ts`, the gate itself) reaches every suite. So does any file no rule names: a new directory costs time until it gets a rule, but never a missed failure.
+- The shared machinery (`package.json`, the lockfile, `scripts/build.ts`, `scripts/serve-system.ts`, the gate itself) reaches every suite. So does any file no rule names: a new directory costs time until it gets a rule, but never a missed failure.
 
 `--all` runs every suite whatever changed, as the nightly run on main does. `--only a,b` runs the suites it names. When you add a suite or a directory, add its rule to `scripts/gate-reach.ts`. Its test, `tests/build/gate-reach.test.ts`, shows the shape.

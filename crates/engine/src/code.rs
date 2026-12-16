@@ -955,7 +955,16 @@ fn workflows(g: &gix::Repository, o: &Value) -> Res<Value> {
             files.push(json!({"path": format!(".github/workflows/{n}"), "content": String::from_utf8_lossy(&b.data)}));
         }
     }
-    let changed = if asks { event_paths(g, &commit, o) } else { None };
+    // `changed_of`: the commit whose change is counted, when it isn't the one the files are read at
+    // (pull_request_target reads the default branch's tip, and counts its pull's head).
+    let changed = match (asks, o["changed_of"].as_str()) {
+        (false, _) => None,
+        (true, None) => event_paths(g, &commit, o),
+        (true, Some(of)) => ObjectId::from_hex(of.as_bytes())
+            .ok()
+            .and_then(|id| g.find_commit(id).ok())
+            .and_then(|c| event_paths(g, &c, o)),
+    };
     Ok(json!({"files": files, "truncated": truncated, "head": head_commit(&commit)?, "changed": changed}))
 }
 
@@ -1751,6 +1760,8 @@ mod tests {
         assert_eq!(ask(json!({"commit": side, "since": base.to_string()})), json!(["src-a.txt", "src-b.txt"]));
         assert_eq!(ask(json!({"commit": side, "since": first.to_string()})), json!(["src-b.txt"]));
         assert_eq!(ask(json!({"commit": side})), json!(["src-b.txt"]));
+        // Read at one commit, counted at another: main's files, the side's change.
+        assert_eq!(ask(json!({"commit": moved.to_string(), "changed_of": side, "since": moved.to_string(), "fork_point": true})), json!(["src-a.txt", "src-b.txt"]));
         // A pull request: what it changes, not what its base did since.
         assert_eq!(ask(json!({"commit": side, "since": moved.to_string(), "fork_point": true})), json!(["src-a.txt", "src-b.txt"]));
         // A base that isn't here: not known.

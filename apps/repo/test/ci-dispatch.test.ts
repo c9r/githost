@@ -173,16 +173,16 @@ describe("ci/dispatch", () => {
         state.storage.transactionSync(() => {
           CiDispatchOps.record(
             context,
-            context.entity.repoId,
+            context.entity,
             event,
-            "writer",
+            byOf(context.sql),
             1,
           );
           CiDispatchOps.record(
             context,
-            context.entity.repoId,
+            context.entity,
             event,
-            "writer",
+            byOf(context.sql),
             2,
           );
         });
@@ -746,6 +746,171 @@ describe("ci/dispatch", () => {
     });
   });
 
+  it("lends a pull_request_target job none of a fork's commits: only its workflow read borrows them, to count what the pull changes", async () => {
+    const w = await world();
+    const TARGET = ".github/workflows/target.yml";
+    w.files = [workflow({ on: { pull_request_target: {} } }, TARGET)];
+    const FORK_PACK = "r5555/f1.pack";
+    const OWN_PACK = `r${String(w.repoId)}/p1.pack`;
+    const read: { action: string; keys: readonly string[]; params: unknown }[] =
+      [];
+    await runInDurableObject(
+      w.stub,
+      (instance: RepoDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        ForksSql.setNetwork(sql, w.repoId);
+        listPack(
+          sql,
+          {
+            key: OWN_PACK,
+            objects: 10,
+            bytes: 100,
+            duplicates: 0,
+            agent: "acme",
+            cut: null,
+            merged: null,
+          },
+          1,
+        );
+        sql.exec(
+          "INSERT INTO refs (name, oid, peeled) VALUES ('refs/heads/main', ?, NULL)",
+          A,
+        );
+        // The default branch as read: its one workflow asks for pull_request_target.
+        CiRunsSql.registerWorkflow(
+          sql,
+          w.repoId,
+          { path: TARGET, name: "Target" },
+          1,
+        );
+        sql.exec(
+          "INSERT INTO ci_listeners (event, path, types) VALUES ('pull_request_target', ?, NULL)",
+          TARGET,
+        );
+        const real = instance.portsOf();
+        instance.ports = {
+          ...real,
+          forks: {
+            ...unusedForks,
+            lend: () => Promise.resolve({ keys: [FORK_PACK] }),
+          },
+          engine: {
+            ...real.engine,
+            code: (granted, action, params) => {
+              read.push({ action, keys: granted.scope.keys, params });
+              return real.engine.code(granted, action, params);
+            },
+          },
+        };
+        instance.context = undefined;
+        const context = instance.initContext();
+        if (context === undefined) throw new Error("not constructed");
+        state.storage.transactionSync(() => {
+          const n = IssuesSql.allocateNumber(sql, "pull", null, 1);
+          IssuesSql.insert(sql, {
+            repoId: w.repoId,
+            number: n,
+            title: "From a fork",
+            body: "",
+            author: { accountId: OWNER + 9, ownerId: null },
+            isPull: true,
+            authorRelation: "none",
+            milestone: null,
+            createdAt: 1,
+          });
+          PullsSql.insert(sql, {
+            number: n,
+            head: { ref: "refs/heads/fix", oid: B, repoId: 5555 },
+            base: { ref: "refs/heads/main", oid: A, repoId: w.repoId },
+            draft: false,
+            maintainerCanModify: true,
+            waitingOn: { kind: "reviewers", accounts: [] },
+            topic: null,
+            act: actOf(OWNER + 9),
+          });
+          RecordEvent.event(
+            context,
+            {
+              type: "pulls.opened",
+              actor: person,
+              subject: { kind: "pull", id: String(n) },
+              payload: {},
+            },
+            Date.now(),
+            byOf(context.sql),
+          );
+        });
+      },
+    );
+    await step(w);
+    // The target's read: the default branch's tip, the pull's head counted, the fork's packs lent.
+    expect(
+      read.filter(
+        (r) =>
+          typeof r.params === "object" &&
+          r.params !== null &&
+          "changed_of" in r.params,
+      ),
+    ).toMatchObject([
+      {
+        action: "workflows",
+        keys: [OWN_PACK, FORK_PACK],
+        params: { commit: A, changed_of: B },
+      },
+    ]);
+    // Its one run (the workflow asks for nothing else).
+    const run = await runNow(w);
+    expect(run).toMatchObject({
+      event: "pull_request_target",
+      headOid: A,
+      headBranch: "main",
+    });
+    const job = Object.values(await jobsNow(w, run.runId))[0]?.id;
+    if (job === undefined) throw new Error("no job registered");
+    const jobSeal = await testSeal({
+      iss: "repo",
+      key: TEST_KEYS.repoPrivate,
+      sub: {
+        kind: "job",
+        repoId: w.repoId,
+        run: run.runId,
+        job,
+        attempt: 1,
+        perms: { contents: "read" },
+      },
+    });
+    const res = await w.stub.fetch("https://repo/git/fetch", {
+      method: "POST",
+      headers: {
+        authorization:
+          "Bearer " +
+          (await testSeal({
+            iss: "git",
+            key: TEST_KEYS.gitPrivate,
+            sub: { kind: "service", purpose: "fetch", on: jobSeal },
+          })),
+      },
+      body: JSON.stringify({
+        repo: { owner: "acme", name: "ci" },
+        protocol: 2,
+        wants: [B],
+        haves: [],
+        shallow: [],
+        deepen: null,
+        deepenSince: null,
+        deepenNot: [],
+        filter: null,
+        done: true,
+        caps: [],
+      }),
+    });
+    expect(res.status, await res.clone().text()).toBe(200);
+    // Its fetch of the fork's head reads this repository's own packs only: the head isn't there.
+    expect(await res.json()).toMatchObject({
+      concat: { scope: { keys: [OWN_PACK] } },
+    });
+  });
+
   it("declares what a full step calls, within the Repo's alarm budget", async () => {
     const w = await world();
     for (let i = 0; i < CiDispatchOps.DISPATCH_BATCH; i++)
@@ -785,7 +950,7 @@ describe("ci/dispatch", () => {
           const push = ActsSql.put(sql, actBy(agent, { roleFrom: lead }));
           CiDispatchOps.record(
             context,
-            context.entity.repoId,
+            context.entity,
             {
               type: "refs.pushed",
               actor: agent,
