@@ -1036,6 +1036,8 @@ function tellsOf(
     readonly tell: Map<number, Inbox.Reason>;
     readonly reach: Map<number, Issues.ReachChoice>;
     readonly own: Map<number, NotifyState.Change>;
+    /** Told only by hooks' comments, which wait (IssuesReach.WAITS), so far. */
+    readonly waiting: Set<number>;
     comments: number;
     change: NotifyState.Change;
     /** The actor is told too: a connected app acted as them. */
@@ -1050,6 +1052,7 @@ function tellsOf(
       tell: new Map(),
       reach: new Map(),
       own: new Map(),
+      waiting: new Set(),
       comments: 0,
       change: NotifyState.UNCHANGED,
       mine: false,
@@ -1184,8 +1187,19 @@ function tellsOf(
         ? null
         : people.who(f.changed_by.author).accountId;
     const entry = entryOf(subject, actor);
+    // A hook's comment waits for each agent's next pause, until something else is told with it.
+    const waits =
+      f.kind === "comment" &&
+      IssuesReach.waitsFor(RecordSql.selectCommentReach(sql, f.path));
     const tell = (ids: readonly number[], reason: Inbox.Reason) => {
-      for (const id of ids) if (!entry.tell.has(id)) entry.tell.set(id, reason);
+      for (const id of ids) {
+        if (!waits && entry.waiting.delete(id)) entry.reach.delete(id);
+        if (entry.tell.has(id)) continue;
+        entry.tell.set(id, reason);
+        if (!waits) continue;
+        entry.waiting.add(id);
+        entry.reach.set(id, "send");
+      }
     };
     const was = prior(f.path);
     const before = new Set(mentionsOf(was?.body ?? ""));
@@ -1361,7 +1375,15 @@ function nextTells(
       ...e,
       own,
       look: e.look || (e.actor !== null && ids.includes(e.actor)),
-      tell: [...e.tell, ...more].slice(0, TELL_MAX),
+      // Their turn doesn't wait, though a hook's comment on the same card would have.
+      tell: [
+        ...e.tell.map((t) =>
+          t.reach === "send" && ids.includes(t.accountId)
+            ? { accountId: t.accountId, reason: t.reason }
+            : t,
+        ),
+        ...more,
+      ].slice(0, TELL_MAX),
     });
   };
   for (const key of new Set([...before.keys(), ...after.keys()])) {

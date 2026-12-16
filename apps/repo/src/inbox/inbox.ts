@@ -161,7 +161,13 @@ type Change =
       readonly globs?: readonly string[] | undefined;
     }
   | { readonly kind: "next"; readonly on: boolean }
-  | { readonly kind: "said"; readonly hook: string; readonly text: string }
+  /** A register.ts's hook; `on`: what set it off ("when ines labeled #12"), null when not said. */
+  | {
+      readonly kind: "said";
+      readonly hook: string;
+      readonly on: string | null;
+      readonly text: string;
+    }
   | ({ readonly kind: "done" } & DoneFacet)
   | { readonly kind: "event"; readonly reason: string };
 

@@ -74,13 +74,14 @@ const reachOf = (v: unknown): Inbox.ReachChoice | null =>
 
 /**
  * How `accountId` was asked to hear an event's text: its payload's judged choices (issues-reach.ts),
- * which name only those it mentions.
+ * which name only those it mentions; or one for everyone it tells (a hook's comment).
  */
 function choiceFor(
   event: Events.Val,
   accountId: number,
 ): Inbox.ReachChoice | null {
   const reach = event.payload.reach;
+  if (reach === "send") return reach;
   return typeof reach === "object" && reach !== null
     ? reachOf(Reflect.get(reach, String(accountId)))
     : null;

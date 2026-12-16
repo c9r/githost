@@ -34,6 +34,9 @@ const MAX_MODELS = 8;
 /** The goals GET /usage/goals lists when none is asked, and the most it lists. */
 const GOALS_TOP = 10;
 const MAX_GOALS_TOP = 50;
+/** The days GET /usage/days gives when none is asked, and the most it gives. */
+const DAYS = 30;
+const MAX_DAYS = 92;
 
 type SessionState = Inbound.SessionState;
 
@@ -319,6 +322,15 @@ interface UsageTokens {
 
 interface UsageModelTokens extends UsageTokens {
   readonly model: string;
+}
+
+/** One model's use in a turn or a call, in the Messages API's terms. */
+interface UsageTurnTokens {
+  readonly model: string;
+  readonly input: number;
+  readonly output: number;
+  readonly cacheCreation: number;
+  readonly cacheRead: number;
   /** The part of `cacheCreation` written to the one-hour cache, which costs more. */
   readonly cacheCreation1h: number;
 }
@@ -329,7 +341,7 @@ interface UsageTurn {
   readonly turn: string;
   readonly state: UsageActivity;
   readonly at: number;
-  readonly usage: readonly UsageModelTokens[];
+  readonly usage: readonly UsageTurnTokens[];
 }
 
 /** POST /session/usage. */
@@ -794,6 +806,9 @@ export type {
   UsageActivity as Activity,
   UsageTokens as Tokens,
   UsageModelTokens as ModelTokens,
+  UsageTurnTokens as TurnTokens,
+  UsageDay as Day,
+  UsageDays as Days,
   UsageTurn as Turn,
   UsageBody,
   UsageRecorded,
@@ -828,6 +843,8 @@ export {
   PRUNE_SESSIONS,
   SESSION_TOKEN_MS,
   MAX_GOALS_TOP,
+  DAYS,
+  MAX_DAYS,
   MAX_MODELS,
   MAX_TURNS,
 };

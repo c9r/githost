@@ -429,6 +429,10 @@ unless the step sets it itself or points `GH_HOST` elsewhere. A token given insi
   live there), `actions` and `metadata`. GitHub's other scopes (`packages`, `id-token`,
   `deployments`, ...) grant nothing here; no job token can reach secrets, webhooks or
   administration.
+- It can't create or change a file in `.github/workflows/`, whatever `permissions:` gives it, as on
+  GitHub, nor `.githost/register.ts`, the hooks that judge pushes: not with a push, a commit through the API, or a merge. Merging a branch whose workflow
+  changes are already on the default branch is fine, and so is a new tag or branch at any commit
+  that was already a branch's tip here.
 - A pull request from a fork gets it **read-only**, whatever `permissions:` asks (see [Secrets](#secrets)).
 - Within those permissions it opens, edits and labels issues and pull requests, comments, requests reviews,
   makes releases and their assets, commits files, reports checks and statuses, and re-runs or

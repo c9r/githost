@@ -296,8 +296,20 @@ void describe("the summary", () => {
     );
     assert.equal(s("ci_activity", []), "Ci activity");
     assert.equal(
-      s("x", [{ kind: "said", hook: "h", text: "t".repeat(200) }]).length,
+      s("x", [{ kind: "said", hook: "h", on: null, text: "t".repeat(200) }])
+        .length,
       140,
+    );
+    assert.equal(
+      s("hook", [
+        {
+          kind: "said",
+          hook: "triage",
+          on: "when ines labeled #12",
+          text: "t",
+        },
+      ]),
+      "register.ts's hook triage, when ines labeled #12",
     );
   });
 });

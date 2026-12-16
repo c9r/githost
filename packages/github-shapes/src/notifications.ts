@@ -48,7 +48,12 @@ export type ChangeFacts =
       readonly globs?: readonly string[] | undefined;
     }
   | { readonly kind: "next"; readonly on: boolean }
-  | { readonly kind: "said"; readonly hook: string; readonly text: string }
+  | {
+      readonly kind: "said";
+      readonly hook: string;
+      readonly on: string | null;
+      readonly text: string;
+    }
   | {
       readonly kind: "done";
       readonly what: string;
@@ -551,14 +556,14 @@ function whyOf(s: SummaryFacts): string {
     case "comment":
       return toAsker(s) ? "You asked" : "You commented";
     case "hook": {
-      // Named for the hook, on the push it reacted to (the actor's owner).
+      // The hook's, never anyone's who set it off: they didn't write it. What did is said after.
       const said = s.change.items.find((c) => c.kind === "said");
       const hook =
         said?.kind === "said"
           ? "register.ts's hook " + said.hook
           : "A hook in this repository";
-      const pusher = s.actor?.owner;
-      return pusher === undefined ? hook : hook + ", on " + pusher + "'s push";
+      const on = said?.kind === "said" ? said.on : null;
+      return on === null ? hook : hook + ", " + on;
     }
     case "state_change":
       return toAsker(s) ? "You asked" : "You closed or reopened it";
@@ -725,7 +730,7 @@ export function notificationSummary(s: SummaryFacts, shown?: string): string {
     counted.length > 0 && counted.length === s.change.items.length
       ? counted.reduce((n, c) => n + c, 0)
       : Infinity;
-  // A hook's notice is the hook's: whyOf names it and the push, not its actor.
+  // A hook's notice is the hook's: whyOf names it and what set it off, not its actor.
   const people =
     s.reason === "hook"
       ? []

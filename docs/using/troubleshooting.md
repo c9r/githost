@@ -128,7 +128,7 @@ Your role on the repository is below what that act takes, for example
 [Access](access.md#give-someone-access-to-a-repository).
 
 ### `token lacks <permission>:<level>`
-A fine-grained token is missing a permission, and the `hint` names the one to add. Make a token
+A fine-grained token is missing a permission, and the message names the one to add. Make a token
 with it. [Tokens](access.md#personal-access-tokens-pats)
 
 ### `token expired`

@@ -117,6 +117,11 @@ interface RefWrite {
   readonly login?: string | null | undefined;
   /** The app a person's connection made it through (CanSubject.app). Absent: none. */
   readonly app?: string | null | undefined;
+  /**
+   * The write may choose an empty repository's default branch (RefsOps.mayChoose, asked of its
+   * author). Absent: it doesn't, so a write that forgets to say leaves the default as it was.
+   */
+  readonly choosesDefault?: boolean | undefined;
   /** A `pushed` hook's own write, by its name (pushhooks-actor.ts): it sets off no `pushed` hook. */
   readonly hook?: string | undefined;
   /**

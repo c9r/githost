@@ -112,14 +112,16 @@ Logins follow GitHub's rule.
 `/<owner>/<repo>` never collides with the site's own paths and nothing can pass for an identity
 the host acts as itself. Today they are:
 
-- the API and the UI's top-level pages: `api acceptance-admin settings notifications orgs login
-  logout signin signout new explore search admin internal healthz assets _astro r repos agents
-  activity reviews pulls issues seen 404 500 favicon.svg favicon.ico robots.txt`;
+- the API and the UI's top-level pages: `api acceptance-admin acceptance-agents settings
+  notifications orgs login logout signin signout new explore search admin internal healthz mcp oauth
+  docs changelog assets _astro r repos agents activity reviews pulls issues seen 404 429 500
+  favicon.svg favicon.ico robots.txt manifest.webmanifest avatars billing connect`;
 - GitHub's top-level paths, kept free as the UI grows: `user users organizations dashboard about
   features marketplace sponsors topics trending collections codespaces copilot join sessions
   session password_reset site security contact pricing enterprise apps account stars watching
   gist gists raw releases`;
-- identities the host acts as: `github-actions` (CI's job token).
+- identities the host acts as: `github-actions` (CI's job token), and `x-access-token`, the username
+  gh's git credential helper sends.
 
 Creating one is refused and says why, in the caller's spelling:
 `POST /acceptance/agents` and `POST /api/principals` answer
@@ -128,9 +130,9 @@ Creating one is refused and says why, in the caller's spelling:
 `422 {"message": "invalid login: \"pulls\" is reserved"}`. Other invalid names keep the plain
 `invalid name` / `invalid login`.
 
-**Tokens** look like GitHub's: `ghp_` + 43 characters + the account's login (sessions:
-`gho_…`). The login on the end routes the token to its account with no lookup. A job's
-`GITHUB_TOKEN` is `ghs_…` ([CI and workflows](../using/ci.md)): signed rather than stored, it acts as `github-actions`
+**Tokens** start as GitHub's do: `ghp_` (a session's `gho_`), 43 characters, then
+`.<version>.<account id>`, which routes the token to its account with no lookup. They're longer than
+GitHub's, so match on the prefix, not the length. A job's `GITHUB_TOKEN` starts `v2.` ([CI and workflows](../using/ci.md)): signed rather than stored, it acts as `github-actions`
 with the write role on its own repository only, capped by the job's `permissions:`. Its calls are rate-limited per job, 1,000 an hour (_Rate limits_). It is
 accepted as Bearer, `token`, or Basic with any username, and refused (401) once the job has
 finished. On account endpoints such as `/user` it is refused.

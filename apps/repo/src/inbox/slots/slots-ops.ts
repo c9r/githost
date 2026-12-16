@@ -706,13 +706,25 @@ function changeFor(
         : { kind: "done", ...done };
     }
     default:
-      if (k.startsWith("said:"))
-        return { kind: "said", hook: k.slice("said:".length), text: to };
+      if (k.startsWith("said:")) return saidOf(k.slice("said:".length), to);
       // A mention with no state of its own (its event is its facet) says what a mention facet does.
       if (reason === "mention" || reason === "team_mention")
         return { kind: "mentioned" };
       return { kind: "event", reason };
   }
+}
+
+/** A `said:<hook>` facet's value: what set the hook off, a line, then its words. */
+function saidOf(hook: string, value: string): Inbox.Change {
+  const i = value.indexOf("\n");
+  return i < 0
+    ? { kind: "said", hook, on: null, text: value }
+    : {
+        kind: "said",
+        hook,
+        on: i === 0 ? null : value.slice(0, i),
+        text: value.slice(i + 1),
+      };
 }
 
 const short = (oid: string): string => oid.slice(0, 7);
@@ -769,7 +781,13 @@ function say(c: Inbox.Change): string {
     case "message":
       return "message";
     case "said":
-      return "register.ts's hook " + c.hook + ": " + c.text;
+      return (
+        "register.ts's hook " +
+        c.hook +
+        (c.on === null ? "" : ", " + c.on) +
+        ": " +
+        c.text
+      );
     case "done":
       return doneWords(c, []);
     case "event":
