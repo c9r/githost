@@ -6,6 +6,7 @@
 import {
   anonymous,
   dispatch,
+  report,
   maxSubrequests,
   raw,
   type Route,
@@ -3721,7 +3722,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
  * The CI runner's calls (runner/runner-ops.ts), on its dispatch's claims: api opens them itself, at
  * no call, and goes to repo's service. No caller step: the claims are repo's, not a credential.
  */
-const RUNNER_ROUTES: readonly Route[] = [
+const DISPATCH_ROUTES: readonly Route[] = [
   {
     aspect: "runner",
     method: "GET",
@@ -3985,6 +3986,32 @@ const RUNNER_ROUTES: readonly Route[] = [
     summary:
       "An append at the transcript's end, ≤ 4 MiB (413 before any call past it): verify (1), the session's agent (1), the agent's POST /transcripts/:session (1), which puts it in R2.",
   },
+];
+
+/**
+ * A job in a machine of its own: what a dispatch's runner may call about one job, for that job alone
+ * on its report claims. What decides what runs (registering runs, the workflow files, `concurrency:`)
+ * has no such route.
+ */
+const RUNNING_JOB_ROUTES: readonly Route[] = DISPATCH_ROUTES.filter(
+  (r) =>
+    (r.path.includes("/dispatches/:id/jobs/") &&
+      !r.path.endsWith("/concurrency")) ||
+    (r.method === "GET" && /\/:id\/(?:runs|artifacts)\//.test(r.path)),
+).map((r) => ({
+  ...r,
+  path: r.path.replace(
+    /\/dispatches\/:id(?:\/jobs\/:jobId)?/,
+    "/jobs/:repoId/:jobId",
+  ),
+  accepts: [report],
+  summary:
+    "For the running job itself, on its report claims alone: " + r.summary,
+}));
+
+const RUNNER_ROUTES: readonly Route[] = [
+  ...DISPATCH_ROUTES,
+  ...RUNNING_JOB_ROUTES,
 ];
 
 const API_ROUTES: readonly Route[] = [

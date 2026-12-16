@@ -33,6 +33,7 @@ import * as CiClient from "./ci-client.ts";
 import { LOG_MAX_BYTES, LOG_PART_MAX_BYTES } from "./ci-logs-ops.ts";
 import { runLogsFilename } from "./ci-service-client.ts";
 import { routeCacheService } from "./ci-cache-service.ts";
+import { runnerPath, type RunnerPath } from "./ci-path.ts";
 
 /** The engine's log put, as RepoService calls it (a test gives a fake). */
 type LogPut = EngineServiceClient["logPut"];
@@ -55,56 +56,15 @@ const notFound = (): never => {
   throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
 };
 
-/**
- * `:repoId/dispatches/:id/jobs/:jobId/log[/parts/:seq]` below `/ci`: the ids, and the live part's
- * seq (null for the whole log), else 404.
- */
-function logPath(path: string): {
-  repoId: number;
-  dispatchId: string;
-  jobId: number;
-  seq: number | null;
-} {
-  const parts = path.split("/").slice(1);
-  const [repo, dispatches, dispatchId, jobs, job, log, partsSeg, seqSeg] =
-    parts;
-  const part = parts.length === 8;
-  if (
-    part &&
-    (partsSeg !== "parts" ||
-      seqSeg === undefined ||
-      !/^(?:0|[1-9]\d{0,5})$/.test(seqSeg))
-  )
-    return notFound();
-  if (
-    (parts.length !== 6 && !part) ||
-    repo === undefined ||
-    !/^[1-9]\d{0,15}$/.test(repo) ||
-    dispatches !== "dispatches" ||
-    dispatchId === undefined ||
-    dispatchId === "" ||
-    jobs !== "jobs" ||
-    job === undefined ||
-    !/^[1-9]\d{0,15}$/.test(job) ||
-    log !== "log"
-  )
-    return notFound();
-  let id: string;
-  try {
-    id = decodeURIComponent(dispatchId);
-  } catch {
-    // A malformed escape names no dispatch.
-    return notFound();
-  }
-  return {
-    repoId: Number(repo),
-    dispatchId: id,
-    jobId: Number(job),
-    seq: part ? Number(seqSeg) : null,
-  };
+/** A job's log, `…/log[/parts/:seq]` under the job's path: the live part's seq, null for the whole log; else 404. */
+function logPath(path: string): RunnerPath & { readonly seq: number | null } {
+  const at = runnerPath(path);
+  const m = /^\/log(?:\/parts\/(0|[1-9]\d{0,5}))?$/.exec(at?.rest ?? "");
+  if (at === undefined || m === null) return notFound();
+  return { ...at, seq: m[1] === undefined ? null : Number(m[1]) };
 }
 
-/** The request's bearer token: the dispatch's claims, which the Repo's route checks. */
+/** The request's bearer token: the runner's claims, which the Repo's route checks. */
 function bearerOf(request: Request): string {
   const token = /^Bearer (\S+)$/i.exec(
     request.headers.get("authorization") ?? "",
@@ -113,7 +73,7 @@ function bearerOf(request: Request): string {
     throw new HttpError({
       status: 401,
       type: "unauthenticated",
-      message: "The dispatch's claims are required",
+      message: "The runner's claims are required",
     });
   return token;
 }

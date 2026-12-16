@@ -44,6 +44,7 @@ import {
   PRINCIPAL_CLAIM_KEYS,
   requireDispatchFor,
   requireJobFor,
+  requireReportFor,
   requireService,
   type Runner,
   SEAL_PREFIX,
@@ -154,6 +155,7 @@ const job: Job = {
   attempt: 1,
   perms: { contents: "read", issues: "write" },
 };
+const report: Sub = { kind: "report", repoId: 7, job: 12 };
 const dispatch: Dispatch = {
   kind: "dispatch",
   repoId: 7,
@@ -217,7 +219,7 @@ const serviceKey = (role: IssuerName): Promise<SigningKey> =>
 
 /** The lifetime signers give `sub`'s kind. */
 function lifeOf(sub: Sub): number {
-  return sub.kind === "job"
+  return sub.kind === "job" || sub.kind === "report"
     ? MAX_JOB_CLAIMS_MS
     : sub.kind === "dispatch"
       ? MAX_DISPATCH_CLAIMS_MS
@@ -432,6 +434,7 @@ void describe("the claims seal", () => {
         runner: 60_000,
         job: 24 * 3600_000,
         dispatch: 24 * 3600_000,
+        report: 24 * 3600_000,
         packs: 6 * 3600_000,
         service: 60_000,
       },
@@ -529,7 +532,7 @@ void describe("the claims seal", () => {
 });
 
 void describe("which ring and issuer may state which claims", () => {
-  void it("is one table: principal and runner auth's principal ring, job, dispatch and packs repo's service ring, service any Worker's", () => {
+  void it("is one table: principal and runner auth's principal ring, job, dispatch and packs repo's service ring, report the engine's, service any Worker's", () => {
     assert.deepEqual(
       Object.fromEntries(
         Object.entries(KIND_KEYS).map(([row, k]) => [row, [k.ring, k.iss]]),
@@ -539,6 +542,7 @@ void describe("which ring and issuer may state which claims", () => {
         runner: ["principal", ["auth"]],
         job: ["service", ["repo"]],
         dispatch: ["service", ["repo"]],
+        report: ["service", ["engine"]],
         packs: ["service", ["repo"]],
         service: [
           "service",
@@ -574,6 +578,10 @@ void describe("which ring and issuer may state which claims", () => {
       [api, dispatch, wrongIssuer],
       [authService, dispatch, wrongIssuer],
       [authService, packs, wrongIssuer],
+      // A job's report from anyone but the engine, repo included.
+      [repo, report, wrongIssuer],
+      [api, report, wrongIssuer],
+      [authService, report, wrongIssuer],
       // A service claim from the principal ring: its kid k2 is looked for in auth's service ring,
       // which doesn't list it.
       [auth, anonymous, wrongIssuer],
@@ -1102,6 +1110,76 @@ void describe("a job's claims ride in on", () => {
       assert.deepEqual(
         await refusalOf(
           open(await signRaw(repo, payloadOf(repo, sub, { exp: T0 + 60_000 }))),
+        ),
+        invalid,
+      );
+  });
+
+  void it("requireReportFor takes a job's own report claims bare, and no other claims, no other job, nor any of them in a service claim", async () => {
+    at(T0);
+    const engine = await serviceKey("engine");
+    const api = await serviceKey("api");
+    const repo = await serviceKey("repo");
+    const k = await keys();
+    const claimsOf = async (token: string) =>
+      getAuthClaims(requestWith(token), { keys: k, self: "repo" });
+    const refusal = (f: () => unknown): Refusal => {
+      try {
+        f();
+      } catch (error) {
+        if (error instanceof HttpError)
+          return { status: error.status, type: error.type };
+        throw error;
+      }
+      throw new Error("expected a refusal");
+    };
+    const token = await sign(engine, report, { aud: ["api", "repo"] });
+    const opened = await claimsOf(token);
+    assert.deepEqual(requireReportFor(opened, 7, 12), report);
+    for (const [repoId, id] of [
+      [9, 12],
+      [7, 13],
+    ] as const)
+      assert.deepEqual(
+        refusal(() => requireReportFor(opened, repoId, id)),
+        { status: 403, type: "report-other" },
+      );
+    assert.deepEqual(
+      refusal(() => requireReportFor(undefined, 7, 12)),
+      { status: 401, type: "claims-missing" },
+    );
+    // What a job's report isn't: the job's token, its dispatch's runner, or a caller a front acts for.
+    assert.deepEqual(
+      refusal(() => requireJobFor(opened, 7)),
+      { status: 403, type: "job-required" },
+    );
+    assert.deepEqual(
+      refusal(() => requireDispatchFor(opened, 7, dispatch.dispatch)),
+      { status: 403, type: "dispatch-required" },
+    );
+    for (const other of [job, dispatch])
+      assert.deepEqual(
+        await refusalOf(
+          claimsOf(await sign(repo, other, { aud: ["repo"] })).then((o) =>
+            requireReportFor(o, 7, 12),
+          ),
+        ),
+        { status: 403, type: "report-required" },
+      );
+    assert.deepEqual(
+      await refusalOf(claimsOf(await sign(api, on(token)))),
+      wrongIssuer,
+    );
+    for (const sub of [
+      { ...report, run: 1 },
+      { ...report, job: 0 },
+      { kind: "report", job: 12 },
+    ])
+      assert.deepEqual(
+        await refusalOf(
+          open(
+            await signRaw(engine, payloadOf(engine, sub, { exp: T0 + 60_000 })),
+          ),
         ),
         invalid,
       );

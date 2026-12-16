@@ -175,6 +175,7 @@ function subjectOf(access: Repo.ContextAccess): CanSubject {
       return { ...NO_ONE, kind: "job" };
     case "runner":
     case "dispatch":
+    case "report":
     case "packs":
       return NO_ONE;
   }

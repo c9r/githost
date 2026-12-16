@@ -127,6 +127,7 @@ type ClaimsKindRow =
   | "runner"
   | "job"
   | "dispatch"
+  | "report"
   | "packs"
   | "service";
 
@@ -165,7 +166,7 @@ const CLAIMS_SKEW_MS = 5_000;
 /**
  * Which ring and issuers may state which claims (system-design.md, "Who may issue which kind"): a
  * principal or a runner only auth's principal ring; a job or a pack grant only repo's service ring;
- * a service claim any Worker's own service ring. The one table: opening and signing both read it.
+ * a job's report only the engine's service ring; a service claim any Worker's own service ring. The one table: opening and signing both read it.
  * (The engine's pack-job report goes unsigned by queue, so it has no kind here: repo-packs.md.)
  */
 const KIND_KEYS: Readonly<Record<ClaimsKindRow, ClaimsKindKeys>> = {
@@ -177,6 +178,7 @@ const KIND_KEYS: Readonly<Record<ClaimsKindRow, ClaimsKindKeys>> = {
     iss: ["repo"],
     lifetime: MAX_DISPATCH_CLAIMS_MS,
   },
+  report: { ring: "service", iss: ["engine"], lifetime: MAX_JOB_CLAIMS_MS },
   packs: { ring: "service", iss: ["repo"], lifetime: MAX_PACKS_CLAIMS_MS },
   service: { ring: "service", iss: ISSUER_NAMES, lifetime: CLAIMS_MS },
 };
@@ -454,6 +456,21 @@ interface ClaimsDispatch {
 }
 
 /**
+ * A CI job's own calls home: its reports, log, artifacts and caches, and nothing else. The engine's
+ * to state, for the Container it started for that job, as each call leaves it (a job never holds
+ * one there); a native runner's is made once, with the job. It isn't what the job may do with the
+ * repository, which is the job's own claims (ClaimsJob): only the routes under the job's own path
+ * take this, and they check the job is still going.
+ */
+interface ClaimsReport {
+  readonly kind: "report";
+  /** The repository's id. */
+  readonly repoId: number;
+  /** The job's id, which names its run and attempt. */
+  readonly job: number;
+}
+
+/**
  * A registered runner (its raw `ghn_` token verified by auth). The rows decide and the claim only
  * narrows: take and finish check `runner` and `owner` against their own rows and refuse a queue not
  * in `queues`.
@@ -560,6 +577,7 @@ type ClaimsSub =
   | ClaimsPrincipal
   | ClaimsJob
   | ClaimsDispatch
+  | ClaimsReport
   | ClaimsRunner
   | ClaimsPacks
   | ClaimsServiceSub;
@@ -569,6 +587,7 @@ type Claims =
   | ClaimsPrincipal
   | ClaimsJob
   | ClaimsDispatch
+  | ClaimsReport
   | ClaimsRunner
   | ClaimsPacks
   | ClaimsService;
@@ -718,6 +737,7 @@ function kindRow(kind: (ClaimsSub | Claims)["kind"]): ClaimsKindRow {
       return "principal";
     case "job":
     case "dispatch":
+    case "report":
     case "runner":
     case "packs":
     case "service":
@@ -845,6 +865,7 @@ const PRINCIPAL_KEYS = [
 ] as const;
 const JOB_KEYS = ["kind", "repoId", "run", "job", "attempt", "perms"] as const;
 const DISPATCH_KEYS = ["kind", "repoId", "dispatch"] as const;
+const REPORT_KEYS = ["kind", "repoId", "job"] as const;
 const RUNNER_KEYS = ["kind", "runner", "owner", "queues"] as const;
 const PACKS_KEYS = [
   "kind",
@@ -989,6 +1010,12 @@ function parseDispatch(
   return { kind: "dispatch", repoId: value.repoId, dispatch: value.dispatch };
 }
 
+function parseReport(value: Record<string, unknown>): ClaimsReport | undefined {
+  if (!hasOnly(value, REPORT_KEYS) || !isId(value.repoId) || !isId(value.job))
+    return undefined;
+  return { kind: "report", repoId: value.repoId, job: value.job };
+}
+
 function parseRunner(value: Record<string, unknown>): ClaimsRunner | undefined {
   if (
     !hasOnly(value, RUNNER_KEYS) ||
@@ -1080,6 +1107,8 @@ function parseSub(value: unknown): ClaimsSub | undefined {
       return parseJob(value);
     case "dispatch":
       return parseDispatch(value);
+    case "report":
+      return parseReport(value);
     case "runner":
       return parseRunner(value);
     case "packs":
@@ -1186,6 +1215,7 @@ function unverifiedKind(
     case "connector":
     case "job":
     case "dispatch":
+    case "report":
     case "runner":
     case "packs":
     case "service":
@@ -1456,6 +1486,40 @@ function requireDispatchFor(
 }
 
 /**
+ * The running job a request reports for: its report claims, presented as they are (never through a
+ * service claim, so no front can act on them). `job` is the path's:
+ * - no claims at all: 401 `claims-missing`;
+ * - claims, but not a report's: 403 `report-required`;
+ * - another repository's or another job's: 403 `report-other`.
+ * Whether the job is still going is the callee's row's to say.
+ */
+function requireReportFor(
+  opened: ClaimsOpened | undefined,
+  repoId: number,
+  job: number,
+): ClaimsReport {
+  if (opened === undefined)
+    throw refused(
+      "claims-missing",
+      "This endpoint takes a job's report claims",
+    );
+  const { claims } = opened;
+  if (claims.kind !== "report")
+    throw new HttpError({
+      status: 403,
+      type: "report-required",
+      message: "This endpoint takes a job's report claims",
+    });
+  if (claims.repoId !== repoId || claims.job !== job)
+    throw new HttpError({
+      status: 403,
+      type: "report-other",
+      message: "These claims are for another job",
+    });
+  return claims;
+}
+
+/**
  * Compare an agent's seal with `current`, the version the agent's home Tenant answered (system-design.md,
  * "An agent's grant is read from rows"). Both directions refuse:
  * - older: 401 `grant-stale`. The seal predates a narrowing the Tenant already holds. A front that gets
@@ -1710,6 +1774,7 @@ export {
   openClaims,
   packsDigest,
   requireDispatchFor,
+  requireReportFor,
   requireJobFor,
   requireService,
   sealExpiry,

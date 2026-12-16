@@ -6,6 +6,7 @@ import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
 import type * as Dispatch from "./ci-dispatch.ts";
+import { jobBase, runnerBase, type RunnerOf } from "./ci-path.ts";
 
 /** GET /ci/commits/:oid/checks' params: a page, by name (the default) or failing first. */
 interface CheckListParams extends Repo.PageParams {
@@ -275,7 +276,7 @@ async function registerRun(
 async function reportJob(
   access: CollabAccess,
   repoId: number,
-  dispatchId: string,
+  dispatchId: string | null,
   jobId: number,
   body: Ci.JobReport,
 ): Promise<Ci.JobAnswer> {
@@ -284,7 +285,7 @@ async function reportJob(
       access,
       repoId,
       "POST",
-      "/ci/dispatches/" + seg(dispatchId) + "/jobs/" + String(jobId),
+      "/ci" + jobBase(dispatchId, jobId),
       body,
     )
   ).json<Ci.JobAnswer>();
@@ -443,6 +444,18 @@ async function runnerAsk(
   return response.json<unknown>();
 }
 
+/** `POST /ci/running/:jobId`: a running job's report of itself, on its report claims, as it came. One call. */
+async function runningJobReport(
+  access: CollabAccess,
+  repoId: number,
+  jobId: number,
+  body: unknown,
+): Promise<unknown> {
+  return (
+    await callRepo(access, repoId, "POST", "/ci" + jobBase(null, jobId), body)
+  ).json<unknown>();
+}
+
 /** `POST /ci/workflows/dispatches`: a workflow_dispatch, sent like any dispatch. */
 async function workflowDispatch(
   access: CollabAccess,
@@ -503,7 +516,7 @@ async function getJob(
 async function logUpload(
   access: CollabAccess,
   repoId: number,
-  dispatchId: string,
+  dispatchId: string | null,
   jobId: number,
 ): Promise<Ci.LogUpload> {
   return (
@@ -511,7 +524,7 @@ async function logUpload(
       access,
       repoId,
       "POST",
-      "/ci/dispatches/" + seg(dispatchId) + "/jobs/" + String(jobId) + "/log",
+      "/ci" + jobBase(dispatchId, jobId) + "/log",
       {},
     )
   ).json<Ci.LogUpload>();
@@ -524,7 +537,7 @@ async function logUpload(
 async function logPartUpload(
   access: CollabAccess,
   repoId: number,
-  dispatchId: string,
+  dispatchId: string | null,
   jobId: number,
   seq: number,
 ): Promise<Ci.LogUpload> {
@@ -533,12 +546,7 @@ async function logPartUpload(
       access,
       repoId,
       "POST",
-      "/ci/dispatches/" +
-        seg(dispatchId) +
-        "/jobs/" +
-        String(jobId) +
-        "/log/parts/" +
-        String(seq),
+      "/ci" + jobBase(dispatchId, jobId) + "/log/parts/" + String(seq),
       {},
     )
   ).json<Ci.LogUpload>();
@@ -548,7 +556,7 @@ async function logPartUpload(
 async function logStored(
   access: CollabAccess,
   repoId: number,
-  dispatchId: string,
+  dispatchId: string | null,
   jobId: number,
   body: Ci.LogStored,
 ): Promise<Ci.CheckVal> {
@@ -557,11 +565,7 @@ async function logStored(
       access,
       repoId,
       "POST",
-      "/ci/dispatches/" +
-        seg(dispatchId) +
-        "/jobs/" +
-        String(jobId) +
-        "/log/stored",
+      "/ci" + jobBase(dispatchId, jobId) + "/log/stored",
       body,
     )
   ).json<Ci.CheckVal>();
@@ -900,15 +904,13 @@ interface JobListParams extends Repo.PageParams {
 // artifacts
 
 function artifactPath(
-  dispatchId: string,
+  dispatchId: string | null,
   jobId: number,
   artifactId?: number,
 ): string {
   return (
-    "/ci/dispatches/" +
-    seg(dispatchId) +
-    "/jobs/" +
-    String(jobId) +
+    "/ci" +
+    jobBase(dispatchId, jobId) +
     "/artifacts" +
     (artifactId === undefined ? "" : "/" + String(artifactId))
   );
@@ -918,7 +920,7 @@ function artifactPath(
 async function startArtifact(
   access: CollabAccess,
   repoId: number,
-  dispatchId: string,
+  dispatchId: string | null,
   jobId: number,
   start: Ci.ArtifactStart,
 ): Promise<Ci.ArtifactStarted> {
@@ -937,7 +939,7 @@ async function startArtifact(
 async function artifactUploadStarted(
   access: CollabAccess,
   repoId: number,
-  dispatchId: string,
+  dispatchId: string | null,
   jobId: number,
   artifactId: number,
   uploadId: string,
@@ -957,7 +959,7 @@ async function artifactUploadStarted(
 async function artifactUpload(
   access: CollabAccess,
   repoId: number,
-  dispatchId: string,
+  dispatchId: string | null,
   jobId: number,
   artifactId: number,
   uploadId: string,
@@ -978,7 +980,7 @@ async function artifactUpload(
 async function completeArtifact(
   access: CollabAccess,
   repoId: number,
-  dispatchId: string,
+  dispatchId: string | null,
   jobId: number,
   artifactId: number,
   done: { readonly uploadId: string; readonly size: number },
@@ -998,7 +1000,7 @@ async function completeArtifact(
 async function abortArtifact(
   access: CollabAccess,
   repoId: number,
-  dispatchId: string,
+  dispatchId: string | null,
   jobId: number,
   artifactId: number,
   uploadId: string,
@@ -1092,7 +1094,7 @@ async function deleteArtifact(
 async function summaryPut(
   access: CollabAccess,
   repoId: number,
-  dispatchId: string,
+  dispatchId: string | null,
   jobId: number,
   bytes: number,
 ): Promise<{ readonly key: string }> {
@@ -1101,11 +1103,7 @@ async function summaryPut(
       access,
       repoId,
       "POST",
-      "/ci/dispatches/" +
-        seg(dispatchId) +
-        "/jobs/" +
-        String(jobId) +
-        "/summary",
+      "/ci" + jobBase(dispatchId, jobId) + "/summary",
       { bytes },
     )
   ).json<{ readonly key: string }>();
@@ -1115,7 +1113,7 @@ async function summaryPut(
 async function runnerArtifacts(
   access: CollabAccess,
   repoId: number,
-  dispatchId: string,
+  of: RunnerOf,
   runId: number,
 ): Promise<{
   readonly artifacts: {
@@ -1130,11 +1128,7 @@ async function runnerArtifacts(
       access,
       repoId,
       "GET",
-      "/ci/dispatches/" +
-        seg(dispatchId) +
-        "/runs/" +
-        String(runId) +
-        "/artifacts",
+      "/ci" + runnerBase(of) + "/runs/" + String(runId) + "/artifacts",
     )
   ).json<{
     readonly artifacts: {
@@ -1150,7 +1144,7 @@ async function runnerArtifacts(
 async function runnerArtifactZip(
   access: CollabAccess,
   repoId: number,
-  dispatchId: string,
+  of: RunnerOf,
   artifactId: number,
 ): Promise<{
   readonly key: string;
@@ -1162,11 +1156,7 @@ async function runnerArtifactZip(
       access,
       repoId,
       "GET",
-      "/ci/dispatches/" +
-        seg(dispatchId) +
-        "/artifacts/" +
-        String(artifactId) +
-        "/zip",
+      "/ci" + runnerBase(of) + "/artifacts/" + String(artifactId) + "/zip",
     )
   ).json<{
     readonly key: string;
@@ -1183,6 +1173,7 @@ export type {
   RunnerAsk,
 };
 export {
+  runningJobReport,
   runnerArtifacts,
   runnerArtifactZip,
   cacheUsage,

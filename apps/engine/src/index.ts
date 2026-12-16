@@ -20,7 +20,8 @@ import {
   logRangeRoute,
 } from "./logs.ts";
 import { planRoute } from "./plan-route.ts";
-import { runnerEgress } from "./runner-egress.ts";
+import { mintReportClaims } from "./report-claims.ts";
+import { type EgressJob, jobEgress, runnerEgress } from "./runner-egress.ts";
 import { logPutRoute, packsRoute, putRoute } from "./service.ts";
 import workflowWasm from "../build/workflow.wasm";
 
@@ -64,6 +65,23 @@ export class RunnerEgress extends WorkerEntrypoint<
     return runnerEgress(req, {
       dispatch: this.ctx.props.dispatch,
       gateway: this.env.RUNNER_GATEWAY,
+      send: (r) => fetch(r),
+    });
+  }
+}
+
+/** What a job's object gives its Container's start: the job it has to itself. */
+interface JobEgressProps {
+  readonly job?: EgressJob | undefined;
+}
+
+/** The egress of a Container with one job to itself (runner-egress.ts): one call to the public origin per request. */
+export class JobEgress extends WorkerEntrypoint<EngineEnv, JobEgressProps> {
+  override fetch(req: Request): Promise<Response> {
+    return jobEgress(req, {
+      job: this.ctx.props.job,
+      gateway: this.env.RUNNER_GATEWAY,
+      mint: (job) => mintReportClaims(this.env.SERVICE_KEYS, job),
       send: (r) => fetch(r),
     });
   }

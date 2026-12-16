@@ -17,6 +17,8 @@
 //        R2's get, streamed
 //   PUT  /ci/:repoId/dispatches/:id/jobs/:jobId/summary   (≤ MAX_SUMMARY)            2: the Repo's
 //        check and note, R2's put
+//
+// A job in a machine of its own calls the same under `/ci/:repoId/running/:jobId` (ci-path.ts).
 import type { R2UploadedPart } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
@@ -27,6 +29,7 @@ import {
   MAX_SUMMARY,
 } from "./ci-artifacts-ops.ts";
 import * as CiClient from "./ci-client.ts";
+import { runnerPath, type RunnerJob, type RunnerOf } from "./ci-path.ts";
 
 /** The most a complete or abort body or a start's JSON is: a full parts list fits. */
 const MAX_JSON = 1024 * 1024;
@@ -47,38 +50,26 @@ const json = (v: unknown, status = 200): Response =>
 
 /** Where an artifact request goes, parsed from its path below `/ci`. */
 type ArtifactAt =
-  | {
-      readonly kind: "start";
-      readonly repoId: number;
-      readonly dispatchId: string;
-      readonly jobId: number;
-    }
-  | {
+  | (RunnerJob & { readonly kind: "start"; readonly repoId: number })
+  | (RunnerJob & { readonly kind: "summary"; readonly repoId: number })
+  | (RunnerJob & {
       readonly kind: "part" | "complete" | "abort";
       readonly repoId: number;
-      readonly dispatchId: string;
-      readonly jobId: number;
       readonly artifactId: number;
       readonly part: number;
-    }
+    })
   | {
       readonly kind: "zip";
       readonly repoId: number;
       readonly artifactId: number;
-      /** The runner's download, on its dispatch's claims; null: a reader's. */
-      readonly dispatchId: string | null;
+      /** The runner's download, on its own claims; null: a reader's. */
+      readonly of: RunnerOf | null;
     }
   | {
       readonly kind: "runs";
       readonly repoId: number;
-      readonly dispatchId: string;
+      readonly of: RunnerOf;
       readonly runId: number;
-    }
-  | {
-      readonly kind: "summary";
-      readonly repoId: number;
-      readonly dispatchId: string;
-      readonly jobId: number;
     };
 
 const ID = "([1-9]\\d{0,15})";
@@ -91,76 +82,51 @@ function artifactAt(path: string): ArtifactAt | undefined {
       kind: "zip",
       repoId: Number(zip[1]),
       artifactId: Number(zip[2]),
-      dispatchId: null,
+      of: null,
     };
-  const runner = new RegExp(
+  // A run's, for download-artifact: a dispatch's runs, or the running job's own.
+  const run = new RegExp(
     "^/" +
       ID +
-      "/dispatches/([^/]+)/(?:runs/" +
+      "/(?:running/" +
+      ID +
+      "|dispatches/([^/]+))/(?:runs/" +
       ID +
       "/artifacts|artifacts/" +
       ID +
       "/zip)$",
   ).exec(path);
-  if (runner !== null) {
-    let dispatchId: string;
+  if (run !== null) {
+    const repoId = Number(run[1]);
+    let of: RunnerOf;
     try {
-      dispatchId = decodeURIComponent(runner[2] ?? "");
+      of =
+        run[2] === undefined
+          ? { dispatchId: decodeURIComponent(run[3] ?? "") }
+          : { jobId: Number(run[2]) };
     } catch {
       return notFound();
     }
-    return runner[3] !== undefined
-      ? {
-          kind: "runs",
-          repoId: Number(runner[1]),
-          dispatchId,
-          runId: Number(runner[3]),
-        }
-      : {
-          kind: "zip",
-          repoId: Number(runner[1]),
-          artifactId: Number(runner[4]),
-          dispatchId,
-        };
+    return run[4] !== undefined
+      ? { kind: "runs", repoId, of, runId: Number(run[4]) }
+      : { kind: "zip", repoId, of, artifactId: Number(run[5]) };
   }
-  const summary = new RegExp(
-    "^/" + ID + "/dispatches/([^/]+)/jobs/" + ID + "/summary$",
-  ).exec(path);
-  if (summary !== null) {
-    let id: string;
-    try {
-      id = decodeURIComponent(summary[2] ?? "");
-    } catch {
-      return notFound();
-    }
-    return {
-      kind: "summary",
-      repoId: Number(summary[1]),
-      dispatchId: id,
-      jobId: Number(summary[3]),
-    };
-  }
+  const at = runnerPath(path);
+  if (at === undefined) return undefined;
+  const base = {
+    repoId: at.repoId,
+    dispatchId: at.dispatchId,
+    jobId: at.jobId,
+  };
+  if (at.rest === "/summary") return { kind: "summary", ...base };
   const m = new RegExp(
-    "^/" +
-      ID +
-      "/dispatches/([^/]+)/jobs/" +
-      ID +
-      "/artifacts(?:/" +
-      ID +
-      "/(?:parts/(\\d{1,6})|(complete)|(abort)))?$",
-  ).exec(path);
+    "^/artifacts(?:/" + ID + "/(?:parts/(\\d{1,6})|(complete)|(abort)))?$",
+  ).exec(at.rest);
   if (m === null) return undefined;
-  let dispatchId: string;
-  try {
-    dispatchId = decodeURIComponent(m[2] ?? "");
-  } catch {
-    return notFound();
-  }
-  const base = { repoId: Number(m[1]), dispatchId, jobId: Number(m[3]) };
-  if (m[4] === undefined) return { kind: "start", ...base };
+  if (m[1] === undefined) return { kind: "start", ...base };
   const kind =
-    m[5] !== undefined ? "part" : m[6] !== undefined ? "complete" : "abort";
-  return { kind, ...base, artifactId: Number(m[4]), part: Number(m[5] ?? 0) };
+    m[2] !== undefined ? "part" : m[3] !== undefined ? "complete" : "abort";
+  return { kind, ...base, artifactId: Number(m[1]), part: Number(m[2] ?? 0) };
 }
 
 /** The request's bearer token: the dispatch's claims or the reader's, which the Repo checks. */
@@ -255,22 +221,17 @@ async function routeArtifactsService(
 
   if (at.kind === "runs")
     return json(
-      await CiClient.runnerArtifacts(
-        access,
-        at.repoId,
-        at.dispatchId,
-        at.runId,
-      ),
+      await CiClient.runnerArtifacts(access, at.repoId, at.of, at.runId),
     );
 
   if (at.kind === "zip") {
     const plan =
-      at.dispatchId === null
+      at.of === null
         ? await CiClient.artifactZip(access, at.repoId, at.artifactId)
         : await CiClient.runnerArtifactZip(
             access,
             at.repoId,
-            at.dispatchId,
+            at.of,
             at.artifactId,
           );
     const obj = await env.packs.get(plan.key);
@@ -294,7 +255,7 @@ async function routeArtifactsService(
     throw new HttpError({
       status: 401,
       type: "unauthenticated",
-      message: "The dispatch's claims are required",
+      message: "The runner's claims are required",
     });
 
   if (at.kind === "summary") {

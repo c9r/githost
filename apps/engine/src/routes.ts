@@ -249,6 +249,9 @@ const RUNNER_EGRESS_PATHS: readonly (readonly [Method, string])[] = [
   ["GET", "/api/runner/ci/dispatches/*"],
   ["POST", "/api/runner/ci/dispatches/*"],
   ["PUT", "/api/runner/ci/dispatches/*"],
+  ["GET", "/api/runner/ci/jobs/:repoId/:jobId/*"],
+  ["POST", "/api/runner/ci/jobs/:repoId/:jobId/*"],
+  ["PUT", "/api/runner/ci/jobs/:repoId/:jobId/*"],
   ["POST", "/:owner/:repo/git-upload-pack"],
 ];
 const RUNNER_EGRESS_ROUTES: readonly Route[] = RUNNER_EGRESS_PATHS.map(
@@ -256,7 +259,8 @@ const RUNNER_EGRESS_ROUTES: readonly Route[] = RUNNER_EGRESS_PATHS.map(
     aspect: "runner-egress",
     method,
     path,
-    // Decided where it's sent, by the bearer it carries: here only the dispatch's own path passes.
+    // Decided where it's sent, by the bearer it carries: here only the dispatch's own path passes,
+    // or the job's own, whose bearer JobEgress makes.
     accepts: [],
     subrequests: 1,
     summary:

@@ -6,6 +6,7 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import { resolve } from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
 import { Miniflare } from "miniflare";
+import { importIssuerKeys, openClaims } from "@githost/lib/claims";
 import { makeKeys } from "../../../config/keys.ts";
 import { workerOptions } from "../../../scripts/workers.ts";
 import { builtWorker } from "./built-worker.ts";
@@ -55,13 +56,24 @@ before(async () => {
     exportName: "RunnerEgress",
     props: dispatch === undefined ? {} : { dispatch },
   });
+  const jobEgress = (job?: { repoId: number; jobId: number }) => ({
+    type: "worker" as const,
+    worker: built.config.name,
+    exportName: "JobEgress",
+    props: job === undefined ? {} : { job },
+  });
   mf = new Miniflare({
     workers: [
       {
         config: {
           name: "container",
           compatibilityDate: built.config.compatibilityDate,
-          env: { Mine: egress(MINE), Unnamed: egress() },
+          env: {
+            Mine: egress(MINE),
+            Unnamed: egress(),
+            Job: jobEgress({ repoId: 501, jobId: 12 }),
+            NoJob: jobEgress(),
+          },
           manifest: {
             mainModule: "container.js",
             modules: {
@@ -228,5 +240,109 @@ void describe("RunnerEgress", () => {
       new Headers(r.headers).get("location"),
       "https://elsewhere.example/zip",
     );
+  });
+});
+
+void describe("JobEgress", () => {
+  const OWN = "/api/runner/ci/jobs/501/12";
+
+  void it("sends the job's own calls on under a claim made here for that job, whatever the job sent", async () => {
+    const published = await importIssuerKeys(
+      keys.principalPublic,
+      keys.servicePublic,
+    );
+    const made = new Set<string>();
+    for (const [method, path] of [
+      ["POST", OWN],
+      ["POST", `${OWN}/log`],
+      ["POST", `${OWN}/log/parts/3`],
+      ["PUT", `${OWN}/artifacts/7/parts/1`],
+      ["GET", `${OWN}/caches/9`],
+      ["GET", `${OWN}/runs/8/artifacts`],
+    ] as const) {
+      const r = await call(
+        method,
+        path,
+        {
+          headers: { authorization: "Bearer another-jobs", cookie: "a=b" },
+          ...(method === "GET" ? {} : { body: "x" }),
+        },
+        "Job",
+      );
+      assert.equal(r.status, 200, path);
+      const got = seen.at(-1);
+      assert.deepEqual([got?.method, got?.path], [method, path]);
+      assert.equal(got?.headers.cookie, undefined);
+      const token = /^Bearer (\S+)$/.exec(
+        got?.headers.authorization ?? "",
+      )?.[1];
+      assert.ok(token !== undefined);
+      made.add(token);
+      for (const self of ["api", "repo"] as const)
+        assert.deepEqual(
+          (await openClaims(token, { keys: published, self, now: Date.now() }))
+            .claims,
+          { kind: "report", repoId: 501, job: 12 },
+        );
+      // Nowhere else takes it, and not for long.
+      for (const self of ["git", "auth", "web", "mcp", "engine"] as const)
+        await assert.rejects(
+          openClaims(token, { keys: published, self, now: Date.now() }),
+        );
+      await assert.rejects(
+        openClaims(token, {
+          keys: published,
+          self: "repo",
+          now: Date.now() + 70_000,
+        }),
+      );
+      assert.doesNotMatch(r.body, /v2\./, "the job never sees it");
+    }
+    assert.equal(made.size, 6, "one a call");
+  });
+
+  void it("sends a checkout on with the token the job was given, and no claim", async () => {
+    const r = await call(
+      "POST",
+      "/acme/widgets/git-upload-pack",
+      { headers: { authorization: "Basic am9i" }, body: "x" },
+      "Job",
+    );
+    assert.equal(r.status, 200);
+    assert.equal(seen.at(-1)?.headers.authorization, "Basic am9i");
+  });
+
+  void it("refuses another job's address however it's written, and everything that isn't its own", async () => {
+    for (const [method, path] of [
+      ["POST", "/api/runner/ci/jobs/501/13"],
+      ["POST", "/api/runner/ci/jobs/501/123/log"],
+      ["POST", "/api/runner/ci/jobs/502/12/log"],
+      ["POST", `${OWN}/../13/log`],
+      ["POST", `${OWN}/%2e%2e/13/log`],
+      ["POST", `${OWN}/..%2F13/log`],
+      ["POST", `${OWN}%2F..%2F13/log`],
+      ["POST", `${OWN}//log`],
+      ["POST", `${OWN}/`],
+      ["POST", `${OWN}/log?x=1`],
+      ["DELETE", `${OWN}/artifacts/7`],
+      ["POST", `${CI}/jobs/12/log`],
+      ["POST", `${CI}/runs`],
+      ["GET", `${CI}/workflows`],
+      ["POST", "/api/runner/jobs/take"],
+      ["POST", "/api/v3/repos/acme/widgets/issues"],
+      ["POST", "/acme/widgets/git-receive-pack"],
+      ["POST", `http://elsewhere.example${OWN}/log`],
+    ] as const) {
+      const r = await call(
+        method,
+        path,
+        method === "GET" ? {} : { body: "x" },
+        "Job",
+      );
+      assert.equal(r.status, 403, path);
+      assert.match(r.body, /only this job's own reports/);
+    }
+    assert.equal((await call("POST", OWN, { body: "x" }, "NoJob")).status, 403);
+    assert.equal(seen.length, 0, "nothing reached the origin");
   });
 });

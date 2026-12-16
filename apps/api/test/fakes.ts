@@ -326,6 +326,20 @@ async function dispatchSeal(repoId: number, dispatch: string): Promise<string> {
   });
 }
 
+/** A running job's report claims, as the engine mints them for its machine's calls. */
+async function reportSeal(repoId: number, job: number): Promise<string> {
+  const key = await importSigningKey(testServiceKeys("engine"), {
+    iss: "engine",
+    ring: "service",
+  });
+  return await signClaims(key, {
+    sub: { kind: "report", repoId, job },
+    aud: ["api", "repo"],
+    exp: Date.now() + 60_000,
+    rid: "test-" + String(++sealsSigned),
+  });
+}
+
 async function sealFor(
   principal: Principal,
   aud: readonly IssuerName[],
@@ -3698,6 +3712,7 @@ export {
   WRITER_ID,
   claimAt,
   dispatchSeal,
+  reportSeal,
   fakeWorld,
   field,
   newToken,

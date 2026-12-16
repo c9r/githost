@@ -9,6 +9,13 @@
 // Another dispatch's path is refused whatever token comes with it: a runner has no business there.
 //
 // One subrequest a request, both ways streamed; a redirect is handed back, never followed.
+//
+// JobEgress is the same for a Container that has one job to itself. It knows which job from its props,
+// never from the job: a call home goes only to that job's own address,
+//   /api/runner/ci/jobs/<its repository>/<its job>/…
+// rebuilt here from its parts, and carries a credential made here for this one call (a report claim,
+// good for a minute), in place of whatever the Container sent. So the job, root in there, never holds
+// what its reports are trusted by, and can't report for another.
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 
@@ -32,6 +39,8 @@ const HEADERS = [
 const CI_METHODS: ReadonlySet<string> = new Set(["GET", "POST", "PUT"]);
 const CI =
   /^\/api\/runner\/ci\/dispatches\/([A-Za-z0-9-]+)(?:\/[A-Za-z0-9-]+)+$/;
+/** What may follow a job's own address: the same plain segments, and none at all for its report. */
+const OWN = /^(?:\/[A-Za-z0-9-]+)*$/;
 const FETCH = /^\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/git-upload-pack$/;
 
 /** Whether a runner serving `dispatch` may make this call. The path is the parsed URL's. */
@@ -44,6 +53,34 @@ function allowed(method: string, url: URL, dispatch: string): boolean {
   return CI_METHODS.has(method) && CI.exec(url.pathname)?.[1] === dispatch;
 }
 
+/** The answer to a call that isn't a runner's: which ones are. */
+async function refuse(req: Request, message: string): Promise<Response> {
+  await req.body?.cancel();
+  return toHttpErrorResponse(
+    new HttpError({ status: 403, type: "runner-egress", message }),
+  );
+}
+
+/** `req` as it's sent on: to `path` at `gateway`, with the headers a runner sends and no others. */
+function passedOn(
+  req: Request,
+  to: { gateway: string; path: string; authorization?: string | undefined },
+): Request {
+  const headers = new Headers();
+  for (const name of HEADERS) {
+    const value = req.headers.get(name);
+    if (value !== null) headers.set(name, value);
+  }
+  if (to.authorization !== undefined)
+    headers.set("authorization", to.authorization);
+  return new Request(new URL(to.path, to.gateway), {
+    method: req.method,
+    headers,
+    body: req.body,
+    redirect: "manual",
+  });
+}
+
 /** A runner Container's call out, for the dispatch it serves, sent to `gateway` by `send`. */
 async function runnerEgress(
   req: Request,
@@ -54,30 +91,73 @@ async function runnerEgress(
   },
 ): Promise<Response> {
   const url = new URL(req.url);
-  if (to.dispatch === undefined || !allowed(req.method, url, to.dispatch)) {
-    await req.body?.cancel();
-    return toHttpErrorResponse(
-      new HttpError({
-        status: 403,
-        type: "runner-egress",
-        message:
-          "gateway.internal takes only a CI runner's own calls, for its own run's reports and checkouts; call githost by its public address",
-      }),
+  if (to.dispatch === undefined || !allowed(req.method, url, to.dispatch))
+    return refuse(
+      req,
+      "gateway.internal takes only a CI runner's own calls, for its own run's reports and checkouts; call githost by its public address",
     );
-  }
-  const headers = new Headers();
-  for (const name of HEADERS) {
-    const value = req.headers.get(name);
-    if (value !== null) headers.set(name, value);
-  }
   return to.send(
-    new Request(new URL(url.pathname + url.search, to.gateway), {
-      method: req.method,
-      headers,
-      body: req.body,
-      redirect: "manual",
-    }),
+    passedOn(req, { gateway: to.gateway, path: url.pathname + url.search }),
   );
 }
 
-export { RUNNER_EGRESS_HOST, runnerEgress };
+/** The job a Container has to itself. */
+interface EgressJob {
+  readonly repoId: number;
+  readonly jobId: number;
+}
+
+/** What follows `job`'s own address in `path`, or undefined when it's another's or no job's. */
+function ownCall(path: string, job: EgressJob): string | undefined {
+  const own =
+    "/api/runner/ci/jobs/" + String(job.repoId) + "/" + String(job.jobId);
+  if (!path.startsWith(own)) return undefined;
+  const rest = path.slice(own.length);
+  return OWN.test(rest) ? rest : undefined;
+}
+
+/**
+ * The call out of a Container that has `job` to itself: its own calls home under a credential `mint`
+ * makes for this call, and its checkout, on the token the job itself was given.
+ */
+async function jobEgress(
+  req: Request,
+  to: {
+    job: EgressJob | undefined;
+    gateway: string;
+    /** The job's report claims, for a minute. */
+    mint: (job: EgressJob) => Promise<string>;
+    send: (req: Request) => Promise<Response>;
+  },
+): Promise<Response> {
+  const url = new URL(req.url);
+  const { job } = to;
+  if (job !== undefined && url.hostname === RUNNER_EGRESS_HOST) {
+    if (req.method === "POST" && url.search === "" && FETCH.test(url.pathname))
+      return to.send(
+        passedOn(req, { gateway: to.gateway, path: url.pathname }),
+      );
+    const rest = ownCall(url.pathname, job);
+    // No call of a job's has a query, so one that has isn't a job's.
+    if (rest !== undefined && url.search === "" && CI_METHODS.has(req.method))
+      return to.send(
+        passedOn(req, {
+          gateway: to.gateway,
+          path:
+            "/api/runner/ci/jobs/" +
+            String(job.repoId) +
+            "/" +
+            String(job.jobId) +
+            rest,
+          authorization: "Bearer " + (await to.mint(job)),
+        }),
+      );
+  }
+  return refuse(
+    req,
+    "gateway.internal takes only this job's own reports and its checkout; call githost by its public address",
+  );
+}
+
+export type { EgressJob };
+export { RUNNER_EGRESS_HOST, jobEgress, runnerEgress };

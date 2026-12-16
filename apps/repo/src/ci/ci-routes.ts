@@ -8,6 +8,7 @@ import {
   FRONTS,
   job,
   principal,
+  report,
   service,
   type Route,
 } from "@githost/lib/route-table";
@@ -29,7 +30,7 @@ const RUN_LOGS_SUMMARY =
  * RepoService's ci routes: a run attempt's logs as one ZIP, and a job's log, read on the caller's
  * claims or uploaded under its dispatch's (each passed on by api).
  */
-const CI_SERVICE_ROUTES: readonly Route[] = [
+const SERVICE_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "POST",
@@ -201,7 +202,7 @@ const CI_SERVICE_ROUTES: readonly Route[] = [
   },
 ];
 
-const CI_ROUTES: readonly Route[] = [
+const DISPATCH_AND_READER_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "GET",
@@ -937,4 +938,44 @@ const CI_ROUTES: readonly Route[] = [
   },
 ];
 
-export { CI_ROUTES, CI_SERVICE_ROUTES };
+/**
+ * A running job's own calls, from the machine it has to itself (ci-path.ts): what a dispatch's runner
+ * may ask about one job, under `/running/:jobId` on that job's report claims, which the engine signs
+ * and no other route takes. The dispatch's own asks (registering runs, its workflow files, a place in
+ * a `concurrency:` group) have no such twin: a job decides nothing about what runs.
+ */
+const asksAboutOneJob = (r: Route): boolean =>
+  (r.path.includes("/dispatches/:id/jobs/") &&
+    !r.path.endsWith("/concurrency")) ||
+  // What its run's jobs kept, for download-artifact.
+  (r.method === "GET" &&
+    /\/dispatches\/:id\/(?:runs|artifacts)\//.test(r.path));
+const twin = (r: Route): Route => ({
+  ...r,
+  path: r.path.replace(
+    /\/dispatches\/:id(?:\/jobs\/:jobId\(\\d\+\))?/,
+    "/running/:jobId(\\d+)",
+  ),
+  accepts: [report],
+  summary:
+    "For the running job itself, on its report claims alone: " + r.summary,
+});
+
+/** Each running job's route in the Repo, and the dispatch's route it is handled as. */
+const RUNNING_AS: ReadonlyMap<string, string> = new Map(
+  DISPATCH_AND_READER_ROUTES.filter(asksAboutOneJob).map((r) => [
+    twin(r).path,
+    r.path,
+  ]),
+);
+
+const CI_ROUTES: readonly Route[] = [
+  ...DISPATCH_AND_READER_ROUTES,
+  ...DISPATCH_AND_READER_ROUTES.filter(asksAboutOneJob).map(twin),
+];
+const CI_SERVICE_ROUTES: readonly Route[] = [
+  ...SERVICE_ROUTES,
+  ...SERVICE_ROUTES.filter(asksAboutOneJob).map(twin),
+];
+
+export { CI_ROUTES, CI_SERVICE_ROUTES, RUNNING_AS };

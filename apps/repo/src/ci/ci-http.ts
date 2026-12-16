@@ -1,6 +1,6 @@
 // The ci aspect's handlers: every route of CI_ROUTES, matched within its own table (as the pulls and
 // merge handlers). can() once at the route; CiOps or CiSql does the rest over the aspect's rows.
-import { requireDispatchFor } from "@githost/lib/claims";
+import { requireDispatchFor, requireReportFor } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
@@ -19,7 +19,7 @@ import * as CiJobsOps from "./ci-jobs-ops.ts";
 import * as CiLogsOps from "./ci-logs-ops.ts";
 import * as CiOps from "./ci-ops.ts";
 import * as CiRetentionOps from "./ci-retention-ops.ts";
-import { CI_ROUTES } from "./ci-routes.ts";
+import { CI_ROUTES, RUNNING_AS } from "./ci-routes.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
 import * as CiSecretsOps from "./ci-secrets-ops.ts";
 import * as CiStopOps from "./ci-stop-ops.ts";
@@ -297,12 +297,16 @@ async function writesHere(
  * dispatchScope required. One that has ended (each run it registered completed more than
  * DISPATCH_GRACE_MS ago: the runner's last log uploads) is 403, so its claims stop working with its
  * work rather than at their exp hours later. One indexed read.
+ *
+ * Or, under `/running/:jobId`, the running job's own dispatch: its report claims name that job, and
+ * they end when it does (its last report ends it, so its log and what it keeps go first).
  */
 function liveDispatch(
   access: Repo.ContextAccess,
   params: Readonly<Record<string, string>>,
   now: number,
 ): string {
+  if (params.id === undefined) return runningDispatch(access, params, now);
   const id = Parse.param(params, "id");
   requireDispatchFor(openedOf(access), access.context.entity.repoId, id);
   const endedAt = CiDispatchSql.selectEndedAt(access.context.sql, {
@@ -317,6 +321,25 @@ function liveDispatch(
   // Its runner is alive: ci/dispatch's sweep judges only a dispatch not heard from in a while.
   CiDispatchSql.markSeen(access.context.sql, { dispatchId: id }, now);
   return id;
+}
+
+/** The dispatch running job `:jobId` is of, its report claims and its being live checked. */
+function runningDispatch(
+  access: Repo.ContextAccess,
+  params: Readonly<Record<string, string>>,
+  now: number,
+): string {
+  const jobId = Parse.numberParam(params, "jobId");
+  requireReportFor(openedOf(access), access.context.entity.repoId, jobId);
+  const ref = CiDispatchSql.dispatchOfRunning(access.context.sql, jobId);
+  if (ref === undefined)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "job " + String(jobId) + " has ended",
+    });
+  CiDispatchSql.markSeen(access.context.sql, ref, now);
+  return ref.dispatchId;
 }
 
 /** The `:name` parameter, as the route matched it. */
@@ -364,7 +387,8 @@ async function routeCi(
   const now = Date.now();
   const { sql, entity } = access.context;
   const repoId = entity.repoId;
-  switch (route.method + " " + route.path) {
+  // A running job's call is handled as its dispatch's, liveDispatch having found it.
+  switch (route.method + " " + (RUNNING_AS.get(route.path) ?? route.path)) {
     case "GET /ci/dispatches/:id/workflows": {
       const id = liveDispatch(access, params, now);
       return json(

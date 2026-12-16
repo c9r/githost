@@ -1236,6 +1236,93 @@ describe("a job's reports", () => {
     expect(stored.job?.status).toBe("in_progress");
   });
 
+  it("takes a running job's calls on its own report claims, about itself alone, until its last report", async () => {
+    const w = await world();
+    const r = await registered(w);
+    const sealOf = (job: number, repoId = w.repoId) =>
+      testSeal({
+        iss: "engine",
+        key: TEST_KEYS.enginePrivate,
+        sub: { kind: "report", repoId, job },
+      });
+    const mine = await sealOf(r.build);
+    const ask = (
+      path: string,
+      seal: string | null,
+      body: unknown = {},
+      method = "POST",
+    ) =>
+      w.stub.fetch("https://repo/ci" + path, {
+        method,
+        headers: seal === null ? {} : { authorization: "Bearer " + seal },
+        ...(method === "GET" ? {} : { body: JSON.stringify(body) }),
+      });
+    const own = "/running/" + String(r.build);
+    const going = { status: "in_progress" };
+    expect((await ask(own, null, going)).status).toBe(401);
+    const started = await ask(own, mine, going);
+    expect(started.status, await started.clone().text()).toBe(200);
+    expect(await started.json()).toMatchObject({ cancel: false });
+    expect((await ask(own + "/log", mine)).status).toBe(200);
+    const kept = await ask(
+      own + "/runs/" + String(r.runId) + "/artifacts",
+      mine,
+      undefined,
+      "GET",
+    );
+    expect(await kept.json()).toEqual({ artifacts: [] });
+
+    // Another job, of its own run even, or of another repository: neither way round.
+    const test = "/running/" + String(r.test);
+    expect((await ask(test, mine, going)).status).toBe(403);
+    expect((await ask(own, await sealOf(r.test), going)).status).toBe(403);
+    expect(
+      (await ask(own, await sealOf(r.build, w.repoId + 1), going)).status,
+    ).toBe(403);
+    // Its claims decide nothing about what runs, and are no one's on any other route.
+    const dispatch = "/dispatches/" + r.id;
+    const run = { workflowPath: ".github/workflows/ci.yml", jobs: [] };
+    for (const [path, body, method] of [
+      [dispatch + "/runs", run, "POST"],
+      [dispatch + "/settled", { workflows: [] }, "POST"],
+      [dispatch + "/failed", { reason: "no" }, "POST"],
+      [dispatch + "/jobs/" + String(r.build), going, "POST"],
+      [dispatch + "/workflows", undefined, "GET"],
+      ["/runs/" + String(r.runId) + "/cancel", {}, "POST"],
+      ["/secrets", undefined, "GET"],
+    ] as const)
+      expect((await ask(path, mine, body, method)).status, path).toBe(401);
+    expect((await ask(own + "/concurrency", mine, {})).status).toBe(404);
+    // Nor does its dispatch's runner, or its own GITHUB_TOKEN, open its path.
+    const token = (
+      await (await ask(own, mine, going)).json<{ token: string }>()
+    ).token;
+    for (const other of [r.seal, token])
+      expect((await ask(own, other, going)).status).toBe(401);
+
+    // The last report ends them; its run goes on with the other job.
+    const ended = await ask(own, mine, {
+      status: "completed",
+      conclusion: "success",
+    });
+    expect(ended.status).toBe(200);
+    for (const path of ["", "/log", "/log/stored", "/artifacts"])
+      expect((await ask(own + path, mine, going)).status, path).toBe(403);
+    expect((await runState(w, r.runId))?.status).toBe("in_progress");
+    expect((await ask(test, await sealOf(r.test), going)).status).toBe(200);
+
+    // And a re-run past its attempt ends the rest's.
+    await runInDurableObject(
+      w.stub,
+      (_i: RepoDomain, state: DurableObjectState) =>
+        state.storage.sql.exec(
+          "UPDATE ci_runs SET attempt = 2 WHERE run_id = ?",
+          r.runId,
+        ),
+    );
+    expect((await ask(test, await sealOf(r.test), going)).status).toBe(403);
+  });
+
   it("takes reports of its own dispatch's jobs only, and tells a cancelled run's runner to stop", async () => {
     const w = await world();
     const r = await registered(w);

@@ -23,10 +23,15 @@
 //   POST /api/runner/ci/dispatches/:id/jobs/:jobId                   → the Repo (1): a job's report
 //   POST /api/runner/ci/dispatches/:id/(runs|jobs)/:n/concurrency    → the Repo (1): its group
 //     JSON both ways, at most MAX_ASK bytes in; the Repo checks the body whole and answers it.
+//
+// A job in a machine of its own calls home at `/api/runner/ci/jobs/:repoId/:jobId`, on its report
+// claims (the engine mints them, for that job alone): its report there, and its log, summary,
+// artifacts and caches below it, each as `…/dispatches/:id/jobs/:jobId/…` above.
 import {
   importIssuerKeys,
   openClaims,
   requireDispatchFor,
+  requireReportFor,
 } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import {
@@ -37,7 +42,12 @@ import {
   uploadJobLog,
   uploadLogPart,
 } from "@githost/repo/ci-service-client";
-import { runnerAsk, type RunnerAsk } from "@githost/repo/ci-client";
+import {
+  runnerAsk,
+  runningJobReport,
+  type RunnerAsk,
+} from "@githost/repo/ci-client";
+import type { RunnerOf } from "@githost/repo/ci-path";
 import type { Bindings } from "../cloudflare.ts";
 
 /** A runner call: the request and api's bindings. */
@@ -46,11 +56,26 @@ interface RunnerCall {
   readonly request: Request;
 }
 
-/** The dispatch's claims, opened at api, for dispatch `dispatchId`: the seal and its repository. */
-async function dispatchOf(
+/**
+ * Whose calls these are, from the path: a dispatch's runner (its id), or a job in a machine of its
+ * own (`/api/runner/ci/jobs/:repoId/:jobId/…`), which calls about itself alone.
+ */
+type RunnerCaller =
+  | { readonly dispatchId: string }
+  | { readonly repoId: string; readonly jobId: string };
+
+/** The caller's claims, opened at api and checked against its path: the seal, its repository, and whose it is. */
+async function callerOf(
   call: RunnerCall,
-  dispatchId: string,
-): Promise<{ readonly seal: string; readonly repoId: number }> {
+  caller: RunnerCaller,
+): Promise<{
+  readonly seal: string;
+  readonly repoId: number;
+  /** Null: the job's own. */
+  readonly dispatchId: string | null;
+  /** What its run's reads go by. */
+  readonly of: RunnerOf;
+}> {
   const seal = /^Bearer (\S+)$/i.exec(
     call.request.headers.get("authorization") ?? "",
   )?.[1];
@@ -58,25 +83,32 @@ async function dispatchOf(
     throw new HttpError({
       status: 401,
       type: "unauthenticated",
-      message: "A dispatch's claims are required",
+      message: "A runner's claims are required",
     });
   const keys = await importIssuerKeys(
     call.env.PRINCIPAL_PUBLIC_KEYS,
     call.env.SERVICE_PUBLIC_KEYS,
   );
   const opened = await openClaims(seal, { keys, self: "api", now: Date.now() });
+  if ("jobId" in caller) {
+    const repoId = idOf(caller.repoId, "repository");
+    const jobId = idOf(caller.jobId, "job");
+    requireReportFor(opened, repoId, jobId);
+    return { seal, repoId, dispatchId: null, of: { jobId } };
+  }
+  const { dispatchId } = caller;
   const repoId = opened.claims.kind === "dispatch" ? opened.claims.repoId : -1;
   requireDispatchFor(opened, repoId, dispatchId);
-  return { seal, repoId };
+  return { seal, repoId, dispatchId, of: { dispatchId } };
 }
 
 /** POST …/dispatches/:id/jobs/:jobId/log: the job's log, streamed on to RepoService. 411 without a length. */
 async function postJobLog(
   call: RunnerCall,
-  dispatchId: string,
+  caller: RunnerCaller,
   jobId: string,
 ): Promise<Response> {
-  const { seal, repoId } = await dispatchOf(call, dispatchId);
+  const { seal, repoId, dispatchId } = await callerOf(call, caller);
   if (!/^[1-9]\d{0,15}$/.test(jobId))
     throw new HttpError({
       status: 404,
@@ -112,11 +144,11 @@ async function postJobLog(
  */
 async function postLogPart(
   call: RunnerCall,
-  dispatchId: string,
+  caller: RunnerCaller,
   jobId: string,
   seq: string,
 ): Promise<Response> {
-  const { seal, repoId } = await dispatchOf(call, dispatchId);
+  const { seal, repoId, dispatchId } = await callerOf(call, caller);
   if (!/^[1-9]\d{0,15}$/.test(jobId) || !/^(?:0|[1-9]\d{0,5})$/.test(seq))
     throw new HttpError({
       status: 404,
@@ -147,11 +179,11 @@ async function postLogPart(
  */
 async function cacheCall(
   call: RunnerCall,
-  dispatchId: string,
+  caller: RunnerCaller,
   jobId: string,
   rest: readonly string[],
 ): Promise<Response> {
-  const { seal, repoId } = await dispatchOf(call, dispatchId);
+  const { seal, repoId, dispatchId } = await callerOf(call, caller);
   if (!/^[1-9]\d{0,15}$/.test(jobId))
     throw new HttpError({
       status: 404,
@@ -182,14 +214,14 @@ async function cacheCall(
  */
 async function artifactRead(
   call: RunnerCall,
-  dispatchId: string,
+  caller: RunnerCaller,
   rest: string,
 ): Promise<Response> {
-  const { seal, repoId } = await dispatchOf(call, dispatchId);
+  const { seal, repoId, of } = await callerOf(call, caller);
   const answer = await runnerArtifactRead(
     { RepoService: call.env.RepoService, token: seal },
     repoId,
-    dispatchId,
+    of,
     rest,
   );
   const headers = new Headers();
@@ -206,10 +238,10 @@ const MAX_SUMMARY = 1 << 20;
 /** PUT …/dispatches/:id/jobs/:jobId/summary: a job's step summary. 411 without a length, 413 past a MiB. */
 async function putSummary(
   call: RunnerCall,
-  dispatchId: string,
+  caller: RunnerCaller,
   jobId: string,
 ): Promise<Response> {
-  const { seal, repoId } = await dispatchOf(call, dispatchId);
+  const { seal, repoId, dispatchId } = await callerOf(call, caller);
   if (!/^[1-9]\d{0,15}$/.test(jobId))
     throw new HttpError({
       status: 404,
@@ -252,12 +284,12 @@ const ARTIFACT_PART = 64 * 2 ** 20;
  */
 async function artifactCall(
   call: RunnerCall,
-  dispatchId: string,
+  caller: RunnerCaller,
   jobId: string,
   rest: string,
   method: "POST" | "PUT",
 ): Promise<Response> {
-  const { seal, repoId } = await dispatchOf(call, dispatchId);
+  const { seal, repoId, dispatchId } = await callerOf(call, caller);
   if (!/^[1-9]\d{0,15}$/.test(jobId))
     throw new HttpError({
       status: 404,
@@ -342,7 +374,7 @@ async function askRepo(
   dispatchId: string,
   ask: (body: unknown) => RunnerAsk,
 ): Promise<Response> {
-  const { seal, repoId } = await dispatchOf(call, dispatchId);
+  const { seal, repoId } = await callerOf(call, { dispatchId });
   const body = call.request.method === "GET" ? {} : await jsonOf(call.request);
   const answer = await runnerAsk(
     { RepoDomain: call.env.RepoDomain, token: seal },
@@ -382,6 +414,24 @@ const postJobReport = (call: RunnerCall, dispatchId: string, jobId: string) => {
   }));
 };
 
+/** POST /api/runner/ci/jobs/:repoId/:jobId: a running job's report of itself, on its report claims. */
+async function postRunningJob(
+  call: RunnerCall,
+  caller: { readonly repoId: string; readonly jobId: string },
+): Promise<Response> {
+  const { seal, repoId } = await callerOf(call, caller);
+  const answer = await runningJobReport(
+    { RepoDomain: call.env.RepoDomain, token: seal },
+    repoId,
+    idOf(caller.jobId, "job"),
+    await jsonOf(call.request),
+  );
+  return new Response(JSON.stringify(answer), {
+    status: 200,
+    headers: { "Content-Type": "application/json; charset=utf-8" },
+  });
+}
+
 /** POST …/dispatches/:id/(runs|jobs)/:n/concurrency: a place in a `concurrency:` group, or a poll. */
 const postConcurrency = (
   call: RunnerCall,
@@ -412,7 +462,7 @@ function streamOf(
   );
 }
 
-export type { RunnerCall };
+export type { RunnerCall, RunnerCaller };
 export {
   cacheCall,
   postLogPart,
@@ -423,6 +473,7 @@ export {
   getWorkflows,
   postConcurrency,
   postJobReport,
+  postRunningJob,
   postRun,
   postFailed,
   postSettled,

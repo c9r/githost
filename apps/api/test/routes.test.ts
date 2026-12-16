@@ -52,6 +52,7 @@ import {
 import {
   SCOUT_ID,
   dispatchSeal,
+  reportSeal,
   fakeWorld,
   update,
   type FakeWorld,
@@ -2432,6 +2433,57 @@ const CASES: readonly Case[] = [
       const w = fakeWorld();
       const r = await call(w, method, "/api/runner/ci/dispatches/d-1" + path, {
         auth: "Bearer " + (await dispatchSeal(501, "d-1")),
+        headers:
+          method === "GET"
+            ? {}
+            : {
+                "content-length": String(raw.length),
+                "x-githost-upload-id": "u-12",
+              },
+        ...(method === "GET" ? {} : { raw }),
+      });
+      expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
+      return w;
+    },
+  })),
+  ...(
+    [
+      ["POST", "", "", '{"status":"in_progress"}'],
+      ["POST", "/log", "/log", "log\n"],
+      ["POST", "/log/parts/:seq", "/log/parts/0", "log\n"],
+      ["PUT", "/summary", "/summary", "# done\n"],
+      ["POST", "/artifacts", "/artifacts", "{}"],
+      [
+        "PUT",
+        "/artifacts/:artifactId/parts/:n",
+        "/artifacts/12/parts/1",
+        "PK\u0003\u0004",
+      ],
+      [
+        "POST",
+        "/artifacts/:artifactId/complete",
+        "/artifacts/12/complete",
+        "{}",
+      ],
+      ["POST", "/artifacts/:artifactId/abort", "/artifacts/12/abort", "{}"],
+      ["GET", "/runs/:runId/artifacts", "/runs/8/artifacts", ""],
+      ["GET", "/artifacts/:artifactId/zip", "/artifacts/12/zip", ""],
+      ["POST", "/caches/lookup", "/caches/lookup", '{"key":"k"}'],
+      ["POST", "/caches", "/caches", '{"key":"k"}'],
+      ["GET", "/caches/:cacheId", "/caches/3", ""],
+      ["PUT", "/caches/:cacheId/parts/:n", "/caches/3/parts/1", "data"],
+      ["POST", "/caches/:cacheId/complete", "/caches/3/complete", "{}"],
+      ["POST", "/caches/:cacheId/abort", "/caches/3/abort", "{}"],
+    ] as const
+  ).map(([method, route, path, raw]): Case => ({
+    method,
+    route: "/api/runner/ci/jobs/:repoId/:jobId" + route,
+    name: "a running job's own call, on its report claims",
+    exact: true,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(w, method, "/api/runner/ci/jobs/501/7" + path, {
+        auth: "Bearer " + (await reportSeal(501, 7)),
         headers:
           method === "GET"
             ? {}

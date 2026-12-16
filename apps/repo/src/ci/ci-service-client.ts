@@ -12,6 +12,7 @@ import {
 } from "@githost/lib/domain-fetch-stream";
 import { fromHttpErrorResponse } from "@githost/lib/http-error";
 import type * as Ci from "./ci.ts";
+import { jobBase, runnerBase, type RunnerOf } from "./ci-path.ts";
 
 /** RepoService, and the dispatch's claims passed on as the runner presented them. */
 interface CiServiceAccess {
@@ -27,19 +28,13 @@ interface CiServiceAccess {
 async function uploadJobLog(
   access: CiServiceAccess,
   repoId: number,
-  dispatchId: string,
+  dispatchId: string | null,
   jobId: number,
   log: { readonly bytes: number; readonly body: ReadableStream<Uint8Array> },
 ): Promise<Ci.CheckVal> {
   const response = await fetchDomainStream(
     access.RepoService,
-    "https://repo/ci/" +
-      String(repoId) +
-      "/dispatches/" +
-      encodeURIComponent(dispatchId) +
-      "/jobs/" +
-      String(jobId) +
-      "/log",
+    "https://repo/ci/" + String(repoId) + jobBase(dispatchId, jobId) + "/log",
     {
       method: "POST",
       headers: {
@@ -61,7 +56,7 @@ async function uploadJobLog(
 async function uploadLogPart(
   access: CiServiceAccess,
   repoId: number,
-  dispatchId: string,
+  dispatchId: string | null,
   jobId: number,
   seq: number,
   log: { readonly bytes: number; readonly body: ReadableStream<Uint8Array> },
@@ -70,10 +65,7 @@ async function uploadLogPart(
     access.RepoService,
     "https://repo/ci/" +
       String(repoId) +
-      "/dispatches/" +
-      encodeURIComponent(dispatchId) +
-      "/jobs/" +
-      String(jobId) +
+      jobBase(dispatchId, jobId) +
       "/log/parts/" +
       String(seq),
     {
@@ -98,7 +90,7 @@ async function uploadLogPart(
 async function forwardCache(
   access: CiServiceAccess,
   repoId: number,
-  dispatchId: string,
+  dispatchId: string | null,
   jobId: number,
   rest: readonly string[],
   request: {
@@ -121,10 +113,7 @@ async function forwardCache(
     access.RepoService,
     "https://repo/ci/" +
       String(repoId) +
-      "/dispatches/" +
-      encodeURIComponent(dispatchId) +
-      "/jobs/" +
-      String(jobId) +
+      jobBase(dispatchId, jobId) +
       "/caches" +
       rest.map((r) => "/" + encodeURIComponent(r)).join(""),
     {
@@ -264,7 +253,7 @@ async function downloadArtifact(
 async function artifactUploadCall(
   access: CiServiceAccess,
   repoId: number,
-  dispatchId: string,
+  dispatchId: string | null,
   jobId: number,
   rest: string,
   init: {
@@ -277,10 +266,7 @@ async function artifactUploadCall(
     access.RepoService,
     "https://repo/ci/" +
       String(repoId) +
-      "/dispatches/" +
-      encodeURIComponent(dispatchId) +
-      "/jobs/" +
-      String(jobId) +
+      jobBase(dispatchId, jobId) +
       "/artifacts" +
       rest,
     {
@@ -300,7 +286,7 @@ async function artifactUploadCall(
 async function uploadSummary(
   access: CiServiceAccess,
   repoId: number,
-  dispatchId: string,
+  dispatchId: string | null,
   jobId: number,
   summary: {
     readonly bytes: number;
@@ -311,10 +297,7 @@ async function uploadSummary(
     access.RepoService,
     "https://repo/ci/" +
       String(repoId) +
-      "/dispatches/" +
-      encodeURIComponent(dispatchId) +
-      "/jobs/" +
-      String(jobId) +
+      jobBase(dispatchId, jobId) +
       "/summary",
     {
       method: "PUT",
@@ -338,16 +321,12 @@ async function uploadSummary(
 async function runnerArtifactRead(
   access: CiServiceAccess,
   repoId: number,
-  dispatchId: string,
+  of: RunnerOf,
   rest: string,
 ): Promise<WorkersResponse> {
   const response = await fetchDomainStream(
     access.RepoService,
-    "https://repo/ci/" +
-      String(repoId) +
-      "/dispatches/" +
-      encodeURIComponent(dispatchId) +
-      rest,
+    "https://repo/ci/" + String(repoId) + runnerBase(of) + rest,
     { method: "GET", headers: formatAuthorization(access.token) },
   );
   if (!response.ok) throw await fromHttpErrorResponse(response);

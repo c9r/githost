@@ -382,6 +382,26 @@ function insertRegistration(
   );
 }
 
+/**
+ * The dispatch whose work running job `jobId` is: undefined once the job completed, its run was
+ * re-run past its attempt, or there's no such job, so a job's report claims end with the job. One
+ * indexed read.
+ */
+function dispatchOfRunning(
+  sql: SqlStorage,
+  jobId: number,
+): Dispatch.Ref | undefined {
+  return sql
+    .exec<{ dispatchId: string }>(
+      "SELECT g.dispatch_id AS dispatchId FROM ci_checks c JOIN ci_runs r ON r.run_id = c.run_id " +
+        "JOIN ci_registrations g ON g.run_id = c.run_id AND g.attempt = c.attempt " +
+        "WHERE c.check_id = ? AND c.kind = 'job' AND c.attempt = r.attempt AND c.status != 'completed' " +
+        "ORDER BY g.created_at LIMIT 1",
+      jobId,
+    )
+    .toArray()[0];
+}
+
 /** The dispatch that first registered run `runId`: its first registration's. */
 function firstDispatchOf(
   sql: SqlStorage,
@@ -473,6 +493,7 @@ export {
   selectEndedAt,
   countInFlight,
   insertRegistration,
+  dispatchOfRunning,
   firstDispatchOf,
   rerunWaiting,
 };
