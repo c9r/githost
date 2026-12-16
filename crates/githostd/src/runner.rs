@@ -1192,9 +1192,12 @@ impl Runner {
         })();
         match r {
             Ok(native) => {
+                // Its MCP has until the wake check from now, when Claude Code was launched: a long
+                // clone before it isn't the plugin failing to come.
                 self.with_state(|st| {
                     if let Some(x) = st.sessions.get_mut(&session) {
                         x.native = native.clone();
+                        x.launched_at = Some(now());
                     }
                 });
                 Ok(json!({ "ok": true, "native_id": native.session_id, "workdir": workdir }))
@@ -1373,6 +1376,7 @@ impl Runner {
                     }
                     if let Some(x) = st.sessions.get_mut(&session) {
                         x.native = native.clone();
+                        x.launched_at = Some(now());
                     }
                 });
                 Ok(
