@@ -678,9 +678,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "PATCH",
     path: "/api/v3/orgs/:org",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 2 + 4,
+    subrequests: CALLER_CALLS + 3 + 4,
     summary:
-      "{default_repository_permission: none|read|write|admin} (owners; other fields 422): org-v3 patchOrg (≤6: the org from the directory, the Tenant's PUT /reach/base on the caller's seal, then rest getOrg's 4 for the answer).",
+      "{name?, description?, default_repository_permission?: none|read|write|admin, members_can_create_*: false} (owners; any other field, or another value of a fixed one, 422 and named, with nothing changed): org-v3 patchOrg (≤7: the org from the directory, auth's PATCH / for name and description on the caller's seal, the Tenant's PUT /reach/base on it, then rest getOrg's 4 for the answer).",
   },
   {
     aspect: "rest",
@@ -3502,6 +3502,42 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "Who used a key and when (secrets:write): {uses: [{by: {kind: agent|job, id}, hour, host, call, sent, refused, lastAt, lastSentAt, why}], after}, an hour a row (call: the place's name, or the method; never the path), latest first, 100 a page (?after= from the last); kept 90 days: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:owner/:repo/mirror",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The repository's mirror (members:admin): Mirror.View ({remote, key, refs, setBy, setAt, lastPush, refused, pending}), or null. Directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/repos/:owner/:repo/mirror",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      'Set up the mirror: {remote: "github.com/owner/name", key: NAME}, a saved key given to the mirror. Members:admin, from a person who chose to. Its default branch and v* tags go to the remote from now on. 201 or 200 Mirror.View; 409 not-public; 422 key-not-given. Directory repoByName (1), the Repo (1).',
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/repos/:owner/:repo/mirror",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "No mirror any more (members:admin). 204; 404 when there was none. Directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:owner/:repo/mirror/push",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Push the mirror now (members:admin): 202 Mirror.View, pending. Directory repoByName (1), the Repo (1).",
   },
   {
     aspect: "rest",

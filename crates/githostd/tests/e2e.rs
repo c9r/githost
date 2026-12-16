@@ -116,8 +116,22 @@ fn ack_of(fake: &Fake, job: &str, secs: u64) -> serde_json::Value {
         .2
 }
 
+/// Running, as a person would say: a process that has exited but whose parent hasn't reaped it (a
+/// zombie) isn't. In a container whose process 1 reaps nothing, as CI's job containers, every
+/// orphan killed stays one.
 fn alive(pid: i32) -> bool {
-    unsafe { libc::kill(pid, 0) == 0 }
+    if unsafe { libc::kill(pid, 0) } != 0 {
+        return false;
+    }
+    // Linux: the state follows the command's closing parenthesis. Elsewhere, no /proc: kill says.
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|s| {
+            s.rsplit_once(')')
+                .map(|(_, rest)| rest.trim_start().starts_with('Z'))
+        })
+        .map(|zombie| !zombie)
+        .unwrap_or(true)
 }
 
 fn records(r: &Runner) -> Vec<serde_json::Value> {
@@ -272,7 +286,13 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
             .any(|s| s["command"].as_str().unwrap().contains("sleep 300")),
         "{swept}"
     );
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    // A slow machine takes a moment to deliver the kill.
+    for _ in 0..100 {
+        if pids.iter().all(|p| !alive(*p)) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
     assert!(
         pids.iter().all(|p| !alive(*p)),
         "leftover still running: {pids:?}"
@@ -1178,5 +1198,66 @@ fn a_wake_given_its_flags_again_goes_on_in_the_copy_claude_code_makes() {
         a["native_id"].as_str().unwrap(),
         first,
         "the copy's id is followed"
+    );
+}
+
+/// A wake with nothing to say goes on in a copy that takes no turn and writes no file. The next
+/// wake resumes the conversation that has one: resumed by the empty copy's id, Claude Code makes
+/// another empty copy, which never takes the turn a waiting message needs (run.githost.ai, rr-e:
+/// woken every 15 s, never answering).
+#[test]
+fn a_wake_after_a_copy_that_wrote_nothing_resumes_the_conversation_it_copied() {
+    let fake = Fake::start();
+    fake.agent("cz", "x");
+    let r = start_runner(
+        &fake,
+        json!({ "resume_repeats_flags": true }),
+        json!({ "resumeCopy": true, "copyQuietly": true, "resumeQuiet": true }),
+    );
+    std::fs::create_dir_all(r.home.join("agents/cz")).unwrap();
+    std::fs::write(
+        r.home.join("agents/cz/.fake-claude.json"),
+        json!({ "idleMs": 800 }).to_string(),
+    )
+    .unwrap();
+    fake.push_job(
+        json!({ "id": "z1", "kind": "start", "agent": { "login": "cz" }, "session": "s-cz-1", "transcripts": false }),
+    );
+    let a = ack_of(&fake, "z1", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    let first = a["native_id"].as_str().unwrap().to_string();
+    let asleep = |n: usize| {
+        for _ in 0..300 {
+            let told = fake
+                .calls("/api/runner/sessions/s-cz-1/state")
+                .iter()
+                .filter(|c| c.2["state"] == "asleep")
+                .count();
+            if told >= n {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        panic!("never asleep {n} times");
+    };
+    asleep(1);
+    fake.push_job(
+        json!({ "id": "z2", "kind": "wake", "agent": { "login": "cz" }, "session": "s-cz-1" }),
+    );
+    let a = ack_of(&fake, "z2", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    assert_ne!(a["native_id"].as_str().unwrap(), first, "a copy, quietly");
+    asleep(2);
+    fake.push_job(
+        json!({ "id": "z3", "kind": "wake", "agent": { "login": "cz" }, "session": "s-cz-1" }),
+    );
+    let a = ack_of(&fake, "z3", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    let resumes = std::fs::read_to_string(r.home.join("claude/fake/resumes")).unwrap();
+    let asked: Vec<&str> = resumes.lines().collect();
+    assert_eq!(
+        asked,
+        vec![first.as_str(), first.as_str()],
+        "each wake goes on from the conversation with a file, never the empty copy"
     );
 }

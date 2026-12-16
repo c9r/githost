@@ -6,6 +6,7 @@
 import { HttpError } from "@githost/lib/http-error";
 import { query, reads, write } from "@githost/directory/d1";
 import type * as Account from "../account/account.ts";
+import * as AccountOps from "../account/account-ops.ts";
 import * as CredentialOps from "../credential/credential-ops.ts";
 import { seal } from "../signin/seal.ts";
 import * as SignInD1 from "../signin/signin-d1.ts";
@@ -127,7 +128,13 @@ async function approve(
     DeviceD1.approveQuery(row.user_code, context.entity.accountId, sealed, now),
   ]);
   if (approved.length !== 1) {
-    CredentialOps.revokeToken(context, made.view.tokenId, now);
+    // The approval didn't take: the token goes as it came, the person's own act.
+    CredentialOps.revokeToken(
+      context,
+      made.view.tokenId,
+      now,
+      AccountOps.selfActor(context.entity),
+    );
     throw noSuchCode();
   }
   // What was approved, and where it was asked from: no code, no token.

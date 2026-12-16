@@ -14,6 +14,8 @@ import * as CiDefaultOps from "../src/ci/ci-default-ops.ts";
 import type * as Dispatch from "../src/ci/ci-dispatch.ts";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as CiSecretsOps from "../src/ci/ci-secrets-ops.ts";
+import * as CiTargetOps from "../src/ci/ci-target-ops.ts";
+import type * as Events from "../src/events/events.ts";
 import * as RecordEvent from "../src/events/record.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
@@ -862,6 +864,192 @@ describe("the default branch's events", () => {
         .filter((r) => r?.event === "pull_request")
         .map((r) => r?.workflowPath),
     ).toEqual([LABELS]);
+  });
+
+  it("runs pull_request_target at the default branch's tip as the repository's own for a fork's pull, held in a public repository until an admin allows it", async () => {
+    const TARGET = ".github/workflows/target.yml";
+    const w = await withFiles([
+      workflow(
+        {
+          on: { pull_request_target: {} },
+          jobs: { build: { secrets: ["TOKEN"] } },
+        },
+        TARGET,
+      ),
+    ]);
+    await runInDurableObject(w.stub, async (instance: RepoDomain) => {
+      const context = instance.context;
+      if (context === undefined) throw new Error("not constructed");
+      await CiSecretsOps.putSecret(context, "token", { value: "s3cr3t" }, 1);
+    });
+    await drain(w, Date.now());
+    await step(w); // the push
+    w.planned.length = 0;
+    // A stranger's pull from a fork, its head at B.
+    const pullEvent = (n: number | null, type: Events.Type) =>
+      withAccess(w, (a) => {
+        const { sql } = a.context;
+        let number = n;
+        if (number === null) {
+          number = IssuesSql.allocateNumber(sql, "pull", null, 1);
+          IssuesSql.insert(sql, {
+            repoId: w.repoId,
+            number,
+            title: "Fix the parser",
+            body: "",
+            author: { accountId: 78, ownerId: null },
+            isPull: true,
+            authorRelation: "none",
+            milestone: null,
+            createdAt: 1,
+          });
+          PullsSql.insert(sql, {
+            number,
+            head: { ref: "refs/heads/fix", oid: B, repoId: w.repoId + 1000 },
+            base: { ref: "refs/heads/main", oid: A, repoId: w.repoId },
+            draft: false,
+            maintainerCanModify: true,
+            waitingOn: { kind: "reviewers", accounts: [] },
+            topic: null,
+            act: actOf(78),
+          });
+        }
+        const at = number;
+        a.context.storage.transactionSync(() =>
+          RecordEvent.event(
+            a.context,
+            {
+              type,
+              actor: { accountId: 78, ownerId: null },
+              subject: { kind: "pull", id: String(at) },
+              payload: {},
+            },
+            Date.now(),
+            byOf(a.context.sql),
+          ),
+        );
+        return at;
+      });
+    const number = await pullEvent(null, "pulls.opened");
+    await drain(w, Date.now());
+    await drive(w);
+    // The default branch's workflow at its tip, the pull's head named beside it, GitHub's body.
+    expect(
+      starts(w).filter((s) => s.event.event === "pull_request_target"),
+    ).toMatchObject([
+      {
+        event: {
+          sha: A,
+          ref: "refs/heads/main",
+          pr: { number, fork: true, headSha: B, action: "opened" },
+          payload: { action: "opened", pull_request: { number } },
+        },
+      },
+    ]);
+    const target = (await allRuns(w)).filter(
+      (r) => r?.event === "pull_request_target",
+    );
+    expect(target).toMatchObject([
+      { headOid: A, headBranch: "main", workflowPath: TARGET },
+    ]);
+    // The repository's own run: not held for the fork's author, with its secrets.
+    expect(target[0]?.conclusion).not.toBe("action_required");
+    expect(w.started.map((j) => j.secrets)).toEqual([{ TOKEN: "s3cr3t" }]);
+
+    // Public, it's held, and the run says how to allow it.
+    await runInDurableObject(w.stub, (instance: RepoDomain) => {
+      const context = instance.context;
+      if (context === undefined) throw new Error("not constructed");
+      context.entity = { ...context.entity, visibility: "public" };
+      expect(CiTargetOps.pullTarget(context)).toEqual({
+        allowed: false,
+        held: true,
+        workflows: [TARGET],
+      });
+    });
+    await pullEvent(number, "pulls.synchronized");
+    await drain(w, Date.now());
+    await drive(w);
+    const held = (await allRuns(w)).filter(
+      (r) => r?.event === "pull_request_target",
+    )[1];
+    expect(held).toMatchObject({ status: "completed", conclusion: "failure" });
+    expect((await why(w, held?.runId ?? 0)).join(" ")).toContain(
+      "An admin can allow it under Settings, Actions",
+    );
+    expect(w.started).toHaveLength(1);
+
+    // Allowed, the next pull event runs it.
+    await runInDurableObject(w.stub, (instance: RepoDomain) => {
+      const context = instance.context;
+      if (context === undefined) throw new Error("not constructed");
+      expect(CiTargetOps.setPullTarget(context, { allowed: true })).toEqual({
+        allowed: true,
+        held: false,
+        workflows: [TARGET],
+      });
+    });
+    await pullEvent(number, "pulls.reopened");
+    await drain(w, Date.now());
+    await drive(w);
+    expect(w.started).toHaveLength(2);
+  });
+
+  it("records no pull_request_target dispatch where no default-branch workflow asks for it with that action", async () => {
+    const w = await withFiles([
+      { path: ".github/workflows/ci.yml", content: "on: pull_request" },
+      {
+        path: ".github/workflows/target.yml",
+        content: "on:\n  pull_request_target:\n    types: [labeled]",
+      },
+    ]);
+    await drain(w, Date.now());
+    await step(w);
+    await withAccess(w, (a) => {
+      const { sql } = a.context;
+      const n = IssuesSql.allocateNumber(sql, "pull", null, 1);
+      IssuesSql.insert(sql, {
+        repoId: w.repoId,
+        number: n,
+        title: "t",
+        body: "",
+        author: { accountId: 77, ownerId: null },
+        isPull: true,
+        authorRelation: "owner",
+        milestone: null,
+        createdAt: 1,
+      });
+      PullsSql.insert(sql, {
+        number: n,
+        head: { ref: "refs/heads/fix", oid: B, repoId: w.repoId },
+        base: { ref: "refs/heads/main", oid: A, repoId: w.repoId },
+        draft: false,
+        maintainerCanModify: true,
+        waitingOn: { kind: "reviewers", accounts: [] },
+        topic: null,
+        act: actOf(77),
+      });
+      a.context.storage.transactionSync(() =>
+        RecordEvent.event(
+          a.context,
+          {
+            type: "pulls.opened",
+            actor: { accountId: 77, ownerId: null },
+            subject: { kind: "pull", id: String(n) },
+            payload: {},
+          },
+          Date.now(),
+          byOf(a.context.sql, "writer"),
+        ),
+      );
+    });
+    const events = await withAccess(w, (a) =>
+      a.context.sql
+        .exec<{ body: string }>("SELECT body FROM ci_dispatches")
+        .toArray()
+        .map((r) => (JSON.parse(r.body) as Dispatch.Body).event),
+    );
+    expect(events.filter((e) => e !== "push")).toEqual(["pull_request"]);
   });
 
   it("gives an issue's run the secrets: it runs the default branch's own workflow, whoever opened it", async () => {
