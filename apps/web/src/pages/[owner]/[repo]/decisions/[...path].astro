@@ -19,6 +19,8 @@ import { nested } from "../../../../lib/nest";
 import Layout from "../../../../layouts/Layout.astro";
 import DecisionChoice from "../../../../components/record/DecisionChoice.astro";
 import Breadcrumbs from "../../../../components/Breadcrumbs.astro";
+import Belief from "../../../../components/standing/Belief.astro";
+import Guess from "../../../../components/standing/Guess.astro";
 import PageHeader from "../../../../components/PageHeader.astro";
 import Button from "../../../../components/Button.astro";
 import Flash from "../../../../components/Flash.astro";
@@ -205,20 +207,26 @@ const crumbs = [
   <article class="decision stack-lg" aria-labelledby="decision-h">
     <header class="stack">
       <Breadcrumbs items={crumbs} />
+      {/* An answer to an assumption leads with what the person said, and the guess follows; still open, it's the guess. */}
+      {belief !== null && (decided === undefined ? <Guess agent={belief} text={d.title} id="decision-h" /> : (
+        <>
+          <PageHeader title={decided} id="decision-h" />
+          <p class="dc-guess"><Who name={belief} kind="agent" saidFor={Astro.locals.me?.name} size={16} /> was assuming: <Belief text={d.title} /></p>
+        </>
+      ))}
       {/* The system's page top: the title first, its state and who it's for on the line under it, as on a pull request. */}
-      <PageHeader title={d.title} id="decision-h">
+      {belief === null && <PageHeader title={d.title} id="decision-h">
         <span slot="description" class="dc-state">
-        {open ? <Label variant="attention">Open</Label> : <Label variant="done">{belief !== null ? "Answered" : "Decided"}</Label>}
-        {belief !== null ? <span class="muted small"><Who name={belief} kind="agent" saidFor={Astro.locals.me?.name} size={16} /> was assuming this</span> : <span class="muted small">{asked ? <>For {asked.map((l, i) => <>{i > 0 && (i === asked.length - 1 ? " and " : ", ")}<Who name={l} size={16} /></>)}</> : "For the repository's administrators"}{d.asked_by !== null && <> · from <Who name={d.asked_by.login ?? d.asked_by.name} link={d.asked_by.login !== null} size={16} /></>}{d.updated !== null && <> · updated <Time at={Date.parse(d.updated)} /></>}{open && d.feedback !== null && <> · feedback from <Who name={d.feedback.login ?? d.feedback.name} link={d.feedback.login !== null} size={16} /> <Time at={Date.parse(d.feedback.at)} /></>}</span>}
+        {open ? <Label variant="attention">Open</Label> : <Label variant="done">Decided</Label>}
+        <span class="muted small">{asked ? <>For {asked.map((l, i) => <>{i > 0 && (i === asked.length - 1 ? " and " : ", ")}<Who name={l} size={16} /></>)}</> : "For the repository's administrators"}{d.asked_by !== null && <> · from <Who name={d.asked_by.login ?? d.asked_by.name} link={d.asked_by.login !== null} size={16} /></>}{d.updated !== null && <> · updated <Time at={Date.parse(d.updated)} /></>}{open && d.feedback !== null && <> · feedback from <Who name={d.feedback.login ?? d.feedback.name} link={d.feedback.login !== null} size={16} /> <Time at={Date.parse(d.feedback.at)} /></>}</span>
         </span>
-      </PageHeader>
+      </PageHeader>}
     </header>
     {parts !== null && parts.intro.trim() !== "" && <div class="dc-context markdown" set:html={nested(parts.intro)} />}
 
     {error !== undefined && <Flash variant="danger" title="Not decided." focus>{error}</Flash>}
     {justDecided !== undefined && !error && (
       <Flash variant="success" title={belief !== null ? "Sent." : `Decided: ${justDecided}.`} focus>
-        {belief !== null && <blockquote class="dc-because">{justDecided}</blockquote>}
         {said !== null && <blockquote class="dc-because">{said}</blockquote>}
         <form method="post" action={here} class="dc-undo">
           <input type="hidden" name="action" value="undo" />
@@ -236,7 +244,7 @@ const crumbs = [
 
     {!open && justDecided === undefined && !undone && (
       <section class="dc-answer sheet padded" aria-label="The answer">
-        {belief !== null ? <blockquote class="dc-because dc-said">{decided}</blockquote> : <p class="dc-answer-h"><Icon name="check" class="dc-ok" /> <strong>{decided}</strong></p>}
+        {belief === null && <p class="dc-answer-h"><Icon name="check" class="dc-ok" /> <strong>{decided}</strong></p>}
         {d.because !== null && <blockquote class="dc-because">{d.because}</blockquote>}
         <p class="small muted">
           {by && decider !== undefined ? (
@@ -384,7 +392,7 @@ const crumbs = [
   .dc-context + .dc-answer { margin-block-start: var(--space-5); }
   .dc-answer-h { margin: 0 0 var(--space-1); font-size: var(--text-lg); }
   .dc-because { margin: 0 0 var(--space-2); padding-inline-start: var(--space-3); border-inline-start: 2px solid var(--border-default); max-inline-size: var(--measure); overflow-wrap: anywhere; }
-  .dc-said { font-size: var(--text-lg); }
+  .dc-guess { margin: 0; max-inline-size: var(--measure); overflow-wrap: anywhere; }
   .dc-why { font-size: var(--text-base); margin-block-end: var(--space-2); }
   .dc-why textarea { width: 100%; }
   .dc-undo { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-3); }

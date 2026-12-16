@@ -5,13 +5,14 @@
  *
  * @example <Belief text="Nobody outside calls v1. I checked this repository only." />
  */
+import { splitBelief } from "../../lib/standing/belief";
 interface Props {
   text: string;
 }
 const { text } = Astro.props;
-const cut = /^.+?[.?!](?=\s+["“(]?\p{Lu})/su.exec(text)?.[0].length ?? text.length;
+const { belief, rest } = splitBelief(text);
 ---
-<span class="belief">{text.slice(0, cut)}</span>{text.slice(cut)}
+<span class="belief">{belief}</span>{rest !== "" && ` ${rest}`}
 <style>
   .belief { text-decoration: underline dotted 2px var(--fg-attention); text-underline-offset: 0.28em; }
 </style>
