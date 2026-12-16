@@ -13,6 +13,7 @@ import migration0003 from "../../migrations/packs/0003-receive-seal.sql";
 import migration0004 from "../../migrations/packs/0004-reclaim.sql";
 import migration0005 from "../../migrations/packs/0005-receive-reserved.sql";
 import migration0006 from "../../migrations/packs/0006-receive-listed.sql";
+import migration0007 from "../../migrations/packs/0007-stray.sql";
 import type { ReclaimPack } from "./packs.ts";
 import type { PackLive } from "./plan.ts";
 
@@ -28,6 +29,7 @@ const packsMigrations: readonly Migration[] = [
     name: "receive-listed",
     sql: migration0006,
   },
+  { aspect: "packs", version: 7, name: "stray", sql: migration0007 },
 ];
 
 /** A pack's cut: the commits it starts from and the tips it reaches (the stream plan's). */
@@ -45,7 +47,14 @@ interface PackVal {
   readonly cut: PackCut | null;
   /** A repack's inputs; null for a pack a push stored. */
   readonly merged: readonly string[] | null;
+  /** Tips it holds that no ref reached when it was listed (UNKNOWN_TIP: some); absent: none. Never streamed. */
+  readonly stray?: readonly string[] | undefined;
 }
+
+/** A stray tip nobody can name: only a scan or a rewrite clears it. */
+const UNKNOWN_TIP = "unknown";
+/** More stray tips than this aren't named: every fetch reads the row. */
+const MAX_STRAY = 64;
 
 /**
  * What's known of the objects a new pack shares with the listed ones. `counted`: `duplicates` of them
@@ -72,6 +81,11 @@ interface PackDef {
   readonly agent: string;
   readonly cut: PackCut | null;
   readonly merged: readonly string[] | null;
+  /**
+   * Tips it holds that nothing listing it makes a ref's, such as a refused ref's (PackVal): whoever
+   * lists a pack without moving a ref to all it was made for must say so, or clones hand it out.
+   */
+  readonly stray?: readonly string[] | undefined;
 }
 
 /** A push between start and commit. */
@@ -97,6 +111,7 @@ type PackRow = {
   readonly bottom: string | null;
   readonly heads: string | null;
   readonly merged: string | null;
+  readonly stray: string | null;
 };
 
 type ReceiveRow = {
@@ -123,6 +138,7 @@ function fromPackRow(r: PackRow): PackVal {
         ? null
         : { bottom: split(r.bottom), heads: split(r.heads) },
     merged: r.merged === null ? null : split(r.merged),
+    ...(r.stray === null ? {} : { stray: split(r.stray) }),
   };
 }
 
@@ -130,7 +146,7 @@ function fromPackRow(r: PackRow): PackVal {
 function selectPacks(sql: SqlStorage): PackVal[] {
   return sql
     .exec<PackRow>(
-      "SELECT key, objects, bytes, duplicates, bottom, heads, merged FROM packs ORDER BY seq",
+      "SELECT key, objects, bytes, duplicates, bottom, heads, merged, stray FROM packs ORDER BY seq",
     )
     .toArray()
     .map(fromPackRow);
@@ -164,8 +180,9 @@ function insertPack(
   const counted = overlap.kind === "counted" ? overlap.duplicates : 0;
   const duplicates = unseen ? Math.max(counted, 1) : counted;
   const cut = duplicates === 0 ? pack.cut : null;
+  const stray = [...new Set(pack.stray)];
   sql.exec(
-    "INSERT INTO packs (key, objects, bytes, duplicates, agent, at, bottom, heads, merged) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO packs (key, objects, bytes, duplicates, agent, at, bottom, heads, merged, stray) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     pack.key,
     pack.objects,
     pack.bytes,
@@ -175,7 +192,31 @@ function insertPack(
     cut === null ? null : cut.bottom.join(","),
     cut === null ? null : cut.heads.join(","),
     pack.merged === null ? null : pack.merged.join(","),
+    stray.length === 0
+      ? null
+      : stray.length > MAX_STRAY
+        ? UNKNOWN_TIP
+        : stray.join(","),
   );
+}
+
+/** Refs moved to `oids`: those tips are stray no more, in any pack that held one. */
+function reachStray(sql: SqlStorage, oids: readonly string[]): void {
+  const reached = new Set(oids);
+  for (const { key, stray } of sql
+    .exec<{ key: string; stray: string }>(
+      "SELECT key, stray FROM packs WHERE stray IS NOT NULL",
+    )
+    .toArray()) {
+    const tips = split(stray);
+    const left = tips.filter((t) => !reached.has(t));
+    if (left.length < tips.length)
+      sql.exec(
+        "UPDATE packs SET stray = ? WHERE key = ?",
+        left.length === 0 ? null : left.join(","),
+        key,
+      );
+  }
 }
 
 /**
@@ -760,8 +801,9 @@ function replaceLive(
       now,
     );
     sql.exec(
-      "UPDATE packs SET duplicates = ? WHERE key = ?",
+      "UPDATE packs SET duplicates = ?, stray = CASE WHEN ? = 0 THEN NULL ELSE stray END WHERE key = ?",
       p.duplicates,
+      p.unreachable,
       p.key,
     );
   }
@@ -872,7 +914,7 @@ function replaceInPlace(
   },
 ): void {
   sql.exec(
-    `UPDATE packs SET key = ?, objects = ?, bytes = ?, duplicates = 0, merged = CASE WHEN merged IS NULL THEN ? ELSE merged || ',' || ? END${out.deduplicated > 0 ? ", bottom = NULL, heads = NULL" : ""} WHERE key = ?`,
+    `UPDATE packs SET key = ?, objects = ?, bytes = ?, duplicates = 0, stray = NULL, merged = CASE WHEN merged IS NULL THEN ? ELSE merged || ',' || ? END${out.deduplicated > 0 ? ", bottom = NULL, heads = NULL" : ""} WHERE key = ?`,
     out.key,
     out.objects,
     out.bytes,
@@ -1097,8 +1139,10 @@ export {
   countJobRoots,
   selectRootMoved,
   selectRootsPage,
+  reachStray,
   replaceInPlace,
   addForget,
+  UNKNOWN_TIP,
   selectCollect,
   setCollect,
   selectScannedAt,
