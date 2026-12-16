@@ -2,34 +2,32 @@
 // test can say what a start would be.
 import type { ContainerStartupOptions } from "@cloudflare/workers-types";
 import { codeVersionOf, type VersionMetadata } from "@githost/lib/code-version";
-import { BACKUP_EGRESS_HOST } from "./backup-egress.ts";
+import { BACKUP_EGRESS_HOST, BUCKET_PATH } from "./backup-egress.ts";
 
 /** Disk for a whole copy of the instance: 20 GB, the most Cloudflare offers (backup-scheduled.ts, "The known limit"). */
 const INSTANCE = "standard-4";
-/** The bucket settings the script reads (scripts/backup-upload.ts targetFromEnv). */
-const BUCKET_ENV = [
-  "BACKUP_R2_ENDPOINT",
-  "BACKUP_R2_BUCKET",
-  "BACKUP_R2_ACCESS_KEY_ID",
-  "BACKUP_R2_SECRET_ACCESS_KEY",
-] as const;
-
 /**
  * What a backup's Container is started with, or why it can't be: the commit deployed (the engine's
- * version tag, which a restore deploys first), the instance's name in the bucket (its public origin's
- * host), and the bucket's settings, all of them. Pure, so a test can say what a start would be.
+ * version tag, which a restore deploys first; or, when a secret's change made a version without the
+ * tag, the deploy's GITHOST_COMMIT, a plain variable such a version keeps), the instance's name in the bucket (its public origin's
+ * host), and where the bucket is: through the egress, which holds its binding, so the Container
+ * carries no credential of any kind. Pure, so a test can say what a start would be.
  */
 export function backupStart(
   env: {
     readonly VERSION?: VersionMetadata | undefined;
+    readonly GITHOST_COMMIT?: string | undefined;
     readonly RUNNER_GATEWAY: string;
-  } & Partial<Record<(typeof BUCKET_ENV)[number], string | undefined>>,
+  },
   image: string | undefined,
 ): { options: ContainerStartupOptions; sha: string } | { why: string } {
-  const sha = codeVersionOf(env.VERSION).tag;
-  if (sha === null || !/^[0-9a-f]{12,40}$/.test(sha))
+  const hex = (v: string | null | undefined): v is string =>
+    typeof v === "string" && /^[0-9a-f]{12,40}$/.test(v);
+  const tag = codeVersionOf(env.VERSION).tag;
+  const sha = hex(tag) ? tag : env.GITHOST_COMMIT?.trim();
+  if (!hex(sha))
     return {
-      why: "this upload of the engine has no commit as its version tag (a deploy sets it): a backup has to say which githost restores it",
+      why: "this upload of the engine has no commit as its version tag or GITHOST_COMMIT (a deploy sets both): a backup has to say which githost restores it",
     };
   let host: string;
   try {
@@ -37,12 +35,6 @@ export function backupStart(
   } catch {
     return { why: `RUNNER_GATEWAY isn't an origin: ${env.RUNNER_GATEWAY}` };
   }
-  const missing = BUCKET_ENV.filter((n) => (env[n] ?? "").trim() === "");
-  if (missing.length > 0)
-    return {
-      why: `the backup bucket isn't configured: ${missing.join(", ")} not set`,
-    };
-  const bucket = Object.fromEntries(BUCKET_ENV.map((n) => [n, env[n] ?? ""]));
   return {
     sha,
     options: {
@@ -53,7 +45,7 @@ export function backupStart(
         BACKUP_HOST: host,
         BACKUP_SHA: sha,
         BACKUP_DIR: "/backup",
-        ...bucket,
+        BACKUP_BUCKET_URL: `http://${BACKUP_EGRESS_HOST}${BUCKET_PATH.replace(/\/$/, "")}`,
       },
     },
   };
