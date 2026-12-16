@@ -520,7 +520,8 @@ describe("record: keeping the index", () => {
         RecordOps.put(
           sql,
           "record_files",
-          issue(path, { oid }),
+          // A file present at the commit, as record-writes notes one.
+          issue(path, { oid }) as Parameters<typeof RecordOps.put>[2],
           "noted",
           who,
           T0,
