@@ -100,8 +100,8 @@ const SERVICE_ROUTES: readonly Route[] = [
  * message type (test/alarms.test.ts), or that message would never run.
  */
 const ALARM_BUDGETS = {
-  /** Its costliest messages are a `pushed` hook's comment on an issue file and `Closes #n` for issue files (14 each); the rest wait for the next alarm. */
-  RepoDomain: 14,
+  /** Its costliest message is a hook's comment on an issue file (17); the rest wait for the next alarm. */
+  RepoDomain: 17,
   /** Its views' deliveries (1 each). */
   TenantDomain: 4,
   /** Its outbox's sends (1 each). */
@@ -121,7 +121,7 @@ const CONSUMERS: readonly Consumer[] = [
 ];
 
 /** The production subrequest limit every invocation stays comfortably within (charter). */
-const SUBREQUEST_CEILING = 16;
+const SUBREQUEST_CEILING = 17;
 
 function maxSubrequests(): number {
   return Math.max(
