@@ -791,8 +791,11 @@ impl Memory {
         self.sent.clear();
         self.sent_packs.clear();
         self.last = next;
-        if std::mem::take(&mut self.sweep) && self.sweep_store().is_err() {
-            self.sweep = true;
+        // Once: a sweep that can't list (an engine without the list, say) isn't tried at every save.
+        if std::mem::take(&mut self.sweep)
+            && let Err(e) = self.sweep_store()
+        {
+            eprintln!("githostd: not swept: {e}");
         }
         Ok(saved)
     }
