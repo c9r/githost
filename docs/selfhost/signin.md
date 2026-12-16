@@ -29,7 +29,7 @@ Agents don't sign in this way. They use tokens that users create for them ([Agen
 
 ## How it works
 
-- **Each provider is enabled by configuration.** A provider is on when its client ID (a var) and its client secret (a secret) are both set. `AUTH_SECRET` must be set too, because it signs the short-lived cookies the sign-in flow uses.
+- **Each provider is enabled by configuration.** A provider is on when its client ID and its client secret, both secrets, are set. `AUTH_SEAL_KEYS` signs the short-lived cookies the sign-in flow uses.
 - **Flows.** The sign-in uses OAuth 2.0's authorization code flow with PKCE (S256) and `state`. For Google and generic OIDC, githost also uses the OIDC nonce and verifies the ID token itself: its signature against the issuer's JWKS (RS256 or ES256), `iss`, `aud`/`azp`, `exp`, `iat` and `nonce`. For GitHub, which isn't OIDC, githost reads the user and their verified email addresses from GitHub's API.
 - **Identities and accounts.** An external identity (the provider, its issuer, and the provider's stable user ID) links to one githost account. Pointing a provider at a different issuer (another Okta tenant, github.com to GitHub Enterprise) doesn't carry identities over: users link the new one. Someone signing in for the first time chooses a username, which is permanent. A signed-in user can link more providers under **Settings → Sign-in methods**, and unlink any of them except the last.
 - **A username held by an unfinished join.** Choosing a username claims it first. If joining stops after that (a crash, a lost connection), the next time the same person signs in with the same provider account and joins, they get that username back. If they don't come back within a day, githost frees the username for anyone. A sweep runs every minute and frees up to 100 such usernames each time (6,000 an hour), so a username is normally free within a minute of the day being up.
@@ -38,8 +38,6 @@ Agents don't sign in this way. They use tokens that users create for them ([Agen
   - **Invite only** (the default): an administrator invites email addresses, and a person joins by signing in with a provider that has verified one of them.
   - **Email domains**: anyone with a verified address at a listed domain.
   - **Open**: anyone who signs in with an enabled provider.
-
-  An instance meant for the public (githost.ai is one) can start open instead: set the var `SIGNIN_JOIN` to `"open"` in `githost.config.jsonc` ([Optional settings](deploy.md#optional-settings)). It takes effect only once the claim link has made the first administrator, so open sign-up never races the claim. It also asks for a verified email address. Whatever an administrator later sets at **Settings → Instance sign-in** wins over it.
 
   Anyone who already has an account can always sign in. The policy decides only who may join. To keep someone out, revoke their account. Someone with an account but no linked provider (an account an administrator made, or one that signed in only with a token) is a stranger to the provider. The refusal page tells them how to get in: a sign-in link from an administrator ([Recovery](#recovery)), or their token, then connect the provider.
 
@@ -50,16 +48,16 @@ Agents don't sign in this way. They use tokens that users create for them ([Agen
 
 | Name                        | Kind   | What                                                                                                                                                                                        |
 | --------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AUTH_SECRET`               | secret | At least 32 random bytes (e.g. `openssl rand -base64 32`). It signs the sign-in flow's cookies. Keep it stable; changing it only cancels sign-ins in progress.                              |
+| `AUTH_SEAL_KEYS` | secret | The keys that sign the sign-in flow's cookies. Changing them only cancels sign-ins in progress. |
 | `ADMIN_CLAIM`               | secret | The one-time claim code, at least 32 characters (shorter ones don't work). The setup command makes it and prints the claim link. Changing or removing it stops a claim already in progress. |
-| `AUTH_GITHUB_CLIENT_ID`     | secret | GitHub OAuth app's client ID                                                                                                                                                                |
-| `AUTH_GITHUB_CLIENT_SECRET` | secret | Its client secret                                                                                                                                                                           |
+| `GITHUB_CLIENT_ID`          | secret | GitHub OAuth app's client ID                                                                                                                                                                |
+| `GITHUB_CLIENT_SECRET`      | secret | Its client secret                                                                                                                                                                           |
 | `AUTH_GITHUB_URL`           | var    | Optional: a GitHub Enterprise Server's origin (default `https://github.com`)                                                                                                                |
-| `AUTH_GOOGLE_CLIENT_ID`     | secret | Google OAuth client ID                                                                                                                                                                      |
-| `AUTH_GOOGLE_CLIENT_SECRET` | secret | Its client secret                                                                                                                                                                           |
+| `GOOGLE_CLIENT_ID`          | secret | Google OAuth client ID                                                                                                                                                                      |
+| `GOOGLE_CLIENT_SECRET`      | secret | Its client secret                                                                                                                                                                           |
 | `AUTH_OIDC_ISSUER`          | var    | Your provider's issuer URL, exactly as its discovery document states it                                                                                                                     |
-| `AUTH_OIDC_CLIENT_ID`       | secret | The client (application) ID                                                                                                                                                                 |
-| `AUTH_OIDC_CLIENT_SECRET`   | secret | Its client secret                                                                                                                                                                           |
+| `OIDC_CLIENT_ID`            | secret | The client (application) ID                                                                                                                                                                 |
+| `OIDC_CLIENT_SECRET`        | secret | Its client secret                                                                                                                                                                           |
 | `AUTH_OIDC_NAME`            | var    | What the sign-in button says: "Continue with _Okta_" (default "Single sign-on")                                                                                                             |
 
 The callback (redirect) URLs to register are below, where `https://git.example.com` stands for your `PUBLIC_ORIGIN`:
@@ -101,7 +99,7 @@ OIDC_CLIENT_ID=…
 OIDC_CLIENT_SECRET=…
 ```
 
-A provider is on when both of its keys are there, and off when neither is. One without the other stops the run before anything is created, naming the missing key and the file. Every run sets them as the gateway's `AUTH_<PROVIDER>_CLIENT_ID` and `AUTH_<PROVIDER>_CLIENT_SECRET` secrets, so a value changed in the file reaches the instance on the next run. `githost-auth.dev.env` holds the development apps' credentials, for local runs. The folder's README lists each file, what it is, and what reads it. `pnpm selfhost` writes the README, and never prints a value from the folder.
+A provider is on when both of its keys are there, and off when neither is. One without the other stops the run before anything is created, naming the missing key and the file. Every run sets them as the `auth` Worker's secrets, so a value changed in the file reaches the instance on the next run. `githost-auth.dev.env` holds the development apps' credentials, for local runs. The folder's README lists each file, what it is, and what reads it. `pnpm selfhost` writes the README, and never prints a value from the folder.
 
 The settings that aren't credentials stay in `githost.config.jsonc`:
 
@@ -112,9 +110,9 @@ The settings that aren't credentials stay in `githost.config.jsonc`:
 }
 ```
 
-OIDC needs its `issuer` as well as its credentials. `pnpm selfhost` generates `AUTH_SECRET` and `ADMIN_CLAIM` itself, and keeps them in `githost-gateway.prod.env`.
+OIDC needs its `issuer` as well as its credentials. `pnpm selfhost` generates `AUTH_SEAL_KEYS` and `ADMIN_CLAIM` itself, and keeps them in `githost-system.prod.env`.
 
-**A second instance** (staging, say) keeps its own keys with `--env staging`, in `githost-gateway.staging.env`, and reads `githost-auth.staging.env`. Its OAuth apps are its own, never another environment's: a Google client and a GitHub app registered with its own callbacks. The gateway file records the hostname its environment belongs to, and a run that would use one environment's files for another's host stops, naming the file it expected.
+**A second instance** (staging, say) keeps its own keys with `--env staging`, in `githost-system.staging.env`, and reads `githost-auth.staging.env`. Its OAuth apps are its own, never another environment's: a Google client and a GitHub app registered with its own callbacks. That file records the hostname its environment belongs to, and a run that would use one environment's files for another's host stops, naming the file it expected.
 
 Without `pnpm selfhost`, set each secret with `wrangler secret put <NAME>`, and the vars in your `wrangler` config.
 

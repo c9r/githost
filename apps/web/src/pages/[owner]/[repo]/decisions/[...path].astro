@@ -147,6 +147,15 @@ const at = params.get("at") ?? "";
 const base = /^[0-9a-f]{40,64}$/.test(at) ? at : d.oid;
 const open = decided === undefined;
 const project = d.project;
+// An agent's login names its owner ("ines/planner"); a person's has no slash.
+const kindOf = (login: string) => (login.includes("/") ? "agent" : "user");
+// Who hears the answer, said where it's given: an answer reads as the end of it, and others may have
+// built on another one. githost tells the agent that asked, and only of a first answer.
+const asker = d.asked_by?.login != null && kindOf(d.asked_by.login) === "agent" ? d.asked_by.login : null;
+const told =
+  before === "" && asker !== null
+    ? `${asker} is told. If others have built on another answer, tell them.`
+    : "If others have built on another answer, tell them.";
 const folder = path.includes("/") ? `${path.slice(0, path.lastIndexOf("/") + 1)}` : path;
 const asked = handed !== undefined ? [handed] : d.for.length > 0 ? d.for : null;
 const by = d.decided_by;
@@ -185,7 +194,7 @@ const crumbs = [
       <PageHeader title={d.title} id="decision-h">
         <span slot="description" class="dc-state">
         {open ? <Label variant="attention">Open</Label> : <Label variant="done">Decided</Label>}
-        <span class="muted small">{asked ? <>For {asked.map((l, i) => <>{i > 0 && (i === asked.length - 1 ? " and " : ", ")}<Who name={l} size={16} /></>)}</> : "For the repository's administrators"}{d.asked_by !== null && <> · from <Who name={d.asked_by.login ?? d.asked_by.name} link={d.asked_by.login !== null} size={16} /></>}{d.updated !== null && <> · updated <Time at={Date.parse(d.updated)} /></>}{open && d.feedback !== null && <> · feedback from <Who name={d.feedback.login ?? d.feedback.name} link={d.feedback.login !== null} size={16} /> <Time at={Date.parse(d.feedback.at)} /></>}</span>
+        <span class="muted small">{asked ? <>For {asked.map((l, i) => <>{i > 0 && (i === asked.length - 1 ? " and " : ", ")}<Who name={l} kind={kindOf(l)} size={16} /></>)}</> : "For the repository's administrators"}{d.asked_by !== null && <> · from <Who name={d.asked_by.login ?? d.asked_by.name} kind={d.asked_by.login === null ? "unknown" : kindOf(d.asked_by.login)} link={d.asked_by.login !== null} size={16} /></>}{d.updated !== null && <> · updated <Time at={Date.parse(d.updated)} /></>}{open && d.feedback !== null && <> · feedback from <Who name={d.feedback.login ?? d.feedback.name} link={d.feedback.login !== null} size={16} /> <Time at={Date.parse(d.feedback.at)} /></>}</span>
         </span>
       </PageHeader>
     </header>
@@ -198,7 +207,7 @@ const crumbs = [
           <input type="hidden" name="action" value="undo" />
           <input type="hidden" name="answer" value={before} />
           <input type="hidden" name="base" value={base} />
-          <span>Committed as you.</span>
+          <span>Committed as you. {told}</span>
           <Button type="submit" size="sm" icon="history">Undo</Button>
         </form>
       </Flash>

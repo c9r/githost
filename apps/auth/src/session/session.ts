@@ -3,6 +3,7 @@
 // in repo; its record is here, at the agent.
 
 import type * as Account from "../account/account.ts";
+import type * as Stop from "../stop/stop.ts";
 import type * as Budget from "../budget/budget.ts";
 import type * as Inbound from "@githost/lib/inbound";
 
@@ -63,6 +64,15 @@ interface SessionGuide {
    */
   readonly setAt: number;
   readonly setBy: number;
+}
+
+/** PUT /stop's answer: the stop that stands, and the session it's ending, if the agent has one. */
+interface SessionStopped {
+  readonly stopped: Stop.Fact;
+  readonly session: {
+    readonly id: string;
+    readonly state: SessionState;
+  } | null;
 }
 
 /** A session as the agent's record keeps it. */
@@ -748,6 +758,7 @@ export type {
   SessionState as State,
   SessionGoal as Goal,
   SessionGuide as Guide,
+  SessionStopped as Stopped,
   SessionView as View,
   SessionCompact as Compact,
   SessionStartBody as StartBody,
