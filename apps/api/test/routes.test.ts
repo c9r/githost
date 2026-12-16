@@ -1904,6 +1904,31 @@ const CASES: readonly Case[] = [
       return w;
     },
   })),
+  ...(
+    [
+      [
+        "POST",
+        "",
+        { name: "SITE_TOKEN", where: { hosts: ["api.example.com"] }, why: "" },
+      ],
+      ["GET", "", undefined],
+      ["PUT", "/1", { value: "made-up" }],
+      ["DELETE", "/1", undefined],
+    ] as const
+  ).map(([method, below, body]): Case => ({
+    method,
+    route: "/api/repos/:owner/:repo/keys/asks" + (below === "" ? "" : "/:id"),
+    name: "an ask for a key: " + method + below,
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, method, "/api/repos/acceptance/pin/keys/asks" + below, {
+        auth: "Bearer " + w.accounts.person.token,
+        ...(body === undefined ? {} : { body }),
+      });
+      return w;
+    },
+  })),
   ...[
     "/api/repos/acceptance/pin/projects",
     "/api/repos/acceptance/pin/projects?path=",
@@ -3559,6 +3584,8 @@ describe("each route's subrequest bound", () => {
         3 + RecordRest.BOUNDS.changeColumns,
       "/api/repos/:owner/:repo/keys/:name": 3 + 2,
       "/api/repos/:owner/:repo/keys/:name/uses": 3 + 2,
+      "/api/repos/:owner/:repo/keys/asks": 3 + 2,
+      "/api/repos/:owner/:repo/keys/asks/:id": 3 + 2,
       "/api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
     });
     const P = "/api/v3/repos/:owner/:repo";
@@ -4000,6 +4027,10 @@ describe("each route's subrequest bound", () => {
       "PUT /api/repos/:owner/:repo/keys/:name": 3 + 2,
       "DELETE /api/repos/:owner/:repo/keys/:name": 3 + 2,
       "GET /api/repos/:owner/:repo/keys/:name/uses": 3 + 2,
+      "POST /api/repos/:owner/:repo/keys/asks": 3 + 2,
+      "GET /api/repos/:owner/:repo/keys/asks": 3 + 2,
+      "PUT /api/repos/:owner/:repo/keys/asks/:id": 3 + 2,
+      "DELETE /api/repos/:owner/:repo/keys/asks/:id": 3 + 2,
       "PUT /api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
       "DELETE /api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
       "POST /api/repos/:owner/:repo/conversations":

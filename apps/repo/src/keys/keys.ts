@@ -202,6 +202,43 @@ interface Use extends KeyPlace.Request {
   readonly key: string;
 }
 
+/** An agent's ask for a key it lacks: the name, where it would go, and why, in its words. */
+interface Ask {
+  readonly id: number;
+  readonly agentId: number;
+  readonly ownerId: number;
+  readonly name: string;
+  readonly place: KeyPlace.Place;
+  readonly why: string;
+  readonly askedAt: number;
+}
+
+/** POST /asks, from Repo for the agent its claim is for. */
+interface AskBody {
+  readonly ownerId: number;
+  readonly name: string;
+  readonly where: KeyPlace.Place;
+  readonly why: string;
+}
+
+/**
+ * PUT /asks/:id, from Repo for a person: give the agent the key it asked for. With `value`, a key of that name
+ * is saved first, where the ask said (or `where`), in the same write; without, the one saved already is given.
+ */
+interface AnswerBody extends KeysWrite {
+  readonly value: string | null;
+  readonly where: KeyPlace.Place | null;
+  readonly until: number | null;
+}
+
+/** GET /asks. */
+interface AsksAnswer {
+  readonly asks: readonly Ask[];
+}
+
+/** Most open asks a repository keeps: one more is refused until one is answered or declined. */
+const MAX_ASKS = 20;
+
 /** Who asked to use a key: an agent, or a CI job by its id. */
 interface UsedBy {
   readonly kind: "agent" | "job";
@@ -332,6 +369,10 @@ interface KeysContextAccess {
 }
 
 export type {
+  AnswerBody,
+  Ask,
+  AskBody,
+  AsksAnswer,
   ChangeBody,
   GiveBody,
   KeyDef as Def,
@@ -368,6 +409,7 @@ export type {
 };
 export {
   CLAUDE_HOST,
+  MAX_ASKS,
   KEEP_USED_MS,
   USED_PAGE,
   LISTED_USERS,
