@@ -395,6 +395,14 @@ function agents(): {
         ],
         next: null,
       },
+      // Below ledger-bot (?under=): the two it started.
+      [`a101:${String(AGENT + 5)}`]: {
+        agents: [
+          { ...listed(AGENT + 7, 101, "ada/csv-reader", false, "csv-reader"), creatorId: AGENT + 5, depth: 2, children: 0, goal: "acceptance/atlas#3" },
+          { ...listed(AGENT + 8, 101, "ada/csv-writer", false, "csv-writer"), creatorId: AGENT + 5, depth: 2, children: 0, goal: null },
+        ],
+        next: null,
+      },
     },
     created: AGENTS_FIXTURES.create.answer,
   };

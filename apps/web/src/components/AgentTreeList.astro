@@ -47,7 +47,7 @@ const { nodes, owner, top = false, more = 0 } = Astro.props;
             <span class="tree-on">on <a href={"number" in n.on ? issuePath(n.on.repo, n.on.number) : issueFilePath(n.on.repo, n.on.path)}>{goalWords(n.on)}</a></span>
           )}
           {notShown > 0 && n.below.length === 0 && (
-            <span class="tree-quiet">started {notShown}</span>
+            <a class="tree-quiet tree-below" href={`/agents/tree?${new URLSearchParams({ under: n.login })}`}>started {notShown}</a>
           )}
           </p>
         </div>
@@ -131,6 +131,8 @@ const { nodes, owner, top = false, more = 0 } = Astro.props;
   .tree-state { line-height: 24px; text-decoration: none; }
   .tree-quiet, .tree-on { color: var(--fg-muted); }
   .tree-on a { color: var(--fg-default); line-height: 24px; }
+  .tree-below { line-height: 24px; text-decoration: underline; text-decoration-color: var(--border-default); }
+  .tree-below:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration-color: currentColor; }
   .tree-more {
     margin: 0;
     padding-block: var(--space-1);

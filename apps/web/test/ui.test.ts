@@ -707,7 +707,14 @@ void describe("server rendering", () => {
     assert.doesNotMatch(page, /vault|hidden\.md/);
     // Those it started that the page doesn't hold.
     assert.match(page, /and 1 more it started/);
-    assert.match(page, /started 2/);
+    // "started 2" leads to the part of the tree below ledger-bot.
+    assert.match(page, /href="\/agents\/tree\?under=ada%2Fledger-bot"[^>]*>started 2</);
+    const below = await fetch(`${base}/agents/tree?under=ada%2Fledger-bot`, { headers });
+    assert.equal(below.status, 200);
+    const belowPage = await below.text();
+    assert.match(belowPage, /<h1[^>]*>Started by ledger-bot</);
+    assert.match(belowPage, />csv-reader<\/a>[\s\S]*?>csv-writer<\/a>/);
+    assert.equal((await fetch(`${base}/agents/tree?under=ada%2Fnobody`, { headers })).status, 404);
     // A cursor auth refuses reads from the top.
     const stale = await fetch(`${base}/agents/tree?after=zz`, { headers });
     assert.equal(stale.status, 200);
