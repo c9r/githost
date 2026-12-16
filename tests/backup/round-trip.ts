@@ -228,6 +228,13 @@ export async function exportRestoreCheck({
     body: { name: "tr-lead" },
   });
   const trLead = made(lead, "hal", "tr-lead");
+  // An agent a person made holds only the roles it's given (docs/api/accounts.md), so tr-lead reads
+  // upa only once it has a role there; the backup's grants carry it, and regrant gives it back.
+  await c.json(
+    "PUT",
+    `/api/admin/repos/${encodeURIComponent("acceptance/upa")}/grants/${encodeURIComponent(trLead)}`,
+    { body: { role: "read" } },
+  );
   const leadC = client(base, lead.token);
   const trKid = made(
     await leadC.json<Made>("POST", "/api/v3/user/agents", {
