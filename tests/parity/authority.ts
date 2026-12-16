@@ -2005,7 +2005,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:294",
       check:
         "GET /user/agents and /orgs/:org/agents page at most 100 per page (paging, v3.ts per_page cap) and answer empty past MAX_AGENTS rows of offset.",
-      system: "apps/auth/src/agents/agents-ops.ts:1555",
+      system: "apps/auth/src/agents/agents-ops.ts:1559",
       anchor:
         "if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_PAGE)",
       status: "same",
@@ -2299,7 +2299,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/restore-tree.ts:104",
       check:
         "POST /api/principals with `restore`: a restored agent's creator must resolve to its owner, an agent of the same owner or (org) a person, its chain capped at MAX_CHAIN, and it fails closed with an empty grant until an administrator sets it; the owner must be a user or org (422, api.ts:1307).",
-      system: "apps/auth/src/agents/agents-ops.ts:1477",
+      system: "apps/auth/src/agents/agents-ops.ts:1481",
       anchor: 'const creator: Agents.Rebuilt["report"]["creator"] =',
       status: "same",
       how: "restoredLineage takes as creator only the owner itself, another of this owner's live agents, or for an organization a person here who isn't revoked or retired, and no chain past MAX_CLAIMS_CHAIN. Anything else is unresolved, which makeOwned gives EMPTY_GRANT until an administrator sets it (A-188), as it does a grant still to come. postPrincipal refuses an owner that isn't a live user or organization (422).",
@@ -4392,7 +4392,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/names.ts:53",
       check:
         "USER_ENDPOINTS, which validAgentName enforces, includes `reach` (and the other /users/{u}/… endpoints), so no owned agent can be named so that /users/<owner>/<name> is ambiguous with an endpoint.",
-      system: "apps/auth/src/account/names.ts:65",
+      system: "apps/auth/src/account/names.ts:74",
       anchor:
         '"tokens retire restore adopt memberships repository_invitations agents sessions runners messages budget reach",',
       status: "same",
