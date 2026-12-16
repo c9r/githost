@@ -114,7 +114,7 @@ const counted = data.total === null ? "Runs" : `${data.total.toLocaleString("en-
       <ul class="nav-list">
         <li><a href={at({ workflow: "" })} aria-current={!filter.workflow ? "page" : undefined}><Icon name="play" />All workflows</a></li>
         {workflows.map((w) => (
-          <li><a href={at({ workflow: String(w.id) })} aria-current={wf?.id === w.id ? "page" : undefined} title={w.path}><span class="wf-name">{w.name}</span>{!w.can_start && <span class="wf-idle" title="Nothing starts it"><Icon name="alert" /><span class="sr-only"> (nothing starts it) </span></span>}<span class="wf-file mono">{w.path.split("/").pop()}</span></a></li>
+          <li><a href={at({ workflow: String(w.id) })} aria-current={wf?.id === w.id ? "page" : undefined} title={w.path}><span class="wf-name">{w.name}</span>{!w.can_start && <span class="wf-idle" role="img" aria-label="Nothing starts this workflow" title="Nothing starts this workflow"><Icon name="alert" /></span>}<span class="wf-file mono">{w.path.split("/").pop()}</span></a></li>
         ))}
       </ul>
       {(wfCursor !== undefined || data.wfNext !== null) && <Pagination label="Workflow pages" newest={wfCursor !== undefined ? withParam(Astro.url, "wf_cursor", null, "wf-h") : undefined} older={data.wfNext !== null ? withParam(Astro.url, "wf_cursor", data.wfNext, "wf-h") : undefined} />}
@@ -129,7 +129,7 @@ const counted = data.total === null ? "Runs" : `${data.total.toLocaleString("en-
       {wf && wf.unsupported_events.length > 0 && (
         <Flash variant={wf.can_start ? "default" : "attention"} title={wf.can_start ? "Some of its events start nothing." : "Nothing starts this workflow."}>
           {wf.can_start ? "It runs on the others in its file, but githost doesn't start workflows for " : "Its file asks only for events githost doesn't start workflows for: "}
-          {wf.unsupported_events.slice(0, NAMED).map((e, i) => <>{i > 0 && ", "}<code>{e}</code></>)}{wf.unsupported_events.length > NAMED && ` and ${wf.unsupported_events.length - NAMED} more`}.
+          {wf.unsupported_events.slice(0, NAMED).map((e, i) => <>{i > 0 && ", "}<code>{e}</code></>)}{wf.unsupported_events.length > NAMED && ` and ${wf.unsupported_events.length - NAMED} more`}. <a href="/docs/using/ci#triggers">Which events start workflows</a>
         </Flash>
       )}
       <ListSheet caption={`${counted}${wf ? ` of ${wf.name}` : ""}, newest first`} empty={runs.length === 0}>
@@ -191,7 +191,9 @@ const counted = data.total === null ? "Runs" : `${data.total.toLocaleString("en-
   /* A workflow's name and its file (mono, smaller) on one baseline, the line centered in the row by
      padding: centered boxes of two fonts met only by chance, 0.67px apart in Safari. */
   .wf-nav .nav-list a:has(.wf-file) { align-items: baseline; padding-block: calc((2.25rem - 1lh) / 2); }
-  .wf-idle { align-self: center; display: inline-flex; color: var(--fg-attention); }
+  /* The notice's own amber, over the list's muted icons (shell.css .nav-list a .octicon). */
+  .wf-idle { align-self: center; display: inline-flex; }
+  .wf-nav .nav-list a .wf-idle :global(.octicon) { color: var(--fg-attention); }
   .wf-file { margin-left: auto; font-size: var(--text-xs); color: var(--fg-muted); }
   .run-search { display: flex; flex-wrap: wrap; min-width: 0; align-items: center; gap: var(--space-2); }
   /* The fields as tall as the Filter button beside them (a small button: 28px). */
