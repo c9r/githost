@@ -2614,6 +2614,7 @@ describe("the supervisor tools", () => {
         refs: null,
         paths: null,
         expiresAt: null,
+        makesRepos: false,
       },
     });
     expect(
