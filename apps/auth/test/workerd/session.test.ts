@@ -2769,11 +2769,16 @@ describe("a session asleep on its owner's Claude limit", () => {
 });
 
 describe("a session's moments, for its supervisors", () => {
-  /** The moments the agent's stream holds for its home, oldest first. */
-  const moments = async (): Promise<unknown[]> =>
+  /**
+   * The moments the agent's stream holds for its home, oldest first: those after `after` (a mark), as
+   * ones already delivered may have gone.
+   */
+  const moments = async (after = 0): Promise<unknown[]> =>
     await inAccount(AGENT, (context) =>
       context.sql
-        .exec<{ event: string }>("SELECT event FROM StreamEvent ORDER BY seq")
+        .exec<{
+          event: string;
+        }>("SELECT event FROM StreamEvent WHERE seq > ? ORDER BY seq", after)
         .toArray()
         .map((r): unknown => JSON.parse(r.event))
         .filter((e) => Reflect.get(Object(e), "type") === "account/session")
@@ -2786,6 +2791,17 @@ describe("a session's moments, for its supervisors", () => {
             detail: read("detail"),
           };
         }),
+    );
+  /** The stream's newest seq, to read the moments after it. */
+  const mark = async (): Promise<number> =>
+    await inAccount(
+      AGENT,
+      (context) =>
+        context.sql
+          .exec<{
+            seq: number | null;
+          }>("SELECT MAX(seq) AS seq FROM StreamEvent")
+          .one().seq ?? 0,
     );
   const toMaker = async (): Promise<string[]> =>
     (await sentTo(env.InboxDomain, "i" + String(ACCOUNTS.person)))
@@ -2936,10 +2952,12 @@ describe("a session's moments, for its supervisors", () => {
     expect(await toMaker()).toEqual([
       "mona/scout couldn't start: every container is in use",
     ]);
+    // Starting one runs the agent's queue, which may deliver (and so drop) what came before.
     const second = await started();
+    const before = await mark();
     await move(moveOf(second, 1, "running"));
     await move(moveOf(second, 2, "ended", { why: "ended on the runner" }));
-    expect((await moments()).slice(1)).toEqual([
+    expect(await moments(before)).toEqual([
       { moment: "started", why: null, until: null, detail: null },
       {
         moment: "ended",
@@ -2953,13 +2971,14 @@ describe("a session's moments, for its supervisors", () => {
     ]);
     // Its runner refuses a wake: failed, said once.
     const third = await started();
+    const since = await mark();
     await move(moveOf(third, 1, "running"));
     await move(moveOf(third, 2, "asleep"));
     await move(moveOf(third, 3, "running"));
     await move(
       moveOf(third, 4, "asleep", { why: "failed: the disk is nearly full" }),
     );
-    expect((await moments()).slice(3)).toEqual([
+    expect(await moments(since)).toEqual([
       { moment: "started", why: null, until: null, detail: null },
       {
         moment: "failed",
