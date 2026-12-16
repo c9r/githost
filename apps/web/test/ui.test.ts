@@ -2476,6 +2476,15 @@ void describe("server rendering", () => {
         /<textarea[^>]*name="markdown"[^>]*>Shipping it\.<\/textarea>/,
       );
     }
+    // A comment the branch was too busy for: why, and the words kept.
+    const busy = await send({ markdown: "Busy." });
+    assert.equal(busy.status, 409);
+    const told = await busy.text();
+    assert.match(
+      told,
+      /Other pushes to main kept landing first, so nothing was committed; try again\./i,
+    );
+    assert.match(told, /<textarea[^>]*name="markdown"[^>]*>Busy\.<\/textarea>/);
     // An edit from a stale page too, and only an entry in this issue's folder.
     assert.equal(
       (

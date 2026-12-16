@@ -98,6 +98,12 @@ interface CanAnswer {
   /** Who they are here, and what their credential lets them do: what a write they make records. */
   readonly act: Acts.Def;
   /**
+   * Which of issues and pull requests the caller's token or grant doesn't read here: an answer about
+   * one that tells of the other leaves it out (IssuesOps.withhold). None on a public repository,
+   * which a visitor reads whole.
+   */
+  readonly withheld: readonly ("issues" | "pulls")[];
+  /**
    * The ref pattern lists that hold the caller to some branches (its token's, its agent grant's, its
    * grants here): a ref must match every list; [] is any branch.
    */
@@ -1067,17 +1073,27 @@ async function canAs(
   const bypass = params.ref === undefined ? null : on(params.ref, params);
   const defaultRef = `refs/heads/${repo.defaultBranch}`;
   const push = ACTIONS["contents:write"];
-  const pushes =
-    rank(role) >= rank(push.min) &&
-    [f.token?.scopes ?? null, f.jobPerms, f.grant?.scopes ?? null].every(
-      (have) => have === null || missingPermission(push, have) === null,
-    );
+  const holds = (asked: ActionRule): boolean =>
+    [
+      f.token?.scopes ?? null,
+      f.jobPerms,
+      f.grant?.scopes ?? null,
+      arranged?.credential.scopes ?? null,
+    ].every((have) => have === null || missingPermission(asked, have) === null);
+  const pushes = rank(role) >= rank(push.min) && holds(push);
+  const withheld =
+    repo.visibility === "public"
+      ? []
+      : (["issues", "pulls"] as const).filter(
+          (kind) => !holds(ACTIONS[`${kind}:read`]),
+        );
   return {
     role,
     inside: insideOf(f, repo),
     subject,
     bypass,
     pushes,
+    withheld,
     act: actOf(access, f, role),
     on: (ref) => on(ref),
     refs: refScopes(f, false),

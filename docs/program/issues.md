@@ -58,7 +58,7 @@ properties:
 ```
 
 `GET /api/repos/:owner/:repo/issues/schema` hands out the schema in force, default or file, with its text
-and where to commit it to make it the project's own ([Issue schemas](../api/issues.md#issue-schemas-get-apireposrepoissuesschemaprojectpath)).
+and where to commit it to make it the project's own ([Issue schemas](../api/issues.md#issue-schemas-get-apireposownerrepoissuesschemaprojectpath)).
 A project without its own file uses its parent project's, up to the root's. A program that calls
 the keys something else names them at the top: `x-githost: {state: status, rank: priority}`.
 

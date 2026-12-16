@@ -2041,6 +2041,7 @@ const update = (
   chain: by === BUILDER ? [ADA] : [],
   at,
   kept,
+  replaced: kept,
 });
 
 /** How many of atlas's updates came before its newest six: past the ref log page's 50. */
@@ -2774,6 +2775,20 @@ export class RepoDomain {
     // changed), a comment's removal and a checklist line promoted, each one commit.
     const written = (path: string) =>
       json({ path, commit: oid(0xe1), number: null }, 201);
+    // "Busy." is a comment that loses every race to the branch, as one can where push hooks judge it.
+    if (
+      request.method === "POST" &&
+      url.pathname === "/record/comments" &&
+      (await request.clone().text()).includes('"Busy."')
+    )
+      return json(
+        {
+          type: "conflict",
+          message:
+            "other pushes to main kept landing first, so nothing was committed; try again",
+        },
+        409,
+      );
     if (request.method === "POST" && url.pathname === "/record/comments")
       return written("issues/csv/quoting/2.md");
     // A commit of edits (CommitsClient.commitFiles): refused (409) unless each base is the card's blob.

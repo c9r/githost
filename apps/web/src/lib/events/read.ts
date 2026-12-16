@@ -204,7 +204,8 @@ export function gitEvent(
     const ref = str(p.ref);
     const old = str(p.old);
     const now = str(p.new);
-    if (ref === null || old === null || now === null) return null;
+    // Null is the feed's: commits taken back, for a reader who can't write there.
+    if (ref === null || p.old === undefined || p.new === undefined) return null;
     return {
       ...base,
       type: "ref.updated",
