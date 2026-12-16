@@ -589,6 +589,12 @@ log's first lines name them.
 and which opens nothing in githost, and for each job it has, a credential for that job's reports alone.
 It refuses to start with `GITHOST_INTERNAL_SECRET` set.
 
+**Change, when each job got its own container.** Before, one container ran all of a run's jobs that
+arrived together, and spoke to githost about the whole batch. githost and the runner changed that
+together, in one release, with no overlap: a run still going on a shared container when the release
+came lost its reports, and its jobs ended failed. Re-run them. A runner you start yourself has to be
+from the same release as the instance it serves; an older one can't run the new one's jobs.
+
 ### Differences from GitHub, in short
 
 - One kind of runner, x86 Linux: a job whose `runs-on` asks for another system or processor, or for a
