@@ -23,6 +23,7 @@ import migration0012 from "../../../migrations/reach/0012-role-askers.sql";
 import migration0013 from "../../../migrations/reach/0013-agents-made.sql";
 import migration0014 from "../../../migrations/reach/0014-agent-stops.sql";
 import migration0015 from "../../../migrations/reach/0015-agent-keys.sql";
+import migration0016 from "../../../migrations/reach/0016-audit.sql";
 import { isAgentId } from "@githost/directory/read";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Reach from "./reach.ts";
@@ -53,6 +54,8 @@ const reachMigrations: readonly Migration[] = [
   { aspect: "reach", version: 13, name: "agents-made", sql: migration0013 },
   { aspect: "reach", version: 14, name: "agent-stops", sql: migration0014 },
   { aspect: "reach", version: 15, name: "agent-keys", sql: migration0015 },
+  // After the audit log's own (tenant-domain.ts MIGRATIONS): its triggers write there.
+  { aspect: "reach", version: 16, name: "audit", sql: migration0016 },
 ];
 
 const RANKED: readonly Reach.Role[] = [
@@ -471,6 +474,18 @@ function staleMemberLogins(
     )
     .toArray()
     .map((r) => r.accountId);
+}
+
+/** Whether the directory was asked for this login before. */
+function loginAsked(sql: SqlStorage, accountId: number): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM logins WHERE account_id = ? AND refreshed_at > 0",
+        accountId,
+      )
+      .toArray().length > 0
+  );
 }
 
 /** A person's login as the directory has it now (null: the directory doesn't know it). */
@@ -1922,6 +1937,7 @@ export {
   listMembers,
   listMembersByLogin,
   oldestMemberLogin,
+  loginAsked,
   selectLoginsDue,
   setLoginsDue,
   setMemberLogin,
