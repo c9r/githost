@@ -11,20 +11,22 @@ import Button from "../Button.astro";
 
 interface Props {
   /** The viewer's subscription; null when they never were. `subscribed` false: they unsubscribed. */
-  subscription: { readonly subscribed: boolean; readonly reason: "author" | "comment" | "assign" | "mention" | "status" | "manual" } | null;
+  subscription: { readonly subscribed: boolean; readonly reason: string } | null;
   noun: "issue" | "pull request";
   /** The page that takes the post. */
   action: string;
 }
 const { subscription, noun, action } = Astro.props;
 const on = subscription !== null && subscription.subscribed;
-// Why, in the words GitHub's sidebar uses, with what each reason is on githost.
-const WHY: Record<NonNullable<Props["subscription"]>["reason"], string> = {
+// Why, in the words GitHub's sidebar uses, with what each reason is on githost. A reason repo adds
+// later than this table still reads as a sentence.
+const WHY: Readonly<Record<string, string>> = {
   author: "you opened it",
   comment: "you commented",
   assign: "you were assigned",
   mention: "you were mentioned",
   status: "you named it in a status",
+  review: "you're reviewing it",
   manual: "you subscribed",
 };
 ---
@@ -36,7 +38,7 @@ const WHY: Record<NonNullable<Props["subscription"]>["reason"], string> = {
     </form>
     <p class="hint notify-why">
       {on && subscription !== null
-        ? <>You’re receiving notifications because {WHY[subscription.reason]}.</>
+        ? <>You’re receiving notifications because {WHY[subscription.reason] ?? "you're taking part"}.</>
         : subscription !== null
           ? <>You unsubscribed. You hear of this {noun} again if someone mentions you{noun === "pull request" ? ", assigns you or asks your review" : " or assigns you"}.</>
           : <>You’re not receiving notifications from this {noun}.</>}
