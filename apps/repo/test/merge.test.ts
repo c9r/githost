@@ -661,7 +661,17 @@ describe("merge: the one door for ref writes", () => {
           true,
         ),
       );
-      return queued(access).map((m) => m.type);
+      const types = queued(access).map((m) => m.type);
+      // A busy branch's moves share the walk that hasn't started.
+      MergeOps.baseMoved(access, "main", T0 + 1);
+      MergeOps.baseMoved(access, "main", T0 + 2);
+      MergeOps.baseMoved(access, "dev", T0 + 2);
+      expect(
+        queued(access)
+          .filter((m) => m.type === "merge/base")
+          .map((m) => m.scheduled),
+      ).toEqual([T0, T0 + 2]);
+      return types;
     });
     // Every write that moves a ref sends the repository's facts to its Tenant (one delivery); the
     // record pass is armed by any branch's move; HEAD's branch moving marks code search's index

@@ -55,7 +55,7 @@ function markIndex(sql: SqlStorage, at: number): void {
   const due = PacksSql.selectWork(sql, INDEX);
   if (due !== undefined && due <= at) return;
   PacksSql.setWork(sql, INDEX, at);
-  QueueSql.enqueue<IndexMessage>(
+  QueueSql.ensure<IndexMessage>(
     sql,
     { type: "packs/index" },
     { priority: Queue.PRIORITY_BACKGROUND, scheduled: at },
@@ -95,7 +95,7 @@ function ask(
 function afterJob(sql: SqlStorage, now: number): void {
   const due = PacksSql.selectWork(sql, INDEX);
   if (due !== undefined)
-    QueueSql.enqueue<IndexMessage>(
+    QueueSql.ensure<IndexMessage>(
       sql,
       { type: "packs/index" },
       { priority: Queue.PRIORITY_BACKGROUND, scheduled: Math.max(now, due) },

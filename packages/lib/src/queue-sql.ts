@@ -77,6 +77,21 @@ function advanceQueueMessage<M extends Queue.Message>(
 }
 
 /**
+ * Queue `message` unless one like it waits already (its type and payload, as enqueued), which is
+ * brought forward if it was due later: for work that covers everything up to when it runs, so one
+ * waiting is enough however often it's asked for. The one waiting keeps its place, where replacing it
+ * would send it to the back each time, and a queue that's behind would never reach it.
+ */
+function ensureQueueMessage<M extends Queue.Message>(
+  sql: SqlStorage,
+  message: M,
+  params: Queue.EnqueueParams,
+): void {
+  if (!advanceQueueMessage(sql, message, params.scheduled ?? Date.now()))
+    enqueueQueueMessage(sql, message, params);
+}
+
+/**
  * Queue `message` in place of every one like it still waiting (its type and payload, as enqueued), in
  * the caller's transaction: for an aspect whose mark says when the next is due, where a plain enqueue
  * for sooner would leave the one before it behind. One a receiver threw on stays: it's waiting out
@@ -235,6 +250,7 @@ export {
   queueMigrations as migrations,
   advanceQueueMessage as advance,
   enqueueQueueMessage as enqueue,
+  ensureQueueMessage as ensure,
   replaceQueueMessage as replace,
   claimQueueMessage as claim,
   deleteQueueMessage as delete,

@@ -141,13 +141,13 @@ function rootsBody(sql: SqlStorage): ReadableStream<Uint8Array> {
 
 /**
  * Mark reclaim due by `at`: earlier than a mark already set moves it, and sends packs/reclaim for
- * the new time (the one for the later time finds nothing due, or nothing to do).
+ * the new time (one waiting for later is brought forward).
  */
 function markReclaim(sql: SqlStorage, at: number): void {
   const due = PacksSql.selectWork(sql, "reclaim");
   if (due !== undefined && due <= at) return;
   PacksSql.setWork(sql, "reclaim", at);
-  QueueSql.enqueue<ReclaimMessage>(
+  QueueSql.ensure<ReclaimMessage>(
     sql,
     { type: "packs/reclaim" },
     { priority: Queue.PRIORITY_BACKGROUND, scheduled: at },
@@ -169,7 +169,7 @@ function noteReclaim(sql: SqlStorage, now: number): void {
 function afterJob(sql: SqlStorage, now: number): void {
   const due = PacksSql.selectWork(sql, "reclaim");
   if (due !== undefined)
-    QueueSql.enqueue<ReclaimMessage>(
+    QueueSql.ensure<ReclaimMessage>(
       sql,
       { type: "packs/reclaim" },
       { priority: Queue.PRIORITY_BACKGROUND, scheduled: Math.max(now, due) },

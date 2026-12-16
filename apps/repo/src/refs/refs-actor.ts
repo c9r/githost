@@ -22,8 +22,7 @@ function receiveRefsMessage(
   const { context } = access;
   const now = Date.now();
   context.storage.transactionSync(() => {
-    // An administrator's ask (askExpireKept) moved the pass earlier and queued one for then: the
-    // one queued before it, or a pass's own next, finds the due moved and leaves the work to it.
+    // Disarmed, or due later: whatever moved the due queued a pass for then.
     const armed = RefsSql.selectKeptExpiryDue(context.sql);
     if (armed === undefined || armed > now) return;
     const { due, expired, asked } = RefsSql.expireKept(context.sql, now);
@@ -34,7 +33,7 @@ function receiveRefsMessage(
       if (asked) ReclaimOps.markReclaim(context.sql, now);
       else ReclaimOps.noteReclaim(context.sql, now);
     if (due !== null)
-      QueueSql.enqueue(
+      QueueSql.ensure(
         context.sql,
         { type: "refs/expire-kept" },
         { priority: Queue.PRIORITY_BACKGROUND, scheduled: due },

@@ -51,7 +51,7 @@ function mark(sql: SqlStorage, at: number): void {
   const due = PacksSql.selectWork(sql, COMMITS);
   if (due !== undefined && due <= at) return;
   PacksSql.setWork(sql, COMMITS, at);
-  QueueSql.enqueue<CommitsMessage>(
+  QueueSql.ensure<CommitsMessage>(
     sql,
     { type: "packs/commits" },
     { priority: Queue.PRIORITY_BACKGROUND, scheduled: at },
