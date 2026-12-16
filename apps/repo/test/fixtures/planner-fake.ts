@@ -1,8 +1,12 @@
 // The engine's planner, for tests of what the Repo does with its answers. The real one
 // (crates/workflow, in the engine's Worker) has its own tests, and tests/system runs both together.
-// A workflow here is JSON: what it's said to plan to. The turns are the real one's in the small:
+// A workflow here is JSON: what it's said to plan to. It's read as YAML, of which JSON is a part, so a
+// real workflow file plans too: its `on:` (a name, a list, or a map's keys) says when it starts, and its
+// jobs, whatever they say, are plain ones (`build` when there are none). So one file serves both this
+// and what the Repo reads of `on:` itself (ci-triggers.ts). The turns are the real one's in the small:
 // a job is ready once those it needs are over, skipped when one didn't succeed unless it's `always`.
 import type * as Plan from "@githost/engine/plan";
+import { parse } from "yaml";
 import type * as PlanPort from "../../src/repo/plan-port.ts";
 
 /** The real one's marks for what a run has only once it's made (plan.rs RUN_ID, RUN_NUMBER). */
@@ -24,8 +28,11 @@ interface FakeJob {
 
 interface FakeWorkflow {
   readonly name?: string;
-  /** The events that start it; every one when left out. */
-  readonly on?: readonly string[];
+  /** The events that start it; every one when left out. A real file's name or map is read too. */
+  readonly on?:
+    | readonly string[]
+    | string
+    | { readonly [event: string]: unknown };
   /** It can't run, and why. */
   readonly error?: string;
   readonly concurrency?: Plan.Group;
@@ -61,12 +68,28 @@ const jobOf = (id: string, j: FakeJob): Plan.Job => ({
   late: j.matrix === "late",
 });
 
+/** A workflow file's content, JSON or YAML; anything but a map can't be planned. */
+function read(content: string): FakeWorkflow {
+  const w: unknown = parse(content);
+  if (typeof w !== "object" || w === null || Array.isArray(w))
+    throw new Error("not a workflow");
+  return w;
+}
+
+/** The events `on:` names, as GitHub reads it: one, a list, or a map's keys; undefined: every one. */
+function eventsOf(on: FakeWorkflow["on"]): readonly string[] | undefined {
+  if (on === undefined) return undefined;
+  if (typeof on === "string") return [on];
+  if (Array.isArray(on)) return on as readonly string[];
+  return Object.keys(on);
+}
+
 function start(i: Plan.Start): Plan.Started {
   const runs = i.files.flatMap((f): Plan.Run[] => {
-    const w = JSON.parse(f.content) as FakeWorkflow;
+    const w = read(f.content);
     const fires =
       i.only === undefined
-        ? (w.on?.includes(i.event.event) ?? true)
+        ? (eventsOf(w.on)?.includes(i.event.event) ?? true)
         : i.only.includes(f.path);
     if (!fires) return [];
     return [
@@ -84,6 +107,8 @@ function start(i: Plan.Start): Plan.Started {
           run_id: RUN_ID,
           run_number: RUN_NUMBER,
           run_attempt: String(i.event.runAttempt ?? 1),
+          // GitHub's webhook body, for an event the Repo judged itself (plan.rs lays it over).
+          ...(i.event.payload === undefined ? {} : { event: i.event.payload }),
         },
         inputs: i.event.inputs ?? {},
         jobs: Object.entries(w.jobs ?? { build: {} }).flatMap(([id, j]) =>
@@ -98,13 +123,13 @@ function start(i: Plan.Start): Plan.Started {
     .filter((f) => !runs.some((r) => r.path === f.path))
     .map((f) => ({
       path: f.path,
-      name: (JSON.parse(f.content) as FakeWorkflow).name ?? f.path,
+      name: read(f.content).name ?? f.path,
     }));
   return { needsChanged: false, runs, others };
 }
 
 function step(i: Plan.Step): Plan.Stepped {
-  const w = JSON.parse(i.source) as FakeWorkflow;
+  const w = read(i.source);
   const jobs = i.jobs.map((j) => ({ ...j }));
   const out = {
     expand: [] as { key: string; jobs: Plan.Job[] }[],

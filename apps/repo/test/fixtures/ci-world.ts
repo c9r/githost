@@ -76,8 +76,16 @@ interface World {
   reserve: Tenant.Reserved;
   /** The workflow files the engine answers at any commit; null: the engine fails. */
   files: Dispatch.Workflows["files"] | null;
+  /** What the engine answers at these commits instead. */
+  readonly filesAt: Map<string, Dispatch.Workflows["files"]>;
+  /** What the engine says a commit changed. */
+  changed: readonly string[] | null;
+  /** Runs once in the Repo while the engine reads, before it answers. */
+  onCode: ((context: Repo.Context) => void) | null;
   /** Files were left out of the engine's answer. */
   truncated: boolean;
+  /** Accounts the directory doesn't know. */
+  readonly gone: Set<number>;
 }
 
 /** A directory whose only use here is logins: anything else is a mistake in the test. */
@@ -128,12 +136,29 @@ async function world(): Promise<World> {
     reserves: [],
     reserve: { ok: true, reservationId: "res-1" },
     files: [workflow({})],
+    filesAt: new Map(),
+    changed: null,
+    onCode: null,
+    gone: new Set(),
   };
   await runInDurableObject(stub, (instance: RepoDomain) => {
     instance.ports = {
       beacon: NO_BEACON,
       crossRefs: NO_CROSS_REFS,
-      webhooks: NO_WEBHOOKS,
+      webhooks: {
+        ...NO_WEBHOOKS,
+        // The names in an event's body, as `github.event` carries them.
+        names: (ids) =>
+          Promise.resolve({
+            people: new Map(
+              ids.map((id) => [
+                id,
+                { id, login: "u" + String(id), type: "User" as const },
+              ]),
+            ),
+            forks: new Map(),
+          }),
+      },
       forks: unusedForks,
       tenant: {
         roles: () => Promise.reject(new Error("no roles batch here")),
@@ -219,10 +244,12 @@ async function world(): Promise<World> {
         logins: (ids: readonly number[]) =>
           Promise.resolve(
             new Map(
-              ids.map((id): [number, string] => [
-                id,
-                id === OWNER ? "acme" : "u" + String(id),
-              ]),
+              ids
+                .filter((id) => !w.gone.has(id))
+                .map((id): [number, string] => [
+                  id,
+                  id === OWNER ? "acme" : "u" + String(id),
+                ]),
             ),
           ),
       },
@@ -257,10 +284,16 @@ async function world(): Promise<World> {
           w.engineCalls.push([action, params]);
           if (w.files === null)
             return Promise.reject(new Error("the engine is down"));
+          const { commit } = params as { readonly commit?: string };
+          const files = w.filesAt.get(commit ?? "") ?? w.files;
+          const during = w.onCode;
+          w.onCode = null;
+          if (during !== null && instance.context !== undefined)
+            during(instance.context);
           return Promise.resolve({
             ok: true as const,
             value: {
-              files: w.files,
+              files,
               truncated: w.truncated,
               head: { message: "a subject" },
               changed: w.changed,
