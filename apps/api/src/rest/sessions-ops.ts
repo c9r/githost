@@ -24,7 +24,7 @@
 // Subrequests, past the caller's (CALLER_CALLS): the agent by login (1); then list 2 (the page, the
 // names), start 2 (the start, the names), PATCH 3 (the live session, the set, the names), renew 3,
 // stop 2, wake 2, transcript 1, usage 1.
-import type * as Budget from "@githost/auth/budget";
+import * as Budget from "@githost/auth/budget";
 import * as Session from "@githost/auth/session";
 import * as BudgetClient from "@githost/auth/budget-client";
 import * as SessionClient from "@githost/auth/session-client";
@@ -868,14 +868,26 @@ async function fundBudget(call: RestCall, login: string): Promise<Response> {
     throw fail(422, "amount_usd is the US dollars to add, more than 0");
   const amount = Math.round(dollars * 1_000_000);
   if (amount < 1) throw fail(422, "amount_usd is too small to add");
+  // A retry with the same Idempotency-Key applies once and answers as the first did.
+  const key = call.request.headers.get("idempotency-key") ?? undefined;
+  if (key !== undefined && !Budget.IDEMPOTENCY_KEY.test(key))
+    throw fail(422, "Idempotency-Key is 1 to 255 printable ASCII characters");
   const r = await resolve(call, login, true);
   const funded = await BudgetClient.fundBy(
     access(call, r),
     { kind: r.callerKind, id: r.callerId },
     ref(r),
     amount,
+    undefined,
+    key,
   );
-  return json({ ...budgetOut(funded.state), resumed: funded.resumed });
+  const response = json({
+    ...budgetOut(funded.state),
+    resumed: funded.resumed,
+  });
+  if (funded.replayed === true)
+    response.headers.set("idempotent-replayed", "true");
+  return response;
 }
 
 /**
