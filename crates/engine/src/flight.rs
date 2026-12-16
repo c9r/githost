@@ -356,6 +356,8 @@ pub(crate) struct Flight {
     /// Stored in R2 in parts as it's written (`x-githost-follow`, program clone-via-r2.md), for
     /// followers outside this process; else streamed from the file to readers here.
     r2: bool,
+    /// Built for one request alone (an R2 flight under a unique id): no one else will follow it.
+    alone: bool,
     path: PathBuf,
     /// The pack's estimated bytes (its packs'), for the disk check while it's written.
     bytes: u64,
@@ -377,6 +379,10 @@ struct FlightState {
     /// R2 flights: the parts stored so far, and how storing them ended.
     stored: u32,
     parts: Option<Result<Finish, String>>,
+    /// A follow has opened it.
+    followed: bool,
+    /// Stopped before its end: its build's next write fails.
+    cancelled: bool,
 }
 
 /// A flight's pack, stored whole: its length, its trailer (the pack's SHA-1, hex), and its parts in
@@ -504,6 +510,7 @@ impl std::fmt::Debug for Start {
 /// Admit a pack request: join the flight already building its pack, or lead a new one, or build
 /// alone; each waiting at most [`WAIT_CAP`] for the gate.
 pub(crate) fn begin(plan: Plan) -> Result<Start, Busy> {
+    let alone = plan.r2 && plan.key.is_none();
     let key = match (plan.key, plan.r2) {
         (Some(k), false) => k,
         (None, false) => return builds().admit(plan.weight, WAIT_CAP).map(Start::Alone),
@@ -557,7 +564,7 @@ pub(crate) fn begin(plan: Plan) -> Result<Start, Busy> {
         return builds().admit(plan.weight, WAIT_CAP).map(Start::Alone);
     }
     let hash = sha256_hex(&key);
-    let flight = Arc::new(Flight { repo, hash, r2: plan.r2, path, bytes: plan.bytes, state: Mutex::new(FlightState { readers: 1, ..FlightState::default() }), grew: Condvar::new() });
+    let flight = Arc::new(Flight { repo, hash, r2: plan.r2, alone, path, bytes: plan.bytes, state: Mutex::new(FlightState { readers: 1, ..FlightState::default() }), grew: Condvar::new() });
     map.insert(key.clone(), flight.clone());
     drop(map);
     f.led.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -767,6 +774,21 @@ impl Start {
             Start::Lead(flight, permit) => std::thread::scope(|s| {
                 let _ending = Ending(&flight);
                 let writer = s.spawn(|| store_parts(&flight, parts, size));
+                // A flight built for one request that no follow opens in UNFOLLOWED: its head was
+                // lost (a cut, then a retry that started another) and no one will read it, so its
+                // build stops and gives its permit back (rev-eng on clone-follow).
+                if flight.alone {
+                    s.spawn(|| {
+                        let t = Instant::now();
+                        let mut st = lock(&flight.state);
+                        while !st.followed && st.done.is_none() && t.elapsed() < UNFOLLOWED {
+                            st = flight.grew.wait_timeout(st, UNFOLLOWED.saturating_sub(t.elapsed())).unwrap_or_else(|e| e.into_inner()).0;
+                        }
+                        if !st.followed && st.done.is_none() {
+                            st.cancelled = true;
+                        }
+                    });
+                }
                 let built = std::fs::OpenOptions::new()
                     .append(true)
                     .open(&flight.path)
@@ -877,6 +899,12 @@ pub(crate) fn find(repo: &str, hash: &str) -> Option<Arc<Flight>> {
     lock(&flights().map).values().find(|f| f.r2 && f.repo == repo && f.hash == hash).cloned()
 }
 
+/// How long a flight built for one request waits for its follow before it's cancelled.
+#[cfg(not(test))]
+const UNFOLLOWED: Duration = Duration::from_secs(30);
+#[cfg(test)]
+const UNFOLLOWED: Duration = Duration::from_millis(300);
+
 /// How often a follower hears something while nothing changes.
 #[cfg(not(test))]
 const KEEPALIVE: Duration = Duration::from_secs(5);
@@ -892,7 +920,9 @@ pub(crate) fn follow_events(flight: &Flight, from: u32, out: &mut dyn Write) -> 
         let mut s = lock(&flight.state);
         s.readers += 1;
         s.idle = None;
+        s.followed = true;
     }
+    flight.grew.notify_all();
     let followed = (|| -> Res<()> {
         let (mut next, mut said) = (from, u64::MAX);
         loop {
@@ -961,6 +991,9 @@ struct Grow<'a> {
 
 impl Write for Grow<'_> {
     fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        if lock(&self.flight.state).cancelled {
+            return Err(std::io::Error::other("the flight was cancelled: no one followed it"));
+        }
         let n = self.file.write(b)?;
         lock(&self.flight.state).written += n as u64;
         self.flight.grew.notify_all();
@@ -1276,6 +1309,24 @@ mod tests {
         let ev = events(&flight, 0);
         assert_eq!(ev, [serde_json::json!({"failed": true, "reason": "the walk failed"})]);
         assert_eq!(lock(&kept.0)[&format!("flights/{repo}/{hash}/failed")].0, b"the walk failed");
+    }
+
+    #[test]
+    fn a_flight_of_its_own_that_no_one_follows_is_cancelled() {
+        let repo = format!("r2-{}", crate::unique_id());
+        let kept = Kept::default();
+        let lead = begin(r2_plan(&repo, None, 1)).unwrap();
+        let flight = find(&repo, lead.hash()).unwrap();
+        // A build that would go on for ever, a chunk at a time.
+        let e = lead
+            .fly(&kept, part_size(1), |w| loop {
+                w.write_all(&[0u8; 4096])?;
+                w.flush()?;
+                std::thread::sleep(Duration::from_millis(5));
+            })
+            .unwrap_err();
+        assert!(e.to_string().contains("cancelled"), "{e}");
+        assert_eq!(events(&flight, 0)[0]["failed"], true);
     }
 
     #[test]
