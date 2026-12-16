@@ -275,7 +275,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1340",
       check:
         "Every API, MCP and git request is charged to the account's core (5000/h) and write (80/min, 500/h) limits.",
-      system: "apps/api/src/caller/caller-ops.ts:229",
+      system: "apps/api/src/caller/caller-ops.ts:248",
       anchor:
         "rate = await charge(env, cached, principal.id, credential, req);",
       status: "same",
@@ -610,7 +610,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1340",
       check:
         "Every /api/* and /api/v3 request is charged to the account's core bucket (5000/h, per token beside it) and every write to the secondary limit (80/min, 500/h) inside verify(), refusing with 403/429 past it (index.ts:424-427, meter.ts:148).",
-      system: "apps/api/src/caller/caller-ops.ts:229",
+      system: "apps/api/src/caller/caller-ops.ts:248",
       anchor:
         "rate = await charge(env, cached, principal.id, credential, req);",
       status: "same",
@@ -658,7 +658,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/authorize.ts:204",
       check:
         "A request with no credential, or one that can't name an account or doesn't verify, is charged to its IP's anonymous limit (AnonLimiter, IPv6 by /64) on /api, /api/v3, /api/graphql.",
-      system: "apps/api/src/caller/caller-ops.ts:167",
+      system: "apps/api/src/caller/caller-ops.ts:186",
       anchor: "return await chargeRate(",
       status: "different",
       how: "api charges every uncached credential to the address's `verify:` key before asking auth, and every credential-less request to the address key (rest-ops.ts:92); a refused credential has already been charged, so guessing costs as much as in main. IPv6 /64 keying is lib's addressKey (packages/lib/src/client-ip.ts:15).",
@@ -1071,7 +1071,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/claims-auth.ts:242",
       check:
         "Opening a seal refuses oversize, malformed, badly signed, expired (beyond skew), too-long-lived and misaddressed (aud) seals.",
-      system: "packages/lib/src/claims.ts:1311",
+      system: "packages/lib/src/claims.ts:1344",
       anchor: 'throw refused("claims-expired", "The seal has expired");',
       status: "same",
       how: "",
@@ -1107,7 +1107,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/jobtoken.ts:108",
       check:
         "A job token's permissions are capped (never secrets, hooks or administration) and it lives at most 24 h (jobtoken.ts:135); it verifies by HMAC (jobtoken.ts:148-172).",
-      system: "packages/lib/src/claims.ts:85",
+      system: "packages/lib/src/claims.ts:99",
       anchor: "const JOB_PERMISSIONS = [",
       status: "same",
       how: "",
@@ -2503,7 +2503,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4232",
       check:
         "A session start/renew is refused (422) for a revoked or retired agent.",
-      system: "apps/auth/src/session/session-ops.ts:959",
+      system: "apps/auth/src/session/session-ops.ts:964",
       anchor: "function requireRunnable(",
       status: "same",
       how: "",
@@ -2526,7 +2526,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4259",
       check:
         "Start refuses an agent that already has a live session (409 busy); renew needs its live, non-starting session and stays on its runner (account.ts:4261-4267).",
-      system: "apps/auth/src/session/session-ops.ts:826",
+      system: "apps/auth/src/session/session-ops.ts:831",
       anchor: "if (body.fresh) {",
       status: "same",
       how: "",
@@ -2587,7 +2587,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:294",
       check:
         "repos (repositories the runner clones) is at most 10 names, each owner/name matching REPO with no '..', else 422.",
-      system: "apps/auth/src/session/session-ops.ts:569",
+      system: "apps/auth/src/session/session-ops.ts:574",
       anchor: "function reposOf(",
       status: "different",
       how: "The same bound, at the fronts and again in auth (Session.parseRepos), and the job clones the repositories named, else the goal's. Different: two whose folders would be the same are refused 422, where main's runner skipped the second without a word. tests/system/session-start.test.ts.",
@@ -2599,7 +2599,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/guide.ts:127",
       check:
         "A role on start/renew/PATCH is read from its program repository as the caller: refused 422 unless the caller can contents:read that repository and roles/<role>.md exists on its default branch (sessions-routes.ts:171-198).",
-      system: "apps/auth/src/session/session-ops.ts:704",
+      system: "apps/auth/src/session/session-ops.ts:709",
       anchor: "async function readGuide(",
       status: "different",
       how: "The start, the renew and PATCH read the role from its program on the starter's own seal (the Repo's GET /record/guide: can() contents:read, then the role's file, githost's section and CLAUDE.md with its imports), and refuse 422 when the caller can't read the repository or there's no such role, naming it. Different: a repository that doesn't answer refuses with 503, and a config that doesn't parse refuses with 422 and its line, since it may name another roles folder. tests/system/session-start.test.ts.",
@@ -2611,7 +2611,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:410",
       check:
         "A start with a goal reads the goal repository's .githost/config transcripts setting: keep:false means the session's transcript is closed (keepDays 0, appends refused) and the runner is told to upload none (account.ts:4292-4302).",
-      system: "apps/auth/src/session/session-ops.ts:590",
+      system: "apps/auth/src/session/session-ops.ts:595",
       anchor: "async function keptDays(",
       status: "different",
       how: "The start asks the goal's Repo (GET /record/transcripts, S(auth, session)) and keeps its days with the session: 0 closes the transcript, so every append is refused for as long as the row lasts, and the job says transcripts: false. The repository's own policy, promised by docs/api/runners.md, so it stays. Different: only a repository of the agent's owner decides it, where main took any goal repository's word; a config that doesn't parse refuses the start (422, its line), where main recorded; a repository that doesn't answer refuses it (503), where main's start failed on the RPC; transcripts_days counts, where main compared the parser's string with a number and never applied it; and a session resuming one that kept none keeps none, since its log holds that conversation, where main took the new goal's setting. tests/system/session-start.test.ts.",
@@ -2755,7 +2755,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/accounts/account.ts:4580",
       check: "Reach answers 404 for a revoked or retired agent or a non-agent.",
-      system: "apps/auth/src/session/session-ops.ts:1578",
+      system: "apps/auth/src/session/session-ops.ts:1595",
       anchor: "const viewer = AccountOps.principalOf(access);",
       status: "same",
       how: "",
@@ -2841,7 +2841,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/runner-api.ts:272",
       check:
         "POST /api/runner/sessions/:id/token mints an hour-long session token only for a session on this runner, refused once ended, and for a revoked agent only a retired agent's stopping session in its last hour (account.ts:1415-1436).",
-      system: "apps/api/src/runner/runner-protocol.ts:497",
+      system: "apps/api/src/runner/runner-protocol.ts:530",
       anchor: "const t = await SessionClient.getSessionToken(",
       status: "same",
       how: "The session's agent comes from this runner's queue (404 when it isn't one of its sessions), then the agent's GET /session/token on the runner seal (apps/auth/src/session/session-ops.ts sessionToken): the seal must name the session's runner and owner, mayHoldToken refuses an ended session (409) and keeps a retired agent's stopping one for its hour.",
@@ -2853,7 +2853,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/runner-api.ts:312",
       check:
         "PUT /api/runner/sessions/:id/transcript: an append is at most MAX_PIECE (4 MiB) by Content-Length and by body, only for a session on this runner, only at the transcript's end (409 have), refused once closed or a day after the session ended, and past MAX_PARTS/MAX_BYTES (account.ts:4723, transcripts-sql.ts:130).",
-      system: "apps/api/src/runner/runner-protocol.ts:515",
+      system: "apps/api/src/runner/runner-protocol.ts:548",
       anchor:
         "if (declared !== null && Number(declared) > MAX_PIECE) throw tooBig();",
       status: "same",
@@ -4784,7 +4784,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1243",
       check:
         "PATCH and DELETE /issues/comments/:id on an issue-file comment (id > FILE_COMMENT_BASE): only the comment file's author or a caller with issues:triage, then a conversation commit as the caller.",
-      system: "apps/repo/src/record/record-numbers.ts:952",
+      system: "apps/repo/src/record/record-numbers.ts:962",
       anchor: "async function editComment(",
       status: "different",
       how: "Reachable by REST comment id: editComment and deleteComment (record-numbers.ts) ask can() for contents:write on the default branch, then commit as the caller against the blob read. Everyone who may write there has triage, so it's as strict as author-or-triage, and stricter for an author who has lost write.",
@@ -4902,7 +4902,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/http.ts:284",
       check:
         "strList: assignees and labels lists in collab bodies (issues, PATCH /conversations/:subject, new issue files) are at most 100 entries of at most 100 characters each, checked before any lookup.",
-      system: "apps/repo/src/record/record-http.ts:292",
+      system: "apps/repo/src/record/record-http.ts:300",
       anchor:
         "return v === null ? null : Parse.names(Parse.optStrs(v, field), field);",
       status: "same",
@@ -5057,7 +5057,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1186",
       check:
         "PATCH /issues/:n on an issue file refuses title/body changes (422): its text changes only by a commit.",
-      system: "apps/repo/src/record/record-numbers.ts:851",
+      system: "apps/repo/src/record/record-numbers.ts:861",
       anchor: "if (patch.title !== undefined || patch.body !== undefined)",
       status: "same",
       how: "PATCH /issues/:n on an issue file's number refuses a title or body (422), naming the file to commit to (record-numbers.ts edit).",
@@ -6346,7 +6346,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/http.ts:173",
       check:
         "Conversation, board-column and project-creation routes refuse with 403 unless the caller passes the route's own action (issues:read for /conversations* and /board/columns*, contents:read for POST /projects) before the handler runs.",
-      system: "apps/repo/src/record/record-http.ts:390",
+      system: "apps/repo/src/record/record-http.ts:399",
       anchor: 'const answer = await can(access, "contents:write", {',
       status: "different",
       how: "The system checks a stronger action at entry: every record write calls can(contents:write) on the default branch before it reads the body (record-http.ts:247 for projects, :364 for the rest), and every record read calls can(contents:read) (:255) instead of issues:read. Every caller main let through on the later contents:write check is also refused here, so the system is at least as strong.",
@@ -6358,7 +6358,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:778",
       check:
         "GET board (api.ts:778), legacy record/conversation (:834), decisions/<path> decision file (:849), projects list and page (:871) and legacy record summary (:898) each require contents:read (need()).",
-      system: "apps/repo/src/record/record-http.ts:401",
+      system: "apps/repo/src/record/record-http.ts:461",
       anchor: 'const reader = await can(access, "contents:read");',
       status: "same",
       how: "",
@@ -6370,7 +6370,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:814",
       check:
         "GET issues/schema (api.ts:814) and GET issues/counts (api.ts:824) require contents:read.",
-      system: "apps/repo/src/record/record-http.ts:401",
+      system: "apps/repo/src/record/record-http.ts:461",
       anchor: 'const reader = await can(access, "contents:read")',
       status: "same",
       how: "Same since rev-git's collab-counts-1: api serves GET /api/repos/:o/:r/issues/schema and /issues/counts (rest getIssueSchema, getValueCounts), and the Repo's GET /record/schema and /record/counts decide contents:read at the one can() every record read passes. Counts come from the issue index in one bounded DO SQL read of the project's first 2,000 issue files (issues_complete false past that), where main counted every issue from tables it kept; keys and values capped at 50 as main's were.",
@@ -6382,7 +6382,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:779",
       check:
         "GET /conversations/:subject on a file subject (an issue file's thread) requires contents:read, else 404.",
-      system: "apps/repo/src/record/record-http.ts:401",
+      system: "apps/repo/src/record/record-http.ts:461",
       anchor: 'const reader = await can(access, "contents:read");',
       status: "same",
       how: "",
@@ -6394,7 +6394,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:766",
       check:
         "GET /conversations?similar= (titles of open issue files) answers an empty list unless the caller has contents:read.",
-      system: "apps/repo/src/record/record-http.ts:401",
+      system: "apps/repo/src/record/record-http.ts:461",
       anchor: 'const reader = await can(access, "contents:read");',
       status: "same",
       how: "",
@@ -6478,7 +6478,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:221",
       check:
         "A new issue's title (POST /conversations) is at most 256 characters.",
-      system: "apps/repo/src/record/record-http.ts:278",
+      system: "apps/repo/src/record/record-http.ts:286",
       anchor:
         'title: Parse.within(Parse.str(b["title"], "title"), "title", 256),',
       status: "same",
@@ -6527,7 +6527,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:1029",
       check:
         "POST /conversations/:subject/promote: item is 1 to 1,024 characters and title at most 256 (routes.ts:1031).",
-      system: "apps/repo/src/record/record-http.ts:755",
+      system: "apps/repo/src/record/record-http.ts:814",
       anchor: 'if (item === "" || item.length > 1024)',
       status: "same",
       how: "",
@@ -6539,7 +6539,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:767",
       check:
         "GET /conversations?similar= cuts the title it matches on to 256 characters.",
-      system: "apps/repo/src/record/record-http.ts:488",
+      system: "apps/repo/src/record/record-http.ts:547",
       anchor: '(url.searchParams.get("title") ?? "").slice(0, 256),',
       status: "same",
       how: "",
@@ -6551,7 +6551,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:424",
       check:
         "A board column's value (POST/PATCH /board/columns) is at most 64 characters, starts with a letter or digit, then letters, digits, spaces, _ . or -, so it reads back the same as a front-matter value.",
-      system: "apps/repo/src/record/record-http.ts:87",
+      system: "apps/repo/src/record/record-http.ts:94",
       anchor:
         "if (s.length > 64 || !/^[\\p{L}\\p{N}][\\p{L}\\p{N} _.-]*$/u.test(s))",
       status: "same",
@@ -6564,7 +6564,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:452",
       check:
         "PATCH /board/columns/:value details: description at most 200 characters, limit a whole number from 1 to 10,000, color one of COLUMN_COLORS (routes.ts:462).",
-      system: "apps/repo/src/record/record-http.ts:140",
+      system: "apps/repo/src/record/record-http.ts:150",
       anchor: "limit <= COLUMN_LIMIT",
       status: "same",
       how: "Same since rev-git's columns-1: PATCH /record/board/columns (api: PATCH /api/repos/:o/:r/board/columns/:value, and main's older /record/board/columns/:value) takes color (one of RecordSchema's COLUMN_COLORS), description (at most 200 characters) and limit (a whole number from 1 to 10,000), null clearing one, as main's detailsIn did, written into the schema file's x-githost.columns look in one commit by the caller under contents:write on the default branch (record-http.ts columnSet).",
@@ -6635,7 +6635,7 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/projects/routes.ts:52",
       check: "POST /projects: name is at most 200 characters.",
-      system: "apps/repo/src/record/record-http.ts:364",
+      system: "apps/repo/src/record/record-http.ts:372",
       anchor:
         'if (typeof name !== "string" || name.trim() === "" || name.length > 200)',
       status: "same",
@@ -6648,7 +6648,7 @@ export const area: Area = {
       main: "apps/gateway/src/projects/routes.ts:36",
       check:
         "POST /projects: parent is at most 1,024 characters and has no empty, '.', '..' or dot-folder segment, so a project can't be created inside .githost/ or outside the tree.",
-      system: "apps/repo/src/record/record-http.ts:368",
+      system: "apps/repo/src/record/record-http.ts:376",
       anchor: 'if (typeof raw !== "string" || raw.length > 1024)',
       status: "same",
       how: "",
@@ -6671,7 +6671,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/projects/routes.ts:71",
       check: "POST /projects requires contents:write on the default branch.",
-      system: "apps/repo/src/record/record-http.ts:390",
+      system: "apps/repo/src/record/record-http.ts:399",
       anchor: 'const answer = await can(access, "contents:write", {',
       status: "same",
       how: "",
@@ -6960,7 +6960,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/ratelimit.ts:214",
       check:
         "Every /api/v3 collab request (issues, pulls, comments, reviews, labels, milestones, overlaps) is charged 1 to the account's primary core bucket (5000/h) at the Account DO and refused 403/429 once it is spent (metered at api/v3.ts:454).",
-      system: "apps/api/src/caller/caller-ops.ts:229",
+      system: "apps/api/src/caller/caller-ops.ts:248",
       anchor:
         "rate = await charge(env, cached, principal.id, credential, req);",
       status: "same",
@@ -6973,7 +6973,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/ratelimit.ts:241",
       check:
         "Every content-creating write on /api/v3 collab routes (open issue/PR, comment, review, label, reaction) counts toward the account's secondary limit (80/min, 500/h) and is refused past it.",
-      system: "apps/api/src/caller/caller-ops.ts:229",
+      system: "apps/api/src/caller/caller-ops.ts:248",
       anchor:
         "rate = await charge(env, cached, principal.id, credential, req);",
       status: "same",
@@ -7059,7 +7059,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:251",
       check:
         "The legacy /api/repos/:repo mount first requires metadata:read on the repository (401 anonymous / 404 otherwise) for every collab call.",
-      system: "apps/repo/src/record/record-http.ts:401",
+      system: "apps/repo/src/record/record-http.ts:461",
       anchor: 'const reader = await can(access, "contents:read");',
       status: "different",
       how: "No mount-level gate; each Repo handler's own can() (contents:read and up) implies the repository is visible, and can() answers 404 when the role is null (apps/repo/src/repo/can.ts:671).",
@@ -7468,7 +7468,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:319",
       check:
         "Legacy /api/* (index.ts:424), /api/billing/* writes (index.ts:415) and git smart HTTP (index.ts:448) run under limited(): a core meter charged 1 per request (writes toward the secondary limit for /api), refusing 403/429 with Retry-After and X-RateLimit-* headers.",
-      system: "apps/git/src/serve.ts:529",
+      system: "apps/git/src/serve.ts:551",
       anchor: "const charged = await deps.chargeSeal(credential, cached, rid);",
       status: "different",
       how: "Every request is charged to its account's core meter, 1 each, as main's limited() does. api and mcp charge every request on a cached seal at the Account (apps/api/src/caller/caller-ops.ts:190, apps/mcp/src/caller/caller-ops.ts:189); api's writes count toward the secondary limit and it answers X-RateLimit-* headers. git charges every request it serves on a cached seal through auth's POST /service/rate/charge (apps/auth/src/ratelimit/ratelimit-service.ts), on S(git, rate) acting on that seal, because git holds no Account binding. A request on a cache miss is charged inside verify. A git refusal is 429 with the account's Retry-After. A credential revoked or expired since git cached its seal answers 401: git drops the seal and challenges, so it stops on its very next request. This is as strong as main. Git doesn't send X-RateLimit-* headers, which git clients don't read, and it answers 429 where main's git path could answer 403.",
@@ -7563,7 +7563,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:448",
       check:
         "Every /api/v3 request is metered on the core bucket: cost 1 (0 for conditional requests and GET /rate_limit, charged 1 after if a conditional answers 200, v3.ts:457), writes counted toward the secondary limit; refusal 403/429 with X-RateLimit-* headers.",
-      system: "apps/api/src/caller/caller-ops.ts:229",
+      system: "apps/api/src/caller/caller-ops.ts:248",
       anchor:
         "rate = await charge(env, cached, principal.id, credential, req);",
       status: "different",
@@ -8211,7 +8211,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:535",
       check:
         "Every tools/call runs inside index.ts limited(): charged 1 on the core meter as a read or, for a write tool (Tool.write), toward the secondary write limit; tools/list is charged 1 (mcp.ts:464).",
-      system: "apps/mcp/src/caller/caller-ops.ts:203",
+      system: "apps/mcp/src/caller/caller-ops.ts:222",
       anchor:
         "rate = await charge(env, cached, principal.id, credential, req);",
       status: "same",

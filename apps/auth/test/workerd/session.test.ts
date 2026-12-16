@@ -1204,6 +1204,29 @@ describe("an agent revoked or retired while its session runs", () => {
   });
 });
 
+describe("when an agent's run ends", () => {
+  it("says since when it's been revoked, stopped or spent, to its owner's runner only", async () => {
+    await world();
+    const ask = async (token: string) =>
+      await call(AGENT, token, "GET", "/session/ends", null);
+    const mine = await runnerSeal("r1", "person");
+    expect((await ask(mine)).body).toEqual({
+      revokedAt: null,
+      retiredAt: null,
+      stoppedAt: null,
+      spentAt: null,
+    });
+    await call(AGENT, await seal("person"), "PUT", "/stop", null);
+    expect((await ask(mine)).body).toMatchObject({ stoppedAt: anyNumber });
+    await inAccount(AGENT, (c) => {
+      c.sql.exec("UPDATE Account SET revokedAt = 7");
+    });
+    expect((await ask(mine)).body).toMatchObject({ revokedAt: 7 });
+    expect((await ask(await seal("person"))).status).toBe(403);
+    expect((await ask(await runnerSeal("r1", "org"))).status).toBe(404);
+  });
+});
+
 describe("a renewal that fails while its agent is stopped or ended", () => {
   it("has the session it was renewing stopped, not put back to work", async () => {
     for (const way of ["stopped", "revoked", "retired"] as const) {
