@@ -514,7 +514,20 @@ class RepoDomain extends DurableObject<Env> {
     };
     if (segment === "restore")
       return json(await RepoOps.restoreRepo(access, Date.now()));
-    await RepoOps.purgeRepo(access, Date.now());
+    // The name the caller confirmed, when it says one: a stale form never purges another repository.
+    const body: unknown =
+      routing.request.headers.get("content-type")?.includes("json") === true
+        ? await readJson(routing.request)
+        : null;
+    const named =
+      typeof body === "object" && body !== null && "name" in body
+        ? body.name
+        : undefined;
+    await RepoOps.purgeRepo(
+      access,
+      Date.now(),
+      typeof named === "string" ? named : undefined,
+    );
     return new Response(null, { status: 202 });
   }
 
