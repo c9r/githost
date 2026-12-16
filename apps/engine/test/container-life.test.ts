@@ -44,6 +44,8 @@ class World {
   charged: unknown[] = [];
   work = { open_jobs: 0, sessions: [] as { state: string }[] };
   ends: Record<string, number> = {};
+  /** When githostd last reported: "now" while it's alive, as it reports each minute. */
+  seen: number | null | "now" = "now";
   spend: unknown = { may: true, ownerId: OF.ownerId, box };
   /** Paths githost doesn't answer. */
   away = new Set<string>();
@@ -138,7 +140,11 @@ class World {
               pathname === "/api/runner/claude"
                 ? this.spend
                 : pathname === "/api/runner"
-                  ? { ...this.work, ends: this.ends }
+                  ? {
+                      ...this.work,
+                      ends: this.ends,
+                      seen_at: this.seen === "now" ? this.now : this.seen,
+                    }
                   : {},
             ),
           );
@@ -383,6 +389,33 @@ void describe("an agent's container", () => {
     for (let i = 0; i < Life.STOP_CHECKS; i++) await w.tick();
     assert.equal(w.destroyed, 1);
     assert.deepEqual(w.reports.at(-1), {});
+  });
+
+  void it("ends one whose githostd went silent while the platform says it runs, and its session is woken", async () => {
+    const w = new World();
+    await working(w);
+    await w.tick();
+    // Everything in it killed, but the platform still says it runs: nothing reports any more.
+    w.seen = w.now;
+    for (let i = 1; i < checks(Life.SILENT_MS); i++) await w.tick();
+    assert.equal(w.destroyed, 0);
+    await w.tick();
+    assert.equal(w.destroyed, 1);
+    assert.deepEqual(w.reports.at(-1), {
+      cut: "githostd stopped reporting, and its container was ended",
+    });
+    assert.equal(w.alarm, null);
+  });
+
+  void it("gives a githostd that hasn't reported yet its restore's time from the start", async () => {
+    const w = new World();
+    w.seen = null;
+    await working(w);
+    for (let i = 1; i < checks(Life.SILENT_MS); i++) await w.tick();
+    assert.equal(w.destroyed, 0);
+    w.seen = "now";
+    for (let i = 0; i < 5; i++) await w.tick();
+    assert.deepEqual([w.destroyed, w.signals], [0, []]);
   });
 
   void it("lets one go on whose agent's budget was added to in time", async () => {

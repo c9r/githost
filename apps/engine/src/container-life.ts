@@ -54,6 +54,14 @@ const INACTIVE_MS = 10 * 60_000;
 const SIGTERM = 15;
 /** How it ended, when nothing here saw it. */
 const STOPPED = "its container stopped";
+/**
+ * How long githostd may go without reporting before its container is taken as dead and ended. It
+ * reports each minute from a thread of its own; this outlasts the saved folder's restore at a start
+ * (bounded at ten minutes), before its first report.
+ */
+const SILENT_MS = 20 * 60_000;
+/** How it ended, when githostd went silent. */
+const SILENT = "githostd stopped reporting, and its container was ended";
 
 /** What's kept between starts: whose it is, and the container up or last up. */
 interface LifeRecord {
@@ -116,6 +124,8 @@ interface LifeView {
   readonly retiredAt: number | null;
   readonly stoppedAt: number | null;
   readonly spentAt: number | null;
+  /** When githostd last reported, ms; null when it never has. */
+  readonly seenAt: number | null;
 }
 
 const NO_WORK: LifeView = {
@@ -124,6 +134,7 @@ const NO_WORK: LifeView = {
   retiredAt: null,
   stoppedAt: null,
   spentAt: null,
+  seenAt: null,
 };
 
 /**
@@ -280,7 +291,14 @@ class ContainerLife {
   /** Container `start` is gone, and how. */
   async #ended(start: number, failed: string | null): Promise<void> {
     const record = this.#ports.read();
-    if (record === undefined || record.start !== start || !record.up) return;
+    // Seen to end already (a silent one, ended by the check, which tells it): nothing to add.
+    if (
+      record === undefined ||
+      record.start !== start ||
+      !record.up ||
+      record.endedAt !== undefined
+    )
+      return;
     // One this stopped didn't fail, however it exited.
     const last = {
       ...record,
@@ -397,6 +415,26 @@ class ContainerLife {
     });
     const now = ports.read();
     if (now === undefined || now.start !== record.start || !now.up) return;
+    // Running to the platform, but githostd hasn't reported for SILENT_MS: whatever runs there, it
+    // isn't githostd taking jobs (seen when everything in it was killed but the platform's view). Its
+    // session would be held for its longest stretch, a day, so it's ended, and its session woken.
+    if (
+      seen !== undefined &&
+      seen !== "refused" &&
+      now.stopping === null &&
+      ports.now() - Math.max(seen.seenAt ?? now.at, now.at) >= SILENT_MS
+    ) {
+      console.log(
+        JSON.stringify({ event: "container-silent", agent: now.of.agentId }),
+      );
+      const last = { ...now, failed: SILENT, endedAt: ports.now() };
+      ports.write(last);
+      await ports.container.destroy().catch((error: unknown) => {
+        console.error("container silent: ending it", now.of.agentId, error);
+      });
+      await this.#tellEnd(last, SILENT);
+      return;
+    }
     const refused = seen === "refused" ? now.refused + 1 : 0;
     // Nothing is stopped on a guess: no answer, or a refusal that may pass, counts as work.
     const view: LifeView =
@@ -474,6 +512,9 @@ class ContainerLife {
       retiredAt: since("retired_at"),
       stoppedAt: since("stopped_at"),
       spentAt: since("spent_at"),
+      seenAt: ((at: unknown) => (typeof at === "number" ? at : null))(
+        Reflect.get(Object(view), "seen_at"),
+      ),
     };
   }
 }
@@ -488,6 +529,7 @@ export {
   INACTIVE_MS,
   REFUSED_CALLS,
   REVOKED_STOP_CHECKS,
+  SILENT_MS,
   SPENT_MS,
   STOP_CHECKS,
   TELL_AGAIN_MS,

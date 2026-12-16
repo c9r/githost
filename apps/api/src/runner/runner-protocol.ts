@@ -391,6 +391,8 @@ async function view(call: ProtocolCall, who: Verified): Promise<Response> {
       native_id: s.nativeId,
     })),
     open_jobs: v.openJobs,
+    // When it last reported (ms): the engine ends a container whose githostd has gone silent.
+    seen_at: v.runner.seenAt,
     // A container's one agent, for the engine, which ends the container (its container-life.ts).
     ...(ends === undefined
       ? {}
