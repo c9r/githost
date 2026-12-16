@@ -109,8 +109,14 @@ interface StandsFor {
 
 /** Who moves the refs and why: recorded on each command's ref_log row. */
 interface RefWrite {
-  readonly by: Repo.Actor | null;
-  readonly kind: "user" | "agent";
+  /**
+   * Everything the new tips reach was found in packs a clone is given, never a hidden one (a git
+   * push, whose receive sees only those: clone-carries.md, step 2). Absent: it may reach into a
+   * hidden pack, which is then marked until reclaim's scan looks.
+   */
+  readonly visibleOnly?: true | undefined;
+  /** Who writes, and what their credential let them (acts.ts); Acts.nobody for githost's own. */
+  readonly act: Acts.Def;
   readonly reason: Repo.RefReason;
   /** The session its writer gave: a push's option, or the seal's. A claim, where the act's isn't. */
   readonly session: string | null;

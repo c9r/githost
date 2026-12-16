@@ -346,7 +346,9 @@ async function openReceive(
   const windowMs = pushWindowMs(req.declared);
   const exp = now + windowMs;
   const packs = context.storage.transactionSync(() => {
-    const listed = PacksSql.select(context.sql);
+    // Not the hidden packs (clone-carries.md, step 2): what a push builds on is then always in a
+    // pack a clone is given, so no push makes a ref reach into a hidden one.
+    const listed = PacksSql.select(context.sql).filter((p) => !p.hidden);
     PacksSql.insertReceive(context.sql, {
       id,
       packKey: key,
@@ -664,6 +666,8 @@ function applyReceive(
       login: subject.login,
       // Every ref going was checked whole against its pusher's paths (updateRefusal).
       accepted: true,
+      // Its check saw no hidden pack.
+      visibleOnly: true,
     };
     const results =
       going.length === 0

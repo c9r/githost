@@ -2153,6 +2153,8 @@ const RECLAIM_STATE: ReclaimState = {
       key: "r7/1700000000000-a.pack",
       bytes: 1000,
       duplicates: 0,
+      hidden: false,
+      marked: false,
       live: 900,
       unreachable: 100,
     },

@@ -138,6 +138,20 @@ function applyRefs(
         : [],
     ),
   );
+  // What a clone may be given changed (clone-carries.md, step 2): a kept tip's commits, or a ref
+  // that may now reach into a hidden pack. A push's check never sees a hidden pack.
+  ReclaimOps.noteHidden(
+    access.context.sql,
+    {
+      kept: commands.some(
+        (c, i) => results[i]?.ok === true && RefsSql.keeps(c),
+      ),
+      moved:
+        write.visibleOnly !== true &&
+        commands.some((c, i) => results[i]?.ok === true && c.new !== ZERO_OID),
+    },
+    now,
+  );
   if (first) chooseDefault(access, results, write, now);
   // The repository's row at the payer's Tenant follows every write that moved a ref: pushed_at
   // first (a push's, which GitHub's `pushed` order reads), then its facts.

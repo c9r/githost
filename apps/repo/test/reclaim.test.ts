@@ -56,7 +56,8 @@ function rootsOf(job: Job): string[] {
     throw new Error(`a ${job.kind} has no roots`);
   const roots = stored.get(job.rootsKey);
   if (roots === undefined) throw new Error(`${job.rootsKey} not stored`);
-  return roots;
+  // The visible first (rootsBody), each part in order: as a set here.
+  return [...roots].sort();
 }
 
 /** An object id from a small number: distinct, and sorted as the number is. */
@@ -284,6 +285,7 @@ describe("reclaim", () => {
         objects: 6,
         bytes: 600,
         deduplicated: 0,
+        kept: null,
         extras: [{ key: rewrite.extra, objects: 1, bytes: 20 }],
       },
     });
@@ -303,7 +305,9 @@ describe("reclaim", () => {
         merged: [p1],
       });
       expect(list[3]).toMatchObject({ duplicates: 0, merged: [p1] });
-      expect(list.filter((p) => p.stray !== undefined)).toEqual([]);
+      // The extra holds what roots that moved meanwhile reach, a kept tip's perhaps: no clone is
+      // given it until a scan looks.
+      expect(list.filter((p) => p.stray !== undefined).map((p) => p.key)).toEqual([rewrite.extra]);
       expect(garbage(c.sql)).toEqual([p1]);
       expect(PacksSql.selectForget(c.sql)).toEqual([p1]);
       expect(PacksSql.selectCacheEpoch(c.sql)).toBe(1);
@@ -444,6 +448,7 @@ describe("reclaim", () => {
           objects: 4,
           bytes: 400,
           deduplicated: 0,
+          kept: null,
           extras: [
             { key: `r9202/extra-${String(i)}.pack`, objects: 1, bytes: 9 },
           ],
@@ -459,6 +464,7 @@ describe("reclaim", () => {
           key: first.key,
           extras: [`r9202/extra-${String(i)}.pack`],
           older: keys.slice(0, keys.indexOf(pick)),
+          kept: first.kept,
         });
         expect(queued(c.sql, "packs/reclaim")).toBeGreaterThan(0);
         await ReclaimOps.reclaim(c);
@@ -479,6 +485,7 @@ describe("reclaim", () => {
         objects: 4,
         bytes: 400,
         deduplicated: 0,
+        kept: null,
         extras: [],
       },
     });
@@ -546,6 +553,7 @@ describe("reclaim", () => {
         objects: 0,
         bytes: 0,
         deduplicated: 0,
+        kept: null,
         extras: [{ key: "r9203/x.pack", objects: 1, bytes: 9 }],
       },
     });
@@ -659,6 +667,7 @@ describe("reclaim", () => {
         objects: 5,
         bytes: 500,
         deduplicated: 3,
+        kept: null,
         extras: [{ key: "r9218/x.pack", objects: 1, bytes: 9 }],
       },
     });
@@ -714,6 +723,7 @@ describe("reclaim", () => {
           objects: 5,
           bytes: 500,
           deduplicated: 3,
+          kept: null,
           extras: [],
         },
       },
@@ -1142,6 +1152,7 @@ describe("reclaim", () => {
       objects: 9,
       bytes: 900,
       deduplicated: 0,
+      kept: null,
       extras: [],
     },
   });
@@ -1321,7 +1332,9 @@ describe("reclaimPick (the rewrite's trigger)", () => {
     live: number,
     unreachable = 0,
     duplicates = bytes - live - unreachable > 0 ? 1 : 0,
-  ) => ({ key, bytes, live, unreachable, duplicates });
+    hidden = 0,
+    apart = false,
+  ) => ({ key, bytes, live, unreachable, duplicates, hidden, apart });
   const pick = (ps: Parameters<typeof reclaimPick>[0], rMax = 4 * GiB) =>
     reclaimPick(ps, rMax).key;
   it("takes nothing from clean packs or small duplication in unfrozen ones, and says why", () => {
@@ -1342,6 +1355,20 @@ describe("reclaimPick (the rewrite's trigger)", () => {
     ];
     expect(pick(packs)).toBe("b");
   });
+  it("then a pack holding what only kept roots reach, or a hidden pack holding what a ref reaches, the most first", () => {
+    // A deleted branch's commits: 10 MiB of the first pack's live bytes only a kept tip reaches.
+    const kept = l("a", GiB, 0.9 * GiB, 0, 0, 10 * MiB);
+    expect(pick([kept, l("b", 100, 100)])).toBe("a");
+    expect(reclaimPick([kept], 4 * GiB).why).toMatch(/mayn't/);
+    // Unreachable bytes still come first.
+    expect(pick([kept, l("b", 100, 50, 1)])).toBe("b");
+    // A hidden pack: all it holds only kept roots reach, so nothing to do; then a restore makes
+    // 1 MiB of it a ref's.
+    const settled = l("h", 10 * MiB, 10 * MiB, 0, 0, 10 * MiB, true);
+    expect(pick([l("a", GiB, 0.9 * GiB), settled])).toBe(undefined);
+    expect(pick([l("a", GiB, 0.9 * GiB), l("h", 10 * MiB, 10 * MiB, 0, 0, 9 * MiB, true)])).toBe("h");
+  });
+
   it("then a frozen pack with any duplicates, however few", () => {
     const packs = [
       l("a", 3 * GiB, 3 * GiB),
