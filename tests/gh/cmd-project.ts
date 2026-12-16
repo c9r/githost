@@ -1,5 +1,5 @@
 // tests/gh: gh project create / list / view / field-list / field-create / item-add / item-create /
-// item-edit / item-list / delete, against the person who claimed the host (their own Projects).
+// item-edit / item-list / delete, and an item following its issue (gh issue edit, close), against the person who claimed the host (their own Projects).
 import type { GhCtx } from "./types.ts";
 
 interface Made {
@@ -118,13 +118,14 @@ export default async function project(t: GhCtx) {
 
   let issueItem: Added | undefined;
   let draftItem: Added | undefined;
+  let issueUrl = "";
   await check(
     "gh project item-add and item-create: an issue by URL, and a draft",
     async () => {
       const p = mustMade();
       const repo = `proj-${R}`;
       await me.gh(["repo", "create", repo, "--private"]);
-      const url = (
+      issueUrl = (
         await me.gh([
           "issue",
           "create",
@@ -143,7 +144,7 @@ export default async function project(t: GhCtx) {
         "--owner",
         login,
         "--url",
-        url,
+        issueUrl,
       ]);
       eq(
         [issueItem.type, issueItem.title],
@@ -252,6 +253,73 @@ export default async function project(t: GhCtx) {
         note.id,
         "--clear",
       ]);
+    },
+  );
+
+  await check(
+    "gh issue edit and close: the item follows its issue, and closing sets Status to Done",
+    async () => {
+      const p = mustMade();
+      const todo = status?.options?.find((o) => o.name === "Todo");
+      expect(
+        issueItem !== undefined && status !== undefined && todo !== undefined,
+        "earlier checks failed",
+      );
+      await me.gh([
+        "project",
+        "item-edit",
+        "--id",
+        issueItem.id,
+        "--project-id",
+        p.id,
+        "--field-id",
+        status.id,
+        "--single-select-option-id",
+        todo.id,
+      ]);
+      // By number and -R: a URL argument sends gh to the URL's host without its port.
+      const [repoPath, number] = issueUrl.split("/issues/");
+      const nwo = repoPath?.split("/").slice(-2).join("/") ?? "";
+      const n = number ?? "";
+      await me.gh([
+        "issue",
+        "edit",
+        n,
+        "-R",
+        nwo,
+        "-t",
+        "Plan the board, renamed",
+      ]);
+      await me.gh(["issue", "close", n, "-R", nwo]);
+      // One queue hop: the issue's Repo tells the Project from its alarm.
+      let got: Item | undefined;
+      for (let i = 0; i < 50; i++) {
+        const { items } = await json<{ items: Item[] }>([
+          "project",
+          "item-list",
+          String(p.number),
+          "--owner",
+          login,
+        ]);
+        got = items.find((x) => x.id === issueItem?.id);
+        if (got?.status === "Done") break;
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      eq(
+        [got?.title, got?.status],
+        ["Plan the board, renamed", "Done"],
+        `item ${JSON.stringify(got)}`,
+      );
+      // gh issue view's Projects: the issue's Repo keeps which Projects it's in and the Status.
+      const viewed = JSON.parse(
+        (await me.gh(["issue", "view", n, "-R", nwo, "--json", "projectItems"]))
+          .stdout,
+      ) as { projectItems: { title: string; status: { name: string } }[] };
+      eq(
+        viewed.projectItems.map((i) => [i.title, i.status.name]),
+        [[title, "Done"]],
+        `gh issue view's projectItems ${JSON.stringify(viewed)}`,
+      );
     },
   );
 

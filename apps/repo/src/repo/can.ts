@@ -956,21 +956,31 @@ function checkRef(
         "ref_reserved",
       );
   }
+  // Ended work is agents' own: whoever writes under ended/, person, agent or job, is held to it.
+  const underEnded = rule.ref === "write" && ref.startsWith(ENDED);
   // Main held every Bot to this, a CI job's token among them: a job has no ended work of its own.
   const ended =
-    rule.ref === "write" &&
-    (f.subject.kind === "agent" || f.subject.kind === "job") &&
-    ref.startsWith(ENDED);
+    underEnded && (f.subject.kind === "agent" || f.subject.kind === "job");
   // An administrator here (and not stopped) may update, force or delete anyone's ended work, as on
   // any branch: for cleanup, a secret, a rewrite. Never make it for another (a create stays its
   // owner's alone), and the grant's and chain's ref limits hold as on any branch. Audited:
   // skippedAt and the push's skippedRules name it `ended_work`.
   const endedByAdmin =
-    ended &&
+    underEnded &&
     role === "admin" &&
     f.stopped === null &&
     (params.create !== true || params.delete === true);
   if (ended && !endedByAdmin) checkEnded(f.subject, ref, params);
+  // Anyone else (a person, an app's connection): no ended work of their own to add, and only an
+  // administrator moves an agent's.
+  if (underEnded && !ended && !endedByAdmin)
+    refuse(
+      403,
+      "forbidden",
+      `${ENDED}* is agents' ended work: only an administrator here updates or deletes it`,
+      undefined,
+      "ref_reserved",
+    );
   const outside = refScopes(f, ended && !endedByAdmin).find(
     (scope) => !matchesAny(ref, scope),
   );

@@ -16,6 +16,7 @@ import {
 import {
   ownerProjects as directoryOwnerProjects,
   projectByNumber,
+  projectsByIds,
   repoProjects as directoryRepoProjects,
   type DirectoryProject,
   type ProjectsPage,
@@ -33,6 +34,7 @@ import { accountNodeId } from "@githost/github-shapes/users";
 import type { Principal } from "@githost/lib/claims";
 import * as Projects from "@githost/repo/projects";
 import * as ProjectsClient from "@githost/repo/projects-client";
+import * as ProjectItemsClient from "@githost/repo/project-items-client";
 import * as TenantClient from "@githost/repo/tenant";
 import type { Deps } from "@githost/rest/deps";
 import { GqlFail, failing } from "./graphql-data.ts";
@@ -103,10 +105,20 @@ class ProjectData {
     readonly inside: boolean;
   }>();
   private readonly loaded = new Map<number, Projects.ProjectView>();
+  private readonly memberships = new Once<{
+    readonly page: ProjectItemsClient.ListedPage;
+    readonly shown: readonly {
+      readonly listed: ProjectItemsClient.Listed;
+      readonly row: DirectoryProject;
+    }[];
+  }>();
+  /** The caller's account id, for its own Projects; undefined for a stranger or a job. */
+  private readonly viewerId: number | undefined;
 
-  constructor(access: Projects.ProjectAccess, deps: Deps) {
+  constructor(access: Projects.ProjectAccess, deps: Deps, viewerId?: number) {
     this.access = access;
     this.deps = deps;
+    this.viewerId = viewerId;
   }
 
   /** An account by login: the directory (1). */
@@ -216,6 +228,65 @@ class ProjectData {
           q,
         );
         return { page, inside: await this.inside(repo.ownerId, page) };
+      },
+    );
+  }
+
+  /**
+   * The Projects an issue or pull request is an item of, a page (issueProjectItems): its Repo (1),
+   * the directory's rows for them (1), and the repository owner's Tenant for whether the caller sees
+   * that owner's private ones (1), asked only when the page holds one. Another owner's private
+   * Project is shown only to that owner: asking each owner would grow with the Projects.
+   */
+  issueItems(
+    repo: { readonly id: number; readonly ownerId: number },
+    number: number,
+    q: { readonly first: number; readonly after: number },
+  ): Promise<{
+    readonly page: ProjectItemsClient.ListedPage;
+    readonly shown: readonly {
+      readonly listed: ProjectItemsClient.Listed;
+      readonly row: DirectoryProject;
+    }[];
+  }> {
+    return this.memberships.get(
+      String(repo.id) + "#" + String(number) + JSON.stringify(q),
+      async () => {
+        const page = await ProjectItemsClient.list(
+          this.deps.collab,
+          repo.id,
+          number,
+          q,
+        );
+        const rows = await failing(
+          projectsByIds(
+            this.deps.directory,
+            page.rows.map((r) => r.projectId),
+          ),
+        );
+        const found = page.rows.flatMap((listed) => {
+          const row = rows.get(listed.projectId);
+          return row === undefined ? [] : [{ listed, row }];
+        });
+        const ownersPrivate = found.some(
+          (f) => !f.row.public && f.row.ownerId === repo.ownerId,
+        );
+        const inside =
+          ownersPrivate &&
+          this.access.token !== undefined &&
+          (await TenantClient.standing(this.deps.tenant, {
+            tenantId: repo.ownerId,
+          }).then((a) => a.standing !== "outside"));
+        const viewer = this.viewerId;
+        return {
+          page,
+          shown: found.filter(
+            (f) =>
+              f.row.public ||
+              (f.row.ownerId === repo.ownerId && inside) ||
+              (viewer !== undefined && f.row.ownerId === viewer),
+          ),
+        };
       },
     );
   }
@@ -1034,6 +1105,107 @@ class ItemNode {
   }
 }
 
+// ---- an issue's items: the Projects it's an item of ----
+
+/**
+ * An item as an issue's `projectItems` gives it: its id, its Project's directory row and its Status,
+ * as the issue's Repo keeps them. Anything more is its Project's, which the plan refuses under a list
+ * (graphql-sources.ts NEEDS "projectItem").
+ */
+class MemberItemNode {
+  readonly __typename = "ProjectV2Item";
+  private readonly ctx: ProjectsContext;
+  private readonly listed: ProjectItemsClient.Listed;
+  private readonly row: DirectoryProject;
+  constructor(
+    ctx: ProjectsContext,
+    listed: ProjectItemsClient.Listed,
+    row: DirectoryProject,
+  ) {
+    this.ctx = ctx;
+    this.listed = listed;
+    this.row = row;
+  }
+  id(): string {
+    return projectNodeId(
+      "ProjectV2Item",
+      this.listed.projectId,
+      this.listed.itemId,
+    );
+  }
+  databaseId(): number {
+    return this.listed.itemId;
+  }
+  fullDatabaseId(): string {
+    return String(this.listed.itemId);
+  }
+  project(): ProjectNode {
+    return new ProjectNode(this.ctx, { id: this.row.id, row: this.row });
+  }
+  /** Status alone, as the Repo keeps it (gh's `fieldValueByName(name: "Status")`). */
+  fieldValueByName(a: { readonly name: string }): object | null {
+    const s = this.listed.status;
+    if (a.name.toLowerCase() !== "status" || s === null) return null;
+    return {
+      __typename: "ProjectV2ItemFieldSingleSelectValue",
+      item: this,
+      optionId: s.optionId,
+      name: s.name,
+      nameHTML: s.name,
+    };
+  }
+}
+
+/** Issue.projectItems / PullRequest.projectItems: a page by Project, forward (cursor "M<projectId>"). */
+async function issueProjectItems(
+  ctx: ProjectsContext,
+  repo: { readonly id: number; readonly ownerId: number },
+  number: number,
+  a: PageArgs,
+) {
+  if (
+    given(a.before) !== undefined ||
+    (given(a.last) !== undefined && given(a.first) === undefined)
+  )
+    throw unprocessable(
+      "projectItems pages forward here: use first and after.",
+    );
+  const raw = given(a.after);
+  const after =
+    raw === undefined
+      ? 0
+      : Number(/^M(\d{1,15})$/.exec(unb64u(raw) ?? "")?.[1]);
+  if (!Number.isSafeInteger(after))
+    throw unprocessable(
+      "`" + String(raw) + "` does not appear to be a valid cursor.",
+    );
+  const first = Math.min(100, Math.max(1, given(a.first) ?? 100));
+  const { page, shown } = await ctx.projects.issueItems(repo, number, {
+    first,
+    after,
+  });
+  const edges = shown.map((f) => ({
+    node: new MemberItemNode(ctx, f.listed, f.row),
+    cursor: b64u("M" + String(f.listed.projectId)),
+  }));
+  const hidden = page.rows.length - shown.length;
+  return {
+    nodes: edges.map((e) => e.node),
+    edges,
+    // What the caller can't see isn't counted: on a page that hides some, the page's own count.
+    totalCount: hidden === 0 ? page.total : shown.length,
+    pageInfo: {
+      hasNextPage: page.after !== null,
+      hasPreviousPage: after > 0,
+      startCursor: edges[0]?.cursor ?? null,
+      endCursor:
+        page.after === null
+          ? (edges.at(-1)?.cursor ?? null)
+          : b64u("M" + String(page.after)),
+    },
+  };
+}
+
 // ---- owners: an account's Projects, one by number ----
 
 /** The account a login names (user and organization), or null: one directory read. */
@@ -1752,6 +1924,7 @@ export {
   ProjectNode,
   accountNamed,
   isProjectId,
+  issueProjectItems,
   linkRepository,
   ownerProject,
   ownerProjects,

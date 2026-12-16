@@ -5,7 +5,7 @@ import type { ReadableStream as CfReadableStream } from "@cloudflare/workers-typ
 import { describe, expect, it, onTestFinished } from "vitest";
 import type { FlightPlan } from "@githost/engine/contract";
 import { FOLLOW_OPENS, PART_LOOKS, PARTS_MAX } from "@githost/engine/flights";
-import { followPack } from "../src/git/follow.ts";
+import { followAnswer, followPack } from "../src/git/follow.ts";
 
 const encoder = new TextEncoder();
 
@@ -222,6 +222,29 @@ describe("followPack", () => {
     expect(gets).toBeLessThanOrEqual(PARTS_MAX + PART_LOOKS);
   });
 
+  it("ends a broken flight the engine forgot (a short part that isn't the last) at once, within its stated reads", async () => {
+    const f = await stored(8 + 21 * 16, { meta: true, short: 1 });
+    let gets = 0;
+    const bucket = {
+      get: (key: string) => {
+        gets++;
+        return env.packs.get(key);
+      },
+    };
+    await expect(
+      read(
+        followPack({
+          bucket,
+          repo: f.repo,
+          plan: { ...f.plan, count: 22 },
+          sleep: soon,
+          open: async () => "unknown",
+        }),
+      ),
+    ).rejects.toThrow(/part 1 holds 13 bytes, not the 16/);
+    expect(gets).toBeLessThanOrEqual(PARTS_MAX + PART_LOOKS);
+  });
+
   it("refuses a part shorter than planned, a missing one, a wrong total or trailer, and a failed build", async () => {
     const follow = (
       f: Awaited<ReturnType<typeof stored>>,
@@ -287,5 +310,106 @@ describe("followPack", () => {
       );
     expect(await follow(trailer)).toEqual(pack);
     await expect(follow("1".repeat(40))).rejects.toThrow(/trailer/);
+  });
+});
+
+describe("followAnswer", () => {
+  const framing = {
+    progress: (text: string) => encoder.encode(`P:${text}`),
+    pack: encoder.encode("PACK:"),
+  };
+
+  it("says the engine's count while it writes nothing, closes it, then the pack line and the pack", async () => {
+    const f = await stored(34);
+    const out = await read(
+      followAnswer(
+        {
+          bucket: env.packs,
+          repo: f.repo,
+          plan: f.plan,
+          sleep: soon,
+          open: async () =>
+            events([
+              { progress: { counted: 120, written: 0 } },
+              { progress: { counted: 120, written: 0 } },
+              { progress: { written: 0 } },
+              { progress: { counted: 4000, written: 0 } },
+              { stored: 0 },
+              // Past the first byte, a count is the pack's business no more.
+              { progress: { counted: 5000, written: 30 } },
+              { stored: 1 },
+              { stored: 2 },
+              { done: true, total: 34, trailer: f.trailer, parts: f.parts },
+            ]),
+        },
+        framing,
+      ),
+    );
+    const text = new TextDecoder("latin1").decode(out);
+    const head = text.slice(0, text.indexOf("PACK:") + "PACK:".length);
+    expect(head).toBe(
+      "P:Counting objects: 120\r" +
+        "P:Counting objects: 4000\r" +
+        "P:Counting objects: 4000, done.\n" +
+        "PACK:",
+    );
+    expect(out.slice(head.length)).toEqual(f.pack);
+  });
+
+  it("is in pack mode before a build that failed after its count errors, so git hears why on band 3", async () => {
+    const f = await stored(34);
+    const reader = followAnswer(
+      {
+        bucket: env.packs,
+        repo: f.repo,
+        plan: f.plan,
+        sleep: soon,
+        open: async () =>
+          events([
+            { progress: { counted: 9, written: 0 } },
+            { failed: true, reason: "out of disk" },
+          ]),
+      },
+      framing,
+    ).getReader();
+    const got: string[] = [];
+    let error: unknown;
+    try {
+      for (;;) {
+        const r = await reader.read();
+        if (r.done) break;
+        got.push(new TextDecoder().decode(r.value));
+      }
+    } catch (e) {
+      error = e;
+    }
+    expect(got).toEqual(["P:Counting objects: 9\r", "PACK:"]);
+    expect(String(error)).toContain(
+      "the engine couldn't build the pack: out of disk",
+    );
+  });
+
+  it("gives the pack line alone when the engine counted nothing it said", async () => {
+    const f = await stored(34);
+    const out = await read(
+      followAnswer(
+        {
+          bucket: env.packs,
+          repo: f.repo,
+          plan: f.plan,
+          sleep: soon,
+          open: async () =>
+            events([
+              { stored: 0 },
+              { stored: 1 },
+              { stored: 2 },
+              { done: true, total: 34, trailer: f.trailer, parts: f.parts },
+            ]),
+        },
+        framing,
+      ),
+    );
+    expect(new TextDecoder("latin1").decode(out.slice(0, 5))).toBe("PACK:");
+    expect(out.slice(5)).toEqual(f.pack);
   });
 });

@@ -2,6 +2,7 @@
 // without casts: a body that doesn't fit is a 400 `contract`. The fronts turn GitHub's shapes into
 // these; what GitHub would answer 422 for (a blank title, an unknown option) the ops decide.
 import { HttpError } from "@githost/lib/http-error";
+import type * as Issues from "../issues/issues.ts";
 import * as Projects from "./projects.ts";
 
 type Json = Readonly<Record<string, unknown>>;
@@ -170,6 +171,48 @@ function parseItemAdd(b: Json): Projects.ItemAdd {
   };
 }
 
+/**
+ * An issue as its Repo sent it (Issues.Val, as IssuesClient.get reads one): the facts an item copies
+ * checked here; the rest is the Repo's own JSON, on repo's own signed claim.
+ */
+function isIssueVal(v: unknown): v is Issues.Val {
+  return (
+    isObject(v) &&
+    isId(v["number"]) &&
+    typeof v["isPull"] === "boolean" &&
+    typeof v["title"] === "string" &&
+    typeof v["body"] === "string" &&
+    (v["state"] === "open" || v["state"] === "closed") &&
+    Array.isArray(v["labels"]) &&
+    Array.isArray(v["assignees"]) &&
+    isObject(v["author"]) &&
+    isObject(v["subIssues"]) &&
+    typeof v["createdAt"] === "number" &&
+    typeof v["updatedAt"] === "number"
+  );
+}
+
+/** PUT /folder: a repository and a folder in it (its Repo checks the folder's form). */
+function parseFolder(b: Json): {
+  readonly repoId: number;
+  readonly path: string;
+} {
+  // As its Repo keeps it: no slash at either end (the Repo refuses what isn't a folder).
+  const path = str(b["path"], "path").replace(/^\/+|\/+$/g, "");
+  return { repoId: id(b["repoId"], "repoId"), path };
+}
+
+/** PUT /items/facts, from an item's Repo (project-items-ops.ts). */
+function parseFactsTold(b: Json): Projects.FactsTold {
+  const issue = b["issue"];
+  if (!isIssueVal(issue)) return contract("issue must be an issue");
+  return {
+    repoId: id(b["repoId"], "repoId"),
+    repo: str(b["repo"], "repo"),
+    issue,
+  };
+}
+
 function parseDraftAdd(b: Json): Projects.DraftAdd {
   return {
     title: str(b["title"], "title"),
@@ -258,6 +301,8 @@ export {
   parseDraftAdd,
   parseFieldCreate,
   parseFieldPatch,
+  parseFactsTold,
+  parseFolder,
   parseItemAdd,
   parseItemPatch,
   parseItemsQuery,
