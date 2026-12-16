@@ -914,6 +914,72 @@ async function createToken(
 }
 
 /**
+ * What gh's device-flow token may do (src/device/): GitHub's classic `repo`, `read:org` and
+ * `workflow` as githost's permissions. Never administration, repository_hooks or agents.
+ */
+const DEVICE_PERMISSIONS: Readonly<Record<string, "read" | "write">> = {
+  contents: "write",
+  issues: "write",
+  pull_requests: "write",
+  actions: "write",
+  checks: "write",
+  secrets: "write",
+  metadata: "read",
+};
+
+/**
+ * gh's device-flow token, approved on /login/device: on the raw text of the person's own web
+ * session, as a full-access token is (a session no token opened, so a token can't make one), with
+ * DEVICE_PERMISSIONS over `repositories`, ending at `expiresAt`. Made signed in, so it may give keys:
+ * the approval page names that.
+ */
+async function createDeviceToken(
+  context: Account.Context,
+  credential: string,
+  body: {
+    readonly name: string;
+    readonly repositories: "all" | readonly number[];
+    readonly expiresAt: number;
+  },
+  now: number,
+): Promise<Credential.TokenCreated> {
+  const session = await liveToken(context, credential, now);
+  if (context.entity.type !== "User" || session.kind !== "s")
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "A device is approved only by a person, signed in on the web",
+    });
+  if (session.openedBy !== null)
+    throw new HttpError({
+      status: 403,
+      type: "token-session",
+      message:
+        "You signed in with a token, and a token can't approve a device. Sign in with your identity provider",
+    });
+  return await createToken(
+    context,
+    {
+      name: body.name,
+      full: false,
+      permissions: DEVICE_PERMISSIONS,
+      repositories: body.repositories,
+      refs: null,
+      paths: null,
+      agentsOrg: null,
+      expires: { kind: "at", at: body.expiresAt },
+    },
+    now,
+    { madeBy: context.entity.accountId, madeWith: "signed-in", end: null },
+    () => {
+      const still = CredentialSql.selectByHash(context.sql, session.hash);
+      if (still === undefined || !Credential.isLive(still, now))
+        throw badCredentials();
+    },
+  );
+}
+
+/**
  * A person's full-access token, on the raw text of the web session they signed in to themselves: a
  * live session row no token opened. Any other credential is refused (403), a token-opened session
  * too, since it's the token's reach: a leaked token mustn't make another that its own expiry and
@@ -1334,6 +1400,8 @@ export {
   fullIsMadeInASession,
   createFullToken,
   createToken,
+  createDeviceToken,
+  DEVICE_PERMISSIONS,
   giverOf,
   parseIssueBody,
   endGivenBy,
