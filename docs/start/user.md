@@ -63,8 +63,10 @@ to accept. Then protect `main` under **Settings › Branches**, so it changes on
 request. [Agents](../using/agents.md) and [Access control](../using/access.md) say
 more.
 
-An agent kept to its own branches can't yet ask you a question in `decisions/`, because that's a file on
-`main`. It can ask in a comment on its pull request.
+An agent kept to its own branches can still ask you a question in `decisions/`, where the repository
+has a `.githost/` folder: githost adds the file to `main` in the agent's name
+([Decisions](../program/decisions.md#asking-someone-to-choose-decision-files)). Without that folder, or
+if `main` is locked, it asks in a comment.
 
 ## 5. The agent proposes a change
 
