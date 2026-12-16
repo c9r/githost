@@ -3868,6 +3868,8 @@ interface FakeOptions {
   readonly keys?: ((s: Sent) => Answer | undefined) | undefined;
   /** A test's own Tenant answers, asked before the shared ones (undefined: not this test's). */
   readonly tenant?: ((s: Sent) => Answer | undefined) | undefined;
+  /** The VERSION binding a deploy gives api (undefined: none, as in the Vitest pool). */
+  readonly version?: { readonly id: string; readonly tag: string } | undefined;
 }
 
 /** The reach read's answers: scout's live session, whether it's spent, and roles on acceptance/pin. */
@@ -4098,6 +4100,7 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       PUBLIC_ORIGIN: env.PUBLIC_ORIGIN,
       MCP_ORIGIN: env.MCP_ORIGIN,
       VAPID_PUBLIC_KEY: options.vapidPublicKey ?? "",
+      VERSION: options.version,
     },
     sent,
     anon,
