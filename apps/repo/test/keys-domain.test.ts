@@ -2776,3 +2776,210 @@ describe("a repository's export and restore (program#364)", () => {
     expect(JSON.stringify(bad.keys.body)).not.toContain("not a box");
   });
 });
+
+describe("the mirror", () => {
+  const GITHUB: KeyPlace.Place = {
+    hosts: ["github.com"],
+    headers: [{ header: "authorization", how: "basic" }],
+    calls: [
+      { name: "push", method: "POST", path: "/c9r/pin.git/git-receive-pack" },
+    ],
+  };
+  /** The engine's key door, for a repository's mirror, asking the keys object of `repoId`. */
+  const mirrorAsks = async (repoId: number, uses: Keys.Use[], body = {}) =>
+    call<Keys.UseAnswer>(
+      keysOf(repoId),
+      await testSeal({
+        iss: "engine",
+        key: TEST_KEYS.enginePrivate,
+        sub: { kind: "service", purpose: "mirror-key", anonymous: true },
+      }),
+      "POST",
+      "/use",
+      { mirror: repoId, uses, ...body },
+    );
+  const pushes = async (repoId: number, uses: Keys.Use[]) =>
+    (await ok(mirrorAsks(repoId, uses))).answers.map((a) => a.may);
+  /** Repo's mirror, asking for the key it would push with. */
+  const mirrorKey = async (repoId: number, name: string) =>
+    ok(
+      call<Keys.MirrorKeyAnswer>(
+        keysOf(repoId),
+        await testSeal({
+          iss: "repo",
+          key: TEST_KEYS.repoPrivate,
+          sub: { kind: "service", purpose: "keys", anonymous: true },
+        }),
+        "GET",
+        "/mirror/" + name,
+      ),
+    );
+  const pushOf = (key: Keys.View): Keys.Use =>
+    useOf(key, {
+      host: "github.com",
+      method: "POST",
+      path: "/c9r/pin.git/git-receive-pack",
+      headers: [{ header: "authorization", how: "basic" }],
+    });
+
+  it("is given and taken by number and by name, by a person who chose to, each in the audit log", async () => {
+    const repoId = await makeRepo();
+    const key = await save(repoId, { name: "MIRROR_TOKEN", where: GITHUB });
+    expect(key.mirror).toBeNull();
+    const path = "/keys/" + String(key.number) + "/mirror";
+    expect(
+      (
+        await asPerson<{ type: string }>(
+          repoId,
+          "PUT",
+          path,
+          {},
+          person(OWNER, { kind: "token", id: "t1", expiresAt: null }),
+        )
+      ).body.type,
+    ).toBe("sign-in-needed");
+    const given = await ok(asPerson<Keys.View>(repoId, "PUT", path, {}));
+    expect(given.mirror).toMatchObject({ givenBy: OWNER, lastUsedAt: null });
+    expect(given.mirror?.givenAt).toBeTypeOf("number");
+    const listed = await ok(asPerson<Keys.Answer>(repoId, "GET", "/keys"));
+    expect(listed.keys.map((k) => k.mirror?.givenBy ?? null)).toEqual([OWNER]);
+    expect((await asPerson(repoId, "DELETE", path)).status).toBe(204);
+    expect((await asPerson(repoId, "DELETE", path)).status).toBe(404);
+    const view = await ok(
+      asPerson<Keys.View>(repoId, "GET", "/keys/" + String(key.number)),
+    );
+    expect(view.mirror).toBeNull();
+    expect(view.taken).toMatchObject({ who: { kind: "mirror" }, by: OWNER });
+    // By name.
+    const named = "/keys/named/MIRROR_TOKEN/mirror";
+    expect(
+      (await ok(asPerson<Keys.View>(repoId, "PUT", named, {}))).mirror,
+    ).toMatchObject({ givenBy: OWNER });
+    expect((await asPerson(repoId, "DELETE", named)).status).toBe(204);
+    expect((await asPerson(repoId, "DELETE", named)).status).toBe(404);
+    expect(
+      (await asPerson(repoId, "PUT", "/keys/named/NONE/mirror", {})).status,
+    ).toBe(404);
+    const entries = await runInDurableObject(
+      keysOf(repoId) as DurableObjectStub<KeysDomain>,
+      (_held: KeysDomain, state: DurableObjectState) =>
+        AuditSql.selectAfter(state.storage.sql, 0, 100)
+          .map((r) => r.entry)
+          .filter((e) => e.who?.kind === "mirror"),
+    );
+    expect(
+      entries.map((e) => [e.on.id, e.before === null, e.after === null]),
+    ).toEqual([
+      [key.id, true, false],
+      [key.id, false, true],
+      [key.id, true, false],
+      [key.id, false, true],
+    ]);
+  });
+
+  it("answers the key only while it's given, and pushes with it only then", async () => {
+    const repoId = await makeRepo();
+    const key = await save(repoId, { name: "MIRROR_TOKEN", where: GITHUB });
+    const other = await save(repoId, { name: "OTHER", where: GITHUB });
+    expect(await mirrorKey(repoId, "MIRROR_TOKEN")).toEqual({
+      key: null,
+      givenBy: null,
+    });
+    expect(await pushes(repoId, [pushOf(key)])).toEqual([false]);
+    const path = "/keys/" + String(key.number) + "/mirror";
+    await ok(asPerson(repoId, "PUT", path, {}));
+    const answered = await mirrorKey(repoId, "MIRROR_TOKEN");
+    expect(answered).toMatchObject({
+      key: { key: key.id, name: "MIRROR_TOKEN", hosts: ["github.com"] },
+      givenBy: OWNER,
+    });
+    expect(Object.keys(answered.key ?? {}).sort()).toEqual([
+      "hosts",
+      "key",
+      "name",
+      "shape",
+    ]);
+    expect(await mirrorKey(repoId, "MISSING")).toEqual({
+      key: null,
+      givenBy: null,
+    });
+    // Given: its push goes, where the key goes; another key, a job's claim, or another place doesn't.
+    expect(
+      await pushes(repoId, [
+        pushOf(key),
+        pushOf(other),
+        useOf(key, { host: "elsewhere.example.com" }),
+      ]),
+    ).toEqual([true, false, false]);
+    expect(
+      (await mirrorAsks(repoId, [pushOf(key)], { mirror: false })).status,
+    ).toBe(400);
+    const { uses } = await ok(
+      asPerson<Keys.UsedAnswer>(
+        repoId,
+        "GET",
+        path.replace("/mirror", "/uses"),
+      ),
+    );
+    expect(uses.map((u) => [u.by, u.call, u.sent, u.refused])).toEqual([
+      [{ kind: "mirror", id: repoId }, "PUT", 0, 1],
+      [{ kind: "mirror", id: repoId }, "push", 1, 0],
+      // Asked before it was given, and refused.
+      [{ kind: "mirror", id: repoId }, "POST", 0, 1],
+    ]);
+    expect(
+      (
+        await ok(
+          asPerson<Keys.View>(repoId, "GET", "/keys/" + String(key.number)),
+        )
+      ).mirror?.lastUsedAt,
+    ).toBeTypeOf("number");
+    // Taken away: the next use fails, and the mirror is told of no key.
+    await ok(asPerson(repoId, "DELETE", path));
+    expect(await pushes(repoId, [pushOf(key)])).toEqual([false]);
+    expect((await mirrorKey(repoId, "MIRROR_TOKEN")).key).toBeNull();
+  });
+
+  it("is never another repository's key, and a transfer ends it", async () => {
+    const repoId = await makeRepo();
+    const key = await save(repoId, { name: "MIRROR_TOKEN", where: GITHUB });
+    const path = "/keys/" + String(key.number) + "/mirror";
+    await ok(asPerson(repoId, "PUT", path, {}));
+    // Another repository's mirror, asking its own keys object for this one's key, is refused.
+    const elsewhere = await makeRepo();
+    const own = await save(elsewhere, { name: "MIRROR_TOKEN", where: GITHUB });
+    await ok(
+      asPerson(elsewhere, "PUT", "/keys/" + String(own.number) + "/mirror", {}),
+    );
+    expect(await pushes(elsewhere, [pushOf(key)])).toEqual([false]);
+    expect(await pushes(repoId, [pushOf(own)])).toEqual([false]);
+    // Another repository's mirror reaching this object, even for this object's own key, is refused: the use
+    // names the mirror's repository, and only this one's is answered.
+    expect(
+      (
+        await ok(mirrorAsks(repoId, [pushOf(key)], { mirror: elsewhere }))
+      ).answers.map((a) => a.may),
+    ).toEqual([false]);
+    // An agent's claim, or a job's, isn't the mirror's.
+    const agent = await makeAgent(repoId);
+    expect(await use(key, agent, pushOf(key))).toMatchObject({ may: false });
+    expect(await pushes(repoId, [pushOf(key)])).toEqual([true]);
+    await transfer(repoId, OWNER, WRITER, 1);
+    expect(await pushes(repoId, [pushOf(key)])).toEqual([false]);
+    expect((await mirrorKey(repoId, "MIRROR_TOKEN")).key).toBeNull();
+    const view = await ok(
+      asPerson<Keys.View>(
+        repoId,
+        "GET",
+        "/keys/" + String(key.number),
+        undefined,
+        person(WRITER),
+      ),
+    );
+    expect(view.mirror).toBeNull();
+    expect(view.taken).toMatchObject({
+      who: { kind: "mirror" },
+      why: "repository-transferred",
+    });
+  });
+});
