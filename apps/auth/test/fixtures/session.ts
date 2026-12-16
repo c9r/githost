@@ -247,7 +247,7 @@ const mod = {
 
 /** The agent tells its person owner it's asleep on r1 (fixtures.test.ts places r1 first). */
 const listed = {
-  name: "an agent tells its owner its compact state, usage and budget",
+  name: "an agent tells its owner its compact state, usage, budget and goal",
   method: "PUT",
   route: "/session/listed",
   path: "/session/listed",
@@ -258,6 +258,7 @@ const listed = {
     generation: 1,
     compact: { state: "asleep", since: 0, session: "s1" },
     runner: "r1",
+    goal: "acme/web#12",
     usage: {
       tokens: { uncached: 100, cached: 50, output: 20 },
       activity: "idle",
