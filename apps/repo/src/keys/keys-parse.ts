@@ -19,9 +19,9 @@ const invalid = (message: string): never => {
  */
 function nameOf(value: unknown): string {
   const name = isStr(value) ? value.trim().toUpperCase() : "";
-  if (!/^[A-Z_][A-Z0-9_]{0,254}$/.test(name) || name.startsWith("GITHUB_"))
+  if (!/^[A-Z_][A-Z0-9_]{0,127}$/.test(name) || name.startsWith("GITHUB_"))
     return invalid(
-      "name: letters, digits and underscores, starting with no digit and not with GITHUB_",
+      "name: letters, digits and underscores, at most 128, starting with no digit and not with GITHUB_",
     );
   const refused = refusedName(name);
   return refused === null ? name : invalid("name: " + refused);
