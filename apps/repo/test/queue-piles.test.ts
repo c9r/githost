@@ -47,7 +47,7 @@ describe("work asked for while it waits", () => {
   it("is brought forward, never put off, and keeps its place", async () => {
     await withSql("queue-piles-ensure", (sql) => {
       const now = Date.now() + HOUR_MS;
-      const ask = (type: string, scheduled: number) =>
+      const ask = (type: `test/${string}`, scheduled: number) =>
         QueueSql.ensure(sql, { type }, { priority: 1, scheduled });
       ask("test/a", now);
       ask("test/b", now + 1);
@@ -158,7 +158,8 @@ describe("work asked for while it waits", () => {
         { type: "refs/expire-kept" },
         { priority: Queue.PRIORITY_BACKGROUND, scheduled: now + HOUR_MS },
       );
-      for (let i = 0; i < 5; i++) RefsSql.askExpireKept(sql, now, null, now + i);
+      for (let i = 0; i < 5; i++)
+        RefsSql.askExpireKept(sql, now, null, now + i);
       expect(waiting(sql, "refs/expire-kept")).toEqual([now]);
       expect(
         sql
