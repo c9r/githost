@@ -402,7 +402,9 @@ async function received(
   if (staged) {
     const written = await watched(
       held.rest,
-      (body) => stagePack(env.packs, head.key, body, MAX_STAGED_BYTES),
+      // Where the engine's egress reads it: a pack's R2 key is `packs/<key>` (engine packstore.ts).
+      (body) =>
+        stagePack(env.packs, `packs/${head.key}`, body, MAX_STAGED_BYTES),
       ENGINE_STALL_MS,
     );
     if (written === STALLED) return STALLED;

@@ -510,14 +510,14 @@ describe("RepoService POST /git/receive", () => {
       pack: "",
     });
     const key = call?.head.key ?? "";
-    expect(await (await env.packs.get(key))?.text()).toBe(LARGE);
+    expect(await (await env.packs.get(`packs/${key}`))?.text()).toBe(LARGE);
     expect(
       await sql(r.repoId, (s) => ({
         packs: PacksSql.select(s).map((p) => p.key),
         garbage: s.exec("SELECT key FROM pack_garbage").toArray(),
       })),
     ).toEqual({ packs: [key], garbage: [] });
-    await env.packs.delete(key);
+    await env.packs.delete(`packs/${key}`);
   });
 
   it("garbages a large pack the engine refused, which is in R2 whatever it answered", async () => {
@@ -545,7 +545,7 @@ describe("RepoService POST /git/receive", () => {
         garbage: s.exec("SELECT key, reason FROM pack_garbage").toArray(),
       })),
     ).toEqual({ packs: 0, garbage: [{ key, reason: "not taken" }] });
-    await env.packs.delete(key);
+    await env.packs.delete(`packs/${key}`);
   });
 
   it("calls the engine again after a cut, a large pack from R2 and a small one from what it holds", async () => {
@@ -574,7 +574,7 @@ describe("RepoService POST /git/receive", () => {
       });
       const sent = pack === LARGE ? "" : pack;
       expect(calls.map((c) => c.pack)).toEqual([sent, sent]);
-      await env.packs.delete(calls[0]?.head.key ?? "");
+      await env.packs.delete(`packs/${calls[0]?.head.key ?? ""}`);
     }
   });
 
