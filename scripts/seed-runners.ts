@@ -169,6 +169,18 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     }
     throw new Error(`seed-runners: no job for ${session}`);
   };
+  /**
+   * Until the agent's record has heard that its last session ended: the runner's queue ends it on the
+   * ack, and tells the agent's record just after.
+   */
+  const settled = async (who: Agent): Promise<void> => {
+    for (let i = 0; i < 50; i++) {
+      const s = await call("GET", `${users(who)}/sessions`, a.person);
+      if (s["state"] === "none") return;
+      await new Promise((ok) => setTimeout(ok, 200));
+    }
+    throw new Error(`seed-runners: ${who.name}'s ended session never settled`);
+  };
   const start = async (who: Agent, body: J): Promise<string> =>
     String(
       (
@@ -202,6 +214,7 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
   });
   await call("POST", `${users(a.builder)}/sessions/${ended}/stop`, a.person);
   await answer(ended, { kept: [] });
+  await settled(a.builder);
   const second = await start(a.builder, {
     goal,
     role: "builder",
@@ -364,6 +377,7 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     ok: false,
     error: "claude: not logged in on this machine",
   });
+  await settled(a.scout);
   const asleep = await start(a.scout, warm);
   const scoutNative = "5f8e1a2b-7c3d-4e6f-9a0b-1c2d3e4f5a6b";
   await answer(asleep, { native_id: scoutNative, workdir: scoutDir });
