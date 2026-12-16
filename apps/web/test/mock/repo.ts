@@ -911,9 +911,23 @@ function legacyRepo(request: Request): Response {
 }
 
 /** A streamed action's bytes: the blob, its oid and size in the headers. */
+/** Decision files whose text a page's form rewrites: pricing.md, answered from a connected chat. */
+const DECISION_FILES = new Map([
+  [
+    "decisions/pricing.md",
+    {
+      oid: oid(0xb2),
+      text: "---\noptions: [Ship, Wait]\ndecided: Wait\n---\n\n# Charge for seats?\n",
+      // What taking the answer back writes: open again, and a line saying what was taken back.
+      back: "---\noptions: [Ship, Wait]\n---\n\n# Charge for seats?\n\n## Feedback\n\nTook back the answer “Wait”, which a connected app had recorded.\n",
+    },
+  ],
+]);
+
 function blob(p: Record<string, unknown>): Response {
   // The board's cards, as files with front matter a move rewrites.
-  const card = BOARD_CARDS.get(String(p.path));
+  const card =
+    BOARD_CARDS.get(String(p.path)) ?? DECISION_FILES.get(String(p.path));
   if (p.path !== "README.md" && p.path !== "src/parse.ts" && card === undefined)
     return failed(404, "file not found");
   const bytes = new TextEncoder().encode(card?.text ?? README);
@@ -2873,8 +2887,22 @@ export class RepoDomain {
           e === null ||
           !("path" in e) ||
           !("base" in e) ||
-          BOARD_CARDS.get(String(e.path))?.oid !== e.base,
+          (
+            BOARD_CARDS.get(String(e.path)) ??
+            DECISION_FILES.get(String(e.path))
+          )?.oid !== e.base,
       );
+      // A decision file is written only as the page should write it: a test reads a refusal.
+      const wrong = edits.some((e: unknown) => {
+        if (typeof e !== "object" || e === null || !("path" in e)) return false;
+        const d = DECISION_FILES.get(String(e.path));
+        return d !== undefined && (!("content" in e) || e.content !== d.back);
+      });
+      if (!stale && wrong)
+        return json(
+          { type: "validation", message: "not the file the test expects" },
+          422,
+        );
       return stale
         ? json(
             { type: "conflict", message: "a file changed since it was read" },
