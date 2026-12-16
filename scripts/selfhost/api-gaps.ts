@@ -202,7 +202,8 @@ export async function startApiGaps({
       ) {
         const routes = [...asked].flatMap(([script, patterns]) =>
           patterns.map((pattern, i) => {
-            assumed.push(`${pattern} → ${script}`);
+            const line = `${pattern} → ${script}`;
+            if (!assumed.includes(line)) assumed.push(line);
             return { id: `${script}-${i}`, pattern, script };
           }),
         );
