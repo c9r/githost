@@ -113,6 +113,9 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
         }
         let g = api::open(view.dir())?;
         let o = &o;
+        if let Some(out) = at_another_kind(&g, action, o) {
+            return Ok(out);
+        }
         Ok(match action {
             "tree" => api::tree(&g, o)?,
             "blob" => api::blob(&g, o)?,
@@ -175,6 +178,23 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
         Ok(o) => o,
         Err(e) => Out::Json(500, json!({"error": e.to_string()})),
     }
+}
+
+/// The reads whose `commit` names the commit they read at.
+const READS_AT_COMMIT: [&str; 11] = ["tree", "blob", "contents", "highlight", "readme", "blame", "archive", "tree-commits", "history", "log", "commit"];
+
+/// A read at a commit the caller named by an id that's some other object here (a ref given as a
+/// blob's or a tree's id) is answered 404, as a commit not here, never as the repository's fault
+/// (500). One header lookup; None when the read goes on.
+fn at_another_kind(g: &gix::Repository, action: &str, o: &Value) -> Option<Out> {
+    if !READS_AT_COMMIT.contains(&action) {
+        return None;
+    }
+    let id = ObjectId::from_hex(o.get("commit")?.as_str()?.as_bytes()).ok()?;
+    let kind = g.find_header(id).ok()?.kind();
+    (kind != gix::object::Kind::Commit).then(|| {
+        Out::Json(404, json!({"error": format!("no commit {id} in this repository: that id names a {kind}")}))
+    })
 }
 
 /// Most branches one `branches` call reads (each one commit header); more are left out.
@@ -1829,6 +1849,25 @@ mod tests {
         let files = api::diff_trees(&g, Some(tree(a)), tree(b), Some(&mut spent)).unwrap();
         assert!(files[0].get("hl").is_none());
         let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn a_read_at_a_blobs_or_trees_id_is_a_commit_not_here() {
+        let r = crate::merge::tests::Repo::new("another-kind");
+        let c = r.commit("a.txt", "a\n", "one");
+        let g = r.open();
+        let tree = g.find_commit(c).unwrap().tree_id().unwrap().detach();
+        let blob = g.find_tree(tree).unwrap().lookup_entry_by_path("a.txt").unwrap().unwrap().object_id();
+        let at = |action: &str, id: ObjectId| at_another_kind(&g, action, &json!({"commit": id.to_string(), "path": "a.txt"}));
+        for id in [blob, tree] {
+            for action in READS_AT_COMMIT {
+                assert!(matches!(at(action, id), Some(Out::Json(404, _))), "{action} at {id}");
+            }
+        }
+        // A commit's id reads on; one not here is left to the read's own answer; other actions aren't asked.
+        assert!(at("blob", c).is_none());
+        assert!(at("blob", ObjectId::from_hex(&[b'7'; 40]).unwrap()).is_none());
+        assert!(at("object", blob).is_none());
     }
 
     #[test]
