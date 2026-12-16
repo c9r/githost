@@ -312,13 +312,13 @@ void describe("an agent makes, runs and retires another", () => {
       await refused(lead, "start_agent", { agent: "worker", grant: NARROW }),
       /budget/,
     );
-    // What's left is named, so the lead can ask again for what it has.
+    // The most it can give is named, so the lead can ask again: what it has left.
     match(
       await refused(lead, "start_agent", {
         agent: "worker",
         grant: { ...NARROW, budget_usd: 11 },
       }),
-      /\$?10(\.00)?\b/,
+      /at most \$10\.00 now/,
     );
     // Nothing was made or put aside by any of them.
     strictEqual(list(await tool(lead, "agents", {}), "agents").length, 0);

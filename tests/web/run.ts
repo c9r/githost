@@ -597,19 +597,20 @@ try {
   // ada administers atlas too, as main's administrator reached every repository: keeper invites
   // her and she accepts (a site administrator reads no private repository she isn't granted).
   /** Give `who` (a person or an agent outside acceptance-agents) `permission` on an acceptance
-   * repository: keeper grants an agent, or invites a person, who accepts. /acceptance/repos grants
-   * only acceptance agents. */
+   * repository, or on another named in full: keeper (or `by`) grants an agent, or invites a person,
+   * who accepts. /acceptance/repos grants only acceptance agents. */
   const grant = async (
     repo: string,
     who: Principal,
     permission: "pull" | "push" | "admin",
     by: Principal = keeper,
   ): Promise<void> => {
+    const full = repo.includes("/") ? repo : `acceptance/${repo}`;
     // An agent its owner grants (`by`, an admin there) is granted at once (204), as is keeper's
     // own kind; a person is invited (201) and accepts.
     const invitation = await api<{ id: number } | null>(
       "PUT",
-      `/api/v3/repos/acceptance/${repo}/collaborators/${encodeURIComponent(who.name)}`,
+      `/api/v3/repos/${full}/collaborators/${encodeURIComponent(who.name)}`,
       { auth: `Bearer ${by.token}`, body: { permission } },
     );
     if (invitation === null) return;
@@ -620,13 +621,32 @@ try {
           "/api/v3/user/repository_invitations?per_page=100",
           { auth: `Bearer ${who.token}` },
         ),
-      (is) => is.some((i) => i.repository.full_name === `acceptance/${repo}`),
+      (is) => is.some((i) => i.repository.full_name === full),
       `${who.name}'s invitation to ${repo}`,
     );
     for (const i of invited)
       await api("PATCH", `/api/v3/user/repository_invitations/${i.id}`, {
         auth: `Bearer ${who.token}`,
       });
+  };
+  /** `who`'s invitation to own or join `org` has reached them: the organization sends it after the
+   * write that invited them answers. */
+  const invitedTo = (org: string, who: Principal): Promise<unknown> =>
+    until(
+      () =>
+        api<{ state: string }>("GET", `/api/v3/user/memberships/orgs/${org}`, {
+          auth: `Bearer ${who.token}`,
+        }),
+      (m) => m.state === "pending",
+      `${who.name}'s invitation to ${org}`,
+    );
+  /** `who` accepts their invitation to `org`, once it's there. */
+  const joinOrg = async (org: string, who: Principal): Promise<void> => {
+    await invitedTo(org, who);
+    await api("PATCH", `/api/v3/user/memberships/orgs/${org}`, {
+      auth: `Bearer ${who.token}`,
+      body: { state: "active" },
+    });
   };
   const adaAdministers = (repo: string): Promise<void> =>
     grant(repo, ada, "admin");
@@ -1956,10 +1976,15 @@ try {
           ?.includes("Approved") === true,
         `approve: ${ok.location}`,
       );
+      // The Repo sends it from its queue, after the approval answers.
+      const sent = await until(
+        () => Promise.resolve(runner.dispatches.slice(n)),
+        (ds) => ds.length > 0,
+        "the approval's dispatch",
+      );
       expect(
-        runner.dispatches.length === n + 1 &&
-          runner.dispatches.at(-1)!.rerun?.runId === held.runId,
-        "approval sent no dispatch",
+        sent.length === 1 && sent[0]?.rerun?.runId === held.runId,
+        `approval sent ${JSON.stringify(sent.map((x) => x.rerun ?? x.event))}`,
       );
       const after = await b.get(ok.location!);
       expect(
@@ -2048,7 +2073,9 @@ try {
           break;
         expect(Date.now() - t < 60_000, "atlas never indexed");
       }
-      // The fork (an earlier check) holds the same README.md: wait for its index too. Named by repo:,
+      // The fork (an earlier check) is critic's home's, private as atlas is: ada reads it once invited.
+      await grant("acceptance-agents/atlas-fork", ada, "pull", critic);
+      // It holds the same README.md: wait for its index too. Named by repo:,
       // a fork is searched (each result labeled by its repository; landmark-unique); fork:only keeps
       // just the forks. Without repo:, code search answers with the hint to add one.
       for (let t = Date.now(); ; await new Promise((r) => setTimeout(r, 250))) {
@@ -2069,9 +2096,9 @@ try {
       // Code is searched on a repository's page (repo: implied); the query may name more repositories.
       const one = "/acceptance/atlas/search?q=toolkit&type=code";
       const both =
-        "/acceptance/atlas/search?q=toolkit+repo%3Acritic%2Fatlas-fork&type=code";
+        "/acceptance/atlas/search?q=toolkit+repo%3Aacceptance-agents%2Fatlas-fork&type=code";
       const forks =
-        "/acceptance/atlas/search?q=toolkit+repo%3Acritic%2Fatlas-fork+fork%3Aonly&type=code";
+        "/acceptance/atlas/search?q=toolkit+repo%3Aacceptance-agents%2Fatlas-fork+fork%3Aonly&type=code";
       const moved = "/search?q=toolkit&type=code";
       for (const path of [
         "/search",
@@ -2770,18 +2797,20 @@ try {
           `${from}: ${moved.status} ${moved.location}, not 301 to ${to}`,
         );
       }
-      const ask = await b.get("/una?confirm=revoke");
+      // A person isn't revoked: an administrator signs them out everywhere.
+      const ask = await b.get("/una?confirm=cut-off");
       expect(
-        /<form[^>]*action="\/una"/.test(ask.html),
-        "the revoke confirmation doesn't post to /una",
+        /<form[^>]*action="\/una"/.test(ask.html) &&
+          ask.html.includes("Yes, sign una out"),
+        "the sign-out confirmation doesn't post to /una",
       );
-      const revoked = await b.post("/una", { action: "revoke" });
+      const cutOff = await b.post("/una", { action: "cut-off" });
       expect(
-        revoked.location?.startsWith("/una?") === true &&
+        cutOff.location?.startsWith("/una?") === true &&
           (
-            new URL(revoked.location, BASE).searchParams.get("done") ?? ""
-          ).includes("revoked"),
-        `revoking at /una: ${revoked.status} ${revoked.location}`,
+            new URL(cutOff.location, BASE).searchParams.get("done") ?? ""
+          ).includes("signed out everywhere"),
+        `signing una out at /una: ${cutOff.status} ${cutOff.location}`,
       );
       const audited: [path: string, html: string][] = [
         ["/agents/ada/ada-bot", r.html],
@@ -2880,10 +2909,7 @@ try {
       await api("POST", "/api/orgs", {
         body: { login: "guild", owners: ["ada"] },
       });
-      await api("PATCH", "/api/v3/user/memberships/orgs/guild", {
-        auth: `Bearer ${ada.token}`,
-        body: { state: "active" },
-      });
+      await joinOrg("guild", ada);
       await api("PUT", "/api/admin/orgs/guild/members/ada%2Fada-bot", {
         body: { role: "member" },
       });
@@ -3043,6 +3069,7 @@ try {
       await api("POST", "/api/orgs", {
         body: { login: "embassy", owners: ["ada"] },
       });
+      await invitedTo("embassy", ada);
       const op = await b.get("/orgs/embassy/invitation");
       expect(
         op.status === 200 &&

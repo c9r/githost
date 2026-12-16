@@ -1563,9 +1563,9 @@ void describe("server rendering", () => {
     );
     // Its log is empty: no pushes listed.
     assert.match(page, /No pushes yet\./);
-    // identify, the unread count, the repository (2), refs (2), log, pulls, README, record: no one
-    // to name, so no directory batch.
-    assert.equal(res.headers.get("x-githost-web-subrequests"), "10");
+    // identify, the unread count, the repository (2), refs (2), log, pulls, who is added directly,
+    // README, record: no one to name, so no directory batch.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "11");
   });
 
   void test("the Overview of a repository holding projects rolls them up beside the README, its pushes and pulls", async () => {
@@ -1600,9 +1600,10 @@ void describe("server rendering", () => {
       page,
       /title="ada\/builder-1"[^>]*>builder-1<\/span>(<span[^>]*> \(agent\)<\/span>)?<\/span> into/,
     );
-    // identify, the unread count, the repository (2), refs (2) and their counts, log, pulls, README,
-    // record, people, the read marker and the watches (the root has no status file).
-    assert.equal(res.headers.get("x-githost-web-subrequests"), "14");
+    // identify, the unread count, the repository (2), refs (2) and their counts, log, pulls, who is
+    // added directly, README, record, people, the read marker and the watches (the root has no status
+    // file).
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "15");
   });
 
   void test("Releases lists atlas's releases newest first, and a release's page links its asset and source", async () => {
@@ -1672,8 +1673,9 @@ void describe("server rendering", () => {
     const page = await res.text();
     assert.match(page, /No commits yet/);
     assert.doesNotMatch(page, /No README yet/);
-    // identify, the unread count, the repository (2), refs (2), log, pulls: no README or record.
-    assert.equal(res.headers.get("x-githost-web-subrequests"), "8");
+    // identify, the unread count, the repository (2), refs (2), log, pulls, who is added directly: no
+    // README or record.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "9");
   });
 
   void test("/tree at the root is Code's front page; in a folder, its entries under its latest commit", async () => {
@@ -1704,9 +1706,9 @@ void describe("server rendering", () => {
     );
     assert.match(home, /<h1 aria-level="2">atlas<\/h1>/);
     assert.match(home, /id="activity-h"/);
-    // identify, the unread count, the repository (2), refs (2), log, pulls, tree, latest commit,
-    // README, each entry's last commit, the refs' counts, people.
-    assert.equal(root.headers.get("x-githost-web-subrequests"), "14");
+    // identify, the unread count, the repository (2), refs (2), log, pulls, who is added directly,
+    // tree, latest commit, README, each entry's last commit, the refs' counts, people.
+    assert.equal(root.headers.get("x-githost-web-subrequests"), "15");
     const folder = await get("?ref=refs/heads/main&path=src");
     assert.equal(folder.status, 200);
     const src = await folder.text();
