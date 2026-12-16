@@ -63,8 +63,24 @@ export const resources: ResourcesOf = (mode) => ({
             target: "web",
             buildContext: "../..",
           },
+          {
+            // The instance's scheduled backup (backup-domain.ts): node and the backup script.
+            name: "githost-backup",
+            className: "BackupDomain",
+            key: "backup",
+            dockerfile: "../../scripts/backup.Dockerfile",
+            buildContext: "../..",
+          },
         ]
       : [],
+  crons: [
+    {
+      schedule: "17 3 * * *",
+      subrequests: 1,
+      summary:
+        "The instance's daily backup (src/backup-domain.ts): one call to BackupDomain, which starts the backup Container unless one runs.",
+    },
+  ],
   // RUNNER_SECRET: the runner's door, and its Container's environment (job-domain.ts).
   // CLAUDE_TOKEN: the operator's own Claude token, for CLAUDE_TOKEN_ACCOUNT's agents; optional.
   // CLAUDE_KEYS: what opens a Claude key someone gave, for one call at a time (agent-githost.ts).
@@ -76,6 +92,12 @@ export const resources: ResourcesOf = (mode) => ({
     "CLAUDE_KEYS",
     "CLAUDE_TOKEN",
     "KEYS_PRIVATE_KEYS",
+    // The backup bucket's S3 endpoint, name and token, for the backup Container (backup-domain.ts);
+    // optional, and without them no scheduled backup starts.
+    "BACKUP_R2_ENDPOINT",
+    "BACKUP_R2_BUCKET",
+    "BACKUP_R2_ACCESS_KEY_ID",
+    "BACKUP_R2_SECRET_ACCESS_KEY",
   ],
   required: ["SERVICE_KEYS", "RUNNER_SECRET", "CLAUDE_KEYS"],
   // Its route table's largest bound (src/routes.ts): EngineDomain's archive, by the Container's start.
