@@ -204,7 +204,7 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
         }
         // A walk that read a miss as an answer (`missed`) answered over too few packs just the same.
         Ok(_) if narrowed.get() && missed => {
-            eprintln!("code {action}: a walk missed an object in the visible packs alone; BUG: run again with the hidden ones");
+            eprintln!("code {action}: a walk missed an object in the visible packs alone: run again with the hidden ones");
             run(true)
         }
         r => r,
