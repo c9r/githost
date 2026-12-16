@@ -1248,7 +1248,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/routes.ts:115",
     check:
       "You can fork into your own account or an org you own; a site admin can fork anywhere.",
-    system: "apps/repo/src/tenant/tenant-domain.ts:1460",
+    system: "apps/repo/src/tenant/tenant-domain.ts:1483",
     anchor: 'case "GET /feed/agents":',
     status: "different",
     how: "[G-fork-5] Stricter: the Tenant's mayCreate has no site-administrator path, so a site admin can't fork into someone else's namespace (403) where main allowed it. No one gains access.",
@@ -3458,7 +3458,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:1330",
     check:
       'Expired/revoked PAT refused, and a fine-grained token\'s expiry rechecked in can() -> 401 "token expired".',
-    system: "apps/auth/src/credential/credential-ops.ts:1245",
+    system: "apps/auth/src/credential/credential-ops.ts:1284",
     anchor: "Credential.isLive(token, now)",
     status: "same",
     how: "[G-rest-10] Same since api-parity-1 (6b6718728): each api request on a cached seal asks auth whether the token is still live (revoked, expired), so it is refused 401 on its next request.",
@@ -6039,7 +6039,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/hooks/api.ts:44",
     check: 'secret never returned (masked "********")',
-    system: "apps/repo/src/webhooks/webhooks-sql.ts:69",
+    system: "apps/repo/src/webhooks/webhooks-sql.ts:74",
     anchor: "hasSecret: r.secret !== null,",
     status: "different",
     how: "[G-rest-231] Stronger: never returned (masked as main), and also sealed at rest under DATA_KEYS (AES-GCM bound to the repository) and opened only inside the Repo to sign a delivery, so it never leaves the Domain, not even to the delivery consumer. Main stored it in clear and handed it to the consumer.",
@@ -6097,7 +6097,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/hooks/api.ts:349",
     check:
       "redelivery refused 422 when the stored payload was cut and the event expired.",
-    system: "apps/repo/src/webhooks/webhooks-ops.ts:258",
+    system: "apps/repo/src/webhooks/webhooks-ops.ts:280",
     anchor: "if (!d.redeliverable)",
     status: "different",
     how: "[G-rest-236] Same 422 when the stored body was cut and its event has gone. The system keeps repository events (repo_events) without main's 7-day outbox expiry, so a cut body's redelivery is rebuilt from its event for as long as the delivery is kept (30 days).",
@@ -6133,7 +6133,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/hooks/deliver.ts:20",
     check:
       "response read capped at 4096 chars (16 KiB bytes); stored bodies cut at 64 KB; 500 deliveries/hook kept; 30-day retention.",
-    system: "apps/repo/src/webhooks/webhooks-sql.ts:335",
+    system: "apps/repo/src/webhooks/webhooks-sql.ts:355",
     anchor:
       '"DELETE FROM webhook_deliveries WHERE webhook_id = ? AND (delivered_at < ? OR delivery_id <= COALESCE(" +',
     status: "different",

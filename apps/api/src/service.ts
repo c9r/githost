@@ -1967,7 +1967,11 @@ async function routeRunner(routing: ApiRouting): Promise<Response> {
   const s = segmentsOf(routing.path);
   if (s === undefined) return notFound();
   const [ci, dispatches, id, jobs, jobId, log, parts, seq] = s;
-  // The engine's question about a saved key (key-ops.ts).
+  // The engine's questions about an agent's saved keys (key-ops.ts).
+  if (s.length === 1 && ci === "keys")
+    return routing.request.method === "GET"
+      ? await KeyOps.getKeys(routing)
+      : notAllowed();
   if (s.length === 2 && ci === "keys" && dispatches === "use")
     return routing.request.method === "POST"
       ? await KeyOps.postKeyUse(routing)
