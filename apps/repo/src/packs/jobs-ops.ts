@@ -71,6 +71,23 @@ const mergeable = (
 ): PacksSql.Val[] => ownPacks(sql, packs).filter((p) => !p.hidden);
 
 /**
+ * The packs a rewrite under way depends on staying listed: its pick and every pack before it in
+ * `packs` (oldest first). None without one.
+ */
+function heldByRewrite(
+  sql: SqlStorage,
+  packs: readonly PacksSql.Val[],
+): Set<string> {
+  const collect = PacksSql.selectCollect(sql);
+  if (collect === undefined) return new Set();
+  const at = packs.findIndex((p) => p.key === collect.pick);
+  return new Set([
+    ...(collect.older ?? []),
+    ...packs.slice(0, at + 1).map((p) => p.key),
+  ]);
+}
+
+/**
  * After a pack is listed, in the same transaction: mark a repack due when one is, and enqueue
  * packs/repack only when the mark goes from unset to set.
  */
@@ -90,7 +107,7 @@ function noteInsert(sql: SqlStorage, now: number): void {
 /**
  * Mark a repack due when one is, and enqueue packs/repack only when the mark goes from unset to
  * set: after an insert, and after a reclaim or index job ends, since packs/repack clears the mark
- * and returns while such a job runs or a rewrite is under way.
+ * and returns while such a job runs.
  */
 function noteRepack(sql: SqlStorage, now: number): void {
   if (repackPlan(mergeable(sql), MAX_STREAM_PACKS, REPACK_MAX_BYTES) === null)
@@ -108,25 +125,29 @@ function noteRepack(sql: SqlStorage, now: number): void {
  * the next insert, or the end of the job that stopped it, free to set it again. A start that fails
  * ends its job and throws: the message's retry plans again.
  *
- * Not while a rewrite is under way (its collect record, kept from its first start until its swap or
- * its drop, across every start again): a merge of its pack, or of one older, makes what it stored
- * stale (staleOf), and a repository that repacks between its starts would never finish one. The
- * gateway's repack holds off for the same span (reclaim_job).
+ * Beside a rewrite under way (its collect record, kept from its first start until its swap or its
+ * drop, across every start again), its pick and the packs older than it stay out of the merge: a
+ * merge of any of them makes what it stored stale (staleOf), and a repository that merged them
+ * between its starts would never finish one. The newer packs merge as ever (heldByRewrite).
  */
 async function repack(context: Repo.Context): Promise<void> {
   const { sql } = context;
   const now = Date.now();
   const started = context.storage.transactionSync(() => {
     PacksSql.clearWork(sql, "repack");
-    if (
-      context.entity.state !== "live" ||
-      PacksSql.selectJobRunning(sql) ||
-      PacksSql.selectCollect(sql) !== undefined
-    )
+    if (context.entity.state !== "live" || PacksSql.selectJobRunning(sql))
       return undefined;
     const packs = PacksSql.select(sql);
     const own = mergeable(sql, packs);
-    const plan = repackPlan(own, MAX_STREAM_PACKS, REPACK_MAX_BYTES);
+    // Held packs count as frozen. Holding every repack for the rewrite instead let a busy
+    // repository's pushes pile up while a rewrite of a large pack kept missing its deadline, and
+    // every clone then went to the engine (githost/program, 2026-12-16: 61 packs).
+    const held = heldByRewrite(sql, own);
+    const plan = repackPlan(
+      own.map((p) => (held.has(p.key) ? { ...p, bytes: Infinity } : p)),
+      MAX_STREAM_PACKS,
+      REPACK_MAX_BYTES,
+    );
     if (plan === null) return undefined;
     const merge = plan.flatMap((i) => {
       const p = own[i];
