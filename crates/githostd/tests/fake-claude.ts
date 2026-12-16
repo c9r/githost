@@ -65,6 +65,10 @@ type Knobs = {
   skipMcp?: boolean;
   /** A resumed session writes nothing to its conversation: it has yet to begin a turn. */
   resumeQuiet?: boolean;
+  /** `claude stop` fails and stops nothing. */
+  failStop?: boolean;
+  /** Every session is listed as running, whatever becomes of its process. */
+  neverGone?: boolean;
   /**
    * The shared daemon's environment, which `claude --bg` sessions take theirs from: whoever first
    * started the daemon (another agent's session, on the owner's second run). Only the settings'
@@ -561,7 +565,8 @@ function agents(argv: string[]): number {
         startedAt: r.startedAt,
         name: r.name,
       };
-      if (live) {
+      if (knobs.neverGone === true) o.pid = 1;
+      else if (live) {
         o.pid = r.pid;
         o.status = r.status ?? "busy";
       }
@@ -574,6 +579,10 @@ function agents(argv: string[]): number {
 }
 
 function stop(id: string): number {
+  if (knobs.failStop === true) {
+    process.stderr.write("the daemon didn't answer\n");
+    return 1;
+  }
   const pid = withRoster((rows) => {
     const r = rows.find((x) => x.id === id || x.sessionId === id);
     if (r === undefined) return -1;
