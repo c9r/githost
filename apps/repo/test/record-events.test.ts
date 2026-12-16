@@ -351,6 +351,7 @@ describe("issue files' events", () => {
       file: PATH,
       commit: C1,
       push: B,
+      pushed: true,
     });
   });
 
@@ -526,6 +527,19 @@ describe("issue files' events", () => {
     ]);
     expect(await by({ as: "issue" })).toEqual([[ANN, "writer"]]);
     expect(await by({})).toEqual([[ANN, "writer"]]);
+  });
+
+  it("say whether the change was pushed with git, or committed by githost for an API or MCP act", async () => {
+    const diff = answer(B, [issue()], {
+      cut: [],
+      entries: [step(C1, { created: true, body: true })],
+    });
+    const pushed = async (more: Partial<Refs.Write>) =>
+      (
+        await raised([], diff, (w) => w.pushed(ANN, [C1], undefined, more))
+      ).payloads.map((p) => p["pushed"]);
+    expect(await pushed({})).toEqual([true]);
+    expect(await pushed({ as: "issue" })).toEqual([false]);
   });
 
   it("set off no hook when a mod wrote them, so one that answers every comment answers once", async () => {

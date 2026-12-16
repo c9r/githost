@@ -187,13 +187,12 @@ function insertRuns(
 
 /**
  * Something a hook asked for couldn't be done, found after its run was recorded (its effects are
- * their own messages): the run becomes `threw`, its message saying so.
+ * their own messages): the run becomes `threw`, its message saying so after what it logged.
  */
 function failRun(sql: SqlStorage, seq: number, why: string): void {
   sql.exec(
     `UPDATE push_hook_runs SET
-       message = substr(CASE WHEN outcome = 'pass' OR message IS NULL THEN ?1
-                             ELSE message || '; ' || ?1 END, 1, 2000),
+       message = substr(CASE WHEN message IS NULL THEN ?1 ELSE message || '; ' || ?1 END, 1, 2000),
        outcome = CASE WHEN outcome = 'pass' THEN 'threw' ELSE outcome END
      WHERE seq = ?2`,
     why,

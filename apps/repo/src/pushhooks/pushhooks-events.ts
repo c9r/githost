@@ -425,8 +425,9 @@ async function receiveEvent(
                 subject: { type: "ref", id: of.ref },
                 by: { accountId: e.by.accountId, login: sender },
               },
-              // A push, or an issue file's event: it came in a commit, whose author line names anyone.
-              brought: moved !== null || "file" in e.ev.payload,
+              // A push, or an issue file's change someone pushed: it came in a commit, whose author
+              // line names anyone. One githost committed for an API or MCP act is theirs alone.
+              brought: moved !== null || e.ev.payload["pushed"] === true,
             },
             landing,
             now,
