@@ -5775,6 +5775,19 @@ try {
           told.slice(0, 900).includes("Sent to guide."),
         `back where she wrote it: ${told.slice(0, 600)}`,
       );
+      for (const p of ["/agents", standing, pull])
+        await until(
+          () => b.get(p),
+          (x) => x.html.includes(knows) && !x.html.includes('id="told"'),
+          `${p} shows what she said under the guess`,
+        );
+      for (const p of [standing, pull]) {
+        const out = await browser().get(p);
+        expect(
+          !out.html.includes("asked the harbor") && !out.html.includes(knows),
+          `${p}, signed out, shows what an agent is assuming`,
+        );
+      }
       // A status that names no issue: she picks where her answer is kept, seeing who reads it there.
       const loose = await api<{ id: number }>("POST", "/api/v3/user/statuses", {
         ...as(guide),
@@ -5798,19 +5811,6 @@ try {
         unseen.status === 404,
         `signed out, there's no such page: ${unseen.status}`,
       );
-      for (const p of ["/agents", standing, pull])
-        await until(
-          () => b.get(p),
-          (x) => x.html.includes(knows) && !x.html.includes('id="told"'),
-          `${p} shows what she said under the guess`,
-        );
-      for (const p of [standing, pull]) {
-        const out = await browser().get(p);
-        expect(
-          !out.html.includes("asked the harbor") && !out.html.includes(knows),
-          `${p}, signed out, shows what an agent is assuming`,
-        );
-      }
       // The most a pull request's page ever asks for, all at once: more checks than a page holds, a body
       // that mentions someone, an issue here and another repository, and a sentence just sent from it.
       // Production stops a page at 20 calls (lib/budget.ts), so one more here is a broken page there.
