@@ -49,6 +49,16 @@ import { BECAUSE_MAX, becauseOf, frontOf, frontValue, withDecided, withFeedback,
 const UNLISTED = Symbol("unlisted");
 const decidedText = (r: ReturnType<typeof withDecided>) =>
   "text" in r ? r.text : r.refused === "not an option" ? UNLISTED : undefined;
+/** The answer a decision file gives, and its reason; each undefined where it gives none. */
+const answerIn = (text: string) => {
+  const lines = frontOf(text)?.lines ?? [];
+  const one = (key: string) => {
+    const v = frontValue(lines, key);
+    const value = (typeof v === "string" ? v : v?.[0])?.trim();
+    return value === "" ? undefined : value;
+  };
+  return { decided: one("decided"), because: one("because") };
+};
 import { consequence, decisionHtml, decisionText } from "../../../../lib/record-text/decision-text";
 
 const name = repoParam(Astro.params);
@@ -95,7 +105,6 @@ if (Astro.request.method === "POST") {
   const to = String(form.get("to") ?? "").trim().replace(/^@/, "");
   const why = becauseOf(String(form.get("because") ?? ""));
   lastWhy = why ?? "";
-  const was = d.decided ?? "";
   const base = String(form.get("base") ?? "");
   if (!d.viewer.can_decide) error = "You can't decide this one.";
   else if (!ACTS.includes(raw)) error = "That isn't something this page does.";
@@ -109,13 +118,20 @@ if (Astro.request.method === "POST") {
     else if (!/^[0-9a-f]{40,64}$/.test(base)) error = "That form is from an older page. Reload to see the decision as it is.";
     else {
       try {
-        const blob = await code.blob(name, { ref: branch, path });
+        const from = String(form.get("before") ?? "");
+        // Undo puts back what the file said before their commit: that version of it is read, not the form.
+        const [blob, prior] = await Promise.all([
+          code.blob(name, { ref: branch, path }),
+          act === "undo" && /^[0-9a-f]{40,64}$/.test(from) ? code.blob(name, { ref: from, path }) : null,
+        ]);
+        const back = typeof prior?.content === "string" ? answerIn(prior.content) : undefined;
         const text = blob.content;
         const next =
           blob.oid !== base ? null
           : text === null ? undefined
           : act === "feedback" ? withFeedback(text, note)
           : act === "hand" ? withFor(text, [to])
+          : act === "undo" ? (back === undefined ? null : decidedText(withDecided(text, back.decided, false, back.because)))
           : decidedText(withDecided(text, answer === "" ? undefined : answer, false, why));
         if (next === null) error = CHANGED;
         else if (next === undefined) error = `${path} has no front matter, so it isn't a decision file.`;
@@ -124,14 +140,15 @@ if (Astro.request.method === "POST") {
           const message =
             act === "feedback" ? `Feedback: ${d.title}`
             : act === "hand" ? `Handed to ${to}: ${d.title}`
-            : act === "undo" ? (answer === "" ? `Reopened: ${d.title}` : `Decided: ${answer} (undo)`)
+            : act === "undo" ? (back?.decided === undefined ? `Reopened: ${d.title}` : `Decided: ${back.decided} (undo)`)
             : d.assumed_by !== null ? `Answered: ${d.title.length > 60 ? `${d.title.slice(0, 59).trimEnd()}…` : d.title}`
             : `Decided: ${answer}`;
           const done = await onRepo(s, "repo commit", (a) => CommitsClient.commitFiles(a, found.repoId, { branch, message, edits: [{ path, content: next, base }] }));
           // The page that comes back is drawn from this commit, not the index, which catches up within
           // moments: what was decided (or reopened), and the blob its forms act on next.
           const at = done.blobs[path] ?? "";
-          const q = act === "decide" ? { decided: answer, was, ...(d.because !== null ? { was_because: d.because } : {}) } : act === "undo" ? { undone: "1", now: answer } : act === "feedback" ? { sent: "feedback" } : { handed: to };
+          // Never anyone's words: an address ends up in logs and histories. The commit has them.
+          const q = act === "decide" ? { decided: "1", ...(done.old === null ? {} : { before: done.old }) } : act === "undo" ? { undone: "1" } : act === "feedback" ? { sent: "feedback" } : { handed: to };
           return Astro.redirect(`${here}?${new URLSearchParams({ ...q, ...(at !== "" ? { at } : {}) })}`, 303);
         }
       } catch (e) {
@@ -144,31 +161,26 @@ if (Astro.request.method === "POST") {
 }
 
 const params = Astro.url.searchParams;
-// Just decided here: what was chosen, and what it was before (Undo puts that back; "" reopens).
-const justDecided = params.get("decided") ?? undefined;
-const before = params.get("was") ?? "";
-const beforeWhy = params.get("was_because") ?? "";
 const undone = params.get("undone") === "1";
-// What Undo put back ("" reopened it).
-const now = params.get("now") ?? "";
 const sent = params.get("sent") === "feedback";
 const handed = params.get("handed") ?? undefined;
 // The index catches up with the commit within moments; until then the page says what this person
 // just committed: the choice, what Undo put back, or that it's someone else's to decide now.
 const canDecide = d.viewer.can_decide && handed === undefined;
-const decided =
-  justDecided !== undefined && d.viewer.can_decide ? justDecided
-  : undone && d.viewer.can_decide ? (now !== "" ? now : undefined)
-  : (d.decided ?? undefined);
 // The blob every form acts on: the one just committed here, else the one the page was drawn from.
 const at = params.get("at") ?? "";
 const base = /^[0-9a-f]{40,64}$/.test(at) ? at : d.oid;
+// What they just wrote or put back, read from the file their commit made (the index may not have it
+// yet), so the page never says someone's words from its own address.
+const just = (params.get("decided") === "1" || undone) && d.viewer.can_decide && !error;
+const saved = just && base !== d.oid ? await code.blob(name, { ref: branch, path }).catch(() => null) : null;
+const given = saved?.oid === base && typeof saved.content === "string" ? answerIn(saved.content) : { decided: d.decided ?? undefined, because: d.because ?? undefined };
+const decided = given.decided;
 const open = decided === undefined;
-// What they just wrote, read back from the file their commit made (the index may not have it yet), so
-// the page never says someone's words from its own address.
-const saved = justDecided !== undefined && !error && base !== d.oid ? await code.blob(name, { ref: branch, path }).catch(() => null) : null;
-const savedWhy = saved?.oid === base && typeof saved.content === "string" ? frontValue(frontOf(saved.content)?.lines ?? [], "because") : undefined;
-const said = typeof savedWhy === "string" && savedWhy !== "" ? savedWhy : base === d.oid ? d.because : null;
+const justDecided = just && !undone ? decided : undefined;
+const said = given.because ?? null;
+// The commit Undo takes the earlier answer from.
+const before = params.get("before") ?? "";
 // Whoever asked, when it isn't the viewer: who hears the answer first.
 const asker = d.assumed_by !== null ? d.assumed_by : d.asked_by?.login !== null && d.asked_by?.login !== Astro.locals.me?.name ? d.asked_by?.login : undefined;
 // The agent whose assumption this answers; null for a question someone asked.
@@ -231,11 +243,10 @@ const crumbs = [
         {said !== null && <blockquote class="dc-because">{said}</blockquote>}
         <form method="post" action={here} class="dc-undo">
           <input type="hidden" name="action" value="undo" />
-          <input type="hidden" name="answer" value={before} />
-          {beforeWhy !== "" && <input type="hidden" name="because" value={beforeWhy} />}
+          <input type="hidden" name="before" value={before} />
           <input type="hidden" name="base" value={base} />
           <span>Committed as you.{asker !== undefined && <> {asker} is being told now, and asked to find whose work it touches and pass it on.</>}</span>
-          <Button type="submit" size="sm" icon="history">Undo</Button>
+          {before !== "" && <Button type="submit" size="sm" icon="history">Undo</Button>}
         </form>
       </Flash>
     )}

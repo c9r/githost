@@ -5460,7 +5460,8 @@ try {
       });
       expect(
         tap.status === 303 &&
-          (tap.location ?? "").startsWith(`${page}?decided=friday`),
+          (tap.location ?? "").startsWith(`${page}?decided=1&`) &&
+          !(tap.location ?? "").includes("friday"),
         `decide: ${tap.status} ${tap.location ?? /Not decided[\s\S]{0,300}/.exec(tap.html)?.[0]}`,
       );
       const after = await b.get(tap.location ?? page);
@@ -5477,7 +5478,7 @@ try {
       );
       const undo = await b.post(page, {
         action: "undo",
-        answer: "",
+        before: /name="before" value="([0-9a-f]+)"/.exec(after.html)?.[1] ?? "",
         base: baseOf(after.html),
       });
       expect(
@@ -5737,6 +5738,29 @@ try {
           told.slice(0, 600).includes(knows) &&
           told.slice(0, 900).includes("Sent to guide."),
         `back where she wrote it: ${told.slice(0, 600)}`,
+      );
+      // A status that names no issue: she picks where her answer is kept, seeing who reads it there.
+      const loose = await api<{ id: number }>("POST", "/api/v3/user/statuses", {
+        ...as(guide),
+        body: {
+          text: "Planning the spring.",
+          assuming: ["Nobody sails before April."],
+        },
+      });
+      const choose = `/agents/assumption?agent=ada%2Fguide&status=${loose.id}&belief=1`;
+      const places = await b.get(choose);
+      expect(
+        places.status === 200 &&
+          places.html.includes("Nobody sails before April.") &&
+          places.html.includes('href="/acceptance/stand/decisions/assumption?'),
+        `where an answer can be kept: ${places.status} ${/<article[^]*?<\/article>/.exec(places.html)?.[0].slice(0, 600)}`,
+      );
+      const cv = await audit(choose, places.html);
+      expect(cv.length === 0, cv.join("\n    "));
+      const unseen = await browser().get(choose);
+      expect(
+        unseen.status === 404,
+        `signed out, there's no such page: ${unseen.status}`,
       );
       for (const p of ["/agents", standing, pull])
         await until(
