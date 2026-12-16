@@ -641,14 +641,23 @@ describe("restore", () => {
     });
     const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
     type Page = { columns: string[]; rows: unknown[][] };
-    const page = async (table: string): Promise<Page> =>
-      body<Page>(await call(src.name, "GET", `/${m.id}/tables/${table}`));
-    const assets = await page("release_assets");
-    const releases = await page("releases");
+    const pages = new Map<string, Page>();
+    for (const { name } of m.tables)
+      pages.set(
+        name,
+        await body<Page>(
+          await call(src.name, "GET", `/${m.id}/tables/${name}`),
+        ),
+      );
+    const names = [...pages.keys()];
+    // The export lists the assets first, which is the order that failed.
+    expect(names.indexOf("release_assets")).toBeLessThan(
+      names.indexOf("releases"),
+    );
 
-    /** Restore `tables` in order into a new repository; the commit's answer, and its assets after. */
+    /** Restore every table but `without` into a new repository: the commit's answer, and its assets. */
     const into = async (
-      tables: Readonly<Record<string, Page>>,
+      without: string | null,
     ): Promise<{ status: number; assets: unknown[] }> => {
       const dst = await repository("private");
       await payer(dst.repoId);
@@ -656,13 +665,14 @@ describe("restore", () => {
         await restore(dst.name, "POST", "", { manifest: m }),
         201,
       );
-      for (const [table, p] of Object.entries(tables))
-        await body(
-          await restore(dst.name, "POST", `/${id}/tables/${table}`, {
-            columns: p.columns,
-            rows: p.rows,
-          }),
-        );
+      for (const [table, p] of pages)
+        if (table !== without && p.rows.length > 0)
+          await body(
+            await restore(dst.name, "POST", `/${id}/tables/${table}`, {
+              columns: p.columns,
+              rows: p.rows,
+            }),
+          );
       const done = await restore(dst.name, "POST", `/${id}/commit`);
       await done.body?.cancel();
       return {
@@ -672,11 +682,11 @@ describe("restore", () => {
         ),
       };
     };
-    expect(await into({ release_assets: assets, releases })).toEqual({
+    expect(await into(null)).toEqual({
       status: 200,
       assets: [{ asset_id: 6, release_id: 5 }],
     });
-    expect(await into({ release_assets: assets })).toEqual({
+    expect(await into("releases")).toEqual({
       status: 409,
       assets: [],
     });
