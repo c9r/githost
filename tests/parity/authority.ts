@@ -2503,7 +2503,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4232",
       check:
         "A session start/renew is refused (422) for a revoked or retired agent.",
-      system: "apps/auth/src/session/session-ops.ts:959",
+      system: "apps/auth/src/session/session-ops.ts:964",
       anchor: "function requireRunnable(",
       status: "same",
       how: "",
@@ -2526,7 +2526,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4259",
       check:
         "Start refuses an agent that already has a live session (409 busy); renew needs its live, non-starting session and stays on its runner (account.ts:4261-4267).",
-      system: "apps/auth/src/session/session-ops.ts:826",
+      system: "apps/auth/src/session/session-ops.ts:831",
       anchor: "if (body.fresh) {",
       status: "same",
       how: "",
@@ -2587,7 +2587,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:294",
       check:
         "repos (repositories the runner clones) is at most 10 names, each owner/name matching REPO with no '..', else 422.",
-      system: "apps/auth/src/session/session-ops.ts:569",
+      system: "apps/auth/src/session/session-ops.ts:574",
       anchor: "function reposOf(",
       status: "different",
       how: "The same bound, at the fronts and again in auth (Session.parseRepos), and the job clones the repositories named, else the goal's. Different: two whose folders would be the same are refused 422, where main's runner skipped the second without a word. tests/system/session-start.test.ts.",
@@ -2599,7 +2599,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/guide.ts:127",
       check:
         "A role on start/renew/PATCH is read from its program repository as the caller: refused 422 unless the caller can contents:read that repository and roles/<role>.md exists on its default branch (sessions-routes.ts:171-198).",
-      system: "apps/auth/src/session/session-ops.ts:704",
+      system: "apps/auth/src/session/session-ops.ts:709",
       anchor: "async function readGuide(",
       status: "different",
       how: "The start, the renew and PATCH read the role from its program on the starter's own seal (the Repo's GET /record/guide: can() contents:read, then the role's file, githost's section and CLAUDE.md with its imports), and refuse 422 when the caller can't read the repository or there's no such role, naming it. Different: a repository that doesn't answer refuses with 503, and a config that doesn't parse refuses with 422 and its line, since it may name another roles folder. tests/system/session-start.test.ts.",
@@ -2611,7 +2611,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:410",
       check:
         "A start with a goal reads the goal repository's .githost/config transcripts setting: keep:false means the session's transcript is closed (keepDays 0, appends refused) and the runner is told to upload none (account.ts:4292-4302).",
-      system: "apps/auth/src/session/session-ops.ts:590",
+      system: "apps/auth/src/session/session-ops.ts:595",
       anchor: "async function keptDays(",
       status: "different",
       how: "The start asks the goal's Repo (GET /record/transcripts, S(auth, session)) and keeps its days with the session: 0 closes the transcript, so every append is refused for as long as the row lasts, and the job says transcripts: false. The repository's own policy, promised by docs/api/runners.md, so it stays. Different: only a repository of the agent's owner decides it, where main took any goal repository's word; a config that doesn't parse refuses the start (422, its line), where main recorded; a repository that doesn't answer refuses it (503), where main's start failed on the RPC; transcripts_days counts, where main compared the parser's string with a number and never applied it; and a session resuming one that kept none keeps none, since its log holds that conversation, where main took the new goal's setting. tests/system/session-start.test.ts.",
@@ -2755,7 +2755,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/accounts/account.ts:4580",
       check: "Reach answers 404 for a revoked or retired agent or a non-agent.",
-      system: "apps/auth/src/session/session-ops.ts:1578",
+      system: "apps/auth/src/session/session-ops.ts:1595",
       anchor: "const viewer = AccountOps.principalOf(access);",
       status: "same",
       how: "",
@@ -4784,7 +4784,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1243",
       check:
         "PATCH and DELETE /issues/comments/:id on an issue-file comment (id > FILE_COMMENT_BASE): only the comment file's author or a caller with issues:triage, then a conversation commit as the caller.",
-      system: "apps/repo/src/record/record-numbers.ts:952",
+      system: "apps/repo/src/record/record-numbers.ts:962",
       anchor: "async function editComment(",
       status: "different",
       how: "Reachable by REST comment id: editComment and deleteComment (record-numbers.ts) ask can() for contents:write on the default branch, then commit as the caller against the blob read. Everyone who may write there has triage, so it's as strict as author-or-triage, and stricter for an author who has lost write.",
@@ -5057,7 +5057,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1186",
       check:
         "PATCH /issues/:n on an issue file refuses title/body changes (422): its text changes only by a commit.",
-      system: "apps/repo/src/record/record-numbers.ts:851",
+      system: "apps/repo/src/record/record-numbers.ts:861",
       anchor: "if (patch.title !== undefined || patch.body !== undefined)",
       status: "same",
       how: "PATCH /issues/:n on an issue file's number refuses a title or body (422), naming the file to commit to (record-numbers.ts edit).",
@@ -8512,7 +8512,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:493",
       check:
         "MCP `read_file` acts as the caller through GET /api/repos/:repo/blob, so that route's authorization applies to the tool.",
-      system: "apps/mcp/src/tools/code-tools.ts:280",
+      system: "apps/mcp/src/tools/code-tools.ts:226",
       anchor: "codeClient.stream(code(ctx, token)",
       status: "same",
       how: "",
@@ -8524,7 +8524,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:564",
       check:
         "MCP `list_tree` acts as the caller through GET /api/repos/:repo/tree (limit 1..2000, tools.ts:589), so that route's authorization applies to the tool.",
-      system: "apps/mcp/src/tools/code-tools.ts:367",
+      system: "apps/mcp/src/tools/code-tools.ts:462",
       anchor: '"tree"',
       status: "same",
       how: "",
@@ -8536,7 +8536,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:607",
       check:
         "MCP `log` acts as the caller through GET /api/repos/:repo/commits (limit 1..100, tools.ts:633), so that route's authorization applies to the tool.",
-      system: "apps/mcp/src/tools/code-tools.ts:438",
+      system: "apps/mcp/src/tools/code-tools.ts:533",
       anchor: '"history"',
       status: "same",
       how: "",
@@ -8548,7 +8548,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:658",
       check:
         "MCP `compare` acts as the caller through GET /api/repos/:repo/compare (page 1..1000, per_page 1..100; patches cut at MAX_PATCH 8,000 chars, tools.ts:390), so that route's authorization applies to the tool.",
-      system: "apps/mcp/src/tools/code-tools.ts:510",
+      system: "apps/mcp/src/tools/code-tools.ts:605",
       anchor: "files: true",
       status: "same",
       how: "",
@@ -8560,7 +8560,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:783",
       check:
         "MCP `pull_files` acts as the caller through GET …/pulls/:n/files (page 1..1000, per_page 1..100), so that route's authorization applies to the tool.",
-      system: "apps/mcp/src/tools/code-tools.ts:569",
+      system: "apps/mcp/src/tools/code-tools.ts:664",
       anchor: "PullsClient.get(collab(ctx, token)",
       status: "different",
       how: "Two reads as the caller, each authorized by the Repo object: the pull (S(mcp, collab)), then its diff on the code surface (S(mcp, code)) with the pull named, as the pull's files page reads it; main's one REST route did both. apps/mcp/test/tools.test.ts",
@@ -8584,7 +8584,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:1417",
       check:
         "MCP `commit_files` acts as the caller through POST /api/v3/repos/:o/:r/files (expect or every edit's base required, tools.ts:1468), so that route's authorization applies to the tool.",
-      system: "apps/mcp/src/tools/commit-tools.ts:182",
+      system: "apps/mcp/src/tools/commit-tools.ts:359",
       anchor: "CommitsClient.commitFiles(collab(ctx, token)",
       status: "same",
       how: "commit_files calls the Repo's POST /commits as the caller (S(mcp, collab) on the caller's seal), so the route's checks are the tool's: contents:write on the branch, path grants, the plan, and each edit's base or the tip against expect, checked inside the commit. Before sending, the tool refuses as main's plan did: no expect unless every edit gives its base or from is given, from without branch, and malformed edits. A branch left out is HEAD's branch, resolved by the Repo. A 409 names the files that changed rather than returning their blobs.",
@@ -8656,7 +8656,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:1329",
       check:
         "MCP `search` refuses a query that names its own `repo:` (the repository must be the tool's repo argument, which is appended as repo:<full>), so a tool call can't widen past the named repository; page 1..100, per_page 1..100, at most 100 matches and 300-char fragments (tools.ts:1295-1316).",
-      system: "apps/mcp/src/tools/code-tools.ts:639",
+      system: "apps/mcp/src/tools/code-tools.ts:734",
       anchor: "repo:/.test(q)",
       status: "different",
       how: "The query naming its own repo: is refused before any read, as main's; the tool's repository is the code surface's `repo` (RepoService resolves it and the Repo authorizes the caller), so the search can't widen past it whatever the query says. Main's caps hold (5 matches a file, 100 in all, 300-character fragments), with the engine's line and ranges in place of GitHub's text_matches. apps/mcp/test/tools.test.ts",

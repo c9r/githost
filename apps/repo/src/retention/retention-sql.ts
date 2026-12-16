@@ -16,21 +16,22 @@ const retentionMigrations: readonly Migration[] = [
 /** How many of a database's tables a warning names. */
 const LARGEST = 5;
 
-/** When the next step is due; null when none is queued. */
-function selectDue(sql: SqlStorage): number | null {
+/** When the next step is due; undefined when none is queued. */
+function selectDue(sql: SqlStorage): number | undefined {
   return (
     sql
       .exec<{ readonly due: number | null }>(
         "SELECT due FROM repo_retention WHERE id = 1",
       )
-      .toArray()[0]?.due ?? null
+      .toArray()[0]?.due ?? undefined
   );
 }
 
-function setDue(sql: SqlStorage, due: number | null): void {
+/** Marks the next step due at `due`, or none queued. */
+function setDue(sql: SqlStorage, due: number | undefined): void {
   sql.exec(
     "INSERT INTO repo_retention (id, due) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET due = excluded.due",
-    due,
+    due ?? null,
   );
 }
 
