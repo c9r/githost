@@ -199,7 +199,8 @@ export async function startPost(
       });
     const r = await agentAct(s, to.agent, {
       kind: "start",
-      runner: onGithost ? null : values.where,
+      // "githost": the agent's own container, or auth's refusal saying why (no key, none here).
+      runner: onGithost ? ON_GITHOST : values.where,
       goal,
       message: values.what === "" ? null : values.what,
     });

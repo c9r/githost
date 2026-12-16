@@ -8177,12 +8177,26 @@ try {
       );
       const v = await audit(page, none.html);
       expect(v.length === 0, v.join("\n    "));
-      const sub = await give("sk-ant-oat01-" + randomBytes(8).toString("hex"));
+      // ada is this githost's administrator: she's told she may paste a subscription's token, and one
+      // is kept as hers (anyone else's is refused, in auth's own tests and claude-key.test.ts).
       expect(
-        sub.status === 422 &&
-          text(sub.html).includes("sign-in for a Claude subscription"),
-        `a subscription's sign-in: ${sub.status}`,
+        none.html.includes("claude setup-token"),
+        "an administrator isn't told a setup-token works",
       );
+      const token = "sk-ant-oat01-" + randomBytes(8).toString("hex");
+      const sub = await give(token);
+      expect(
+        !JSON.stringify(sub).includes(token),
+        "the token came back in an answer",
+      );
+      const subShown = await me.get(page);
+      expect(
+        sub.status === 303 &&
+          subShown.html.includes("Claude subscription token") &&
+          !subShown.html.includes(token),
+        `an administrator's setup-token: ${sub.status}`,
+      );
+      await me.post(page, { action: "claude-remove" });
       const refused = await give(made + "-refused");
       expect(
         refused.status === 422 &&
