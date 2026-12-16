@@ -8,7 +8,7 @@
 import { HttpError } from "@githost/lib/http-error";
 import * as AnswersClient from "@githost/repo/answers-client";
 import type { User } from "../collab";
-import { assumptionPath, beliefKey } from "../repo/assumption.ts";
+import { assumptionPath, beliefKey } from "@githost/lib/assumption";
 import type { Services } from "../services/request";
 import type { Answered } from "./answered.ts";
 

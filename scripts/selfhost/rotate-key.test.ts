@@ -9,6 +9,7 @@ import { makeKeys } from "../../config/keys.ts";
 import {
   confirmRotations,
   PUBLISH_WAIT_MS,
+  retireWait,
   rotateKey,
   type RotatingKeySet,
 } from "./rotate-key.ts";
@@ -146,15 +147,18 @@ void test("the switch keeps the old key second, retire drops it, and the engine'
   assert.deepEqual(ringKids(s.keys), ["k2", "k1"]);
   const r = step(s.keys, "api", T0 + 2 * PUBLISH_WAIT_MS + 60_000);
   assert.deepEqual(ringKids(r.keys), ["k2"]);
-  // The engine's ring waits out its egress tokens' 6 hours too, not just its seals' minute.
+  // The engine's ring waits out its egress tokens' 6 hours too, or its seals' longest life if
+  // that's longer: never just a minute.
+  const wait = retireWait("engine");
+  assert.ok(wait >= 6 * HOUR + PUBLISH_WAIT_MS);
   const ep = step(makeKeys(), "engine", T0);
   const es = step(ep.keys, "engine", T0 + PUBLISH_WAIT_MS);
   assert.throws(
-    () => step(es.keys, "engine", T0 + PUBLISH_WAIT_MS + 6 * HOUR),
+    () => step(es.keys, "engine", T0 + PUBLISH_WAIT_MS + wait - 1),
     /retire it not before/,
   );
   assert.match(
-    step(es.keys, "engine", T0 + 2 * PUBLISH_WAIT_MS + 6 * HOUR).did,
+    step(es.keys, "engine", T0 + PUBLISH_WAIT_MS + wait).did,
     /retired k1/,
   );
 });

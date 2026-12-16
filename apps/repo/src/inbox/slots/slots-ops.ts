@@ -1347,23 +1347,36 @@ function readSubjects(context: Ctx.Context, keys: readonly string[]): void {
 
 export type { Settled, SettleMessage };
 /**
- * `GET /messages/:messageId`: a message's state for whoever sent it, or for this Inbox's owner.
- * Undefined for anyone else, and for one that isn't here (never sent here, passed on to who stands
- * in for a retired agent, or pruned), so asking tells a stranger nothing. Read is the thread's read:
- * an agent's session took it in (ack_delivery), or a person read it.
+ * `GET /messages/:messageId`: a message's state for whoever may read it: its sender, this Inbox's
+ * owner, and whoever answers for either (the chain above each, as their credentials said). Undefined
+ * for anyone else, and for one that isn't here (never sent here, passed on to who stands in for a
+ * retired agent, or pruned), so asking tells a stranger nothing. Read is the thread's read: an
+ * agent's session took it in (ack_delivery), or a person read it.
  */
 function messageState(
   context: Ctx.Context,
-  askerId: number,
+  asker: { readonly id: number; readonly chain: readonly number[] },
   messageId: string,
 ): Inbox.MessageState | undefined {
+  const askerId = asker.id;
   // A message's slot and thread are keyed as subjectKey keys a Message subject with no repository.
   const key = "0|Message|" + messageId;
   const slot = SlotsSql.select(context.sql, key);
   if (slot === undefined || slot.reason !== "message") return undefined;
   const sender = stored(slot.actor, actorOf);
-  if (askerId !== sender?.accountId && askerId !== context.entity.accountId)
-    return undefined;
+  const above = ChainSql.select(context.sql);
+  const may =
+    askerId === sender?.accountId ||
+    askerId === context.entity.accountId ||
+    (sender?.above ?? []).includes(askerId) ||
+    (above !== undefined &&
+      (above.chain.includes(askerId) || above.owner === askerId));
+  if (!may) return undefined;
+  // When a person reads is theirs: anyone may message a person, and a read time told to anyone
+  // would say when they're online (rev-authority). Told to them, and to their own agents.
+  const own = context.entity.accountId;
+  if (!isAgentId(own) && askerId !== own && !asker.chain.includes(own))
+    return { messageId, sentAt: slot.firstAt ?? slot.at };
   const thread = ThreadsSql.selectRead(context.sql, key);
   return {
     messageId,
