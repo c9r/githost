@@ -457,29 +457,34 @@ async function commit(
   // All or nothing: a refusal refuses the rest, and the receive ends with nothing applied (its
   // pack goes to collection), as a push's atomic start does before the engine.
   const all = refused.length === 0;
-  const report: Report = applyReceive(access, {
-    id: req.receive,
-    atomic: true,
-    commands: all ? allowed : [],
-    refused: all
-      ? refused
-      : [
-          ...refused,
-          ...allowed.map((c) => ({ ref: c.ref, error: "atomic push failed" })),
-        ],
-    bypass,
-    scopes: paths.scopes,
-    admin: role === "admin",
-    countsAs: null,
-    refs: null,
-    choosesDefault: RefsOps.mayChoose(answer),
-    outcome: req.outcome,
-    // An import brings history into a repository before it has hooks: nothing judges it.
-    hooks: null,
-    session: null,
-    // An import's refs/for refs are refused at its start (G-89): nothing proposes.
-    propose: { title: null, description: null, topic: null },
-  });
+  const report: Report = applyReceive(
+    access,
+    {
+      id: req.receive,
+      atomic: true,
+      commands: all ? allowed : [],
+      refused: all
+        ? refused
+        : [
+            ...refused,
+            ...allowed.map((c) => ({
+              ref: c.ref,
+              error: "atomic push failed",
+            })),
+          ],
+      bypass,
+      scopes: paths.scopes,
+      admin: role === "admin",
+      act: answer.act,
+      choosesDefault: RefsOps.mayChoose(answer),
+      outcome: req.outcome,
+      // An import brings history into a repository before it has hooks: nothing judges it.
+      hooks: null,
+      session: null,
+      // An import's refs/for refs are refused at its start (G-89): nothing proposes.
+      propose: { title: null, description: null, topic: null },
+    },
+  );
   const by = new Map(
     report.refs.map((r) => [r.ref, "error" in r ? r.error : null]),
   );

@@ -39,6 +39,7 @@ import type * as Engine from "../src/repo/engine-port.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import { T0, queued, withCollab } from "./fixtures/collab-world.ts";
+import { recorded } from "../src/repo/acting.ts";
 
 const ZERO = "0".repeat(40);
 const A = "a".repeat(40);

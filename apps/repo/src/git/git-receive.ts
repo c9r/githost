@@ -476,7 +476,8 @@ async function commitReceive(
     bytes: o.bytes - reserved,
     use: "push",
   });
-  if (!more.ok) return applyReceive(access, req, overLimitWords(more));
+  if (!more.ok)
+    return applyReceive(access, req, overLimitWords(more));
   const report = applyReceive(access, req);
   PacksActor.enqueueSettleOf(
     context.sql,
@@ -547,9 +548,6 @@ function applyReceive(
     // Bigger than the storage left (commitReceive): refused whole, its pack collected.
     if (overLimit !== undefined)
       return end("storage limit", STORAGE_LIMIT, overLimit);
-    // A pack a rewrite replaced: the rewrite dropped what was unreachable at its roots, and the
-    // engine may have found this push's tip or a reference only there. Refused as stale, as the
-    // gateway does (reclaim_gone; rev-engine's E3): its copy lists it `merged`, which mustn't count.
     const rewritten = PacksSql.selectRewritten(sql);
     if (o.used.some((k) => rewritten.has(k)))
       return end(

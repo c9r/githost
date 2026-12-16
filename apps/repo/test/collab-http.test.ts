@@ -1475,7 +1475,7 @@ describe("requested reviewers' bound", () => {
             n,
             "team",
             5000 + t,
-            actOf(OWNER),
+            { accountId: OWNER, standing: "writer" },
             1,
           );
       },
@@ -2457,8 +2457,8 @@ describe("a pull's new base", () => {
       runInDurableObject(stub, (_i: RepoDomain, state: DurableObjectState) =>
         fn(state.storage.sql),
       );
-    const push: Stack["push"] = (branch, old, to, forced = false) =>
-      sql((db) => {
+    const push: Stack["push"] = async (branch, old, to, forced = false) => {
+      return sql((db) => {
         const [r] = RefsSql.apply(
           db,
           [{ name: "refs/heads/" + branch, old, new: to, forced }],
@@ -2472,6 +2472,7 @@ describe("a pull's new base", () => {
         );
         expect(r?.ok).toBe(true);
       });
+    };
     await push("main", ZERO, A);
     await push("feature/one", ZERO, S);
     await push("feature/two", ZERO, B);
