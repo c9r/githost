@@ -76,6 +76,8 @@ async function backupEgress(
       method: req.method,
       headers,
       body: req.body,
+      // Streamed both ways (Node, which tests run in, needs it said).
+      ...(req.body !== null ? { duplex: "half" } : {}),
       redirect: "manual",
     }),
   );

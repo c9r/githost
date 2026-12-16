@@ -1,0 +1,183 @@
+// BackupEgress (backup-egress.ts) and the backup's start (backup-domain.ts backupStart): what the backup
+// Container's calls to githost.internal become, and what it's started with, or why it isn't.
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { backupEgress } from "../src/backup-egress.ts";
+import { backupStart } from "../src/backup-start.ts";
+
+const GATEWAY = "https://githost.example";
+
+function harness(run = true) {
+  const sent: Request[] = [];
+  let heard = 0;
+  let status = 200;
+  return {
+    sent,
+    heard: () => heard,
+    answer: (s: number) => {
+      status = s;
+    },
+    to: {
+      run,
+      gateway: GATEWAY,
+      mint: () => Promise.resolve("sealed"),
+      heard: () => {
+        heard++;
+        return Promise.resolve();
+      },
+      send: (r: Request) => {
+        sent.push(r);
+        return Promise.resolve(new Response("answer", { status }));
+      },
+    },
+  };
+}
+
+void describe("backupEgress", () => {
+  void it("sends a call to /api/ on to the origin under the seal, in place of the Container's credential", async () => {
+    const h = harness();
+    const res = await backupEgress(
+      new Request("http://githost.internal/api/admin/repos?limit=500", {
+        headers: {
+          authorization: "Bearer stolen",
+          cookie: "c",
+          accept: "application/json",
+        },
+      }),
+      h.to,
+    );
+    assert.equal(res.status, 200);
+    assert.equal(h.sent.length, 1);
+    const r = h.sent[0];
+    assert.ok(r !== undefined);
+    assert.equal(r.url, `${GATEWAY}/api/admin/repos?limit=500`);
+    assert.equal(r.headers.get("authorization"), "Bearer sealed");
+    assert.equal(r.headers.get("cookie"), null);
+    assert.equal(r.headers.get("accept"), "application/json");
+    assert.equal(r.redirect, "manual");
+    assert.equal(h.heard(), 1);
+  });
+
+  void it("passes an export's start and deletion, with its body", async () => {
+    const h = harness();
+    await backupEgress(
+      new Request("http://githost.internal/api/repos/o%2Fr/export", {
+        method: "POST",
+        body: "{}",
+        headers: { "content-type": "application/json" },
+      }),
+      h.to,
+    );
+    await backupEgress(
+      new Request("http://githost.internal/api/repos/o%2Fr/export/1", {
+        method: "DELETE",
+      }),
+      h.to,
+    );
+    assert.deepEqual(
+      h.sent.map((r) => r.method),
+      ["POST", "DELETE"],
+    );
+    assert.equal(await h.sent[0]?.text(), "{}");
+  });
+
+  void it("doesn't say it was heard when githost refused the call", async () => {
+    const h = harness();
+    h.answer(403);
+    const res = await backupEgress(
+      new Request("http://githost.internal/api/admin/signin"),
+      h.to,
+    );
+    assert.equal(res.status, 403);
+    assert.equal(h.heard(), 0);
+  });
+
+  void it("refuses what isn't a backup's: off /api/, another method, another host, or no backup's Container", async () => {
+    const refused = async (req: Request, run = true) => {
+      const h = harness(run);
+      const res = await backupEgress(req, h.to);
+      assert.equal(res.status, 403, req.url);
+      assert.equal(h.sent.length, 0);
+    };
+    await refused(new Request("http://githost.internal/o/r.git/info/refs"));
+    await refused(
+      new Request("http://githost.internal/api/../o/r/git-upload-pack"),
+    );
+    await refused(
+      new Request("http://githost.internal/api/repos/o%2Fr", {
+        method: "PATCH",
+        body: "{}",
+      }),
+    );
+    await refused(
+      new Request("http://githost.internal/api/repos/o%2Fr", {
+        method: "PUT",
+        body: "{}",
+      }),
+    );
+    await refused(new Request("http://elsewhere.example/api/admin/repos"));
+    await refused(
+      new Request("http://githost.internal/api/admin/repos"),
+      false,
+    );
+  });
+});
+
+const BUCKET = {
+  BACKUP_R2_ENDPOINT: "https://acct.r2.cloudflarestorage.com",
+  BACKUP_R2_BUCKET: "githost-backups",
+  BACKUP_R2_ACCESS_KEY_ID: "id",
+  BACKUP_R2_SECRET_ACCESS_KEY: "secret",
+};
+const VERSION = { id: "v-1", tag: "0123456789ab", timestamp: "" };
+
+void describe("backupStart", () => {
+  void it("starts with the deployed commit, the instance's host, the bucket, and githost only through the egress", () => {
+    const s = backupStart(
+      { VERSION, RUNNER_GATEWAY: "https://githost.ai", ...BUCKET },
+      "registry/backup@sha256:1",
+    );
+    assert.ok("options" in s);
+    assert.equal(s.sha, "0123456789ab");
+    assert.equal(s.options.image, "registry/backup@sha256:1");
+    assert.deepEqual(s.options.env, {
+      GITHOST_URL: "http://githost.internal",
+      BACKUP_HOST: "githost.ai",
+      BACKUP_SHA: "0123456789ab",
+      BACKUP_DIR: "/backup",
+      ...BUCKET,
+    });
+    // Nothing that reads githost is in its environment.
+    for (const v of Object.values(s.options.env ?? {}))
+      assert.doesNotMatch(String(v), /^(?:ghp_|gho_|ghs_|eyJ)/);
+  });
+
+  void it("refuses without a commit to name the backup by", () => {
+    for (const VERSION_ of [
+      undefined,
+      { id: "v", tag: "", timestamp: "" },
+      { id: "v", tag: "main", timestamp: "" },
+    ]) {
+      const s = backupStart(
+        { VERSION: VERSION_, RUNNER_GATEWAY: "https://githost.ai", ...BUCKET },
+        undefined,
+      );
+      assert.ok("why" in s);
+      assert.match(s.why, /version tag/);
+    }
+  });
+
+  void it("refuses without the whole bucket, naming what's missing", () => {
+    const s = backupStart(
+      {
+        VERSION,
+        RUNNER_GATEWAY: "https://githost.ai",
+        ...BUCKET,
+        BACKUP_R2_SECRET_ACCESS_KEY: " ",
+      },
+      undefined,
+    );
+    assert.ok("why" in s);
+    assert.match(s.why, /BACKUP_R2_SECRET_ACCESS_KEY/);
+  });
+});

@@ -13,12 +13,20 @@
 //
 // Where no Container runs (local development, tests) there is nothing to start: the script runs as a
 // process of its own there (docs/selfhost/backup.md), and `run` says so.
-import type { Container, ContainerStartupOptions, Fetcher } from "@cloudflare/workers-types";
+import type {
+  Container,
+  ContainerStartupOptions,
+  Fetcher,
+} from "@cloudflare/workers-types";
 import { DurableObject } from "cloudflare:workers";
-import { codeVersionOf } from "@githost/lib/code-version";
 import { BACKUP_EGRESS_HOST } from "./backup-egress.ts";
+import { backupStart } from "./backup-start.ts";
 import type { EngineEnv } from "./cloudflare.ts";
-import { resumeContainer, startContainer, type StartPlan } from "./container-start.ts";
+import {
+  resumeContainer,
+  startContainer,
+  type StartPlan,
+} from "./container-start.ts";
 
 /** The one object: an instance has one backup at a time. */
 const BACKUP_OBJECT = "instance";
@@ -26,16 +34,6 @@ const BACKUP_OBJECT = "instance";
 const IDLE_MS = 60 * 60_000;
 /** The longest a run may take, whatever it's doing. */
 const RUN_LIMIT_MS = 6 * 60 * 60_000;
-/** Disk for a whole copy of the instance, with room to grow: 16 GB (Cloudflare's instance types). */
-const INSTANCE = "standard-3";
-/** The bucket settings the script reads (scripts/backup-upload.ts targetFromEnv). */
-const BUCKET_ENV = [
-  "BACKUP_R2_ENDPOINT",
-  "BACKUP_R2_BUCKET",
-  "BACKUP_R2_ACCESS_KEY_ID",
-  "BACKUP_R2_SECRET_ACCESS_KEY",
-] as const;
-
 /** The latest run, in the object's storage. */
 const LAST = "last";
 interface Run {
@@ -60,47 +58,6 @@ const isFetcher = (v: unknown): v is Fetcher =>
 const messageOf = (e: unknown): string =>
   e instanceof Error ? e.message : String(e);
 
-/**
- * What a backup's Container is started with, or why it can't be: the commit deployed (the engine's
- * version tag, which a restore deploys first), the instance's name in the bucket (its public origin's
- * host), and the bucket's settings, all of them. Pure, so a test can say what a start would be.
- */
-function backupStart(
-  env: Pick<EngineEnv, "VERSION" | "RUNNER_GATEWAY"> &
-    Partial<Record<(typeof BUCKET_ENV)[number], string | undefined>>,
-  image: string | undefined,
-): { options: ContainerStartupOptions; sha: string } | { why: string } {
-  const sha = codeVersionOf(env.VERSION).tag;
-  if (sha === null || !/^[0-9a-f]{12,40}$/.test(sha))
-    return {
-      why: "this upload of the engine has no commit as its version tag (a deploy sets it): a backup has to say which githost restores it",
-    };
-  let host: string;
-  try {
-    host = new URL(env.RUNNER_GATEWAY).host;
-  } catch {
-    return { why: `RUNNER_GATEWAY isn't an origin: ${env.RUNNER_GATEWAY}` };
-  }
-  const missing = BUCKET_ENV.filter((n) => (env[n] ?? "").trim() === "");
-  if (missing.length > 0)
-    return { why: `the backup bucket isn't configured: ${missing.join(", ")} not set` };
-  const bucket = Object.fromEntries(BUCKET_ENV.map((n) => [n, env[n] ?? ""]));
-  return {
-    sha,
-    options: {
-      ...(image !== undefined ? { image } : {}),
-      instance: INSTANCE,
-      env: {
-        GITHOST_URL: `http://${BACKUP_EGRESS_HOST}`,
-        BACKUP_HOST: host,
-        BACKUP_SHA: sha,
-        BACKUP_DIR: "/backup",
-        ...bucket,
-      },
-    },
-  };
-}
-
 export class BackupDomain extends DurableObject<EngineEnv> {
   constructor(ctx: BackupDomain["ctx"], env: EngineEnv) {
     super(ctx, env);
@@ -123,8 +80,12 @@ export class BackupDomain extends DurableObject<EngineEnv> {
     const { ctx } = this;
     const container = ctx.container;
     if (container === undefined)
-      return { started: false, why: "no Container runs here: run scripts/backup-scheduled.ts itself" };
-    if (container.running) return { started: false, why: "a backup is running" };
+      return {
+        started: false,
+        why: "no Container runs here: run scripts/backup-scheduled.ts itself",
+      };
+    if (container.running)
+      return { started: false, why: "a backup is running" };
     const start = backupStart(this.env, container.images["backup"]);
     if ("why" in start) {
       console.error(`backup: not started: ${start.why}`);
@@ -136,7 +97,10 @@ export class BackupDomain extends DurableObject<EngineEnv> {
       console.error(`backup: not started: ${messageOf(e)}`);
       return { started: false, why: messageOf(e) };
     }
-    ctx.storage.kv.put(LAST, { startedAt: Date.now(), sha: start.sha } satisfies Run);
+    ctx.storage.kv.put(LAST, {
+      startedAt: Date.now(),
+      sha: start.sha,
+    } satisfies Run);
     await ctx.storage.setAlarm(Date.now() + RUN_LIMIT_MS);
     this.watch(container);
     console.log(`backup: started on ${start.sha}`);
@@ -147,7 +111,10 @@ export class BackupDomain extends DurableObject<EngineEnv> {
   override async alarm(): Promise<void> {
     const container = this.ctx.container;
     if (container?.running === true) {
-      this.ended(false, `still running after ${String(RUN_LIMIT_MS / 3_600_000)} h: stopped`);
+      this.ended(
+        false,
+        `still running after ${String(RUN_LIMIT_MS / 3_600_000)} h: stopped`,
+      );
       await container.destroy("the backup's time limit");
     }
   }
@@ -161,7 +128,10 @@ export class BackupDomain extends DurableObject<EngineEnv> {
         },
         (e: unknown) => {
           const code: unknown = Reflect.get(Object(e), "exitCode");
-          this.ended(false, typeof code === "number" ? `exited ${String(code)}` : messageOf(e));
+          this.ended(
+            false,
+            typeof code === "number" ? `exited ${String(code)}` : messageOf(e),
+          );
         },
       ),
     );
@@ -172,7 +142,9 @@ export class BackupDomain extends DurableObject<EngineEnv> {
     const run = kv.get<Run>(LAST);
     if (run === undefined || run.ended !== undefined) return;
     kv.put(LAST, { ...run, ended: { at: Date.now(), ok, why } } satisfies Run);
-    (ok ? console.log : console.error)(`backup: ${ok ? "done" : "failed"} (${why})`);
+    (ok ? console.log : console.error)(
+      `backup: ${ok ? "done" : "failed"} (${why})`,
+    );
   }
 
   /** On the internet, for the bucket; its calls to githost through BackupEgress. Ready once started: it listens on nothing. */
@@ -187,7 +159,8 @@ export class BackupDomain extends DurableObject<EngineEnv> {
             typeof egress === "function"
               ? Reflect.apply(egress, undefined, [{ props: { run: true } }])
               : egress;
-          if (!isFetcher(fetcher)) throw new Error("BackupDomain: no BackupEgress in ctx.exports");
+          if (!isFetcher(fetcher))
+            throw new Error("BackupDomain: no BackupEgress in ctx.exports");
           return fetcher;
         },
       },
@@ -201,4 +174,4 @@ export class BackupDomain extends DurableObject<EngineEnv> {
 }
 
 export type { Run, Started };
-export { BACKUP_OBJECT, backupStart };
+export { BACKUP_OBJECT };
