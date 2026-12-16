@@ -1985,6 +1985,16 @@ describe("a pull's new base", () => {
     expect((await s.rebase("main")).review).toBe("DISMISSED");
   });
 
+  it("still knows a base was rewritten once its kept tips are removed for good", async () => {
+    const s = await stack();
+    await landOne(s);
+    await s.push("main", M, A, true);
+    await s.sql((db) => {
+      db.exec("DELETE FROM kept_tips");
+    });
+    expect((await s.rebase("main")).review).toBe("DISMISSED");
+  });
+
   it("dismisses an approval by someone held to other branches, and one whose branches aren't known", async () => {
     const held = await stack({ scope: ["feature/*"] });
     await landOne(held);
