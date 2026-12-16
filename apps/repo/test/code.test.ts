@@ -45,6 +45,9 @@ import { unusedForks } from "./fixtures/forks-port.ts";
 import { listPack } from "./fixtures/packs.ts";
 import { testSeal } from "./seal.ts";
 
+/** Whatever packs the fixture lists: what a check is made against, beside the ids it names. */
+const ANY_KEYS: unknown = expect.any(Array);
+
 const MAIN = "2".repeat(40);
 const DEV = "3".repeat(40);
 const TAG = "5".repeat(40);
@@ -855,7 +858,7 @@ describe("RepoService /code", () => {
           // A tree by its id: checked. A ref's commit isn't.
           readable: {
             reach: null,
-            fresh: expect.any(Array),
+            fresh: ANY_KEYS,
             ids: ["d".repeat(40)],
           },
         },
@@ -1053,7 +1056,7 @@ describe("RepoService /code", () => {
           encoding: "base64",
           readable: {
             reach: null,
-            fresh: expect.any(Array),
+            fresh: ANY_KEYS,
             ids: ["7".repeat(40)],
           },
         },

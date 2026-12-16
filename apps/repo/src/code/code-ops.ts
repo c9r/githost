@@ -744,8 +744,14 @@ async function borrowingFor(call: CodeCall, oid: string): Promise<CodeCall> {
   const sides = pullSides(call);
   try {
     // The pull's own sides, which the caller doesn't name: kept for every commit asked about.
+    const sideOnly: CodeCall = {
+      context: call.context,
+      forId: call.forId,
+      repo: call.repo,
+      pull: call.pull,
+    };
     const brought = await engine<{ commits: CodeEngineCommit[] }>(
-      { ...call, named: undefined },
+      sideOnly,
       "compare",
       {
         base: sides.base.oid,

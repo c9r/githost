@@ -35,6 +35,9 @@ import { TEST_KEYS } from "./keys.ts";
 import { type Listed, listPack } from "./fixtures/packs.ts";
 import { testSeal } from "./seal.ts";
 
+/** Whatever packs the fixture lists: what a check is made against, beside the ids it names. */
+const ANY_KEYS: unknown = expect.any(Array);
+
 const BASE = "1".repeat(40);
 const MAIN = "2".repeat(40);
 const TAG = "5".repeat(40);
@@ -433,7 +436,7 @@ describe("RepoService POST /git/fetch", () => {
       // Only the id nothing here is at goes to the engine's check: MAIN is a branch's.
       expect(call?.head.readable).toEqual({
         reach: null,
-        fresh: expect.any(Array),
+        fresh: ANY_KEYS,
         ids: [OTHER],
       });
     }
