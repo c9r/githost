@@ -162,10 +162,7 @@ interface Transcripts {
  * GET /record (?project=): the root's page, or one project's. `pending` until the first pass is
  * stored. A project page carries its own status document and activity, and its sub-projects.
  */
-interface Summary extends Omit<
-  Stored,
-  "transcriptDays" | "roles" | "marked"
-> {
+interface Summary extends Omit<Stored, "transcriptDays" | "roles" | "marked"> {
   readonly pending: boolean;
   readonly computedAt: number | null;
   readonly project: ProjectPage | null;

@@ -322,7 +322,10 @@ void describe("a session's start on serve:system", () => {
       default_branch: "next",
     });
     strictEqual(moved.status, 422, JSON.stringify(moved.body));
-    ok(JSON.stringify(moved.body).includes("line 3"), JSON.stringify(moved.body));
+    ok(
+      JSON.stringify(moved.body).includes("line 3"),
+      JSON.stringify(moved.body),
+    );
   });
 
   void it("keeps one for the days it says, as the config is really parsed", async () => {
