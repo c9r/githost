@@ -2,8 +2,11 @@
 // the union here, with its receiver and policies: a type without a policy doesn't compile
 // (Queue.Policies). And the request bodies the composing routes read, parsed once at the edge: a
 // body this deploy can't read is a 400 contract error, never a guess.
+import * as Acts from "../acts/acts.ts";
+import * as Audit from "@githost/lib/audit";
 import { HttpError } from "@githost/lib/http-error";
 import type * as Queue from "@githost/lib/queue";
+import * as AuditActor from "../audit/audit-actor.ts";
 import * as CiActor from "../ci/ci-actor.ts";
 import * as DecisionsActor from "../decisions/decisions-actor.ts";
 import * as RecordActor from "../record/record-actor.ts";
@@ -37,6 +40,7 @@ import type * as RepoSql from "./repo-sql.ts";
 /** Every aspect's messages. Aspects add theirs to the union and to `receive` and `policies`. */
 type RepoDomainMessage =
   | RepoActor.Message
+  | AuditActor.Message
   | StoredActor.Message
   | RefsActor.Message
   | ObjectsActor.Message
@@ -72,6 +76,8 @@ async function receiveRepoDomainMessage(
   switch (aspect) {
     case "repo":
       return RepoActor.receive(access, message as RepoActor.Message);
+    case "audit":
+      return AuditActor.receive(access, message as AuditActor.Message);
     case "stored":
       return StoredActor.receive(access, message as StoredActor.Message);
     case "refs":
@@ -135,6 +141,7 @@ async function receiveRepoDomainMessage(
 
 const repoDomainPolicies: Queue.Policies<RepoDomainMessage> = {
   ...RepoActor.policies,
+  ...AuditActor.policies,
   ...StoredActor.policies,
   ...RefsActor.policies,
   ...ObjectsActor.policies,
@@ -230,6 +237,8 @@ interface RepoConstruct {
   readonly act: Acts.Def;
   /** The agents that made it, whom the payer's Tenant makes its admins (creator.ts); none for a person. */
   readonly makers: readonly number[];
+  /** The act that makes it, for the audit log. */
+  readonly cause: Audit.Cause | null;
   /** The site administrator who made it to restore a backup into (creator.ts); null otherwise. */
   readonly restorer: number | null;
 }
@@ -310,6 +319,7 @@ function parseConstruct(body: unknown): RepoConstruct {
     fork: body["fork"] === undefined ? null : parseForkInit(body["fork"]),
     act: parseAct(body["act"]),
     makers: body["makers"] === undefined ? [] : parseMakers(body["makers"]),
+    cause: Audit.parseCause(body["cause"]),
     restorer:
       body["restorer"] === undefined ? null : int(body["restorer"], "restorer"),
   };

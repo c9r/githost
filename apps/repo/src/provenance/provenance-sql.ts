@@ -6,7 +6,6 @@ import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type * as Refs from "../refs/refs.ts";
-import type { Role } from "../repo/actions.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Provenance from "./provenance.ts";
 
@@ -45,8 +44,8 @@ function recordCommits(
   const by = Acts.actorOf(write.act);
   for (const oid of new Set(oids))
     sql.exec(
-      "INSERT INTO commit_pushes (oid, agent_id, login, seq, at, kind, owner_id, chain, session, session_via, ref, written_as, hook, role, app, stands_for, stands_since) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+      "INSERT INTO commit_pushes (oid, agent_id, owner_id, act, seq, at, session, session_via, ref, written_as, stands_for, stands_since) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT (oid) DO UPDATE SET session = excluded.session, session_via = excluded.session_via " +
         "WHERE commit_pushes.session IS NULL AND excluded.session IS NOT NULL " +
         "AND commit_pushes.agent_id IS NOT NULL AND commit_pushes.agent_id = excluded.agent_id",
@@ -149,6 +148,8 @@ interface CommitPush {
   readonly hook: string | null;
   /** The writer's role, only where githost committed for someone who can't push: null is a pusher's. */
   readonly role: Role | null;
+  /** Whose act it was then (refs migration 0013); null for a rewrite, or from before it was kept. */
+  readonly standing: Events.Standing | null;
   readonly at: number;
   readonly seq: number;
 }
@@ -163,8 +164,6 @@ type CommitPushRow = {
   readonly origin: string | null;
   readonly ref: string | null;
   readonly as: "issue" | null;
-  readonly hook: string | null;
-  readonly role: Role | null;
   readonly at: number;
   readonly seq: number;
 };
@@ -189,7 +188,7 @@ function selectCommitPushes(
     sql
       .exec<CommitPushRow>(
         "SELECT oid, agent_id AS agentId, login, kind, owner_id AS ownerId, chain, session, " +
-          'session_via AS sessionVia, origin, ref, written_as AS "as", hook, role, app, at, seq FROM commit_pushes ' +
+          'session_via AS sessionVia, origin, ref, written_as AS "as", hook, role, app, standing, at, seq FROM commit_pushes ' +
           "WHERE oid IN (SELECT value FROM json_each(?))",
         JSON.stringify([...new Set(oids)]),
       )

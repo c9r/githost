@@ -121,6 +121,7 @@ function fakes(
           acked: b.events.at(-1)?.seq ?? 0,
           refused: [],
         }),
+        audit: () => Promise.resolve(),
         unlist: async () => undefined,
         grant: () => Promise.reject(new Error("no grant reads here")),
       },

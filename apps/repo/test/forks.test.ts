@@ -72,6 +72,7 @@ const tenant: Tenant.Port = {
   admitCi: () => Promise.resolve({ ok: true as const }),
   settle: async () => {},
   deliver: async (_t, b) => ({ acked: b.events.at(-1)?.seq ?? 0, refused: [] }),
+  audit: () => Promise.resolve(),
   unlist: async () => {},
   usage: () =>
     Promise.resolve({

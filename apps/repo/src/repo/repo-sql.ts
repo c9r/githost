@@ -3,11 +3,15 @@
 // left unread to break the next transaction.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/repo/0001-repo.sql";
+import migration0002 from "../../migrations/repo/0002-audit.sql";
+import * as Audit from "@githost/lib/audit";
+import * as AuditSql from "@githost/lib/audit-sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Repo from "./repo.ts";
 
 const repoMigrations: readonly Migration[] = [
   { aspect: "repo", version: 1, name: "repo", sql: migration0001 },
+  { aspect: "repo", version: 2, name: "audit", sql: migration0002 },
 ];
 
 /** The row as SQL holds it: settings as JSON, the version as a counter. */
@@ -202,6 +206,8 @@ interface RepoDeletion {
   readonly released: boolean;
   readonly failures: number;
   readonly lastError: string | null;
+  /** The act that deleted it, then the one that began its purge. */
+  readonly cause: Audit.Cause | null;
 }
 
 /** The parts of the delete saga, in order: each a flag on the job row. The window's three, then the purge's. */
@@ -229,7 +235,17 @@ type RepoDeletionRow = {
   readonly released: number;
   readonly failures: number;
   readonly lastError: string | null;
+  readonly cause: string | null;
 };
+
+/** The act in force as a saga's row keeps it, for what the saga does elsewhere. */
+const causeNow = (sql: SqlStorage): string | null => {
+  const cause = AuditSql.currentCause(sql);
+  return cause === null ? null : JSON.stringify(cause);
+};
+
+const causeOf = (stored: string | null): Audit.Cause | null =>
+  stored === null ? null : Audit.parseCause(JSON.parse(stored));
 
 /** What starts a deletion: who asked, the seq of its `deleted` event, and when its window ends. */
 interface RepoDeletionDef {
@@ -245,12 +261,13 @@ function insertRepoDeletion(
   now: number,
 ): void {
   sql.exec(
-    "INSERT INTO repo_deletion (repo_id, started_at, restorable_until, by_id, last_seq) VALUES (?, ?, ?, ?, ?)",
+    "INSERT INTO repo_deletion (repo_id, started_at, restorable_until, by_id, last_seq, cause) VALUES (?, ?, ?, ?, ?, ?)",
     d.repoId,
     now,
     d.restorableUntil,
     d.byId,
     d.lastSeq,
+    causeNow(sql),
   );
 }
 
@@ -259,7 +276,7 @@ function selectRepoDeletion(sql: SqlStorage): RepoDeletion | undefined {
     .exec<RepoDeletionRow>(
       "SELECT repo_id AS repoId, started_at AS startedAt, restorable_until AS restorableUntil, by_id AS byId, " +
         "last_seq AS lastSeq, marked, drained, uncounted, purged_at AS purgedAt, purged_by AS purgedBy, " +
-        "purge_drained AS purgeDrained, unlisted, released, failures, last_error AS lastError " +
+        "purge_drained AS purgeDrained, unlisted, released, failures, last_error AS lastError, cause " +
         "FROM repo_deletion LIMIT 1",
     )
     .toArray()[0];
@@ -273,6 +290,7 @@ function selectRepoDeletion(sql: SqlStorage): RepoDeletion | undefined {
         purgeDrained: row.purgeDrained !== 0,
         unlisted: row.unlisted !== 0,
         released: row.released !== 0,
+        cause: causeOf(row.cause),
       };
 }
 
@@ -289,9 +307,10 @@ function startRepoPurge(
   now: number,
 ): void {
   sql.exec(
-    "UPDATE repo_deletion SET purged_at = ?, purged_by = ?, failures = 0, last_error = NULL WHERE purged_at IS NULL",
+    "UPDATE repo_deletion SET purged_at = ?, purged_by = ?, cause = ?, failures = 0, last_error = NULL WHERE purged_at IS NULL",
     now,
     byId,
+    causeNow(sql),
   );
 }
 
@@ -381,6 +400,8 @@ export type {
 };
 export {
   repoMigrations as migrations,
+  causeNow,
+  causeOf,
   DEFAULT_SETTINGS,
   fromRepoRow as fromRow,
   selectRepo as select,

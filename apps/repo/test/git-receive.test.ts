@@ -203,6 +203,7 @@ async function repository(
           acked: b.events.at(-1)?.seq ?? 0,
           refused: [],
         }),
+        audit: () => Promise.resolve(),
         unlist: async () => {},
         usage: () =>
           Promise.resolve({
