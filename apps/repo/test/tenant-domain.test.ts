@@ -1059,6 +1059,66 @@ describe("an object nobody constructed", () => {
   });
 });
 
+describe("issue types", () => {
+  beforeEach(buildWorld);
+  const t = (): string => tenantName("org");
+
+  it("starts an org with GitHub's three, and only its owners make, replace and delete them", async () => {
+    const seeded = (await ok(t(), "GET", "/issue-types", as("member"))) as {
+      readonly name: string;
+    }[];
+    expect(seeded.map((x) => x.name)).toEqual(["Task", "Bug", "Feature"]);
+    const byMember = await call(t(), "POST", "/issue-types", as("member"), {
+      name: "Epic",
+      is_enabled: true,
+    });
+    expect(byMember.status).toBe(403);
+    await byMember.text();
+    const made = (await ok(t(), "POST", "/issue-types", as("person"), {
+      name: "Epic",
+      is_enabled: true,
+      color: "purple",
+    })) as { readonly typeId: number; readonly color: string };
+    expect(made.color).toBe("purple");
+    const taken = await call(t(), "POST", "/issue-types", as("person"), {
+      name: "epic",
+      is_enabled: true,
+    });
+    expect(taken.status).toBe(422);
+    await taken.text();
+    const badColor = await call(t(), "POST", "/issue-types", as("person"), {
+      name: "Spike",
+      is_enabled: true,
+      color: "teal",
+    });
+    expect(badColor.status).toBeGreaterThanOrEqual(400);
+    await badColor.text();
+    expect(
+      await ok(
+        t(),
+        "PUT",
+        "/issue-types/" + String(made.typeId),
+        as("person"),
+        { name: "Initiative", is_enabled: false },
+      ),
+    ).toMatchObject({ name: "Initiative", isEnabled: false, color: null });
+    await ok(
+      t(),
+      "DELETE",
+      "/issue-types/" + String(made.typeId),
+      as("person"),
+    );
+    const after = (await ok(t(), "GET", "/issue-types", as("member"))) as {
+      readonly name: string;
+    }[];
+    expect(after.map((x) => x.name)).toEqual(["Task", "Bug", "Feature"]);
+    // A person's Tenant has none, and keeps none.
+    expect(
+      await ok(tenantName("person"), "GET", "/issue-types", as("person")),
+    ).toEqual([]);
+  });
+});
+
 describe("membership", () => {
   beforeEach(buildWorld);
   const t = (): string => tenantName("org");
@@ -5527,6 +5587,7 @@ describe("the feed and reviews, as a reader sees them", () => {
       toKind: direction === "sent" ? "user" : "agent",
       text,
       session: direction === "sent" ? "s-1" : null,
+      steering: direction === "received",
     });
     const recorded = await ok(
       home,
@@ -5544,6 +5605,7 @@ describe("the feed and reviews, as a reader sees them", () => {
             toId: A.orgAgent,
           },
         ],
+        heard: [],
       },
     );
     expect(recorded).toEqual({ recorded: 2 });
@@ -5551,6 +5613,7 @@ describe("the feed and reviews, as a reader sees them", () => {
     expect(
       await ok(home, "POST", "/timeline/messages", repoSvc("timeline"), {
         messages: [message("m1", 30, "received", "Move the carriers first.")],
+        heard: [],
       }),
     ).toEqual({ recorded: 0 });
     await ok(home, "POST", "/statuses", as("agent"), {
@@ -5680,8 +5743,10 @@ describe("the feed and reviews, as a reader sees them", () => {
         {
           ...message("m4", 1, "received", "Could you review #3?"),
           fromId: A.member,
+          steering: false,
         },
       ],
+      heard: [],
     });
     const member = (await ok(
       home,
@@ -5711,6 +5776,105 @@ describe("the feed and reviews, as a reader sees them", () => {
       expect(other.status).toBe(404);
       await other.text();
     }
+  });
+
+  it("reads an agent's stream: its statuses and the notes that steer it, each with when it heard it", async () => {
+    const home = tenantName("person");
+    await deliver(home, { kind: "account", id: A.agent }, [
+      {
+        type: "account/chain",
+        seq: 3,
+        at: 0,
+        accountId: A.agent,
+        chain: [A.person],
+      },
+    ]);
+    const now = Date.now();
+    const note = (
+      id: string,
+      minutesAgo: number,
+      fromId: number,
+      steering: boolean,
+      text: string,
+    ): Timeline.Recorded => ({
+      id,
+      at: now - minutesAgo * 60_000,
+      accountId: A.agent,
+      direction: "received",
+      fromId,
+      fromKind: "user",
+      toId: A.agent,
+      toKind: "agent",
+      text,
+      session: null,
+      steering,
+    });
+    await ok(home, "POST", "/timeline/messages", repoSvc("timeline"), {
+      messages: [
+        note("n1", 30, A.person, true, "Move the carriers first."),
+        note("n2", 20, A.member, false, "Could you review #3?"),
+        note("n3", 10, A.person, true, "And then the retries."),
+      ],
+      // Heard in the order the outbox carries it: after the message is here.
+      heard: [
+        { id: "n1", accountId: A.agent, at: now - 25 * 60_000, session: "s-1" },
+      ],
+    });
+    await ok(home, "POST", "/statuses", as("agent"), {
+      text: "Moving the carriers",
+      issue: null,
+      assuming: [],
+    });
+    const stream = async () =>
+      (await ok(
+        home,
+        "GET",
+        "/timeline?accountId=" +
+          String(A.agent) +
+          "&kinds=status,message&told=steering",
+        as("person"),
+      )) as Timeline.Page;
+    const first = await stream();
+    // The teammate's message isn't a note that steers it.
+    expect(
+      first.events.map((e) =>
+        e.kind === "message" ? [e.text, e.heard] : [e.kind],
+      ),
+    ).toEqual([
+      ["status"],
+      ["And then the retries.", null],
+      ["Move the carriers first.", { at: now - 25 * 60_000, session: "s-1" }],
+    ]);
+    expect(first.unheard).toBe(1);
+    // Heard once: a second word of it changes nothing.
+    await ok(home, "POST", "/timeline/messages", repoSvc("timeline"), {
+      messages: [],
+      heard: [
+        { id: "n3", accountId: A.agent, at: now - 5 * 60_000, session: "s-2" },
+        { id: "n3", accountId: A.agent, at: now - 1 * 60_000, session: "s-3" },
+      ],
+    });
+    const after = await stream();
+    expect(after.unheard).toBe(0);
+    expect(after.events[1]).toMatchObject({
+      heard: { at: now - 5 * 60_000, session: "s-2" },
+    });
+    // A set of agents has no count: it's one agent's.
+    const set = (await ok(
+      home,
+      "GET",
+      "/timeline?agentIds=" + String(A.agent),
+      as("person"),
+    )) as Timeline.Page;
+    expect(set.unheard).toBe(null);
+    const bad = await call(
+      home,
+      "GET",
+      "/timeline?accountId=" + String(A.agent) + "&told=everyone",
+      as("person"),
+    );
+    expect(bad.status).toBe(400);
+    await bad.text();
   });
 
   it("reads what was done to an agent, from the audit log's copies, in its timeline", async () => {

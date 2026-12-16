@@ -60,7 +60,7 @@ import {
   update,
   type FakeWorld,
 } from "./fakes.ts";
-import { ADMIN_AUTH, call } from "./http.ts";
+import { ADMIN_AUTH, ORIGIN, call } from "./http.ts";
 import { SESSION, sessionAccount } from "./session-fakes.ts";
 import { TOKEN_ID, tokenAccount } from "./token-fakes.ts";
 
@@ -1641,6 +1641,34 @@ const ORG_V3: readonly (readonly [string, string, string, unknown, number])[] =
       "/api/v3/orgs/acceptance/plan",
       undefined,
       OrgV3.BOUNDS.orgPlan,
+    ],
+    [
+      "GET",
+      "/api/v3/orgs/:org/issue-types",
+      "/api/v3/orgs/acceptance/issue-types",
+      undefined,
+      OrgV3.BOUNDS.issueTypes,
+    ],
+    [
+      "POST",
+      "/api/v3/orgs/:org/issue-types",
+      "/api/v3/orgs/acceptance/issue-types",
+      { name: "Epic", is_enabled: true, color: "purple" },
+      OrgV3.BOUNDS.postIssueType,
+    ],
+    [
+      "PUT",
+      "/api/v3/orgs/:org/issue-types/:issue_type_id",
+      "/api/v3/orgs/acceptance/issue-types/1",
+      { name: "Chore", is_enabled: false },
+      OrgV3.BOUNDS.putIssueType,
+    ],
+    [
+      "DELETE",
+      "/api/v3/orgs/:org/issue-types/:issue_type_id",
+      "/api/v3/orgs/acceptance/issue-types/1",
+      undefined,
+      OrgV3.BOUNDS.deleteIssueType,
     ],
     [
       "PUT",
@@ -3317,6 +3345,10 @@ const CASES: readonly Case[] = [
         "/api/v3/users/mona/scout/timeline?with=mona",
       ],
       [
+        "/api/v3/users/:agent/timeline",
+        "/api/v3/users/mona/scout/timeline?kinds=status,message,session&told=steering",
+      ],
+      [
         "/api/v3/users/:login/timeline/agents",
         "/api/v3/users/mona/timeline/agents",
       ],
@@ -3340,10 +3372,21 @@ const CASES: readonly Case[] = [
             agent: "mona/scout",
             kind: "message",
             direction: "received",
-            from: { login: "acceptance", type: "User" },
-            to: { login: "mona/scout", type: "Bot" },
+            from: {
+              login: "acceptance",
+              type: "User",
+              avatar_url: ORIGIN + "/avatars/acceptance",
+            },
+            to: {
+              login: "mona/scout",
+              type: "Bot",
+              avatar_url: ORIGIN + "/avatars/mona/scout",
+            },
             text: "Move the carriers first.",
             session: null,
+            steering: true,
+            read_at: "2026-12-03T00:00:00.003Z",
+            read_in: { session: "s-1", at: "2026-12-03T00:00:00.003Z" },
           },
           {
             id: "p501.9",
@@ -3371,13 +3414,21 @@ const CASES: readonly Case[] = [
           },
         ],
         next: null,
+        // One agent's whole read: its unheard notes, and whether the caller may send it one.
+        ...(path.includes("told=")
+          ? { unread_steering: 1, viewer: { can_steer: true } }
+          : {}),
       });
       const asked = w.sent.find(
         (s) => s.to === "tenant" && s.path.startsWith("/timeline"),
       );
       // A person's agents together are every agent at their home; an agent's, the ones it made.
       expect(asked?.path).toContain(
-        path.includes("agents") ? "all=1" : "with=",
+        path.includes("agents")
+          ? "all=1"
+          : path.includes("told=")
+            ? "told=steering"
+            : "with=",
       );
       return w;
     },

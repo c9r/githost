@@ -76,6 +76,7 @@ const issueOne: Issues.Val = {
   mergedAt: null,
   parent: null,
   subIssues: { total: 0, completed: 0 },
+  type: null,
   version: "1",
 };
 

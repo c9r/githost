@@ -186,7 +186,7 @@ const SHARED =
 
 /** The level a field needs from its object (absent: free with the object). */
 const NEEDS: ReadonlyMap<string, string> = new Map([
-  ...fields("Issue", SHARED + " stateReason comments", "issue"),
+  ...fields("Issue", SHARED + " stateReason comments issueType", "issue"),
   ...fields("Issue", "parent subIssues subIssuesSummary", "family"),
   ...fields("PullRequest", SHARED + " comments", "issue"),
   ...fields(
@@ -227,6 +227,7 @@ const PROVIDES: ReadonlyMap<string, readonly string[]> = new Map([
   ["CloseIssuePayload.issue", ["issue"]],
   ["ReopenIssuePayload.issue", ["issue"]],
   ["UpdateIssuePayload.issue", ["issue"]],
+  ["UpdateIssueIssueTypePayload.issue", ["issue"]],
   ["AddLabelsToLabelablePayload.labelable", ["issue"]],
   ["RemoveLabelsFromLabelablePayload.labelable", ["issue"]],
   ["ReplaceActorsForAssignablePayload.assignable", ["issue"]],
@@ -261,6 +262,7 @@ const CALLS: ReadonlyMap<string, string> = new Map([
   ["Mutation.reopenIssue", "reopenIssue"],
   ["Mutation.closePullRequest", "closePullRequest"],
   ["Mutation.updateIssue", "updateIssue"],
+  ["Mutation.updateIssueIssueType", "updateIssue"],
   ["Mutation.updateIssueComment", "updateIssueComment"],
   ["Mutation.deleteIssueComment", "deleteIssueComment"],
   ["Mutation.addLabelsToLabelable", "addLabelsToLabelable"],

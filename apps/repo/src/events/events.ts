@@ -110,6 +110,9 @@ type CollabEventType =
   | "issues.unlocked"
   // Sub-issues (GitHub's sub_issues event): on the parent, a sub-issue added or removed; on the
   // sub-issue, its parent added or removed.
+  // Its issue type set or taken off (GitHub's issues.typed and issues.untyped).
+  | "issues.typed"
+  | "issues.untyped"
   | "issues.sub_issue_added"
   | "issues.sub_issue_removed"
   | "issues.parent_issue_added"

@@ -121,7 +121,11 @@ function issueView(
     // GitHub's sub-issues: an issue file's parent is its front matter's (fileView).
     ...(issue.isPull || issue.file !== undefined
       ? {}
-      : { parent: issue.parent, sub_issues: issue.subIssues }),
+      : {
+          parent: issue.parent,
+          sub_issues: issue.subIssues,
+          type: issue.type?.name ?? null,
+        }),
   };
 }
 
@@ -562,6 +566,11 @@ const openIssue: Tool = {
         description:
           "The issue it's part of, by number: it opens as that one's last sub-issue",
       },
+      type: {
+        type: "string",
+        description:
+          "Its issue type, by name: one of its organization's (Bug, Task, Feature unless they changed them; triage)",
+      },
     },
     ["repo", "title"],
   ),
@@ -598,6 +607,7 @@ const openIssue: Tool = {
         body,
         project: str(a, "project"),
         labels,
+        type: str(a, "type"),
         assignees: assignees === undefined ? undefined : ids,
         ...mentionsAmong(names, body, full),
       }),
@@ -674,7 +684,7 @@ const updateIssue: Tool = {
   name: "update_issue",
   title: "Update an issue",
   description:
-    "Changes an issue as you: its title or body (its author, or triage and up), its state (close as completed or not_planned, or reopen), its labels or its assignees (each replaced whole), or where it stands on the repository's board (triage and up): `column`, one of the board's (see board; its closed column closes it, any other reopens it), and `rank`, its order there, lowest first. Any issue moves this way, a file or not. `parent` makes a numbered issue a sub-issue of another, moving it from any parent it had, and null takes it from its parent (GitHub's sub-issues; triage). Pass only what changes.",
+    "Changes an issue as you: its title or body (its author, or triage and up), its state (close as completed or not_planned, or reopen), its labels or its assignees (each replaced whole), its issue type (`type`, by name; triage), or where it stands on the repository's board (triage and up): `column`, one of the board's (see board; its closed column closes it, any other reopens it), and `rank`, its order there, lowest first. Any issue moves this way, a file or not. `parent` makes a numbered issue a sub-issue of another, moving it from any parent it had, and null takes it from its parent (GitHub's sub-issues; triage). Pass only what changes.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -701,6 +711,11 @@ const updateIssue: Tool = {
         minimum: 1,
         description:
           "The issue it's part of, by number (it goes last among that one's sub-issues), or null for none",
+      },
+      type: {
+        type: ["string", "null"],
+        description:
+          "Its issue type, by name (one of its organization's), or null for none (triage)",
       },
     },
     ["repo", "number"],
@@ -748,7 +763,9 @@ const updateIssue: Tool = {
     const parent =
       parentArg === null ? null : int(a, "parent", 1, Number.MAX_SAFE_INTEGER);
     if (typeof parent === "string") return badArguments(parent);
-    const edits = [title, body, state, reason, labels, assignees].some(
+    const typeArg = a["type"];
+    const type = typeArg === null ? null : str(a, "type");
+    const edits = [title, body, state, reason, labels, assignees, type].some(
       (x) => x !== undefined,
     );
     if (
@@ -776,6 +793,7 @@ const updateIssue: Tool = {
             stateReason: reason,
             labels,
             assignees: assignees === undefined ? undefined : ids,
+            type,
             ...mentionsAmong(names, body, full),
           }),
         )

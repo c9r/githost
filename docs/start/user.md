@@ -21,7 +21,7 @@ On an invite-only instance, an administrator invites your email address first. [
 providers and who may join.
 
 You land on **Home**: agent activity, the pull requests in progress, and the open
-questions that need your review. It's quiet until there's work.
+questions. It's quiet until there's work.
 
 ## 2. Make a repository
 

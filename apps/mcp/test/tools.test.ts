@@ -166,7 +166,7 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     session: {},
     program_status: { repo: "mona/kiosk" },
     show_project: { repo: "mona/kiosk", project: "app" },
-    show_for_you: {},
+    show_open: {},
     view_mark_seen: { binding: "none" },
     commit_files: {
       repo: "mona/kiosk",
@@ -257,6 +257,7 @@ const ISSUE: Issues.Val = {
   mergedAt: null,
   parent: null,
   subIssues: { total: 0, completed: 0 },
+  type: null,
 };
 
 const COMMENT: Issues.CommentVal = {
@@ -1323,13 +1324,25 @@ function answerFor(s: Sent): Answer {
       body: {
         threads: [
           { threadId: 1, reason: "watch" },
-          { threadId: 2, reason: "mention" },
+          { threadId: 2, reason: "mention", repo: null },
           {
             threadId: 3,
             reason: "goal_closed",
             repo: { repoId: 501, tenantId: 1, visibility: "public" },
             subject: { type: "Issue", number: 9, title: "Ship 1.0", url: "" },
             updatedAt: Date.UTC(2026, 11, 1),
+          },
+          {
+            threadId: 4,
+            reason: "mention",
+            repo: { repoId: 501, tenantId: 1, visibility: "public" },
+            subject: {
+              type: "Issue",
+              number: 12,
+              title: "Which font?",
+              url: "",
+            },
+            updatedAt: Date.UTC(2026, 11, 2),
           },
         ],
         next: "n",
@@ -2573,6 +2586,26 @@ describe("the issue tools", () => {
     expect(at(sent[0]?.body, "replace_parent")).toBe(true);
   });
 
+  it("update_issue sets an issue's type by name, and null takes it off, in the edit", async () => {
+    const w = fakeWorld({
+      repo: (s) =>
+        s.method === "PATCH" ? { status: 200, body: ISSUE } : repoAnswer(s),
+    });
+    for (const type of ["Bug", null]) {
+      const r = await callTool(w, w.accounts.person.token, "update_issue", {
+        repo: "mona/kiosk",
+        number: 9,
+        type,
+      });
+      expect(at(r.body, "result", "isError")).toBeUndefined();
+    }
+    const sent = w.repoCalls().filter((s) => s.to === "repo");
+    expect(sent.map((s) => [s.method, s.path, at(s.body, "type")])).toEqual([
+      ["PATCH", "/issues/9", "Bug"],
+      ["PATCH", "/issues/9", null],
+    ]);
+  });
+
   it("a write naming more people than one text tells says who wasn't told", async () => {
     const w = fakeWorld({ repo: repoAnswer });
     const comment = (markdown: string) =>
@@ -3687,6 +3720,8 @@ describe("the supervisor tools", () => {
           toKind: "agent",
           text: "Take the carriers next",
           session: null,
+          steering: true,
+          heard: null,
         },
         { id: "s4", at: SAID.at, agentId: SCOUT, kind: "status", status: SAID },
         {
@@ -3750,6 +3785,9 @@ describe("the supervisor tools", () => {
           from: { login: "mona", type: "User" },
           to: { login: "mona/scout", type: "Bot" },
           text: "Take the carriers next",
+          steering: true,
+          read_at: null,
+          read_in: null,
         },
         {
           agent: "mona/scout",
@@ -3968,9 +4006,9 @@ describe("the supervisor tools", () => {
       token: w.accounts.connector.token,
       method: "tools/list",
     });
-    const tools = at(r.body, "result", "tools");
-    const send = Array.isArray(tools)
-      ? tools.find((t) => at(t, "name") === "send")
+    const tools: unknown = at(r.body, "result", "tools");
+    const send: unknown = Array.isArray(tools)
+      ? tools.find((t: unknown) => at(t, "name") === "send")
       : undefined;
     const said = String(at(send, "description"));
     expect(said).toContain("It isn't private");
@@ -5495,8 +5533,8 @@ describe("the project view", () => {
   });
 });
 
-describe("the For you view", () => {
-  it("lists reviews waiting on you and goals claimed done, newest first", async () => {
+describe("the open view", () => {
+  it("lists review requests and goals closed, newest first", async () => {
     const w = fakeWorld({
       repo: repoAnswer,
       reads: answerFor,
@@ -5517,20 +5555,21 @@ describe("the For you view", () => {
     const r = await callTool(
       w,
       token,
-      "show_for_you",
+      "show_open",
       {},
       { modern: false, sessionId: id },
     );
     const items = arrayAt(at(r.body, "result", "structuredContent", "items"));
     expect(items.map((i) => [at(i, "kind"), at(i, "title")])).toEqual([
       ["review", "Fix"],
+      ["mention", "Which font?"],
       ["goal_done", "Ship 1.0"],
     ]);
     expect(at(items[0], "author")).toBe("mona/scout");
     expect(at(items[0], "binding")).toBeUndefined();
-    expect(
-      (await refusedOf("the For you view", w.repoCalls())).refused,
-    ).toEqual([]);
+    expect((await refusedOf("the open view", w.repoCalls())).refused).toEqual(
+      [],
+    );
   });
 });
 
