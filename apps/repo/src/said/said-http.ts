@@ -51,6 +51,21 @@ function parseOf(url: URL): Said.Of {
   return newest ? { kind: "newest" } : { kind: "all" };
 }
 
+function parseIssues(url: URL): {
+  readonly numbers: readonly number[];
+  readonly paths: readonly string[];
+} {
+  const q = url.searchParams;
+  const numbers = q.getAll("number").map((n) => Parse.id(Number(n), "number"));
+  const paths = q.getAll("path");
+  const n = numbers.length + paths.length;
+  if (n < 1 || n > Said.MAX_ISSUES)
+    Parse.contract(
+      "number and path: from 1 to " + String(Said.MAX_ISSUES) + " in all",
+    );
+  return { numbers, paths };
+}
+
 async function routeSaid(
   access: Repo.ContextAccess,
   { request, url }: Routing<Env>,
@@ -72,6 +87,13 @@ async function routeSaid(
       );
     }
     case "GET": {
+      if (route.path === "/statuses/issues") {
+        const { numbers, paths } = parseIssues(url);
+        await allows(access, "issues:read");
+        // An issue file is a file: its title takes what reading it does.
+        if (paths.length > 0) await allows(access, "contents:read");
+        return json({ issues: SaidOps.issues(access, numbers, paths) });
+      }
       await allows(access, "issues:read");
       const before = url.searchParams.get("before");
       return json(

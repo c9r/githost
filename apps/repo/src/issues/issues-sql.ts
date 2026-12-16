@@ -552,6 +552,28 @@ function selectHeadlines(
   );
 }
 
+/** Each of `numbers`' title and whether it's open, in one read. An issue file's number has no row here. */
+function selectTitles(
+  sql: SqlStorage,
+  numbers: readonly number[],
+): {
+  readonly number: number;
+  readonly title: string;
+  readonly open: boolean;
+}[] {
+  return sql
+    .exec<{ number: number; title: string; state: string }>(
+      "SELECT number, title, state FROM issues WHERE number IN (SELECT value FROM json_each(?))",
+      JSON.stringify(numbers),
+    )
+    .toArray()
+    .map((r) => ({
+      number: r.number,
+      title: r.title,
+      open: r.state === "open",
+    }));
+}
+
 /** The whole issue: its row, labels, assignees, milestone and reactions. */
 function selectIssue(
   sql: SqlStorage,
@@ -2282,6 +2304,7 @@ function deleteClosing(sql: SqlStorage, id: number): void {
 export {
   selectRepoComments,
   selectHeadlines,
+  selectTitles,
   putClosing,
   selectClosing,
   startClosing,

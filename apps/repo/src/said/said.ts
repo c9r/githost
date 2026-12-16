@@ -79,7 +79,18 @@ interface SaidList {
   readonly next: number | null;
 }
 
+/** The most issues one `GET /statuses/issues` names. */
+const MAX_ISSUES = 50;
+
+/** An issue a status named, as it stands now. One named by number is answered by it, file or not. */
+interface SaidIssueNow {
+  readonly issue: SaidIssue;
+  readonly title: string;
+  readonly open: boolean;
+}
+
 export type {
+  SaidIssueNow as IssueNow,
   SaidIssue as Issue,
   SaidRef as Ref,
   SaidDef as Def,
@@ -89,4 +100,4 @@ export type {
   SaidQuery as Query,
   SaidList as List,
 };
-export { MAX_PAGE, RESTORED };
+export { MAX_ISSUES, MAX_PAGE, RESTORED };

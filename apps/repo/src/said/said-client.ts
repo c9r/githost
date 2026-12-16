@@ -99,6 +99,28 @@ async function listSaid(
   ).json<Said.List>();
 }
 
+/**
+ * `GET /statuses/issues`: the titles of the issues statuses named, and whether each is open, as they
+ * stand now; at most Said.MAX_ISSUES, and one that isn't there is left out.
+ */
+async function issuesSaid(
+  access: CollabAccess,
+  repoId: number,
+  issues: readonly Said.Issue[],
+): Promise<readonly Said.IssueNow[]> {
+  const q = new URLSearchParams(
+    issues.map((i): [string, string] =>
+      "number" in i ? ["number", String(i.number)] : ["path", i.path],
+    ),
+  );
+  const path = "/statuses/issues?" + q.toString();
+  return (
+    await (
+      await callRepo(access, repoId, "GET", path)
+    ).json<{ readonly issues: readonly Said.IssueNow[] }>()
+  ).issues;
+}
+
 /** `DELETE /statuses/:homeId/:statusId` (the agent, or triage here): gone here and at its home. */
 async function removeSaid(
   access: CollabAccess,
@@ -129,6 +151,7 @@ async function removeSaidFromHome(
 }
 
 export {
+  issuesSaid as issues,
   keepSaid as keep,
   listSaid as list,
   removeSaid as remove,

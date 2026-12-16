@@ -33,6 +33,15 @@ const SAID_ROUTES: readonly Route[] = [
   },
   {
     aspect: "said",
+    method: "GET",
+    path: "/statuses/issues",
+    accepts: [anonymous, principal, job, COLLAB],
+    subrequests: 2,
+    summary:
+      "The issues statuses named, as they stand now: ?number= and ?path=, each repeated, at most 50 in all. issues:read, and contents:read when a path is asked. 200 {issues: [Said.IssueNow]}; one that isn't here is left out. A status keeps no title, so erasing one has no copy to reach.",
+  },
+  {
+    aspect: "said",
     method: "DELETE",
     path: "/statuses/:homeId(\\d+)/:statusId(\\d+)",
     accepts: [principal, COLLAB, HOME],
