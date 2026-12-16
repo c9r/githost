@@ -58,6 +58,10 @@ pub struct RunEnv {
     pub secrets: BTreeMap<String, String>,
     /// The `vars` context (the repository's variables as its run began; not masked).
     pub vars: Value,
+    /// Saved keys the workflow names that it got from its own secrets instead, which win (keys-lead).
+    pub shadowed: Vec<String>,
+    /// Whether it was given every saved key, its workflow not saying which (repo's).
+    pub every_key: bool,
 }
 
 /// One job to run: a workflow job, or one matrix combination of it.
@@ -563,6 +567,12 @@ impl Runner<'_> {
         if self.env.all_secrets {
             self.line("Secrets: this job was given every secret its run may have, because the workflow doesn't say by name which it uses (toJSON(secrets), or a name worked out as it runs).");
         }
+        if self.env.every_key {
+            self.line("Saved keys: this job was given every saved key, because the workflow reads secrets without naming them (toJSON(secrets), or a name worked out as it runs).");
+        }
+        for name in &self.env.shadowed {
+            self.line(&format!("Secrets: {name} came from the workflow's secrets; a saved key by that name is there too, and is used once that secret is removed."));
+        }
         if !job.ignored.is_empty() {
             self.line(&format!("Ignored (not supported by githost): {}", job.ignored.join(", ")));
         }
@@ -905,6 +915,9 @@ impl Runner<'_> {
                 v.push((k.into(), u));
             }
         }
+        // What githost names for its steps: where a saved key is used, the variables by which programs
+        // trust its key door's certificate (apps/engine/src/agent-keys.ts TRUST_ENV). A workflow's env wins.
+        v.extend(passed_env(std::env::var("GITHOST_PASS_ENV").ok().as_deref(), |k| std::env::var(k).ok()));
         v
     }
 
@@ -1785,9 +1798,29 @@ fn machine() -> String {
     format!("{system}, {}, {cpus} {}", runner_arch(), if cpus == 1 { "CPU" } else { "CPUs" })
 }
 
+/// The variables `names` (space-separated) lists, as `get` has them: the ones it has, each once.
+fn passed_env(names: Option<&str>, get: impl Fn(&str) -> Option<String>) -> Vec<(String, String)> {
+    let mut seen = std::collections::HashSet::new();
+    names.unwrap_or("").split_whitespace().filter(|k| seen.insert(*k)).filter_map(|k| get(k).map(|v| (k.to_string(), v))).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn steps_get_what_githost_names_and_has_nothing_else() {
+        let get = |k: &str| match k {
+            "NODE_EXTRA_CA_CERTS" => Some("/ca.crt".to_string()),
+            "SSL_CERT_FILE" => Some("/all.crt".to_string()),
+            _ => None,
+        };
+        assert!(passed_env(None, get).is_empty());
+        assert_eq!(
+            passed_env(Some(" NODE_EXTRA_CA_CERTS  SSL_CERT_FILE MISSING NODE_EXTRA_CA_CERTS"), get),
+            vec![("NODE_EXTRA_CA_CERTS".to_string(), "/ca.crt".to_string()), ("SSL_CERT_FILE".to_string(), "/all.crt".to_string())]
+        );
+    }
 
     #[test]
     fn git_identity_is_the_actors() {
