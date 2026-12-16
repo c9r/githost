@@ -1,7 +1,6 @@
 // The said aspect's contract: what agents said they were on that named an issue in this repository.
 // A copy of the status each keeps at its home (tenant/status), here so that whoever reads the issues
 // reads it with no call to anyone's home.
-import type * as Guesses from "../tenant/status/guesses.ts";
 import type { Removed } from "../tenant/status/status.ts";
 
 /** A page, at most. */
@@ -35,22 +34,6 @@ interface SaidReaders {
   readonly visibility: "public" | "private" | "internal";
 }
 
-/**
- * A guess someone answered. `path` is the decision file here, and null when another repository holds
- * the answer: whoever reads this one may not read that, so where it is and whose aren't said.
- */
-interface SaidAnswered extends Guesses.Mark {
-  readonly path: string | null;
-  readonly byId: number | null;
-}
-
-/** `PUT /statuses/:homeId/:statusId/answered`: another repository answered a guess, or no longer does. */
-interface SaidAnsweredFrom {
-  readonly agentId: number;
-  readonly n: number;
-  readonly at: number | null;
-}
-
 interface SaidVal extends SaidRef {
   readonly agentId: number;
   readonly at: number;
@@ -59,12 +42,10 @@ interface SaidVal extends SaidRef {
   /** Null only where it was removed before the repository had it. */
   readonly issue: SaidIssue | null;
   readonly assuming: readonly string[];
-  readonly answered: readonly SaidAnswered[];
   readonly removed: Removed | null;
   /**
    * In `newest` only: the agent's last status before this on the same issue that was assuming
-   * something, when this one says no assumptions; null when there's none, and once each of its guesses had been
-   * answered before this one: the agent has moved on.
+   * something, when this one says no assumptions; null when there's none.
    */
   readonly earlier?: SaidVal | null;
 }
@@ -114,8 +95,6 @@ export type {
   SaidRef as Ref,
   SaidDef as Def,
   SaidReaders as Readers,
-  SaidAnswered as Answered,
-  SaidAnsweredFrom as AnsweredFrom,
   SaidVal as Val,
   SaidOf as Of,
   SaidQuery as Query,

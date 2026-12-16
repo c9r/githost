@@ -84,7 +84,6 @@ async function repo(failures = 0): Promise<{
         refused: [],
       }),
       removeStatus: () => Promise.resolve(),
-      markAnswered: () => Promise.resolve(),
       audit: () => Promise.resolve(),
       unlist: async () => {},
     },

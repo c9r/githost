@@ -2692,7 +2692,6 @@ const RECORD_SUMMARY: RecordPage.Summary = {
     exclude: [],
     branch: "project/{name}",
     issues: "issues",
-    decisions: "decisions",
   },
   ref: "refs/heads/main",
   builtFrom: "a".repeat(40),
@@ -2723,7 +2722,6 @@ const RECORD_SUMMARY: RecordPage.Summary = {
   projectActivity: [],
   activityMore: false,
   workers: [],
-  decisions: null,
   issues: null,
 };
 

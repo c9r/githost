@@ -400,18 +400,10 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "derived: a rebuild in progress, started over after the restore",
   record_noted:
     "read-your-writes notes in flight: the rebuild reads the commits themselves",
-  record_feed_told:
-    "what the source's Inboxes were told: the next record pass tells every account its open decisions again",
-  record_feed_pending:
-    "feed changes in flight: the next record pass sends decisions again",
 };
 
 /** Columns holding JSON that names ids (account/repo/network) inside it: restore must rewrite them. */
 const JSON_IDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  said: {
-    answered:
-      "array of {n, belief: {status, n}, at, path, byId}: byId an account, or null",
-  },
   acts: {
     chain: "array of account ids (an agent's chain, its maker first)",
   },

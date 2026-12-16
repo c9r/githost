@@ -106,7 +106,7 @@ const project: Tool = {
   name: "project",
   title: "A project",
   description:
-    "One project of a repository (a folder holding a STATUS.md or PLAN.md, at any depth; the root is always one): its status document, plan, sub-projects, activity (its own and below it, on any branch), notes, its open and decided decisions, and the issues assigned to you. `record` is the root's page.",
+    "One project of a repository (a folder holding a STATUS.md or PLAN.md, at any depth; the root is always one): its status document, plan, sub-projects, activity (its own and below it, on any branch), notes, and the issues assigned to you. `record` is the root's page.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -145,7 +145,7 @@ const programStatus: Tool = {
   name: "program_status",
   title: "Program status",
   description:
-    "Where a program's repository stands, from its own files: the status document, its projects and their branches, the issues assigned to you, and open and decided decisions, with a link to its page. Any repository: a part is empty where its files aren't there.",
+    "Where a program's repository stands, from its own files: the status document, its projects and their branches, and the issues assigned to you, with a link to its page. Any repository: a part is empty where its files aren't there.",
   annotations: { title: "Program status", ...READ },
 };
 

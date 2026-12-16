@@ -95,16 +95,6 @@ interface TenantPort {
     statusId: number,
     body: Status.RemovedFrom,
   ): Promise<void>;
-  /**
-   * `PUT /statuses/:id/answered` at the agent's home: the answer this repository holds to one of the
-   * status's guesses, or none any more. Nothing where the home has no such status, or doesn't take
-   * this repository's word for it.
-   */
-  markAnswered(
-    homeId: Repo.AccountId,
-    statusId: number,
-    body: Status.AnsweredFrom,
-  ): Promise<void>;
   /** `DELETE /directory/repos/:repoId`, with the act that purged it. 204 also when already gone. */
   unlist(
     tenantId: Repo.AccountId,
