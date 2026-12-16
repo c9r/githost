@@ -196,6 +196,37 @@ fn disk_note(folder: &Path) -> String {
     )
 }
 
+/// For the first words: bundles an earlier session's end kept in the folder because githost
+/// refused its push (ended.rs), each with what it holds. Empty when there are none.
+fn kept_note(folder: &Path) -> String {
+    let mut found: Vec<(String, u64)> = std::fs::read_dir(folder.join(ended::KEPT_DIR))
+        .map(|d| {
+            d.flatten()
+                .filter_map(|e| {
+                    let name = e.file_name().into_string().ok()?;
+                    let len = e.metadata().ok()?.len();
+                    name.ends_with(".bundle").then_some((name, len))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if found.is_empty() {
+        return String::new();
+    }
+    found.sort();
+    let list: Vec<String> = found
+        .iter()
+        .map(|(n, len)| format!("\n- {}/{n} ({})", ended::KEPT_DIR, disk::human(*len)))
+        .collect();
+    format!(
+        "\n\nAn earlier session ended with work githost wouldn't take as a push, so githostd kept it \
+         in your folder as git bundles:{}\n`git bundle list-heads <file>` names the branch in each; \
+         `git fetch <file> <branch>` in the clone takes it back. Push what you want to keep, then \
+         delete the bundle: it's saved with your folder until you do.",
+        list.concat()
+    )
+}
+
 /// How long a job's answer waits for the save before it: past this, it's answered unsaved.
 const SAVE_BEFORE_ANSWER: Duration = Duration::from_secs(90);
 
@@ -1811,6 +1842,7 @@ impl Runner {
         if self.memory.is_some() {
             note += &disk_note(&s.workdir);
         }
+        note += &kept_note(&s.workdir);
         if !clones.is_empty() {
             note += "\n\ngithostd is cloning these for you now, in the background, so you can begin \
                      meanwhile:";
@@ -2447,6 +2479,8 @@ impl Runner {
                     ref_name: None,
                     sha: None,
                     notes: vec![format!("no token to push with: {e}")],
+                    bundle: None,
+                    bundle_bytes: None,
                 });
             }
         }
@@ -3355,6 +3389,26 @@ mod tests {
         assert!(began.elapsed() < Duration::from_secs(35));
         saver.join().unwrap();
         assert_eq!(r.save_within(Some(Duration::from_millis(500))), Some(true));
+    }
+
+    #[test]
+    fn the_first_words_name_bundles_an_end_kept() {
+        let d = std::env::temp_dir().join(format!("githostd-kept-note-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        assert_eq!(kept_note(&d), "");
+        let k = d.join(ended::KEPT_DIR);
+        std::fs::create_dir_all(&k).unwrap();
+        std::fs::write(k.join("20261216T232453Z-program.bundle"), vec![0u8; 3000]).unwrap();
+        std::fs::write(k.join("x.bundle.part"), "half").unwrap();
+        let n = kept_note(&d);
+        assert!(
+            n.contains("\n- .githost-kept/20261216T232453Z-program.bundle (2.9 KiB)")
+                && !n.contains(".part")
+                && n.contains("git fetch <file> <branch>"),
+            "{n}"
+        );
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

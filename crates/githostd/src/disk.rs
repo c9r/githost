@@ -88,6 +88,16 @@ pub fn gib(b: u64) -> String {
     format!("{:.1} GiB", b as f64 / (1u64 << 30) as f64)
 }
 
+/// A size in the unit that reads best: `512 B`, `3.4 KiB`, `120.0 MiB`, `1.3 GiB`.
+pub fn human(b: u64) -> String {
+    match b {
+        0..1024 => format!("{b} B"),
+        1024..0x10_0000 => format!("{:.1} KiB", b as f64 / 1024.0),
+        0x10_0000..0x4000_0000 => format!("{:.1} MiB", b as f64 / f64::from(0x10_0000)),
+        _ => gib(b),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
