@@ -116,8 +116,8 @@ void describe("a full clone the stored packs don't cover", () => {
   /** The serve's lines about covers, for a failure's message. */
   const coverLines = (): string =>
     log
-      .filter((l) => l.includes("cover"))
-      .slice(-20)
+      .filter((l) => /cover|packs|repack|rewrite|reclaim|job/.test(l))
+      .slice(-60)
       .join("\n");
   const covers = (): number =>
     log.filter((l) => /packs: r\d+ cover ready/.test(l)).length;
