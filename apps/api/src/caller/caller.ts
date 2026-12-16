@@ -19,8 +19,8 @@ interface Caller {
 /** What authenticating a request came to. */
 type CallerOutcome =
   | { readonly kind: "caller"; readonly caller: Caller }
-  /** auth refused the credential: 401. */
-  | { readonly kind: "refused" }
+  /** auth refused the credential: 401, saying `message`. */
+  | { readonly kind: "refused"; readonly message: string }
   /** Shed: 429 with Retry-After. */
   | { readonly kind: "limited"; readonly retryAfter: number }
   /** The account's limit refused it: GitHub's 403 (primary) or 429 (secondary), with its state. */

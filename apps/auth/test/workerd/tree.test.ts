@@ -89,6 +89,28 @@ async function verifies(id: number, token: string): Promise<boolean> {
   return response.status === 200;
 }
 
+/** What `id`'s Account says to a refused `token`. */
+async function refusal(id: number, token: string): Promise<unknown> {
+  const response = await agentStub(id).fetch("https://auth/verify", {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + token,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ aud: ["repo"], rid: "test", meter: null }),
+  });
+  expect(response.status).toBe(401);
+  return await response.json();
+}
+
+/** `token` with one letter of its secret changed: the same form, and a token nobody holds. */
+function nearMiss(token: string): string {
+  const i = token.indexOf("_") + 1;
+  return (
+    token.slice(0, i) + (token[i] === "A" ? "B" : "A") + token.slice(i + 1)
+  );
+}
+
 /** The owner's list row for `id`: its revoked mark. */
 async function listed(id: number): Promise<number | null | undefined> {
   return await runInDurableObject(stubOf("person"), (_instance, state) => {
@@ -441,6 +463,54 @@ describe("revoking and restoring an agent", () => {
     });
     await made.body?.cancel();
     expect(made.status).toBe(403);
+  });
+});
+
+describe("a token of an agent that ended", () => {
+  const BAD = { type: "bad_credentials", message: "Bad credentials" };
+
+  it("is told the agent was revoked, and when, the same for one below it; a near miss isn't", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    const one = await makeAgent("one");
+    expect(await refusal(one.id, nearMiss(one.token))).toEqual(BAD);
+
+    await call(agentStub(one.id), "person", "POST", "/revoke");
+    const ended = await refusal(one.id, one.token);
+    expect(field(ended, "type")).toBe("agent-revoked");
+    expect(field(ended, "message")).toMatch(
+      /^This agent was revoked at \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/,
+    );
+    expect(await refusal(one.id, nearMiss(one.token))).toEqual(BAD);
+
+    // Restored, with a new token: the old one is a dead token of a live agent.
+    await call(agentStub(one.id), "person", "POST", "/restore");
+    expect(await refusal(one.id, one.token)).toEqual(BAD);
+  });
+
+  it("is told by an account above it being revoked in the same words, naming nobody", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    const one = await makeAgent("one");
+    await call(stubOf("person"), "admin", "POST", "/revoke");
+    await runDurableObjectAlarm(stubOf("person"));
+    const ended = await refusal(one.id, one.token);
+    expect(field(ended, "type")).toBe("agent-revoked");
+    expect(field(ended, "message")).toMatch(
+      /^This agent was revoked at [\dT:-]+Z$/,
+    );
+  });
+
+  it("is told the agent was retired", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    const one = await makeAgent("one");
+    const retired = await call(agentStub(one.id), "person", "POST", "/retire", {
+      reason: null,
+    });
+    expect(retired.status).toBe(202);
+    const ended = await refusal(one.id, one.token);
+    expect(field(ended, "type")).toBe("agent-retired");
+    expect(field(ended, "message")).toMatch(
+      /^This agent was retired at [\dT:-]+Z$/,
+    );
   });
 });
 
@@ -947,6 +1017,132 @@ describe("a member who left an organization", () => {
             .length,
       ),
     ).toBe(0);
+  });
+});
+
+describe("an organization's agents whose creator leaves", () => {
+  async function leave(at: number): Promise<void> {
+    const left = await stubOf("org").fetch("https://auth/agents/member-left", {
+      method: "POST",
+      headers: {
+        Authorization:
+          "Bearer " +
+          (await serviceSeal("auth", "member-left", { for: ACCOUNTS.person })),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ memberId: ACCOUNTS.person, at }),
+    });
+    expect(left.status).toBe(204);
+    await runDurableObjectAlarm(stubOf("org"));
+  }
+
+  it("are stopped, with the agents those made, until one is adopted; its owners are told once", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    for (const account of ["org", "stranger"] as const)
+      expect((await construct(account)).status).toBe(201);
+    await setMembers("org", ["person", "stranger"], []);
+    const make = async (as: "person" | "stranger", name: string) => {
+      const made = await call(stubOf("org"), as, "POST", "/agents", {
+        name,
+        displayName: null,
+        budget: null,
+        grant: null,
+      });
+      const id = field(made.body, "agent", "accountId");
+      if (typeof id !== "number") throw new Error("no agent");
+      return { id, token: String(field(made.body, "token", "token")) };
+    };
+    const lead = await make("person", "lead");
+    await make("stranger", "theirs");
+    // The lead makes one below it.
+    const verified = await agentStub(lead.id).fetch("https://auth/verify", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + lead.token,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ aud: ["auth"], rid: "t", meter: null }),
+    });
+    const seal = field(await verified.json<unknown>(), "seal");
+    const below = await stubOf("org").fetch("https://auth/agents", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + String(seal),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        name: "worker",
+        displayName: null,
+        budget: null,
+        grant: {
+          scopes: { contents: "read" },
+          repos: "all",
+          refs: null,
+          paths: null,
+          expiresAt: null,
+        },
+      }),
+    });
+    const workerId = field(await below.json<unknown>(), "agent", "accountId");
+    if (typeof workerId !== "number") throw new Error("no worker");
+
+    const stopped = async (): Promise<unknown> => {
+      const list = await call(stubOf("org"), "stranger", "GET", "/agents");
+      const agents = field(list.body, "agents");
+      return Array.isArray(agents)
+        ? agents
+            .filter((a: unknown) => field(a, "creatorLeft") === true)
+            .map((a: unknown) => field(a, "key", "name"))
+        : undefined;
+    };
+    const tree = async (id: number): Promise<unknown> =>
+      field(
+        (await call(agentStub(id), "stranger", "GET", "/tree")).body,
+        "stopped",
+      );
+    const notices = async (): Promise<unknown> => {
+      const list = await call(stubOf("org"), "stranger", "GET", "/notices");
+      const rows = field(list.body, "notices");
+      return Array.isArray(rows)
+        ? rows.map((n: unknown) => [field(n, "title"), field(n, "url")])
+        : undefined;
+    };
+    expect(await stopped()).toEqual([]);
+    expect(await tree(workerId)).toBeNull();
+
+    await setMembers("org", ["stranger"], []);
+    await leave(1_000);
+    expect(await stopped()).toEqual(["lead", "worker"]);
+    const why = { reason: "creator_left", orgId: ACCOUNTS.org };
+    expect([await tree(lead.id), await tree(workerId)]).toEqual([why, why]);
+    const org = "octo-org";
+    const told = [
+      [
+        "mona" +
+          ` left ${org}, so 2 agents there stopped: ${org}/lead, ${org}/worker. An owner can adopt them to bring them back.`,
+        `/orgs/${org}/agents`,
+      ],
+    ];
+    expect(await notices()).toEqual(told);
+    await leave(1_000);
+    expect(await notices()).toEqual(told);
+
+    // An owner adopts the lead: it works again, and the one it made with it.
+    const adopted = await call(
+      agentStub(lead.id),
+      "stranger",
+      "PUT",
+      "/creator",
+      { creatorId: ACCOUNTS.stranger },
+    );
+    expect(adopted.status).toBeLessThan(300);
+    for (const id of [lead.id, lead.id, workerId, ACCOUNTS.org])
+      await runDurableObjectAlarm(agentStub(id));
+    expect([await tree(lead.id), await tree(workerId)]).toEqual([null, null]);
+    expect(await stopped()).toEqual([]);
+    // Nobody's agent stops when someone who headed none leaves.
+    await leave(2_000);
+    expect(await notices()).toEqual(told);
   });
 });
 
