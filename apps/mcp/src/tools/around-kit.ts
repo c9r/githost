@@ -206,13 +206,23 @@ const issueOf = (s: Val): string | null =>
   s.issue === null ? null : Status.formatIssue(s.issue);
 
 /**
+ * A field a Durable Object still on the previous release may not send yet (ARCHITECTURE.md, "Old
+ * and new code side by side"): read as `absent` at this boundary, never as an error. For a few
+ * minutes after every deploy, old and new answer side by side.
+ */
+function sinceLastRelease<T>(v: T | undefined, absent: T): T {
+  return v === undefined ? absent : v;
+}
+
+/**
  * Where the session a status was said in stands now, so an old status from a session that ended
  * isn't read as current: live (`started`, `resumed`), `waiting` until a time, `failed` or `ended`,
  * with a fixed word for why. Null when its session is unknown.
  */
 function sessionNowView(
-  now: Val["sessionNow"],
+  sent: Val["sessionNow"] | undefined,
 ): Record<string, unknown> | null {
+  const now = sinceLastRelease(sent, null);
   return now === null
     ? null
     : {
@@ -231,7 +241,7 @@ function sessionNowView(
 function agentNowView(
   s: Pick<Val, "session" | "agentNow">,
 ): Record<string, unknown> {
-  const now = s.agentNow;
+  const now = sinceLastRelease<Val["agentNow"]>(s.agentNow, null);
   return now === null || now.session === s.session
     ? {}
     : { agent_now: { session: now.session, ...sessionNowView(now) } };
@@ -319,5 +329,6 @@ export {
   isMadeByPerson,
   agentNowView,
   sessionNowView,
+  sinceLastRelease,
   withoutHidden,
 };
