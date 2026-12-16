@@ -104,7 +104,7 @@ pub(super) fn sig(places: &[(Kind, String)], projects: &[String], sources: &Sour
     }
     let names = places.iter().flat_map(|(k, d)| (if *k == Kind::Decision { "decisions:" } else { "" }).bytes().chain(d.bytes()).chain([0]));
     // Without branches, the fingerprint is what it was before them.
-    let branched = sources.iter().flat_map(|(p, (b, _))| p.bytes().chain([b'=']).chain(b.bytes()).chain([0]));
+    let branched = sources.iter().flat_map(|(p, (b, _))| p.bytes().chain(*b"=").chain(b.bytes()).chain([0]));
     for b in names.chain(projects.iter().flat_map(|p| p.bytes().chain([0]))).chain(branched) {
         h ^= u64::from(b);
         h = h.wrapping_mul(0x0100_0000_01b3);
@@ -227,6 +227,7 @@ impl Rec<'_> {
         Ok(json!({"mode": "page", "sig": sig(places, projects, sources), "built_from": head.to_string(), "sources": read, "at": at, "files": [], "next": null, "truncated": false}))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn issues(&mut self, head: ObjectId, places: &[(Kind, String)], projects: &[String], sources: &Sources, from: Option<ObjectId>, prev_sig: Option<&str>, prev_sources: &HashMap<String, ObjectId>, cursor: Option<&str>) -> Res<Value> {
         let now_sig = sig(places, projects, sources);
         // The branch tips this answer read, for the next pass's diff.
@@ -438,10 +439,9 @@ impl Rec<'_> {
             }
             if k == Kind::Issue {
                 // A present file's kind at the new tip: a comment when its issue file is there.
-                for i in first..out.len() {
-                    if out[i].new.is_some() && out[i].path.ends_with(".md") {
-                        let issue = comment_of(&out[i].path, |c| Ok(self.entry_path(Some(nt), c)?.is_some_and(|(m, _)| m.is_blob())))?;
-                        out[i].issue = issue;
+                for o in &mut out[first..] {
+                    if o.new.is_some() && o.path.ends_with(".md") {
+                        o.issue = comment_of(&o.path, |c| Ok(self.entry_path(Some(nt), c)?.is_some_and(|(m, _)| m.is_blob())))?;
                     }
                 }
                 // An issue file that came or went: its folder's files change kind unless each came
