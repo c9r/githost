@@ -618,9 +618,10 @@ const isNullableString = (value: unknown): value is string | null =>
 /** One kept repository's work, as lib's Inbound says it. */
 function readKept(value: unknown): Inbound.KeptWork | undefined {
   if (!isRecord(value)) return undefined;
-  const { repo, ref, sha, result, notes } = value;
+  const { repo, repository, ref, sha, result, notes } = value;
   if (
     typeof repo !== "string" ||
+    !(repository === undefined || isNullableString(repository)) ||
     !isNullableString(ref) ||
     !isNullableString(sha) ||
     !(
@@ -634,7 +635,14 @@ function readKept(value: unknown): Inbound.KeptWork | undefined {
     return undefined;
   const lines = notes.filter((n): n is string => typeof n === "string");
   if (lines.length !== notes.length) return undefined;
-  return { repo, ref, sha, result, notes: lines };
+  return {
+    repo,
+    repository: repository ?? null,
+    ref,
+    sha,
+    result,
+    notes: lines,
+  };
 }
 
 function decodeKept(text: string): Inbound.KeptWork[] {
