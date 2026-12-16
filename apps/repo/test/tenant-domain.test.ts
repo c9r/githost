@@ -38,7 +38,11 @@ import {
   type Caller,
   type Fixture,
 } from "./fixtures/fixture.ts";
-import { AGENT_GRANT, TENANT_FIXTURES } from "./fixtures/tenant.ts";
+import {
+  AGENT_GRANT,
+  ORG_AGENT_GRANT,
+  TENANT_FIXTURES,
+} from "./fixtures/tenant.ts";
 import { expectFixtureAnswer } from "./domain-replay.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
@@ -334,14 +338,14 @@ async function buildWorld(): Promise<void> {
       visibility: "public",
     },
   ]);
-  // org's Tenant: org, its agent (unrestricted, version 0, as auth delivers it at construction),
+  // org's Tenant: org, its agent (ORG_AGENT_GRANT, version 0, as auth delivers it at construction),
   // the people it knows, orgRepo; base read; member joined.
   await deliver(t104, { kind: "account", id: A.org }, [
     created("org", "Organization", null),
   ]);
   await deliver(t104, { kind: "account", id: A.orgAgent }, [
     created("orgAgent", "Bot", A.org),
-    grantEvent(2, A.orgAgent, 0, null),
+    grantEvent(2, A.orgAgent, 0, ORG_AGENT_GRANT),
   ]);
   await deliver(t104, { kind: "repo", id: REPOS.orgRepo }, [
     {
@@ -845,6 +849,19 @@ describe("the one rule", () => {
       cappedBy: { accountId: A.member, role: "read" },
     });
     expect(await roleNow()).toMatchObject({ role: "write", cappedBy: null });
+    // No grant: what the org's members read under its base role, and no more. Never admin, though
+    // a direct role says so, and nothing once the base gives members nothing.
+    await deliver(t, { kind: "account", id: A.orgAgent }, [
+      grantEvent(seq, A.orgAgent, seq, null),
+    ]);
+    seq += 1;
+    expect(await roleNow()).toMatchObject({ role: "read" });
+    await ok(t, "PUT", "/reach/base", as("person"), { base: null });
+    expect(await roleNow()).toMatchObject({ role: null, inside: false });
+    await ok(t, "PUT", "/reach/base", as("person"), { base: "write" });
+    expect(await roleNow()).toMatchObject({ role: "read" });
+    await ok(t, "PUT", "/reach/base", as("person"), { base: "read" });
+    await give(grant({ contents: "write" }, [REPOS.orgRepo]));
     // The repository's people list it by its grant, with the role it acts with.
     const listed = await ok(
       t,

@@ -3,7 +3,7 @@
 // org's Tenants constructed, person owns org (its first owner), member is its member (invited and
 // accepted), personRepo is public in person's Tenant and orgRepo private in org's, the org's base
 // role is read, person's plan is delivered, person's agent is at grant version 3 with AGENT_GRANT, org's
-// agent is unrestricted at version 0, and stranger holds invitation 1 to org. test/tenant-domain.test.ts builds it through the routes.
+// agent holds ORG_AGENT_GRANT at version 0, and stranger holds invitation 1 to org. test/tenant-domain.test.ts builds it through the routes.
 
 import type * as Directory from "../../src/tenant/directory/directory.ts";
 import type * as Feed from "../../src/tenant/feed/feed.ts";
@@ -14,6 +14,7 @@ import type * as Tenant from "../../src/tenant/tenant.ts";
 import type * as Places from "../../src/tenant/places/places.ts";
 import type * as Usage from "../../src/tenant/usage/usage.ts";
 import type * as Views from "../../src/tenant/views/views.ts";
+import { GRANT_PERMISSIONS } from "@githost/lib/claims";
 import { ACCOUNTS, REPOS, type Fixture } from "./fixture.ts";
 
 const tenant = (as: keyof typeof ACCOUNTS) => ({
@@ -52,6 +53,19 @@ const limits: Usage.Limits = {
 };
 
 /** Person's agent's grant in the world: what its owner let it do. */
+/**
+ * org's agent: every permission a grant may name, at write, on every repository: what an org's
+ * owner gives an agent meant to do all its organization may (a null grant reads, and no more).
+ */
+const ORG_AGENT_GRANT: Reach.AgentGrant = {
+  scopes: Object.fromEntries(GRANT_PERMISSIONS.map((p) => [p, "write"])),
+  repos: "all",
+  refs: null,
+  paths: null,
+  expiresAt: null,
+  makesRepos: true,
+};
+
 const AGENT_GRANT: Reach.AgentGrant = {
   scopes: { contents: "write", issues: "read" },
   repos: "all",
@@ -1086,4 +1100,4 @@ const TENANT_FIXTURES = {
   } satisfies Fixture<null, Usage.UsageAnswer>,
 };
 
-export { AGENT_GRANT, TENANT_FIXTURES };
+export { AGENT_GRANT, ORG_AGENT_GRANT, TENANT_FIXTURES };
