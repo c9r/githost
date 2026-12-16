@@ -745,7 +745,8 @@ async function startMaking(
       throw forbidden("Only an agent makes an agent here");
     if (entity.revokedAt !== null || entity.retiredAt !== null)
       throw forbidden("A revoked or retired agent makes no agents");
-    const own = held.grant;
+    // What its grant covers: an organization's agent with none makes only what reads (coverOf).
+    const own = AgentsOps.coverOf(context, held.grant);
     AgentsOps.requireAgentsWrite(entity.login, own, now);
     const excess = own === null ? [] : excessOf(own, body.grant);
     if (excess.length > 0)
@@ -1284,8 +1285,8 @@ async function narrowPage(
 ): Promise<boolean> {
   const { sql, entity, env } = context;
   const held = AgentsSql.selectGrant(sql, entity.accountId);
-  const grant = held?.grant ?? null;
-  // No grant bounds nothing.
+  const grant = AgentsOps.coverOf(context, held?.grant ?? null);
+  // No grant bounds nothing, for a person's agent: the person's role bounds its children.
   if (held === undefined || grant === null) {
     TreeSql.advanceNarrow(sql, gen, Number.MAX_SAFE_INTEGER);
     return false;

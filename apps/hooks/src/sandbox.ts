@@ -59,6 +59,7 @@ export function sandboxRuntime(events: readonly string[]): Runtime {
     paths: string[] | null;
     content: boolean;
     partial: boolean;
+    work: boolean;
     from: "anyone" | null;
     /** A login, or the event's assignee or requested reviewer among agents its globs match. */
     start: string | { assignee: string[] } | { reviewer: string[] } | null;
@@ -178,7 +179,7 @@ export function sandboxRuntime(events: readonly string[]): Runtime {
         event === "pre-receive"
           ? ["ref", "paths", "content", "partial", "name"]
           : event === "push"
-            ? ["ref", "paths", "content", "partial", "start", "name"]
+            ? ["ref", "paths", "content", "partial", "work", "start", "name"]
             : ["from", "start", "name"];
       const fn = b === undefined ? a : b;
       const m = (b === undefined ? {} : (a ?? {})) as Record<string, unknown>;
@@ -214,6 +215,7 @@ export function sandboxRuntime(events: readonly string[]): Runtime {
         paths: strings(m.paths, "paths"),
         content: m.content === true,
         partial: m.partial === true,
+        work: m.work === true,
         from: m.from === "anyone" ? "anyone" : null,
         start,
         fn: fn as HookFn,
@@ -489,6 +491,7 @@ export function sandboxRuntime(events: readonly string[]): Runtime {
             paths: e.paths,
             content: e.content,
             partial: e.partial,
+            work: e.work,
             catches: e.onError !== null,
             from: e.from,
             ...(e.start === null ? {} : { start: e.start }),
@@ -599,7 +602,7 @@ export function sandboxRuntime(events: readonly string[]): Runtime {
     },
 
     async event(mod, input) {
-      const { changes } = input;
+      const { changes, work } = input;
       return reactions(mod, input.hooks, input.key, (i, h) =>
         h.event !== input.event.split(".")[0] && h.event !== input.event
           ? null
@@ -612,6 +615,12 @@ export function sandboxRuntime(events: readonly string[]): Runtime {
                     changes: changesFor(changes, i, h.content),
                     truncated: input.cut?.includes(i) === true,
                   }),
+              ...(h.work && work !== undefined
+                ? {
+                    work: work[i]?.work ?? [],
+                    work_truncated: work[i]?.truncated ?? false,
+                  }
+                : {}),
               event: input.event,
             },
       );
