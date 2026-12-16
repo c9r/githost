@@ -5,24 +5,38 @@
 // rollback floor). A new prefix is a new instance; `--remove` takes one down whole.
 //
 //   node scripts/selfhost-system.ts --host githost.ai --prefix gh [--env prod] [--plan]
-//          [--config githost.config.jsonc] [--secrets-dir DIR] [--acceptance] [--namespace 3001]
-//          [--rotate-key RING]...
+//          [--config githost.config.jsonc | --instance DIR] [--secrets-dir DIR] [--acceptance]
+//          [--namespace 3001] [--rotate-key RING]...
 //   node scripts/selfhost-system.ts --remove --host githost.ai --prefix gh [--confirm gh]
+//
+// Two ways to run it:
+//   - the operator's deploy, with the secrets folder (--secrets-dir, or its default): it makes and
+//     keeps the keys and gives every Worker its secret values. With --instance DIR as well, it reads
+//     DIR's githost.config.jsonc and writes DIR/public.json, the public halves of the keys it kept
+//     (scripts/selfhost/instance-repo.ts), for the operator to commit.
+//   - a redeploy holding no secrets: --instance DIR and no --secrets-dir. It reads DIR (a clean
+//     checkout of the instance's own repository) and gives public.json's vars, and declares each
+//     Worker's secrets by name only, the ones its live version has, so Cloudflare keeps their
+//     values. It makes no key, claim code or API token: a public half that isn't what the Worker has
+//     live, a key it hasn't got, or a secret a Worker needs and hasn't got stops it, for the
+//     operator's deploy to fix. --rotate-key needs the secrets folder.
 //
 // In order:
 //   1. the account: the one holding the host's zone, through cf's `githost` profile
 //   2. resources, from every Worker's resources.ts in production: D1 (and their migrations), R2,
 //      KV, queues (and dead-letter queues), the containers' images (pinned by digest; one
-//      the account's registry doesn't hold is built here with Docker and pushed)
+//      the account's registry doesn't hold is built here with Docker and pushed, and a machine
+//      without Docker stops, for CI's images.yml to build it)
 //   3. secrets: the key set (config/keys.ts) and the instance's own values, kept in the secrets
 //      folder before anything uploads them (githost-system.<env>.env); the sign-in providers from
 //      githost-auth.<env>.env, and Stripe's two secrets from the same file when it has them
-//      (billing stays off without); R2's S3 credentials, a bucket-scoped API token
+//      (billing stays off without); R2's S3 credentials, a bucket-scoped API token. Without the
+//      secrets folder: each Worker's live secrets and vars, read from the version it serves
 //   4. the instance file (scripts/selfhost/instance.ts `workers`): each Worker's name, resources
 //      resolved, vars and host (web: the host and www; api: api.<host>; mcp: mcp.<host>, which sends
 //      everything to <host>/mcp)
 //   5. build the wasm and every Worker, then deploy them, leaves first by the production bindings
-//      (config/workers.ts), each with its secrets
+//      (config/workers.ts), each with its secrets (without the secrets folder: their names only)
 //   6. check that every Worker serves this commit, then wait (10 minutes at most) until web and the
 //      organizations' Tenants answer on it too (scripts/selfhost/serving.ts)
 //
@@ -37,7 +51,7 @@
 // --remove lists the instance's Workers and resources, and with --confirm <prefix> deletes them
 // (scripts/selfhost/remove.ts).
 // Secret values are never printed. Node built-ins and the repository's own modules only.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
   chmodSync,
@@ -82,11 +96,26 @@ import { takenHosts, type DnsRecord } from "./selfhost/dns.ts";
 import { deployInOrder } from "./selfhost/deploy-in-order.ts";
 import {
   builtShape,
-  readLive,
+  liveShape,
+  readLiveVersions,
   uploadProblems,
   type BuiltConfig,
+  type LiveVersion,
   type Shape,
 } from "./selfhost/drops.ts";
+import {
+  CONFIG_FILE,
+  integrityProblems,
+  KEY_VARS,
+  liveBindings,
+  parsePublicFile,
+  PUBLIC_FILE,
+  publicFileText,
+  secretsToDeclare,
+  uncommitted,
+  type LiveBindings,
+  type PublicFile,
+} from "./selfhost/instance-repo.ts";
 import {
   ORG_TENANTS_SQL,
   orgTenantsOf,
@@ -103,6 +132,7 @@ import {
   defaultSecretsDir,
   envFileName,
   inside,
+  PROVIDER_KEYS,
   providerCredentials,
   readEnvFile,
   refreshReadme,
@@ -117,7 +147,8 @@ const { values: flags } = parseArgs({
     prefix: { type: "string" },
     env: { type: "string", default: "prod" },
     plan: { type: "boolean", default: false },
-    config: { type: "string", default: join(root, "githost.config.jsonc") },
+    config: { type: "string" },
+    instance: { type: "string" },
     "secrets-dir": { type: "string" },
     acceptance: { type: "boolean", default: false },
     namespace: { type: "string", default: "3001" },
@@ -227,7 +258,73 @@ if (flags.remove) {
 const env = flags.env as SecretsEnv;
 if (!["prod", "staging"].includes(env)) fail("--env is prod or staging.");
 const plan = flags.plan;
-const cfg = loadConfig(flags.config);
+/** The instance's own repository (scripts/selfhost/instance-repo.ts), when --instance names it. */
+const instanceRepo =
+  flags.instance !== undefined ? resolve(flags.instance) : undefined;
+/** A redeploy holding no secrets: the instance repository and no secrets folder. */
+const secretless =
+  instanceRepo !== undefined && flags["secrets-dir"] === undefined;
+if (instanceRepo !== undefined && flags.config !== undefined)
+  fail(
+    `--config and --instance: the settings are the instance repository's ${CONFIG_FILE}. Give one or the other.`,
+  );
+if (secretless && flags["rotate-key"].length > 0)
+  fail(
+    "--rotate-key makes a key, which needs the secrets folder: give --secrets-dir, or leave --rotate-key out.",
+  );
+const configPath =
+  instanceRepo !== undefined
+    ? join(instanceRepo, CONFIG_FILE)
+    : resolve(flags.config ?? join(root, "githost.config.jsonc"));
+
+/** The instance repository's commit (12 characters), or undefined when it isn't a git checkout. */
+const repoCommit = (dir: string): string | undefined => {
+  const r = spawnSync("git", ["-C", dir, "rev-parse", "HEAD"], {
+    encoding: "utf8",
+  });
+  return r.status === 0 ? r.stdout.trim().slice(0, 12) : undefined;
+};
+/** public.json and the settings file, where they aren't as committed in `dir`. */
+const repoUncommitted = (dir: string): string[] =>
+  uncommitted(
+    execFileSync(
+      "git",
+      ["-C", dir, "status", "--porcelain", "--", PUBLIC_FILE, CONFIG_FILE],
+      { encoding: "utf8" },
+    ),
+  );
+/** public.json, read from the instance repository without the secrets folder; else undefined. */
+let publicFile: PublicFile | undefined;
+if (instanceRepo !== undefined) {
+  const at = repoCommit(instanceRepo);
+  if (secretless) {
+    if (at === undefined)
+      fail(
+        `--instance ${instanceRepo} isn't a git checkout: a deploy without secrets reads the instance repository's committed files.`,
+      );
+    const dirty = repoUncommitted(instanceRepo);
+    if (dirty.length > 0)
+      fail(
+        `${instanceRepo} has changes not committed to ${dirty.join(", ")}: a deploy without secrets reads what's committed. Commit or discard them, then rerun.`,
+      );
+    const path = join(instanceRepo, PUBLIC_FILE);
+    if (!existsSync(path))
+      fail(
+        `${path} isn't there: the operator's deploy (--secrets-dir … --instance ${instanceRepo}) writes it.`,
+      );
+    try {
+      publicFile = parsePublicFile(readFileSync(path, "utf8"), path);
+    } catch (e) {
+      fail((e as Error).message);
+    }
+    if (publicFile.host !== host)
+      fail(`${path} is ${publicFile.host}'s, not ${host}'s.`);
+  }
+  say(
+    `instance repository ${instanceRepo} at ${at ?? "(not a git checkout)"}${secretless ? ": no secrets on this machine; each Worker keeps the ones Cloudflare has" : ""}`,
+  );
+}
+const cfg = loadConfig(configPath);
 const nsBase = Number(flags.namespace);
 if (!Number.isInteger(nsBase) || nsBase < 1)
   fail("--namespace: a positive whole number.");
@@ -242,11 +339,73 @@ const HOSTS: Partial<Record<Role, string>> = {
   mcp: `mcp.${host}`,
 };
 
-const secretsDir = resolve(flags["secrets-dir"] ?? defaultSecretsDir());
-if (inside(secretsDir, root))
-  fail(`--secrets-dir ${secretsDir} is inside the checkout.`);
-const keptFile = join(secretsDir, envFileName("system", env));
-const authFile = join(secretsDir, envFileName("auth", env));
+/** A sign-in provider that's on, with its credentials (the secrets folder's auth file). */
+type Provider = Extract<
+  ReturnType<typeof providerCredentials>,
+  { on: unknown }
+>["on"][number];
+/** The operator's deploy: the secrets folder, and what it read there before anything is created. */
+interface Operator {
+  secretsDir: string;
+  keptFile: string;
+  authFile: string;
+  providers: Provider[];
+  /** Stripe's two secrets, or none (billing off). */
+  stripe: Record<string, string>;
+}
+
+/** The secrets folder's files, read before anything is created; fails on what can't be used. */
+const readOperator = (): Operator => {
+  const secretsDir = resolve(flags["secrets-dir"] ?? defaultSecretsDir());
+  if (inside(secretsDir, root))
+    fail(`--secrets-dir ${secretsDir} is inside the checkout.`);
+  const authFile = join(secretsDir, envFileName("auth", env));
+  // Read before anything is created: an instance with no way to sign in can't be claimed.
+  const creds = providerCredentials(authFile);
+  if ("error" in creds) fail(creds.error);
+  if (creds.on.length === 0)
+    fail(
+      `no sign-in provider: put one's client id and secret in ${authFile} (GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET, say; docs/selfhost/signin.md), then rerun.`,
+    );
+  // Stripe's secrets ride in the same file: auth declares them, and a half pair is refused here,
+  // before anything is made, rather than deployed as billing that can never turn on.
+  const stripe = stripeCredentials(authFile);
+  if ("error" in stripe) fail(stripe.error);
+  return {
+    secretsDir,
+    keptFile: join(secretsDir, envFileName("system", env)),
+    authFile,
+    providers: creds.on,
+    stripe: stripe.values,
+  };
+};
+const operator = secretless ? undefined : readOperator();
+
+/**
+ * The providers' settings that aren't credentials, as auth's vars (githost.config.jsonc,
+ * `signin`), for the providers that are on (`on`: their ids).
+ */
+const signinVarsFor = (on: readonly string[]): Record<string, string> => {
+  const out: Record<string, string> = {};
+  if (cfg.signin?.github?.url !== undefined)
+    out.AUTH_GITHUB_URL = cfg.signin.github.url;
+  if (on.includes("oidc")) {
+    const { issuer = "", name = "" } = cfg.signin?.oidc ?? {};
+    if (issuer === "")
+      fail(
+        `OIDC sign-in needs its issuer: "signin": { "oidc": { "issuer": "https://…", "name": "…" } } in ${configPath}.`,
+      );
+    out.AUTH_OIDC_ISSUER = issuer;
+    out.AUTH_OIDC_NAME = name;
+  }
+  return out;
+};
+// The operator's providers are known now, so a missing issuer stops the deploy before anything
+// is created; without the secrets folder they're known once the live auth Worker is read.
+let signinVars: Record<string, string> =
+  operator !== undefined
+    ? signinVarsFor(operator.providers.map((c) => c.keys.id))
+    : {};
 
 const busy = takeCheckout(
   join(root, ".cloudflare", "selfhost-system.lock"),
@@ -256,31 +415,6 @@ if (busy !== null)
   fail(
     `this checkout is busy with ${busy}. Two runs would mix their builds: wait for it, or use another checkout.`,
   );
-
-// Read before anything is created: an instance with no way to sign in can't be claimed.
-const creds = providerCredentials(authFile);
-if ("error" in creds) fail(creds.error);
-if (creds.on.length === 0)
-  fail(
-    `no sign-in provider: put one's client id and secret in ${authFile} (GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET, say; docs/selfhost/signin.md), then rerun.`,
-  );
-// Stripe's secrets ride in the same file: auth declares them, and a half pair is refused here, before
-// anything is made, rather than deployed as billing that can never turn on.
-const stripe = stripeCredentials(authFile);
-if ("error" in stripe) fail(stripe.error);
-/** The providers' settings that aren't credentials, as auth's vars (githost.config.jsonc, `signin`). */
-const signinVars: Record<string, string> = {};
-if (cfg.signin?.github?.url !== undefined)
-  signinVars.AUTH_GITHUB_URL = cfg.signin.github.url;
-if (creds.on.some((c) => c.keys.id === "oidc")) {
-  const { issuer = "", name = "" } = cfg.signin?.oidc ?? {};
-  if (issuer === "")
-    fail(
-      `OIDC sign-in needs its issuer: "signin": { "oidc": { "issuer": "https://…", "name": "…" } } in ${flags.config}.`,
-    );
-  signinVars.AUTH_OIDC_ISSUER = issuer;
-  signinVars.AUTH_OIDC_NAME = name;
-}
 
 // ---- 1. Account ----
 
@@ -306,7 +440,7 @@ const zoneName = zone.name;
 const accountId = zone.account.id;
 if (cfg.accountId !== undefined && cfg.accountId !== accountId)
   fail(
-    `${relative(root, flags.config)} names another account than the one holding ${zoneName}.`,
+    `${relative(root, configPath)} names another account than the one holding ${zoneName}.`,
   );
 cf.setAccount(accountId);
 say(
@@ -542,6 +676,13 @@ for (const q of [...queueNames].sort())
 say(`  ${queueNames.size} queues; ${queuesExisting} existed`);
 
 step("Container images (pinned by digest)");
+// Asked once: without Docker, an image the registry hasn't got stops the run rather than being
+// built, and the registry credential needn't push.
+const hasDocker =
+  spawnSync("docker", ["version"], { stdio: "ignore" }).status === 0;
+/** Why an image the registry hasn't got can't be built on this machine. */
+const noDocker = (key: string, tag: string): string =>
+  `${key} image ${tag} isn't in the registry and this machine has no Docker: build it in CI (images.yml) first`;
 const REG = "registry.cloudflare.com";
 const regCreds = await mustJson<{ username?: string; password: string }>([
   "containers",
@@ -553,7 +694,7 @@ const regCreds = await mustJson<{ username?: string; password: string }>([
   "60",
   "--permissions",
   "pull",
-  ...(plan ? [] : ["--permissions", "push"]),
+  ...(plan || !hasDocker ? [] : ["--permissions", "push"]),
 ]);
 const reg = registry(`https://${REG}`, {
   auth: { basic: `${regCreds.username ?? "v1"}:${regCreds.password}` },
@@ -572,10 +713,11 @@ for (const w of WORKERS)
       say(
         `  ${c.key} ${tag}: not in the registry: a deploy builds it here with Docker and pushes it`,
       );
-      const problem = buildProblem(dockerfile);
+      const problem = hasDocker ? buildProblem(dockerfile) : noDocker(c.key, tag);
       if (problem !== null) planStops.push(`${c.key}'s image: ${problem}`);
       continue;
     }
+    if (m === null && !hasDocker) fail(noDocker(c.key, tag));
     if (m === null) {
       say(
         `  ${c.key} ${tag}: not in the registry; building it (linux/amd64; the first build takes a while)`,

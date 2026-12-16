@@ -53,6 +53,10 @@ export interface LiveVersion {
   exports?: Record<string, Export>;
   bindings?: {
     type: string;
+    /** The binding's name (`env.<name>`). */
+    name?: string;
+    /** A plain_text binding's value (a var); a secret_text one shows its name only. */
+    text?: string;
     class_name?: string;
     script_name?: string;
   }[];
@@ -84,6 +88,19 @@ export async function readLive(
   run: (args: string[]) => Promise<CfResult>,
   worker: string,
 ): Promise<Shape | undefined> {
+  const versions = await readLiveVersions(run, worker);
+  return versions === undefined ? undefined : liveShape(worker, versions);
+}
+
+/**
+ * The versions `worker`'s newest deployment serves (more than one while a rollout is split), as
+ * `cf` prints them: their exports and bindings, vars with their values and secrets by name.
+ * Undefined when it isn't deployed. Throws when Cloudflare can't say.
+ */
+export async function readLiveVersions(
+  run: (args: string[]) => Promise<CfResult>,
+  worker: string,
+): Promise<LiveVersion[] | undefined> {
   const r = await run(["workers", "deployments", "list", "--worker", worker]);
   if (isNotFound(r)) return undefined;
   if (r.code !== 0)
@@ -106,7 +123,7 @@ export async function readLive(
       throw new Error(`${worker}'s version ${version_id}: ${said(v).trim()}`);
     versions.push(jsonOf<LiveVersion>(v, `${worker}'s version ${version_id}`));
   }
-  return liveShape(worker, versions);
+  return versions;
 }
 
 /** A built Worker's config (`.cloudflare/output/v1/workers/default/worker.config.json`, fields we read). */
