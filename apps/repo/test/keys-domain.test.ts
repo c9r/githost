@@ -2238,6 +2238,47 @@ describe("who used it and when", () => {
   });
 });
 
+describe("a use that ended", () => {
+  it("is on the key's view: whose, by whom and when, the workflows' too, and a transfer's by nobody", async () => {
+    const repoId = await makeRepo();
+    const key = await save(repoId);
+    const path = "/keys/" + String(key.number);
+    expect(key.taken).toBeNull();
+    const agent = await makeAgent(repoId);
+    await ok(give(repoId, key, agent));
+    expect(
+      (await ok(asPerson<Keys.View>(repoId, "GET", path))).taken,
+    ).toBeNull();
+    await ok(asPerson(repoId, "DELETE", path + "/users/" + String(agent.id)));
+    const taken = (await ok(asPerson<Keys.View>(repoId, "GET", path))).taken;
+    expect(taken).toMatchObject({
+      who: { kind: "agent", id: agent.id },
+      by: OWNER,
+      why: null,
+    });
+    expect(taken?.at).toBeTypeOf("number");
+    // The workflows' use, given and taken: the latest is theirs.
+    await ok(asPerson(repoId, "PUT", path + "/workflows", {}));
+    await ok(asPerson(repoId, "DELETE", path + "/workflows"));
+    expect(
+      (await ok(asPerson<Keys.View>(repoId, "GET", path))).taken,
+    ).toMatchObject({ who: { kind: "workflows" }, by: OWNER });
+    // Given again and ended by a transfer: nobody took it; the repository changed hands.
+    await ok(give(repoId, key, agent));
+    await transfer(repoId, OWNER, WRITER, 1);
+    expect(
+      (
+        await ok(
+          asPerson<Keys.View>(repoId, "GET", path, undefined, person(WRITER)),
+        )
+      ).taken,
+    ).toMatchObject({
+      who: { kind: "agent", id: agent.id },
+      why: "repository-transferred",
+    });
+  });
+});
+
 describe("a CI job", () => {
   /** Repo's ci/pump, as it starts or ends a job. */
   const pump = async (
