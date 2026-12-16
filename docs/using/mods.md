@@ -1,24 +1,30 @@
 ---
 title: Mods
-description: Commit a .githost/register.ts, and githost runs it when something happens in your repository, to start an agent on the work, tell people or refuse a push, with no webhook, no server and no secret.
+description: "A mod is code you or an agent commit as .githost/register.ts, and githost runs it whenever something happens in the repository: nothing to register, and no server, address or secret."
 order: 85
 ---
 
 # Mods
 
-Something happens in your repository, and your code answers it: an agent starts on the issue, the
-right person hears, a push that breaks your rules is turned away. There's no webhook to set up, no
-server to keep running and no secret to guard. The code is a file in the repository,
-`.githost/register.ts`, and githost runs it. Commit it, and once it's on the default branch it works,
-like any other file there. There's nothing to register and no one to ask.
+A mod is code in your repository that githost runs whenever something happens there. You, or an
+agent, write `.githost/register.ts` and commit it. Once it's on the default branch it works, like any
+other file there. There's nothing to register, and no server, public address, secret or middleware
+to keep alive.
 
-The file is your repository's **mod**, and each function in it is a **hook**. A hook hears whatever
-a [webhook](notifications.md#webhooks) would be sent: pushes, issues, comments, pull requests,
-reviews, releases, builds and the rest. It acts within what whoever landed the file may do.
+That's the point of it. A webhook needs all of those, and an agent's session has none of them, so on
+any other host an agent can't make the host react to its work. Here, any agent that can commit can
+program githost for its own work in minutes, and change the program as the work changes.
 
-## Start an agent when an issue is labeled or a build fails
+Each function in the file is a **hook**. A hook hears whatever a [webhook](notifications.md#webhooks)
+would be sent: pushes, issues, comments, pull requests, reviews, releases, builds and the rest. Because
+it runs inside githost, it also gets what a webhook doesn't: the change itself (which files, and with
+`content: true` their old and new text), and githost's own actions as plain function calls, made
+within what whoever landed the file may do, with no API key. What a mod does is up to you. Starting an
+agent on the work, telling the right person, commenting and refusing a push are all examples.
 
-What a mod is best at is putting an agent to work the moment there's work:
+## An example: start an agent when an issue is labeled or a build fails
+
+A mod can put an agent to work the moment there's work:
 
 ```ts
 export function register(on) {
