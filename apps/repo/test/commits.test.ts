@@ -7,6 +7,7 @@ import { actOf } from "./fixtures/acts.ts";
 import type {
   CodeAction,
   CodeActions,
+  CodeGranted,
   Granted,
 } from "@githost/engine/contract";
 import { describe, expect, it } from "vitest";
@@ -477,7 +478,11 @@ describe("POST /commits", () => {
               hooks: leaf,
               engine: {
                 ...engine,
-                code<T>(g: Granted, action: CodeAction, params: Engine.Params) {
+                code<T>(
+                  g: CodeGranted,
+                  action: CodeAction,
+                  params: Engine.Params,
+                ) {
                   if (action !== "push-hooks")
                     return engine.code<T>(g, action, params);
                   asked.push(
@@ -970,7 +975,11 @@ describe("POST /commits", () => {
               },
               engine: {
                 ...engine,
-                code<T>(g: Granted, action: CodeAction, params: Engine.Params) {
+                code<T>(
+                  g: CodeGranted,
+                  action: CodeAction,
+                  params: Engine.Params,
+                ) {
                   if (action !== "push-hooks")
                     return engine.code<T>(g, action, params);
                   judged.push(action);
