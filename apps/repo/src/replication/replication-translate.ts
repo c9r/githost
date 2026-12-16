@@ -5,6 +5,7 @@ import * as IssuesSql from "../issues/issues-sql.ts";
 import * as MergeQueueSql from "../merge-queue/merge-queue-sql.ts";
 import * as PullsChecks from "../pulls/pulls-checks.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
+import * as RecordSql from "../record/record-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Events from "../events/events.ts";
 import * as Words from "../events/words.ts";
@@ -305,6 +306,12 @@ function translate(
   // restore sends that row its words as they stand now, ahead of its own.
   const wrote = Words.wrote(event);
   const words = wrote === null ? undefined : Words.written(sql, event);
+  // An issue that's a file: its title is its file's, and the Tenant keeps no entry of it.
+  const file = about ? IssuesSql.selectFilePath(sql, number) : undefined;
+  const titled =
+    file === undefined
+      ? IssuesSql.selectRow(sql, number)
+      : RecordSql.selectFileRow(sql, "record_files", file);
   const feed: Outgoing = {
     type: "feed/event",
     repoId,
@@ -320,7 +327,7 @@ function translate(
     involved: event.mentions ?? [],
     subject: { kind: event.subject.kind, id: event.subject.id },
     // The title as it stands at the event, so every row names what it's about.
-    title: about ? (IssuesSql.selectRow(sql, number)?.title ?? null) : null,
+    title: about ? (titled?.title ?? null) : null,
   };
   // What this event adds to the entry's people: its mentions, and a new comment's author.
   const added: Reviews.PeopleAdded = {
@@ -332,7 +339,9 @@ function translate(
   };
   const labelId = Number(event.subject.id);
   const out: Outgoing[] = about
-    ? [feed, review(sql, repoId, number, added)]
+    ? file === undefined
+      ? [feed, review(sql, repoId, number, added)]
+      : [feed]
     : event.subject.kind === "label" &&
         Number.isSafeInteger(labelId) &&
         labelId > 0

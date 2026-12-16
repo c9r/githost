@@ -284,15 +284,28 @@ void describe("a register.ts on serve:system, from docs/using/hooks.md", () => {
     );
     const landed = await push(anas, "main", {
       ".githost/register.ts": guarded,
-      // Numbered issues: one that's a file sets off no `issues` hook yet.
-      ".githost/config": "issues: []\n",
     });
     ok(landed.ok, landed.said);
 
-    const issue = field(
-      await call(cy.token, "POST", `${V3}/issues`, { title: "It stops" }),
-      "number",
-    );
+    // With `.githost/`, an issue is a file, committed on main as cy, once the record has read the
+    // push; until then it's a numbered one, so open them until main moves.
+    const tip = async (): Promise<unknown> =>
+      field(
+        await call(cy.token, "GET", `${V3}/git/ref/heads/main`),
+        "object",
+        "sha",
+      );
+    const before = await tip();
+    let issue: unknown;
+    for (let i = 0; i < 60; i++) {
+      issue = field(
+        await call(cy.token, "POST", `${V3}/issues`, { title: "It stops" }),
+        "number",
+      );
+      if ((await tip()) !== before) break;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    ok((await tip()) !== before, "an issue opened as a file");
     await call(cy.token, "POST", `${V3}/issues/${String(issue)}/labels`, {
       labels: ["bug"],
     });

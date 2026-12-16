@@ -36,6 +36,7 @@ import type * as Inbox from "../inbox/inbox.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesReach from "../issues/issues-reach.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
+import * as PushHooksOps from "../pushhooks/pushhooks-ops.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as RecordBoard from "./record-board.ts";
 import {
@@ -44,6 +45,7 @@ import {
   settingWarnings,
   transcriptDaysOf,
 } from "./record-config.ts";
+import * as RecordEvents from "./record-events.ts";
 import * as RecordFeed from "./record-feed.ts";
 import * as RecordList from "./record-list.ts";
 import * as RecordPeople from "./record-people.ts";
@@ -851,6 +853,12 @@ function namesOf(
   schemaOf: (project: string) => PassKeys,
 ): string[] {
   if (i === null || i.mode !== "diff") return [];
+  // Whom a commit of it named that the file doesn't now: last, so they crowd no one out.
+  const passing = (i.history?.entries ?? []).flatMap((e) =>
+    [e.changed["assignees"]?.old, e.changed["assignees"]?.new].flatMap((v) =>
+      v === undefined || v === null ? [] : assigneesOf({ assignees: v }),
+    ),
+  );
   const out = new Set<string>();
   // `next`: the assignees of the cards at or near each touched column's top.
   for (const cards of next.tops.values())
@@ -912,6 +920,7 @@ function namesOf(
       ))
         out.add(n);
   }
+  for (const n of passing) out.add(n);
   return [...out];
 }
 
@@ -1440,6 +1449,16 @@ function applyIssues(
     // assigned whom. Reads record_files only, which nothing has changed yet.
     const moved = renamesOf(sql, i.files, i.built_from, now);
     const tells = tellsOf(sql, i.files, moved, people, schemaOf);
+    // What happened to each issue, for webhooks and hooks: as each commit's pusher did it.
+    const happened = RecordEvents.eventsOf(
+      sql,
+      i,
+      moved,
+      people,
+      (path) => priorOf(sql, path),
+      context.entity.defaultBranch,
+      RecordSql.metaGet(sql, "issues_from") ?? null,
+    );
     assignedByOf(sql, i.files, moved, who);
     // The decision feed's marks: each decision file the diff added, changed or deleted.
     const decisions: string[] = [];
@@ -1528,6 +1547,7 @@ function applyIssues(
         { act: Acts.NOBODY },
       );
     }
+    RecordEvents.queue(sql, happened(), now);
     RecordSql.clearNoted(
       sql,
       i.files.map((f) => f.path),
@@ -1572,6 +1592,18 @@ function applyIssues(
   if (RecordSql.metaGet(sql, "issues_build_truncated") === undefined)
     RecordSql.pruneHistory(sql);
   RecordSql.clearNoted(sql, "all");
+  // Nothing was compared, so what the pushes since the last index did to issues raised no event.
+  const from = RecordSql.metaGet(sql, "issues_from");
+  if (from !== undefined && from !== i.built_from)
+    PushHooksOps.unread(
+      sql,
+      {
+        ref: HEADS + context.entity.defaultBranch,
+        old: from,
+        new: i.built_from,
+      },
+      now,
+    );
   finishIndex(sql, i);
 }
 

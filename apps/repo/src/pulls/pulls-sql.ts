@@ -21,6 +21,7 @@ import migration0008 from "../../migrations/pulls/0008-proposals.sql";
 import migration0009 from "../../migrations/pulls/0009-review-comments-review.sql";
 import migration0010 from "../../migrations/pulls/0010-counts-unknown.sql";
 import migration0011 from "../../migrations/pulls/0011-code-oid.sql";
+import migration0012 from "../../migrations/pulls/0012-merged-into.sql";
 import * as IssuesReach from "../issues/issues-reach.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
@@ -46,6 +47,7 @@ const pullsMigrations: readonly Migration[] = [
   },
   { aspect: "pulls", version: 10, name: "counts-unknown", sql: migration0010 },
   { aspect: "pulls", version: 11, name: "code-oid", sql: migration0011 },
+  { aspect: "pulls", version: 12, name: "merged-into", sql: migration0012 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -826,6 +828,61 @@ function selectMergedAs(
       JSON.stringify(oids),
     )
     .toArray();
+}
+
+/** A merged pull request's opener. */
+interface Brought {
+  readonly number: number;
+  readonly opener: Repo.Actor;
+}
+
+type BroughtRow = {
+  readonly number: number;
+  readonly authorId: number;
+  readonly authorOwnerId: number | null;
+};
+
+const broughtOf = (r: BroughtRow): Brought => ({
+  number: r.number,
+  opener: { accountId: r.authorId, ownerId: r.authorOwnerId },
+});
+
+const BROUGHT =
+  "SELECT p.number, i.author_id AS authorId, i.author_owner_id AS authorOwnerId " +
+  "FROM pulls p JOIN issues i ON i.number = p.number ";
+
+/** The pulls merged into `branch` from `since` on, the newest `limit`. */
+function selectMergedInto(
+  sql: SqlStorage,
+  branch: string,
+  since: number,
+  limit: number,
+): Brought[] {
+  return sql
+    .exec<BroughtRow>(
+      BROUGHT +
+        "WHERE p.base_ref = ? AND p.merged_at >= ? ORDER BY p.merged_at DESC, p.number DESC LIMIT ?",
+      branch,
+      since,
+      limit,
+    )
+    .toArray()
+    .map(broughtOf);
+}
+
+/** The merged pull that had `oid` as a head, the first of them. */
+function selectMergedWithHead(
+  sql: SqlStorage,
+  oid: Repo.Oid,
+): Brought | undefined {
+  return sql
+    .exec<BroughtRow>(
+      BROUGHT +
+        "WHERE p.merged_at IS NOT NULL AND p.number IN (SELECT number FROM pull_revisions WHERE head_oid = ?) ORDER BY p.number LIMIT 1",
+      oid,
+    )
+    .toArray()
+    .map(broughtOf)[0];
 }
 
 /** The pulls that had `oid` as a head or merged as it: the commit page's pulls. */
@@ -2376,6 +2433,8 @@ export {
   selectOpenPullsForHeads,
   selectCommitPulls,
   selectMergedAs,
+  selectMergedInto,
+  selectMergedWithHead,
   insertRevision,
   selectLastPushAt,
   selectReviewers,
