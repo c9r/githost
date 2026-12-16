@@ -1164,16 +1164,61 @@ mod tests {
         std::fs::remove_dir_all(&root).ok();
     }
 
+    /// Each read, narrowed to the visible packs (`lazy`: the pack of `hidden` alone), answers as it
+    /// does over every pack, filling the lazy pack exactly where `fills` says.
+    fn narrowed_equals_whole(root: &Path, src: &Path, vis: &Path, hidden: &[&str], more: &[&str], reads: &[(&str, serde_json::Value, bool)]) {
+        use serde_json::{Value, json};
+        let file = |p: &Path| std::fs::read(p).unwrap();
+        // Packs of exactly these objects (no --revs).
+        let packed = |ids: &[&str], name: &str| {
+            let base = root.join(name);
+            let id = line(src, &["pack-objects", "-q", base.to_str().unwrap()], ids.iter().map(|i| format!("{i}\n")).collect::<String>().as_bytes());
+            let pack = root.join(format!("{name}-{id}.pack"));
+            (file(&pack), file(&pack.with_extension("idx")))
+        };
+        let (hid, hid_idx) = packed(hidden, "hidden");
+        let (more, more_idx) = packed(more, "more");
+        let stored = HashMap::from([
+            ("r/vis.pack".to_owned(), file(vis)),
+            ("r/vis.idx".to_owned(), file(&vis.with_extension("idx"))),
+            ("r/more.pack".to_owned(), more),
+            ("r/more.idx".to_owned(), more_idx),
+            ("r/hid.pack".to_owned(), hid),
+            ("r/hid.idx".to_owned(), hid_idx),
+        ]);
+        let (url, log, _) = gateway(stored);
+        let mut n = 0;
+        let mut read = |action: &str, lazy: &[&str], o: &Value| {
+            n += 1;
+            let cfg = Cfg { data: root.join(format!("d{n}")), ..crate::upload_tests::cfg(&url) };
+            let mut body = json!({"repo": "r", "packs": ["r/vis.pack", "r/more.pack", "r/hid.pack"], "lazy": lazy});
+            body.as_object_mut().unwrap().extend(o.as_object().unwrap().clone());
+            lock(&log).clear();
+            let out = match crate::code::handle(&cfg, action, &serde_json::to_vec(&body).unwrap(), None) {
+                crate::api::Out::Json(s, v) => (s, v),
+                crate::api::Out::Bytes(b, _) | crate::api::Out::JsonBytes(b) => (200, json!(String::from_utf8_lossy(&b))),
+                _ => (0, Value::Null),
+            };
+            (out, lock(&log).iter().any(|l| l.contains("r/hid.")))
+        };
+        for (action, o, fills) in reads {
+            let ((ws, wv), _) = read(action, &[], o);
+            assert_eq!(ws, 200, "{action} {o}: {wv}");
+            let ((ns, nv), filled) = read(action, &["r/hid.pack"], o);
+            assert_eq!((ns, &nv), (ws, &wv), "{action} {o}: narrowed answered otherwise");
+            assert_eq!(filled, *fills, "{action} {o}: filled the lazy pack");
+        }
+    }
+
     /// A read narrowed to the visible packs answers exactly as one over every pack, even where the
     /// rule behind narrowing were broken: a commit in a visible pack whose parent's blob only a
     /// lazy pack holds. Each read that touches the blob misses it, and the miss is an error (never
     /// an empty blob or an unknown size), so the backstop reads again with every pack.
     #[test]
     fn a_narrowed_code_read_answers_as_a_whole_one() {
-        use serde_json::{Value, json};
+        use serde_json::json;
         let root = scratch("narrowed");
         let (src, vis, tip) = repository(&root, 5, &[]);
-        let file = |p: &Path| std::fs::read(p).unwrap();
         let hash = |text: &[u8]| line(&src, &["hash-object", "-w", "--stdin"], text);
         let listed = git(&src, &["ls-tree", &tip], b"");
         let tree_with = |more: &str| line(&src, &["mktree"], [listed.as_slice(), more.as_bytes()].concat().as_slice());
@@ -1187,38 +1232,6 @@ mod tests {
         let c_tree = tree_with(&format!("040000 tree {gh}\t.github\n100644 blob {new}\tlazy.txt\n"));
         let p = line(&src, &["commit-tree", &p_tree, "-p", &tip, "-m", "p"], b"");
         let c = line(&src, &["commit-tree", &c_tree, "-p", &p, "-m", "c"], b"");
-        // Packs of exactly these objects: the old blob alone in the lazy pack, the rest visible.
-        let packed = |ids: &[&str], name: &str| {
-            let base = root.join(name);
-            let id = line(&src, &["pack-objects", "-q", base.to_str().unwrap()], ids.iter().map(|i| format!("{i}\n")).collect::<String>().as_bytes());
-            let pack = root.join(format!("{name}-{id}.pack"));
-            (file(&pack), file(&pack.with_extension("idx")))
-        };
-        let (hid, hid_idx) = packed(&[&old], "hidden");
-        let (more, more_idx) = packed(&[&p, &c, &p_tree, &c_tree, &gh, &wf, &yml, &new], "more");
-        let stored = HashMap::from([
-            ("r/vis.pack".to_owned(), file(&vis)),
-            ("r/vis.idx".to_owned(), file(&vis.with_extension("idx"))),
-            ("r/more.pack".to_owned(), more),
-            ("r/more.idx".to_owned(), more_idx),
-            ("r/hid.pack".to_owned(), hid),
-            ("r/hid.idx".to_owned(), hid_idx),
-        ]);
-        let (url, log, _) = gateway(stored);
-        let mut n = 0;
-        let mut read = |action: &str, lazy: &[&str], o: Value| {
-            n += 1;
-            let cfg = Cfg { data: root.join(format!("d{n}")), ..crate::upload_tests::cfg(&url) };
-            let mut body = json!({"repo": "r", "packs": ["r/vis.pack", "r/more.pack", "r/hid.pack"], "lazy": lazy});
-            body.as_object_mut().unwrap().extend(o.as_object().unwrap().clone());
-            lock(&log).clear();
-            let out = match crate::code::handle(&cfg, action, &serde_json::to_vec(&body).unwrap(), None) {
-                crate::api::Out::Json(s, v) => (s, v),
-                crate::api::Out::Bytes(b, _) | crate::api::Out::JsonBytes(b) => (200, json!(String::from_utf8_lossy(&b))),
-                _ => (0, Value::Null),
-            };
-            (out, lock(&log).iter().any(|l| l.contains("r/hid.")))
-        };
         let reads = [
             ("diff", json!({"head": c}), true),
             ("diff", json!({"head": c, "base": p, "stats": true}), true),
@@ -1230,13 +1243,33 @@ mod tests {
             ("object", json!({"oid": p_tree, "kind": "tree", "api": ""}), true),
             ("workflows", json!({"commit": c}), false),
         ];
-        for (action, o, misses) in reads {
-            let ((ws, wv), _) = read(action, &[], o.clone());
-            assert_eq!(ws, 200, "{action} {o}: {wv}");
-            let ((ns, nv), filled) = read(action, &["r/hid.pack"], o.clone());
-            assert_eq!((ns, &nv), (ws, &wv), "{action} {o}: narrowed answered otherwise");
-            assert_eq!(filled, misses, "{action} {o}: filled the lazy pack");
-        }
+        narrowed_equals_whole(&root, &src, &vis, &[&old], &[&p, &c, &p_tree, &c_tree, &gh, &wf, &yml, &new], &reads);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// The same where only the lazy pack holds a visible commit's parent commit: a walk for a
+    /// merge base that misses it isn't "no common ancestor", so the read runs again whole.
+    #[test]
+    fn a_narrowed_merge_base_walk_answers_as_a_whole_one() {
+        use serde_json::json;
+        let root = scratch("narrowed-walk");
+        let (src, vis, tip) = repository(&root, 5, &[]);
+        let hash = |text: &[u8]| line(&src, &["hash-object", "-w", "--stdin"], text);
+        let listed = git(&src, &["ls-tree", &tip], b"");
+        let tree_with = |more: &str| line(&src, &["mktree"], [listed.as_slice(), more.as_bytes()].concat().as_slice());
+        let one = hash(b"one\n");
+        let two = hash(b"two\n");
+        let p_tree = tree_with(&format!("100644 blob {one}\tw.txt\n"));
+        let c_tree = tree_with(&format!("100644 blob {two}\tw.txt\n"));
+        let p = line(&src, &["commit-tree", &p_tree, "-p", &tip, "-m", "p"], b"");
+        let c = line(&src, &["commit-tree", &c_tree, "-p", &p, "-m", "c"], b"");
+        let reads = [
+            ("diff", json!({"head": c, "base": tip, "stats": true}), true),
+            ("compare", json!({"base": tip, "head": c}), true),
+            ("rawdiff", json!({"head": c, "base": tip}), true),
+            ("hunks", json!({"head": c, "base": tip, "mergeBase": true, "comments": [{"path": "w.txt", "line": 1}]}), true),
+        ];
+        narrowed_equals_whole(&root, &src, &vis, &[&p], &[&c, &p_tree, &c_tree, &one, &two], &reads);
         std::fs::remove_dir_all(&root).ok();
     }
 

@@ -192,11 +192,19 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
             _ => Out::Json(404, json!({"error": "unknown action"})),
         })
     };
-    let out = match run(false) {
+    MISSED.set(false);
+    let first = run(false);
+    let missed = MISSED.replace(false);
+    let out = match first {
         // The backstop: by the hidden packs' rule (nothing visible depends on one) this never runs.
         // If it does, it's a bug to hear about, and the reader still gets an answer.
         Err(e) if narrowed.get() => {
             eprintln!("code {action}: failed on the visible packs alone ({e}); BUG: run again with the hidden ones");
+            run(true)
+        }
+        // A walk that read a miss as an answer (`missed`) answered over too few packs just the same.
+        Ok(_) if narrowed.get() && missed => {
+            eprintln!("code {action}: a walk missed an object in the visible packs alone; BUG: run again with the hidden ones");
             run(true)
         }
         r => r,
@@ -205,6 +213,21 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
         Ok(o) => o,
         Err(e) => Out::Json(500, json!({"error": e.to_string()})),
     }
+}
+
+thread_local! {
+    /// Set when a read on this thread took a failed object read for an answer (a commit walk's
+    /// error as "no merge base"), so `handle` runs a narrowed read again over every pack.
+    static MISSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `r`'s value, or None for an error, noted as a miss (MISSED) where an error can't be passed on.
+pub(crate) fn or_missed<T, E: std::fmt::Display>(what: &str, r: Result<T, E>) -> Option<T> {
+    r.inspect_err(|e| {
+        eprintln!("{what}: {e}");
+        MISSED.set(true);
+    })
+    .ok()
 }
 
 /// The view a code read runs on. `lazy` are the listed packs set apart as hidden (repo's
@@ -790,11 +813,12 @@ pub(crate) fn merge_base(g: &gix::Repository, base: ObjectId, head: ObjectId) ->
 pub(crate) fn merge_base_capped(g: &gix::Repository, base: ObjectId, head: ObjectId, time: std::time::Duration, max_commits: usize) -> Result<Option<ObjectId>, Value> {
     let caps = Caps::new(g, time, max_commits);
     let mut graph = gix::revwalk::Graph::new(&caps, None);
-    let mb = gix::revision::plumbing::merge_base(base, &[head], &mut graph).ok().flatten().map(|b| *b.first());
+    let found = gix::revision::plumbing::merge_base(base, &[head], &mut graph);
     let advice = "Its base and head are too far apart to diff: merge or rebase the head onto a newer base.";
     match caps.timeout(&format!("finding the merge base of {base} and {head}"), advice) {
         Some(v) => Err(v),
-        None => Ok(mb),
+        // An error under the caps is an object the walk couldn't read, never "no common ancestor".
+        None => Ok(or_missed(&format!("the merge base of {base} and {head}"), found).flatten().map(|b| *b.first())),
     }
 }
 
@@ -810,10 +834,10 @@ pub(crate) fn reached(g: &gix::Repository, id: ObjectId, tips: &[ObjectId]) -> R
     }
     let caps = Caps::new(g, COMPARE_TIME, COMPARE_COMMITS);
     let mut graph = gix::revwalk::Graph::new(&caps, None);
-    let base = gix::revision::plumbing::merge_base(id, tips, &mut graph).ok().flatten().map(|b| *b.first());
+    let found = gix::revision::plumbing::merge_base(id, tips, &mut graph);
     match caps.timeout(&format!("looking for {id} in the repository's history"), "Push it with git instead.") {
         Some(v) => Err(v),
-        None => Ok(base == Some(id)),
+        None => Ok(or_missed(&format!("looking for {id}"), found).flatten().map(|b| *b.first()) == Some(id)),
     }
 }
 
@@ -860,7 +884,7 @@ fn compare_capped(cfg: &Cfg, g: &gix::Repository, o: &Value, time: std::time::Du
     let caps = Caps::new(g, time, max_commits);
     let walks = (|| -> Res<_> {
         let mut graph = gix::revwalk::Graph::new(&caps, None);
-        let mb = gix::revision::plumbing::merge_base(base, &[head], &mut graph).ok().flatten().map(|b| *b.first());
+        let mb = gix::revision::plumbing::merge_base(base, &[head], &mut graph)?.map(|b| *b.first());
         let walk = |from: ObjectId, hide: ObjectId| -> Res<(Vec<(i64, ObjectId)>, bool)> {
             let mut v = Vec::new();
             for info in gix::traverse::commit::Simple::new([from], &caps).hide([hide])? {
@@ -1320,7 +1344,7 @@ fn readme(g: &gix::Repository, o: &Value) -> Res<Out> {
             markdown::Target::Link => {
                 let is_dir = target.is_empty()
                     || url.ends_with('/')
-                    || root.clone().lookup_entry_by_path(&target).ok().flatten().is_some_and(|e| e.mode().is_tree());
+                    || or_missed(&format!("readme link {target}"), root.clone().lookup_entry_by_path(&target)).flatten().is_some_and(|e| e.mode().is_tree());
                 if is_dir { tree_t.as_ref()? } else { blob_t.as_ref()? }
             }
         };
@@ -1418,7 +1442,11 @@ fn blame(cfg: &Cfg, repo: &str, g: &gix::Repository, o: &Value) -> Res<Out> {
     let mut v = json!({"commit": commit.to_string(), "path": path, "lines": lines, "ranges": hunks,
         "commits": commits, "stats": {"commitsTraversed": s.commits_traversed, "blobsDiffed": s.blobs_diffed,
         "ms": t.elapsed().as_millis() as u64}, "key": what});
-    write_atomic(&file, &serde_json::to_vec(&v)?).ok();
+    // Not kept when the walk missed an object: `handle` runs it again over every pack, and that
+    // answer is the one to keep.
+    if !MISSED.get() {
+        write_atomic(&file, &serde_json::to_vec(&v)?).ok();
+    }
     v.as_object_mut().map(|m| m.remove("key"));
     v["cached"] = json!(false);
     Ok(Out::Json(200, v))
@@ -1515,6 +1543,11 @@ impl gix::objs::Find for Caps {
             return Err(self.stop(Cap::Time));
         }
         let found = self.odb.try_find(id, buffer)?;
+        if found.is_none() {
+            // gix's commit graph takes a parent it can't find as no parent (a merge base walk
+            // answers "none" for it): noted, so a narrowed read runs again over every pack.
+            let _: Option<()> = or_missed("a walk", Err(format!("{id} not found")));
+        }
         if found.as_ref().is_some_and(|d| d.kind == gix::objs::Kind::Commit) {
             self.commits.set(self.commits.get() + 1);
             if self.commits.get() > self.max_commits {
