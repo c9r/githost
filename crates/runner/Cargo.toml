@@ -24,6 +24,7 @@ libc = "0.2"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 crc32fast = "1"
 sha2 = "0.10"
+shlex = "2"
 githost-wire = { path = "../wire" }
 
 [build-dependencies]

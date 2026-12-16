@@ -109,6 +109,11 @@ fn main() {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o711)).expect("data dir permissions");
     }
+    if own {
+        if let Err(e) = githost_runner::dockerd::on_demand() {
+            eprintln!("runner: docker: {e}");
+        }
+    }
     let network = std::env::var("GITHOST_RUNNER_NETWORK").is_ok_and(|v| v == "1");
     let allow_read: Vec<PathBuf> = std::env::var("GITHOST_RUNNER_ALLOW_READ").map(|v| std::env::split_paths(&v).collect()).unwrap_or_default();
     let allow_write: Vec<PathBuf> = std::env::var("GITHOST_RUNNER_ALLOW_WRITE")
