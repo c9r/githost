@@ -1,0 +1,107 @@
+---
+/**
+ * Agents and those they started, nested (lib/account/tree.ts): each one's name, its state, and the
+ * issue it's on where the viewer may read it. A list inside a list, so the nesting reads as it
+ * looks; the deepest the page reads says how many more it started.
+ *
+ * @example <AgentTreeList nodes={page.roots} owner="ada" />
+ */
+import StateLabel from "./StateLabel.astro";
+import Time from "./Time.astro";
+import { accountPath, agentShown, issuePath, sessionPath, sessionsPath } from "../lib/format";
+import { issueFilePath } from "../lib/record";
+import { goalWords } from "../lib/sessions";
+import type { TreeNode } from "../lib/account/tree";
+
+interface Props {
+  nodes: readonly TreeNode[];
+  /** The owner whose agents these are: their names show without it. */
+  owner: string;
+  /** The outermost list. */
+  top?: boolean;
+}
+const { nodes, owner, top = false } = Astro.props;
+---
+<ul class:list={["tree", { "tree-top": top }]}>
+  {nodes.map((n) => {
+    const notShown = n.started - n.below.length;
+    const live = n.session.state !== "none";
+    return (
+      <li class="tree-item">
+        <div class="tree-row">
+          <a class="tree-name" href={accountPath(n.login, "agent")}>{agentShown(n.login, owner)}</a>
+          {n.revoked ? (
+            <span class="tree-quiet">revoked</span>
+          ) : n.creatorLeft ? (
+            <span class="tree-quiet">stopped: the person it worked for left</span>
+          ) : live ? (
+            <a class="tree-state" href={n.session.session !== null ? sessionPath(n.login, n.session.session) : sessionsPath(n.login)}>
+              <StateLabel kind="session" state={n.session.state} size="sm" />
+            </a>
+          ) : (
+            <span class="tree-quiet">not running</span>
+          )}
+          {live && n.session.since !== null && <span class="tree-since"><Time at={n.session.since} format="words" /></span>}
+          {n.on !== null && (
+            <span class="tree-on">on <a href={"number" in n.on ? issuePath(n.on.repo, n.on.number) : issueFilePath(n.on.repo, n.on.path)}>{goalWords(n.on)}</a></span>
+          )}
+          {notShown > 0 && n.below.length === 0 && (
+            <span class="tree-quiet">started {notShown}</span>
+          )}
+        </div>
+        {n.below.length > 0 && <Astro.self nodes={n.below} owner={owner} />}
+        {notShown > 0 && n.below.length > 0 && (
+          <p class="tree-more">and {notShown} more it started</p>
+        )}
+      </li>
+    );
+  })}
+</ul>
+<style>
+  .tree {
+    list-style: none;
+    margin: 0;
+    padding: 0 0 0 var(--space-5);
+    border-left: 1px solid var(--border-muted);
+    margin-left: var(--space-2);
+  }
+  .tree-top {
+    padding: var(--space-2) var(--card-pad);
+    margin: 0;
+    border: 1px solid var(--border-surface);
+    border-radius: var(--radius-container);
+    background: var(--bg-canvas);
+    box-shadow: var(--shadow-card);
+  }
+  .tree-item { padding-top: var(--space-1); }
+  .tree-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-1) var(--space-3);
+    padding-block: var(--space-1);
+    font-size: var(--text-sm);
+  }
+  /* A standalone link: a 24px line, the least target (WCAG 2.5.8). */
+  .tree-name {
+    display: inline-block;
+    line-height: 24px;
+    font-size: var(--text-body);
+    font-weight: var(--fw-medium);
+    color: var(--fg-default);
+    text-decoration: none;
+    overflow-wrap: anywhere;
+  }
+  .tree-name:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
+  .tree-state { line-height: 24px; text-decoration: none; }
+  .tree-since, .tree-quiet { color: var(--fg-muted); }
+  .tree-on { color: var(--fg-muted); }
+  .tree-on a { color: var(--fg-default); line-height: 24px; }
+  .tree-more {
+    margin: 0;
+    padding: var(--space-1) 0 var(--space-1) var(--space-5);
+    margin-left: var(--space-2);
+    font-size: var(--text-sm);
+    color: var(--fg-muted);
+  }
+</style>

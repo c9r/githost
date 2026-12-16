@@ -681,6 +681,37 @@ void describe("server rendering", () => {
     assert.doesNotMatch((await page()).html, /id="halt-h"/);
   });
 
+  void test("Who started whom: each agent under the one that started it, what it's on only where the viewer reads it", async (t) => {
+    if (await skipPending(t, "/agents/tree")) return;
+    const headers = { cookie: `githost_session=${SESSION}` };
+    // The Agents page leads to it.
+    assert.match(await (await fetch(`${base}/agents`, { headers })).text(), /href="\/agents\/tree"[^>]*>Who started whom</);
+    const res = await fetch(`${base}/agents/tree`, { headers });
+    assert.equal(res.status, 200);
+    // Her organizations (2), the tree, which of its repositories she reads, plus the shell's.
+    assert.ok(Number(res.headers.get("x-githost-web-subrequests")) <= 6);
+    const page = await res.text();
+    assert.match(page, /<h1[^>]*>Who started whom</);
+    // helper and ledger-bot in a list inside builder-1's item; old-bot after it, at the top.
+    const item = /<li class="tree-item"[^>]*>[\s\S]*?>builder-1<\/a>[\s\S]*?<ul[^>]*>([\s\S]*?)<\/ul>/.exec(page);
+    assert.ok(item !== null, "builder-1 holds no list");
+    assert.match(item[1]!, />helper</);
+    assert.match(item[1]!, />ledger-bot</);
+    assert.ok(page.indexOf(">old-bot<") > page.indexOf(">ledger-bot<"));
+    // What it's on: atlas#3, which ada reads; nothing of the repository she doesn't.
+    assert.match(page, /on <a href="\/acceptance\/atlas\/issues\/3"[^>]*>atlas#3<\/a>/);
+    // old-bot's access is revoked.
+    assert.match(page, />old-bot<\/a>[\s\S]*?revoked/);
+    assert.doesNotMatch(page, /vault|hidden\.md/);
+    // Those it started that the page doesn't hold.
+    assert.match(page, /and 1 more it started/);
+    assert.match(page, /started 2/);
+    // A cursor auth refuses reads from the top.
+    const stale = await fetch(`${base}/agents/tree?after=zz`, { headers });
+    assert.equal(stale.status, 200);
+    assert.match(await stale.text(), />builder-1</);
+  });
+
   void test("a person creates an organization they own, and a refused name is the form's error", async (t) => {
     if (await skipPending(t, "/organizations/new")) return;
     const cookie = `githost_session=${SESSION}`;

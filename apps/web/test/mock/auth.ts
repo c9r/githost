@@ -381,8 +381,18 @@ async function agentRoutes(
     // ada's own (the Account itself), or the acceptance org's, which she owns.
     if (path === "/agents" || path.startsWith("/agents/"))
       if (at.name !== "a101" && at.name !== "a1") return forbidden();
+    // The tree (?tree=1): a cursor it didn't give is 400.
+    const asked = new URL(request.url).searchParams;
+    if (method === "GET" && path === "/agents" && asked.has("tree"))
+      return asked.get("after") !== null
+        ? refused(400, "invalid", "after: not a cursor")
+        : json(
+            JSON.stringify(
+              record(fixture.trees)[at.name] ?? { agents: [], next: null },
+            ),
+          );
     // The agents one of them made (?creator=), for its Revoke confirm.
-    const creator = new URL(request.url).searchParams.get("creator");
+    const creator = asked.get("creator");
     if (method === "GET" && path === "/agents" && creator !== null)
       return json(
         JSON.stringify(

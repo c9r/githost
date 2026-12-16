@@ -335,6 +335,8 @@ function agents(): {
   readonly owners: Record<string, Agents.Page>;
   /** By creator's id: the agents builder-1 made, which its Revoke confirm names. */
   readonly made: Record<string, Agents.Page>;
+  /** By owner, as GET /agents?tree=1 answers: builder-1 started two (and one the page doesn't hold). */
+  readonly trees: Record<string, Agents.TreePage>;
   readonly created: Agents.Created;
 } {
   const row = AGENTS_FIXTURES.list.answer.agents[0];
@@ -378,6 +380,19 @@ function agents(): {
           listed(AGENT + 5, 101, "ada/ledger-bot", false, "ledger-bot"),
         ].map((a) => ({ ...a, creatorId: AGENT + 1 })),
       ),
+    },
+    // builder-1 on atlas#3, which ada reads; helper on a file in a repository she doesn't, which
+    // the page leaves out; ledger-bot started two below the depth read.
+    trees: {
+      a101: {
+        agents: [
+          { ...listed(AGENT + 1, 101, "ada/builder-1", false, "Builder"), depth: 0, children: 3, goal: "acceptance/atlas#3" },
+          { ...listed(AGENT + 4, 101, "ada/helper", false, "helper"), creatorId: AGENT + 1, depth: 1, children: 0, goal: "secret/vault:projects/x/issues/hidden.md" },
+          { ...listed(AGENT + 5, 101, "ada/ledger-bot", false, "ledger-bot"), creatorId: AGENT + 1, depth: 1, children: 2, goal: null },
+          { ...listed(AGENT + 3, 101, "ada/old-bot", true, "old-bot"), depth: 0, children: 0, goal: null },
+        ],
+        next: null,
+      },
     },
     created: AGENTS_FIXTURES.create.answer,
   };
