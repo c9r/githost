@@ -28,6 +28,7 @@
     "./audit-sql": "./src/audit-sql.ts",
     "./claims": "./src/claims.ts",
     "./grant": "./src/grant.ts",
+    "./end-day": "./src/end-day.ts",
     "./key-names": "./src/key-names.ts",
     "./known-keys": "./src/known-keys.ts",
     "./key-place": "./src/key-place.ts",

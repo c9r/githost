@@ -1538,7 +1538,10 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
     if (isAnswer(importing)) return importing;
     const id = "00000000-0000-4000-8000-000000000001";
     if (s.method === "POST" && /^\/imports\/[^/]+\/[^/]+$/.test(s.path))
-      return { status: 201, body: { id, partSize: 64 << 20, direct: false } };
+      return {
+        status: 201,
+        body: { id, size: 4, partSize: 64 << 20, parts: 1, direct: false },
+      };
     if (s.method === "GET" && s.path.endsWith("/parts/1"))
       return {
         status: 404,

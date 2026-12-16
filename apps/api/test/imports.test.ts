@@ -15,11 +15,16 @@ describe("imports", () => {
       "/api/repos/acceptance/pin/imports",
       "/api/repos/pin/imports",
     ]) {
-      const started = await call(w, "POST", base, { auth });
+      const started = await call(w, "POST", base, {
+        auth,
+        body: { size: 4 },
+      });
       expect(started.status).toBe(201);
       expect(started.body).toEqual({
         id: ID,
+        size: 4,
         partSize: 64 << 20,
+        parts: 1,
         direct: false,
       });
       expect(
@@ -60,6 +65,7 @@ describe("imports", () => {
     const auth = "Bearer " + w.accounts.person.token;
     const started = await call(w, "POST", "/api/repos/acme/imports/imports", {
       auth,
+      body: { size: 4 },
     });
     expect(started.status).toBe(201);
     expect(
@@ -78,6 +84,12 @@ describe("imports", () => {
       headers: { "content-length": String((64 << 20) + 1) },
     });
     expect(big.status).toBe(413);
+    // A start declares its size, a positive integer.
+    for (const body of [{}, { size: 0 }, { size: 1.5 }, { size: "4" }])
+      expect(
+        (await call(w, "POST", "/api/repos/pin/imports", { auth, body }))
+          .status,
+      ).toBe(422);
     // complete's body past 2 MiB, counted as it's read: refused without buffering the rest.
     const long = await call(
       w,
