@@ -30,18 +30,23 @@ describe("pathGate", () => {
 describe("pathGate: a CI job", () => {
   const CI = ".github/workflows/ci.yml";
 
-  it("may change anything but the workflows, in either folder, and the hooks", () => {
+  it("may change anything but the workflows, in either folder, the hooks and the config", () => {
     const gate = pathGate([JOB_SCOPE]);
     expect(gate.limited).toBe(true);
     expect(gate.check(["src/a.ts", ".github/dependabot.yml"], true)).toEqual({
       ok: true,
     });
-    for (const path of [CI, ".githost/workflows/ci.yml", HOOKS_PATH])
+    for (const path of [
+      CI,
+      ".githost/workflows/ci.yml",
+      HOOKS_PATH,
+      ".githost/config",
+    ])
       expect(gate.check(["src/a.ts", path], true)).toMatchObject({
         ok: false,
         path,
         reason:
-          "a workflow's GITHUB_TOKEN can't create or change .github/workflows/ or .githost/workflows/ or .githost/register.ts; this changes " +
+          "a workflow's GITHUB_TOKEN can't create or change .github/workflows/ or .githost/workflows/ or .githost/register.ts or .githost/config; this changes " +
           path,
       });
   });
@@ -50,13 +55,13 @@ describe("pathGate: a CI job", () => {
     expect(engineScopes([])).toBeNull();
     expect(engineScopes([JOB_SCOPE])).toEqual({
       s: [],
-      n: [...WORKFLOW_PATHS],
+      n: [...WORKFLOW_PATHS, ".githost/config"],
     });
     expect(
       engineScopes([{ source: "this token", paths: ["docs/"] }, JOB_SCOPE]),
     ).toEqual({
       s: [["docs/"]],
-      n: [...WORKFLOW_PATHS],
+      n: [...WORKFLOW_PATHS, ".githost/config"],
     });
   });
 });

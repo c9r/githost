@@ -83,6 +83,8 @@ void describe("ContainerDomain", () => {
       [good, { ...BODY, runnerId: "runner-b" }, 400],
       [good, { ...BODY, kind: "job" }, 400],
       [good, { ...BODY, ownerId: "101" }, 400],
+      [good, { ...BODY, size: "standard-9" }, 400],
+      [good, { ...BODY, size: "basic" }, 400],
     ] as const) {
       const r = await boot(body, bearer);
       assert.equal(r.status, status, r.text);
@@ -128,6 +130,18 @@ void describe("ContainerDomain", () => {
     );
     assert.equal(again.status, 422);
     assert.match(again.text, /retired/);
+  });
+
+  void it("starts a container at the size asked, the smallest when none was", () => {
+    assert.equal(
+      agentStart("image", "https://githost.example", "key").instance,
+      "standard-1",
+    );
+    assert.equal(
+      agentStart("image", "https://githost.example", "key", {}, "standard-4")
+        .instance,
+      "standard-4",
+    );
   });
 
   void it("starts a container with no secret in its environment", () => {

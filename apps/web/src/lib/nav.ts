@@ -311,6 +311,7 @@ export const TOP_LEVEL = [
   "connect",
   "docs",
   "join",
+  "login",
   "manifest.webmanifest",
   "notifications",
   "organizations",

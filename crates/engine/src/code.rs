@@ -148,9 +148,9 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
                 if write != Some(repo) || !key.is_some_and(|k| super::valid_key(k, repo)) {
                     Out::Json(403, json!({"error": format!("a {action} writes only under a grant's own repository")}))
                 } else if action == "make" {
-                    super::make::make(cfg, repo, &g, o)?
+                    api::refused_for_tokens(super::make::make(cfg, repo, &g, fence.as_ref(), lent_reach, o))?
                 } else {
-                    api::merge(cfg, repo, g, o, max_objects)?
+                    api::refused_for_tokens(api::merge(cfg, repo, g, o, max_objects))?
                 }
             }
             // What a ref may be pointed at over the API (make.rs).

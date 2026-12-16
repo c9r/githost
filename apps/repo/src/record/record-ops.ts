@@ -1794,6 +1794,21 @@ function applyIssues(
 }
 
 /**
+ * githost's own commit to the default branch, read into the record before the write answers: the
+ * pass the commit armed, run now (compute's engine 1, directory ≤ 2), so whoever wrote a decision's
+ * answer, a question or a status reads it back at once, and tells others, without "no answer yet"
+ * (product-head, from back-word's decide). A write the record notes itself (record-writes' note)
+ * needn't. A failure leaves it to the armed pass, as a push's: the commit has landed either way.
+ */
+async function settle(access: Repo.ContextAccess, now: number): Promise<void> {
+  try {
+    await compute(access, now);
+  } catch (e) {
+    console.warn("record: reading a write at once failed, left to the pass", e);
+  }
+}
+
+/**
  * record/compute: one pass. Engine 1, directory ≤ 2. A refusal (the engine's answer as a value) is
  * logged and stored as nothing; a transient failure throws, and the next ref update arms another.
  * Arms the next pass when a rebuild has pages left, the first build finished (its tips may be
@@ -2597,7 +2612,7 @@ function board(
   due: string | null,
   now: number,
   /** A view's query, and the viewer's login for `@me`. */
-  view: { readonly q: string; readonly me: string | undefined } | null = null,
+  view: RecordBoard.View | null = null,
   /** Why the viewer can't move a card; null when they move none. */
   writes: RecordBoard.Writes | null = null,
   /** Whether they may push a path on the default branch. */
@@ -2632,7 +2647,14 @@ function board(
   )?.oid;
   const behind =
     read.builtFrom !== null && tip !== undefined && read.builtFrom !== tip;
-  return behind && !read.pending ? { ...read, pending: true } : read;
+  // A column is written in the issue folder's schema, which only a repository that keeps issue files
+  // (a `.githost/` folder) reads: elsewhere Add column would write a file nothing reads (design-head).
+  const columns = read.columnsEditable && keepsIssueFiles(sql);
+  return {
+    ...read,
+    pending: read.pending || behind,
+    columnsEditable: columns,
+  };
 }
 
 /** The issue folder when the repository names none: the default's. */
@@ -2681,7 +2703,13 @@ function list(
       type: "not-found",
       message: `no project at ${project}`,
     });
-  return RecordList.readList(sql, project, issuesFolderOf(sql), now, ask);
+  return RecordList.readList(
+    sql,
+    project,
+    issuesFolderOf(sql) ?? DEFAULT_ISSUES,
+    now,
+    ask,
+  );
 }
 
 /** The issue files at `paths`: each one's title, and whether it's open by its project's schema. */
@@ -2717,6 +2745,7 @@ function similar(access: Repo.ContextAccess, title: string): Record_.Similar {
 }
 
 export {
+  settle,
   inProjectFolder,
   keepsIssueFiles,
   questionsFolderOf,

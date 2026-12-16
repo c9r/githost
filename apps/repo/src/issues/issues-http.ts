@@ -391,14 +391,27 @@ async function routeIssues(
       const acting = actingWithJob(access, answer);
       await mustAssign(access, "assignees", open.create.assignees);
       const filed = await RecordNumbers.open(access, answer, open.create, now);
-      if (filed !== undefined) return json(filed, 201);
+      if (!("kept" in filed))
+        return json(
+          { ...filed, kept: "file", refused: null } satisfies Issues.Opened,
+          201,
+        );
       const teamMentions = await NotifyTeams.expand(
         access.context,
         open.teams,
         acting.actor.accountId,
       );
       return json(
-        IssuesOps.openIssue(access, acting, { ...open, teamMentions }, now),
+        {
+          ...IssuesOps.openIssue(
+            access,
+            acting,
+            { ...open, teamMentions },
+            now,
+          ),
+          kept: filed.kept,
+          refused: filed.refused,
+        } satisfies Issues.Opened,
         201,
       );
     }
