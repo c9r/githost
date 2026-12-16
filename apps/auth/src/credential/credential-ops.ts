@@ -985,7 +985,12 @@ async function createDeviceToken(
       expires: { kind: "at", at: body.expiresAt },
     },
     now,
-    { madeBy: context.entity.accountId, madeWith: "signed-in", end: null },
+    {
+      madeBy: context.entity.accountId,
+      madeWith: "signed-in",
+      end: null,
+      actor: AccountOps.selfActor(context.entity),
+    },
     () => {
       const still = CredentialSql.selectByHash(context.sql, session.hash);
       if (still === undefined || !Credential.isLive(still, now))
