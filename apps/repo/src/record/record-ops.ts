@@ -1794,6 +1794,21 @@ function applyIssues(
 }
 
 /**
+ * githost's own commit to the default branch, read into the record before the write answers: the
+ * pass the commit armed, run now (compute's engine 1, directory ≤ 2), so whoever wrote a decision's
+ * answer, a question or a status reads it back at once, and tells others, without "no answer yet"
+ * (product-head, from back-word's decide). A write the record notes itself (record-writes' note)
+ * needn't. A failure leaves it to the armed pass, as a push's: the commit has landed either way.
+ */
+async function settle(access: Repo.ContextAccess, now: number): Promise<void> {
+  try {
+    await compute(access, now);
+  } catch (e) {
+    console.warn("record: reading a write at once failed, left to the pass", e);
+  }
+}
+
+/**
  * record/compute: one pass. Engine 1, directory ≤ 2. A refusal (the engine's answer as a value) is
  * logged and stored as nothing; a transient failure throws, and the next ref update arms another.
  * Arms the next pass when a rebuild has pages left, the first build finished (its tips may be
@@ -2724,6 +2739,7 @@ function similar(access: Repo.ContextAccess, title: string): Record_.Similar {
 }
 
 export {
+  settle,
   inProjectFolder,
   keepsIssueFiles,
   questionsFolderOf,
