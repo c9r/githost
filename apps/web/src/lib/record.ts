@@ -33,7 +33,10 @@ export type RecordPlan = { path: string; heading: string };
 /** A project: any directory holding a `status:` or `plan:` file. The root's path and name are "". */
 export type RecordProject = {
   path: string;
+  /** Its folder's name (`coast-path`). */
   name: string;
+  /** The name it was started with ("Coast path"), when its status heading is that; else null. */
+  title: string | null;
   /** The nearest project above ("" at the top); null for the root. */
   parent: string | null;
   status_path: string | null;
