@@ -12,6 +12,7 @@ import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as CiSecretsOps from "../src/ci/ci-secrets-ops.ts";
 import * as DecisionsSql from "../src/decisions/decisions-sql.ts";
 import * as RecordEvent from "../src/events/record.ts";
+import * as ForksSql from "../src/forks/forks-sql.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import type * as Issues from "../src/issues/issues.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
@@ -336,6 +337,8 @@ describe("runs of code that isn't the repository's own", () => {
         const context = instance.context;
         if (context === undefined) throw new Error("not constructed");
         const sql = state.storage.sql;
+        // A fork's head is in this repository's network, whose packs its pull's run reads.
+        ForksSql.setNetwork(sql, w.repoId);
         state.storage.transactionSync(() => {
           const number = IssuesSql.allocateNumber(sql, "pull", null, 1);
           IssuesSql.insert(sql, {

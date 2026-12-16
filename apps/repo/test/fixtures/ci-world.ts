@@ -159,7 +159,8 @@ async function world(): Promise<World> {
             forks: new Map(),
           }),
       },
-      forks: unusedForks,
+      // A fork pull's head lends its packs for its workflow files' read: none, in this world.
+      forks: { ...unusedForks, lend: () => Promise.resolve({ keys: [] }) },
       tenant: {
         roles: () => Promise.reject(new Error("no roles batch here")),
         // The lowest role over the principal and every link of its chain, as the Tenant answers.
