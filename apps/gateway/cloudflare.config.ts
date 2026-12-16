@@ -16,7 +16,6 @@ import {
   triggers,
   type Bindings,
 } from "cf/config";
-import { readInstance } from "../../scripts/selfhost/instance.ts";
 import { resources, type GatewayResources, type Mode } from "./resources.ts";
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 
@@ -59,9 +58,9 @@ export default defineConfig(({ mode }) => {
   // cf's default mode differs between its bundlers, so anything but "production" is local.
   const m: Mode = mode === "production" ? "production" : "local";
   const production = m === "production";
-  const instance = readInstance();
-  const r: GatewayResources = instance?.resources ?? resources(m);
-  const name = instance?.gateway ?? "githost-gateway";
+  // Built only for the suites still on it (scripts/serve.ts); never deployed, so no instance.
+  const r: GatewayResources = resources(m);
+  const name = "githost-gateway";
 
   const containers = r.containers.map((c) => ({
     resource: c,
@@ -93,14 +92,12 @@ export default defineConfig(({ mode }) => {
   for (const b of r.r2) env[b.binding] = bindings.r2({ name: b.name });
   for (const q of r.queues.producers)
     env[q.binding] = bindings.queue({ name: q.queue });
-  // The web Worker. It binds the gateway's UiApi back, so an instance's first deploy goes
-  // without it (withWeb false), then web, then the gateway with it (scripts/selfhost).
-  if (instance === undefined || instance.withWeb)
-    for (const s of r.services)
-      env[s.binding] = bindings.worker({
-        worker: instance?.web ?? s.service,
-        ...(s.entrypoint !== undefined ? { exportName: s.entrypoint } : {}),
-      });
+  // The web Worker.
+  for (const s of r.services)
+    env[s.binding] = bindings.worker({
+      worker: s.service,
+      ...(s.entrypoint !== undefined ? { exportName: s.entrypoint } : {}),
+    });
   for (const l of r.ratelimits)
     env[l.binding] = bindings.rateLimit({
       namespace: l.namespaceId,
@@ -112,12 +109,8 @@ export default defineConfig(({ mode }) => {
 
   if (production) {
     env.ENGINE_URL = bindings.text("http://engine");
-    env.PUBLIC_ORIGIN = bindings.text(
-      `https://${instance?.host ?? "git.example.com"}`,
-    );
+    env.PUBLIC_ORIGIN = bindings.text("https://git.example.com");
     env.SUBREQUEST_BUDGET = bindings.text("count");
-    for (const [k, v] of Object.entries(instance?.vars ?? {}))
-      env[k] = bindings.text(v);
     for (const s of r.secrets) env[s] = bindings.secret();
   } else {
     for (const [k, v] of Object.entries(LOCAL_VARS)) env[k] = bindings.text(v);
