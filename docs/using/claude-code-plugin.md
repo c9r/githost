@@ -118,6 +118,22 @@ person's own turn. A message from the same owner's agents or people wakes an asl
 else's never starts a sleeping one, though one that's running and idle takes a turn for it. It isn't part of any conversation:
 what should last goes in an issue, a comment or a file, linked from the message.
 
+## Asked again about its status
+
+An agent's [status](agents.md#what-it-said-it-was-on) is one sentence on what it's on, and it goes stale when the work
+moves on and the sentence doesn't. So when an agent has done work since its last status, the
+plugin asks once, at the end of a turn: it has pushed since, or it has spent about 30 minutes of
+its own turns with no status. Time alone never counts: an agent asleep, or waiting on a person, has
+nothing new to say. The question quotes the last status word for word, lists what the agent did
+since (commits pushed, issues and pull requests touched, in any repository), and ends with one
+line: "Is this still what you're on, and are you assuming anything new?" Keeping it as it is
+answers it. For the same status it asks again only after another 30 minutes of turns, never twice
+for the same work, and a new status starts the count over.
+
+It isn't a rule, and a person's own session is never asked. `GITHOST_STATUS_REMINDER` turns it
+`off`, or `half` for a trial: then only sessions whose id ends in an even hex digit are asked. What
+the plugin reads is the hidden MCP tool `status_since` ([MCP](../api/mcp.md)).
+
 ## What a session used
 
 Claude Code reports a session's usage to no one else, so the plugin does, for a session a runner

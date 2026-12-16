@@ -2081,7 +2081,34 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "One ruleset whole; bypass_actors only for a caller who may change it (settings:write): directory repoByName (1), the Repo's GET /rules?actors=1 (contents:read) (1) (rest getRuleset). 404 for an id no pattern has.",
+      "One ruleset whole; bypass_actors only for a caller who may change it (rules:admin): directory repoByName (1), the Repo's GET /rules?actors=1 (contents:read) (1) (rest getRuleset). 404 for an id no pattern has.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/rulesets",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "GitHub's repository ruleset, written as its one pattern's rule (the rule page's and classic protection's): directory repoByName (1), the Repo's GET /rules (1), the repository for ~DEFAULT_BRANCH (≤1), PUT /protection/:pattern (rules:admin, audit-logged) (1) (rest createRuleset). A pattern protected already gains the ruleset's rules. 201 with the ruleset whole; 422 for more than one pattern, exclusions, enforcement other than active, or a rule type not kept here.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/rulesets/:ruleset_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "A ruleset updated: what's given replaces that part, `rules` all of them, new conditions moving it to their pattern: directory repoByName (1), the Repo's GET /rules (1), the repository for ~DEFAULT_BRANCH (≤1), DELETE the old pattern when it moves (≤1), PUT /protection/:pattern (1) (rest updateRuleset). 404 for an id no pattern has.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/rulesets/:ruleset_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A ruleset's pattern unprotected: directory repoByName (1), the Repo's GET /rules (1), DELETE /protection/:pattern (rules:admin, audit-logged) (1) (rest deleteRuleset). 204; 404 for an id no pattern has.",
   },
   {
     aspect: "rest",
@@ -3466,6 +3493,24 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "Who used a key and when (secrets:write): {uses: [{by: {kind: agent|job, id}, hour, host, call, sent, refused, lastAt, lastSentAt, why}], after}, an hour a row (call: the place's name, or the method; never the path), latest first, 100 a page (?after= from the last); kept 90 days: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/repos/:owner/:repo/keys/:name/workflows",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Let the repository's workflows use a key: {until?} (ms; null until it's taken away). A trusted run's CI job (any branch pushed here, never a fork's pull request) gets its stand-in from its next start. Secrets:write, from a person as for a save. Keys.View: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/repos/:owner/:repo/keys/:name/workflows",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Take a key away from the repository's workflows (secrets:write): a running job's next request with it is refused. 204: directory repoByName (1), the Repo (1).",
   },
   {
     aspect: "rest",

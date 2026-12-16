@@ -4,7 +4,7 @@
  * by the engine after ref updates, read in one bounded request.
  */
 import type { ReachMark } from "./reach";
-import { decisionSlug } from "@githost/lib/decision-page";
+import { decisionSlug, issueSlug } from "@githost/lib/record-page";
 import { ApiError, type Api } from "./api";
 import { repoPath } from "./format";
 
@@ -373,12 +373,12 @@ const segs = (path: string) =>
 export const numberedOf = (path: string): number | null =>
   /^#\d+$/.test(path) ? Number(path.slice(1)) : null;
 /**
- * An issue's page from a card's path: an issue file's under Issues at its own path
- * (/<owner>/<repo>/issues/<path>.md), a numbered issue's (`#12`) at its number.
+ * An issue's page from a card's path: an issue file's under Issues at its own path, less a root
+ * issues/ folder (/<owner>/<repo>/issues/<path>.md), a numbered issue's (`#12`) at its number.
  */
 export const issueFilePath = (repo: string, path: string) => {
   const n = numberedOf(path);
-  return `${repoPath(repo)}/issues/${n === null ? segs(path) : String(n)}`;
+  return `${repoPath(repo)}/issues/${n === null ? segs(issueSlug(path)) : String(n)}`;
 };
 /** A project's own folder name is a page's word (`board`, `overview`): its pages take the word after it too. */
 const reserved = (project: string) => /(^|\/)(board|overview)$/.test(project);
