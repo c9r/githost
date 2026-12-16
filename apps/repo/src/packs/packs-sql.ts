@@ -1111,8 +1111,21 @@ function selectWork(sql: SqlStorage, name: string): number | undefined {
   return row?.due_at ?? undefined;
 }
 
-/** A removal's state as its row has it (migrations/packs/0008). */
-type RemovalRowState = "looking" | "shown" | "refused" | "failed";
+/** A removal's state as its row has it (migrations/packs/0009). */
+type RemovalRowState =
+  | "looking"
+  | "shown"
+  | "counting"
+  | "ready"
+  | "confirmed"
+  | "stopped"
+  | "removing"
+  | "gone"
+  | "refused"
+  | "failed";
+
+/** The states whose steps take the repository's pack job: at most one removal is in one. */
+const REMOVAL_UNDER_WAY = "('looking', 'counting', 'confirmed', 'removing')";
 
 /**
  * A commit being removed for good, while the rounds let go of what holds it: a root for reclaim, so it
@@ -1130,7 +1143,11 @@ interface RemovalVal {
   readonly state: RemovalRowState;
   readonly askedBy: Repo.Actor;
   readonly askedAt: number;
+  /** The step's job running now; null between steps. */
   readonly jobId: string | null;
+  /** The look's job and the count's, whose answers stay on their rows. */
+  readonly lookJobId: string | null;
+  readonly countJobId: string | null;
   readonly error: string | null;
 }
 
@@ -1142,11 +1159,13 @@ type RemovalRow = {
   readonly asked_by_owner_id: number | null;
   readonly asked_at: number;
   readonly job_id: string | null;
+  readonly look_job_id: string | null;
+  readonly count_job_id: string | null;
   readonly error: string | null;
 };
 
 const REMOVAL_COLUMNS =
-  "id, commit_oid, state, asked_by_id, asked_by_owner_id, asked_at, job_id, error";
+  "id, commit_oid, state, asked_by_id, asked_by_owner_id, asked_at, job_id, look_job_id, count_job_id, error";
 
 const removalOf = (r: RemovalRow): RemovalVal => ({
   id: r.id,
@@ -1155,6 +1174,8 @@ const removalOf = (r: RemovalRow): RemovalVal => ({
   askedBy: { accountId: r.asked_by_id, ownerId: r.asked_by_owner_id },
   askedAt: r.asked_at,
   jobId: r.job_id,
+  lookJobId: r.look_job_id,
+  countJobId: r.count_job_id,
   error: r.error,
 });
 
@@ -1188,20 +1209,32 @@ function selectRemoval(sql: SqlStorage, id: number): RemovalVal | undefined {
   return row === undefined ? undefined : removalOf(row);
 }
 
-/** The removal looking, if one is (at most one: commit_removals_looking). */
-function selectRemovalLooking(sql: SqlStorage): RemovalVal | undefined {
+/** The removal under way, if one is (at most one: commit_removals_under_way). */
+function selectRemovalUnderWay(sql: SqlStorage): RemovalVal | undefined {
   const [row] = sql
     .exec<RemovalRow>(
-      `SELECT ${REMOVAL_COLUMNS} FROM commit_removals WHERE state = 'looking'`,
+      `SELECT ${REMOVAL_COLUMNS} FROM commit_removals WHERE state IN ${REMOVAL_UNDER_WAY}`,
     )
     .toArray();
   return row === undefined ? undefined : removalOf(row);
 }
 
-function setRemovalJob(sql: SqlStorage, id: number, jobId: string): void {
-  sql.exec("UPDATE commit_removals SET job_id = ? WHERE id = ?", jobId, id);
+/** The step `step` of removal `id` runs as the job `jobId`, whose answer stays on its row. */
+function setRemovalJob(
+  sql: SqlStorage,
+  id: number,
+  step: "look" | "count",
+  jobId: string,
+): void {
+  sql.exec(
+    `UPDATE commit_removals SET job_id = ?, ${step === "look" ? "look_job_id" : "count_job_id"} = ? WHERE id = ?`,
+    jobId,
+    jobId,
+    id,
+  );
 }
 
+/** Removal `id` moves to `state`, between steps (no job running for it). */
 function setRemovalState(
   sql: SqlStorage,
   id: number,
@@ -1209,7 +1242,7 @@ function setRemovalState(
   error: string | null,
 ): void {
   sql.exec(
-    "UPDATE commit_removals SET state = ?, error = ? WHERE id = ?",
+    "UPDATE commit_removals SET state = ?, error = ?, job_id = NULL WHERE id = ?",
     state,
     error,
     id,
@@ -1265,7 +1298,7 @@ export {
   insertJob,
   insertRemoval,
   selectRemoval,
-  selectRemovalLooking,
+  selectRemovalUnderWay,
   setRemovalJob,
   setRemovalState,
   selectJob,

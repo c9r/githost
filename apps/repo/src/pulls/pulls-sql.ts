@@ -2383,6 +2383,22 @@ const rootsWhere = (which: string): readonly string[] => [
 const OPEN_ROOTS: readonly string[] = rootsWhere(`(${OPEN})`);
 const DONE_ROOTS: readonly string[] = rootsWhere(`NOT (${OPEN})`);
 
+/**
+ * The closed and merged pulls whose head, base or merge is one of `oids` (a JSON array, at most a
+ * few hundred), by number, with the one it is: one scan.
+ */
+function selectDoneAt(
+  sql: SqlStorage,
+  oids: string,
+): { readonly number: number; readonly oid: string }[] {
+  return sql
+    .exec<{ number: number; oid: string }>(
+      `SELECT number, CASE WHEN head_oid IN (SELECT value FROM json_each(?1)) THEN head_oid WHEN base_oid IN (SELECT value FROM json_each(?1)) THEN base_oid ELSE merged_oid END AS oid FROM pulls WHERE NOT (${OPEN}) AND (head_oid IN (SELECT value FROM json_each(?1)) OR base_oid IN (SELECT value FROM json_each(?1)) OR merged_oid IN (SELECT value FROM json_each(?1))) ORDER BY number`,
+      oids,
+    )
+    .toArray();
+}
+
 /** The newest pulls' heads, at most `limit`. */
 function selectHeads(sql: SqlStorage, limit: number): Repo.Oid[] {
   return sql
@@ -2429,6 +2445,7 @@ export {
   countReviewComments,
   ROOTS,
   OPEN_ROOTS,
+  selectDoneAt,
   DONE_ROOTS,
   selectHeads,
   selectDrafts,

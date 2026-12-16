@@ -1,6 +1,7 @@
 // What holds a commit, by who can clear it, for removing a commit for good (program
 // design/remove-commit.md). Together the two lists are what stays (reclaim's STAYING_QUERIES), no
 // more and no less: a root in neither would keep a commit that nobody is told about.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import * as DecisionsSql from "../decisions/decisions-sql.ts";
 import * as MergeQueueSql from "../merge-queue/merge-queue-sql.ts";
 import * as ObjectsSql from "../objects/objects-sql.ts";
@@ -31,4 +32,32 @@ const LETS_GO: readonly string[] = [
   ...ObjectsSql.ROOTS,
 ];
 
-export { IN_THE_WAY, LETS_GO };
+/** One of LETS_GO's holders, as the page names it. */
+type Holder =
+  | { readonly kind: "kept"; readonly seq: number; readonly ref: string; readonly oid: string }
+  | { readonly kind: "pull"; readonly number: number; readonly oid: string }
+  | { readonly kind: "made"; readonly object: string; readonly oid: string };
+
+/**
+ * What the roots `oids` are among LETS_GO (a `reaches` answer's `holding`, at most 500): each kept
+ * tip, closed or merged pull and made object at one, by kind. A root that has gone since names
+ * nothing. Three scans, no call.
+ */
+function named(sql: SqlStorage, oids: readonly string[]): Holder[] {
+  if (oids.length === 0) return [];
+  const json = JSON.stringify(oids);
+  return [
+    ...RefsSql.selectKeptAt(sql, json).map(
+      (k): Holder => ({ kind: "kept", ...k }),
+    ),
+    ...PullsSql.selectDoneAt(sql, json).map(
+      (p): Holder => ({ kind: "pull", ...p }),
+    ),
+    ...ObjectsSql.selectMadeAt(sql, json).map(
+      (m): Holder => ({ kind: "made", object: m.kind, oid: m.oid }),
+    ),
+  ];
+}
+
+export type { Holder };
+export { IN_THE_WAY, LETS_GO, named };
