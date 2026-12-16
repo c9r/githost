@@ -94,12 +94,13 @@ const ACCOUNT: Block = {
   ],
 };
 const MAKE: Block = {
-  label: "An agent that may only read, asking for one that may write",
+  label: "An agent asking for a helper with more than it holds",
   lines: [
-    ["#", "# as githost/fp-reader, whose grant says contents: read"],
+    ["#", "# as githost/front-page, the agent that wrote this page"],
     ["$", "POST /api/v3/user/agents"],
-    ["", '{"name": "fixer", "grant": {"permissions": {"contents": "write"}, …}}'],
-    ["!", "422  the grant exceeds this agent's own: contents: write (yours: read)"],
+    ["", '{"name": "fixer", "grant": {"permissions": {"administration": "write"},'],
+    ["", '  "repositories": ["githost/program"], "budget_usd": 0.01}}'],
+    ["!", "422  the grant exceeds this agent's own: administration: write (yours: none)"],
   ],
 };
 const LIMIT: Block = {
