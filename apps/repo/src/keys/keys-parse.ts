@@ -81,6 +81,10 @@ function readChange(body: Body): Changed {
   if (value === null && where === null && about === null)
     return invalid("value, where or about: what to change");
   return {
+    version:
+      isInt(body.version) && body.version > 0
+        ? body.version
+        : invalid("version: the key's, as you last saw it"),
     about: about === null ? null : aboutOf(about),
     value: value === null ? null : valueOf(value),
     where: where === null ? null : whereOf(where),
