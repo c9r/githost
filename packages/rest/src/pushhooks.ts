@@ -1,4 +1,4 @@
-// Push hooks (githost's own, GitHub has none; docs/using/hooks.md): what the repository's
+// Push hooks (githost's own, GitHub has none; docs/using/mods.md): what the repository's
 // .githost/register.ts registered, the day's registrations, and every hook run githost witnessed,
 // newest first. Main's v3-pushhooks.ts shape. The Repo object checks contents:read and the page.
 import { repoByName } from "@githost/directory/read";
