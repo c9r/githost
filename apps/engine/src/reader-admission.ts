@@ -132,3 +132,97 @@ function defaultTimer(ms: number, done: () => void): () => void {
     clearTimeout(t);
   };
 }
+
+/**
+ * Rooms held for flights until each ends (program clone-via-r2.md): a flight's head answers at
+ * once, and its room goes back when a follow sees it end, or at `capMs` from the head at most. A
+ * second hold of a flight already held gives its room back at once: the engine builds it once.
+ * Memory only, as Admission is: a reset forgets both together.
+ */
+export class FlightHolds {
+  private readonly held = new Map<
+    string,
+    { release: () => void; cancel: () => void }
+  >();
+  private readonly capMs: number;
+  private readonly timer: (ms: number, done: () => void) => () => void;
+
+  constructor(
+    capMs: number,
+    timer: (ms: number, done: () => void) => () => void = defaultTimer,
+  ) {
+    this.capMs = capMs;
+    this.timer = timer;
+  }
+
+  /** Hold `release` until flight `hash` ends, or give it back now if the flight is held already. */
+  hold(hash: string, release: () => void): void {
+    if (this.held.has(hash)) {
+      release();
+      return;
+    }
+    const cancel = this.timer(this.capMs, () => {
+      this.end(hash);
+    });
+    this.held.set(hash, { release, cancel });
+  }
+
+  /** Flight `hash` ended (or its cap passed): its room goes back, once. */
+  end(hash: string): void {
+    const h = this.held.get(hash);
+    if (h === undefined) return;
+    this.held.delete(hash);
+    h.cancel();
+    h.release();
+  }
+
+  /** The flights holding room. */
+  flights(): string[] {
+    return [...this.held.keys()];
+  }
+}
+
+/** Whether a follow's NDJSON line is a JSON object saying the flight ended: `done`, `inline` or `failed`. */
+export function endsFlight(line: string): boolean {
+  if (line.trim() === "") return false;
+  try {
+    const v: unknown = JSON.parse(line);
+    return (
+      typeof v === "object" &&
+      v !== null &&
+      ("done" in v || "inline" in v || "failed" in v)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * `body`, NDJSON passed on unchanged, calling `end` at the first whole line that says the flight
+ * ended (FlightEvent's `done`, `inline` or `failed`). Lines are only looked at, never trusted: the
+ * follow's reader in RepoService judges them.
+ */
+export function watchingFollow(
+  body: ReadableStream<Uint8Array>,
+  end: () => void,
+): ReadableStream<Uint8Array> {
+  const decoder = new TextDecoder();
+  let partial = "";
+  let ended = false;
+  return body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        controller.enqueue(chunk);
+        if (ended) return;
+        const lines = (partial + decoder.decode(chunk, { stream: true })).split(
+          "\n",
+        );
+        partial = lines.pop() ?? "";
+        if (lines.some(endsFlight)) {
+          ended = true;
+          end();
+        }
+      },
+    }),
+  );
+}
