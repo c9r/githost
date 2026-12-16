@@ -5657,7 +5657,7 @@ jobs:
       await git(dw, "add", ".");
       await git(dw, "commit", "-qm", "Ask two questions");
       await git(dw, "push", "-q", dremote, "main");
-      const page = "/acceptance/dec/decisions/decisions/ship.md";
+      const page = "/acceptance/dec/decisions/ship.md";
       for (let i = 0; i < 80; i++) {
         const s = await api<{ pending: boolean; decisions: unknown }>(
           "GET",
@@ -5828,7 +5828,7 @@ jobs:
         name: AGENT_LOGIN("critic"),
         token: critic.token,
       });
-      const font = await cb.get("/acceptance/dec/decisions/decisions/font.md");
+      const font = await cb.get("/acceptance/dec/decisions/font.md");
       expect(
         font.status === 200 &&
           !font.html.includes('name="answer"') &&
