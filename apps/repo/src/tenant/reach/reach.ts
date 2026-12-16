@@ -95,6 +95,11 @@ interface AgentGrant {
   readonly paths: readonly string[] | null;
   /** ms since the epoch; null: it doesn't expire. Expired reads as no reach, never as no limit. */
   readonly expiresAt: number | null;
+  /**
+   * May it make repositories here, where its chain may. Each it makes joins `repos` at its home
+   * (agent_made_repos), so it reaches what it makes; a stored list may then pass MAX_GRANT_REPOS.
+   */
+  readonly makesRepos: boolean;
 }
 
 /**

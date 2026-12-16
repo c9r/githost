@@ -32,6 +32,7 @@ import {
 } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
+import * as AgentKeys from "./agent-keys.ts";
 import type { EngineEnv } from "./cloudflare.ts";
 import {
   readyOrRefused,
@@ -82,6 +83,30 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 
 const messageOf = (e: unknown): string =>
   e instanceof Error ? e.message : String(e);
+
+/** Of a start's keys, the variables that make programs trust the key door; the stand-ins go in `secrets`. */
+function trustOf(keys: AgentKeys.AgentKeys): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(keys.env).filter(([name]) =>
+      Object.hasOwn(AgentKeys.TRUST_ENV, name),
+    ),
+  );
+}
+
+/**
+ * The job's secrets with a stand-in for each of its saved keys. A workflow secret of the same name wins:
+ * repo's pump leaves such a key out (and says so in `shadowed`), and it's kept out here too.
+ */
+function withStandIns(
+  secrets: unknown,
+  keys: AgentKeys.AgentKeys,
+): Record<string, unknown> {
+  const own: Record<string, unknown> = isRecord(secrets) ? { ...secrets } : {};
+  for (const [name, standIn] of Object.entries(keys.env))
+    if (!Object.hasOwn(AgentKeys.TRUST_ENV, name) && !Object.hasOwn(own, name))
+      own[name] = standIn;
+  return own;
+}
 
 export class JobDomain extends DurableObject<EngineEnv> {
   private readonly starts = new StartOnce();
@@ -195,11 +220,14 @@ export class JobDomain extends DurableObject<EngineEnv> {
   private async handOver(body: Record<string, unknown>): Promise<void> {
     const { kv } = this.ctx.storage;
     try {
-      await this.ready();
+      const keys = await this.keysOf(body);
+      await this.ready(keys);
       // Stopped while it started: it's given nothing.
       if (this.state() === undefined) {
+        const { keys: _listed, ...job } = body;
         const res = await this.send("/job", {
-          ...body,
+          ...job,
+          secrets: withStandIns(body["secrets"], keys),
           reportToken: await this.reportToken(),
         });
         if (res.ok) {
@@ -265,11 +293,47 @@ export class JobDomain extends DurableObject<EngineEnv> {
       : PLACEHOLDER;
   }
 
+  /**
+   * The job's saved keys (repo's ci pump chose them: those its workflow names, none for a fork's run): a
+   * stand-in for each, and the hosts the key door answers. None where no Container runs, since nothing
+   * would stand between the native runner and the internet, or without KEYS_PRIVATE_KEYS.
+   */
+  private async keysOf(
+    body: Record<string, unknown>,
+  ): Promise<AgentKeys.AgentKeys> {
+    const listed = body["keys"];
+    const opens = this.env.KEYS_PRIVATE_KEYS;
+    if (
+      this.ctx.container === undefined ||
+      opens === undefined ||
+      opens.trim() === "" ||
+      !Array.isArray(listed) ||
+      listed.length === 0
+    )
+      return { env: {}, hosts: new Map() };
+    try {
+      return await AgentKeys.keysFor(
+        opens,
+        { kind: "job", ...this.job() },
+        AgentKeys.listedKeys(listed),
+        AgentKeys.answeredElsewhere([
+          this.env.RUNNER_GATEWAY,
+          this.env.CLAUDE_API,
+        ]),
+      );
+    } catch (e) {
+      console.error(
+        `job ${this.ctx.id.name ?? ""}: started without keys: ${messageOf(e)}`,
+      );
+      return { env: {}, hosts: new Map() };
+    }
+  }
+
   /** The Container up and answering. The native runner is taken to be. */
-  private async ready(): Promise<void> {
+  private async ready(keys: AgentKeys.AgentKeys): Promise<void> {
     const { container } = this.ctx;
     if (container !== undefined)
-      await readyOrRefused(this.starts, container, this.plan(container));
+      await readyOrRefused(this.starts, container, this.plan(container, keys));
   }
 
   /** One call to the runner, which is up. */
@@ -300,7 +364,10 @@ export class JobDomain extends DurableObject<EngineEnv> {
   }
 
   /** On the internet, as on GitHub; its calls home through JobEgress, which knows the job from here. */
-  private plan(container: Container): StartPlan<Fetcher> {
+  private plan(
+    container: Container,
+    keys: AgentKeys.AgentKeys,
+  ): StartPlan<Fetcher> {
     return {
       name: "JobDomain",
       out: {
@@ -319,12 +386,24 @@ export class JobDomain extends DurableObject<EngineEnv> {
         },
       },
       internet: true,
-      options: () =>
-        jobStart({
+      options: async () => {
+        // Before the start, so no call goes out before its host is the key door's.
+        for (const [host, standIns] of keys.hosts)
+          await container.interceptOutboundHttps(
+            host,
+            AgentKeys.keyDoor(this.ctx.exports, {
+              caller: { kind: "job", ...this.job() },
+              host,
+              standIns,
+            }),
+          );
+        return await jobStart({
           image: container.images["runner"],
           secret: this.env.RUNNER_SECRET,
           door: this.door(),
-        }),
+          env: trustOf(keys),
+        });
+      },
       idleMs: RUNNER_IDLE_MS,
       healthy: async () =>
         (await container.getTcpPort(PORT).fetch("http://runner/health")).ok,
