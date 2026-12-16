@@ -1324,7 +1324,7 @@ impl Runner {
         // alongside the others': a wake waits on the slowest, not on all of them in turn.
         static WAKING: Mutex<()> = Mutex::new(());
         let _one = WAKING.lock().unwrap_or_else(|e| e.into_inner());
-        let woken: Vec<(PathBuf, Res<()>, Duration)> = std::thread::scope(|scope| {
+        let woken: Vec<(PathBuf, Res<Vec<String>>, Duration)> = std::thread::scope(|scope| {
             let env = &env;
             let all: Vec<_> = waiting
                 .into_iter()
@@ -1344,7 +1344,8 @@ impl Runner {
             eprintln!(
                 "githostd: {repo}: {} ({} ms)",
                 match &r {
-                    Ok(()) => "its objects are back".to_string(),
+                    Ok(said) if said.is_empty() => "its objects are back".to_string(),
+                    Ok(said) => format!("its objects are back, without: {}", said.join("; ")),
                     Err(e) => format!("its objects couldn't be put back: {e}"),
                 },
                 took.as_millis()
@@ -1352,8 +1353,11 @@ impl Runner {
             record(
                 &self.home,
                 match r {
-                    Ok(()) => {
-                        json!({ "session": s.session, "woke": repo, "ms": took.as_millis() as u64 })
+                    Ok(said) => {
+                        if !said.is_empty() {
+                            note += &crate::clones::lost(&g, &said);
+                        }
+                        json!({ "session": s.session, "woke": repo, "ms": took.as_millis() as u64, "lost": said })
                     }
                     Err(e) => {
                         note += &crate::clones::still_waiting(&g, &e);
