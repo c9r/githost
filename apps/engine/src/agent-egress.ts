@@ -61,8 +61,8 @@ interface AgentEgress {
   readonly folders: R2Bucket;
 }
 
-/** Where an agent's saved folder is kept. */
-const diskPrefix = (of: AgentGithost.Of): string => of.runnerId + "/";
+/** Where the saved folder of the agent whose container is `runnerId` is kept. */
+const prefixOf = (runnerId: string): string => runnerId + "/";
 
 const notServed = (): HttpError =>
   new HttpError({
@@ -167,7 +167,7 @@ async function disk(
 ): Promise<Response> {
   const name = DISK_NAME.exec(url.pathname)?.[1];
   if (name === undefined) throw notServed();
-  const key = diskPrefix(egress.of) + name;
+  const key = prefixOf(egress.of.runnerId) + name;
   switch (request.method) {
     case "GET": {
       const found = await egress.folders.get(key);
@@ -232,4 +232,4 @@ async function agentEgress(
 }
 
 export type { AgentEgress as Egress };
-export { agentEgress, diskPrefix };
+export { agentEgress, prefixOf };

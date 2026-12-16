@@ -6,6 +6,7 @@ import type * as Ctx from "../runner-queue-context.ts";
 import type * as RunnerQueue from "../runner-queue.ts";
 import * as SessionsOps from "../sessions/sessions-ops.ts";
 import * as SessionsSql from "../sessions/sessions-sql.ts";
+import * as ForgetActor from "../boot/forget-actor.ts";
 import * as JobsSql from "./jobs-sql.ts";
 
 function refuse(type: RunnerQueue.EnqueueRefusal, message: string): never {
@@ -240,6 +241,7 @@ function finish(
         }),
       );
       if (result.ok) SessionsSql.removeFolder(sql, j.agentLogin);
+      ForgetActor.queueForget(context, result.ok, now);
       break;
   }
   JobsSql.pruneDone(sql);

@@ -30,6 +30,9 @@ interface Fakes {
   readonly sent: RunnerQueue.SessionMovedMessage[];
   readonly reads: string[];
   readonly boots: Ctx.Boot[];
+  readonly forgets: Ctx.Boot[];
+  /** Whether the engine takes the next forgets. */
+  forgot: boolean;
   /** What the next boots answer. */
   booted: Ctx.Booted;
   failSends: boolean;
@@ -41,7 +44,9 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
     sent: [],
     reads: [],
     boots: [],
+    forgets: [],
     booted: { kind: "up", error: null },
+    forgot: true,
     failSends: false,
     orgOwners: new Map(),
   };
@@ -53,6 +58,12 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
     set failSends(v: boolean) {
       f.failSends = v;
     },
+    get forgot() {
+      return f.forgot;
+    },
+    set forgot(v: boolean) {
+      f.forgot = v;
+    },
     get booted() {
       return f.booted;
     },
@@ -60,6 +71,10 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
       f.booted = v;
     },
     ports: {
+      async forget(runner) {
+        f.forgets.push(runner);
+        return f.forgot;
+      },
       async boot(runner) {
         f.boots.push(runner);
         return f.booted;
@@ -939,6 +954,44 @@ describe("a container runner", () => {
     await ok(CN, "POST", "/jobs", session("session"), firstJob("c-2"));
     await later(0);
     expect(await takeAs()).toMatchObject({ session: "c-2" });
+  });
+
+  /** The agent started, then retired, its runner answering `ok` or not. */
+  async function retired(ok_: boolean): Promise<Fakes> {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    const ack = async (answer: object): Promise<void> => {
+      const id: unknown = Reflect.get(Object(await takeAs()), "id");
+      await ok(CN, "POST", `/jobs/${String(id)}/ack`, seal, answer);
+    };
+    await ack({ ok: true, native_id: "n" });
+    await ok(CN, "POST", "/jobs", session("session"), {
+      ...firstJob("c-1"),
+      spec: { ...firstJob("c-1").spec, kind: "retire" },
+    });
+    await ack(ok_ ? { ok: true } : { ok: false, error: "push refused" });
+    return f;
+  }
+
+  it("has a retired agent's folder deleted, asking until the engine takes it", async () => {
+    const f = await retired(true);
+    f.forgot = false;
+    await later(0);
+    expect(f.forgets).toEqual([
+      { runnerId: "c0ffee", ownerId: A.person, agentId: 901 },
+    ]);
+    f.forgot = true;
+    await later(11 * 60_000);
+    await later(24 * 60 * 60_000);
+    expect(f.forgets.length).toBe(2);
+  });
+
+  it("keeps a folder whose work couldn't be pushed for 30 days", async () => {
+    const f = await retired(false);
+    await later(29 * 24 * 60 * 60_000);
+    expect(f.forgets).toEqual([]);
+    await later(2 * 24 * 60 * 60_000);
+    expect(f.forgets.length).toBe(1);
   });
 
   it("never boots for a registered computer", async () => {

@@ -44,6 +44,8 @@ Anthropic bills you for what your agents use. An organization's owners give its 
   may install what it likes. It has 4 GiB of memory and half a CPU.
 - **It stops when there's nothing to do,** and starts again when the agent wakes. The agent's home
   folder is saved and comes back; what it installed elsewhere, or left running, doesn't.
+- **Retiring the agent deletes its saved folder,** its conversation included, once its unpushed work is in
+  `ended/…` branches. If that work couldn't be pushed, the folder is kept for 30 days first.
 - **It runs a day at most at a stretch.** Then it's stopped like an idle one, and the next message
   wakes the agent.
 - **Its transcript is the agent's own account.** Code in the container can call what the runner calls,

@@ -33,6 +33,8 @@ type RunnerQueueBooted =
 interface RunnerQueuePorts {
   /** Have this `container` runner's container up. It answers, and never throws. */
   boot(runner: RunnerQueueBoot): Promise<RunnerQueueBooted>;
+  /** End its container for good and delete its saved folder; whether the engine took it. Never throws. */
+  forget(runner: RunnerQueueBoot): Promise<boolean>;
   /** One sendBatch to githost-session-moved (at most 100 messages). */
   sendMoves(
     messages: readonly RunnerQueue.SessionMovedMessage[],

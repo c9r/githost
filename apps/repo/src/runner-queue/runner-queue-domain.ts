@@ -37,6 +37,7 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import { isService, matchRoute, requireAccepted } from "../route-guard.ts";
 import { readObject } from "../tenant/tenant-parse.ts";
 import * as BootActor from "./boot/boot-actor.ts";
+import * as ForgetActor from "./boot/forget-actor.ts";
 import * as BootSql from "./boot/boot-sql.ts";
 import * as JobsOps from "./jobs/jobs-ops.ts";
 import * as JobsSql from "./jobs/jobs-sql.ts";
@@ -62,7 +63,10 @@ const MIGRATIONS: readonly Migration[] = [
 ];
 
 /** The Domain's messages: the outbox's send, and a `container` runner's boot. */
-type RunnerQueueMessage = OutboxActor.Message | BootActor.Message;
+type RunnerQueueMessage =
+  | OutboxActor.Message
+  | BootActor.Message
+  | ForgetActor.Message;
 
 async function receive(
   access: Queue.ReceiveAccess<Ctx.Context>,
@@ -73,6 +77,8 @@ async function receive(
       return OutboxActor.receive(access, message);
     case "boot/ask":
       return BootActor.receive(access, message);
+    case "boot/forget":
+      return ForgetActor.receive(access, message);
     default:
       throw new Error(
         "Unknown actor-queue message: " + JSON.stringify(message),
@@ -83,6 +89,7 @@ async function receive(
 const POLICIES: Queue.Policies<RunnerQueueMessage> = {
   ...OutboxActor.policies,
   ...BootActor.policies,
+  ...ForgetActor.policies,
 };
 
 const json = (body: unknown, status = 200): Response =>

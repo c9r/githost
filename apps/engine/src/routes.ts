@@ -208,6 +208,15 @@ const CONTAINER_ROUTES: readonly Route[] = [
     summary:
       "Have an agent's Container up: the last one's end told to githost if it wasn't (1), whether the agent may call Claude (1), and the start's control calls (4). Its alarm makes 2 at most: whether there's still work, or an end told, and the Container's signal or end.",
   },
+  {
+    aspect: "container",
+    method: "POST",
+    path: "/forget",
+    accepts: [service(["repo"], "container.forget")],
+    subrequests: 0,
+    summary:
+      "A retired agent's Container ended for good and its saved folder deleted, by the alarm: each makes 2 at most, one R2 list and one delete of up to 1,000 objects, or the Container's end.",
+  },
 ];
 
 /** ContainerEgress (agent-egress.ts): an agent's Container's calls to gateway.internal. */
