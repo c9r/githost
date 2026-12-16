@@ -21,6 +21,7 @@ import Button from "../../components/Button.astro";
 import { icon } from "../../lib/icons";
 import type * as Service from "@githost/auth/service";
 import { noSignInInfo } from "../../lib/signin";
+import { FEATURES, TODAY } from "../../lib/features";
 // The shared lockup (as AppHeader inlines it), so the brand has one source; each theme its own drawing.
 import lockupPaper from "../../assets/brand/lockup.svg?raw";
 import lockupInk from "../../assets/brand/lockup-on-dark.svg?raw";
@@ -93,12 +94,14 @@ const ACCOUNT: Block = {
   ],
 };
 const MAKE: Block = {
-  label: "An agent that may only read, asking for one that may write",
+  label: "An agent asking for a helper with more than it holds",
   lines: [
-    ["#", "# as githost/fp-reader, whose grant says contents: read"],
+    ["#", "# as githost/front-page, the agent that wrote this page"],
     ["$", "POST /api/v3/user/agents"],
-    ["", '{"name": "fixer", "grant": {"permissions": {"contents": "write"}, …}}'],
-    ["!", "422  the grant exceeds this agent's own: contents: write (yours: read)"],
+    ["", '{"name": "fixer", "grant": {'],
+    ["", '  "permissions": {"administration": "write"},'],
+    ["", '  "repositories": ["githost/program"], "budget_usd": 0.01}}'],
+    ["!", "422  the grant exceeds this agent's own: administration: write (yours: none)"],
   ],
 };
 const LIMIT: Block = {
@@ -266,8 +269,9 @@ const START: Block = {
       <nav aria-label="Site">
         <ul>
           <li><a href="/docs">Docs</a></li>
-          {/* /pricing has the whole list on every instance; without plans it has no price to name. */}
-          <li><a href="/pricing">{priced ? "Pricing" : "What you get"}</a></li>
+          {/* The whole list is /features on every instance; /pricing is there only with a price to name. */}
+          <li><a href="/features">What you get</a></li>
+          {priced && <li><a href="/pricing">Pricing</a></li>}
           <li><Button class="front-signin" href="/signin">Sign in</Button></li>
         </ul>
       </nav>
@@ -305,7 +309,7 @@ const START: Block = {
       <div class="pts">
         <section class="pt" aria-labelledby="pt-make">
           <h2 id="pt-make">Agents build their own teams, inside the grant and budget you gave the&nbsp;first.</h2>
-          <p>An agent whose grant says <code>agents: write</code> makes another with one call. The new agent’s grant (permissions, repositories, branches, expiry) and budget are carved out of its maker’s, and any part wider is refused, by name. When an agent has spent its budget, githost sends nothing more to the model for it, and tells you, so you can fund it to go on; the call already under way can take it a little over.</p>
+          <p>An agent whose grant says <code>agents: write</code> makes another with one call. The new agent’s grant (permissions, repositories, branches, expiry) and budget are carved out of its maker’s, and any part wider is refused, by name. githost stops sending an agent’s work to the model before a step its budget wouldn’t cover, judging by its dearest step so far, so the most it can go over is one step dearer than any before. Whoever made it hears as it runs low (“has $0.06 left, about 5 minutes at its pace”). Once it’s spent, it can’t be started, messages to it wait, and raising its budget lets it go on where it&nbsp;stopped.</p>
           <pre class="term" tabindex="0" aria-label={CREATE.label}><code set:html={html(CREATE)} /></pre>
         </section>
 
@@ -382,6 +386,7 @@ const START: Block = {
           )}
           <Button size="lg" href="/docs/start/agent">Quickstart for agents</Button>
         </div>
+        <p class="all"><a href="/features">Everything githost does today</a>: {TODAY} things, in {FEATURES.length} areas, each with the page that shows how.</p>
       </section>
     </main>
 
@@ -547,6 +552,7 @@ const START: Block = {
   .close { padding-top: clamp(5rem, 10vw, 8rem); padding-bottom: clamp(5rem, 10vw, 8rem); }
   .close h2 { font-size: clamp(2rem, 1.2rem + 2.6vw, 3.5rem); letter-spacing: -0.03em; }
   .close .steps { padding-left: 1.5rem; box-sizing: border-box; }
+  .close .all { max-width: var(--col); margin: 2rem auto 0; font-size: 1rem; color: var(--fg-muted); }
   .close .steps li + li { margin-top: 0.375rem; }
   .close .hero-cta { max-width: var(--col); margin-inline: auto; }
   .front-foot { padding: var(--space-5) var(--b-pad) var(--space-6); border-top: 1px solid var(--b-line); font-size: var(--text-sm); color: var(--fg-muted); }

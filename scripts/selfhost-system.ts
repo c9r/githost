@@ -564,7 +564,7 @@ const planStops: string[] = [];
 for (const w of WORKERS)
   for (const c of prod[w.role].containers) {
     const dockerfile = relative(root, resolve(roleDir(w.role), c.dockerfile));
-    const tag = imageTag(dockerfile);
+    const tag = imageTag(dockerfile, root, c.target);
     const repo = `${accountId}/githost-${c.key}`;
     let m = await reg.manifest(repo, tag);
     if (m === null && plan) {
@@ -582,6 +582,7 @@ for (const w of WORKERS)
       );
       const problem = buildAndPush({
         dockerfile,
+        target: c.target,
         name: `${REG}/${repo}:${tag}`,
         registry: REG,
         user: regCreds.username ?? "v1",
@@ -844,20 +845,7 @@ for (const w of WORKERS) {
 if (problems.length > 0)
   fail(`this deploy would be missing:\n  ${problems.join("\n  ")}`);
 const instance: Instance = {
-  gateway: `${prefix}-gateway`,
-  web: workerName("web"),
   host,
-  vars: {},
-  withWeb: true,
-  resources: {
-    d1: [],
-    r2: [],
-    queues: { producers: [], consumers: [] },
-    containers: [],
-    services: [],
-    ratelimits: [],
-    secrets: [],
-  },
   workers,
 };
 const instanceDir = join(

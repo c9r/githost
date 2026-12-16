@@ -5,6 +5,7 @@ import * as Credential from "./credential.ts";
 import type * as Account from "../account/account.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
 import * as AccountOps from "../account/account-ops.ts";
+import * as AuditActs from "../audit/audit-acts.ts";
 import * as CredentialOps from "./credential-ops.ts";
 import * as EndingOps from "./ending-ops.ts";
 import * as EndingSql from "./ending-sql.ts";
@@ -139,7 +140,7 @@ async function deleteCredentials(
   const ended = CredentialOps.endCredentials(
     access.context,
     Date.now(),
-    AccountOps.actorOf(access),
+    AuditActs.actorOf(access),
   );
   return AccountOps.json({ ended });
 }
@@ -198,7 +199,7 @@ async function postTokens(
         madeWith,
         // As its body says: whoever asked has worked it out from the token they're on.
         end: null,
-        actor: AccountOps.actorOf(access),
+        actor: AuditActs.actorOf(access),
       }),
       201,
     );
@@ -249,7 +250,7 @@ async function deleteToken(
       access.context,
       tokenId,
       Date.now(),
-      AccountOps.actorOf(access),
+      AuditActs.actorOf(access),
     )
   )
     await AgentsOps.deliverGrantChange(access, "The token is revoked");

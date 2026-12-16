@@ -5,9 +5,12 @@
 // - a full clone of a few stored packs with no duplicates streams them back to back (planClone);
 // - an incremental fetch from a complete client streams the newest packs when its haves cover
 //   their bottoms (planStream);
-// - anything else (shallow, a filter, depth, too many packs, a fork pull's run) is the engine's upload-pack.
+// - anything else (shallow, a filter, depth, too many packs, a fork pull's run, a want that's no
+//   ref's, kept tip's or pull request's) is the engine's upload-pack, which serves a want by id only
+//   when something in the repository reaches it (packs/readable-ops.ts).
 import type { GrantScope, UploadPackHead } from "@githost/engine/contract";
 import type { FetchHead } from "../packs/packs.ts";
+import * as CoverOps from "../packs/cover-ops.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import { objectsOf, planClone, planStream } from "../packs/plan.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -16,10 +19,11 @@ import {
   REQUEST_GRANT_MS,
   mintPacksGrant,
 } from "../repo/mint.ts";
+import { readableFor } from "../packs/readable-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import { resolveDeepenNot } from "./deepen-not.ts";
 import * as GitSql from "./git-sql.ts";
-import type { FetchPlan } from "./git.ts";
+import type { FetchPlan, FetchWait } from "./git.ts";
 
 /** What the stream lines say when no shallow history is involved (streams never are). */
 const NO_SHALLOW = { shallow: [], unshallow: [] };
@@ -35,10 +39,16 @@ async function planFetch(
   head: FetchHead,
   forId: number | null,
   borrowed: readonly string[] = [],
-): Promise<FetchPlan> {
+  canWait = false,
+): Promise<FetchPlan | FetchWait> {
   const { sql } = context;
   const packs = PacksSql.select(sql);
+  // Wants by id: checked by the engine, which only its upload-pack does. A fork pull's run asks for
+  // its head, which ci-checkout.ts checked against the run.
+  const readable =
+    borrowed.length === 0 ? readableFor(context, head.wants) : undefined;
   const complete =
+    readable === undefined &&
     head.shallow.length === 0 &&
     head.deepen === null &&
     head.deepenSince === null &&
@@ -60,8 +70,30 @@ async function planFetch(
           packs: keys,
           objects: objectsOf(clone.packs),
         },
+        bytes: CoverOps.concatBytes(clone.packs.map((p) => p.bytes)),
       };
     }
+    // Else the cover, one stored pack of what the advertised refs reach, and the packs listed since
+    // (cover-ops.ts): never a pack the engine builds for this clone alone.
+    const now = Date.now();
+    const c = context.storage.transactionSync(() =>
+      CoverOps.covered(sql, packs, head.wants, now),
+    );
+    if (c !== undefined)
+      return {
+        stream: { acks: [], ready: true, shallowInfo: NO_SHALLOW },
+        ...(await CoverOps.concatOf(context, forId, packs, c)),
+      };
+    // None: one is asked for, so the clones after this one stream it. A caller that takes lines
+    // waits for it, told how it goes; any other has the engine build this one, as before.
+    const jobId = CoverOps.ask(context, now);
+    if (jobId !== undefined && canWait)
+      return {
+        wait: {
+          jobId,
+          stream: { acks: [], ready: true, shallowInfo: NO_SHALLOW },
+        },
+      };
   }
 
   // An incremental fetch whose haves cover the newest packs' bottoms. A round before `done` can
@@ -90,6 +122,9 @@ async function planFetch(
               objects: objectsOf(stream.packs),
             }
           : null,
+        ...(pack
+          ? { bytes: CoverOps.concatBytes(stream.packs.map((p) => p.bytes)) }
+          : {}),
       };
     }
   }
@@ -109,6 +144,7 @@ async function planFetch(
     tags: GitSql.selectTags(sql).map((t) => t.oid + ":" + t.peeled),
     deepenNot: deepenNot.oids,
     protocol: head.protocol,
+    ...(readable === undefined ? {} : { readable }),
   };
   return { engine };
 }

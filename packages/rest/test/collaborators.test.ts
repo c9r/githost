@@ -240,6 +240,43 @@ void describe("the collaborators list", () => {
 });
 
 void describe("repositories and profiles", () => {
+  void it("gives a repository made with auto_init a first commit with GitHub's README", async () => {
+    const { deps, counts, collabCalls } = world(mona);
+    const create: RepoCreate = () => Promise.resolve({ repoId: WEB });
+    await createUserRepo(deps, create, {
+      name: "field-guide",
+      description: "Notes.",
+      auto_init: true,
+    });
+    const commits = collabCalls.filter((c) => c.path === "/commits");
+    assert.deepEqual(
+      commits.map((c) => c.body),
+      [
+        {
+          message: "Initial commit",
+          edits: [
+            {
+              path: "README.md",
+              content: "# field-guide\n\nNotes.\n",
+              base: null,
+            },
+          ],
+        },
+      ],
+    );
+    within(counts, REPO_BOUNDS.createUserRepo - 1, 3);
+    // Without a description, the title alone.
+    const bare = world(mona);
+    await createUserRepo(bare.deps, create, { name: "x", auto_init: true });
+    assert.equal(
+      JSON.stringify(bare.collabCalls.find((c) => c.path === "/commits")?.body),
+      JSON.stringify({
+        message: "Initial commit",
+        edits: [{ path: "README.md", content: "# x\n", base: null }],
+      }),
+    );
+  });
+
   void it("makes a repository under the caller's account and answers it as GitHub's", async () => {
     const { deps, counts } = world(mona);
     const asked: Parameters<RepoCreate>[0][] = [];
@@ -263,10 +300,13 @@ void describe("repositories and profiles", () => {
     assert.equal(made.repository.id, WEB);
     // The create itself is the function api passes, counted by api; here, the directory and Repo.
     within(counts, REPO_BOUNDS.createUserRepo - 1, 2);
+    // GitHub's templates aren't taken: refused, naming them, before anything is made.
+    const before = asked.length;
     await assert.rejects(
-      createUserRepo(deps, create, { name: "x", auto_init: true }),
+      createUserRepo(deps, create, { name: "x", gitignore_template: "Node" }),
       status(422),
     );
+    assert.equal(asked.length, before);
     // What it can't do is refused, unless it's asked not to; its homepage and settings are passed on.
     await createUserRepo(deps, create, {
       name: "x",
