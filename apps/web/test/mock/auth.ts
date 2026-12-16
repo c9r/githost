@@ -654,6 +654,9 @@ export default {
   },
 };
 
+/** Agents someone stopped (PUT /stop), by account id, with when: until DELETE /stop lifts it. */
+const stops = new Map<number, number>();
+
 /** An agent's sessions, transcripts and budget (SESSIONS, by its Account): builder-1's and scout's. */
 function sessionRoutes(
   at: AccountDomain,
@@ -676,9 +679,26 @@ function sessionRoutes(
         ownerId,
         retiredAt: null,
         cascade: null,
-        stopped: null,
+        stopped: stops.has(accountId)
+          ? { reason: "stopped", at: stops.get(accountId), by: "ada" }
+          : null,
       }),
     );
+  }
+  // Stop it, and lift its stop: ada may, for her agents.
+  if (Number(at.name.slice(1)) >= 2 ** 40 && path === "/stop") {
+    const accountId = Number(at.name.slice(1));
+    if (method === "PUT") {
+      const when = stops.get(accountId) ?? Date.now();
+      stops.set(accountId, when);
+      return json(
+        JSON.stringify({ stopped: { at: when, by: "ada" }, session: null }),
+      );
+    }
+    if (method === "DELETE") {
+      stops.delete(accountId);
+      return new Response(null, { status: 204 });
+    }
   }
   const fixture = record(record(JSON.parse(at.env.SESSIONS))[at.name]);
   if (Object.keys(fixture).length === 0) return undefined;
