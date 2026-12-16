@@ -10,6 +10,7 @@ import { env } from "cloudflare:workers";
 import type {
   DurableObjectState,
   DurableObjectStub,
+  SqlStorage,
 } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
 import type {
@@ -17,8 +18,12 @@ import type {
   Principal as ClaimsPrincipal,
   Token as ClaimsToken,
 } from "@githost/lib/claims";
+import { AGENT_IDS } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
-import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
+import * as CiSql from "../src/ci/ci-sql.ts";
+import { roleOnce } from "../src/git/git-receive.ts";
+import * as Rules from "./fixtures/rules.ts";
 import { MIGRATED } from "../src/protection/protection.ts";
 import type * as Protection from "../src/protection/protection.ts";
 import { type Action, ACTIONS } from "../src/repo/actions.ts";
@@ -57,6 +62,12 @@ interface Case {
   readonly reach?: Partial<Reach.RoleAnswer>;
   readonly rules?: readonly Protection.Rule[];
   readonly patterns?: readonly string[];
+  /** What the act that armed queued work recorded of its credential; whole where it says nothing. */
+  readonly armed?: Partial<Acts.Credential>;
+  /** What the home answers of the agent besides its grant: stopped, or begun again. */
+  readonly home?: Partial<Reach.GrantAnswer>;
+  /** Sets the repository up before the decision, and answers whose claims it's made for: a job's. */
+  readonly seed?: (sql: SqlStorage) => Claims;
   /** Told can()'s whole answer, for what an outcome leaves out. */
   readonly tell?: (answer: Answer) => void;
   /** Told the code of a refusal. */
@@ -191,7 +202,7 @@ async function decideCounted(
           roles: () => Promise.reject(new Error("no roles batch here")),
           grant: async (homeId, accountId) => {
             calls.grants.push(homeId);
-            if (home === undefined)
+            if (home === undefined && c.home === undefined)
               throw new HttpError({
                 status: 404,
                 type: "not-found",
@@ -200,8 +211,12 @@ async function decideCounted(
             return {
               accountId,
               version: c.reach?.grantVersion ?? 0,
-              grant: home,
+              grant: home ?? null,
               stopped: null,
+              stoppedBy: null,
+              resumedAt: null,
+              retiredAt: null,
+              ...c.home,
             };
           },
           reserve: async () => ({ ok: true, reservationId: "r" }),
@@ -246,26 +261,23 @@ async function decideCounted(
           logins: async () => new Map(),
           move: async () => "moved" as const,
           ended: async () => new Set<number>(),
+          siteAdmins: () => Promise.resolve({ owner: null, ids: [] }),
           takenNames: async () => new Set<string>(),
           ids: async () => new Map<string, number>(),
           rename: () => Promise.resolve("renamed" as const),
         },
       };
       (c.patterns ?? []).forEach((pattern, i) => {
-        ProtectionSql.put(
-          state.storage.sql,
-          pattern,
-          c.rules?.[i] ?? null,
-          OWNER,
-          1,
-        );
+        Rules.put(state.storage.sql, pattern, c.rules?.[i] ?? null, OWNER, 1);
       });
+      const claims =
+        c.seed === undefined ? c.claims : c.seed(state.storage.sql);
       const built = instance.initContext();
       if (built === undefined) throw new Error("not constructed");
       const context = { ...built, ports };
       const outcome = async (): Promise<Outcome> => {
         try {
-          const ctx = { context, claims: c.claims, iss: "auth" as const };
+          const ctx = { context, claims, iss: "auth" as const };
           if (by === "canStill") {
             // Queued work acting as the claims' account: no seal, only the act that armed it.
             if (c.claims === undefined || c.claims.kind !== "agent")
@@ -284,6 +296,14 @@ async function decideCounted(
           if (by === "allows") {
             await allows(ctx, c.action, c.params);
             return { ok: true, role: "allowed", bypass: null };
+          }
+          if (by === "push") {
+            // A push asks about each of its refs.
+            const once = roleOnce(ctx);
+            for (const ref of ["refs/tags/a", "refs/tags/b"])
+              await can(once, c.action, push(ref));
+            const a = await can(once, c.action, push("refs/tags/c"));
+            return { ok: true, role: a.role, bypass: a.bypass };
           }
           const a = await can(ctx, c.action, c.params);
           c.tell?.(a);
@@ -548,6 +568,152 @@ describe("can: a stopped agent", () => {
         }),
         action,
       ).toEqual(refused(403, "agent-stopped"));
+  });
+});
+
+describe("can: a job an agent's run started", () => {
+  const AGENT_ID = AGENT_IDS + 33;
+  const STARTED = 1000;
+  /** A running job of repository 1's run 1, set going by `by` at STARTED. */
+  const decideJob = async (
+    by: Repo.Actor,
+    action: Action,
+    home: Partial<Reach.GrantAnswer> | undefined,
+    how: "can" | "push" = "can",
+  ): Promise<Counted> => {
+    return await decideCounted(
+      {
+        claims: undefined,
+        action,
+        params: action === "contents:write" ? push("refs/heads/x") : {},
+        ...(home === undefined ? {} : { home }),
+        seed: (sql) => {
+          const { workflowId } = CiRunsSql.registerWorkflow(
+            sql,
+            1,
+            { path: ".githost/workflows/ci.yml", name: "CI" },
+            STARTED,
+          );
+          const headOid = "a".repeat(40);
+          const run = CiRunsSql.insertRun(
+            sql,
+            1,
+            {
+              workflowId,
+              title: null,
+              event: "push",
+              headOid,
+              headBranch: "main",
+              actor: by,
+              triggeringActor: by,
+              status: "in_progress",
+              pulls: [],
+              act: Acts.NOBODY,
+              noSecrets: null,
+            },
+            STARTED,
+          );
+          const { checkId } = CiSql.insertCheck(
+            sql,
+            1,
+            {
+              kind: "job",
+              headOid,
+              headBranch: "main",
+              name: "build",
+              creator: by,
+              status: "in_progress",
+              conclusion: null,
+              detailsUrl: null,
+              externalId: null,
+              startedAt: STARTED,
+              completedAt: null,
+              output: null,
+              job: {
+                runId: run.runId,
+                suiteId: run.suiteId,
+                attempt: 1,
+                key: "build",
+                needs: [],
+              },
+            },
+            STARTED,
+          );
+          return {
+            kind: "job",
+            repoId: 1,
+            run: run.runId,
+            job: checkId,
+            attempt: 1,
+            perms: { contents: "write" },
+          };
+        },
+      },
+      how,
+    );
+  };
+  const agentsRun = (
+    home: Partial<Reach.GrantAnswer>,
+    action: Action = "contents:write",
+  ): Promise<Counted> =>
+    decideJob({ accountId: AGENT_ID, ownerId: AGENT_OWNER }, action, home);
+  const allowed = { ok: true, role: "write", bypass: null };
+  const stopped = { at: STARTED + 1, by: "mona" };
+
+  it("writes while the agent may work, asking its home once", async () => {
+    const r = await agentsRun({});
+    expect(r).toEqual({ outcome: allowed, role: 0, grants: [AGENT_OWNER] });
+  });
+
+  it("asks its home once for a push of many refs", async () => {
+    const by = { accountId: AGENT_ID, ownerId: AGENT_OWNER };
+    const r = await decideJob(by, "contents:write", {}, "push");
+    expect(r).toEqual({ outcome: allowed, role: 0, grants: [AGENT_OWNER] });
+  });
+
+  it("writes nothing once the agent is stopped or revoked, and still reads", async () => {
+    const no = refused(403, "agent-stopped");
+    expect((await agentsRun({ stopped })).outcome).toEqual(no);
+    const none = grant({ repos: [] });
+    expect((await agentsRun({ grant: none })).outcome).toEqual(no);
+    const read = await agentsRun({ stopped }, "contents:read");
+    expect(read).toEqual({ outcome: allowed, role: 0, grants: [] });
+  });
+
+  it("started before the agent was stopped, isn't brought back by starting it again; one started since writes", async () => {
+    const before = await agentsRun({ resumedAt: STARTED + 1 });
+    expect(before.outcome).toEqual(refused(403, "agent-stopped"));
+    const since = await agentsRun({ resumedAt: STARTED - 1 });
+    expect(since.outcome).toEqual(allowed);
+  });
+
+  it("finishes once the agent is retired, unless it was set going after, or cut off before", async () => {
+    const none = grant({ repos: [] });
+    const no = refused(403, "agent-stopped");
+    const cut = { grant: none, stopped };
+    const free = await agentsRun({ ...cut, retiredAt: STARTED + 1 });
+    expect(free.outcome).toEqual(allowed);
+    // What it saves while its session stops starts runs too.
+    const after = await agentsRun({ ...cut, retiredAt: STARTED - 1 });
+    expect(after.outcome).toEqual(no);
+    const again = { resumedAt: STARTED + 1, retiredAt: STARTED + 2 };
+    expect((await agentsRun({ ...cut, ...again })).outcome).toEqual(no);
+  });
+
+  it("is left alone when a person started it, and refused when the agent's home isn't known", async () => {
+    const write = "contents:write";
+    const persons = await decideJob(
+      { accountId: PERSON, ownerId: null },
+      write,
+      undefined,
+    );
+    expect(persons).toEqual({ outcome: allowed, role: 0, grants: [] });
+    const unknown = await decideJob(
+      { accountId: AGENT_ID, ownerId: null },
+      write,
+      undefined,
+    );
+    expect(unknown.outcome).toEqual(refused(403, "no-grant"));
   });
 });
 
@@ -973,6 +1139,7 @@ describe("can: path grants", () => {
             logins: async () => new Map(),
             move: async () => "moved" as const,
             ended: async () => new Set<number>(),
+            siteAdmins: () => Promise.resolve({ owner: null, ids: [] }),
             takenNames: async () => new Set<string>(),
             ids: async () => new Map<string, number>(),
             rename: () => Promise.resolve("renamed" as const),

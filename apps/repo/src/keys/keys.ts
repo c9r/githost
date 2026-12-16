@@ -123,6 +123,8 @@ interface KeyRow {
   readonly name: string;
   readonly about: string;
   readonly where: KeyPlace.Place;
+  /** As a key's view has it: a change by name names it. */
+  readonly version: number;
   /** The first LISTED_USERS it was given to, and how many there are in all. */
   readonly users: readonly UserView[];
   readonly userCount: number;
@@ -147,6 +149,16 @@ interface KeysOwner {
  * Every write from Repo says who makes it, as their seal had it, for the entry written with it
  * (migrations/keys/0003-audit.sql): the claim it comes on names them by id alone.
  */
+/** PUT /owner, from Repo at each transfer, with the act that did it. */
+interface MovedBody extends KeysOwner {
+  readonly cause: Audit.Cause | null;
+}
+
+/** DELETE /, from Repo's purge, with the act that did it. */
+interface PurgeBody {
+  readonly cause: Audit.Cause | null;
+}
+
 interface KeysWrite extends KeysOwner {
   readonly actor: Audit.Actor;
 }
@@ -192,6 +204,32 @@ const MAX_USES = 32;
 interface UseBody {
   /** 1 to MAX_USES. */
   readonly uses: readonly Use[];
+}
+
+/** POST /use for a CI job, on the engine's `job-key` claim: whose uses these are, by the job's id. */
+interface JobUseBody extends UseBody {
+  readonly job: number;
+}
+
+/**
+ * PUT /jobs/:jobId, from Repo's ci/pump as it starts a trusted plan's job: the names of the secrets the
+ * job's workflow uses (null: all of them), the names among those that are the workflow's own secrets, and
+ * when the job must be over (its time limit).
+ */
+interface JobBody {
+  readonly names: readonly string[] | null;
+  readonly secrets: readonly string[];
+  readonly endsAt: number;
+}
+
+/**
+ * What a job may use, for its container's stand-ins: at most MAX_HELD keys. `shadowed`: names that are a
+ * saved key here and a workflow secret too, where the workflow secret is what the job gets, so its log can
+ * say so.
+ */
+interface JobAnswer {
+  readonly keys: readonly KeyHeld[];
+  readonly shadowed: readonly string[];
 }
 
 /**
@@ -260,12 +298,17 @@ export type {
   KeysContext as Context,
   KeysContextAccess as ContextAccess,
   KeysOwner as Owner,
+  MovedBody,
+  PurgeBody,
   KeysWrite as Write,
   KeysRef as Home,
   SaveBody,
   Use,
   UseAnswer,
   UseBody,
+  JobAnswer,
+  JobBody,
+  JobUseBody,
   UseVerdict,
   UserRef,
   UserVal,

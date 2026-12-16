@@ -114,7 +114,7 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/similar.ts": 5, // the shell's 2, the repository (2), the similar issues
   "[owner]/[repo]/settings/actions.astro": 7, // the branches page's calls, plus the secrets' names and a page of variables, and the variable being changed or a write
   "[owner]/[repo]/settings/branches/index.astro": 4,
-  "[owner]/[repo]/settings/branches/[...pattern].astro": 7, // the branches page's calls, plus the rule (GET …/protection) and the default branch's latest check runs (job names): two fixed calls (collab-lead's design)
+  "[owner]/[repo]/settings/branches/[...pattern].astro": 8, // the branches page's calls, plus the rule (GET …/protection) and the default branch's latest check runs (job names): two fixed calls (collab-lead's design); a save, its one PUT of the rule
   "[owner]/[repo]/settings/index.astro": 6,
   "[owner]/[repo]/settings/keys/index.astro": 7, // the keys, whether workflows have secrets and the names, plus the shell's and page's fixed calls
   "[owner]/[repo]/settings/keys/new.astro": 6, // a save, and the list once more when its name is taken
@@ -126,10 +126,14 @@ export const CEILINGS: Record<string, number> = {
   "agents/[...name].astro": 16, // the agent, its activity, its account, its sessions (docs/api/runners.md), and the owner's runners (names), plus the shell's, and on the Sessions tab its budget ledger
   // A session: the agent's sessions, the transcript's first page, the agent's activity (its acts), its account, the owner's runners.
   "agents/[...name]/sessions/[id].astro": 9,
-  "agents/index.astro": 10, // +1 your organizations, for the Yours · <org> switcher (4b); +1 the agents you started, with their session state
-  "orgs/[org]/settings/runners/index.astro": 8, // the org, its runners, plus the shell's (registering adds one write)
+  // The shell's, your organizations (2, for the Yours · <org> switcher), whose page it is, the list (auth's
+  // agents with their sessions, the Tenant's users, one directory batch, the Tenant's feed of your agents'
+  // repositories), the latest events: 11 whatever the data, +1 when a stale users cursor reads again from
+  // the start. A site administrator's "Everyone here" makes fewer (the directory and auth's agents).
+  "agents/index.astro": 12,
+  "orgs/[org]/settings/runners/index.astro": 10, // the org, its runners, its Claude key and who gave it, plus the shell's (registering adds one write)
   "orgs/[org]/settings/runners/[id].astro": 8, // the org, the runner, plus the shell's
-  "settings/runners/index.astro": 6, // the runners, plus the shell's (registering adds one write)
+  "settings/runners/index.astro": 8, // the runners, the Claude key and who gave it, plus the shell's (registering adds one write)
   "settings/runners/[id].astro": 6, // the runner, plus the shell's (a write redirects before it)
   "index.astro": 11, // the shell's calls, the review index, the feed and its marker (PUT /user/marks) in parallel, the decisions asked of you (GET /api/user/decisions); no mergeability checks on read (computed on write, pulls/mergeable.ts). Only when nothing waits on you, the first run's two: your repositories and your agents (GET /repos, GET /api/v3/user/agents), fixed whatever the data
   "new.astro": 6,

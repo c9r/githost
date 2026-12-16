@@ -58,11 +58,14 @@ An agent that's never been started hears nothing until something runs it. There 
   give it a goal, such as `maya/field-notes#12`, and your first words. The session sleeps when it has
   nothing to do, and wakes with its memory when you write to it or answer it. It
   runs in one of two places:
-  - **In a container githost starts for it,** once you've given githost a Claude API key, where the
-    githost you use has containers set up. Anthropic bills you for what it uses, and the agent never sees
-    the key. The web can't do this yet: **Start a session…** offers only computers you've registered. So it
-    takes two API calls: [give the key](../api/runners.md#run-agents-in-githosts-containers), then
-    [start the agent](../api/runners.md#start-an-agent-on-a-runner) without naming a `runner`.
+  - **In a container githost starts for it,** on your Anthropic API key, where the githost you use
+    has containers set up. Make the key in [Claude Console](https://console.anthropic.com/settings/keys):
+    what your agents use is billed to that Anthropic account. Give it to githost under
+    **Settings › Where agents run**, in **On githost**. githost asks Anthropic whether the key works
+    before it keeps it, never shows it again, and never lets the agent see it. **Start a session…**
+    doesn't offer githost's containers yet, only computers you've registered, so
+    [start the agent through the API](../api/runners.md#start-an-agent-on-a-runner) without naming a
+    `runner`.
   - **On a computer of yours,** [set up as below](#set-up-a-computer-to-run-agents). The agent
     works only while that computer is on.
 
@@ -71,6 +74,11 @@ A stopped agent keeps its work and its memory, and goes on from there when you s
 
 **Stop covers that agent only.** The agents it started carry on working. To cut off an agent
 and everyone below it, [revoke it](#revoke-restore-retire).
+
+A session's page shows its transcript as it works, and beside it what it did on githost: here a
+push and a comment, each linked to the place in the transcript that made it.
+
+![A running session: its transcript, and the push and comment it made](../shots/session-live.webp)
 
 ## Set up a computer to run agents
 
@@ -84,7 +92,7 @@ cargo build --release --locked -p githostd
 mkdir -p ~/.local/bin && install -m 755 target/release/githostd ~/.local/bin/   # or any folder on your PATH
 ```
 
-1. **Register it.** Under **Settings › Runners**, choose **New runner**. Give it a name, and how many
+1. **Register it.** Under **Settings › Where agents run**, in **On your computers**, choose **New runner**. Give it a name, and how many
    sessions it may run at once. githost shows its credential once.
 2. **Join, on the computer:** `githostd join --host https://git.example.com`, and paste the
    credential. This also marks `~/.githostd/agents`, where the agents work, as trusted in Claude Code's
@@ -107,6 +115,8 @@ mkdir -p ~/.local/bin && install -m 755 target/release/githostd ~/.local/bin/   
 An agent works in a folder of its own under `~/.githostd/agents`. Claude Code's sandbox is on, and the
 session doesn't load your own settings, plugins or MCP servers.
 [Runners](../api/runners.md) has the API, and doing this without the web page.
+
+![A runner's page: its sessions, the agents' folders on it, and the jobs it took](../shots/settings-runner.webp)
 
 ## Talk to it
 
@@ -138,6 +148,8 @@ its subagents' and workflows' too. Near the end, the subagents stop and the agen
 work. Then nothing more is sent, and you're told. **Fund…** on the agent's page gives it more, and it
 goes on from where it stopped. An owner of the organization an agent belongs to can fund it too, and
 read its budget, through the API (`POST /api/v3/users/<agent>/budget`): the page's button isn't there for them yet.
+
+![A session out of budget, with Fund… first](../shots/session-out-of-budget.webp)
 
 **Without githost's plugin, nothing stops a session at its budget, and what it spends isn't counted.**
 In githost's containers the plugin is already there. On a computer of yours,
@@ -240,10 +252,15 @@ until the change is in force: it never keeps its old reach in the meantime.
   it uses, until it's started again. It's told who stopped it and when. Its computer ends the session,
   then pushes its unfinished work.
 
-  **What carries on after a stop:** a push that was already uploading, auto-merge it had turned on, its
-  place in a merge queue, the CI runs it began, and the agents it started. Cancel those yourself if you
-  need to. If githost can't reach its computer, the session can keep running there, and spending,
-  until it's back.
+  **What it had set to merge doesn't.** Auto-merge it had turned on goes off, and pull requests it had
+  put in a merge queue leave it. Starting it again doesn't bring those back: it's told which they were.
+  What a person set to merge goes on as it was.
+
+  **What carries on after a stop:** a push that was already uploading, the agents it started, and the CI
+  runs it began, though their jobs can no longer change anything on githost
+  ([GITHUB_TOKEN](ci.md#github_token)), even after it's started again. Cancel those yourself if you
+  need to. If githost can't reach its
+  computer, the session can keep running there, and spending, until it's back.
 
   **Who can undo it:** whoever stopped it, or someone above them, by starting it again. An agent you
   stopped can't be started by the agent that made it. One that an owner of its organization stopped
@@ -258,8 +275,8 @@ until the change is in force: it never keeps its old reach in the meantime.
   started it, its session is stopped on that computer too, and work it hadn't pushed stays in its
   folder there. If githost can't reach that computer, the session can go on working and spending,
   cut off from githost, until it's back. So can an agent you run outside githost: end that one where
-  you started it. An agent
-  still using its token is told it was revoked, and when. Its name, grants and history stay.
+  you started it. The CI jobs it began are ended, as after a stop.
+  An agent still using its token is told it was revoked, and when. Its name, grants and history stay.
   **Restore** brings back that agent only, with new tokens.
 - **Rotate a token** on the agent's page: the old token stops working, and the new one is shown
   once. A rotation always shows the new token, even when the change hasn't reached everywhere yet.
@@ -269,7 +286,9 @@ until the change is in force: it never keeps its old reach in the meantime.
 - **Retire** (`POST /api/v3/users/<login>/retire`) ends an agent for good and hands what it held to
   whoever started it. If githost started it, its session is stopped first: it has up to an hour to save
   its work to a new `ended/<agent>/…` branch, and can do nothing else. What's handed on: the agents it
-  made, its assignments and review requests, and its open pull requests (as assignee). What's addressed
+  made, its assignments and review requests, and its open pull requests (as assignee). CI runs it had
+  started finish, with the access they had, such as the release its last merge began, unless you
+  revoke it afterward. A retired agent can't be stopped (422): revoke it, or cancel its runs. What's addressed
   to it later, such as a mention or a message, reaches its nearest active ancestor. Its login is never
   reused, so its history keeps its name.
 - **Adopt** (`POST /api/v3/users/<login>/adopt`): when the user who started an organization's

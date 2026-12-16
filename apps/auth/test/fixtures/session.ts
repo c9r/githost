@@ -3,6 +3,7 @@
 import type * as Budget from "../../src/budget/budget.ts";
 import type * as Ledger from "../../src/budget/ledger.ts";
 import type * as Plan from "../../src/plan/plan.ts";
+import type * as Inbound from "@githost/lib/inbound";
 import type * as Session from "../../src/session/session.ts";
 import { ACCOUNTS, type Fixture } from "./fixture.ts";
 
@@ -47,6 +48,7 @@ const start = {
     goalSetBy: ACCOUNTS.person,
     goalVersion: 0,
     endedBy: null,
+    cause: null,
     wokenBy: null,
     wokenAt: null,
     kept: null,
@@ -128,6 +130,7 @@ const sessionById = {
     goalSetBy: ACCOUNTS.person,
     goalVersion: 0,
     endedBy: null,
+    cause: null,
     wokenBy: null,
     wokenAt: null,
     kept: null,
@@ -206,6 +209,42 @@ const wakeCheck = {
   match: ["wake", "why"],
 } satisfies Fixture<Session.WakeCheckBody, Session.WakeCheck>;
 
+/** A repository's mod asks to start the agent, which has no budget: refused, in a sentence. */
+const mod = {
+  name: "a mod's start of an agent with no budget is refused, saying why",
+  method: "POST",
+  route: "/session/mod",
+  path: "/session/mod",
+  account: "agent",
+  caller: { kind: "service", iss: "auth", purpose: "mod-start", for: "agent" },
+  body: {
+    kind: "mod-start",
+    key: "r977.5",
+    agentId: ACCOUNTS.agent,
+    repo: { repoId: 977, tenantId: ACCOUNTS.person, name: "mona/site" },
+    run: 5,
+    hook: "triage",
+    lander: { id: ACCOUNTS.person, kind: "user", login: "mona" },
+    authors: [],
+    goal: 7,
+    message: "Look at #7.",
+    cause: {
+      event: "issues.labeled",
+      subject: { type: "issue", id: "7" },
+      by: { accountId: ACCOUNTS.person, login: "mona" },
+      brought: false,
+    },
+    at: 0,
+  },
+  status: 200,
+  answer: {
+    key: "r977.5",
+    session: null,
+    why: "mona/scout has no budget, and a mod starts only an agent with one",
+  },
+  match: ["key", "session", "why"],
+} satisfies Fixture<Inbound.ModStartMessage, Session.ModStart>;
+
 /** The agent tells its person owner it's asleep on r1 (fixtures.test.ts places r1 first). */
 const listed = {
   name: "an agent tells its owner its compact state, usage and budget",
@@ -249,6 +288,19 @@ const sessionToken = {
   answer: { refused: "no-session" },
   match: ["refused"],
 } satisfies Fixture<null, Session.Token>;
+
+const ends = {
+  name: "its owner's runner reads since when the agent shouldn't be running",
+  method: "GET",
+  route: "/session/ends",
+  path: "/session/ends",
+  account: "agent",
+  caller: { kind: "runner", runner: "r1", owner: "person" },
+  body: null,
+  status: 200,
+  answer: { revokedAt: null, retiredAt: null, stoppedAt: null, spentAt: null },
+  match: ["revokedAt", "retiredAt", "stoppedAt", "spentAt"],
+} satisfies Fixture<null, Session.Ends>;
 
 const usage = {
   name: "an agent reports a turn's usage",
@@ -510,14 +562,8 @@ const above = {
   account: "agent",
   caller: { kind: "service", iss: "auth", purpose: "budget", for: "agent" },
   body: {
-    holderId: ACCOUNTS.agent,
-    state: {
-      budget: 2_000_000,
-      spent: 500_000,
-      allotted: 0,
-      unpriced: [],
-      exhaustedAt: null,
-    },
+    budgetId: ACCOUNTS.agent + 1,
+    left: 1_500_000,
   },
   status: 204,
   answer: null,
@@ -644,8 +690,10 @@ const SESSION_FIXTURES = {
   liftStop,
   moved,
   wakeCheck,
+  mod,
   listed,
   sessionToken,
+  ends,
   usage,
   usageDays,
   transcriptCheck,

@@ -315,6 +315,7 @@ export const TOP_LEVEL = [
   "notifications",
   "organizations",
   "orgs",
+  "pricing",
   "pulls",
   "r",
   "repos",
@@ -450,7 +451,7 @@ export function userSettingsNav(
     },
     {
       key: "runners",
-      label: "Runners",
+      label: "Where agents run",
       icon: "device-desktop",
       href: settingsPath("runners"),
       enabled: true,

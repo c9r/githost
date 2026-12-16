@@ -430,6 +430,8 @@ async function answerOf(
   p: Params,
 ): Promise<CodeActions[ReadAction]["answer"]> {
   switch (action) {
+    case "blobs":
+      return blobs(call, p);
     case "contents":
       return contents(call, p);
     case "gitTree":
@@ -695,9 +697,47 @@ async function history(call: CodeCall, p: Params): Answer<"history"> {
 }
 
 /** A commit against its first parent; `hl` adds highlighting tokens to its files. */
-async function commit(call: CodeCall, p: Params): Answer<"commit"> {
+/**
+ * `call` for a read of commit `oid` that anyone may name: it keeps its pull, and so borrows a fork
+ * head's packs, only for a commit that pull brings, among the first PULL_COMMITS its Commits tab
+ * lists. Any other reads this repository alone, so naming a pull opens no more of a private fork
+ * than its author offered. A head that lends nothing now leaves this repository too: a merged
+ * pull's commits are here. 1 engine read, for a fork's pull alone.
+ */
+async function borrowingFor(call: CodeCall, oid: string): Promise<CodeCall> {
+  if (call.pull === null) return call;
+  const { sql, entity } = call.context;
+  const here = { ...call, pull: null };
+  const row = PullsSql.selectRow(sql, call.pull);
+  if (row === undefined || row.headRepoId === entity.repoId) return here;
+  const sides = pullSides(call);
+  try {
+    const brought = await engine<{ commits: CodeEngineCommit[] }>(
+      call,
+      "compare",
+      {
+        base: sides.base.oid,
+        head: sides.head.oid,
+        page: 1,
+        perPage: PULL_COMMITS,
+        files: false,
+        hl: false,
+      },
+    );
+    return brought.commits.some((c) => c.oid === oid) ? call : here;
+  } catch (error) {
+    const refused =
+      error instanceof EngineFail ||
+      (error instanceof HttpError && error.status === 422);
+    if (!refused) throw error;
+    return here;
+  }
+}
+
+async function commit(asked: CodeCall, p: Params): Answer<"commit"> {
   // A branch or tag name too (REST's /commits/:ref), resolved here as every other read's.
-  const { oid } = resolve(call.context, needString(p, "oid"));
+  const { oid } = resolve(asked.context, needString(p, "oid"));
+  const call = await borrowingFor(asked, oid);
   const c = await engine<
     Omit<CodeActions["commit"]["answer"], "pushedBy" | "provenance"> &
       CodeEngineCommit
@@ -902,6 +942,31 @@ async function highlight(call: CodeCall, p: Params): Answer<"highlight"> {
 const CONTENTS_DIR_MAX = 1000;
 
 /** What `path` holds at `ref`: a directory's first CONTENTS_DIR_MAX entries, a file, a submodule. */
+/** The most paths one `blobs` read asks for: the engine's MAX_BLOBS (code.rs). */
+const MAX_BLOB_PATHS = 100;
+
+/**
+ * Several files' text at a ref (`commit`), in one engine call (code.rs blobs): each path's blob id (null: no
+ * file there) and its text (null past the engine's per-file or total cap). For a write that rewrites
+ * files against what it read (mcp's commit_files `replace`).
+ */
+async function blobs(call: CodeCall, p: Params): Answer<"blobs"> {
+  // `commit` as a surface names it: a branch, a tag, HEAD or an oid.
+  const { oid } = resolve(call.context, optString(p, "commit"));
+  const v = p.paths;
+  if (
+    !Array.isArray(v) ||
+    v.length === 0 ||
+    v.length > MAX_BLOB_PATHS ||
+    !v.every((x): x is string => typeof x === "string" && x !== "")
+  )
+    return fail(400, `paths must be 1 to ${String(MAX_BLOB_PATHS)} file paths`);
+  return engine<CodeActions["blobs"]["answer"]>(call, "blobs", {
+    commit: oid,
+    paths: [...new Set(v)],
+  });
+}
+
 async function contents(call: CodeCall, p: Params): Answer<"contents"> {
   const { ref, oid } = resolve(call.context, optString(p, "ref"));
   const out = await engine<CodeContents>(call, "contents", {

@@ -39,6 +39,7 @@ import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type * as RecordPeople from "./record-people.ts";
+import * as RecordNumbers from "./record-numbers.ts";
 import * as RecordOps from "./record-ops.ts";
 import * as RecordSql from "./record-sql.ts";
 import type * as Record_ from "./record.ts";
@@ -248,6 +249,17 @@ function oneOf(doers: readonly Doer[], mover: Doer): Doer {
   return hook === undefined ? mover : { ...mover, act: hook.act };
 }
 
+/** Where comment `path` of `issue` was before its issue moved from `from`; itself when it didn't. */
+function movedFrom(
+  path: string,
+  issue: string,
+  from: string | undefined,
+): string {
+  if (from === undefined) return path;
+  const name = path.slice(issue.replace(/\.md$/, "").length);
+  return from.replace(/\.md$/, "") + name;
+}
+
 /** The issue files a diff brought, and the files that are new comments on each. */
 interface Subject {
   readonly path: string;
@@ -297,13 +309,27 @@ function eventsOf(
     else if (
       f.kind === "comment" &&
       f.issue !== undefined &&
-      // A moved issue's comments come with it, and an edited one is no new one.
-      !moved.has(f.issue) &&
-      priorOf(f.path) === undefined
+      // An edited one is no new one, and a moved issue's comments come with it: one is new when
+      // its issue's old folder had none of its name.
+      priorOf(f.path) === undefined &&
+      priorOf(movedFrom(f.path, f.issue, moved.get(f.issue))) === undefined
     )
       of(f.issue, f.branch).comments.add(f.path);
   }
-  if (subjects.size === 0) return () => [];
+  // An issue file deleted, not moved: its last row, read while it's there, is what's told of it.
+  const movedOff = new Set(moved.values());
+  const gone: {
+    readonly row: RecordSql.NumberedRow;
+    readonly branch: string;
+  }[] = i.files.flatMap((f) => {
+    if (!("deleted" in f) || f.kind !== "issue" || movedOff.has(f.path))
+      return [];
+    const row = RecordNumbers.numberedRow(sql, f.path);
+    return row === undefined
+      ? []
+      : [{ row, branch: row.branch ?? defaultBranch }];
+  });
+  if (subjects.size === 0 && gone.length === 0) return () => [];
   // The engine walks newest first.
   const steps = new Map<string, CodeRecordHistoryEntry[]>();
   for (const e of [...(i.history?.entries ?? [])].reverse()) {
@@ -328,22 +354,46 @@ function eventsOf(
     return k;
   };
   // Numbers and comment ids are given as the files are written, so events are made after.
-  return () =>
-    [...subjects.values()].flatMap((s) =>
+  return () => [
+    ...[...subjects.values()].flatMap((s) =>
       raisedFor(sql, s, steps.get(s.path) ?? [], {
         cut: cut.has(s.path),
         keys: keysOf(s.now?.project ?? s.was?.project ?? ""),
+        // A moved issue was open or closed by its old project's schema.
+        wasKeys: keysOf(s.was?.project ?? s.now?.project ?? ""),
         doer: (sha) => doer(sha, s.branch),
         mover: doer("", s.branch),
         account: people.account,
         push: i.built_from,
       }),
-    );
+    ),
+    // History has no entries for a file that's gone: whoever brought the push's tip deleted it.
+    ...gone.map(({ row, branch }): Raised => {
+      const by = doer(i.built_from, branch);
+      return {
+        by: byOf(by),
+        event: {
+          type: "issues.deleted",
+          actor: by.actor,
+          subject: { kind: "issue", id: String(row.number) },
+          payload: {
+            title: row.title,
+            was: { ...row },
+            file: row.path,
+            commit: null,
+            push: i.built_from,
+          },
+        },
+      };
+    }),
+  ];
 }
 
 interface Told {
   readonly cut: boolean;
   readonly keys: Record_.IssueKeys;
+  /** The schema the file was judged by before: its old project's, when it moved between them. */
+  readonly wasKeys: Record_.IssueKeys;
   readonly doer: (sha: string) => Doer;
   readonly mover: Doer;
   readonly account: (name: string) => Repo.AccountId | null;
@@ -384,10 +434,18 @@ function raisedFor(
       },
     });
   };
-  let at: State =
+  const wasFront =
     s.was === undefined
+      ? undefined
+      : (JSON.parse(s.was.front) as Record_.Front);
+  let at: State =
+    wasFront === undefined
       ? { closed: false, labels: [], assignees: [] }
-      : stateOf(JSON.parse(s.was.front) as Record_.Front);
+      : {
+          ...stateOf(wasFront),
+          closed:
+            firstOf(wasFront[t.wasKeys.state.key]) === t.wasKeys.state.closed,
+        };
   let opened = s.was !== undefined;
   let edited = false;
   const heard = new Set<string>();
@@ -476,7 +534,13 @@ function raisedFor(
       );
   if (s.now !== undefined) {
     open(rest, null);
-    if (!edited && t.cut && s.was !== undefined && s.was.body !== s.now.body)
+    // A title kept in front matter is no history key, so its change is told here; text that
+    // history cut short too.
+    if (
+      !edited &&
+      s.was !== undefined &&
+      (s.was.title !== s.now.title || (t.cut && s.was.body !== s.now.body))
+    )
       raise(rest, "issues.edited", null, {});
     move(rest, null, stateOf(s.now.front));
   }

@@ -1314,6 +1314,64 @@ describe("an account as a backup carries it (B-17..B-20)", () => {
     expect(r.status).toBe(404);
   });
 
+  it("reads and raises one account's caps, saying who changed each and why; 404 to anyone else", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    const got = await call(w, "GET", "/api/v3/admin/accounts/mona/caps", {
+      auth,
+    });
+    expect(got.status).toBe(200);
+    expect(got.body).toMatchObject({
+      account: "mona",
+      caps: {
+        agents: { limit: 500, default: 500, changed: null },
+        repositories: { limit: 1_000, default: 1_000, changed: null },
+      },
+      changes: [],
+    });
+    const set = await call(w, "PUT", "/api/v3/admin/accounts/mona/caps", {
+      auth,
+      body: { agents: 2_000, tokens: null, reason: "runs a program" },
+    });
+    expect(set.status).toBe(200);
+    expect(w.sent.at(-1)?.body).toEqual({
+      caps: { agents: 2_000, tokens: null },
+      reason: "runs a program",
+    });
+    expect(set.body).toMatchObject({
+      caps: {
+        agents: {
+          limit: 2_000,
+          default: 500,
+          changed: {
+            cap: "agents",
+            limit: 2_000,
+            by: "ada",
+            reason: "runs a program",
+            at: "2026-12-15T00:00:00.000Z",
+          },
+        },
+      },
+    });
+    // A cap misspelled is refused here, before auth is asked.
+    const before = w.sent.length;
+    const typo = await call(w, "PUT", "/api/v3/admin/accounts/mona/caps", {
+      auth,
+      body: { agent: 2_000 },
+    });
+    expect(typo.status).toBe(422);
+    expect(w.sent.slice(before).map((x) => x.path)).not.toContain("/caps");
+    const person = "Bearer " + w.accounts.person.token;
+    expect(
+      (
+        await call(w, "PUT", "/api/v3/admin/accounts/mona/caps", {
+          auth: person,
+          body: { agents: 2_000 },
+        })
+      ).status,
+    ).toBe(404);
+  });
+
   it("reads and sets a plan; a restored one is an administrator's, keeping its reason and time", async () => {
     const w = fakeWorld();
     const auth = "Bearer " + w.accounts.admin.token;
