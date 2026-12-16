@@ -7111,7 +7111,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:613",
       check:
         "Every JSON API request, collab routes included, runs under an enforced subrequest budget in every mode (production too): past it the request throws instead of fanning out.",
-      system: "apps/api/src/service.ts:2129",
+      system: "apps/api/src/service.ts:2135",
       anchor: "env = budgeted(env, new Budget(apiMaxSubrequests()));",
       status: "same",
       how: "Every api request, REST, GraphQL, collab and admin routes alike, runs on bindings that count each call leaving the Worker (@githost/lib/subrequest-budget): Durable Object and service calls, D1 statements and batches, and rate limiter calls. The call past the most any route declares (apiMaxSubrequests) throws instead of being made, in every mode, production included. mcp does the same (apps/mcp/src/service.ts:85, mcpMaxSubrequests), and web counts its own (apps/web/src/lib/budget.ts). Each route is also held to its own declared bound by routes.test.",
@@ -7484,7 +7484,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:143",
       check:
         "The acceptance interface (POST /acceptance/agents, POST /acceptance/repos, GET /acceptance/repos/:name/log) answers 404 when ACCEPTANCE_TOKEN is unset and 401 unless the caller presents the admin credential.",
-      system: "apps/api/src/service.ts:116",
+      system: "apps/api/src/service.ts:120",
       anchor: "* @route /acceptance",
       status: "same",
       how: "",
@@ -7531,7 +7531,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:661",
       check:
         "Every successful JSON answer under /api/ to a request with no (readable) credential is scrubbed by forStranger (auth/strangers.ts): agent_owner, on_behalf_of, delegated_by, a user's creator/chain removed, a repository's grants/teams nulled — one rule for every route, so a new route can't forget it.",
-      system: "apps/api/src/service.ts:2134",
+      system: "apps/api/src/service.ts:2140",
       anchor: "await answerStranger(",
       status: "same",
       how: "",
@@ -7580,7 +7580,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:666",
       check:
         "An /api/v3 request that matches no route (404/405) still authenticates and is charged to the caller's meter (or its IP), and is refused 429 when over.",
-      system: "apps/api/src/service.ts:1965",
+      system: "apps/api/src/service.ts:1971",
       anchor: "? await RunnerOps.postJobLog(routing, id, jobId)",
       status: "same",
       how: "",
