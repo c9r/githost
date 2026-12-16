@@ -29,7 +29,9 @@
 //   DELETE /api/repos/:r/restore/:id                                 → 204
 //
 // `:r` is `owner%2Fname`, as backup.ts names it, or `:owner/:repo`. A site administrator goes on
-// S(api, admin) instead (access, below): the operator's whole-instance backup.
+// S(api, admin) instead (access, below): the operator's whole-instance backup. So does the
+// instance's scheduled backup, acting for its administrator (admin/instance-export.ts), on the
+// export routes alone: never a restore.
 import { fromHttpErrorResponse, HttpError } from "@githost/lib/http-error";
 import { namedByIds, reads, repoByName } from "@githost/directory/read";
 import * as ExportClient from "@githost/repo/export-client";
@@ -77,6 +79,18 @@ async function claimFor(
     call,
     call.request.method === "GET" ? READ_METER : WRITE_METER,
   );
+  // The scheduled backup (admin/instance-export.ts): as its site administrator, confirmed already.
+  if (caller.instanceExport !== undefined)
+    return await serviceClaim(
+      call.env.SERVICE_KEYS,
+      {
+        callee: "repo",
+        purpose: "admin",
+        acting: { kind: "for", id: caller.instanceExport.adminId },
+        rid: caller.rid,
+      },
+      caller.now,
+    );
   const p = caller.principal;
   if (caller.seal === undefined || p === undefined)
     throw new HttpError({
