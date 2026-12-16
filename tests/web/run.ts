@@ -7151,7 +7151,7 @@ try {
         link.status === 200 && /\/signin\/link\?code=/.test(link.html),
         `a sign-in link: ${link.status} ${link.location ?? ""}`,
       );
-      const lv = await audit("a sign-in link, shown", link.html);
+      const lv = await audit("/settings/instance/sign-in", link.html);
       expect(lv.length === 0, lv.join("\n    "));
       const unlink = await b.post("/settings/instance/sign-in", {
         action: "unlink",
