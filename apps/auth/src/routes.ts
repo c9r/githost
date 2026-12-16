@@ -878,6 +878,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "credential",
     method: "POST",
+    path: "/tokens/ending",
+    accepts: [service(["auth"], "tree")],
+    subrequests: 0,
+    summary:
+      "At the person an agent answers to: the last of its tokens ends at `endsAt`. They hear a week before and the day before, once for all the agents whose tokens end together (credential/ending-notice on its queue). A repeat changes nothing. 204.",
+  },
+  {
+    aspect: "credential",
+    method: "POST",
     path: "/tokens/made-by",
     accepts: [service(["auth"], "member-left")],
     subrequests: 1,

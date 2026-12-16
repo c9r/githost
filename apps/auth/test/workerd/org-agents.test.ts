@@ -9,6 +9,9 @@ import {
 import { beforeEach, describe, expect, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
+import * as EndingOps from "../../src/credential/ending-ops.ts";
+import * as EndingSql from "../../src/credential/ending-sql.ts";
+import * as NoticeSql from "../../src/notice/notice-sql.ts";
 import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
 import {
   ACCOUNTS,
@@ -614,6 +617,90 @@ describe("a token with an end", () => {
       "/sessions",
     );
     expect(field(opened.body, "expiresAt")).toBe(at);
+  });
+});
+
+describe("the warning before agents' tokens run out", () => {
+  const DAY = 24 * 60 * 60_000;
+
+  const inAccount = async <T>(
+    id: number,
+    use: (context: Account.Context) => T | Promise<T>,
+  ): Promise<T> =>
+    await runInDurableObject(stubOfId(id), async (instance) => {
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("no account");
+      return await use(context);
+    });
+
+  /** The agent wakes at `now`, as its queue would wake it. */
+  const wake = async (id: number, now: number): Promise<void> => {
+    await inAccount(id, async (context) => {
+      const held = EndingSql.selectWake(context.sql, id);
+      await EndingOps.wake(context, held?.generation ?? 0, now);
+    });
+  };
+
+  const wakeDue = async (id: number): Promise<number | undefined> =>
+    await inAccount(id, ({ sql }) => EndingSql.selectWake(sql, id)?.dueAt);
+
+  /** The person's notices once the group's is written. */
+  const told = async (
+    at: number,
+    warning: "week" | "day",
+  ): Promise<readonly string[]> =>
+    await inAccount(ACCOUNTS.person, (context) => {
+      const before = NoticeSql.selectNotices(context.sql, null, 50).length;
+      EndingOps.tell(context, at, warning, Date.now());
+      const after = NoticeSql.selectNotices(context.sql, null, 50);
+      return after.slice(0, after.length - before).map((n) => n.title);
+    });
+
+  it("comes a week before and the day before, once for all whose tokens end together", async () => {
+    const at = Date.now() + 8 * DAY;
+    const { seal } = await makeToken("person", { expires: { kind: "at", at } });
+    const a = await makeAgent(seal, "one");
+    const b = await makeAgent(seal, "two");
+    const kid = await makeAgent(await sealFor(a.id, a.token), "kid");
+    const ids = [a.id, b.id, kid.id];
+    for (const id of ids) {
+      expect(await wakeDue(id)).toBe(at - 7 * DAY);
+      // Told twice, it's counted once.
+      await wake(id, at - 7 * DAY);
+    }
+    const [week, ...more] = await told(at, "week");
+    expect(more).toEqual([]);
+    expect(week).toMatch(
+      /^The tokens of 3 agents end on \w+ \d+, \d{4}\. They pause then, with their work where it is\.$/,
+    );
+    expect(await told(at, "week")).toEqual([]);
+    for (const id of ids) {
+      expect(await wakeDue(id)).toBe(at - DAY);
+      await wake(id, at - DAY);
+    }
+    expect(await told(at, "day")).toHaveLength(1);
+  });
+
+  it("counts no agent with a token that lasts longer, and none that's revoked", async () => {
+    const at = Date.now() + 8 * DAY;
+    const { seal } = await makeToken("person", { expires: { kind: "at", at } });
+    const stays = await makeAgent(seal, "stays");
+    const carried = await makeAgent(seal, "carried");
+    const gone = await makeAgent(seal, "gone");
+    const session = await signedIn("person");
+    expect(
+      (await call(carried.id, session, "POST", "/tokens/replace")).status,
+    ).toBe(201);
+    expect((await call(gone.id, session, "POST", "/revoke")).status).toBe(200);
+    for (const { id } of [stays, carried, gone]) await wake(id, at - 7 * DAY);
+    expect(await told(at, "week")).toEqual([
+      expect.stringMatching(/^The token of \S+\/stays ends on /),
+    ]);
+  });
+
+  it("says nothing of an agent whose token never ends", async () => {
+    const { id } = await makeAgent(await signedIn("person"), "endless");
+    expect(await wakeDue(id)).toBeUndefined();
   });
 });
 

@@ -136,6 +136,14 @@ const CALLS = {
     const ref = refOf(f);
     return CredentialClient.createFullToken(access, ref, f.body);
   },
+  "POST /tokens/ending": (
+    f: Fixture<Credential.EndingBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.tellEnding(access, ref, f.body);
+  },
   "GET /tokens/:tokenId/agents": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);

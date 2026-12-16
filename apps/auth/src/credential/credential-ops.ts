@@ -35,6 +35,7 @@ import * as Session from "../session/session.ts";
 import * as SessionSql from "../session/session-sql.ts";
 import * as Credential from "./credential.ts";
 import * as CredentialSql from "./credential-sql.ts";
+import * as EndingOps from "./ending-ops.ts";
 
 const badCredentials = (): HttpError =>
   new HttpError({ status: 401, ...Credential.BAD_CREDENTIALS });
@@ -794,7 +795,7 @@ function store(
     },
     params.madeBy,
   );
-  if (params.kind === "p") scheduleRetentionAfterChange(context);
+  if (params.kind === "p") scheduleAfterChange(context);
   return { token: text, val };
 }
 
@@ -990,7 +991,7 @@ function revokeToken(
     throw noSuchToken();
   CredentialSql.revoke(context.sql, ref, now);
   CredentialSql.deleteSessionsOpenedBy(context.sql, ref);
-  scheduleRetentionAfterChange(context);
+  scheduleAfterChange(context);
   return AgentsOps.bumpGrantVersion(context, now);
 }
 
@@ -1017,7 +1018,7 @@ function revokeMadeBy(
       accountId: entity.accountId,
       tokenId,
     });
-  scheduleRetentionAfterChange(context);
+  scheduleAfterChange(context);
   return AgentsOps.bumpGrantVersion(context, now);
 }
 
@@ -1062,7 +1063,7 @@ async function rotateToken(
   // After the await: the old token may have been revoked meanwhile; ending it again changes nothing.
   CredentialSql.revoke(context.sql, ref, now);
   const sessions = CredentialSql.deleteSessionsOpenedBy(context.sql, ref);
-  scheduleRetentionAfterChange(context);
+  scheduleAfterChange(context);
   const bumped = AgentsOps.bumpGrantVersion(context, now);
   return {
     rotated: {
@@ -1142,8 +1143,9 @@ function scheduleRetention(context: Account.Context, dueAt: number): void {
   );
 }
 
-/** Schedule retention for the account's ended tokens as they now stand. */
-function scheduleRetentionAfterChange(context: Account.Context): void {
+/** Schedule what the account's tokens as they now stand call for: retention, and an agent's warning. */
+function scheduleAfterChange(context: Account.Context): void {
+  EndingOps.schedule(context, Date.now());
   const due = CredentialSql.nextEndedDue(context.sql, context.entity.accountId);
   if (due !== null) scheduleRetention(context, due);
 }
@@ -1164,7 +1166,7 @@ function retain(
   CredentialSql.deleteRetention(sql, entity.accountId);
   const deleted = CredentialSql.pruneEnded(sql, now);
   if (deleted >= CredentialSql.RETENTION_PAGE) scheduleRetention(context, now);
-  else scheduleRetentionAfterChange(context);
+  else scheduleAfterChange(context);
 }
 
 export type {

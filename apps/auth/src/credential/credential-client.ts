@@ -133,6 +133,17 @@ async function revokeTokensMadeBy(
   });
 }
 
+/** `POST /tokens/ending`: tell the person an agent answers to that its tokens end (auth `tree`). */
+async function tellEnding(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Credential.EndingBody,
+): Promise<void> {
+  await Client.callAccount(access, ref, "POST", "/tokens/ending", {
+    json: body,
+  });
+}
+
 /** `GET /tokens/:tokenId/agents`: the agents a token made, issued a token for or changed the grant of, a page by id. */
 async function listTokenAgents(
   access: Client.AccountAccess,
@@ -254,6 +265,7 @@ export {
   listTokens,
   listTokenAgents,
   addTokenAgent,
+  tellEnding,
   listTokenRunners,
   addTokenRunner,
   createToken,

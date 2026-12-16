@@ -6,6 +6,7 @@ import type * as Account from "../account/account.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as CredentialOps from "./credential-ops.ts";
+import * as EndingOps from "./ending-ops.ts";
 import * as CredentialSql from "./credential-sql.ts";
 
 const badCredentials = (): HttpError =>
@@ -383,6 +384,36 @@ async function postTokenAgent(
   return new Response(null, { status: 204 });
 }
 
+/**
+ * POST /tokens/ending `{agentId, login, endsAt, warning}`: an agent that answers to this account
+ * saying the last of its tokens ends (`S(auth, tree)`). A repeat changes nothing.
+ */
+async function postTokensEnding(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  requireForThis(access);
+  const body = await AccountOps.readJson(request);
+  if (
+    !AccountOps.isRecord(body) ||
+    typeof body.agentId !== "number" ||
+    !Number.isSafeInteger(body.agentId) ||
+    body.agentId <= 0 ||
+    typeof body.login !== "string" ||
+    typeof body.endsAt !== "number" ||
+    !Number.isSafeInteger(body.endsAt) ||
+    (body.warning !== "week" && body.warning !== "day")
+  )
+    throw invalid("Expected {agentId, login, endsAt, warning}");
+  const { agentId, login, endsAt, warning } = body;
+  EndingOps.hear(
+    access.context,
+    { agentId, login, endsAt, warning },
+    Date.now(),
+  );
+  return new Response(null, { status: 204 });
+}
+
 /** A rotation's grant change that its home didn't take: queued already; logged, not answered. */
 function logUndelivered(error: unknown): void {
   console.error("token rotated; its grant change is queued", error);
@@ -428,6 +459,7 @@ export {
   postSessionsOidc,
   postTokenRotate,
   postTokens,
+  postTokensEnding,
   postTokensFull,
   postTokensMadeBy,
   postVerify,

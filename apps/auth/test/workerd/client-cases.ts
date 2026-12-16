@@ -260,6 +260,14 @@ const CREDENTIAL_CASES: Readonly<Record<keyof typeof CredentialF, Case>> = {
     call: (sent) =>
       CALLS["POST /tokens/full"](CredentialF.aFullTokenMakesNoFullToken, sent),
   },
+  anAgentTellsItsPersonItsTokensEnd: {
+    f: CredentialF.anAgentTellsItsPersonItsTokensEnd,
+    call: (sent) =>
+      CALLS["POST /tokens/ending"](
+        CredentialF.anAgentTellsItsPersonItsTokensEnd,
+        sent,
+      ),
+  },
   theAgentsATokenMade: {
     f: CredentialF.theAgentsATokenMade,
     call: (sent) =>

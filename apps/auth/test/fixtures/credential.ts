@@ -439,6 +439,23 @@ const CREDENTIAL_FIXTURES = {
     },
     match: ["type"],
   } satisfies Fixture<Credential.FullTokenBody, Credential.TokenCreated>,
+  anAgentTellsItsPersonItsTokensEnd: {
+    name: "an agent tells the person it answers to when its tokens end",
+    method: "POST",
+    route: "/tokens/ending",
+    path: "/tokens/ending",
+    account: "person",
+    caller: { kind: "service", iss: "auth", purpose: "tree", for: "person" },
+    body: {
+      agentId: ACCOUNTS.agent,
+      login: "octocat/worker",
+      endsAt: 4_102_444_800_000,
+      warning: "week",
+    },
+    status: 204,
+    answer: null,
+    match: [],
+  } satisfies Fixture<Credential.EndingBody, null>,
   theAgentsATokenMade: {
     name: "the account lists the agents its token made or issued a token for",
     method: "GET",

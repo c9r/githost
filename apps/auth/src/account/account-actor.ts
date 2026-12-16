@@ -44,6 +44,8 @@ async function receiveAccountMessage(
     case "notice/page":
       return await NoticeActor.receive(access, message);
     case "credential/retention":
+    case "credential/ending":
+    case "credential/ending-notice":
       return await CredentialActor.receive(access, message);
     case "session/listed":
     case "session/line":

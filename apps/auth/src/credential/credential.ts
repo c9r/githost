@@ -436,6 +436,17 @@ interface CredentialTokenAgents {
 }
 
 /** POST /tokens/:tokenId/agents: the agent the token made, issued a token for or changed the grant of. */
+/** The warnings before an agent's tokens run out: a week before, and the day before. */
+type CredentialEndingWarning = "week" | "day";
+
+/** POST /tokens/ending, at the person an agent answers to: the last of its tokens ends at `endsAt`. */
+interface CredentialEndingBody {
+  readonly agentId: number;
+  readonly login: string;
+  readonly endsAt: number;
+  readonly warning: CredentialEndingWarning;
+}
+
 interface CredentialTokenAgentBody {
   readonly agentId: number;
 }
@@ -521,6 +532,8 @@ export type {
   CredentialTokenAgent as TokenAgent,
   CredentialTokenAgents as TokenAgents,
   CredentialTokenAgentBody as TokenAgentBody,
+  CredentialEndingBody as EndingBody,
+  CredentialEndingWarning as EndingWarning,
   CredentialTokenRunner as TokenRunner,
   CredentialTokenRunners as TokenRunners,
   CredentialTokenRunnerBody as TokenRunnerBody,
