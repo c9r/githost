@@ -447,7 +447,7 @@ function lineShape(t: LineFacts, repo: string, s: DeliveryShaping) {
         : words === ""
           ? t.reason.replace(/_/g, " ")
           : words + (by.length === 0 ? "" : " by " + by.join(", ")),
-    /** An answer to what you asked, or one that may reach your work, and what's asked of you. */
+    /** An answer to what you asked, or one that may reach your work, and what it requests of you. */
     ...(answers.length === 0
       ? {}
       : { answers, request: requestOf(t.change?.items ?? []) }),

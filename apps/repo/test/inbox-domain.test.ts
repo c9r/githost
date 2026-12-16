@@ -1673,7 +1673,7 @@ describe("threads: settling, counts and reads", () => {
     }
   });
 
-  it("rings what's asked of you in two seconds, whatever slower change its subject also has", async () => {
+  it("rings a request in two seconds, whatever slower change its subject also has", async () => {
     const ask = (v: number, reason: Inbox.Reason): Inbox.Delivery =>
       delivery(7, {
         event: "q" + String(v),

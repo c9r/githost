@@ -166,7 +166,7 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     session: {},
     program_status: { repo: "mona/kiosk" },
     show_project: { repo: "mona/kiosk", project: "app" },
-    show_for_you: {},
+    show_open: {},
     view_mark_seen: { binding: "none" },
     commit_files: {
       repo: "mona/kiosk",
@@ -1323,13 +1323,25 @@ function answerFor(s: Sent): Answer {
       body: {
         threads: [
           { threadId: 1, reason: "watch" },
-          { threadId: 2, reason: "mention" },
+          { threadId: 2, reason: "mention", repo: null },
           {
             threadId: 3,
             reason: "goal_closed",
             repo: { repoId: 501, tenantId: 1, visibility: "public" },
             subject: { type: "Issue", number: 9, title: "Ship 1.0", url: "" },
             updatedAt: Date.UTC(2026, 11, 1),
+          },
+          {
+            threadId: 4,
+            reason: "mention",
+            repo: { repoId: 501, tenantId: 1, visibility: "public" },
+            subject: {
+              type: "Issue",
+              number: 12,
+              title: "Which font?",
+              url: "",
+            },
+            updatedAt: Date.UTC(2026, 11, 2),
           },
         ],
         next: "n",
@@ -5495,8 +5507,8 @@ describe("the project view", () => {
   });
 });
 
-describe("the For you view", () => {
-  it("lists reviews waiting on you and goals claimed done, newest first", async () => {
+describe("the open view", () => {
+  it("lists review requests and goals closed, newest first", async () => {
     const w = fakeWorld({
       repo: repoAnswer,
       reads: answerFor,
@@ -5517,20 +5529,21 @@ describe("the For you view", () => {
     const r = await callTool(
       w,
       token,
-      "show_for_you",
+      "show_open",
       {},
       { modern: false, sessionId: id },
     );
     const items = arrayAt(at(r.body, "result", "structuredContent", "items"));
     expect(items.map((i) => [at(i, "kind"), at(i, "title")])).toEqual([
       ["review", "Fix"],
+      ["mention", "Which font?"],
       ["goal_done", "Ship 1.0"],
     ]);
     expect(at(items[0], "author")).toBe("mona/scout");
     expect(at(items[0], "binding")).toBeUndefined();
-    expect(
-      (await refusedOf("the For you view", w.repoCalls())).refused,
-    ).toEqual([]);
+    expect((await refusedOf("the open view", w.repoCalls())).refused).toEqual(
+      [],
+    );
   });
 });
 
