@@ -163,7 +163,7 @@ function facetKind(k: string, reason: string): SettleKind {
 
 /**
  * Which reason names a thread when several facets changed, and whether an unread thread rings again:
- * what's asked of you above what's said to you, so an ask never folds silently under a comment.
+ * a request above what's said to you, so a request never folds silently under a comment.
  */
 const PRIORITY: readonly string[] = [
   "goal",
@@ -569,8 +569,8 @@ function fireSlot(
     items: change.items,
     text: change.text,
   };
-  // Until it's read, a thread folds later changes in silently. It rings again only when what's
-  // asked of you rises; a goal never folds (it's the session's instruction now).
+  // Until it's read, a thread folds later changes in silently. It rings again only when
+  // a request rises; a goal never folds (it's the session's instruction now).
   if (open && reason !== "goal" && rank(reason) >= rank(thread.reason)) {
     ThreadsSql.fold(sql, write);
     SlotsSql.settleFold(sql, key, t, JSON.stringify(settled));

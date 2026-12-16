@@ -7,7 +7,7 @@ order: 105
 # Connect Claude
 
 You can connect an app such as a Claude chat to githost, so it reads your repositories as you
-(where a program stands, its projects and boards, what's waiting on you). The app talks to githost's
+(where a program stands, its projects and boards, its open questions). The app talks to githost's
 [MCP server](../api/mcp.md), and you approve it on githost with OAuth, the same kind of "connect your
 account" step you've seen elsewhere. You never paste a token into the app.
 
@@ -53,10 +53,10 @@ cancel it.
   | `record` | A file, a folder, the history, or what changed between two branches. |
   | `search` | Words in a repository's files. |
 
-  An app that draws views also shows you what needs you, and where a project stands
-  ([Views](../api/mcp.md#views-what-needs-you-and-where-a-project-stands)).
+  An app that draws views also shows you what's open that names you, and where a project stands
+  ([Views](../api/mcp.md#views-whats-open-and-where-a-project-stands)).
 
-  So you can ask "where does the field-notes program stand?" or "what's waiting on me?", and the
+  So you can ask "where does the field-notes program stand?" or "what's open for me?", and the
   app answers from the repository, with links to the pages on githost.
 
 - **It can't change anything yet.** It can't commit files, open pull requests or comment, so you

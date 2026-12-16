@@ -399,7 +399,7 @@ void describe("the message", () => {
     );
   });
 
-  void test("an issue file is named by its path; a goal closed asks you to confirm it", () => {
+  void test("an issue file is named by its path; a goal closed says so", () => {
     const d = parseDelivery({
       delivery: {
         id: "f",
@@ -423,7 +423,7 @@ void describe("the message", () => {
     assert.ok(d !== null && d !== undefined);
     assert.equal(
       render(d).split("\n")[1],
-      `- acme/web:issues/tabs.md "Tabs": a goal you set was closed: confirm it; closed by ana. Read: https://git.example.com/acme/web/blob?path=issues%2Ftabs.md`,
+      `- acme/web:issues/tabs.md "Tabs": a goal you set was closed; closed by ana. Read: https://git.example.com/acme/web/blob?path=issues%2Ftabs.md`,
     );
   });
 
