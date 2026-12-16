@@ -16,7 +16,7 @@ function byCaller<T>(
   return AuditSql.act(
     access.context.storage,
     {
-      actor: Audit.actorOf(access.opened),
+      actor: Audit.actorOf(access.opened?.claims),
       admin: TenantAuth.isSiteAdmin(access),
       now,
       from: why === undefined ? undefined : { act: null, why },
@@ -25,19 +25,40 @@ function byCaller<T>(
   );
 }
 
-/** Run `change` in a transaction, following from something done elsewhere: by `by`, where it's known. */
+/**
+ * Run `change` in a transaction, following from something done elsewhere: by whom and in which act,
+ * where it's known.
+ */
 function following<T>(
   context: Pick<Tenant.Context, "storage">,
   now: number,
   why: Audit.Why,
   change: () => T,
-  by: Audit.By | null = null,
+  cause: Audit.Cause | null = null,
 ): T {
   return AuditSql.act(
     context.storage,
-    { actor: { ...Audit.NOBODY, by }, now, from: { act: null, why } },
+    {
+      actor: {
+        by: cause?.by ?? null,
+        through: cause?.through ?? null,
+        login: null,
+      },
+      admin: cause?.admin,
+      act: cause?.act,
+      now,
+      from: { act: cause?.act ?? null, why },
+    },
     change,
   );
 }
 
-export { byCaller, following };
+/** Made here for an act nobody sent: an organization's founding, a repository's makers. */
+const causeBy = (by: Audit.By): Audit.Cause => ({
+  act: crypto.randomUUID(),
+  by,
+  admin: false,
+  through: null,
+});
+
+export { byCaller, causeBy, following };

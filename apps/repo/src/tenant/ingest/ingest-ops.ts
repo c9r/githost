@@ -5,6 +5,7 @@
 // recorded in `refused` and acked past, never retried.
 import * as ReviewsOps from "../reviews/reviews-ops.ts";
 import { HttpError } from "@githost/lib/http-error";
+import * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
 import * as AuditActs from "../audit-acts.ts";
 import * as DirectorySql from "../directory/directory-sql.ts";
@@ -325,8 +326,18 @@ function parseEvent(v: unknown): StreamEvent | null {
         ? { ...base, type: v.type, repoId: v.repoId, label }
         : null;
     }
-    case "repo/deleted":
     case "repo/removed":
+      return isInt(v.repoId)
+        ? {
+            ...base,
+            type: v.type,
+            repoId: v.repoId,
+            why:
+              v.why === "repository-transferred" ? v.why : "repository-purged",
+            cause: Audit.parseCause(v.cause),
+          }
+        : null;
+    case "repo/deleted":
     case "repo/tags-replaced":
       return isInt(v.repoId)
         ? { ...base, type: v.type, repoId: v.repoId }
@@ -583,10 +594,15 @@ function applyEvent(
       TenantSql.bumpEpoch(sql);
       return true;
     case "repo/removed":
-      AuditActs.following(context, Date.now(), "repository-purged", () =>
-        ViewsOps.repoGone(context, e.repoId, Date.now(), () =>
-          DirectorySql.removeRepo(sql, e.repoId),
-        ),
+      AuditActs.following(
+        context,
+        Date.now(),
+        e.why,
+        () =>
+          ViewsOps.repoGone(context, e.repoId, Date.now(), () =>
+            DirectorySql.removeRepo(sql, e.repoId),
+          ),
+        e.cause,
       );
       FeedSql.removeRepoEvents(sql, e.repoId);
       ReviewsSql.removeRepoReviews(sql, e.repoId);

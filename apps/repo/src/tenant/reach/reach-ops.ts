@@ -424,8 +424,10 @@ function made(
     context,
     now,
     "repository-made",
-    () => grantWhole(context, repoId, own, now),
-    by,
+    () => {
+      grantWhole(context, repoId, own, now);
+    },
+    by === null ? null : AuditActs.causeBy(by),
   );
 }
 

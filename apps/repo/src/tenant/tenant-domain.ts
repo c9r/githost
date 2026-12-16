@@ -30,7 +30,7 @@ import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
 import * as Queue from "@githost/lib/queue";
-import type * as Audit from "@githost/lib/audit";
+import * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
 import * as AuditActs from "./audit-acts.ts";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -701,7 +701,7 @@ class TenantDomain extends DurableObject<Env> {
             ReachSql.putMember(storage.sql, firstOwner, "owner");
             ReachSql.putBase(storage.sql, "read");
           },
-          by,
+          AuditActs.causeBy(by),
         );
       }
       return entity;
@@ -783,7 +783,11 @@ class TenantDomain extends DurableObject<Env> {
           ),
         );
       case "DELETE /directory/repos/:repoId":
-        DirectoryOps.unlist(context, param(params, "repoId"));
+        DirectoryOps.unlist(
+          context,
+          param(params, "repoId"),
+          Audit.parseCause((await readObject(request))["cause"]),
+        );
         return noContent();
       case "POST /directory/accounts/which":
         return json(

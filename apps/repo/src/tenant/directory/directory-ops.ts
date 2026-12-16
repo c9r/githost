@@ -7,6 +7,7 @@ import * as TenantSql from "../tenant-sql.ts";
 import * as ViewsOps from "../views/views-ops.ts";
 import type * as Tenant from "../tenant.ts";
 import * as DirectoryCursor from "./directory-cursor.ts";
+import type * as Audit from "@githost/lib/audit";
 import * as AuditActs from "../audit-acts.ts";
 import * as DirectorySql from "./directory-sql.ts";
 import type * as Directory from "./directory.ts";
@@ -494,7 +495,11 @@ const countOf = (n: number): Directory.SearchTotal =>
     : { count: n, capped: false };
 
 /** `DELETE /directory/repos/:repoId` (Repo's delete saga): the repository and its grants go. */
-function unlist(context: Tenant.Context, repoId: number): void {
+function unlist(
+  context: Tenant.Context,
+  repoId: number,
+  cause: Audit.Cause | null,
+): void {
   AuditActs.following(context, Date.now(), "repository-purged", () => {
     const removed = ViewsOps.repoGone(
       context,
@@ -507,7 +512,7 @@ function unlist(context: Tenant.Context, repoId: number): void {
         ...context.entity,
         epoch: TenantSql.bumpEpoch(context.sql),
       };
-  });
+  }, cause);
 }
 
 /** `POST /directory/accounts/which`: ≤ 100 ids to the accounts held here. */

@@ -6,7 +6,7 @@
 // objects. An entry is JSON text and is never changed. It holds ids, and what the access is, with
 // its limits as they were given (branches, folders, a key's hosts). A name goes in audit_names, and
 // free text (what something is for) and secrets go nowhere.
-import type { OpenedClaims } from "./claims.ts";
+import type { Claims } from "./claims.ts";
 
 /** Who acted, as their seal has it. `account`: known by id alone (a service acting for someone). */
 interface AuditBy {
@@ -35,6 +35,8 @@ type AuditWhy =
   | "repository-made"
   | "repository-purged"
   | "repository-transferred"
+  /** A deleted repository's window ended; `act` is the deletion's. */
+  | "window-ended"
   | "key-deleted"
   /** An agent whose maker was shut out, and is gone. */
   | "maker-shut-out"
@@ -63,7 +65,29 @@ interface AuditAct {
   readonly from: AuditFrom | null;
 }
 
+/** An act as it goes with the work it causes in another object, whose entries carry it. */
+type AuditCause = Pick<AuditAct, "act" | "by" | "admin" | "through">;
+
+const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** A cause as another object sent it; null for one this version can't read, which names nobody. */
+function parseCause(v: unknown): AuditCause | null {
+  if (!isRecord(v) || typeof v["act"] !== "string") return null;
+  const by = v["by"];
+  const through = v["through"];
+  // Written by githost's own Workers from an Act, under a service claim.
+  return {
+    act: v["act"],
+    by: isRecord(by) && typeof by["id"] === "number" ? (by as object as AuditBy) : null,
+    admin: v["admin"] === true,
+    through: isRecord(through) ? (through as object as AuditThrough) : null,
+  };
+}
+
 type AuditWhat =
+  /** The repository itself: deleted, restored, purged. */
+  | "repository"
   | "role"
   | "shut-out"
   | "member"
@@ -123,9 +147,8 @@ interface AuditActor {
 
 const NOBODY: AuditActor = { by: null, through: null, login: null };
 
-/** Who `opened` says is acting: a principal's seal, one nested in a service's claim, or a bare id. */
-function actorOf(opened: OpenedClaims | undefined): AuditActor {
-  const outer = opened?.claims;
+/** Who `outer` says is acting: a principal's seal, one nested in a service's claim, or a bare id. */
+function actorOf(outer: Claims | undefined): AuditActor {
   if (outer?.kind === "service" && outer.acting.kind === "for")
     return {
       ...NOBODY,
@@ -157,6 +180,7 @@ export type {
   AuditFrom as From,
   AuditWhy as Why,
   AuditAct as Act,
+  AuditCause as Cause,
   AuditWhat as What,
   AuditWho as Who,
   AuditOn as On,
@@ -166,4 +190,4 @@ export type {
   AuditNamed as Named,
   AuditActor as Actor,
 };
-export { NOBODY, actorOf };
+export { NOBODY, actorOf, parseCause };
