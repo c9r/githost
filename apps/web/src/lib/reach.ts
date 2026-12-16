@@ -2,11 +2,12 @@
  * Reaching an agent from a comment (program repo projects/design/review/reach-agent/DESIGN.md, and
  * projects/design/reach-ui/NOTES.md for what the frames decided): the words the comment form says
  * about each agent a draft mentions, the mention parser, and the read. Pure, so the server's render,
- * the form's script and the tests share it.
+ * the form's script and the tests share it. There's no choice to make: a mention by someone who can
+ * write here asks the agent to look now, and the line says so before the comment is sent.
  *
  * The read is runner's `GET /api/v3/users/<agent>/reach?repo=<owner/name>` (one per completed
  * mention, at most a handful a draft). Until runner serves it, it answers 404 and no line shows,
- * which is the same comment a person gets without JavaScript: the server applies the role's default.
+ * which is the same comment a person gets without JavaScript.
  */
 import { agentPath, issuePath, repoPath } from "./format.ts";
 import { issueSlug } from "@githost/lib/record-page";
@@ -35,15 +36,11 @@ export interface ReachRead {
   owner: string;
   /** Whose budget a wake spends. */
   funder: string;
-  /** The viewer may choose "now". Judged on the server for the viewer; the submit judges again. */
+  /** The viewer's mention asks it to look now. Judged on the server for the viewer; the submit judges again. */
   may_now: boolean;
-  /** What the server applies for this viewer if the control isn't touched. */
-  default: Choice;
   /** The viewer is the agent's person or in its chain: they see Start it… and Fund it…. */
   manage: boolean;
 }
-
-export type Choice = "now" | "send";
 
 /** The page the comment box is on: an issue, an issue file, or a pull request. */
 export interface ReachHere {
@@ -69,8 +66,8 @@ const fullName = (repo: string): string => repoPath(repo).slice(1);
 export const isWorking = (state: ReachState): boolean =>
   state === "working" || state === "elsewhere";
 
-/** The viewer gets the box: the role, and an agent a comment can reach now. */
-export const mayChoose = (r: Pick<ReachRead, "may_now" | "state">): boolean =>
+/** The viewer's mention asks it to look now: the role, and an agent a comment can reach now. */
+export const asksNow = (r: Pick<ReachRead, "may_now" | "state">): boolean =>
   r.may_now && (isWorking(r.state) || r.state === "asleep");
 
 /**
@@ -137,14 +134,15 @@ export type Piece = {
 /**
  * The state, said first, as pieces after the agent's name: "is working on this issue.", "is working on
  * ‹title› atlas#6.", "is asleep.", "is stopped. It reads this when ines starts it again. Start it…".
- * A row without a choice also says when the agent reads the comment.
+ * Then when it reads the comment: a writer's mention asks it to look now (repo's issues-reach.ts),
+ * anyone else's waits for its next pause or wake.
  */
 export function statePieces(
   login: string,
   r: ReachRead,
   here: ReachHere | null,
+  viewer: string,
 ): Piece[] {
-  const choose = mayChoose(r);
   const p: Piece[] = [];
   switch (r.state) {
     case "working":
@@ -199,22 +197,19 @@ export function statePieces(
       p.push({ text: " is working elsewhere." });
       break;
   }
-  if (!choose && (isWorking(r.state) || r.state === "asleep"))
+  if (asksNow(r)) p.push({ text: ` ${nowWords(r, viewer)}` });
+  else if (isWorking(r.state) || r.state === "asleep")
     p.push({ text: ` ${sendWords(r.state)}` });
   return p;
 }
 
-/** When it reads the comment if it's only sent. */
+/** When it reads the comment if it isn't asked to look now. */
 export const sendWords = (state: ReachState): string =>
   isWorking(state)
     ? "It reads this at its next pause."
     : "It reads this when it next wakes.";
 
-/** The checkbox's words. */
-export const checkLabel = (state: ReachState): string =>
-  isWorking(state) ? "Interrupt it now" : "Wake it now";
-
-/** What "now" does, said beside the box. A wake that spends someone else's budget says whose. */
+/** What being asked to look now does. A wake that spends someone else's budget says whose. */
 export function nowWords(
   r: Pick<ReachRead, "state" | "funder">,
   viewer: string,
@@ -222,65 +217,32 @@ export function nowWords(
   if (isWorking(r.state)) return "It reads this after the step it's on.";
   return r.funder === viewer
     ? "It starts on its runner and reads this first."
-    : `Waking it spends the budget ${r.funder} gave it.`;
-}
-
-/** The submit button's words for the choices made: "Comment and wake builder-7". */
-export function buttonWords(
-  base: string,
-  chosen: { login: string; state: ReachState; choice: Choice }[],
-): string {
-  const now = chosen.filter((x) => x.choice === "now");
-  if (now.length === 0) return base;
-  if (now.length === 1)
-    return `${base} and ${isWorking(now[0]!.state) ? "interrupt" : "wake"} ${now[0]!.login}`;
-  return `${base} and reach ${now.length} agents now`;
+    : `It wakes, on the budget ${r.funder} gave it, and reads this first.`;
 }
 
 /** The line for agents past the rows. */
 export const moreWords = (n: number): string =>
   `…and ${n} more ${n === 1 ? "agent, who reads" : "agents, who read"} it at their next pause.`;
 
-/** The choices a submitted form carries, `reach[<login>]` = "now" | "send" (the last value wins: a
- *  ticked box follows its hidden "send"). Empty when the form had no reach line. */
-export function reachChoices(form: FormData): Record<string, Choice> {
-  const out: Record<string, Choice> = {};
-  for (const [k, v] of form.entries()) {
-    const m = /^reach\[([a-z0-9-]+)\]$/i.exec(k);
-    if (m !== null && (v === "now" || v === "send"))
-      out[m[1]!.toLowerCase()] = v;
-  }
-  return out;
-}
-
 /**
- * A comment's mentions and the reach line's choices, from logins to the account ids repo's comment
- * write takes (`reach`: account id to choice). `found` is the directory's answer for both, by login
- * in any case; a login it didn't find is left out (repo judges the rest against the mentions).
+ * A comment's mentions as the account ids repo's comment write takes. `found` is the directory's
+ * answer, by login in any case; a login it didn't find is left out.
  */
-export function reachByIds(
+export function mentionIds(
   mentioned: readonly string[],
-  reach: Readonly<Record<string, Choice>>,
   found: ReadonlyMap<string, number>,
-): { mentions: number[]; reach: Record<string, Choice> } {
+): number[] {
   const byLogin = new Map(
     [...found].map(([l, id]): [string, number] => [l.toLowerCase(), id]),
   );
-  const idOf = (l: string) => byLogin.get(l.toLowerCase());
-  const mentions = [
+  return [
     ...new Set(
       mentioned.flatMap((l) => {
-        const id = idOf(l);
+        const id = byLogin.get(l.toLowerCase());
         return id === undefined ? [] : [id];
       }),
     ),
   ];
-  const chosen: Record<string, Choice> = {};
-  for (const [l, c] of Object.entries(reach)) {
-    const id = idOf(l);
-    if (id !== undefined) chosen[String(id)] = c;
-  }
-  return { mentions, reach: chosen };
 }
 
 /** The mark a sent comment carries: what its author did, as collab judged it at submit, never what

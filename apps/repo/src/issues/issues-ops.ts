@@ -1141,8 +1141,6 @@ interface CommentPost {
   readonly number: number;
   readonly body: string;
   readonly mentions: readonly Repo.AccountId[];
-  /** How mentioned agents hear it, as asked: judged here (issues-reach.ts). */
-  readonly reach?: Issues.ReachChoices;
   /** Every agent it tells hears it at its next pause, and none wakes for it: a hook's. */
   readonly waits?: boolean;
   /** The members of the teams the comment mentions (NotifyTeams.expand). */
@@ -1165,11 +1163,7 @@ function commentOn(
     const row = mustIssueRow(access, post.number);
     if (row.locked !== 0 && !atLeast(acting, "write"))
       forbidden("this conversation is locked");
-    const reach = IssuesReach.judgeReach(
-      post.mentions,
-      post.reach ?? new Map(),
-      mayReachNow(acting),
-    );
+    const reach = IssuesReach.judgeReach(post.mentions, mayReachNow(acting));
     const comment = IssuesSql.insertComment(
       context.sql,
       context.entity.repoId,

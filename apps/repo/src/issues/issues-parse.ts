@@ -7,7 +7,6 @@ import type * as CrossRefsPort from "../repo/cross-refs-port.ts";
 import type * as Repo from "../repo/repo.ts";
 import { MAX_MENTION_TEAMS } from "../tenant/reach/reach.ts";
 import * as Issues from "./issues.ts";
-import * as IssuesReach from "./issues-reach.ts";
 
 type Body = Readonly<Record<string, unknown>>;
 
@@ -364,15 +363,12 @@ function parseLock(body: unknown): Issues.Lock {
 function parseText(body: unknown): {
   readonly body: string;
   readonly mentions: readonly Repo.AccountId[];
-  /** How mentioned agents hear it, as asked (judged by the ops: issues-reach.ts). */
-  readonly reach: Issues.ReachChoices;
   readonly teams: readonly string[];
 } {
   const b = record(body);
   return {
     body: str(b["body"], "body"),
     mentions: mentionIds(b["mentions"], "mentions") ?? [],
-    reach: IssuesReach.parseReach(b["reach"]),
     teams: teamSlugs(b),
   };
 }

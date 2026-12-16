@@ -295,7 +295,6 @@ function emailsOf(raw: CodeRecordAnswer): string[] {
     for (const n of raw.notes) c(n.last);
     for (const b of raw.branches) c(b.last);
     for (const a of raw.activity) c(a);
-    for (const f of raw.for_you) c(f.last);
   }
   for (const f of raw.issues?.files ?? []) {
     if ("deleted" in f) continue;
@@ -392,14 +391,6 @@ function shape(
       })),
       branchesTotal: raw.branches_total,
       activity: raw.activity.map(activity),
-      forYou: raw.for_you.map((f) => ({
-        path: f.path,
-        branch: f.branch,
-        project: top(f.project),
-        line: f.line,
-        text: f.text,
-        last: f.last === null ? null : commit(f.last),
-      })),
     },
     projects: raw.projects.map((p) => ({
       project: {
@@ -2131,7 +2122,7 @@ function assignedOf(
   project: string,
   viewer: Record_.Viewer,
 ): Record_.Issues {
-  if (viewer.login === null) return { forYou: [], forYouMore: false };
+  if (viewer.login === null) return { assigned: [], assignedMore: false };
   const rows = RecordSql.selectAssigned(
     sql,
     project,
@@ -2143,9 +2134,9 @@ function assignedOf(
   const keys = new Map<string, Record_.IssueKeys>();
   const folder = issuesFolderOf(sql);
   const today = new Date().toISOString().slice(0, 10);
-  const forYou = rows
+  const assigned = rows
     .slice(0, Record_.ASSIGNED)
-    .map((r): Record_.ForYouIssue => {
+    .map((r): Record_.AssignedIssue => {
       const file = fileOf(r);
       const k = keys.get(r.project) ?? issueKeysOf(sql, r.project, folder);
       keys.set(r.project, k);
@@ -2165,8 +2156,8 @@ function assignedOf(
       };
     });
   return {
-    forYou,
-    forYouMore: rows.length > Record_.ASSIGNED,
+    assigned,
+    assignedMore: rows.length > Record_.ASSIGNED,
   };
 }
 
@@ -2273,9 +2264,6 @@ function summary(
     branchesTotal,
     branchesTruncated: branchesTotal > branches.length,
     activity: root ? (stored?.activity ?? []) : [],
-    forYou: viewer.owner
-      ? (stored?.forYou ?? []).filter((f) => within(f.project))
-      : [],
     project:
       here === undefined
         ? null

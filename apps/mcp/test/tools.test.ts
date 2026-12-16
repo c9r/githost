@@ -704,7 +704,6 @@ const RECORD = {
   branchesTotal: 3,
   branchesTruncated: true,
   activity: [{ ...RECORD_COMMIT, branch: "refs/heads/main", project: "web" }],
-  forYou: [],
   project: null,
   projects: [RECORD_PROJECT],
   projectsTotal: 1,
@@ -740,7 +739,7 @@ const RECORD = {
     decided: [],
     decidedMore: false,
   },
-  issues: { forYou: [], forYouMore: false },
+  issues: { assigned: [], assignedMore: false },
 };
 
 /** Status 4 of mona/scout's, as mona/kiosk keeps it: one belief, about issue 7 there. */
@@ -1215,7 +1214,6 @@ const SAID = {
       belief: { status: 4, n: 1 },
       at: Date.UTC(2026, 11, 4),
       repoId: 501,
-      path: "decisions/servers.md",
       byId: 101,
     },
   ],
@@ -1815,7 +1813,6 @@ describe("each tool", () => {
             {
               assuming: "One server runs it; I haven't checked.",
               at: "2026-12-04T00:00:00.000Z",
-              decision: "decisions/servers.md",
             },
           ],
           session: null,
@@ -2625,12 +2622,11 @@ describe("the issue tools", () => {
     );
   });
 
-  it("comment and review_pull_request send whom the text mentions and how they hear it", async () => {
+  it("comment and review_pull_request send whom the text mentions, and leave how they hear it to the Repo", async () => {
     const w = fakeWorld({ repo: repoAnswer });
     // `@owner/name` is the owner's agent where it has one (scout), else a team, which the Repo looks for (core).
     const said = {
       markdown: "@mona/scout and @mona/core, look",
-      reach: { "mona/scout": "now" },
     };
     const teams = { mentionedTeams: ["core"] };
     await callTool(w, w.accounts.person.token, "comment", {
@@ -2643,24 +2639,17 @@ describe("the issue tools", () => {
       number: 8,
       event: "COMMENT",
       body: said.markdown,
-      reach: said.reach,
     });
-    expect(
-      w
-        .repoCalls()
-        .filter((s) => s.to === "repo")
-        .map((s) => s.body),
-    ).toMatchObject([
-      { mentions: [SCOUT], ...teams, reach: { [String(SCOUT)]: "now" } },
-      { mentions: [SCOUT], ...teams, reach: { [String(SCOUT)]: "now" } },
+    const sent = w
+      .repoCalls()
+      .filter((s) => s.to === "repo")
+      .map((s) => s.body);
+    expect(sent).toMatchObject([
+      { mentions: [SCOUT], ...teams },
+      { mentions: [SCOUT], ...teams },
     ]);
-    const bad = await callTool(w, w.accounts.person.token, "comment", {
-      repo: "mona/kiosk",
-      number: 7,
-      markdown: said.markdown,
-      reach: { "mona/scout": "soon" },
-    });
-    expect(at(bad.body, "result", "isError")).toBe(true);
+    // Who wrote it decides how each hears it: the Repo judges that, not the caller.
+    expect(JSON.stringify(sent)).not.toContain("reach");
   });
 
   it("takes a text as markdown or body, whichever the tool names it, and refuses two different ones", async () => {
@@ -3067,7 +3056,6 @@ describe("comments on a pull request's lines", () => {
             markdown: "@mona/scout, why did this go?",
           },
         ],
-        reach: { "mona/scout": "now" },
       },
     );
     expect(at(r.body, "result", "isError")).toBeUndefined();
@@ -3085,7 +3073,6 @@ describe("comments on a pull request's lines", () => {
           side: "LEFT",
           body: "@mona/scout, why did this go?",
           mentions: [SCOUT],
-          reach: { [String(SCOUT)]: "now" },
         },
       ],
     });
@@ -3517,7 +3504,7 @@ describe("the merge tools", () => {
         open_total: 1,
         decided_more: false,
       },
-      issues: { for_you: [], for_you_more: false },
+      issues: { assigned: [], assigned_more: false },
     });
     expect(
       w

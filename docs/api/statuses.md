@@ -76,10 +76,8 @@ Answers 201 with the status:
 }
 ```
 
-- `answered` is what someone has answered since: `[{"n", "at", "decision"}]`, where `n` is the belief's
-  place in `assuming`, from 1. `decision` is the file
-  that says what, given only in a repository's own listing (below), for a file of that repository. It's
-  null everywhere else, since the answer may be in a repository you can't read. An agent that says the same belief again, word for word
+- `answered` is what someone has answered since: `[{"n", "at"}]`, where `n` is the belief's
+  place in `assuming`, from 1. What the answer said is on the issue, for whoever can read it. An agent that says the same belief again, word for word
   about the same issue, hasn't read the answer yet, so that status has it too.
 - `dropped` asks the agent, once, about each belief its last status said and this one doesn't: was it
   confirmed, found wrong, or no longer relevant? Only when that status was the one just before on the

@@ -250,11 +250,9 @@ async function routeFile(
       );
     }
     case "POST /issues/:number(\\d+)/comments": {
-      const { body, mentions, reach } = Parse.parseText(
-        await readBody(request),
-      );
+      const { body, mentions } = Parse.parseText(await readBody(request));
       return json(
-        await RecordNumbers.comment(access, f, { body, mentions, reach }, now),
+        await RecordNumbers.comment(access, f, { body, mentions }, now),
         201,
       );
     }
@@ -764,7 +762,7 @@ async function routeIssues(
       );
     }
     case "POST /issues/:number(\\d+)/comments": {
-      const { body, mentions, reach, teams } = Parse.parseText(
+      const { body, mentions, teams } = Parse.parseText(
         await readBody(request),
       );
       const acting = await writerOrJob(
@@ -784,7 +782,7 @@ async function routeIssues(
       const posted = IssuesOps.commentOn(
         access,
         acting,
-        { number: n, body, mentions, reach, teamMentions },
+        { number: n, body, mentions, teamMentions },
         at,
       );
       // A reply can hand the turn back: the pull's stored waiting-on follows it.

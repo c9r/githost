@@ -175,18 +175,10 @@ interface DecisionPage extends Decision {
   body: string;
   viewer: { can_decide: boolean; reason: string | null };
 }
-interface ForYou {
-  path: string;
-  branch: string;
-  project: string | null;
-  line: number;
-  text: string;
-  last: Last;
-}
 /** GET /api/repos/:repo/record (docs/api/record.md "Record"). */
 interface Record_ {
   pending: boolean;
-  issues: { for_you: Card[] } | null;
+  issues: { assigned: Card[] } | null;
   built_from: string;
   branches_total: number;
   ref: string;
@@ -223,7 +215,6 @@ interface Record_ {
     author: Author;
     date: string;
   }[];
-  for_you: ForYou[];
   decisions: Decisions | null;
 }
 
@@ -606,52 +597,6 @@ export async function run(t: Helpers) {
         404,
         "a plain directory is no project",
       );
-      eq(
-        (await page("projects/alpha", bearer(kim))).json.for_you,
-        [],
-        "a reader sees no for_you on a page",
-      );
-      eq(
-        (await page("projects/alpha")).json.for_you.map((f) => f.text),
-        ["Approve alpha's spend."],
-        "an admin sees the page's",
-      );
-    },
-  );
-
-  await check(
-    'record: for_you is the lines under "For you", for the repository\'s administrators',
-    async () => {
-      const asAdmin = await rec();
-      eq(
-        asAdmin.for_you.map((f) => [
-          f.path,
-          f.branch,
-          f.project,
-          f.line,
-          f.text,
-        ]),
-        [
-          ["STATUS.md", "main", null, 7, "Name the host."],
-          [
-            "projects/alpha/STATUS.md",
-            "project/alpha",
-            "projects/alpha",
-            7,
-            "Approve alpha's spend.",
-          ],
-        ],
-        "the root's, then each project's from its branch",
-      );
-      eq(
-        [
-          must(asAdmin.for_you[0], "the root's line").last.sha,
-          must(asAdmin.for_you[1], "alpha's line").last.sha,
-        ],
-        [c1, a1],
-        "each line's last change",
-      );
-      eq((await rec(bearer(kim))).for_you, [], "a reader sees none");
     },
   );
 
@@ -770,26 +715,6 @@ export async function run(t: Helpers) {
     );
   });
 
-  await check("record: an answered ask leaves for_you", async () => {
-    await git(work, "checkout", "-q", "project/alpha");
-    put(
-      "projects/alpha/STATUS.md",
-      "# Alpha\n\nAlpha is reviewed.\n\n## For you\n\nNothing.\n",
-    );
-    const a2 = await commit("alpha: reviewed", bot);
-    await git(work, "push", "-q", remote(R, sync), "project/alpha");
-    await poll(
-      () => rec(),
-      (v) => v.projects.find((p) => p.name === "alpha")?.branch?.sha === a2,
-      "after the answer",
-    );
-    eq(
-      (await rec()).for_you.map((f) => f.text),
-      ["Nothing."],
-      "the answered ask is gone (and the root's, rewritten without the section)",
-    );
-  });
-
   await check(
     "record: a board reads the issue index: its schema's states as columns, ranked by number, rolled up from the projects below",
     async () => {
@@ -874,16 +799,16 @@ export async function run(t: Helpers) {
           )
         ).issues;
       eq(
-        (await assigned(bearer(kim)))?.for_you.map((c) => [c.path, c.column]),
+        (await assigned(bearer(kim)))?.assigned.map((c) => [c.path, c.column]),
         [["projects/beta/issues/b-1.md", "doing"]],
         "kim's open issue is in kim's For you (the @ and the case aside)",
       );
       eq(
-        (await assigned(bearer(kim), "projects/beta"))?.for_you.length,
+        (await assigned(bearer(kim), "projects/beta"))?.assigned.length,
         1,
         "and on beta's page",
       );
-      eq((await assigned())?.for_you, [], "not in the administrator's");
+      eq((await assigned())?.assigned, [], "not in the administrator's");
       eq(
         (await rec()).config.issues,
         "issues",
@@ -976,7 +901,7 @@ export async function run(t: Helpers) {
         )
       ).json;
       eq(
-        (await assigned(bearer(kim)))?.for_you,
+        (await assigned(bearer(kim)))?.assigned,
         [],
         "done, it leaves kim's For you",
       );

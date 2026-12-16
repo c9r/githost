@@ -26,7 +26,6 @@ export function recordPeople(s: Record_.Summary): number[] {
     ...s.branches.map((b) => b.last),
     ...s.activity,
     ...s.projectActivity,
-    ...s.forYou.map((f) => f.last),
     ...[s.project, ...s.projects].flatMap((p) =>
       p === null ? [] : [p.last, p.branch?.last ?? null],
     ),
@@ -191,14 +190,6 @@ export function recordOf(
       branch: a.branch,
       project: a.project,
     })),
-    for_you: s.forYou.map((f) => ({
-      path: f.path,
-      branch: f.branch,
-      project: f.project,
-      line: f.line,
-      text: f.text,
-      last: commitOrNull(f.last, who),
-    })),
-    issues: s.issues === null ? null : { for_you: issues(s.issues) },
+    issues: s.issues === null ? null : { assigned: issues(s.issues) },
   };
 }
