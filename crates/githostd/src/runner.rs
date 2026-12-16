@@ -328,7 +328,11 @@ pub fn remember(home: &Path, cfg: &Config, token: &str) -> Res<Memory> {
     ];
     skip.extend(processes.clone());
     let store = crate::memory::Http::new(&format!("{}/disk", c.gateway), token);
-    let mut memory = Memory::new(&person, skip, Box::new(store)).lean_clones(cfg.host());
+    // Clones are kept whole (objects and all): a restore from the saved folder takes a minute or
+    // two, where one fetched again from githost waits on githost building a pack for it, which took
+    // up to 14 minutes for githost/program (clones.rs). Clones saved without their objects before
+    // this are still woken (wake_clones).
+    let mut memory = Memory::new(&person, skip, Box::new(store));
     let from = std::time::Instant::now();
     let found = memory
         .restore()
