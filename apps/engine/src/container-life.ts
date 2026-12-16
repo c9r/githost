@@ -64,12 +64,13 @@ const SILENT_MS = 20 * 60_000;
  * How long githostd may go without asking for work, while githost has work open for it, once it has
  * asked since this start. Its main loop asks every 25 s or so and never waits on a save, a clone or a
  * job (a report can wait minutes behind a save), so silence this long means it's gone. Longer than a
- * deploy's changeover, which has failed githost's answers to runners for about five minutes while the
+ * save on its way out after a stop nothing here asked for, which githostd bounds at eight minutes, and
+ * than a deploy's changeover, which has failed githost's answers to runners for about five minutes while the
  * engine's own read went on; short enough that a wake it took and never answered is offered again
  * (the queue, on the end) before the job's bounds fail it: its boot ask gives up ten minutes after
  * the lease lapsed, two minutes after the take, and the end comes at most a check after this.
  */
-const SILENT_BUSY_MS = 8 * 60_000;
+const SILENT_BUSY_MS = 10 * 60_000;
 /** How it ended, when githostd went silent. */
 const SILENT = "githostd stopped reporting, and its container was ended";
 

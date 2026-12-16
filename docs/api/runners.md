@@ -86,7 +86,7 @@ or the organization's.
   never retired, and when it last ran on a machine of yours rather than in its container.
 - **If it stops while the agent is working,** githost starts it again and the agent goes on from its last
   save, told what happened. After three times in a row it stays asleep, and the next message wakes it.
-  That includes a container that still looks up but whose githostd has gone silent: after 8 minutes
+  That includes a container that still looks up but whose githostd has gone silent: after 10 minutes
   without asking for work while there's work open for it (it asks every half-minute or so), or 20
   without being heard at all, githost ends it and starts another. A job it had taken and not
   answered, such as waking the agent, is the new container's first.

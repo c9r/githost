@@ -150,12 +150,12 @@ function asked(sql: SqlStorage, now: number): void {
   sql.exec("UPDATE runner SET asked_at = ? WHERE k = 1", now);
 }
 
-/** The end of the container started at `start` is heard: false if it was already. */
+/** The end of the container started at `start` is heard: false if it, or a later one's, was already. */
 function endedFirst(sql: SqlStorage, start: number): boolean {
   return (
     sql
       .exec(
-        "UPDATE runner SET ended_start = ? WHERE k = 1 AND (ended_start IS NULL OR ended_start != ?) RETURNING k",
+        "UPDATE runner SET ended_start = ? WHERE k = 1 AND (ended_start IS NULL OR ended_start < ?) RETURNING k",
         start,
         start,
       )

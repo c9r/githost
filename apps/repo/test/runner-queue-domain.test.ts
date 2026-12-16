@@ -1974,9 +1974,9 @@ describe("a container runner", () => {
   it("offers a job its ended container had taken again at once, with a container booted for it", async () => {
     const { f, wake, start } = await wakeTaken();
     // Everything in the container killed as it woke the session: nothing answers the wake, and the
-    // engine hears the end only when githostd hasn't asked for work for SILENT_BUSY_MS (8 minutes)
+    // engine hears the end only when githostd hasn't asked for work for SILENT_BUSY_MS (10 minutes)
     // and a check (1): past the wake's lease, and short of its boot ask's give-up.
-    await later(9 * 60_000);
+    await later(11 * 60_000);
     const boots = f.boots.length;
     await endReport(
       "githostd stopped reporting, and its container was ended",
