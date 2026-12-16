@@ -4007,6 +4007,24 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   {
     aspect: "principals",
     method: "GET",
+    path: "/api/v3/users/:agent/timeline",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "What an agent said, was told and told others, and pushed, one list newest first ({events, next}; ?kinds=message,status,push&before=&per_page=, at most 100; ?with=<login> narrows to its messages with one account): the logins (1, 2 with `with`), its home Tenant's GET /timeline (1), the names (1), the pushes' repositories as the caller reads them (1, only with pushes). The Tenant decides who reads: the agent, its chain and its home's owners; the account in `with`, that conversation alone; others 404.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:login/timeline/agents",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "The timelines of the agents an account made at its home, together, newest first (at most 100 agents; ?kinds=&before=&per_page=): the login (1), the home Tenant's GET /timeline (1), the names (1), the pushes' repositories (1, only with pushes). For the account, whoever reads it, or the home's owners.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
     path: "/api/v3/users/:login/statuses/agents",
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,

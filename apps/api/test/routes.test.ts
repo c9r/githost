@@ -3232,6 +3232,77 @@ const CASES: readonly Case[] = [
       return w;
     },
   })),
+  ...(
+    [
+      [
+        "/api/v3/users/:agent/timeline",
+        "/api/v3/users/mona/scout/timeline?with=mona",
+      ],
+      [
+        "/api/v3/users/:login/timeline/agents",
+        "/api/v3/users/mona/timeline/agents",
+      ],
+    ] as const
+  ).map(([route, path]): Case => ({
+    method: "GET",
+    route,
+    name: "an agent's timeline: what it was told, did and had done to it",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(w, "GET", path, {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body).toEqual({
+        events: [
+          {
+            id: "a2",
+            at: "2026-12-03T00:00:00.003Z",
+            agent: "mona/scout",
+            kind: "act",
+            what: "goal",
+            by: { login: "mona", rank: "creator" },
+            session: null,
+            words: "Carriers, then retries.",
+            amount: null,
+            cause: null,
+            creators: null,
+          },
+          {
+            id: "m7",
+            at: "2026-12-03T00:00:00.002Z",
+            agent: "mona/scout",
+            kind: "message",
+            direction: "received",
+            from: { login: "acceptance", type: "User" },
+            to: { login: "mona/scout", type: "Bot" },
+            text: "Move the carriers first.",
+            session: null,
+          },
+          {
+            id: "p501.9",
+            at: "2026-12-03T00:00:00.001Z",
+            agent: "mona/scout",
+            kind: "push",
+            repository: "acceptance/pin",
+            ref: "refs/heads/carriers",
+            before: null,
+            after: "a".repeat(40),
+          },
+        ],
+        next: null,
+      });
+      const asked = w.sent.find(
+        (s) => s.to === "tenant" && s.path.startsWith("/timeline"),
+      );
+      // A person's agents together are every agent at their home; an agent's, the ones it made.
+      expect(asked?.path).toContain(
+        path.includes("agents") ? "all=1" : "with=",
+      );
+      return w;
+    },
+  })),
   {
     method: "GET",
     route: "/api/v3/repos/:owner/:repo/agent-statuses",
