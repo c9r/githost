@@ -331,8 +331,20 @@ function wireRemoval(
       };
     case "stopped":
       return { ...base, commit: r.commit, reason: r.reason, let_go: r.letGo };
+    case "clearing":
     case "removing":
-      return { ...base, commit: r.commit, let_go: r.letGo };
+    case "gone":
+      return {
+        ...base,
+        commit: r.commit,
+        let_go: r.letGo,
+        comments_cleared: r.commentsCleared,
+        comments_unchecked: r.commentsUnchecked,
+      };
+    default: {
+      const unknown: never = r;
+      throw new Error("a removal in no known state: " + JSON.stringify(unknown));
+    }
   }
 }
 

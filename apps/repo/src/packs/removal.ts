@@ -79,13 +79,17 @@ type RemovalState =
       readonly letGo: number;
     }
   /**
+   * Nothing that stays holds it: the hunks of review comments on commits that descend from it are
    * being cleared (clearing), then reclaim removes it (removing).
+   * `commentsUnchecked`: comments whose commit couldn't be read to tell, so their hunks stay.
    */
   | {
       readonly id: number;
-      readonly state: "removing";
+      readonly state: "clearing" | "removing";
       readonly commit: string;
       readonly letGo: number;
+      readonly commentsCleared: number;
+      readonly commentsUnchecked: number;
     }
   /**
    * Gone from this repository: once reclaim settled, the engine found it in none of its listed packs. Not wiped everywhere: a clone made earlier still has it, and a
@@ -96,6 +100,8 @@ type RemovalState =
       readonly state: "gone";
       readonly commit: string;
       readonly letGo: number;
+      readonly commentsCleared: number;
+      readonly commentsUnchecked: number;
     };
 
 /** POST /refs/kept/removals's body: the commit to remove, by its full id. */

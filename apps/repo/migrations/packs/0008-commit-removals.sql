@@ -11,6 +11,8 @@
 --     way (`confirmed_by_*`: an account, always), and rounds of a look at everything that stays let go of each holder
 --     named (`rounds`, `let_go`) until nothing does;
 --   stopped: a round found something in the way after all (a branch pushed since, a pull reopened);
+--   clearing: nothing that stays holds it; review comments whose commit descends from it have
+--     their diff hunks cleared (`comments_cleared`; `comments_unchecked` couldn't be read);
 --   removing: released, waiting for reclaim to drop it;
 --   refused: not a commit stored here; failed: a step couldn't run.
 -- (gone comes with the check at the end.)
@@ -25,6 +27,7 @@ CREATE TABLE commit_removals (
       'ready',
       'confirmed',
       'stopped',
+      'clearing',
       'removing',
       'gone',
       'refused',
@@ -42,9 +45,11 @@ CREATE TABLE commit_removals (
   confirmed_at INTEGER,
   rounds INTEGER NOT NULL DEFAULT 0,
   let_go INTEGER NOT NULL DEFAULT 0,
+  comments_cleared INTEGER NOT NULL DEFAULT 0,
+  comments_unchecked INTEGER NOT NULL DEFAULT 0,
   error TEXT
 );
 -- At most one removal is under way at a time: its steps take the repository's one pack job.
 CREATE UNIQUE INDEX commit_removals_under_way ON commit_removals ((0))
 WHERE
-  state IN ('looking', 'counting', 'confirmed', 'removing');
+  state IN ('looking', 'counting', 'confirmed', 'clearing', 'removing');

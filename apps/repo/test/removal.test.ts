@@ -459,6 +459,16 @@ describe("removing a commit for good: confirming", () => {
         oid(3),
       );
       c.sql.exec(
+        "INSERT INTO review_comments (comment_id, number, author_id, author_relation, body, path, side, commit_oid, original_commit_oid, original_line, diff_hunk, created_at) VALUES (2, 2, 11, 'OWNER', 'here', 'a.txt', 'RIGHT', ?, ?, 1, '+secret again', 1)",
+        oid(6),
+        oid(5),
+      );
+      c.sql.exec(
+        "INSERT INTO review_comments (comment_id, number, author_id, author_relation, body, path, side, commit_oid, original_commit_oid, original_line, diff_hunk, created_at) VALUES (3, 2, 11, 'OWNER', 'fine', 'b.txt', 'RIGHT', ?, ?, 1, '+fine', 1)",
+        oid(7),
+        oid(7),
+      );
+      c.sql.exec(
         "INSERT INTO pulls_versions (thing_id, version, prior, bytes, actor, reason, at, kept_until) VALUES ('pending/6', 1, ?, 40, 11, 'discard', 1, ?)",
         JSON.stringify({ number: 1, comments: [{ diffHunk: "+secret" }] }),
         Date.now() + 86_400_000,
@@ -520,8 +530,13 @@ describe("removing a commit for good: confirming", () => {
       expect(
         one("SELECT let_go_at IS NOT NULL AS gone FROM pulls WHERE number = 1"),
       ).toEqual([{ gone: 1 }]);
-      expect(one("SELECT diff_hunk FROM review_comments")).toEqual([
-        { diff_hunk: "" },
+      expect(
+        one("SELECT comment_id, diff_hunk FROM review_comments ORDER BY 1"),
+        "the let-go pull's only",
+      ).toEqual([
+        { comment_id: 1, diff_hunk: "" },
+        { comment_id: 2, diff_hunk: "+secret again" },
+        { comment_id: 3, diff_hunk: "+fine" },
       ]);
       expect(one("SELECT diff_hunk FROM pending_comments")).toEqual([
         { diff_hunk: "" },
@@ -542,17 +557,40 @@ describe("removing a commit for good: confirming", () => {
       kind: "reaches",
       value: holds(commit, []),
     });
+    // Comments on commits that descend from it: clearing, over every comment's commit with a hunk.
+    await inRepo(9406, (c) => {
+      expect(RemovalOps.state(c.sql, id)).toMatchObject({ state: "clearing" });
+    });
+    await look(9406, id);
+    const comments = started.at(-1);
+    if (comments?.job.kind !== "reaches" || comments === second)
+      throw new Error("no clearing step");
+    expect(stored.get(comments.job.rootsKey)?.sort()).toEqual(
+      [oid(5), oid(6), oid(7)].sort(),
+    );
+    await answer(9406, comments, {
+      ok: true,
+      kind: "reaches",
+      value: holds(commit, [oid(5)]),
+    });
     await inRepo(9406, (c) => {
       expect(RemovalOps.state(c.sql, id)).toEqual({
         id,
         state: "removing",
         commit,
         letGo: 3,
+        commentsCleared: 1,
+        commentsUnchecked: 0,
       });
       expect(
         c.sql
+          .exec("SELECT comment_id, diff_hunk FROM review_comments ORDER BY 1")
           .toArray(),
+        "a comment made on a commit that reaches it",
       ).toEqual([
+        { comment_id: 1, diff_hunk: "" },
+        { comment_id: 2, diff_hunk: "" },
+        { comment_id: 3, diff_hunk: "+fine" },
       ]);
       expect(
         PacksSql.isRoot(c.sql, ReclaimOps.ROOT_QUERIES, commit),
@@ -592,6 +630,8 @@ describe("removing a commit for good: confirming", () => {
         state: "gone",
         commit,
         letGo: 3,
+        commentsCleared: 1,
+        commentsUnchecked: 0,
       });
       // Over: another can be asked.
       expect(RemovalOps.ask(c, oid(8), ADMIN, Date.now()).state).toBe(

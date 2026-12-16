@@ -14,6 +14,10 @@
 //    after all (a branch pushed since, a pull reopened), which stops the removal. The commit stays a
 //    root for reclaim meanwhile (PacksSql.REMOVAL_ROOTS). Once no round names anything, nothing but
 //    the removal holds it.
+// 5. Comments: a review comment made on a commit that descends from it may quote it in its diff
+//    hunk, on a pull that never held it as a whole (force-pushed past it). Once the rounds are done, a
+//    `reaches` job over the commits of every comment with a hunk (PullsSql.COMMENT_ROOTS) names
+//    those that reach it, and their hunks are cleared; comments whose commit can't be read are
 //    counted. Then it's released: a root no more, and reclaim, asked for, drops it (removing).
 // 6. The check at the end, once that reclaim has settled: a `reaches` job with no roots. Reclaim rewrites any pack
 //    holding unreachable bytes, so the engine should find it in no listed pack: gone. Still stored
@@ -120,8 +124,10 @@ function afterJob(sql: SqlStorage, now: number): void {
  * Read when a step starts, not at load: reclaim-ops imports this module, so its lists may not be
  * there yet when this one loads, and copyRoots would take every root in their place.
  */
-function stepOf(state: "looking" | "counting" | "confirmed" | "removing"): {
-  readonly step: "look" | "count" | "round" | "end";
+function stepOf(
+  state: "looking" | "counting" | "confirmed" | "clearing" | "removing",
+): {
+  readonly step: "look" | "count" | "round" | "clear" | "end";
   readonly queries: readonly string[];
   readonly files: boolean;
 } {
@@ -136,6 +142,8 @@ function stepOf(state: "looking" | "counting" | "confirmed" | "removing"): {
         queries: ReclaimOps.STAYING_QUERIES,
         files: false,
       };
+    case "clearing":
+      return { step: "clear", queries: PullsSql.COMMENT_ROOTS, files: false };
     case "removing":
       return { step: "end", queries: [], files: false };
   }
@@ -213,6 +221,7 @@ async function look(
       removal.state !== "looking" &&
       removal.state !== "counting" &&
       removal.state !== "confirmed" &&
+      removal.state !== "clearing" &&
       removal.state !== "removing"
     )
       return undefined;
@@ -440,6 +449,7 @@ function state(sql: SqlStorage, id: number): Removal.State | undefined {
         reason: removal.error ?? "stopped",
         letGo: removal.letGo,
       };
+    case "clearing":
     case "removing":
     case "gone":
       if (removal.commit === null) return failed("no commit");
@@ -448,6 +458,8 @@ function state(sql: SqlStorage, id: number): Removal.State | undefined {
         state: removal.state,
         commit: removal.commit,
         letGo: removal.letGo,
+        commentsCleared: removal.commentsCleared,
+        commentsUnchecked: removal.commentsUnchecked,
       };
     default:
       return failed(`${removal.state}: not served yet`);
@@ -494,6 +506,10 @@ function swapped(context: Repo.Context, jobId: string, now: number): void {
   }
   if (removal.state === "confirmed") {
     round(sql, removal, answer.value, now);
+    return;
+  }
+  if (removal.state === "clearing") {
+    clearing(sql, removal, answer.value, now);
     return;
   }
   if (removal.state === "looking") {
@@ -571,7 +587,10 @@ function round(
       send(sql, removal.id, now);
       return;
     }
-    PacksSql.setRemovalState(sql, removal.id, "removing", null);
+    if (PullsSql.hasCommentRoots(sql)) {
+      PacksSql.setRemovalState(sql, removal.id, "clearing", null);
+      send(sql, removal.id, now);
+    } else release(sql, removal.id, now);
     return;
   }
   const blocking = Holders.inTheWay(sql, answer.holding);
@@ -587,6 +606,37 @@ function round(
   PacksSql.addRemovalLetGo(sql, removal.id, n);
   PacksSql.setRemovalState(sql, removal.id, "confirmed", null);
   send(sql, removal.id, now);
+}
+
+/** Released: nothing holds it, nor does the removal any more, so reclaim is asked to drop it. */
+function release(sql: SqlStorage, id: number, now: number): void {
+  PacksSql.setRemovalState(sql, id, "removing", null);
+  ReclaimOps.askReclaim(sql, now);
+}
+
+/**
+ * A clearing step's answer, at its swap: the hunks of the comments made on the commits it names
+ * (each reaches the removed commit) are cleared, and those of commits it couldn't read counted.
+ * More named than fit the answer: another step, within the rounds' bound. Then released.
+ */
+function clearing(
+  sql: SqlStorage,
+  removal: PacksSql.Removal,
+  answer: HoldsResult,
+  now: number,
+): void {
+  const cleared = PullsSql.clearHunksAt(sql, JSON.stringify(answer.holding));
+  const unchecked = PullsSql.countHunksAt(sql, JSON.stringify(answer.broken));
+  PacksSql.addRemovalComments(sql, removal.id, cleared, unchecked);
+  if (
+    answer.holding_total > answer.holding.length &&
+    removal.rounds < MAX_ROUNDS
+  ) {
+    PacksSql.setRemovalState(sql, removal.id, "clearing", null);
+    send(sql, removal.id, now);
+    return;
+  }
+  release(sql, removal.id, now);
 }
 
 /**

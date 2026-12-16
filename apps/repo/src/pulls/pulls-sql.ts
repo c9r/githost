@@ -2399,6 +2399,55 @@ function selectPullsAt(
     .toArray();
 }
 
+/**
+ * The commits review comments were made on that still carry diff text (a hunk), for removing a
+ * commit for good (packs/removal-ops.ts): a hunk of a commit that descends from it may quote it.
+ * SELECTs of `oid` run inside packs' SQL, as ROOTS are; never roots for reclaim.
+ */
+const COMMENT_ROOTS: readonly string[] = [
+  "SELECT rowid AS k, original_commit_oid AS oid FROM review_comments WHERE diff_hunk != ''",
+  "SELECT rowid AS k, commit_oid AS oid FROM review_comments WHERE diff_hunk != ''",
+  "SELECT rowid AS k, commit_oid AS oid FROM pending_comments WHERE diff_hunk != ''",
+];
+
+/** Whether any comment still carries a hunk: COMMENT_ROOTS has a root. */
+function hasCommentRoots(sql: SqlStorage): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM review_comments WHERE diff_hunk != '' UNION ALL SELECT 1 FROM pending_comments WHERE diff_hunk != '' LIMIT 1",
+      )
+      .toArray().length > 0
+  );
+}
+
+/**
+ * Clear the hunks of the comments made on any of `oids` (a JSON array, at most a few hundred): their
+ * commits descend from one removed for good. → how many comments.
+ */
+function clearHunksAt(sql: SqlStorage, oids: string): number {
+  return (
+    sql.exec(
+      "UPDATE review_comments SET diff_hunk = '' WHERE diff_hunk != '' AND (original_commit_oid IN (SELECT value FROM json_each(?1)) OR commit_oid IN (SELECT value FROM json_each(?1)))",
+      oids,
+    ).rowsWritten +
+    sql.exec(
+      "UPDATE pending_comments SET diff_hunk = '' WHERE diff_hunk != '' AND commit_oid IN (SELECT value FROM json_each(?1))",
+      oids,
+    ).rowsWritten
+  );
+}
+
+/** How many comments with a hunk were made on any of `oids` (a JSON array). */
+function countHunksAt(sql: SqlStorage, oids: string): number {
+  return sql
+    .exec<{ n: number }>(
+      "SELECT (SELECT count(*) FROM review_comments WHERE diff_hunk != '' AND (original_commit_oid IN (SELECT value FROM json_each(?1)) OR commit_oid IN (SELECT value FROM json_each(?1)))) + (SELECT count(*) FROM pending_comments WHERE diff_hunk != '' AND commit_oid IN (SELECT value FROM json_each(?1))) AS n",
+      oids,
+    )
+    .one().n;
+}
+
 /** Whether a removal let go of pull `number`'s commits: it can't be reopened then. */
 function isLetGo(sql: SqlStorage, number: number): boolean {
   return (
@@ -2492,6 +2541,10 @@ export {
   selectPullsAt,
   letGo,
   isLetGo,
+  COMMENT_ROOTS,
+  hasCommentRoots,
+  clearHunksAt,
+  countHunksAt,
   DONE_ROOTS,
   selectHeads,
   selectDrafts,
