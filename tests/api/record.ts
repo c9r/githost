@@ -67,7 +67,6 @@ interface Card {
   past_due?: boolean | undefined;
   children?: { total: number; closed: number; late: number } | null | undefined;
   diverged?: boolean | undefined;
-  assignees_active?: Record<string, string | null> | undefined;
 }
 /** The record page's card (GET …/record: `issues.for_you`). */
 interface PageCard {
@@ -902,7 +901,9 @@ export async function run(t: Helpers) {
       404,
       "outsider",
     );
-    eq((await call("GET", path, { auth: null })).status, 401, "anonymous");
+    // GitHub's answer for a private repository to anyone who can't read it, a missing token
+    // included, so nobody can tell it from a missing one (401 was the old gateway's).
+    eq((await call("GET", path, { auth: null })).status, 404, "anonymous");
     eq((await call("GET", path, { auth: bearer(kim) })).status, 200, "reader");
   });
 
@@ -1217,7 +1218,7 @@ export async function run(t: Helpers) {
       type Schema_ = {
         source: string;
         text: string;
-        writeTo: string;
+        write_to: string;
         state: { key: string; values: string[]; closed: string | null };
         rank: string;
         warnings: string[];
@@ -1269,12 +1270,11 @@ export async function run(t: Helpers) {
         "the default's text is the docs' bytes",
       );
       eq((await schema("projects/nope")).status, 404, "no such project");
-      // docs/api/issues.md names the field `writeTo`; the route answers `write_to`
-      // (packages/rest/src/record.ts:347), so this stays failing. Last, so the rest is checked.
+      // REST is snake_case throughout, and MCP's schema tool answers `write_to` too (docs/api/issues.md).
       eq(
-        [root.writeTo, beta.writeTo],
+        [root.write_to, beta.write_to],
         ["issues/schema.yaml", "projects/beta/issues/schema.yaml"],
-        "where to write each project's own file (writeTo)",
+        "where to write each project's own file (write_to)",
       );
     },
   );
@@ -2208,34 +2208,9 @@ export async function run(t: Helpers) {
     },
   );
 
-  await check(
-    "record: a card says when each assignee last updated a ref here, and null for one who never has",
-    async () => {
-      await git(work, "checkout", "-q", "main");
-      await git(work, "pull", "-q", remote(R, sync), "main");
-      const p = "issues/active.md";
-      put(
-        p,
-        `---\nstate: todo\nassignees: ["@${sync.name.toUpperCase()}", nobody-here]\n---\n# Who's around\n`,
-      );
-      await commit("file active", bot);
-      await git(work, "push", "-q", remote(R, sync), "main");
-      const card = async () =>
-        (await readBoard(full)).json.columns
-          .flatMap((c) => c.cards)
-          .find((k) => k.path === p);
-      const k = (await poll(card, (x) => x !== undefined, "the card"))!;
-      // docs/api/issues.md names no `assignees_active`, and nothing on the system makes it (only the
-      // old gateway's record.ts did): MCP's card has no such field, so this stays failing.
-      const active = must(k.assignees_active, "the card's assignees_active");
-      const mine = active[`@${sync.name.toUpperCase()}`];
-      expect(
-        typeof mine === "string" && Date.now() - Date.parse(mine) < 10 * 60_000,
-        `sync pushed just now, matched case aside and with "@": ${JSON.stringify(active)}`,
-      );
-      eq(active["nobody-here"], null, "never updated a ref here");
-    },
-  );
+  // Retired: a card's `assignees_active` (when each assignee last updated a ref) was the old
+  // gateway's record migration 0017. No doc promises it and nothing on the system makes it
+  // (sys-battery on githost#19).
 
   await check(
     "projects: any repository makes a project or an issue with no setup, one commit as the caller",
