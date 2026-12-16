@@ -8,7 +8,6 @@ import type {
   CodeAction,
   CodeActions,
   CodeGranted,
-  Granted,
 } from "@githost/engine/contract";
 import { describe, expect, it } from "vitest";
 import { parseCommit } from "../src/commits/commits-http.ts";
@@ -54,7 +53,7 @@ function world(
   const strangers = new Set<string>();
   const engine: Engine.Port = {
     ...noEngine,
-    code<T>(granted: Granted, action: CodeAction, params: Engine.Params) {
+    code<T>(granted: CodeGranted, action: CodeAction, params: Engine.Params) {
       if (action === "reach") {
         const oid = String(params["oid"]);
         const found: CodeActions["reach"]["answer"] = {
