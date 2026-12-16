@@ -35,6 +35,18 @@
 // a seal older than the Tenant's, so narrowing, revoking or stopping an agent takes effect on the
 // next request instead of within the seal's 60 s.
 //
+// Changing the seal. Workers change over one at a time in a deploy, and a key rotation reaches them
+// one at a time too, so for a few minutes old and new answer side by side. The parser stays strict
+// (any key it doesn't know refuses the seal: nothing that narrows what a seal allows is ever
+// ignored), so a change goes out readers first: a release that adds a field or a version opens both
+// the old shape and the new and still makes the old; the next release makes the new. A key goes the
+// same way: published to every verifier, then signed with, then dropped (design/secrets.md). And a
+// seal a Worker can't open for want of what the next release brings (another version, a key it
+// doesn't list yet, a shape its parser doesn't know under a signature that verifies) is 503 with
+// Retry-After (`changeover`), never 401 nor 500, so the caller tries again once the deploy is over.
+// The fixtures (test/fixtures/claims) hold every seal a released Worker made: none is ever
+// remade, so a reader that can't open one fails the test before it ships.
+//
 // Wire fields use null for "none" (`owner`, `token`, `session`, `grantVersion`, `for`, `write`): the payload is
 // JSON, where an undefined member vanishes, and a fixed shape makes "none" a stated fact.
 import { b64url, unb64url, utf8Length } from "./bytes.ts";
@@ -1188,6 +1200,23 @@ function refused(type: string, message: string): HttpError {
   return new HttpError({ status: 401, type, message });
 }
 
+/** Seconds a seal refused for a changeover says to wait: a deploy's Workers change over in minutes. */
+const CHANGEOVER_RETRY_S = 5;
+
+/**
+ * A seal this Worker can't open yet, as a deploy or a key rotation would leave it for a few minutes
+ * (another version, a key not listed here yet, a shape under a verified signature that this parser
+ * doesn't know): 503 with Retry-After and `type` saying why, never a 401 that would end a session.
+ */
+function changeover(type: string, message: string): HttpError {
+  return new HttpError({
+    status: 503,
+    type,
+    message: message + "; retry shortly",
+    retryAfter: CHANGEOVER_RETRY_S,
+  });
+}
+
 /** Whether `token` is a seal of any version rather than a raw token (SEAL_PREFIX). */
 function isSeal(token: string): boolean {
   return ANY_SEAL_PREFIX.test(token);
@@ -1205,7 +1234,7 @@ interface ClaimsUnverified {
 function readUnverified(token: string): ClaimsUnverified {
   if (!isSeal(token)) throw refused("claims-invalid", "The token isn't a seal");
   if (!token.startsWith(SEAL_PREFIX))
-    throw refused(
+    throw changeover(
       "claims-version",
       "The seal's version isn't " + String(SEAL_VERSION),
     );
@@ -1228,7 +1257,7 @@ function readUnverified(token: string): ClaimsUnverified {
   if (!isRecord(payload))
     throw refused("claims-invalid", "The seal's payload isn't one");
   if (payload.v !== SEAL_VERSION)
-    throw refused(
+    throw changeover(
       "claims-version",
       "The seal's version isn't " + String(SEAL_VERSION),
     );
@@ -1286,12 +1315,17 @@ async function verifySeal(
   // signature, whatever its kid.
   if (!row.iss.includes(iss))
     throw refused("claims-issuer", iss + " may not state " + kind + " claims");
-  const key =
+  // An issuer whose ring this Worker doesn't list at all isn't one it hears from: refused. A key
+  // missing from a ring it does list is a rotation that hasn't reached this Worker yet.
+  const ring =
     row.ring === "principal"
-      ? params.keys.principal.get(kid)
-      : params.keys.service.get(iss)?.get(kid);
+      ? params.keys.principal
+      : params.keys.service.get(iss);
+  if (ring === undefined)
+    throw refused("claims-issuer", "This Worker lists no keys for " + iss);
+  const key = ring.get(kid);
   if (key === undefined)
-    throw refused(
+    throw changeover(
       "claims-issuer",
       "The seal's key isn't one this Worker lists for " + iss,
     );
@@ -1304,9 +1338,14 @@ async function verifySeal(
     ))
   )
     throw refused("claims-invalid", "The seal's signature doesn't verify");
+  // Signed by a key this Worker lists, so made by our own issuer: a shape it doesn't know is the
+  // next release's, still changing over.
   const opened = parsePayload(payload, iss, kid);
   if (opened === undefined)
-    throw refused("claims-invalid", "The seal's payload isn't one");
+    throw changeover(
+      "claims-invalid",
+      "The seal's payload is a shape this Worker doesn't know",
+    );
   if (params.now > opened.exp + CLAIMS_SKEW_MS)
     throw refused("claims-expired", "The seal has expired");
   if (opened.exp - lifetimeOf(kind) > params.now + CLAIMS_SKEW_MS)
@@ -1339,13 +1378,15 @@ function sealedOf(sub: ClaimsSub): ClaimsSealed {
 
 /**
  * `token` opened against `keys` at the Worker `self` at `now`: its issuer and claims, or an
- * HttpError 401 thrown, its `type` saying why:
- * - `claims-version`: a seal of another version (its prefix, or its payload's `v`);
- * - `claims-invalid`: not a seal, malformed, a key outside its kind's shape (an authority field on a
- *   principal, two of a service claim's `on`, `anonymous` and `for`), a signature that doesn't
- *   verify, or an `exp` further ahead than its kind's lifetime;
- * - `claims-issuer`: a kind its issuer or ring may not state (KIND_KEYS), or a key this Worker
- *   doesn't list;
+ * HttpError thrown (401, or 503 with Retry-After for a changeover), its `type` saying why:
+ * - `claims-version`: a seal of another version (its prefix, or its payload's `v`), as 503
+ *   (`changeover`): the next release's;
+ * - `claims-invalid`: not a seal, malformed, a signature that doesn't verify, or an `exp` further
+ *   ahead than its kind's lifetime; as 503, a verified payload outside the shape this Worker knows
+ *   (the next release's, or an authority field on a principal, two of a service claim's `on`,
+ *   `anonymous` and `for`);
+ * - `claims-issuer`: a kind its issuer or ring may not state (KIND_KEYS), or an issuer this Worker
+ *   lists no ring for; as 503, a key missing from a ring it lists (a rotation not here yet);
  * - `claims-expired`: past its `exp` and the skew;
  * - `claims-audience`: not addressed to `self`.
  * A service claim's `on` is opened the same way, by its own kind's row (a principal or runner

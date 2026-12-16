@@ -192,7 +192,11 @@ async function refusalOf(promise: Promise<unknown>): Promise<Refusal> {
 }
 
 const invalid: Refusal = { status: 401, type: "claims-invalid" };
+/** A verified seal whose shape this Worker doesn't know: a changeover's, retried (claims.ts). */
+const unknownShape: Refusal = { status: 503, type: "claims-invalid" };
 const wrongIssuer: Refusal = { status: 401, type: "claims-issuer" };
+/** A key this Worker doesn't list (yet): a changeover's, retried (claims.ts). */
+const unlistedKey: Refusal = { status: 503, type: "claims-issuer" };
 const badClaims: Refusal = { status: 500, type: "bad-claims" };
 const badConfig: Refusal = { status: 500, type: "claims-config" };
 
@@ -570,7 +574,7 @@ void describe("the claims seal", () => {
       await refusalOf(
         open(await signRaw(auth, payloadOf(auth, user, { aud: ["r7"] }))),
       ),
-      invalid,
+      unknownShape,
     );
     // A pack grant goes to the engine and nowhere else.
     const repo = await serviceKey("repo");
@@ -589,7 +593,7 @@ void describe("the claims seal", () => {
             "repo",
           ),
         ),
-        invalid,
+        unknownShape,
       );
     }
   });
@@ -642,8 +646,8 @@ void describe("which ring and issuer may state which claims", () => {
       [authService, dispatch, wrongIssuer],
       [authService, packs, wrongIssuer],
       // A service claim from the principal ring: its kid k2 is looked for in auth's service ring,
-      // which doesn't list it.
-      [auth, anonymous, wrongIssuer],
+      // which doesn't list it: as a key a rotation hasn't reached this Worker with yet.
+      [auth, anonymous, unlistedKey],
       // A job from the principal ring.
       [auth, job, wrongIssuer],
     ];
@@ -680,7 +684,7 @@ void describe("which ring and issuer may state which claims", () => {
     });
     assert.deepEqual(
       await refusalOf(open(await sign(unlisted, user))),
-      wrongIssuer,
+      unlistedKey,
     );
     // An issuer whose service ring this Worker doesn't list verifies nothing.
     const few = await importIssuerKeys(
@@ -855,7 +859,7 @@ void describe("service claims nest the principal", () => {
     for (const sub of subs) {
       assert.deepEqual(
         await refusalOf(open(await signRaw(git, payloadOf(git, sub)))),
-        invalid,
+        unknownShape,
         JSON.stringify(sub),
       );
     }
@@ -1170,7 +1174,7 @@ void describe("a job's claims ride in on", () => {
         await refusalOf(
           open(await signRaw(repo, payloadOf(repo, sub, { exp: T0 + 60_000 }))),
         ),
-        invalid,
+        unknownShape,
       );
   });
 
@@ -1268,7 +1272,7 @@ void describe("a principal seal carries no authority", () => {
       ])
         assert.deepEqual(
           await refusalOf(open(await signRaw(auth, payloadOf(auth, sub)))),
-          invalid,
+          unknownShape,
           JSON.stringify(extra),
         );
     }
@@ -1279,7 +1283,7 @@ void describe("a principal seal carries no authority", () => {
           await signRaw(auth, { ...payloadOf(auth, user), siteAdmin: true }),
         ),
       ),
-      invalid,
+      unknownShape,
     );
   });
 
@@ -1316,7 +1320,7 @@ void describe("a principal seal carries no authority", () => {
     ])
       assert.deepEqual(
         await refusalOf(open(await signRaw(auth, payloadOf(auth, sub)))),
-        invalid,
+        unknownShape,
       );
   });
 });
@@ -1360,7 +1364,7 @@ void describe("an agent's grant version", () => {
     for (const sub of refusedAtOpen)
       assert.deepEqual(
         await refusalOf(open(await signRaw(auth, payloadOf(auth, sub)))),
-        invalid,
+        unknownShape,
         JSON.stringify(sub),
       );
     for (const sub of [
@@ -1381,7 +1385,7 @@ void describe("an agent's grant version", () => {
     ]) {
       assert.deepEqual(
         await refusalOf(open(await signRaw(auth, payloadOf(auth, sub)))),
-        invalid,
+        unknownShape,
         JSON.stringify(sub),
       );
       assert.deepEqual(await refusalOf(sign(auth, sub)), badClaims);
@@ -1482,7 +1486,7 @@ void describe("pack grants", () => {
             "engine",
           ),
         ),
-        invalid,
+        unknownShape,
         JSON.stringify(sub),
       );
     for (const sub of [
@@ -1512,7 +1516,7 @@ void describe("caps", () => {
       assert.deepEqual(await refusalOf(sign(auth, sub)), badClaims);
       assert.deepEqual(
         await refusalOf(open(await signRaw(auth, payloadOf(auth, sub)))),
-        invalid,
+        unknownShape,
       );
     }
     const atCaps = { ...longChain, chain: longChain.chain.slice(1) };
@@ -1548,7 +1552,7 @@ void describe("caps", () => {
       assert.deepEqual(await refusalOf(sign(auth, sub)), badClaims);
       assert.deepEqual(
         await refusalOf(open(await signRaw(auth, payloadOf(auth, sub)))),
-        invalid,
+        unknownShape,
       );
     }
   });
@@ -1767,7 +1771,7 @@ void describe("refusals", () => {
     at(T0);
     const auth = await principalKey();
     const seal = await sign(auth, user);
-    const version: Refusal = { status: 401, type: "claims-version" };
+    const version: Refusal = { status: 503, type: "claims-version" };
     assert.deepEqual(await refusalOf(open("v1" + seal.slice(2))), version);
     assert.deepEqual(await refusalOf(open("v3" + seal.slice(2))), version);
     assert.deepEqual(
