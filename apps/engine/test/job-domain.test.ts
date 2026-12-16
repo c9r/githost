@@ -282,8 +282,8 @@ void describe("JobDomain", () => {
   });
 });
 
-describe("RunnerDomain, retired (runner-domain.ts)", () => {
-  it("refuses an older repo's dispatch and cancel for good, and starts nothing", async () => {
+void describe("RunnerDomain, retired (runner-domain.ts)", () => {
+  void it("refuses an older repo's dispatch and cancel for good, and starts nothing", async () => {
     const ns = await mf.getDurableObjectNamespace(
       "RunnerDomain",
       "githost-engine",
