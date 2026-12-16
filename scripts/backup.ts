@@ -557,31 +557,45 @@ export async function restoreRepo(c: Client, dir: string, full: string) {
   });
   for (const o of contents.objects)
     await upload(c, api, id, o, join(dir, localPath(o.path)));
-  const PAGE = 2 << 20;
   for (const t of m.tables) {
     const lines = readFileSync(join(dir, "tables", `${t.name}.jsonl`), "utf8")
       .split("\n")
       .filter(Boolean);
     const { columns } = JSON.parse(lines.shift()!) as { columns: string[] };
-    for (let i = 0; i < lines.length;) {
-      const rows: unknown[] = [];
-      let bytes = 0;
-      for (
-        let line = lines[i];
-        line !== undefined && (rows.length === 0 || bytes + line.length < PAGE);
-        line = lines[++i]
-      ) {
-        bytes += line.length;
-        rows.push(JSON.parse(line));
-      }
+    for (const rows of tablePages(lines))
       await c.json(
         "POST",
         `${api}/restore/${id}/tables/${encodeURIComponent(t.name)}`,
         { body: { columns, rows } },
       );
-    }
   }
   return c.json("POST", `${api}/restore/${id}/commit`);
+}
+
+/**
+ * A table's rows in the pages a restore sends: each at most 2 MiB of JSON and at most 5,000 rows
+ * (the export's own page; restore-ops refuses one over twice that), and never empty.
+ */
+export function* tablePages(
+  lines: readonly string[],
+  maxBytes = 2 << 20,
+  maxRows = 5_000,
+): Generator<unknown[]> {
+  for (let i = 0; i < lines.length;) {
+    const rows: unknown[] = [];
+    let bytes = 0;
+    for (
+      let line = lines[i];
+      line !== undefined &&
+      (rows.length === 0 ||
+        (bytes + line.length < maxBytes && rows.length < maxRows));
+      line = lines[++i]
+    ) {
+      bytes += line.length;
+      rows.push(JSON.parse(line));
+    }
+    yield rows;
+  }
 }
 
 async function upload(

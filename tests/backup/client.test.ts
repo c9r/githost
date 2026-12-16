@@ -10,7 +10,7 @@ import {
 } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
-import { answerWithin, client } from "../../scripts/backup.ts";
+import { answerWithin, client, tablePages } from "../../scripts/backup.ts";
 
 /** A server that answers the nth request to it with `answer(n, body)`, and what each request carried. */
 async function serve(
@@ -106,4 +106,27 @@ test("a POST that never answers isn't sent twice: it fails", async () => {
 test("the limit grows with the body: a minute, plus 64 KiB a second", () => {
   assert.equal(answerWithin(0), 60_000);
   assert.equal(answerWithin(64 << 20), 60_000 + 1024 * 1000);
+});
+
+test("a table's restore pages hold at most 5,000 rows and 2 MiB, and lose none", () => {
+  // The drill's case: 11,915 small rows, under 2 MiB together, that went as one page and were refused.
+  const small = Array.from({ length: 11_915 }, (_, i) => JSON.stringify([i]));
+  const pages = [...tablePages(small)];
+  assert.deepEqual(
+    pages.map((p) => p.length),
+    [5_000, 5_000, 1_915],
+  );
+  assert.deepEqual(
+    pages.flat(),
+    small.map((l) => JSON.parse(l)),
+  );
+  // Large rows: the bytes bound first, and a row larger than a page still goes, alone.
+  const big = ["x".repeat(30), "y".repeat(30), "z".repeat(100)].map((s) =>
+    JSON.stringify([s]),
+  );
+  assert.deepEqual(
+    [...tablePages(big, 70)].map((p) => p.length),
+    [2, 1],
+  );
+  assert.deepEqual([...tablePages([])], []);
 });
