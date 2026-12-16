@@ -42,6 +42,11 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
   ),
   S("pullList", 2, "Repo GET /pulls, names and head forks"),
   S("comments", 2, "Repo GET /issues/:n/comments, names"),
+  S(
+    "issueFamily",
+    1,
+    "Repo GET /issues/:n/family: its parent and sub-issues (at most 100), each's number, title and state",
+  ),
   S("commentsLast", 2, "Repo GET /issues/:n/comments?last=, names"),
   S("reviewsPage", 2, "Repo GET /pulls/:n/reviews, names"),
   S("checks", 1, "Repo GET /ci/commits/:oid/rollup"),
@@ -148,6 +153,7 @@ const SOURCE: ReadonlyMap<string, GraphqlSource> = new Map(
  */
 const LEVEL_SOURCE: ReadonlyMap<string, string> = new Map([
   ["issue", "issue"],
+  ["family", "issueFamily"],
   ["pullBase", "pull"],
   ["pull", "pull"],
   ["mergeQueue", "mergeQueue"],
@@ -181,6 +187,7 @@ const SHARED =
 /** The level a field needs from its object (absent: free with the object). */
 const NEEDS: ReadonlyMap<string, string> = new Map([
   ...fields("Issue", SHARED + " stateReason comments", "issue"),
+  ...fields("Issue", "parent subIssues subIssuesSummary", "family"),
   ...fields("PullRequest", SHARED + " comments", "issue"),
   ...fields(
     "PullRequest",
@@ -209,11 +216,12 @@ const PROVIDES: ReadonlyMap<string, readonly string[]> = new Map([
   ["Repository.pullRequest", ["issue", "pullBase", "pull", "prView"]],
   ["Repository.issues", ["issue"]],
   ["Repository.pullRequests", ["issue", "pullBase"]],
-  // Always empty or null here (githost has no sub-issues, dependencies or parents): nothing to load.
-  ["Issue.subIssues", ["issue"]],
+  // A parent and sub-issues come as links show them (issueFamily): number, title and state.
+  ["Issue.parent", ["issueHead"]],
+  ["Issue.subIssues", ["issueHead"]],
+  // Always empty here (githost has no issue dependencies): nothing to load.
   ["Issue.blockedBy", ["issue"]],
   ["Issue.blocking", ["issue"]],
-  ["Issue.parent", ["issue"]],
   ["PullRequest.commits", ["prHead"]],
   ["CreateIssuePayload.issue", ["issue"]],
   ["CloseIssuePayload.issue", ["issue"]],
@@ -273,6 +281,14 @@ const CALLS: ReadonlyMap<string, string> = new Map([
 ]);
 
 /**
+ * Fields a level answers in place of the one NEEDS names: an issue reached as a parent or a
+ * sub-issue (`issueHead`) has its title and state from issueFamily, and loads `issue` only for more.
+ */
+const NEEDED_UNLESS: ReadonlyMap<string, string> = new Map(
+  fields("Issue", "title state closed stateReason", "issueHead"),
+);
+
+/**
  * Fields whose call a level makes unneeded: a pull asked for by number or id has its first and last
  * comments in its view (past them, with a cursor: CALLS_AFTER); a pull's head commit
  * (`commits(last: 1)`, the only commit PullRequest.commits gives) has its checks in it.
@@ -330,6 +346,7 @@ export {
   FORK_VIEW_FIELDS,
   FREE_WITH,
   LEVEL_IMPLIES,
+  NEEDED_UNLESS,
   LEVEL_WITHIN,
   NEEDS,
   PROVIDES,

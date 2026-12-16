@@ -108,7 +108,7 @@ function newestMarks<M extends GuessMark>(marks: readonly M[]): M[] {
 function settledBy(
   status: {
     readonly assuming: readonly string[];
-    readonly answered: readonly GuessMark[];
+    readonly answered: readonly { readonly n: number; readonly at: number }[];
   },
   at: number,
 ): boolean {
@@ -118,4 +118,11 @@ function settledBy(
 }
 
 export type { GuessMark as Mark, GuessRef as Ref, Guessed };
-export { carriedMarks, newestMarks, settledBy, withMark, withoutMark };
+export {
+  carriedMarks,
+  newestMarks,
+  sameWords,
+  settledBy,
+  withMark,
+  withoutMark,
+};

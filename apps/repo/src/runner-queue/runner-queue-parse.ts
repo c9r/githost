@@ -329,7 +329,17 @@ function parseResult(body: Json): JobResult {
 
 function parseState(body: Json): StateBody {
   return body.state === "running" || body.state === "asleep"
-    ? { state: body.state, why: cutStr(body, "why", MAX_WHY) }
+    ? {
+        state: body.state,
+        why: cutStr(body, "why", MAX_WHY),
+        // Lenient: a runner's until that isn't a time is no wait, never a refused report.
+        until:
+          typeof body.until === "number" &&
+          Number.isSafeInteger(body.until) &&
+          body.until > 0
+            ? body.until
+            : undefined,
+      }
     : contract("state must be running or asleep");
 }
 

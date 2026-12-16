@@ -384,7 +384,7 @@ async function closesStep(
         ],
         // What the message names at all: those it doesn't close say it mentioned them.
         mentions: [
-          ...IssuesXref.ownRefsOf(c.message).map((number) => ({
+          ...IssuesXref.ownRefsOf(c.message).map(({ number }) => ({
             repo: null,
             number,
           })),

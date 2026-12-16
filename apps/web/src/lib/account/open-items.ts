@@ -13,10 +13,10 @@ export interface OpenItem {
 
 /** What each kind is, said above its title. */
 export const OPEN_WORDS: Readonly<Record<OpenItem["kind"], string>> = {
-  ask: "A question for you",
-  review: "Ready for your review",
-  merge: "Ready for you to merge",
-  run: "A run for you to approve",
+  ask: "Open question",
+  review: "Review requested",
+  merge: "Ready to merge",
+  run: "Run to approve",
 };
 
 /**

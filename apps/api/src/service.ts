@@ -1958,6 +1958,23 @@ async function routeIssues(
     return await among(["POST", "DELETE"], () =>
       IssuesOps.assigneesRoute(call, method, owner, name, b),
     );
+  if (s.length === 3 && c === "sub_issues") {
+    if (method === "GET")
+      return await IssuesOps.listSubIssues(call, owner, name, b);
+    return await only("POST", () =>
+      IssuesOps.subIssueRoute(call, "add", owner, name, b),
+    );
+  }
+  if (s.length === 3 && c === "sub_issue")
+    return await only("DELETE", () =>
+      IssuesOps.subIssueRoute(call, "remove", owner, name, b),
+    );
+  if (s.length === 4 && c === "sub_issues" && d === "priority")
+    return await only("PATCH", () =>
+      IssuesOps.subIssueRoute(call, "reprioritize", owner, name, b),
+    );
+  if (s.length === 3 && c === "parent")
+    return await only("GET", () => IssuesOps.getParent(call, owner, name, b));
   if (s.length === 3 && c === "lock")
     return await among(["PUT", "DELETE"], () =>
       IssuesOps.lockRoute(call, method, owner, name, b),
