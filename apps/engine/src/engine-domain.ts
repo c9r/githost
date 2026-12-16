@@ -22,6 +22,8 @@ import {
   type EngineSecrets,
   engineInbound,
   engineProxyKey,
+  kidOf,
+  secretsFrom,
   mintEgress,
   mintKeyGrants,
 } from "./egress-auth.ts";
@@ -1430,11 +1432,17 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     // Past the running class's limits (its disk, by bytes): stop it once no call is using it, and
     // this call starts the class that holds the repository.
     if (c.running && outgrown(this.running(), size)) this.stop(c);
+    // Started on a key a rotation has since retired: nothing can call it, so start it again on the
+    // ring's first.
+    else if (c.running && this.containerKeyRetired()) this.stop(c);
     // A stop in progress (a restart): wait for it, and start the next container after it.
     while (this.stopping !== null) await this.stopping;
     // One start, however many calls arrive while the engine comes up (container-start.ts); a start
     // the platform refuses is a 503 with Retry-After.
     await readyOrRefused(this.starts, c, this.plan(c));
+    // The secret the running Container was started with: derived from the key that was first in the
+    // ring then, which after a rotation's switch is still there, second (scripts/selfhost/rotate-key.ts).
+    headers.set("x-githost-secret", await this.inbound());
     this.quiesce.begin();
     let res: Response;
     try {
@@ -1498,6 +1506,26 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     });
   }
 
+  /** Whether the running Container was started on a key no longer in the engine's ring. */
+  private containerKeyRetired(): boolean {
+    const kid: unknown = this.ctx.storage.kv.get("container-kid");
+    return (
+      typeof kid === "string" &&
+      !engineSecrets(this.env.SERVICE_KEYS).some((s) => kidOf(s) === kid)
+    );
+  }
+
+  /** GITHOST_ENGINE_SECRET as the running Container holds it: from the key it was started on. */
+  private async inbound(): Promise<string> {
+    const kid: unknown = this.ctx.storage.kv.get("container-kid");
+    return await engineInbound(
+      secretsFrom(
+        engineSecrets(this.env.SERVICE_KEYS),
+        typeof kid === "string" ? kid : undefined,
+      ),
+    );
+  }
+
   /** How this repository's engine starts: sized by its objects and bytes (engine-size.ts). */
   private plan(c: Container): StartPlan<Fetcher> {
     const secrets = engineSecrets(this.env.SERVICE_KEYS);
@@ -1525,6 +1553,9 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         const cls = classFor(this.size(), engineClasses(this.env));
         this.ctx.storage.kv.put("instance", cls.instance);
         this.ctx.storage.kv.put("ingested", 0);
+        // Which key this Container's secrets come from, for every call to it while it runs.
+        const kid = kidOf(secrets[0]);
+        if (kid !== undefined) this.ctx.storage.kv.put("container-kid", kid);
         return {
           ...(image !== undefined ? { image } : {}),
           instance: cls.instance,
