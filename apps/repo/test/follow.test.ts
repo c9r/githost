@@ -222,6 +222,29 @@ describe("followPack", () => {
     expect(gets).toBeLessThanOrEqual(PARTS_MAX + PART_LOOKS);
   });
 
+  it("ends a broken flight the engine forgot (a short part that isn't the last) at once, within its stated reads", async () => {
+    const f = await stored(8 + 21 * 16, { meta: true, short: 1 });
+    let gets = 0;
+    const bucket = {
+      get: (key: string) => {
+        gets++;
+        return env.packs.get(key);
+      },
+    };
+    await expect(
+      read(
+        followPack({
+          bucket,
+          repo: f.repo,
+          plan: { ...f.plan, count: 22 },
+          sleep: soon,
+          open: async () => "unknown",
+        }),
+      ),
+    ).rejects.toThrow(/part 1 holds 13 bytes, not the 16/);
+    expect(gets).toBeLessThanOrEqual(PARTS_MAX + PART_LOOKS);
+  });
+
   it("refuses a part shorter than planned, a missing one, a wrong total or trailer, and a failed build", async () => {
     const follow = (
       f: Awaited<ReturnType<typeof stored>>,
