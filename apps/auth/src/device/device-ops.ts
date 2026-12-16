@@ -10,6 +10,7 @@ import * as CredentialOps from "../credential/credential-ops.ts";
 import { seal } from "../signin/seal.ts";
 import * as SignInD1 from "../signin/signin-d1.ts";
 import * as DeviceD1 from "./device-d1.ts";
+import type { DeviceRequest } from "./device.ts";
 import {
   DEVICE_SCOPE,
   TOKEN_SEAL,
@@ -23,22 +24,6 @@ const DEVICE_TOKEN_MS = 90 * 24 * 60 * 60_000;
 const HELD_MS = 15 * 60_000;
 /** gh's client id (public: anyone may send it, so the page says "says it's"). */
 const GH_CLIENT_ID = "178c6fc778ccc68e1d6a";
-
-/** A pending grant as the approval page shows it: who asked, from where, and for what. */
-interface DeviceRequest {
-  readonly code: string;
-  /** What the client calls itself: never verified. */
-  readonly says: string;
-  readonly clientId: string;
-  readonly scope: string;
-  readonly requestedAt: number;
-  readonly ip: string;
-  readonly place: string;
-  readonly agent: string;
-  readonly expiresAt: number;
-  /** What the token will carry, in GitHub's classic names. */
-  readonly grants: string;
-}
 
 const noSuchCode = (): HttpError =>
   new HttpError({ status: 404, type: "not-found", message: "No such code" });

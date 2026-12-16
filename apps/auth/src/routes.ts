@@ -1230,8 +1230,8 @@ const PUBLIC_PATTERNS: readonly string[] = [
   "/oauth/*",
   "/.well-known/oauth-authorization-server*",
   "/billing/*",
-  "/login/device/code",
-  "/login/oauth/access_token",
+  "/login/device/code*",
+  "/login/oauth/access_token*",
 ];
 
 /** How a public route sheds before any object is called (config/resources.ts limiters). */

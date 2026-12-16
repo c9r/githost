@@ -2,7 +2,7 @@
 // Account with their web session's own text (`access.token`), not a seal, as POST /tokens/full does.
 import * as Client from "../client.ts";
 import type * as Account from "../account/account.ts";
-import type { DeviceRequest } from "./device-ops.ts";
+import type { DeviceRequest } from "./device.ts";
 
 /** `POST /device/look`: the pending request a typed code names; 404 "No such code" otherwise. */
 async function lookDevice(
