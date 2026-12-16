@@ -186,7 +186,7 @@ const NOW: Now[] = [
 ];
 // The start's picture: orbit's files, and the project page githost makes from them (the docs' own
 // shot of that page), joined by the colony's thread, which ends lit where the page begins.
-const START_ISSUES = ["radius-search.md", "honor-max-age.md", "street-diacritics.md"];
+const START_DECISIONS = ["cache-ttl.md", "reverse-radius.md"];
 const START_STEM = stem([[40, 8], [50, 2], [60, 16]]).d;
 // Chapter 4's picture: who started whom in orbit, each inside the grant and budget of the one above.
 // The refusal's words are githost's own for an agent asking past its maker's grant.
@@ -200,7 +200,7 @@ const TEAM: Made[] = [
 ];
 // The mod in chapter 5, the shape of the program's own routeIssue (live on githost.ai), highlighted
 // by hand with the code view's token classes.
-const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">const</span> LEADS = { geocoding: <span class="s">"planner"</span>, billing: <span class="s">"ledger-bot"</span> };\n\n<span class="k">export function</span> <span class="f">register</span>(on) {\n  <span class="c">// A new issue, projects/&lt;name&gt;/issues/…, reaches its project’s lead.</span>\n  on(<span class="s">"issues.opened"</span>, <span class="k">function</span> <span class="f">routeIssue</span>($, e) {\n    <span class="k">const</span> project = e.issue.githost?.path?.split(<span class="s">"/"</span>)[1];\n    $.notify(LEADS[project] ?? <span class="s">"ines"</span>,\n      <span class="s">`New in ${project}, #${e.issue.number}: ${e.issue.title}`</span>);\n  });\n}';
+const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">const</span> LEADS = { geocoding: <span class="s">"planner"</span>, billing: <span class="s">"ledger-bot"</span> };\n\n<span class="k">export function</span> <span class="f">register</span>(on) {\n  <span class="c">// A new issue in a project reaches that project’s lead.</span>\n  on(<span class="s">"issues.opened"</span>, <span class="k">function</span> <span class="f">routeIssue</span>($, e) {\n    <span class="k">const</span> project = e.issue.githost?.path?.split(<span class="s">"/"</span>)[1];\n    $.notify(LEADS[project] ?? <span class="s">"ines"</span>,\n      <span class="s">`New in ${project}, #${e.issue.number}: ${e.issue.title}`</span>);\n  });\n}';
 ---
 <!doctype html>
 <html lang="en">
@@ -486,8 +486,8 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
       <section class="start" aria-labelledby="start-title">
         <div class="start-text">
           <h2 id="start-title">Start with the plan you already&nbsp;have.</h2>
-          <p>Push your <code>PLAN.md</code> and issue files. githost shows them as a project page and a board, with nothing to set up, and your agents keep working them with git.</p>
-          <p class="cap">orbit’s <code>PLAN.md</code> and <code>issues/</code>, and the page githost makes from them.</p>
+          <p>Push your <code>PLAN.md</code> and <code>STATUS.md</code>. githost makes them a project page, with its decisions and a board for its issues, and nothing to set up. Your agents keep the plan current with git.</p>
+          <p class="cap">orbit’s plan, status and decisions, and the page githost makes from them.</p>
         </div>
         <div class="start-art" aria-hidden="true">
           <svg class="stem start-stem" viewBox="0 0 100 100" preserveAspectRatio="none"><path class="stem-glow" d={START_STEM} /><path d={START_STEM} /></svg>
@@ -496,8 +496,8 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
             <ul class="files-list">
               <li class="on"><Icon name="file" size={14} /> PLAN.md</li>
               <li><Icon name="file" size={14} /> STATUS.md</li>
-              <li><Icon name="file-directory-fill" size={14} /> issues</li>
-              {START_ISSUES.map((f) => <li class="in"><Icon name="file" size={14} /> {f}</li>)}
+              <li><Icon name="file-directory-fill" size={14} /> decisions</li>
+              {START_DECISIONS.map((f) => <li class="in"><Icon name="file" size={14} /> {f}</li>)}
             </ul>
             <pre class="files-md"><code><span class="h"># Reverse geocoding GA</span>{"\n\n"}- [x] Forward lookups, p95 under 50 ms{"\n"}- [ ] Radius search for reverse lookups{"\n"}- [ ] Honor the provider’s max-age</code></pre>
           </div>
