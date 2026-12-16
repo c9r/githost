@@ -5,8 +5,8 @@
 //
 // Subrequests, fixed: the engine's blobs at most SUGGEST_REVISIONS + 1 times (the head, and each
 // older revision a comment is on, to check its file is unchanged since), the directory once for
-// the suggesters' logins, then commitFiles' own (the Tenant's reserve, the applier's login, and per
-// try the dirs and putPack). The commit moves the head through RefsOps.apply, so the pull follows
+// the suggesters' logins, then commitFiles' own (the Tenant's reserve, the applier's login, and one
+// try's ≤ 5: it names the head it expects, so a head that moved meanwhile refuses a second). The commit moves the head through RefsOps.apply, so the pull follows
 // it as it follows any push (MergeQueueOps.pushedHead): a new revision, approvals as the branch's
 // rule says, and the comments the changed lines outdate.
 import type { CodeActions } from "@githost/engine/contract";

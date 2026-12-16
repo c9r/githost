@@ -16,6 +16,7 @@
 // - Every write runs in one transactionSync, so nothing interleaves inside a write.
 import { DurableObject } from "cloudflare:workers";
 import type { DurableObjectState } from "@cloudflare/workers-types";
+import { whileStopped } from "../while-stopped.ts";
 import { ALARM_BUDGETS } from "../routes.ts";
 import type { Env } from "../cloudflare.ts";
 import {
@@ -497,7 +498,11 @@ class TenantDomain extends DurableObject<Env> {
       this.env.PRINCIPAL_PUBLIC_KEYS,
       this.env.SERVICE_PUBLIC_KEYS,
     );
-    const opened = await getAuthClaims(request, { keys, self: "repo" });
+    const opened = await getAuthClaims(request, {
+      keys,
+      self: "repo",
+      whileStopped,
+    });
     const { route, params } = matchRoute(
       TENANT_ROUTES,
       request.method,
@@ -1059,8 +1064,10 @@ class TenantDomain extends DurableObject<Env> {
         const repoId = param(params, "repoId");
         if (DirectorySql.selectRepo(context.sql, repoId) === undefined)
           return notFound();
-        // Its maintainers read which teams it has (they manage its people's page), as admins do.
-        TenantAuth.requireRepoMaintainer(access, repoId);
+        // Its maintainers read which teams it has (they manage its people's page), as admins do; and
+        // a site administrator's backup.
+        if (!TenantAuth.isSiteAdmin(access))
+          TenantAuth.requireRepoMaintainer(access, repoId);
         const limit = limitParam(url, PAGE);
         const teams = ReachSql.repoTeams(
           context.sql,
@@ -1076,6 +1083,15 @@ class TenantDomain extends DurableObject<Env> {
         };
         return json(answer);
       }
+      case "GET /reach/repos/:repoId/grants":
+        return json(
+          ReachOps.grants(
+            access,
+            param(params, "repoId"),
+            intParam(url, "after", 0),
+            limitParam(url, PAGE),
+          ),
+        );
       case "POST /reach/access/:repoId": {
         const repoId = param(params, "repoId");
         const body = await readObject(request);

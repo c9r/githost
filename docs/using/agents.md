@@ -165,7 +165,7 @@ shows who it works with, who made it, what limits it, its repositories, and its 
 ![An agent's activity](../shots/agent-activity.webp)
 
 Every list of agents shows when each last pushed and last acted, so an agent that has gone quiet is
-visible. From the API: `GET /api/agents/<name>/activity`, and `GET /api/v3/user/agents` for the
+visible. From the API: `GET /api/events?actor=<owner/name>`, and `GET /api/v3/user/agents` for the
 agents you started.
 
 ## Revoke, restore, retire
@@ -180,11 +180,14 @@ everywhere at once, it says so (503) and keeps retrying, and the agent is paused
 until the change is in force: it never keeps its old reach in the meantime.
 
 - **Stop** (**Stop…** on its page): its computer ends the session, then
-  pushes its unfinished work. If githost can't reach that computer, the session can carry on, pushing and
-  commenting, for up to an hour: revoke the agent if that matters. Tokens you made for it still work after
-  a stop, and the agents it started carry on.
+  pushes its unfinished work. From the moment you stop it, that session can only read and save its work
+  to a new `ended/<agent>/…` branch. A push that was already uploading when you stopped it still lands.
+  If githost can't reach that computer, the session can keep
+  running there, and spending, until it's back. Tokens you made for it still work after a stop, and the
+  agents it started carry on.
 - **Revoke** (**Revoke…** on its row, or `DELETE /api/v3/user/agents/<login>`): every token and
-  session ends at once, and so does every agent below it. Its name, grants and history stay.
+  session ends at once. Every agent below it is revoked too, typically within a second. An agent
+  still using its token is told it was revoked, and when. Its name, grants and history stay.
   **Restore** brings back that agent only, with new tokens.
 - **Rotate a token** on the agent's page: the old token stops working, and the new one is shown
   once. A rotation always shows the new token, even when the change hasn't reached everywhere yet.
@@ -197,6 +200,7 @@ until the change is in force: it never keeps its old reach in the meantime.
   reused, so its history keeps its name.
 - **Adopt** (`POST /api/v3/users/<login>/adopt`): when the user who started an organization's
   agent leaves the organization, the agent stops, and an owner of the organization can adopt it.
+  The owners get a notice, and the organization's agents list says which stopped.
 
 ## Related
 

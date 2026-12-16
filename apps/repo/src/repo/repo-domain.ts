@@ -16,6 +16,7 @@
 import { DurableObject } from "cloudflare:workers";
 import type { DurableObjectState } from "@cloudflare/workers-types";
 import { postPitr, postPitrRestart } from "@githost/lib/pitr";
+import { whileStopped } from "../while-stopped.ts";
 import { ALARM_BUDGETS } from "../routes.ts";
 import type { Env } from "../cloudflare.ts";
 import { routeCi } from "../ci/ci-http.ts";
@@ -313,6 +314,7 @@ class RepoDomain extends DurableObject<Env> {
     const opened = await getAuthClaims(routing.request, {
       keys,
       self: "repo",
+      whileStopped,
       ...(startedAt === undefined ? {} : { now: startedAt }),
     });
     const [segment, rest] = nextPathSegment(routing.path);
@@ -413,7 +415,7 @@ class RepoDomain extends DurableObject<Env> {
       requireService(opened, CONSTRUCT);
       applyAspectMigrations(this.ctx.storage, MIGRATIONS);
       const body = await readJson(routing.request);
-      const { def, reservationId, fork, by, makers } =
+      const { def, reservationId, fork, by, makers, restorer } =
         Messages.parseConstruct(body);
       const made = RepoOps.constructRepo(
         { storage: this.ctx.storage, sql: this.ctx.storage.sql },
@@ -422,6 +424,7 @@ class RepoDomain extends DurableObject<Env> {
         now,
         fork === null ? null : { init: fork, act },
         makers,
+        restorer,
       );
       const context = this.initContext();
       // The owner's Tenant learns the repository now (1), not on the alarm: until it does, it

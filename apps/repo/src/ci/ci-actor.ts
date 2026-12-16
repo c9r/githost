@@ -61,8 +61,7 @@ const ciPolicies: Queue.Policies<CiMessage> = {
   "ci/dispatch": {
     kind: "must-not-be-lost",
     why: "It is the only sender of pending dispatches: lost, the armed mark stays set, nothing arms another, and every run asked for from then on waits forever.",
-    // One logins read, then per dispatch the Tenant's admission and the Runner's call.
-    cost: 1 + CiDispatchOps.DISPATCH_BATCH * 2,
+    cost: CiDispatchOps.DISPATCH_COST,
   },
   "ci/charge": {
     kind: "must-not-be-lost",

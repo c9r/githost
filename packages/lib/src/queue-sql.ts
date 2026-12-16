@@ -78,7 +78,7 @@ function advanceQueueMessage<M extends Queue.Message>(
 
 /**
  * Queue `message` unless one like it waits already (its type and payload, as enqueued), which is
- * brought forward if it was due later: for work that covers everything up to when it runs, so one
+ * brought forward if it was due later, and raised if it was less urgent: for work that covers everything up to when it runs, so one
  * waiting is enough however often it's asked for. The one waiting keeps its place, where replacing it
  * would send it to the back each time, and a queue that's behind would never reach it.
  */
@@ -87,8 +87,17 @@ function ensureQueueMessage<M extends Queue.Message>(
   message: M,
   params: Queue.EnqueueParams,
 ): void {
-  if (!advanceQueueMessage(sql, message, params.scheduled ?? Date.now()))
-    enqueueQueueMessage(sql, message, params);
+  const waits = sql
+    .exec(
+      "UPDATE actor_queue SET scheduled = MIN(scheduled, ?), priority = MIN(priority, ?) " +
+        "WHERE type = ? AND payload = ? AND claimedAt IS NULL RETURNING messageId",
+      params.scheduled ?? Date.now(),
+      params.priority,
+      message.type,
+      JSON.stringify(message),
+    )
+    .toArray();
+  if (waits.length === 0) enqueueQueueMessage(sql, message, params);
 }
 
 /**

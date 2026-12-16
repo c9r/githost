@@ -5,6 +5,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import type { DurableObjectState, SqlStorage } from "@cloudflare/workers-types";
+import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as ReclaimOps from "../src/packs/reclaim-ops.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
@@ -78,8 +79,21 @@ describe("work asked for while it waits", () => {
   it("is one message however often an administrator asks for kept tips to go", async () => {
     await withSql("queue-piles-kept", (sql) => {
       const now = Date.now() + HOUR_MS;
+      // One waits already, at background priority, for the window's end: the ask raises it.
+      QueueSql.enqueue(
+        sql,
+        { type: "refs/expire-kept" },
+        { priority: Queue.PRIORITY_BACKGROUND, scheduled: now + HOUR_MS },
+      );
       for (let i = 0; i < 5; i++) RefsSql.askExpireKept(sql, now, now + i);
       expect(waiting(sql, "refs/expire-kept")).toEqual([now]);
+      expect(
+        sql
+          .exec<{ priority: number }>(
+            "SELECT priority FROM actor_queue WHERE type = 'refs/expire-kept'",
+          )
+          .one().priority,
+      ).toBe(Queue.PRIORITY_FOREGROUND);
     });
   });
 });

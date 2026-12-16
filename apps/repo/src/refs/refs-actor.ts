@@ -30,13 +30,20 @@ function receiveRefsMessage(
     // last at most, or now when an administrator asked. Its own mark, which a scan in flight
     // doesn't clear (reclaim clears it as a job starts), so the purge isn't held a day (main's /89).
     if (expired > 0)
-      if (asked) ReclaimOps.markReclaim(context.sql, now);
+      if (asked) ReclaimOps.askReclaim(context.sql, now);
       else ReclaimOps.noteReclaim(context.sql, now);
     if (due !== null)
       QueueSql.ensure(
         context.sql,
         { type: "refs/expire-kept" },
-        { priority: Queue.PRIORITY_BACKGROUND, scheduled: due },
+        {
+          // The rest of what was asked for goes on ahead of background work, as this pass did.
+          priority:
+            asked && due <= now
+              ? Queue.PRIORITY_FOREGROUND
+              : Queue.PRIORITY_BACKGROUND,
+          scheduled: due,
+        },
       );
   });
   return Promise.resolve();
