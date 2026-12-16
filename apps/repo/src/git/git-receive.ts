@@ -457,12 +457,6 @@ async function openReceive(
 }
 
 /**
- * A push's commit. A pack stored bigger than what its start reserved (an undeclared length's
- * guess) reserves the rest first, as main refuses a pack bigger than the storage left: refused
- * there, nothing applies. One more Tenant call, only then; its hold is released once the settle
- * charges the whole pack.
- */
-/**
  * A push's pack outgrew what RepoService holds (push-via-r2.md): its upload, made now, and owned by
  * the receive from the transaction that records it, so the receive's expiry aborts it. Asked only
  * once RepoService has read past MAX_DIRECT, whatever git declared (at githost.ai's edge, a push
@@ -494,6 +488,12 @@ async function stageReceive(
   return { uploadId: upload.uploadId };
 }
 
+/**
+ * A push's commit. A pack stored bigger than what its start reserved (an undeclared length's
+ * guess) reserves the rest first, as main refuses a pack bigger than the storage left: refused
+ * there, nothing applies. One more Tenant call, only then; its hold is released once the settle
+ * charges the whole pack.
+ */
 async function commitReceive(
   access: Repo.ContextAccess,
   req: ReceiveCommit,
@@ -501,6 +501,7 @@ async function commitReceive(
   requireService(opened(access), GIT_PUSH);
   const { context } = access;
   const o = req.outcome;
+  const sent = await leakedSent(access, o);
   const reserved = PacksSql.receiveReserved(context.sql, req.id);
   if (
     reserved === null ||
@@ -509,7 +510,7 @@ async function commitReceive(
     !o.stored ||
     o.bytes <= reserved
   )
-    return applyReceive(access, req);
+    return applyReceive(access, req, sent);
   const repo = context.entity;
   const more = await context.ports.tenant.reserve(repo.tenantId, {
     repoId: repo.repoId,
@@ -517,8 +518,8 @@ async function commitReceive(
     use: "push",
   });
   if (!more.ok)
-    return applyReceive(access, req, overLimitWords(more));
-  const report = applyReceive(access, req);
+    return applyReceive(access, req, sent, overLimitWords(more));
+  const report = applyReceive(access, req, sent);
   PacksActor.enqueueSettleOf(
     context.sql,
     "receive-more:" + req.id,
@@ -536,6 +537,8 @@ async function commitReceive(
 function applyReceive(
   access: Repo.ContextAccess,
   req: ReceiveCommit,
+  /** Whether the githost tokens it held went to be ended (leakedSent). */
+  sent: boolean,
   overLimit?: string,
 ): Report {
   const { context } = access;
