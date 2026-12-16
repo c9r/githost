@@ -692,8 +692,14 @@ function streamOf(text: string): ReadableStream<Uint8Array> {
 function concatOnly(concats: ConcatRequest[]): EnginePort {
   const no = (): Promise<never> => Promise.reject(new Error("not a concat"));
   return {
-    domain: { receivePack: no, uploadPack: no, code: no, importPack: no },
-    reader: { uploadPack: no },
+    domain: {
+      receivePack: no,
+      uploadPack: no,
+      follow: no,
+      code: no,
+      importPack: no,
+    },
+    reader: { uploadPack: no, follow: no },
     service: {
       concat: (_, req) => {
         concats.push(req);
@@ -792,6 +798,8 @@ describe("RepoService, a clone with no cover ready", () => {
     // ready the engine builds this one, as before covers, while they're asked for.
     const engineBuilt = async (): Promise<void> => {
       const answer = answerReader(await relayed(971, withUpload));
+      // A line before the build, which git's Worker answers git on at once.
+      expect(await answer.line()).toEqual({ progress: "" });
       expect(await answer.line()).toEqual({
         engine: { bytes: 0, sideband: 0 },
       });
