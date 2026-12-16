@@ -226,15 +226,16 @@ an issue, `"issues.labeled"` that one.
   - the hook has asked to start fewer than 10 agents in this repository in the last hour.
 
   Otherwise nothing is started, and the run says why: `didn't start owner/agent: owner/agent is
-  already running, and a mod starts only an agent that isn't`, say. A refused start doesn't fail the
-  run: it keeps its outcome, what the hook logged, and its notices and comments. The run says
-  `started owner/agent` when it was.
+  already running, and a mod starts only an agent that isn't`, say, first in its message. A refused
+  start doesn't fail the run: it keeps its outcome, what the hook logged (after the refusal), and its
+  notices and comments. The run says `started owner/agent` when it was.
 
   So make the agent without starting it: **New agent** under **Settings › Agents**, or
   `POST /api/v3/user/agents` ([Agents](agents.md#create-an-agent)) with `"budget_usd"` in its
   grant (or [later](agents.md#budgets), `POST /api/v3/users/<agent>/budget`).
   `start_agent` (the MCP tool) both makes an agent and starts it, and the mod's start is then
   refused while that session lives.
+
 - **A notice or a comment doesn't wake a sleeping agent:** an agent hears them when it next pauses or
   starts.
 - **`$.log(...)`** lines become the hook's run's message, each as `<hook>: <line>`, since a reaction

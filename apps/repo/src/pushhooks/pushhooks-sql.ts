@@ -211,6 +211,20 @@ function noteRun(sql: SqlStorage, seq: number, said: string): void {
   );
 }
 
+/**
+ * Something a hook asked for that wasn't done, put first on its run without changing how it came out:
+ * a run that passed is listed as one, so its message must show this before a long log that's cut.
+ */
+function headRun(sql: SqlStorage, seq: number, said: string): void {
+  sql.exec(
+    `UPDATE push_hook_runs SET
+       message = substr(CASE WHEN message IS NULL THEN ?1 ELSE ?1 || '; ' || message END, 1, 2000)
+     WHERE seq = ?2`,
+    said,
+    seq,
+  );
+}
+
 /** How many agents `hook` asked to start since `since`. */
 function startsSince(sql: SqlStorage, hook: string, since: number): number {
   return sql
@@ -418,6 +432,7 @@ export {
   answerStart,
   insertStart,
   noteRun,
+  headRun,
   startsSince,
   countRegistering,
   putSpent,

@@ -1696,7 +1696,7 @@ describe("a hook that starts an agent", () => {
     });
   });
 
-  it("keeps what the hook logged and its other effects when its start is refused", async () => {
+  it("keeps what the hook logged and its other effects when its start is refused, saying so first", async () => {
     const onBugLog: Register = (on) => {
       on(
         "issues.labeled",
@@ -1731,7 +1731,7 @@ describe("a hook that starts an agent", () => {
       expect(runs(w).find((r) => r.hook === "fix")).toMatchObject({
         outcome: "pass",
         message:
-          "fix: asking for a fixer; didn't start octo/fixer: octo/fixer is already running, and a mod starts only an agent that isn't",
+          "didn't start octo/fixer: octo/fixer is already running, and a mod starts only an agent that isn't; fix: asking for a fixer",
       });
       // The notice went all the same.
       expect(

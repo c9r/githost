@@ -72,8 +72,8 @@ const keyOf = (repoId: number, run: number): string =>
 
 /**
  * A start's first checks, inside the transaction that records the run: refused on the run in words,
- * else counted and queued. A refusal is noted on the run, which keeps its outcome, what it logged and
- * its other effects: the hook did what it should, and something it asked for wasn't done. Only a
+ * else counted and queued. A refusal is noted first on the run, which keeps its outcome, what it
+ * logged and its other effects: the hook did what it should, and something it asked for wasn't done. Only a
  * start githost couldn't get an answer to fails the run. `cause` is null for a push, whose run has none of its own.
  */
 function planStart(
@@ -90,7 +90,7 @@ function planStart(
 ): void {
   const { sql, entity } = context;
   const refuse = (why: string): void =>
-    PushHooksSql.noteRun(
+    PushHooksSql.headRun(
       sql,
       ask.run,
       `didn't start ${ask.agent ?? "an agent"}: ${why}`,
@@ -158,7 +158,7 @@ async function receiveStart(
     if (agentId === undefined) {
       context.storage.transactionSync(() => {
         PushHooksSql.answerStart(sql, keyOf(entity.repoId, m.run), Date.now());
-        PushHooksSql.noteRun(
+        PushHooksSql.headRun(
           sql,
           m.run,
           `didn't start ${m.agent}: there's no such agent`,
@@ -186,7 +186,7 @@ async function receiveStart(
     if (lander === null) {
       context.storage.transactionSync(() => {
         PushHooksSql.answerStart(sql, keyOf(entity.repoId, m.run), Date.now());
-        PushHooksSql.noteRun(
+        PushHooksSql.headRun(
           sql,
           m.run,
           `didn't start ${m.agent}: whoever landed register.ts no longer has an account`,
@@ -247,7 +247,7 @@ function answerStart(
     if (answer.session !== null)
       PushHooksSql.noteRun(sql, start.run, `started ${start.agent}`);
     else
-      PushHooksSql.noteRun(
+      PushHooksSql.headRun(
         sql,
         start.run,
         `didn't start ${start.agent}: ${answer.why ?? "auth refused it"}`,
