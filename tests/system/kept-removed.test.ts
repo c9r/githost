@@ -335,20 +335,19 @@ void describe("a kept tip removed for good", () => {
     // Kept, it's still served by its id, to be restored.
     strictEqual((await call(ada, "GET", `${API}/commits/${later}`)).status, 200);
 
-    // Restored to a branch: a clone has it whole, whether the engine builds it or packs stream.
+    // Restored to a branch: the hidden packs are marked, so the engine builds the clone, whole. (The
+    // scan that re-splits it comes on reclaim's ten-minute cadence: the engine's split test and
+    // reclaimPick's cover that part.)
     const kept = await did(ada, "GET", list + "?ref=refs/heads/main");
     const archive = String(field(kept, 0, "name"));
     await did(ada, "POST", list + "/restore", {
       archive,
       ref: "refs/heads/rescued",
     });
-    for (const name of ["kept-restored", "kept-restored-settled"]) {
-      if (name === "kept-restored-settled") await settled();
-      const dir = join(tmp, name);
-      await git(tmp, "clone", "-q", gitUrl(null), dir);
-      await git(dir, "fsck", "--strict");
-      await git(dir, "cat-file", "-e", later);
-    }
+    const restored = join(tmp, "kept-restored");
+    await git(tmp, "clone", "-q", gitUrl(null), restored);
+    await git(restored, "fsck", "--strict");
+    await git(restored, "cat-file", "-e", later);
     // Deleted again, and its own kept tip removed, so main's is the one the next case removes.
     await git(first, "push", "-q", gitUrl(ada), ":refs/heads/rescued");
     const rescued = await did(ada, "GET", list + "?ref=refs/heads/rescued");

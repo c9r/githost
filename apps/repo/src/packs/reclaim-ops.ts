@@ -120,7 +120,7 @@ const COPY_PAGE = 4_096;
  * A root that a page missed is still a root at the rewrite's swap, which finds it (selectRootMoved)
  * and collects again; one that has since gone only keeps its objects for longer.
  */
-function copyRoots(context: Repo.Context): Promise<string | null> {
+function copyRoots(context: Repo.Context): Promise<Copied> {
   const under = copies.get(context);
   if (under !== undefined) return under;
   const copy = copyPages(context.sql, context.entity.repoId).finally(() =>
@@ -131,15 +131,18 @@ function copyRoots(context: Repo.Context): Promise<string | null> {
 }
 
 /** The copy under way for each object, if one is. */
-const copies = new WeakMap<Repo.Context, Promise<string | null>>();
+const copies = new WeakMap<Repo.Context, Promise<Copied>>();
+
+/** The cursors a copy began at: ASKED's and MARKED's. */
+type Copied = { readonly asked: string | null; readonly marked: string | null };
 
 async function copyPages(
   sql: SqlStorage,
   repoId: number,
-): Promise<string | null> {
+): Promise<Copied> {
   const asked = askedOf(sql);
   // Before the first root: a deletion or a move during the copy marks packs this scan can't vouch for.
-  copiedMarks(sql);
+  const marked = PacksSql.selectWorkCursor(sql, MARKED);
   PacksSql.clearJobRoots(sql);
   const passes = [
     ...visibleQueries(repoId).map((query) => ({ query, visible: true })),
@@ -152,27 +155,31 @@ async function copyPages(
       if (after !== undefined) await scheduler.wait(0);
     }
   }
-  return asked;
+  return { asked, marked };
 }
 
 /**
  * pack_work's mark of packs marked for what a clone mayn't be given (noteHidden): its cursor is an id
- * new with each marking, and COPIED once a job's roots copy has begun after the last. A scan clears
- * marks only when it's still COPIED at its swap: one whose roots predate a marking can't vouch for
+ * new with each marking; `scan:<job>` once a scan whose roots were copied after the last began; and
+ * SCANNED once that scan swapped. A scan clears marks only when the cursor is still its own at its
+ * swap: one whose roots predate a marking can't vouch for
  * the pack it marked.
  */
 const MARKED = "hidden-marked";
-const COPIED = "copied";
-
-function copiedMarks(sql: SqlStorage): void {
-  if (PacksSql.selectWork(sql, MARKED) !== undefined)
-    PacksSql.setWorkCursor(sql, MARKED, COPIED);
-}
+const MARKS_SCANNED = "scanned";
+const scanCursor = (jobId: string): string => "scan:" + jobId;
 
 /** Whether a scan whose roots were copied now may clear marks (no marking since the copy began). */
-const marksClear = (sql: SqlStorage): boolean =>
+const marksClear = (sql: SqlStorage, jobId: string): boolean =>
   PacksSql.selectWork(sql, MARKED) === undefined ||
-  PacksSql.selectWorkCursor(sql, MARKED) === COPIED;
+  PacksSql.selectWorkCursor(sql, MARKED) === scanCursor(jobId);
+
+/** Whether a marking came after every scan that began since: one is due to look. */
+const marksUnscanned = (sql: SqlStorage): boolean => {
+  if (PacksSql.selectWork(sql, MARKED) === undefined) return false;
+  const c = PacksSql.selectWorkCursor(sql, MARKED);
+  return c !== MARKS_SCANNED && !(c ?? "").startsWith("scan:");
+};
 
 /**
  * Refs moved, in the write's transaction (RefsOps.applyRefs). A deletion or forced update (`kept`)
@@ -352,7 +359,10 @@ function verdictOf(
  */
 function next(sql: SqlStorage, repoId: number, now: number): void {
   const v = verdictOf(sql, repoId);
-  if (v.key !== undefined || unanswered(sql)) {
+  // A pack was marked after the last scan's roots were copied (a deletion during it): no scan can
+  // have cleared that mark, so one is due now rather than on the stray cadence.
+  const unscanned = marksUnscanned(sql);
+  if (v.key !== undefined || unanswered(sql) || unscanned) {
     markReclaim(sql, now);
     return;
   }
@@ -404,8 +414,9 @@ async function reclaim(context: Repo.Context): Promise<void> {
   }
   // Before the copy: a running rewrite's swap reads the roots it was started with.
   if (PacksSql.selectJobRunning(sql)) return;
-  const asked =
+  const copied =
     context.entity.state === "live" ? await copyRoots(context) : null;
+  const asked = copied?.asked ?? null;
   const now = Date.now();
   // Decided again: a check may have been asked for, or the repository deleted, during the copy.
   const started = context.storage.transactionSync(() => {
@@ -477,6 +488,14 @@ async function reclaim(context: Repo.Context): Promise<void> {
     };
     PacksSql.insertJob(sql, def);
     // This scan answers what was asked before its roots were copied, and nothing asked since.
+    // And the marks made before its roots were copied, and none since.
+    if (
+      job.kind === "scan" &&
+      copied !== null &&
+      PacksSql.selectWork(sql, MARKED) !== undefined &&
+      PacksSql.selectWorkCursor(sql, MARKED) === copied.marked
+    )
+      PacksSql.setWorkCursor(sql, MARKED, scanCursor(def.jobId));
     if (job.kind === "scan" && unanswered(sql) && askedOf(sql) === asked)
       PacksSql.setWorkCursor(sql, ASKED, def.jobId);
     OrphansOps.noteWriter(sql, now);
@@ -548,7 +567,7 @@ function swapScan(
   // refused ref's marks (unreachable, so it sees them), never a deletion's or a move's.
   const split = value.split === true;
   const clear =
-    marksClear(sql) &&
+    marksClear(sql, job.jobId) &&
     (split || PacksSql.selectWork(sql, MARKED) === undefined);
   PacksSql.replaceLive(
     sql,
@@ -563,6 +582,9 @@ function swapScan(
   );
   if (clear && PacksSql.select(sql).every((p) => p.stray === undefined))
     PacksSql.clearWork(sql, MARKED);
+  // This scan looked at every marking so far: what it couldn't clear waits for a rewrite or a move.
+  else if (clear && PacksSql.selectWork(sql, MARKED) !== undefined)
+    PacksSql.setWorkCursor(sql, MARKED, MARKS_SCANNED);
   PacksSql.setScannedAt(sql, now);
   if (askedOf(sql) === job.jobId) PacksSql.setWorkCursor(sql, ASKED, SCANNED);
   PacksSql.endJob(sql, job.jobId, "swapped", null);
