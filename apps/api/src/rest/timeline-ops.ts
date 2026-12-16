@@ -230,7 +230,10 @@ async function page(
           unread_steering: answer.unheard,
           // Whoever reads its whole timeline answers for it (its chain, its owner, its home's
           // owners), and its Inbox takes their messages; the agent itself doesn't steer itself.
-          viewer: { can_steer: of.kind === "agent" && caller.principal.id !== of.accountId },
+          viewer: {
+            can_steer:
+              of.kind === "agent" && caller.principal.id !== of.accountId,
+          },
         }),
   });
 }

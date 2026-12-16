@@ -98,8 +98,7 @@ function parseRecord(body: Json): Timeline.RecordBody {
     body.heard.length > Timeline.MAX_RECORD
   )
     return contract(
-      "messages and heard are lists of at most " +
-        String(Timeline.MAX_RECORD),
+      "messages and heard are lists of at most " + String(Timeline.MAX_RECORD),
     );
   return {
     messages: body.messages.map(recordedOf),

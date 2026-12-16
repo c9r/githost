@@ -60,7 +60,7 @@ import {
   update,
   type FakeWorld,
 } from "./fakes.ts";
-import { ADMIN_AUTH, call } from "./http.ts";
+import { ADMIN_AUTH, ORIGIN, call } from "./http.ts";
 import { SESSION, sessionAccount } from "./session-fakes.ts";
 import { TOKEN_ID, tokenAccount } from "./token-fakes.ts";
 
@@ -3347,12 +3347,12 @@ const CASES: readonly Case[] = [
             from: {
               login: "acceptance",
               type: "User",
-              avatar_url: expect.stringMatching(/\/avatars\/acceptance$/),
+              avatar_url: ORIGIN + "/avatars/acceptance",
             },
             to: {
               login: "mona/scout",
               type: "Bot",
-              avatar_url: expect.stringMatching(/\/avatars\/mona\/scout$/),
+              avatar_url: ORIGIN + "/avatars/mona/scout",
             },
             text: "Move the carriers first.",
             session: null,

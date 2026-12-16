@@ -120,11 +120,7 @@ function keep(context: Ctx.Context, k: Kept): void {
  * The agent heard message `id` (its delivery was acknowledged): told to its home, after the
  * message's own copy, in the same outbox. Call inside the ack's transaction.
  */
-function hear(
-  context: Ctx.Context,
-  home: number,
-  heard: Timeline.Heard,
-): void {
+function hear(context: Ctx.Context, home: number, heard: Timeline.Heard): void {
   TimelineSql.insertOut(context.sql, home, { kind: "heard", heard });
   armMark(
     context.sql,
