@@ -254,73 +254,45 @@ interface NewUser {
   name: string;
   token: string;
 }
-/** A dispatch the fake runner recorded (the fields these checks read). */
-interface Dispatch extends Record<string, unknown> {
-  dispatchId: string;
+/** A job the fake runner was sent (apps/repo/src/repo/jobs-port.ts, the fields these checks read). */
+interface Job extends Record<string, unknown> {
+  repoId: string;
+  jobId: number;
+  /** `owner/name`. */
   repo: string;
-  event: string;
   sha: string;
-  ref: string;
-  actor: string;
-  workflow: string;
+  branch: string | null;
+  workflow: { path: string; source: string };
+  job: string;
+  key: string;
+  name: string;
+  needs: Record<string, unknown>;
+  github: Record<string, unknown> & {
+    event_name?: string;
+    ref?: string;
+    actor?: string;
+    run_id?: string | number;
+    run_attempt?: string | number;
+  };
   inputs: unknown;
-  token: string;
-  vars?: unknown;
-  rerun?: { runId: number; jobs?: string[] | undefined } | undefined;
-  pr?: { fork: boolean; author: string; number: number } | undefined;
-}
-/** What the runner's door answers a registration with. */
-interface Registration {
-  runId: number;
-  runNumber: number;
-  attempt: number;
-  cancelled: boolean;
-  approval?: string;
+  vars: Record<string, string>;
   secrets: Record<string, string>;
-  jobIds: Record<string, number>;
-  concurrency?: string;
-  serverUrl?: string;
+  allSecrets: boolean;
+  githubToken: string;
+  /** The job's report claims: its only credential at /api/runner/ci/jobs/:repoId/:jobId. */
+  reportToken: string;
 }
-/** The id `reg` gave the job `key`: a job the test registered, so a missing one fails it. */
-const jobOf = (reg: Registration, key: string): number =>
-  must(reg.jobIds[key], `job id ${key}`);
-interface JobUpdate {
-  cancel: boolean;
-  token?: string;
-}
-interface Upload {
-  artifactId: number;
-  uploadId: string;
-  partSize: number;
-  url: string;
-}
-interface CacheReservation {
-  cacheId: number;
-  uploadId: string;
-  scope: string;
-}
-interface CacheHit {
-  id: number;
-}
-interface RefLog {
-  agent: string;
-  ref: string;
-}
+
 interface Merge {
   message?: string;
   merged?: boolean;
 }
-interface Claims {
-  r: string;
-  v: number;
-  repo: string;
-  run: number;
-  job: number;
-  att: number;
-  perms: unknown;
-  exp: number;
-}
-/** The sodium-style box the gateway's own tweetnacl provides. */
+
+// crypto_box_seal, as `gh secret set` does it, from repo's own dependencies (the Worker that opens it).
+const fromRepo = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../apps/repo/package.json",
+);
 interface Nacl {
   box: {
     (
@@ -332,17 +304,14 @@ interface Nacl {
     keyPair(): { publicKey: Uint8Array; secretKey: Uint8Array };
   };
 }
-
 interface Blake2 {
   blake2b: (msg: Uint8Array, opts: { dkLen: number }) => Uint8Array;
 }
-
-// crypto_box_seal, as `gh secret set` does it, from the gateway's own dependencies.
-const gw = join(dirname(fileURLToPath(import.meta.url)), "../../apps/gateway");
-const nacl = createRequire(join(gw, "package.json"))("tweetnacl") as Nacl;
+const nacl = createRequire(fromRepo)("tweetnacl") as Nacl;
 async function seal(text: string, keyB64: string) {
   const { blake2b } = (await import(
-    pathToFileURL(join(gw, "node_modules/@noble/hashes/blake2.js")).href
+    pathToFileURL(join(dirname(fromRepo), "node_modules/@noble/hashes/blake2.js"))
+      .href
   )) as Blake2;
   const pk = Buffer.from(keyB64, "base64");
   const e = nacl.box.keyPair();
@@ -378,9 +347,8 @@ export async function ciChecks(t: Helpers) {
   const rita = await mk("ci-rita"); // reader
   const olga = await mk("ci-olga"); // outsider
   const dlg = await mk("ci-dlg"); // writer, a delegate for fork-run approval
-  await ok("POST", "/api/repos", {
-    body: { name: R, writers: [alice.name, dlg.name], readers: [rita.name] },
-  });
+  if (process.env.CI_E2E_ONLY === "1") return await realRunnerChecks(t, { alice, rita }); // TEMP
+  await t.mkRepo(R, { writers: [alice.name, dlg.name], readers: [rita.name] });
   const work = join(tmp, "ci");
   await git(tmp, "init", "-q", "-b", "main", work);
   mkdirSync(join(work, ".github/workflows"), { recursive: true });
@@ -4763,9 +4731,34 @@ export async function ciChecks(t: Helpers) {
       eq((await as(tr, "GET", A)).status, 401, "and stops with its job");
     },
   );
+  await realRunnerChecks(t, { alice, rita });
+}
 
-  // End to end with the real runner (crates/runner), when it is built: the fake runner forwards
-  // dispatches for e2e repositories to a runner this test starts with the gateway's secret.
+/** End to end with the real runner (crates/runner), when it is built. */
+async function realRunnerChecks(
+  t: Helpers,
+  { alice, rita }: { alice: Principal; rita: Principal },
+) {
+  const {
+    BASE,
+    call,
+    ok,
+    check,
+    eq,
+    git,
+    sh,
+    remote,
+    bearer,
+    tmp,
+    mk,
+    mkRepo,
+    runner,
+    R: stamp,
+  } = t;
+  const expect: Helpers["expect"] = t.expect;
+  const dispatches = runner.dispatches as Job[];
+  // The fake runner passes the jobs of these checks' repositories on to a real runner this test
+  // starts with RUNNER_SECRET (what serve's own runner would take), and the jobs carry their claims.
   // Where the build put it: scripts/build.ts's targetDir (CARGO_TARGET_DIR when set, else target/).
   const bin = join(targetDir, "release/githost-runner");
   if (!existsSync(bin) || runner.secret === "") {
@@ -4776,42 +4769,35 @@ export async function ciChecks(t: Helpers) {
   const stale = staleBinary("githost-runner", bin);
   if (stale !== null) throw new Error(stale);
   const E = `e2e${stamp}`;
-  await ok("POST", "/api/repos", {
-    body: { name: E, writers: [alice.name], readers: [rita.name] },
-  });
+  // alice is its admin too, for its protection (the site administrator has no role on it).
+  await mkRepo(E, { admins: [alice.name], readers: [rita.name] });
   const NT = `nt${stamp}`; // failure notifications: two writers
   const bob = await mk("ci-bob");
-  await ok("POST", "/api/repos", {
-    body: { name: NT, writers: [alice.name, bob.name], readers: [rita.name] },
-  });
+  await mkRepo(NT, { writers: [alice.name, bob.name], readers: [rita.name] });
   const NW = `nowf${stamp}`; // a push without workflow files: the runner fetches nothing
-  await ok("POST", "/api/repos", {
-    body: { name: NW, writers: [alice.name], readers: [rita.name] },
-  });
-  const ESC = `esc${stamp}`; // a job that tries to reach past its dispatch
-  await ok("POST", "/api/repos", {
-    body: { name: ESC, writers: [alice.name], readers: [rita.name] },
-  });
-  // The runner reaches the gateway through a counting proxy: its workflow reads and its git
-  // fetches (upload-pack calls), by repository.
-  const seenByRunner = new Map();
+  await mkRepo(NW, { writers: [alice.name], readers: [rita.name] });
+  const ESC = `esc${stamp}`; // a job that tries to reach past its own claims
+  await mkRepo(ESC, { writers: [alice.name], readers: [rita.name] });
+  // The runner reaches githost through a counting proxy: its calls about a job
+  // (/api/runner/ci/jobs/<repoId>/…) and its git fetches (upload-pack), by repository.
+  const seenByRunner = new Map<string, number>();
   const proxy = createServer((req, res) => {
-    const m = /^\/internal\/ci\/(git|workflows)\/([^/]+)\/([^/]+)/.exec(
-      req.url!,
-    );
-    if (
-      m !== null &&
-      (m[1] === "workflows" || req.url!.endsWith("/git-upload-pack"))
-    ) {
-      const k = `${m[1]} ${m[2]}/${m[3]}`;
-      seenByRunner.set(k, (seenByRunner.get(k) ?? 0) + 1);
-    }
-    const u = new URL(req.url!, BASE);
+    const url = req.url ?? "";
+    const job = /^\/api\/runner\/ci\/jobs\/(\d+)\//.exec(url);
+    const fetched = /^\/([^/]+\/[^/]+?)(?:\.git)?\/git-upload-pack$/.exec(url);
+    const k =
+      job !== null
+        ? `jobs ${job[1]}`
+        : fetched !== null
+          ? `git ${fetched[1]}`
+          : null;
+    if (k !== null) seenByRunner.set(k, (seenByRunner.get(k) ?? 0) + 1);
+    const u = new URL(url, BASE);
     const out = httpRequest(
       u,
       { method: req.method, headers: { ...req.headers, host: u.host } },
       (r) => {
-        res.writeHead(r.statusCode!, r.headers);
+        res.writeHead(r.statusCode ?? 502, r.headers);
         r.pipe(res);
       },
     );
@@ -4831,13 +4817,16 @@ export async function ciChecks(t: Helpers) {
       via,
     ],
     {
-      // Never the gateway's secret: the runner's own (derived) one, and each dispatch's token.
+      // RUNNER_SECRET opens the runner's door and nothing of githost's; each job brings its claims.
       // Explicit: where no sandbox works (an agent's session), only this runs the jobs.
       env: {
         ...process.env,
         INTERNAL_SECRET: undefined,
-        GITHOST_RUNNER_SECRET: runner.runnerSecret,
+        GITHOST_INTERNAL_SECRET: undefined,
+        GITHOST_RUNNER_SECRET: runner.secret,
         GITHOST_RUNNER_ALLOW_UNISOLATED: "1",
+        // Where bubblewrap works, a job's network is its own and empty: these jobs call githost.
+        GITHOST_RUNNER_NETWORK: "1",
       },
       stdio: ["ignore", "pipe", "inherit"],
     },
@@ -4851,11 +4840,21 @@ export async function ciChecks(t: Helpers) {
       });
       real.once("exit", (c) => reject(new Error(`runner exited ${c}`)));
     });
+    // A cancel names only {repoId, jobId}: the repositories by id.
+    const ids = new Map<string, string>();
+    for (const n of [E, NT, NW, ESC])
+      ids.set(
+        String(
+          (await ok<{ id: number }>("GET", `/api/v3/repos/acceptance/${n}`, {
+            auth: bearer(alice),
+          })).id,
+        ),
+        n,
+      );
+    const idOf = (n: string) =>
+      must([...ids].find(([, name]) => name === n)?.[0], `${n}'s id`);
     runner.forward = (v) =>
-      typeof v.repo === "string" &&
-      [E, NT, NW, ESC].some((n) => v.repo === `acceptance/${n}`)
-        ? `http://${addr}`
-        : null;
+      ids.has(String(v.repoId)) ? `http://${addr}` : null;
     await check(
       "ci: end to end with the real runner: a push without workflow files starts no runner (the engine saw none at receive)",
       async () => {
@@ -4875,11 +4874,11 @@ export async function ciChecks(t: Helpers) {
         eq(
           [
             mine.length,
-            seenByRunner.get(`workflows acceptance/${NW}`) ?? 0,
+            seenByRunner.get(`jobs ${idOf(NW)}`) ?? 0,
             seenByRunner.get(`git acceptance/${NW}`) ?? 0,
           ],
           [0, 0, 0],
-          "no dispatch, no workflow read, no fetch",
+          "no job, no runner call, no fetch",
         );
         eq(
           (
@@ -4892,23 +4891,18 @@ export async function ciChecks(t: Helpers) {
           0,
           "no runs",
         );
-        // The engine's read, as the runner's door serves it (in CEILINGS).
-        const sha = await git(w, "rev-parse", "HEAD");
-        const res = await fetch(
-          `${BASE}/internal/ci/workflows/acceptance/${NW}/${sha}`,
-          { headers: { "x-githost-secret": runner.secret } },
-        );
+        // What the planner read at the commit (the old runner door's workflows read is gone: the
+        // Repo reads them itself), as the API lists them: none.
         eq(
-          [res.status, await res.json()],
-          [200, { files: [], truncated: false }],
-          "no files",
-        );
-        const k = "GET /internal/ci/workflows/{repo}/{sha}";
-        const n = Number(res.headers.get("x-githost-subrequests"));
-        const ceiling = CEILINGS[k];
-        expect(
-          ceiling !== undefined && n > 0 && n <= ceiling,
-          `${k}: ${n} subrequests, ceiling ${ceiling}`,
+          (
+            await ok<{ total_count: number }>(
+              "GET",
+              `/api/v3/repos/acceptance/${NW}/actions/workflows`,
+              { auth: bearer(rita) },
+            )
+          ).total_count,
+          0,
+          "no workflows",
         );
       },
     );
@@ -5095,9 +5089,9 @@ export async function ciChecks(t: Helpers) {
     );
 
     await check(
-      "ci: end to end: a job finds nothing that opens the gateway or another job (runner environment, file descriptors, the runner's door, /internal)",
+      "ci: end to end: a job finds nothing that opens githost or another job (runner environment, file descriptors, the runner's door, another job's report route, the administrator's routes, another repository's git)",
       async () => {
-        // What a job could read of its runner: it must never hold INTERNAL_SECRET. Here (no sandbox
+        // What a job could read of its runner: nothing of githost's own. Here (no sandbox
         // in an agent's session) the job is unisolated by the test's explicit choice, so it can read
         // the runner's environment: what it finds still opens nothing past its own dispatch.
         const w = join(tmp, "esc");
@@ -5113,11 +5107,11 @@ export async function ciChecks(t: Helpers) {
           "grep -E '^GITHOST_[A-Z_]+=' \"$found\" | sort -u > vals || true",
           "echo \"probe:envnames:$(sed 's/=.*//' vals | tr '\\n' ',')\"",
           "echo \"probe:fds:$(ls /dev/fd | tr '\\n' ',')\"",
-          `echo "probe:runner:$(curl -s -o /dev/null -w '%{http_code}' -X POST -d '{}' http://RUNNER_ADDR/dispatch)"`,
+          `echo "probe:runner:$(curl -s -o /dev/null -w '%{http_code}' -X POST -d '{}' http://RUNNER_ADDR/job)"`,
           "for v in \"$T\" $(sed 's/^[^=]*=//' vals); do",
-          `  echo "probe:packs:$(curl -s -o /dev/null -w '%{http_code}' -H "x-githost-secret: $v" ${BASE}/internal/packs/x/y)"`,
-          `  echo "probe:imports:$(curl -s -o /dev/null -w '%{http_code}' -H "x-githost-secret: $v" ${BASE}/internal/imports/acceptance/${E}/x)"`,
-          `  echo "probe:othergit:$(curl -s -o /dev/null -w '%{http_code}' -H "x-githost-secret: $v" '${BASE}/internal/ci/git/acceptance/${E}/info/refs?service=git-upload-pack')"`,
+          `  echo "probe:otherjob:$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "authorization: Bearer $v" -H 'content-type: application/json' -d '{"status":"in_progress","steps":[]}' ${BASE}/api/runner/ci/jobs/${idOf(NT)}/1)"`,
+          `  echo "probe:admin:$(curl -s -o /dev/null -w '%{http_code}' -X PUT -H "authorization: Bearer $v" -H 'content-type: application/json' -d '{"role":"admin"}' ${BASE}/api/admin/repos/acceptance%2F${NT}/grants/x)"`,
+          `  echo "probe:othergit:$(curl -s -o /dev/null -w '%{http_code}' -u "x-access-token:$v" '${BASE}/acceptance/${NT}.git/info/refs?service=git-upload-pack')"`,
           "done",
         ];
         writeFileSync(
@@ -5203,13 +5197,13 @@ export async function ciChecks(t: Helpers) {
         );
         expect(
           !log.includes(runner.secret),
-          "INTERNAL_SECRET appears nowhere a job can reach",
+          "RUNNER_SECRET is never in a job's log",
         );
         expect(
           !must(probes("envnames")[0], "probe:envnames").includes(
             "GITHOST_INTERNAL_SECRET",
           ),
-          `the runner holds no INTERNAL_SECRET: ${probes("envnames").join(",")}`,
+          `the runner holds no secret of githost's own: ${probes("envnames").join(",")}`,
         );
         // What the same listing shows from a fresh shell on this machine (stdio, and ls's own
         // handles, which differ by platform), plus the shell's script (bash may hold it at 255).
@@ -5232,13 +5226,14 @@ export async function ciChecks(t: Helpers) {
           "the runner's door refuses a job without its secret",
         );
         const opened = [
-          ...probes("packs"),
-          ...probes("imports"),
+          ...probes("otherjob"),
+          ...probes("admin"),
           ...probes("othergit"),
         ];
         expect(
-          opened.length >= 3 && opened.every((c) => c === "403" || c === "404"),
-          `nothing the job holds opens /internal: ${opened.join(",")}`,
+          opened.length >= 3 &&
+            opened.every((c) => c === "401" || c === "403" || c === "404"),
+          `nothing the job holds opens another job, the administrator's routes or another repository: ${opened.join(",")}`,
         );
         expect(
           log.includes("is not isolated"),
@@ -5247,52 +5242,87 @@ export async function ciChecks(t: Helpers) {
       },
     );
 
+    // A run of e2e.yml, dispatched now, once it's listed: its id.
+    const dispatchE2e = async (A: string) => {
+      const before = new Set(
+        (
+          await ok<Runs>("GET", `${A}/actions/workflows/e2e.yml/runs`, {
+            auth: bearer(rita),
+          })
+        ).workflow_runs.map((r) => r.id),
+      );
+      const d = await call("POST", `${A}/actions/workflows/e2e.yml/dispatches`, {
+        auth: bearer(alice),
+        body: { ref: "main" },
+      });
+      eq(d.status, 204, `dispatch ${d.text}`);
+      const listed = await t.until(
+        async () =>
+          (
+            await ok<Runs>("GET", `${A}/actions/workflows/e2e.yml/runs`, {
+              auth: bearer(rita),
+            })
+          ).workflow_runs.find((r) => !before.has(r.id)),
+        (r) => r !== undefined,
+        "the dispatched run",
+        60_000,
+      );
+      return must(listed, "the dispatched run").id;
+    };
+    const ended = async (A: string, id: number) =>
+      t.until(
+        () =>
+          ok<WorkflowRun>("GET", `${A}/actions/runs/${id}`, {
+            auth: bearer(rita),
+          }),
+        (r) => r.status === "completed",
+        `run ${id} completed`,
+        // repo sends a job taken but never reported again after 2 min (ci-pump-ops.ts RESEND_MS),
+        // when its pump next looks.
+        480_000,
+      );
+    const sentFor = (list: Job[], id: number) =>
+      list.filter((j) => String(j.github.run_id) === String(id));
+
     await check(
       "ci: a dispatch while the runner is down is queued, retried, and runs once the runner is up",
       async () => {
         const A = `/api/v3/repos/acceptance/${E}`;
         runner.down = true;
-        const d = await call(
-          "POST",
-          `${A}/actions/workflows/e2e.yml/dispatches`,
-          { auth: bearer(alice), body: { ref: "main" } },
-        );
-        eq(d.status, 204, `dispatch while down ${d.text}`);
-        let run = must(
-          (await ok<Runs>("GET", `${A}/actions/runs`, { auth: bearer(rita) }))
-            .workflow_runs[0],
-          "the queued run",
-        );
-        eq(
-          [run.status, run.path, run.waiting_for_runner?.tries],
-          ["queued", ".github/workflows/e2e.yml", 1],
-          "queued, waiting for a runner",
-        );
-        expect(
-          /503/.test(run.waiting_for_runner!.last_error),
-          `last error ${run.waiting_for_runner!.last_error}`,
-        );
-        const seen = dispatches.length;
-        runner.down = false;
-        // The Repo DO's alarm sends it again (first retry after 15 s); the real runner runs it.
-        for (
-          const t0 = Date.now();
-          Date.now() - t0 < 240_000;
-          await new Promise((r) => setTimeout(r, 1000))
-        ) {
-          run = await ok<WorkflowRun>("GET", `${A}/actions/runs/${run.id}`, {
+        let id = 0;
+        try {
+          id = await dispatchE2e(A);
+          // The runner refused its first job (503, as one still starting): JobDomain keeps nothing.
+          await t.until(
+            async () => sentFor(runner.refused as Job[], id).length,
+            (n) => n > 0,
+            "the runner refused the run's first job",
+            60_000,
+          );
+          const waiting = await ok<WorkflowRun>("GET", `${A}/actions/runs/${id}`, {
             auth: bearer(rita),
           });
-          if (run.status === "completed") break;
+          expect(
+            waiting.status !== "completed",
+            `the run waits for a runner: ${JSON.stringify(waiting)}`,
+          );
+        } finally {
+          runner.down = false;
         }
-        expect(dispatches.length > seen, "the alarm never resent the dispatch");
+        const run = await ended(A, id);
+        const refused = sentFor(runner.refused as Job[], id);
+        const taken = sentFor(dispatches, id);
+        expect(
+          refused.some((r) => taken.some((x) => x.jobId === r.jobId)),
+          `the job refused was sent again and taken: refused ${JSON.stringify(refused.map((j) => j.jobId))}, taken ${JSON.stringify(taken.map((j) => j.jobId))}`,
+        );
         eq(
-          [run.status, run.conclusion, run.waiting_for_runner],
-          ["completed", "failure", null],
+          [run.status, run.conclusion],
+          ["completed", "failure"],
           "the queued run ran (e2e.yml fails by design)",
         );
         const jobs = (
-          await ok<Jobs>("GET", `${A}/actions/runs/${run.id}/jobs`, {
+          await ok<Jobs>("GET", `${A}/actions/runs/${id}/jobs`, {
             auth: bearer(rita),
           })
         ).jobs;
@@ -5312,66 +5342,41 @@ export async function ciChecks(t: Helpers) {
       async () => {
         const A = `/api/v3/repos/acceptance/${E}`;
         runner.hang = true;
+        let id = 0;
         try {
-          let t0 = Date.now();
-          const d = await call(
-            "POST",
-            `${A}/actions/workflows/e2e.yml/dispatches`,
-            { auth: bearer(alice), body: { ref: "main" } },
+          // The dispatch answers while the runner holds the job unanswered: starting it is
+          // JobDomain's, after its answer (job-domain.ts take), and nothing the API waits on.
+          id = await dispatchE2e(A);
+          await t.until(
+            async () => sentFor(dispatches, id).length,
+            (n) => n > 0,
+            "the hanging runner holds the run's first job",
+            60_000,
           );
-          const took = Date.now() - t0;
-          eq(d.status, 204, `dispatch while the runner hangs ${d.text}`);
-          // SEND_IN_REQUEST_MS (apps/gateway/src/ci/runner.ts) is 10 s; the rest is a loaded machine's margin.
-          expect(took < 40_000, `the dispatch request took ${took} ms`);
-          const run = must(
-            (
-              await ok<Runs>("GET", `${A}/actions/runs`, {
-                auth: bearer(rita),
-              })
-            ).workflow_runs[0],
-            "the queued run",
-          );
-          eq(run.status, "queued", "queued, waiting for a runner");
-          expect(
-            /no answer in 10 s/.test(run.waiting_for_runner?.last_error ?? ""),
-            `last error ${run.waiting_for_runner?.last_error}`,
-          );
-          // Meanwhile, nothing else waits on it: a repository is made and pushed to at once.
-          const other = `${R}-beside`;
-          t0 = Date.now();
-          await ok("POST", "/api/repos", {
-            body: { name: other, writers: [alice.name], readers: [] },
-          });
+          // Meanwhile, nothing else waits on it: a repository is made and pushed to.
+          const other = `${E}-beside`;
+          await mkRepo(other, { writers: [alice.name] });
           const bw = join(tmp, "ci-beside");
           await git(tmp, "init", "-q", "-b", "main", bw);
           await git(bw, "commit", "-q", "--allow-empty", "-m", "beside");
           await git(bw, "push", "-q", remote(other, alice), "main");
-          const beside = Date.now() - t0;
+          const going = await ok<WorkflowRun>("GET", `${A}/actions/runs/${id}`, {
+            auth: bearer(rita),
+          });
           expect(
-            beside < 30_000,
-            `creating a repository and pushing to it took ${beside} ms`,
-          );
-          // The alarm's retry waits SEND_IN_ALARM_MS (60 s) on a runner that still hangs, then tries again.
-          runner.hang = false;
-          let done = run;
-          for (
-            const t1 = Date.now();
-            Date.now() - t1 < 300_000;
-            await new Promise((r) => setTimeout(r, 1000))
-          ) {
-            done = await ok<WorkflowRun>("GET", `${A}/actions/runs/${run.id}`, {
-              auth: bearer(rita),
-            });
-            if (done.status === "completed") break;
-          }
-          eq(
-            [done.status, done.conclusion, done.waiting_for_runner],
-            ["completed", "failure", null],
-            "the alarm resent it once the runner answered, and it ran (e2e.yml fails by design)",
+            going.status !== "completed",
+            `the run waits: ${JSON.stringify(going)}`,
           );
         } finally {
           runner.hang = false;
         }
+        // JobDomain's send gives up (job-domain.ts SEND_MS), and repo sends the job again.
+        const done = await ended(A, id);
+        eq(
+          [done.status, done.conclusion],
+          ["completed", "failure"],
+          "sent again once the runner answered, and it ran (e2e.yml fails by design)",
+        );
       },
     );
 
@@ -5753,6 +5758,7 @@ export async function ciChecks(t: Helpers) {
         const A = `/api/v3/repos/acceptance/${E}`;
         // main requires the check named after the `gate` job; no review rule, so only CI decides.
         const put = await call("PUT", `${A}/branches/main/protection`, {
+          auth: bearer(alice),
           body: {
             required_status_checks: { strict: false, contexts: ["gate"] },
             required_pull_request_reviews: null,
@@ -5857,7 +5863,9 @@ export async function ciChecks(t: Helpers) {
           eq([m2.status, m2.json.merged], [200, true], `merged ${m2.text}`);
         } finally {
           await git(w, "checkout", "-q", "main");
-          await call("DELETE", `${A}/branches/main/protection`);
+          await call("DELETE", `${A}/branches/main/protection`, {
+            auth: bearer(alice),
+          });
         }
       },
     );
@@ -6368,22 +6376,13 @@ export async function ciChecks(t: Helpers) {
           "no file: .github",
         );
         // The Files tab, as a signed-in reader: under new line 3 of src/calc.txt, escaped.
-        const hu = await ok<NewUser>("POST", "/api/users", {
-          body: { login: `ci-ann-${stamp}` },
-        });
-        const inv = (
-          await ok<Invitation>("PUT", `/api/repos/${E}/grants/${hu.name}`, {
-            body: { role: "read" },
-          })
-        ).invitation;
-        await ok("PATCH", `/api/v3/user/repository_invitations/${inv.id}`, {
-          auth: `Bearer ${hu.token}`,
-        });
-        const { session } = await ok<{ session: string }>(
-          "POST",
-          "/api/session",
-          { auth: null, body: { name: hu.name, token: hu.token } },
+        const hu = await mk("ci-ann", "user");
+        await ok(
+          "PUT",
+          `/api/admin/repos/${encodeURIComponent(`acceptance/${E}`)}/grants/${encodeURIComponent(hu.name)}`,
+          { body: { role: "read" } },
         );
+        const session = must(hu.session, "the reader's session");
         const page = `/acceptance/${E}/pull/${pr.number}/files`;
         const r = await call("GET", page, {
           auth: null,

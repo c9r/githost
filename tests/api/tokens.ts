@@ -3,12 +3,8 @@
 // prefixes, expiry (the exact instant is a unit test: test/token-live.test.ts), revocation at once on git, permissions on fetch,
 // last_used_at from git use. Run from run.ts.
 import { join } from "node:path";
-import type { Helpers } from "./types.ts";
+import type { Helpers, Principal } from "./types.ts";
 
-interface Account {
-  name: string;
-  token: string;
-}
 interface Repo {
   full_name: string;
 }
@@ -24,7 +20,7 @@ export async function tokenChecks(h: Helpers) {
   const expect: Helpers["expect"] = h.expect;
   const bearer = (a: { token: string }) => `Bearer ${a.token}`;
   const V = "/api/v3";
-  let tia: Account, repo: Repo, work: string;
+  let tia: Principal, repo: Repo, work: string;
   const url = (t: string, user: string = tia.name) =>
     `http://${encodeURIComponent(user)}:${encodeURIComponent(t)}@127.0.0.1:${PORT}/${tia.name}/kept.git`;
   const lsRemote = (t: string, user?: string) =>
@@ -41,12 +37,10 @@ export async function tokenChecks(h: Helpers) {
   await check(
     "tokens: prefixes as documented: ghp_ personal (…login), gho_ session; a job's ghs_ is pinned in ci.ts",
     async () => {
-      tia = await ok<Account>("POST", "/api/users", {
-        body: { login: `tia-${R}` },
-      });
-      repo = await ok<Repo>("POST", "/api/repos", {
+      tia = await h.mk("tia", "user");
+      repo = await ok<Repo>("POST", `${V}/user/repos`, {
         auth: bearer(tia),
-        body: { owner: tia.name, name: "kept" },
+        body: { name: "kept" },
       });
       work = join(tmp, `tokens-${R}`);
       await git(tmp, "init", "-q", "-b", "main", work);
@@ -64,14 +58,12 @@ export async function tokenChecks(h: Helpers) {
         /^ghp_[A-Za-z0-9_-]{43}/.test(p.token) && p.token.endsWith(tia.name),
         `personal ${p.token}`,
       );
-      const s = await ok<{ session: string }>("POST", "/api/session", {
-        auth: null,
-        body: { name: tia.name, token: tia.token },
-      });
+      // A session is made by signing in (there is no route that trades a token for one), so the
+      // person's own, which mk signed in, is the one to read.
+      const session = tia.session ?? "";
       expect(
-        /^gho_[A-Za-z0-9_-]{43}/.test(s.session) &&
-          s.session.endsWith(tia.name),
-        `session ${s.session}`,
+        /^gho_[A-Za-z0-9_-]{43}/.test(session) && session.endsWith(tia.name),
+        `session ${session}`,
       );
     },
   );
@@ -216,9 +208,7 @@ export async function tokenChecks(h: Helpers) {
         "git ls-remote as x-access-token, fine-grained",
       );
       // The name in Basic must still be the token's own: another real login with tia's token is refused.
-      const tob = await ok<Account>("POST", "/api/users", {
-        body: { login: `tob-${R}` },
-      });
+      const tob = await h.mk("tob", "user");
       eq(
         (await call("GET", `${V}/user`, { auth: basicAs(tob.name, tia.token) }))
           .status,
@@ -255,15 +245,14 @@ export async function tokenChecks(h: Helpers) {
         auth: bearer(tia),
         body: { login: org, baseRole: "read" },
       });
-      const uma = await ok<Account>("POST", "/api/users", {
-        body: { login: `tsu-${R}` },
-      });
-      await ok("PUT", `/api/orgs/${org}/members/${uma.name}`, {
+      const uma = await h.mk("tsu", "user");
+      await ok("PUT", `${V}/orgs/${org}/memberships/${uma.name}`, {
         auth: bearer(tia),
         body: { role: "member" },
       });
+      // An invitation is answered by the person's session; a token may not.
       await ok("PATCH", `${V}/user/memberships/orgs/${org}`, {
-        auth: bearer(uma),
+        auth: `Bearer ${uma.session}`,
         body: { state: "active" },
       });
       await ok("POST", `${V}/orgs/${org}/teams`, {
@@ -271,9 +260,9 @@ export async function tokenChecks(h: Helpers) {
         body: { name: "Pair" },
       });
       for (const name of ["one", "two"]) {
-        await ok("POST", "/api/repos", {
+        await ok("POST", `${V}/orgs/${org}/repos`, {
           auth: bearer(tia),
-          body: { owner: org, name },
+          body: { name },
         });
         await ok("PUT", `${V}/orgs/${org}/teams/pair/repos/${org}/${name}`, {
           auth: bearer(tia),
@@ -348,7 +337,7 @@ export async function tokenChecks(h: Helpers) {
         `the delivery channel: ${JSON.stringify(took).slice(0, 300)}`,
       );
 
-      // The team's repositories, on GitHub's route and ours.
+      // The team's repositories (the system has no route of its own besides GitHub's).
       const teamV3 = await ok<{ full_name: string }[]>(
         "GET",
         `${V}/orgs/${org}/teams/pair/repos`,
@@ -358,16 +347,6 @@ export async function tokenChecks(h: Helpers) {
         teamV3.map((r) => r.full_name),
         [one],
         "GET /orgs/:org/teams/:t/repos",
-      );
-      const teamOurs = await ok<{ repo: string }[]>(
-        "GET",
-        `/api/orgs/${org}/teams/pair/repos`,
-        { auth: bearer(scoped) },
-      );
-      eq(
-        teamOurs.map((r) => r.repo),
-        [one],
-        "GET /api/orgs/:org/teams/:t/repos",
       );
       eq(
         (
@@ -498,13 +477,11 @@ export async function tokenChecks(h: Helpers) {
     "tokens: a fine-grained token sees and changes only its repositories' notifications; it still can't change the account",
     async () => {
       // Two public repositories of tia's; ned opens an issue in each, naming tia: two threads.
-      const ned = await ok<Account>("POST", "/api/users", {
-        body: { login: `ned-${R}` },
-      });
+      const ned = await h.mk("ned", "user");
       const made = (name: string) =>
-        ok<Repo>("POST", "/api/repos", {
+        ok<Repo>("POST", `${V}/user/repos`, {
           auth: bearer(tia),
-          body: { owner: tia.name, name, visibility: "public" },
+          body: { name, private: false },
         });
       const a = await made("scope-a");
       const b = await made("scope-b");

@@ -96,11 +96,14 @@ export async function mergeQueue(t: Helpers) {
   // CI's identity: a third writer, whose check posts trigger the landings. The queue's steps must
   // still act as each entry's enqueuer (the land step authorizes the event's actor).
   const carol = await mk("mqcarol");
-  await ok("POST", "/api/repos", {
-    body: { name: R, writers: [alice.name, bob.name, carol.name], readers: [] },
+  // The repository's admin sets protection; the site administrator has no role on acceptance's repositories.
+  const keeper = await mk("mqkeeper");
+  await t.mkRepo(R, {
+    admins: [keeper.name],
+    writers: [alice.name, bob.name, carol.name],
   });
-  const api = (p: string) => `/api/repos/${R}${p}`;
   const v3 = (p: string) => `/api/v3/repos/acceptance/${R}${p}`;
+  const api = v3;
   const work = join(tmp, "mq");
   await git(tmp, "init", "-q", "-b", "main", work);
   writeFileSync(join(work, "README.md"), "queue\n");
@@ -210,6 +213,7 @@ export async function mergeQueue(t: Helpers) {
         "PUT",
         api("/branches/main/protection"),
         {
+          auth: bearer(keeper),
           body: {
             required_status_checks: { strict: true, contexts: ["ci"] },
             required_pull_request_reviews: null,
@@ -239,6 +243,7 @@ export async function mergeQueue(t: Helpers) {
         "merge_queue rule",
       );
       const bad = await call("PUT", api("/branches/main/protection"), {
+        auth: bearer(keeper),
         body: {
           required_status_checks: null,
           merge_queue: { merge_method: "MERGE" },
@@ -398,7 +403,7 @@ export async function mergeQueue(t: Helpers) {
       );
       eq(await tip(), g2.head_sha, "main is #2's group");
       // The repository's ref log, newest first: main's last two moves.
-      const log = (await ok<LogEntry[]>("GET", api("/log")))
+      const log = (await ok<LogEntry[]>("GET", `/acceptance/repos/${R}/log`))
         .filter((e) => e.ref === "refs/heads/main")
         .slice(0, 2)
         .reverse();
@@ -556,6 +561,7 @@ export async function mergeQueue(t: Helpers) {
     "merge queue: REBASE onto an unchanged base still builds a group of its own: the head's green checks don't count, the group's do",
     async () => {
       await ok("PUT", api("/branches/main/protection"), {
+        auth: bearer(keeper),
         body: {
           required_status_checks: { strict: true, contexts: ["ci"] },
           required_pull_request_reviews: null,
@@ -604,7 +610,7 @@ export async function mergeQueue(t: Helpers) {
         [g.head_sha, bob.name, g.head_sha],
         "main fast-forwarded to the group it checked, by its enqueuer",
       );
-      const log = await ok<LogEntry[]>("GET", api("/log"));
+      const log = await ok<LogEntry[]>("GET", `/acceptance/repos/${R}/log`);
       const made = log.find(
         (e) =>
           e.ref ===
@@ -628,6 +634,7 @@ export async function mergeQueue(t: Helpers) {
     // MERGE again: the group is a new commit whose required check nobody posts until after the
     // DELETE, so the entry can't land first (under REBASE its group is the already-green head).
     await ok("PUT", api("/branches/main/protection"), {
+      auth: bearer(keeper),
       body: {
         required_status_checks: { strict: true, contexts: ["ci"] },
         required_pull_request_reviews: null,

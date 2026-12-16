@@ -234,13 +234,27 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
   const walt = await mk("cwalt"); // writer
   const rita = await mk("crita"); // reader
   const olga = await mk("colga"); // outsider
-  await ok("POST", "/api/repos", {
-    body: {
-      name: R,
-      writers: [alice.name, walt.name],
-      readers: [rita.name],
-      protected: ["main"],
-    },
+  const keeper = await mk("ckeeper");
+  await t.mkRepo(R, {
+    admins: [keeper.name],
+    writers: [alice.name, walt.name],
+    readers: [rita.name],
+  });
+  // main's rule: a pull request, one approval of the current head, stale approvals dismissed, and
+  // admins held to it (what a plain protected branch asked for on the old gateway).
+  const rule = (reviews: object) => ({
+    required_status_checks: null,
+    enforce_admins: true,
+    required_pull_request_reviews: reviews,
+    restrictions: null,
+  });
+  const mainRule = rule({
+    required_approving_review_count: 1,
+    dismiss_stale_reviews: true,
+  });
+  await ok("PUT", `/api/v3/repos/acceptance/${R}/branches/main/protection`, {
+    auth: bearer(keeper),
+    body: mainRule,
   });
   const work = join(tmp, "collab");
   await git(tmp, "init", "-q", "-b", "main", work);
@@ -248,7 +262,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
   await git(work, "add", ".");
   await git(work, "commit", "-qm", "first");
   const c1 = await git(work, "rev-parse", "HEAD");
-  const api = (p: string) => `/api/repos/${R}${p}`;
+  const api = (p: string) => `/api/v3/repos/acceptance/${R}${p}`;
   // The repository's own events, payloads whole (the Repo DO's; the cross-repository feed slims
   // them), as GitHub's PullRequestEvent payloads.
   const pullEvents = async (who: Principal) =>
@@ -3513,5 +3527,5 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
       );
     },
   );
-  return { R, alice, walt, rita, olga, work, api, n1 };
+  return { R, alice, walt, rita, olga, work, api, n1, keeper };
 }
