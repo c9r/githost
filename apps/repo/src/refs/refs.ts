@@ -69,6 +69,7 @@ interface RefListQuery {
   /** The last name of the previous page, or "". */
   readonly after: string;
   readonly limit: number;
+  readonly skip?: number | undefined;
 }
 
 /** `GET /refs/branches`: a branch, and whether a protection rule covers it. */
@@ -119,18 +120,33 @@ interface RefWrite {
    * that forgot it would count an agent nobody gave a role as itself.
    */
   readonly countsAs: Reach.CountsAs | null;
+  /**
+   * can()'s `refs`: the branches `by` is held to, [] for any. A push to a pull's head by someone held
+   * to branches without its base turns its auto-merge off; so does one where this is absent.
+   */
+  readonly refs?: readonly (readonly string[])[] | null | undefined;
   /** Who, by name as their seal said: the acceptance log's `agent`. Absent: no one by name. */
   readonly login?: string | null | undefined;
+  /** The app a person's connection made it through (CanSubject.app). Absent: none. */
+  readonly app?: string | null | undefined;
+  /**
+   * The write may choose an empty repository's default branch (RefsOps.mayChoose, asked of its
+   * author). Absent: it doesn't, so a write that forgets to say leaves the default as it was.
+   */
+  readonly choosesDefault?: boolean | undefined;
   /** A `pushed` hook's own write, by its name (pushhooks-actor.ts): it sets off no `pushed` hook. */
   readonly hook?: string | undefined;
   /**
    * What githost wrote, where it isn't a push: an issue or a comment. `push` hooks judge it as any
+   * commit; nothing that reacts to a push does (push workflows, `pushed` hooks).
+   */
   readonly as?: "issue" | undefined;
+  /**
    * The commit this one stands for, where an issue route made it and checked that every path it writes
    * is an issue's or a question's Markdown: it changes no code, so checks and approvals there hold
    * here, and the pulls it heads move quietly. Never set for a pushed commit, whatever it changes.
-  readonly standsFor?: StandsFor | undefined;
    */
+  readonly standsFor?: StandsFor | undefined;
 }
 
 /**
@@ -138,10 +154,15 @@ interface RefWrite {
  * newest first, before `before` (the API's and web's history).
  */
 type RefLogQuery =
-  | { readonly after: number; readonly limit: number }
+  | {
+      readonly after: number;
+      readonly limit: number;
+      readonly skip?: number | undefined;
+    }
   | {
       readonly before: number | null;
       readonly limit: number;
+      readonly skip?: number | undefined;
       /** One ref's history only (ref_log_ref), else every ref's. */
       readonly ref?: string | undefined;
     };
@@ -179,6 +200,7 @@ interface KeptQuery {
   readonly ref: string | null;
   readonly before: number | null;
   readonly limit: number;
+  readonly skip?: number | undefined;
 }
 
 /** A page of deleted refs: `next` is where the following page starts (a seq), null when done. */
@@ -278,6 +300,25 @@ function isRefName(name: string): boolean {
     .every((c) => c !== "" && !c.startsWith(".") && !c.endsWith(".lock"));
 }
 
+/**
+ * Every branch and tag `path` could start with, whole segments only, as full names: for
+ * `a/b/c`, `a`, `a/b` and `a/b/c` under refs/heads/ and refs/tags/. A path that already says
+ * refs/heads/ or refs/tags/ names that kind alone. No name is longer than a ref's may be.
+ */
+function leadingNames(path: string): string[] {
+  const kind = ["refs/heads/", "refs/tags/"].find((k) => path.startsWith(k));
+  const kinds = kind === undefined ? ["refs/heads/", "refs/tags/"] : [kind];
+  const rest = kind === undefined ? path : path.slice(kind.length);
+  const out: string[] = [];
+  let name = "";
+  for (const segment of rest.split("/")) {
+    name += (name === "" ? "" : "/") + segment;
+    if (name.length >= MAX_REF_BYTES) break;
+    for (const k of kinds) out.push(k + name);
+  }
+  return out;
+}
+
 export type {
   AcceptanceLogEntry,
   RefVal as Val,
@@ -304,6 +345,7 @@ export type {
   RefDeleted as Deleted,
 };
 export {
+  leadingNames,
   ENDED,
   isEnded,
   isRefName,

@@ -33,8 +33,8 @@ gh auth setup-git --hostname git.example.com   # git uses gh as its credential h
 ```
 
 gh's git credential helper sends HTTP Basic `x-access-token:<token>`. githost accepts that as the
-token's own principal, as GitHub does; `x-access-token` is a reserved login. Basic
-`<name>:<token>` still has to name the token's own principal.
+token's own principal, as GitHub does; `x-access-token` is a reserved login. The
+username isn't read, whatever it is: the token says who you are.
 
 **Local (`pnpm serve:system`, plain http):** gh has no setting for an http enterprise host.
 Its one http exception is the host name `github.localhost`, which it maps to
@@ -80,7 +80,7 @@ hosts, which includes `github.localhost`. It doesn't for enterprise hosts, nor w
 `HTTPS_PROXY` as `CONNECT cafe.github.com:443`, which serve refuses. `tests/gh` sets
 `GH_TELEMETRY=false` and `GH_ENTERPRISE_TOKEN`, and fails if gh, or git under it, tries to reach
 anything but the host.
-Production has no such Worker, and nothing in the gateway depends on this mapping. URLs the gateway
+Production has no such Worker, and nothing in githost depends on this mapping. URLs githost
 builds still use `PUBLIC_ORIGIN` (`http://127.0.0.1:$PORT` locally), which gh reaches directly.
 
 ### What works
@@ -100,7 +100,7 @@ and the resulting state over REST:
 - `gh issue create --label --assignee --milestone`,
   `gh issue edit` (title, body, `--add-label`/`--remove-label`, `--add-assignee`/`--remove-assignee`,
   `--milestone`/`--remove-milestone`), `gh issue comment --edit-last` / `--delete-last`;
-  `gh pr create --reviewer --label --assignee`, `gh pr edit` (title, body, an unchanged `--base`,
+  `gh pr create --reviewer --label --assignee`, `gh pr edit` (title, body, `--base`,
   reviewers, labels, assignees), `gh pr ready` and `--undo`, `gh pr reopen`, and
   `gh pr comment --edit-last`. A reviewer given as an agent's `owner/name` works, though gh sends it
   as a team slug.

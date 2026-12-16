@@ -101,18 +101,28 @@ interface AgentGrant {
   readonly expiresAt: number | null;
 }
 
+/**
+ * An agent's stop, while one stands: when, and the login of who stopped it. Delivered with its grant,
+ * for whatever acts for the agent on its home's word and not on a seal, which carries its own.
+ */
+interface AgentStop {
+  readonly at: number;
+  readonly by: string;
+}
+
 /** A grant as /reach/role answers it: with its version. */
 type RoleGrant = AgentGrant & { readonly version: number };
 
 /**
- * `GET /reach/grants/:accountId`: an agent homed here, its grant's version and the grant (null:
- * unrestricted). 404 for any other account, and for an agent whose grant hasn't been delivered:
+ * `GET /reach/grants/:accountId`: an agent homed here, its grant's version, the grant (null:
+ * unrestricted) and its stop (null: none). 404 for any other account, and for an agent whose grant hasn't been delivered:
  * the caller refuses it (fail closed).
  */
 interface GrantAnswer {
   readonly accountId: number;
   readonly version: number;
   readonly grant: AgentGrant | null;
+  readonly stopped: AgentStop | null;
 }
 
 /** `GET /reach/key-standing`: may an agent use a repository's keys now (reach-keys-ops.ts). */
@@ -145,8 +155,8 @@ const MAX_WHICH = 100;
 
 /** The most teams one `/reach/teams/expand` expands (more is 422): main's MAX_TEAMS. A write's parse keeps its first ones. */
 const MAX_MENTION_TEAMS = 10;
-/** The most members it answers per team; past it, `truncated` (main's TEAM_MEMBERS). */
-const MAX_TEAM_MENTION_MEMBERS = 50;
+/** The most members one answer carries; `next` leads to the rest. */
+const MAX_TEAM_MENTION_PAGE = 100;
 
 /**
  * `POST /reach/roles`: who can do what on which of this Tenant's repositories, for an Inbox's settle
@@ -168,6 +178,8 @@ interface RolesBody {
    * a collaborator, as GitHub's `GET /repos/:o/:r/collaborators/:username` asks.
    */
   readonly granted?: boolean | undefined;
+  /** Each pair's writes too: the branches and paths its direct grant keeps it to. */
+  readonly limits?: boolean | undefined;
   /**
    * The chains of agents among `accounts`, where the caller knows them: an agent another agent made
    * acts with its maker's role, and its home may be elsewhere. This Tenant's own record of one wins.
@@ -209,6 +221,12 @@ interface RolesAnswer {
     readonly repoId: number;
     readonly accountId: number;
     readonly role: Role;
+    /**
+     * With `limits`: the patterns its direct grant keeps its writes to (null: every branch, every
+     * path). Null too where something else gives it write, since grants add.
+     */
+    readonly refs?: readonly string[] | null | undefined;
+    readonly paths?: readonly string[] | null | undefined;
   }[];
 }
 
@@ -230,25 +248,34 @@ interface TeamsWhichAnswer {
 }
 
 /**
- * `POST /reach/teams/expand`: the members of at most MAX_MENTION_TEAMS teams, by slug, in one call
- * (notify expanding an event's team mentions: one call per event, however many teams it names).
+ * `POST /reach/teams/expand`: whom at most MAX_MENTION_TEAMS teams, by slug, hold between them, a
+ * page at a time (notify telling a text's team mentions): someone on two of them is there once.
  */
 interface TeamsExpandBody {
   readonly slugs: readonly string[];
   /** Who wrote the mention: the teams expand only for the org's member. */
   readonly actorId: number;
+  /** The last page's `next`; absent for the first. */
+  readonly after?: number | undefined;
 }
 
-/** Each team this org has among the slugs, with at most MAX_TEAM_MENTION_MEMBERS of its members. */
 interface TeamsExpandAnswer {
-  readonly teams: readonly {
-    readonly slug: string;
-    readonly teamId: number;
-    /** Account ids, ascending; the first MAX_TEAM_MENTION_MEMBERS. */
-    readonly members: readonly number[];
-    /** True when the team has more members than it answered. */
-    readonly truncated: boolean;
-  }[];
+  /** Account ids, ascending, at most MAX_TEAM_MENTION_PAGE. */
+  readonly members: readonly number[];
+  /** Ask again with this `after` for the rest; null at the end. */
+  readonly next: number | null;
+}
+
+/** `POST /reach/together`: two accounts. */
+interface TogetherBody {
+  readonly accounts: readonly [number, number];
+}
+
+interface TogetherAnswer {
+  /** One repository here gave each of them a role. */
+  readonly together: boolean;
+  /** The other Tenants each stands in, in the body's order; empty for one not homed here. */
+  readonly elsewhere: readonly [readonly number[], readonly number[]];
 }
 
 interface WhichAnswer {
@@ -424,6 +451,8 @@ interface PageQuery {
   readonly after: number;
   /** 1–100. */
   readonly limit: number;
+  /** Items to pass over first; 0 when absent. */
+  readonly skip?: number | undefined;
 }
 
 /** `GET /reach/members`: a page after an account id; with `role`, only owners or only members. */
@@ -461,6 +490,8 @@ interface PeopleQuery {
   readonly after: string | null;
   /** 1–100. */
   readonly limit: number;
+  /** People to pass over first; 0 when absent. */
+  readonly skip?: number | undefined;
 }
 
 /** `GET /reach/users`: the Users list, a page at a time by login. */
@@ -561,6 +592,16 @@ interface GrantsAnswer {
   readonly next: number | null;
 }
 
+/** `GET /reach/repos/:repoId/shut-out`: the agents kept out of a repository, for its export. */
+interface ShutOutAnswer {
+  readonly accountIds: readonly number[];
+  /** The last account's id when another page may follow (`after`), else null. */
+  readonly next: number | null;
+}
+
+/** `PUT /reach/restore/:repoId/:accountId`: a grant as it was, or a null role for an agent shut out. */
+type RestorePut = GrantPut | { readonly role: null };
+
 /** `GET /reach/repos/:repoId/teams`: the teams granted a repository, and their roles. */
 interface RepoTeamsAnswer {
   readonly teams: readonly (Team & { readonly role: Role })[];
@@ -636,9 +677,12 @@ export type {
   RoleAnswer,
   GrantScope,
   AgentGrant,
+  AgentStop,
   GrantAnswer,
   RoleGrant,
   WhichBody,
+  TogetherAnswer,
+  TogetherBody,
   WhichAnswer,
   TeamsWhichBody,
   TeamsWhichAnswer,
@@ -654,6 +698,8 @@ export type {
   Team,
   GrantPut,
   GrantsAnswer,
+  RestorePut,
+  ShutOutAnswer,
   GrantChange,
   InvitationKind,
   InvitationAsk,
@@ -671,7 +717,7 @@ export {
   countedAs,
   countsAsOf,
   MAX_MENTION_TEAMS,
-  MAX_TEAM_MENTION_MEMBERS,
+  MAX_TEAM_MENTION_PAGE,
   MAX_BULK_GRANTS,
   MAX_CHAIN,
   MAX_ROLES_ACCOUNTS,

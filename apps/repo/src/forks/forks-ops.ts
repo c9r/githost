@@ -85,6 +85,7 @@ function lent(sql: SqlStorage): Forks.Pack[] {
     objects: p.objects,
     bytes: p.bytes,
     duplicates: p.duplicates,
+    stray: p.stray !== undefined,
   }));
 }
 
@@ -355,10 +356,18 @@ function addPacks(
   const listed = new Set(PacksSql.select(sql).map((p) => p.key));
   const fresh = packs.filter((p) => !listed.has(p.key));
   const against = packs.map((p) => p.key);
-  for (const { key, objects, bytes, duplicates } of fresh)
+  for (const { key, objects, bytes, duplicates, stray } of fresh)
     PacksSql.insert(
       sql,
-      { key, objects, bytes, agent: "fork", cut: null, merged: null },
+      {
+        key,
+        objects,
+        bytes,
+        agent: "fork",
+        cut: null,
+        merged: null,
+        stray: stray ? [PacksSql.UNKNOWN_TIP] : [],
+      },
       { kind: "counted", duplicates, against },
       now,
     );
@@ -469,6 +478,7 @@ async function listForks(
   access: Repo.ContextAccess,
   cursor: string | null,
   perPage: number,
+  skip: number,
 ): Promise<Forks.List> {
   const viewer = await allows(access, "contents:read");
   let before: ForksSql.Cursor | null = null;
@@ -487,6 +497,7 @@ async function listForks(
     viewer.accountId,
     before,
     Math.min(Math.max(perPage, 1), Forks.MAX_FORKS_PAGE),
+    skip,
   );
 }
 
@@ -809,6 +820,7 @@ function keptBy(sql: SqlStorage, base: number): Forks.Pack[] {
       objects: p.objects,
       bytes: p.bytes,
       duplicates: p.duplicates,
+      stray: p.stray !== undefined,
     }));
 }
 

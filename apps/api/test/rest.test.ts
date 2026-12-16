@@ -215,16 +215,20 @@ describe("POST /api/v3/repos/:owner/:repo/pulls", () => {
 describe("REST's HTTP", () => {
   const url = (q: string) => new URL(ORIGIN + "/api/v3/user/repos" + q);
 
-  it("reads cursor and per_page, and refuses a page number past 1", () => {
+  it("reads cursor, per_page and page, and a cursor over a page number", () => {
     expect(pageQueryOf(url("?per_page=5&cursor=abc"))).toEqual({
       cursor: "abc",
       limit: 5,
     });
-    expect(pageQueryOf(url("?page=1"))).toEqual({
-      cursor: undefined,
+    expect(pageQueryOf(url("?page=3&per_page=500"))).toEqual({
+      limit: 100,
+      page: 3,
+    });
+    expect(pageQueryOf(url("?page=3&cursor=abc"))).toEqual({
+      cursor: "abc",
       limit: undefined,
     });
-    expect(() => pageQueryOf(url("?page=2"))).toThrow(/Link/);
+    expect(() => pageQueryOf(url("?page=x"))).toThrow(/whole/);
     expect(() => pageQueryOf(url("?per_page=x"))).toThrow(/whole/);
   });
 
@@ -599,6 +603,66 @@ describe("a collaborator's role", () => {
     );
   });
 
+  it("says what a role leaves out: the branches writes are kept to, whose role caps an agent, and no role outside its grant", async () => {
+    const asked = async (reach: {
+      readonly roles: Record<number, string>;
+      readonly refs?: Record<number, string[]>;
+      readonly grant?: {
+        repos: number[] | "all";
+        refs: string[] | null;
+        paths: string[] | null;
+      };
+    }) => {
+      const w = fakeWorld({
+        reach: {
+          session: null,
+          exhausted: false,
+          ...reach,
+          roles: { ...reach.roles, 102: "admin" },
+        },
+      });
+      const r = await call(w, "GET", PIN + "mona/scout/permission", {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      expect(r.status).toBe(200);
+      return r.body;
+    };
+    const bot = ["refs/heads/bot/**"];
+    // Its own grant, its role here and its owner's role each keep it to less.
+    expect(
+      await asked({
+        roles: { 101: "write", [SCOUT_ID]: "write" },
+        refs: { 101: ["refs/heads/m/**"] },
+        grant: { repos: [501], refs: bot, paths: ["docs/"] },
+      }),
+    ).toMatchObject({
+      permission: "write",
+      limits: [
+        { login: "mona/scout", ref_patterns: bot, paths: ["docs/"] },
+        { login: "mona", ref_patterns: ["refs/heads/m/**"], paths: null },
+      ],
+      limited_by: null,
+    });
+    // Its owner's role is the lower: named, and a reader's writes have no limits to show.
+    expect(
+      await asked({
+        roles: { 101: "write", [SCOUT_ID]: "admin" },
+        grant: { repos: "all", refs: null, paths: null },
+      }),
+    ).toMatchObject({
+      permission: "write",
+      limits: [],
+      limited_by: { login: "mona", role_name: "write" },
+    });
+    // A grant that leaves the repository out: no role, whatever someone gave it here.
+    expect(
+      await asked({
+        roles: { 101: "admin", [SCOUT_ID]: "write" },
+        grant: { repos: [999], refs: bot, paths: null },
+      }),
+    ).toMatchObject({ permission: "none", role_name: "none", limits: [] });
+  });
+
   it("caps an agent by its chain, refuses a reader asking about another 403 and a stranger 401", async () => {
     const w = fakeWorld({
       reach: {
@@ -636,8 +700,10 @@ describe("the lists gh reads", () => {
     expect(typeof field(comment, "body")).toBe("string");
     const reviews = await call(w, "GET", AT + "pulls/5/reviews", { auth });
     expect(reviews.status, JSON.stringify(reviews.body)).toBe(200);
-    expect(reviews.body).toEqual([
-      expect.objectContaining({ state: "APPROVED" }),
+    // The caller's own pending review comes last, as on GitHub.
+    expect(reviews.body).toMatchObject([
+      { state: "APPROVED" },
+      { state: "PENDING", body: "So far." },
     ]);
   });
 

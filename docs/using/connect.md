@@ -33,7 +33,7 @@ githost signs you in if you aren't already, then asks **Connect &lt;app&gt;?** T
 - the app's name, marked **Unverified**: the name comes from the app's own description, and
   githost hasn't checked who runs it;
 - where the request came from, and where you go back to when you answer;
-- what the app may do: act as you, at githost's MCP server only.
+- what the app may do: act as you, at githost's MCP server only, and answer decisions that ask you.
 
 Choose **Connect**, and you go back to the app, connected. **Cancel** sends you back with nothing
 granted. Only connect an app you started connecting yourself: if this page appears out of the blue,
@@ -49,9 +49,11 @@ cancel it.
   | `repos` | The repositories you can reach. |
   | `program_status` | Where a program stands: its status, projects, open decisions and the ones asking you. |
   | `project`, `board` | One project, its board. |
+  | `record` | A file, a folder, the history, or what changed between two branches. |
+  | `search` | Words in a repository's files. |
+  | `decision`, `decide` | One decision, and your answer to it. |
 
   An app that draws views also shows you a decision to [decide with a tap](#decide-from-a-chat).
-  **Not there yet:** reading a file, searching, and deciding in words. For those, open githost.
 
   So you can ask "where does the field-notes program stand?" or "what's waiting on me?", and the
   app answers from the repository, with links to the pages on githost.
@@ -67,18 +69,46 @@ cancel it.
 ## Decide from a chat
 
 When an agent asks you to choose (a [decision file](../program/decisions.md) whose `for:` names
-you), you can answer in the chat instead of opening githost. It takes an app that can show
-interactive views (MCP Apps), such as Claude. Deciding in words isn't there yet: in any other app, open
-the decision's page on githost.
+you), you can answer in the chat instead of opening githost. Ask the app "what decisions are
+waiting on me?", then tell it your choice.
 
-Ask the app "what decisions are waiting on me?" and it shows the decision in the chat itself. You see
-whether it's open, whom it asks and who asked, the question, and each option as a button, the recommended one marked. Past four options, the recommended one shows with
+**In words.** The app calls `decide` with the decision, the option you chose, and the version of the
+file it read. If the question has changed since, nothing is decided, and the app reads it again.
+Otherwise githost commits `decided: <option>` to the file as you, with the message
+`Decided: <option>` and two lines it writes itself:
+
+```
+Decided: hold
+
+Via: claude-chat
+Via-Client: Claude (claude.ai)
+```
+
+`Via-Client` is the app's name as the consent page showed it, with the site its description came
+from, so an app that only calls itself Claude can be told apart.
+
+The decision's page, and everywhere else it's listed, then says it was decided by you, **through
+Claude (claude.ai)**. That comes from githost's own record of who made the commit, not from its
+message, which anyone can write in a commit of their own.
+
+**You're told, and you can take it back.** An answer an app gave for you shows in your Inbox:
+"Recorded as your answer: hold · through Claude (claude.ai)". If it isn't what you meant, open the
+decision's page and choose **Take it back**. The decision is open again, whoever asked is told, and
+the file keeps a line under Feedback that the answer was given and taken back. Work already done on
+the answer stays done.
+
+**What it can't do.** `decide` answers a decision file, and that by itself lets nothing through. A
+merge, a review, a delegation or a fork's CI run that waits for you is approved on its own page on
+githost.
+
+**With a tap.** An app that can show interactive views (MCP Apps), such as Claude, shows the decision in the
+chat itself. You see whether it's open, whom it asks and who asked, the question, and each option
+as a button, the recommended one marked. Past four options, the recommended one shows with
 **Other options…**. The reasons, and what each option means, are on the pages after it (‹ ›).
 **Feedback**, **Hand to…** and **Open in githost** open the decision's page on githost.
 
 Tap an option and it's decided: the view says, for example, "hold, committed as you (f41d801)". The
-commit is yours, with the message `Decided: hold` and two lines githost adds: `Via: view`, and
-`Via-Client:` with the app's name. The decision's page then shows it decided, by you, in that commit. To change your answer, ask the app to show the
+commit is the same as above, labeled `Via: view`, and you're told of it the same way. To change your answer, ask the app to show the
 decision again and tap another option, or open its page on githost.
 
 The view decides exactly what it showed you. It's good for 15 minutes, for the connection that drew

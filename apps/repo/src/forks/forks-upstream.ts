@@ -45,6 +45,7 @@ import type * as Repo from "../repo/repo.ts";
 import type * as Forks from "./forks.ts";
 import * as ForksOps from "./forks-ops.ts";
 import * as ForksSql from "./forks-sql.ts";
+import { overLimit } from "../repo/over-limit.ts";
 
 const HEADS = "refs/heads/";
 
@@ -250,6 +251,7 @@ async function mergeUpstream(
     session: null,
     chain: subject.chain,
     countsAs: allowed.countsAs,
+    refs: allowed.refs,
     login: subject.login,
     accepted: true,
   };
@@ -268,12 +270,7 @@ async function hold(context: Repo.Context): Promise<UpstreamReceive> {
     bytes: 0,
     use: "push",
   });
-  if (!held.ok)
-    throw new HttpError({
-      status: 403,
-      type: "over-limit",
-      message: held.message,
-    });
+  if (!held.ok) throw overLimit(held);
   const now = Date.now();
   const id = crypto.randomUUID();
   const key =
@@ -361,7 +358,12 @@ function land(
       return end(moved?.reason ?? "the branch moved meanwhile", "ref refused");
     // The hooks' runs, and a registration the sync brings; a registration changed since judging
     // throws 409, rolling this transaction back.
-    PushHooksWrite.commitWrite(access, verdict, true, now);
+    PushHooksWrite.commitWrite(
+      access,
+      verdict,
+      { write, ref, old: ours, new: out.oid },
+      now,
+    );
     if (out.method === "merge")
       ProvenanceSql.recordCommits(
         sql,

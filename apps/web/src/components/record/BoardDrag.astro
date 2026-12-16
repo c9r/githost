@@ -233,11 +233,11 @@
     if (key === "ArrowUp" || key === "ArrowDown") drag.keep = false;
     if (key === "ArrowUp") {
       if (i > 0) list.insertBefore(item, here[i - 1]!);
-      else if (at > 0) lists[at - 1]!.insertBefore(item, tail(lists[at - 1]!));
+      else if (at > 0) { unfold(lists[at - 1]!); lists[at - 1]!.insertBefore(item, tail(lists[at - 1]!)); }
       else return say("At the top of the first column.");
     } else if (key === "ArrowDown") {
       if (i < here.length - 1) list.insertBefore(item, here[i + 1]!.nextElementSibling);
-      else if (at < lists.length - 1) lists[at + 1]!.insertBefore(item, items(lists[at + 1]!)[0] ?? tail(lists[at + 1]!));
+      else if (at < lists.length - 1) { unfold(lists[at + 1]!); lists[at + 1]!.insertBefore(item, items(lists[at + 1]!)[0] ?? tail(lists[at + 1]!)); }
       else return say("At the end of the last column.");
     } else {
       const to = lists[at + (key === "ArrowLeft" ? -1 : 1)];

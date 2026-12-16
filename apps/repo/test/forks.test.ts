@@ -87,7 +87,8 @@ const tenant: Tenant.Port = {
       warnings: [],
     }),
   teamIds: async () => [],
-  expandTeams: async () => [],
+  expandTeams: async () => ({ members: [], next: null }),
+  owns: async () => false,
 };
 
 async function seal(who: Principal): Promise<string> {
@@ -636,6 +637,7 @@ describe("forks", () => {
                 content: false,
                 partial: false,
                 catches: false,
+                from: null,
               },
             ],
             builtins: { "keep-comments": null },
@@ -878,8 +880,8 @@ describe("forks", () => {
       });
     await insert(990_001, "public");
     await insert(990_002, "private");
-    const listed = async (p: Principal | null): Promise<number[]> => {
-      const res = await domain(parentId).fetch("https://repo/forks", {
+    const listed = async (p: Principal | null, q = ""): Promise<number[]> => {
+      const res = await domain(parentId).fetch("https://repo/forks" + q, {
         headers:
           p === null
             ? {}
@@ -910,6 +912,11 @@ describe("forks", () => {
     };
     expect(await listed(user(PARENT, "openly"))).toEqual([990_002, 990_001]);
     expect(await listed(null)).toEqual([990_001]);
+    // A numbered page counts the forks its reader sees.
+    expect(await listed(user(PARENT, "openly"), "?per_page=1&skip=1")).toEqual([
+      990_001,
+    ]);
+    expect(await listed(null, "?per_page=1&skip=1")).toEqual([]);
     expect(await listed(narrow)).toEqual([990_001]);
     const snapshot = await domain(parentId).fetch(
       "https://repo/forks/snapshot",
@@ -1048,6 +1055,7 @@ describe("forks", () => {
         objects: 10,
         bytes: 1000,
         duplicates,
+        stray: false,
       });
       const marks = (): Record<string, number> =>
         Object.fromEntries(
@@ -1068,7 +1076,13 @@ describe("forks", () => {
       ForksOps.addPacks(sql, [pack("r1/a")], 1);
       listPack(
         sql,
-        { ...pack("r2/own"), agent: "x", cut: null, merged: null },
+        {
+          ...pack("r2/own"),
+          agent: "x",
+          cut: null,
+          merged: null,
+          stray: undefined,
+        },
         2,
       );
       ForksOps.addPacks(sql, [pack("r1/a"), pack("r1/b")], 3);
@@ -1817,7 +1831,15 @@ describe("forks", () => {
           ForksOps.headGone(
             access,
             forkId,
-            [{ key: forkPack, objects: 1, bytes: 10, duplicates: 0 }],
+            [
+              {
+                key: forkPack,
+                objects: 1,
+                bytes: 10,
+                duplicates: 0,
+                stray: true,
+              },
+            ],
             false,
             Date.now(),
           ),

@@ -37,6 +37,8 @@ interface World {
   readonly tenant: string[];
   /** The root directory's rows by commit, as the engine would read them. */
   readonly roots: Map<string, Rows>;
+  /** Commits stored that no tip of this repository reaches. */
+  readonly strangers: Set<string>;
 }
 
 function world(
@@ -46,9 +48,19 @@ function world(
   const calls: string[] = [];
   const tenant: string[] = [];
   const roots = new Map<string, Rows>();
+  const strangers = new Set<string>();
   const engine: Engine.Port = {
     ...noEngine,
     code<T>(_granted: Granted, action: CodeAction, params: Engine.Params) {
+      if (action === "reach") {
+        const oid = String(params["oid"]);
+        const found: CodeActions["reach"]["answer"] = {
+          kind: roots.has(oid) ? "commit" : null,
+          known: !strangers.has(oid),
+          forward: null,
+        };
+        return Promise.resolve({ ok: true, value: found as T });
+      }
       if (action !== "dirs")
         return Promise.reject(new Error("unexpected engine call: " + action));
       const commit = String(params["commit"]);
@@ -81,6 +93,7 @@ function world(
     calls,
     tenant,
     roots,
+    strangers,
     access: {
       ...base,
       context: {
@@ -111,6 +124,7 @@ function owner(scopes: PathScope[] = []): CanAnswer {
       login: "octo",
       kind: "user",
       chain: [],
+      app: null,
     },
     pushes: true,
     withheld: [],
@@ -186,6 +200,25 @@ async function first(w: World): Promise<Commits.Committed> {
 }
 
 describe("POST /commits", () => {
+  it("makes an empty repository's first branch its default for an administrator, and for nobody else", async () => {
+    const after = (by: ReturnType<typeof owner>) =>
+      withCollab(async (base) => {
+        const w = world(base);
+        await CommitsOps.commitFiles(w.access, by, {
+          branch: "trunk",
+          expect: null,
+          message: "Start\n",
+          edits: [edit("README.md", "# web\n")],
+        });
+        return w.access.context.entity.defaultBranch;
+      });
+    expect(await after(owner())).toBe("trunk");
+    expect(await after({ ...owner(), role: "write" })).toBe("main");
+    expect(await after({ ...owner(), refs: [["refs/heads/trunk"]] })).toBe(
+      "main",
+    );
+  });
+
   it("makes the first commit of an empty repository, then one on it against the file's base", async () => {
     const out = await withCollab(async (base) => {
       const w = world(base);
@@ -322,6 +355,7 @@ describe("POST /commits", () => {
                   content: false,
                   partial: false,
                   catches: false,
+                  from: null,
                 },
               ],
               builtins: { "keep-comments": null },
@@ -466,6 +500,7 @@ describe("POST /commits", () => {
                 content: false,
                 partial: false,
                 catches: false,
+                from: null,
               },
             ],
             builtins: { "keep-comments": null },
@@ -664,6 +699,31 @@ describe("POST /commits", () => {
     expect([out.tip, out.named, out.unlimited]).toEqual([null, null, null]);
   });
 
+  it("starts no branch at a commit only another repository of the network has", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const one = await first(w);
+      const other = "6".repeat(40);
+      w.roots.set(other, w.roots.get(one.commit) ?? []);
+      w.strangers.add(other);
+      const start = (from: string) =>
+        refused(
+          CommitsOps.commitFiles(w.access, owner(), {
+            branch: "x",
+            from,
+            message: "x\n",
+            edits: [edit("a.md", "a\n", null)],
+          }),
+        );
+      const none = "5".repeat(40);
+      return [
+        (await start(other)).message.replace(other, "ID"),
+        (await start(none)).message.replace(none, "ID"),
+      ];
+    });
+    expect(out).toEqual(["from: no commit ID here", "from: no commit ID here"]);
+  });
+
   it("a push that lands during the put makes the pack garbage and builds again on the new tip", async () => {
     const out = await withCollab(async (base) => {
       let w: World | undefined;
@@ -740,6 +800,7 @@ describe("POST /commits", () => {
                     content: false,
                     partial: false,
                     catches: false,
+                    from: null,
                   },
                 ],
                 builtins: { "keep-comments": null },

@@ -41,6 +41,9 @@ const personRepoEntry: Directory.RepoEntry = {
 const limits: Usage.Limits = {
   unlimited: false,
   plan: "free",
+  label: "Free",
+  account: "mona",
+  page: "https://githost.test/settings/billing",
   grace: 1.1,
   storageBytes: 1_000_000_000,
   repoCount: 100,
@@ -482,7 +485,7 @@ const TENANT_FIXTURES = {
     match: ["teams"],
   } satisfies Fixture<Reach.TeamsWhichBody, Reach.TeamsWhichAnswer>,
   notifyExpandsMentionedTeams: {
-    name: "notify expands an event's team mentions in one call, leaving out what the org hasn't",
+    name: "notify expands an event's team mentions a page at a time, leaving out what the org hasn't",
     method: "POST",
     route: "/reach/teams/expand",
     path: "/reach/teams/expand",
@@ -490,8 +493,8 @@ const TENANT_FIXTURES = {
     caller: { kind: "service", iss: "repo", purpose: "teams", for: null },
     body: { slugs: ["no-such-team"], actorId: ACCOUNTS.member },
     status: 200,
-    answer: { teams: [] },
-    match: ["teams"],
+    answer: { members: [], next: null },
+    match: ["members", "next"],
   } satisfies Fixture<Reach.TeamsExpandBody, Reach.TeamsExpandAnswer>,
   repoAsksAMembersRoleOn: {
     name: "Repo asks a member's role on the org's private repository",
@@ -657,8 +660,13 @@ const TENANT_FIXTURES = {
     },
     body: null,
     status: 200,
-    answer: { accountId: ACCOUNTS.agent, version: 3, grant: AGENT_GRANT },
-    match: ["accountId", "version", "grant"],
+    answer: {
+      accountId: ACCOUNTS.agent,
+      version: 3,
+      grant: AGENT_GRANT,
+      stopped: null,
+    },
+    match: ["accountId", "version", "grant", "stopped"],
   } satisfies Fixture<null, Reach.GrantAnswer>,
   accountAsksWhichAccountsAreThe: {
     name: "Account asks which accounts are the org's members",

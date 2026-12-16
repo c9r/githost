@@ -89,7 +89,7 @@ const agent = (
     owner,
     chain: [owner],
     token: null,
-    credential: { kind: "token", id: "t-agent" },
+    credential: { kind: "token", id: "t-agent", expiresAt: null },
     grantVersion,
     session: null,
   };
@@ -200,6 +200,7 @@ async function decideCounted(
               accountId,
               version: c.reach?.grantVersion ?? 0,
               grant: home,
+              stopped: null,
             };
           },
           reserve: async () => ({ ok: true, reservationId: "r" }),
@@ -220,7 +221,8 @@ async function decideCounted(
               warnings: [],
             }),
           teamIds: async () => [],
-          expandTeams: async () => [],
+          expandTeams: async () => ({ members: [], next: null }),
+          owns: async () => false,
           deliver: async (_t, b) => ({
             acked: b.events.at(-1)?.seq ?? 0,
             refused: [],
@@ -432,7 +434,7 @@ describe("can: an agent's ended work", () => {
 const isAction = (a: string): a is Action => Object.hasOwn(ACTIONS, a);
 
 describe("can: a stopped agent", () => {
-  const stopped = { ...agent(null), stopped: { at: 1 } };
+  const stopped = { ...agent(null), stopped: { at: 1, by: "mona" } };
   const reach = { ...writer, grantVersion: 1 };
   const ask = (action: Action, params: Params = {}) =>
     decide({ claims: stopped, action, params, reach });
@@ -456,7 +458,13 @@ describe("can: a stopped agent", () => {
       expect(
         await ask("contents:write", push(ref, { create: true })),
         ref,
-      ).toEqual(refused(403, "forbidden"));
+      ).toEqual(
+        // Another agent's saved work is closed to every agent, stopped or not.
+        refused(
+          403,
+          ref.startsWith("refs/heads/ended/") ? "forbidden" : "agent-stopped",
+        ),
+      );
     const writes = Object.keys(ACTIONS)
       .filter(isAction)
       .filter((a) => !a.endsWith(":read") && a !== "contents:write");
@@ -469,7 +477,7 @@ describe("can: a stopped agent", () => {
           reach: { ...reach, role: "admin" },
         }),
         action,
-      ).toEqual(refused(403, "forbidden"));
+      ).toEqual(refused(403, "agent-stopped"));
   });
 });
 
@@ -872,7 +880,8 @@ describe("can: path grants", () => {
                 warnings: [],
               }),
             teamIds: async () => [],
-            expandTeams: async () => [],
+            expandTeams: async () => ({ members: [], next: null }),
+            owns: async () => false,
             deliver: async (_t, b) => ({
               acked: b.events.at(-1)?.seq ?? 0,
               refused: [],

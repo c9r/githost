@@ -78,9 +78,9 @@ const REPO_ROUTES: readonly Route[] = [
     method: "PATCH",
     path: "/",
     accepts: [principal, COLLAB],
-    subrequests: 2,
+    subrequests: 4,
     summary:
-      "Edit the name, description, homepage, default branch, visibility or settings (admin). A rename claims the name in D1's directory first: 422 when the owner already has a repository by it.",
+      "Edit the name, description, homepage, default branch, visibility or settings (admin). A rename claims the name in D1's directory first: 422 when the owner already has a repository by it. A new default branch's .githost/register.ts is registered as a push of it would be (the engine and the hooks leaf): 422 when it doesn't load.",
   },
   {
     aspect: "repo",
@@ -104,10 +104,10 @@ const REPO_ROUTES: readonly Route[] = [
     aspect: "repo",
     method: "POST",
     path: "/purge",
-    accepts: [principal, service(["api"], "purge")],
-    subrequests: 1,
+    accepts: [principal],
+    subrequests: 2,
     summary:
-      "Purge a deleted repository before its window ends (its admin, or a site admin through api's `purge` seal): 202, recorded as repo.purged; its name is freed when the purge's parts finish.",
+      "Purge a deleted repository before its window ends (its owner or its organization's, signed in: 403 `sign-in-required` for an agent or a token): 202, recorded as repo.purged; its name is freed when the purge's parts finish.",
   },
   {
     aspect: "repo",
@@ -166,7 +166,8 @@ const REPO_ROUTES: readonly Route[] = [
     path: "/refs",
     accepts: [anonymous, principal, job, COLLAB],
     subrequests: 1,
-    summary: "Refs under `prefix`, by name, paged by `after` (contents:read).",
+    summary:
+      "Refs under `prefix`, by name, paged by `after` (contents:read); or, with `leads=<path>`, the branches and tags whose name the path starts with.",
   },
   {
     aspect: "refs",

@@ -10,8 +10,10 @@
 //
 // Subrequests, fixed (routes.ts): the caller (CALLER_CALLS), the repository and the login (one
 // directory batch), an agent's chain from its Account (1, for an agent only), the Tenant's roles (1).
+// The permission of an agent its chain limits also reads who they are (1, the directory).
 // The teams: the repository (1), then the Tenant's page (1), or for a repository no org owns, Repo's
 // GET / to say whether the caller reads it (1). A team's grant: the repository (1), the Tenant (1).
+import { signInRefusal } from "@githost/rest/names";
 import { getReach as accountReach } from "@githost/auth/session-client";
 import { isAgentId, repoAndLogins, repoByName } from "@githost/directory/read";
 import { teamShape } from "@githost/github-shapes/orgs";
@@ -27,15 +29,17 @@ import {
   depsOf,
   type RestCall,
 } from "./rest-ops.ts";
-import { cursorOf, keyOf, limitOf } from "@githost/rest/page";
+import { cursorOf, keyOf, spanOf } from "@githost/rest/page";
 import { onlyFields } from "@githost/rest/body";
 import { json, linkedResponse, pageQueryOf } from "./rest-http.ts";
+import type { Deps } from "@githost/rest/deps";
+import { namesOf } from "@githost/rest/names";
 
 /** Each route's subrequests past the caller's. */
 const BOUNDS = {
   getAssignee: 4,
-  getCollaborator: 3,
-  getCollaboratorPermission: 3,
+  getCollaborator: 4,
+  getCollaboratorPermission: 4,
   getRepoTeams: 2,
   teamRepo: 2,
 } as const;
@@ -74,8 +78,22 @@ interface Found {
   };
   /** Their role on the repository from a grant, a membership or a team; null for none. */
   readonly role: Role | null;
+  /** Where their writes are kept to some branches or paths: a write must pass every one. */
+  readonly limits: readonly Limit[];
+  /** The link of an agent's chain whose lower role caps it here; undefined when none does. */
+  readonly cappedBy:
+    | { readonly id: number; readonly role: Role | null }
+    | undefined;
+  readonly deps: Deps;
   /** The public origin answers' URLs start with. */
   readonly origin: string;
+}
+
+/** One limit on writes, by whose it is: the account's own grant or role, or a link of its chain's. */
+interface Limit {
+  readonly id: number;
+  readonly refs: readonly string[] | null;
+  readonly paths: readonly string[] | null;
 }
 
 /**
@@ -95,11 +113,7 @@ async function roleOfLogin(
   const deps = await depsOf(call);
   const seal = deps.auth.token;
   if (deps.viewer === undefined || seal === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
+    throw signInRefusal(deps);
   const viewer = deps.viewer.accountId;
   const rid = request.headers.get("cf-ray") ?? crypto.randomUUID();
   const now = Date.now();
@@ -116,27 +130,29 @@ async function roleOfLogin(
         ? { id: agent.id, login: agent.login, type: "Bot" as const }
         : undefined;
   // An agent's role is capped by its chain's (the gateway's roleOfLogin).
-  const chain =
+  const reach =
     agent === undefined
-      ? []
-      : (
-          await accountReach(
-            {
-              AccountDomain: env.AccountDomain,
-              token: await serviceClaim(
-                env.SERVICE_KEYS,
-                {
-                  callee: "auth",
-                  purpose: "reach",
-                  acting: { kind: "on", seal },
-                  rid,
-                },
-                now,
-              ),
-            },
-            { accountId: agent.id },
-          )
-        ).chain.slice(0, TenantClient.Reach.MAX_ROLES_ACCOUNTS - 2);
+      ? undefined
+      : await accountReach(
+          {
+            AccountDomain: env.AccountDomain,
+            token: await serviceClaim(
+              env.SERVICE_KEYS,
+              {
+                callee: "auth",
+                purpose: "reach",
+                acting: { kind: "on", seal },
+                rid,
+              },
+              now,
+            ),
+          },
+          { accountId: agent.id },
+        );
+  const chain = (reach?.chain ?? []).slice(
+    0,
+    TenantClient.Reach.MAX_ROLES_ACCOUNTS - 2,
+  );
   const asked = account === undefined ? [] : [account.id, ...chain];
   const { roles } = await TenantClient.roles(
     {
@@ -152,6 +168,7 @@ async function roleOfLogin(
       repos: [repo.id],
       accounts: [viewer, ...asked],
       granted: true,
+      limits: true,
       chains: TenantClient.Reach.chainsOf(asked),
     },
   );
@@ -177,10 +194,45 @@ async function roleOfLogin(
       type: "forbidden",
       message: "Must have push access to view collaborator permission.",
     });
-  const rank = Math.min(...asked.map(roleOf));
+  const roleAt = (rank: number): Role | null =>
+    rank < 0 ? null : (ROLES[rank] ?? null);
+  // An agent asking of itself hears its own role with its chain and grant counted already
+  // (reach-ops.ts rolesSeen), and its chain's only when it writes.
+  const self = account.id === viewer;
+  const own = roleOf(account.id);
+  const capped = chain
+    .filter((id) => !self || roles.some((r) => r.accountId === id))
+    .map((id) => ({ id, rank: roleOf(id) }))
+    .reduce<{ id: number; rank: number } | undefined>(
+      (low, link) => (link.rank < (low?.rank ?? own) ? link : low),
+      undefined,
+    );
+  const grant = reach?.grant ?? null;
+  // Outside its grant's repositories an agent has no role, whatever someone gave it here.
+  const within =
+    grant === null || grant.repos === "all" || grant.repos.includes(repo.id);
+  const rank = within ? (capped?.rank ?? own) : -1;
+  const limits: Limit[] = [
+    ...(grant === null
+      ? []
+      : [{ id: account.id, refs: grant.refs, paths: grant.paths }]),
+    ...roles
+      .filter((r) => asked.includes(r.accountId))
+      .map((r) => ({
+        id: r.accountId,
+        refs: r.refs ?? null,
+        paths: r.paths ?? null,
+      })),
+  ].filter((l) => l.refs !== null || l.paths !== null);
   return {
     account,
-    role: rank < 0 ? null : (ROLES[rank] ?? null),
+    role: roleAt(rank),
+    limits: rank >= rankOf("write") ? limits : [],
+    cappedBy:
+      capped === undefined
+        ? undefined
+        : { id: capped.id, role: roleAt(capped.rank) },
+    deps,
     origin: deps.origin,
   };
 }
@@ -213,22 +265,49 @@ async function getCollaborator(
   return new Response(null, { status: 204 });
 }
 
-/** @route GET /api/v3/repos/:owner/:repo/collaborators/:username/permission */
+/**
+ * @route GET /api/v3/repos/:owner/:repo/collaborators/:username/permission
+ * GitHub's, and ours beside it: `limits`, the branches and paths their writes are kept to, and for
+ * an agent `limited_by`, whose role caps it. A role alone reads as more than they can do.
+ */
 async function getCollaboratorPermission(
   call: RestCall,
   owner: string,
   name: string,
   username: string,
 ): Promise<Response> {
-  const { account, role, origin } = await roleOfLogin(
+  const { account, role, limits, cappedBy, deps, origin } = await roleOfLogin(
     call,
     owner,
     name,
     username,
   );
+  const others = [
+    ...limits.map((l) => l.id),
+    ...(cappedBy === undefined ? [] : [cappedBy.id]),
+  ].filter((id) => id !== account.id);
+  const names =
+    others.length === 0
+      ? undefined
+      : (await namesOf(deps, [], others)).accounts;
+  const loginOf = (id: number): string =>
+    id === account.id ? account.login : (names?.get(id)?.login ?? "ghost");
   return json({
     permission: legacyPermission(role),
     role_name: role ?? "none",
+    limits: limits.map((l) => ({
+      login: loginOf(l.id),
+      ref_patterns: l.refs,
+      paths: l.paths,
+    })),
+    ...(account.type === "Bot"
+      ? {
+          limited_by:
+            cappedBy === undefined
+              ? null
+              : { login: loginOf(cappedBy.id), role_name: cappedBy.role },
+        }
+      : {}),
     user: {
       ...simpleUser(origin, account),
       permissions: permissionsOf(role),
@@ -251,7 +330,7 @@ async function getRepoTeams(
   name: string,
 ): Promise<Response> {
   const q = pageQueryOf(call.url);
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const key = keyOf(q, "id");
   const after = key === undefined ? 0 : Number(key);
   if (!Number.isSafeInteger(after) || after < 0)
@@ -263,11 +342,7 @@ async function getRepoTeams(
   const deps = await depsOf(call);
   const seal = deps.auth.token;
   if (deps.viewer === undefined || seal === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
+    throw signInRefusal(deps);
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined || isAgentId(repo.ownerId)) throw notFound();
   if (repo.ownerType !== "Organization") {
@@ -286,7 +361,7 @@ async function getRepoTeams(
     },
     { tenantId: repo.ownerId },
     repo.id,
-    { after, limit },
+    { after, limit, skip },
   );
   const org = { id: repo.ownerId, login: repo.owner };
   const teams = page.teams.map((t) => ({
@@ -358,11 +433,7 @@ async function teamRepo(
   const deps = await depsOf(call, method === "GET" ? READ_METER : WRITE_METER);
   const seal = deps.auth.token;
   if (deps.viewer === undefined || seal === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
+    throw signInRefusal(deps);
   const repo = await repoByName(deps.directory, owner, name);
   const orgs =
     repo !== undefined &&

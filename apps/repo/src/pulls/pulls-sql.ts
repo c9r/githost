@@ -634,6 +634,7 @@ function selectPulls(
   repoId: number,
   query: Pulls.Query,
   limit: number,
+  skip = 0,
 ): Issues.List<Pulls.Stored> {
   const where: string[] = [];
   const values: (string | number)[] = [];
@@ -689,9 +690,10 @@ function selectPulls(
         order +
         ", p.number" +
         order +
-        " LIMIT ?",
+        " LIMIT ? OFFSET ?",
       ...values,
       limit + 1,
+      skip,
     )
     .toArray();
   const page = rows.slice(0, limit);
@@ -791,6 +793,39 @@ function selectOpenPullsForHeads(
     const pull = selectPull(sql, repoId, r.number);
     return pull === undefined ? [] : [pull];
   });
+}
+
+/** A pull that merged as one of the commits asked about (pulls_merged_oid). */
+interface MergedAs {
+  readonly number: number;
+  readonly mergedOid: Repo.Oid;
+  readonly headOid: Repo.Oid;
+  readonly headRepoId: number | null;
+  readonly authorId: Repo.AccountId;
+  readonly authorOwnerId: Repo.AccountId | null;
+}
+
+/** The pulls that merged as one of `oids`, with their own heads and who opened them. */
+function selectMergedAs(
+  sql: SqlStorage,
+  oids: readonly Repo.Oid[],
+): MergedAs[] {
+  return sql
+    .exec<{
+      number: number;
+      mergedOid: string;
+      headOid: string;
+      headRepoId: number | null;
+      authorId: number;
+      authorOwnerId: number | null;
+    }>(
+      "SELECT p.number, p.merged_oid AS mergedOid, p.head_oid AS headOid, p.head_repo_id AS headRepoId, " +
+        "i.author_id AS authorId, i.author_owner_id AS authorOwnerId " +
+        "FROM pulls p JOIN issues i ON i.number = p.number " +
+        "WHERE p.merged_oid IN (SELECT value FROM json_each(?)) ORDER BY p.number",
+      JSON.stringify(oids),
+    )
+    .toArray();
 }
 
 /** The pulls that had `oid` as a head or merged as it: the commit page's pulls. */
@@ -1107,6 +1142,7 @@ function selectReviews(
   after: number,
   limit: number,
   order: Pulls.PageOrder = "asc",
+  skip = 0,
 ): Repo.Page<Pulls.ReviewVal> {
   const rows = sql
     .exec<ReviewRow>(
@@ -1116,10 +1152,11 @@ function selectReviews(
         ORDERED[order].past +
         " ? ORDER BY review_id " +
         ORDERED[order].by +
-        " LIMIT ?",
+        " LIMIT ? OFFSET ?",
       number,
       pastOf(order, after),
       limit + 1,
+      skip,
     )
     .toArray();
   const page = rows.slice(0, limit);
@@ -1536,16 +1573,18 @@ function selectReviewComments(
   number: number,
   after: number,
   limit: number,
+  skip = 0,
 ): Repo.Page<Pulls.ReviewCommentVal> {
   const rows = sql
     .exec<ReviewCommentRow>(
       "SELECT " +
         COMMENT_COLUMNS +
         " FROM review_comments WHERE number = ? AND deleted_at IS NULL AND comment_id > ? " +
-        "ORDER BY comment_id LIMIT ?",
+        "ORDER BY comment_id LIMIT ? OFFSET ?",
       number,
       after,
       limit + 1,
+      skip,
     )
     .toArray();
   const page = rows.slice(0, limit);
@@ -1569,6 +1608,7 @@ function selectCommentPage(
   bindings: readonly number[],
   after: number,
   limit: number,
+  skip = 0,
 ): Repo.Page<Pulls.ReviewCommentVal> {
   const rows = sql
     .exec<ReviewCommentRow>(
@@ -1576,10 +1616,11 @@ function selectCommentPage(
         COMMENT_COLUMNS +
         " FROM review_comments WHERE " +
         where +
-        " AND deleted_at IS NULL AND comment_id > ? ORDER BY comment_id LIMIT ?",
+        " AND deleted_at IS NULL AND comment_id > ? ORDER BY comment_id LIMIT ? OFFSET ?",
       ...bindings,
       after,
       limit + 1,
+      skip,
     )
     .toArray();
   const page = rows.slice(0, limit);
@@ -1600,6 +1641,7 @@ function selectReviewCommentsOf(
   reviewId: number,
   after: number,
   limit: number,
+  skip = 0,
 ): Repo.Page<Pulls.ReviewCommentVal> {
   return selectCommentPage(
     sql,
@@ -1608,6 +1650,7 @@ function selectReviewCommentsOf(
     [reviewId, number],
     after,
     limit,
+    skip,
   );
 }
 
@@ -1617,8 +1660,9 @@ function selectRepoReviewComments(
   repoId: number,
   after: number,
   limit: number,
+  skip = 0,
 ): Repo.Page<Pulls.ReviewCommentVal> {
-  return selectCommentPage(sql, repoId, "1 = 1", [], after, limit);
+  return selectCommentPage(sql, repoId, "1 = 1", [], after, limit, skip);
 }
 
 function updateReviewCommentBody(
@@ -1953,6 +1997,62 @@ function selectPendingComments(
     }));
 }
 
+/**
+ * `author`'s draft comments, by the comment's id or the pending review's, oldest first: as the
+ * comments they'll be once submitted, for their author to read by id. Nobody else's is found.
+ */
+function selectDrafts(
+  sql: SqlStorage,
+  repoId: number,
+  author: Pick<Issues.Acting, "actor" | "relation">,
+  by: { readonly commentId: number } | { readonly reviewId: number },
+): Pulls.ReviewCommentVal[] {
+  const one = "commentId" in by;
+  return sql
+    .exec<
+      PendingCommentRow & {
+        readonly number: number;
+        readonly createdAt: number;
+        readonly updatedAt: number;
+      }
+    >(
+      "SELECT c.comment_id AS commentId, c.review_id AS reviewId, c.body AS body, c.path AS path, c.line AS line, " +
+        "c.side AS side, c.start_line AS startLine, c.start_side AS startSide, c.commit_oid AS commitOid, " +
+        "c.in_reply_to AS inReplyTo, c.diff_hunk AS diffHunk, c.created_at AS createdAt, " +
+        "c.updated_at AS updatedAt, r.number AS number " +
+        "FROM pending_comments c JOIN pending_reviews r ON r.review_id = c.review_id WHERE " +
+        (one ? "c.comment_id = ?" : "c.review_id = ?") +
+        " AND r.author_id = ? ORDER BY c.comment_id",
+      one ? by.commentId : by.reviewId,
+      author.actor.accountId,
+    )
+    .toArray()
+    .map((r) => ({
+      repoId,
+      commentId: r.commentId,
+      pull: r.number,
+      reviewId: r.reviewId,
+      author: author.actor,
+      authorRelation: author.relation,
+      body: r.body,
+      path: r.path,
+      line: r.line,
+      side: side(r.side),
+      startLine: r.startLine,
+      startSide: sideOrNull(r.startSide),
+      commitOid: r.commitOid,
+      originalCommitOid: r.commitOid,
+      originalLine: r.line,
+      originalStartLine: r.startLine,
+      diffHunk: r.diffHunk,
+      inReplyTo: r.inReplyTo,
+      reactions: IssuesSql.noReactions(),
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+      version: String(r.updatedAt),
+    }));
+}
+
 /** The pending comments' ids, in order: kept when submitted. */
 function selectPendingCommentIds(sql: SqlStorage, reviewId: number): number[] {
   return sql
@@ -2146,6 +2246,7 @@ function selectNextSweepDue(sql: SqlStorage): number | null {
 }
 
 export type {
+  MergedAs,
   PullRow,
   ReviewRow,
   ReviewCommentRow,
@@ -2204,6 +2305,17 @@ const ROOTS: readonly string[] = [
   "SELECT rowid AS k, merged_oid AS oid FROM pulls WHERE merged_oid IS NOT NULL",
 ];
 
+/** The newest pulls' heads, at most `limit`. */
+function selectHeads(sql: SqlStorage, limit: number): Repo.Oid[] {
+  return sql
+    .exec<{ oid: string }>(
+      "SELECT head_oid AS oid FROM pulls ORDER BY number DESC LIMIT ?",
+      limit,
+    )
+    .toArray()
+    .map((r) => r.oid);
+}
+
 /** The open pulls whose head has `oid`'s code, by number, at most `limit` (the pulls_code_oid index). */
 function selectOpenAtHead(
   sql: SqlStorage,
@@ -2221,10 +2333,25 @@ function selectOpenAtHead(
     .map((r) => r.number);
 }
 
+/**
+ * Each reviewer's standing review, built again from the reviews a restore brought (pulls/0006's own
+ * query): an export leaves review_verdicts out as derived. Into an empty table.
+ */
+function rebuildVerdicts(sql: SqlStorage): void {
+  sql.exec(
+    "INSERT INTO review_verdicts (number, author_id, review_id) SELECT number, author_id, " +
+      "COALESCE(MAX(CASE WHEN state <> 'COMMENTED' THEN review_id END), MAX(review_id)) " +
+      "FROM reviews GROUP BY number, author_id",
+  );
+}
+
 export {
+  rebuildVerdicts,
   selectShows,
   countReviewComments,
   ROOTS,
+  selectHeads,
+  selectDrafts,
   selectOpenAtHead,
   selectMergedBy,
   selectLatestVerdicts,
@@ -2248,6 +2375,7 @@ export {
   selectGoneHeadedIn,
   selectOpenPullsForHeads,
   selectCommitPulls,
+  selectMergedAs,
   insertRevision,
   selectLastPushAt,
   selectReviewers,

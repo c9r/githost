@@ -59,9 +59,18 @@ An organization owns repositories and has **members** and **owners**. Its **base
 write or admin) applies to every member on every repository it owns, and owners administer all of
 them. **Teams** group members, and a team can be given a role on a repository.
 
-Create one with `POST /api/orgs` `{"login": "acme"}`, and you're its owner. **Your organizations**
-(`/orgs`) lists those you belong to, with their members. Adding or
-removing a member takes effect at once.
+Under **Your organizations** (`/orgs`), choose **New organization**, and you're its owner. The rest is under
+the organization's **Settings**, which only its owners see:
+
+- **Members:** add someone by their login, as a member or an owner. They get an
+  [invitation](#invitations), and belong once they accept it. Changing a role or removing someone
+  takes effect at once, and removing them takes them out of its teams too.
+- **Teams:** name one and choose **Create team**. Open it to add members of the organization, and to grant it
+  a role on a repository. Everyone in the team has that role there.
+- **Base role:** what every member gets on every repository. Teams and direct grants add to it, and
+  never take it away.
+
+From the API: `POST /api/orgs` `{"login": "acme"}`, and [the rest](../api/accounts.md#organizations-and-teams).
 
 ![An organization's members](../shots/org-people.webp)
 
@@ -109,7 +118,8 @@ listed. githost shows you the organization, repositories, permissions and expira
 it makes the token. Choose **No expiration** if the script runs for as long as you use it. Within the
 token's own permissions and repositories, it can:
 
-- make the organization's agents, each with a grant that fits inside the token;
+- make the organization's agents, each with a grant that fits inside the token, and choose for each
+  whether it can make agents of its own;
 - give them a role, up to maintain, on the repositories it names (the token needs `metadata: read`);
 - make an agent's grant wider or narrower, as long as it fits inside the token before and after;
 - replace an agent's token: its old tokens end, and the agents it made stay;
@@ -118,7 +128,7 @@ token's own permissions and repositories, it can:
 It can't restore a revoked agent, and it can't touch an agent whose grant is wider than the token or
 that has none. It works only while you own the organization. Revoking the token leaves its agents
 working, with the grants it gave them, and the page offers to show them to you so you can decide about
-each. **Agents it made**, under the token in your list, shows every agent it made, issued a token for or
+each. **Agents it made or changed**, under the token in your list, shows every agent it made, issued a token for or
 changed the grant of, at any time, as does `GET /api/v3/user/tokens/<id>/agents`.
 
 The tokens of agents you started are under **Settings › Agents**; see [Agents](agents.md).
@@ -140,7 +150,7 @@ rest. Remove whatever you don't recognize.
 3. **Connected apps.** End any you didn't approve under **Settings › Connections**. A token can't
    connect one, but whoever had yours may have had more than the token.
 4. **Agents.** A full-access token can make agents, change their grants, replace their tokens, and
-   restore ones you revoked. They go on working once it's revoked. **Agents it made**, under the token on
+   restore ones you revoked. They go on working once it's revoked. **Agents it made or changed**, under the token on
    **Settings › Tokens**, lists the ones it made, issued a token for or changed the grant of, and revokes
    the ones you pick. Check the grant of each one you keep. Look too under
    **Settings › Agents**, and each organization's **Agents** page if you own one. Revoking an agent

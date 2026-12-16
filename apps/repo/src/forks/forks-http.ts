@@ -3,6 +3,7 @@
 import * as Acts from "../acts/acts.ts";
 import { parsePrincipalClaims } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
+import { skipParam } from "@githost/lib/page-skip";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
 import { json, openedOf } from "../issues/issues-http.ts";
@@ -192,6 +193,7 @@ async function routeForks(
           access,
           url.searchParams.get("cursor"),
           perPage,
+          skipParam(url),
         ),
       );
     }

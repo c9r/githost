@@ -221,6 +221,15 @@ const TENANT_ROUTES: readonly Route[] = [
   {
     aspect: "reach",
     method: "POST",
+    path: "/reach/together",
+    accepts: [service(["repo"], "authorize")],
+    subrequests: 0,
+    summary:
+      "{accounts: [a, b]} to whether one repository here gave each a role (its owner's, an organization's owner's, a team's or a direct grant; never public or base read), and the other Tenants each stands in when homed here (≤200): an Inbox's check of who may message whom across owners.",
+  },
+  {
+    aspect: "reach",
+    method: "POST",
     path: "/reach/roles",
     whileStopped: true,
     accepts: [
@@ -256,7 +265,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [service(["repo"], "teams")],
     subrequests: 0,
     summary:
-      "{slugs ≤10, actorId} to {teams: [{slug, teamId, members ≤50, truncated}]}, read live (notify's team mentions, one call per event); none unless actorId is the org's member. 422 too-many-slugs.",
+      "{slugs ≤10, actorId, after?} to {members ≤100, next}: whom the teams hold between them, read live, a page at a time (notify's team mentions, one call a page); none unless actorId is the org's member. 422 too-many-slugs.",
   },
   {
     aspect: "reach",
@@ -377,7 +386,8 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "GET",
     path: "/reach/repos/:repoId/teams",
-    accepts: [principal, service(["api"], "admin")],
+    // api asks for its caller on their seal (reach), or for a site administrator's backup (admin).
+    accepts: [principal, service(["api"], "reach"), service(["api"], "admin")],
     subrequests: 1,
     summary:
       "A page of the teams granted a repository, by team id (?after, ?limit ≤100), with their roles and next (a repository maintainer, or a site administrator's backup through api).",
@@ -386,10 +396,21 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "GET",
     path: "/reach/repos/:repoId/grants",
-    accepts: [principal, service(["api"], "admin")],
+    // api asks for its caller on their seal (reach), or for a site administrator's backup (admin).
+    accepts: [principal, service(["api"], "reach"), service(["api"], "admin")],
     subrequests: 1,
     summary:
       "A page of a repository's direct grants as written, by account id (?after, ?limit ≤100): {grants: [{accountId, role, refs, paths}], next}, for its export (a repository admin, or a site administrator's backup through api).",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
+    path: "/reach/repos/:repoId/shut-out",
+    // api asks for its caller on their seal (reach), or for a site administrator's backup (admin).
+    accepts: [principal, service(["api"], "reach"), service(["api"], "admin")],
+    subrequests: 1,
+    summary:
+      "A page of the agents shut out of a repository, by account id (?after, ?limit ≤100): {accountIds, next}, for its export (a repository admin, or a site administrator's backup through api).",
   },
   {
     aspect: "reach",
@@ -425,7 +446,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [service(["api"], "admin")],
     subrequests: 1 + TOLD_AT_ONCE,
     summary:
-      "A direct grant restored from a backup (a site administrator, whom api has asked auth about): written as it was, with no invitation for a person new to the repository or another owner's agent. An agent's home is read from the directory once (1).",
+      "A direct grant restored from a backup (a site administrator, whom api has asked auth about): written as it was, with no invitation for a person new to the repository or another owner's agent. An agent's home is read from the directory once (1). With `role: null`, an agent shut out again, unless it has a grant here now; 400 for a person.",
   },
   {
     aspect: "reach",

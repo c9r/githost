@@ -194,8 +194,8 @@ void describe("pulls: list, read, edit, merge", () => {
     within(counts, BOUNDS.listPulls, 2);
   });
 
-  void it("reads, edits a body, and refuses a new base", async () => {
-    const { deps, counts } = world(mona);
+  void it("reads, and edits a body and the base, a branch of this repository", async () => {
+    const { deps, counts, collabCalls } = world(mona);
     const p = await getPull(deps, "mona", "kiosk", 5);
     assert.equal(
       p.url,
@@ -211,8 +211,12 @@ void describe("pulls: list, read, edit, merge", () => {
     within(counts, BOUNDS.getPull, 5);
     const e = await editPull(deps, "mona", "kiosk", 5, { body: "Shorter." });
     assert.equal(e.body, "Shorter.");
+    await editPull(deps, "mona", "kiosk", 5, { base: "next" });
+    assert.deepEqual(collabCalls.at(-1)?.body, {
+      base: { ref: "next", repoId: KIOSK },
+    });
     await assert.rejects(
-      editPull(deps, "mona", "kiosk", 5, { base: "next" }),
+      editPull(deps, "mona", "kiosk", 5, { base: 7 }),
       status(422),
     );
   });
@@ -274,6 +278,20 @@ void describe("pulls: reviews and line comments", () => {
       side: "LEFT",
     });
     assert.equal(c.body, "Here.");
+    // The commit it was read at goes along, so a moved head is refused, not guessed at.
+    const head = "a".repeat(40);
+    await createReviewComment(deps, "mona", "kiosk", 5, {
+      body: "Here.",
+      path: "a.ts",
+      line: 2,
+      commit_id: head,
+    });
+    assert.deepEqual(collabCalls.at(-1)?.body, {
+      path: "a.ts",
+      line: 2,
+      body: "Here.",
+      commitOid: head,
+    });
     const reply = await createReply(deps, "mona", "kiosk", 5, 7, {
       body: "Because.",
     });

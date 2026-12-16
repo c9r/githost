@@ -84,7 +84,7 @@ describe("REST v3 tokens", () => {
     expect(toAccount(w).some(([, , path]) => path === "/tokens")).toBe(false);
   });
 
-  it("an agent's token without expires_at never expires; a person's takes auth's default, and null is never", async () => {
+  it("without expires_at, a token takes auth's default for whoever holds it, and null is never", async () => {
     const w = world();
     const body = { name: "s", permissions: {} };
     await call(w, "POST", "/api/v3/users/mona/scout/tokens", {
@@ -100,7 +100,7 @@ describe("REST v3 tokens", () => {
       w.sent
         .filter((s) => s.path === "/tokens" && s.method === "POST")
         .map((s): unknown => Reflect.get(Object(s.body), "expires")),
-    ).toEqual([{ kind: "never" }, { kind: "default" }, { kind: "never" }]);
+    ).toEqual([{ kind: "default" }, { kind: "default" }, { kind: "never" }]);
   });
 
   it("mints one that manages an organization's agents, named by its login both ways", async () => {

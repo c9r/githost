@@ -90,6 +90,8 @@ export interface Line {
    * next pause. Undefined: no choice was made.
    */
   reach: "now" | "send" | undefined;
+  /** The retired agent it was meant for: this one is its nearest active ancestor. */
+  meantFor: string | undefined;
 }
 
 export interface Message {
@@ -98,6 +100,8 @@ export interface Message {
   kind: string;
   /** githost says the sender is the agent's own person, not another of its organization's owners. */
   yourPerson: boolean;
+  /** An agent someone else owns, who shares a repository with this one. */
+  otherOwner: boolean;
   text: string;
 }
 
@@ -156,6 +160,9 @@ function parseLine(x: unknown): Line | undefined {
     range,
     message: parseMessage(x),
     reach: x.reach === "now" || x.reach === "send" ? x.reach : undefined,
+    meantFor: isObj(x.retired_mention)
+      ? str(x.retired_mention, "login")
+      : undefined,
   };
 }
 
@@ -168,6 +175,7 @@ function parseMessage(x: Obj): Message | undefined {
     from,
     kind: str(x.from, "kind") ?? "",
     yourPerson: x.from.your_person === true,
+    otherOwner: x.from.other_owner === true,
     text,
   };
 }
@@ -274,7 +282,7 @@ const MAX_MESSAGE = 16_384;
  * for the plugin's words, githost's, or the person's. Indentation is kept; control characters
  * aren't.
  */
-export function renderMessage(m: Message): string {
+export function renderMessage(m: Message, meantFor = ""): string {
   const from = flat(m.from, 60);
   const kind = flat(m.kind, 20);
   const who =
@@ -283,7 +291,9 @@ export function renderMessage(m: Message): string {
         ? "your person"
         : "a person, not yours"
       : kind === "agent"
-        ? "agent"
+        ? m.otherOwner
+          ? "an agent of another owner"
+          : "agent"
         : kind === ""
           ? "sender unknown"
           : kind;
@@ -293,8 +303,13 @@ export function renderMessage(m: Message): string {
     .replace(/\r\n?/g, "\n")
     .split(/\n|\u2028|\u2029/)
     .map((line) => `  > ${unbroken(line)}`.trimEnd());
-  return [`- Message from ${from} (${who}):`, ...quoted].join("\n");
+  const to = meantFor === "" ? "" : ` ${forRetired(meantFor)}`;
+  return [`- Message from ${from} (${who})${to}:`, ...quoted].join("\n");
 }
+
+/** Why a line that names someone else is here. */
+const forRetired = (login: string): string =>
+  `(meant for ${flat(login, 80)}, now retired, so it comes to you)`;
 
 /** A line as written, its spacing kept, with control characters made spaces. */
 function unbroken(line: string): string {
@@ -310,7 +325,7 @@ function unbroken(line: string): string {
 const MAX_ANSWER = 900;
 
 export function renderLine(l: Line): string {
-  if (l.message !== undefined) return renderMessage(l.message);
+  if (l.message !== undefined) return renderMessage(l.message, l.meantFor);
   // A watch's answer carries the agent's own reason, which it may have forgotten: kept whole.
   const change = flat(l.change, l.reason === "watch_done" ? MAX_ANSWER : 120);
   const reason =
@@ -326,7 +341,8 @@ export function renderLine(l: Line): string {
     : change === ""
       ? reason
       : `${reason}; ${change}`;
-  return `- ${subjectRef(l.subject)}: ${said}. Read: ${readAt(l)}`;
+  const meant = l.meantFor === undefined ? "" : ` ${forRetired(l.meantFor)}`;
+  return `- ${subjectRef(l.subject)}: ${said}${meant}. Read: ${readAt(l)}`;
 }
 
 /**
@@ -525,9 +541,10 @@ const changed = (s: Session): boolean =>
 
 // ---- metering: what the session's model requests used, reported once a turn ----
 
-/** One model's sums over a turn. */
+/** One model's sums over a turn: the main conversation's, or its helpers'. */
 export interface Usage {
   model: string;
+  helper?: true;
   requests: number;
   input_tokens: number;
   output_tokens: number;
@@ -599,15 +616,21 @@ export const unitsOf = (usage: readonly Usage[]): number =>
     0,
   );
 
-/** Adds one model's sums to a turn's; past MAX_MODELS, a new model's go under the last. */
+/**
+ * Adds one model's sums to a turn's, helpers' apart from the main conversation's; past MAX_MODELS, a
+ * new model's go under the last.
+ */
 function addTo(sums: Map<string, Usage>, u: Usage): void {
-  const key =
-    sums.has(u.model) || sums.size < MAX_MODELS
+  const models = [...new Set([...sums.values()].map((s) => s.model))];
+  const model =
+    models.includes(u.model) || models.length < MAX_MODELS
       ? u.model
-      : ([...sums.keys()][MAX_MODELS - 1] ?? u.model);
+      : (models[MAX_MODELS - 1] ?? u.model);
+  const key = (u.helper === true ? "helper " : "main ") + model;
   const was = sums.get(key);
   sums.set(key, {
-    model: key,
+    model,
+    ...(u.helper === true ? { helper: true } : {}),
     requests: (was?.requests ?? 0) + u.requests,
     input_tokens: (was?.input_tokens ?? 0) + u.input_tokens,
     output_tokens: (was?.output_tokens ?? 0) + u.output_tokens,
@@ -681,12 +704,13 @@ export class Meter {
   }
 
   /** One model request's usage, as a turn step's result carries it. */
-  add(usage: unknown, model: unknown): void {
+  add(usage: unknown, model: unknown, helper = false): void {
     if (!isObj(usage)) return;
     const name =
       str(usage, "model") ?? (typeof model === "string" ? model : "unknown");
     addTo(this.sums, {
       model: name,
+      ...(helper ? { helper: true } : {}),
       requests: 1,
       input_tokens: count(usage, "input_tokens"),
       output_tokens: count(usage, "output_tokens"),
@@ -996,7 +1020,7 @@ export class Purse {
     this.out[helper ? "helper" : "main"]--;
     if (isObj(usage)) this.ended();
     const before = this.meter.unreported;
-    this.meter.add(usage, model);
+    this.meter.add(usage, model, helper);
     const units = this.meter.unreported - before;
     const kind = helper ? "helper" : "main";
     this.dearest[kind] = Math.max(this.dearest[kind], units);

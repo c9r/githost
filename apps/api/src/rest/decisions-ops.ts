@@ -4,6 +4,7 @@
 // (decisions-http.ts); api checks only that a write has a caller, before the body is read.
 //
 // Subrequests: the caller (CALLER_CALLS), then the rest function's own bound (its BOUNDS, 3).
+import { signedIn } from "@githost/rest/names";
 import { HttpError } from "@githost/lib/http-error";
 import * as Decisions from "@githost/rest/decisions";
 import {
@@ -13,17 +14,10 @@ import {
   depsOf,
   type RestCall,
 } from "./rest-ops.ts";
-import { json } from "./rest-http.ts";
+import { json, tellingLeftOut } from "./rest-http.ts";
 
 const notFound = (): HttpError =>
   new HttpError({ status: 404, type: "not-found", message: "Not Found" });
-
-const unauthenticated = (): HttpError =>
-  new HttpError({
-    status: 401,
-    type: "unauthenticated",
-    message: "Requires authentication",
-  });
 
 /** A decision's id in the path: 404 for anything else, as GitHub answers. */
 function idOf(segment: string): number {
@@ -56,7 +50,7 @@ async function postDecision(
   name: string,
 ): Promise<Response> {
   const deps = await depsOf(call, WRITE_METER);
-  if (deps.viewer === undefined) throw unauthenticated();
+  signedIn(deps);
   const body = await bodyOf(call.request);
   return json(await Decisions.askDecision(deps, owner, name, body), 201);
 }
@@ -82,15 +76,21 @@ async function postDecisionAct(
 ): Promise<Response> {
   const n = idOf(id);
   const deps = await depsOf(call, WRITE_METER);
-  if (deps.viewer === undefined) throw unauthenticated();
+  signedIn(deps);
   const body = await bodyOf(call.request);
-  return json(await Decisions.actOnDecision(deps, owner, name, n, body));
+  const decision = await Decisions.actOnDecision(deps, owner, name, n, body);
+  const answers = body["action"] === "approve" || body["action"] === "feedback";
+  return tellingLeftOut(
+    json(decision),
+    owner + "/" + name,
+    answers ? [body["note"]] : [],
+  );
 }
 
 /** @route GET /api/user/decisions */
 async function getUserDecisions(call: RestCall): Promise<Response> {
   const deps = await depsOf(call, READ_METER);
-  if (deps.viewer === undefined) throw unauthenticated();
+  signedIn(deps);
   return json(await Decisions.userDecisions(deps, call.url.searchParams));
 }
 

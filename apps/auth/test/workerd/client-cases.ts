@@ -9,6 +9,7 @@ import { RATELIMIT_FIXTURES as RatelimitF } from "../fixtures/ratelimit.ts";
 import { SERVICE_FIXTURES as ServiceF } from "../fixtures/service.ts";
 import { AGENTS_FIXTURES as AgentsF } from "../fixtures/agents.ts";
 import { RUNNER_FIXTURES as RunnerF } from "../fixtures/runner.ts";
+import { CLAUDE_FIXTURES as ClaudeF } from "../fixtures/claude.ts";
 import { SESSION_FIXTURES as SessionF } from "../fixtures/session.ts";
 
 interface Case {
@@ -259,6 +260,40 @@ const CREDENTIAL_CASES: Readonly<Record<keyof typeof CredentialF, Case>> = {
     f: CredentialF.aFullTokenMakesNoFullToken,
     call: (sent) =>
       CALLS["POST /tokens/full"](CredentialF.aFullTokenMakesNoFullToken, sent),
+  },
+  theAgentsWhoseTokensEnd: {
+    f: CredentialF.theAgentsWhoseTokensEnd,
+    call: (sent) =>
+      CALLS["GET /tokens/ending"](CredentialF.theAgentsWhoseTokensEnd, sent),
+  },
+  aPersonForgetsAnAgentsEnd: {
+    f: CredentialF.aPersonForgetsAnAgentsEnd,
+    call: (sent) =>
+      CALLS["DELETE /tokens/ending/:id"](
+        CredentialF.aPersonForgetsAnAgentsEnd,
+        sent,
+      ),
+  },
+  aPersonCarriesAgentsOn: {
+    f: CredentialF.aPersonCarriesAgentsOn,
+    call: (sent) =>
+      CALLS["PUT /tokens/ending"](CredentialF.aPersonCarriesAgentsOn, sent),
+  },
+  anAgentWithATokenThatNeverEndsIsntCarriedOn: {
+    f: CredentialF.anAgentWithATokenThatNeverEndsIsntCarriedOn,
+    call: (sent) =>
+      CALLS["PUT /tokens/end"](
+        CredentialF.anAgentWithATokenThatNeverEndsIsntCarriedOn,
+        sent,
+      ),
+  },
+  anAgentTellsItsPersonItsTokensEnd: {
+    f: CredentialF.anAgentTellsItsPersonItsTokensEnd,
+    call: (sent) =>
+      CALLS["POST /tokens/ending"](
+        CredentialF.anAgentTellsItsPersonItsTokensEnd,
+        sent,
+      ),
   },
   theAgentsATokenMade: {
     f: CredentialF.theAgentsATokenMade,
@@ -666,6 +701,11 @@ const RUNNER_CASES: Readonly<Record<keyof typeof RunnerF, Case>> = {
     f: RunnerF.verifyPersonal,
     call: (sent) => CALLS["POST /runner/verify"](RunnerF.verifyPersonal, sent),
   },
+  verifyNoContainer: {
+    f: RunnerF.verifyNoContainer,
+    call: (sent) =>
+      CALLS["POST /runner/container"](RunnerF.verifyNoContainer, sent),
+  },
   pick: {
     f: RunnerF.pick,
     call: (sent) => CALLS["POST /runners/pick"](RunnerF.pick, sent),
@@ -677,6 +717,29 @@ const RUNNER_CASES: Readonly<Record<keyof typeof RunnerF, Case>> = {
   pickNotOwned: {
     f: RunnerF.pickNotOwned,
     call: (sent) => CALLS["POST /runners/pick"](RunnerF.pickNotOwned, sent),
+  },
+};
+
+const CLAUDE_CASES: Readonly<Record<keyof typeof ClaudeF, Case>> = {
+  give: {
+    f: ClaudeF.give,
+    call: (sent) => CALLS["PUT /claude-key"](ClaudeF.give, sent),
+  },
+  giveElsewhere: {
+    f: ClaudeF.giveElsewhere,
+    call: (sent) => CALLS["PUT /claude-key"](ClaudeF.giveElsewhere, sent),
+  },
+  none: {
+    f: ClaudeF.none,
+    call: (sent) => CALLS["GET /claude-key"](ClaudeF.none, sent),
+  },
+  remove: {
+    f: ClaudeF.remove,
+    call: (sent) => CALLS["DELETE /claude-key"](ClaudeF.remove, sent),
+  },
+  spend: {
+    f: ClaudeF.spend,
+    call: (sent) => CALLS["POST /claude/spend"](ClaudeF.spend, sent),
   },
 };
 
@@ -696,6 +759,18 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
   startStranger: {
     f: SessionF.startStranger,
     call: (sent) => CALLS["POST /session"](SessionF.startStranger, sent),
+  },
+  stop: {
+    f: SessionF.stop,
+    call: (sent) => CALLS["PUT /stop"](SessionF.stop, sent),
+  },
+  stopStranger: {
+    f: SessionF.stopStranger,
+    call: (sent) => CALLS["PUT /stop"](SessionF.stopStranger, sent),
+  },
+  liftStop: {
+    f: SessionF.liftStop,
+    call: (sent) => CALLS["DELETE /stop"](SessionF.liftStop, sent),
   },
   moved: {
     f: SessionF.moved,
@@ -717,6 +792,10 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
     f: SessionF.usage,
     call: (sent) => CALLS["POST /session/usage"](SessionF.usage, sent),
   },
+  usageDays: {
+    f: SessionF.usageDays,
+    call: (sent) => CALLS["GET /usage/days"](SessionF.usageDays, sent),
+  },
   transcriptCheck: {
     f: SessionF.transcriptCheck,
     call: (sent) =>
@@ -729,6 +808,10 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
   budgetView: {
     f: SessionF.budgetView,
     call: (sent) => CALLS["GET /budget"](SessionF.budgetView, sent),
+  },
+  budgetSpare: {
+    f: SessionF.budgetSpare,
+    call: (sent) => CALLS["GET /budget/spare"](SessionF.budgetSpare, sent),
   },
   allotShort: {
     f: SessionF.allotShort,
@@ -776,6 +859,7 @@ const CASES: readonly Case[] = [
   ...Object.values(SERVICE_CASES),
   ...Object.values(AGENTS_CASES),
   ...Object.values(RUNNER_CASES),
+  ...Object.values(CLAUDE_CASES),
   ...Object.values(SESSION_CASES),
 ];
 

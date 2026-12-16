@@ -16,12 +16,11 @@ Someone who can push the branch now can put a kept tip back, for 90 days.
 ## Where they are
 
 Each kept tip is a ref under `refs/archive/`. The name is the ref without `refs/`, followed by
-when it was replaced, in UTC:
+when it was replaced, in UTC, and the number of the update that replaced it:
 
 ```
-refs/archive/heads/main/20261214T120000Z
-refs/archive/heads/main/20261214T120000Z-2   (a second replacement in the same second)
-refs/archive/tags/v1.2/20261214T093015Z
+refs/archive/heads/main/20261214T120000Z-41
+refs/archive/tags/v1.2/20261214T093015Z-38
 ```
 
 Kept tips stay out of the way. `git ls-remote`, clone and fetch don't advertise them, and the
@@ -56,8 +55,7 @@ curl -H "Authorization: Bearer $TOKEN" \
 from the repository's ref log, and are null if the log no longer has the update.
 
 The list is newest first. Without `ref`, it shows every kept tip in the repository. It takes
-`per_page` and `before` (the last `name` of the previous page), and a `Link: rel="next"` header
-says when there's more.
+`per_page` (30, at most 100), and a `Link: rel="next"` header leads to more.
 
 **Only someone who can write there sees the list** (`contents:write` for a fine-grained token),
 public repository or not. Rewriting is how people take something back, and the list would point at
@@ -81,7 +79,7 @@ that tip in the list above to put it back.
 ```sh
 curl -X POST -H "Authorization: Bearer $TOKEN" \
   "https://githost.example/api/v3/repos/acme/web/archived-refs/restore" \
-  -d '{"archive": "refs/archive/heads/main/20261214T120000Z"}'
+  -d '{"archive": "refs/archive/heads/main/20261214T120000Z-41"}'
 ```
 
 This puts the tip back at the ref it was on. Add `"ref": "refs/heads/rescued"` to restore it to
@@ -95,7 +93,7 @@ A restore is a ref update like a push:
 - **What it replaces is kept too.** If the branch has moved on since, its current tip becomes a
   kept tip in turn. A restore can always be undone the same way.
 - **Protected branches.** Restoring over the tip of a branch whose rule refuses force pushes is a
-  force push, so it's refused (422). Restore to a new branch and open a pull request, or ask
+  force push, so it's refused (403). Restore to a new branch and open a pull request, or ask
   someone the rule lets bypass it.
 - **It's recorded.** The repository's ref log shows the update with reason `restore` (or
   `bypass`, when it went past a protection rule), and who made it.
@@ -133,6 +131,8 @@ prints that page's address, and until when the old commits are kept.
 - **A commit stays if something else still reaches it:** another branch or tag, another kept tip
   (each force push keeps its own), or a pull request. The name of each kept tip is in the list
   above, so check it for others.
+- **A commit made through the API on top of it** keeps it too, for up to 7 days, when no branch was
+  ever moved there.
 - **A pull request keeps its commits for good:** its head, its base and its merge, closed and merged
   ones too. Forcing an open one's branch moves its head. There's no way yet to make a closed or merged
   one let go, so a secret in its history stays fetchable by SHA and can be in new clones.
@@ -164,8 +164,7 @@ kept for as long as the repository is.
 
 ## After 90 days
 
-A kept tip expires 90 days after it was replaced. githost then deletes the ref and records the
-expiry in the ref log as an admin update by `githost`, with reason `expired`. After that, the
+A kept tip expires 90 days after it was replaced. githost then lets it go. After that, the
 next cleanup of the repository's storage can remove the objects only that tip reached.
 
 The objects a kept tip reaches count toward the repository's storage while it's kept. They stay

@@ -21,7 +21,8 @@ import Layout from "../layouts/Layout.astro";
 import type { AskedDecisions, GitEvent, Kind } from "../lib/api";
 import { HOME_PULLS, firstRunOf, readHome } from "../lib/home/read";
 import type { HomeRow } from "../lib/home/row";
-import { accountPath, agentShown, commitPath, plural, pullPath, pullsPath, refName, repoPath, reviewPath } from "../lib/format";
+import { ordinal } from "../lib/collab-forms";
+import { accountPath, agentShown, commitPath, plural, pullPath, pullsPath, queuePath, refName, repoPath, reviewPath } from "../lib/format";
 import { queueRef, tally } from "../lib/feed";
 import { flash } from "../lib/page";
 import { leftOut } from "../lib/reviews/read";
@@ -41,26 +42,30 @@ const canDecide = (r: Row) => !!me && r.author !== me.name && (me.admin || me.ki
 const myVerdict = (r: Row) => r.myVerdict;
 const size = (r: Row) => r.size;
 
+// In a merge queue it's on its way, whatever its reviews or checks say, so it's nobody's move: one
+// group of its own, in the order each queue merges.
+const queued = rows.flatMap((r) => (r.queue !== null ? [{ ...r, queue: r.queue }] : [])).sort((a, b) => a.repo.localeCompare(b.repo) || a.target.localeCompare(b.target) || a.queue.position - b.queue.position);
+const unqueued = rows.filter((r) => r.queue === null);
 // A draft is its author's until marked ready, conflicts and all: it sits in its own group below, never
 // among conflicts to rebase, ready to merge or asking for review (its waitingOn says author).
-const drafts = rows.filter((r) => r.draft);
-const conflicting = rows.filter((r) => !r.draft && r.mergeable === "conflict");
+const drafts = unqueued.filter((r) => r.draft);
+const conflicting = unqueued.filter((r) => !r.draft && r.mergeable === "conflict");
 // Every one is listed; the first CONFLICTS_LISTED name their paths (one merge box each), the rest
 // say their files aren't listed, as a row without them always has.
 const blocked = conflicting;
 // A failing required check blocks the merge whatever the verdicts.
 const failingRequired = (r: Row) => r.checks?.failing.filter((c) => c.required) ?? [];
 const merges = (r: Row) => r.mergeable === "clean" || r.mergeable === "fast-forward";
-const ready = rows.filter((r) => !r.draft && merges(r) && failingRequired(r).length === 0 && r.state === "approved" && myVerdict(r) === "approve" && canDecide(r));
+const ready = unqueued.filter((r) => !r.draft && merges(r) && failingRequired(r).length === 0 && r.state === "approved" && myVerdict(r) === "approve" && canDecide(r));
 // Whose move is it? The repository keeps it with each pull request (`waitingOn`): "author" when
 // changes were requested or a reviewer spoke since the last push. Those wait on their author, not
 // on a verdict. No extra call: the row carries it.
 const onAuthorsMove = (r: Row) => r.waitingOn?.kind === "author" || failingRequired(r).length > 0;
-const undecided = rows.filter((r) => !r.draft && r.mergeable !== "conflict" && !ready.includes(r) && myVerdict(r) !== "reject");
+const undecided = unqueued.filter((r) => !r.draft && r.mergeable !== "conflict" && !ready.includes(r) && myVerdict(r) !== "reject");
 const awaiting = undecided.filter((r) => !onAuthorsMove(r));
 const onAuthor = undecided.filter(onAuthorsMove);
 const truncated = home.truncated;
-const motion = conflicting.length + onAuthor.length + drafts.length;
+const motion = queued.length + conflicting.length + onAuthor.length + drafts.length;
 
 // Since you last looked: the person's own read marker (FEED_MARK), kept in their Inbox so a phone
 // and a laptop share one place; a marker never set is undefined. The feed is what Home read, those
@@ -221,6 +226,23 @@ const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.n
         <section aria-labelledby="motion-h" class="ov-sec">
           <div class="sec-head"><h2 id="motion-h">In progress</h2></div>
           <div class="sheet">
+            {queued.length > 0 && (
+              <section aria-labelledby="queued-h" class="sheet-group">
+                <h3 id="queued-h" class="sheet-group-h">In the merge queue</h3>
+                <ul class="sheet-rows">
+                  {queued.map((r) => (
+                    <li class="item-row">
+                      <span class:list={["disc lg", r.queue.state === "failed" && "tone-danger"]} aria-hidden="true"><Icon name={r.queue.state === "failed" ? "x-circle" : "git-merge"} size={16} /></span>
+                      <div class="item-main">
+                        <a class="item-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
+                        <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} /> <span>in <a href={repoPath(r.repo)}>{r.repo}</a></span></p>
+                        <p class="ov-why ink-links">{ordinal(r.queue.position)} in line for <a href={queuePath(r.repo, refName(r.target))}>{refName(r.target)}</a>{{ queued: "", building: " · checks running", landing: " · merging", failed: " · checks failing, so it leaves the queue" }[r.queue.state]}</p>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
             {conflicting.length > 0 && (
               <section aria-labelledby="blocked-h" class="sheet-group">
                 <h3 id="blocked-h" class="sheet-group-h">Has conflicts</h3>

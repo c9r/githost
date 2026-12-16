@@ -186,6 +186,50 @@ async function post(
 }
 
 describe("pack jobs", () => {
+  it("reads what holds a commit as the engine gives it, and refuses one that's short", () => {
+    const id = "a".repeat(40);
+    const value = {
+      commit: id,
+      kind: "commit",
+      stored: true,
+      roots: 3,
+      holding: [id],
+      holding_total: 1,
+      broken: [],
+      broken_total: 0,
+      files_total: 2,
+      files_checked: 2,
+      files_unread: 0,
+      copies_unread: 0,
+      copies_total: 1,
+      copies: [{ id, path: "config/prod.env", root: id }],
+    };
+    const report = { ok: true, kind: "reaches", value };
+    expect(JobsOps.parseResult(report)).toEqual(report);
+    for (const short of [
+      { ...value, stored: undefined },
+      { ...value, kind: undefined },
+      { ...value, copies_unread: undefined },
+      { ...value, holding: [1] },
+      { ...value, copies: [{ id, root: id }] },
+    ])
+      expect(() =>
+        JobsOps.parseResult({ ok: true, kind: "reaches", value: short }),
+      ).toThrow();
+    const tag = {
+      ok: true,
+      kind: "reaches",
+      value: { commit: id, kind: "tag", stored: true, names: id },
+    };
+    expect(JobsOps.parseResult(tag)).toEqual(tag);
+    // Gone for good: the engine has nothing by that id.
+    const gone = {
+      ...report,
+      value: { ...value, kind: null, stored: false, holding: [] },
+    };
+    expect(JobsOps.parseResult(gone)).toEqual(gone);
+  });
+
   it("marks a repack once, starts it under a job grant, and swaps the report in", async () => {
     const started: JobRequest[] = [];
     const keys = await repository(9101, 9, started);
@@ -199,6 +243,14 @@ describe("pack jobs", () => {
     expect(merge.length).toBeGreaterThanOrEqual(2);
     expect(merge.every((k) => keys.includes(k))).toBe(true);
     expect(key.startsWith("r9101/")).toBe(true);
+    // Two of them hold refused refs' commits, which the merge copies along.
+    const [a, b] = merge;
+    if (a === undefined || b === undefined) throw new Error("two packs");
+    const tips = ["a".repeat(40), "b".repeat(40)];
+    await inRepo(9101, (c) => {
+      c.sql.exec("UPDATE packs SET stray = ? WHERE key = ?", tips[0], a);
+      c.sql.exec("UPDATE packs SET stray = ? WHERE key = ?", tips[1], b);
+    });
     expect(req.scope.keys).toEqual(keys);
     expect(req.objects).toBe(90);
     expect(req.bytes).toBe(9000);
@@ -248,6 +300,7 @@ describe("pack jobs", () => {
         bytes: 6000,
         duplicates: 0,
         merged: merge,
+        stray: tips,
       });
       const garbage = c.sql
         .exec<{ key: string }>("SELECT key FROM pack_garbage ORDER BY key")

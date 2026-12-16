@@ -2,7 +2,11 @@
 // each one DO subrequest. The caller mints the seal for the route's purpose (tenant-routes.ts names
 // it) and passes it as `access.token`; a principal's route takes the principal's seal.
 
-import { pathSegment as seg, queryString as query } from "../client-url.ts";
+import {
+  pathSegment as seg,
+  queryString as query,
+  skipOf,
+} from "../client-url.ts";
 import {
   fetchDomain,
   formatAuthorization,
@@ -110,6 +114,7 @@ async function listTenantRepos(
           ownerId: q.ownerId,
           cursor: q.cursor,
           limit: q.limit,
+          skip: skipOf(q),
         }),
     )
   ).json<Directory.ListReposAnswer>();
@@ -265,6 +270,17 @@ async function tenantRoles(
   ).json<Reach.RolesAnswer>();
 }
 
+/** `POST /reach/together` (repo `authorize`). */
+async function tenantTogether(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Reach.TogetherBody,
+): Promise<Reach.TogetherAnswer> {
+  return (
+    await callTenant(access, ref, "POST", "/reach/together", body)
+  ).json<Reach.TogetherAnswer>();
+}
+
 /** `POST /reach/teams/which` (repo `teams`): slugs to the org's team ids. 422 `too-many-slugs`. */
 async function tenantTeamsWhich(
   access: Tenant.DomainAccess,
@@ -277,8 +293,8 @@ async function tenantTeamsWhich(
 }
 
 /**
- * `POST /reach/teams/expand` (repo `teams`): each named team's members now, ≤50 a team with
- * `truncated` past it, for ≤10 slugs in one call, when the writer is the org's member. 422 `too-many-slugs`.
+ * `POST /reach/teams/expand` (repo `teams`): whom ≤10 named teams hold between them now, a
+ * page of ≤100 after `after`, when the writer is the org's member. 422 `too-many-slugs`.
  */
 async function expandTenantTeams(
   access: Tenant.DomainAccess,
@@ -306,6 +322,10 @@ async function tenantAssignable(
   ).json<Reach.AssignableAnswer>();
 }
 
+/** A page by id: where it resumes, its size, and what a numbered page passes over. */
+const pageOf = (q: Reach.PageQuery): string =>
+  query({ after: q.after, limit: q.limit, skip: skipOf(q) });
+
 /** `GET /reach/members` (a principal inside): with `role`, only owners or only members. */
 async function listTenantMembers(
   access: Tenant.DomainAccess,
@@ -321,6 +341,7 @@ async function listTenantMembers(
         query({
           after: q.after,
           limit: q.limit,
+          skip: skipOf(q),
           role: q.role,
           sort: q.sort === "login" ? q.sort : null,
           cursor: q.cursor ?? null,
@@ -393,12 +414,7 @@ async function listTenantTeams(
   q: Reach.PageQuery,
 ): Promise<Reach.TeamsAnswer> {
   return (
-    await callTenant(
-      access,
-      ref,
-      "GET",
-      "/reach/teams" + query({ after: q.after, limit: q.limit }),
-    )
+    await callTenant(access, ref, "GET", "/reach/teams" + pageOf(q))
   ).json<Reach.TeamsAnswer>();
 }
 
@@ -516,13 +532,16 @@ async function restoreTenantBase(
   await callTenant(access, ref, "PUT", "/reach/restore/base", body);
 }
 
-/** `PUT /reach/restore/:repoId/:accountId` (S(api, admin)): a grant restored from a backup. */
+/**
+ * `PUT /reach/restore/:repoId/:accountId` (S(api, admin)): a grant restored from a backup, or with a
+ * null role an agent shut out again.
+ */
 async function restoreTenantAccess(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
   repoId: number,
   accountId: number,
-  body: Reach.GrantPut,
+  body: Reach.RestorePut,
 ): Promise<void> {
   await callTenant(
     access,
@@ -565,6 +584,7 @@ async function tenantPeople(
           affiliation: q.affiliation,
           after: q.after,
           limit: q.limit,
+          skip: skipOf(q),
         }),
     )
   ).json<Reach.PeopleAnswer>();
@@ -953,10 +973,7 @@ async function listTenantTeamMembers(
       access,
       ref,
       "GET",
-      "/reach/teams/" +
-        seg(teamId) +
-        "/members" +
-        query({ after: q.after, limit: q.limit }),
+      "/reach/teams/" + seg(teamId) + "/members" + pageOf(q),
     )
   ).json<Reach.TeamMembersAnswer>();
 }
@@ -1029,10 +1046,7 @@ async function listTenantTeamRepos(
       access,
       ref,
       "GET",
-      "/reach/team-slugs/" +
-        seg(slug) +
-        "/repos" +
-        query({ after: q.after, limit: q.limit }),
+      "/reach/team-slugs/" + seg(slug) + "/repos" + pageOf(q),
     )
   ).json<Reach.TeamReposAnswer>();
 }
@@ -1052,7 +1066,7 @@ async function listTenantRepoTeams(
       "/reach/repos/" +
         seg(repoId) +
         "/teams" +
-        query({ after: q?.after ?? null, limit: q?.limit ?? null }),
+        (q === undefined ? "" : pageOf(q)),
     )
   ).json<Reach.RepoTeamsAnswer>();
 }
@@ -1077,8 +1091,29 @@ async function listTenantGrants(
   ).json<Reach.GrantsAnswer>();
 }
 
+/** `GET /reach/repos/:repoId/shut-out` (a repository admin, or S(api, admin)): a page by account id. */
+async function listTenantShutOut(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  repoId: number,
+  q?: Reach.PageQuery,
+): Promise<Reach.ShutOutAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/reach/repos/" +
+        seg(repoId) +
+        "/shut-out" +
+        query({ after: q?.after ?? null, limit: q?.limit ?? null }),
+    )
+  ).json<Reach.ShutOutAnswer>();
+}
+
 export {
   listTenantGrants as grants,
+  listTenantShutOut as shutOut,
   createTenantTeam as createTeam,
   listTenantTeamMembers as teamMembers,
   tenantTeamNamed as teamNamed,
@@ -1142,6 +1177,7 @@ export {
   tenantReviews as reviews,
   tenantRole as role,
   tenantRoles as roles,
+  tenantTogether as together,
   bulkTenantAccess as bulkAccess,
   tenantReceivedInvitations as receivedInvitations,
   tenantViewSources as viewSources,

@@ -5,7 +5,7 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/merge/0001-merge.sql";
 import migration0002 from "../../migrations/merge/0002-auto-merge-decision.sql";
-import migration0004 from "../../migrations/merge/0004-merge-base.sql";
+import migration0003 from "../../migrations/merge/0003-merge-base.sql";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Pulls from "../pulls/pulls.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -20,7 +20,7 @@ const mergeMigrations: readonly Migration[] = [
     name: "auto-merge-decision",
     sql: migration0002,
   },
-  { aspect: "merge", version: 4, name: "merge-base", sql: migration0004 },
+  { aspect: "merge", version: 3, name: "merge-base", sql: migration0003 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -358,6 +358,23 @@ function selectOpenPage(
     .map((r) => r.number);
 }
 
+/**
+ * The open pulls by base, built again from the pulls a restore brought, and the bases they're into:
+ * an export leaves merge_open out as derived. Into an empty table.
+ */
+function rebuildOpen(sql: SqlStorage): string[] {
+  sql.exec(
+    "INSERT INTO merge_open (number, base_ref) SELECT p.number, p.base_ref FROM pulls p " +
+      "JOIN issues i ON i.number = p.number WHERE i.state = 'open' AND p.merged_at IS NULL",
+  );
+  return sql
+    .exec<{ baseRef: string }>(
+      "SELECT DISTINCT base_ref AS baseRef FROM merge_open ORDER BY base_ref",
+    )
+    .toArray()
+    .map((r) => r.baseRef);
+}
+
 // ---- the coalescing marks ----
 
 /** Mark a compute queued for `number`; whether it wasn't (the caller then enqueues merge/compute). */
@@ -434,6 +451,7 @@ export {
   setAutoMergeDecision,
   putOpen,
   deleteOpen,
+  rebuildOpen,
   selectOpenPage,
   selectOpenAfter,
   markCompute,

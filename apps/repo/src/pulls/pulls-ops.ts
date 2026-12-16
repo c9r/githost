@@ -29,6 +29,7 @@ import { isAgentId } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { recorded } from "../repo/acting.ts";
 import { matchesAny } from "../repo/patterns.ts";
+import type * as Notify from "../notify/notify.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as Pulls from "./pulls.ts";
@@ -304,7 +305,7 @@ interface PullOpen {
   readonly create: Pulls.Create;
   readonly mentions: readonly Repo.AccountId[];
   /** The members of the teams the body mentions (NotifyTeams.expand). */
-  readonly teamMentions?: readonly Repo.AccountId[] | undefined;
+  readonly teamMentions?: Notify.TeamMentions | undefined;
 }
 
 /**
@@ -410,7 +411,7 @@ function insertOpened(
   acting: Issues.Acting,
   pull: PullOpened,
   mentions: readonly Repo.AccountId[],
-  teamMentions: readonly Repo.AccountId[] | undefined,
+  teamMentions: Notify.TeamMentions | undefined,
   now: number,
 ): number {
   const { context } = access;
@@ -531,9 +532,14 @@ interface PullEdit {
   readonly number: number;
   readonly patch: Pulls.Patch;
   readonly mentions: readonly Repo.AccountId[];
+  /** The members of the teams it newly mentions (NotifyTeams.expand). */
+  readonly teamMentions?: Notify.TeamMentions | undefined;
 }
 
-/** Whether a verdict by `acting` is inside the branches they're held to; never when that's unknown. */
+/**
+ * Whether `acting` may act on branch `base`, by the branches they're held to: a verdict there, or a
+ * push whose auto-merge lands there.
+ */
 function mayJudge(acting: Issues.Acting, base: string): boolean {
   return acting.act.credential.refs.every((list) =>
     matchesAny("refs/heads/" + base, list),
@@ -565,6 +571,47 @@ function dismissApprovals(
   decide(access, row.number);
 }
 
+/** 422 for a new base the pull couldn't have been opened into (openPull's rules). */
+function mayMoveTo(
+  sql: SqlStorage,
+  here: number,
+  row: PullsSql.PullRow,
+  authorId: Repo.AccountId,
+  base: Pulls.Branch,
+): void {
+  if (row.topic === null && row.headRepoId === here && row.headRef === base.ref)
+    invalid("head and base are the same branch");
+  if (row.headOid === base.oid)
+    invalid("no commits between " + base.ref + " and the pull request's head");
+  if (row.topic !== null) {
+    // A push to refs/for updates its author's newest one with this base and topic: one of two would
+    // take the other's commits.
+    const open = PullsSql.selectOpenProposal(
+      sql,
+      authorId,
+      base.ref,
+      row.topic,
+    );
+    if (open !== undefined)
+      invalid(
+        "#" +
+          String(open) +
+          " is already its author's open proposal into " +
+          base.ref +
+          (row.topic === "" ? "" : " with the topic " + row.topic),
+      );
+    return;
+  }
+  for (const n of PullsSql.selectOpenPullsWithHead(
+    sql,
+    row.headRepoId,
+    row.headRef,
+    Pulls.MAX_TRACKING + 1,
+  ))
+    if (n !== row.number && PullsSql.selectRow(sql, n)?.baseRef === base.ref)
+      invalid("a pull request already exists for " + row.headRef);
+}
+
 /**
  * PATCH /pulls/:n. Title, body and state through the issue part's rules (the author or triage);
  * base, draft and maintainer edits: the author or write. Prior values are kept as versions.
@@ -581,8 +628,14 @@ function editPull(
     const row = mustPullRow(access, edit.number);
     const issue = mustIssueRow(access, edit.number);
     const own = acting.actor.accountId === issue.authorId;
+    const here = context.entity.repoId;
+    // gh sends the base with every edit: the one the pull has already asks for nothing.
+    const asked =
+      patch.base?.repoId === here && patch.base.ref === row.baseRef
+        ? undefined
+        : patch.base;
     if (
-      (patch.base !== undefined ||
+      (asked !== undefined ||
         patch.draft !== undefined ||
         patch.maintainerCanModify !== undefined) &&
       !own &&
@@ -591,27 +644,24 @@ function editPull(
       forbidden("only the author or someone with write access can change this");
     if (
       row.mergedAt !== null &&
-      (patch.base !== undefined || patch.state !== undefined)
+      (asked !== undefined || patch.state !== undefined)
     )
       invalid("this pull request is merged");
     // A closed pull keeps its base and its draft state until it's reopened, as main kept them.
     if (
       issue.state !== "open" &&
-      (patch.base !== undefined || patch.draft !== undefined)
+      (asked !== undefined || patch.draft !== undefined)
     )
       invalid("this pull request is closed: reopen it first");
     // A new base is a branch of this repository, at its tip now (main read it from the refs).
     const base =
-      patch.base === undefined
+      asked === undefined
         ? undefined
-        : patch.base.repoId !== context.entity.repoId
+        : asked.repoId !== here
           ? invalid("base must be a branch of this repository")
-          : tipOf(
-              context.sql,
-              context.entity.repoId,
-              { ref: patch.base.ref, repoId: patch.base.repoId },
-              "base",
-            );
+          : tipOf(context.sql, here, { ref: asked.ref, repoId: here }, "base");
+    if (base !== undefined)
+      mayMoveTo(context.sql, here, row, issue.authorId, base);
     // Reopening's merged and MAX_TRACKING checks are applyIssueEdit's, for every route.
     IssuesOps.applyIssueEdit(
       access,
@@ -620,10 +670,11 @@ function editPull(
         number: edit.number,
         patch: { title: patch.title, body: patch.body, state: patch.state },
         mentions: edit.mentions,
+        teamMentions: edit.teamMentions,
       },
       now,
     );
-    if (base !== undefined && base.ref !== row.baseRef) {
+    if (base !== undefined) {
       keep(
         access,
         acting,
@@ -662,12 +713,21 @@ function editPull(
         now,
       );
     }
-    if (patch.maintainerCanModify !== undefined)
+    const maintainers =
+      patch.maintainerCanModify !== undefined &&
+      patch.maintainerCanModify !== (row.maintainerCanModify !== 0);
+    if (maintainers)
       PullsSql.update(context.sql, {
         number: edit.number,
         maintainerCanModify: patch.maintainerCanModify,
       });
-    touch(access, edit.number, now);
+    // The issue part's edits touch it themselves; an edit that changes nothing doesn't.
+    if (
+      base !== undefined ||
+      maintainers ||
+      (patch.draft !== undefined && patch.draft !== (row.draft !== 0))
+    )
+      touch(access, edit.number, now);
     refreshWaiting(access, edit.number);
     return mustPull(access, edit.number);
   });
@@ -1168,6 +1228,8 @@ function writeComments(
   now: number,
   /** Whom this review tells (reviewTell): each account once. */
   tell: ReviewTell = reviewTell(comments),
+  /** The members of the teams a lone comment mentions; a review's are its own to tell. */
+  teamMentions?: Notify.TeamMentions,
 ): void {
   const { sql } = access.context;
   comments.forEach((c, i) => {
@@ -1241,6 +1303,7 @@ function writeComments(
       },
       now,
       mentions,
+      teamMentions,
     );
   });
 }
@@ -1259,6 +1322,11 @@ function settleReview(
   asked: {
     readonly mentions: readonly Repo.AccountId[];
     readonly reach: Issues.ReachChoices;
+    /**
+     * The members of the teams it mentions, in its summary or its comments: told by the review, in
+     * one event, since each hears of the thread once either way.
+     */
+    readonly teamMentions?: Notify.TeamMentions | undefined;
     /** Whom its review tells, its comments' told already (reviewTell). */
     readonly tell?: ReviewTell;
   },
@@ -1318,6 +1386,7 @@ function settleReview(
     },
     now,
     mentions,
+    asked.teamMentions,
   );
   touch(access, row.number, now);
   refreshWaiting(access, row.number);
@@ -1336,6 +1405,8 @@ function submitReview(
   clock: number,
   /** Given through a decision: the accounts that handed it on (the decisions aspect). */
   delegatedBy: readonly Repo.AccountId[] = [],
+  /** The members of the teams it mentions anywhere (NotifyTeams.expand). */
+  teamMentions?: Notify.TeamMentions,
 ): Pulls.ReviewVal {
   const comments = create.comments ?? [];
   if (comments.length > Pulls.MAX_REVIEW_COMMENTS)
@@ -1449,6 +1520,7 @@ function submitReview(
         mentions: create.mentions ?? [],
         reach: create.reach ?? new Map(),
         tell,
+        teamMentions,
       },
       now,
       delegatedBy,
@@ -1625,6 +1697,7 @@ function submitPending(
   asked: {
     readonly mentions: readonly Repo.AccountId[];
     readonly reach: Issues.ReachChoices;
+    readonly teamMentions?: Notify.TeamMentions | undefined;
   } = { mentions: [], reach: new Map() },
 ): Pulls.ReviewVal {
   const { context } = access;
@@ -1730,6 +1803,14 @@ function editReview(
   const text = IssuesOps.checkBody(body);
   const { context } = access;
   return context.storage.transactionSync(() => {
+    // The caller's own pending one: a draft, so nothing is kept or told.
+    if (
+      PullsSql.selectPendingReview(context.sql, number, acting.actor.accountId)
+        ?.reviewId === reviewId
+    ) {
+      PullsSql.updatePendingBody(context.sql, reviewId, text, now);
+      return pendingVal(access, acting, number, reviewId);
+    }
     const r =
       PullsSql.selectReviewRow(context.sql, number, reviewId) ??
       notFound("review " + String(reviewId) + " not found");
@@ -1813,6 +1894,8 @@ function commentOnLine(
   number: number,
   comment: Pulls.ReviewCommentCreate,
   clock: number,
+  /** The members of the teams it mentions (NotifyTeams.expand). */
+  teamMentions?: Notify.TeamMentions,
 ): Pulls.ReviewCommentVal {
   const { context } = access;
   return context.storage.transactionSync(() => {
@@ -1839,6 +1922,8 @@ function commentOnLine(
       [comment],
       [commentId],
       now,
+      undefined,
+      teamMentions,
     );
     touch(access, number, now);
     refreshWaiting(access, number);
@@ -1903,7 +1988,46 @@ function unreactOnLine(
   );
 }
 
-/** PATCH /pulls/comments/:id: the author or triage; the prior body is kept. */
+/** The caller's own draft comment with this id, or undefined: a pending review is its author's. */
+function draft(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting | null,
+  commentId: number,
+): Pulls.ReviewCommentVal | undefined {
+  const { context } = access;
+  return acting === null
+    ? undefined
+    : PullsSql.selectDrafts(context.sql, context.entity.repoId, acting, {
+        commentId,
+      })[0];
+}
+
+/**
+ * The line comments of the caller's own pending review with this id, or undefined when it isn't
+ * one: GET /pulls/:n/reviews/:id/comments reads a submitted review's otherwise.
+ */
+function draftsOf(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting | null,
+  number: number,
+  reviewId: number,
+): readonly Pulls.ReviewCommentVal[] | undefined {
+  const { context } = access;
+  if (
+    acting === null ||
+    PullsSql.selectPendingReview(context.sql, number, acting.actor.accountId)
+      ?.reviewId !== reviewId
+  )
+    return undefined;
+  return PullsSql.selectDrafts(context.sql, context.entity.repoId, acting, {
+    reviewId,
+  });
+}
+
+/**
+ * PATCH /pulls/comments/:id: the author or triage; the prior body is kept. The caller's own draft
+ * takes its new body as changePendingComment writes it.
+ */
 function editLineComment(
   access: Repo.ContextAccess,
   acting: Issues.Acting,
@@ -1915,6 +2039,18 @@ function editLineComment(
   if (text.trim() === "") invalid("body cannot be blank");
   const { context } = access;
   return context.storage.transactionSync(() => {
+    const mine = draft(access, acting, commentId);
+    if (mine !== undefined) {
+      changePendingComment(
+        access,
+        acting,
+        mine.pull,
+        commentId,
+        { body: text, mentions: [], reach: new Map() },
+        now,
+      );
+      return draft(access, acting, commentId) ?? mine;
+    }
     const row = mustReviewComment(access, commentId);
     if (
       row.authorId !== acting.actor.accountId &&
@@ -1957,7 +2093,10 @@ function editLineComment(
   });
 }
 
-/** DELETE /pulls/comments/:id: the author or triage. A tombstone, restorable for the window. */
+/**
+ * DELETE /pulls/comments/:id: the author or triage. A tombstone, restorable for the window; the
+ * caller's own draft is removed.
+ */
 function deleteLineComment(
   access: Repo.ContextAccess,
   acting: Issues.Acting,
@@ -1966,6 +2105,11 @@ function deleteLineComment(
 ): void {
   const { context } = access;
   context.storage.transactionSync(() => {
+    const mine = draft(access, acting, commentId);
+    if (mine !== undefined) {
+      changePendingComment(access, acting, mine.pull, commentId, null, now);
+      return;
+    }
     const row = mustReviewComment(access, commentId);
     if (
       row.authorId !== acting.actor.accountId &&
@@ -2693,6 +2837,8 @@ export type {
   WaitingFacts,
 };
 export {
+  draft,
+  draftsOf,
   readPullPage,
   readIssuePage,
   mayReadHistory,

@@ -13,11 +13,33 @@ const BUDGET_STATE = {
 /** auth's budget and creator routes at an agent's Account. */
 function agentAccount(s: Sent): Answer | undefined {
   const path = s.path.split("?")[0];
+  if (path === "/usage/days" && s.method === "GET")
+    return {
+      status: 200,
+      body: {
+        days: [
+          {
+            day: "2026-12-14",
+            microUsd: 1_500_000,
+            models: [
+              {
+                model: "claude-opus-5-5",
+                uncached: 40,
+                cached: 40,
+                output: 20,
+              },
+            ],
+          },
+        ],
+      },
+    };
   if (path === "/budget" && s.method === "GET")
     return {
       status: 200,
       body: {
         state: BUDGET_STATE,
+        pace: { perHour: 2_000_000, lastDay: 9_500_000 },
+        lowAt: 1_700_000_000_000,
         ledger: [
           {
             id: "fund:9",
@@ -40,6 +62,16 @@ function agentAccount(s: Sent): Answer | undefined {
     };
   if (path === "/budget/fund")
     return { status: 200, body: { state: BUDGET_STATE, resumed: true } };
+  if (path === "/stop" && s.method === "PUT")
+    return {
+      status: 200,
+      body: {
+        stopped: { at: 1_700_000_000_000, by: "mona" },
+        session: { id: "s-1", state: "stopping" },
+      },
+    };
+  if (path === "/stop" && s.method === "DELETE")
+    return { status: 204, body: null };
   if (path === "/creator")
     return {
       status: 200,

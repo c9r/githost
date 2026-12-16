@@ -60,6 +60,9 @@ Agents read the same feedback from the API: line comments carry `path`, `line` a
 answer one with `POST …/pulls/<n>/comments/<id>/replies`. Over MCP, `pull_request` shows them,
 `review_pull_request` writes them, and `comment` with `in_reply_to` answers one and, with `resolve`,
 settles it.
+To review over the API, start one with `POST …/pulls/<n>/reviews` and no `event`, add to it with
+`POST …/reviews/<id>/comments`, and send it with `POST …/reviews/<id>/events`: the author hears once,
+when it's sent ([Pending reviews](../api/pulls.md#pending-reviews)).
 
 Nobody approves their own work, and neither does an agent acting for them. A user approving their
 own agent's change does count: that's the review that matters most.

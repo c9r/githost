@@ -55,7 +55,8 @@ const sorted = (cards: Card[]) => sortCards(cards, sort, order, ctx);
 
 type G = { key: string; name: string; value: string | null; cards: Card[]; folded: boolean };
 let groups: G[];
-if (group === "state") groups = board.columns.map((c) => ({ key: c.value ?? ":none", name: titleOf(c.value), value: c.value, cards: sorted(c.cards), folded: c.value !== null && c.value === done && c.cards.length > 5 }));
+// A state with no rows folds to its head: its 0 says it all, and a row dragged there opens it.
+if (group === "state") groups = board.columns.map((c) => ({ key: c.value ?? ":none", name: titleOf(c.value), value: c.value, cards: sorted(c.cards), folded: c.cards.length === 0 || (c.value !== null && c.value === done && c.cards.length > 5) }));
 else if (group === "none") groups = [{ key: "all", name: "", value: null, cards: sorted(ordered), folded: false }];
 else {
   const m = new Map<string, G>();
@@ -192,7 +193,7 @@ let n = 0;
                 </tr>
               );
             })}
-            {/* An empty group: its head's 0 says so, and Add item is its one row. Someone who can't add
+            {/* An empty group is folded, and opens to Add item. Someone who can't add
                 sees a quiet None instead (still a place a row can be dropped). */}
             {g.cards.length === 0 && add === null && <tr class="bt-none" data-list-end={draggable ? "" : undefined}><td colspan={span} class="small">None</td></tr>}
             {add !== null && (

@@ -5,7 +5,7 @@
 // Each pack records its cut (the engine's cut.rs): `bottom`, commits outside it whose history holds
 // everything its objects point to, proved at receive; and `heads`, the ref values it holds. A set
 // of live packs can be streamed when:
-// - every pack in it has a cut and no duplicates (no object twice);
+// - every pack in it has a cut, no duplicates (no object twice) and no stray tip (a refused ref's);
 // - each pack's bottom is a `have`, or a head of a pack in the set;
 // - every `want` is a head of the set.
 // Then everything the wants reach is in the set or in the client's history. Packs outside the set
@@ -32,15 +32,19 @@ interface StreamPlan {
   readonly common: readonly string[];
 }
 
+/** Whether a pack may hold commits no ref reaches (a push's refused refs): never handed out whole. */
+const isStray = (p: PacksSql.Val): boolean =>
+  p.stray !== undefined && p.stray.length > 0;
+
 /**
  * A full clone's stream: every live pack, when there are a few with no duplicates. Undefined when
- * the engine must build the pack (too many packs, a duplicate, nothing stored).
+ * the engine must build the pack (too many packs, a duplicate, a stray tip, nothing stored).
  */
 function planClone(packs: readonly PacksSql.Val[]): StreamPlan | undefined {
   if (
     packs.length === 0 ||
     packs.length > MAX_STREAM_PACKS ||
-    packs.some((p) => p.duplicates !== 0) ||
+    packs.some((p) => p.duplicates !== 0 || isStray(p)) ||
     objectsOf(packs) >= MAX_PACK_OBJECTS ||
     bytesOf(packs) > MAX_STREAM_BYTES
   )
@@ -63,7 +67,7 @@ function planStream(
   const byHead = new Map<string, PacksSql.Val & { cut: PacksSql.Cut }>();
   for (const p of packs) {
     const cut = p.cut;
-    if (cut !== null && p.duplicates === 0)
+    if (cut !== null && p.duplicates === 0 && !isStray(p))
       for (const h of cut.heads) byHead.set(h, { ...p, cut });
   }
   const chosen = new Map<string, PacksSql.Cut>();
