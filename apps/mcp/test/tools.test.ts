@@ -2279,6 +2279,92 @@ describe("the issue tools", () => {
     });
   });
 
+  it("issue names a cross-reference's source where the caller reads it, and only says so where it doesn't", async () => {
+    const xref = (eventId: number, repoId: number, number: number) => ({
+      kind: "event",
+      event: {
+        eventId,
+        issue: 7,
+        actor: null,
+        at: Date.UTC(2026, 11, 2),
+        data: { event: "cross-referenced" },
+        source: {
+          repoId,
+          number,
+          title: "From " + String(repoId),
+          isPull: false,
+          state: null,
+          draft: null,
+          mergedAt: null,
+        },
+      },
+    });
+    const w = fakeWorld({
+      repo: (s) => {
+        const a = repoAnswer(s);
+        if (s.path !== "/issues/7/page") return a;
+        const page: object =
+          typeof a.body === "object" && a.body !== null ? a.body : {};
+        const items = [xref(1, 501, 3), xref(2, 502, 4), xref(3, 999, 5)];
+        return {
+          ...a,
+          body: {
+            ...page,
+            timeline: {
+              total: items.length,
+              head: items,
+              headNext: null,
+              middle: null,
+              tailFrom: items.length,
+              tail: [],
+            },
+          },
+        };
+      },
+      reads: (s) =>
+        s.path === "/reads/readable"
+          ? {
+              status: 200,
+              body: {
+                found: [
+                  {
+                    asked: 502,
+                    repo: { repoId: 502, ownerLogin: "hubot", name: "kiosk" },
+                  },
+                ],
+              },
+            }
+          : answerFor(s),
+    });
+    const r = await callTool(w, w.accounts.person.token, "issue", {
+      repo: "mona/kiosk",
+      number: 7,
+    });
+    const sent = w.repoCalls().filter((c) => c.path === "/reads/readable");
+    // One read, for the other repositories only.
+    expect(sent.map((c) => at(c.body, "ids"))).toEqual([[502, 999]]);
+    expect(
+      (
+        at(
+          r.body,
+          "result",
+          "structuredContent",
+          "timeline",
+          "items",
+        ) as unknown[]
+      ).map((i) => at(i, "source")),
+    ).toEqual([
+      { repo: "mona/kiosk", number: 3, title: "From 501", pull_request: false },
+      {
+        repo: "hubot/kiosk",
+        number: 4,
+        title: "From 502",
+        pull_request: false,
+      },
+      "in a repository you can't read",
+    ]);
+  });
+
   it("issue answers an issue file's number: its file, its names as written, its File notification read", async () => {
     const file = {
       path: "issues/flaky.md",
@@ -2649,23 +2735,54 @@ describe("the watch tools", () => {
       expires_at: "1970-01-01T00:00:00.000Z",
       waits_for: "2 builds of the commit to finish",
     });
-    const done = await callTool(w, w.accounts.agent.token, "watch", {
+  });
+
+  it("watch on an issue subscribes to it, and unwatch unsubscribes, each one Repo call", async () => {
+    const w = fakeWorld({
+      repo: (s) =>
+        s.path === "/issues/7/subscription" && s.method === "PUT"
+          ? {
+              status: 200,
+              body: {
+                number: 7,
+                subscribed: at(s.body, "subscribed") === true,
+                reason: "manual",
+                at: 1,
+              },
+            }
+          : repoAnswer(s),
+    });
+    const on = await callTool(w, w.accounts.agent.token, "watch", {
       repo: "mona/kiosk",
-      id: "fix",
       issue: 7,
-      why: "then merge #7",
     });
-    expect(at(done.body, "result", "structuredContent")).toEqual({
-      id: "fix",
-      issue: 7,
-      done: "closed as completed",
+    expect(at(on.body, "result", "structuredContent")).toEqual({
+      repo: "mona/kiosk",
+      number: 7,
+      subscribed: true,
     });
+    const off = await callTool(w, w.accounts.agent.token, "unwatch", {
+      repo: "mona/kiosk",
+      pull_request: 7,
+    });
+    expect(at(off.body, "result", "structuredContent", "subscribed")).toBe(
+      false,
+    );
+    expect(
+      w
+        .repoCalls()
+        .filter((s) => s.to === "repo")
+        .map((s) => [s.method, s.path, s.body]),
+    ).toEqual([
+      ["PUT", "/issues/7/subscription", { subscribed: true }],
+      ["PUT", "/issues/7/subscription", { subscribed: false }],
+    ]);
   });
 
   it("refuses to wait without a why, on two things, or on a short sha, before any call", async () => {
     const w = fakeWorld({ repo: repoAnswer });
     for (const args of [
-      { issue: 7 },
+      { run: 1 },
       { issue: 7, run: 1, why: "x" },
       { commit: "abc1234", why: "x" },
       { issue: 7, paths: ["docs/**"], why: "x" },
