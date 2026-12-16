@@ -1784,11 +1784,26 @@ describe("who used it and when", () => {
     expect(await use(key, agent, { host: "evil.example.com" })).toMatchObject({
       may: false,
     });
+    // A call it isn't for, whose path carries another service's made-up token: the record keeps no path.
+    const ANOTHER = "made-up-bot-token-AAH9";
+    expect(
+      await use(key, agent, {
+        method: "POST",
+        path: "/bot123:" + ANOTHER + "/sendMessage",
+      }),
+    ).toMatchObject({ may: false });
     // An agent nobody gave it to: its try is written down too.
     const stranger = await makeAgent(repoId);
     expect(await use(key, stranger)).toMatchObject({ may: false });
-    const { uses, after } = await usesOf(repoId, key);
+    const { uses: all, after } = await usesOf(repoId, key);
     expect(after).toBeNull();
+    expect(JSON.stringify(all)).not.toContain(ANOTHER);
+    const posted = all.find((u) => u.call === "POST");
+    expect(posted).toMatchObject({
+      refused: 1,
+      why: "SITE_TOKEN isn't for this call",
+    });
+    const uses = all.filter((u) => u !== posted);
     const hour = uses[0]?.hour ?? 0;
     expect(hour % 3_600_000).toBe(0);
     expect(
@@ -1803,14 +1818,14 @@ describe("who used it and when", () => {
       {
         by: { kind: "agent", id: stranger.id },
         host: HOST,
-        call: "PUT /sites/maps",
+        call: "PUT",
         sent: 0,
         refused: 1,
       },
       {
         by: { kind: "agent", id: agent.id },
         host: "evil.example.com",
-        call: "PUT /sites/maps",
+        call: "PUT",
         sent: 0,
         refused: 1,
       },
@@ -1843,17 +1858,14 @@ describe("who used it and when", () => {
 
   it("reads a page at a time, latest first, none twice; by name too; and goes with the key", async () => {
     const { repoId, agent, key } = await ready();
-    // 128 calls of their own, 32 to a question, each a row.
+    // 128 hosts of their own, 32 to a question, each a row.
     for (let q = 0; q < 4; q++)
       await ok(
         ask(
           repoId,
           agent,
           Array.from({ length: 32 }, (_, i) =>
-            useOf(key, {
-              path: "/sites/s" + String(q * 32 + i),
-              method: "GET",
-            }),
+            useOf(key, { host: "h" + String(q * 32 + i) + ".example.com" }),
           ),
         ),
       );
@@ -1862,7 +1874,7 @@ describe("who used it and when", () => {
     if (first.after === null) throw new Error("no next page");
     const second = await usesOf(repoId, key, first.after);
     expect(second.after).toBeNull();
-    const calls = [...first.uses, ...second.uses].map((u) => u.call);
+    const calls = [...first.uses, ...second.uses].map((u) => u.host);
     // ready()'s, and the 128.
     expect(new Set(calls).size).toBe(129);
     expect(calls).toHaveLength(129);

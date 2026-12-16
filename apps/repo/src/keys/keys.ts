@@ -219,7 +219,8 @@ interface UseRecord {
 
 /**
  * The record of use, a row an hour for each who, host and call: how many were sent and refused, and when
- * the last was. `call`: the place's name for it, or the method and path asked for.
+ * the last was. `call`: the place's name for it, or the method alone; never the path, which can carry a
+ * credential of its own.
  */
 interface Used {
   readonly by: UsedBy;

@@ -659,9 +659,19 @@ async function use(
   return answer;
 }
 
-/** What the record of use calls a request: method and path, cut to a length a row can keep. */
-const asLabel = (asked: Keys.Use): string =>
-  (asked.method + " " + asked.path).slice(0, 200);
+/**
+ * Why a use was refused, as the record keeps it: never the path asked for, which can carry a credential of its
+ * own (key-place.ts, KeyCall), and every holder of secrets:write reads the record. The agent was told the
+ * whole of it; the record says only which part of the request the key's place didn't take.
+ */
+function recordedWhy(key: Keys.Val, asked: Keys.Use, message: string): string {
+  const verdict = KeyPlace.judge(key.place, asked);
+  if (verdict.may || message !== misplaced(key, asked, verdict.why))
+    return message;
+  return verdict.why === "method" || verdict.why === "path"
+    ? key.name + " isn't for this call"
+    : message;
+}
 
 /**
  * Write each answer in the record of use, sent or refused, for a key that's here: one about a key that
@@ -687,13 +697,14 @@ function record(
       return;
     const key = KeysSql.selectKey(sql, { number: id.number });
     if (key === undefined) return;
+    // The place's name for the call when one took it, else only the method: never the path.
     const verdict = answer.may ? KeyPlace.judge(key.place, asked) : undefined;
     records.push({
       number: id.number,
       by,
       host: asked.host,
-      call: (verdict?.may === true ? verdict.call : null) ?? asLabel(asked),
-      why: answer.may ? null : answer.message,
+      call: (verdict?.may === true ? verdict.call : null) ?? asked.method,
+      why: answer.may ? null : recordedWhy(key, asked, answer.message),
     });
   });
   if (records.length > 0)

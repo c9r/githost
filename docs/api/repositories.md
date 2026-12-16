@@ -122,9 +122,10 @@ address. These routes do by name what the repository's Keys page does, so a prog
   you take it away.
 - `DELETE …/keys/:name/agents/:login`: takes that use away. The agent's next request with the key fails.
 - `GET …/keys/:name/uses?after=`: who used the key and when, latest first, 100 rows a page. Each row covers
-  one hour for one agent or CI job (`by`), one host and one call: the place's name for the call, or the method
-  and path. It counts what was `sent` and what was `refused`, with the last refusal's reason. Refused tries are
-  in it too, including those by an agent nobody gave the key to. Rows are kept 90 days, and they go when the
+  one hour for one agent or CI job (`by`), one host and one call: the place's name for the call, or only the
+  method. The path is never kept, since a path can carry a credential of its own. It counts what was `sent`
+  and what was `refused`, with the last refusal's reason. Refused tries are in it too, including those by an
+  agent nobody gave the key to. Rows are kept 90 days, and they go when the
   key is removed. The key itself, and each agent on it, also say when they were last used (`lastUsedAt`).
 
 Every route needs `secrets: write` on the repository. Saving, changing and giving a key also need a person

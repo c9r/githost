@@ -9,7 +9,7 @@ CREATE TABLE keys_used (
   -- The hour's start, ms since the epoch.
   hour INTEGER NOT NULL,
   host TEXT NOT NULL,
-  -- The place's name for the call, or the method and path asked for.
+  -- The place's name for the call, or the method alone: never the path, which can carry a credential.
   call TEXT NOT NULL,
   sent INTEGER NOT NULL,
   refused INTEGER NOT NULL,
