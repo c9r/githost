@@ -19,7 +19,7 @@ import { setRevoked } from "@githost/directory/accounts";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import { MAX_CLAIMS_CHAIN } from "@githost/lib/claims";
 import { excessOf } from "@githost/lib/grant";
-import * as AuditSql from "@githost/lib/audit-sql";
+import * as AuditActs from "../audit/audit-acts.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -176,8 +176,8 @@ async function revoke(
   const { context } = access;
   const already = context.entity.revokedAt;
   const revokedAt = already ?? now;
-  const actor = AccountOps.actorOf(access);
-  const bumped = AuditSql.act(context.storage, { actor, now, admin }, () => {
+  const actor = AuditActs.actorOf(access);
+  const bumped = AuditActs.act(context, { actor, now, admin }, () => {
     let bumped = false;
     // An administrator's revoke outranks an owner's, before or after it; an owner's never lowers it.
     if (admin) TreeSql.setRevokedByAdmin(context.sql, true);
@@ -201,7 +201,25 @@ async function revoke(
   });
   if (bumped)
     await AgentsOps.deliverGrantChange(access, "The agent is revoked");
+  // The listing hears before this answers (1), so the owner's list read next shows it revoked;
+  // tree/step tells it again after a failure.
+  if (already === null) await tellListedNow(context, access.rid);
   return { accountId: context.entity.accountId, revokedAt };
+}
+
+/**
+ * Tell the listing of this account's mark now, from the request that set it, rather than only from
+ * its queue (tellListing: 1 for an account not retired). A retired one's listing also tells its Inbox
+ * (2), so it's left to tree/step, as is a failure, which tree/step still owes.
+ */
+async function tellListedNow(
+  context: Account.Context,
+  rid: string,
+): Promise<void> {
+  const state = TreeSql.selectState(context.sql);
+  if (!state.listedDirty || context.entity.retiredAt !== null) return;
+  if (await tellListing(context, state.markAt, rid))
+    TreeSql.clearListed(context.sql, state.markAt);
 }
 
 /** Who ends this account: the caller, or in a cascade the agent that made this one, by its id. */
@@ -295,8 +313,8 @@ async function restore(
       tokenId,
       agent.accountId,
     );
-  const actor = AccountOps.actorOf(access);
-  const bumped = AuditSql.act(context.storage, { actor, now }, () => {
+  const actor = AuditActs.actorOf(access);
+  const bumped = AuditActs.act(context, { actor, now }, () => {
     // Again, in the stretch that writes: a retirement or an administrator's revoke may have landed
     // while this waited.
     requireRevoked(context.entity);
@@ -367,8 +385,8 @@ async function retire(
   await requireRetirer(access);
   const already = context.entity.retiredAt;
   const retiredAt = already ?? now;
-  const actor = AccountOps.actorOf(access);
-  const bumped = AuditSql.act(context.storage, { actor, now }, () => {
+  const actor = AuditActs.actorOf(access);
+  const bumped = AuditActs.act(context, { actor, now }, () => {
     let bumped = false;
     if (already === null) {
       AccountOps.endAccountIn(context, { retiredAt }, now);

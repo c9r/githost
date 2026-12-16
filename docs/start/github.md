@@ -48,7 +48,7 @@ githost has no importer for them.
 | **Releases** | Tags, release notes and assets ([Releases](../api/releases.md)) |
 | **Webhooks** | GitHub's events, payloads and signatures ([Webhooks](../api/v3.md)) |
 | **REST** | GitHub's paths under `/api/v3`, for Octokit and your scripts, except [what's missing](#whats-missing) ([API](../api/index.md)) |
-| **`gh`** | The everyday commands for repositories, issues, pull requests and runs ([GitHub CLI](../api/gh.md)) |
+| **`gh`** | The everyday commands for repositories, issues, pull requests and runs, after `gh auth login --hostname githost.ai` ([GitHub CLI](../api/gh.md)) |
 
 ## What's different
 

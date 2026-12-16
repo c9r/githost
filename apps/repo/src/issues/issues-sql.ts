@@ -1720,6 +1720,25 @@ function selectCommenters(
     .map((r) => r.accountId);
 }
 
+/** Who has commented on an issue, by account after `after`, at most `limit`: a page of participants. */
+function selectParticipants(
+  sql: SqlStorage,
+  number: number,
+  after: number,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ accountId: number }>(
+      "SELECT DISTINCT author_id AS accountId FROM issue_comments WHERE number = ? AND deleted_at IS NULL " +
+        "AND author_id > ? ORDER BY author_id LIMIT ?",
+      number,
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.accountId);
+}
+
 /** What an account has authored here: pull requests, and how many of them merged (author_association). */
 type AuthorHistory = { readonly pulls: number; readonly mergedPulls: number };
 
@@ -2564,6 +2583,7 @@ export {
   selectLastCommentAt,
   selectAuthorHistory,
   selectCommenters,
+  selectParticipants,
   selectReactionCounts,
   selectReactions,
   insertReaction,
