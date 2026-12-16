@@ -3044,7 +3044,11 @@ function fakePulls(s: Sent): Answer | undefined {
     body: "So far.",
     submittedAt: null,
   };
-  const drafts = { review: pending, comments: [{ ...line, reviewId: 4 }] };
+  // The draft names a team, which shares the review's one limit of teams with its summary.
+  const drafts = {
+    review: pending,
+    comments: [{ ...line, reviewId: 4, body: "Why? @acceptance/drafted" }],
+  };
   const ok = (body: unknown): Answer => ({ status: 200, body });
   const thread = {
     threadId: 7,
