@@ -127,7 +127,9 @@ prints that page's address, and until when the old commits are kept.
 - **Its commits are served until storage is rewritten without them.** That starts at once and
   runs in the background, longer on a large repository. Until it finishes, new
   clones can contain it, and anyone who can read the repository can fetch it by SHA. Afterwards nothing serves it: not git, the
-  API or the web.
+  API or the web. To have a commit stop being served at once, remove the commit itself
+  ([Removing a commit](#removing-a-commit)); removing kept tips, or an administrator's expiry of
+  them, only lets go of them.
 - **A commit stays if something else still reaches it:** another branch or tag, another kept tip
   (each force push keeps its own), or a pull request. The name of each kept tip is in the list
   above, so check it for others.

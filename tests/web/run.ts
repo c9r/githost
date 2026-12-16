@@ -9991,6 +9991,13 @@ jobs:
       await b.get(
         `/agents/tree?${new URLSearchParams({ under: "ada/ada-bot", after: "stale" }).toString()}`,
       );
+      // The agents that aren't running, at a refused cursor; a new message, its form and its send.
+      await b.get("/agents/stopped?after=stale");
+      await b.get("/notifications/new?to=ada/ada-bot");
+      await b.post("/notifications/new", {
+        to: "ada/ada-bot",
+        text: "From the Inbox's New message.",
+      });
       // The routes a page's links, forms and islands ask for, which no page visit does.
       const atlas = "/acceptance/atlas";
       const asked = async (path: string, status: number): Promise<void> => {
@@ -10023,6 +10030,7 @@ jobs:
       await asked("/orgs/guild/teams", 200);
       await asked("/settings/repositories", 200);
       await asked("/orgs/guild/settings/repositories", 200);
+      await asked("/orgs/guild/settings/audit-log?why=repository-made", 200);
       await asked("/join", 303);
       // Their tails aren't ones these reads gave: refused, which costs the most.
       await asked("/-/read/events?after=none&wait=0", 410);

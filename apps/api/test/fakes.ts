@@ -273,6 +273,25 @@ const AGENT: Principal = {
   grantVersion: 0,
 };
 
+/** A backup job's token (program#375), as a seal carries it. */
+const BACKUP_TOKEN = {
+  token: {
+    id: "t-backup",
+    scopes: { instance_export: "read" },
+    repos: [],
+    refs: null,
+    paths: null,
+    expiresAt: Date.now() + 86_400_000,
+    agentsOrg: null,
+  },
+  credential: {
+    kind: "token",
+    id: "t-backup",
+    expiresAt: Date.now() + 86_400_000,
+    madeSignedIn: true,
+  },
+} as const satisfies Pick<Principal, "token" | "credential">;
+
 /** The site administrators auth's fake knows. */
 const SITE_ADMINS: ReadonlySet<number> = new Set([101]);
 
@@ -301,7 +320,9 @@ type AccountName =
   | "connector"
   | "narrow"
   | "wide"
-  | "manager";
+  | "manager"
+  | "backup"
+  | "lapsed";
 
 /** Each world's accounts, with fresh tokens: the seal cache is per isolate, shared by tests. */
 function newAccounts(): Readonly<Record<AccountName, FakeAccount>> {
@@ -346,6 +367,18 @@ function newAccounts(): Readonly<Record<AccountName, FakeAccount>> {
           agentsOrg: null,
         },
       },
+      kind: "p",
+    },
+    // mona's backup token (program#375): instance_export alone, no repositories, made signed in.
+    backup: {
+      token: newToken("p", 101) + "b",
+      principal: { ...ADMIN, ...BACKUP_TOKEN },
+      kind: "p",
+    },
+    // The same made by hubot, who isn't a site administrator: auth's maker check would refuse it.
+    lapsed: {
+      token: newToken("p", 102) + "b",
+      principal: { ...PERSON, ...BACKUP_TOKEN },
       kind: "p",
     },
     // hubot's that manages an organization's agents; auth says whose (the fakes don't).
@@ -435,6 +468,37 @@ async function jobKeySeal(): Promise<string> {
     sub: { kind: "service", purpose: "job-key", anonymous: true },
     aud: ["api", "repo"],
     exp: Date.now() + 60_000,
+    rid: "test-" + String(++sealsSigned),
+  });
+}
+
+/**
+ * The engine's claim for the instance's scheduled backup, as its egress puts it on each of the
+ * backup Container's requests (api's admin/instance-export.ts); or another issuer's, purpose's or
+ * acting's like it, or one already expired.
+ */
+async function instanceExportSeal({
+  iss = "engine",
+  purpose = "instance-export",
+  forId,
+  exp = Date.now() + 60_000,
+}: {
+  iss?: IssuerName;
+  purpose?: string;
+  forId?: number;
+  exp?: number;
+} = {}): Promise<string> {
+  const key = await importSigningKey(testServiceKeys(iss), {
+    iss,
+    ring: "service",
+  });
+  return await signClaims(key, {
+    sub:
+      forId === undefined
+        ? { kind: "service", purpose, anonymous: true }
+        : { kind: "service", purpose, for: forId },
+    aud: ["api"],
+    exp,
     rid: "test-" + String(++sealsSigned),
   });
 }
@@ -1100,6 +1164,9 @@ function fakeAccount(s: Sent): Answer {
   if (pitr !== undefined) return pitr;
   const admin = fakeAdminAccount(s);
   if (admin !== undefined) return admin;
+  // A backup token's export, recorded (credential-domain.ts postTokenExported).
+  if (s.method === "POST" && /^\/tokens\/[^/]+\/exported$/.test(s.path))
+    return { status: 204, body: undefined };
   const token: Credential.TokenCreated = {
     token: "ghp_agentnew",
     view: { ...TOKEN_VIEW, expiresAt: 2_000_000_000_000 },
@@ -4403,6 +4470,7 @@ function directoryRows(
   sql: string,
   params: readonly unknown[],
   extra: readonly FakeRepoRow[] = [],
+  siteAdmins: readonly number[] = [...SITE_ADMINS],
 ): unknown[] {
   const repos: readonly FakeRepoRow[] = [...DIRECTORY.repos, ...extra];
   const lc = (x: unknown) => (typeof x === "string" ? x.toLowerCase() : "");
@@ -4519,6 +4587,15 @@ function directoryRows(
         created_at: 1,
       }));
   }
+  // The site administrators by login (siteAdminsBetween), from the start: `siteAdmins`' accounts.
+  if (sql.includes("WHERE a.site_admin = 1 AND a.login_lc > ?")) {
+    const n = Number(params.at(-1));
+    return [...DIRECTORY.accounts]
+      .filter((a) => siteAdmins.includes(a.id))
+      .sort((a, b) => (a.login < b.login ? -1 : 1))
+      .slice(0, n)
+      .map(accountRow);
+  }
   throw new Error("the fake directory doesn't answer: " + sql);
 }
 
@@ -4526,6 +4603,7 @@ function directoryRows(
 function fakeDirectory(
   sent: Sent[],
   extra: readonly FakeRepoRow[] = [],
+  siteAdmins?: readonly number[],
 ): D1Like {
   const rowsOf = new Map<D1StatementLike, () => unknown[]>();
   const statement = (
@@ -4544,11 +4622,11 @@ function fakeDirectory(
           body: params,
         });
         return Promise.resolve({
-          results: directoryRows(sql, params, extra) as T[],
+          results: directoryRows(sql, params, extra, siteAdmins) as T[],
         });
       },
     };
-    rowsOf.set(st, () => directoryRows(sql, params, extra));
+    rowsOf.set(st, () => directoryRows(sql, params, extra, siteAdmins));
     return st;
   };
   const session: D1SessionLike = {
@@ -4614,6 +4692,8 @@ interface FakeOptions {
   readonly reach?: FakeReach | undefined;
   /** More repositories the directory has, beside DIRECTORY's. */
   readonly repos?: readonly FakeRepoRow[] | undefined;
+  /** Whom the directory flags a site administrator (auth's are SITE_ADMINS whatever this says). */
+  readonly siteAdmins?: readonly number[] | undefined;
   /** A test's own Repo answers, asked before the shared ones (undefined: not this test's). */
   readonly repo?: ((s: Sent) => Answer | undefined) | undefined;
   /** The acceptance org's one-member and one-team reads (fakeOrgReach) answer first (org-reads.test). */
@@ -4829,6 +4909,10 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
         getByName: (name: string) =>
           fakeStub("keys", name, sent, (st) => options.keys?.(st) ?? NOT_FOUND),
       },
+      ProjectDomain: {
+        getByName: (name: string) =>
+          fakeStub("project", name, sent, () => NOT_FOUND),
+      },
       InboxDomain: {
         getByName: (name: string) =>
           fakeStub(
@@ -4867,7 +4951,7 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
               (await fakeRepo(s, log, options.hidden ?? false)),
           ),
       },
-      directory: fakeDirectory(sent, options.repos ?? []),
+      directory: fakeDirectory(sent, options.repos ?? [], options.siteAdmins),
       AnonLimiter: anon,
       CredentialLimiter: credentials,
       VerifyLimiter: verify,
@@ -4942,7 +5026,9 @@ export {
   TAKEN_AGENT,
   WRITER_ID,
   claimAt,
+  instanceExportSeal,
   jobSeal,
+  openAt,
   reportSeal,
   fakeWorld,
   field,

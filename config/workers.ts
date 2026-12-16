@@ -78,6 +78,7 @@ const REPO_DOMAINS = [
   "TenantDomain",
   "InboxDomain",
   "RunnerQueueDomain",
+  "ProjectDomain",
 ] as const;
 
 const edge = (
@@ -182,7 +183,15 @@ export const WORKERS: readonly WorkerSpec[] = [
     dir: "apps/engine",
     // RunnerDomain is retired: defined for one release more, while a repo from before jobs-apart
     // still binds it, and then declared deleted (runner-domain.ts).
-    defines: ["EngineDomain", "JobDomain", "ContainerDomain", "RunnerDomain"],
+    defines: [
+      "EngineDomain",
+      "JobDomain",
+      "ContainerDomain",
+      "RunnerDomain",
+      "BackupDomain",
+    ],
+    // A scheduled backup names the commit it was taken on (backup-domain.ts).
+    version: true,
     binds: [],
   },
 ];

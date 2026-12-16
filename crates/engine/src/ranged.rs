@@ -489,13 +489,18 @@ pub(crate) fn index_key(key: &str) -> Option<String> {
     Some(format!("{}.idx", key.strip_suffix(".pack")?))
 }
 
-/// Store the index at `idx` of the pack under `key`. Best effort: without it, the next cold
-/// receive fills that pack whole and tries again.
-pub(crate) fn store_index(cfg: &Cfg, key: &str, idx: &Path) {
-    let Some(k) = index_key(key) else { return };
-    if let Err(e) = upload(cfg, &k, idx) {
-        eprintln!("index of {key}: not stored: {e}");
-    }
+/// Store the index at `idx` of the pack under `key`, beside it in R2, trying twice, 400 ms apart. Every listed
+/// pack needs its index there, or each cold reader downloads and indexes the whole pack
+/// (engine-reads.md I1), so a caller that stores a pack fails, and takes the pack back, when this
+/// does. A key that isn't a pack's has no index, and is Ok.
+pub(crate) fn store_index(cfg: &Cfg, key: &str, idx: &Path) -> Res<()> {
+    let Some(k) = index_key(key) else { return Ok(()) };
+    upload(cfg, &k, idx).or_else(|e| {
+        eprintln!("index of {key}: not stored ({e}); once more");
+        // A moment first, so one passing R2 failure doesn't fail the push.
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        upload(cfg, &k, idx)
+    })
 }
 
 fn index_dir(cfg: &Cfg, repo: &str) -> PathBuf {
@@ -586,8 +591,9 @@ pub(crate) fn open(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Vec<Pack>> {
         let own = format!("{repo}/");
         let own: Vec<&String> = without.iter().filter(|k| k.starts_with(&own)).collect();
         each(&own, FETCHES, |k| {
-            if let Ok((_, f)) = listed_index(cfg, repo, k) {
-                store_index(cfg, k, f.path());
+            // The receive goes on without it: the pack is filled now, and the next cold one tries again.
+            if let Err(e) = listed_index(cfg, repo, k).and_then(|(_, f)| store_index(cfg, k, f.path())) {
+                eprintln!("packs {repo}: index of {k} not stored: {e}");
             }
         });
     }
@@ -774,6 +780,13 @@ mod tests {
     /// The gateway's pack routes over `stored`, recording each request as "METHOD key range".
     #[allow(clippy::type_complexity)]
     fn gateway(stored: HashMap<String, Vec<u8>>) -> (String, Arc<Mutex<Vec<String>>>, Arc<Mutex<HashMap<String, Vec<u8>>>>) {
+        gateway_refusing(stored, |_| false)
+    }
+
+    /// `gateway`, answering 500 to a put of a key `refused` names. A delete of a pack takes its
+    /// index too, as the egress's does.
+    #[allow(clippy::type_complexity)]
+    fn gateway_refusing(stored: HashMap<String, Vec<u8>>, refused: fn(&str) -> bool) -> (String, Arc<Mutex<Vec<String>>>, Arc<Mutex<HashMap<String, Vec<u8>>>>) {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let url = format!("http://{}", server.server_addr().to_ip().unwrap());
         let (log, stored) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(stored)));
@@ -785,6 +798,19 @@ mod tests {
                 lock(&l).push(format!("{} {key} {}", req.method(), range.as_deref().unwrap_or("whole")));
                 let mut body = Vec::new();
                 req.as_reader().read_to_end(&mut body).unwrap();
+                if req.method() == &tiny_http::Method::Put && refused(&key) {
+                    req.respond(tiny_http::Response::empty(500)).ok();
+                    continue;
+                }
+                if req.method() == &tiny_http::Method::Delete {
+                    let mut st = lock(&st);
+                    st.remove(&key);
+                    if let Some(i) = index_key(&key) {
+                        st.remove(&i);
+                    }
+                    req.respond(tiny_http::Response::empty(204)).ok();
+                    continue;
+                }
                 if req.method() == &tiny_http::Method::Put {
                     lock(&st).insert(key, body);
                     req.respond(tiny_http::Response::empty(201)).ok();
@@ -809,6 +835,11 @@ mod tests {
 
     /// A push of one commit on `tip` to a repository whose only pack is `r/old.pack`.
     fn push(cfg: &Cfg, src: &Path, tip: &str, key: &str) -> crate::ReceiveRes {
+        try_push(cfg, src, tip, key).unwrap()
+    }
+
+    /// `push`, answering what the receive did.
+    fn try_push(cfg: &Cfg, src: &Path, tip: &str, key: &str) -> Res<crate::ReceiveRes> {
         let tree = line(src, &["rev-parse", &format!("{tip}^{{tree}}")], b"");
         let new = line(src, &["commit-tree", &tree, "-p", tip, "-m", key], b"");
         let pack = git(src, &["pack-objects", "--revs", "-q", "--stdout"], format!("{new}\n^{tip}\n").as_bytes());
@@ -821,7 +852,7 @@ mod tests {
             protect: vec![(name, tip.to_owned(), new)],
             ..Default::default()
         };
-        crate::receive(cfg, "r", r, &mut &pack[..]).unwrap()
+        crate::receive(cfg, "r", r, &mut &pack[..])
     }
 
     /// On a cold cache a push reads the listed pack's index and a few ranges of the pack, never the
@@ -920,6 +951,55 @@ mod tests {
         let m = gix_pack::index::File::at(&at, gix::hash::Kind::Sha1).unwrap();
         made.sort();
         assert_eq!(m.iter().map(|e| e.oid.to_string()).collect::<Vec<_>>(), made);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A pushed pack whose index can't be stored isn't stored either: the push fails, and the pack
+    /// put is taken back, so no listed pack lacks its index.
+    #[test]
+    fn a_push_whose_index_isnt_stored_stores_nothing() {
+        let root = scratch("unindexed-push");
+        let (src, pack, tip) = repository(&root, 5, &[]);
+        let file = |p: &Path| std::fs::read(p).unwrap();
+        let stored = HashMap::from([("r/old.pack".to_owned(), file(&pack)), ("r/old.idx".to_owned(), file(&pack.with_extension("idx")))]);
+        let (url, log, stored) = gateway_refusing(stored, |k| k == "r/new.idx");
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        assert!(try_push(&cfg, &src, &tip, "r/new.pack").is_err());
+        let log = lock(&log).clone();
+        assert_eq!(log.iter().filter(|l| l.starts_with("PUT r/new.idx")).count(), 2, "tried twice: {log:?}");
+        assert!(log.iter().any(|l| l.starts_with("DELETE r/new.pack")), "{log:?}");
+        let mut left: Vec<String> = lock(&stored).keys().cloned().collect();
+        left.sort();
+        assert_eq!(left, ["r/old.idx", "r/old.pack"]);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// The same for a pack the engine writes (a repack): stored with its index, or not at all.
+    #[test]
+    fn a_written_pack_whose_index_isnt_stored_stores_nothing() {
+        let root = scratch("unindexed-write");
+        let (src, pack, tip) = repository(&root, 30, &[]);
+        let file = |p: &Path| std::fs::read(p).unwrap();
+        let mut stored = HashMap::from([("r/old.pack".to_owned(), file(&pack)), ("r/old.idx".to_owned(), file(&pack.with_extension("idx")))]);
+        let tree = line(&src, &["rev-parse", &format!("{tip}^{{tree}}")], b"");
+        for n in ["a", "b"] {
+            let c = line(&src, &["commit-tree", &tree, "-p", &tip, "-m", n], b"");
+            stored.insert(format!("r/{n}.pack"), git(&src, &["pack-objects", "-q", "--stdout"], format!("{c}\n{tree}\n").as_bytes()));
+        }
+        let before: Vec<String> = stored.keys().cloned().collect();
+        let (url, log, stored) = gateway_refusing(stored, |k| k == "r/m.idx");
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        let body = br#"{"packs": ["r/old.pack", "r/a.pack", "r/b.pack"], "merge": ["r/a.pack", "r/b.pack"], "key": "r/m.pack"}"#;
+        assert!(crate::repack(&cfg, "r", body).is_err());
+        let log = lock(&log).clone();
+        assert!(log.iter().any(|l| l.starts_with("DELETE r/m.pack")), "{log:?}");
+        let mut left: Vec<String> = lock(&stored).keys().cloned().collect();
+        // The merged packs had no index stored: the fill made theirs and stored them (heal on fill).
+        let mut before = before;
+        before.extend(["r/a.idx".to_owned(), "r/b.idx".to_owned()]);
+        left.sort();
+        before.sort();
+        assert_eq!(left, before);
         std::fs::remove_dir_all(&root).ok();
     }
 
