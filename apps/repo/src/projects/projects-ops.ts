@@ -1245,6 +1245,11 @@ function checkView(
       invalid(`columns.limits: a limit is 1 to ${String(MAX_COLUMN_LIMIT)}`);
   if (v.roadmap.markers.length > MAX_MARKERS)
     invalid(`roadmap.markers: at most ${String(MAX_MARKERS)}`);
+  const markerKeys = v.roadmap.markers.map((m) =>
+    m.kind === "milestone" ? m.kind : m.kind + ":" + String(m.fieldId),
+  );
+  if (new Set(markerKeys).size !== markerKeys.length)
+    invalid("roadmap.markers names a marker twice");
   for (const m of v.roadmap.markers)
     if (m.kind !== "milestone") {
       const f = field(m.fieldId, "roadmap.markers");
