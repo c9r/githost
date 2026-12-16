@@ -358,8 +358,8 @@ fn cut_off(how: Option<&str>) -> String {
         "{CUT_OFF} while this session was running{}. You're on a new \
          one, in the same conversation. Your home folder is as it was last saved, which may be a \
          minute or so before the stop: your last changes may be missing, commands that were running \
-         are gone, and so are packages you installed outside your home folder, node_modules, and \
-         build output such as target. \
+         are gone, and so are packages you installed outside your home folder, node_modules that \
+         were installed rather than committed, and build output such as target. \
          What you had already pushed or posted did happen. Check where things stand before you \
          repeat anything, then carry on. If you had finished, end your turn.",
         how.map(|h| format!(" ({h})")).unwrap_or_default()
@@ -408,9 +408,10 @@ fn answered_since(conversation: &Path, at: i64) -> bool {
         .iter()
         .find(|v| v["type"] == "assistant")
         .and_then(|v| v["timestamp"].as_str())
-        // 2026-12-16T01:08:42.886Z, as `stamp` has it.
-        .map(|t| t[..t.len().min(19)].replace(['-', ':'], "") + "Z")
-        .is_some_and(|t| t >= stamp(at))
+        // Unreadable, it counts as not answered: held at most BEGIN_SECS, where a lost word is never
+        // heard of again.
+        .and_then(crate::util::parse_time)
+        .is_some_and(|t| t >= at)
 }
 
 /// How many times Claude Code has asked Claude since anything was last said: more than a few, and
