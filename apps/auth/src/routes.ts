@@ -874,6 +874,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "usage",
     method: "GET",
+    path: "/usage/goals",
+    accepts: [principal, service(FRONTS, "usage")],
+    subrequests: 1,
+    summary:
+      "The agent's spend by what its sessions were set on (goalKey): the top `limit` (10 when none is asked), the rest summed, and what it spent with no goal (not said). Who may read its budget may read this.",
+  },
+  {
+    aspect: "usage",
+    method: "GET",
     path: "/usage/days",
     accepts: [principal, service(FRONTS, "usage")],
     subrequests: 1,

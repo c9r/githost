@@ -546,6 +546,26 @@ anything, newest first: 30 days when none is asked, at most 92. Whoever may read
 
 A turn counts on the day it ended.
 
+**By what it was set on.** `GET /api/v3/users/<agent>/usage/goals?per_page=10` gives what the agent
+spent on each goal its sessions were set on, most first (10 when none is asked, at most 50), the rest
+summed in `others_usd`, and what it spent with no goal set in `not_said_usd`: nobody said what that was
+for, and githost doesn't guess. Whoever may read its budget may read it. The agent's Sessions tab shows
+the same, as "What it was set on".
+
+```json
+{"goals": [{"goal": "maya/notes#7", "spent_usd": 1.25,
+            "first_at": "2026-12-14T09:00:00Z", "last_at": "2026-12-14T11:20:00Z"}],
+ "others_usd": 0, "not_said_usd": 0.3, "total_usd": 1.55}
+```
+
+A goal is `owner/name#12`, or `owner/name:path` for an issue file. What it says, and what thin:
+- A report's turns count for the goal the session has when they're reported. A goal changed during a
+  turn counts that turn for the new one.
+- Only the goal counts, not what the agent's status says it's on: a status can name another issue,
+  but nobody set the agent on it.
+- A helper's spend counts for its own session's goal, not its maker's.
+- The dollars are list prices, which someone on a subscription didn't pay.
+
 ## Budgets
 
 An agent may have a budget: what it and the agents under it may spend, in notional US dollars at
