@@ -146,7 +146,10 @@ export const WORKERS: readonly WorkerSpec[] = [
     defines: [...REPO_DOMAINS, "NetworkDomain", "KeysDomain"],
     // The visibility beacon (src/repo/beacon.ts).
     cached: ["Beacon"],
-    binds: [edge("hooks"), edge("engine", ["EngineDomain", "JobDomain"])],
+    binds: [
+      edge("hooks"),
+      edge("engine", ["EngineDomain", "JobDomain", "ContainerDomain"]),
+    ],
   },
   {
     // A repository's push hooks, in the Worker Loader's sandbox: a leaf holding nothing, so hook
@@ -159,7 +162,7 @@ export const WORKERS: readonly WorkerSpec[] = [
   {
     role: "engine",
     dir: "apps/engine",
-    defines: ["EngineDomain", "JobDomain"],
+    defines: ["EngineDomain", "JobDomain", "ContainerDomain"],
     binds: [],
   },
 ];

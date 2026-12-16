@@ -1,5 +1,6 @@
 // The engine Worker (config/workers.ts; program design/repo-packs.md): EngineDomain, which fronts
-// each repository's Container; JobDomain, each CI job's Container; EngineEgress and JobEgress, those Containers' only ways out; and the default entry,
+// each repository's Container; JobDomain, each CI job's Container; ContainerDomain, each agent's;
+// EngineEgress, JobEgress and ContainerEgress, what those Containers' calls out reach; and the default entry,
 // EngineService, which repo calls for streams and storage. It binds nothing in the platform.
 import { WorkerEntrypoint } from "cloudflare:workers";
 import {
@@ -9,7 +10,10 @@ import {
 } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
+import { agentEgress } from "./agent-egress.ts";
+import type * as AgentGithost from "./agent-githost.ts";
 import type { EngineEnv } from "./cloudflare.ts";
+import { githostOf } from "./container-domain.ts";
 import { egress } from "./egress.ts";
 import { engineSecrets } from "./engine-domain.ts";
 import {
@@ -25,6 +29,7 @@ import { logPutRoute, packsRoute, putRoute } from "./service.ts";
 import workflowWasm from "../build/workflow.wasm";
 
 export { EngineDomain } from "./engine-domain.ts";
+export { ContainerDomain } from "./container-domain.ts";
 export { JobDomain } from "./job-domain.ts";
 
 /** What EngineDomain gives each Container start: the repository it serves. */
@@ -69,6 +74,35 @@ export class JobEgress extends WorkerEntrypoint<EngineEnv, JobEgressProps> {
       },
       send: (r) => fetch(r),
     });
+  }
+}
+
+/** What ContainerDomain gives each Container start: whose it is. */
+interface ContainerEgressProps {
+  readonly of?: AgentGithost.Of | undefined;
+}
+
+/** An agent's Container's calls to gateway.internal (agent-egress.ts). */
+export class ContainerEgress extends WorkerEntrypoint<
+  EngineEnv,
+  ContainerEgressProps
+> {
+  override async fetch(req: Request): Promise<Response> {
+    try {
+      const { of } = this.ctx.props;
+      if (of === undefined)
+        throw new HttpError({
+          status: 403,
+          message: "No container calls this",
+        });
+      return await agentEgress(req, {
+        of,
+        githost: githostOf(this.env),
+        folders: this.env.folders,
+      });
+    } catch (e) {
+      return toHttpErrorResponse(e);
+    }
   }
 }
 

@@ -662,9 +662,21 @@ function received(
 }
 
 /**
+ * Whether being in an agent's chain still counts for `p` here: a person in an org's agent's chain
+ * stays there after leaving the org, and counts only while they're a member (auth's isChainMember).
+ */
+const keepsChain = (
+  access: Tenant.ContextAccess,
+  p: ReturnType<typeof TenantAuth.principalOf>,
+): boolean =>
+  p.kind === "agent" ||
+  access.context.entity.kind === "User" ||
+  ReachSql.selectMember(access.context.sql, p.id) !== undefined;
+
+/**
  * An agent of this Tenant's, read as auth's agent pages admit readers (session-ops' requireReader):
- * the agent itself, any account in its chain (its person and each parent agent), and this Tenant's
- * owners (its person, or the org's owners). The chain is the home's own record (account/chain,
+ * the agent itself, any account in its chain (its person while they belong here, and each parent
+ * agent), and this Tenant's owners (its person, or the org's owners). The chain is the home's own record (account/chain,
  * from auth's tree), never a caller's: none kept, only the agent and the owners read. 404 for
  * anyone else, and for an account that isn't an agent homed here. Answers the chain kept ([] for
  * none), which caps the roles the agent's pages show.
@@ -683,7 +695,7 @@ function requireAgentReader(
     agent.ownerId !== access.context.entity.tenantId ||
     !(
       p.id === accountId ||
-      chain.includes(p.id) ||
+      (chain.includes(p.id) && keepsChain(access, p)) ||
       TenantAuth.isOwner(access, p)
     )
   )
