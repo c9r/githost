@@ -4841,7 +4841,7 @@ mod merge_fetch_tests {
             filter: filter::Filter::default(),
             tags: Vec::new(),
         };
-        let raw: HashSet<ObjectId> = parse_oids(&[gone.clone()]).into_iter().collect();
+        let raw: HashSet<ObjectId> = parse_oids(std::slice::from_ref(&gone)).into_iter().collect();
         assert!(shallow_walk(&db, &spec(raw), &Deepen::Relative(1)).is_err(), "walking from it fails");
         let known = client_shallows(&db, &[gone, tip.to_string()]);
         assert_eq!(known, HashSet::from([tip]), "only what's here");
