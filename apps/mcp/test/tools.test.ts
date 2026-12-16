@@ -3424,6 +3424,50 @@ describe("the supervisor tools", () => {
     ).toBe(true);
   });
 
+  it("agents and timeline read an organization's tree with `org`, from the top, at its Account", async () => {
+    const w = fakeWorld({ account: accountAnswer, reads: answerFor });
+    await callTool(w, w.accounts.person.token, "agents", { org: "acme" });
+    const tree = w
+      .repoCalls()
+      .find((c) => c.to === "account" && c.path.startsWith("/agents?"));
+    expect(tree?.path).toBe("/agents?tree=1&limit=50");
+    expect(tree?.name).toContain("103");
+    // A bare `under` with `org` is that organization's agent.
+    const u = fakeWorld({ account: accountAnswer });
+    const r = await callTool(u, u.accounts.person.token, "agents", {
+      org: "acme",
+      under: "scout",
+    });
+    expect(at(r.body, "result", "structuredContent", "error")).toContain(
+      "acme/scout",
+    );
+    const t = fakeWorld({
+      account: accountAnswer,
+      tenant: (s) =>
+        s.path.startsWith("/timeline?")
+          ? { status: 200, body: { events: [], next: null, retainedSince: 0 } }
+          : tenantAnswer(s),
+    });
+    await callTool(t, t.accounts.person.token, "timeline", { org: "acme" });
+    const calls = t.repoCalls();
+    expect(
+      calls.find((c) => c.to === "account" && c.path.startsWith("/agents?"))
+        ?.name,
+    ).toContain("103");
+    expect(calls.find((c) => c.path.startsWith("/timeline?"))?.name).toContain(
+      "103",
+    );
+    // A person's login, or one that isn't there, is no organization.
+    for (const org of ["hubot", "nobody"])
+      expect(
+        at(
+          (await callTool(t, t.accounts.person.token, "agents", { org })).body,
+          "result",
+          "isError",
+        ),
+      ).toBe(true);
+  });
+
   it("agents shows what an agent is on only where the caller reads its repository", async () => {
     const w = fakeWorld({
       // The goal is on mona/secret, which the caller doesn't read (answerFor finds mona/kiosk only).
