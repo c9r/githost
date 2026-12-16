@@ -8,6 +8,7 @@
 // Which ones end here: personal tokens (ghp_), web sessions (gho_), and agents' session tokens.
 // Runner, connector and installation tokens aren't kept in these tables and aren't ended yet: they
 // count as unknown (the design's "missing").
+import * as Audit from "@githost/lib/audit";
 import { HttpError } from "@githost/lib/http-error";
 import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
@@ -68,8 +69,13 @@ function revokeLeaked(
     ) {
       if (token.kind === "p") {
         grantChanged =
-          CredentialOps.revokeToken(context, token.tokenId, now) ||
-          grantChanged;
+          CredentialOps.revokeToken(
+            context,
+            token.tokenId,
+            now,
+            // githost ends it, not a person: as a token ended when its maker left.
+            Audit.NOBODY,
+          ) || grantChanged;
         tell(
           context,
           token.tokenId,
