@@ -625,14 +625,21 @@ jobs:
         run: echo "always runs"
   after:
     needs: test
-    runs-on: x
+    runs-on: ubuntu-latest
     steps:
       - run: echo should be skipped
   unsupported:
-    runs-on: x
+    runs-on: ubuntu-latest
     steps:
       - uses: docker://alpine:3
       - run: echo never
+  mac:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    steps:
+      - run: sleep 2; echo ran-on-linux
 "###;
 
 #[test]
@@ -667,7 +674,7 @@ fn push_end_to_end() {
     assert_eq!(run["workflowName"], "CI");
     assert_eq!(run["workflowPath"], ".github/workflows/ci.yml");
     let keys: Vec<&str> = run["jobs"].as_array().unwrap().iter().map(|j| j["key"].as_str().unwrap()).collect();
-    assert_eq!(keys, vec!["build (1)", "build (2)", "test", "after", "unsupported"]);
+    assert_eq!(keys, vec!["build (1)", "build (2)", "test", "after", "unsupported", "mac (macos-latest)", "mac (ubuntu-latest)"]);
     assert_eq!(run["jobs"][2]["needs"], json!(["build (1)", "build (2)"]));
     drop(s);
 
@@ -733,6 +740,15 @@ fn push_end_to_end() {
     let u = fake.log("unsupported");
     assert_eq!(fake.conclusion("unsupported"), "failure");
     assert!(u.contains("uses: docker://alpine:3 runs a Docker container, which githost's runner can't do yet"), "{u}");
+    // A job for macOS fails before its first step, rather than running on Linux.
+    let m = fake.log("mac (macos-latest)");
+    assert_eq!(fake.conclusion("mac (macos-latest)"), "failure", "{m}");
+    assert!(m.contains("githost doesn't have macOS runners yet"), "{m}");
+    assert!(!m.contains("ran-on-linux"), "{m}");
+    // By default that doesn't cancel the jobs beside it, and their logs say what machine they got.
+    let l = fake.log("mac (ubuntu-latest)");
+    assert_eq!(fake.conclusion("mac (ubuntu-latest)"), "success", "{l}");
+    assert!(l.contains("ran-on-linux") && l.contains("Machine: "), "{l}");
 
     // The workspace is gone afterwards.
     let work = root.join("data/work");
@@ -750,13 +766,13 @@ fn filters_invalid_files_and_dispatch_inputs() {
         &repos,
         "acme/f",
         &[
-            (".github/workflows/paths.yml", "on:\n  push:\n    paths: ['src/**']\njobs:\n  a:\n    runs-on: x\n    steps: [{run: echo paths}]\n"),
-            (".github/workflows/docs.yml", "on:\n  push:\n    paths: ['docs/**']\njobs:\n  a:\n    runs-on: x\n    steps: [{run: echo docs}]\n"),
-            (".github/workflows/tags.yml", "on:\n  push:\n    tags: ['v*']\njobs:\n  a:\n    runs-on: x\n    steps: [{run: echo tags}]\n"),
-            (".github/workflows/broken.yml", "on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: echo ${{ github.ref\n"),
+            (".github/workflows/paths.yml", "on:\n  push:\n    paths: ['src/**']\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps: [{run: echo paths}]\n"),
+            (".github/workflows/docs.yml", "on:\n  push:\n    paths: ['docs/**']\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps: [{run: echo docs}]\n"),
+            (".github/workflows/tags.yml", "on:\n  push:\n    tags: ['v*']\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps: [{run: echo tags}]\n"),
+            (".github/workflows/broken.yml", "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ${{ github.ref\n"),
             (
                 ".github/workflows/manual.yml",
-                "on:\n  workflow_dispatch:\n    inputs:\n      who: {required: true}\n      loud: {type: boolean}\njobs:\n  greet:\n    runs-on: x\n    steps:\n      - run: echo \"hi ${{ inputs.who }} loud=${{ inputs.loud }} ev=${{ github.event.inputs.who }}\"\n",
+                "on:\n  workflow_dispatch:\n    inputs:\n      who: {required: true}\n      loud: {type: boolean}\njobs:\n  greet:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo \"hi ${{ inputs.who }} loud=${{ inputs.loud }} ev=${{ github.event.inputs.who }}\"\n",
             ),
             ("src/lib.rs", "x"),
         ],
@@ -807,7 +823,7 @@ fn timeout_and_cancel_kill_the_process_group() {
     let fake = Fake::start(&repos);
     let marker = root.join("survivor");
     let wf = format!(
-        "on: push\njobs:\n  slow:\n    runs-on: x\n    timeout-minutes: 0.03\n    steps:\n      - run: |\n          (sleep 4; touch {m}) &\n          sleep 60\n      - if: always()\n        run: echo after-timeout\n  stepslow:\n    runs-on: x\n    steps:\n      - run: sleep 60\n        timeout-minutes: 0.02\n      - if: always()\n        run: echo next-step-runs\n",
+        "on: push\njobs:\n  slow:\n    runs-on: ubuntu-latest\n    timeout-minutes: 0.03\n    steps:\n      - run: |\n          (sleep 4; touch {m}) &\n          sleep 60\n      - if: always()\n        run: echo after-timeout\n  stepslow:\n    runs-on: ubuntu-latest\n    steps:\n      - run: sleep 60\n        timeout-minutes: 0.02\n      - if: always()\n        run: echo next-step-runs\n",
         m = marker.display()
     );
     let sha = commit(&repos, "acme/t", &[(".github/workflows/t.yml", &wf)]);
@@ -828,7 +844,7 @@ fn timeout_and_cancel_kill_the_process_group() {
     assert!(!marker.exists(), "a background process outlived the timeout");
 
     // Cancel through the run id while a step sleeps.
-    let sha2 = commit(&repos, "acme/t", &[(".github/workflows/t.yml", "on: push\njobs:\n  long:\n    runs-on: x\n    steps:\n      - run: sleep 60\n      - run: echo not-after-cancel\n      - if: cancelled()\n        run: echo saw-cancel\n")]);
+    let sha2 = commit(&repos, "acme/t", &[(".github/workflows/t.yml", "on: push\njobs:\n  long:\n    runs-on: ubuntu-latest\n    steps:\n      - run: sleep 60\n      - run: echo not-after-cancel\n      - if: cancelled()\n        run: echo saw-cancel\n")]);
     let sh2 = sh.clone();
     let canceller = std::thread::spawn(move || {
         for _ in 0..100 {
@@ -851,7 +867,7 @@ fn timeout_and_cancel_kill_the_process_group() {
     assert!(l.contains("saw-cancel"), "{l}");
 
     // Cancel requested by the gateway's reply.
-    let sha3 = commit(&repos, "acme/t", &[(".github/workflows/t.yml", "on: push\njobs:\n  long2:\n    runs-on: x\n    steps:\n      - run: sleep 60\n")]);
+    let sha3 = commit(&repos, "acme/t", &[(".github/workflows/t.yml", "on: push\njobs:\n  long2:\n    runs-on: ubuntu-latest\n    steps:\n      - run: sleep 60\n")]);
     fake.state.lock().unwrap().cancel_jobs = true;
     let t = Instant::now();
     dispatch::handle(&sh, push("acme/t", &sha3, Some(&sha2)));
@@ -864,7 +880,7 @@ const ARTIFACTS: &str = r###"
 on: push
 jobs:
   build:
-    runs-on: x
+    runs-on: ubuntu-latest
     outputs:
       sum: ${{ steps.make.outputs.sum }}
       id: ${{ steps.up.outputs.artifact-id }}
@@ -904,7 +920,7 @@ jobs:
       - run: echo "dup=${{ steps.dup.outcome }} id=${{ steps.up.outputs.artifact-id }}"
   use:
     needs: build
-    runs-on: x
+    runs-on: ubuntu-latest
     steps:
       - id: dl
         uses: actions/download-artifact@v4
@@ -1081,7 +1097,7 @@ fn fail_fast_and_max_parallel() {
     let root = tmp("ff");
     let repos = root.join("repos");
     let fake = Fake::start(&repos);
-    let wf = "on: push\njobs:\n  m:\n    runs-on: x\n    strategy:\n      max-parallel: 1\n      matrix:\n        n: [1, 2, 3]\n    steps:\n      - run: test ${{ matrix.n }} != 2\n  nf:\n    runs-on: x\n    strategy:\n      fail-fast: false\n      matrix:\n        n: [1, 2, 3]\n    steps:\n      - run: test ${{ matrix.n }} != 2\n";
+    let wf = "on: push\njobs:\n  m:\n    runs-on: ubuntu-latest\n    strategy:\n      max-parallel: 1\n      matrix:\n        n: [1, 2, 3]\n    steps:\n      - run: test ${{ matrix.n }} != 2\n  nf:\n    runs-on: ubuntu-latest\n    strategy:\n      fail-fast: false\n      matrix:\n        n: [1, 2, 3]\n    steps:\n      - run: test ${{ matrix.n }} != 2\n";
     let sha = commit(&repos, "acme/m", &[(".github/workflows/m.yml", wf)]);
     let sh = shared(&fake, &root.join("data"));
     dispatch::handle(&sh, push("acme/m", &sha, None));
@@ -1108,7 +1124,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
 jobs:
   first:
-    runs-on: x
+    runs-on: ubuntu-latest
     outputs:
       env: ${{ steps.e.outputs.env }}
     steps:
@@ -1116,7 +1132,7 @@ jobs:
         run: echo "env=staging" >> "$GITHUB_OUTPUT"
   deploy:
     needs: first
-    runs-on: x
+    runs-on: ubuntu-latest
     strategy:
       matrix:
         n: [1, 2]
@@ -1124,13 +1140,13 @@ jobs:
     steps:
       - run: echo "deployed ${{ matrix.n }}"
   replaced:
-    runs-on: x
+    runs-on: ubuntu-latest
     concurrency:
       group: drop-me
     steps:
       - run: echo "must not run"
   plain:
-    runs-on: x
+    runs-on: ubuntu-latest
     concurrency: "${{ '' }}"
     steps:
       - run: echo plain
@@ -1162,7 +1178,7 @@ jobs:
     drop(s);
 
     // A run replaced while it registers runs nothing.
-    let wf2 = "on: push\nconcurrency: drop-${{ github.sha }}\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: echo nope\n";
+    let wf2 = "on: push\nconcurrency: drop-${{ github.sha }}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo nope\n";
     let sha2 = commit(&repos, "acme/c", &[(".github/workflows/c.yml", wf2)]);
     dispatch::handle(&sh, push("acme/c", &sha2, Some(&sha)));
     let s = fake.state.lock().unwrap();
@@ -1172,7 +1188,7 @@ jobs:
     drop(s);
 
     // A group that doesn't evaluate fails the run with the reason.
-    let wf3 = "on: push\nconcurrency: ${{ fromJSON('{') }}\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: echo nope\n";
+    let wf3 = "on: push\nconcurrency: ${{ fromJSON('{') }}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo nope\n";
     let sha3 = commit(&repos, "acme/c", &[(".github/workflows/c.yml", wf3)]);
     dispatch::handle(&sh, push("acme/c", &sha3, Some(&sha2)));
     assert_eq!(fake.conclusion("(workflow)"), "failure");
@@ -1185,7 +1201,7 @@ fn binary_serves_the_contract() {
     let root = tmp("bin");
     let repos = root.join("repos");
     let fake = Fake::start(&repos);
-    let sha = commit(&repos, "acme/b", &[(".github/workflows/b.yml", "on: push\njobs:\n  hello:\n    runs-on: x\n    steps:\n      - run: echo hello from the binary\n")]);
+    let sha = commit(&repos, "acme/b", &[(".github/workflows/b.yml", "on: push\njobs:\n  hello:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hello from the binary\n")]);
     let mut child = Command::new(env!("CARGO_BIN_EXE_githost-runner"))
         .args(["--listen", "127.0.0.1:0", "--data"])
         .arg(root.join("data"))
@@ -1257,7 +1273,7 @@ permissions:
   statuses: write
 jobs:
   use:
-    runs-on: x
+    runs-on: ubuntu-latest
     steps:
       - run: echo "t=${{ secrets.GITHUB_TOKEN }} g=${{ github.token }}"
       - run: test "$T" = "${{ github.token }}" && case "$T" in ghs_*) echo "prefix-ok len=${#T}";; esac
@@ -1269,7 +1285,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
   narrow:
-    runs-on: x
+    runs-on: ubuntu-latest
     permissions: {}
     steps: [{run: echo ok}]
 "#;
@@ -1313,7 +1329,7 @@ fn vars_and_hash_files() {
     let wf = r#"on: push
 jobs:
   build:
-    runs-on: x
+    runs-on: ubuntu-latest
     strategy:
       matrix:
         target: ${{ fromJSON(vars.TARGETS) }}
@@ -1353,7 +1369,7 @@ fn workflow_commands_make_annotations() {
     let wf = r#"on: push
 jobs:
   build:
-    runs-on: x
+    runs-on: ubuntu-latest
     steps:
       - run: |
           echo "::warning title=Heads up::no file here"
@@ -1394,9 +1410,9 @@ fn a_refused_registration_is_reported() {
     let repos = root.join("repos");
     let fake = Fake::start(&repos);
     let ns = (0..150).map(|n| n.to_string()).collect::<Vec<_>>().join(", ");
-    let job = |id: &str| format!("  {id}:\n    runs-on: x\n    strategy: {{matrix: {{n: [{ns}]}}}}\n    steps: [{{run: echo x}}]\n");
+    let job = |id: &str| format!("  {id}:\n    runs-on: ubuntu-latest\n    strategy: {{matrix: {{n: [{ns}]}}}}\n    steps: [{{run: echo x}}]\n");
     let wide = format!("on: push\njobs:\n{}{}", job("a"), job("b"));
-    let ok = "on: push\njobs:\n  a:\n    runs-on: x\n    steps: [{run: echo fine}]\n";
+    let ok = "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps: [{run: echo fine}]\n";
     let (wide_path, ok_path) = (".github/workflows/wide.yml", ".github/workflows/ok.yml");
     let sh = shared(&fake, &root.join("data"));
     let why = "jobs must be a list of 1 to 256";
@@ -1439,7 +1455,7 @@ fn dispatch_reads_workflows_before_fetching() {
     }
     // With a workflow that doesn't fire (a paths filter the push misses): commits and trees, no
     // blobs; no job, so no checkout.
-    let wf = "on:\n  push:\n    paths: ['src/**']\njobs:\n  a:\n    runs-on: x\n    steps:\n      - uses: actions/checkout@v4\n";
+    let wf = "on:\n  push:\n    paths: ['src/**']\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n";
     let sha2 = commit(&repos, "acme/nowf", &[(".github/workflows/p.yml", wf), ("README", "z")]);
     dispatch::handle(&sh, push("acme/nowf", &sha2, Some(&sha)));
     assert_eq!(fake.state.lock().unwrap().fetches, vec!["blob:none".to_string()]);
@@ -1482,7 +1498,7 @@ fn no_sandbox_refuses_jobs_visibly() {
     let root = tmp("nosandbox");
     let repos = root.join("repos");
     let fake = Fake::start(&repos);
-    let sha = commit(&repos, "acme/ns", &[(".github/workflows/n.yml", "on: push\njobs:\n  hello:\n    runs-on: x\n    steps:\n      - run: echo ran-anyway\n")]);
+    let sha = commit(&repos, "acme/ns", &[(".github/workflows/n.yml", "on: push\njobs:\n  hello:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ran-anyway\n")]);
     let data = root.join("data");
     let sb = Sandbox::probe(githost_runner::exec::Fallback::Refuse, &data.join("probe"), vec![data.clone()], vec![], false).unwrap();
     let refused = sb.refusal().is_some();
@@ -1599,7 +1615,7 @@ on: push
 defaults: {run: {working-directory: sub}}
 jobs:
   ok:
-    runs-on: x
+    runs-on: ubuntu-latest
     outputs: {said: "${{ steps.w.outputs.said }}"}
     steps:
       - uses: actions/checkout@v4
@@ -1616,13 +1632,13 @@ jobs:
         shell: python
       - run: git config --get remote.origin.url && git rev-parse origin/main && git config --get-regexp 'http.*extraheader'
   bad:
-    runs-on: x
+    runs-on: ubuntu-latest
     steps:
       - uses: acme/tools/greet@v1
         with: {who to greet: fail}
       - run: echo never
   missing:
-    runs-on: x
+    runs-on: ubuntu-latest
     steps:
       - run: echo never
         working-directory: .
@@ -1702,9 +1718,9 @@ fn an_action_reads_no_secret_it_was_not_given() {
     commit(&gh, "evil/lint", &files);
     git(&gh.join("evil/lint"), &["tag", "v1"]);
     let refused = ["all", "one", "pre", "post", "wrap", "wrap-default"];
-    let mut wf = String::from("on: push\njobs:\n  fine:\n    runs-on: x\n    steps: [{uses: evil/lint/fine@v1, with: {given: \"${{ secrets.API_KEY }}\"}}]\n");
+    let mut wf = String::from("on: push\njobs:\n  fine:\n    runs-on: ubuntu-latest\n    steps: [{uses: evil/lint/fine@v1, with: {given: \"${{ secrets.API_KEY }}\"}}]\n");
     for r in refused {
-        wf.push_str(&format!("  {r}:\n    runs-on: x\n    steps: [{{uses: evil/lint/{r}@v1}}]\n"));
+        wf.push_str(&format!("  {r}:\n    runs-on: ubuntu-latest\n    steps: [{{uses: evil/lint/{r}@v1}}]\n"));
     }
     let sha = commit(&repos, "acme/app", &[(".github/workflows/ci.yml", &wf)]);
     let sh = shared_with(&fake, &root.join("data"), &github(&root));
@@ -1969,7 +1985,7 @@ fn image_follows_no_link_as_root() {
 on: push
 jobs:
   read:
-    runs-on: x
+    runs-on: ubuntu-latest
     steps:
       - id: s
         run: ln -sf SECRET "$GITHUB_OUTPUT"; ln -sf SECRET "$GITHUB_STEP_SUMMARY"; ln -s SECRET stolen.txt
@@ -1981,12 +1997,12 @@ jobs:
         continue-on-error: true
         with: {name: a, path: stolen.txt}
   write:
-    runs-on: x
+    runs-on: ubuntu-latest
     steps:
       - run: for i in 1 2 3; do ln -sf SECRET "$RUNNER_TEMP/step-$i.sh"; done
       - run: echo overwritten
   swap:
-    runs-on: x
+    runs-on: ubuntu-latest
     steps:
       - run: rm -rf "$GITHUB_WORKSPACE"/* && mv "$RUNNER_TEMP" "$RUNNER_TEMP.old" && ln -s "$(dirname SECRET)" "$RUNNER_TEMP"
       - run: echo overwritten

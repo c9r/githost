@@ -84,6 +84,16 @@ pub struct Outcome {
     /// What dependents see as needs.<id>.result (continue-on-error turns failure into success).
     pub result: String,
     pub outputs: Map<String, Value>,
+    /// Its `runs-on` asks for a machine githost doesn't have. That says nothing about the code, so it
+    /// cancels its matrix siblings only where the workflow writes `fail-fast: true`.
+    pub refused: bool,
+}
+
+impl Outcome {
+    /// A job that ended without outputs, `result` the same as its conclusion.
+    pub fn of(conclusion: &str) -> Outcome {
+        Outcome { conclusion: conclusion.into(), result: conclusion.into(), outputs: Map::new(), refused: false }
+    }
 }
 
 struct GwSink {
@@ -493,7 +503,10 @@ impl Runner<'_> {
             .collect();
         self.report("in_progress", None);
         self.line(&format!("##[group]Runner {}", self.env.cfg.name));
-        self.line(&format!("Job: {} ({}), runs-on: {} (recorded, not matched)", self.plan.name, self.plan.key, expr::to_string(&job.runs_on).replace("Array", &serde_json::to_string(&job.runs_on).unwrap_or_default())));
+        let runs_on = expr::eval_deep(&job.runs_on, &base_scope);
+        let asked = expr::to_json(runs_on.as_ref().unwrap_or(&job.runs_on));
+        self.line(&format!("Machine: {}", machine()));
+        self.line(&format!("Job: {} ({}), runs-on: {asked}", self.plan.name, self.plan.key));
         self.line(&format!("Workflow: {} at {}", wf.path, self.env.sha));
         self.line(&format!("Sandbox: {}", self.env.cfg.sandbox.describe()));
         if matches!(self.env.cfg.sandbox.kind, crate::exec::Kind::None(_)) {
@@ -526,6 +539,14 @@ impl Runner<'_> {
         }
         if let Some(u) = &job.unsupported {
             return fail(self, u);
+        }
+        match &runs_on {
+            Ok(v) => {
+                if let Some(m) = workflow::runs_on::refusal(v) {
+                    return Outcome { refused: true, ..fail(self, &format!("jobs.{}.runs-on: {m}", job.id)) };
+                }
+            }
+            Err(e) => return fail(self, &format!("jobs.{}.runs-on: {e}", job.id)),
         }
         if let Err(e) = self.setup_dirs() {
             return fail(self, &format!("could not create the job's workspace: {e}"));
@@ -727,7 +748,7 @@ impl Runner<'_> {
             conclusion
         };
         let result = if result == "failure" && continue_on_error { "success" } else { result };
-        Outcome { conclusion: conclusion.into(), result: result.into(), outputs }
+        Outcome { conclusion: conclusion.into(), result: result.into(), outputs, refused: false }
     }
 
     /// Make the job's directory, and from here on touch files only as the job's user (act_as):
@@ -1727,6 +1748,14 @@ fn git_identity_env(actor: &str, server_url: &str) -> Vec<(String, String)> {
         ("GIT_COMMITTER_NAME".into(), actor.into()),
         ("GIT_COMMITTER_EMAIL".into(), email),
     ]
+}
+
+/// The machine a job really got: its system, processor and CPUs.
+fn machine() -> String {
+    let release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+    let system = release.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).map_or(runner_os(), |n| n.trim_matches('"'));
+    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
+    format!("{system}, {}, {cpus} {}", runner_arch(), if cpus == 1 { "CPU" } else { "CPUs" })
 }
 
 #[cfg(test)]
