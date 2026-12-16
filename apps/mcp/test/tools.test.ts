@@ -916,9 +916,12 @@ function repoAnswer(s: Sent): Answer {
               rank: null,
               assignees: [],
               labels: [],
-              due: null,
+              due: i === 1 ? "2026-01-01" : null,
+              pastDue: i === 1,
               parent: null,
-              branch: null,
+              children: i === 1 ? { total: 2, closed: 0, late: 1 } : null,
+              branch: i === 1 ? "plan" : null,
+              diverged: i === 1,
               comments: 0,
             })),
           },
@@ -1160,7 +1163,11 @@ function repoAnswer(s: Sent): Answer {
           total: 1,
           head: [{ kind: "comment", comment: COMMENT }],
           headNext: null,
-          middle: null,
+          // As the Repo answers an offset into a timeline that fits whole: the slice lies between
+          // the head and the tail, so it's empty, and the items are the head's.
+          middle: s.path.includes("timeline_from=")
+            ? { from: 1, items: [], next: null }
+            : null,
           tailFrom: 1,
           tail: [],
         },
@@ -2291,7 +2298,7 @@ describe("the issue tools", () => {
     ]);
     // A later slice of the timeline reads it again, and marks nothing.
     const later = fakeWorld({ repo: repoAnswer });
-    await callTool(later, later.accounts.person.token, "issue", {
+    const past = await callTool(later, later.accounts.person.token, "issue", {
       repo: "mona/kiosk",
       number: 7,
       from: 20,
@@ -2301,6 +2308,23 @@ describe("the issue tools", () => {
       "repo",
       "directory",
     ]);
+    expect(at(past.body, "result", "structuredContent", "timeline")).toEqual({
+      total: 1,
+      from: 20,
+      items: [],
+    });
+    // An offset into a timeline short enough to come whole answers from that item on, not nothing.
+    const again = fakeWorld({ repo: repoAnswer });
+    const start = await callTool(again, again.accounts.person.token, "issue", {
+      repo: "mona/kiosk",
+      number: 7,
+      from: 0,
+    });
+    expect(at(start.body, "result", "structuredContent", "timeline")).toEqual({
+      total: 1,
+      from: 0,
+      items: [at(out, "timeline", "items", 0)],
+    });
   });
 
   it("issue answers an issue file's number: its file, its names as written, its File notification read", async () => {
@@ -3422,6 +3446,50 @@ describe("the supervisor tools", () => {
         "isError",
       ),
     ).toBe(true);
+  });
+
+  it("agents and timeline read an organization's tree with `org`, from the top, at its Account", async () => {
+    const w = fakeWorld({ account: accountAnswer, reads: answerFor });
+    await callTool(w, w.accounts.person.token, "agents", { org: "acme" });
+    const tree = w
+      .repoCalls()
+      .find((c) => c.to === "account" && c.path.startsWith("/agents?"));
+    expect(tree?.path).toBe("/agents?tree=1&limit=50");
+    expect(tree?.name).toContain("103");
+    // A bare `under` with `org` is that organization's agent.
+    const u = fakeWorld({ account: accountAnswer });
+    const r = await callTool(u, u.accounts.person.token, "agents", {
+      org: "acme",
+      under: "scout",
+    });
+    expect(at(r.body, "result", "structuredContent", "error")).toContain(
+      "acme/scout",
+    );
+    const t = fakeWorld({
+      account: accountAnswer,
+      tenant: (s) =>
+        s.path.startsWith("/timeline?")
+          ? { status: 200, body: { events: [], next: null, retainedSince: 0 } }
+          : tenantAnswer(s),
+    });
+    await callTool(t, t.accounts.person.token, "timeline", { org: "acme" });
+    const calls = t.repoCalls();
+    expect(
+      calls.find((c) => c.to === "account" && c.path.startsWith("/agents?"))
+        ?.name,
+    ).toContain("103");
+    expect(calls.find((c) => c.path.startsWith("/timeline?"))?.name).toContain(
+      "103",
+    );
+    // A person's login, or one that isn't there, is no organization.
+    for (const org of ["hubot", "nobody"])
+      expect(
+        at(
+          (await callTool(t, t.accounts.person.token, "agents", { org })).body,
+          "result",
+          "isError",
+        ),
+      ).toBe(true);
   });
 
   it("agents shows what an agent is on only where the caller reads its repository", async () => {
@@ -4897,6 +4965,21 @@ describe("board, schema, promote, overlaps, session", () => {
       assignees: [],
       labels: [],
       due: null,
+    });
+    // What a card says beside its title: past due, its children with how many are late, and a
+    // version read from a branch that both sides changed.
+    expect(at(board, "columns", 0, "top", 1)).toEqual({
+      path: "issues/a1.md",
+      number: 2,
+      title: "Card 1",
+      rank: null,
+      assignees: [],
+      labels: [],
+      due: "2026-01-01",
+      past_due: true,
+      children: { total: 2, closed: 0, late: 1 },
+      branch: "plan",
+      diverged: true,
     });
     expect(at(board, "columns", 0, "more")).toBe(4);
     expect(at(board, "columns", 0, "rest")).toMatch(

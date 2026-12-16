@@ -164,6 +164,34 @@ fn at_capacity(capacity: usize) -> String {
 
 /// The longest a repository's clone may take before the start fails.
 const CLONE_TIMEOUT: Duration = Duration::from_secs(900);
+/// How many times a start tries a clone that failed in a way that may pass, and how long it waits
+/// before each try again (that times the try).
+const CLONE_TRIES: u32 = 3;
+const CLONE_BACKOFF: Duration = Duration::from_secs(10);
+
+/// Whether a failed clone may go through if tried again: githost said so, or the connection broke
+/// or timed out on the way. Refusals (not found, no access) won't.
+fn clone_may_pass(err: &str) -> bool {
+    let e = err.to_ascii_lowercase();
+    !(e.contains("not found")
+        || e.contains(" 403")
+        || e.contains(" 401")
+        || e.contains("authentication"))
+        && [
+            "try again",
+            "early eof",
+            "index-pack",
+            "rpc failed",
+            "timed out",
+            "connection",
+            " 500",
+            " 502",
+            " 503",
+            " 504",
+        ]
+        .iter()
+        .any(|w| e.contains(w))
+}
 
 /// How long a session may take to begin on what it was launched with before it's put to sleep.
 const BEGIN_SECS: i64 = 600;
@@ -328,7 +356,11 @@ pub fn remember(home: &Path, cfg: &Config, token: &str) -> Res<Memory> {
     ];
     skip.extend(processes.clone());
     let store = crate::memory::Http::new(&format!("{}/disk", c.gateway), token);
-    let mut memory = Memory::new(&person, skip, Box::new(store)).lean_clones(cfg.host());
+    // Clones are kept whole (objects and all): a restore from the saved folder takes a minute or
+    // two, where one fetched again from githost waits on githost building a pack for it, which took
+    // up to 14 minutes for githost/program (clones.rs). Clones saved without their objects before
+    // this are still woken (wake_clones).
+    let mut memory = Memory::new(&person, skip, Box::new(store));
     let from = std::time::Instant::now();
     let found = memory
         .restore()
@@ -420,7 +452,7 @@ fn is_said(v: &serde_json::Value) -> bool {
 
 /// What Claude Code said when the conversation's last turn ended in an error instead of an answer.
 /// Its process ends as after any turn, so without this the session looks asleep with its work done.
-fn failed_turn(conversation: &Path) -> Option<String> {
+fn failed_turn(conversation: &Path) -> Option<Failed> {
     let last = last_records(conversation).into_iter().find(is_said)?;
     if last["isApiErrorMessage"] != json!(true) {
         return None;
@@ -428,7 +460,43 @@ fn failed_turn(conversation: &Path) -> Option<String> {
     let text = last["message"]["content"][0]["text"]
         .as_str()
         .unwrap_or("an error");
-    Some(text.chars().take(200).collect())
+    let text: String = text.chars().take(200).collect();
+    // A limit (429) or Claude away (5xx) passes: Claude Code gave up on it after its own tries, and
+    // what comes next may well go through. Anything else the API refused it would refuse again.
+    let passing = last["apiErrorStatus"]
+        .as_u64()
+        .is_some_and(|s| s == 429 || s >= 500)
+        || last["error"] == json!("rate_limit")
+        || text.contains("hit your limit")
+        || text.contains("usage limit");
+    // When the limit resets, as Claude Code noted it: seconds or milliseconds since the epoch, or
+    // a time in words.
+    let resets = &last["apiErrorParams"]["rate_limit_info"]["resetsAt"];
+    let until = resets
+        .as_i64()
+        .map(|n| if n < 100_000_000_000 { n * 1000 } else { n })
+        .or_else(|| {
+            resets
+                .as_str()
+                .and_then(crate::util::parse_time)
+                .map(|t| t * 1000)
+        })
+        .filter(|_| passing);
+    Some(Failed {
+        text,
+        passing,
+        until,
+    })
+}
+
+/// How the conversation's last turn failed: what Claude Code said, and whether it passes.
+#[derive(Debug, PartialEq)]
+struct Failed {
+    text: String,
+    /// A limit or an outage: the next message may get through, so it's what wakes the session.
+    passing: bool,
+    /// When a limit resets (epoch ms), if Claude Code said.
+    until: Option<i64>,
 }
 
 /// How githost's plugin answers in the model's place once the agent's budget is spent
@@ -616,11 +684,24 @@ impl Runner {
         if !self.untold.lock().unwrap().contains(session) || !self.save() {
             return;
         }
+        let mut until = None;
         let why = self.session(session).and_then(|s| {
             let failed = self.transcript_path(&s).and_then(|p| failed_turn(&p));
+            until = failed.as_ref().and_then(|f| f.until);
             match (failed, self.unheard(&s)) {
+                // A limit or an outage: a plain sleep, so what it's sent next wakes it, and its
+                // backoff bounds the wakes while the limit holds. Said in the runner's report.
+                (Some(e), _) if e.passing => {
+                    let w = format!(
+                        "session {session} of {} went to sleep on a turn Claude refused for now: {}",
+                        s.agent.login, e.text
+                    );
+                    record(&self.home, json!({ "warning": w }));
+                    self.warnings.lock().unwrap().push(w);
+                    None
+                }
                 // Failed for good: said, and githost doesn't wake it again (it would fail again).
-                (Some(e), _) => Some(format!("its last turn failed: {e}")),
+                (Some(e), _) => Some(format!("its last turn failed: {}", e.text)),
                 // Not a failure: whatever cut it short (it was stopped before its first turn, say),
                 // what it's sent next wakes it. Said here only, so githost's Inbox hears it's asleep;
                 // its backoff bounds the wakes if it goes on not answering.
@@ -637,7 +718,10 @@ impl Runner {
                 (None, None) => None,
             }
         });
-        match self.api.state(session, "asleep", why.as_deref()) {
+        match self
+            .api
+            .state_until(session, "asleep", why.as_deref(), until)
+        {
             Ok(()) => {
                 self.untold.lock().unwrap().remove(session);
             }
@@ -1324,14 +1408,14 @@ impl Runner {
         // alongside the others': a wake waits on the slowest, not on all of them in turn.
         static WAKING: Mutex<()> = Mutex::new(());
         let _one = WAKING.lock().unwrap_or_else(|e| e.into_inner());
-        let woken: Vec<(PathBuf, Res<()>, Duration)> = std::thread::scope(|scope| {
+        let woken: Vec<(PathBuf, Res<Vec<String>>, Duration)> = std::thread::scope(|scope| {
             let env = &env;
             let all: Vec<_> = waiting
                 .into_iter()
                 .map(|g| {
                     scope.spawn(move || {
                         let began = Instant::now();
-                        let r = crate::clones::wake(&g, env);
+                        let r = crate::clones::wake(&g, env, crate::clones::FETCH_LIMIT);
                         (g, r, began.elapsed())
                     })
                 })
@@ -1344,7 +1428,8 @@ impl Runner {
             eprintln!(
                 "githostd: {repo}: {} ({} ms)",
                 match &r {
-                    Ok(()) => "its objects are back".to_string(),
+                    Ok(said) if said.is_empty() => "its objects are back".to_string(),
+                    Ok(said) => format!("its objects are back, without: {}", said.join("; ")),
                     Err(e) => format!("its objects couldn't be put back: {e}"),
                 },
                 took.as_millis()
@@ -1352,8 +1437,11 @@ impl Runner {
             record(
                 &self.home,
                 match r {
-                    Ok(()) => {
-                        json!({ "session": s.session, "woke": repo, "ms": took.as_millis() as u64 })
+                    Ok(said) => {
+                        if !said.is_empty() {
+                            note += &crate::clones::lost(&g, &said);
+                        }
+                        json!({ "session": s.session, "woke": repo, "ms": took.as_millis() as u64, "lost": said })
                     }
                     Err(e) => {
                         note += &crate::clones::still_waiting(&g, &e);
@@ -1404,10 +1492,26 @@ impl Runner {
                 json!({ "session": s.session, "cloning": r.url }),
             );
             let began = Instant::now();
-            let (code, _, err) = crate::harness::run("git", &args, None, &env, CLONE_TIMEOUT)
-                .map_err(|e| format!("cloning {}: {e}", r.url))?;
-            if code != 0 {
-                return Err(format!("cloning {}: {}", r.url, err.trim()));
+            // A clone githost refused for now ("try again": a busy repository's pack not ready;
+            // githost.ai, 2026-12-16) is tried again, a few times, before the start fails.
+            let mut tried = 0;
+            loop {
+                tried += 1;
+                let (code, _, err) = crate::harness::run("git", &args, None, &env, CLONE_TIMEOUT)
+                    .map_err(|e| format!("cloning {}: {e}", r.url))?;
+                if code == 0 {
+                    break;
+                }
+                let err = err.trim().to_string();
+                if tried >= CLONE_TRIES || !clone_may_pass(&err) {
+                    return Err(format!("cloning {}: {err}", r.url));
+                }
+                record(
+                    &self.home,
+                    json!({ "session": s.session, "clone_failed": r.url, "try": tried, "why": err }),
+                );
+                let _ = std::fs::remove_dir_all(&dest);
+                std::thread::sleep(CLONE_BACKOFF * tried);
             }
             record(
                 &self.home,
@@ -1673,6 +1777,7 @@ impl Runner {
         )
     }
 
+    // By login, not session: a retired agent's name is never given again (auth's retiredNameHeld).
     fn retire(&self, job: &Job) -> Res<serde_json::Value> {
         let login = &job.agent.login;
         let live = self
@@ -2646,6 +2751,21 @@ mod tests {
     }
 
     #[test]
+    fn a_clone_githost_refused_for_now_is_tried_again_and_a_refusal_isnt() {
+        let busy = "remote: githost: this repository changed faster than a pack for its clones was built; try again\n\nfatal: early EOF\nfatal: fetch-pack: invalid index-pack output";
+        assert!(clone_may_pass(busy));
+        assert!(clone_may_pass(
+            "error: RPC failed; HTTP 502 curl 22 The requested URL returned error: 502"
+        ));
+        assert!(!clone_may_pass(
+            "remote: Repository not found.\nfatal: repository 'https://githost.ai/x/y.git/' not found"
+        ));
+        assert!(!clone_may_pass(
+            "fatal: unable to access 'https://githost.ai/x/y.git/': The requested URL returned error: 403"
+        ));
+    }
+
+    #[test]
     fn a_job_that_leaves_its_session_running_is_answered_before_the_save() {
         let r = Runner::new(
             std::env::temp_dir().join(format!("githostd-answer-{}", std::process::id())),
@@ -2734,7 +2854,45 @@ mod tests {
         let answered =
             r#"{"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]}}"#;
         std::fs::write(&p, [said, failed, after].join("\n")).unwrap();
-        assert_eq!(failed_turn(&p).as_deref(), Some("API Error: 400 away"));
+        let told = |text: &str, passing: bool| {
+            Some(Failed {
+                text: text.to_string(),
+                passing,
+                until: None,
+            })
+        };
+        assert_eq!(failed_turn(&p), told("API Error: 400 away", false));
+        // A limit, or Claude away, passes; so does a limit said only in words.
+        for (status, text, passing) in [
+            (429, "API Error: 429 rate_limit_error", true),
+            (529, "API Error: 529 overloaded_error", true),
+            (500, "API Error: 500 api_error", true),
+            (0, "You've hit your limit · resets 3pm (UTC)", true),
+            (401, "API Error: 401 authentication_error", false),
+        ] {
+            let record = json!({"type": "assistant", "isApiErrorMessage": true,
+                "apiErrorStatus": status, "message": {"content": [{"type": "text", "text": text}]}});
+            std::fs::write(&p, [said, &record.to_string(), after].join("\n")).unwrap();
+            assert_eq!(failed_turn(&p), told(text, passing), "{status}");
+        }
+        // A limit that says when it resets, in seconds or milliseconds.
+        for resets in [json!(1_797_400_000), json!(1_797_400_000_000_i64)] {
+            let record = json!({"type": "assistant", "isApiErrorMessage": true, "apiErrorStatus": 429,
+                "apiErrorParams": {"rate_limit_info": {"resetsAt": resets}},
+                "message": {"content": [{"type": "text", "text": "You've hit your limit"}]}});
+            std::fs::write(&p, [said, &record.to_string(), after].join("\n")).unwrap();
+            assert_eq!(
+                failed_turn(&p).and_then(|f| f.until),
+                Some(1_797_400_000_000)
+            );
+        }
+        // A failure for good has no time to wait for.
+        let record = json!({"type": "assistant", "isApiErrorMessage": true, "apiErrorStatus": 400,
+            "apiErrorParams": {"rate_limit_info": {"resetsAt": 1_797_400_000}},
+            "message": {"content": [{"type": "text", "text": "API Error: 400"}]}});
+        std::fs::write(&p, [said, &record.to_string(), after].join("\n")).unwrap();
+        assert_eq!(failed_turn(&p).and_then(|f| f.until), None);
+        std::fs::write(&p, [said, failed, after].join("\n")).unwrap();
         // It went on afterwards.
         std::fs::write(&p, [said, failed, said, answered, after].join("\n")).unwrap();
         assert_eq!(failed_turn(&p), None);

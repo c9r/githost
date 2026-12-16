@@ -2234,6 +2234,18 @@ async function invitations(
       return { invitations: out, more: true, omitted };
     out.push({ ...toInvitation(r), answerable: answers(r.inviteeId) });
   }
+  // One repository's list is that repository's: to whoever can't read it and wasn't invited to it,
+  // it isn't there, as a name that isn't (an empty list would say it exists).
+  if (
+    q.repoId !== undefined &&
+    out.length === 0 &&
+    !owner &&
+    TenantAuth.rankWithin(access, p, q.repoId, {
+      public: true,
+      direct: true,
+    }) === 0
+  )
+    refuse(404, "not-found", "Not Found");
   return { invitations: out, more: false, omitted };
 }
 
