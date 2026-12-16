@@ -288,10 +288,15 @@ async function disk(
       }
       let put: R2Object | null;
       try {
-        put = await egress.folders.put(key, request.body, {
-          ...(sha256 === null ? {} : { sha256 }),
-          ...([...onlyIf.keys()].length === 0 ? {} : { onlyIf }),
-        });
+        // put with onlyIf answers null when the condition fails: called apart, its overload says so.
+        const hashed = sha256 === null ? {} : { sha256 };
+        put =
+          [...onlyIf.keys()].length === 0
+            ? await egress.folders.put(key, request.body, hashed)
+            : await egress.folders.put(key, request.body, {
+                ...hashed,
+                onlyIf,
+              });
       } catch (e) {
         if (sha256 === null) throw e;
         throw new HttpError({
@@ -300,9 +305,6 @@ async function disk(
           message: `Not kept: R2 didn't take it as the bytes hashed (${e instanceof Error ? e.message : String(e)})`,
         });
       }
-      // R2 answers null when onlyIf fails; workers-types' overload for options without a literal
-      // `onlyIf` says it never does, so the narrowing below is the types' mistake, not dead code.
-      // oxlint-disable-next-line typescript/no-unnecessary-condition
       if (put === null)
         throw new HttpError({
           status: 412,
