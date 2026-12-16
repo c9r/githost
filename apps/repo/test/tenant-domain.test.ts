@@ -5642,6 +5642,23 @@ describe("the feed and reviews, as a reader sees them", () => {
         whole.events.map((e) => e.id),
       );
     }
+    // A set reads those the caller reads and leaves out the rest: one not here yet, or not theirs.
+    const unknown = (await ok(
+      home,
+      "GET",
+      "/timeline?agentIds=" + String(A.agent) + ",987654",
+      as("person"),
+    )) as Timeline.Page;
+    expect(unknown.events.map((e) => e.id)).toEqual(
+      whole.events.map((e) => e.id),
+    );
+    const outsider = (await ok(
+      home,
+      "GET",
+      "/timeline?agentIds=" + String(A.agent),
+      as("member"),
+    )) as Timeline.Page;
+    expect(outsider.events).toEqual([]);
     const notMine = await call(home, "GET", "/timeline?all=1", as("agent"));
     expect(notMine.status).toBe(404);
     await notMine.text();

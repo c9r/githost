@@ -146,17 +146,7 @@ pub fn pack_unpushed(git_dir: &Path) -> Res<()> {
         &[],
         Some(tips.as_bytes()),
     )?;
-    let mut listed = format!("{:x}\n", Sha256::digest(&objects));
-    // A shallow clone: how deep a wake fetches, the most commits any of origin's branches it saw
-    // has here, so it gets back at least what was here.
-    if git_dir.join("shallow").is_file() {
-        let mut depth = 1;
-        for id in &seen {
-            let n = text(git(git_dir, &["rev-list", "--count", id], &[], None)?);
-            depth = depth.max(n.trim().parse::<u64>().map_err(|e| e.to_string())?);
-        }
-        listed.push_str(&format!("depth {depth}\n"));
-    }
+    let listed = format!("{:x}\n", Sha256::digest(&objects));
     let pack = git_dir.join(UNPUSHED);
     let list = git_dir.join(LISTED);
     if pack.is_file() && fs::read_to_string(&list).is_ok_and(|l| l == listed) {
@@ -204,9 +194,11 @@ pub fn waiting_in<'a>(root: &Path, known: impl Iterator<Item = &'a String>) -> V
 }
 
 /// Put a waiting clone's objects back: origin's history up to the commits the clone saw there,
-/// fetched by their ids with `env` (the session's credential), as deep as the clone was if it's
-/// shallow; then the pack of what origin lacked. Whole, or an error saying what's missing, and the
-/// clone left waiting.
+/// fetched by their ids with `env` (the session's credential); then the pack of what origin lacked.
+/// Never shallow, even for a shallow clone (whose own `shallow` file still says where its history
+/// stops): githost streams a fetch with no depth and no haves from the packs it stores, and builds a
+/// pack for one with a depth (apps/repo's git-fetch.ts), which took 248 s on githost/program.
+/// Whole, or an error saying what's missing, and the clone left waiting.
 pub fn wake(git_dir: &Path, env: &[(String, String)]) -> Res<()> {
     let at = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     let url = config(git_dir, "remote.origin.url");
@@ -236,13 +228,7 @@ pub fn wake(git_dir: &Path, env: &[(String, String)]) -> Res<()> {
         if seen.is_empty() {
             return Ok(());
         }
-        let depth = fs::read_to_string(git_dir.join(LISTED))
-            .unwrap_or_default()
-            .lines()
-            .find_map(|l| l.strip_prefix("depth ").map(|d| format!("--depth={d}")));
-        let mut args = vec!["fetch", "-q", "--no-tags", "--no-write-fetch-head"];
-        args.extend(depth.as_deref());
-        args.push(&url);
+        let mut args = vec!["fetch", "-q", "--no-tags", "--no-write-fetch-head", &url];
         args.extend(seen.iter().map(String::as_str));
         git(&waking, &args, env, None).map(|_| ()).map_err(|e| {
             format!(
