@@ -285,6 +285,23 @@ describe("answers: passing one on", () => {
     });
   });
 
+  it("wakes whoever it tells only for someone who may write here", async () => {
+    const reach = (role: "write" | "read") =>
+      withCollab((access) => {
+        decide(access, postgres);
+        const after = EventsSql.lastSeq(access.context.sql);
+        // Asked the question, so may pass its answer on either way.
+        const told = pass(
+          access,
+          { number: null, accountId: OTHER },
+          acting(AGENT, role, OWNER),
+        );
+        return [told.how, ...heard(access, after).map((h) => h.delivery.reach)];
+      });
+    expect(await reach("write")).toEqual(["told", "now"]);
+    expect(await reach("read")).toEqual(["told", "send"]);
+  });
+
   it("refuses an open question, your own work, and a reader who wasn't told", async () => {
     const out = await withCollab((access) => {
       decide(access, {});

@@ -723,7 +723,7 @@ const tellAboutDecision: Tool = {
   name: "tell_about_decision",
   title: "Pass an answer on",
   description:
-    "Tells whoever has work that a decision's answer may reach, one piece of work a call: name its pull request or issue by `number` (its author is told, and your reason is a comment there too), or, for work with neither yet, the `agent` doing it. They hear the answer in the words of whoever gave it, then your `why`, marked as yours, and are woken if asleep. The decision's page shows who has been told. Anyone who can write here, asked the question, or was told of the answer may pass it on.",
+    "Tells whoever has work that a decision's answer may reach, one piece of work a call: name its pull request or issue by `number` (its author is told, and your reason is a comment there too), or, for work with neither yet, the `agent` doing it. They hear the answer in the words of whoever gave it, then your `why`, marked as yours; an agent that's asleep is woken for it if you can write here. The decision's page shows who has been told. Anyone who can write here, asked the question, or was told of the answer may pass it on.",
   inputSchema: object(
     {
       repo: S.repo,
