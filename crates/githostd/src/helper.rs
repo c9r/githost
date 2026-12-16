@@ -44,7 +44,7 @@ pub fn serve(
     let socket = Path::new(addr);
     if socket.as_os_str().len() > 100 {
         return Err(std::io::Error::other(format!(
-            "socket path too long for a Unix socket ({} bytes): {}; set `socket` in config.json",
+            "socket path too long for a Unix socket ({} bytes): {}; set `helper` in config.json to a shorter path",
             socket.as_os_str().len(),
             socket.display()
         )));
