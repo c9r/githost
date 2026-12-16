@@ -2753,6 +2753,7 @@ describe("report_usage", () => {
           turn: "t1",
           state: "idle",
           at: "2026-12-14T10:00:00Z",
+          cost_usd: 0.1234567,
           usage: [
             {
               model: "claude-opus-5-5",
@@ -2802,6 +2803,13 @@ describe("report_usage", () => {
       turns: [{ turn: "t2", state: "busy", at: "2026-12-14T10:00:00Z" }],
     });
     expect(at(bad.body, "result", "isError")).toBe(true);
+    const owed = await callTool(w, w.accounts.agent.token, "report_usage", {
+      session: "0123456789abcdef0123",
+      turns: [
+        { turn: "t3", state: "idle", at: "2026-12-14T10:00:00Z", cost_usd: -1 },
+      ],
+    });
+    expect(at(owed.body, "result", "isError")).toBe(true);
     expect(w.repoCalls()).toHaveLength(1);
   });
 });

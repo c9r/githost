@@ -312,6 +312,104 @@ describe("usage", () => {
     ]);
   });
 
+  it("closes days gone by into one entry each, and nothing a page reads changes", async () => {
+    await world();
+    await funded(10_000_000);
+    const now = Date.now();
+    const old = now - 4 * Ledger.DAY_MS;
+    const spend = (id: string, at: number, goal: string | null) =>
+      inAgent(ACCOUNTS.agent, (context) => {
+        context.storage.transactionSync(() =>
+          LedgerSql.append(context, {
+            ...Ledger.moneyEntry({
+              id,
+              kind: "open",
+              at,
+              microUsd: -20,
+              agentId: ACCOUNTS.agent,
+            }),
+            kind: "spend",
+            session: "s1",
+            goal,
+            model: "claude-opus-5-5",
+            output: 1,
+          }),
+        );
+      });
+    for (let i = 0; i < 5; i++) await spend("call:" + String(i), old + i, null);
+    await spend("call:goal", old + 9, "mona/notes#7");
+    await spend("call:new", now, null);
+    const read = async () => ({
+      ledger: await ledgerOf(ACCOUNTS.agent),
+      state: await stateOf(ACCOUNTS.agent),
+      days: (
+        await call(
+          ACCOUNTS.agent,
+          await seal("person"),
+          "GET",
+          "/usage/days",
+          null,
+        )
+      ).body,
+      goals: (
+        await call(
+          ACCOUNTS.agent,
+          await seal("person"),
+          "GET",
+          "/usage/goals",
+          null,
+        )
+      ).body,
+    });
+    const spends = () =>
+      inAgent(ACCOUNTS.agent, (context) =>
+        context.sql
+          .exec<{ id: string }>(
+            "SELECT id FROM Ledger WHERE kind = 'spend' ORDER BY id",
+          )
+          .toArray()
+          .map((r) => r.id),
+      );
+    const before = await read();
+    expect(await spends()).toHaveLength(7);
+    // The next spend finds them old, and queues the closing.
+    await inAgent(ACCOUNTS.agent, (context) =>
+      BudgetSpendOps.spend(
+        context,
+        "test",
+        [
+          {
+            ...Ledger.moneyEntry({
+              id: "call:none",
+              kind: "open",
+              at: now,
+              microUsd: 0,
+              agentId: ACCOUNTS.agent,
+            }),
+            kind: "spend",
+            session: "s1",
+            model: "claude-opus-5-5",
+          },
+        ],
+        null,
+      ),
+    );
+    await runs(ACCOUNTS.agent, "budget/close");
+    const after = await spends();
+    expect(after.filter((id) => id.startsWith("day:"))).toHaveLength(2);
+    expect(after).toContain("call:new");
+    expect(after).toHaveLength(4);
+    expect(await read()).toEqual(before);
+    // Again, with one more that came late for that day: it joins the day's.
+    await spend("call:late", old + 20, null);
+    await inAgent(ACCOUNTS.agent, (context) => {
+      BudgetSpendOps.receiveClose(context);
+      BudgetSpendOps.receiveClose(context);
+    });
+    expect(await spends()).toHaveLength(4);
+    expect((await stateOf(ACCOUNTS.agent)).spent).toBe(8 * 20);
+  });
+
   it("keeps the session's activity at its latest turn by the turn's own time", async () => {
     await world();
     await report([{ ...turn("t2", 20, 1), state: "idle" }]);
