@@ -78,8 +78,9 @@ if (Astro.request.method === "POST" && !shut) {
 }
 
 const mirror = shut ? null : await readMirror(services, found);
-// Choosing a key: this repository's saved keys by name (Repo says which are given to the mirror).
-const keys = !shut && mirror === null && isPublic ? (await keysList(services, found)).keys : [];
+// Choosing a key: this repository's saved keys given to the mirror (Repo takes only one the setter gave it).
+const saved = !shut && mirror === null && isPublic ? (await keysList(services, found)).keys : [];
+const keys = saved.filter((k) => k.mirror);
 const did = Astro.request.method === "POST" ? null : Astro.url.searchParams.get("did");
 const removing = Astro.url.searchParams.get("confirm") === "remove";
 const short = (sha: string) => sha.slice(0, 7);
@@ -118,18 +119,20 @@ const reached = mirror === null ? "" : mirror.refs.map((r) => r.replace(/^refs\/
               <div class="field">
                 <label for="mi-key">The key it pushes with</label>
                 {keys.length === 0 ? (
-                  <p class="key-plain" id="mi-key">{name} has no saved keys yet. <a href={`${repoSettingsPath(name, "keys")}/new`}>Save one</a> for that host, and give it to the mirror.</p>
+                  saved.length === 0
+                    ? <p class="key-plain" id="mi-key">{name} has no saved keys yet. <a href={`${repoSettingsPath(name, "keys")}/new`}>Save one</a> for that host, then let the mirror push with it on its page.</p>
+                    : <p class="key-plain" id="mi-key">No key here is given to the mirror yet. On a <a href={repoSettingsPath(name, "keys")}>key’s page</a>, under “Who may use it”, let the mirror push with it.</p>
                 ) : (
                   <select id="mi-key" name="key" required aria-describedby={why.key === undefined ? "mi-key-hint" : "mi-key-why mi-key-hint"} aria-invalid={why.key === undefined ? undefined : "true"} {...(why.key !== undefined ? { "data-focus-on-load": "" } : {})}>
                     {keys.map((k) => <option value={k.name} selected={k.name === keyName}>{k.name}</option>)}
                   </select>
                 )}
                 <KeyWhy id="mi-key-why" why={why.key} />
-                <span class="hint" id="mi-key-hint">One you’ve given to the mirror on its page, that goes to that host. It’s your key, so only you can change where the mirror pushes.</span>
+                {keys.length > 0 && <span class="hint" id="mi-key-hint">One you’ve given to the mirror on its page, that goes to that host. It’s your key, so only you can change where the mirror pushes.</span>}
               </div>
               <KeyWhy id="mi-form-why" why={why.form} />
             </div>
-            <div class="set-foot"><Button type="submit" variant="primary" name="action" value="set">Mirror it</Button></div>
+            <div class="set-foot"><Button type="submit" variant="primary" name="action" value="set" disabled={keys.length === 0}>Mirror it</Button></div>
           </form>
         )
       ) : (
