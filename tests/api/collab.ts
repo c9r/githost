@@ -2724,7 +2724,9 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         [201, `acceptance-agents:fx`, "fx", f1, fork, true, "main"],
         `open ${r.text}`,
       );
-      // rita only reads the base: NONE, on the pull and on its pull_request events (CI holds fork runs on it).
+      // rita reads the base by a direct grant, so she's its COLLABORATOR, as on GitHub, where any
+      // invited collaborator is one whatever the permission (NONE is for no relation at all). The
+      // pull and its pull_request events carry the same stored value.
       forkAssociation = r.json.author_association;
       const n = r.json.number;
       // The base has the objects: refs/pull/<n>/head fetches from it alone, whole.
@@ -2836,7 +2838,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
       )!;
       eq(
         sync.pull_request?.author_association,
-        "NONE",
+        "COLLABORATOR",
         `synchronize carries the stored author_association ${JSON.stringify(sync)}`,
       );
       // Merge in the base; the fork's commits land there.
@@ -3671,7 +3673,11 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
   await check(
     "collab: a pull request from a fork by someone who only reads the base is author_association NONE",
     async () => {
-      eq(forkAssociation, "NONE", "a reader's fork pull: author_association");
+      eq(
+        forkAssociation,
+        "COLLABORATOR",
+        "a directly granted reader's fork pull: author_association",
+      );
     },
   );
 
