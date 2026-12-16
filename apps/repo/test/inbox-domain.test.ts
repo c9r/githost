@@ -772,8 +772,11 @@ describe("the Inbox's edge", () => {
     )) as Inbox.MessageState;
     expect(read.readAt).not.toBe(null);
     expect(read.readAt ?? 0).toBeGreaterThanOrEqual(before.sentAt);
-    // The recipient may ask too; a stranger, and an id that isn't here, are told nothing.
+    // The recipient may ask too, and whoever answers for it, as its credential says.
     expect(await ok(name, "GET", path, as("agent"))).toEqual(read);
+    await chainOf(name, { owner: A.person, chain: [A.member], version: 1 });
+    expect(await ok(name, "GET", path, as("member"))).toEqual(read);
+    // A stranger, and an id that isn't here, are told nothing.
     for (const [who, p] of [
       ["stranger", path],
       ["person", "/messages/0123456789abcdef"],
@@ -783,6 +786,37 @@ describe("the Inbox's edge", () => {
       expect(res.status).toBe(404);
       await res.text();
     }
+  });
+
+  it("lets whoever answered for an agent when it sent a message ask whether it was read", async () => {
+    await addAccount(env.directory, { id: A.person, login: LOGINS.person });
+    const inbox = await fresh("person");
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: { ...principal("agent"), chain: [A.member, A.person] },
+    });
+    const res = await stubOf(inbox).fetch("https://inbox.local/messages", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + seal,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ text: "The parser landed.", repoId: null }),
+    });
+    expect(res.status).toBe(201);
+    const { messageId } = (await res.json()) as Inbox.MessageAnswer;
+    expect(
+      await ok(inbox, "GET", "/messages/" + messageId, as("member")),
+    ).toMatchObject({ messageId, readAt: null });
+    const stranger = await call(
+      inbox,
+      "GET",
+      "/messages/" + messageId,
+      as("stranger"),
+    );
+    expect(stranger.status).toBe(404);
+    await stranger.text();
   });
 
   it("takes a message between an organization's agent and its owners, or whoever made it while they're a member", async () => {

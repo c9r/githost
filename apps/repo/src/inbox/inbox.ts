@@ -40,6 +40,11 @@ interface ActorRef {
   readonly kind: "User" | "Bot";
   /** An agent's owner; null for a person, and for an agent whose owner its sender didn't know. */
   readonly ownerId: number | null;
+  /**
+   * Who answered for an agent that sent a message, as its credential said then (its creator first):
+   * they may ask whether it was read. Absent for anyone else's line.
+   */
+  readonly above?: readonly number[];
 }
 
 type SubjectType =
