@@ -98,7 +98,7 @@ function rateHeaders(charge: Charge): Record<string, string> {
   const out: Record<string, string> = { "X-RateLimit-Limit": String(b.limit) };
   if (who.kind !== "anonymous" || rate.refused !== null) {
     out["X-RateLimit-Remaining"] = String(
-      rate.refused === "primary" ? 0 : b.remaining,
+      rate.refused === "primary" || rate.refused === "owner" ? 0 : b.remaining,
     );
     out["X-RateLimit-Used"] = String(b.used);
   }
@@ -117,13 +117,18 @@ class RateRefused extends Error {
     super(
       secondary
         ? "You have exceeded a secondary rate limit. Please wait a few minutes before you try again. If you reach out to GitHub Support for help, please include the request ID."
-        : who.kind === "anonymous"
-          ? "API rate limit exceeded for your IP address. (But here's the good news: Authenticated requests get a higher rate limit. Check out the documentation for more details.)"
-          : "API rate limit exceeded for " +
-            (who.kind === "job"
-              ? "this job's GITHUB_TOKEN"
-              : "user ID " + String(who.id ?? 0)) +
-            ". If you reach out to GitHub Support for help, please include the request ID.",
+        : rate.refused === "owner" && who.kind === "account"
+          ? // The bucket an owner's agents share (auth's ratelimit-ops.ts), not the agent's own.
+            "API rate limit exceeded for the owner of user ID " +
+            String(who.id ?? 0) +
+            ": this hour's requests by all of its owner's agents, which share one bucket, have used it. The agent's own limit still has room. A site administrator can raise the owner's limit."
+          : who.kind === "anonymous"
+            ? "API rate limit exceeded for your IP address. (But here's the good news: Authenticated requests get a higher rate limit. Check out the documentation for more details.)"
+            : "API rate limit exceeded for " +
+              (who.kind === "job"
+                ? "this job's GITHUB_TOKEN"
+                : "user ID " + String(who.id ?? 0)) +
+              ". If you reach out to GitHub Support for help, please include the request ID.",
     );
     this.name = "RateRefused";
     this.status = secondary ? 429 : 403;

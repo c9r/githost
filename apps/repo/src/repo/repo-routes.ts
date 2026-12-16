@@ -107,7 +107,7 @@ const REPO_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 2,
     summary:
-      "Purge a deleted repository before its window ends (its owner or its organization's, signed in: 403 `sign-in-required` for an agent or a token): 202, recorded as repo.purged; its name is freed when the purge's parts finish.",
+      "Purge a deleted repository before its window ends (its owner or its organization's, signed in: 403 `sign-in-required` for an agent or a token). `{name}`, when given, is what its caller confirmed: 409 when it names another. 202, recorded as repo.purged; its name is freed when the purge's parts finish.",
   },
   {
     aspect: "repo",

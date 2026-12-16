@@ -7,6 +7,7 @@ import { UNKNOWN_SHAPE, type Shape } from "@githost/lib/known-keys";
 import migration0002 from "../../migrations/keys/0002-shape.sql";
 import migration0003 from "../../migrations/keys/0003-audit.sql";
 import migration0004 from "../../migrations/keys/0004-jobs.sql";
+import migration0005 from "../../migrations/keys/0005-audit-send.sql";
 import type * as Keys from "./keys.ts";
 
 /** Append only. */
@@ -15,6 +16,7 @@ const migrations: readonly Migration[] = [
   { aspect: "keys", version: 2, name: "shape", sql: migration0002 },
   { aspect: "keys", version: 3, name: "audit", sql: migration0003 },
   { aspect: "keys", version: 4, name: "jobs", sql: migration0004 },
+  { aspect: "keys", version: 5, name: "audit-send", sql: migration0005 },
 ];
 
 type KeyRow = {
@@ -380,8 +382,48 @@ function deleteJobs(sql: SqlStorage): void {
   sql.exec("DELETE FROM keys_jobs RETURNING job_id").toArray();
 }
 
+/** Every key and every use of one, each with its entry: the repository is purged. */
+function deleteKeys(sql: SqlStorage): void {
+  deleteUsers(sql);
+  sql.exec("DELETE FROM keys_saved RETURNING number").toArray();
+}
+
+/** This object's name (`r7`), which its keys' ids start with; undefined before the first key. */
+function selectScope(sql: SqlStorage): string | undefined {
+  return sql
+    .exec<{ readonly scope: string }>(
+      "SELECT scope FROM keys_home WHERE one = 1",
+    )
+    .toArray()[0]?.scope;
+}
+
+/** The tries at sending audit copies that have failed in a row. */
+function selectSendFailed(sql: SqlStorage): number {
+  return (
+    sql
+      .exec<{ readonly failed: number }>(
+        "SELECT failed FROM keys_audit_send WHERE one = 1",
+      )
+      .toArray()[0]?.failed ?? 0
+  );
+}
+
+function putSendFailed(sql: SqlStorage, failed: number): void {
+  sql
+    .exec(
+      "INSERT INTO keys_audit_send (one, failed) VALUES (1, ?) " +
+        "ON CONFLICT (one) DO UPDATE SET failed = excluded.failed RETURNING one",
+      failed,
+    )
+    .toArray();
+}
+
 export {
   countKeys,
+  deleteKeys,
+  putSendFailed,
+  selectScope,
+  selectSendFailed,
   deleteJob,
   deleteJobs,
   putJob,

@@ -202,6 +202,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "which hooks have acted on which of the source's events: delivery bookkeeping for events the target never saw",
   push_hook_spent:
     "what each hook has done about one cause lately: a limit's count, started afresh on the target",
+  push_hook_starts:
+    "the agents hooks asked to start lately: a limit's count, and answers awaited from the source's auth",
 
   // Repository state that is the source's alone: its delete, restore and transfer sagas.
   repo_deletion: "a deletion in progress",
@@ -228,6 +230,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "the expiry pass's mark: restore arms it again for the kept tips it restores",
 
   // Events: delivery.
+  repo_retention:
+    "when the source's next retention step is due, and the size last warned about: the target's own events arm its own",
   repo_event_cursor:
     "how far the source's Tenant acked the stream: the target's starts its own",
 

@@ -41,7 +41,7 @@ storage [counts](billing.md#plan-and-usage-plans-a-githost-extension). Then it's
 | `POST /api/v3/deleted-repos/:id/restore` | Its owner, or an owner of its organization (for an agent's repository, the agent's owner). A collaborator, even an administrator, can't, as on GitHub. `{id, name, full_name}`. 409 for the few seconds a delete takes to settle, 403 with `plan_limit` when the plan has no room for another repository |
 | `DELETE /api/v3/deleted-repos/:id` | Its owner, or an owner of its organization (for an agent's repository, the agent's owner), **signed in**: 403 for an agent and for any token. 202, and nothing brings it back |
 
-Settings › Repositories restores them. No page deletes one for good yet.
+Settings › Repositories, yours or an organization's, restores them and deletes them for good: Delete for good… asks for the name typed, and only its owner, or an owner of its organization, signed in, may.
 
 They go by `id`, from the list, because a deleted repository answers to no name. After it's deleted for
 good, its storage stops counting and its name is free within moments.
@@ -104,6 +104,31 @@ updates go through the same rules, compare-and-swap and ref log as a push, credi
 Each request makes a fixed number of subrequests, whatever the size; completing makes about 7.
 An upload never completed is aborted a day after its start, and its size stops counting then. An
 applied import's object is deleted ([Deploying](../selfhost/deploy.md)).
+
+### Keys: `/api/repos/:owner/:repo/keys/:name`
+A key is a credential for a service outside githost: a Cloudflare token or a package registry's, say.
+You save it with the address it may go to, and you let agents use it. An agent never holds the key
+itself. Its container holds a stand-in, and githost puts the real key in each request bound for that
+address. These routes do by name what the repository's Keys page does, so a program can do it too.
+
+- `GET …/keys/:name`: the key. It never shows the value.
+- `PUT …/keys/:name`: saves the key, or changes the one with that name. The body is
+  `{value, where: {hosts, headers, calls?}, about?}`. Instead of `value`, you can send `encrypted_value` and
+  `key_id`, sealed to `GET /api/v3/repos/:owner/:repo/actions/secrets/public-key` the way `gh secret set`
+  seals a secret. The answer is 201 for a new key and 200 for a change. A value that doesn't open with that key
+  is a 422 and isn't kept. To send a key to a new host or header, include the value again.
+- `DELETE …/keys/:name`: removes the key, and with it every agent's use.
+- `PUT …/keys/:name/agents/:login`, `{until?}`: lets an agent use the key, until a time (in ms) or until
+  you take it away.
+- `DELETE …/keys/:name/agents/:login`: takes that use away. The agent's next request with the key fails.
+
+Every route needs `secrets: write` on the repository. Saving, changing and giving a key also need a person
+who chose to do it: signed in to githost, or using a token they made while signed in, whether that token
+names `secrets: write` or has full access. A person chose to make a token that may set secrets, and answers
+for where they put it. Tokens that only carry authority someone delegated can't do these three things: an
+agent's token, one made for you by someone else, or a connected app's. Nobody who delegates work to an
+agent has chosen to let it hand their keys to others or send them somewhere new. Taking a use away needs
+only `secrets: write`, since it only makes things safer.
 
 ### Kept tips (`…/archived-refs`)
 Every tip a force push or a deletion replaces is kept for 90 days, hidden from git and the ref

@@ -70,8 +70,10 @@ interface Case {
   readonly seed?: (sql: SqlStorage) => Claims;
   /** Told can()'s whole answer, for what an outcome leaves out. */
   readonly tell?: (answer: Answer) => void;
-  /** Told the code of a refusal. */
-  readonly refusedAs?: ((code: string | undefined) => void) | undefined;
+  /** Told the code of a refusal, and what it says the action would have taken. */
+  readonly refusedAs?:
+    | ((code: string | undefined, accepted: string | undefined) => void)
+    | undefined;
 }
 
 const person = (id: number, token: ClaimsToken | null = null): Claims => ({
@@ -261,6 +263,7 @@ async function decideCounted(
           logins: async () => new Map(),
           move: async () => "moved" as const,
           ended: async () => new Set<number>(),
+          siteAdmins: () => Promise.resolve({ owner: null, ids: [] }),
           takenNames: async () => new Set<string>(),
           ids: async () => new Map<string, number>(),
           rename: () => Promise.resolve("renamed" as const),
@@ -309,7 +312,7 @@ async function decideCounted(
           return { ok: true, role: a.role, bypass: a.bypass };
         } catch (error) {
           if (!(error instanceof HttpError)) throw error;
-          c.refusedAs?.(error.code);
+          c.refusedAs?.(error.code, error.accepted);
           return { ok: false, status: error.status, type: error.type ?? "" };
         }
       };
@@ -402,6 +405,45 @@ describe("can: which refusal it is", () => {
       "ref_limit",
       "branch_protected",
       "ref_reserved",
+    ]);
+  });
+
+  it("names what the action takes, in GitHub's X-Accepted-GitHub-Permissions, when a token lacks it, and only then", async () => {
+    const acceptedOf = async (c: Parameters<typeof decide>[0]) => {
+      let told: [string | undefined, string | undefined] | undefined;
+      await decide({
+        ...c,
+        refusedAs: (code, accepted) => {
+          told = [code, accepted];
+        },
+      });
+      return told;
+    };
+    const reader: ClaimsToken = {
+      id: "t",
+      expiresAt: null,
+      repos: "all",
+      scopes: { contents: "read", issues: "write" },
+      refs: null,
+      paths: null,
+      agentsOrg: null,
+    };
+    expect([
+      await acceptedOf({
+        action: "contents:write",
+        reach: writer,
+        claims: person(PERSON, reader),
+        params: push("topic"),
+      }),
+      await acceptedOf({
+        action: "contents:write",
+        reach: { role: "read" },
+        claims: person(PERSON),
+        params: push("topic"),
+      }),
+    ]).toEqual([
+      ["token_limit", "contents=write"],
+      ["role_required", undefined],
     ]);
   });
 });
@@ -1138,6 +1180,7 @@ describe("can: path grants", () => {
             logins: async () => new Map(),
             move: async () => "moved" as const,
             ended: async () => new Set<number>(),
+            siteAdmins: () => Promise.resolve({ owner: null, ids: [] }),
             takenNames: async () => new Set<string>(),
             ids: async () => new Map<string, number>(),
             rename: () => Promise.resolve("renamed" as const),

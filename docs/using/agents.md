@@ -58,11 +58,14 @@ An agent that's never been started hears nothing until something runs it. There 
   give it a goal, such as `maya/field-notes#12`, and your first words. The session sleeps when it has
   nothing to do, and wakes with its memory when you write to it or answer it. It
   runs in one of two places:
-  - **In a container githost starts for it,** once you've given githost a Claude API key, where the
-    githost you use has containers set up. Anthropic bills you for what it uses, and the agent never sees
-    the key. The web can't do this yet: **Start a session…** offers only computers you've registered. So it
-    takes two API calls: [give the key](../api/runners.md#run-agents-in-githosts-containers), then
-    [start the agent](../api/runners.md#start-an-agent-on-a-runner) without naming a `runner`.
+  - **In a container githost starts for it,** on your Anthropic API key, where the githost you use
+    has containers set up. Make the key in [Claude Console](https://console.anthropic.com/settings/keys):
+    what your agents use is billed to that Anthropic account. Give it to githost under
+    **Settings › Where agents run**, in **On githost**. githost asks Anthropic whether the key works
+    before it keeps it, never shows it again, and never lets the agent see it. **Start a session…**
+    doesn't offer githost's containers yet, only computers you've registered, so
+    [start the agent through the API](../api/runners.md#start-an-agent-on-a-runner) without naming a
+    `runner`.
   - **On a computer of yours,** [set up as below](#set-up-a-computer-to-run-agents). The agent
     works only while that computer is on.
 
@@ -89,7 +92,7 @@ cargo build --release --locked -p githostd
 mkdir -p ~/.local/bin && install -m 755 target/release/githostd ~/.local/bin/   # or any folder on your PATH
 ```
 
-1. **Register it.** Under **Settings › Runners**, choose **New runner**. Give it a name, and how many
+1. **Register it.** Under **Settings › Where agents run**, in **On your computers**, choose **New runner**. Give it a name, and how many
    sessions it may run at once. githost shows its credential once.
 2. **Join, on the computer:** `githostd join --host https://git.example.com`, and paste the
    credential. This also marks `~/.githostd/agents`, where the agents work, as trusted in Claude Code's
@@ -207,6 +210,8 @@ curl -s -X PUT -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/agents/maya/scr
 
 Only an agent's owner does this, or any owner of the organization it belongs to. Narrowing it also
 narrows the agents it started ([An agent's grant](../api/accounts.md#an-agents-grant)).
+
+### The chain above an agent
 
 Each agent keeps its **chain**: the agent that started it, that one's creator, and so on up to a
 user. On every request an agent acts with the lowest role anyone in its chain has on that

@@ -22,6 +22,7 @@ import * as RecordSql from "../../src/record/record-sql.ts";
 import type * as Issues from "../../src/issues/issues.ts";
 import * as IssuesSql from "../../src/issues/issues-sql.ts";
 import { HttpError } from "@githost/lib/http-error";
+import * as RetentionSql from "../../src/retention/retention-sql.ts";
 import * as StoredSql from "../../src/stored/stored-sql.ts";
 import * as PullsSql from "../../src/pulls/pulls-sql.ts";
 import * as CiSql from "../../src/ci/ci-sql.ts";
@@ -126,6 +127,7 @@ const ports: Repo.Ports = {
     logins: async () => new Map(),
     move: () => Promise.reject(new Error("unused")),
     ended: () => Promise.reject(new Error("unused")),
+    siteAdmins: () => Promise.resolve({ owner: null, ids: [] }),
     takenNames: () => Promise.reject(new Error("unused")),
     ids: () => Promise.reject(new Error("unused")),
     rename: () => Promise.resolve("renamed" as const),
@@ -168,6 +170,7 @@ async function withCollab<T>(
         ...ForksSql.migrations,
         ...PushHooksSql.migrations,
         ...ObjectsSql.migrations,
+        ...RetentionSql.migrations,
       ]);
       // The repository's row, as construction leaves it: replication reads it when collab records.
       RepoSql.insert(state.storage.sql, repo, repo.createdAt);

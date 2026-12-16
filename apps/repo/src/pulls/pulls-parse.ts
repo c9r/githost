@@ -6,6 +6,7 @@ import * as IssuesReach from "../issues/issues-reach.ts";
 import type * as Issues from "../issues/issues.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Pulls from "./pulls.ts";
+import { MAX_REVIEW_COMMENTS } from "./pulls.ts";
 
 const OID = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 
@@ -142,6 +143,40 @@ function parseLineComment(body: unknown): Pulls.ReviewCommentCreate {
   return lineComment(body, "comment");
 }
 
+/**
+ * POST /pulls/:n/reviews/pending/comments: one comment, or `{comments: [...], review?}`, 1 to 100
+ * of them, to the pending review `review` if it's given.
+ */
+function parsePendingComments(body: unknown): {
+  readonly comments: readonly Pulls.ReviewCommentCreate[];
+  readonly reviewId: number | undefined;
+} {
+  const b = Parse.record(body);
+  const comments = b["comments"];
+  if (comments === undefined)
+    return { comments: [lineComment(body, "comment")], reviewId: undefined };
+  const review = b["review"];
+  if (
+    review !== undefined &&
+    (typeof review !== "number" || !Number.isSafeInteger(review) || review < 1)
+  )
+    return Parse.contract("review must be a review id");
+  if (
+    !Array.isArray(comments) ||
+    comments.length === 0 ||
+    comments.length > MAX_REVIEW_COMMENTS
+  )
+    return Parse.contract(
+      "comments must be 1 to " + String(MAX_REVIEW_COMMENTS) + " line comments",
+    );
+  return {
+    comments: comments.map((c: unknown, i) =>
+      lineComment(c, "comments[" + String(i) + "]"),
+    ),
+    reviewId: review,
+  };
+}
+
 /** POST /pulls/:n/reviews. */
 function parseReview(body: unknown): Pulls.ReviewCreate {
   const b = Parse.record(body);
@@ -222,6 +257,7 @@ export {
   parsePullPatch,
   parseReviewers,
   parseLineComment,
+  parsePendingComments,
   parseReview,
   parseSubmit,
   parseDismissal,

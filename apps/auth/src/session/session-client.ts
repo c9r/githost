@@ -2,6 +2,7 @@
 // One function per route in routes.ts, each one subrequest. The caller passes the credential the
 // route accepts as `access.token`: a seal it minted, or a raw credential on the exchange routes.
 
+import type * as Inbound from "@githost/lib/inbound";
 import * as Client from "../client.ts";
 import { query, segment } from "../client.ts";
 import type * as Account from "../account/account.ts";
@@ -173,6 +174,21 @@ async function getSessionToken(
   return response.json<Session.Token>();
 }
 
+/** `GET /session/ends`: since when the agent shouldn't be running, for its owner's runner. */
+async function getEnds(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<Session.Ends> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/session/ends",
+    null,
+  );
+  return response.json<Session.Ends>();
+}
+
 /** `POST /session/moved`: a runner moved the session (auth `runner-queue/moved`). */
 async function sessionMoved(
   access: Client.AccountAccess,
@@ -182,6 +198,24 @@ async function sessionMoved(
   await Client.callAccount(access, ref, "POST", "/session/moved", {
     json: body,
   });
+}
+
+/** `POST /session/mod`: a repository's mod asked to start the agent (auth `mod-start`). */
+async function startByMod(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Inbound.ModStartMessage,
+): Promise<Session.ModStart> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/session/mod",
+    {
+      json: body,
+    },
+  );
+  return response.json<Session.ModStart>();
 }
 
 /** `POST /session/wake-check`: whether these authors may wake the agent (auth `inbox/wake`). */
@@ -340,7 +374,9 @@ export {
   getReach,
   listSessions,
   getSessionToken,
+  getEnds,
   sessionMoved,
+  startByMod,
   wakeCheck,
   sessionHeard,
   putSessionListed,

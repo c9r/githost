@@ -1822,6 +1822,7 @@ const ciCheck = (
     annotationsDropped: 0,
   },
   log: "stored",
+  annotationsExpiredAt: null,
   logExpiresAt: null,
   workflowName: "CI",
   runEvent: "push",
@@ -2205,8 +2206,21 @@ export class RepoDomain {
     if (this.empty) return emptyRepo(request);
     if (this.notes) return notesRepo(request);
     if (this.legacy) return legacyRepo(request);
-    // A deleted repository answers only its restore: old-notes comes back; retired's delete is
-    // still settling.
+    // A deleted repository answers only its restore and its purge: old-notes comes back, or goes
+    // for good; retired's delete is still settling, and as an org's it's refused to an administrator
+    // who isn't an owner.
+    if (this.deleted !== null && new URL(request.url).pathname === "/purge")
+      return request.method !== "POST"
+        ? json({ type: "not-found", message: "Not Found" }, 404)
+        : this.deleted === "r11"
+          ? new Response(null, { status: 202 })
+          : json(
+              {
+                type: "forbidden",
+                message: "only an owner deletes it for good",
+              },
+              403,
+            );
     if (this.deleted !== null)
       return new URL(request.url).pathname === "/restore" &&
         request.method === "POST"
@@ -2553,7 +2567,15 @@ export class RepoDomain {
       );
     }
     if (request.method === "POST" && url.pathname === "/record/projects")
-      return json({ path: "parsers/status.md", commit: oid(0xe2) }, 201);
+      return json(
+        {
+          path: "parsers/status.md",
+          commit: oid(0xe2),
+          branch: null,
+          pull: null,
+        },
+        201,
+      );
     // A project's saved views: atlas has no views.yaml, so the page draws its built-in view.
     if (request.method === "GET" && url.pathname === "/record/views")
       return json({
@@ -3762,7 +3784,12 @@ export class RepoDomain {
     }
     // Its releases: v0.1 published by ada with notes and one asset, and a draft v0.2 (ada may write).
     if (request.method === "GET" && url.pathname === "/releases")
-      return json({ items: [atlasRelease02, atlasRelease01], next: null });
+      // The latest is repo's to say (make_latest): v0.1, the newest published one.
+      return json({
+        items: [atlasRelease02, atlasRelease01],
+        next: null,
+        latest: atlasRelease01.releaseId,
+      });
     // A tags page's releases (releases-client releasesOfTags): published only.
     if (request.method === "GET" && url.pathname === "/releases/tags") {
       const asked = url.searchParams.getAll("tag");

@@ -40,6 +40,8 @@ import * as NoticeOps from "../notice/notice-ops.ts";
 import * as NoticeSql from "../notice/notice-sql.ts";
 import * as PlanOps from "../plan/plan-ops.ts";
 import * as PlanSql from "../plan/plan-sql.ts";
+import * as CapsDomain from "../caps/caps-domain.ts";
+import * as CapsSql from "../caps/caps-sql.ts";
 import * as RateLimitDomain from "../ratelimit/ratelimit-domain.ts";
 import * as RateLimitSql from "../ratelimit/ratelimit-sql.ts";
 import * as RunnerDomain from "../runner/runner-domain.ts";
@@ -83,6 +85,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...BillingSql.migrations,
   ...NoticeSql.migrations,
   ...ClaudeSql.migrations,
+  ...CapsSql.migrations,
 ];
 
 const notFound = (): HttpError =>
@@ -274,10 +277,16 @@ class AccountDomain extends DurableObject<Env> {
         return await RateLimitDomain.postCharge(access, request);
       case "POST /rate/late":
         return await RateLimitDomain.postLate(access, request);
+      case "POST /rate/lease":
+        return await RateLimitDomain.postLease(access, request);
       case "GET /rate":
         return await RateLimitDomain.getRate(access);
       case "PUT /rate":
         return await RateLimitDomain.putRate(access, request);
+      case "GET /caps":
+        return await CapsDomain.getCaps(access);
+      case "PUT /caps":
+        return await CapsDomain.putCaps(access, request);
       case "POST /agents":
         return await AgentsDomain.postAgents(access, request);
       case "POST /agents/restore":
@@ -386,6 +395,10 @@ class AccountDomain extends DurableObject<Env> {
         return SessionDomain.getList(access, url);
       case "GET /session/token":
         return await SessionDomain.getToken(access, url);
+      case "POST /session/mod":
+        return await SessionDomain.postMod(access, request);
+      case "GET /session/ends":
+        return SessionDomain.getEnds(access);
       case "POST /session/moved":
         return await SessionDomain.postMoved(access, request);
       case "POST /session/wake-check":
@@ -439,6 +452,8 @@ class AccountDomain extends DurableObject<Env> {
         return await BudgetDomain.putChild(access, params["id"] ?? "", request);
       case "POST /budget/fund":
         return await BudgetDomain.postFund(access, request);
+      case "POST /budget/above":
+        return await BudgetDomain.postAbove(access, request);
       case "POST /connector/codes":
         return await ConnectorDomain.postCodes(access, request);
       case "POST /connector/token":
