@@ -2551,7 +2551,12 @@ describe("RepoService POST /git/receive", () => {
     );
     expect(calls[0]?.head.pathGrant).toEqual({
       s: [],
-      n: [".github/workflows/", ".githost/workflows/", ".githost/register.ts"],
+      n: [
+        ".github/workflows/",
+        ".githost/workflows/",
+        ".githost/register.ts",
+        ".githost/config",
+      ],
     });
     expect(narrow).toMatchObject({
       report: {
@@ -2568,7 +2573,8 @@ describe("RepoService POST /git/receive", () => {
       branches,
       engine,
     );
-    expect(calls[1]?.head.pathGrant).toBeNull();
+    // Still held off the repository's config, which takes administration: write.
+    expect(calls[1]?.head.pathGrant).toEqual({ s: [], n: [".githost/config"] });
     expect(wide).toMatchObject({
       report: {
         refs: branches.map(({ ref }) => ({ ref, ok: true })),
