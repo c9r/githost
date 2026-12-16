@@ -383,6 +383,18 @@ ready for review (event `pull_request` `ready_for_review`), and an auto-merge it
 goes ahead; `true` converts it to a draft (`converted_to_draft`), turning auto-merge off and taking
 it out of the merge queue. 422 on a closed or merged pull request.
 
+**A new base** keeps an approval only when it would have been as good there. All three must hold:
+the new base's rule keeps approvals when the change moves (`dismiss_stale_reviews` off); the
+reviewer may approve into the new base (a credential or grant held to `feature/*` never counts
+toward `main`); and the new base brings in no commit they weren't shown. That last is so when the
+old base's tip is the new one's, or when a pull request merged the old base into the new one, and
+neither branch was rewritten since. So a stacked pull request keeps its reviews when
+the one below it merges, and moving one from `dev` to a `main` that `dev` is ahead of asks for them
+again. Every other approval becomes `DISMISSED`, and isn't restored: ask for a new review. Change
+requests stand. The pull request leaves the merge queue, an approved merge decision opens again,
+and auto-merge turns off unless whoever changed the base is its enabler. The base it already has
+changes nothing.
+
 #### `GET /api/repos/:repo/pulls/:number/commits`, `GET …/files`
 Commits base..head, oldest first (at most 250), as GitHub's commit objects; changed files
 `{"filename", "status", "additions", "deletions", "changes", "patch"?, "previous_filename"?,

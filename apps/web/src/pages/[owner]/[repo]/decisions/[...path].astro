@@ -37,6 +37,7 @@ import { decisionPath, projectsPath, recordPath } from "../../../../lib/record";
 import { ASSIGNABLE_LISTED, assignable } from "../../../../lib/repo/assignable";
 import type { User } from "../../../../lib/collab";
 import { onRepo, people } from "../../../../lib/repo/collab";
+import { saysOnlyWhoAssumed } from "../../../../lib/repo/assumption";
 import { decisionPageOf, decisionPeople } from "../../../../lib/repo/decision";
 import { repoPage } from "../../../../lib/repo/page";
 import { BECAUSE_MAX, becauseOf, frontOf, frontValue, withDecided, withFeedback, withFor } from "@githost/lib/front-matter";
@@ -181,8 +182,8 @@ const handTo = canDecide ? await load(Astro, () => assignable(s, Astro.locals.me
 if (handTo instanceof Response) return handTo;
 const writers = handTo.items;
 const writersCut = handTo.more || writers.length >= ASSIGNABLE_LISTED;
-// The file's text, rendered.
-const doc = d.body.trim() !== "" ? await code.readme(name, { ref: branch, path }).catch(() => null) : null;
+// The file's text, rendered. The line an answer's file has for whoever reads it as a file, the header says here.
+const doc = d.body.trim() !== "" && !(belief !== null && saysOnlyWhoAssumed(d.body)) ? await code.readme(name, { ref: branch, path }).catch(() => null) : null;
 // Two to four options are all full buttons; past four, the recommended one leads as a full button and
 // the rest follow as compact ones, a line each, every one in view: the choice's shape shows at once.
 const shown = d.options.length <= 4 ? d.options : d.options.filter((o) => o === d.recommend || o === decided);
@@ -208,7 +209,7 @@ const crumbs = [
       <PageHeader title={d.title} id="decision-h">
         <span slot="description" class="dc-state">
         {open ? <Label variant="attention">Open</Label> : <Label variant="done">{belief !== null ? "Answered" : "Decided"}</Label>}
-        {belief !== null ? <span class="muted small"><Who name={belief} kind="agent" size={16} /> was assuming this</span> : <span class="muted small">{asked ? <>For {asked.map((l, i) => <>{i > 0 && (i === asked.length - 1 ? " and " : ", ")}<Who name={l} size={16} /></>)}</> : "For the repository's administrators"}{d.asked_by !== null && <> · from <Who name={d.asked_by.login ?? d.asked_by.name} link={d.asked_by.login !== null} size={16} /></>}{d.updated !== null && <> · updated <Time at={Date.parse(d.updated)} /></>}{open && d.feedback !== null && <> · feedback from <Who name={d.feedback.login ?? d.feedback.name} link={d.feedback.login !== null} size={16} /> <Time at={Date.parse(d.feedback.at)} /></>}</span>}
+        {belief !== null ? <span class="muted small"><Who name={belief} kind="agent" saidFor={Astro.locals.me?.name} size={16} /> was assuming this</span> : <span class="muted small">{asked ? <>For {asked.map((l, i) => <>{i > 0 && (i === asked.length - 1 ? " and " : ", ")}<Who name={l} size={16} /></>)}</> : "For the repository's administrators"}{d.asked_by !== null && <> · from <Who name={d.asked_by.login ?? d.asked_by.name} link={d.asked_by.login !== null} size={16} /></>}{d.updated !== null && <> · updated <Time at={Date.parse(d.updated)} /></>}{open && d.feedback !== null && <> · feedback from <Who name={d.feedback.login ?? d.feedback.name} link={d.feedback.login !== null} size={16} /> <Time at={Date.parse(d.feedback.at)} /></>}</span>}
         </span>
       </PageHeader>
     </header>
@@ -250,7 +251,7 @@ const crumbs = [
               <input type="hidden" name="base" value={base} />
               <label for="dc-said-now" class="sr-only">What you know about this</label>
               <textarea id="dc-said-now" name="answer" rows="3" required maxlength={BECAUSE_MAX} aria-describedby="dc-said-hint">{decided}</textarea>
-              <span id="dc-said-hint" class="hint">Everyone who has the earlier sentence hears this one.</span>
+              <p id="dc-said-hint" class="hint">Everyone who has the earlier sentence hears this one.</p>
               <Button type="submit">Send</Button>
             </form>
           </details>
@@ -264,7 +265,7 @@ const crumbs = [
               <input type="hidden" name="base" value={base} />
               <label for="dc-why-now">Why, in a sentence</label>
               <textarea id="dc-why-now" name="because" rows="2" required maxlength={BECAUSE_MAX} aria-describedby="dc-why-now-hint">{d.because ?? ""}</textarea>
-              <span id="dc-why-now-hint" class="hint">Everyone who has the answer hears this too, as you wrote it.</span>
+              <p id="dc-why-now-hint" class="hint">Everyone who has the answer hears this too, as you wrote it.</p>
               <Button type="submit">Save</Button>
             </form>
           </details>
@@ -392,6 +393,7 @@ const crumbs = [
   .dc-or { margin: var(--space-2) 0 0; }
   .dc-other { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-4); }
   .dc-act > summary { cursor: pointer; color: var(--fg-link, inherit); padding-block: var(--space-1); }
+  .hint { margin-block-end: 0; }
   .dc-act > form { margin-top: var(--space-2); }
   .dc-act select, .dc-act textarea, .dc-act input { width: 100%; max-width: 28rem; }
 </style>
