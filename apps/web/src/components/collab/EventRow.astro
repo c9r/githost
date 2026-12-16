@@ -19,6 +19,7 @@ import type { IconName } from "../icons";
 import Oid from "../Oid.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
+import { bypassParts } from "@githost/repo/merge-bypass";
 import IssueLabel from "./IssueLabel.astro";
 interface Props {
   repo: string;
@@ -89,12 +90,6 @@ const boardLine =
   : `moved this ${run.moves} times, from ${col(run.from)} to ${col(run.to)}`;
 // In a sentence an agent reads by its own name ("assigned builder-1"): for whom the page says it
 // acts, else the owner its login names. The link and its title keep the full name.
-// A merge past its base's rule: what it skipped, and the required checks that hadn't passed.
-const bypassLine = (b: NonNullable<IssueEvent["bypass"]>): string =>
-  [
-    "skipped: " + b.skipped.map((s) => s.reason).join(", "),
-    ...b.checks.map((c) => (c.state === "failure" ? "failing" : c.state === "pending" ? "pending" : "reported, not run") + ": " + c.context),
-  ].join("\n");
 const said = (u: { login: string }): string | undefined => {
   const slash = u.login.indexOf("/");
   return owners?.get(u.login) ?? (slash > 0 ? u.login.slice(0, slash) : undefined);
@@ -138,7 +133,7 @@ const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_reques
       {ev === "demilestoned" && <>removed this from the <strong>{msTitle}</strong> milestone</>}
       {ev === "review_requested" && e.requested_reviewer && (from !== undefined && self(e.requested_reviewer) ? <>took over the review</> : <>requested a review from <Who name={e.requested_reviewer.login} kind={kindOf(e.requested_reviewer)} size={16} saidFor={said(e.requested_reviewer)} /></>)}
       {ev === "review_request_removed" && e.requested_reviewer && <>removed the review request for <Who name={e.requested_reviewer.login} kind={kindOf(e.requested_reviewer)} size={16} saidFor={said(e.requested_reviewer)} /></>}
-      {ev === "merged" && <>merged this{e.commit_id && <> as <Oid oid={e.commit_id} href={commitPath(repo, e.commit_id)} /></>}{e.bypass && <>, <strong>bypassing the rule{e.bypass.pattern !== null && <> on <code>{e.bypass.pattern}</code></>}</strong><span class="ev-why">{bypassLine(e.bypass)}</span></>}</>}
+      {ev === "merged" && <>merged this{e.commit_id && <> as <Oid oid={e.commit_id} href={commitPath(repo, e.commit_id)} /></>}{e.bypass && <>, <strong>bypassing the rule{e.bypass.pattern !== null && <> on <code>{e.bypass.pattern}</code></>}</strong>: {bypassParts(e.bypass).map((p, i) => <>{i > 0 && ", "}{p.split("`").map((t, j) => (j % 2 === 1 ? <code>{t}</code> : t))}</>)}</>}</>}
       {ev === "head_ref_force_pushed" && <>pushed{e.commit_id && <> <Oid oid={e.commit_id} href={commitPath(repo, e.commit_id)} /></>}</>}
       {ev === "locked" && <>locked the conversation</>}
       {ev === "unlocked" && <>unlocked the conversation</>}

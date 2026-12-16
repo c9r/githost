@@ -24,6 +24,8 @@ export function sourceHash(name: string): string {
     "crates/wire",
     // What a workflow file means, which the runner links (its build.rs).
     ...(crate === "runner" ? ["crates/workflow"] : []),
+    // Commits made in Rust, which the engine links (its build.rs).
+    ...(crate === "engine" ? ["crates/commit"] : []),
   ];
   const files: string[] = [];
   const walk = (rel: string): void => {

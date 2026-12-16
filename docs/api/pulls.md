@@ -399,14 +399,15 @@ GET: 204 if merged, else 404. PUT `{"merge_method"?: "merge"|"squash"|"rebase",
 "commit_title"?, "commit_message"?, "sha"?}` → `200 {"sha", "merged": true, "message"}`. `merge` always makes a merge commit (first parent the base); `squash` one
 commit authored by the pull request's author; `rebase` replays the commits (fast-forward when
 possible); the committer is the merger, and the ref update is attributed to them. `sha` must
-be the current head (409 otherwise). 405 when closed, merged, a draft, or conflicting
-(`"conflicts": [path]`); 409 if the base moved meanwhile (retry). On a **protected** base the
+be the current head (409 otherwise). 405 when closed, merged, a draft, conflicting
+(`"conflicts": [path]`) or blocked by the branch's rule, with what blocks it as `merge_blockers`
+(as `GET …/pulls/:number` shows them); 409 if the base moved meanwhile (retry). On a **protected** base the
 reviews rule holds: the pull request must be approved at its current head by someone other than
 its author. Anyone who can write may then merge it, its author too.
 
 A merge past its base's rule (an admin where the rule doesn't hold admins, or someone on its
 bypass list) says so: `message` reads "Pull Request successfully merged, bypassing the rule on
-`main` (checks failing): failing check `test`", and the answer's `bypass` (ours; `null` when
+`main`: failing check `test`, merge queue required", and the answer's `bypass` (ours; `null` when
 nothing was skipped) is `{"pattern", "skipped": [{"rule", "reason"}], "checks": [{"context",
 "state"}]}`: each part of the rule skipped by GitHub's name, and the required checks that hadn't
 passed at the head. The same `bypass` is on the pull request's `merged` event (issue events and

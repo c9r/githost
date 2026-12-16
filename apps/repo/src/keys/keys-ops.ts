@@ -90,6 +90,7 @@ const viewOf = (
     users: users.map(userView(lastSent)),
     workflows,
     taken: takenOf(context, key.number),
+    restored: key.sealedAs !== undefined,
   };
 };
 
@@ -945,14 +946,21 @@ async function answerUses(
         isOver(was, stands.endedAt)
       )
         return none;
-      const { hosts, headers } = now.key.place;
       const verdict = KeyPlace.judge(now.key.place, asked);
       return verdict.may
-        ? { may: true, box: now.key.box, where: { hosts, headers } }
+        ? verdictOf(now.key)
         : refused(misplaced(now.key, asked, verdict.why));
     }),
   };
 }
+
+/** A use allowed: the box, sealed to the engine, and what it was bound to. */
+const verdictOf = (key: Keys.Val): Keys.UseVerdict => ({
+  may: true,
+  box: key.box,
+  where: { hosts: key.place.hosts, headers: key.place.headers },
+  ...(key.sealedAs === undefined ? {} : { sealedAs: key.sealedAs }),
+});
 
 /** A key as a container's stand-in for it needs it: never its value. */
 const heldOf = (context: Keys.Context, key: Keys.Val): Keys.Held => ({
@@ -1052,10 +1060,9 @@ function answerJobUses(
         return none;
       const key = KeysSql.selectKey(sql, { number: id.number });
       if (key === undefined) return none;
-      const { hosts, headers } = key.place;
       const verdict = KeyPlace.judge(key.place, asked);
       return verdict.may
-        ? { may: true, box: key.box, where: { hosts, headers } }
+        ? verdictOf(key)
         : refused(misplaced(key, asked, verdict.why));
     }),
   };
@@ -1261,4 +1268,6 @@ export {
   takeWorkflows,
   use,
   view,
+  write,
+  actingFor,
 };

@@ -18,18 +18,70 @@ export const auditWord = (w: string): boolean => /^[a-z][a-z-]{0,39}$/.test(w);
 export interface AuditRow {
   readonly seq: number;
   readonly at: number;
-  /** Who, by the name they had then; null for nobody (a date passing) or a name not known. */
+  /** Who, by the name they had then; null for nobody (a date passing). */
   readonly by: string | null;
   readonly admin: boolean;
+  /** The kind of change (Audit.What), the filter's word, and it in words. */
   readonly what: string;
+  readonly whatWords: string;
+  /** What it followed from (Audit.Why), the filter's word, and it in words; null when someone did it directly. */
   readonly why: string | null;
-  /** What it was to: `repository octo/app`, `account mona`, `agent 41`. */
+  readonly whyWords: string | null;
+  /** What it was to: `routing`, `routing/app`, `mona`, `agent 41`. */
   readonly on: string;
-  /** Whose access, when it's someone's. */
+  /** Whose access, when it's someone's: `mona`, `everyone in routing`, `team 3`. */
   readonly who: string | null;
   readonly before: string | null;
   readonly after: string | null;
 }
+
+/** Each kind of change in words; one not listed reads as its word. */
+const WHAT: Readonly<Record<string, string>> = {
+  repository: "repository",
+  account: "account",
+  role: "role",
+  "shut-out": "shut out",
+  member: "membership",
+  "base-role": "base role",
+  team: "team",
+  "team-member": "team membership",
+  invitation: "invitation",
+  grant: "agent's grant",
+  token: "token",
+  key: "key",
+  "key-use": "who may use a key",
+  "computer-use": "who may use a computer",
+  rule: "branch rule",
+  bypass: "branch rule skipped",
+  webhook: "webhook",
+  visibility: "visibility",
+  owner: "owner",
+  agent: "agent",
+  stop: "stop",
+  funds: "budget",
+  creator: "creator",
+  goal: "goal",
+};
+
+/** What a change followed from, in words; one not listed reads as its word. */
+const WHY: Readonly<Record<string, string>> = {
+  "already-there": "already there when recording began",
+  restored: "restored from a backup",
+  "organization-made": "as the organization was made",
+  "repository-made": "as the repository was made",
+  "chain-roles-removed": "chain roles taken back",
+  "repository-purged": "as the repository was purged",
+  "repository-transferred": "with a transfer",
+  "window-ended": "as a deleted repository's 90 days ended",
+  "key-deleted": "as the key was deleted",
+  "maker-shut-out": "as its maker was shut out",
+  "maker-left": "as its maker left the organization",
+  "agent-retired": "as the agent was retired",
+  "revoked-above": "as an agent above it was revoked",
+  "budget-spent": "as its budget ran out",
+  "supervisor-stopped": "as its supervisor was stopped",
+  "start-undone": "as its start was undone",
+};
 
 const words = (v: Audit.State | null): string | null =>
   v === null ? null : JSON.stringify(v);
@@ -37,24 +89,35 @@ const words = (v: Audit.State | null): string | null =>
 function rowOf(org: string, l: Audit.Listed): AuditRow {
   const { entry: e } = l;
   const named = (id: number | string): string =>
-    l.names.find((n) => n.id === Number(id))?.name ?? `#${String(id)}`;
+    l.names.find((n) => n.id === Number(id))?.name ?? `account ${String(id)}`;
+  const why = e.from?.why ?? null;
   return {
     seq: l.seq,
     at: e.at,
     by: e.by === null ? null : named(e.by.id),
     admin: e.admin,
     what: e.what,
-    why: e.from?.why ?? null,
+    whatWords: WHAT[e.what] ?? e.what,
+    why,
+    whyWords: why === null ? null : (WHY[why] ?? why),
     on:
       e.on.kind === "repository"
-        ? `repository ${l.repository === null ? `#${String(e.on.id)}` : `${org}/${l.repository}`}`
-        : `${e.on.kind} ${e.on.kind === "account" ? named(e.on.id) : String(e.on.id)}`,
+        ? l.repository === null
+          ? `repository ${String(e.on.id)}`
+          : `${org}/${l.repository}`
+        : e.on.kind === "organization"
+          ? org
+          : e.on.kind === "account"
+            ? named(e.on.id)
+            : `${e.on.kind} ${String(e.on.id)}`,
     who:
       e.who === null
         ? null
         : e.who.kind === "account"
           ? named(e.who.id)
-          : `${e.who.kind} ${String(e.who.id)}`,
+          : e.who.kind === "everyone"
+            ? `everyone in ${org}`
+            : `${e.who.kind} ${String(e.who.id)}`,
     before: words(e.before),
     after: words(e.after),
   };
