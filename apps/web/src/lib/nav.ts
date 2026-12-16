@@ -310,6 +310,7 @@ export const TOP_LEVEL = [
   "changelog",
   "connect",
   "docs",
+  "features",
   "join",
   "login",
   "manifest.webmanifest",
