@@ -1,0 +1,16 @@
+{
+  // git's tests that drive workerd from Node (miniflare, esbuild): typed for Node, as they run. The
+  // Workers they bundle are typed as Workers by ../../tsconfig.json, which compiles their sources.
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": {
+    "target": "es2024",
+    "lib": ["es2024"],
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "types": ["node"],
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true
+  },
+  "include": ["."]
+}

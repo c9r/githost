@@ -49,6 +49,13 @@ export const packOfIndex = (key: string): string | undefined =>
 export const validRootsKey = (key: string) =>
   /^[^/]+\/[A-Za-z0-9-]+\.roots$/.test(key);
 
+/**
+ * A scan's reachable set (crates/engine/src/readable.rs): `<repo>/<id>.reach`, the sorted 20-byte
+ * ids of everything the scan's roots reached, beside the packs for the same reason as roots. The
+ * engine writes it through the egress once per scan, and reads it to check a read by id.
+ */
+export const validReachKey = (key: string) =>
+  /^[^/]+\/[A-Za-z0-9-]+\.reach$/.test(key);
 
 /** One root in a roots object: 40 hex digits and "\n". */
 export const ROOT_LINE = 41;

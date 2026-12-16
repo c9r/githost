@@ -1,7 +1,7 @@
 // The timeline aspect's ops: one list of what an agent said (its statuses), was told and told others
-// (messages, whole) and pushed, newest first, at its home. What was done to it (its brief, goals,
-// starts, stops, funds) joins once auth audits those acts and copies them here (plat-retire). A lead's agents read together are the
-// agents it made here (at most MAX_AGENTS), merged into one list.
+// (messages, whole) and pushed, and what was done to it (acts: made, its grant, goals set, stops,
+// funds, from auth's audit log copied here), newest first, at its home. A lead's agents read
+// together are the agents it made here (at most MAX_AGENTS), merged into one list.
 //
 // Who reads: whoever reads the agent's statuses (status-ops.ts: itself, its chain, the Tenant's
 // owners), or for the agents one account made, whoever reads that account's. And the other end of a
@@ -10,8 +10,9 @@
 // Pushes are the agent's own acts wherever it acted, as views keeps them (90 days); the front
 // leaves out the repositories its caller doesn't read, as it does for activity.
 //
-// No calls. A page is at most three index reads, one per kind, each of at most `limit + 1` rows,
+// No calls. A page is at most four index reads, one per kind, each of at most `limit + 1` rows,
 // merged by (at, kind, row) so a cursor lands exactly between two events.
+import type * as Audit from "@githost/lib/audit";
 import { HttpError } from "@githost/lib/http-error";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as RetentionOps from "../retention/retention-ops.ts";
@@ -106,7 +107,52 @@ const RANK: Readonly<Record<Timeline.Kind, number>> = {
   message: 3,
   status: 2,
   push: 1,
+  act: 0,
 };
+
+const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const textOrNull = (v: unknown): string | null =>
+  typeof v === "string" ? v : null;
+const stateOrNull = (v: unknown): Audit.State | null =>
+  isRecord(v) ? v : null;
+
+/** Who acted, as the entry has it: lib's Audit.By, or null for nobody or a shape this can't read. */
+function byOf(v: unknown): Audit.By | null {
+  if (!isRecord(v) || !isInt(v.id) || !Array.isArray(v.chain)) return null;
+  const kind = (["user", "agent", "connector", "account"] as const).find(
+    (k) => k === v.kind,
+  );
+  if (kind === undefined) return null;
+  return {
+    kind,
+    id: v.id,
+    owner: isInt(v.owner) ? v.owner : null,
+    chain: v.chain.filter(isInt),
+  };
+}
+
+/** An act from its audit row: its entry's own fields, read defensively, since any version wrote it. */
+function actOf(r: TimelineSql.ActRow): Timeline.Act {
+  const e: unknown = JSON.parse(r.entry);
+  const entry = isRecord(e) ? e : {};
+  const through = isRecord(entry.through) ? entry.through : {};
+  const from = isRecord(entry.from) ? entry.from : {};
+  return {
+    id: "a" + String(r.seq),
+    at: r.at,
+    agentId: r.agentId,
+    kind: "act",
+    act: textOrNull(entry.act) ?? "",
+    what: textOrNull(entry.what) ?? "",
+    by: byOf(entry.by),
+    admin: entry.admin === true,
+    session: textOrNull(through.session),
+    why: textOrNull(from.why),
+    before: stateOrNull(entry.before),
+    after: stateOrNull(entry.after),
+  };
+}
 
 /** Where a page ended: `<at>.<rank>.<a>.<b>`, the last event's order key. */
 type Place = readonly [number, number, number, number];
@@ -152,9 +198,18 @@ function readersOf(
     if (q.with !== null) return contract("with is for one agent's timeline");
     if (q.of.accountIds.length > Timeline.MAX_AGENTS)
       return contract("agentIds names at most " + String(Timeline.MAX_AGENTS));
-    // Each as one agent's: whoever asks for a set must read every one of them.
-    const ids = [...new Set(q.of.accountIds)];
-    for (const id of ids) StatusOps.requireAgent(access, id);
+    // Each as one agent's, and those the caller doesn't read are left out rather than refusing the
+    // set: a supervisor's tree comes from auth, and an agent made a moment ago may not have reached
+    // this directory yet. Left out says nothing: it reads the same as an agent with no events.
+    const ids = [...new Set(q.of.accountIds)].filter((id) => {
+      try {
+        StatusOps.requireAgent(access, id);
+        return true;
+      } catch (error) {
+        if (error instanceof HttpError && error.status === 404) return false;
+        throw error;
+      }
+    });
     return { ids, with: null };
   }
   if (q.of.kind !== "agent") {
@@ -277,6 +332,11 @@ function list(
         },
       });
     }
+  }
+  if (wanted("act")) {
+    const [at, a] = boundFor(place, RANK.act);
+    for (const r of TimelineSql.selectActsOf(sql, readers.ids, [at, a], take))
+      keyed.push({ key: [r.at, RANK.act, r.seq, 0], event: actOf(r) });
   }
   keyed.sort(newerFirst);
   const page = keyed.slice(0, q.limit);

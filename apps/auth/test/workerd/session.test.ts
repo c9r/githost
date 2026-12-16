@@ -601,6 +601,23 @@ describe("an agent with nothing left of its budget", () => {
       message: null,
     });
     expect(await jobs()).toHaveLength(count + 1);
+    // Each in the agent's audit log as the person's, by version: never the goal's words.
+    const goals = await inAccount(AGENT, (c) =>
+      AuditSql.selectAfter(c.sql, 0, 50)
+        .map((r) => r.entry)
+        .filter((e) => e.what === "goal"),
+    );
+    expect(
+      goals.map((e) => [
+        e.before?.["version"],
+        e.after?.["version"],
+        e.after?.["set"],
+      ]),
+    ).toEqual([
+      [0, 1, true],
+      [1, 2, true],
+    ]);
+    expect(JSON.stringify(goals)).not.toContain("mona/site");
   });
 
   it("with none of its own, isn't started or woken while the budget it spends from is spent", async () => {
@@ -1423,9 +1440,11 @@ describe("a stopped agent", () => {
     expect((await as("person", "PUT", "/stop")).status).toBe(200);
     const id = await started();
     await move(moveOf(id, 1, "running"));
-    // Who did it, by id, as what; never a login or the why.
+    // Who did it, by id, as what; never a login or the why. (Its making and grant come first.)
     const entries = await inAccount(AGENT, (c) =>
-      AuditSql.selectAfter(c.sql, 0, 10).map((r) => r.entry),
+      AuditSql.selectAfter(c.sql, 0, 10)
+        .map((r) => r.entry)
+        .filter((e) => e.what === "stop"),
     );
     expect(
       entries.map((e) => [e.what, e.by?.id, e.on, e.before, e.after]),
@@ -1457,7 +1476,8 @@ describe("a stopped agent", () => {
       "a" + String(AGENT),
     ]);
     const sent = field(copies[0]?.body, "copies");
-    expect(Array.isArray(sent) ? sent.length : 0).toBe(2);
+    // Its making and first grant, then the stop and the start that lifted it.
+    expect(Array.isArray(sent) ? sent.length : 0).toBe(4);
     expect(await inAccount(AGENT, (c) => AuditSql.drained(c.sql))).toBe(true);
   });
 
@@ -2025,6 +2045,7 @@ describe("goal and role", () => {
         repo: null,
         subject: {
           type: "Session",
+          id,
           title: "Goal: mona/site:issues/next.md",
           url: "/agents/mona/scout",
         },
@@ -2074,6 +2095,53 @@ describe("goal and role", () => {
       },
     ]);
     expect(field(roles[0], "event")).not.toBe(field(roles[1], "event"));
+  });
+
+  it("a running session's goal set by another reaches its Inbox from the alarm alone, on a subject of its own session", async () => {
+    await world();
+    const inbox = "i" + String(AGENT);
+    const goalLines = async (): Promise<unknown[]> =>
+      (await sentTo(env.InboxDomain, inbox))
+        .filter(
+          (s) =>
+            s.method === "POST" &&
+            s.path === "/deliver" &&
+            text(s.body, "event").startsWith("goal:"),
+        )
+        .map((s) => s.body);
+    const first = await started();
+    await move(moveOf(first, 1, "running"));
+    const clear = async (): Promise<void> => {
+      const set = await call(
+        AGENT,
+        await seal("person"),
+        "PUT",
+        "/session/goal",
+        { goal: null, message: "drop it, this instead" },
+      );
+      expect(set.status).toBe(200);
+      // The request armed the alarm, and the alarm alone sends it.
+      expect(await runDurableObjectAlarm(stubOf("agent"))).toBe(true);
+    };
+    await clear();
+    await move(moveOf(first, 2, "ended", { why: "stopped" }));
+    const second = await started();
+    await move(moveOf(second, 1, "running"));
+    await clear();
+    // Each session counts its goal from 1: its own subject keeps the Inbox from taking the second
+    // session's version 1 for the first's, heard already.
+    expect(await goalLines()).toMatchObject([
+      {
+        event: "goal:" + first + ":1",
+        subject: { type: "Session", id: first, title: "Goal cleared" },
+        state: { v: 1, now: { goal: "" } },
+      },
+      {
+        event: "goal:" + second + ":1",
+        subject: { type: "Session", id: second, title: "Goal cleared" },
+        state: { v: 1, now: { goal: "" } },
+      },
+    ]);
   });
 
   it("a line that fails is tried again with backoff, a throttle or a timeout too; one refused for good is let go", async () => {

@@ -992,18 +992,18 @@ const REST_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/api/v3/orgs/:org/repos",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 4,
+    subrequests: CALLER_CALLS + 5,
     summary:
-      "{name, private?, visibility?, description?}: a repository in the organization, made by repo's service on S(api, create) on the caller's seal; the org's Tenant lets only its owners create (main's rule), as it reserves the slot: rest createOrgRepo (≤4). 201 with Location; 403 for one it doesn't let; 404 no such org; 422 for a name taken.",
+      "{name, private?, visibility?, description?, auto_init?}: a repository in the organization, made by repo's service on S(api, create) on the caller's seal; the org's Tenant lets only its owners create (main's rule), as it reserves the slot: rest createOrgRepo (≤5; auto_init's first commit, with a README.md, 1). 201 with Location; 403 for one it doesn't let; 404 no such org; 422 for a name taken.",
   },
   {
     aspect: "rest",
     method: "POST",
     path: "/api/v3/user/repos",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 4,
     summary:
-      "{name, private?, visibility?, description?}: a repository under the caller's own account, made by repo's service on S(api, create) on the caller's seal: rest createUserRepo (≤3). 201 with Location; 422 for a name taken.",
+      "{name, private?, visibility?, description?, auto_init?}: a repository under the caller's own account, made by repo's service on S(api, create) on the caller's seal: rest createUserRepo (≤4; auto_init's first commit, with a README.md, 1). 201 with Location; 422 for a name taken.",
   },
   {
     aspect: "rest",

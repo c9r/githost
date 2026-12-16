@@ -3,8 +3,8 @@
 // one container at most. The kind decides the image, its size, and what answers it at gateway.internal;
 // a CI job could be another (plat-md), which is why nothing here outside `agentStart` says agent.
 //
-//   POST /boot {kind, runnerId, ownerId, agentId, size?}   have it up (repo's RunnerQueue, `container.boot`);
-//                  `size` is kept, and the container's next start is that size
+//   POST /boot {kind, runnerId, ownerId, agentId, size?, image?}   have it up (repo's RunnerQueue,
+//                  `container.boot`); `size` and `image` are kept, and the container's next start is them
 //     200 {failed}   it's up or starting; how the one before it failed, or null
 //     422            it can't be started, and asking again won't help: why
 //     501            this githost runs no containers
@@ -22,6 +22,11 @@ import {
   requireService,
 } from "@githost/lib/claims";
 import {
+  DEFAULT_AGENT_IMAGE,
+  isAgentImage,
+  type AgentImage,
+} from "@githost/lib/agent-image";
+import {
   DEFAULT_AGENT_SIZE,
   isAgentSize,
   type AgentSize,
@@ -32,7 +37,7 @@ import { prefixOf } from "./agent-egress.ts";
 import type * as AgentGithost from "./agent-githost.ts";
 import * as AgentKeys from "./agent-keys.ts";
 import type { EngineEnv } from "./cloudflare.ts";
-import { GATEWAY_HOST, agentStart } from "./agent-start.ts";
+import { GATEWAY_HOST, agentStart, imageOf } from "./agent-start.ts";
 import { StartOnce } from "./container-start.ts";
 import * as ContainerLife from "./container-life.ts";
 
@@ -50,6 +55,8 @@ const FORGET_AGAIN_MS = 60_000;
 const RECORD = "container";
 /** The size its next start is, as the last boot that said one asked (lib's agent-size.ts). */
 const SIZE = "size";
+/** The image its next start runs, as the last boot that said one asked (lib's agent-image.ts). */
+const IMAGE = "image";
 
 const isId = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v > 0;
@@ -121,7 +128,10 @@ class ContainerDomain extends DurableObject<EngineEnv> {
                 }),
               );
             return agentStart(
-              container.images["agent"],
+              imageOf(
+                container.images,
+                kv.get<AgentImage>(IMAGE) ?? DEFAULT_AGENT_IMAGE,
+              ),
               env.RUNNER_GATEWAY,
               claude,
               keys.env,
@@ -257,6 +267,13 @@ class ContainerDomain extends DurableObject<EngineEnv> {
         type: "contract",
         message: "A boot's size is one of lib's agent sizes",
       });
+    const image: unknown = Reflect.get(Object(body), "image");
+    if (image !== undefined && !isAgentImage(image))
+      throw new HttpError({
+        status: 400,
+        type: "contract",
+        message: "A boot's image is one of lib's agent images",
+      });
     if (this.ctx.storage.kv.get(FORGOTTEN) !== undefined)
       throw new HttpError({
         status: 422,
@@ -271,6 +288,7 @@ class ContainerDomain extends DurableObject<EngineEnv> {
       });
     // Taken at the container's next start: one running now keeps its size until it sleeps.
     if (size !== undefined) this.ctx.storage.kv.put(SIZE, size);
+    if (image !== undefined) this.ctx.storage.kv.put(IMAGE, image);
     const booted = await this.life.boot(of);
     switch (booted.kind) {
       case "up":

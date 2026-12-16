@@ -685,7 +685,7 @@ describe("setting the grant of an agent an agent made", () => {
     );
     expect([wider.status, field(wider.body, "message")]).toEqual([
       422,
-      "grant: exceeds its creator's (actions: read)",
+      "grant: exceeds its creator's (actions: read (yours: none))",
     ]);
     expect((await set(worker.id, null, 0)).status).toBe(422);
     expect((await set(worker.id, GRANT, 0)).status).toBe(200);
@@ -1722,12 +1722,12 @@ describe("handing an agent on", () => {
       { kind: "allot", amount: 1_000_000, other: worker.id },
       { kind: "release", amount: 1_000_000, other: second.id },
     ]);
-    // Nothing moved, so its audit log has no move in it (its token's, from when it was made, only).
-    expect(
-      await within(worker.id, (c) =>
-        AuditSql.selectAfter(c.sql, 0, 10).map((r) => r.entry.what),
-      ),
-    ).toEqual(["token"]);
+    // Nothing moved, so its audit log has no move in it: only what its making wrote.
+    const whats = await within(worker.id, (c) =>
+      AuditSql.selectAfter(c.sql, 0, 20).map((r) => r.entry.what),
+    );
+    expect(whats).not.toContain("creator");
+    expect(whats).not.toContain("funds");
   });
 
   it("keeps an agent's reports when its session sleeps or ends on its own; a stop passes them up", async () => {

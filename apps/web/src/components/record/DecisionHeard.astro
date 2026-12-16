@@ -14,6 +14,8 @@ import type { Heard } from "../../lib/record";
 import { issuePath, pullPath } from "../../lib/format";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
+import Button from "../Button.astro";
+import { BECAUSE_MAX } from "@githost/lib/front-matter";
 interface Props {
   repo: string;
   heard: readonly Heard[];
@@ -21,8 +23,14 @@ interface Props {
   decider?: string | undefined;
   /** It answers something an agent was assuming, not a question it asked. */
   belief?: boolean;
+  /**
+   * Tell someone else, for whoever may pass the answer on: the page's address the form posts to, what
+   * they named and wrote when it was refused, and why; `publicRepo`, whether a comment left elsewhere may
+   * link here.
+   */
+  tell?: { action: string; work: string; why: string; error: string | undefined; publicRepo: boolean } | undefined;
 }
-const { repo, heard, decider, belief = false } = Astro.props;
+const { repo, heard, decider, belief = false, tell } = Astro.props;
 // Whoever answered reads "asks you"; anyone else, whom it asks.
 const askedOf = decider === undefined ? undefined : decider.toLowerCase() === Astro.locals.me?.name?.toLowerCase() ? "you" : decider;
 const anchor = (login: string) => `dh-${login.replace(/[^\w-]/g, "-")}`;
@@ -63,6 +71,23 @@ const asked = heard.flatMap((h) => h.replies.flatMap((r) => (r.question === null
       </li>
     ))}
   </ul>
+  {tell !== undefined && (
+    <details class="dh-tell" open={tell.error !== undefined ? true : undefined}>
+      <summary>Tell someone else</summary>
+      <form method="post" action={tell.action} class="stack-sm sheet padded">
+        <input type="hidden" name="action" value="tell" />
+        <p class="small muted dh-tell-lead">If you know of work this reaches that isn't listed above, including work in a repository the agent can't see, send it there. Its author hears the answer as it was given, then your sentence.</p>
+        {tell.error !== undefined && <p class="dh-tell-error" role="alert" id="dh-tell-error">{tell.error}</p>}
+        <label for="dh-work">Which work</label>
+        <input id="dh-work" name="work" type="text" required autocomplete="off" value={tell.work} placeholder="#12, owner/name#12, or its address" aria-describedby={`dh-work-hint${tell.error !== undefined ? " dh-tell-error" : ""}`} />
+        <span id="dh-work-hint" class="hint">A pull request or issue you can read. For work that has neither, the login of whoever is doing it.</span>
+        <label for="dh-why">What in it rests on this, in a sentence</label>
+        <textarea id="dh-why" name="why" rows="2" required maxlength={BECAUSE_MAX} aria-describedby="dh-why-hint">{tell.why}</textarea>
+        <span id="dh-why-hint" class="hint">Kept as you wrote it, under your name. On work in another repository, your sentence is left as a comment, so everyone who reads that repository reads it. The answer's own words stay here{tell.publicRepo ? ", with a link to this page" : ", and the comment doesn't link here, since this repository is private"}.</span>
+        <Button type="submit">Send</Button>
+      </form>
+    </details>
+  )}
 </section>
 <style>
   .dh > h2 { font-size: var(--text-md); font-weight: var(--fw-semibold); margin: 0 0 var(--space-2); }
@@ -76,5 +101,10 @@ const asked = heard.flatMap((h) => h.replies.flatMap((r) => (r.question === null
   .dh-asked { margin-block-end: var(--space-3); }
   .dh-q { overflow-wrap: anywhere; }
   .dh-asks { margin: var(--space-1) 0 0; }
+  .dh-tell { margin-block-start: var(--space-3); max-inline-size: var(--measure); }
+  .dh-tell > summary { cursor: pointer; }
+  .dh-tell > form { margin-block-start: var(--space-2); }
+  .dh-tell-lead, .dh-tell-error { margin: 0; }
+  .dh-tell-error { color: var(--fg-danger); }
   .dh-reply { margin: 0; padding: 0; border: 0; white-space: pre-line; overflow-wrap: anywhere; color: var(--fg-default); }
 </style>
