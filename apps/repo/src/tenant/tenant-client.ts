@@ -24,6 +24,7 @@ import type * as Reviews from "./reviews/reviews.ts";
 import type * as Status from "./status/status.ts";
 import type * as Tenant from "./tenant.ts";
 import { objectName } from "./tenant.ts";
+import type * as Places from "./places/places.ts";
 import type * as Usage from "./usage/usage.ts";
 import type * as Stops from "./stops/stops.ts";
 import type * as Views from "./views/views.ts";
@@ -956,6 +957,36 @@ async function admitTenantCi(
   ).json<Usage.CiAdmitAnswer>();
 }
 
+/** `POST /places` (repo `places`): what a holder has running and wants to start; which may. */
+async function askTenantPlaces(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Places.Ask,
+): Promise<Places.Answer> {
+  return (
+    await callTenant(access, ref, "POST", "/places", body)
+  ).json<Places.Answer>();
+}
+
+/** `PUT /places` (api `places`): the operator's number for a kind. */
+async function setTenantPlaces(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Places.Set,
+): Promise<Places.State> {
+  return (
+    await callTenant(access, ref, "PUT", "/places", body)
+  ).json<Places.State>();
+}
+
+/** `GET /places`: jobs and sessions at once, taken and waiting. */
+async function getTenantPlaces(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<Places.State> {
+  return (await callTenant(access, ref, "GET", "/places")).json<Places.State>();
+}
+
 /** `POST /usage/ci/charge` (repo `usage`). Once per charge key per period. */
 async function chargeTenantCi(
   access: Tenant.DomainAccess,
@@ -1331,6 +1362,9 @@ export {
   deleteTenantTeamGrantBySlug as deleteTeamGrantBySlug,
   acceptTenantInvitation as acceptInvitation,
   admitTenantCi as admitCi,
+  askTenantPlaces as askPlaces,
+  getTenantPlaces as places,
+  setTenantPlaces as setPlaces,
   chargeTenantCi as chargeCi,
   createTenant as create,
   createTenantInvitation as createInvitation,

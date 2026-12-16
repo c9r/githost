@@ -781,11 +781,9 @@ export function repliesSummary(
   items: readonly ChangeFacts[],
   nameOf?: (id: number) => string | undefined,
 ): string | undefined {
-  const replies = items.filter((c) => c.kind === "replied");
+  const replies = items.flatMap((c) => (c.kind === "replied" ? [c] : []));
   if (replies.length === 0) return undefined;
-  const questions = replies.flatMap((c) =>
-    c.kind === "replied" && c.question !== null ? [c] : [],
-  );
+  const questions = replies.filter((c) => c.question !== null);
   const first = questions[0];
   if (first === undefined)
     return replies.length === 1
