@@ -33,6 +33,7 @@ import * as ConnectorSql from "../connector/connector-sql.ts";
 import * as RateLimitOps from "../ratelimit/ratelimit-ops.ts";
 import * as Session from "../session/session.ts";
 import * as SessionSql from "../session/session-sql.ts";
+import * as StopOps from "../stop/stop-ops.ts";
 import * as Credential from "./credential.ts";
 import * as CredentialSql from "./credential-sql.ts";
 
@@ -276,7 +277,7 @@ async function verify(
 /**
  * A principal seal for `principal`, addressed as verify was asked, expiring CLAIMS_MS from now or
  * when its token does, whichever is first: an expired token's seal stops with it, as main's check
- * at every request did.
+ * at every request did. A stopped agent's says so, whichever of its tokens was presented.
  */
 async function signPrincipal(
   context: Account.Context,
@@ -288,10 +289,12 @@ async function signPrincipal(
     iss: "auth",
     ring: "principal",
   });
+  // After the await: the stop as it stands when this is signed.
+  const stopped = StopOps.factOf(context);
   return await signClaims(
     key,
     {
-      sub: principal,
+      sub: stopped === null ? principal : { ...principal, stopped },
       aud: params.aud,
       exp: Math.min(
         params.now + CLAIMS_MS,
@@ -375,10 +378,6 @@ async function verifySessionToken(
       token: null,
       credential: { kind: "session" },
       session: token.session,
-      // Stopping: from now on it reads and saves its work, and nothing else.
-      ...(session?.state === "stopping"
-        ? { stopped: { at: session.since } }
-        : {}),
     },
     params,
     token.expiresAt,

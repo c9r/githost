@@ -109,6 +109,11 @@ fn main() {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o711)).expect("data dir permissions");
     }
+    if own {
+        if let Err(e) = githost_runner::dockerd::on_demand() {
+            eprintln!("runner: docker: {e}");
+        }
+    }
     let network = std::env::var("GITHOST_RUNNER_NETWORK").is_ok_and(|v| v == "1");
     let allow_read: Vec<PathBuf> = std::env::var("GITHOST_RUNNER_ALLOW_READ").map(|v| std::env::split_paths(&v).collect()).unwrap_or_default();
     let allow_write: Vec<PathBuf> = std::env::var("GITHOST_RUNNER_ALLOW_WRITE")
@@ -272,6 +277,11 @@ fn handle(sh: &Arc<Shared>, gw: &Http, secret: &str, seen: &Mutex<VecDeque<Strin
             let flag = one::take(sh, &j);
             respond(req, 202, serde_json::json!({"accepted": true}));
             one::run(sh, gw, j, flag);
+            // Its container has nothing left to do. The runner is the container's first process, so
+            // this ends it, with whatever the job's steps left running.
+            if one_job(sh) {
+                std::process::exit(0);
+            }
         }
         (tiny_http::Method::Post, "/cancel") => {
             let what = serde_json::from_slice::<serde_json::Value>(&body).unwrap_or_default();
