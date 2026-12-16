@@ -404,10 +404,10 @@ pub(crate) fn rewrite(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<Option<serde_js
     if !fresh(&r.key) || !fresh(&r.extra) || r.key == r.extra {
         return Err("invalid rewrite request".into());
     }
-    if let Some(k) = &r.kept {
-        if !fresh(k) || *k == r.key || *k == r.extra || r.split.visible.is_none() {
-            return Err("invalid rewrite request: its kept key".into());
-        }
+    if let Some(k) = &r.kept
+        && (!fresh(k) || *k == r.key || *k == r.extra || r.split.visible.is_none())
+    {
+        return Err("invalid rewrite request: its kept key".into());
     }
     let base = job(cfg, repo, &r.key);
     let Some(running) = Running::take(&base) else {
