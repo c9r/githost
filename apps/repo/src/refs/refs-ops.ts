@@ -300,6 +300,20 @@ async function restoreKept(
       message: `${target} already exists: restore to a new ref, or to ${kept.ref}`,
     });
   if (current?.oid === kept.oid) return { ref: target, oid: kept.oid };
+  // A path-limited writer undoes nobody's changes, so it restores only to a new ref, and only what
+  // a branch or a tag has held here, as a push of a new branch there would be.
+  if (answer.paths.limited) {
+    const was = RefsSql.wasTip(context.sql, kept.peeled ?? kept.oid);
+    if (current !== undefined || !was.ok)
+      throw new HttpError({
+        status: 403,
+        type: "forbidden",
+        message:
+          current === undefined && !was.ok
+            ? was.why
+            : "your writes are limited to some paths, so restore this tip to a new ref",
+      });
+  }
   // Judged by the push hooks as a push of the kept tip would be (main's restore).
   const hooks = await judged(access, {
     ref: target,
@@ -307,8 +321,7 @@ async function restoreKept(
     new: kept.oid,
     admin: answer.role === "admin",
     hooksGranted: answer.paths.hooksGranted,
-    adminOnly:
-      "a restore checks no path grants: putting back a tip whose .githost/ differs is an admin's",
+    adminOnly: "putting back a tip whose .githost/ differs is an admin's",
   });
   const claims = decidingClaims(access.claims);
   const subject = answer.subject;
@@ -353,6 +366,7 @@ async function restoreKept(
         countsAs: answer.countsAs,
         refs: answer.refs,
         login: subject.login,
+        accepted: true,
       },
       now,
       true,

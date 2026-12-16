@@ -252,6 +252,7 @@ async function mergeUpstream(
     countsAs: allowed.countsAs,
     refs: allowed.refs,
     login: subject.login,
+    accepted: true,
   };
   const outcome = context.storage.transactionSync(() =>
     land(access, receive, r, ref, ours, write, linear, verdict),

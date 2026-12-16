@@ -21,6 +21,7 @@ import * as TenantSql from "../tenant-sql.ts";
 import type * as Tenant from "../tenant.ts";
 import * as UsageOps from "../usage/usage-ops.ts";
 import { isAgentId } from "@githost/directory/read";
+import { excerptIn } from "../../events/excerpt.ts";
 import * as ViewsOps from "../views/views-ops.ts";
 import type * as Directory from "../directory/directory.ts";
 import * as Reviews from "../reviews/reviews.ts";
@@ -343,6 +344,25 @@ function parseEvent(v: unknown): StreamEvent | null {
             title: isStr(v.title) ? v.title : null,
           }
         : null;
+    case "feed/reworded": {
+      const subject = parseSubject(v.subject);
+      const excerpt = excerptIn(v.excerpt);
+      return isInt(v.repoId) &&
+        isInt(v.authorId) &&
+        isIntOrNull(v.authorHome) &&
+        subject !== null &&
+        excerpt !== null
+        ? {
+            ...base,
+            type: v.type,
+            repoId: v.repoId,
+            subject,
+            authorId: v.authorId,
+            authorHome: v.authorHome,
+            excerpt,
+          }
+        : null;
+    }
     case "review/upsert": {
       const entry = parseReview(v.entry);
       const added = addedOf(v.added);
@@ -434,6 +454,7 @@ function applyEvent(
     case "repo/removed":
     case "repo/tags-replaced":
     case "feed/event":
+    case "feed/reworded":
     case "review/removed":
       if (stream.kind !== "repo" || stream.id !== e.repoId) return false;
       break;
@@ -596,6 +617,21 @@ function applyEvent(
         );
       return true;
     }
+    case "feed/reworded":
+      FeedSql.reword(sql, e.repoId, e.subject, e.excerpt);
+      if (e.authorHome !== null && isAgentId(e.authorId))
+        ViewsOps.reworded(
+          context,
+          e.authorHome,
+          {
+            accountId: e.authorId,
+            repoId: e.repoId,
+            subject: e.subject,
+            excerpt: e.excerpt,
+          },
+          Date.now(),
+        );
+      return true;
     case "review/upsert":
       ReviewsSql.upsertReview(sql, e.entry, e.text ?? "", e.at);
       ReviewsSql.addedPeople(sql, e.entry.repoId, e.entry.number, e.added);
