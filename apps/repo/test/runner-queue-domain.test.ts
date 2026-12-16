@@ -40,6 +40,12 @@ interface Fakes {
   orgOwners: Map<number, readonly number[]>;
   /** Minutes charged: the payer, and the charge. */
   charges: { tenantId: number; body: unknown }[];
+  /** What the payer's Tenant says to a container's start: null, or why not. */
+  minutesRefused: string | null;
+  admits: number[];
+  /** Whether the payer's places are all taken; each ask, as it came. */
+  placesFull: boolean;
+  placeAsks: { holds: boolean; wants: boolean }[];
 }
 
 function fakes(): Fakes & { readonly ports: Ctx.Ports } {
@@ -53,6 +59,10 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
     failSends: false,
     orgOwners: new Map(),
     charges: [],
+    minutesRefused: null,
+    admits: [],
+    placesFull: false,
+    placeAsks: [],
   };
   return {
     ...f,
@@ -70,6 +80,18 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
     },
     get booted() {
       return f.booted;
+    },
+    get placesFull() {
+      return f.placesFull;
+    },
+    set placesFull(v: boolean) {
+      f.placesFull = v;
+    },
+    get minutesRefused() {
+      return f.minutesRefused;
+    },
+    set minutesRefused(v: string | null) {
+      f.minutesRefused = v;
     },
     set booted(v: Ctx.Booted) {
       f.booted = v;
@@ -91,6 +113,19 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
         f.reads.push("owners " + String(orgId));
         const owners = f.orgOwners.get(orgId) ?? [];
         return ids.filter((id) => owners.includes(id));
+      },
+      async askPlace(_tenantId, holder, ask) {
+        f.placeAsks.push(ask);
+        return {
+          granted: ask.wants && !f.placesFull ? [holder] : [],
+          places: 2,
+          taken: f.placesFull ? 2 : 1,
+          until: Date.now() + 15 * 60_000,
+        };
+      },
+      async admitMinutes(tenantId) {
+        f.admits.push(tenantId);
+        return f.minutesRefused;
       },
       async chargeMinutes(tenantId, body) {
         if (f.failSends) throw new Error("tenant unavailable");
@@ -1104,7 +1139,7 @@ describe("a container runner", () => {
       {
         tenantId: A.person,
         body: {
-          chargeKey: "container:c0ffee:" + String(from),
+          chargeKey: "container:c0ffee:" + String(from) + ":" + String(from),
           period: "2027-01",
           seconds: 240,
         },
@@ -1118,6 +1153,85 @@ describe("a container runner", () => {
     });
     expect(wrong.status).toBe(400);
     await wrong.body?.cancel();
+  });
+
+  it("charges a running container each hour, and its end only the rest, up to a whole minute", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    const start = Date.UTC(2026, 11, 16, 6, 0, 0);
+    const hour = start + 60 * 60_000 + 500;
+    await ok(CN, "POST", "/ran", seal, {
+      ran: { start, from: start, to: hour },
+    });
+    // Told again, the same key: the Tenant counts it once.
+    await ok(CN, "POST", "/ran", seal, {
+      ran: { start, from: start, to: hour },
+    });
+    await ok(CN, "POST", "/ended", seal, {
+      ran: { start, from: hour, to: hour + 10 * 60_000 },
+    });
+    expect(f.charges.map((c) => c.body)).toEqual([
+      {
+        chargeKey: "container:c0ffee:" + String(start) + ":" + String(start),
+        period: "2026-12",
+        seconds: 3601,
+      },
+      {
+        chargeKey: "container:c0ffee:" + String(start) + ":" + String(start),
+        period: "2026-12",
+        seconds: 3601,
+      },
+      {
+        chargeKey: "container:c0ffee:" + String(start) + ":" + String(hour),
+        period: "2026-12",
+        // 70 minutes and half a second in all: 71 minutes, less the hour and a second charged.
+        seconds: 71 * 60 - 3601,
+      },
+    ]);
+  });
+
+  it("isn't booted to start a session once its owner's minutes are spent, and says why; a stop is", async () => {
+    const f = await fresh(CN);
+    f.minutesRefused = "ann has used 2,100 minutes in December";
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await later(0);
+    expect(f.admits).toEqual([A.person]);
+    expect(f.boots).toEqual([]);
+    const sent = JSON.stringify(f.sent);
+    expect(sent).toContain(
+      "githost couldn't run it: ann has used 2,100 minutes",
+    );
+    // With minutes again, a start boots it.
+    f.minutesRefused = null;
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-2"));
+    await later(0);
+    expect(f.boots).toHaveLength(1);
+  });
+
+  it("waits for a place among its owner's agents running at once, renews it, and gives it back", async () => {
+    const f = await fresh(CN);
+    f.placesFull = true;
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await later(0);
+    expect(f.boots).toEqual([]);
+    // Waiting for a place is never given up on, however long: an hour, asking each minute.
+    for (let i = 0; i < 60; i++) await later(60_000);
+    expect(f.boots).toEqual([]);
+    expect(JSON.stringify(f.sent)).not.toContain("couldn't run it");
+    f.placesFull = false;
+    await later(60_000);
+    expect(f.boots).toHaveLength(1);
+    expect(f.placeAsks.at(-1)).toEqual({ holds: false, wants: true });
+    // Its reports renew it only as it nears its end; its end gives it back.
+    const asks = f.placeAsks.length;
+    await ok(CN, "POST", "/report", seal, {
+      sessions: [],
+      folders: [],
+      budgets: true,
+    });
+    expect(f.placeAsks).toHaveLength(asks);
+    await ok(CN, "POST", "/ended", seal, {});
+    expect(f.placeAsks.at(-1)).toEqual({ holds: false, wants: false });
   });
 
   it("is made by auth only, and never registered", async () => {
@@ -1265,7 +1379,13 @@ describe("a container runner", () => {
       ok: true,
       kept: [
         { repo: "clean", result: "nothing" },
-        { repo: "site", ref: "ended/ann/1", sha: "a".repeat(40) },
+        {
+          repo: "site",
+          repository: "ann/site",
+          ref: "ended/ann/1",
+          sha: "a".repeat(40),
+        },
+        { repo: "odd", repository: "../etc", result: "failed" },
       ],
     });
     await later(0);
@@ -1274,8 +1394,23 @@ describe("a container runner", () => {
     expect(Inbound.isSessionMovedMessage(end)).toBe(true);
     expect(end).toMatchObject({
       kept: [
-        { repo: "clean", ref: null, sha: null, result: "nothing", notes: [] },
-        { repo: "site", ref: "ended/ann/1", result: null, notes: [] },
+        {
+          repo: "clean",
+          repository: null,
+          ref: null,
+          sha: null,
+          result: "nothing",
+          notes: [],
+        },
+        {
+          repo: "site",
+          repository: "ann/site",
+          ref: "ended/ann/1",
+          result: null,
+          notes: [],
+        },
+        // A name that isn't a repository's shape is dropped, not passed on as a link.
+        { repo: "odd", repository: null, result: "failed" },
       ],
     });
   });

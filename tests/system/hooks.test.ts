@@ -1,4 +1,4 @@
-// `.githost/register.ts` on `pnpm serve:system`, as docs/using/hooks.md teaches it: the page's own
+// `.githost/register.ts` on `pnpm serve:system`, as docs/using/mods.md teaches it: the page's own
 // examples are read from the page and pushed by writers who administer nothing, so an example that
 // stops working fails here. The whole path is real: git, the engine, the sandbox each hook runs in,
 // the repository's queue, and what its readers see.
@@ -47,7 +47,7 @@ const list = (v: unknown): readonly unknown[] => (Array.isArray(v) ? v : []);
 
 /** The page's TypeScript examples, in order. */
 const EXAMPLES = [
-  ...readFileSync(join(ROOT, "docs/using/hooks.md"), "utf8").matchAll(
+  ...readFileSync(join(ROOT, "docs/using/mods.md"), "utf8").matchAll(
     /^ *```ts\n([\s\S]*?)^ *```$/gm,
   ),
 ].map((m) => m[1] ?? "");
@@ -204,7 +204,7 @@ before(async () => {
   ana = await agent("ana");
   cy = await agent("cy");
   bo = await agent("bo");
-  for (const name of ["notes", "tracker"])
+  for (const name of ["notes", "tracker", "fixes"])
     await call(TOKEN, "POST", "/acceptance/repos", {
       name,
       writers: ["ana", "cy"],
@@ -222,7 +222,7 @@ after(async () => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-void describe("a register.ts on serve:system, from docs/using/hooks.md", () => {
+void describe("a register.ts on serve:system, from docs/using/mods.md", () => {
   void it("refuses a push, and once one lands comments as whoever landed the file and tells a reader", async () => {
     const V3 = "/api/v3/repos/acceptance/notes";
     const anas = await clone("notes", ana);
@@ -334,5 +334,41 @@ void describe("a register.ts on serve:system, from docs/using/hooks.md", () => {
       ".githost/register.ts": `// ana's\n${guarded}`,
     });
     ok(own.ok, own.said);
+  });
+
+  void it("keeps a hook's start when its register.ts is pushed, and asks for the start on a label", async () => {
+    const V3 = "/api/v3/repos/acceptance/fixes";
+    const anas = await clone("fixes", ana);
+    const landed = await push(anas, "main", {
+      ".githost/register.ts": example('start: "acme/fixer"').replaceAll(
+        "acme/fixer",
+        login("bo"),
+      ),
+    });
+    ok(landed.ok, landed.said);
+    // A push's verdict once lost `start`: every run then said its matcher named no agent.
+    const hooks = list(
+      field(await runsOf("fixes"), "registration", "hooks"),
+    ).filter((h) => field(h, "start") === login("bo"));
+    strictEqual(hooks.length, 2, JSON.stringify(await runsOf("fixes")));
+
+    const issue = field(
+      await call(cy.token, "POST", `${V3}/issues`, { title: "It stops" }),
+      "number",
+    );
+    await call(cy.token, "POST", `${V3}/issues/${String(issue)}/labels`, {
+      labels: ["bug"],
+    });
+    // auth answers: started, or why not (bo is acceptance's, not ana's to start).
+    const said = await until(
+      "the start's answer on its run",
+      async () =>
+        list(field(await runsOf("fixes"), "runs"))
+          .map((r) => String(field(r, "message")))
+          .find((m) => m.includes(login("bo"))),
+      () => runsOf("fixes"),
+    );
+    match(said, /^(started|didn't start) acceptance-agents\/bo/);
+    ok(!said.includes("names no agent"), said);
   });
 });

@@ -306,8 +306,20 @@ function countQueued(sql: SqlStorage, now: number): number {
     .one().n;
 }
 
+/** Jobs waiting to be taken that end a session (stop, retire): a container is started for those always. */
+function countQueuedEnds(sql: SqlStorage, now: number): number {
+  return sql
+    .exec<{ readonly n: number }>(
+      "SELECT count(*) AS n FROM jobs WHERE kind IN ('stop', 'retire') AND " +
+        "(state = 'queued' OR (state = 'leased' AND lease_until <= ?))",
+      now,
+    )
+    .one().n;
+}
+
 export type { JobRow };
 export {
+  countQueuedEnds,
   selectAgent,
   KEEP_DONE,
   LEASE_MS,

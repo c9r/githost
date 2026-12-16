@@ -23,8 +23,9 @@ git push https://git.example.com/<owner>/<name>.git \
 ```
 
 git asks for your githost name, and a token as the password ([Tokens](../using/access.md#personal-access-tokens-pats)).
-One push can be at most 100 MB. A larger history goes up in parts, as an
-[import](../using/repositories.md#imports).
+One push can be at most 100 MB. A push over that fails with `HTTP 413`, and git may then print
+`Everything up-to-date`, which is wrong: nothing arrived. Bring a larger history as an
+[import](../using/repositories.md#imports), which goes up in parts.
 
 The default branch is `main` if you pushed one, otherwise `master`, otherwise the first branch that
 arrived. If yours is another, say so:

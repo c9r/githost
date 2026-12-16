@@ -10,10 +10,12 @@
 // No calls. Every list is bounded: MAX_AROUND agents, one page of statuses, and a count that stops.
 import { HttpError } from "@githost/lib/http-error";
 import * as DirectorySql from "../directory/directory-sql.ts";
+import * as RetentionOps from "../retention/retention-ops.ts";
 import * as TenantAuth from "../tenant-auth.ts";
 import type * as Tenant from "../tenant.ts";
 import * as Status from "./status.ts";
 import * as StatusSql from "./status-sql.ts";
+import * as ViewsSql from "../views/views-sql.ts";
 
 /** The agent acting, homed here, and whoever made it: 404 for anyone else. */
 function requireSelf(access: Tenant.ContextAccess): {
@@ -113,6 +115,58 @@ function around(access: Tenant.ContextAccess): Status.Around {
   };
 }
 
+/**
+ * `GET /statuses/since`: what the agent acting last said it was on, and what it did since, wherever
+ * it acted (its home keeps that: views' actor feed), newest first. For githost's plugin, which asks
+ * the agent whether its status still holds once it has done something since. One index read, no
+ * calls. Its own acts only, so nothing here is another's to judge.
+ */
+function since(access: Tenant.ContextAccess, now: number): Status.Since {
+  const { sql } = access.context;
+  const { id } = requireSelf(access);
+  const own = spoken(StatusSql.selectLatest(sql, [id]).get(id));
+  const retainedSince = now - RetentionOps.KEEP_MS;
+  // Strictly after it: what it did in the same millisecond came before it said so.
+  const from =
+    own === null ? retainedSince : Math.max(retainedSince, own.at + 1);
+  const rows = ViewsSql.selectActed(
+    sql,
+    id,
+    from,
+    null,
+    null,
+    Status.MAX_SINCE + 1,
+  );
+  return {
+    own,
+    acted: rows.slice(0, Status.MAX_SINCE).map((r) => {
+      const payload: unknown = JSON.parse(r.payload);
+      const head =
+        r.kind === "refs.pushed" &&
+        typeof payload === "object" &&
+        payload !== null &&
+        "new" in payload &&
+        typeof payload.new === "string" &&
+        !/^0+$/.test(payload.new)
+          ? payload.new
+          : null;
+      return {
+        at: r.at,
+        repoId: r.repoId,
+        kind: r.kind,
+        subject:
+          r.subjectKind !== null && r.subjectId !== null
+            ? { kind: r.subjectKind, id: r.subjectId }
+            : null,
+        title: r.title,
+        head,
+      };
+    }),
+    more: rows.length > Status.MAX_SINCE,
+    retainedSince,
+  };
+}
+
 /** `GET /statuses/beside`: what the agents its maker made said, itself among them, newest first. */
 function beside(
   access: Tenant.ContextAccess,
@@ -135,4 +189,4 @@ function beside(
   };
 }
 
-export { around, beside };
+export { around, beside, since };
