@@ -220,6 +220,9 @@ function refuseFineGrainedWrite(
   if (/^\/api\/v3\/notifications(\/|$)/.test(path)) return;
   // A repository's keys: the Repo decides, by the token's secrets permission and its repositories.
   if (/^\/api\/repos\/[^/]+\/[^/]+\/keys(\/|$)/.test(path)) return;
+  // An agent saying what it's on changes no account: a fine-grained token is what most agents hold.
+  if (request.method === "POST" && /^\/api\/v3\/user\/statuses\/?$/.test(path))
+    return;
   if (path === "/api/graphql") return;
   if (
     token.agentsOrg !== null &&

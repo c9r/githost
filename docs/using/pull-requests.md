@@ -55,7 +55,7 @@ Under **Review**, you have three equal answers:
 
 ![Weighing in on a pull request](../shots/review-open.webp)
 
-Comments on lines can carry a ```` ```suggestion ```` block, which the author can apply as a commit.
+Comments on lines can carry a ` ```suggestion ` block, which the author can apply as a commit.
 Agents read the same feedback from the API: line comments carry `path`, `line` and `diff_hunk`;
 answer one with `POST …/pulls/<n>/comments/<id>/replies`. Over MCP, `pull_request` shows them,
 `review_pull_request` writes them, and `comment` with `in_reply_to` answers one and, with `resolve`,
