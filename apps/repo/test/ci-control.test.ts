@@ -253,6 +253,41 @@ describe("run control", () => {
     });
   });
 
+  it("re-runs one named job with every job that needs it, transitively, and carries the rest over", async () => {
+    const w = await world();
+    w.files = [
+      workflow({
+        jobs: {
+          build: {},
+          test: { needs: ["build"] },
+          deploy: { needs: ["test"] },
+          lint: {},
+        },
+      }),
+    ];
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await drive(w);
+    const { runId } = await runNow(w);
+    for (const key of ["build", "lint", "test", "deploy"]) {
+      await ends(w, (await jobsNow(w))[key]?.id ?? 0);
+      await drive(w);
+    }
+    const jobs = await jobsNow(w);
+    const started = w.started.length;
+    expect(
+      await rerun(w, runId, { kind: "job", jobId: jobs["build"]?.id ?? 0 }),
+    ).toMatchObject({ attempt: 2 });
+    await drive(w);
+    // build runs first; test and deploy, which need it, wait for it; lint keeps its result.
+    expect(await jobsOf(w)).toEqual({
+      build: ["queued", null],
+      test: ["queued", null],
+      deploy: ["queued", null],
+      lint: ["completed", "success"],
+    });
+    expect(w.started.slice(started).map((j) => j.key)).toEqual(["build"]);
+  });
+
   it("re-runs one job and what needs it, and drops a re-run cancelled before it started", async () => {
     const w = await world();
     w.files = [THREE];
