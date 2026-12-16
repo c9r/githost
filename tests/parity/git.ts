@@ -250,7 +250,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/auth/can.ts:582",
     check:
       'No role: anonymous gets 401 (challenge), signed-in gets 404 "repository not found"; a missing repo looks the same.',
-    system: "apps/repo/src/repo/can.ts:907",
+    system: "apps/repo/src/repo/can.ts:913",
     anchor:
       "if (f.grant.expiresAt !== null && f.grant.expiresAt <= Date.now())",
     status: "same",
@@ -274,7 +274,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/auth/can.ts:588",
     check:
       "Agent grant: expiry gives 401, a repository outside the grant gives 404.",
-    system: "apps/repo/src/repo/can.ts:916",
+    system: "apps/repo/src/repo/can.ts:922",
     anchor:
       "const outside = outsideOf(f, decidingClaims(access.claims), repo.repoId);",
     status: "different",
@@ -286,7 +286,7 @@ const GIT: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/can.ts:613",
     check: "Fine-grained token: repository list and contents permission.",
-    system: "apps/repo/src/repo/can.ts:916",
+    system: "apps/repo/src/repo/can.ts:922",
     anchor:
       "const outside = outsideOf(f, decidingClaims(access.claims), repo.repoId);",
     status: "different",
@@ -298,7 +298,7 @@ const GIT: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/can.ts:636",
     check: "Agent grant permissions.",
-    system: "apps/repo/src/repo/can.ts:918",
+    system: "apps/repo/src/repo/can.ts:924",
     anchor: "const lacks = role === null ? null : lacking(rule, f);",
     status: "different",
     how: "[G-git-24] 403 as on main, except a read on a public repository, which answers as it does for a visitor with no credential.",
@@ -321,7 +321,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/auth/can.ts:641",
     check:
       "Role below the action's minimum gives 403. A reader's push says `forbidden: read-only access: …`, kept because clients and scripts match it.",
-    system: "apps/repo/src/repo/can.ts:906",
+    system: "apps/repo/src/repo/can.ts:912",
     anchor: "if (f.grant !== null) {",
     status: "different",
     how: "[G-git-26] Same decision (403 below the action's minimum), other words: a reader's push prints \"… needs the write role (you have read)\" instead of `forbidden: read-only access: …`, so a script matching `read-only access` stops matching.",
@@ -2086,7 +2086,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/auth/can.ts:613",
     check:
       "Fine-grained token narrowing: token must carry the action's permission and the repo (router's authorize/can over ACTIONS[..].token)",
-    system: "apps/repo/src/repo/can.ts:912",
+    system: "apps/repo/src/repo/can.ts:918",
     anchor: '"its creator makes a new agent",',
     status: "same",
     how: "[G-ci-4] ",
@@ -2097,7 +2097,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/can.ts:273",
     check: "Agent grant / chain caps the role (authorize via policy)",
-    system: "apps/repo/src/repo/can.ts:893",
+    system: "apps/repo/src/repo/can.ts:899",
     anchor: '!(repo.state === "deleted" && params.deleted === true)',
     status: "same",
     how: "[G-ci-5] ",
@@ -2144,7 +2144,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3.ts:743",
     check: "Anonymous callers only read; writes need auth.",
-    system: "apps/repo/src/repo/can.ts:910",
+    system: "apps/repo/src/repo/can.ts:916",
     anchor: '"grant-expired",',
     status: "same",
     how: "[G-ci-9] CSRF check n/a in api (bearer only); web front not in scope.",
@@ -3473,7 +3473,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/auth/can.ts:217",
     check:
       "Site administrator: admin role on every repository, only with a full credential, not a fine-grained token.",
-    system: "apps/repo/src/repo/can.ts:907",
+    system: "apps/repo/src/repo/can.ts:913",
     anchor:
       "if (f.grant.expiresAt !== null && f.grant.expiresAt <= Date.now())",
     status: "different",
@@ -3579,7 +3579,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/can.ts:567",
     check: "Unknown action -> 403.",
-    system: "apps/repo/src/repo/can.ts:878",
+    system: "apps/repo/src/repo/can.ts:884",
     anchor: "subject: CanSubject,",
     status: "same",
     how: "[G-rest-20] ",
@@ -3591,7 +3591,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/auth/can.ts:584",
     check:
       'No repository, or no role: 404, and 401 "authentication required" for anonymous.',
-    system: "apps/repo/src/repo/can.ts:907",
+    system: "apps/repo/src/repo/can.ts:913",
     anchor:
       "if (f.grant.expiresAt !== null && f.grant.expiresAt <= Date.now())",
     status: "different",
@@ -3603,7 +3603,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/authorize.ts:131",
     check: "Deleted repository: no policy -> 404.",
-    system: "apps/repo/src/repo/can.ts:881",
+    system: "apps/repo/src/repo/can.ts:887",
     anchor: "exact: boolean,",
     status: "same",
     how: "[G-rest-22] ",
@@ -3648,7 +3648,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/can.ts:608",
     check: "Anonymous callers only read.",
-    system: "apps/repo/src/repo/can.ts:910",
+    system: "apps/repo/src/repo/can.ts:916",
     anchor: '"grant-expired",',
     status: "same",
     how: "[G-rest-26] ",
@@ -3659,7 +3659,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/can.ts:588",
     check: "Agent grant expiry -> 401.",
-    system: "apps/repo/src/repo/can.ts:896",
+    system: "apps/repo/src/repo/can.ts:902",
     anchor: "const f = await factsOf(",
     status: "same",
     how: "[G-rest-27] Auth also refuses at verify (credential-ops.ts:217).",
@@ -3670,7 +3670,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/can.ts:594",
     check: "Agent grant repository list -> 404 outside it.",
-    system: "apps/repo/src/repo/can.ts:916",
+    system: "apps/repo/src/repo/can.ts:922",
     anchor:
       "const outside = outsideOf(f, decidingClaims(access.claims), repo.repoId);",
     status: "different",
@@ -3682,7 +3682,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/can.ts:631",
     check: "Agent grant permissions narrow the action.",
-    system: "apps/repo/src/repo/can.ts:918",
+    system: "apps/repo/src/repo/can.ts:924",
     anchor: "const lacks = role === null ? null : lacking(rule, f);",
     status: "different",
     how: "[G-rest-29] 403 as on main, except a read on a public repository, which answers as it does for a visitor with no credential. SYSTEM adds a grant-version check: a stale seal gets 401 grant-stale (can.ts:657).",
@@ -3705,7 +3705,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/can.ts:613",
     check: "Fine-grained token repository list -> 404 outside it.",
-    system: "apps/repo/src/repo/can.ts:916",
+    system: "apps/repo/src/repo/can.ts:922",
     anchor:
       "const outside = outsideOf(f, decidingClaims(access.claims), repo.repoId);",
     status: "different",
@@ -3718,7 +3718,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/auth/can.ts:619",
     check:
       'Fine-grained token permissions per action -> 403 "token lacks perm:level".',
-    system: "apps/repo/src/repo/can.ts:918",
+    system: "apps/repo/src/repo/can.ts:924",
     anchor: "const lacks = role === null ? null : lacking(rule, f);",
     status: "different",
     how: '[G-rest-32] 403 as on main, except a read on a public repository, which answers as it does for a visitor with no credential. SYSTEM also treats "none" as missing.',
@@ -3730,7 +3730,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/auth/can.ts:641",
     check:
       "Role rank below the action's minimum -> 403, with the readOnly hint.",
-    system: "apps/repo/src/repo/can.ts:906",
+    system: "apps/repo/src/repo/can.ts:912",
     anchor: "if (f.grant !== null) {",
     status: "same",
     how: '[G-rest-33] SYSTEM drops the ", limited to …" suffix when the chain is the reason (see G-305).',
@@ -4482,7 +4482,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:241",
     check:
       "Legacy /api/repos/:name/*: repo name parse 404, bad credentials 401, cookie CSRF (JSON + same origin), metadata:read else 404.",
-    system: "apps/repo/src/repo/can.ts:941",
+    system: "apps/repo/src/repo/can.ts:947",
     anchor: "if (role === null) return notFound();",
     status: "different",
     how: "[G-rest-97] On GitHub's GET /repos/:owner/:repo and every repository route: a name the directory doesn't hold is 404 (packages/rest/src/repos.ts), a refused credential 401 \"Bad credentials\" (api's rest-ops), and a caller who can't read the repository gets the same 404 a missing one does (Repo's can()). CSRF is moot: api takes bearer credentials only. The legacy route itself is 404.",
