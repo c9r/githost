@@ -7,6 +7,7 @@
 //
 // Scopes, so one branch can't poison another's cache: a job writes only to its own run's ref,
 // and reads that ref's entries, then (a pull request) its base branch's, then the default branch's.
+// A pull_request_target run's ref is the default branch: it writes refs/pull/<n>/target instead.
 // Lookup is actions/cache's: the key exactly, then each restore key as a prefix (newest first), each
 // in that order of scopes, all with the same version. Only a running job of its run's current
 // attempt, while that run hasn't completed, may use the cache.
@@ -111,11 +112,17 @@ function scopes(
   const d =
     (ref === undefined ? undefined : CiDispatchSql.select(context.sql, ref)) ??
     fail(404, "no such dispatch", "not-found");
-  const read = [d.body.ref];
+  // pull_request_target runs at the default branch for anyone's pull: it writes a scope of its pull's
+  // own, never the default branch's, which every branch reads.
+  const write =
+    d.body.event === "pull_request_target" && d.body.pr !== undefined
+      ? "refs/pull/" + String(d.body.pr.number) + "/target"
+      : d.body.ref;
+  const read = [write];
   if (d.body.pr?.baseRef !== undefined)
     read.push("refs/heads/" + d.body.pr.baseRef);
   read.push("refs/heads/" + context.entity.defaultBranch);
-  return { write: d.body.ref, read: [...new Set(read)], runId: run.runId };
+  return { write, read: [...new Set(read)], runId: run.runId };
 }
 
 const validKey = (k: unknown): k is string =>

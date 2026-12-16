@@ -122,12 +122,20 @@ const PLAN = { iss: ["repo"], purpose: "ci.plan" } as const;
  * ContainerDomain or JobDomain for each such host as the Container starts; the props are theirs, never
  * anything the Container says.
  */
+/** `req` to `url` made HTTPS, on the default port. */
+function https(url: URL, req: Request): Request {
+  const to = new URL(url);
+  to.protocol = "https:";
+  to.port = "";
+  return new Request(to, req);
+}
+
 export class KeyDoor extends WorkerEntrypoint<
   EngineEnv,
   Partial<AgentKeys.KeyDoorProps>
 > {
   override async fetch(req: Request): Promise<Response> {
-    const { caller, host, standIns } = this.ctx.props;
+    const { caller, host, standIns, upgrade } = this.ctx.props;
     const opens = this.env.KEYS_PRIVATE_KEYS;
     if (
       caller === undefined ||
@@ -138,8 +146,20 @@ export class KeyDoor extends WorkerEntrypoint<
       await req.body?.cancel();
       return new Response("githost: no container calls this", { status: 403 });
     }
+    // A door closed (a mirror's, after its push): the host is refused, since an intercept can't be removed.
+    if (standIns.length === 0) {
+      await req.body?.cancel();
+      return new Response(
+        `githost: this container's calls to ${host} are closed`,
+        { status: 403 },
+      );
+    }
     const githost = githostOf(this.env);
-    return await keyEgress(req, {
+    // The mirror's plain HTTP, on the same machine, goes on as HTTPS; nothing else is upgraded.
+    const url = new URL(req.url);
+    const sent =
+      upgrade === true && url.protocol === "http:" ? https(url, req) : req;
+    return await keyEgress(sent, {
       who: AgentKeys.whoOf(caller),
       host,
       standIns,
